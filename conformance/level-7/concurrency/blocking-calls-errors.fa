@@ -1,0 +1,12 @@
+-- Without `await`, a task keeps the only thread, so no other one can wake it.
+-- target: bun
+use { Channel, Mutex } = std.concurrency
+
+function first = (channel: Channel<Integer>): Integer? => channel.receive() -- error: CONC020
+
+let channel = Channel<Integer> { capacity = 1 }
+channel.trySend(1)
+console.log(first(channel))
+try channel.send(2) -- error: CONC020
+let mutex = Mutex { value = 1 }
+mutex.lock((guard) => { guard.value += 1 }) -- error: CONC020

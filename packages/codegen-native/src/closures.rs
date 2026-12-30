@@ -28,7 +28,7 @@ const ENVIRONMENT: u64 = 8;
 /// The offsets in an environment, after its number of owners: the address of what releases the
 /// captured values, then these values. `Environment` in the runtime.
 const RELEASE: u64 = 8;
-const CAPTURED: u64 = 16;
+pub const CAPTURED: u64 = 16;
 /// What the environment of a forwarded callback holds: the address of the callback and that of
 /// the place which receives its error.
 const CALLBACK: u64 = CAPTURED;
@@ -130,12 +130,7 @@ impl<'a> Body<'_, 'a> {
 		}
 		let function = self.writer.module.program.function(id);
 		let layout = Environment::of(function, captures);
-		let release = match Layout::of(&layout.values).managed {
-			true => (self.writer).type_function(TypeFunction::Release(layout.values))?,
-			false => Word::null(),
-		};
-		let size = Word::new(WORD, layout.size);
-		let environment = (self.writer).compute(&runtime::ENVIRONMENT_CREATE, &[size, release]);
+		let environment = (self.writer).create_environment(layout.size, &layout.values)?;
 		for (index, argument) in moves_last(arguments) {
 			let target = (self.writer).offset(&environment, layout.offsets[index]);
 			if let Operand::Borrow(place) = argument {
@@ -294,6 +289,24 @@ impl Writer<'_, '_> {
 		let status = self.result(Machine::Pointer, call);
 		self.close(format_args!("ret {status}"));
 		entry.parameters()
+	}
+
+	/// An environment for values of this type, which are not written yet.
+	fn create_environment(&mut self, size: u64, values: &Type) -> Result<Word> {
+		let release = match Layout::of(values).managed {
+			true => self.type_function(TypeFunction::Release(values.clone()))?,
+			false => Word::null(),
+		};
+		let size = Word::new(WORD, size);
+		Ok(self.compute(&runtime::ENVIRONMENT_CREATE, &[size, release]))
+	}
+
+	/// Gives a new cell to a place: an environment that holds one value. Gives the place of this
+	/// value, which is not written yet.
+	pub fn create_cell(&mut self, contents: &Type, target: &Word) -> Result<Word> {
+		let cell = self.create_environment(Layout::of(contents).size, contents)?;
+		self.store(&cell, target);
+		Ok(self.offset(&cell, CAPTURED))
 	}
 
 	/// The code and the environment of the function value at an address.

@@ -1,0 +1,62 @@
+-- The function has the value for itself, even while it waits.
+use { Mutex } = std.concurrency
+use { sleep } = std.time
+
+type Stats = { visits: Integer, names: Array<String> }
+
+async function visit = (stats: Mutex<Stats>, name: String) => {
+	await stats.lock((guard) => {
+		let before = guard.value.visits
+		await sleep(5)
+		guard.value.visits = before + 1
+		guard.value.names.push(name)
+	})
+}
+
+async function two = (): Integer => {
+	await sleep(1)
+	2
+}
+
+let shared = Mutex { value = Stats { visits = 10, names = [] } }
+
+async function main = () => {
+	let stats = Mutex<Stats> { value = { visits = 0, names = [] } }
+	let first = start visit(stats, "Ana")
+	let second = start visit(stats, "Bao")
+	await first
+	await second
+	-- The result of the function is the result of the call.
+	console.log(await stats.lock((guard) => guard.value.visits))
+	let names = await stats.lock((guard) => copy guard.value.names)
+	await stats.lock((guard) => {
+		guard.value = { visits = 0, names = [] }
+		console.log(guard.value, names)
+	})
+	let number = Mutex<Integer> { value = 1 }
+	let sum = await number.lock(async (guard) => {
+		guard.value += await two()
+		guard.value
+	})
+	console.log(sum, await number.lock(async (_guard) => await two()))
+
+	-- A lock inside another one.
+	let nested = await number.lock((guard) => {
+		await shared.lock((inner) => {
+			inner.value.visits += guard.value
+			inner.value.visits
+		})
+	})
+	console.log(nested)
+
+	-- The calls that nobody awaits run in their order.
+	for name in ["a", "b", "c"] { start visit(shared, name) }
+	await sleep(1)
+	console.log(await shared.lock((guard) => copy guard.value))
+}
+await main()
+-- prints: 2
+-- prints: { visits = 0, names = [] } ["Ana", "Bao"]
+-- prints: 3 2
+-- prints: 13
+-- prints: { visits = 16, names = ["a", "b", "c"] }

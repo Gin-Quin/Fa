@@ -440,6 +440,10 @@ impl<'run> Frame<'run> {
 				return self.enter(reference, converts, value_type, &path[index..], visit, then);
 			}
 			let (shape, selected) = step.resolve(value_type).expect("validated path");
+			if let Datum::Cell(_, contents) = found.value {
+				let path = &path[index + 1..];
+				return self.enter(contents, found.converts, selected, path, visit, then);
+			}
 			if step.is_narrowing() {
 				self.aggregate(found.value, selected)?;
 			} else if let PathStep::View(bounds) = step {

@@ -1698,6 +1698,11 @@ fn assigned_place<'tree>(
 		);
 		return None;
 	}
+	if is_field && matches!(value_type, Type::Cell(_)) {
+		let message = checker.closed_contents(value_type);
+		checker.error(codes::NOT_MUTABLE, message, span);
+		return None;
+	}
 	let indexed = matches!(syntax::view(checker.tree, target), View::Index { .. });
 	if indexed && checker.types.accepts(Type::String, value_type) {
 		checker.error(codes::NOT_MUTABLE, IMMUTABLE_TEXT, span);

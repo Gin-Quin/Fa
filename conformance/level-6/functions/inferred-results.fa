@@ -1,0 +1,43 @@
+-- The function that a call receives tells its result, even when it changes what it receives.
+type Box<Value> = { value: Value }
+
+async function using = <Value, Result>(
+	value: Value
+	change: async (box: Box<Value>) mutates box.value => Result
+): Result => {
+	mutable box = Box<Value> { value = copy value }
+	await change(box)
+}
+async function three = (): Integer => 3
+
+async function main = () => {
+	console.log(await using(1, (box) => box.value + 1))
+	console.log(
+		await using([1], (box) => {
+			box.value.push(2)
+			copy box.value
+		})
+	)
+	console.log(
+		await using("a", async (box) => {
+			box.value += "b"
+			let number = await three()
+			"{box.value}{number}"
+		})
+	)
+	await using(1, (box) => { box.value += 1 })
+	mutable seen = 0
+	await using(5, async (box) => {
+		await using(box.value, (inner) => { inner.value += 1 })
+		seen = await using(box.value, (inner) => {
+			inner.value += 1
+			inner.value
+		})
+	})
+	console.log(seen)
+}
+await main()
+-- prints: 2
+-- prints: [1, 2]
+-- prints: ab3
+-- prints: 6

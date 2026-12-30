@@ -1,0 +1,10 @@
+-- An error in the code of the library is at the place of the program that gives the type.
+use { Channel, Mutex } = std.concurrency
+
+type Failure = Errors { Broken }
+type Holder = { mutex: Mutex<Void> } -- error: E-DECL-9
+
+let nothing = Channel<Void> {} -- error: E-DECL-9
+let failures = Channel<Failure> {}
+let failure = await failures.receive()       -- error: E-ERR-7
+let tasks = Channel<Array<Task<Integer>>> {} -- error: CONC021

@@ -101,6 +101,7 @@ fn outside_int53(value_type: &Type) -> bool {
 		Type::Enumeration(members) => members
 			.iter()
 			.any(|member| !Range::INT53.contains(member.value)),
+		Type::Cell(contents) => outside_int53(&contents.value_type),
 		_ if let Some(fields) = value_type.fields() => {
 			fields.iter().any(|field| outside_int53(&field.value_type))
 		}

@@ -1,0 +1,26 @@
+-- What leaves the function of a lock is a copy.
+use { Guard, Mutex } = std.concurrency
+
+type Box = { value: Integer }
+type Read = () => Integer
+
+async function main = () => {
+	let mutex = Mutex<Box> { value = { value = 1 } }
+	mutable reads: Array<Read> = []
+	mutable saved: Guard<Box>? = none
+	mutable last = Box { value = 0 }
+	await mutex.lock((guard) => {
+		reads.push(() => guard.value.value)
+		saved = guard
+		last = guard.value
+		guard.value.value = 2
+	})
+	last.value += 10
+	for read in reads { console.log(read()) }
+	console.log(saved, last)
+	await mutex.lock((guard) => { console.log(guard.value) })
+}
+await main()
+-- prints: 1
+-- prints: { value = { value = 1 } } { value = 11 }
+-- prints: { value = 2 }

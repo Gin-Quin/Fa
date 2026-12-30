@@ -623,13 +623,33 @@ pub extern "C" fn fa_task_yield(frame: *mut Frame) -> bool {
 	})
 }
 
-/// The task waits until a cancellation.
+/// The number that names the next wait of the running task.
 #[unsafe(no_mangle)]
-pub extern "C" fn fa_task_park(frame: *mut Frame) -> bool {
-	if TASKS.with(|tasks| tasks.suspend(frame)).is_none() {
+pub extern "C" fn fa_task_ticket() -> i64 {
+	TASKS.with(|tasks| tasks.turns.ticket()) as i64
+}
+
+/// The task waits for a wake with this ticket, or for a cancellation.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_task_park(ticket: i64, frame: *mut Frame) -> bool {
+	let is_parked = TASKS.with(|tasks| {
+		let task = tasks.suspend(frame)?;
+		let place = tasks.turns.park(ticket as u64, task.clone());
+		task.place.set(Some(place));
+		Some(())
+	});
+	if is_parked.is_none() {
 		stop::blocked_forever();
 	}
 	true
+}
+
+/// Makes ready the task that waits with this ticket, unless it left.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_task_wake(ticket: i64) {
+	if let Some(task) = TASKS.with(|tasks| tasks.turns.take_parked(ticket as u64)) {
+		task.wake();
+	}
 }
 
 #[unsafe(no_mangle)]

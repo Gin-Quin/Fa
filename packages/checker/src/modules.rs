@@ -41,18 +41,12 @@ enum Symbol {
 	Time,
 	/// The function `std.time.sleep`.
 	Sleep,
-	Unavailable(Unavailable),
+	/// A file of the library that needs what a page does not have, by its position in the codebase.
+	OnPage(usize),
 	/// A recognized declaration whose feature is unavailable in this compiler.
 	Refused,
 	/// A name of the code around a constant: only its type is known, once it is declared.
 	Local(Option<Type>),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Unavailable {
-	Later(syntax::Later),
-	/// A file of the library that needs what a page does not have, by its position in the codebase.
-	OnPage(usize),
 }
 
 /// What a name of a scope designates.
@@ -334,9 +328,7 @@ impl<'tree> Modules<'tree> {
 
 	fn entry_symbol(&self, entry: Entry) -> Option<Symbol> {
 		match entry {
-			Entry::File(file) if self.is_refused_on_page(file) => {
-				Some(Symbol::Unavailable(Unavailable::OnPage(file)))
-			}
+			Entry::File(file) if self.is_refused_on_page(file) => Some(Symbol::OnPage(file)),
 			Entry::File(file) => {
 				let index = self.needed(file)?;
 				self.exports[index].map(Symbol::Declaration)

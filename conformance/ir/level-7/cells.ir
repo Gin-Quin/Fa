@@ -1,0 +1,47 @@
+-- prints: 2 Bao
+-- prints: 12 11
+-- prints: <shared>
+-- prints: 5 0
+-- prints: 1 7
+file "cells.fa"
+entry main
+
+function main(): Void {
+	local %0: Array<String> = array("Ana")
+	local %1: { count: Int53, names: Array<String> } = record(1, move(%0))
+	local first: Cell<{ count: Int53, names: Array<String> }> = record(move(%1))
+	local second: Cell<{ count: Int53, names: Array<String> }> = first
+	call grow(second)
+	call console.log(first[contents].count, second[contents].names[1])
+	local other: Cell<{ count: Int53, names: Array<String> }> = record(first[contents])
+	call add(borrow(first[contents].count), 10)
+	call add(borrow(other[contents].count), 9)
+	call console.log(second[contents].count, other[contents].count)
+	local maybe: Cell<{ count: Int53, names: Array<String> }>? = none
+	maybe = other
+	call console.log(maybe)
+	local numbers: Array<Cell<Int53>> = array()
+	local number: Cell<Int53> = record(0)
+	call array.push(numbers, number)
+	number = record(5)
+	call array.push(numbers, number)
+	call console.log(numbers[1][contents], numbers[0][contents])
+	local %2: { x: Int53 } = record(1)
+	local place: Cell<{ x: Int53 }> = record(%2)
+	local before: { x: Int53 } = place[contents]
+	call shift(place)
+	call console.log(before.x, place[contents].x)
+}
+
+function shift(place: Cell<{ x: Int53 }>): Void {
+	place[contents].x = 7
+}
+
+function grow(cell: Cell<{ count: Int53, names: Array<String> }>): Void {
+	cell[contents].count = 2
+	call array.push(cell[contents].names, "Bao")
+}
+
+function add(mut number: Int53, more: Int53): Void {
+	number = add(number, more) or stop "Integer" at 1:1
+}

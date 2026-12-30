@@ -1,0 +1,13 @@
+-- A computed value can read a shared value, and can't change it.
+use { AtomicInteger, Channel } = std.concurrency
+
+function next = (counter: AtomicInteger): Integer => counter.increment()
+
+let counter = AtomicInteger {}
+let channel = Channel<Integer> {}
+state count = 1
+derived read = count + counter.load()
+derived changed = count + counter.increment() -- error: REA002
+derived called = count + next(counter)        -- error: REA002
+derived sent = channel.trySend(count)         -- error: REA002
+console.log(read, changed, called, sent)

@@ -433,7 +433,9 @@ impl<'tree> Checker<'tree> {
 						.is_some_and(|adapter| !adapter.bound.is_empty());
 			if arguments.iter().any(Option::is_none) {
 				let before = checker.depth_errors;
-				checker.generics.refusal = None;
+				if !checker.generics.probing {
+					checker.generics.refusal = None;
+				}
 				checker.infer_arguments(template, usage, &mut arguments, span)?;
 				if checker.depth_errors != before {
 					return None;
@@ -587,11 +589,13 @@ impl<'tree> Checker<'tree> {
 		instance
 	}
 
-	/// The place in the program of what a file of the library asks at this one.
+	/// The place in the program of what the library asks at this one.
 	pub(crate) fn asked_at(&self, span: SourceSpan) -> SourceSpan {
 		let asked_at = self.generics.asked_at;
-		let is_library = self.modules.is_library(self.modules.file());
-		asked_at.filter(|_| is_library).unwrap_or(span)
+		let file = self.tree.source_map.file_index(span.start);
+		asked_at
+			.filter(|_| self.modules.is_library(file))
+			.unwrap_or(span)
 	}
 
 	fn arguments_identity<'a>(&self, arguments: impl IntoIterator<Item = &'a Argument>) -> u64 {

@@ -430,6 +430,10 @@ impl Validator<'_, '_> {
 	/// Only record fields can leave an individually assignable hole.
 	/// A last use through an index consumes its containing collection.
 	fn consume_place(&mut self, source: &Place) {
+		if source.path.contains(&PathStep::Contents) {
+			self.report(Rule::Ownership, "cannot move a part of a cell");
+			return;
+		}
 		let field = consumed(source);
 		if field.path.is_empty() {
 			self.consume(source.local);

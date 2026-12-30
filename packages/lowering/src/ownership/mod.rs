@@ -576,10 +576,18 @@ impl Analysis<'_> {
 			.map(|place| self.places.resolve(place))
 	}
 
+	/// The program doesn't write the names of the library.
+	fn name(&self, place: &Place) -> String {
+		match self.notes.asked_at {
+			Some(_) => places::UNNAMED.to_owned(),
+			None => places::name(self.function, place),
+		}
+	}
+
 	fn taken_with(&self, owner: &Place, lent: Place, span: SourceSpan) -> Diagnostic {
-		let owner = places::name(self.function, owner);
+		let owner = self.name(owner);
 		let is_unique = self.category(&lent, None) == Category::Unique;
-		let lent = places::name(self.function, &lent);
+		let lent = self.name(&lent);
 		let advice = match is_unique {
 			true => "Read what it needs before the call".to_owned(),
 			false => format!("Give it a copy (`copy {lent}`)"),
@@ -601,7 +609,7 @@ impl Analysis<'_> {
 		if used.end == 0 {
 			return self.cannot_take(None, place, moved, unique);
 		}
-		let name = places::name(self.function, place);
+		let name = self.name(place);
 		let line = self.map.file_position("", moved.start).1 + 1;
 		let alias = alias
 			.map(|alias| places::written_name(self.function.local(alias)))
@@ -636,7 +644,7 @@ impl Analysis<'_> {
 		span: SourceSpan,
 		unique: bool,
 	) -> Diagnostic {
-		let name = places::name(self.function, place);
+		let name = self.name(place);
 		let is_unnamed = name.starts_with("this value");
 		if unique {
 			let message = if is_unnamed {
@@ -668,7 +676,7 @@ impl Analysis<'_> {
 	}
 
 	fn lent_to_detached(&self, place: &Place, span: SourceSpan) -> Diagnostic {
-		let name = places::name(self.function, place);
+		let name = self.name(place);
 		let message = format!(
 			"A task that nothing keeps can't use `{name}`. Keep the task and await it, or give it a value that it owns"
 		);
@@ -676,7 +684,7 @@ impl Analysis<'_> {
 	}
 
 	fn unique_copy(&self, place: &Place, span: SourceSpan) -> Diagnostic {
-		let name = places::name(self.function, place);
+		let name = self.name(place);
 		Diagnostic::error(
 			format!("`{name}` owns a unique value. Transfer its owner instead of copying it"),
 			span,

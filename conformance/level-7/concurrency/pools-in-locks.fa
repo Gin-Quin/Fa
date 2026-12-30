@@ -1,0 +1,40 @@
+-- A pool and its relations behind a lock.
+use { Mutex } = std.concurrency
+
+type Item = { value: Integer }
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		bestFriend: (Person in people)?
+		bestFriendOf: Pool<people->bestFriend>
+	}
+}
+
+async function main = () => {
+	let items = Mutex<Pool<Item>> { value = [] }
+	await items.lock((guard) => {
+		use first = guard.value.add({ value = 1 })
+		mutable use second = guard.value.add({ value = 2 })
+		guard.value.delete(first)
+		second.value += 5
+	})
+	await items.lock((guard) => { console.log(guard.value) })
+	console.log(await items.lock((guard) => guard.value.size))
+	let town = Mutex<Town> { value = {} }
+	await town.lock((guard) => {
+		use ada = guard.value.people.add({ name = "Ada" })
+		mutable use bob = guard.value.people.add({ name = "Bob" })
+		bob.bestFriend = ada
+	})
+	await town.lock((guard) => {
+		for person in guard.value.people {
+			console.log(person.name, person.bestFriend?.name, person.bestFriendOf.size)
+		}
+	})
+}
+await main()
+-- prints: [{ value = 7 }]
+-- prints: 1
+-- prints: Ada none 1
+-- prints: Bob Ada 0

@@ -1,0 +1,76 @@
+-- Values go from one task to another, in the order of the calls.
+use { AtomicInteger, Channel } = std.concurrency
+
+async function relay = (
+	from: Channel<Array<Integer>>
+	to: Channel<String>
+	total: AtomicInteger
+) => {
+	while let numbers = await from.receive() {
+		total.add(numbers.length)
+		await to.send("{numbers.length}") catch _error => return
+	}
+	to.close()
+}
+
+type Request = { id: Integer, reply: Channel<String> }
+
+async function answer = (requests: Channel<Request>) => {
+	while let request = await requests.receive() {
+		await request.reply.send("answer {request.id}") catch _error => return
+	}
+}
+
+async function main = () => {
+	let numbers = Channel<Array<Integer>> {}
+	let texts = Channel<String> { capacity = 1 }
+	let total = AtomicInteger {}
+	let task = start relay(numbers, texts, total)
+	for index in 0..4 { console.log(numbers.trySend([index, index])) }
+	numbers.close()
+	while let text = await texts.receive() { console.log(text, total.load()) }
+	await task
+
+	-- The receiver has its own copy.
+	mutable list = [1]
+	console.log(numbers.trySend(list))
+	let lists = Channel<Array<Integer>> { capacity = 2 }
+	console.log(lists.trySend(list))
+	list.push(2)
+	console.log(lists.trySend(list), lists.trySend(list), list)
+	console.log(lists.tryReceive(), lists.tryReceive(), lists.tryReceive())
+
+	-- Each request says where the answer goes.
+	let requests = Channel<Request> { capacity = 1 }
+	let answering = start answer(requests)
+	let reply = Channel<String> { capacity = 1 }
+	for id in 1..=3 {
+		await requests.send({ id, reply }) catch _error => return
+		console.log(await reply.receive())
+	}
+	requests.close()
+	await answering
+
+	-- Any type fits, `none` included.
+	let options = Channel<Integer?> {}
+	options.trySend(none)
+	options.trySend(1)
+	console.log(await options.receive(), await options.receive())
+}
+await main()
+-- prints: true
+-- prints: true
+-- prints: true
+-- prints: true
+-- prints: 2 4
+-- prints: 2 4
+-- prints: 2 8
+-- prints: 2 8
+-- prints: false
+-- prints: true
+-- prints: true false [1, 2]
+-- prints: [1] [1, 2] none
+-- prints: answer 1
+-- prints: answer 2
+-- prints: answer 3
+-- prints: none 1

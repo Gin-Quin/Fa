@@ -564,6 +564,8 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn error(&mut self, code: &'static str, message: impl Into<String>, span: SourceSpan) {
+		// A program can only correct the types that it gives to the code of the library.
+		let span = self.asked_at(span);
 		match self.loops.rehearsing {
 			// A generic argument probe can be the only check of an expression
 			// when inference fails. Preserve a depth refusal in that case.
@@ -1350,7 +1352,8 @@ impl<'tree> Checker<'tree> {
 					{
 						!self.types.distinguish_objects(a, b)
 					}
-					(Type::Pointer(_), other) | (other, Type::Pointer(_)) => other != Type::None,
+					(Type::Pointer(_) | Type::Cell(_), other)
+					| (other, Type::Pointer(_) | Type::Cell(_)) => other != Type::None,
 					_ => self.types.holds(first, other) || self.types.holds(other, first),
 				})
 			else {
@@ -1370,6 +1373,9 @@ impl<'tree> Checker<'tree> {
 				(Type::Task(_), Type::Task(_)) => "both are tasks",
 				(Type::Pointer(_), _) | (_, Type::Pointer(_)) => {
 					"a pointer can only be itself or `none`"
+				}
+				(Type::Cell(_), _) | (_, Type::Cell(_)) => {
+					"a shared value can only be itself or `none`"
 				}
 				_ => "both are numbers",
 			};

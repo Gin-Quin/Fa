@@ -133,6 +133,8 @@ impl Expression {
 			| ParseInteger(operand)
 			| ParseFloat(operand)
 			| Copy(operand)
+			| Share(operand)
+			| Contents { cell: operand, .. }
 			| StoreItems(operand)
 			| ToBigInt(operand)
 			| ToPercentage(operand)

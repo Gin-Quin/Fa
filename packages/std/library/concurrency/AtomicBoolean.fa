@@ -1,0 +1,30 @@
+---
+A boolean that several tasks share, and that each method reads or changes in one step.
+---
+export type = @Cell {
+	value: Boolean = false
+
+	function load = (self): Boolean => {
+		use state = @contents(self)
+		state.value
+	}
+
+	function store = (self, value: Boolean) => {
+		mutable use state = @contents(self)
+		state.value = value
+	}
+
+	-- Gives the previous value.
+	function swap = (self, value: Boolean): Boolean => {
+		let previous = self.load()
+		self.store(value)
+		previous
+	}
+
+	-- Writes `value` if the current one is `expected`, and tells whether it did.
+	function compareAndSwap = (self, expected: Boolean, value: Boolean): Boolean => {
+		let isExpected = self.load() == expected
+		if isExpected { self.store(value) }
+		isExpected
+	}
+}

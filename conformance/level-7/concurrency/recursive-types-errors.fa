@@ -1,0 +1,5 @@
+-- A type that contains itself through a shared value.
+use { Mutex } = std.concurrency
+type Node = { name: String, children: Mutex<Array<Node>>, task: Task<Integer>? } -- error: CONC021
+
+type Endless = { name: String, child: Mutex<Endless> } -- error: MEM001

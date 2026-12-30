@@ -1,0 +1,43 @@
+-- An error of the function goes through the lock, which is free again.
+use { Mutex } = std.concurrency
+
+type Refused = Errors {
+	TooMany = Integer
+	Closed
+}
+
+async function add = (number: Mutex<Integer>): Integer throws Refused.TooMany => {
+	try await number.lock((guard) => {
+		if guard.value > 1 { throw Refused.TooMany(guard.value) }
+		guard.value += 1
+		guard.value
+	})
+}
+
+async function main = () => {
+	let number = Mutex<Integer> { value = 0 }
+	for _turn in 0..3 {
+		console.log(
+			await add(number) catch error => {
+				console.log(error)
+				-1
+			}
+		)
+	}
+	let isDone = await number.tryLock((guard) => {
+		let before = guard.value
+		guard.value = 0
+		if before == 2 { throw Refused.Closed }
+	}) catch error => {
+		console.log(error)
+		false
+	}
+	console.log(isDone, await add(number) catch _error => -1)
+}
+await main()
+-- prints: 1
+-- prints: 2
+-- prints: Refused.TooMany(2)
+-- prints: -1
+-- prints: Refused.Closed
+-- prints: false 1

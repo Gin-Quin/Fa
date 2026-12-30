@@ -131,6 +131,9 @@ pub struct Function {
 	pub body: Body,
 	/// The engine gives this function, and its body is empty.
 	pub outside: Option<Outside>,
+	/// The code of the program that asked for this function of the library, where the errors of
+	/// its body are.
+	pub asked_at: Option<SourceSpan>,
 }
 
 /// Where the code of a function without a body comes from.
@@ -237,6 +240,7 @@ impl Function {
 			result: Type::Void,
 			body,
 			outside: None,
+			asked_at: None,
 		}
 	}
 
@@ -416,6 +420,8 @@ pub enum Type {
 	Task(TaskId),
 	/// An address in the memory of C. A `CString` designates a `String`.
 	Pointer(PointerId),
+	/// A handle on contents that its copies share: the fields of this object.
+	Cell(ObjectId),
 	/// The handle of a `watch` block.
 	Subscription,
 	Tagged(TaggedId),
@@ -946,6 +952,7 @@ pub(crate) enum Kind {
 	Task,
 	Subscription,
 	Pointer,
+	Cell,
 	Object,
 	Tagged(TaggedId),
 	None,
@@ -1079,6 +1086,7 @@ impl Types {
 			Type::Task(_) => Kind::Task,
 			Type::Subscription => Kind::Subscription,
 			Type::Pointer(_) => Kind::Pointer,
+			Type::Cell(_) => Kind::Cell,
 			Type::Object(id) if self.is_tuple(id) => Kind::Tuple,
 			Type::Object(_) => Kind::Object,
 			Type::Tagged(id) => Kind::Tagged(id),
@@ -1478,6 +1486,7 @@ impl Types {
 				Type::Object(id) => {
 					pending.extend(self.fields(id).iter().map(|field| field.value_type))
 				}
+				Type::Cell(id) => pending.push(Type::Object(id)),
 				Type::Array(_) | Type::Table(_) => pending.extend(self.collection_item(ty)),
 				Type::Function(id) if enters_functions => {
 					let signature = self.function(id);
@@ -1512,7 +1521,7 @@ impl Types {
 	/// The types of the parts of a value that another file can read.
 	pub(crate) fn public_parts(&self, ty: Type) -> Vec<Type> {
 		match ty {
-			Type::Object(id) => {
+			Type::Object(id) | Type::Cell(id) => {
 				let fields = self.fields(id).iter();
 				let fields = fields.filter(|field| !field.name.starts_with('#'));
 				fields.map(|field| field.value_type).collect()
@@ -1720,6 +1729,7 @@ impl Types {
 	pub(crate) fn is_flat(&self, ty: Type) -> bool {
 		(self.members(&ty).iter()).all(|&member| match member {
 			_ if self.is_recursive(member) => false,
+			Type::Cell(_) => false,
 			Type::Tagged(id) => (self.tagged(id).data()).is_none_or(|data| self.is_flat(data)),
 			_ => !self.has_places(member),
 		})
@@ -2857,6 +2867,14 @@ pub enum ExpressionKind {
 		input: Option<IndexInput>,
 		index: Box<Index>,
 	},
+	/// A new handle on these contents.
+	Share(Box<Expression>),
+	/// The contents that a handle shares. Only a [`Statement::Borrow`] names them, to read them or
+	/// to change them.
+	Contents {
+		cell: Box<Expression>,
+		changes: bool,
+	},
 	/// A field, tuple item or member data (position zero).
 	Field {
 		object: Box<Expression>,
@@ -3087,8 +3105,12 @@ pub enum Builtin {
 	TaskTurn,
 	/// Gives its turn now to a task that has not begun.
 	TaskBegin,
-	/// Waits until the task is cancelled.
+	/// A new ticket, for one wait of the current task.
+	TaskTicket,
+	/// Waits for `TaskWake` with this ticket, or for a cancellation.
 	TaskPark,
+	/// Makes ready the task that waits with this ticket, if there is one.
+	TaskWake,
 	/// Stops the program once the values of the modules are being destroyed: no task can start
 	/// without a handle any more.
 	TaskDetach,

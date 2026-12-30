@@ -8,12 +8,12 @@ use fa_ir::{
 use super::Writer;
 
 /// Whether an equal value changes nothing: a scalar, or a member of a named union whose data is
-/// one. To compare two collections or two objects would cost more than to read them. `is_flat` of
+/// one. Two cells have no equality. To compare two collections or two objects would cost more than to read them. `is_flat` of
 /// the checker has the same rule for the derived values.
 fn is_compared(ty: &Type) -> bool {
 	ty.alternatives().iter().all(|ty| match ty {
 		Type::Tagged(member) => member.data().is_none_or(is_compared),
-		ty => ty.is_scalar(),
+		ty => ty.is_scalar() && !matches!(ty, Type::Cell(_)),
 	})
 }
 

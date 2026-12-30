@@ -76,7 +76,7 @@ impl Checker<'_> {
 			self.error(
 				codes::INCOMPARABLE_KEY,
 				format!(
-					"A key needs equality. {} holds a function, a task or a subscription",
+					"A key needs equality, and {} holds a function, a task, a subscription or a shared value",
 					self.describe(key)
 				),
 				span,

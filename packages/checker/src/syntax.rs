@@ -704,15 +704,22 @@ pub const DISPLAY: &str = "@display";
 
 /// The functions that belong to the renderers. Only the library calls those after the first two, to
 /// manage the instances on a display. A program can call its own `create` with `@create(…)`.
-pub const RENDERERS: [&str; 7] = [
+pub const RENDERERS: [&str; 6] = [
 	RENDER,
 	DISPLAY,
 	"@displayKey",
 	"@displayCreate",
 	"@displayUpdate",
 	"@displayBegin",
-	"@displayPark",
 ];
+
+/// How the library makes a task wait for another one: the first gives a ticket, the second waits
+/// with it, and the third ends this wait.
+pub const TICKETS: [&str; 3] = ["@taskTicket", "@taskPark", "@taskWake"];
+
+/// The mark of a type whose copies share their contents, and the function that opens them.
+pub const CELL: &str = "@Cell";
+pub const CONTENTS: &str = "@contents";
 
 /// The functions that the compiler writes for each type, and the default of a field: only the
 /// library calls them.
@@ -730,15 +737,27 @@ pub fn is_marked(text: &str) -> bool {
 		&& text != EXTERN
 		&& text != PLATFORM
 		&& !RENDERERS.contains(&text)
+		&& !TICKETS.contains(&text)
+		&& text != CELL
+		&& text != CONTENTS
 		&& !DERIVED.contains(&text)
 }
 
 /// Whether a type is written `CStruct { … }`.
 pub fn is_c_structure(tree: &TypedSyntaxTree, index: usize) -> bool {
+	has_name_before_fields(tree, index, "CStruct")
+}
+
+/// Whether a type is written `@Cell { … }`.
+pub fn is_cell(tree: &TypedSyntaxTree, index: usize) -> bool {
+	has_name_before_fields(tree, index, CELL)
+}
+
+fn has_name_before_fields(tree: &TypedSyntaxTree, index: usize, expected: &str) -> bool {
 	let Node::MemberIndex { target, .. } = node(tree, ungrouped(tree, index)) else {
 		return false;
 	};
-	matches!(node(tree, *target), Node::Identifier { name } if tree.name(*name) == "CStruct")
+	matches!(node(tree, *target), Node::Identifier { name } if tree.name(*name) == expected)
 }
 
 /// The name that `@extern("name")` gives, or `@platform("name")`.
@@ -972,7 +991,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 					are_errors: tree.name(*name) == "Errors",
 				}
 			}
-			_ if is_c_structure(tree, index) => View::Object(members),
+			_ if is_c_structure(tree, index) || is_cell(tree, index) => View::Object(members),
 			_ => View::TypedObject {
 				type_name: *target,
 				members,

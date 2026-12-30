@@ -191,7 +191,7 @@ impl<'tree> Checker<'tree> {
 
 	pub fn method_owner_for(&self, ty: Type) -> Option<usize> {
 		let owner_type = match ty {
-			Type::Object(object) => return self.types.object_owner(object),
+			Type::Object(object) | Type::Cell(object) => return self.types.object_owner(object),
 			Type::Enumeration(id) => Type::Enumeration(self.types.whole_enumeration(id)),
 			Type::Union(_) | Type::Tagged(_) => self.types.union_owner(ty)?,
 			_ => return None,

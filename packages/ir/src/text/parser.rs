@@ -464,11 +464,12 @@ impl<'text> Parser<'text> {
 				self.require(">")?;
 				Ok(Type::Task(Box::new(TaskType { result, errors })))
 			}
-			"Array" | "GrowingArray" | "InlineArray" | "Pool" | "Set" | "Map" => {
+			"Array" | "GrowingArray" | "InlineArray" | "Pool" | "Set" | "Map" | "Cell" => {
 				self.require("<")?;
 				let item = self.value_type()?;
 				let sequence = match token.text {
 					"Set" => Type::Set(Box::new(item)),
+					"Cell" => Type::cell(item),
 					"Map" => {
 						self.require(",")?;
 						let value = self.value_type()?;
@@ -832,6 +833,7 @@ impl<'text> Parser<'text> {
 				"[as:array]" => Some(PathStep::AsArray),
 				"[as:set]" => Some(PathStep::AsSet),
 				"[as:map]" => Some(PathStep::AsMap),
+				"[contents]" => Some(PathStep::Contents),
 				_ => None,
 			};
 			if let Some(step) = selection {

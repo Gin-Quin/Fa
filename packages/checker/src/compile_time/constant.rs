@@ -282,7 +282,11 @@ impl Types {
 	/// Whether the compiler can keep the values of this type: data, without code nor identity.
 	pub(crate) fn is_data(&self, ty: Type) -> bool {
 		!self.contains_type([ty], |held| match held {
-			Type::Function(_) | Type::Task(_) | Type::Subscription | Type::Pointer(_) => true,
+			Type::Function(_)
+			| Type::Task(_)
+			| Type::Subscription
+			| Type::Pointer(_)
+			| Type::Cell(_) => true,
 			Type::Object(id) => {
 				let mut fields = self.fields(id).iter();
 				fields.any(|field| field.mode == FieldMode::State)

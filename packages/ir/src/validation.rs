@@ -362,12 +362,14 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			return;
 		}
 		if let Type::Union(types) = value_type {
+			let is_lone = |member: &Type| matches!(member, Type::Cell(_) | Type::Pointer);
 			if types.len() < 2
 				|| types.iter().any(|member| member.kind().is_none())
 				|| !types
 					.iter()
 					.map(Type::kind)
 					.is_sorted_by(|left, right| left < right)
+				|| types.iter().any(is_lone) && !matches!(&types[..], [_, Type::None])
 			{
 				self.report(Rule::ValidUnion, format!("invalid union {value_type}"));
 			}
@@ -442,6 +444,12 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 				self.report(Rule::ValidArray, format!("invalid array item type {item}"));
 			}
 			self.part(Rule::ValidArray, item);
+		}
+		if let Type::Cell(contents) = value_type {
+			if !contents.value_type.has_values() {
+				self.report(Rule::ValidRecord, format!("invalid cell {value_type}"));
+			}
+			self.part(Rule::ValidRecord, &contents.value_type);
 		}
 		if let Type::Record(fields) = value_type {
 			// A tuple names its fields by their positions, an object by distinct identifiers.
@@ -883,8 +891,10 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 		let place = &*resolved;
 		let mut path = place.path.iter();
 		let mut readonly = false;
+		let mut is_shared = false;
 		place.resolve(self.function, |record, step| {
 			path.next();
+			is_shared |= matches!(record.value_type, Type::Cell(_));
 			if !matches!(step, PathStep::Index(_)) {
 				return;
 			}
@@ -903,6 +913,7 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 		if place.local.index() < self.function.parameter_count
 			&& let Some(local) = self.function.locals.get(place.local.index())
 			&& local.ownership == Ownership::Borrowed
+			&& !is_shared
 		{
 			self.report(
 				Rule::ReadOnlyParameterFields,

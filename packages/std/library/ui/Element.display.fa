@@ -181,7 +181,7 @@ export namespace = {
 		watch {
 			place(display, (_display, element, _next) => show(element), (_display, _element) => {})
 		}
-		await @displayPark()
+		await @taskPark(@taskTicket())
 	}
 }
 

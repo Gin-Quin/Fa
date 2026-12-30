@@ -177,7 +177,8 @@ impl Validator<'_, '_> {
 		use Builtin::*;
 		let position = Type::Integer(Range::INT53);
 		let (expected, result) = match method {
-			TaskYield | TaskPark | TaskTurn => (None, Type::Void),
+			TaskYield | TaskTurn => (None, Type::Void),
+			TaskTicket => (None, position),
 			TaskIsClosing => (None, Type::Boolean),
 			TaskIsCancelled => (Some("a task"), Type::Boolean),
 			TaskWait | TaskBegin | TaskCancel | TaskResult => (Some("a task"), Type::Void),
@@ -197,7 +198,7 @@ impl Validator<'_, '_> {
 		};
 		let given = self.operand(argument)?;
 		let fits = match (method, &given, argument) {
-			(Sleep, _, _) => integer(&given),
+			(Sleep | TaskPark | TaskWake, _, _) => integer(&given),
 			(TaskFirst | TaskFirstFailed, Type::Array(item, _), Operand::Place(_)) => {
 				!given.is_pool() && matches!(**item, Type::Task(_))
 			}

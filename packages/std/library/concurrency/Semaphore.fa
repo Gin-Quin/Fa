@@ -1,0 +1,88 @@
+use { Permit } = std.concurrency
+
+---
+Lets a limited number of tasks through. The others wait, and each permit that comes back goes to
+the first of them.
+---
+export type = @Cell {
+	-- How many permits the tasks have. Those that nobody took first count in advance.
+	#taken = 0
+	-- The tickets of the tasks that wait.
+	#waiting: Array<Integer> = []
+	-- Those of the tasks that have a permit since, and that have not run yet.
+	#called: Array<Integer> = []
+
+	-- Waits until fewer permits than `limit` are taken.
+	async function acquire = (self, limit: Integer): Permit => {
+		let ticket = @taskTicket()
+		-- It gives the place back if this task is cancelled, even while it waits.
+		let permit = Permit { semaphore = self, ticket }
+		if not self.tryAcquire(limit) {
+			self.#join(ticket)
+			await @taskPark(ticket)
+			self.#arrive(ticket)
+		}
+		permit
+	}
+
+	-- How many tasks have a permit and have not run yet.
+	function countCalled = (self): Integer<min = 0> => {
+		use state = @contents(self)
+		state.#called.length
+	}
+
+	-- Takes a permit if there is one now.
+	function tryAcquire = (self, limit: Integer): Boolean => {
+		mutable use state = @contents(self)
+		let isFree = state.#taken < limit
+		if isFree { state.#taken += 1 }
+		isFree
+	}
+
+	function release = (self) => {
+		mutable use state = @contents(self)
+		if state.#waiting.length > 0 {
+			let ticket = state.#waiting.take(0)
+			state.#called.push(ticket)
+			@taskWake(ticket)
+		} else {
+			state.#taken -= 1
+		}
+	}
+
+	-- Gives a permit to every task that waits, above the limit.
+	function admitAll = (self) => {
+		mutable use state = @contents(self)
+		for ticket in state.#waiting {
+			state.#called.push(ticket)
+			@taskWake(ticket)
+		}
+		state.#taken += state.#waiting.length
+		state.#waiting.clear()
+	}
+
+	-- A task gives back its permit, or its place among those that wait.
+	function leave = (self, ticket: Integer) => {
+		mutable use state = @contents(self)
+		let position = state.#waiting.indexOf(ticket) ?? -1
+		if 0 <= position < state.#waiting.length {
+			state.#waiting.delete(position)
+		} else {
+			self.#arrive(ticket)
+			self.release()
+		}
+	}
+
+	function #arrive = (self, ticket: Integer) => {
+		mutable use state = @contents(self)
+		let position = state.#called.indexOf(ticket) ?? -1
+		if 0 <= position < state.#called.length {
+			state.#called.delete(position)
+		}
+	}
+
+	function #join = (self, ticket: Integer) => {
+		mutable use state = @contents(self)
+		state.#waiting.push(ticket)
+	}
+}

@@ -6,6 +6,6 @@ entry main
 
 async function main(): Void {
 	call console.log("waits")
-	call task.park()
+	call task.park(0)
 	call console.log("unreachable")
 }

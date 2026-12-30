@@ -1,0 +1,28 @@
+-- A call receives the shared value that the name had, even when a later argument replaces it.
+use { AtomicInteger, Mutex } = std.concurrency
+type Holder = { count: AtomicInteger }
+mutable shared = AtomicInteger { value = 1 }
+mutable holder = Holder { count = AtomicInteger { value = 1 } }
+function swap = (): Integer mutates shared, holder.count => {
+	shared = AtomicInteger { value = 2 }
+	holder.count = AtomicInteger { value = 2 }
+	0
+}
+function get = (count: AtomicInteger, more: Integer): Integer => count.add(more)
+console.log(get(shared, swap()), get(shared, 0), get(holder.count, swap()), shared.load())
+console.log(shared.add(swap()), shared.load(), holder.count.add(5), holder.count.load())
+function run = (count: AtomicInteger, act: () => Void) => {
+	act()
+	count.increment()
+	console.log(count.load())
+}
+let first = shared
+run(first, () => { shared = AtomicInteger { value = 40 } })
+let second = holder.count
+run(second, () => { holder.count = AtomicInteger { value = 50 } })
+console.log(shared.load(), holder.count.load())
+-- prints: 1 2 2 2
+-- prints: 2 2 7 7
+-- prints: 3
+-- prints: 8
+-- prints: 40 50

@@ -136,7 +136,9 @@ impl Spot {
 			let selected = step.resolve(ty).filter(|_| self.is_exact);
 			let part = match step {
 				PathStep::Position(position) => Some(Step::Field(*position)),
-				PathStep::Index(_) | PathStep::Byte(_) | PathStep::View(_) => Some(Step::Content),
+				PathStep::Index(_) | PathStep::Byte(_) | PathStep::View(_) | PathStep::Contents => {
+					Some(Step::Content)
+				}
 				PathStep::AsArray | PathStep::AsSet | PathStep::AsMap => None,
 				PathStep::Shared { .. } => {
 					self.is_exact = false;

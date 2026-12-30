@@ -18,8 +18,8 @@ enum Called<'a> {
 	/// A place whose function is not known here, so it can wait.
 	Value(&'a Local),
 	Timer,
-	/// What the platform gives later.
-	Platform,
+	/// What the platform or another task gives later.
+	Other,
 }
 
 /// The list of errors is empty when the source of one is in a program that this build did not read.
@@ -31,8 +31,8 @@ pub(crate) fn check(
 	let place = match target {
 		// A page runs no test.
 		Target::Web if program.tests.is_empty() => "a page",
-		// Bun can keep the thread for a timer, but not for the network.
-		Target::Bun if program.functions.iter().any(|f| waits_for_platform(f)) => "Bun",
+		// Bun can keep the thread for a timer, but not for the network or another task.
+		Target::Bun if program.functions.iter().any(|f| waits_for_other(f)) => "Bun",
 		_ => return Ok(()),
 	};
 	let ids = || (0..).map(FunctionId).zip(&program.functions);
@@ -72,8 +72,13 @@ pub(crate) fn check(
 	}
 }
 
-fn waits_for_platform(function: &Function) -> bool {
-	function.is_async && function.platform().is_some()
+fn waits_for_other(function: &Function) -> bool {
+	let parks = |statement: &Statement| {
+		let call = statement.call();
+		call.is_some_and(|call| call.callee == Callee::Builtin(Builtin::TaskPark))
+	};
+	let is_platform = function.is_async && function.platform().is_some();
+	is_platform || function.body.all_statements().any(parks)
 }
 
 fn blocks(statement: &Statement) -> bool {
@@ -127,8 +132,8 @@ impl<'a> Calls<'a> {
 		let mut callers = vec![Vec::new(); functions.len()];
 		let mut pending = VecDeque::new();
 		for (id, function) in (0..).map(FunctionId).zip(functions) {
-			if waits_for_platform(function) {
-				waits[id.index()] = Some(Called::Platform);
+			if waits_for_other(function) {
+				waits[id.index()] = Some(Called::Other);
 				pending.push_back(id);
 			}
 			let statements = function.body.all_statements().filter(|s| !blocks(s));
@@ -281,7 +286,7 @@ fn way<'a>(
 				names.push("sleep");
 				return Some(names);
 			}
-			Called::Platform => return Some(names),
+			Called::Other => return Some(names),
 		};
 		names.extend((!name.starts_with('%')).then(|| written(name)));
 	}

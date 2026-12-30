@@ -502,9 +502,11 @@ impl<'tree> Checker<'tree> {
 		source: usize,
 		mutable: bool,
 	) -> Option<(Statement, Effects)> {
-		let result = self
-			.reference_value(body, source)
-			.and_then(|value| self.borrow_place(body, Some(name), annotation, value, mutable));
+		let result = match self.opened(source) {
+			Some(cell) => self.open_cell(body, name, cell, mutable),
+			None => (self.reference_value(body, source))
+				.and_then(|value| self.borrow_place(body, Some(name), annotation, value, mutable)),
+		};
 		if result.is_none() && body.in_innermost_scope(self.text(name)).is_none() {
 			let _ = self.declare(body, name, LocalKind::Let, None);
 		}
@@ -1074,6 +1076,7 @@ impl<'tree> Checker<'tree> {
 					| Type::BooleanLiteral(_)
 					| Type::Enumeration(_)
 					| Type::Fields(_)
+					| Type::Cell(_)
 					| Type::None
 			)
 			|| matches!(

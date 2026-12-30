@@ -1,0 +1,79 @@
+-- Shared values inside trees, arrays, maps, optional fields and other shared values.
+use { AtomicInteger, Channel, Mutex } = std.concurrency
+
+type Node = {
+	name: String
+	children: Mutex<Array<Node>> = { value = [] }
+	next: Channel<Node>? = none
+}
+type Settings = { mutex: Mutex<Integer>, name: String }
+
+async function add = (node: Node, name: String) => {
+	await node.children.lock((guard) => { guard.value.push(Node { name }) })
+}
+
+async function names = (node: Node): String => {
+	mutable text = node.name
+	let children = await node.children.lock((guard) => copy guard.value)
+	for child in children { text += " " + await names(child) }
+	"({text})"
+}
+
+async function sizeOf = <T>(list: Mutex<Array<T>>): Integer =>
+	await list.lock((guard) => guard.value.length)
+
+function find = (channels: Array<Channel<Integer>>, index: Integer): Channel<Integer>? =>
+	channels.get(index)
+
+async function main = () => {
+	let tree = Node { name = "tree", next = Channel<Node> {} }
+	await add(tree, "left")
+	await add(tree, "right")
+	console.log(await names(tree), await sizeOf(tree.children))
+	console.log(tree.next?.trySend({ name = "after" }))
+	console.log((await tree.next?.receive())?.name)
+
+	let channels = [Channel<Integer> {}, Channel<Integer> { capacity = 1 }]
+	let found = find(channels, 1)
+	if found is not none { console.log(found.trySend(3), found.trySend(4)) }
+	for channel in channels { console.log(channel.tryReceive()) }
+	console.log(find(channels, 2) is none)
+
+	mutable settings = Settings { mutex = Mutex { value = 1 }, name = "first" }
+	let other = copy settings
+	settings.name = "second"
+	await settings.mutex.lock((guard) => { guard.value += 1 })
+	console.log(await other.mutex.lock((guard) => guard.value), other.name)
+	settings.mutex = Mutex { value = 10 }
+	console.log(await other.mutex.lock((guard) => guard.value))
+	console.log(await settings.mutex.lock((guard) => guard.value))
+
+	let counters: Map<String, AtomicInteger> = [("a", AtomicInteger {}), ("b", AtomicInteger {})]
+	for word in ["a", "b", "a"] {
+		let counter = counters.get(word)
+		if counter is not none { counter.increment() }
+	}
+	for (word, counter) in counters { console.log(word, counter.load()) }
+
+	let ways = Mutex<Map<String, Integer>> { value = [] }
+	await ways.lock((guard) => { guard.value["a"] = 1 })
+	let twice = [ways, ways]
+	for way in twice {
+		await way.lock((guard) => { guard.value["size {guard.value.size}"] = guard.value.size })
+	}
+	await ways.lock((guard) => { console.log(guard.value) })
+}
+await main()
+-- prints: (tree (left) (right)) 2
+-- prints: true
+-- prints: after
+-- prints: true false
+-- prints: none
+-- prints: 3
+-- prints: true
+-- prints: 2 first
+-- prints: 2
+-- prints: 10
+-- prints: a 2
+-- prints: b 1
+-- prints: [("a", 1), ("size 1", 1), ("size 2", 2)]

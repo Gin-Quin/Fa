@@ -1,0 +1,36 @@
+-- A cancelled task takes no value, and sends none.
+use { Channel } = std.concurrency
+
+async function receives = (channel: Channel<Integer>, name: String) => {
+	console.log(name, await channel.receive())
+}
+
+async function sends = (channel: Channel<Integer>, value: Integer) => {
+	await channel.send(value) catch _error => return
+	console.log("sent", value)
+}
+
+async function main = () => {
+	let channel = Channel<Integer> { capacity = 1 }
+	let first = start receives(channel, "first")
+	let second = start receives(channel, "second")
+	await Task.yield()
+	console.log(channel.trySend(1))
+	first.cancel()
+	await second
+	console.log(channel.tryReceive(), channel.trySend(2), channel.trySend(3))
+	let sending = start sends(channel, 4)
+	let other = start sends(channel, 5)
+	await Task.yield()
+	sending.cancel()
+	console.log(channel.tryReceive())
+	await other
+	console.log(channel.tryReceive(), channel.tryReceive())
+}
+await main()
+-- prints: true
+-- prints: second 1
+-- prints: none true false
+-- prints: 2
+-- prints: sent 5
+-- prints: 5 none

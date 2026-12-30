@@ -243,6 +243,7 @@ impl Shapes<'_> {
 			}
 			Type::Subscription => fa_ir::Type::Observer,
 			Type::Pointer(_) => fa_ir::Type::Pointer,
+			Type::Cell(object) => fa_ir::Type::cell(self.value_type(Type::Object(object))),
 			Type::Array(id) => {
 				let item = match self.types.item_type(id) {
 					Type::Never => self.empty.clone(),

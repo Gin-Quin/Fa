@@ -81,6 +81,8 @@ pub struct FunctionEntry<'tree> {
 	pub(crate) warnings: Vec<Diagnostic>,
 	/// Whether a rule for its calls depends on the bodies of the whole program.
 	pub(crate) needs_program: bool,
+	/// See [`Function::asked_at`].
+	asked_at: Option<SourceSpan>,
 }
 
 impl<'tree> FunctionEntry<'tree> {
@@ -106,6 +108,7 @@ impl<'tree> FunctionEntry<'tree> {
 			declared_contract: 0,
 			warnings: Vec::new(),
 			needs_program: false,
+			asked_at: None,
 		}
 	}
 
@@ -386,6 +389,7 @@ impl<'tree> Checker<'tree> {
 		let file = self.modules.declaring_file().filter(|_| !specialized);
 		let home = Home::new(owner, self.modules.current);
 		self.names.add_function(home, text, self.functions.len());
+		let is_library = self.modules.is_library(self.modules.file());
 		self.functions.push(FunctionEntry {
 			name: text,
 			identity,
@@ -405,6 +409,7 @@ impl<'tree> Checker<'tree> {
 			declared_contract: 0,
 			warnings: Vec::new(),
 			needs_program: false,
+			asked_at: self.generics.asked_at.filter(|_| is_library),
 		});
 	}
 
@@ -832,6 +837,8 @@ impl<'tree> Checker<'tree> {
 			return;
 		}
 		entry.infer(ResultState::Pending, ResultState::Pending);
+		let entry = &self.functions[function];
+		let asked_at = std::mem::replace(&mut self.generics.asked_at, entry.asked_at);
 		let holder = self.holder.replace(function);
 		self.in_function(function, |checker| {
 			checker.once(Some(function), |checker| {
@@ -839,6 +846,7 @@ impl<'tree> Checker<'tree> {
 			});
 		});
 		self.holder = holder;
+		self.generics.asked_at = asked_at;
 	}
 
 	/// What the callers need to know from the body, if it has a portable form.
@@ -920,6 +928,7 @@ impl<'tree> Checker<'tree> {
 			result: known(entry.result),
 			body: checked_body(signature.start.clone(), Block::default())?,
 			outside: None,
+			asked_at: None,
 		};
 		recalled.body.errors = known(entry.errors);
 		let recalled = self.with_entry_defaults(recalled, &defaults);
@@ -1020,6 +1029,7 @@ impl<'tree> Checker<'tree> {
 				result,
 				body,
 				outside: None,
+				asked_at: self.functions[function].asked_at,
 			};
 			Some(self.with_entry_defaults(function, &defaults))
 		});
@@ -1209,9 +1219,14 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let span = self.span(index);
 		if let View::Name(name) = syntax::view(self.tree, callee)
-			&& syntax::RENDERERS.contains(&self.text(name))
+			&& let name = self.text(name)
 		{
-			return self.renderer_call(body, self.text(name), arguments, span);
+			if syntax::RENDERERS.contains(&name) {
+				return self.renderer_call(body, name, arguments, span);
+			}
+			if syntax::TICKETS.contains(&name) {
+				return self.ticket_call(body, name, arguments, span);
+			}
 		}
 		if self.callback_at(body, callee).is_some() {
 			return self.call_callback_instance(body, callee, arguments, wants, span);

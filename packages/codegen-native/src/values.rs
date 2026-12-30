@@ -26,6 +26,10 @@ impl Body<'_, '_> {
 					let place = self.writer.offset(&start, field_offset(fields, index));
 					self.store_operand(operand, &fields[index].value_type, &place)
 				}),
+				Type::Cell(contents) => {
+					let place = self.writer.create_cell(&contents.value_type, &start)?;
+					self.store_operand(&operands[0], &contents.value_type, &place)
+				}
 				Type::Tagged(member) => (operands.iter().zip(member.data()))
 					.try_for_each(|(operand, data)| self.store_operand(operand, data, &start)),
 				Type::Array(..) => self.create_array(record.value_type, operands, &start),

@@ -195,7 +195,11 @@ impl<'tree> Checker<'tree> {
 								deferred.push((pattern, expr));
 							}
 						}
-						state.infer_callbacks(self, template, body, deferred)?;
+						// A function without a result fits only where the call gives its result as it is.
+						let result = signature.result_type;
+						let needs_value = result
+							.is_some_and(|node| syntax::identifier(self.tree, node).is_none());
+						state.infer_callbacks(self, template, body, deferred, needs_value)?;
 					}
 					Usage::Partial(body, arguments, wants) => {
 						let mut bound = Vec::new();
@@ -300,11 +304,17 @@ impl<'tree> Checker<'tree> {
 		let nested = std::mem::replace(&mut self.generics.probing, true);
 		let loops = std::mem::take(&mut self.loops);
 		self.loops.rehearsing = Some(Rehearsal::Loop);
-		self.generics.refusal = None;
-		let ty = check(self).map(|value| value.value_type());
 		let argument = self.span(node);
 		let is_there = |span: SourceSpan| argument.start <= span.start && span.end <= argument.end;
+		// The first error of the outermost argument explains why it has no type. Another probe of
+		// the same code replaces its error.
+		let before = self.generics.refusal.take();
+		let before = before.filter(|(_, _, span)| nested && !is_there(*span));
+		let ty = check(self).map(|value| value.value_type());
 		(self.generics.refusal).take_if(|(_, _, span)| ty.is_some() || !is_there(*span));
+		if before.is_some() {
+			self.generics.refusal = before;
+		}
 		self.loops = loops;
 		self.generics.probing = nested;
 		if nested {
@@ -365,6 +375,7 @@ impl Inference<'_> {
 		template: Template<'tree>,
 		body: &Body<'tree>,
 		mut pending: Vec<(usize, usize)>,
+		needs_value: bool,
 	) -> Option<()> {
 		pending.retain(|&(pattern, _)| self.callback_can_infer(checker, pattern));
 		while !pending.is_empty() {
@@ -382,6 +393,8 @@ impl Inference<'_> {
 					let usage = CallbackUse {
 						owned: &owned,
 						is_async: signature.is_async,
+						is_probe: true,
+						needs_value,
 						..CallbackUse::borrowing(parameters, None)
 					};
 					checker.callback(&mut body.clone(), None, expr, usage)
@@ -545,7 +558,7 @@ impl Inference<'_> {
 			match syntax::view(checker.tree, pattern) {
 				View::Name(name) => return self.record(checker, name, ty, span),
 				View::Optional(inner) => return self.match_optional(checker, inner, ty, span),
-				View::Object(members) if let Type::Object(object) = ty => {
+				View::Object(members) if let Type::Object(object) | Type::Cell(object) = ty => {
 					for &node in members {
 						if let Member::Field {
 							name,

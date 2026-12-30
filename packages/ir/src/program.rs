@@ -549,6 +549,8 @@ pub enum Type {
 	Bytes,
 	/// An object, or a tuple when the fields are named by their positions: see [`is_tuple`].
 	Record(Arc<[Field]>),
+	/// A handle on contents that all its copies share. The field, `contents`, has their type.
+	Cell(Arc<Field>),
 	Array(Box<Type>, ArrayStorage),
 	Set(Box<Type>),
 	/// A map item is a pair of its key and its value.
@@ -593,6 +595,7 @@ pub enum Kind<'a> {
 	Source,
 	Pointer,
 	Selection,
+	Cell,
 	Object,
 	Tagged(&'a str),
 	None,
@@ -660,6 +663,10 @@ impl Type {
 		Self::Array(Box::new(item), ArrayStorage::Dynamic)
 	}
 
+	pub fn cell(contents: Type) -> Self {
+		Self::Cell(Field::new("contents", contents).into())
+	}
+
 	pub fn is_pool(&self) -> bool {
 		matches!(self.unfold(), Self::Array(_, ArrayStorage::Pool))
 	}
@@ -688,6 +695,7 @@ impl Type {
 			Type::Source => Kind::Source,
 			Type::Pointer => Kind::Pointer,
 			Type::Selection(_) => Kind::Selection,
+			Type::Cell(_) => Kind::Cell,
 			Type::Record(fields) if is_tuple(field_names(fields)) => Kind::Tuple,
 			Type::Record(_) => Kind::Object,
 			Type::Tagged(member) => Kind::Tagged(&member.tag),
@@ -861,6 +869,19 @@ impl Type {
 		records.next().is_none().then_some(first)
 	}
 
+	/// The shape of a cell: one field for its contents.
+	pub fn contents(&self) -> Option<Record<'_>> {
+		let value_type = self.alternative(Kind::Cell)?;
+		let Type::Cell(contents) = value_type else {
+			return None;
+		};
+		Some(Record {
+			value_type,
+			fields: std::slice::from_ref(contents),
+			offset: 0,
+		})
+	}
+
 	pub fn tagged(&self, tag: &str) -> Option<Record<'_>> {
 		self.records()
 			.find(|record| record.kind() == Kind::Tagged(tag))
@@ -929,12 +950,13 @@ impl Type {
 		})
 	}
 
-	/// A number, a text, a Boolean, a member of an enumeration, `none` or a choice between these:
-	/// no part of such a value is a place.
+	/// A number, a text, a Boolean, a member of an enumeration, a cell, `none` or a choice between
+	/// these: a copy of such a value stands for it everywhere.
 	pub fn is_scalar(&self) -> bool {
-		self.alternatives()
-			.iter()
-			.all(|ty| ty.is_immediate() || matches!(ty, Type::BigInt | Type::String | Type::None))
+		self.alternatives().iter().all(|ty| {
+			ty.is_immediate()
+				|| matches!(ty, Type::BigInt | Type::String | Type::None | Type::Cell(_))
+		})
 	}
 
 	/// Whether a call receives the value itself: a number of fixed size, a Boolean or an
@@ -1004,6 +1026,7 @@ impl Type {
 					| Type::Task(_)
 					| Type::Observer
 					| Type::Source
+					| Type::Cell(_)
 					| Type::Selection(_),
 					_,
 				) if equality => false,
@@ -1075,7 +1098,8 @@ impl Type {
 			}
 			(Type::Array(left, _), Type::Array(right, _)) => accepts(left, right),
 			(Type::Array(..), _) | (_, Type::Array(..)) => false,
-			(Type::Map(_) | Type::Set(_), _) | (_, Type::Map(_) | Type::Set(_)) => self == other,
+			(Type::Map(_) | Type::Set(_) | Type::Cell(_), _)
+			| (_, Type::Map(_) | Type::Set(_) | Type::Cell(_)) => self == other,
 			(Type::Integer(_), Type::Integer(_) | Type::Enumeration(_))
 			| (Type::Enumeration(_), Type::Integer(_)) => true,
 			(left, right)
@@ -1200,6 +1224,8 @@ pub enum PathStep {
 	AsArray,
 	AsSet,
 	AsMap,
+	/// From the handle of a cell to what it holds.
+	Contents,
 	Index(Operand),
 	/// A borrowed half-open range. Both bounds are saved at the borrow.
 	View(Box<[Operand; 2]>),
@@ -1260,6 +1286,10 @@ impl PathStep {
 					sequence,
 				))
 			}
+			Self::Contents => {
+				let cell = current.contents()?;
+				Some((cell, &cell.fields[0].value_type))
+			}
 			Self::Index(_) => current.sequence().or_else(|| current.bytes()),
 			Self::Byte(_) => current.bytes(),
 		}
@@ -1291,7 +1321,8 @@ impl Place {
 			| PathStep::Shared { .. }
 			| PathStep::AsArray
 			| PathStep::AsSet
-			| PathStep::AsMap => &[],
+			| PathStep::AsMap
+			| PathStep::Contents => &[],
 		})
 	}
 
@@ -1580,7 +1611,10 @@ impl Value {
 	pub fn constructor<'a>(&self, target: &'a Type) -> Option<(Record<'a>, &[Operand])> {
 		match self {
 			Value::Array(items) => Some((target.sequence()?.0, items)),
-			Value::Record(fields) => Some((target.record()?, &fields.values)),
+			Value::Record(fields) => Some((
+				target.record().or_else(|| target.contents())?,
+				&fields.values,
+			)),
 			Value::Tag(tag, data) => Some((target.tagged(tag)?, data.as_slice())),
 			_ => None,
 		}
@@ -1899,8 +1933,12 @@ pub enum Builtin {
 	TaskBegin,
 	/// Let the other tasks that are ready run.
 	TaskYield,
-	/// Wait until a cancellation.
+	/// A new ticket, for one wait of the current task.
+	TaskTicket,
+	/// Wait for `TaskWake` with this ticket, or for a cancellation.
 	TaskPark,
+	/// Make ready the task that waits with this ticket, if there is one.
+	TaskWake,
 	/// Do it only when this turn has lasted too long.
 	TaskTurn,
 	/// Whether the values of the modules are being destroyed.

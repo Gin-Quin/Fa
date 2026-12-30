@@ -32,7 +32,7 @@ impl Layout {
 			Type::Float64 | Type::Percentage => Self::scalar(Machine::Double),
 			Type::Boolean => Self::scalar(BOOLEAN),
 			Type::Pointer => Self::scalar(Machine::Pointer),
-			Type::String | Type::BigInt | Type::Task(_) | Type::Observer => Self {
+			Type::String | Type::BigInt | Type::Task(_) | Type::Observer | Type::Cell(_) => Self {
 				managed: true,
 				..Self::scalar(Machine::Pointer)
 			},
@@ -215,6 +215,7 @@ pub fn nullable(alternatives: &[Type]) -> Option<&Type> {
 			| Type::Recursive(_)
 			| Type::Task(_)
 			| Type::Observer
+			| Type::Cell(_)
 	);
 	is_address.then_some(present)
 }

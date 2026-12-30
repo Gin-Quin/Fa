@@ -4,7 +4,7 @@
 use fa_codebase_parser::Entry;
 use fa_parser::{Name, SourceSpan};
 
-use super::{Binding, Modules, Symbol, Unavailable};
+use super::{Binding, Modules, Symbol};
 use crate::check::Checker;
 use crate::checked::FunctionId;
 use crate::codes;
@@ -40,7 +40,7 @@ impl Modules<'_> {
 
 	fn namespace(&self, symbol: Symbol) -> bool {
 		match symbol {
-			Symbol::Refused | Symbol::Local(_) | Symbol::Unavailable(_) | Symbol::Sleep => false,
+			Symbol::Refused | Symbol::Local(_) | Symbol::OnPage(_) | Symbol::Sleep => false,
 			Symbol::Folder(_) | Symbol::Standard | Symbol::Time => true,
 			Symbol::Declaration(name) => self.namespaces.contains_key(&name),
 		}
@@ -68,7 +68,7 @@ impl Modules<'_> {
 
 	fn member(&self, symbol: Symbol, name: &str) -> Option<Symbol> {
 		match symbol {
-			Symbol::Refused | Symbol::Local(_) | Symbol::Unavailable(_) | Symbol::Sleep => None,
+			Symbol::Refused | Symbol::Local(_) | Symbol::OnPage(_) | Symbol::Sleep => None,
 			Symbol::Time if name == "sleep" => Some(Symbol::Sleep),
 			Symbol::Time => {
 				let library = self.codebase.standard()?;
@@ -83,19 +83,8 @@ impl Modules<'_> {
 				self.entry_symbol(Entry::File(self.codebase.settings(file)?))
 			}
 			Symbol::Standard => {
-				let written = self.codebase.standard();
-				let written = written.and_then(|library| self.codebase.member(library, name));
-				if let Some(entry) = written {
-					return self.entry_symbol(entry);
-				}
-				let feature = match name {
-					"c" => "`std.c`",
-					"concurrency" => "`std.concurrency`",
-					_ => return None,
-				};
-				Some(Symbol::Unavailable(Unavailable::Later(syntax::later(
-					feature, 7,
-				))))
+				let library = self.codebase.standard()?;
+				self.entry_symbol(self.codebase.member(library, name)?)
 			}
 			Symbol::Folder(folder) => self.entry_symbol(self.codebase.member(folder, name)?),
 			Symbol::Declaration(namespace) => {
@@ -208,26 +197,21 @@ impl<'tree> Checker<'tree> {
 		true
 	}
 
-	fn unavailable(&mut self, feature: Unavailable, span: SourceSpan) {
-		match feature {
-			Unavailable::Later(feature) => self.later(feature, span),
-			Unavailable::OnPage(file) => {
-				let module = &self.modules.codebase.files[file].module;
-				let message = format!(
-					"A page has no `std.{}`: use another target",
-					module.replace('/', ".")
-				);
-				self.error(codes::UNAVAILABLE_ON_PAGE, message, span);
-			}
-		}
+	fn unavailable(&mut self, file: usize, span: SourceSpan) {
+		let module = &self.modules.codebase.files[file].module;
+		let message = format!(
+			"A page has no `std.{}`: use another target",
+			module.replace('/', ".")
+		);
+		self.error(codes::UNAVAILABLE_ON_PAGE, message, span);
 	}
 
-	fn refuse_path(&mut self, feature: Unavailable, operands: &[usize], len: usize) {
+	fn refuse_path(&mut self, file: usize, operands: &[usize], len: usize) {
 		let span = SourceSpan::new(
 			self.span(operands[0]).start,
 			self.span(operands[len - 1]).end,
 		);
-		self.unavailable(feature, span);
+		self.unavailable(file, span);
 	}
 
 	/// The outer option distinguishes a diagnostic from an ordinary local access.
@@ -272,8 +256,8 @@ impl<'tree> Checker<'tree> {
 		let Some((symbol, len)) = path else {
 			return Some(None);
 		};
-		if let Symbol::Unavailable(feature) = symbol {
-			self.refuse_path(feature, operands, len);
+		if let Symbol::OnPage(file) = symbol {
+			self.refuse_path(file, operands, len);
 			return None;
 		}
 		if symbol == Symbol::Refused {
@@ -361,7 +345,7 @@ impl<'tree> Checker<'tree> {
 				| Symbol::Standard
 				| Symbol::Time
 				| Symbol::Sleep
-				| Symbol::Unavailable(_),
+				| Symbol::OnPage(_),
 				_,
 			)) => None,
 			_ => Some(None),
@@ -470,15 +454,14 @@ impl<'tree> Checker<'tree> {
 			_ => return false,
 		};
 		let symbol = match self.path(body, operands, Some(index)) {
-			Ok(Some((
-				Symbol::Standard | Symbol::Time | Symbol::Sleep | Symbol::Unavailable(_),
-				_,
-			))) if pass == AliasPass::Declarations => {
+			Ok(Some((Symbol::Standard | Symbol::Time | Symbol::Sleep | Symbol::OnPage(_), _)))
+				if pass == AliasPass::Declarations =>
+			{
 				return false;
 			}
-			Ok(Some((symbol @ (Symbol::Unavailable(_) | Symbol::Refused), len))) => {
-				if let Symbol::Unavailable(feature) = symbol {
-					self.refuse_path(feature, operands, len);
+			Ok(Some((symbol @ (Symbol::OnPage(_) | Symbol::Refused), len))) => {
+				if let Symbol::OnPage(file) = symbol {
+					self.refuse_path(file, operands, len);
 				}
 				self.refused_alias(alias);
 				self.modules.resolved_aliases.insert(index);
@@ -613,14 +596,14 @@ impl<'tree> Checker<'tree> {
 				}
 			};
 			if !report
-				&& (matches!(member, Symbol::Unavailable(_) | Symbol::Refused)
+				&& (matches!(member, Symbol::OnPage(_) | Symbol::Refused)
 					|| field.default.is_some())
 			{
 				return false;
 			}
-			if matches!(member, Symbol::Unavailable(_) | Symbol::Refused) {
-				if let Symbol::Unavailable(feature) = member {
-					self.unavailable(feature, field.name.span());
+			if matches!(member, Symbol::OnPage(_) | Symbol::Refused) {
+				if let Symbol::OnPage(file) = member {
+					self.unavailable(file, field.name.span());
 				}
 				let alias = field
 					.nested

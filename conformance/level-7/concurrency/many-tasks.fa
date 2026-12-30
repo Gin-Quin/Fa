@@ -1,0 +1,40 @@
+-- Many tasks count through the three shared types.
+use { AtomicInteger, Channel, Mutex } = std.concurrency
+
+async function work = (
+	jobs: Channel<Integer>
+	results: Channel<Integer>
+	total: Mutex<Integer>
+	left: AtomicInteger
+) => {
+	while let job = await jobs.receive() {
+		await total.lock((guard) => {
+			let before = guard.value
+			await Task.yield()
+			guard.value = before + job
+		})
+		await results.send(job * 2) catch _error => return
+	}
+	if left.decrement() == 0 { results.close() }
+}
+
+async function main = () => {
+	let jobs = Channel<Integer> { capacity = 3 }
+	let results = Channel<Integer> { capacity = 2 }
+	let total = Mutex<Integer> { value = 0 }
+	let left = AtomicInteger { value = 7 }
+	for _worker in 0..7 { start work(jobs, results, total, left) }
+	start do {
+		for job in 0..500 { await jobs.send(job) catch _error => return }
+		jobs.close()
+	}
+	mutable sum = 0
+	mutable count = 0
+	while let result = await results.receive() {
+		sum += result
+		count += 1
+	}
+	console.log(count, sum, await total.lock((guard) => guard.value), left.load())
+}
+await main()
+-- prints: 500 249500 124750 0

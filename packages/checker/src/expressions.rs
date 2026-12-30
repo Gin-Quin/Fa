@@ -82,7 +82,7 @@ impl<'tree> Checker<'tree> {
 			Type::Object(_) if let Some(component) = self.types.component(value_type) => {
 				self.text(self.declared_types[component].name).to_owned()
 			}
-			Type::Object(object) => self.object_name(object),
+			Type::Object(object) | Type::Cell(object) => self.object_name(object),
 			Type::Table(id) => {
 				let name = id.kind;
 				match self.types.map_pair(id) {

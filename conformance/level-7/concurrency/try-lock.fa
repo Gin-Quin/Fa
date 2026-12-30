@@ -1,0 +1,36 @@
+-- `tryLock` does nothing when another task has the lock.
+use { Mutex } = std.concurrency
+use { sleep } = std.time
+
+async function slow = (mutex: Mutex<Integer>) => {
+	await mutex.lock((guard) => {
+		await sleep(1)
+		guard.value = 5
+	})
+}
+
+async function main = () => {
+	let mutex = Mutex<Integer> { value = 1 }
+	mutable seen = 0
+	let task = start slow(mutex)
+	await Task.yield()
+	console.log(await mutex.tryLock((guard) => { seen = guard.value }), seen)
+	await task
+	console.log(await mutex.tryLock((guard) => { seen = guard.value }), seen)
+	await mutex.lock((guard) => {
+		console.log(await mutex.tryLock((inner) => { inner.value = 9 }), guard.value)
+	})
+	console.log(
+		await mutex.tryLock((guard) => {
+			await sleep(1)
+			guard.value += 1
+			seen = guard.value
+		})
+		seen
+	)
+}
+await main()
+-- prints: false 0
+-- prints: true 5
+-- prints: false 5
+-- prints: true 6

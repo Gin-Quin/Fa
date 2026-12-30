@@ -63,7 +63,7 @@ async function outer(mut count: Int53, %count: Source): Void {
 	count = 2
 	call task.yield()
 	call console.log("outer goes on")
-	call task.park()
+	call task.park(1)
 }
 
 async function inner(): Void {
@@ -72,7 +72,7 @@ async function inner(): Void {
 	call console.log("inner starts")
 	call task.yield()
 	call console.log("inner goes on")
-	call task.park()
+	call task.park(0)
 }
 
 function close(name: String): Void {

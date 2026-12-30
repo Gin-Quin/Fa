@@ -665,7 +665,12 @@ impl<'tree> Checker<'tree> {
 				true => format!("`{}`", self.type_name(receiver_type)),
 				false => self.describe(receiver_type),
 			};
-			let message = format!("{owner} has no member `{text}`");
+			let message = match receiver_type {
+				Type::Cell(id) if Field::find(self.types.fields(id), text).is_some() => {
+					self.closed_contents(receiver_type)
+				}
+				_ => format!("{owner} has no member `{text}`"),
+			};
 			self.error(codes::UNKNOWN_MEMBER, message, name.span());
 			return None;
 		};

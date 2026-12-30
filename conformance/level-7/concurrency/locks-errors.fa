@@ -1,0 +1,21 @@
+-- What the function of a lock receives stays in the call.
+use { Channel, Mutex } = std.concurrency
+
+type Box = { value: Integer }
+
+async function main = () => {
+	let mutex = Mutex<Box> { value = { value = 1 } }
+	await mutex.lock((guard) => { guard = { value = { value = 2 } } }) -- error: EFF006
+	await mutex.lock((guard) => { guard.other = 1 })                   -- error: E-OBJ-5
+	let missing = await mutex.lock((guard) => guard.value.missing)     -- error: E-OBJ-5
+	let wrong: String = await mutex.lock((guard) => guard.value.value) -- error: E-TYPE-1
+	console.log(missing, wrong)
+	mutex.#turn.release()                         -- error: E-OBJ-4
+	let empty = Channel<Integer> { capacity = 0 } -- error: E-NUM-6
+	console.log(empty.tryReceive())
+	let channel = Channel<Integer> {}
+	await channel.send("text") -- error: E-TYPE-1
+	await channel.send(1)      -- error: E-ERR-3
+	channel.push(1)            -- error: E-OBJ-5
+}
+await main()

@@ -1,0 +1,103 @@
+use { ChannelClosed, Semaphore, Sending } = std.concurrency
+
+---
+A queue between tasks: each value goes to one receiver, in the order of the calls.
+---
+export type<Item> = @Cell {
+	-- How many values can wait for a receiver. Without it, there is no limit.
+	capacity: Integer<min = 1>? = none
+	-- The values of the queue, then those that wait for a place.
+	#items: Array<Item> = []
+	-- The tickets of the tasks whose value waits for a place.
+	#senders: Array<Integer> = []
+	-- A permit is a value of the queue.
+	#values = Semaphore {}
+	#isClosed = false
+
+	-- Waits while the channel is full.
+	async function send = (self, item: Item) throws ChannelClosed => {
+		if self.trySend(item) { return }
+		mutable use state = @contents(self)
+		if state.#isClosed { throw ChannelClosed.ChannelClosed }
+		let ticket = @taskTicket()
+		state.#items.push(copy item)
+		state.#senders.push(ticket)
+		let _sending = Sending { channel = self, ticket }
+		await @taskPark(ticket)
+		if self.#isRefused(ticket) { throw ChannelClosed.ChannelClosed }
+	}
+
+	-- Gives `false` at once when the channel is full or closed.
+	function trySend = (self, item: Item): Boolean => {
+		mutable use state = @contents(self)
+		let limit = state.capacity
+		let isFull = limit is not none and state.#items.length >= limit
+		if state.#isClosed or isFull { return false }
+		state.#items.push(copy item)
+		state.#values.release()
+		true
+	}
+
+	-- Waits for a value. Gives `none` once the channel is closed and empty.
+	async function receive = (self): Item? => {
+		use state = @contents(self)
+		let position = state.#values.countCalled()
+		if state.#values.tryAcquire(0) { return self.#take(position) }
+		if state.#isClosed and state.#items.length == 0 { return none }
+		mutable value = await state.#values.acquire(0)
+		value.spend()
+		self.#take(0)
+	}
+
+	-- Gives `none` at once when no value is ready.
+	function tryReceive = (self): Item? => {
+		use state = @contents(self)
+		let position = state.#values.countCalled()
+		if not state.#values.tryAcquire(0) { return none }
+		self.#take(position)
+	}
+
+	-- No value can be sent any more. Those of the queue can still be received.
+	function close = (self) => {
+		mutable use state = @contents(self)
+		if state.#isClosed { return }
+		state.#isClosed = true
+		for ticket in state.#senders {
+			state.#items.pop()
+			@taskWake(ticket)
+		}
+		if state.#items.length == 0 { state.#values.admitAll() }
+	}
+
+	-- The task of this ticket does not wait for a place any more.
+	function withdraw = (self, ticket: Integer) => {
+		mutable use state = @contents(self)
+		let position = state.#senders.indexOf(ticket) ?? -1
+		if not (0 <= position < state.#senders.length) { return }
+		let item = state.#items.length - state.#senders.length + position
+		state.#senders.delete(position)
+		if not state.#isClosed and 0 <= item < state.#items.length {
+			state.#items.delete(item)
+		}
+	}
+
+	-- Whether the channel was closed before the value of this ticket had a place.
+	function #isRefused = (self, ticket: Integer): Boolean => {
+		use state = @contents(self)
+		state.#senders.indexOf(ticket) is not none
+	}
+
+	-- The values before this position belong to tasks that have not run yet.
+	function #take = (self, position: Integer<min = 0>): Item? => {
+		mutable use state = @contents(self)
+		if position >= state.#items.length { return none }
+		let item = state.#items.take(position)
+		if state.#isClosed {
+			if state.#items.length == 0 { state.#values.admitAll() }
+		} else if state.#senders.length > 0 {
+			@taskWake(state.#senders.take(0))
+			state.#values.release()
+		}
+		item
+	}
+}

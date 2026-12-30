@@ -1,0 +1,23 @@
+-- A shared value has no place, no equality, no text and no other form.
+use { AtomicInteger, Mutex } = std.concurrency
+use { Json } = std.json
+
+type Own = @Cell { value: Integer }    -- error: META012
+type Either = Mutex<Integer> | Integer -- error: TY040
+
+let mutex = Mutex<Integer> { value = 1 }
+console.log(mutex)          -- error: E-STR-12
+console.log("{mutex}")      -- error: E-STR-12
+console.log(mutex == mutex) -- error: E-CMP-1
+console.log(mutex.value)    -- error: E-OBJ-5
+mutex.value = 3             -- error: E-DECL-3
+mutable other = Mutex<Integer> { value = 1 }
+other.value += 1                                   -- error: E-DECL-3
+use inside = @contents(mutex)                      -- error: META012
+let { value } = mutex                              -- error: E-DST-2
+let spread = { ...mutex }                          -- error: E-TYPE-1
+let tags: Set<AtomicInteger> = []                  -- error: CL020
+let tasks = Mutex<Task<Integer>?> { value = none } -- error: CONC021
+let empty = Mutex<Integer> {}                      -- error: E-OBJ-2
+let ticket = @taskTicket()                         -- error: META012
+console.log(Json.stringify(mutex))                 -- error: JSON001

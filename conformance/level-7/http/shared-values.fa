@@ -1,0 +1,35 @@
+-- The requests of a server share values: a handler can use them, and waits for its turn.
+use { AtomicInteger, Mutex } = std.concurrency
+use { Request, Response, Server } = std.http
+
+type Visits = { count: Integer, names: Array<String> }
+let visits = Mutex<Visits> { value = { count = 0, names = [] } }
+
+async function visit = (request: Request): Response => {
+	let name = request.parameters.get("name") ?? "nobody"
+	await visits.lock((guard) => {
+		await std.time.sleep(1)
+		guard.value.count += 1
+		guard.value.names.push(name)
+		Response.json(guard.value)
+	})
+}
+
+async function main = () => {
+	let hits = AtomicInteger {}
+	mutable server = Server {}
+	server.get("/visit/{{name}}", visit)
+	server.get("/hits", (_request) => Response.text("{hits.increment()}"))
+	let first = start server.handle(Request.asked("GET", "/visit/ada", [], Bytes.from([])))
+	let second = start server.handle(Request.asked("GET", "/visit/bob", [], Bytes.from([])))
+	let one = await first
+	let two = await second
+	console.log(one.readText(), two.readText())
+	console.log(
+		(await server.handle(Request.asked("GET", "/hits", [], Bytes.from([])))).readText()
+		hits.load()
+	)
+}
+await main()
+-- prints: {"count":1,"names":["ada"]} {"count":2,"names":["ada","bob"]}
+-- prints: 1 1

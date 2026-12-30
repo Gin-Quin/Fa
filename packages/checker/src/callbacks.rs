@@ -29,6 +29,9 @@ pub(crate) struct CallbackUse<'a> {
 	pub is_async: bool,
 	/// The collection of the elements, and the parameter that receives one.
 	pub elements: Option<(&'a Value, usize)>,
+	/// Whether the caller only asks for the type of the result.
+	pub is_probe: bool,
+	pub needs_value: bool,
 }
 
 impl CallbackUse<'_> {
@@ -40,6 +43,8 @@ impl CallbackUse<'_> {
 			owned: &[],
 			is_async: false,
 			elements: None,
+			is_probe: false,
+			needs_value: true,
 		}
 	}
 }
@@ -529,9 +534,8 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		let source = self.types.function(id);
-		parameters.truncate(source.parameters.len());
 		let result = usage.result.unwrap_or(source.result);
-		if !result.has_values() {
+		if usage.needs_value && !result.has_values() {
 			self.error(
 				codes::TYPE_MISMATCH,
 				"This callback must return a value",
@@ -539,6 +543,10 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
+		if usage.is_probe {
+			return Some(value);
+		}
+		parameters.truncate(source.parameters.len());
 		let mut access = source.contract.access.clone();
 		access.only_modules(usage.owned);
 		let contract = Contract {

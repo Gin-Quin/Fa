@@ -5,6 +5,7 @@ use std::borrow::Cow;
 
 use fa_ir::{Constant, Kind, Operand, PathStep, Place, Type};
 
+use crate::closures::CAPTURED;
 use crate::floats::is_float;
 use crate::function::Body;
 use crate::layout::{Layout, Number, field_offset, integers, payload_offset};
@@ -42,6 +43,12 @@ impl<'a> Body<'_, 'a> {
 				continue;
 			}
 			address = self.writer.contents(stored, record.kind(), &address);
+			if *step == PathStep::Contents {
+				let shared = self.writer.load(Machine::Pointer, &address);
+				address = self.writer.offset(&shared, CAPTURED);
+				(current, stored) = (selected, selected);
+				continue;
+			}
 			address = match (step, record.value_type) {
 				(PathStep::Position(position), Type::Record(fields)) => {
 					let index = position - record.offset;

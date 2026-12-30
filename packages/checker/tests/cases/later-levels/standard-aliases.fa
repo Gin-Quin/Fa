@@ -1,13 +1,13 @@
-use { c as foreign } = std -- error: E-LEVEL-1
-use { concurrency { Channel } } = tools -- error: E-LEVEL-1
+use { c as foreign } = std -- error: E-DECL-1
+use { concurrency { Channel } } = tools -- error: E-DECL-1
 use tools = std
-type Handle = tools.c.Pointer -- error: E-LEVEL-1
+type Handle = tools.c.Pointer -- error: E-DECL-1
 
 namespace names = {
 	use system = std
 }
 function options = () => {
-	use { concurrency as threads } = names.system -- error: E-LEVEL-1
+	use { concurrency as threads } = names.system -- error: E-DECL-1
 	console.log(threads.count)
 }
-type Foreign = std.c.Pointer<Integer> -- error: E-LEVEL-1
+type Foreign = std.c.Pointer<Integer> -- error: E-DECL-1

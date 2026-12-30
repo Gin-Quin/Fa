@@ -127,6 +127,7 @@ fn execute<T: Send>(
 					testing: matches!(entry, Entry::Test(_)),
 					steps: matches!(entry, Entry::Evaluation(_)).then(|| Cell::new(100_000_000)),
 					has_lost_observer: Cell::new(false),
+					has_shared: Cell::new(false),
 				};
 				let shared = Rc::new(Shared {
 					program,
@@ -148,9 +149,10 @@ fn execute<T: Send>(
 					Flow::Return(value) => Ok(read(value.as_ref())),
 					_ => Ok(read(None)),
 				};
-				// A task that waits for itself keeps its values.
+				// A task that waits for itself keeps its values, and so do two shared values that
+				// hold each other.
 				debug_assert!(
-					is_left || run.meter.used.get() == 0,
+					is_left || run.has_shared.get() || run.meter.used.get() == 0,
 					"bytes that nothing can reach"
 				);
 				result
@@ -175,6 +177,8 @@ struct Run<'writer> {
 	meter: Meter,
 	testing: bool,
 	steps: Option<Cell<usize>>,
+	/// Whether the program made a shared value.
+	has_shared: Cell<bool>,
 	/// Whether an observer that has code was dropped without its end.
 	has_lost_observer: Cell<bool>,
 }
@@ -385,6 +389,8 @@ enum Datum<'run> {
 	Live(Rc<Reference<'run>>),
 	/// The handle of a task.
 	Task(Rc<Task<'run>>),
+	/// The place of the contents, which each copy of the handle shares.
+	Cell(&'run Type, Rc<Reference<'run>>),
 	Observer(Rc<Subscription<'run>>),
 	Source(Rc<Metered<'run, Rc<Source<'run>>>>),
 	/// A callback, with the locals of the activation that receives its extra failures.
@@ -653,6 +659,7 @@ impl Datum<'_> {
 			Self::Record(shape, _) => shape.kind().expect("record kind"),
 			Self::Forward(..) | Self::Closure(..) => Kind::Function,
 			Self::Task(_) => Kind::Task,
+			Self::Cell(..) => Kind::Cell,
 			Self::Observer(_) => Kind::Observer,
 			Self::Source(_) => Kind::Source,
 			Self::Live(_) | Self::Free => unreachable!("read through or skipped"),
@@ -696,6 +703,7 @@ impl Datum<'_> {
 			Self::Record(..) => value.show(output),
 			Self::Forward(..) | Self::Closure(..) => output.write_str("<function>"),
 			Self::Task(_) => output.write_str("<Task>"),
+			Self::Cell(..) => output.write_str("<shared>"),
 			Self::Observer(_) => output.write_str("<Subscription>"),
 			Self::Source(_) => output.write_str("<source>"),
 			Self::Live(_) | Self::Free => unreachable!("read through or skipped"),
@@ -1066,6 +1074,7 @@ impl<'run> Frame<'run> {
 			(Datum::Float(number, _), Some(Type::Float64)) => {
 				return Ok(Datum::Float(*number, FloatFormat::Double));
 			}
+			(Datum::Cell(given, _), Some(target)) if *given == target => (),
 			(Datum::Selection(_), Some(Type::Selection(_)))
 			| (Datum::Forward(..) | Datum::Closure(..), Some(Type::Function(_)))
 			| (Datum::Task(_), Some(Type::Task(_)))
@@ -1894,6 +1903,15 @@ impl<'run> Frame<'run> {
 			Value::Slice(operands) => self.slice(target, operands)?,
 			Value::Transform(operation, operands) => {
 				self.transform(target, *operation, operands)?
+			}
+			Value::Record(_)
+				if let Some(cell @ Type::Cell(_)) =
+					target.contents().map(|cell| cell.value_type) =>
+			{
+				let (shape, operands) = value.constructor(target).expect("validated constructor");
+				let contents = self.read_as(&operands[0], &shape.fields[0].value_type)?;
+				self.run.has_shared.set(true);
+				Cell(cell, Rc::new(Reference::to(contents)))
 			}
 			Value::Array(_) | Value::Record(_) | Value::Tag(..) => {
 				let (shape, operands) = value.constructor(target).expect("validated constructor");

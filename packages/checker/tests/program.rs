@@ -957,14 +957,6 @@ fn an_explicit_copy_keeps_its_own_node_in_the_checked_program() {
 #[test]
 fn a_refusal_names_the_feature_and_its_later_level() {
 	for (source, feature, level) in [
-		("use tools = std\ntype Handle = tools.c.Pointer", "std.c", 7),
-		(
-			"use { concurrency { Channel } } = std",
-			"std.concurrency",
-			7,
-		),
-		("type Handle = std.c.Pointer", "std.c", 7),
-		("use { Channel } = std.concurrency", "std.concurrency", 7),
 		("type Rows = Columnar<Integer>", "Columnar", 7),
 		("for parallel i in 0..3 { }", "parallel", 7),
 	] {

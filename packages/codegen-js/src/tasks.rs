@@ -20,7 +20,9 @@ pub enum Helper {
 	Earliest,
 	TakeTurn,
 	Yield,
+	Ticket,
 	Park,
+	Wake,
 	YieldIfLong,
 	Sleep,
 	Pause,
@@ -31,7 +33,7 @@ pub enum Helper {
 }
 
 /// The names of the helpers in the order of [`Helper`], then the others of [`CORE`].
-pub const NAMES: [&str; 35] = [
+pub const NAMES: [&str; 37] = [
 	"$scheduler",
 	"$start",
 	"$detach",
@@ -47,7 +49,9 @@ pub const NAMES: [&str; 35] = [
 	"$earliest",
 	"$takeTurn",
 	"$yield",
+	"$ticket",
 	"$park",
+	"$unpark",
 	"$yieldIfLong",
 	"$sleep",
 	"$pause",
@@ -105,6 +109,8 @@ const CORE: &str = r#"function $scheduler() {
 		yielded: queue(),
 		sleeping: queue(),
 		cancellations: [],
+[parks]		parked: new Map(),
+[parks]		tickets: 0,
 		current: undefined,
 		blocking: 0,
 		detached: 0,
@@ -333,8 +339,24 @@ const TAKE_TURN: &str = r#"function $takeTurn(task) {
 }
 "#;
 
-const PARK: &str = r#"function* $park() {
-	yield* $waitFor([]);
+const TICKET: &str = r#"function $ticket() {
+	return ++$tasks.tickets;
+}
+"#;
+
+const PARK: &str = r#"function* $park(ticket) {
+	$tasks.parked.set(ticket, $tasks.current);
+	try {
+		yield* $waitFor([]);
+	} finally {
+		$tasks.parked.delete(ticket);
+	}
+}
+"#;
+
+const UNPARK: &str = r#"function $unpark(ticket) {
+	const task = $tasks.parked.get(ticket);
+	if (task !== undefined) $wake(task);
 }
 "#;
 
@@ -546,7 +568,9 @@ pub fn text(helper: Helper) -> (&'static str, &'static [Helper]) {
 		Helper::FirstFailed => (FIRST_FAILED, &[Helper::WaitFor, Helper::Earliest]),
 		Helper::Earliest => (EARLIEST, &[]),
 		Helper::TakeTurn => (TAKE_TURN, &[Helper::Core]),
+		Helper::Ticket => (TICKET, &[Helper::Park]),
 		Helper::Park => (PARK, &[Helper::WaitFor]),
+		Helper::Wake => (UNPARK, &[Helper::Park]),
 		Helper::Yield => (YIELD, &[Helper::Core]),
 		Helper::YieldIfLong => (YIELD_IF_LONG, &[Helper::Yield]),
 		Helper::Sleep => (SLEEP, &[Helper::Core, Helper::Pause]),

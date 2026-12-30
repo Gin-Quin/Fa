@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: Int53 | Cell<Int53> = 1
+}

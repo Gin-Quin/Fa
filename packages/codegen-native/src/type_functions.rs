@@ -170,6 +170,7 @@ impl Writer<'_, '_> {
 			Type::BigInt => Ok(self.compute(&runtime::BIG_COPY, &[value])),
 			Type::Task(_) => Ok(self.compute(&runtime::TASK_COPY, &[value])),
 			Type::Observer => Ok(self.compute(&runtime::OBSERVER_COPY, &[value])),
+			Type::Cell(_) => Ok(self.compute(&runtime::ENVIRONMENT_COPY, &[value])),
 			_ if Layout::of(value_type).managed => {
 				unsupported(format_args!("a copy of {value_type}"))
 			}
@@ -196,6 +197,7 @@ impl Writer<'_, '_> {
 			Type::BigInt => self.call(&runtime::BIG_RELEASE, &[value]),
 			Type::Task(_) => self.call(&runtime::TASK_RELEASE, &[value]),
 			Type::Observer => self.call(&runtime::OBSERVER_RELEASE, &[value]),
+			Type::Cell(_) => self.call(&runtime::ENVIRONMENT_RELEASE, &[value]),
 			_ if Layout::of(value_type).managed => {
 				return unsupported(format_args!("the release of {value_type}"));
 			}

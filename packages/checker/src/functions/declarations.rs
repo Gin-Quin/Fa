@@ -228,6 +228,7 @@ impl<'tree> Checker<'tree> {
 			result: interface.result,
 			body: checked_body(body, call.into_block().block)?,
 			outside: None,
+			asked_at: None,
 		})
 	}
 }

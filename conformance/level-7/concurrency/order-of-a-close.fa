@@ -1,0 +1,32 @@
+-- A channel that closes gives its last values to the tasks that were first.
+use { Channel } = std.concurrency
+async function receives = (channel: Channel<Integer>, name: String) => {
+	console.log(name, await channel.receive())
+}
+let channel = Channel<Integer> {}
+let first = start receives(channel, "first")
+let second = start receives(channel, "second")
+await Task.yield()
+channel.trySend(1)
+channel.close()
+console.log(channel.tryReceive(), await channel.receive())
+await first
+await second
+let other = Channel<Integer> {}
+let one = start receives(other, "one")
+let two = start receives(other, "two")
+let three = start receives(other, "three")
+await Task.yield()
+other.trySend(1)
+other.trySend(2)
+other.close()
+one.cancel()
+await two
+await three
+console.log(other.tryReceive(), other.tryReceive())
+-- prints: first 1
+-- prints: second none
+-- prints: none none
+-- prints: two 1
+-- prints: three 2
+-- prints: none none

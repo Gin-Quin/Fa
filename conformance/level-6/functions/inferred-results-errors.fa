@@ -1,0 +1,23 @@
+-- The errors inside a function whose result is inferred are where they are.
+type Box = { value: Integer }
+function using = <Result>(change: (box: Box) mutates box.value => Result): Result => {
+	mutable box = Box { value = 1 }
+	change(box)
+}
+let first = using((box) => box.missing) -- error: E-OBJ-5
+let second = using((box) => {
+	let text: String = box.value -- error: E-TYPE-1
+	box.value + 1
+})
+let third = using((box) => {
+	using((inner) => { inner.missing = 1 }) -- error: E-OBJ-5
+	using((inner) => inner.value + box.value)
+})
+console.log(first, second, third)
+function each = <T, R>(items: Array<T>, change: (item: T) => R): Array<R> => {
+	mutable results: Array<R> = []
+	for item in items { results.push(change(item)) }
+	results
+}
+let results = each([1, 2], (x) => { console.log(x) }) -- error: E-TYPE-1
+console.log(results)

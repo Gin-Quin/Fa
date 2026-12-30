@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local %0: Array<String> = array("Ana")
+	local names: Cell<Array<String>> = record(move(%0))
+	local taken: Array<String> = move(names[contents])
+}

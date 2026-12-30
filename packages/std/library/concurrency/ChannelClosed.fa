@@ -1,0 +1,2 @@
+-- A value sent to a channel that `close` has closed.
+export type = Errors { ChannelClosed }

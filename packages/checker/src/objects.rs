@@ -218,8 +218,11 @@ impl<'tree> Checker<'tree> {
 				declared.state = Resolution::Resolving;
 				let value = declared.value;
 				self.open_types.push(position);
+				let asked_at = self.asked_at(span);
+				let asked_at = self.generics.asked_at.replace(asked_at);
 				let value_type = self.read_declaration(position, span);
 				let value_type = value_type.and_then(|ty| self.finish_recursion(position, ty));
+				self.generics.asked_at = asked_at;
 				self.open_types.pop();
 				self.declared_types[position].state = Resolution::Done(value_type);
 				if let Some(ty) = value_type
@@ -254,6 +257,9 @@ impl<'tree> Checker<'tree> {
 						checker.declared_object(ObjectSite::Declaration(position), members)?;
 					if syntax::is_c_structure(checker.tree, value) {
 						checker.check_structure(object, span)?;
+					}
+					if syntax::is_cell(checker.tree, value) {
+						return checker.cell_type(object, span);
 					}
 					Some(Type::Object(object))
 				}
@@ -362,7 +368,8 @@ impl<'tree> Checker<'tree> {
 					|| has_sides
 					|| !methods.is_empty()
 					|| self.is_specialization(index)
-					|| syntax::is_c_structure(self.tree, self.declared_types[index].value()) =>
+					|| syntax::is_c_structure(self.tree, self.declared_types[index].value())
+					|| syntax::is_cell(self.tree, self.declared_types[index].value()) =>
 			{
 				ObjectOrigin::Declaration(index)
 			}
@@ -661,7 +668,12 @@ impl<'tree> Checker<'tree> {
 		{
 			return self.key_set(id, members, span);
 		}
+		let shared = match (written, self.wanted(wants, Kind::Cell)) {
+			(Some(Type::Cell(id)), _) | (None, Wants::Type(Type::Cell(id))) => Some(id),
+			_ => None,
+		};
 		let expected = match written {
+			_ if shared.is_some() => shared,
 			Some(Type::Tagged(id)) => Some(self.member_object(id, span)?),
 			Some(value_type) => Some(self.literal_type(value_type, span)?),
 			None => self.expected_object(wants, members),
@@ -727,6 +739,7 @@ impl<'tree> Checker<'tree> {
 		let value = Value::new(kind, Type::Object(object), span).with(None, literal.effects);
 		Some(match written {
 			Some(Type::Tagged(id)) => Value::tag(id, Some(value), span),
+			_ if let Some(object) = shared => value.shared(object, span),
 			_ => value,
 		})
 	}

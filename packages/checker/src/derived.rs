@@ -97,9 +97,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Option<Value>> {
 		let (name, ty, arguments) = syntax::derived_call(self.tree, index)?;
 		let span = self.span(index);
-		if !self.modules.is_library(self.modules.file()) {
-			let message = format!("Only the standard library can write `{name}`");
-			self.error(codes::MISPLACED_MARK, message, span);
+		if self.library_mark(name, span).is_none() {
 			return Some(None);
 		}
 		self.compile_time.is_used = true;

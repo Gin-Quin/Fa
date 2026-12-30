@@ -1,0 +1,46 @@
+-- A closed channel gives the values that it still has, then `none`.
+use { Channel } = std.concurrency
+
+async function sends = (channel: Channel<Integer>, value: Integer) => {
+	await channel.send(value) catch error => {
+		console.log("refused", value, error)
+		return
+	}
+	console.log("sent", value)
+}
+
+async function receives = (channel: Channel<Integer>, name: String) => {
+	console.log(name, await channel.receive())
+}
+
+async function main = () => {
+	let full = Channel<Integer> { capacity = 1 }
+	await sends(full, 1)
+	let second = start sends(full, 2)
+	let third = start sends(full, 3)
+	await Task.yield()
+	full.close()
+	full.close()
+	await second
+	await third
+	await sends(full, 4)
+	console.log(full.trySend(5))
+	console.log(await full.receive(), await full.receive(), full.tryReceive())
+
+	let empty = Channel<Integer> {}
+	let first = start receives(empty, "first")
+	let last = start receives(empty, "last")
+	await Task.yield()
+	empty.close()
+	await first
+	await last
+}
+await main()
+-- prints: sent 1
+-- prints: refused 2 ChannelClosed
+-- prints: refused 3 ChannelClosed
+-- prints: refused 4 ChannelClosed
+-- prints: false
+-- prints: 1 none none
+-- prints: first none
+-- prints: last none

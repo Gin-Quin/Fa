@@ -10,6 +10,7 @@ mod bits;
 mod branches;
 mod bytes;
 mod callbacks;
+mod cells;
 mod check;
 pub mod checked;
 pub mod codes;

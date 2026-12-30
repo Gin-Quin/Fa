@@ -736,7 +736,12 @@ impl<'program> Translator<'program> {
 						}
 					})
 					.collect();
-				let object = Expression::Object(record.value_type.clone(), fields);
+				let shape = match record.kind() {
+					// An object with one field, which every handle shares.
+					Kind::Cell => Type::Record(record.fields.into()),
+					_ => record.value_type.clone(),
+				};
+				let object = Expression::Object(shape, fields);
 				if taken.is_empty() {
 					object
 				} else {
@@ -794,7 +799,9 @@ impl<'program> Translator<'program> {
 						}
 						assigned(value, result, target, self.rounds_integers)
 					}
-					Callee::Builtin(Builtin::TaskFirst | Builtin::TaskFirstFailed) => assigned(
+					Callee::Builtin(
+						Builtin::TaskFirst | Builtin::TaskFirstFailed | Builtin::TaskTicket,
+					) => assigned(
 						value,
 						&Type::Integer(Range::INT53),
 						target,
@@ -1862,10 +1869,13 @@ impl<'program> Translator<'program> {
 		place: &Place,
 		value: Expression,
 	) -> Expression {
+		// Any handle can change the contents of a cell.
+		let is_common = place.path.contains(&fa_ir::PathStep::Contents);
 		if tree::copied_records(self.place_type(place), target)
 			.next()
 			.is_some()
-			&& (!self.shares(receiver, place.local)
+			&& (is_common
+				|| !self.shares(receiver, place.local)
 				|| converts_fields(self.place_type(place), target))
 		{
 			return tree::copied(value, target, false);
@@ -1967,7 +1977,9 @@ fn task_callee(builtin: Builtin) -> Option<tree::Callee> {
 		Builtin::TaskFirst => tasks::Helper::First,
 		Builtin::TaskFirstFailed => tasks::Helper::FirstFailed,
 		Builtin::TaskBegin => tasks::Helper::TakeTurn,
+		Builtin::TaskTicket => tasks::Helper::Ticket,
 		Builtin::TaskPark => tasks::Helper::Park,
+		Builtin::TaskWake => tasks::Helper::Wake,
 		Builtin::TaskYield => tasks::Helper::Yield,
 		Builtin::TaskTurn => tasks::Helper::YieldIfLong,
 		Builtin::TaskIsCancelled => tasks::Helper::IsCancelled,
@@ -2353,7 +2365,7 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 		Kind::Function => type_of("function"),
 		Kind::Task if value_type.records().next().is_some() || has(Kind::Observer) => is_task(),
 		Kind::Observer if value_type.records().next().is_some() || has(Kind::Task) => is_observer(),
-		Kind::Task | Kind::Observer | Kind::Source => type_of("object"),
+		Kind::Task | Kind::Observer | Kind::Source | Kind::Cell => type_of("object"),
 		Kind::Boolean => type_of("boolean"),
 		Kind::None => test_none(place, Operator::Equal),
 		Kind::Bytes => bytes(),
@@ -2515,6 +2527,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 			Type::Function(_)
 			| Type::Task(_)
 			| Type::Observer
+			| Type::Cell(_)
 			| Type::Pointer
 			| Type::Fields(_)
 			| Type::Enumeration(_)
@@ -2543,6 +2556,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 			Type::Function(_) => branch(Kind::Function, Expression::String("<function>".into())),
 			Type::Task(_) => branch(Kind::Task, Expression::String("<Task>".into())),
 			Type::Observer => branch(Kind::Observer, Expression::String("<Subscription>".into())),
+			Type::Cell(_) => branch(Kind::Cell, Expression::String("<shared>".into())),
 			Type::Pointer => branch(Kind::Pointer, Expression::String("<pointer>".into())),
 			flags @ Type::Fields(paths) => branch(
 				flags.kind().unwrap(),

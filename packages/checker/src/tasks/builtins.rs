@@ -12,7 +12,7 @@ use crate::codes;
 use crate::iteration::{place, place_root};
 use crate::references::Change;
 use crate::scopes::{Body, LocalKind, ReturnRule};
-use crate::values::{Effects, Value};
+use crate::values::{Effects, Value, Wants};
 
 const AN_EFFECT: Effects = Effects::effect(false, true);
 
@@ -101,6 +101,29 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 		}
+	}
+
+	/// `@taskTicket()`, `@taskPark(ticket)` and `@taskWake(ticket)`.
+	pub(crate) fn ticket_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		name: &str,
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		self.library_mark(name, span)?;
+		let integer = Type::Integer(self.integer());
+		let (builtin, parameters, result) = match name {
+			"@taskTicket" => (Builtin::TaskTicket, [].as_slice(), integer),
+			"@taskPark" => (Builtin::TaskPark, ["ticket"].as_slice(), Type::Void),
+			_ => (Builtin::TaskWake, ["ticket"].as_slice(), Type::Void),
+		};
+		self.argument_count(name, span, arguments, parameters.iter().copied())?;
+		let mut values = Vec::new();
+		for &argument in arguments {
+			values.push((self.value(body, argument, Wants::Type(integer))?).expression);
+		}
+		Some(call(builtin, values, result, span))
 	}
 
 	/// The function `std.time.sleep`.

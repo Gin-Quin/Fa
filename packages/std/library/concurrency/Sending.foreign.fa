@@ -1,0 +1,13 @@
+use { Channel } = std.concurrency
+
+---
+The wait of a value for its place in a channel. A cancellation takes the value back.
+---
+export type<Item> = {
+	channel: Channel<Item>
+	ticket: Integer
+
+	function destroy = (self) => {
+		self.channel.withdraw(self.ticket)
+	}
+}

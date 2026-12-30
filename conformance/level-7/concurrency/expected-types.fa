@@ -1,0 +1,13 @@
+-- The expected type tells what a shared value holds. A shared value can hold itself.
+use { Channel, Mutex } = std.concurrency
+let m: Mutex<Array<Integer>> = Mutex { value = [] }
+let n: Mutex<Integer?> = Mutex { value = 1 }
+await n.lock((guard) => { guard.value = none })
+console.log(await n.lock((guard) => guard.value), await m.lock((guard) => copy guard.value))
+type Message = { from: Channel<Message> }
+let box = Channel<Message> {}
+box.trySend({ from = box })
+-- Native code never frees a value that still holds itself.
+console.log(box.tryReceive() is none)
+-- prints: none []
+-- prints: false

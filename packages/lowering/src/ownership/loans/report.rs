@@ -51,7 +51,11 @@ fn error(
 	let input = refusal.input.and_then(|input| site.input(input));
 	let used = input.map_or_else(|| site.span(), |input| input.span);
 	let began = sites[refusal.began].span();
-	let name = refusal.spot.as_ref().map(|spot| name(codes, code, spot));
+	// The program doesn't write the names of the library.
+	let file = &code.function.file;
+	let is_written = map.file_position(file, used.start).0 == file;
+	let spot = refusal.spot.as_ref().filter(|_| is_written);
+	let name = spot.map(|spot| name(codes, code, spot));
 	let name = name.filter(|name| name != places::UNNAMED);
 	let place = name.map(|name| format!("`{name}`"));
 	let temporary = refusal.spot.as_ref().map(|spot| temporary(code, spot));
@@ -228,7 +232,7 @@ fn error(
 		Problem::Detached => (used, began, "The task inside it starts here"),
 	};
 	let error = Diagnostic::error(message, span).with_code(number);
-	if refusal.began == refusal.point {
+	if refusal.began == refusal.point || span == other {
 		return error;
 	}
 	error.with_related(other, label)

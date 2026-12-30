@@ -1,0 +1,36 @@
+-- Components share a lock. A shared value is not followed: a state shows what a task read.
+use { AtomicInteger, Channel, Mutex } = std.concurrency
+use { plainText } = std
+use { Button, Column, Text } = std.ui
+
+let created = AtomicInteger {}
+
+component Child = {
+	property log: Mutex<Array<String>>
+	property name: String
+	state seen = 0
+	let position = created.increment()
+	function read = async () => {
+		await log.lock((guard) => {
+			guard.value.push(name)
+			seen = guard.value.length
+		})
+	}
+	render { Button { text = "{name} {position} {seen}", onClick = () => { start read() } } }
+}
+
+component Parent = {
+	let log = Mutex<Array<String>> { value = [] }
+	state last = "none"
+	render {
+		Column { children = [
+			Child { log, name = "a" }
+			Child { log, name = "b" }
+			Text { value = last }
+		] }
+	}
+}
+console.log(plainText.render(Parent {}))
+-- prints: a 1 0
+-- prints: b 2 0
+-- prints: none

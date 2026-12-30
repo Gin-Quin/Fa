@@ -1,0 +1,42 @@
+-- prints: waits 1
+-- prints: waits 2
+-- prints: leaves 2
+-- prints: woken 1
+-- prints: leaves 1
+-- prints: end
+file "wake.fa"
+entry main
+
+async function main(): Void {
+	local tickets: Cell<Array<Int53>> = call array_cell()
+	local first: Task<Void> = start wait(1, tickets)
+	local second: Task<Void> = start wait(2, tickets)
+	call task.yield()
+	call task.cancel(second)
+	call task.wake(tickets[contents][1])
+	call task.wake(tickets[contents][0])
+	call task.wake(tickets[contents][0])
+	call task.wait(first)
+	call task.result(first)
+	call console.log("end")
+}
+
+function array_cell(): Cell<Array<Int53>> {
+	local %0: Array<Int53> = array()
+	local %1: Cell<Array<Int53>> = record(move(%0))
+	return move(%1)
+}
+
+async function wait(number: Int53, tickets: Cell<Array<Int53>>): Void {
+	local name: Int53 = number
+	defer_drop(name, leave)
+	local ticket: Int53 = call task.ticket()
+	call array.push(tickets[contents], ticket)
+	call console.log("waits", number)
+	call task.park(ticket)
+	call console.log("woken", number)
+}
+
+function leave(name: Int53): Void {
+	call console.log("leaves", name)
+}

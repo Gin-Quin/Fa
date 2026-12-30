@@ -72,6 +72,7 @@ impl Types {
 			Type::Pointer(_)
 			| Type::Task(_)
 			| Type::Subscription
+			| Type::Cell(_)
 			| Type::Tagged(_)
 			| Type::Table(_) => true,
 			Type::Object(_) => self.is_element(part),

@@ -32,7 +32,9 @@ impl Checker<'_> {
 			Type::Tagged(id) if types.tagged(id).declaration == 0 => {
 				Portable::Builtin(types.tagged(id).name.clone())
 			}
-			Type::Tagged(_) | Type::Enumeration(_) => Portable::Declared(types.identity(ty)),
+			Type::Tagged(_) | Type::Enumeration(_) | Type::Cell(_) => {
+				Portable::Declared(types.identity(ty))
+			}
 			Type::Object(id) => match types.object_origin(id) {
 				ObjectOrigin::Declaration(_) | ObjectOrigin::Component(_) => {
 					Portable::Declared(types.identity(ty))
@@ -122,7 +124,7 @@ impl Checker<'_> {
 			for &member in self.types.members(&ty) {
 				if matches!(
 					member,
-					Type::Object(_) | Type::Tagged(_) | Type::Enumeration(_)
+					Type::Object(_) | Type::Tagged(_) | Type::Enumeration(_) | Type::Cell(_)
 				) {
 					found.insert(self.types.identity(member), member);
 				}

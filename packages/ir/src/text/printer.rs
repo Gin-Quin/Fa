@@ -66,6 +66,7 @@ impl Display for Type {
 				ArrayStorage::Inline(capacity) => write!(output, "InlineArray<{item}, {capacity}>"),
 			},
 			Type::Set(item) => write!(output, "Set<{item}>"),
+			Type::Cell(contents) => write!(output, "Cell<{}>", contents.value_type),
 			Type::Map(item) => match item.fields() {
 				Some([key, value]) => {
 					write!(output, "Map<{}, {}>", key.value_type, value.value_type)
@@ -593,6 +594,7 @@ impl Printer<'_> {
 			PathStep::AsArray => text.push_str("[as:array]"),
 			PathStep::AsSet => text.push_str("[as:set]"),
 			PathStep::AsMap => text.push_str("[as:map]"),
+			PathStep::Contents => text.push_str("[contents]"),
 			PathStep::View(bounds) => text.push_str(&format!(
 				"[view:{}:{}]",
 				self.operand(&bounds[0]),

@@ -138,7 +138,9 @@ pub const TASK_WAIT: Function = function("fa_task_wait", Some(BOOLEAN), &[POINTE
 pub const TASK_FIRST: Function =
 	function("fa_task_first", Some(WORD), &[POINTER, BOOLEAN, POINTER]);
 pub const TASK_YIELD: Function = function("fa_task_yield", Some(BOOLEAN), &[POINTER]);
-pub const TASK_PARK: Function = function("fa_task_park", Some(BOOLEAN), &[POINTER]);
+pub const TASK_TICKET: Function = function("fa_task_ticket", Some(WORD), &[]);
+pub const TASK_PARK: Function = function("fa_task_park", Some(BOOLEAN), &[WORD, POINTER]);
+pub const TASK_WAKE: Function = function("fa_task_wake", None, &[WORD]);
 pub const TASK_TURN: Function = function("fa_task_turn", Some(BOOLEAN), &[POINTER]);
 pub const TASK_SLEEP: Function = function("fa_task_sleep", Some(BOOLEAN), &[WORD, POINTER]);
 pub const TASK_DRAIN: Function = function("fa_task_drain", Some(BOOLEAN), &[POINTER]);

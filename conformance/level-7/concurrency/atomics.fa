@@ -1,0 +1,60 @@
+-- Numbers and flags that several names, functions and objects share.
+use { AtomicBoolean, AtomicInteger } = std.concurrency
+
+type Counting = () => Integer
+type Service = {
+	name: String
+	calls: AtomicInteger = {}
+	stopped: AtomicBoolean = {}
+
+	function call = (self): Integer => self.calls.increment()
+}
+
+function counted = (): Counting => {
+	let count = AtomicInteger { value = 10 }
+	return () => count.decrement()
+}
+
+let count = AtomicInteger { value = 5 }
+let same = count
+console.log(count.load(), same.add(3), count.increment(), same.decrement())
+same.store(1)
+console.log(count.swap(7), same.load())
+console.log(count.compareAndSwap(6, 9), count.load(), count.compareAndSwap(7, 9), count.load())
+
+let isOn = AtomicBoolean {}
+console.log(isOn.load(), isOn.swap(true), isOn.load())
+console.log(isOn.compareAndSwap(false, true), isOn.compareAndSwap(true, false), isOn.load())
+isOn.store(true)
+console.log(isOn.load())
+
+-- A copy of an object has the same shared values.
+let service = Service { name = "web" }
+mutable other = copy service
+other.name = "other"
+console.log(service.call(), other.call(), other.calls.load())
+other.stopped.store(true)
+console.log(service.stopped.load(), other.name)
+
+let next = counted()
+console.log(next(), next(), counted()())
+
+-- Another value takes the place of the first one, which its other names still have.
+mutable current = AtomicInteger { value = 1 }
+let before = current
+current = AtomicInteger { value = 2 }
+console.log(before.load(), current.load())
+let none_yet: AtomicInteger? = none
+let found: AtomicInteger? = before
+console.log(none_yet?.load(), found?.load())
+-- prints: 5 8 9 8
+-- prints: 1 7
+-- prints: false 7 true 9
+-- prints: false false true
+-- prints: false true false
+-- prints: true
+-- prints: 1 2 2
+-- prints: true other
+-- prints: 9 8 9
+-- prints: 1 2
+-- prints: none 1

@@ -137,6 +137,7 @@ fn assemble(
 			result: function.result,
 			body: &function.body,
 			outside: function.outside.as_ref(),
+			asked_at: function.asked_at,
 			is_root: false,
 		});
 	}
@@ -159,6 +160,7 @@ fn assemble(
 			result: given(body),
 			body,
 			outside: None,
+			asked_at: None,
 			is_root: true,
 		});
 		FunctionId(functions.len() as u32 - 1)
@@ -225,6 +227,7 @@ struct Source<'source> {
 	result: Type,
 	body: &'source checked::Body,
 	outside: Option<&'source checked::Outside>,
+	asked_at: Option<SourceSpan>,
 	is_root: bool,
 }
 
@@ -323,11 +326,12 @@ impl<'source> Context<'source> {
 			result,
 			body,
 			outside,
+			asked_at,
 			is_root: root,
 		} = source;
 		let mut builder = Builder {
 			// A returned selection carries its path, without transferring its payload.
-			notes: ownership::Notes::new(body.returned.is_none().then_some(result)),
+			notes: ownership::Notes::new(body.returned.is_none().then_some(result), asked_at),
 			context: self,
 			id,
 			file,
@@ -1671,6 +1675,11 @@ impl<'source> Builder<'source> {
 				Value::Tag(self.context.types.object_tag(*id), Some(self.operand(data)))
 			}
 			Object(fields) => self.record(fields),
+			Share(contents) => {
+				let contents = (self.operand(contents), FieldOrigin::Written);
+				Value::Record([contents].into_iter().collect())
+			}
+			Contents { .. } => unreachable!("only a borrow names the contents of a handle"),
 			Gather(_) => unreachable!("a gathered list is a call argument"),
 			Item(_) => unreachable!("the checker places the items of a list"),
 			Array(items)
@@ -2260,6 +2269,11 @@ impl<'source> Builder<'source> {
 				place.path.push(self.shared_field(field));
 				place
 			}
+			ExpressionKind::Contents { cell, .. } => {
+				let mut place = self.project(cell, mode);
+				place.path.push(PathStep::Contents);
+				place
+			}
 			ExpressionKind::Field { object, field } => {
 				let mut place = self.project(object, mode);
 				self.select(&mut place, object.value_type, *field);
@@ -2559,13 +2573,15 @@ impl<'source> Builder<'source> {
 			TaskYield => fa_ir::Builtin::TaskYield,
 			TaskTurn => fa_ir::Builtin::TaskTurn,
 			TaskBegin => fa_ir::Builtin::TaskBegin,
+			TaskTicket => fa_ir::Builtin::TaskTicket,
 			TaskPark => fa_ir::Builtin::TaskPark,
+			TaskWake => fa_ir::Builtin::TaskWake,
 			Sleep => fa_ir::Builtin::Sleep,
 			TaskDetach => unreachable!("a check, which has its own statements"),
 		};
 		let arguments = match builtin {
 			ConsoleLog | ConsoleError => self.operands(arguments, true, None),
-			TaskYield | TaskTurn | TaskPark | TaskDetach | Sleep => {
+			TaskYield | TaskTurn | TaskTicket | TaskPark | TaskWake | TaskDetach | Sleep => {
 				self.operands(arguments, false, None)
 			}
 			_ => {

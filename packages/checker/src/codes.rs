@@ -14,6 +14,8 @@ pub const DETACHED_LOAN: &str = "CONC017";
 pub const TASK_ESCAPE: &str = "CONC018";
 /// A call without `await` that can wait, where the thread of the program cannot.
 pub const BLOCKING_WAIT: &str = "CONC020";
+/// A shared value would hold a value that has one owner.
+pub const SHARED_RESOURCE: &str = "CONC021";
 /// An async function where a call must not wait.
 pub const ASYNC_FUNCTION: &str = "FN063";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.

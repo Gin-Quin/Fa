@@ -142,6 +142,7 @@ impl Types {
 				let task = self.task(id);
 				identity(("task", parts(&[task.result, task.errors])))
 			}
+			Type::Cell(id) => identity(("cell", part(Type::Object(id)))),
 			Type::Pointer(id) => identity(("pointer", part(self.pointer_target(id)))),
 			scalar => identity(("scalar", scalar)),
 		}

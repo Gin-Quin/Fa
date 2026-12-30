@@ -338,7 +338,7 @@ impl<'tree> Checker<'tree> {
 			}
 			let message = if self.lacks_equality(first_type) {
 				format!(
-					"This compares {}: a function, a task and a subscription have no equality",
+					"This compares {}: a function, a task, a subscription and a shared value have no equality",
 					self.describe(first_type)
 				)
 			} else {

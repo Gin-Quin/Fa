@@ -192,14 +192,19 @@ impl Checker<'_> {
 	pub(crate) fn declared_name(&self, ty: Type) -> Option<String> {
 		let has_name = match ty {
 			Type::Object(id) => !self.types.is_tuple(id) && !self.is_range(ty),
-			Type::Fields(_) | Type::Enumeration(_) => true,
+			Type::Fields(_) | Type::Enumeration(_) | Type::Cell(_) => true,
 			_ => self.types.union_owner(ty) == Some(ty),
 		};
 		if !has_name {
 			return None;
 		}
+		let is_it = |known| match (known, ty) {
+			// The contents of a shared value have the name of its type.
+			(Type::Cell(cell), Type::Object(contents)) => cell == contents,
+			_ => known == ty,
+		};
 		let declared = self.declared_types.iter().enumerate();
-		let declared = declared.filter(|(_, declared)| declared.known() == Some(ty));
+		let declared = declared.filter(|(_, declared)| declared.known().is_some_and(is_it));
 		let (position, _) =
 			declared.min_by_key(|(_, declared)| syntax::names_type(self.tree, declared.value()))?;
 		let name = self.specialization_name(position);
@@ -334,7 +339,11 @@ impl Checker<'_> {
 				let signature = self.types.function(id).clone();
 				self.function_schema(&signature, within, span)?
 			}
-			Type::Object(_) | Type::Task(_) | Type::Subscription | Type::Pointer(_) => {
+			Type::Object(_)
+			| Type::Task(_)
+			| Type::Subscription
+			| Type::Pointer(_)
+			| Type::Cell(_) => {
 				let message = format!("{} has no schema", self.describe(ty));
 				self.error(codes::NO_SCHEMA, message, span);
 				return None;

@@ -436,7 +436,10 @@ impl<'a> Code<'a> {
 				PathStep::Shared { name, .. } => {
 					record.fields.iter().find(|field| field.name == *name)
 				}
-				PathStep::AsArray | PathStep::AsSet | PathStep::AsMap => return,
+				// Nothing follows what a cell holds.
+				PathStep::AsArray | PathStep::AsSet | PathStep::AsMap | PathStep::Contents => {
+					return;
+				}
 				PathStep::Index(index) | PathStep::Byte(index) => {
 					let mut item = place.clone();
 					item.path.truncate(position);

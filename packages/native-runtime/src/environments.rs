@@ -1,4 +1,5 @@
-//! Environments: what a function value captured. The copies of the value share it.
+//! Environments: what a function value captured, or the contents of a cell. The copies of the
+//! function or of the cell share it.
 
 use core::ptr::{NonNull, null_mut};
 
@@ -8,7 +9,7 @@ use crate::memory::{Owners, allocate, fa_release, forget_owner, share, size_with
 /// Gives back the blocks of the captured values, which stand at this address.
 type Release = unsafe extern "C" fn(*mut u8);
 
-/// What stands before the captured values.
+/// What stands before these values.
 #[repr(C)]
 pub struct Environment {
 	owners: Owners,

@@ -58,6 +58,7 @@ impl<'tree> Checker<'tree> {
 			declared_contract: 0,
 			warnings: Vec::new(),
 			needs_program: false,
+			asked_at: None,
 		});
 		self.functions.push(entry);
 		self.components.functions.insert(instance, function);

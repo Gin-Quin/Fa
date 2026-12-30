@@ -1,0 +1,32 @@
+use { Guard, Permit, Semaphore } = std.concurrency
+
+---
+A value that several tasks share. Only one of them at a time reads or changes it, inside the
+function that it gives to `lock`.
+---
+export type<Data> = @Cell {
+	value: Data
+	#turn = Semaphore {}
+
+	-- Waits for its turn, which goes to the tasks in the order of their calls.
+	async function lock = <Result>(
+		self
+		change: async (guard: Guard<Data>) mutates guard.value => Result
+	): Result => {
+		mutable use state = @contents(self)
+		let _permit = await state.#turn.acquire(1)
+		await change(state)
+	}
+
+	-- Does nothing when another task has the lock. Tells whether the function ran.
+	async function tryLock = (
+		self
+		change: async (guard: Guard<Data>) mutates guard.value => Void
+	): Boolean => {
+		mutable use state = @contents(self)
+		if not state.#turn.tryAcquire(1) { return false }
+		let _permit = Permit { semaphore = state.#turn, ticket = @taskTicket() }
+		await change(state)
+		true
+	}
+}

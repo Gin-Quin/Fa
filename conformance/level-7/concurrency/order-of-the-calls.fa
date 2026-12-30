@@ -1,0 +1,80 @@
+-- The values keep the order of the calls that sent them, and go to the receivers in the order of
+-- their calls, even when a task has not run yet since the channel gave it its turn.
+use { Channel } = std.concurrency
+
+async function sends = (channel: Channel<Integer>, value: Integer) => {
+	await channel.send(value) catch error => {
+		console.log("refused", value, error)
+		return
+	}
+	console.log("sent", value)
+}
+
+async function receives = (channel: Channel<Integer>, name: String) => {
+	while let value = await channel.receive() { console.log(name, value) }
+	console.log(name, "ends")
+}
+
+async function waitingSenders = () => {
+	let channel = Channel<Integer> { capacity = 2 }
+	let sending = [1, 2, 3, 4, 5].map((value) => start sends(channel, value))
+	await Task.yield()
+	sending[3].cancel()
+	-- The place of 1 goes to 3 at once.
+	console.log(channel.tryReceive(), channel.trySend(9))
+	console.log(channel.tryReceive(), channel.tryReceive())
+	console.log(channel.trySend(6), channel.trySend(9))
+	await Task.all(sending) catch error => console.log(error)
+	console.log(channel.tryReceive(), channel.tryReceive(), channel.tryReceive())
+}
+
+async function waitingReceivers = () => {
+	let channel = Channel<Integer> {}
+	let first = start receives(channel, "first")
+	await Task.yield()
+	console.log(channel.trySend(1), channel.trySend(2))
+	-- 1 belongs to the task that waited.
+	console.log(channel.tryReceive(), channel.tryReceive())
+	channel.trySend(3)
+	channel.close()
+	await receives(channel, "last")
+	await first
+	console.log(channel.tryReceive())
+}
+
+async function closedWhileFull = () => {
+	let channel = Channel<Integer> { capacity = 1 }
+	let sending = [1, 2, 3, 4].map((value) => start sends(channel, value))
+	await Task.yield()
+	-- 2 has a place before the end, 3 and 4 have none.
+	console.log(channel.tryReceive())
+	channel.close()
+	sending[3].cancel()
+	await Task.yield()
+	console.log(channel.tryReceive(), channel.tryReceive())
+}
+
+await waitingSenders()
+await waitingReceivers()
+await closedWhileFull()
+-- prints: sent 1
+-- prints: sent 2
+-- prints: 1 false
+-- prints: 2 3
+-- prints: true false
+-- prints: sent 3
+-- prints: sent 5
+-- prints: Cancelled
+-- prints: 5 6 none
+-- prints: true true
+-- prints: 2 none
+-- prints: last 3
+-- prints: first 1
+-- prints: first ends
+-- prints: last ends
+-- prints: none
+-- prints: sent 1
+-- prints: 1
+-- prints: sent 2
+-- prints: refused 3 ChannelClosed
+-- prints: 2 none

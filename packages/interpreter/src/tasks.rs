@@ -432,8 +432,21 @@ impl<'run> Frame<'run> {
 	pub(super) fn task_operation(&self, operation: Builtin, call: &Call) -> Outcome<'run> {
 		let boolean = |value| Ok(Flow::Return(Some(Datum::Boolean(value))));
 		let Some(handle) = call.arguments.first() else {
-			return boolean(self.shared.tasks.borrow().is_closing);
+			let mut tasks = self.shared.tasks.borrow_mut();
+			if operation == Builtin::TaskTicket {
+				let ticket = tasks.turns.ticket();
+				return Ok(Flow::Return(Some(Datum::Integer(ticket.into(), None))));
+			}
+			return boolean(tasks.is_closing);
 		};
+		if operation == Builtin::TaskWake {
+			let ticket = self.read(handle)?.integer().as_u64();
+			let mut tasks = self.shared.tasks.borrow_mut();
+			if let Some(task) = tasks.turns.take_parked(ticket) {
+				tasks.make_ready(task);
+			}
+			return Ok(Flow::Completed);
+		}
 		let task = self.handles(handle)?.remove(0);
 		match operation {
 			Builtin::TaskIsCancelled => {
@@ -478,9 +491,14 @@ impl<'run> Frame<'run> {
 			}
 			_ if resumed => false,
 			Builtin::TaskPark => {
-				if self.shared.tasks.borrow().blocks {
+				let ticket = self.read(&call.arguments[0])?.integer().as_u64();
+				let mut tasks = self.shared.tasks.borrow_mut();
+				if tasks.blocks {
 					return Err(self.run.stop(BLOCKED));
 				}
+				let task = tasks.current();
+				let place = tasks.turns.park(ticket, task.clone());
+				task.place.set(Some(place));
 				true
 			}
 			Builtin::Sleep => {

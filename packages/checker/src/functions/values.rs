@@ -204,6 +204,10 @@ impl<'tree> Checker<'tree> {
 			),
 			(Kind::Subscription, "A subscription has no text"),
 			(
+				Kind::Cell,
+				"A shared value has no text. Print what its methods give",
+			),
+			(
 				Kind::Pointer,
 				"A pointer has no text. Read what it designates",
 			),
@@ -224,11 +228,14 @@ impl<'tree> Checker<'tree> {
 		None
 	}
 
-	/// Whether the type holds a function, a task or a subscription, which are no data.
+	/// Whether the type holds a function, a task, a subscription or a shared value, which are no
+	/// data.
 	pub fn lacks_equality(&self, ty: Type) -> bool {
 		self.types.contains_type([ty], |item| {
-			matches!(item, Type::Function(_) | Type::Task(_) | Type::Subscription)
-				|| self.error_types.lacks_equality(item)
+			matches!(
+				item,
+				Type::Function(_) | Type::Task(_) | Type::Subscription | Type::Cell(_)
+			) || self.error_types.lacks_equality(item)
 		})
 	}
 
@@ -655,6 +662,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let id = FunctionId(self.functions.len() as u32);
 		let identity = self.generated_identity();
+		let asked_at = (self.holder).and_then(|holder| self.functions[holder].asked_at);
 		self.functions.push(FunctionEntry::generated(Function {
 			name: format!("%{prefix}"),
 			identity,
@@ -664,6 +672,7 @@ impl<'tree> Checker<'tree> {
 			result,
 			body,
 			outside: None,
+			asked_at,
 		}));
 		id
 	}

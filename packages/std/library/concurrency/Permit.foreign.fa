@@ -1,0 +1,19 @@
+use { Semaphore } = std.concurrency
+
+---
+The right to go through a semaphore, which its end gives back.
+---
+export type = {
+	semaphore: Semaphore
+	ticket: Integer
+	#isSpent = false
+
+	-- The semaphore never gets this permit back.
+	function spend = (self) mutates self => {
+		self.#isSpent = true
+	}
+
+	function destroy = (self) => {
+		if not self.#isSpent { self.semaphore.leave(self.ticket) }
+	}
+}

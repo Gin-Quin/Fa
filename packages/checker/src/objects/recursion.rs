@@ -118,6 +118,7 @@ impl Checker<'_> {
 		}
 		let name = self.text(self.declared_types[index].name).to_owned();
 		self.types.mark_recursive(reserved, name);
+		self.check_cells(reserved, span)?;
 		Some(reserved)
 	}
 }
@@ -140,6 +141,7 @@ impl Types {
 						.fields(id)
 						.iter()
 						.all(|f| finite.contains(&f.value_type)),
+					Type::Cell(id) => finite.contains(&Type::Object(id)),
 					Type::Tagged(id) => self.tagged(id).data().is_none_or(|v| finite.contains(&v)),
 					Type::Union(id) => self.alternatives(id).iter().any(|t| finite.contains(t)),
 					// Abstract generic fields carry a private Never marker. They are leaves.

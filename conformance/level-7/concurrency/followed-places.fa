@@ -1,0 +1,27 @@
+-- A place that holds a shared value is followed. What the methods of this value change is not.
+use { AtomicInteger } = std.concurrency
+type Model = { state counter: AtomicInteger, state maybe: AtomicInteger? }
+mutable model = Model { counter = AtomicInteger { value = 1 } }
+watch { console.log("w", model.counter.load(), model.maybe?.load()) }
+await Task.yield()
+model.counter = AtomicInteger { value = 100 }
+await Task.yield()
+model.maybe = model.counter
+await Task.yield()
+state list = [AtomicInteger { value = 1 }]
+watch { for item in list { console.log(item.load()) } }
+await Task.yield()
+list[0] = model.counter
+await Task.yield()
+state isOn = true
+derived chosen = if isOn { model.counter } else { AtomicInteger { value = 7 } }
+watch { console.log("chosen", chosen.load()) }
+await Task.yield()
+isOn = false
+-- prints: w 1 none
+-- prints: w 100 none
+-- prints: w 100 100
+-- prints: 1
+-- prints: 100
+-- prints: chosen 100
+-- prints: chosen 7

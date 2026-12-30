@@ -140,12 +140,15 @@ pub(crate) struct Notes {
 	/// Anonymous values that a block keeps to its end, with the temporaries they show.
 	pub(crate) providers: Vec<LocalId>,
 	current: Site,
+	/// See [`fa_checker::checked::Function::asked_at`].
+	pub(super) asked_at: Option<SourceSpan>,
 }
 
 impl Notes {
-	pub(crate) fn new(result: Option<Type>) -> Self {
+	pub(crate) fn new(result: Option<Type>, asked_at: Option<SourceSpan>) -> Self {
 		Self {
 			result,
+			asked_at,
 			..Self::default()
 		}
 	}
@@ -174,7 +177,12 @@ impl Notes {
 		self.locals[local.index()]
 	}
 	pub(crate) fn enter(&mut self, types: &Types, value: &Expression) -> Site {
-		std::mem::replace(&mut self.current, Site::at(value, types))
+		let mut site = Site::at(value, types);
+		if let Some(span) = self.asked_at {
+			let sources = site.source.iter_mut().chain(&mut site.inputs);
+			sources.for_each(|source| source.span = span);
+		}
+		std::mem::replace(&mut self.current, site)
 	}
 
 	/// A closure stands for its captures.
@@ -212,15 +220,11 @@ impl Notes {
 	}
 
 	pub(crate) fn put(&mut self, table: Type, item: &Expression) {
+		let span = self.asked_at.unwrap_or(item.span);
+		let source = |ty| Source { span, ty };
 		let site = self.statements.last_mut().unwrap();
 		site.put = Some(table);
-		site.inputs = vec![
-			Source {
-				span: item.span,
-				ty: table,
-			},
-			Source::from(item),
-		];
+		site.inputs = vec![source(table), source(item.value_type)];
 	}
 
 	pub(crate) fn replacement(&mut self, ty: Type) {

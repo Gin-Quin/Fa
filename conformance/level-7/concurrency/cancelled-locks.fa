@@ -1,0 +1,44 @@
+-- A cancelled task gives back the lock, or its place among those that wait.
+use { Mutex } = std.concurrency
+use { sleep } = std.time
+
+async function hold = (number: Mutex<Integer>, name: String, time: Integer) => {
+	await number.lock((guard) => {
+		console.log("{name} holds")
+		await sleep(time)
+		guard.value += 1
+		console.log("{name} leaves")
+	})
+}
+
+async function main = () => {
+	let number = Mutex<Integer> { value = 0 }
+	let first = start hold(number, "first", 20)
+	let second = start hold(number, "second", 21)
+	let third = start hold(number, "third", 22)
+	let fourth = start hold(number, "fourth", 23)
+	await sleep(5)
+	second.cancel()
+	first.cancel()
+	await third
+	await fourth
+	console.log(await number.lock((guard) => guard.value))
+
+	-- The task that just received its turn is cancelled before it runs.
+	let next = start hold(number, "next", 6)
+	let last = start hold(number, "last", 7)
+	await number.lock((_guard) => { await sleep(1) })
+	next.cancel()
+	await last
+	console.log(await number.lock((guard) => guard.value))
+}
+await main()
+-- prints: first holds
+-- prints: third holds
+-- prints: third leaves
+-- prints: fourth holds
+-- prints: fourth leaves
+-- prints: 2
+-- prints: last holds
+-- prints: last leaves
+-- prints: 3

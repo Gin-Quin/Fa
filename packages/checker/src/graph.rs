@@ -35,8 +35,8 @@ pub(crate) struct Node {
 	/// Those that it does change, or that it declares with `mutates`. The top level has none.
 	pub changes: Vec<ModuleId>,
 	pub stored: StoredCode,
-	/// Whether its own code prints, starts or changes a task, or reads a `mutable` module value
-	/// that nothing follows.
+	/// Whether its own code prints, starts or changes a task, changes a shared value, or reads a
+	/// `mutable` module value that nothing follows.
 	pub acts: bool,
 	/// The files of its code: a default argument or a generic body comes from its declaration.
 	pub files: BTreeSet<usize>,
@@ -92,7 +92,9 @@ impl Uses {
 					callee: Callee::Builtin(builtin),
 					..
 				} => self.acts |= !builtin.changes_array(),
-				ExpressionKind::Start(_) => self.acts = true,
+				ExpressionKind::Start(_) | ExpressionKind::Contents { changes: true, .. } => {
+					self.acts = true;
+				}
 				// Whoever creates a resource runs its destructor later.
 				ExpressionKind::Object(_) => {
 					let destructor = types.destructor(expression.value_type);

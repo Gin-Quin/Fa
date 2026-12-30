@@ -1,0 +1,11 @@
+-- A task can't keep what the lock lends after the call.
+use { Mutex } = std.concurrency
+
+type Box = { value: Integer }
+
+async function main = () => {
+	let mutex = Mutex<Box> { value = { value = 1 } }
+	await mutex.lock((guard) => { start do { guard.value.value += 1 } }) -- error: CONC018
+	await mutex.lock((guard) => { await start do { guard.value.value += 1 } })
+}
+await main()

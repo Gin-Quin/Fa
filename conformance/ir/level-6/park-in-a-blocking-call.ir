@@ -11,5 +11,5 @@ async function main(): Void {
 
 async function waits(): Void {
 	call console.log("waits")
-	call task.park()
+	call task.park(0)
 }

@@ -164,7 +164,7 @@ impl Checker<'_> {
 		let target = if let Some(&known) = self.generics.effect_instances.get(&key) {
 			known
 		} else {
-			self.nested(span, 1, |checker| checker.effect_instance(key))?
+			self.nested(span, 1, |checker| checker.effect_instance(key, span))?
 		};
 		self.record_call(target, span)?;
 		if let Some(caller) = self.caller
@@ -181,7 +181,11 @@ impl Checker<'_> {
 		Some(target)
 	}
 
-	fn effect_instance(&mut self, key: (FunctionId, Vec<(usize, Type)>)) -> Option<FunctionId> {
+	fn effect_instance(
+		&mut self,
+		key: (FunctionId, Vec<(usize, Type)>),
+		span: SourceSpan,
+	) -> Option<FunctionId> {
 		let (function, changes) = &key;
 		let index = function.0 as usize;
 		let original = &self.functions[index];
@@ -206,6 +210,7 @@ impl Checker<'_> {
 		let changed = changes.iter();
 		let changed = changed.map(|&(position, ty)| (position, self.types.identity(ty)));
 		let identity = identity((original.identity, changed.collect::<Vec<_>>()));
+		let is_library = (self.modules).is_library(self.modules.file_of(original.scope));
 		let mut entry = FunctionEntry {
 			name: original.name,
 			identity,
@@ -225,6 +230,7 @@ impl Checker<'_> {
 			declared_contract: 0,
 			warnings: Vec::new(),
 			needs_program: false,
+			asked_at: is_library.then(|| self.asked_at(span)),
 		};
 		if let Some(id) = copy
 			.defaults

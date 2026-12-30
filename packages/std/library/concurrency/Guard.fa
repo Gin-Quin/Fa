@@ -1,0 +1,4 @@
+---
+What a `Mutex` lends to the function that has its lock.
+---
+export type<Data> = { value: Data }

@@ -406,7 +406,9 @@ impl<'tree> Checker<'tree> {
 			Some(block)
 		})?;
 		block.block.statements.insert(0, forget);
-		block.push(self.wait_for(body, Builtin::TaskPark, span));
+		let ticket = Type::Integer(self.integer());
+		let ticket = crate::tasks::call(Builtin::TaskTicket, Vec::new(), ticket, span);
+		block.push(self.wait_for(body, Builtin::TaskPark, vec![ticket.expression], span));
 		block.value_type = Type::Void;
 		Some(block)
 	}
@@ -425,7 +427,7 @@ impl<'tree> Checker<'tree> {
 			return Some(());
 		};
 		let span = self.span(first);
-		block.push(self.wait_for(body, Builtin::TaskYield, span));
+		block.push(self.wait_for(body, Builtin::TaskYield, Vec::new(), span));
 		self.waited(body, span)?;
 		self.events_run(body, &[], span)?;
 		for index in mounts {
@@ -434,9 +436,15 @@ impl<'tree> Checker<'tree> {
 		Some(())
 	}
 
-	fn wait_for(&self, body: &mut Body, builtin: Builtin, span: SourceSpan) -> Statement {
+	fn wait_for(
+		&self,
+		body: &mut Body,
+		builtin: Builtin,
+		arguments: Vec<Expression>,
+		span: SourceSpan,
+	) -> Statement {
 		body.waits = true;
-		let mut wait = crate::tasks::call(builtin, Vec::new(), Type::Void, span).expression;
+		let mut wait = crate::tasks::call(builtin, arguments, Type::Void, span).expression;
 		self.mark_awaited(&mut wait);
 		Statement::Expression(wait)
 	}
@@ -974,18 +982,12 @@ impl<'tree> Checker<'tree> {
 			values.push(self.value(body, argument, Wants::Value)?);
 		}
 		let mut values = values.into_iter();
-		let task = |builtin, values: Vec<Value>| {
-			let values = values.into_iter().map(|value| value.expression);
-			Some(crate::tasks::call(
-				builtin,
-				values.collect(),
-				Type::Void,
-				span,
-			))
-		};
 		match name {
-			"@displayPark" => task(Builtin::TaskPark, Vec::new()),
-			"@displayBegin" => task(Builtin::TaskBegin, values.collect()),
+			"@displayBegin" => {
+				let values = values.map(|value| value.expression).collect();
+				let begin = Builtin::TaskBegin;
+				Some(crate::tasks::call(begin, values, Type::Void, span))
+			}
 			_ => {
 				let name = match name {
 					"@displayKey" => KEY,

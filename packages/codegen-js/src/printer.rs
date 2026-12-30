@@ -719,6 +719,7 @@ impl<'program> Printer<'program> {
 				}
 				match step {
 					fa_ir::PathStep::AsArray | fa_ir::PathStep::AsSet | fa_ir::PathStep::AsMap => {}
+					fa_ir::PathStep::Contents => text.push_str(".contents"),
 					fa_ir::PathStep::Position(position) => {
 						if !inline_data(record.value_type) {
 							let index = position - record.offset;
@@ -1043,6 +1044,7 @@ impl<'program> Printer<'program> {
 						Some(quoted(&record.fields[i - record.offset].name))
 					}
 					fa_ir::PathStep::Shared { name, .. } => Some(quoted(name)),
+					fa_ir::PathStep::Contents => Some(quoted("contents")),
 					fa_ir::PathStep::View(_) => {
 						let start = indices.next().unwrap();
 						let end = indices.next().unwrap();

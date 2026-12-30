@@ -690,6 +690,7 @@ impl<'tree> Checker<'tree> {
 			result: entry.outcome()?.0,
 			body: checked_body(signature.start.clone(), Block::default())?,
 			outside: Some(outside),
+			asked_at: None,
 		})
 	}
 
@@ -739,6 +740,7 @@ impl<'tree> Checker<'tree> {
 			result,
 			body: checked_body(signature.start.clone(), Block::default())?,
 			outside: Some(Outside::Foreign(foreign)),
+			asked_at: None,
 		});
 		(entry.name, entry.declaration) = (name, declaration);
 		entry.signature = Some(signature);

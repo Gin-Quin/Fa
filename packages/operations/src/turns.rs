@@ -16,7 +16,10 @@ pub struct Turns<Task> {
 	yielded: BTreeMap<u64, Task>,
 	/// By end time first.
 	sleeping: BTreeMap<(u64, u64), Task>,
+	/// By ticket: another task wakes them.
+	parked: BTreeMap<u64, Task>,
 	calls: u64,
+	tickets: u64,
 	/// How many turns in a row went to ready tasks while one that yielded waited.
 	ready_turns: u32,
 }
@@ -27,6 +30,7 @@ pub enum Place {
 	Ready(u64),
 	Yielded(u64),
 	Sleeping(u64, u64),
+	Parked(u64),
 }
 
 impl<Task> Default for Turns<Task> {
@@ -40,13 +44,22 @@ impl<Task> Turns<Task> {
 		ready: BTreeMap::new(),
 		yielded: BTreeMap::new(),
 		sleeping: BTreeMap::new(),
+		parked: BTreeMap::new(),
 		calls: 0,
+		tickets: 0,
 		ready_turns: 0,
 	};
 
+	/// A number that no other call has.
 	fn call(&mut self) -> u64 {
 		self.calls += 1;
 		self.calls
+	}
+
+	/// The number of a wait to come, for the task that will end it.
+	pub fn ticket(&mut self) -> u64 {
+		self.tickets += 1;
+		self.tickets
 	}
 
 	/// A new task, or one whose wait has ended.
@@ -69,12 +82,24 @@ impl<Task> Turns<Task> {
 		Place::Sleeping(end, call)
 	}
 
+	/// Waits for a wake with this ticket.
+	pub fn park(&mut self, ticket: u64, task: Task) -> Place {
+		self.parked.insert(ticket, task);
+		Place::Parked(ticket)
+	}
+
+	/// The task that waits with this ticket, unless it left.
+	pub fn take_parked(&mut self, ticket: u64) -> Option<Task> {
+		self.parked.remove(&ticket)
+	}
+
 	/// Forgets a task that waits.
 	pub fn remove(&mut self, place: Place) {
 		match place {
 			Place::Ready(call) => drop(self.ready.remove(&call)),
 			Place::Yielded(call) => drop(self.yielded.remove(&call)),
 			Place::Sleeping(end, call) => drop(self.sleeping.remove(&(end, call))),
+			Place::Parked(ticket) => drop(self.parked.remove(&ticket)),
 		}
 	}
 
@@ -158,6 +183,20 @@ mod tests {
 		turns.remove(cancelled);
 		let order = order(&mut turns);
 		assert_eq!(order.iter().position(|task| *task == 101), Some(6));
+	}
+
+	#[test]
+	fn a_ticket_wakes_one_task_once() {
+		let mut turns = Turns::EMPTY;
+		let [first, second] = [turns.ticket(), turns.ticket()];
+		turns.park(first, 1);
+		let left = turns.park(second, 2);
+		assert_eq!(turns.next_turn(), None);
+		turns.remove(left);
+		assert_eq!(
+			[first, first, second].map(|ticket| turns.take_parked(ticket)),
+			[Some(1), None, None]
+		);
 	}
 
 	#[test]

@@ -155,11 +155,20 @@ impl<'a> Body<'_, 'a> {
 		let (result, value_type) = match (builtin, call.arguments.as_slice()) {
 			(Sleep, [duration]) if call.blocks => return self.keep_thread(duration),
 			(Sleep, [duration]) => {
-				let duration = self.duration(duration)?;
+				let duration = self.word(duration)?;
 				return self.wait(&runtime::TASK_SLEEP, Some(duration));
 			}
 			(TaskYield, _) => return self.wait(&runtime::TASK_YIELD, None),
-			(TaskPark, _) => return self.wait(&runtime::TASK_PARK, None),
+			(TaskPark, [ticket]) => {
+				let ticket = self.word(ticket)?;
+				return self.wait(&runtime::TASK_PARK, Some(ticket));
+			}
+			(TaskWake, [ticket]) => {
+				let ticket = self.word(ticket)?;
+				self.writer.call(&runtime::TASK_WAKE, &[ticket]);
+				return Ok(());
+			}
+			(TaskTicket, _) => (self.writer.compute(&runtime::TASK_TICKET, &[]), &POSITION),
 			(TaskTurn, _) => return self.wait(&runtime::TASK_TURN, None),
 			(TaskWait, [task]) => {
 				let (task, _) = self.task(task)?;
@@ -205,19 +214,19 @@ impl<'a> Body<'_, 'a> {
 		self.suspend_if(&waits, None)
 	}
 
-	/// A number of milliseconds in 64 bits.
-	fn duration(&mut self, duration: &Operand) -> Result<Word> {
-		let duration = Operation {
+	/// A number of milliseconds or a ticket, in 64 bits.
+	fn word(&mut self, number: &Operand) -> Result<Word> {
+		let number = Operation {
 			operator: Operator::Add,
-			left: self.integer(duration)?,
+			left: self.integer(number)?,
 			right: Bounded::constant(Integer::ZERO),
 		};
 		let file = &self.function.file;
-		(self.writer).settle(&duration, Range::NATIVE_INTEGER, &Overflow::Saturate, file)
+		(self.writer).settle(&number, Range::NATIVE_INTEGER, &Overflow::Saturate, file)
 	}
 
 	fn keep_thread(&mut self, duration: &Operand) -> Result<()> {
-		let inputs = [self.duration(duration)?, Word::null()];
+		let inputs = [self.word(duration)?, Word::null()];
 		self.writer.call(&runtime::OPEN_BLOCKING_CALL, &[]);
 		self.writer.compute(&runtime::TASK_SLEEP, &inputs);
 		self.writer.call(&runtime::CLOSE_BLOCKING_CALL, &[]);

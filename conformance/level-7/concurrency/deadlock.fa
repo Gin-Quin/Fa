@@ -1,0 +1,16 @@
+-- The function asks for the lock that it has.
+use { Mutex } = std.concurrency
+
+async function main = () => {
+	let texts = Mutex<String> { value = "a" }
+	let same = texts
+	await texts.lock((guard) => {
+		guard.value += "b"
+		console.log(guard.value)
+		await same.lock((other) => { console.log("never", other.value) })
+	})
+}
+await main()
+-- prints: ab
+-- stderr: stop: every task waits, and nothing can wake one
+-- exit: 101

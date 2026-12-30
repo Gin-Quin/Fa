@@ -154,6 +154,7 @@ impl Type {
 		match self {
 			Self::Recursive(edge) => ready(edge),
 			Self::Record(fields) => fields.iter().all(|field| field.value_type.finite(ready)),
+			Self::Cell(contents) => contents.value_type.finite(ready),
 			Self::Tagged(tag) => tag.data().is_none_or(|data| data.finite(ready)),
 			Self::Union(items) => items.iter().any(|item| item.finite(ready)),
 			_ => true,
@@ -211,6 +212,7 @@ impl Type {
 			match ty {
 				_ if is_wanted(ty) => true,
 				Type::Record(fields) => fields.iter().any(|field| inside(&field.value_type)),
+				Type::Cell(contents) => inside(&contents.value_type),
 				Type::Tagged(tag) => tag.data().is_some_and(inside),
 				Type::Task(task) => inside(&task.result),
 				Type::Union(types) => types.iter().any(inside),

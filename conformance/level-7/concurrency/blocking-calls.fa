@@ -1,0 +1,19 @@
+-- A blocking call takes what is ready. It stops the program when it has to wait.
+-- target: native
+use { Channel, Mutex } = std.concurrency
+
+let channel = Channel<Integer> { capacity = 1 }
+try channel.send(1)
+console.log(channel.receive())
+let mutex = Mutex { value = 1 }
+console.log(mutex.lock((guard) => {
+	guard.value += 1
+	guard.value
+}))
+console.log("waits")
+channel.receive()
+-- prints: 1
+-- prints: 2
+-- prints: waits
+-- stderr: stop: a blocking call waits for a task that cannot run
+-- exit: 101

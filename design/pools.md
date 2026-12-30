@@ -29,7 +29,7 @@ A reference to an element is what it is for an array: an address on native, the 
 - On native, a reference that came from another function is an address. The runtime looks for its segment, and there are few of them since each one doubles.
 - In JavaScript, a [selection](javascript-output.md) carries its indices.
 
-A local function takes a reference from the code around it as a place, without its indices. The checker refuses to remove this element, to pass it on as `T in pool` or to take it with `reuse` (`REF020`): the function can receive the collection and the element as parameters. A reference that carried its slot everywhere would cost all the others.
+A local function takes a reference from the code around it as a place, without its indices. It can remove this element when it is an object: an address tells the slot on native, and JavaScript searches for the object once, then remembers its slot. For anything else, the checker refuses to remove the element (`REF020`), to pass it on as `T in pool` or to take it with `reuse`: the function can receive the collection and the element as parameters. A reference that carried its slot everywhere would cost all the others.
 
 The alternative was a slot number as the reference, with one more read of the segment at each access to the element.
 

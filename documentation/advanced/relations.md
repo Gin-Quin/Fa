@@ -64,13 +64,13 @@ type Town = {
 
 or a [module-level value](/values/declaring-values#module-level-values), here exported by its own file:
 
-```fa planned
+```fa
 -- in "people.fa"
 use Person = folder.Person
 export mutable: Pool<Person> = []
 ```
 
-```fa planned
+```fa
 -- in "Person.fa"
 use people = folder.people
 export type = {
@@ -140,7 +140,7 @@ type Town = {
 
 In a many-to-many relation, the direct side is a pool of references, and the reverse side points *into* those pools with `in`: *the elements of `people` whose `friends` contain me*. A symmetric relation is a field that is its own reverse side.
 
-These are the only shapes: a direct side is `(T in c)?` or `Pool<T in c>`, and it has exactly one reverse side, of the shape given by the table (a second reverse side for the same direct side is an error). Ordered relations, like a list of children in a given order, are built with a linked list (see [the example below](#example-a-linked-list)).
+These are the only shapes: a direct side is `(T in c)?` or `Pool<T in c>`, and it has exactly one reverse side, of the shape given by the table (a second reverse side for the same direct side is an error). The two sides have different names: a side with the name of its reverse side is symmetric, and links two elements of one type. Ordered relations, like a list of children in a given order, are built with a linked list (see [the example below](#example-a-linked-list)).
 
 Neither side is initialized: an optional side starts as `none`, a pool side starts empty, and the reverse side only changes through its direct side. An object can be linked to itself: after `ana.bestFriend = ana`, Ana is in her own `bestFriendOf`.
 
@@ -230,6 +230,8 @@ The pools of a relation hold links to their targets, not values of their own:
 - `size`, `includes(target)`, `find`, and iteration work as on any pool, in no guaranteed order, and give the targets: iterating `ana.friends` yields references typed `Person in people`;
 - a reverse side has the same reading methods, and is read-only.
 
+`add`, `delete` and `includes` search the links of one of the two elements, the one that has fewer.
+
 Two kinds of relations have one more rule.
 
 **One-to-one**: the target can only have one reverse link. If it already had one, the previous holder's direct side becomes `none`:
@@ -252,8 +254,22 @@ Only the elements of the collections named by a relation are linked:
 
 - A direct side is written through a reference into the collection that the reverse side names, here `town.people`, and its new target is a reference into the target collection of the same owner: `ana.bestFriend = bao` needs `ana` and `bao` to be references into the same `town.people`. Linking the people of two different towns is an error; with a module-level collection, there is only one.
 - A copy of an element, or an element stored in another collection, has its relation fields `none` (or empty), and they are read-only: writing them is an error.
-- An object literal given to `add` may set the direct sides, which are linked once the element is stored: `town.people.add({ name = "Dan", bestFriend = ana })`. A many-to-many side takes an array literal of references, linked in order: `friends = [ana, bao]`. A reverse side can't be set.
+- The code that reads or writes a relation knows which collection holds the element. A parameter is therefore typed `person: Person in people`, not `person: Person`, which can receive a copy (`REL011`). A method of `Person` has the same limit, because its `self` can be a copy: write a function that receives the element.
+- An object literal given to `add` may set the direct sides, which are linked once the element is stored: `town.people.add({ name = "Dan", bestFriend = ana })`. A many-to-many side takes an array literal of references, linked in order: `friends = [ana, bao]`. The targets are found after the other fields, before the element is stored. A reverse side can't be set.
 - Assigning a whole value to a linked element (`ana = Person { name = "Ana" }`) replaces its data fields and keeps its links: relation fields are not data, as for [equality](/operations/logical#equality). The assigned literal can't set a relation field: write the link separately, with `ana.bestFriend = bao`.
+- A side that is a pool is read where it is written, with a method or a `for`. It is not a value to keep: `let friends = ana.friends` is an error, and `ana.friends.map((friend) => friend.name)` collects what you need. It can't be destructured either.
+- A test doesn't narrow a side, because any link can change it. Name the target first: `use friend = bao.bestFriend`, then `if friend is not none { … }`.
+- The owner needs a name when the program reaches it by an index that can change, or creates it: `use town = towns[index]`, or `let town = makeTown()`. The people of `makeTown().people` are taken out of their owner, so they have no links.
+- A function that is kept to run later, like the property of an [element](/advanced/components) on the display, copies the element that it names, and a copy has no links. Read the side before it (`REL011`):
+
+```fa
+for person in town.people {
+	let friend = person.bestFriend?.name ?? "nobody"
+	Text { value = "{person.name}: {friend}" }
+}
+```
+
+- A spread doesn't take the links of an owner, so `{ ...town, name = "new" }` is an error: copy the whole value, then change the copy.
 - Printing an object, or interpolating it in a string, omits its relation fields too, so that printing a linked object never walks the whole graph.
 
 ### Effects
@@ -274,7 +290,24 @@ function befriend = (person: Person in people, friend: Person in people) mutates
 }
 ```
 
-Implied effects also drive reactivity. A relation side of an element of a reactive collection is observed like a `state` field: a `derived` value or `watch` reading `bao.bestFriendOf` reruns when a link adds Bao or removes Bao, including deletion, and only when that side changes. Relation sides are not data, so this does not change a dependency on `people.size`. A watch that writes a direct side and reads its reverse side writes what it reads and is rejected.
+The links aren't part of the data of an element. `mutates person` and `mutates people[..]` cover the fields of a person, and each side that the function writes has its own effect. The checker follows all the links of one relation together: `mutates person.bestFriend` covers a write of any `bestFriend` of the same collection. A function that adds an element with links writes them too, so it declares `mutates people`, or `mutates people.size, people[..].bestFriend`.
+
+A function that removes elements must see the links. It receives the owner of the collection, or names a module-level collection itself. Giving a linked collection alone to a function that changes it is an error (`REL016`):
+
+```fa
+function forget = (town: Town) mutates town.people => {
+	town.people.clear()
+}
+
+function empty = (people: Pool<Town.Person>) mutates people => {
+	people.clear()
+}
+
+forget(town)
+empty(town.people) -- error: the elements of `people` have links, which the function doesn't see
+```
+
+Implied effects also drive reactivity. A relation side of an element of a reactive collection is observed like a `state` field: a `derived` value or `watch` reading `bao.bestFriendOf` reruns when a link adds Bao or removes Bao, including deletion, and only when that side changes. One case reruns it for nothing: the first link of an element can wake the code that read a side of an element without links. Relation sides are not data, so this does not change a dependency on `people.size`. A watch that writes a direct side and reads its reverse side writes what it reads and is rejected.
 
 ## Deleting an object
 
@@ -304,6 +337,8 @@ for friend in ana.friends {
 	town.people.delete(friend) -- error: deleting `friend` removes it from `ana.friends`, which is being iterated
 }
 ```
+
+The same error refuses `bao.friends.add(cleo)` in this loop, because it changes the same relation. Loop over the collection itself, or [mark the elements first](/advanced/reference-checking#deleting-while-iterating-a-relation).
 
 The cleanup costs O(k) for an object linked to k others, and is paid at deletion only: reading a relation never checks anything. There are no generation counters and no hidden indexes: no stale reference ever exists.
 
@@ -434,7 +469,7 @@ type LinkedList<Data> = {
 `firstChild` and `lastChild` are not stored in a node, but in the list that owns `#nodes`. They are **owner fields**: fields of the type that owns a collection, pointing into that collection. An owner field has exactly one holder, the owner itself, so it has no reverse side to declare: when a node is deleted from `#nodes`, the owner fields that pointed at it become `none`. This is the only relation field without a reverse side; explicit `link` fields follow the separate containment contract below.
 
 - An owner field is optional. Several owner fields may point at the same element: here, `firstChild` and `lastChild` both point at the only node of a one-node list.
-- A collection that owner fields point into is only modified through its owner: an operation that adds, deletes or mutates its elements names it from the owner (`self.#nodes.delete(node)`, `list.#nodes`), never through a parameter or an alias that designates the collection alone: such a collection can't be aliased with `use` or `mutable use`, nor passed to a parameter that a function mutates or invalidates, while the built-in operations called on the full path are allowed. This is how a deletion finds the owner fields to clear.
+- A deletion finds the owner fields to clear from the owner of the collection. So the rule above applies here too: a function that removes elements receives the owner, not the collection alone. A `use` of the collection in the same function still knows its owner.
 
 `use` on a relation field or an owner field designates the target node, not the field. In `remove`, the write `previous.next = next` sets `node.next` to `none`, but `next` still designates the node after `node`: the test `next is none` is true only when `node` was the last node.
 
@@ -464,6 +499,8 @@ Notice what you did *not* have to write: `previous` is never assigned. Declaring
 Storing all the nodes in one pool has two further benefits: destroying the list frees every node in one step, and iterating over `#nodes` walks through every node contiguously, which is much faster than following `next` references through scattered memory.
 
 ## Links without a reverse side
+
+This section is planned: the compiler doesn't accept `link` fields yet.
 
 A **link** is a non-owning stored reference whose validity rests on a growing target collection and containment inside a complete declared owner. Write `link` before the field name, including in a union member record. It is contextual: `link` remains an ordinary identifier elsewhere, and a field can itself be named `link`.
 
@@ -718,17 +755,8 @@ console.log(total)
 :::implementation
 ## Implementation details
 
-### Native
+The links of a relation live beside its collections, in arrays indexed by the slots of the elements. An element holds only its data, so its copies, its printed text, equality and JSON never see a link. The functions that link, unlink and clean up are written in Fa, in the standard library, and every engine compiles them like any other code. [The design](../../design/relations.md) explains the choices.
 
-- Each relation side has a source created when an observer reads it. Updates notify the sources of the sides they change; native relation helpers identify these sources by their offsets.
-
-### JavaScript
-
-- Runtime relation helpers notify observers through callbacks. An element carries a symbol-keyed description of its sides, used by generic copies, printing, equality and hashing in erased generic code.
-
-
-### Link storage and observation
-
-Link fields are classified separately from relation sides and carry their exact symbolic collection path, shape and Index. They never call inverse-maintenance helpers. Generic and imported operations retain that classification. Native following resolves the target ordinal through its pages/segments; JavaScript stores the object itself (primitive targets use slot indices), including in erased callbacks. Whole-element assignment preserves target identity but initializes outgoing links from the written value. Reactive sources belong to the modified link field/list or target data field, with no implied reverse source. Copy/print/equality/hash metadata skips links instead of traversing cycles. Unsupported link storage must produce an actionable not-implemented diagnostic until all engines implement its contract.
+The storage of `link` fields is not decided yet.
 
 :::

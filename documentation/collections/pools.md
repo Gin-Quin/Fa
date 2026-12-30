@@ -117,7 +117,7 @@ dismiss(humans, john)
 console.log(humans.size) -- 0
 ```
 
-`delete` and `take` need a whole element: a field of one is refused, and so is a parameter whose type can also be a part of an element, as `Tree in trees` when a `Tree` holds a `Pool<Tree>` (`REF020`). A local function can't pass on a reference that it takes from the code around it: it looks for the element again, or receives the collection and the element as parameters.
+`delete` and `take` need a whole element: a field of one is refused, and so is a parameter whose type can also be a part of an element, as `Tree in trees` when a `Tree` holds a `Pool<Tree>` (`REF020`). A local function can remove an object that it takes from the code around it, but not pass it on: it looks for the element again, or receives the collection and the element as parameters.
 
 ## Stable references
 

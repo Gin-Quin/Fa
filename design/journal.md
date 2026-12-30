@@ -6,6 +6,23 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-30
 
+### Relations
+
+Rust formatting and Clippy passed · 1,109 tests passed
+
+The second part of the fourth [step of level 7](tasks/Implement%20language%20level%207.md): [relations](../documentation/advanced/relations.md). The compiler keeps their two sides consistent when the program writes one or deletes an element. [The design](relations.md) explains it. [The task](tasks/Store%20objects%20in%20pools.md) lists what remains: `link` fields and columnars.
+
+- The links live beside the collections, not in the elements. So a copy, a printed value, an equality and JSON needed no change.
+- The code that links and unlinks is a library in Fa. The engines learned nothing.
+- Natively, 100,000 links and removals take 0.2 seconds. A first version with sets took more than a minute.
+
+Two reviews ran 490 programs. The main defects, all corrected:
+
+- An element found through an index that had changed read the links of another owner. A native program could stop with a memory error.
+- The targets given to `add` were evaluated after the element was stored.
+- A side read empty, without an error, through a type that shows a part of the owner, and in a function that runs later.
+- In a function, the name of a loop hid the value of the module with the same name, and the program was refused.
+
 ### Pools
 
 Rust formatting and Clippy passed · 1,109 tests passed

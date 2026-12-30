@@ -120,7 +120,7 @@ These are the only rules for proving distinct identities. [Contracts](/functions
 
 **Fresh references** are returned by the built-in `add` of `Pool`, `GrowingPool`, `Columnar` and `GrowingColumnar`, and by a function whose every returned reference provably comes from such an `add` in its body, or from another function that returns fresh references. Freshness is inferred, and is part of the function's interface, like its inferred effects. A call through a function value never returns a fresh reference. An element that one round of a loop added is not fresh for the next rounds, which only know that it was there before they started.
 
-A reference to a whole element is needed to remove it from a pool: `delete(element)`, `take(element)` and a call that `invalidates element` refuse a place inside the element, and a parameter `element: T in c` when a `T` can hold another `T` (`REF020`). They also refuse a reference that a local function takes from the code around it, as does an argument typed `T in c`: the function finds the element again, or receives the collection and the element.
+A reference to a whole element is needed to remove it from a pool: `delete(element)`, `take(element)` and a call that `invalidates element` refuse a place inside the element, and a parameter `element: T in c` when a `T` can hold another `T` (`REF020`). A local function can remove an object that it takes from the code around it. It can't remove a number or a text taken this way, nor give it to a parameter typed `T in c`: the function finds the element again, or receives the collection and the element.
 
 Other identity facts don't cross a user function: a reference returned by `pick(people, 2)` has an unknown index. Built-in operations keep them: `getOrInsert(key)` returns a reference whose key is the identity of `key`.
 
@@ -267,7 +267,7 @@ In the table, a relation has a direct side `f` on the elements of a holder colle
 | `x.f = t`, symmetric | `mutates x.f` | `mutates C[..].f`: `t`, and the previous partners of `x` and `t` |
 | `x.f.add(t)`, `x.f.delete(t)`, `x.f.clear()`, many-to-many (`r: Pool<in C->f>`) | `mutates x.f` | `mutates C[..].r` |
 | `o.g = t`, owner field | `mutates o.g` | none |
-| `c.add(value)` | `mutates c.size` | when the value sets direct sides: the implied effects of writing them |
+| `c.add(value)` | `mutates c.size` | when the value sets direct sides: `mutates c[..].f` for each of them, and the implied effects of writing them. A signature declares both |
 | `c.delete(e)`, `c.take(e)` | `invalidates e` | `mutates c.size`; for each relation whose target collection is `c`: `mutates H[..].f` (the direct sides that pointed at `e` become `none`, or lose `e`); for each relation held by the elements of `c`: `mutates C[..].r` (`e` leaves the reverse sides of its targets); `mutates o.g` for each owner field into `c` |
 | `c.deleteWhere(...)`, `c.clear()`, `c = ...`, any `mutates c` | `mutates c` | the implied effects of `delete`, for every element |
 | destroying the owner of both collections | | none: both sides are destroyed together |
@@ -278,7 +278,7 @@ for friend in ana.friends {
 }
 ```
 
-Deleting a user of `blog.users` writes `blog.posts[..].author`: `blog` must be `mutable`, which it is to delete from `blog.users`. With module-level collections, `posts` must be declared `mutable` too. A function that receives the collection alone (`users: Pool<Blog.User>`) and deletes from it declares its effect on `users` only: the implied effect on the posts of the same owner is added at each call, where the owner of the argument is known.
+Deleting a user of `blog.users` writes `blog.posts[..].author`: `blog` must be `mutable`, which it is to delete from `blog.users`. With module-level collections, `posts` must be declared `mutable` too. A function that receives the collection alone (`users: Pool<Blog.User>`) can't change it when it has links, because the function doesn't see them (`REL016`): it receives the owner.
 
 ### Writing relation fields
 
@@ -304,7 +304,7 @@ Two overlaps are allowed, because the callee's signature declares them, so the c
 - the argument of a parameter typed `T in p` is inside the argument of `p`, or inside the module-level value `p` (`people.delete(ana)`, `list.remove(node)`);
 - an implied effect on `C[..].f` overlaps the argument of a parameter typed `T in C`: [`befriend(ana, bao)`](/advanced/relations#effects), with two parameters typed `Person in people`, writes the reverse sides of `people[..]`.
 
-The declared effects are still checked: `befriend` declares `mutates person.bestFriend`, so `befriend(ana, ana)`, or `befriend(ana, someone)` where `someone` may be `ana`, is an error.
+No element holds its links, so `befriend(ana, ana)` is valid too: `mutates person.bestFriend` changes the links of the collection, and not the data that `friend` designates.
 
 A function can also change a value by its own name, when it captures it or finds it in the module. If it clears `values`, it cannot borrow `values` as an argument in the same call. A callback given to that call can read `values`, because both use the same name. The callback must account for the change. For example, it must handle a missing element even if the index was in range before the call.
 

@@ -15,8 +15,6 @@ console.log(copied.age, persons[1].age) -- 21 22
 
 The type of `someone` is not `Person` but `Person in persons`. The `in` part is what makes the reference safe: the type system knows exactly which collection the reference depends on. The type of a `use` is inferred; when you write it yourself, in a parameter or a return type, you write it in full: `Person in persons`.
 
-The interpreter and Bun support local references, collection lookups, slices, effects and reference results, including calls through function values. Pools and stored links belong to a later level.
-
 This page explains the model with examples. [Reference checking](/advanced/reference-checking) gives the exact rules the compiler applies.
 
 ## Local and stored references

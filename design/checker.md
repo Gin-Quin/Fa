@@ -146,6 +146,7 @@ The checker registers the declarations of all supplied files, resolves aliases, 
 | `tables.rs` | Set and map types, key compatibility, duplicate keys, lookups, map targets and membership facts. |
 | `table_methods.rs` | Table operations, changes in size and restrictions on growing tables. |
 | `pools.rs` | [Pools](pools.md): what adds, removes and designates an element. |
+| `relations.rs` | [Relations](relations.md): the sides that a type declares and what they name. Its submodules read and write the links, end them when elements leave, give their effects, and name the element that a lambda receives. |
 | `callbacks.rs` | The types and effects of collection callbacks, their arguments, accumulators and result construction. |
 | `codes.rs` | The diagnostic codes, one line each. |
 
@@ -2005,7 +2006,7 @@ A call that takes an owner can't lend a part of it to another argument (`REF013`
 
 Other tasks run at each wait and can change the module values. After an `await`, the body [forgets](../packages/checker/src/tasks/waits.rs) the facts about them and the references into them. A value that some function can change can't be lent to code that waits (`REF013`), nor be iterated by a loop that waits (`REF012`). For a value of the top level, only [a function or a block that changes it](../conformance/level-6/turns/values-given-by-the-top-level.fa) counts. A function that captured a reference into such a value lends it too, even for a number. A `derived` value of the body that reads such a value [counts as it](../conformance/level-6/derived/held-across-waits-errors.fa). Which values change is only known once every function is checked, so the top level checks these uses last. A call that gives the value to a task of its result says nothing here: the [loans](lowering.md#loans-of-tasks-and-observers) refuse it.
 
-[Which values a function can designate](../packages/checker/src/function_names.rs) is needed earlier, before the bodies are checked, so it comes from the names in the syntax. A function of another file can write a path, as in `store.count`, and a [`use` can give the value another name](../conformance/level-3/effects/lent-by-another-name-errors.fa). Each name of a path and each name that an alias leads to therefore counts. A local of the same name can only make the check more careful.
+[Which values a function can designate](../packages/checker/src/function_names.rs) is needed earlier, before the bodies are checked, so it comes from the names in the syntax. A function of another file can write a path, as in `store.count`, and a [`use` can give the value another name](../conformance/level-3/effects/lent-by-another-name-errors.fa). Each name of a path and each name that an alias leads to therefore counts. A name that the function declares itself, like [the item of a loop](../conformance/level-5/await/loop-names.fa), stands for nothing outside. A name that this search misses can only make the check more careful.
 
 A loop of an async function gives its turn at each round with `task.turn()`. A loop over a module value that can change keeps the thread, and so does a loop of the top level.
 
@@ -2167,6 +2168,12 @@ A pool is an [array with another storage](pools.md), so most of its rules are th
 - **The moments of the elements.** The references to a pool [carry the moment](../packages/checker/src/references/ages.rs) when their element was added. It stands where the index of an array item stands, so the comparison of two places is the same.
 - **The removal of an element**, [a change of its own](../packages/checker/src/access/calls.rs): it ends the references to this element and to what it holds, and no other.
 - **What a pool lacks**: an index, an order, a slice and a place in a key.
+
+### Relations
+
+[A side](relations.md) is no field: `person.friends` is found after the fields of a type, and becomes a read of the links beside the pool. A value that stands for a side that is a pool keeps [the element and the collection of its targets](../packages/checker/src/relations/links.rs) with it, for the method or the loop that reads it. Any other use reports `CL030`.
+
+The sides of a type are checked once every type that it names is known. An error of a side is reported there, and the uses of this side report nothing more.
 
 ### Compile-time code
 

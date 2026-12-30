@@ -180,7 +180,7 @@ A `Schema.StringLiteral` made at runtime is ordinary data and may carry any `Str
 
 ## Stored links in reflection
 
-This section applies to [relations](/advanced/relations), planned for level 7. Reflection retains a field's storage kind (ordinary, relation or explicit link), exact symbolic owner path and list shape. It also preserves InlineArray capacity and GrowingPool/GrowingArray Index. A link is never expanded into an owned recursive field. `Schema.Reference` still means a recursive **type name**, not a pool element reference. `TypeFromSchema` rejects unresolved or escaping owner paths instead of manufacturing an unbound link.
+A schema describes the data of a type, so it leaves out the two sides of a [relation](/advanced/relations). The rest of this section is planned, for explicit links. Reflection retains the exact symbolic owner path and the list shape of a link. It also preserves InlineArray capacity and GrowingPool/GrowingArray Index. A link is never expanded into an owned recursive field. `Schema.Reference` still means a recursive **type name**, not a pool element reference. `TypeFromSchema` rejects unresolved or escaping owner paths instead of manufacturing an unbound link.
 
 You can build a complete immutable graph at compile time under the same rules as at runtime. Printing, equality and hashing omit link fields; to export a graph as JSON, define a separate type containing its ordinary data and node identifiers.
 

@@ -497,7 +497,7 @@ See [requirements](/advanced/requirements).
 
 There is no garbage collector and no borrow checker.
 
-```fa planned
+```fa
 mutable people: Pool<Person> = []
 
 use ada = people.add(Person { name = "Ada" })  -- a reference: `Person in people`
@@ -540,7 +540,7 @@ After branches, a reference invalidated in any branch is invalidated; loops are 
 
 A stored reference is always one side of a relation, and the other side is always declared: a direct side (a reference field) and a reverse side `collection->field`, read as "the elements of `collection` whose `field` points at me". The collection is a field of the containing type or a module-level value. Both sides are elements of stable-address collections (`Pool`, `Columnar`, `GrowingPool`, `GrowingColumnar`; never `Array`, `Set`, `Map`). A direct side is optional or a `Pool`.
 
-```fa planned
+```fa
 type Town = {
 	people: Pool<Person> = []
 
@@ -560,7 +560,7 @@ type Town = {
 | symmetric | `spouse: (people->spouse)?` | itself |
 | two types | `author: (User in users)?` (in `Post`) | `articles: Pool<posts->author>` (in `User`) |
 
-- The reverse side is read-only. A write to the direct side detaches from the previous target, writes, and attaches to the new target, in O(1). One-to-one: the previous holder of the new target becomes `none`. Symmetric: `ana.spouse = bao` also sets `bao.spouse`, and detaches previous spouses.
+- The reverse side is read-only. A write to the direct side detaches from the previous target, writes, and attaches to the new target, in O(1). In a many-to-many relation, `add`, `delete` and `includes` search the links of the element that has fewer. One-to-one: the previous holder of the new target becomes `none`. Symmetric: `ana.spouse = bao` also sets `bao.spouse`, and detaches previous spouses.
 - `mutates a.bestFriend` implies the related reverse sides, and the direct side of the previous holder for one-to-one and symmetric relations.
 - Deleting an object eagerly sets to `none` (or removes from pools) every direct side that pointed at it, and removes it from the reverse sides of its targets: O(k) for k linked objects. No stale reference ever exists. These writes are implied effects of `delete`, `take`, `clear`, `deleteWhere` and of replacing the collection: they count for the iteration rule and for the overlap of arguments.
 - A direct side is written only through a reference into the collection named by its reverse side, with a target of the same owner. A copy, or an element of another collection, has its relation fields set to `none` (or empty), and they are read-only. Copies keep their links only between collections copied together inside one owner.

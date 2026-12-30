@@ -223,7 +223,7 @@ for parallel item, index in items {
 }
 ```
 
-Native builds use Fa's own runtime, with a work-stealing pool for parallel iteration and one event loop per thread for async; asynchronous tasks run on one thread, and threads only come from workers and `for parallel`. Mutexes and atomics are available when you genuinely need shared state, and a lock ends with the function that it calls, without an explicit unlock. See [concurrency](/advanced/concurrency).
+Native builds use Fa's own runtime, with threads that share the iterations of a parallel loop and one event loop per thread for async; asynchronous tasks run on one thread, and threads only come from workers and `for parallel`. Mutexes and atomics are available when you genuinely need shared state, and a lock ends with the function that it calls, without an explicit unlock. See [concurrency](/advanced/concurrency).
 
 ## What you gain and what you give up
 

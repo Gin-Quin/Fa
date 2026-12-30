@@ -329,7 +329,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `MOD014` | A test occurs outside the top level or namespace of a test file. | Level 1 |
 | `MOD015` | An application lacks an entry function or an entry has an invalid signature. | Level 2 |
 | `MOD019` | A declaration, parameter, alias or export uses a reserved namespace name. | Level 2 |
-| `MOD020` | A page names [a part of the standard library that it lacks](platform.md#what-a-target-lacks). | Level 7 |
+| `MOD020` | A program names [a part of the standard library that its target lacks](platform.md#what-a-target-lacks). | Level 7 |
 | `TEST001` | A test name must be a string literal. | Level 1 |
 | `TEST002` | A namespace contains two tests with the same name. | Level 1 |
 | `TF001` | Type function evaluation exhausts its depth allowance. | Level 2 |
@@ -660,7 +660,7 @@ The design is [section 6.5](#65-loops). The documentation is [`for`](../document
 - **The passes.** The variable is the counter. Join the end of the body and every `continue` before advancing it. The usual loop facts keep `low <= i` and the test gives `i < high`, enough to prove a callee's `where`. A write to `high` leaves the counter below the value read on entry. The new value needs its own proof.
 - **The statement.** Keep the `for` intact until lowering. It gives no value. A range without an end completes only through a `break`, as for `loop`.
 - **The increment.** Lower to one loop, the one of a `while` on the counter. The counter advances at the end of the body and before each `continue`. A bounded increment needs no check. Leave after the last included value, even at the maximum. An open range uses the ordinary integer overflow stop at the range.
-- **Refusals.** A missing start gives `E-RNG-3`. A second name on a range loop gives `E-LOOP-3`. A source outside ranges, arrays, byte sequences and strings must be iterable (`E-LOOP-1`). Level 2 adds destructuring and iteration over maps and sets. Compile-time and parallel loops belong to level 7.
+- **Refusals.** A missing start gives `E-RNG-3`. A second name on a range loop gives `E-LOOP-3`. A source outside ranges, arrays, byte sequences and strings must be iterable (`E-LOOP-1`). Level 2 adds destructuring and iteration over maps and sets. Compile-time loops and [parallel loops](../packages/checker/src/parallel.rs) belong to level 7.
 - **An empty range.** Check the body as code never reached. There is no written condition to warn about.
 - **Rehearsals.** Walk the same code as on the last pass, silently.
 
@@ -1802,7 +1802,7 @@ In a standalone file an ordinary statement keeps its place. A top-level value [s
 
 A [template](../packages/checker/src/generics.rs) records its declaration scope, enclosing type when present, ordered parameters and body. A specialization uses the declaration identity and its arguments. The checker reserves the concrete type or function before checking its body. A recursive call with the same arguments reuses it. Two instantiations of a block can bind the same spelling to different types. The scope and owner in the key keep their nested declarations separate.
 
-- **Inference** starts with explicit arguments. The [inference pass](../packages/checker/src/generics/inference.rs) relates the result to its expected type and the parameters to supplied arguments, including a receiver or a union payload. A callback can wait until the other arguments fix its expected signature. A contextual type can thus determine the type of a literal. After inference, read defaults and check constraints in declaration order. A union constraint must select one alternative. An object constraint can require public fields and methods.
+- **Inference** starts with explicit arguments. The [inference pass](../packages/checker/src/generics/inference.rs) relates the result to its expected type and the parameters to supplied arguments, including a receiver or a union payload. A callback can wait until the other arguments fix its expected signature. A contextual type can thus determine the type of a literal. After inference, read defaults and check constraints in declaration order. A type parameter that stands only for the errors of a callback is `Never` when [this one can't fail](../conformance/level-2/generics/errors-of-a-callback.fa), so the call can't fail either. A union constraint must select one alternative. An object constraint can require public fields and methods.
 - **Value arguments** are closed expressions of an exact type. The [constant reader](../packages/checker/src/generics/constants.rs) keeps the contents of tuples, records and collections. Dependent bounds use the earlier arguments. The [empty-range cases](../conformance/level-2/generics/empty-ranges.fa) cover a zero capacity and the resulting uninhabited type.
 - **Unused declarations** still undergo [checks under their constraints](../packages/checker/src/generics/declarations.rs). Each unconstrained type receives its own opaque identity. A union bound contributes one choice per member, subject to the depth limit. The checker validates independent bounds and defaults even after a value parameter. It defers a body that needs a concrete constant and evaluates a type function at its application. The abstract instances used for declaration checks stay out of the executable program.
 - **Callbacks with their own type parameters** are accepted on named function parameters. The [callback checker](../packages/checker/src/generics/callables.rs) checks the required constraints and records the concrete calls made by the recipient. Each call receives a matching function, including any captures from the caller. The checker remembers the answer for each list of arguments, also an error, so a [loop](../packages/checker/tests/cases/generics/instance-in-loop.fa) that rehearses its body asks for it once. The recipient reads only the signature of a matching function. Each pass of a [loop](../packages/checker/tests/cases/generics/callbacks-in-loops.fa) or of a recursive function therefore checks the code of the argument again with its own facts and keeps the recipient. A general-purpose stored function needs a concrete signature.
@@ -2020,6 +2020,7 @@ Two task types convert only when they are the same. A fresh task can also become
 
 | Code | Cause |
 | --- | --- |
+| `CONC010` | `for parallel` on another target than native |
 | `CONC014` | `await` in code that can't wait |
 | `CONC015` | `await` of a call that never waits, or of a value that is not a task |
 | `CONC016` | A detached task that can fail |
@@ -2027,6 +2028,8 @@ Two task types convert only when they are the same. A fresh task can also become
 | `CONC018` | A task that can last longer than a place that it uses |
 | `CONC020` | A blocking call that can wait, in a page or on Bun, reported by the [lowering](lowering.md#blocking-calls-that-can-wait) |
 | `CONC021` | A shared value that would hold a unique one |
+| `CONC022` | What a round of a parallel loop can't contain: `break`, `return`, `await`, a task or an observer. The [lowering](lowering.md#rounds-of-a-parallel-loop) reports those of a function that the round calls. |
+| `CONC023` | A change that several rounds would share, reported by the [lowering](lowering.md#rounds-of-a-parallel-loop) |
 | `FN063` | An async function where the type says that calls don't wait |
 | `REF012` | A loop that waits over a module value that other tasks can change |
 | `REF013` | A use that conflicts with a pending task, or a module value lent to code that waits |

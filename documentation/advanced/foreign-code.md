@@ -238,6 +238,7 @@ console.log(numbers) -- [1, 2, 3]
 
 - Where the declaration has a `Pointer<Void>`, the function can have a pointer to the type that it knows. The compiler trusts it.
 - C calls the function on the thread of the program, during a call of a C function. A library that calls it from a thread of its own can't be bound this way.
+- A [parallel loop](/advanced/concurrency#1-parallel-iterations) can call a C function from several threads at the same time. The compiler can't check that the library allows it: when it doesn't, keep the call in a `Mutex` or out of the loop.
 - Nothing shows when C calls the function, so it can't use a `mutable` value of a module (`FFI006`). Pass the data that it needs through a `Pointer<Void>?` parameter, as C libraries do with their `userData` parameter.
 
 ## Releasing C resources

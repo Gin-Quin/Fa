@@ -116,7 +116,7 @@ fa build myPackage  # <-- compile the application of myPackage
 
 Project commands look for the closest `package.fa`, then for the closest `workspace.fa`. Without a selector, a command inside a package uses that package. At the workspace root, name a package or let the command select all applicable members. `fa run` requires a single selected package with an application. To pass arguments, include the package name or directory, as in `fa run myPackage -- --verbose`.
 
-The table specifies the full command line, including planned features. For now, `fa run`, `fa test` and `fa build` accept `--target=bun`, the default, or `--target=native`, and `fa build` also accepts `--target=web`. They accept `--overflow-checks=true` or `--overflow-checks=false`. Put options before the file or package with `fa run`. The compiler also provides `fa help` and `fa version`.
+The table specifies the full command line, including planned features. For now, `fa run`, `fa test` and `fa build` accept `--target=bun`, the default, or `--target=native`, and `fa build` also accepts `--target=web`. `fa check` accepts the three for a file without a package, and checks a package for each of its targets. They accept `--overflow-checks=true` or `--overflow-checks=false`. Put options before the file or package with `fa run`. The compiler also provides `fa help` and `fa version`.
 
 Scaffolding, development and preview commands, dependency updates, binding generation, watch mode, coverage, automatic fixes, JSON diagnostics and help for individual commands are pending.
 

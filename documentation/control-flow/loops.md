@@ -3,7 +3,7 @@
 Use `for` to visit elements, `while` to repeat while a condition holds, and `loop` to repeat until an explicit exit. Both `for` and `while` are statements. `loop` can also be an [expression](#loop-as-an-expression). A `for` can also [build the items of a list](/collections/arrays#items-chosen-with-if-and-for).
 
 :::note
-Collection loops, object and tuple patterns, writes through loop variables, references, callback methods and iterators work today. [Compile-time loops](#compile-time-for) work too. Parallel loops are planned for level 7.
+Collection loops, object and tuple patterns, writes through loop variables, references, callback methods and iterators work today. [Compile-time loops](#compile-time-for) work too. So do [parallel loops](#parallel-for), in native executables.
 :::
 
 ## `for`
@@ -146,9 +146,9 @@ The compile-time syntax applies only to `for`, not to `while`.
 
 ### Parallel `for`
 
-The planned level 7 `parallel` loop distributes the iterations across CPU cores. Use `parallel(threads = ...)` to choose the number of threads. What the iterations may share and write is given in [parallel iterations](/advanced/concurrency#1-parallel-iterations).
+A `parallel` loop distributes the iterations across CPU cores, in native executables. Use `parallel(threads = ...)` to choose the number of threads. What the iterations may share and write is given in [parallel iterations](/advanced/concurrency#1-parallel-iterations).
 
-```fa planned
+```fa
 let numbers = [1, 2, 3, 4]
 mutable results: Array<Integer> = [0, 0, 0, 0]
 
@@ -161,7 +161,7 @@ for parallel(threads = 2) number in numbers {
 }
 ```
 
-A parallel loop may write to its own index of a mutable array when the compiler proves that two iterations never write to the same element. Here, `index` is in bounds of `results` because both arrays have four elements. When the compiler cannot prove the bound, write `try results[index] = ...` (see [errors](/values/errors)).
+An iteration can change its own item, and what is at its own index of a mutable array: two iterations never touch the same element. Here, `index` is in bounds of `results` because both arrays have four elements. When the compiler cannot prove the bound, write `try results[index] = ...` (see [errors](/values/errors)).
 
 ## `while`
 
@@ -385,7 +385,7 @@ The [checker](../../packages/checker/src/iteration.rs) evaluates a loop source o
 
 The checker writes [one loop](../../packages/checker/src/iterators.rs) for a whole chain, so the lowering and the engines know nothing of iterators. The arguments of the steps run once, before the loop. The [conformance programs](../../conformance/level-7/iterators/) check the order of the callbacks, the changes and the destruction of the elements.
 
-### Later work
+### Writes and cleanup
 
-The [reference checker](../../packages/checker/src/iteration.rs) follows writes through aliases and calls. [Loop cleanup](../../conformance/level-3/destroy/loops.foreign.fa) covers `break` and `continue`. Parallel loops require independent writes. Parallel iteration belongs to level 7.
+The [reference checker](../../packages/checker/src/iteration.rs) follows writes through aliases and calls. [Loop cleanup](../../conformance/level-3/destroy/loops.foreign.fa) covers `break` and `continue`. [Parallel loops](../../design/threads.md#the-rounds-of-a-loop) add one check on the final code.
 :::

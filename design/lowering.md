@@ -300,6 +300,7 @@ if c {
 | [`while let item = value { … }`](../packages/lowering/tests/programs/while_let.ir) | Evaluate the source once inside the loop, break on `equal(value, none)`, then copy into a local of its narrowed type before running the body. |
 | `while c { … }` | `loop @0 { local %0: Boolean = not(c)`, `if %0 { break @0 }`, then the body `}` |
 | `for i in start..end { … }` | `local i: Int53 = start`, the end read once, then `loop @0 { local %0: Boolean = less(i, end)`, `local %1: Boolean = not(%0)`, `if %1 { break @0 }`, the body, then `i = add(i, 1) }` |
+| `for parallel item in items { … }` | The same loop, with [`parallel(i to end)`](intermediate-representation.md#26-statements) after its label. The rules of its rounds are [below](#rounds-of-a-parallel-loop). |
 | `break`, `continue` | `break @0`, `continue @0` with the label of the innermost loop. In a `for`, the statements that advance the counter come before the `continue`. |
 | `break value` | In a loop value, the statements of the value, whose last operation assigns the local of the loop, then `break @0`. In a `loop` used as a statement, the value is evaluated, then dropped. |
 | `return value` | The statements of the value, then `return operand` |
@@ -416,7 +417,7 @@ A type that contains resources gets one generated destructor, `%cleanup`, which 
 
 ### Loans of tasks and observers
 
-A task uses the places that its start lent to it until it ends. An observer does the same with the places that it follows. A [second pass](../packages/lowering/src/ownership/loans/mod.rs) follows both through the assembled program, when every function has its final code. A program that starts no task and declares no observer skips it.
+A task uses the places that its start lent to it until it ends. An observer does the same with the places that it follows. A [second pass](../packages/lowering/src/ownership/loans/mod.rs) follows both through the assembled program, when every function has its final code. A program that starts no task, declares no observer and has no parallel loop skips it.
 
 | The code | A task uses the place | An observer follows it |
 | --- | --- | --- |
@@ -458,6 +459,26 @@ An observer kept after a call can follow a part of a place. A loan has the path 
 - **A derived value** has a new value after each change of what it reads. An observer can't follow the present one (`REA006`).
 
 Code that uses a derived value with its observer can compute it again, so it also reads the sources of this value. A task that receives or captures a derived value [needs these sources](../conformance/level-6/derived/given-to-functions-errors.fa) until it ends, whichever [function starts the task](../conformance/level-6/derived/relayed-to-tasks-errors.fa), and nobody else can use the derived value while a task changes one of them (`REF013`).
+
+### Rounds of a parallel loop
+
+The rounds of a `for parallel` run at the same time, on [several threads](threads.md#the-rounds-of-a-loop). The [loans pass](../packages/lowering/src/ownership/loans/rounds.rs) checks each such loop once the functions have their summaries. It collects what the body reads and changes, in its statements and through each function that they can run, then compares every change with everything else:
+
+- **A change of what the round declares** is free, and so is one of the contents of a cell, which [has a lock](threads.md#with-several-threads).
+- **A change of a place whose path takes an item at the counter**, such as `items[index].score`, belongs to the round. Any other use of the same place must go through the same item. Only its length can be read otherwise, since a round can't change it.
+- **Any other change is refused** (`CONC023`): a local of the function, a module value, a requirement, the item of a neighbour.
+- **A value that observers can follow** can't change, even in the round's own item (`CONC023`). The types tell which places are `state`, because the [reactivity pass](#reactivity-pass) runs later.
+- **A task, an observer or a derived value** is refused (`CONC022`), here or in a function that the round calls. A blocking call can start tasks, which end with it, but can't leave a detached one.
+- **A name** moved by `reuse` can lead to any item, so a change through it is refused. So is a slice that the round makes. Two slices of one array have different first items, so the items of a slice only belong to the round under the name of this slice.
+- **A copy of the counter**, as `try items[index] = …` makes to test the index, counts as the counter.
+
+A summary says three more things for the callers:
+
+- **[Its effects](../packages/lowering/src/ownership/loans/effects.rs)**: the values of the modules that it can read or change, whether it uses a task or an observer, and which of its parameters it calls. They include everything that the function can run: what it calls and starts, and the end of the values that it destroys.
+- **`shared`** names the parameters whose function runs in rounds. The call that gives this function checks that it changes nothing, reads nothing that the rounds change, and belongs to no thread.
+- **`in_rounds`** names the parts of the parameters and of the modules that the rounds change. The call answers for a `state` value among them, and compares them with what a given function reads.
+
+**A function called through a value** is known in two cases: the code shows which closure the value names, and nothing can replace it, or the value is a parameter, for which each call answers. In any other case, such as the field of a record, it stands for every function of its type which the program uses as a value. So a change can't hide in a data structure, at the price of some refusals of correct programs. The type of the called value reduces them: the checker refuses to keep a function that changes a module value or a captured place in a type without `mutates`, so [a call of such a value](../conformance/level-7/parallel/stored-functions.fa) only counts what these functions read. The notes about the source carry this fact, since the types of the IR don't have it.
 
 ### Reactivity pass
 

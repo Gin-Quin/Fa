@@ -512,6 +512,7 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 | Register drain | `defer_drain()` | At each exit of the outer block of an entry, run the [pending blocks](#when-pending-blocks-run) and wait for the [detached tasks](#the-end-of-a-program) before the drops registered earlier. |
 | If | `if c { … } else { … }` | Run one of the two blocks. `c` is a Boolean operand. An empty `else` is not written. |
 | Loop | `loop @0 { … }` | Run the block again and again. Only a `break` targeting this loop resumes execution just after it. |
+| Parallel loop | `loop @0 parallel(i to end) { … }`, `loop @0 parallel(i through last, threads) { … }` | The same loop, whose rounds can [run at the same time](#parallel-loops). |
 | Break | `break @0` | Leave the enclosing loop that has this label. |
 | Continue | `continue @0` | Start the next round of the enclosing loop that has this label. |
 | Return | `return x`, `return` | Leave the function, with its result when it has one. |
@@ -562,6 +563,14 @@ A direct call names a function of the program or a **built-in**. An indirect cal
 `task.wait`, `task.first`, `task.first_failed`, `task.yield`, `task.park`, `task.turn` and `time.sleep` can wait, as an async function can. The operations on tasks go through a place and leave the handle in it, so its owner still drops it on every exit. The same holds for an observer.
 
 **A built-in can change its first argument.** The array and [table calls](../conformance/ir/level-2/table-update.ir) write through that place as an item assignment does. The place can cross a union and promises the selected collection at the end. The other arguments are read before the change. As with an index step, the interpreter verifies each promise, including the bounds of `slice`, and reports a broken one as an internal error (status 70).
+
+#### Parallel loops
+
+`parallel(i to end)` after the label of a loop names the local that counts its rounds and the one that holds the first number after them. `through` replaces `to` when the end is the last number, and a third local can ask for a number of threads. Zero leaves the choice to the engine.
+
+The mark promises that the rounds don't depend on each other: the same body, run with any other pair of numbers in these two locals, does the rounds between them. The validator checks the form (`ValidParallel`), and the [loans pass](lowering.md#rounds-of-a-parallel-loop) checks the promise. An engine that ignores the mark runs a correct program. [This program](../conformance/ir/level-7/parallel-rounds.ir) shows both forms.
+
+An error that leaves a round is the one of the first round that fails.
 
 ### 2.7 Text form
 
@@ -929,6 +938,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ReturnValue` | returns a value that the [rule of types](#23-types) accepts for the result type (an object may have extra fields, a constant must be inside its range or belong to its enumeration), no value from a function that returns `Void`, and never returns from a function that returns `Never`. |
 | `AlwaysReturns` | ends every path of a function that returns a value with a `return`, a `stop` or a `throw`, and never reaches the end of a function that returns `Never`. |
 | `ErrorTypes` | gives an error type with values (never `Void` nor `Never`), and sends the error of each `throw` and of each call of a function that has an error type where the [rule of types](#23-types) accepts it: into the `error` of the innermost `do … catch` whose first block holds the statement, else into the error type of the function. A function without an error type holds no failure that leaves it. |
+| `ValidParallel` | gives a parallel loop a counter, an end and a number of threads that are ordinary integers of the target. Its body has no `return`, no jump outside, no wait and no start of a task. |
 | `ValidWait` | makes a call that can wait in an async function only, unless it is a `block`. A `block` names an async callee or `time.sleep`. `defer_drain` stands in the outer block of an entry or test. |
 
 ## 5. The crate
@@ -975,6 +985,7 @@ Decided by Fable on 2026-12-20, from the [audit of the previous implementation](
 
 - **One operation per statement, no expression trees.** The interpreter, the validator and the ownership analysis stay small, and the order of evaluation is the order of the lines. The JavaScript generator folds a temporary used once back into its use, which is a choice of presentation: it changes the text, never the order.
 - **Only the primitive loop.** `while` and `for` are a `loop` with a `break`. The JavaScript generator recognizes the shape to write a `while`. One more statement kind would have to be understood by every engine and every analysis.
+- **A parallel loop is a mark on a loop.** An engine with one thread reads the loop and ignores the mark. The analyses of the body need nothing new either.
 - **A limit of the engine stops without a place.** `stop: stack overflow` and `stop: out of memory` are one line each. The place where a stack or a memory runs out depends on the limit of the engine, and JavaScript could only know it by counting every call, which the output must not pay. The text `stack overflow` is the one of the previous implementation (its decision D-26), which the conformance program already expects.
 - **Integer types are ranges.** The language defines them so, and it lets one check serve every width. An engine chooses the storage from the range: a number or a `BigInt` in JavaScript, a machine width natively.
 - **The IR is lowered for a target.** The bounds of `Integer` differ between JavaScript and native code, and the documentation checks a program per target. The interpreter follows the IR it is given, so it stops where the target would.

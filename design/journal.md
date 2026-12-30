@@ -6,6 +6,26 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-30
 
+### Parallel loops
+
+Rust formatting and Clippy passed · 1,111 tests passed
+
+This is the second part of the [threads](tasks/Run%20code%20on%20several%20threads.md): [`for parallel`](../documentation/advanced/concurrency.md#1-parallel-iterations) shares the rounds of a loop between the cores, in native executables. The workers remain.
+
+- The compiler proves that no round touches what another one changes, also through the functions that it calls. It needs no annotation, and refuses the rest (`CONC022`, `CONC023`).
+- The error of a loop is the one of its first round that fails, whatever the threads do.
+- `Mutex`, `Channel` and the atomics work between threads with the same Fa code. Each value has a lock only in a program with a parallel loop.
+- The documentation described `items.parallel().map(f)`. `std.parallel` replaces it with five functions, `map(items, f)` and the others, written in Fa over the loop.
+- On 8 logical cores, `map` with a costly function went from 124 ms to 25 ms. An atomic addition takes about 50 ns, and 230 ns when all the threads want the same one.
+
+Two reviews followed, in two rounds each, with more than 700 programs. The main defects, all corrected:
+
+- A round could change what others read through a function that a record, a parameter or another name holds. The compiler now follows every function that a call can reach, and refuses what it doesn't know.
+- An observer around the loop lost what the rounds read, or crashed the program.
+- Bounds of a small integer type stopped the compiler, and a huge number of `threads` stopped the program.
+
+Four defects of the checker appeared on the way and are corrected: a loop that reads `items[0]` after a test of the length was refused, a callback without errors made its caller look as if it could fail, a loop variable that was only written counted as unused, and a failed `assert` in a note had no place.
+
 ### Shared values between tasks
 
 Rust formatting and Clippy passed · 1,109 tests passed

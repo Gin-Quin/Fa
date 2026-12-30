@@ -259,7 +259,7 @@ Calling synchronously a primitive that is only asynchronous on a target (like ne
 
 There are no `Send`/`Sync` bounds to write either: worker boundaries require an independent copy, a common Mutex or proven exclusive transfer invalidating the source and aliases; a Task never crosses, references cannot cross, and the compiler knows which types (mutexes, atomics, channels) can be shared mutably between threads.
 
-Tasks run on one thread, like in JavaScript: threads only come from workers and `for parallel`. Native builds use Fa's own runtime: one single-threaded executor per thread, and a work-stealing pool for `for parallel`.
+Tasks run on one thread, like in JavaScript: threads only come from workers and `for parallel`. Native builds use Fa's own runtime: one single-threaded executor per thread, and threads that share the iterations of a `for parallel`.
 
 ## What you gain and what you give up
 

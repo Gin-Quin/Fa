@@ -77,6 +77,8 @@ At level 7, each folder covers one part of the last level:
 | [`json`](level-7/json/) | Values written and read as JSON: each type, each error with its place, and texts read by the compiler |
 | [`pools`](level-7/pools/) | [Elements that keep their place](../design/pools.md): the references that each change ends, the slots used again, loops, equality and reactive code. The [displays](modules/level-6/display/cases/Pools.fa) show rows that follow their element. |
 | [`relations`](level-7/relations/) | [The two sides of each relation](../design/relations.md): what each write and each removal does to the other side, which code can name an element with its links, and reactive code. [One program](level-7/relations/random-changes.fa) compares random changes with a naive model. The projects with several files [share a relation](modules/level-7/relations-of-files/). |
+| [`concurrency`](level-7/concurrency/) | [Values shared by the tasks](../design/threads.md) of one thread: locks, channels and atomics, with the order of those who wait |
+| [`parallel`](level-7/parallel/) | [Loops whose rounds run on several threads](../design/threads.md#the-rounds-of-a-loop), on native: their results, their errors, what they can share, and each change that the compiler refuses |
 | [`foreign`](level-7/foreign/) | [Functions of the C library](../design/foreign-code.md), called on Bun and native: the interpreter has no C. A project adds [a type that owns memory of C](modules/level-7/resource-of-c/). The [tests of the command](../packages/cli/tests/command/foreign.rs) build a library and link it. |
 | [`files`](level-7/files/), [`http`](level-7/http/), [`time`](level-7/time/) | [Functions of the platform](../design/platform.md), on Bun and native. A program that writes files makes its own folder, and a server lets the system choose its port, because programs run at the same time. [Other tests](../packages/driver/tests/server.rs) write the bytes of HTTP, and a [page](../packages/driver/tests/page.rs) talks to a server. |
 
@@ -114,6 +116,7 @@ An expectation is a `--` comment whose first word is a key followed by a colon.
 | Comment | Meaning |
 | --- | --- |
 | `-- target: bun` or `-- target: native` | The program concerns this target only, because another one [bounds an `Integer`](../documentation/values/numbers.md#compatibility-with-javascript) differently. Without this comment, the program does the same on every target. |
+| `-- needs: threads` | Some rounds of a parallel loop wait for others, so the interpreter, which runs them one by one, leaves the program out. |
 | `-- prints: text` | One line of standard output. Lines are compared in order and exactly. |
 | `-- exit: N` | The exit status. It is 0 when the comment is absent. |
 | `-- stderr: text` | One line of standard error. Lines are compared in order and exactly, so a stop announces its two lines. |

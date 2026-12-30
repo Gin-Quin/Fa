@@ -12,7 +12,7 @@ Fa gives you three tools, each suited to a different kind of work:
 - **parallel iterations**, for work that computes,
 - **workers**, for long-running background tasks with their own state.
 
-Async functions, tasks and cancellation work today, on Bun, in a page and in native executables, with `sleep` of `std.time`, [files](/operations/files) and [HTTP](/operations/http) to wait for. So do [channels](#channels), [mutexes and atomics](#shared-values) between tasks. Parallel iterations and workers arrive next.
+Async functions, tasks and cancellation work today, on Bun, in a page and in native executables, with `sleep` of `std.time`, [files](/operations/files) and [HTTP](/operations/http) to wait for. So do [channels](#channels), [mutexes and atomics](#shared-values). [Parallel iterations](#1-parallel-iterations) work in native executables. Workers arrive next.
 
 Since Fa compiles to native code, WebAssembly and JavaScript, some of these tools are only available on specific targets (see [what each target supports](#what-each-target-supports)).
 
@@ -413,46 +413,76 @@ Use the `parallel` keyword in `for` loops to spread the iterations across the CP
 ```fa
 let numbers = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
--- Sequential processing
-mutable sequentialResults: Array<Integer> = []
-for number in numbers {
-	sequentialResults.push(expensiveComputation(number))
-}
+-- One after the other
+mutable results: Array<Integer> = []
+for number in numbers { results.push(expensiveComputation(number)) }
 
--- Parallel processing: each iteration writes to its own index
-mutable results = numbers -- a copy, with one slot per number
+-- At the same time: each iteration writes to its own index
+mutable computed = copy numbers
 for parallel number, index in numbers {
-	results[index] = expensiveComputation(number)
+	computed[index] = expensiveComputation(number)
 }
 
--- Parallel processing with a custom number of threads
-for parallel(threads = 2) number, index in numbers {
-	results[index] = expensiveComputation(number)
-}
+-- An iteration can also change its own item
+for parallel number in computed { number *= 2 }
 
--- Parallel methods: `parallel()` returns a view whose operations run in parallel
-let doubled = numbers.parallel().map((number) => number * 2)
-let total = numbers.parallel().filter((number) => number > 0).sum()
+-- With a number of threads
+for parallel(threads = 2) number in numbers {
+	console.log(expensiveComputation(number))
+}
 ```
 
-The iterations run in any order, on several threads. The body of a parallel loop follows these rules:
+The loop gives groups of iterations to the threads, and the thread that runs it takes its part. The next statement runs once all of them have ended. Without `threads`, or with zero, there is one thread per core. A parallel loop inside another one runs on the thread of its iteration, and one inside a `watch` block or a `derived` value runs on the thread that records what it reads.
 
-- **Reads**: it can read any value that no iteration modifies.
-- **Writes**: it can only write
-	- through the loop variable, when iterating over a `mutable` collection: each iteration owns its element (except the elements of a `Set` and the keys of a `Map`, which are read-only),
-	- to its own index, `target[index]` or a path below it (`target[index].score`), where `index` is the index of the loop and `target` is an `Array` or a `Columnar`. When the compiler can't prove that `index` is in bounds of `target` (here it can: `results` is a copy of `numbers`), the write is `try target[index] = ...`,
-	- to a [shared value](#shared-values),
-	- to the values declared inside the body, which belong to the iteration.
-- **Calls**: a function called in the body follows the same rules through its effects: it can't modify a module-level value or a requirement unless it is a shared value. Reading requirements is allowed. `console` output is allowed (the lines of different iterations may interleave).
-- **Not allowed**: `break`, `return` and `await` (the body is not an async context), and writing a [reactive](/advanced/reactivity) value. `continue` ends the current iteration.
-- **Errors**: the body may throw. When an iteration fails, the iterations that haven't started are skipped, the running ones finish, and the error of the failed iteration with the smallest index is raised.
-- **Index**: the index binding is only available on collections with positions (`Array`, `Columnar`, `GrowingArray`).
+It works on every collection, and on a range written with its end, like `0..count`. A string, an iterator and an open range have no known number of iterations.
 
-The compiler rejects any other write to a shared value, including `results.push(...)`: `push` mutates the whole array, and two iterations could push at the same time. This is why the parallel example above writes to an index instead.
+The body follows these rules:
 
-`parallel()` works on every collection, on the targets that support `for parallel`. Its callbacks follow the rules of a parallel body. `map` and `filter` keep the order of the elements. `reduce` groups the elements in an unspecified way, so its function should be associative: the compiler can't check it, and with a function that isn't, the result depends on the grouping.
+- **Reads**: it can read any value that no iteration changes.
+- **Writes**: it can only change
+	- its own item, through the loop variable, when the collection is `mutable`,
+	- what is at its own index, `target[index]` or a place inside it like `target[index].score`, where `index` is the index of the loop. When the compiler can't prove that `index` is in bounds of `target`, the write is `try target[index] = ...`,
+	- a [shared value](#shared-values),
+	- what the body itself declares.
+- **Calls**: a function that the body calls follows the same rules, and can only change what the iteration gives it. When it is called through a value, like `handler.run()`, it counts as any function with the same parameters. It then changes no module value if the type of `run` declares none with [`mutates`](/functions/defining-functions#mutating-parameters). `console` output is allowed, and the lines of the iterations come in any order.
+- **Not allowed** (`CONC022`): `break`, `return`, `await`, `start`, `watch`, a `derived` value, and any use of a task made outside, like `task.cancel()`. `continue` ends the iteration.
+- **Errors**: the body can fail. The loop then gives the error of the first iteration that fails, in the order of the collection, as an ordinary loop does. Those before it all run, and some of those after it can have run too.
 
-`parallel()` creates a view for one operation called immediately: `map`, `filter`, `reduce`, `some`, `every` or `sum`. It cannot be saved in a variable. `filter` keeps the collection kind. A `reduce` callback combines two items, so its accumulator has the item type. Its `some` and `every` may call their callback on every element, after the one that decides the result. On a map, the view visits `(key, value)` entries and provides `map`, `filter`, `some` and `every`; `map` and `filter` keep the keys. Convert `map.values()` to an array for a parallel `reduce`.
+The compiler refuses any other change (`CONC023`):
+
+```fa
+mutable total = 0
+for parallel number in numbers { total += number } -- error: several iterations change it
+
+for parallel number, index in results {
+	if index > 0 { number += results[index - 1] } -- error: another iteration changes this item
+}
+```
+
+The first loop needs an [`AtomicInteger`](#shared-values), or the function `reduce` below. The second one reads what another iteration writes, so its result would depend on the threads: read a copy made before the loop.
+
+A blocking call can wait for a lock or for a value of a channel, that another iteration gives. When all the threads wait, the program stops with a message. A thread runs the iterations of its group one by one, so when some iterations wait for others, ask for as many `threads` as there are iterations: each one then has its own. A parallel loop inside another one can't have more than its thread.
+
+#### Parallel functions
+
+`std.parallel` has the common operations on an array:
+
+```fa
+use { every, filter, map, reduce, some } = std.parallel
+
+let doubled = map(numbers, (number) => number * 2)
+let even = filter(numbers, (number) => number %% 2 == 0)
+let largest = reduce(numbers, (a, b) => if a > b { a } else { b }, 0)
+let hasZero = some(numbers, (number) => number == 0)
+let isPositive = every(numbers, (number) => number > 0)
+```
+
+- `map` and `filter` keep the order of the items.
+- `reduce` combines two items at a time, in an order that depends on the number of items. Use it with an operation whose grouping changes nothing, like an addition of integers or a maximum: the compiler can't check it.
+- `some` and `every` can call their function on items after the one that decides.
+- The functions follow the rules of a parallel body, and their errors arrive as those of a loop.
+
+For another collection, take its values first: `map(ages.values().toArray(), ...)`.
 
 ### 2. Workers
 
@@ -800,7 +830,7 @@ Requirements do **not** cross worker boundaries. A worker only receives copies o
 
 ## Reactivity and concurrency
 
-[Reactive values](/advanced/reactivity) belong to the thread that declares them. Tasks of that thread can read and write them; pending `watch` blocks run before a task suspends at an `await`. A reactive value can't be read or written in a parallel loop, and a worker only receives a plain copy of it.
+[Reactive values](/advanced/reactivity) belong to the thread that declares them. Tasks of that thread can read and write them; pending `watch` blocks run before a task suspends at an `await`. A parallel loop can't change a `state` value nor read a `derived` one, and a worker only receives a plain copy of it.
 
 ## What each target supports
 
@@ -810,8 +840,10 @@ Requirements do **not** cross worker boundaries. A worker only receives copies o
 | Blocking calls | see [the primitives](#blocking-calls-and-targets) | see [the primitives](#blocking-calls-and-targets) | see [the primitives](#blocking-calls-and-targets) |
 | Workers, worker pools | yes | no (`CONC010`) until wasm threads are implemented | yes (Web Workers) |
 | Channels between tasks | yes | yes | yes |
-| `for parallel`, `parallel()` | yes | no | no |
+| `for parallel` | yes | no (`CONC010`) | no (`CONC010`) |
+| `std.parallel` | yes | no (`MOD020`) | no (`MOD020`) |
 | `Mutex`, atomics between tasks | yes | yes | yes |
+| `Mutex`, atomics, channels in a parallel loop | yes | — | — |
 | `Mutex`, atomics, channels shared with a worker | yes | no workers yet; with shared memory, flat values only | with `SharedArrayBuffer`, flat values only |
 
 A flat value contains no collection, string or recursive union: on JavaScript and WebAssembly, only such a value can live in memory shared between threads.
@@ -886,9 +918,9 @@ Blocking is a mode of the thread. A blocking call runs the same function while t
 
 ### Threads
 
-Workers and parallel iterations are planned for level 7. The shared types are written in Fa in the [library](../../packages/std/library/concurrency/), over one type of the compiler: see [threads](../../design/threads.md).
+The shared types and the parallel functions are written in Fa in the [library](../../packages/std/library/), over one type of the compiler and one kind of loop: see [threads](../../design/threads.md). Workers are planned.
 
-- `for parallel` splits its range between threads, and the caller takes a part. The error of the smallest index wins.
+- `for parallel` compiles its body into a function of its own, which receives a group of iterations. The [loans pass](../../design/lowering.md#rounds-of-a-parallel-loop) proves that no iteration touches what another one changes. The [conformance programs](../../conformance/level-7/parallel/) show the rules.
 - A worker runs one call at a time, even while this call waits. A message copies its values or takes them from the sender. The state of a pool must be copyable, even with one worker.
 - A shared handle has an atomic count.
 - A task never crosses a thread.

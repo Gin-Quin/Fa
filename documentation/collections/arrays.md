@@ -316,7 +316,7 @@ if first is not none {
 console.log(saved, numbers) -- 5 [2, 7, 6]
 ```
 
-`find`, `some` and `every` stop once the result is known. On an empty collection they give `none`, `false` and `true` respectively. A [parallel view](/advanced/concurrency#1-parallel-iterations) may evaluate `some` or `every` for every element.
+`find`, `some` and `every` stop once the result is known. On an empty collection they give `none`, `false` and `true` respectively. Those of [`std.parallel`](/advanced/concurrency#parallel-functions) may call their function on every element.
 
 `keyedBy` gives a [`Map`](/collections/maps) of the items, in the order of the array, by the keys that its callback computes. Each item needs a key of its own: two equal keys stop the program.
 

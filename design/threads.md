@@ -1,8 +1,8 @@
 # Threads and shared values
 
-How several tasks, and later several threads, use the same value. [The documentation](../documentation/advanced/concurrency.md) gives the rules of the language. The lead decided this design on 30 December 2026. The [conformance programs](../conformance/level-7/concurrency/) show each rule on every engine.
+How several tasks and several threads use the same value. [The documentation](../documentation/advanced/concurrency.md) gives the rules of the language. The lead decided this design on 30 December 2026. The conformance programs show each rule: the [shared values](../conformance/level-7/concurrency/) on every engine, and the [parallel loops](../conformance/level-7/parallel/) on native.
 
-The work has three parts: the shared values between the tasks of one thread, which are done, then `for parallel`, then the workers.
+The work has three parts: the shared values between the tasks of one thread, then `for parallel`, which are done, then the workers.
 
 ## One type of the compiler, the rest in Fa
 
@@ -70,16 +70,40 @@ The methods are ordinary functions, so an increment is a load, an addition and a
 
 A cycle of handles is never freed on native. The language has no other cycle, and a collector for this one case would cost more than it gives.
 
+## The rounds of a loop
+
+`for parallel` gives the rounds of a loop to several threads and goes on when all of them have ended. It is the only statement that starts threads today, and it exists on native only (`CONC010` elsewhere): the threads of JavaScript share nothing but bytes.
+
+**The compiler proves that the rounds are apart.** Two of them never touch the same place if one of them changes it, unless it is a shared value. The [loans pass](lowering.md#rounds-of-a-parallel-loop) shows it on the final code of the program, functions included, and refuses what it can't show (`CONC023`). The functions of C are outside this proof. So the generated code needs no lock for ordinary values, and no annotation tells which types can cross a thread.
+
+**What belongs to a thread stays there.** A task, an observer and a `state` value belong to the thread that made them. A round starts no task, declares no observer and changes no value that an observer can follow (`CONC022`, `CONC023`). It can't touch a task made outside either, not even to cancel it. It never suspends itself, so `await` is refused. A blocking call can wait for another round. A thread runs its group in order, so only a loop with as many threads as rounds promises that each round starts.
+
+**An error is the one of the first round that fails**, in the order of the loop. All the rounds before it run, so the result doesn't depend on the threads. The rounds after it that have not started never do.
+
+The [native code](native-code.md#rounds-on-several-threads) and its runtime decide the number of threads and the size of the groups. The rounds of a loop inside an observer all run on its thread, since the observer depends on what this thread reads. While several threads run, nothing observes: a source that a round lends is empty, and no thread touches the graph.
+
+The interpreter runs the rounds in order, which is one of the orders allowed. It can't run rounds that wait for one another, so [such programs](../conformance/level-7/parallel/waiting-rounds.fa) announce `-- needs: threads`.
+
+### Functions of the library
+
+[`std.parallel`](../packages/std/library/parallel/) holds `map`, `filter`, `reduce`, `some` and `every`. They are functions of an array, written over one of them, [`inParts`](../packages/std/library/parallel/inParts.fa): it cuts the array into at most 64 parts, gives them to a `for parallel` and joins the results in order.
+
+A parameter that is a function can come from anywhere. The function that runs it in rounds records this in its summary, and each caller answers for the function that it gives: this one must change nothing and can't belong to a thread. So the rule of the loop holds through any number of functions, and the signature says nothing more than an ordinary one.
+
 ## With several threads
 
-These points are decided and not written yet:
+- **Each cell has a lock** once the program has a parallel loop. A function of the library that opens the contents of a parameter holds the lock from its start to its end. The rule of the library above is exactly what this needs: a method never waits nor calls another one with the contents open. `Mutex.lock` waits, so it is left out, and its permit protects the contents. The same thread can take a lock twice.
+- **What another thread must not see half done** is one method: a [semaphore](../packages/std/library/concurrency/Semaphore.fa) takes a permit or a place in its queue at once, and a [channel](../packages/std/library/concurrency/Channel.fa) does the same with a value. A called task finds its value by its position among the called ones, because they can run in another order on several threads.
+- **A ticket is unique in the program.** A blocking call that can't suspend a task keeps its thread until the ticket is woken, whichever thread does it. A ticket woken before its wait doesn't wait. A ticket that belongs to a task of the first thread is kept, and the task is ready after the loop.
+- **When every thread waits, the program stops**, with the message of a blocking call whose task can't run.
 
-- The count of a cell becomes atomic, and each method runs alone between two of its waits. The rule of the library above is exactly what this needs, so the Fa code stays the same.
-- A woken task belongs to its thread, so a ticket names the thread too.
-- In JavaScript, a shared value can't cross to a worker, which is a compile error. The memory that two JavaScript threads can share holds only bytes, so a shared mutex would need a second representation of every type.
+Still decided and not written, for the workers: in JavaScript, a shared value can't cross to a worker, which is a compile error. The memory that two JavaScript threads can share holds only bytes, so a shared mutex would need a second representation of every type.
 
 ## Rejected
 
 - **Functions of the platform for each type.** The interpreter can't run them, and the order of the waits would be decided three times.
 - **An `ordering` on each operation of an atomic.** It was documented. A wrong one is a bug that no test shows on x86, and the gain only exists in code that this library can write itself. Every operation is sequential.
+- **A view, as in `items.parallel().map(f)`.** It was documented. The view would be a type with a copy of the methods of an array, and with an order of calls that the others don't have. `map(items, f)` of `std.parallel` is one function, whose name says what is special about it.
+- **A `for` that becomes parallel by itself.** Its cost depends on what a round does, which the compiler can't know, and its output would come in another order.
+- **An error that lists those of all the rounds.** A program would have to handle a second type of error for each loop, and the list would depend on the threads.
 - **A value moved into a channel when it isn't used afterwards.** `send` copies it, because a parameter always borrows. [A general rule for the last use of an argument](tasks/Take%20an%20argument%20at%20its%20last%20use.md) would serve every function that stores what it receives.

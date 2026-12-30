@@ -55,7 +55,7 @@ On a machine of 8 cores, with a client on the same machine and 50 connections, t
 
 ## What a target lacks
 
-The names of a page exclude `std.fs.File`, `std.fs.Directory` and `std.http.Server` (`MOD020`). The checker reports the name where the program writes it, before it reads the file, so no message mentions a function of the library.
+The names of a page exclude `std.fs.File`, `std.fs.Directory` and `std.http.Server` (`MOD020`), and those of any JavaScript program exclude `std.parallel`. The checker reports the name where the program writes it, before it reads the file, so no message mentions a function of the library.
 
 A server chooses its implementation with `@if std.build.target is "native"`, the only place where the targets differ. Both give a `Listener` and an `exchange`.
 

@@ -83,7 +83,7 @@ A search can match half of a character, so it reads a form in which every code u
 
 The copy of a string adds a reference. A text added at the end of a place, as `text += part` does, goes into the block of this place when nothing else shares it. The room at the end of a block is at most a fourth of it and grows with it, so a long string made of small parts seldom moves. The length gives the size of the block.
 
-References are counted without atomic operations: a value that crosses to another thread, at level 7, is copied first.
+References are counted without atomic operations until [several threads run](#rounds-on-several-threads). The last character found then belongs to one thread, which forgets it as soon as it gives the text back.
 
 ### Big integers
 
@@ -167,6 +167,18 @@ The entry lends a borrowed place as the caller lends an argument, at each call. 
 ### Shared values
 
 A [cell](threads.md) is a pointer to a block of the same form: a number of references, the function that releases the contents, then the contents. So a copy and a release of a cell are those of an environment.
+
+In a program with a parallel loop, a [lock](../packages/native-runtime/src/locks.rs) of 8 bytes follows the contents. A function that opens the contents of a parameter takes the lock first and leaves it at each exit, unless it is a coroutine. The [rule of the library](threads.md#with-several-threads) makes this enough. A thread that finds the lock taken looks at it again for about a microsecond, then sleeps until it is free.
+
+### Rounds on several threads
+
+A loop marked `parallel` becomes [two pieces](../packages/codegen-native/src/parallel.rs): a function that runs the loop between two values of its counter, and a call of the runtime that takes this function.
+
+- **The function** is written by the ordinary code of a loop. It receives a table with the address of each slot that the rounds name. The [proof of the lowering](lowering.md#rounds-of-a-parallel-loop) says that they never change these slots, only the blocks that the slots lead to. So it starts with its own copy of their bytes, which LLVM keeps in registers. A slot that holds a source is not copied, because the first reader gives it a node there.
+- **The [runtime](../packages/native-runtime/src/threads.rs)** opens one thread per core, or as many as the loop asks for, and works on its own thread too. A thread takes a group of rounds, runs it, then takes the next one. Each group is a part of what is left, so the threads end together. Threads are opened for each loop and end with it. A loop inside a round runs on the thread of the round, and so does a loop with a single round.
+- **An error** goes to a block of its thread. The runtime keeps the one of the first group that failed. A group stops at its first error, so this is also the one of the first round. No thread takes a group after it.
+
+Only one question is added to a program while a single thread runs: each count of references asks whether others do. If so, the count is atomic. The state of the runtime, such as the text to print or the tasks, exists once per thread, at the place that a table of the thread gives. A `console.log` writes its line in one piece.
 
 ### Functions that wait
 

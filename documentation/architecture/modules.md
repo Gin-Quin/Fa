@@ -473,7 +473,7 @@ use { Channel, Mutex } = std.concurrency
 
 Some parts of `std` exist only on some targets: using one on a target that lacks it is the error `MOD020`.
 
-The files of `std.fs` and `std.http.Server` are unavailable on `web`. Without a C library, `native-freestanding` has no `std.fs` or `std.http`; its `std.build.target` value remains `"native"`.
+`std.parallel` is only available in native programs. The files of `std.fs` and `std.http.Server` are unavailable on `web`. Without a C library, `native-freestanding` has no `std.fs` or `std.http`; its `std.build.target` value remains `"native"`.
 
 ## Building a library
 

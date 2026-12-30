@@ -317,9 +317,9 @@ A value passed to a mutated parameter can't overlap anything else the call uses:
 
 ### Effects through links
 
-A method traversing [links](/advanced/relations#links-without-a-reverse-side) declares writes at the target collection: `mutates self.nodes[..].world`. `mutates node.world` covers only its starting place, not every node reached recursively. Changing `node.children` declares that field alone; appending nodes declares `self.nodes.size`. There is no implied reverse write. Growth and link writes preserve target aliases; a broad `mutates self.nodes` still needs the complete-owner containment proof because it could reset the pool.
+A method that follows [relations](/advanced/relations) from element to element declares its writes on the whole collection: `mutates self.nodes[..].world`. `mutates node.world` covers only the element where it starts.
 
-Use `(self, node: Node in self.nodes)` for a dependent reference parameter and `: Node in self.nodes` for a reference result. Function values, generic functions and imports retain this owner substitution; an inferred ordinary return is not a reference. The complete [scene example](/advanced/relations#complete-scene) snapshots its scalar-only Transform before recursion. Passing `node.world` directly to a call that may mutate every world overlaps if a child points back to node; links do not assert a tree.
+Use `(self, node: Node in self.nodes)` for a dependent reference parameter and `: Node in self.nodes` for a reference result. Function values, generic functions and imports retain this owner substitution; an inferred ordinary return is not a reference. A recursive function that writes `self.nodes[..].world` copies `node.world` with `let` before it gives it to the call for a child: passing the place itself is an error, because a child can point back to `node`.
 
 ### Invalidating references
 

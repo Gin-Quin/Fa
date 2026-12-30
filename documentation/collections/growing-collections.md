@@ -3,7 +3,7 @@
 A growing collection accepts new items and keeps every existing item until the whole collection is replaced or destroyed. Updates can change a stored value.
 
 :::note
-`GrowingArray`, `GrowingMap`, `GrowingSet` and `GrowingPool` work today, with their references and ownership effects. Columnars and stored links are planned for level 7.
+`GrowingArray`, `GrowingMap`, `GrowingSet` and `GrowingPool` work today, with their references and ownership effects. Columnars are planned for level 7.
 :::
 
 A growing collection guarantees that **any reference to an item stays valid for the lifetime of the collection**. Replacing the item invalidates references into memory the old item owned, such as a slice of a string. See [mutations](/advanced/owned-references#mutations).
@@ -104,7 +104,7 @@ console.log(firstGrowing.name) -- "Ana", guaranteed valid
 
 `Array.push` declares `mutates self`, which invalidates every reference into the array. `GrowingArray.push` only declares `mutates self.length`. These effects are part of the type.
 
-Because their elements never move, a `GrowingPool` and a `GrowingColumnar` are among the collections that can hold the objects linked by [relations](/advanced/relations), with `Pool` and `Columnar`.
+A `GrowingPool` is iterated in insertion order. Because their elements never move, a `GrowingPool` and a `GrowingColumnar` are among the collections that can hold the objects linked by [relations](/advanced/relations), with `Pool` and `Columnar`. Their elements never disappear either, so a relation to them [needs no reverse side](/advanced/relations#without-a-reverse-side).
 
 ## How it works
 
@@ -122,7 +122,7 @@ A segmented array uses a few bit operations to find the segment for an index. It
 
 ## Freeing the memory
 
-A growing collection is destroyed at the end of its scope or when its owner is destroyed. Native storage is freed page by page. Elements owning strings, collections, resources, handles or relation bookkeeping still need cleanup. Flat data and link fields need no element destruction walk.
+A growing collection is destroyed at the end of its scope or when its owner is destroyed. Native storage is freed page by page. Elements owning strings, collections, resources or handles still need cleanup. Flat data needs none.
 
 To keep the data beyond its scope, return the collection itself.
 
@@ -150,39 +150,6 @@ for line in ["one two", "three"] {
 
 Assignment replaces the whole collection and invalidates references into the old value. The native design retains storage across a reset so that new items can reuse it until destruction.
 
-## Links and index limits
-
-The planned link model allows `GrowingPool<Item, Index = UInt32>` and `GrowingArray<Item, Index = UInt32>` to accept `UInt8`, `UInt16`, `UInt32` or `UInt64` as Index. This parameter belongs to the target collection and is part of its type. Every stored incoming [link](/advanced/relations#links-without-a-reverse-side) uses that width. Abstract over Index with a generic parameter. Collections of different widths are not interchangeable mutable views. `reserve` changes available storage, never the width or the limit.
-
-This chain chooses a 16-bit index for every link into its pool.
-
-```fa planned
-type Chain<Item, Index = UInt16> = {
-	nodes: GrowingPool<Node, Index> = []
-	link head: (Node in nodes)? = none
-	type Node = {
-		value: Item
-		link next: (Node in nodes)? = none
-	}
-}
-mutable chain: Chain<Integer> = {}
-use first = chain.nodes.add({ value = 7 })
-chain.head = first
-let independent = copy chain
-first.value = 9
-console.log(independent.head?.value) -- 7, in its own pool
-```
-
-A link denotes an initialized **whole element**, including a whole union element after narrowing. Its target cannot be a subfield, slice, union payload, GrowingMap value or GrowingSet key. GrowingColumnar is outside this first link contract. Source holders may live in an owning `Array`. Only the target needs stable places.
-
-The maximum count is 255 for UInt8, 65,535 for UInt16, 4,294,967,295 for UInt32, and 18,446,744,073,709,551,615 for UInt64, additionally limited by the target's usable address space. The limit counts elements. A statically impossible size is a compile error. Otherwise `add`, `push`, `reserve` and `from` stop the program with a message naming Index and suggesting a wider type **before publishing** an unrepresentable element. This resource stop remains enabled when arithmetic overflow checks are disabled. It adds no `throws` effect and never widens silently. Test the limit yourself and throw an application error when rejection must be recoverable.
-
-`GrowingPool` iteration is guaranteed to follow **insertion order**. A whole-element replacement preserves its place and that order. All incoming links observe the new value. Replacement writes the new outgoing link fields, including defaults. A union tag change still invalidates borrows into its old payload.
-
-A scalar link and its optional use the same width. Absence requires no extra bit. Local references still have the usual representation and checks. Ordered lists of links can use [InlineArray](/collections/inline-arrays), which preserves duplicates and does not spill, or Array for an unbounded list.
-
-A stored link adds a containment condition to replacement. Resetting a pool is allowed when all its incoming holders die with it. If a root field or another pool may hold links into it, reset the complete owner instead. Clearing one optional root does not prove every possible holder empty. See [link containment](/advanced/reference-checking#link-containment).
-
 :::implementation
 ## Implementation details
 
@@ -206,5 +173,5 @@ A growing array keeps its items in [segments](../../design/native-code.md#growin
 
 ### Later work
 
-Resetting the array must release live items while preserving reusable storage when possible. A growing map or set can rebuild its index independently of the stored entries. A stored link must retain its owner and a representable target ordinal across growth.
+Resetting the array must release live items while preserving reusable storage when possible. A growing map or set can rebuild its index independently of the stored entries.
 :::

@@ -259,7 +259,7 @@ There is no truthiness: `if`, `while`, `and`, `or` and `not` only accept a `Bool
 | `with` | partial application: `xyz with (y = 0)` |
 | `..` `..=` | range, exclusive / inclusive: `a..b`, `a..=b`, `a..`, `..b`, `..=b`, `..` |
 | `...` | spread, variadic parameter |
-| `->` | reverse side of a relation: `collection->field`, as in `Pool<people->bestFriend>` |
+| `->` | reverse side of a relation: `collection->field`, as in `Pool<people->bestFriend>`; optional when the target is in a growing pool |
 | `as` | gives a name (destructuring, `when` bindings); never converts |
 | `try` `catch` | propagate or handle an error |
 | `await` `start` | wait for or start an asynchronous call |

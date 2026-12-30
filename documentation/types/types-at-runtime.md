@@ -178,11 +178,9 @@ Reflection is only needed when you want the *shape* of a type as data: for schem
 
 A `Schema.StringLiteral` made at runtime is ordinary data and may carry any `String`. At compile time, no text can hold a lone surrogate: a literal type is well formed.
 
-## Stored links in reflection
+## Relations in a schema
 
-A schema describes the data of a type, so it leaves out the two sides of a [relation](/advanced/relations). The rest of this section is planned, for explicit links. Reflection retains the exact symbolic owner path and the list shape of a link. It also preserves InlineArray capacity and GrowingPool/GrowingArray Index. A link is never expanded into an owned recursive field. `Schema.Reference` still means a recursive **type name**, not a pool element reference. `TypeFromSchema` rejects unresolved or escaping owner paths instead of manufacturing an unbound link.
-
-You can build a complete immutable graph at compile time under the same rules as at runtime. Printing, equality and hashing omit link fields; to export a graph as JSON, define a separate type containing its ordinary data and node identifiers.
+A schema describes the data of a type, so it leaves out the sides of a [relation](/advanced/relations). `Schema.Reference` means a recursive type name, not a reference to the element of a pool.
 
 :::implementation
 ## Implementation details
@@ -196,9 +194,4 @@ A `Union` or `Errors` member has a distinct tag even when its payload is a liter
 ### Schemas
 
 The checker [describes](../../packages/checker/src/compile_time/reflection.rs) a type with a constant of the type `Schema`, whose declaration is a [file of the library](../../packages/std/library/prelude/Schema.fa), and [rebuilds](../../packages/checker/src/compile_time/reconstruction.rs) a type from such a constant. A schema that describes no type is an error at the place that applies it: an unknown reference (`TF040`), two members with one name (`TF041`), an invalid part (`TF042`) or an unknown collection (`TF043`).
-
-### Link metadata and constants at level 7
-
-Generated serializers and worker codecs will need the storage kind, owner path, capacity and index of each field even after generic specialization. Resolve symbolic owner and element identities when loading a graph constant. In JavaScript, create the target objects before connecting them. Validate closed bindings before choosing a layout and keep recursive type references distinct from links.
-
 :::

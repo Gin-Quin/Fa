@@ -30,7 +30,7 @@ For humans:
 Memory management:
 
 - **Where data is stored is part of the type system** (`Person in people`): operations that move or remove elements are tracked, and an invalidated reference must be declared again before use.
-- **Safe, explicit graph edges**: ordinary reference fields are relations with a declared reverse side, synchronized and cleaned up on deletion. An explicit `link` can instead name an element of a growing collection contained by the same complete owner, without a reverse side or individual deletion.
+- **Safe graph edges**: a reference stored in a field is a relation. Its two sides stay consistent when the program writes one or deletes an element. The reverse side is optional when the target belongs to a collection that never removes its elements.
 - No garbage collector, no borrow checker.
 
 ## On graphics and user interfaces

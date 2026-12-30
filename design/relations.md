@@ -12,6 +12,7 @@ An element of a linked [pool](pools.md) holds its data and nothing else. The com
 | one-to-one | `targets[i]` | `holders[i]`, a slot or `-1` |
 | many-to-many | `targets[i + 1]`, a list of slots | `holders[i + 1]`, a list of slots |
 | symmetric | `partners[i]` | the same array |
+| one-way | `targets[i]`, or a list `targets[i + 1]` in order | none |
 | owner field | one slot or `-1`, with no array | none |
 
 Several rules of the language then need no code:
@@ -31,6 +32,12 @@ Beside each list of holders, the value keeps the place of each link in the list 
 A many-to-many relation must also know whether a link exists, for `add`, `delete` and `includes`. It reads the shorter of the two lists. An element with thousands of links costs nothing to one with few. Only two elements that both have thousands of links would make this slow.
 
 A `Set` of slots for each element gave this answer at once, but natively [its removals take linear time](native-code.md#sets-and-maps): 100,000 removals took 32 seconds. The lists take less memory too, and the whole program now takes 0.2 seconds.
+
+### Without a reverse side
+
+A [one-way side](../documentation/advanced/relations.md#without-a-reverse-side) points at the elements of a growing pool. Nothing deletes its target, so the value needs only the direct side. No reverse side names the collection of its holders: it must be the only pool of the owner whose elements have this type. For two pools of a module, the checker would have to read the other files to know that no other pool holds the type, so it accepts only a pool that points at itself.
+
+The hidden field has the path of the type of the holders in the owner, because the fields of an owner are known before the types of its collections. For the same reason, the checker reads the declarations to know which direct sides have a reverse side: it compares the declaration that each collection names, and not a type.
 
 ## The maintenance is a library in Fa
 

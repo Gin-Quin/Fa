@@ -7,7 +7,7 @@ The checker runs on every target, before any code is generated. It has no runtim
 ## Vocabulary
 
 - A **place** is a memory location that holds a value: a local value, a parameter, a module-level value, a field of a place, an element of a collection, the characters of a string, the payload of a union.
-- A **local reference** is a name that designates a place without owning it: a `use` or `mutable use` alias, a parameter, a loop variable, a `when … as` binding of a place (unless its value is loaded: a number, a boolean, a member of an enumeration). "Reference" means local reference on this page; a reference stored in a field is a relation or an explicit [link](/advanced/relations#links-without-a-reverse-side).
+- A **local reference** is a name that designates a place without owning it: a `use` or `mutable use` alias, a parameter, a loop variable, a `when … as` binding of a place (unless its value is loaded: a number, a boolean, a member of an enumeration). "Reference" means local reference on this page; a reference stored in a field is a [relation](/advanced/relations).
 - A reference is **valid** or **invalidated**. Using an invalidated reference (reading it, writing through it, passing it, moving another reference from it) is a compile error that names the operation that invalidated it.
 - A **fact** is what the checker knows about a value at a point of the program: an exact literal, an integer range, a narrowed union member (see [range analysis](/values/numbers#range-analysis) and [narrowing](/control-flow/conditionals#narrowing)). The facts used here are listed in [may designate](#may-designate).
 
@@ -171,7 +171,7 @@ The type of a reference is `T in path`: `T` is the type of the designated value,
 | `use score = scores.get("ana")` | `(Integer in scores)?` |
 | `use address = user.address` (not inside a collection) | `Address`: an alias, tracked like any reference, that can't be returned |
 
-- The type of a `use` is inferred, and may be written: `use someone: Person in persons = persons[1]`. It is written in full in parameters, return types, relation fields and link fields.
+- The type of a `use` is inferred, and may be written: `use someone: Person in persons = persons[1]`. It is written in full in parameters, return types, and relation fields.
 - The path after `in` follows the grammar of [paths](#places-and-paths). At a call, the parameter names in the callee's reference types are replaced by the argument paths: `firstPerson(persons: Array<Person>): (Person in persons)?` called as `firstPerson(town.people)` returns a `(Person in town.people)?`. When that argument isn't a place (a temporary), the result can only be copied with `let`. The argument must hold exactly the type of the parameter: a function that returns a `(Human in people)?` cannot receive an `Array<Hero>` (`REF006`), but a generic function can.
 - `T` is the type that the collection stores. Write `(T in path)?`, not `T? in path`, for a reference that may be absent. A parameter can also show [fewer fields](/advanced/structural-typing#mutating-through-a-narrower-type) of the stored type, as in `item: Label in heroes`, when one stored type fits. Any other type is refused (`REF006`).
 - A parameter can be typed by another parameter: in `(self, node: Node in self.#nodes)`, the argument of `node` must be a reference into the argument of `self`. Private paths like `self.#nodes` may appear in a public signature: the caller holds a `Node in list.#nodes`, but can't read `list.#nodes`.
@@ -563,28 +563,6 @@ function leave = (leaving: Boolean) => {
 	use ana = people.find((person) => person.name == "Ana")
 }
 ```
-
-## Link containment
-
-A stored link must point to an initialized whole element of its declared GrowingPool or GrowingArray. The collection must stay alive for as long as any field can hold a link into it. If links connect two pools, put both pools and their link holders in one record; two independent module-level variables do not supply that owner. A module-level GrowingPool can contain links between its own elements. A value inside a Mutex, task or escaping closure cannot hold links into a pool outside it: move or copy the complete owner into that value instead.
-
-The compiler checks the fields declared by the type, rather than searching the current contents of the graph. Resetting a target is allowed if every incoming holder dies in that reset (including holders inside its own elements). A root field or sibling collection that may survive makes target-only reset/extraction invalid, even after clearing a visible root. Moving/copying requires outgoing target bindings as well as incoming holders; only the complete declared owner rebinds them. Internal holder relocation is allowed under the same binding and ordinary category rules.
-
-| Rejection | Diagnostic and fix |
-| --- | --- |
-| Removable/unsupported target | Name the collection: use GrowingPool/GrowingArray or a relation with its reverse side. |
-| Different owner instance | Name both full paths: expected Node in second.nodes, got Node in first.nodes. |
-| Detached holder, return, throw or escaping capture | This value contains links into model.nodes; borrow with use, project its data, or copy/move the complete model. |
-| Partial target reset/extraction | model.root / model.otherNodes[..].next may outlive model.nodes; replace/move the complete model. |
-| Broad invalidating helper | Its declared mutates model.nodes may end the target collection’s lifetime; use the complete owner or declare the precise size/capacity/data effect. |
-| Recursive mutation only names starting node | This call may write self.nodes[..].world; declare that path. |
-| Destructor reaches dying target | The destructor/call reads a pool destroyed by this boundary; remove that access or move the resource outside the boundary. |
-
-New diagnostic IDs are allocated when containment is implemented; `REF010` already rejects hidden ordinary reference storage and `REF020` checks dependent reference arguments. Relation/owner fields retain their cleanup and full-owner-path rules; they do not count as untracked incoming link holders.
-
-Following a link restarts at its target collection, just like a relation: recursive traversal writes `self.nodes[..].world`. List/field writes and collection size/capacity effects do not invalidate target aliases. Replacing/removing InlineArray slots invalidates slot/payload aliases under its collection rules, while already bound link targets remain valid. Incoming links survive whole-element/tag replacement; old union payload borrows do not. A broad helper is checked by its declared effects even if its current body only appends.
-
-Destructors must not access any pool destroyed in the same boundary, directly, through module values or callees. Destruction never follows a link. Complete-owner moves invalidate local aliases; copies make an independent owner whose links point into its own collections. Compile-time evaluation applies the same containment rules.
 
 :::implementation
 ## Implementation details

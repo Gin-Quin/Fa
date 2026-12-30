@@ -77,7 +77,7 @@ Named union members carry a `"type"` property with their member name: `{ "type":
 
 ### JSON and graph owners
 
-Converting a type containing explicit [links](/advanced/relations#links-without-a-reverse-side) to JSON is a compile-time error, including a complete owner: silently omitting edges or recursively following cycles would change the data. Use an explicit data type containing node identifiers and ordered adjacency lists. Validate every identifier when rebuilding links, and publish only the resulting complete owner. Generic printing, equality and hashing omit link fields; that observation rule does not authorize a JSON conversion.
+The sides of a [relation](/advanced/relations) are not data, so JSON leaves them out. To send a graph, define a type that holds an identifier for each node, and the identifiers of its neighbors.
 
 
 ## Errors are part of the signature

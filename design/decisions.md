@@ -246,13 +246,13 @@ Fable for the owner, 2026-11-15.
 
 Keep a segmented [GrowingArray](../documentation/collections/growing-collections.md) on native targets. An arbitrary number of arrays can live inside other values or tasks. Reserving a large address range per array would impose a limit at creation, exhaust mappings for small arrays and require a second design on wasm32. Shared stacks would assume nested lifetimes that tasks do not have. Segments let the array grow while existing elements stay in place.
 
-### Relations and one-way links have different owners
+### A relation needs a reverse side only when its target can disappear
 
-Lead, 2026-11-16.
+Lead, 2026-11-16 and 2026-12-30.
 
-Keep ordinary stored references as [relations](../documentation/advanced/relations.md) with maintained reverse sides. The contextual `link` modifier selects a one-way edge to a whole element of a growing pool or array inside a complete owner. A collection chooses the unsigned index width. Exhaustion stops before publication, since widening could change the layout of every holder.
+Every reference stored in a field is a [relation](../documentation/advanced/relations.md). The reverse side finds the fields to clear when an element is deleted. An element of a growing pool is never deleted, so a field that points at one can leave the reverse side out.
 
-Copying or moving a [complete owner](../documentation/advanced/memory-management.md#complete-owners-of-links) preserves internal links, including cycles and shared children. A detached holder lacks the target storage needed to interpret its index. The same boundary applies to worker transport. Printing, equality and hashing skip links. JSON needs a data projection to avoid traversing a cyclic graph.
+An earlier decision had a second kind of field, marked `link`, which each holder stored in its own data. A copy of a holder then had links without a target, so it was refused, and a whole analysis followed the owner of each value. The target collection also chose the width of its indices. The links now live [beside the collections](relations.md#the-links-live-beside-the-pool), and the rules of relations already say what a copy, a new collection and an equality do. One concept remains, without a keyword.
 
 ### An iterator ends where it is written
 

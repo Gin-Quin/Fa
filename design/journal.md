@@ -6,11 +6,26 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-30
 
+### Relations without a reverse side
+
+Rust formatting and Clippy passed · 1,108 tests passed
+
+This ends the fourth [step of level 7](tasks/Implement%20language%20level%207.md). A field that points at an element of a growing pool [needs no reverse side](../documentation/advanced/relations.md#without-a-reverse-side), and can hold several targets in order. This replaces the `link` fields planned in November, with their keyword, their index width and [an analysis of owners](decisions.md#a-relation-needs-a-reverse-side-only-when-its-target-can-disappear). The library got 30 lines, and the rules of relations apply unchanged.
+
+A review ran 290 programs. The main defects, all corrected:
+
+- Two types with the same name inside one owner shared one hidden field, and the compiler stopped with an internal error.
+- An index in the source of a loop, such as `for friend in find(towns[0]).friends`, made the checker forget that the loop reads a side.
+- A side read from the result of a call whose owner is an item, such as `find(towns[0]).friends.size`, stopped the compiler.
+- A type with parameters got a misleading message. It has no relations, and the message now says so.
+
+The [columnars](tasks/Store%20objects%20by%20column.md) move after the threads.
+
 ### Relations
 
 Rust formatting and Clippy passed · 1,109 tests passed
 
-The second part of the fourth [step of level 7](tasks/Implement%20language%20level%207.md): [relations](../documentation/advanced/relations.md). The compiler keeps their two sides consistent when the program writes one or deletes an element. [The design](relations.md) explains it. [The task](tasks/Store%20objects%20in%20pools.md) lists what remains: `link` fields and columnars.
+The second part of the fourth [step of level 7](tasks/Implement%20language%20level%207.md): [relations](../documentation/advanced/relations.md). The compiler keeps their two sides consistent when the program writes one or deletes an element. [The design](relations.md) explains it. [The task](tasks/Store%20objects%20in%20pools.md) lists its parts.
 
 - The links live beside the collections, not in the elements. So a copy, a printed value, an equality and JSON needed no change.
 - The code that links and unlinks is a library in Fa. The engines learned nothing.

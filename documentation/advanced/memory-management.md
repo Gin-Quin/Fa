@@ -448,19 +448,9 @@ type Failure = Errors {
 }
 ```
 
-## Complete owners of links
-
-A [link](/advanced/relations#links-without-a-reverse-side) borrows its target; it never owns, recursively copies or destroys that target. The **complete declared owner** contains every target collection and holder below one ordinary record. Its ordinary category still governs moves/copies: unique payloads make it unique (`MEM003`), a borrowed parameter cannot give it away, and keeping two structure owners requires explicit `copy`.
-
-Moving/returning that complete owner transfers its storage and invalidates old aliases. `copy owner` copies each owned payload once and makes every internal link designate the copied target, preserving cycles and shared children. A record containing just one pool and its internal links can also be copied as a whole. Relation fields inside the owner retain their existing remapping rules.
-
-A link-bearing element or Array of holders cannot move/copy out independently, be returned as ordinary data, thrown or captured in an escaping closure. Borrow with `use`, return `T in parameter.path`, or explicitly construct a projection of ordinary data. `copy model.nodes` is refused when its element template needs the enclosing binding or another pool; copy model instead. You can move or copy holders between places within the same owner, including when an Array shifts its elements. The same restrictions apply through a generic function or a structural view: neither can turn a borrowed node into an independent owner. Replacing a linked node writes its outgoing links from the replacement and keeps its element place for incoming links, unlike relation-side preservation.
-
-Target-only reset is permitted only when all its incoming holders die with it. Otherwise replace the complete owner; clearing a visible optional field is not a proof about all possible holders. The [containment rules and diagnostics](/advanced/reference-checking#link-containment) also constrain broad mutation helpers and destructors. A destructor cannot access a pool dying in its same boundary. Error/cancellation cleanup destroys only initialized owned payloads, never follows edges, and performs unique cleanup once.
-
 ## References
 
-Local references name their owner and are checked statically. Stored references are [relations](/advanced/relations), with maintained reverse sides, or explicit links contained by a complete growing-collection owner. Moving an owner invalidates its local references, even when the physical address stays the same. No raw pointer or lifetime annotation is needed outside foreign code. See [reference checking](/advanced/reference-checking).
+Local references name their owner and are checked statically. Stored references are [relations](/advanced/relations). A copy of the value that owns the collections copies the links between its elements, and a copy of one element has none. Moving an owner invalidates its local references, even when the physical address stays the same. No raw pointer or lifetime annotation is needed outside foreign code. See [reference checking](/advanced/reference-checking).
 
 ## Summary
 
@@ -489,7 +479,7 @@ Native code [releases the memory](../../design/native-code.md#5-ownership) of ea
 
 ### Later targets and features
 
-WebAssembly must use the same decisions. Shared handles, task frames and [links](/advanced/relations#links-without-a-reverse-side) need their own lifetime rules. Copying a complete owner of links must redirect the links to the corresponding copies.
+WebAssembly must use the same decisions. Shared handles and task frames need their own lifetime rules.
 
 Region allocation for recursive trees, inline string layouts and compressed links are possible future representations. The [language levels](../../design/compiler-architecture.md#language-levels) defer optimizations until the native engine covers the first three levels.
 :::

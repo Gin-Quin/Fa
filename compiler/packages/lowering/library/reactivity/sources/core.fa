@@ -13,7 +13,7 @@ use {
 	statementCall
 	statementStart
 } = deps.ir.program.core
-use { functionReferences, Reference, statementReferences } = deps.ir.program.references
+use { eachReference, functionReferences, Reference } = deps.ir.program.references
 use { FunctionType, Ownership, TypeId, TypeKind, Types, mapParts } = deps.ir.types
 use { at, small } = deps.foundation
 use { Access, accesses, Receiver } = root.reactivity.code.accesses
@@ -359,11 +359,9 @@ function observedFunctions = (
 				or madeClosure(program.types, owner, statement) is not none {
 				return
 			}
-			for name in statementReferences(statement) {
-				if name is Reference.Function {
-					pending.push(name.functionId)
-				}
-			}
+			eachReference(statement, (name) => {
+				if name is Reference.Function { pending.push(name.functionId) }
+			})
 		})
 	}
 	observed

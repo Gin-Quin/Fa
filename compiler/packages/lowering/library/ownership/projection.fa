@@ -10,13 +10,14 @@ use {
 	Resolved
 	Statement
 	Value
-	statementCall
+	changeOf
+	operandPlace
 	statementCallee
 } = deps.ir.program.core
 use { Kind, Types } = deps.ir.types
 use { at } = deps.foundation
 use { Analysis } = root.ownership.analysis
-use { Point, valueOf } = root.ownership.flow
+use { Point } = root.ownership.flow
 use { Source } = root.ownership.notes
 
 -- Which parts of a value does the destination actually receive? A structural conversion can drop
@@ -86,9 +87,10 @@ export namespace = {
 		index: Integer
 	): ValueType? => {
 		use statement = analysis.step(point)
-		let change = statementCall(statement)?.arrayChange()
-		if change is not none {
-			let receiver = slotOf(types, program, analysis, change.place).valueType
+		if changeOf(statement) is not none {
+			let changed = operandPlace(at(analysis.flow.inputs(point), 0))
+			assert changed is not none
+			let receiver = slotOf(types, program, analysis, changed).valueType
 			return if receiver is none { none } else { types.collectionItem(receiver) }
 		}
 		when statementCallee(statement) is {
@@ -106,25 +108,15 @@ export namespace = {
 			}
 			else => {}
 		}
-		let target = when statement is {
-			Statement.Return => { return analysis.notes.result }
-			Statement.Declare as { local } => analysis.notes.valueType(local)
-			Statement.Assign as { place } =>
-				at(analysis.notes.statements, point).replaced
-					?? slotOf(types, program, analysis, place).valueType
-			else => none
-		}
-		if target is none { return none }
-		when valueOf(statement) is {
-			Value.Use => target
-			Value.Record => if target is ValueType.Object {
-				types.fields(target.id).get(index)?.valueType
-			} else {
-				none
+		when statement is {
+			Statement.Return => analysis.notes.result
+			Statement.Declare as { local, value } => if value is none { none } else {
+				inputType(types, value, analysis.notes.valueType(local), index)
 			}
-			Value.Array => types.collectionItem(target)
-			Value.Tag => if target is ValueType.Tagged { types.tagged(target.id).data() } else {
-				none
+			Statement.Assign as { place, value } => {
+				let target = at(analysis.notes.statements, point).replaced
+					?? slotOf(types, program, analysis, place).valueType
+				if target is none { none } else { inputType(types, value, target, index) }
 			}
 			else => none
 		}
@@ -165,6 +157,23 @@ export namespace = {
 			Cleanup.incompatible => Stored { category = to, isRefused = true, target = accepted }
 		}
 	}
+}
+
+-- The type that a value of the target type gives to the input at this position.
+function inputType = (
+	types: checked.Types
+	value: Value
+	target: ValueType
+	index: Integer
+): ValueType? => when value is {
+	Value.Use => target
+	Value.Record =>
+		if target is ValueType.Object { types.fields(target.id).get(index)?.valueType } else {
+			none
+		}
+	Value.Array => types.collectionItem(target)
+	Value.Tag => if target is ValueType.Tagged { types.tagged(target.id).data() } else { none }
+	else => none
 }
 
 function isMember = (types: checked.Types, kind: Kind?, member: ValueType): Boolean => {

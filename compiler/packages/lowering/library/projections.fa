@@ -130,7 +130,9 @@ export namespace = {
 		object: ValueType
 	): Shape? => {
 		if object is not ValueType.Object { return none }
-		builder.table.tagged(placeType(builder, place), program.types.objectTag(object.id))
+		let stored = placeType(builder, place)
+		if not builder.table.hasTags(stored) { return none }
+		builder.table.tagged(stored, program.types.objectTag(object.id))
 	}
 
 	-- A path counts tuple items, object fields and member data in the IR's order.

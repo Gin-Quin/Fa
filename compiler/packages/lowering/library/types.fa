@@ -86,16 +86,17 @@ export namespace = {
 		known: Known
 		valueType: ValueType
 	): TypeId mutates table, known => {
-		if types.isRecursive(valueType) {
-			return table.reference(identity.identity(types, valueType))
-		}
 		-- The type of an empty item changes the types that hold it.
 		let isShared = known.emptyItem == noneType
 		if isShared {
 			let found = known.types.get(valueType)
 			if found is not none { return found }
 		}
-		let definition = define(types, table, known, valueType)
+		let definition = if types.isRecursive(valueType) {
+			table.reference(identity.identity(types, valueType))
+		} else {
+			define(types, table, known, valueType)
+		}
 		if isShared { known.types[valueType] = definition }
 		definition
 	}

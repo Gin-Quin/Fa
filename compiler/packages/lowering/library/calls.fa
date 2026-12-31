@@ -182,10 +182,6 @@ function userArguments = (
 	expected: Array<Expected>
 	isValue: Boolean
 ): Array<Operand> mutates builder => {
-	let runsFunctions = isValue
-		or arguments.some(
-			(given) => program.types.holdsFunction(program.code.expression(given).valueType)
-		)
 	mutable operands: Array<Operand> = []
 	for argument, position in arguments {
 		use written = program.code.expression(argument)
@@ -212,7 +208,7 @@ function userArguments = (
 			let place = project(program, builder, argument, Projection.saveIndices)
 			Operand.Place { place }
 		} else {
-			lentArgument(program, builder, arguments, position, runsFunctions)
+			lentArgument(program, builder, arguments, position, isValue)
 		}
 		operands.push(operand)
 	}
@@ -252,26 +248,31 @@ function lentArgument = (
 	builder: Builder
 	arguments: Array<ExpressionId>
 	position: Integer
-	runsFunctions: Boolean
+	isValue: Boolean
 ): Operand mutates builder => {
 	let argument = at(arguments, position)
 	let known = builder.locals.length
 	let given = before(program, builder, argument, arguments, position + 1)
-	if given is not Operand.Place { return given }
+	if given is not Operand.Place or given.place.local >= known { return given }
 	let valueType = placeType(builder, given.place)
+	if builder.table.isImmediate(valueType) { return given }
 	use written = program.code.expression(argument)
 	let isKept = written.kind is ExpressionKind.Template | ExpressionKind.Do
 		or builder.table.isScalar(valueType)
 			and dependsOn(
 				program.code
 				argument
-				(local) => runsFunctions or builder.modules.some((slot) => slot.local == local)
+				(local) =>
+					isValue
+						or builder.modules.some((slot) => slot.local == local)
+						or givesFunction(program, arguments)
 			)
-	if not isKept or builder.table.isImmediate(valueType) or given.place.local >= known {
-		return given
-	}
+	if not isKept { return given }
 	write(program, builder, Destination.Temporary, written.valueType, Value.Use { operand = given })
 }
+
+function givesFunction = (program: checked.Program, arguments: Array<ExpressionId>): Boolean =>
+	arguments.some((given) => program.types.holdsFunction(program.code.expression(given).valueType))
 
 -- The place that an operation changes, then its other operands.
 function changeArguments = (

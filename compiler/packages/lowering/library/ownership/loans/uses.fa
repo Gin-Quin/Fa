@@ -8,18 +8,18 @@ use {
 	Program
 	Statement
 	Value
+	keepsThread
 	operandPlace
 	placeOf
 	signature
-	statementCall
+	startsTask
 	statementCallee
-	statementStart
 } = deps.ir.program.core
 use { ArrayStorage, Ownership, TypeKind } = deps.ir.types
 use { append, at, small } = deps.foundation
-use { Point, valueOf } = root.ownership.flow
+use { createdFunction, Point } = root.ownership.flow
 use { changesCopy } = root.ownership.loans.callbacks
-use { Closure, Code, Input } = root.ownership.loans.code
+use { Closure, Code } = root.ownership.loans.code
 use { Access, accessOf, given, Loan } = root.ownership.loans.lent
 use { Root, Spot, whole } = root.ownership.loans.spots
 use { Act, Asked, Known, Problem } = root.ownership.loans.summary
@@ -110,9 +110,9 @@ export namespace = {
 		here: Point
 		statement: Statement
 		state: State
-	) mutates walk.refusals, walk.asked => {
+	) mutates walk.refusals => {
 		if state.length == 0 { return }
-		mutable found = accesses(program, known, code, walk.asked, statement)
+		use found = at(walk.accesses, here)
 		if found.length == 0 { return }
 		-- Who has a derived value with its observer can compute it again.
 		mutable read: Array<Use> = []
@@ -130,12 +130,13 @@ export namespace = {
 				}
 			}
 		}
-		append(found, read)
 		-- Most statements do nothing that an observer refuses, whatever the number of observers.
 		let returns = statement is Statement.Return
-		let refused = [Access.read, Access.change, Access.follow, Access.rewrite].map(
-			(access) => (copy found).filter((used) => isRefused(access, used.act, returns))
-		)
+		let refused = [Access.read, Access.change, Access.follow, Access.rewrite].map((access) => {
+			mutable refused = refusedUses(found, access, returns)
+			append(refused, refusedUses(read, access, returns))
+			refused
+		})
 		if refused.every((uses) => uses.length == 0) { return }
 		for holding in state {
 			for { loan, began } in walk.set(holding.loans).items {
@@ -180,8 +181,8 @@ export namespace = {
 		if not code.isDerived(program, value) { return [] }
 		mutable found: Array<Loan> = []
 		if value is Root.Module {
-			for module, position in known.moduleReads(value.module) {
-				if position > 0 { found.push(given(whole(Root.Module { module }), Access.read)) }
+			for module in known.readBy(value.module).items() {
+				found.push(given(whole(Root.Module { module }), Access.read))
 			}
 			return found
 		}
@@ -202,9 +203,10 @@ export namespace = {
 		known: Known
 		code: Code
 		asked: Asked
-		statement: Statement
+		point: Point
 	): Array<Use> mutates asked => {
 		mutable found: Array<Use> = []
+		use statement = code.flow.step(point)
 		let renamed = when statement is {
 			Statement.Reborrow as { local } => local
 			Statement.Resolve as { local, rebind } => if rebind { local } else { none }
@@ -223,22 +225,23 @@ export namespace = {
 			Statement.Assign as { place } => addUse(program, code, found, place, Act.change, none)
 			else => {}
 		}
-		for operand in places.reads(statement) {
+		places.eachRead(statement, (operand) => {
 			let place = operandPlace(operand)
 			if place is not none { addUse(program, code, found, place, Act.read, none) }
-		}
-		let isClosure = valueOf(statement) is Value.Closure
+		})
+		let isClosure = createdFunction(statement) is not none
 		let callee = statementCallee(statement)
 		let isWaiting = waits(program, code, statement)
 		mutable changes: Array<Use> = []
-		for input, position in code.inputs(program, statement) {
-			use operand = input.operand
+		use inputs = code.flow.inputs(point)
+		for operand, position in inputs {
 			if operand is Operand.Borrow and isClosure { continue }
 			if operand is Operand.Move {
 				addUse(program, code, found, operand.place, Act.move, position)
 				continue
 			}
-			let isChanged = callee is not none and input.ownership == Ownership.mutated
+			let { ownership, expected } = code.received(program, statement, position)
+			let isChanged = callee is not none and ownership == Ownership.mutated
 			let parts = if callee is none or not isChanged { Changes.Nothing } else {
 				argumentChanges(program, code, callee, position, operand)
 			}
@@ -246,7 +249,7 @@ export namespace = {
 				code.lent(operand)
 			}
 			let isInCopy = isWaiting
-				and (code.isConverted(program, input)
+				and (code.isConverted(program, operand, expected)
 					or callee is not none
 						and changesCopy(program, known, code, asked, callee, position))
 			for place in lent {
@@ -262,14 +265,13 @@ export namespace = {
 		}
 		append(found, changes)
 		if callee is none { return found }
-		let arguments = deps.ir.program.core.statementInputs(statement)
-		for argument, position in arguments {
+		for argument, position in inputs {
 			captured(program, known, code, operandPlace(argument), position, found)
 		}
 		if callee is Callee.Indirect {
 			captured(program, known, code, placeOf(callee.local), none, found)
 		}
-		for change in calleeChanges(program, known, code, callee, arguments) {
+		for change in calleeChanges(program, known, code, callee, inputs) {
 			found.push({ spot = copy change.spot, act = change.act })
 		}
 		found
@@ -277,7 +279,8 @@ export namespace = {
 
 	-- The functions that the statement puts in an element, or gives to the code that does. They are
 	-- the event handlers of a component: they run later, at any wait.
-	function handlers = (program: Program, code: Code, statement: Statement): Array<Closure> => {
+	function handlers = (program: Program, code: Code, point: Point): Array<Closure> => {
+		use statement = code.flow.step(point)
 		if statement is Statement.Assign and statement.value is Value.Closure {
 			use value = statement.value
 			return [{ functionId = value.functionId, captures = copy value.captures }]
@@ -286,7 +289,7 @@ export namespace = {
 			and code.closure(program, placeOf(statement.local)) is not none
 		mutable found: Array<Closure> = []
 		if isName or statementCallee(statement) is not none { return found }
-		for operand in deps.ir.program.core.statementInputs(statement) {
+		for operand in code.flow.inputs(point) {
 			let place = operandPlace(operand)
 			let named = if place is none { none } else { code.closure(program, place) }
 			if named is not none { found.push(named.closure) }
@@ -360,6 +363,14 @@ export namespace = {
 		changes
 	}
 
+	-- Whether the callee is a function that can wait.
+	function isAsync = (program: Program, code: Code, callee: Callee): Boolean => when callee is {
+		Callee.Function as { functionId } => program.functionAt(functionId).isAsync
+		Callee.Indirect as { local } =>
+			signature(program.types, program.functionAt(code.functionId), local).isAsync
+		Callee.Builtin => false
+	}
+
 	function addPlaces = (places: Array<Place>, operands: Array<Operand>) mutates places => {
 		for operand in operands {
 			let place = operandPlace(operand)
@@ -368,7 +379,7 @@ export namespace = {
 	}
 }
 
-use { captured, changed, Change, Changes, Use } = uses
+use { captured, changed, Change, Changes, isAsync, Use } = uses
 
 -- Whether a task or an observer that uses a place this way forbids the act.
 function isRefused = (access: Access, act: Act, returns: Boolean): Boolean => when access is {
@@ -381,6 +392,12 @@ function isRefused = (access: Access, act: Act, returns: Boolean): Boolean => wh
 		Act.move => not returns
 	}
 	Access.rewrite => false
+}
+
+function refusedUses = (uses: Array<Use>, access: Access, returns: Boolean): Array<Use> => {
+	mutable refused: Array<Use> = []
+	for used in uses { if isRefused(access, used.act, returns) { refused.push(copy used) } }
+	refused
 }
 
 function problemOf = (access: Access, act: Act): Problem => {
@@ -411,14 +428,9 @@ function addUse = (
 
 -- Whether other code can run before the end of what the statement calls or starts.
 function waits = (program: Program, code: Code, statement: Statement): Boolean => {
-	let call = statementCall(statement)
-	if call is none or call.blocks { return statementStart(statement) is not none }
-	when call.callee is {
-		Callee.Function as { functionId } => program.functionAt(functionId).isAsync
-		Callee.Indirect as { local } =>
-			signature(program.types, program.functionAt(code.functionId), local).isAsync
-		Callee.Builtin => false
-	}
+	if startsTask(statement) { return true }
+	let callee = statementCallee(statement)
+	callee is not none and not keepsThread(statement) and isAsync(program, code, callee)
 }
 
 -- Whether the array never moves its items when it receives another one.

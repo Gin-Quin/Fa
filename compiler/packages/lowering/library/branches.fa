@@ -21,12 +21,13 @@ export namespace = {
 		id: ExpressionId
 	) mutates builder => {
 		mutable found: Array<ExpressionId> = []
-		let isMoved = createsResource(program, id)
 		when program.code.expression(id).kind is {
 			ExpressionKind.If | ExpressionKind.Catch | ExpressionKind.Do | ExpressionKind.Loop =>
-				findInParts(program, id, isMoved, found)
-			ExpressionKind.Fallback as { right } => find(program, right, isMoved, found)
-			ExpressionKind.OptionalField as { field } => find(program, field, isMoved, found)
+				findInParts(program, id, createsResource(program, id), found)
+			ExpressionKind.Fallback as { right } =>
+				find(program, right, createsResource(program, id), found)
+			ExpressionKind.OptionalField as { field } =>
+				find(program, field, createsResource(program, id), found)
 			else => { return }
 		}
 		for created in found {

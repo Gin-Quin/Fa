@@ -1,0 +1,42 @@
+use { at, small } = deps.foundation
+
+-- Sets of small numbers, such as the positions of the modules.
+export namespace = {
+	-- One bit for each number: the pass adds a whole set to another at each call. The last word is
+	-- never empty, so two equal sets have the same words.
+	type Numbers = {
+		words: Array<UInt32> = []
+
+		function add = (self, number: UInt32) mutates self => {
+			let position = number // 32
+			while self.words.length <= position { self.words.push(0) }
+			assert position < self.words.length
+			self.words[position] = self.words[position].bitOr(bitOf(number))
+		}
+
+		function addAll = (self, other: Numbers) mutates self => {
+			for word, position in other.words {
+				if position < self.words.length {
+					self.words[position] = self.words[position].bitOr(word)
+				} else {
+					self.words.push(word)
+				}
+			}
+		}
+
+		-- The numbers in their order.
+		function items = (self): Array<UInt32> => {
+			mutable items: Array<UInt32> = []
+			for word, position in self.words {
+				if word == 0 { continue }
+				for index in 0..32 {
+					let number = small(32 * position + index)
+					if word.bitAnd(bitOf(number)) != 0 { items.push(number) }
+				}
+			}
+			items
+		}
+	}
+}
+
+function bitOf = (number: UInt32): UInt32 => UInt32(1).shiftLeft(number %% 32)

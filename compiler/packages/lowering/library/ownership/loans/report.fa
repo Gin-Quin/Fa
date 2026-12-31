@@ -9,7 +9,7 @@ use {
 	observation
 	placeOf
 	statementCallee
-	statementStart
+	startsTask
 } = deps.ir.program.core
 use { Diagnostic, error } = deps.parser.diagnostics
 use { SourceMap, SourceSpan } = deps.parser.source
@@ -26,6 +26,7 @@ export namespace = {
 	function report = (
 		program: Program
 		known: Known
+		written: Array<Array<Site>?>
 		refusals: Array<Array<Refusal>>
 		sourceMap: SourceMap
 	): Array<Diagnostic> => {
@@ -34,7 +35,7 @@ export namespace = {
 		for refused, functionId in refusals {
 			if refused.length == 0 { continue }
 			use code = at(known.codes, functionId)
-			use sites = at(known.sites, functionId)
+			use sites = at(written, functionId)
 			assert sites is not none
 			for refusal in refused {
 				let found = errorOf(program, known, code, refusal, sites, sourceMap)
@@ -126,7 +127,7 @@ function factsOf = (
 	}
 	use beganAt = code.flow.step(refusal.began)
 	-- The task of a component uses its places as an observer does.
-	let isFollowed = refusal.access.isObserver() and statementStart(beganAt) is none
+	let isFollowed = refusal.access.isObserver() and not startsTask(beganAt)
 	let isDerived = observation(beganAt)?.isDerived == true
 	let callee = statementCallee(code.flow.step(refusal.point))
 	let isAnyFunction = callee is Callee.Indirect

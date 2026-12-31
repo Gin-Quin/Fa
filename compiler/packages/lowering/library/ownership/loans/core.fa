@@ -6,7 +6,7 @@ use {
 	Statement
 	Value
 	observation
-	statementStart
+	startsTask
 } = deps.ir.program.core
 use { Reference, functionReferences } = deps.ir.program.references
 use { Diagnostic } = deps.parser.diagnostics
@@ -14,6 +14,7 @@ use { SourceMap } = deps.parser.source
 use { FunctionId } = deps.ir.program.core
 use { at, small } = deps.foundation
 use { valueOf } = root.ownership.flow
+use { valuesOf } = root.ownership.loans.callbacks
 use { Code, newCode } = root.ownership.loans.code
 use { derivationsOf, nameSources } = root.ownership.loans.derived
 use { report } = root.ownership.loans.report
@@ -34,11 +35,10 @@ export namespace = {
 		sourceMap: SourceMap
 	): Array<Diagnostic> => {
 		if not program.functions.some((owner) => owner.body.someStatement(needsCheck)) { return [] }
-		let calls = program.functions.map((owner) => {
+		let references = program.functions.map((owner) => functionReferences(owner))
+		let calls = references.map((names) => {
 			mutable called: Array<Integer> = []
-			for name in functionReferences(owner) {
-				if name is Reference.Function { called.push(name.functionId) }
-			}
+			for name in names { if name is Reference.Function { called.push(name.functionId) } }
 			called
 		})
 		mutable callers = calls.map((_called): Set<Integer> => [])
@@ -49,36 +49,42 @@ export namespace = {
 		)
 		if codes.some((code) => code.isParallel()) { for code in codes { code.hasRounds = true } }
 		noteValues(program, codes)
+		for noted, index in sites {
+			if noted is none { continue }
+			use code = at(codes, index)
+			for site, point in noted {
+				if site.changesArguments { code.changesArguments.add(point) }
+			}
+		}
 		namePlaces(program, codes, cycles.order)
 		nameSources(program, codes, cycles.order)
 		let derivations = derivationsOf(program, codes)
-		for owner, caller in program.functions {
-			for name in functionReferences(owner) {
+		for names, caller in references {
+			for name in names {
 				if name is not Reference.Module { continue }
 				let compute = derivations.get(name.module)
 				if compute is not none { at(callers, compute).add(caller) }
 			}
 		}
-		mutable values: Array<FunctionId> = []
-		for code, index in codes { if code.isValue { values.push(small(index)) } }
+		let values = valuesOf(program, codes)
 		mutable known: Known = {
 			summaries = codes.map((_code) => Summary {})
 			codes
 			derivations
-			sites = copy sites
+			references
 			values
 		}
 		let found = settle(program, known, callers, cycles.order)
 		let refusals = found.map((refusals, index) => {
 			(copy refusals).filter((refusal) => isCertain(program, known, small(index), refusal))
 		})
-		report(program, known, refusals, sourceMap)
+		report(program, known, sites, refusals, sourceMap)
 	}
 }
 
 function needsCheck = (statement: Statement): Boolean => {
 	let isParallel = statement is Statement.Loop and statement.parallelism is not none
-	isParallel or statementStart(statement) is not none or observation(statement) is not none
+	isParallel or startsTask(statement) or observation(statement) is not none
 }
 
 -- Notes the functions used as values, with the parameters that they capture as places.
@@ -111,8 +117,9 @@ function settle = (
 	}
 	mutable isWaiting = order.map((_functionId) => true)
 	mutable isSettled = false
-	-- The functions that call each one by value: they ask what it does without knowing its name.
-	mutable askers = order.map((_functionId): Set<Integer> => [])
+	-- The functions that call one of each list by value: they ask what it does without knowing its
+	-- name.
+	mutable askers = known.values.lists.map((_list): Set<Integer> => [])
 	-- The functions that depend on the values of the modules that some function changes.
 	mutable wantsChanges: Set<Integer> = []
 	-- A function waits for the next round only when it comes before the one that changes.
@@ -124,12 +131,14 @@ function settle = (
 			let found = walkFunction(program, known, small(functionId))
 			assert 0 <= functionId < refusals.length
 			refusals[functionId] = found.refusals
-			for callee in found.asked.functions { at(askers, callee).add(rank) }
+			for list in found.asked.lists { at(askers, list).add(rank) }
 			if found.asked.changes { wantsChanges.add(rank) }
 			if found.summary == at(known.summaries, functionId) { continue }
 			mutable changed: Set<Integer> = []
 			if not found.summary.isSameByValue(at(known.summaries, functionId)) {
-				for asker in at(askers, functionId) { changed.add(asker) }
+				for list in at(known.values.listsOf, functionId) {
+					for asker in at(askers, list) { changed.add(asker) }
+				}
 			}
 			let count = known.changed.size
 			for spot in found.summary.changes {
@@ -156,14 +165,17 @@ function namePlaces = (
 	order: Array<Integer>
 ) mutates codes => {
 	mutable slicing: Set<FunctionId> = []
+	mutable waiting = copy order
 	loop {
 		let known = slicing.size
-		for functionId in order {
+		for functionId in waiting {
 			use code = at(codes, functionId)
 			code.followNames(program, slicing)
 			if code.returnsSlice(program) { slicing.add(small(functionId)) }
 		}
 		if slicing.size == known { break }
+		-- The names of the other functions don't depend on these.
+		waiting = waiting.filter((functionId) => at(codes, functionId).holdsSelection)
 	}
 	-- Only the code around a local function knows which of the places that it gives are the same.
 	mutable position = order.length
@@ -215,7 +227,7 @@ function isNamed = (program: Program, known: Known, module: ModuleId): Boolean =
 	program.functions.some(
 		(owner, index) =>
 			not at(known.codes, index).exposesModules()
-				and functionReferences(owner).some(
+				and at(known.references, index).some(
 					(name) => name is Reference.Module and name.module == module
 				)
 	)

@@ -13,9 +13,12 @@ use {
 	Program
 	Statement
 	Value
+	keepsThread
 	operandPlace
 	signature
+	startsTask
 	statementCall
+	statementCallee
 	statementStart
 } = deps.ir.program.core
 use { TypeId, TypeKind, Types } = deps.ir.types
@@ -37,7 +40,9 @@ export namespace = {
 	): Array<Diagnostic> => {
 		let place = keeper(program, target)
 		if place is none { return [] }
-		if not program.functions.some((owner) => owner.body.someStatement(blocks)) { return [] }
+		if not program.functions.some((owner) => owner.body.someStatement(keepsThread)) {
+			return []
+		}
 		let calls = newCalls(program, target == Target.web)
 		let nextSteps = waitsOf(calls, program)
 		mutable errors: Array<Diagnostic> = []
@@ -87,14 +92,13 @@ function keeper = (program: Program, target: Target): String? => when target is 
 function waitsForOther = (owner: Function): Boolean =>
 	(owner.isAsync and owner.outside is Outside.Platform)
 		or owner.body.someStatement((statement) => {
-			let call = statementCall(statement)
-			if call is not none {
-				return call.callee == Callee.Builtin { builtin = Builtin.taskPark }
+			if startsTask(statement) {
+				return statement is not Statement.Start
+					and statementStart(statement)?.isAction == true
 			}
-			statement is not Statement.Start and statementStart(statement)?.isAction == true
+			let callee = statementCallee(statement)
+			callee is Callee.Builtin and callee.builtin == Builtin.taskPark
 		})
-
-function blocks = (statement: Statement): Boolean => statementCall(statement)?.blocks == true
 
 type RefusedCall = {
 	-- The position of the statement, before those of its blocks.
@@ -116,7 +120,7 @@ function refusedCalls = (
 		.functionAt(functionId)
 		.body
 		.eachStatement((statement) => {
-			if blocks(statement) {
+			if keepsThread(statement) {
 				for called in calls.runs(program, functionId, statement) {
 					let names = way(program, nextSteps, called)
 					if names is not none {
@@ -311,7 +315,7 @@ function waitsOf = (calls: Calls, program: Program): Array<Called?> => {
 		let functionId = small(index)
 		mutable found: Called? = if waitsForOther(owner) { Called.Other } else { none }
 		owner.body.eachStatement((statement) => {
-			if not blocks(statement) {
+			if not keepsThread(statement) {
 				for called in calls.runs(program, functionId, statement) {
 					if called is Called.Function {
 						at(callers, called.functionId).push(functionId)

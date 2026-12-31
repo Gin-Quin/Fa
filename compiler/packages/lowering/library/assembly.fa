@@ -116,31 +116,37 @@ function rotated = (order: Array<Integer>, declared: Integer, roots: Integer): A
 	rotated
 }
 
+-- A function that keeps a place in the program.
+type Kept = { place: Integer, owner: Function, sites: Array<Site>? }
+
 -- Moves the functions to this order, with what each one names.
 function moveFunctions = (assembly: Assembly, order: Array<Integer>) mutates assembly => {
-	mutable places = assembly.program.functions.map((_owner): FunctionId => 0)
+	mutable places = assembly.program.functions.map((_owner): FunctionId? => none)
 	for position, place in order {
 		assert 0 <= position < places.length
 		places[position] = small(place)
 	}
-	mutable functions: Map<Integer, Function> = []
+	function placeOf = (functionId: FunctionId): FunctionId => {
+		let place = at(places, functionId)
+		assert place is not none
+		place
+	}
+	mutable kept: Array<Kept> = []
 	while let owner = assembly.program.functions.pop() {
-		functions[assembly.program.functions.length] = owner
+		let sites = assembly.sites.pop() ?? none
+		let place = at(places, assembly.program.functions.length)
+		if place is not none { kept.push({ place, owner, sites }) }
 	}
-	mutable sites: Map<Integer, Array<Site>?> = []
-	while assembly.sites.length > 0 {
-		let last = assembly.sites.pop()
-		sites[assembly.sites.length] = last
-	}
-	for position in order {
-		mutable owner = functions.take(position)
-		assert owner is not none
-		relocate(owner, (functionId) => at(places, functionId), (module) => module)
+	-- The last one leaves first.
+	kept.sortInPlace((first, second) => second.place - first.place)
+	while let next = kept.pop() {
+		mutable { owner, sites } = next
+		relocate(owner, placeOf, (module) => module)
 		assembly.program.functions.push(owner)
-		assembly.sites.push(sites.take(position) ?? none)
+		assembly.sites.push(sites)
 	}
-	assembly.program.entry = at(places, assembly.program.entry)
-	for test in assembly.program.tests { test.functionId = at(places, test.functionId) }
+	assembly.program.entry = placeOf(assembly.program.entry)
+	for test in assembly.program.tests { test.functionId = placeOf(test.functionId) }
 }
 
 -- Keeps the values that a function names, in the order of the source.

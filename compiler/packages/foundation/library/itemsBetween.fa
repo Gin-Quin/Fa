@@ -1,5 +1,6 @@
 -- The items of an array between two positions that the caller knows to be in it.
 export function = <Item>(items: Array<Item>, start: Integer, end: Integer): Array<Item> => {
 	assert 0 <= start <= end <= items.length
-	copy items[start..end]
+	use part = items[start..end]
+	copy part
 }

@@ -417,7 +417,7 @@ export namespace = {
 		let start = checker.state.diagnostics.length
 		let known = computedHere(checker, node, wants)
 		if known is Known.Value { return known.constant }
-		let found = checker.state.diagnostics.filter((_diagnostic, index) => index >= start)
+		let found = (copy checker.state.diagnostics).filter((_diagnostic, index) => index >= start)
 		function isUnknown = (diagnostic: Diagnostic): Boolean =>
 			diagnostic.code == codes.undeclared or diagnostic.code == codes.unknownValue
 		if found.length == 0 or not found.every(isUnknown) { throw ConstantError.Reported }
@@ -471,7 +471,7 @@ export namespace = {
 	) mutates checker.state => {
 		let identity = constantIdentity(checker, node, Wants.Discard)
 		let span = checker.span(written)
-		let answer = checker.state.compileTime.answers.get(identity)
+		let answer = copy checker.state.compileTime.answers.get(identity)
 		if answer is Answer.Failure and answer.code != codes.evaluationLimit {
 			let message = "The test `{name}` fails: {answer.message}"
 			checker.error(codes.compiledTest, message, span)
@@ -491,7 +491,7 @@ export namespace = {
 		ask: (checker: Checker) => Void mutates checker.state
 	): Constant? mutates checker.state => {
 		checker.state.compileTime.isUsed = true
-		let answer = checker.state.compileTime.answers.get(identity)
+		let answer = copy checker.state.compileTime.answers.get(identity)
 		if answer is none {
 			ask(checker)
 			return none
@@ -664,7 +664,7 @@ function computedHere = (
 	wants: Wants
 ): Known mutates checker.state => {
 	let key = constantIdentity(checker, node, wants)
-	let value = checker.state.compileTime.values.get(key)
+	let value = copy checker.state.compileTime.values.get(key)
 	if value is not none { return copy value }
 	let known = identity.producing(
 		checker

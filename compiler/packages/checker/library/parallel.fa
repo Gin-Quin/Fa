@@ -60,7 +60,7 @@ export namespace = {
 			checker.error(codes.notIterable, message, span)
 			return false
 		}
-		let number = threads.number
+		let number = copy threads.number
 		if number is not none {
 			let local = body.temporary(number.span(), number.valueType())
 			let declared = statements.initialize(checker, body, local, number, none)

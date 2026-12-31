@@ -166,7 +166,7 @@ export namespace = {
 		checker: Checker
 		file: Integer
 	): PlatformFile? mutates checker.state => {
-		let known = checker.state.components.platform.get(file)
+		let known = copy checker.state.components.platform.get(file)
 		if known is not none { return copy known.file }
 		let read = readFile(checker, file)
 		checker.state.components.platform[file] = { file = copy read }

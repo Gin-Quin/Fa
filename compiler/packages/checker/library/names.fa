@@ -63,14 +63,14 @@ export namespace = {
 			self.types.get({ home, name })
 
 		function template = (self, home: Home, name: String): Template? =>
-			self.generics.get({ home, name })
+			copy self.generics.get({ home, name })
 
 		-- The type which owns the methods of a union or of an enumeration, behind an alias.
 		function owner = (self, valueType: ValueType): Integer? => self.owners.get(valueType)
 
 		function hasTemplates = (self): Boolean => self.generics.size > 0
 
-		function templates = (self): Array<Template> => self.generics.values().toArray()
+		function templates = (self): Array<Template> => (copy self.generics).values().toArray()
 	}
 
 	-- Whether this type, or the current scope, already declares this name.

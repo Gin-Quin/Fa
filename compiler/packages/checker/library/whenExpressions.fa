@@ -233,7 +233,7 @@ export namespace = {
 			stopped.at(checker.state.code, span)
 			return stopped
 		}
-		let kind = subject.kind(checker.state.code)
+		let kind = copy subject.kind(checker.state.code)
 		if not isForced and kind is ExpressionKind.Local {
 			return test(checker, body, kind.local)
 		}
@@ -401,7 +401,7 @@ type Alternative = {
 	}
 
 	function literal = (self, checker: Checker, value: Value): Boolean? mutates self.remaining => {
-		let kind = value.kind(checker.state.code)
+		let kind = copy value.kind(checker.state.code)
 		if kind is ExpressionKind.Integer | ExpressionKind.Boolean {
 			return self.cover(value.interval)
 		}
@@ -532,7 +532,7 @@ function insert = <Item>(values: Array<Item>, value: Item): Boolean mutates valu
 }
 
 function isMutableSubject = (checker: Checker, body: Body, subject: Value): Boolean => {
-	let kind = subject.kind(checker.state.code)
+	let kind = copy subject.kind(checker.state.code)
 	kind is ExpressionKind.Local and body.local(kind.local).kind.isMutable()
 }
 
@@ -1292,7 +1292,7 @@ function matchedLiteral = (
 	alternative: ValueType
 	literal: Value
 ): ValueType mutates checker.state.types => {
-	let kind = literal.kind(checker.state.code)
+	let kind = copy literal.kind(checker.state.code)
 	if kind is ExpressionKind.String {
 		return checker.state.types.addLiteral(kind.value)
 	}
@@ -1486,6 +1486,6 @@ function upperBound = (
 }
 
 function integerLiteral = (checker: Checker, value: Value): BigInt? => {
-	let kind = value.kind(checker.state.code)
+	let kind = copy value.kind(checker.state.code)
 	if kind is ExpressionKind.Integer { kind.value } else { none }
 }

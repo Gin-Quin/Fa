@@ -168,7 +168,7 @@ export namespace = {
 		path.every(
 			(step, position) => when step is {
 				PathStep.Index as { collection } => {
-					let next = path.get(position + 1)
+					let next = copy path.get(position + 1)
 					collection is not ValueType.Table
 						or collection.isMap() and next is PathStep.Field and next.field == 1
 				}
@@ -193,7 +193,7 @@ export namespace = {
 		argument: ExpressionId
 		method: String
 	): Boolean mutates checker.state => {
-		let { code, types } = checker.state
+		use { code, types } = checker.state
 		let read = readPlace(body, types, code, argument) ?? return true
 		let changed = readPlace(body, types, code, receiver) ?? return true
 		if read.root != changed.root {
@@ -486,7 +486,7 @@ export namespace = {
 							if suffix.length == 0 {
 								path.push(PathStep.Index { collection, index = copy index })
 							}
-							for step in suffix.reverse() {
+							for step in (copy suffix).reverse() {
 								path.push(copy step)
 							}
 						}
@@ -607,7 +607,7 @@ function isInvalidating = (
 		Change.Assign | Change.Element => true
 		-- A new entry goes last. A removal can move the others.
 		Change.Table as { key, removed } => {
-			let step = path.get(write.path.length)
+			let step = copy path.get(write.path.length)
 			if not removed and step is PathStep.Index {
 				indices.sameEntry(key, step.index)
 			} else {
@@ -866,7 +866,7 @@ function counter = (
 	name: Attempt<Name>
 	counted: Counted
 ): Counter? mutates checker.state, body => {
-	let { start, end, inclusive, span } = counted
+	let { start, end, inclusive, span } = copy counted
 	let local = counterLocal(checker, body, name, start.side(), span) ?? return none
 	Counter {
 		local
@@ -1184,7 +1184,7 @@ function recordNamed = (
 	if dependent is none {
 		return changes.recordChange(checker, body, owner, path, change, span)
 	}
-	let suffix = path.filter((_step, position) => position >= dependent.length)
+	let suffix = (copy path).filter((_step, position) => position >= dependent.length)
 	changes.recordChange(checker, body, dependent.parameter, suffix, change, span)
 }
 

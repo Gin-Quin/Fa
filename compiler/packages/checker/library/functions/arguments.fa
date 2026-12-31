@@ -166,7 +166,7 @@ export namespace = {
 	function storeCallbacks = (body: Body, defaults: Array<DefaultArgument?>) mutates body => {
 		mutable position = defaults.length - 1
 		while 0 <= position < defaults.length {
-			let default = defaults[position]
+			let default = copy defaults[position]
 			if default is DefaultArgument.Place {
 				let source = default.place.parameter()
 				if source is not none
@@ -443,7 +443,7 @@ export namespace = {
 		}
 		if gathered is not none {
 			values.pop() ?? return none
-			values.push(gathered)
+			values.push(copy gathered)
 		}
 		values
 	}
@@ -603,7 +603,7 @@ export namespace = {
 	): Value? mutates checker.state, body => {
 		use entry = at(checker.state.functions, id)
 		let name = entry.name
-		let bound = entry.signature?.forward?.bound ?? []
+		let bound = copy entry.signature?.forward?.bound ?? []
 		for argument in given {
 			let named = syntax.suppliedArgument(checker.tree, argument) ?? continue
 			if bound.some((known) => known.text == named.name.text) {
@@ -854,7 +854,7 @@ export namespace = {
 		)
 			?? return none
 		let called = callbackEffects.withCallbackEffects(checker, id, values, span) ?? return none
-		let signature = at(checker.state.functions, called).signature ?? return none
+		let signature = copy at(checker.state.functions, called).signature ?? return none
 		let entry = if omitsEntryDefault(defaults, supplied.locals) {
 			functionArguments.implementation(signature.defaults) ?? return none
 		} else {
@@ -1011,7 +1011,7 @@ export namespace = {
 	): LocalId? mutates checker.state, body, statements => {
 		let { statement } = references.borrowPlace(checker, body, none, none, value, false)
 			?? return none
-		statements.push(statement)
+		statements.push(copy statement)
 		assert statement is Statement.Borrow
 		statement.local
 	}
@@ -1187,7 +1187,7 @@ export namespace = {
 		mutable arguments: Array<ExpressionId> = []
 		for { valueType }, position in locals {
 			let argument = checker.state.code.local(small(position), valueType, span)
-			let default = defaults.get(position)
+			let default = copy defaults.get(position)
 			if default is DefaultArgument.Entry {
 				use input = function_.body.local(small(position))
 				input.valueType = default.default.incoming
@@ -1248,7 +1248,7 @@ function calledExpression = (code: Code, id: BlockId): ExpressionId? => {
 	if block.result is not none {
 		return block.result
 	}
-	let last = block.statements.get(-1)
+	let last = copy block.statements.get(-1)
 	if last is Statement.Expression { last.value } else { none }
 }
 
@@ -1331,7 +1331,7 @@ function runsInside = (
 	defaults: Array<DefaultArgument?>
 ): Boolean => {
 	for node, position in earlier {
-		let default = defaults.get(position) ?? break
+		let default = copy defaults.get(position) ?? break
 		let parameter = syntax.parameter(checker.tree, node)
 		if parameter is not Parameter.Destructured {
 			if default is DefaultArgument.Entry {
@@ -1359,7 +1359,7 @@ function isSettled = (
 		return false
 	}
 	let position = default.place.parameter()
-	let source = if position is none { none } else { at(defaults, position) }
+	let source = if position is none { none } else { copy at(defaults, position) }
 	source is not DefaultArgument.Entry
 		and (checker.state.types.hasPlaces(valueType) or default.place.isParameter())
 }
@@ -1418,7 +1418,7 @@ function lateDefault = (
 function receivesSelf = (checker: Checker, default: DefaultArgument): Boolean => when default is {
 	DefaultArgument.Place as { place } => place.parameter() == 0
 	DefaultArgument.Helper as { functionId } => {
-		let helper = checker.state.functions.get(functionId)
+		let helper = copy checker.state.functions.get(functionId)
 		let count = helper?.checked?.parameterCount ?? 0
 		count > 0
 	}
@@ -1445,7 +1445,7 @@ function runDefaults = (
 		if at(supplied.locals, position) is not none {
 			continue
 		}
-		let default = defaults.get(position) ?? return false
+		let default = copy defaults.get(position) ?? return false
 		let earlier = [for index in 0..position { at(supplied.locals, index) }]
 		let expected = at(types, position)
 		let isBorrowed = checker.state.types.isCallback(expected)
@@ -1490,7 +1490,7 @@ function defaultValue = (
 			if isBorrowed {
 				return locals.lentCallback(checker, body, value, wants)
 			}
-			let kind = value.kind(checker.state.code)
+			let kind = copy value.kind(checker.state.code)
 			if kind is ExpressionKind.Local {
 				body.storeFunction(kind.local)
 			}
@@ -1537,7 +1537,7 @@ function runDefault = (
 	expected: ValueType
 	span: SourceSpan
 ): Value? mutates checker.state, body => {
-	let entry = checker.state.functions.get(functionId) ?? return none
+	let entry = copy checker.state.functions.get(functionId) ?? return none
 	let helper = entry.checked ?? return none
 	let stops = helper.result is ValueType.Never
 	let thrown = helper.body.errors
@@ -1796,7 +1796,7 @@ function bindTail = (
 		held
 		(checker, body) =>
 			if isTaken {
-				let items = ListItems.Arguments { items = tail.arguments }
+				let items = ListItems.Arguments { items = copy tail.arguments }
 				arrays.arrayLiteral(checker, body, items, span, Wants.Type { valueType = expected })
 			} else {
 				variadics.variadicValue(

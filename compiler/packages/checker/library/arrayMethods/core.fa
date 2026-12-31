@@ -202,7 +202,7 @@ export namespace = {
 		let valueType = checker.state.types.orderedArray(array.valueType())
 		let local = body.temporary(span, valueType)
 		let result = localRead(checker.state.code, local, valueType, span)
-		let operation = changeCall(checker.state.code, method, [result], ValueType.Void, span)
+		let operation = changeCall(checker.state.code, method, [copy result], ValueType.Void, span)
 		array.storedCollection(checker)
 		let block = checker.state.code.addBlock({
 			statements = [
@@ -278,7 +278,7 @@ export namespace = {
 		let length = array.side()
 		mutable change = changeOf(method, valueType, length)
 		if method is ArrayChange.insert | ArrayChange.delete | ArrayChange.take {
-			let written = at(values, 0)
+			let written = copy at(values, 0)
 			let given = arrays.length(checker, array, array.span())
 			let isInsert = method == ArrayChange.insert
 			let bounds = Bounds.between(body, given.side(), written.side(), isInsert)

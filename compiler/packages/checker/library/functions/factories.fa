@@ -53,13 +53,13 @@ function factoryClosure = (
 	call: ExpressionId
 ): ExpressionId? mutates checker.state => {
 	mutable locals: Constants = []
-	let outer = checker.state.code.expression(call).kind
+	let outer = copy checker.state.code.expression(call).kind
 	let invocation = if outer is ExpressionKind.Do | ExpressionKind.Sequence {
 		returned(checker.state.code, outer.block, locals) ?? return none
 	} else {
 		call
 	}
-	let kind = checker.state.code.expression(invocation).kind
+	let kind = copy checker.state.code.expression(invocation).kind
 	if kind is not ExpressionKind.Call {
 		return none
 	}

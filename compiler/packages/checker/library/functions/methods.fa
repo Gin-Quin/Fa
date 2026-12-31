@@ -59,7 +59,7 @@ export namespace = {
 			call: MethodCall
 		): FunctionId? mutates checker.state => when self.source is {
 			MethodSource.Generic as { template } => {
-				let usage = Usage.Call { items = call.written, offset = 1, wants = call.wants }
+				let usage = Usage.Call { items = copy call.written, offset = 1, wants = call.wants }
 				generics.appliedFunction(checker, template, call.explicit, call.span, body, usage)
 			}
 			MethodSource.Function as { functionId } => {
@@ -89,7 +89,7 @@ export namespace = {
 				if required is not ValueType.Function {
 					return none
 				}
-				let signature = checker.state.types.signature(required.id)
+				let signature = copy checker.state.types.signature(required.id)
 				let usage = Usage.Callback {
 					parameters = [self.payload ?? receiver, ...copy signature.parameters]
 					result = signature.result
@@ -373,7 +373,7 @@ function addAlternative = (
 		return false
 	}
 	use entry = at(checker.state.functions, functionId)
-	let signature = entry.signature ?? return false
+	let signature = copy entry.signature ?? return false
 	mutable declared: Array<FormalParameter> = []
 	for parameter in entry.parameters() {
 		declared.push({
@@ -420,7 +420,7 @@ function alternativeCalls = (
 	mutable choices: Array<{ member: ValueType, value: Value }> = []
 	mutable result: Way? = none
 	for { member, method, functionId } in common.alternatives {
-		body.facts = before
+		body.facts = copy before
 		let test = whenExpressions.alternativeTest(checker, body, local, member, span)
 			?? return none
 		body.facts = before.outcomes(test.condition()).whenTrue

@@ -69,7 +69,7 @@ export namespace = {
 		-- A function held as a value.
 		function held = (code: Code, body: Body, value: ExpressionId, alias: FunctionId?): Self => {
 			use expression = code.expression(value)
-			let kind = expression.kind
+			let kind = copy expression.kind
 			Self {
 				alias
 				public = expression.valueType
@@ -217,7 +217,7 @@ export namespace = {
 		statements: Array<Statement>
 		isBorrowed: Boolean
 	): LocalId? mutates checker.state, body, statements => {
-		let kind = value.kind(checker.state.code)
+		let kind = copy value.kind(checker.state.code)
 		if isBorrowed and kind is ExpressionKind.Local and body.local(kind.local).directFunction {
 			return kind.local
 		}
@@ -338,7 +338,7 @@ export namespace = {
 				interface
 			}
 		}
-		let instances = declaration.instances
+		let instances = copy declaration.instances
 		assert instances is not none
 		let found = callableLocals.localInstance(checker, body, instances, wanted, function_.span())
 			?? return none
@@ -496,7 +496,7 @@ export namespace = {
 		span: SourceSpan
 	): Value? mutates checker.state, body => {
 		let called = expressions.localValue(checker, body, local, span) ?? return none
-		let { name, localFunction } = body.local(local)
+		let { name, localFunction } = copy body.local(local)
 		let declaration = localFunction ?? return none
 		if declaration.alias is not none {
 			return methods.userCall(checker, body, declaration.alias, none, given, span)
@@ -518,14 +518,14 @@ export namespace = {
 			and given.every((node) => syntax.suppliedArgument(checker.tree, node) is none) {
 			return functionValues.indirectCall(checker, body, called, given, span)
 		}
-		let interface = checker.state.types.signature(declaration.interface())
+		let interface = copy checker.state.types.signature(declaration.interface())
 		let parameters: Array<FormalParameter> = [
 			for valueType, position in interface.parameters {
 				let written = interface.names.get(position)
 				{ name = if written is none { "" } else { checker.text(written) }, valueType }
 			}
 		]
-		let target = CallTarget.Local { callee = called, declaration }
+		let target = CallTarget.Local { callee = copy called, declaration = copy declaration }
 		mutable supplied = functionArguments.bindWritten(
 			checker
 			body
@@ -606,7 +606,7 @@ function lentSignature = (
 	given: FunctionTypeId
 ): FunctionType? => {
 	mutable signature = copy checker.state.types.signature(expected)
-	let actual = checker.state.types.signature(given)
+	let actual = copy checker.state.types.signature(given)
 	let changes = signature.contract.access.includeChanges(actual.contract.access)
 	let forwards = actual.errors is not ValueType.Never and signature.errors is ValueType.Never
 	if forwards {

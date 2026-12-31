@@ -144,7 +144,7 @@ function uniqueContents = (checker: Checker, valueType: ValueType): ValueType? =
 	mutable unique: ValueType? = none
 	types.containsType([valueType], (held) => {
 		if held is ValueType.Cell {
-			let field = types
+			let field = copy types
 				.fields(held.id)
 				.find((field) => types.ownership(field.valueType) == Category.unique)
 			unique = field?.valueType

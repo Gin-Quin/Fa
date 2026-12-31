@@ -107,7 +107,7 @@ export namespace = {
 
 		function withTypes = (self, change: (valueType: ValueType) => ValueType): Self => Self {
 			items = self.items.map((binding): Binding => {
-				let argument = binding.argument
+				let argument = copy binding.argument
 				if argument is not Argument.Type { return copy binding }
 				Binding {
 					name = binding.name
@@ -324,7 +324,7 @@ export namespace = {
 		if bindings is none { return none }
 		let name = at(checker.state.declaredTypes, owner).name.text
 		let items = bindings.items.map((binding) => {
-			let argument = binding.argument
+			let argument = copy binding.argument
 			when argument is {
 				Argument.Type as { valueType } => checker.typeName(valueType)
 				Argument.Constant as { constant } => constant.spelling(checker.state.types)
@@ -347,7 +347,7 @@ export namespace = {
 
 	function activateType = (checker: Checker, owner: Integer) mutates checker.state => {
 		let specialized = specializedOwner(checker, owner) ?? return
-		let bindings = checker.state.generics.bindings.get(Instance.Type { id = specialized })
+		let bindings = copy checker.state.generics.bindings.get(Instance.Type { id = specialized })
 		if bindings is not none { checker.state.generics.active = bindings }
 	}
 
@@ -356,7 +356,7 @@ export namespace = {
 		source: Integer
 		target: Integer
 	) mutates checker.state => {
-		let bindings = checker.state.generics.bindings.get(Instance.Function { id = source })
+		let bindings = copy checker.state.generics.bindings.get(Instance.Function { id = source })
 		if bindings is not none {
 			checker.state.generics.bindings[Instance.Function { id = target }] = bindings
 		}
@@ -367,7 +367,7 @@ export namespace = {
 		id: Integer
 		owner: Integer?
 	) mutates checker.state => {
-		let bindings = checker.state.generics.bindings.get(Instance.Function { id })
+		let bindings = copy checker.state.generics.bindings.get(Instance.Function { id })
 		if bindings is not none {
 			checker.state.generics.active = bindings
 		} else if owner is not none {
@@ -494,7 +494,7 @@ export namespace = {
 		-- Two endless instances in each body would fill the levels above the limit.
 		if checker.state.depthErrors > 0 { return none }
 		checker.nested(template.name.span(), 3, (checker): Instance? => {
-			let adapter = checker.state.generics.adapters.get(template.name)
+			let adapter = copy checker.state.generics.adapters.get(template.name)
 			if adapter is none {
 				instantiate(checker, template, key)
 			} else {
@@ -757,7 +757,7 @@ function parameterValue = (
 ): GivenArgument? mutates checker.state => {
 	let { name, bound, default } = parameter
 	if slot is not none {
-		let given = slot.argument
+		let given = copy slot.argument
 		if given is not Argument.Supplied { return copy slot }
 		let argument = constants.constantArgument(checker, name, given.node, bound, caller)
 			?? return none

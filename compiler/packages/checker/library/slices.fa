@@ -44,7 +44,7 @@ export namespace = {
 		checker: Checker
 		value: Value
 	) mutates checker.state.code, value.expression => {
-		let { code } = checker.state
+		use { code } = checker.state
 		let owner = viewedOwner(code, value.expression) ?? return
 		let held = heldOwner(code, value.expression, owner)
 		let { valueType, span } = code.expression(value.expression)
@@ -141,13 +141,13 @@ type HeldOwner = { local: LocalId, value: ExpressionId }
 function viewedOwner = (code: Code, expression: ExpressionId): ExpressionId? => {
 	mutable inner = expression
 	loop {
-		let kind = code.expression(inner).kind
+		let kind = copy code.expression(inner).kind
 		if kind is not ExpressionKind.Sequence {
 			break
 		}
 		inner = code.block(kind.block).result ?? return none
 	}
-	let kind = code.expression(inner).kind
+	let kind = copy code.expression(inner).kind
 	when kind is {
 		ExpressionKind.Slice as { sequence } => sequence
 		ExpressionKind.ReadString as { text, operation } =>
@@ -158,12 +158,12 @@ function viewedOwner = (code: Code, expression: ExpressionId): ExpressionId? => 
 
 -- The value that the first statement of the slice saved in a local, if it reads that local.
 function heldOwner = (code: Code, expression: ExpressionId, owner: ExpressionId): HeldOwner? => {
-	let read = code.expression(owner).kind
-	let sequence = code.expression(expression).kind
+	let read = copy code.expression(owner).kind
+	let sequence = copy code.expression(expression).kind
 	if read is not ExpressionKind.Local or sequence is not ExpressionKind.Sequence {
 		return none
 	}
-	let first = code.block(sequence.block).statements.get(0)
+	let first = copy code.block(sequence.block).statements.get(0)
 	if first is Statement.Declare and first.local == read.local {
 		{ local = first.local, value = first.value }
 	} else {
@@ -197,7 +197,7 @@ function selectedItems = (
 ): Value? mutates checker.state, body => {
 	let effects = selection.effects()
 	if not effects.completes and selection is Selection.Written {
-		let { start, end } = selection.bounds
+		let { start, end } = copy selection.bounds
 		mutable operands = [sequence.expression]
 		if start is not none { operands.push(start.expression) }
 		if end is not none { operands.push(end.expression) }
@@ -239,10 +239,10 @@ function writtenSlice = (
 	inclusive: Boolean
 ): Ends? mutates checker.state, body, saved => {
 	let integer = ValueType.Integer(expressions.integer(checker))
-	let first = bounds.start ?? Value.integer(checker.state.code, 0n, integer, length.span())
+	let first = copy bounds.start ?? Value.integer(checker.state.code, 0n, integer, length.span())
 	let isLater = bounds.end?.effects.hasEffect ?? false
 	let heldStart = saved.once(checker, body, first, isLater) ?? return none
-	let last = bounds.end
+	let last = copy bounds.end
 	let heldEnd = if last is none { none } else {
 		saved.once(checker, body, last, false) ?? return none
 	}
@@ -250,7 +250,7 @@ function writtenSlice = (
 	let start = indices.checkedPosition(checker, body, length, heldStart, left, "slice")
 		?? return none
 	if heldEnd is none {
-		return Ends { start, end = length }
+		return Ends { start, end = copy length }
 	}
 	let right = Bounds.between(body, length.side(), heldEnd.side(), not inclusive)
 	let end = indices.checkedPosition(checker, body, length, heldEnd, right, "slice") ?? return none
@@ -290,7 +290,7 @@ function storedSlice = (
 	let start = indices.checkedPosition(checker, body, length, first, open, "slice") ?? return none
 	let absent = Value.new(checker.state.code, ExpressionKind.None, ValueType.None, span)
 	let operators = [ComparisonOperator.notEqual]
-	let isPresent = comparisons.compared(checker, [upper, absent], operators, span) ?? return none
+	let isPresent = comparisons.compared(checker, [copy upper, absent], operators, span) ?? return none
 	let last = saved.once(checker, body, fallback(checker, upper, length), false) ?? return none
 	let exclusive = indices.checkedPosition(checker, body, length, last, open, "slice")
 		?? return none
@@ -323,10 +323,10 @@ function orderedSlice = (
 	let end = if left.maximum <= right.minimum {
 		last
 	} else if left.minimum >= right.maximum {
-		start
+		copy start
 	} else {
 		let operators = [ComparisonOperator.lessOrEqual]
-		let ordered = comparisons.compared(checker, [start, last], operators, span) ?? return none
+		let ordered = comparisons.compared(checker, [copy start, copy last], operators, span) ?? return none
 		let integer = ValueType.Integer(expressions.integer(checker))
 		errors.choice(checker, ordered, last, start, integer, span)
 	}
@@ -386,9 +386,9 @@ type Saved = {
 		value: Value
 		isLater: Boolean
 	): Value? mutates self, checker.state, body => {
-		let kind = value.kind(checker.state.code)
+		let kind = copy value.kind(checker.state.code)
 		if kind is ExpressionKind.Integer or not isLater and kind is ExpressionKind.Local {
-			return value
+			return copy value
 		}
 		let span = value.span()
 		let local = body.temporary(span, value.valueType())

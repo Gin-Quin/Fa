@@ -138,7 +138,7 @@ export namespace = {
 					valueType
 				}
 				default = if hasDefault {
-					FieldDefault.Configuration { initial = setting.initial }
+					FieldDefault.Configuration { initial = copy setting.initial }
 				} else {
 					none
 				}

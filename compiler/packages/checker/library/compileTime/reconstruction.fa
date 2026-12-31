@@ -161,7 +161,7 @@ function rebuiltIn = (
 	reading: Reading
 ): ValueType? mutates checker.state, reading => {
 	if schema is not Data.Member { return invalid(checker, reading, "This is not a schema") }
-	let held = schema.data ?? Data.None
+	let held = copy schema.data ?? Data.None
 	let member = memberName(schema.tag)
 	when member is {
 		"Named" => {
@@ -411,7 +411,7 @@ function rebuiltNamed = (
 	hasher.text(name)
 	addData(hasher, definition)
 	let declaration = hasher.finish()
-	let held = definition.data ?? Data.None
+	let held = copy definition.data ?? Data.None
 	let members = items(part(held, "members"))
 	let isRecursive = refersTo(definition, name)
 	let kind = memberName(definition.tag)

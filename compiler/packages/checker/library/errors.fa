@@ -424,7 +424,7 @@ export namespace = {
 			started.errors = checker.state.types.union([started.errors, errors])
 			return true
 		}
-		let cover = body.cover
+		let cover = copy body.cover
 		if cover is none {
 			if operation is none {
 				return leave(checker, body, errors, codes.undeclaredThrow, span)

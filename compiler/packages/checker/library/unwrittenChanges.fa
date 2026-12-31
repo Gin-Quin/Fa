@@ -16,7 +16,7 @@ export namespace = {
 		checker: Checker
 		name: Name
 	): Boolean mutates checker.state.changingUnwritten => {
-		let known = checker.state.changingUnwritten
+		let known = copy checker.state.changingUnwritten
 		if known is not none {
 			return known.includes(name)
 		}
@@ -150,7 +150,7 @@ function functionsThatChange = (tree: SyntaxTree): Set<Name> => {
 	}
 	loop {
 		let name = changing.pop() ?? break
-		for user in users.get(name) ?? [] {
+		for user in copy users.get(name) ?? [] {
 			if not found.includes(user) {
 				found.add(user)
 				changing.push(user.text)

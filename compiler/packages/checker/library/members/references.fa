@@ -174,8 +174,8 @@ function operation = (
 	inputs: Array<Value>
 	span: SourceSpan
 ): Value? mutates checker.state, body => {
-	let input = inputs.get(0) ?? return none
-	let argument = inputs.get(1)
+	let input = copy inputs.get(0) ?? return none
+	let argument = copy inputs.get(1)
 	when method is {
 		MemberReference.Parse => parsing.parseInput(checker, body, target, input, span)
 		MemberReference.Arithmetic as { method } => {
@@ -196,7 +196,7 @@ function operation = (
 		}
 		MemberReference.Absolute => math.integerAbsolute(checker, body, input, span)
 		MemberReference.Transform as { operation } => {
-			let others = inputs.filter((_input, position) => position > 0)
+			let others = (copy inputs).filter((_input, position) => position > 0)
 			strings.stringTransformation(checker, input, operation, others, span)
 		}
 		MemberReference.Search as { operation } => {
@@ -209,7 +209,7 @@ function operation = (
 			strings.stringItem(checker, body, input, argument, read, span)
 		}
 		MemberReference.Clamp => {
-			let upper = inputs.get(2)
+			let upper = copy inputs.get(2)
 			if argument is none or upper is none { return none }
 			math.clamped(checker, body, input, argument, upper, span)
 		}

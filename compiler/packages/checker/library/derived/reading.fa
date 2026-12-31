@@ -514,7 +514,7 @@ function readForms = (
 
 -- Whether the field `type` of the object can hold one of these names of members.
 function hidesTag = (checker: Checker, id: ObjectId, names: Array<String>): Boolean => {
-	let fields = checker.state.types.fields(id)
+	let fields = copy checker.state.types.fields(id)
 	let position = fieldNamed(fields, "type") ?? return false
 	let { valueType } = at(fields, position)
 	let literals = literalsOf(checker, valueType)
@@ -605,8 +605,7 @@ type Form = {
 
 -- A field that tells two members apart has to be there, even with a default.
 function neededFields = (checker: Checker, id: ObjectId, objects: Array<ObjectId>): Array<Field> =>
-	checker.state.types
-		.fields(id)
+	(copy checker.state.types.fields(id))
 		.filter((field) => {
 			if field.valueType.mayBeNone() { return false }
 			field.default is none

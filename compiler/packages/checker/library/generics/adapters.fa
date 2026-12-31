@@ -121,7 +121,7 @@ export namespace = {
 		use adapter = checker.state.generics.adapters.get(template.name)
 		if adapter is none { return copy template.parameters }
 		template.parameters.filter(
-			(_parameter, position) => (adapter.fixed.get(position) ?? none) is none
+			(_parameter, position) => (copy adapter.fixed.get(position) ?? none) is none
 		)
 	}
 
@@ -170,7 +170,7 @@ function adapter = (
 ): Adapter? mutates checker.state => {
 	let statement = candidate.statement
 	let expression = syntax.functionExpression(checker.tree, statement)?.expression ?? return none
-	let source = checker.state.generics.adapters.get(first.name)
+	let source = copy checker.state.generics.adapters.get(first.name)
 	mutable adapter = Adapter {
 		statement
 		first = copy first

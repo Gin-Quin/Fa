@@ -156,7 +156,7 @@ export namespace = {
 		isSeen: Boolean
 		span: SourceSpan
 	): Boolean mutates checker.state, block => {
-		let changes = cleanup.access.interface
+		let changes = copy cleanup.access.interface
 		if not isSeen and not changes.changesNothing() and not display.displays(checker) {
 			let message = "The cleanup function of a `watch` block can change something outside only when the block is a statement of the top level or of a component"
 			checker.error(codes.mutationNotDeclared, message, span)

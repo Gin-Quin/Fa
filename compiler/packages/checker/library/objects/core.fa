@@ -521,7 +521,7 @@ export namespace = {
 				isValid = false
 				continue
 			}
-			updated.push(given)
+			updated.push(copy given)
 			if isValid and not given.value.effects.completes { break }
 		}
 		if isValid { updated } else { none }
@@ -1023,8 +1023,7 @@ function writtenFields = (
 			if valueType is ValueType.Object
 				and not checker.state.types.isTuple(valueType.id)
 				and not ranges.isRange(checker, valueType) {
-				return checker.state.types
-					.fields(valueType.id)
+				return (copy checker.state.types.fields(valueType.id))
 					.filter((field) => not field.name.startsWith("#"))
 			}
 			checker.error(
@@ -1670,7 +1669,7 @@ function missingFields = (
 	let fields = copy literal.fields
 	for field, position in fields {
 		if literal.positions.includes(position) { continue }
-		let default = field.default
+		let default = copy field.default
 		if literal.component is not none {
 			let isGiven = missingProperty(checker, body, field, position, span, literal)
 				?? return none
@@ -2233,7 +2232,7 @@ function safeSteps = (
 				place
 			)
 		} else {
-			let target = MethodTarget.Value { value, name = step.name }
+			let target = MethodTarget.Value { value = copy value, name = step.name }
 			members.methodCall(checker, body, target, explicit, written, wants, place)
 		}
 		checker.state.readsChain = none
@@ -2325,7 +2324,7 @@ function readField = (
 	name: Name
 ): Value? mutates checker.state, body => {
 	let text = name.text
-	let many = given.links
+	let many = copy given.links
 	if many is not none {
 		mutable list = copy given
 		list.links = none

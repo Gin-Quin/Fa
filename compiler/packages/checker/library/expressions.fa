@@ -180,7 +180,7 @@ export namespace = {
 		}
 		let subject = arithmetic.subject(checker, value.span())
 		if actual is ValueType.Union {
-			let alternatives = checker.state.types.alternatives(actual)
+			let alternatives = copy checker.state.types.alternatives(actual)
 			if alternatives.length != 2 or at(alternatives, 0) is not ValueType.None {
 				checker.error(
 					codes.needsNarrowing
@@ -670,7 +670,7 @@ function thrownNames = (checker: Checker, errors: ValueType): String =>
 function unionName = (checker: Checker, union: UnionId): String => {
 	use types = checker.state.types
 	let valueType = ValueType.Union(union)
-	let alternatives = types.alternatives(union)
+	let alternatives = copy types.alternatives(union)
 	let present = alternatives.filter((item) => item is not ValueType.None)
 	if at(alternatives, 0) is ValueType.None {
 		let name = types.unionName(present)
@@ -836,7 +836,7 @@ function useLiteralString = (
 	value: Value
 	expected: ValueType
 ) mutates checker.state.code, value => {
-	let kind = value.kind(checker.state.code)
+	let kind = copy value.kind(checker.state.code)
 	if value.valueType() is not ValueType.String or kind is not ExpressionKind.Local {
 		return
 	}
@@ -888,7 +888,7 @@ function refusal = (
 	target: ValueType
 ): Refusal? mutates checker.state => {
 	let actual = value.valueType()
-	let kind = value.kind(checker.state.code)
+	let kind = copy value.kind(checker.state.code)
 	if target is ValueType.Never {
 		let given = describe(checker, actual)
 		let message = "No value satisfies `Never`. This expression produces {given}"
@@ -940,7 +940,7 @@ function mismatch = (
 	target: ValueType
 ): String => {
 	let actual = value.valueType()
-	let kind = value.kind(checker.state.code)
+	let kind = copy value.kind(checker.state.code)
 	let wanted = describe(checker, expected)
 	if target is ValueType.Object and actual is ValueType.Object {
 		let name = checker.state.types.missingField(target.id, actual.id)
@@ -1380,7 +1380,7 @@ function literalAdapted = (
 ): Boolean mutates checker.state, value => {
 	let span = value.span()
 	let given = value.valueType()
-	let kind = value.kind(checker.state.code)
+	let kind = copy value.kind(checker.state.code)
 	let float = checker.state.types.floatType(other)
 	if kind is ExpressionKind.Integer {
 		let number = checker.state.types.alternative(other, Kind.Number)

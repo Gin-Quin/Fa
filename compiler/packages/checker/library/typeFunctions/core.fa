@@ -126,7 +126,7 @@ function objectFunction = (
 }
 
 function publicFields = (checker: Checker, id: ObjectId): Array<Field> =>
-	checker.state.types.fields(id).filter((field) => not field.name.startsWith("#"))
+	(copy checker.state.types.fields(id)).filter((field) => not field.name.startsWith("#"))
 
 function stringType = (
 	checker: Checker
@@ -308,17 +308,17 @@ function selectedType = (
 	mutable fields: Array<Field> = []
 	for given in source {
 		mutable field = copy given
-		let selection = selected.get(field.name)
+		let selection = copy selected.get(field.name)
 		if selection is none or selection.members is none {
 			if (selection is not none) == isPick { fields.push(field) }
 			continue
 		}
-		let { members, span as place } = selection
+		let { members, span as place } = copy selection
 		let group = checker.nested(
 			place
 			1
 			(checker): ValueType? =>
-				selectedType(checker, given.valueType, members ?? [], isPick, place)
+				selectedType(checker, given.valueType, copy members ?? [], isPick, place)
 		)
 			?? return none
 		field.valueType = group

@@ -181,7 +181,7 @@ export namespace = {
 			return true
 		}
 		for operand in operands {
-			let { kind, span } = checker.state.code.expression(operand)
+			let { kind, span } = copy checker.state.code.expression(operand)
 			if kind is ExpressionKind.Integer
 				and expressions.defaultInteger(checker, kind.value, span) is none {
 				return false
@@ -799,7 +799,7 @@ function guardOperand = (
 				ValueType.Integer(expressions.integer(checker))
 				span
 			)
-			let valid = comparisons.compared(checker, [value, zero], [comparison], span)
+			let valid = comparisons.compared(checker, [copy value, zero], [comparison], span)
 				?? return none
 			errors.choice(checker, valid, value, failure, value.valueType(), span)
 		}
@@ -884,7 +884,7 @@ function checkedRounding = (
 		let upper = Value.float(checker.state.code, end, ValueType.Float, span)
 		let fits = comparisons.compared(
 			checker
-			[lower, rounded, upper]
+			[lower, copy rounded, upper]
 			[ComparisonOperator.lessOrEqual, ComparisonOperator.less]
 			span
 		)

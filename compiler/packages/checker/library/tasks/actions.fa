@@ -445,7 +445,7 @@ function refusesModule = (
 		let reason = unknownToWorker(checker, module) ?? continue
 		use action = at(checker.state.functions, method)
 		-- The code of the top level comes after the functions.
-		let entry = checker.state.functions.get(running)
+		let entry = copy checker.state.functions.get(running)
 		let place = if running == method or entry is none { "" } else { " in `{entry.name}`" }
 		let module_ = checker.state.globals.nameOf(module).text
 		let message = "`{action.name}` runs in its worker and uses `{module_}`{place}, which {reason}. Give it the value as an argument, or keep the value in the worker"

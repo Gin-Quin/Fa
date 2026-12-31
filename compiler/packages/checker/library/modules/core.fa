@@ -700,7 +700,7 @@ export namespace = {
 		let conflicts = copy checker.state.modules.conflicts
 		checker.state.modules.conflicts.clear()
 		for id in conflicts.keys().toArray().sort() {
-			let { firstUser, issues } = conflicts.get(id) ?? continue
+			let { firstUser, issues } = copy conflicts.get(id) ?? continue
 			let user = firstUser.load()
 			if user < 0 { continue }
 			let span = checker.span(at(roots, user))
@@ -811,7 +811,7 @@ export namespace = {
 		let method = checker.state.methodOwner
 		let typeScope = checker.state.typeScope
 		let bindings = copy checker.state.generics.active
-		let block = at(checker.state.modules.scopes, scope).block
+		let block = copy at(checker.state.modules.scopes, scope).block
 		checker.state.modules.current = scope
 		checker.state.methodOwner = none
 		checker.state.typeScope = none

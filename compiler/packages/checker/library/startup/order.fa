@@ -255,7 +255,7 @@ type Graph = {
 	reads: Array<Array<ModuleId>> = []
 
 	function new = (checker: Checker): Self => {
-		mutable graph = Self { functions = checker.state.graph }
+		mutable graph = Self { functions = copy checker.state.graph }
 		for stored in checker.state.globals.modules {
 			mutable seen: Set<Integer> = []
 			let initializer = stored.module.initializer

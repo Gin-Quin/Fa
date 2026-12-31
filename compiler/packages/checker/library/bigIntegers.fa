@@ -94,7 +94,7 @@ export namespace = {
 			)
 			return none
 		}
-		let kind = value.kind(checker.state.code)
+		let kind = copy value.kind(checker.state.code)
 		if kind is ExpressionKind.Integer {
 			return bigInteger(checker, kind.value, span)
 		}

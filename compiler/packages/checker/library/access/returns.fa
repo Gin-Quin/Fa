@@ -271,7 +271,7 @@ export namespace = {
 			return none
 		}
 		local = expanded.root
-		let path = at(expanded.paths, 0)
+		let path = copy at(expanded.paths, 0)
 		let place = changes.namedRoot(checker, body, local) ?? return none
 		if place is Root.Requirement {
 			return none
@@ -425,7 +425,7 @@ export namespace = {
 					owned.local
 					span
 				)
-				path.push(next)
+				path.push(copy next)
 				if next is PathStep.Within {
 					break
 				}

@@ -561,7 +561,7 @@ function bindArgument = (
 	task: Launch
 	place: Position
 ): ExpressionId? mutates checker.state, body, steps, task => {
-	let { kind, valueType } = checker.state.code.expression(written)
+	let { kind, valueType } = copy checker.state.code.expression(written)
 	let isDerived = kind is ExpressionKind.Local and body.local(kind.local).kind.isDerived()
 	mutable argument = written
 	if not checker.state.code.expression(written).isSettled()
@@ -596,7 +596,7 @@ function keepsChange = (
 	argument: ExpressionId
 	task: Launch
 ): Boolean mutates checker.state => {
-	let { kind, valueType, span } = checker.state.code.expression(argument)
+	let { kind, valueType, span } = copy checker.state.code.expression(argument)
 	if kind is not ExpressionKind.Local
 		or task.owns(kind.local)
 		or checker.state.types.ownership(valueType) == Category.unique {
@@ -694,7 +694,7 @@ function bindCapture = (
 	steps: Array<Statement>
 	task: Launch
 ): ExpressionId? mutates checker.state, body, steps, task => {
-	let { kind, valueType } = checker.state.code.expression(capture)
+	let { kind, valueType } = copy checker.state.code.expression(capture)
 	-- The task computes a derived value again when it reads it.
 	let isDerived = kind is ExpressionKind.Local
 		and task.borrows(body, kind.local)
@@ -897,7 +897,7 @@ function remainingCode = (
 		block.result = none
 		block.statements.push(Statement.Expression { value = dropped })
 	}
-	block.statements = [...task.steps, ...block.statements]
+	block.statements = [...copy task.steps, ...copy block.statements]
 	task.steps = []
 	id
 }
@@ -937,7 +937,7 @@ function builtFunctions = (
 		built.push(Statement.Declare { local, value = functions.get(local) ?? continue })
 	}
 	use code = checker.state.code.block(block)
-	code.statements = [...built, ...code.statements]
+	code.statements = [...built, ...copy code.statements]
 	inputs.values().toArray().sort()
 }
 

@@ -146,10 +146,10 @@ function isType = (known: ValueType, valueType: ValueType): Boolean =>
 -- A member of `Schema`.
 function schema = (description: Description, member: String, fields: Array<DataField>): Data => {
 	let tag = description.tags.get(member) ?? member
-	Data.Member { tag, data = if fields.length == 0 { none } else { Data.Fields { fields } } }
+	Data.Member { tag, data = if fields.length == 0 { none } else { Data.Fields { fields = copy fields } } }
 }
 
-function record = (fields: Array<DataField>): Data => Data.Fields { fields }
+function record = (fields: Array<DataField>): Data => Data.Fields { fields = copy fields }
 
 function text = (text: String): Data => Data.Text { text }
 
@@ -303,7 +303,7 @@ function structureIn = (
 ): Data? mutates checker.state, description => {
 	function simple = (member: String): Data => schema(description, member, [])
 	function value = (member: String, data: Data): Data =>
-		schema(description, member, [{ name = "value", data }])
+		schema(description, member, [{ name = "value", data = copy data }])
 	function float = (bits: BigInt): Data =>
 		schema(description, "Float", [{ name = "bits", data = integer(bits) }])
 	when valueType is {
@@ -565,9 +565,9 @@ function defaultSchema = (
 function property = (name: String, definition: Data, isReadonly: Boolean, default: Data): Data =>
 	record([
 		{ name = "name", data = text(name) }
-		{ name = "definition", data = definition }
+		{ name = "definition", data = copy definition }
 		{ name = "isReadonly", data = boolean(isReadonly) }
-		{ name = "default", data = default }
+		{ name = "default", data = copy default }
 	])
 
 function isLiteral = (checker: Checker, written: NodeId): Boolean => {

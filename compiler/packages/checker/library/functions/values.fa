@@ -220,7 +220,7 @@ export namespace = {
 		-- The place of the function is read before the arguments run.
 		let read = iteration.selecting(body, (body, mark): GivenValues? => {
 			let read = indirectArguments(checker, body, signature, given, span) ?? return none
-			let values = read.values ?? return none
+			let values = copy read.values ?? return none
 			let last = values.get(-1)?.span() ?? span
 			if references.checkHeld(checker, body, called.expression, mark, last) {
 				read
@@ -277,7 +277,7 @@ export namespace = {
 		} else {
 			copy given
 		}
-		let access = signature.contract.access
+		let access = copy signature.contract.access
 		let fact = captures.leavesBlocks(
 			checker
 			body
@@ -784,7 +784,7 @@ function indirectArguments = (
 		let held = values.map((value) => value.expression)
 		let array = functions.afterArguments(checker, body, held, (checker, body): Value? => {
 			if isTaken {
-				let items = ListItems.Arguments { items = tail }
+				let items = ListItems.Arguments { items = copy tail }
 				let wants = Wants.Type { valueType = expected }
 				return arrays.arrayLiteral(checker, body, items, span, wants)
 			}
@@ -859,7 +859,7 @@ function checkAdapter = (
 		)
 		return false
 	}
-	let kind = value.kind(checker.state.code)
+	let kind = copy value.kind(checker.state.code)
 	if target.isLent
 		and not source.isLent
 		and target.result.hasValues()
@@ -957,8 +957,8 @@ function isSameCode = (source: FunctionType, target: FunctionType): Boolean => {
 		or asked != target.requirements() {
 		return false
 	}
-	let from = source.contract.access
-	let to = target.contract.access
+	let from = copy source.contract.access
+	let to = copy target.contract.access
 	if asked.some((ty) => from.writesRequirement(ty) != to.writesRequirement(ty)) {
 		return false
 	}

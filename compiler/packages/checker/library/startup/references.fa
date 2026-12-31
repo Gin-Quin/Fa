@@ -97,16 +97,16 @@ export namespace = {
 		-- In a pattern, only the first borrow evaluates the source. All projections below it have
 		-- fixed field names or literal indices.
 		if names.length > 1 {
-			let source = statements.get(0) ?? return none
+			let source = copy statements.get(0) ?? return none
 			if source is not Statement.Borrow { return none }
 			let initializer = selectionInitializer(checker, body, [source], source.local, first)
 				?? return none
 			startup.connect(checker, body, source.local, initializer)
 		}
 		let shared = if names.length > 1 {
-			statements.filter((_statement, position) => position > 0)
+			(copy statements).filter((_statement, position) => position > 0)
 		} else {
-			statements
+			copy statements
 		}
 		mutable initializers: Array<Initializer> = []
 		for name in names {

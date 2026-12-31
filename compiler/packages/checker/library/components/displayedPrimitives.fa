@@ -71,7 +71,7 @@ export namespace = {
 			platformFunction(checker, file, "destroy", [integer]) ?? return none
 		}
 		let key = expressions.localValue(checker, body, number, span) ?? return none
-		let register = display.callManager(checker, body, "register", [key, destroy], span)
+		let register = display.callManager(checker, body, "register", [copy key, destroy], span)
 			?? return none
 		mutable block = branches.empty(checker)
 		block.push(checker.state.code, register.intoStatement().statement)

@@ -208,7 +208,7 @@ export namespace = {
 	): Value? mutates checker.state, body => {
 		let span = checker.span(node)
 		mutable usage = copy asked
-		let given = usage.elements
+		use given = asked.elements
 		if given is not none {
 			let slot = elements.lendsElements(
 				checker
@@ -242,7 +242,7 @@ export namespace = {
 		assert valueType is ValueType.Function
 		let { result, contract } = copy checker.state.types.signature(valueType.id)
 		let access = contract.access
-		let values = if receiver is none { [callback] } else { [receiver, callback] }
+		let values = if receiver is none { [copy callback] } else { [copy receiver, copy callback] }
 		let isRun = captures.leavesBlocks(checker, body, result, (checker, body): Boolean? => {
 			if not calls.applyAccess(checker, body, access, values, span) { return none }
 			if overlap.checkRepeated(checker, body, callback, span) { true } else { none }
@@ -334,7 +334,7 @@ function traverse = (
 	seed: NodeId?
 	first: Value?
 ): Value? mutates checker.state, body => {
-	let { method, stages, span } = traversed
+	let { method, stages, span } = copy traversed
 	let node = traversed.callback
 	-- A lambda can be checked once the seed type is known. Other
 	-- expressions are evaluated in the order written.
@@ -371,7 +371,7 @@ function traverse = (
 			{ collection = copy stages.elements, parameter = if isReduce { 1 } else { 0 } }
 		}
 	}
-	let receiver = traversed.receiver
+	let receiver = copy traversed.receiver
 	let function_ = if supplied is none {
 		callback(checker, body, receiver, node, usage)
 	} else {
@@ -392,13 +392,13 @@ function foldCallback = (
 	function_: Value
 	seed: Value?
 ): Value? mutates checker.state, body => {
-	let { method, stages, inputs, collection, span } = traversed
+	let { method, stages, inputs, collection, span } = copy traversed
 	let valueType = function_.valueType()
 	if valueType is not ValueType.Function { return none }
 	let signature = copy checker.state.types.signature(valueType.id)
 	let count = signature.parameters.length
 	let output = signature.result
-	let given = seed
+	let given = copy seed
 		?? initialValue(checker, method, traversed.source, stages.item, output, span)
 		?? return none
 	if not given.effects.completes {
@@ -438,10 +438,10 @@ function foldCallback = (
 					} else {
 						none
 					}
-					slot ?? position
+					slot ?? copy position
 				}
 				Traversal.find => stages.kept(checker, item)
-				else => item
+				else => copy item
 			}
 			append(arguments, inputs.arguments(checker, item, position))
 			let passed = elements.withSlots(checker, function_, arguments)
@@ -637,7 +637,7 @@ function callbackValue = (
 	usage: CallbackUse
 	span: SourceSpan
 ): Value? mutates checker.state, body => {
-	let { parameters, result } = usage
+	let { parameters, result } = copy usage
 	if callables.callbackAt(checker, body, node) is not none {
 		let given = Usage.Callback { parameters = copy parameters, result }
 		return callables.callbackInstance(checker, body, node, given)

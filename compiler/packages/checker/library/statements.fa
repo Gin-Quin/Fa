@@ -361,7 +361,7 @@ export namespace = {
 		value: Value
 		written: ValueType?
 	): Checked mutates checker.state, body => {
-		let { code, types } = checker.state
+		use { code, types } = checker.state
 		overlap.bindCode(body, types, code, local, value.expression)
 		fresh.holdTask(checker, body, local, value.expression)
 		let kind = body.local(local).kind
@@ -845,7 +845,7 @@ function whileStatement = (
 	let repetition = Repetition.While { binding, condition }
 	let pass = repeated(checker, body, repetition, loopBody)
 	body.closeScope()
-	let test = pass?.test ?? return none
+	let test = copy pass?.test ?? return none
 	let block = pass?.block.block ?? return none
 	mutable value = copy test.value
 	if not value.effects.completes {
@@ -877,7 +877,7 @@ function forStatement = (
 	if source.parallelArguments is not none {
 		let span = checker.span(source.iterable)
 		let asked = rounds.threads(checker, body, source.parallelArguments, span) ?? return none
-		let number = asked.number
+		let number = copy asked.number
 		if number is not none and not number.effects.completes {
 			return number.intoStatement()
 		}
@@ -1192,7 +1192,7 @@ function startRound = (
 	found.apply(body.facts)
 	-- The places that the loop declares are new ones at each round.
 	let count = body.locals.length
-	let watched = checker.state.loops.watched.filter((write) => Integer(write.source) < count)
+	let watched = (copy checker.state.loops.watched).filter((write) => Integer(write.source) < count)
 	body.watchWrites(watched, true)
 	-- Nothing written there changes anything, so the messages find an empty text.
 	let round = SourceSpan { start = span.start, end = span.start }
@@ -1210,7 +1210,7 @@ function runSteps = (
 	if repetition is not Repetition.For or repetition.count.stages is none {
 		return skipped
 	}
-	let { collection, stages } = repetition.count.stages
+	let { collection, stages } = copy repetition.count.stages
 	if stages.skips() {
 		skipped.add(body.facts)
 	}
@@ -1300,7 +1300,7 @@ function rememberValue = (
 	if body.local(local).valueType == value.valueType() {
 		body.literalParts.remember(checker.state.code, local, value.expression)
 	}
-	let kind = value.kind(checker.state.code)
+	let kind = copy value.kind(checker.state.code)
 	let text = when kind is {
 		ExpressionKind.String as { value } => value
 		ExpressionKind.Local as { local } => body.local(local).literalString
@@ -1351,7 +1351,7 @@ function withPlacesSet = (
 	known: Integer
 	span: SourceSpan
 ): Checked? mutates checker.state, body => {
-	let { statement, effects } = assigned
+	let { statement, effects } = copy assigned
 	if statement is Statement.Assign
 		and statement.path.length == 0
 		and body.changedProperties.length == known + 1
@@ -1394,7 +1394,7 @@ function storedPlace = (
 		return read.intoStatement()
 	}
 	let span = checker.span(node)
-	let cover = body.cover
+	let cover = copy body.cover
 	let failure = if cover is Cover.Try and cover.errors is ValueType.Never { prefix } else { none }
 	if failure is not none and place is not none and (operator is none or isUpdate) {
 		errors.misplacedStoreTry(checker, failure)
@@ -1472,7 +1472,7 @@ function assignValue = (
 		return none
 	}
 	let value = if stored is Attempt.Found { copy stored.value } else { none }
-	let { local, path } = place
+	let { local, path } = copy place
 	let isLoaded = references.isLoaded(checker, body.local(local).valueType ?? return none)
 	if place.mapKey is not none
 		or path.length > 0
@@ -1578,7 +1578,7 @@ function putEntry = (
 	value: Value?
 	span: SourceSpan
 ): Checked? mutates checker.state, body => {
-	let { local, path } = place
+	let { local, path } = copy place
 	let map = copy place.read ?? return none
 	if not views.checkViewWrite(checker, body, local, path, span) {
 		return none
@@ -1591,7 +1591,7 @@ function putEntry = (
 	if not tableMethods.tableWrite(checker, body, local, path, valueType, span, change) {
 		return none
 	}
-	tableMethods.mapPut(checker, map, key, value ?? return none, span).intoStatement()
+	tableMethods.mapPut(checker, map, key, copy value ?? return none, span).intoStatement()
 }
 
 -- Gives a local the facts of its new value.
@@ -1643,7 +1643,7 @@ function update = (
 				return none
 			}
 		}
-		let last = given.get(-1)
+		let last = copy given.get(-1)
 		if last is not none and not last.value.effects.completes {
 			mutable effects = Effects.nothing()
 			for item in given {
@@ -1680,7 +1680,7 @@ function storedFields = (
 	mutable assignments: Array<Statement> = []
 	mutable effects = Effects.nothing()
 	for item, position in given {
-		let path = at(paths, position)
+		let path = copy at(paths, position)
 		let valueType = at(checker.state.types.fields(object), item.field).valueType
 		let written = item.value.span()
 		let held = body.temporary(written, valueType)
@@ -2001,7 +2001,7 @@ function refusesAssignment = (
 		)
 		return true
 	}
-	let state = body.local(local)
+	let state = copy body.local(local)
 	if state.captureFrom is not none and not state.kind.isMutable() {
 		checker.error(codes.captureWrite, "The captured value `{name}` is immutable", span)
 		return true

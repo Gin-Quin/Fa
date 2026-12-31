@@ -164,7 +164,7 @@ function appliedCallee = (
 	if named is none or not named.template.isFunction() {
 		return expressions.value(checker, body, callee, Wants.Value)
 	}
-	let { template, explicit } = named
+	let { template, explicit } = copy named
 	let id = generics.appliedFunction(checker, template, explicit ?? [], span, body, usage)
 		?? return none
 	functionValues.functionValue(checker, id, span)
@@ -175,12 +175,12 @@ function knownFunction = (
 	callee: Value
 	span: SourceSpan
 ): Known? mutates checker.state => {
-	let kind = callee.kind(checker.state.code)
+	let kind = copy callee.kind(checker.state.code)
 	if kind is not ExpressionKind.Closure {
 		checker.error(codes.dynamicFunction, "Store this runtime function with `let`", span)
 		return none
 	}
-	let signature = checker.state.functions.get(kind.functionId)?.signature
+	let signature = copy checker.state.functions.get(kind.functionId)?.signature
 	if signature is none {
 		checker.error(codes.dynamicFunction, "This declaration needs a known function", span)
 		return none
@@ -244,7 +244,7 @@ function wrapper = (
 	contract: Contract
 	effects: Effects
 ): Value? mutates checker.state => {
-	let { source, positions, values, span } = application
+	let { source, positions, values, span } = copy application
 	mutable body = Body.new(ReturnRule.Written { valueType = source.result })
 	body.errors = source.errors
 	body.access.interface = contract.access.bound(checker.state.code, [], [], values.length)
@@ -293,7 +293,7 @@ function wrapper = (
 		variadic = source.variadic
 		names
 		parameters
-		contract
+		contract = copy contract
 		result = source.result
 		errors = source.errors
 	})
@@ -343,7 +343,7 @@ function partialContract = (
 	body: Body
 	application: Application
 ): PartialContract? mutates checker.state, body => {
-	let { source, positions, values, span } = application
+	let { source, positions, values, span } = copy application
 	mutable signature = Body.new(ReturnRule.NotWritten)
 	mutable known: ContractSides = {}
 	for parameter, position in source.parameters {
@@ -413,7 +413,7 @@ function remainingDefaults = (
 	application: Application
 	defaults: Array<DefaultArgument?>
 ): Array<DefaultArgument?>? mutates checker.state => {
-	let { source, span } = application
+	let { source, span } = copy application
 	mutable remaining: Array<DefaultArgument?> = []
 	mutable arguments: Array<ExpressionId> = []
 	mutable body = Body.new(ReturnRule.FieldDefault)
@@ -517,13 +517,13 @@ function helperDefault = (
 	original.parameters = firstOf(original.parameters, position)
 	original.result = ValueType.Void
 	let earlier = Application {
-		source = original
+		source = copy original
 		positions = firstOf(application.positions, position)
 		values = copy application.values
 		span
 	}
 	let { contract as summary, sides } = partialContract(checker, body, earlier) ?? return none
-	let helper = checker.state.functions.get(default.functionId)?.checked
+	let helper = copy checker.state.functions.get(default.functionId)?.checked
 	if helper is none { return none }
 	let { result as helperResult, parameterCount } = helper
 	mutable wrapper = copy body

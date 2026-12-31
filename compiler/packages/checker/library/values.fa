@@ -302,7 +302,7 @@ export namespace = {
 			if ranges.isRange(checker, place) {
 				return ranges.startPresence(checker, self)
 			}
-			let meaning = self.meaning
+			let meaning = copy self.meaning
 			if meaning is not none { facts.remembered(meaning) } else { self.side() }
 		}
 
@@ -445,7 +445,7 @@ export namespace = {
 
 		-- Leaves the source of a `copy`, and says whether there is one.
 		function copySource = (self, code: Code): Boolean mutates self => {
-			let kind = code.expression(self.expression).kind
+			let kind = copy code.expression(self.expression).kind
 			if kind is not ExpressionKind.Copy {
 				return false
 			}

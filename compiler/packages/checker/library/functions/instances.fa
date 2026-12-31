@@ -336,7 +336,7 @@ export namespace = {
 				held.intoBlock(checker.state.code)
 			}
 		) ?? return none
-		let kind = compute.kind(checker.state.code)
+		let kind = copy compute.kind(checker.state.code)
 		let computeType = compute.valueType()
 		if kind is not ExpressionKind.Closure or computeType is not ValueType.Function {
 			return none

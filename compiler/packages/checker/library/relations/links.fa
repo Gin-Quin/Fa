@@ -118,7 +118,7 @@ export namespace = {
 			return foundTarget(checker, body, items, found, span)
 		}
 		let method = if isHolder { "targetsAt" } else { "holdersAt" }
-		let found = linksCall(checker, body, links, method, [slot], span) ?? return none
+		let found = linksCall(checker, body, links, method, [copy slot], span) ?? return none
 		let name = if isHolder { "targets" } else { "holders" }
 		let list = hiddenField(checker, links.value, name) ?? return none
 		let set = checker.state.types.collectionItem(list.valueType()) ?? return none
@@ -151,7 +151,7 @@ export namespace = {
 			return Links { value, owner = none }
 		}
 		let collection = elements.placeAt(checker, body, first, steps, span) ?? return none
-		let kind = collection.kind(checker.state.code)
+		let kind = copy collection.kind(checker.state.code)
 		if kind is not ExpressionKind.Field { return none }
 		let owner = valueOf(checker, kind.object)
 		let value = hiddenField(checker, owner, relation.links) ?? return none
@@ -200,7 +200,7 @@ export namespace = {
 		target: NodeId?
 		span: SourceSpan
 	): Checked? mutates checker.state, body => {
-		let { element, side } = assigned
+		let { element, side } = copy assigned
 		if not writableSide(checker, side, span) { return none }
 		let name = side.name.text
 		if target is none or side.shape.isMany() {
@@ -221,7 +221,7 @@ export namespace = {
 		}
 		let place = iteration.place(checker.state.code, element.expression) ?? return none
 		if not references.checkReference(checker, body, place.root, element.span()) { return none }
-		let link = linksCall(checker, body, links, "link", [slot, linked], span) ?? return none
+		let link = linksCall(checker, body, links, "link", [slot, copy linked], span) ?? return none
 		let effects = linked.effects
 			.followedBy(link.effects)
 			.followedBy(Effects.effect(false, true))
@@ -271,7 +271,7 @@ export namespace = {
 		let item = checker.state.types.collectionItem(pool.valueType()) ?? return none
 		let { root as owner, path } = iteration.place(checker.state.code, pool.expression)
 			?? return none
-		let kind = value.kind(checker.state.code)
+		let kind = copy value.kind(checker.state.code)
 		let element = if kind is ExpressionKind.Local {
 			kind.local
 		} else if iteration.place(checker.state.code, value.expression) is not none {
@@ -498,7 +498,7 @@ function sidePosition = (
 		body.facts.references.known.delete(declared)
 	}
 	let links = linksAt(checker, body, relation, first, found ?? return Attempt.Refused, span)
-	for { local, reference } in inside { body.facts.references.known[local] = reference }
+	for { local, reference } in inside { body.facts.references.known[local] = copy reference }
 	if links is none { return Attempt.Refused }
 	let pool = collectionValue(checker, body, links, collection) ?? return Attempt.Refused
 	let slot = slotOf(checker, pool, element, wanted, span)
@@ -600,7 +600,7 @@ function sideCall = (
 ): Value? mutates checker.state, body => {
 	let text = name.text
 	let isList = many.isList()
-	let { links, slot, items } = many
+	let { links, slot, items } = copy many
 	mutable steps: Array<Statement> = []
 	if text == "clear" {
 		if not writableSide(checker, many.side, span)

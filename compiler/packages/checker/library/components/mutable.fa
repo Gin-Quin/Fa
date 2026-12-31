@@ -189,7 +189,7 @@ export namespace = {
 	): Value? mutates checker.state, body => {
 		let writer = setterIn(checker, body, property, span) ?? return none
 		body.setProperty = property
-		let set = display.callFunction(checker, body, writer, [value], span)
+		let set = display.callFunction(checker, body, writer, [copy value], span)
 		body.setProperty = none
 		set
 	}
@@ -240,7 +240,7 @@ function writeOrKeep = (
 	whenExpressions.held(checker, body, present, span, (checker, body, local): Value? => {
 		let kind = ExpressionKind.Local { local }
 		let held = Value.new(checker.state.code, kind, writer, span)
-		let call = display.callFunction(checker, body, held, [given], span) ?? return none
+		let call = display.callFunction(checker, body, held, [copy given], span) ?? return none
 		if not iteration.checkWrite(checker, body, own, [], span) { return none }
 		mutable value = copy given
 		value.copied(checker.state.code)

@@ -108,7 +108,7 @@ function evaluated = (
 
 function integerOf = (known: Known): Evaluation => {
 	if known is not Known.Value { return Evaluation.Reported }
-	let data = known.constant.data
+	let data = copy known.constant.data
 	if known.constant.valueType is not ValueType.Integer or data is not Data.Integer {
 		return Evaluation.Invalid
 	}

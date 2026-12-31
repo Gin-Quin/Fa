@@ -169,7 +169,7 @@ export namespace = {
 	): Value? mutates checker.state, body => {
 		let id = table.valueType()
 		if id is not ValueType.Table { return none }
-		let key = at(arguments, 0)
+		let key = copy at(arguments, 0)
 		let index = tables.keyIndex(checker, table, key, false, span)
 		tests.held(checker, body, index, span, (checker, body, local): Value? => {
 			let position = expressions.localValue(checker, body, local, span) ?? return none
@@ -194,7 +194,7 @@ export namespace = {
 				return errors.choice(checker, found, removed, missing, ValueType.Boolean, span)
 			}
 			let present = presentValue(checker, entry, id)
-			let default = arguments.get(1)
+			let default = copy arguments.get(1)
 			if default is none {
 				let kind = ExpressionKind.None
 				let missing = Value.new(checker.state.code, kind, ValueType.None, span)
@@ -214,7 +214,7 @@ export namespace = {
 	): Value? mutates checker.state => {
 		let integer = ValueType.Integer(expressions.integer(checker))
 		let zero = Value.integer(checker.state.code, 0n, integer, span)
-		comparisons.compared(checker, [index, zero], [ComparisonOperator.greaterOrEqual], span)
+		comparisons.compared(checker, [copy index, zero], [ComparisonOperator.greaterOrEqual], span)
 	}
 
 	function mapPut = (
@@ -365,7 +365,7 @@ function changesTable = (
 	span: SourceSpan
 	prefix: Array<Statement>
 ): Boolean mutates checker.state, body, prefix => {
-	let { root as local, path } = place
+	let { root as local, path } = copy place
 	let valueType = ValueType.Table(table)
 	-- A regular set can rehash on any structural operation.
 	let change = if table.kind == TableKind.set or name == "clear" {
@@ -375,7 +375,7 @@ function changesTable = (
 	} else if name is "getOrInsert" | "add" {
 		Change.RetainItems
 	} else {
-		let index = indices.keyed(checker.state.code, key ?? return false)
+		let index = indices.keyed(checker.state.code, copy key ?? return false)
 		Change.Table { key = index, removed = true }
 	}
 	if name == "reserve" {
@@ -431,9 +431,9 @@ function entryPosition = (
 	arguments: Array<Value>
 	span: SourceSpan
 ): Value? mutates checker.state, body => {
-	let key = at(arguments, 0)
+	let key = copy at(arguments, 0)
 	let index = tables.keyIndex(checker, table, key, false, span)
-	let default = arguments.get(1) ?? return index
+	let default = copy arguments.get(1) ?? return index
 	tests.held(checker, body, index, span, (checker, body, local): Value? => {
 		let position = expressions.localValue(checker, body, local, span) ?? return none
 		let found = keyFound(checker, position, span) ?? return none
@@ -463,7 +463,7 @@ function presentValue = (
 	entry: Value
 	id: TableId
 ): Value mutates checker.state.code => {
-	let pair = checker.state.types.mapPair(id) ?? return entry
+	let pair = checker.state.types.mapPair(id) ?? return copy entry
 	let kind = ExpressionKind.Field { object = entry.expression, field = 1 }
 	Value.new(checker.state.code, kind, pair.value, entry.span(), none, entry.effects)
 }

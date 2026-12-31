@@ -294,7 +294,7 @@ function arrayMembership = (
 	if not comparableItem(checker, body, array, item, id, span) {
 		return none
 	}
-	let written = array.kind(checker.state.code)
+	let written = copy array.kind(checker.state.code)
 	let meaning = if written is ExpressionKind.Array {
 		let items = copy written.items
 		literalMembership(checker, body, item, items)
@@ -334,7 +334,7 @@ function literalMembership = (
 	-- Finite alternatives already have positions. Using them also narrows
 	-- the negative branch to the remaining alternatives.
 	if valueType is ValueType.Union {
-		let alternatives = checker.state.types.alternatives(valueType)
+		let alternatives = copy checker.state.types.alternatives(valueType)
 		if literals.every((literal) => alternatives.includes(literal)) {
 			return Condition.any(literals.map((literal) => item.holds(checker, valueType, literal)))
 		}
@@ -368,7 +368,7 @@ function literalOf = (
 	checker: Checker
 	id: ExpressionId
 ): ValueType? mutates checker.state.types => {
-	let { kind, valueType } = checker.state.code.expression(id)
+	let { kind, valueType } = copy checker.state.code.expression(id)
 	when kind is {
 		ExpressionKind.String as { value } => checker.state.types.addLiteral(value)
 		ExpressionKind.Float as { value } => if valueType is ValueType.Float and value.isFinite() {

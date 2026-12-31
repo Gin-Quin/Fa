@@ -243,10 +243,10 @@ function roundKey = (checker: Checker, count: Count): ExpressionId? mutates chec
 	let position = checker.state.code.add(kind, integer, span)
 	let site = hexadecimal(identity.generatedIdentity(checker), 1).toLowerCase()
 	mutable parts: Array<TemplatePart> = [TemplatePart.Text { text = "{site}:" }]
-	let item = count.item
+	let item = copy count.item
 	let key = if item is none { none } else { itemKey(checker, item) }
 	if key is none and item is not none {
-		let read = item.kind(checker.state.code)
+		let read = copy item.kind(checker.state.code)
 		if read is ExpressionKind.Index
 			and checker.state.code.expression(read.array).valueType.isPool() {
 			let departures = ExpressionKind.Departures { pool = read.array, slot = position }
@@ -262,7 +262,7 @@ function roundKey = (checker: Checker, count: Count): ExpressionId? mutates chec
 }
 
 function itemKey = (checker: Checker, item: Value): ExpressionId? mutates checker.state => {
-	let read = item.kind(checker.state.code)
+	let read = copy item.kind(checker.state.code)
 	if read is not ExpressionKind.Index { return none }
 	let collection = checker.state.code.expression(read.array).valueType
 	let valueType = item.valueType()
@@ -410,7 +410,7 @@ function filledList = (
 	if given.every((id) => isSingle(checker, id)) {
 		mutable items: Array<ExpressionId> = []
 		for id in given {
-			let kind = checker.state.code.expression(id).kind
+			let kind = copy checker.state.code.expression(id).kind
 			if kind is not ExpressionKind.Item { return none }
 			items.push(placedValue(checker, body, kind.value, joined) ?? return none)
 		}
@@ -470,7 +470,7 @@ function gatheredItems = (
 	let local = body.temporary(span, valueType)
 	let read = ExpressionKind.Local { local }
 	let list = Value.new(checker.state.code, read, valueType, span)
-	destination.collection = list
+	destination.collection = copy list
 	let empty = checker.state.code.add(ExpressionKind.Array { items = [] }, valueType, span)
 	mutable statements: Array<Statement> = [Statement.Declare { local, value = empty }]
 	for value in items { statements.push(Statement.Expression { value }) }
@@ -510,7 +510,7 @@ function placeItems = (
 			added = placeRounds(checker, body, statement.local, statement.body, destination, append)
 				?? return none
 		} else if statement is Statement.Expression {
-			let kind = checker.state.code.expression(statement.value).kind
+			let kind = copy checker.state.code.expression(statement.value).kind
 			if kind is ExpressionKind.Item {
 				let placed = placedItem(checker, body, kind, destination, append) ?? return none
 				use place = at(checker.state.code.block(block).statements, position)
@@ -631,7 +631,7 @@ function placedItem = (
 	) => Value? mutates checker.state, body
 ): Statement? mutates checker.state, body => {
 	let { value, isSpread, length } = item
-	let collection = destination.collection ?? return Statement.Expression { value }
+	let collection = copy destination.collection ?? return Statement.Expression { value }
 	let { valueType, span } = checker.state.code.expression(value)
 	if isSpread {
 		if checker.state.types.collectionItem(valueType) is ValueType.Never {
@@ -643,7 +643,7 @@ function placedItem = (
 			written = span
 			interval = length
 		}
-		let list = collection.kind(checker.state.code)
+		let list = copy collection.kind(checker.state.code)
 		if list is not ExpressionKind.Local { return none }
 		let local = list.local
 		let folded = append(checker, body, source, collection) ?? return none

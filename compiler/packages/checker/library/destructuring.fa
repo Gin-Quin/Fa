@@ -193,7 +193,7 @@ export namespace = {
 	): Array<Statement>? mutates checker.state, body => {
 		mutable entry: Array<Statement> = []
 		for index, position in parameters {
-			let given = defaults.get(position)
+			let given = copy defaults.get(position)
 			if given is DefaultArgument.Entry {
 				let pending = parameters.filter((_index, other) => other >= position)
 				let bound = functionArguments.bindEntryDefault(
@@ -277,7 +277,7 @@ function heldReference = (
 ): Value? mutates checker.state, body, bindings => {
 	let value = references.referenceValue(checker, body, source) ?? return none
 	let held = references.borrowPlace(checker, body, none, none, value, false) ?? return none
-	let { statement } = held
+	let statement = copy held.statement
 	let place = when statement is {
 		Statement.Borrow as { local } =>
 			expressions.localValue(checker, body, local, checker.span(source)) ?? return none
@@ -324,7 +324,7 @@ function bindPattern = (
 	} else {
 		iteration.placeRoot(checker.state.code, value.expression) is not none
 	}
-	let source = if isReadInPlace { value } else {
+	let source = if isReadInPlace { copy value } else {
 		let local = body.temporary(span, value.valueType())
 		bindings.initialize(checker, body, local, value)
 		expressions.localValue(checker, body, local, span) ?? return false
@@ -373,7 +373,7 @@ function storeSource = (
 function isCopiedByParts = (checker: Checker, pattern: NodeId, value: Value): Boolean => {
 	mutable owner = value.expression
 	loop {
-		let kind = checker.state.code.expression(owner).kind
+		let kind = copy checker.state.code.expression(owner).kind
 		if kind is not ExpressionKind.Field {
 			break
 		}
@@ -502,7 +502,7 @@ function bindParts = (
 }
 
 function hasOnlyFields = (checker: Checker, valueType: ValueType): Boolean => {
-	let { types } = checker.state
+	use { types } = checker.state
 	types
 		.members(valueType)
 		.every(
@@ -787,7 +787,7 @@ function partOrDefault = (
 		mutable unreached = copy body
 		let _default = expressions.value(checker, unreached, default, Wants.Type { valueType })
 			?? return none
-		return given
+		return copy given
 	}
 	mutable value = copy given
 	-- The caller keeps the parts of its argument. One that a default

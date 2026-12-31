@@ -316,7 +316,7 @@ export namespace = {
 			generics.bindGenericArguments(checker, parameters, generic, span) ?? return none
 			let before = Before.of(scope)
 			let code = selected.code
-			let expected = selected.interface
+			let expected = copy selected.interface
 			let value = if code is not none and syntax.lambda(checker.tree, code) {
 				lentLambda(checker, scope, code, expected, declaration)
 			} else {
@@ -339,7 +339,7 @@ export namespace = {
 }
 
 function firstArguments = (list: Array<Argument>, count: Integer): Array<Argument> =>
-	list.filter((_argument, position) => position < count)
+	(copy list).filter((_argument, position) => position < count)
 
 -- What the arguments after the generic ones select: other code than the function, and the
 -- signature that a use expects.
@@ -354,10 +354,10 @@ function selectedCode = (
 	list: Array<Argument>
 	generic: Integer
 ): SelectedCode => {
-	let first = list.get(generic)
+	let first = copy list.get(generic)
 	let code = if first is Argument.Supplied { first.node } else { none }
 	let interfaceStart = if code is none { generic } else { generic + 1 }
-	let given = if list.length == interfaceStart + 1 { list.get(interfaceStart) } else { none }
+	let given = if list.length == interfaceStart + 1 { copy list.get(interfaceStart) } else { none }
 	mutable interface: FunctionType? = none
 	if given is Argument.Type {
 		let valueType = given.valueType
@@ -426,7 +426,7 @@ function declareInstance = (
 	let valueType = checker.state.code.expression(value).valueType
 	let local = body.hidden(name.text, name.span(), valueType)
 	lambdas.bindFunction(checker.state.code, body, local, declaration, value)
-	let { kind, valueType as held, span } = checker.state.code.expression(value)
+	let { kind, valueType as held, span } = copy checker.state.code.expression(value)
 	let closure = Value.new(checker.state.code, kind, held, span)
 	statements.initialize(checker, body, local, closure, none)
 	local
@@ -446,7 +446,7 @@ function declaredTable = (checker: Checker, body: Body, local: LocalId): Declare
 	let declared = if valueType is ValueType.Object {
 		DeclaredTable { table = valueType.id, function_ = none }
 	} else {
-		let instances = state.localFunction?.instances ?? return none
+		let instances = copy state.localFunction?.instances ?? return none
 		DeclaredTable { table = instances.table, function_ = local }
 	}
 	use callback = checker.state.generics.callbacks.get(declared.table)
@@ -504,7 +504,7 @@ function renamed = (
 	locals: Map<LocalId, LocalId>
 ): ExpressionId mutates checker.state => {
 	use expression = checker.state.code.expression(value)
-	let { kind, valueType, span } = expression
+	let { kind, valueType, span } = copy expression
 	when kind is {
 		ExpressionKind.Local as { local } => {
 			let other = locals.get(local) ?? return value

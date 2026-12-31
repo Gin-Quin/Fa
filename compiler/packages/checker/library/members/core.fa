@@ -290,7 +290,7 @@ function pathCall = (
 	given: MethodCall
 ): Value? mutates checker.state, body => {
 	mutable call = copy given
-	let { explicit, written, span } = given
+	let { explicit, written, span } = copy given
 	mutable operands = copy path
 	let member = operands.pop() ?? return none
 	let first = operands.get(0) ?? return none
@@ -410,7 +410,7 @@ function declaredCall = (
 	name: Name
 	call: MethodCall
 ): Attempt<Value> mutates checker.state, body => {
-	let { explicit, written, span } = call
+	let { explicit, written, span } = copy call
 	if not value.effects.completes {
 		mutable stopped = copy value
 		stopped.at(checker.state.code, span)
@@ -462,7 +462,7 @@ function linkedCall = (
 	name: Name
 	call: MethodCall
 ): Value? mutates checker.state, body => {
-	let { explicit, written, isRead, span } = call
+	let { explicit, written, isRead, span } = copy call
 	if not noGenericArguments(checker, explicit, span) { return none }
 	if name.text != "values" {
 		return sides.sideMethod(checker, body, value, name, written, span)
@@ -527,7 +527,7 @@ function typeCall = (
 	name: Name
 	call: MethodCall
 ): Attempt<Value> mutates checker.state, body => {
-	let { written, span } = call
+	let { written, span } = copy call
 	let text = name.text
 	let member = memberOf(valueType, true, text)
 	if member is BuiltinMember.Parse {
@@ -569,7 +569,7 @@ function valueCall = (
 	name: Name
 	call: MethodCall
 ): Attempt<Value> mutates checker.state, body => {
-	let { written, span } = call
+	let { written, span } = copy call
 	let text = name.text
 	let valueType = value.valueType()
 	when valueType is {
@@ -698,7 +698,7 @@ function arrayCall = (
 	name: String
 	call: MethodCall
 ): Attempt<Value> mutates checker.state, body => {
-	let { written, wants, span } = call
+	let { written, wants, span } = copy call
 	if id.isPool() {
 		if not isPoolMethod(name) { return Attempt.Absent }
 		if name == "add" {
@@ -802,7 +802,7 @@ function traversalCall = (
 	name: String
 	call: MethodCall
 ): Attempt<Value> mutates checker.state, body => {
-	let { written, isRead, span } = call
+	let { written, isRead, span } = copy call
 	let items = Items.named(value.valueType(), name)
 	if items is not none {
 		if functionArguments.argumentCount(checker, name, span, written, []) {
@@ -826,7 +826,7 @@ function tableCall = (
 	name: String
 	call: MethodCall
 ): Attempt<Value> mutates checker.state, body => {
-	let { written, wants, span } = call
+	let { written, wants, span } = copy call
 	let isMap = id.isMap()
 	if name == "isEmpty" { return attempted(isEmpty(checker, value, written, span)) }
 	if name == "find" and not isMap {

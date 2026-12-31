@@ -267,7 +267,7 @@ export namespace = {
 	): Value? mutates checker.state, body =>
 		checker.nested(span, choices.length, (checker): Value? => {
 			mutable selected: Value? = none
-			for { member, value as given } in choices.reverse() {
+			for { member, value as given } in (copy choices).reverse() {
 				mutable value = copy given
 				if not recordStores.recordStore(checker, body, value, result) { return none }
 				if selected is none {

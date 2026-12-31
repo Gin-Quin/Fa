@@ -75,7 +75,7 @@ export namespace = {
 		receiver: Boolean
 		span: SourceSpan
 	): FunctionId mutates checker.state => {
-		let declared = checker.state.generics.returned.get(id) ?? return id
+		let declared = copy checker.state.generics.returned.get(id) ?? return id
 		let expected = expectedObject(checker, id, declared.position) ?? return id
 		let source = returnedSource(checker, declared, list, receiver) ?? return id
 		let actual = inference.probeType(checker, body, source) ?? return id

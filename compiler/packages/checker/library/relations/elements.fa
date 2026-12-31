@@ -98,7 +98,7 @@ export namespace = {
 		for step in elements.path {
 			if step is PathStep.Index {
 				use operand = checker.state.code.expression(step.index.operand)
-				let kind = operand.kind
+				let kind = copy operand.kind
 				if kind is ExpressionKind.Local {
 					let valueType = operand.valueType
 					let written = operand.span
@@ -202,7 +202,7 @@ export namespace = {
 
 	-- The slot from which this value reads an element.
 	function selectedSlot = (checker: Checker, value: Value): Value? => {
-		let kind = value.kind(checker.state.code)
+		let kind = copy value.kind(checker.state.code)
 		if kind is not ExpressionKind.Index { return none }
 		let expression = kind.index.operand
 		use slot = checker.state.code.expression(expression)

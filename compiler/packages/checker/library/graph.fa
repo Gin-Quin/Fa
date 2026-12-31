@@ -231,7 +231,7 @@ export namespace = {
 
 		-- The places that an alias names, or nothing for another local.
 		function placesOf = (self, body: Body, local: LocalId): Array<LocalId?>? =>
-			if body.local(local).itemOf is none { none } else { self.names.get(local) }
+			if body.local(local).itemOf is none { none } else { copy self.names.get(local) }
 	}
 
 	-- Reads the bodies once, when all of them are checked.

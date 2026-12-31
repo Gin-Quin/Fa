@@ -552,7 +552,7 @@ function limited = (
 	items: Array<Constant>?
 	span: SourceSpan
 ): Array<Constant>? mutates checker.state => {
-	if items is none or items.length <= maximumTurns { return items }
+	if items is none or items.length <= maximumTurns { return copy items }
 	let message = "An `@for` has at most {maximumTurns} items: use a `for`"
 	checker.error(codes.evaluationLimit, message, span)
 	none

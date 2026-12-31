@@ -147,7 +147,7 @@ export namespace = {
 		path: Array<PathStep>
 		given: ValueType
 	) mutates body.facts => {
-		let step = path.get(0)
+		let step = copy path.get(0)
 		if path.length == 1
 			and step is not none
 			and step is PathStep.Field

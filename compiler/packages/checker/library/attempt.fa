@@ -10,5 +10,5 @@ export namespace = {
 
 	-- The answer of a function that gives `none` once it has reported an error.
 	function attempted = <Item>(value: Item?): Attempt<Item> =>
-		if value is none { Attempt.Refused } else { Attempt.Found { value } }
+		if value is none { Attempt.Refused } else { Attempt.Found { value = copy value } }
 }

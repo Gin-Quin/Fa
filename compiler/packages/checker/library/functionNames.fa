@@ -147,7 +147,7 @@ type Search = {
 			let known = names.get(name)
 			if known is NamedBy.functions or known == namedBy { continue }
 			names[name] = namedBy
-			for source in self.aliases.get(name) ?? continue {
+			for source in copy self.aliases.get(name) ?? continue {
 				self.written.push({ name = source, namedBy })
 			}
 		}

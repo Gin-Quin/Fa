@@ -83,7 +83,7 @@ export namespace = {
 	): Boolean mutates checker.state, body, statements => {
 		for one in linked {
 			let method = if one.end == End.holder { "removeHolder" } else { "removeTarget" }
-			let call = links.linksCall(checker, body, one.links, method, [slot], slot.span())
+			let call = links.linksCall(checker, body, one.links, method, [copy slot], slot.span())
 				?? return false
 			statements.push(call.intoStatement().statement)
 		}
@@ -168,7 +168,7 @@ export namespace = {
 				severalCollections(checker, pool.span())
 				return none
 			}
-			let path = at(paths, 0)
+			let path = copy at(paths, 0)
 			let owner = ownerAt(checker, body, origin, path)
 			if owner is none or not effects.isEnd(checker, owner, side) {
 				checker.error(
@@ -219,7 +219,7 @@ export namespace = {
 	): Boolean mutates checker.state, body, statements => {
 		for { links as found, slot as target } in targets {
 			let span = target.span()
-			let call = links.linksCall(checker, body, found, "link", [slot, target], span)
+			let call = links.linksCall(checker, body, found, "link", [copy slot, copy target], span)
 				?? return false
 			statements.push(call.intoStatement().statement)
 		}
@@ -313,7 +313,7 @@ function poolLinksFollow = (
 			assert last is PathStep.Field
 			let object = last.object
 			assert object is ValueType.Object
-			let fields = checker.state.types.fields(object.id)
+			let fields = copy checker.state.types.fields(object.id)
 			let field = fieldNamed(fields, relation.links) ?? return false
 			place = [...itemsBetween(path, 0, path.length - 1), PathStep.Field { object, field }]
 		}
@@ -337,7 +337,7 @@ function poolLinksFollow = (
 function starts = (path: Array<PathStep>, place: Array<PathStep>): Boolean =>
 	place.length <= path.length
 		and place.every((step, position) => {
-			let other = at(path, position)
+			let other = copy at(path, position)
 			when step is {
 				PathStep.Field as { field } => other is PathStep.Field and other.field == field
 				PathStep.Index => other is PathStep.Index

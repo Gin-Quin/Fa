@@ -58,11 +58,11 @@ export namespace = {
 	}
 
 	function knownSteps = (checker: Checker, value: Value): Array<KnownStep> => {
-		let kind = value.kind(checker.state.code)
+		let kind = copy value.kind(checker.state.code)
 		if kind is not ExpressionKind.Closure or kind.captures.length > 0 {
 			return []
 		}
-		let entry = checker.state.functions.get(kind.functionId) ?? return []
+		let entry = copy checker.state.functions.get(kind.functionId) ?? return []
 		let forwarded = entry.signature?.forward?.steps ?? []
 		if forwarded.length > 0 {
 			return forwarded
@@ -96,7 +96,7 @@ export namespace = {
 		}
 		let values = selected.map((step) => step.value(checker.state.code, span))
 		let result = if values.length == 1 {
-			at(values, 0)
+			copy at(values, 0)
 		} else {
 			composeSteps(checker, values, Effects.nothing(), span) ?? return none
 		}
@@ -180,7 +180,7 @@ export namespace = {
 		let target = functionArguments.implementation(defaults) ?? return true
 		let steps = chain.map((step) => step.value(checker.state.code, span))
 		let signatures = stepSignatures(checker, steps) ?? return false
-		let body = chainBody(checker, steps, signatures, span, { target, defaults }) ?? return false
+		let body = chainBody(checker, steps, signatures, span, { target, defaults = copy defaults }) ?? return false
 		let entry = functionValues.generatedFunction(
 			checker
 			"compose_entry"
@@ -248,13 +248,13 @@ function compositionStep = (
 	inputs: Array<ValueType>?
 ): Value? mutates checker.state, body => {
 	if inputs is not none {
-		let usage = Usage.Step { parameters = inputs }
+		let usage = Usage.Step { parameters = copy inputs }
 		if callables.callbackAt(checker, body, index) is not none {
 			return callables.callbackInstance(checker, body, index, usage)
 		}
 		let named = generics.genericAt(checker, body, index)
 		if named is not none and named.template.isFunction() {
-			let { template, explicit } = named
+			let { template, explicit } = copy named
 			let span = checker.span(index)
 			let id = generics.appliedFunction(checker, template, explicit ?? [], span, body, usage)
 				?? return none
@@ -274,7 +274,7 @@ function composeSteps = (
 	if signatures.length == 0 {
 		return none
 	}
-	let first = at(signatures, 0)
+	let first = copy at(signatures, 0)
 	let result = at(signatures, signatures.length - 1).result
 	let errors = chainErrors(checker, signatures)
 	let access = chainAccess(checker, signatures)
@@ -376,7 +376,7 @@ function chainBody = (
 	if signatures.length == 0 {
 		return none
 	}
-	let first = at(signatures, 0)
+	let first = copy at(signatures, 0)
 	mutable body = Body.new(ReturnRule.NotWritten)
 	body.isAsync = signatures.some((step) => step.isAsync)
 	body.errors = chainErrors(checker, signatures)
@@ -409,8 +409,8 @@ function chainBody = (
 	mutable statements: Array<Statement> = []
 	mutable guarantees: Array<Clause> = []
 	for position in 1..signatures.length {
-		let step = at(signatures, position)
-		let written = at(steps, position)
+		let step = copy at(signatures, position)
+		let written = copy at(steps, position)
 		let span = written.span()
 		let expected = stepParameter(step, output.valueType())
 		let input = stepInput(checker, body, output, expected, span) ?? return none
@@ -456,7 +456,7 @@ function enteredStep = (
 	let fact = functionValues.invocationFact(checker, body, first, inputs, span, none)
 		?? return none
 	for input, position in inputs {
-		let default = entry.defaults.get(position)
+		let default = copy entry.defaults.get(position)
 		if default is DefaultArgument.Entry {
 			use local = body.local(small(position))
 			local.valueType = default.default.incoming

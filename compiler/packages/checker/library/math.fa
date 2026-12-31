@@ -87,8 +87,8 @@ export namespace = {
 			parameters
 			span
 			(checker, body, receiver, values): Value? => {
-				let lower = values.get(0) ?? return none
-				let upper = values.get(1) ?? return none
+				let lower = copy values.get(0) ?? return none
+				let upper = copy values.get(1) ?? return none
 				clamped(checker, body, receiver, lower, upper, span)
 			}
 		)
@@ -152,7 +152,7 @@ export namespace = {
 				let held = expressions.localValue(checker, body, local, span) ?? return none
 				let isNegative = comparisons.compared(
 					checker
-					[copy held, zero]
+					[copy held, copy zero]
 					[ComparisonOperator.less]
 					span
 				)

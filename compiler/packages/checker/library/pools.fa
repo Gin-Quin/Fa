@@ -129,10 +129,10 @@ export namespace = {
 		if not effects.completes {
 			return Value.stopped(checker.state.code, statements, effects, span)
 		}
-		let value = at(values, 0)
+		let value = copy at(values, 0)
 		let isFresh = fresh.isFresh(checker, body, value.expression)
 			and fresh.holdsFresh(body, place.root)
-		let { root as local, path } = place
+		let { root as local, path } = copy place
 		if not iteration.checkChange(checker, body, local, path, span, Change.RetainItems) {
 			return none
 		}
@@ -259,7 +259,7 @@ function elementLocal = (
 	element: Value
 	statements: Array<Statement>
 ): LocalId? mutates checker.state, body, statements => {
-	let kind = element.kind(checker.state.code)
+	let kind = copy element.kind(checker.state.code)
 	if kind is ExpressionKind.Local { return kind.local }
 	if iteration.place(checker.state.code, element.expression) is none {
 		noElement(checker, element.span())
@@ -323,7 +323,7 @@ function poolResized = (
 	pool: Value
 	difference: BigInt
 ) mutates body, pool => {
-	let { root as local, path } = place
+	let { root as local, path } = copy place
 	let span = pool.span()
 	arrays.measure(checker, body, pool)
 	mutable size = body.facts.resolve(pool.side())

@@ -99,7 +99,7 @@ function parsedNumber = (
 		body
 		operation
 		"ParseError"
-		[text, message]
+		[copy text, message]
 		span
 	)
 		?? return none
@@ -126,7 +126,7 @@ function parsedInteger = (
 		let isLess = ComparisonOperator.lessOrEqual
 		let fits = comparisons.compared(
 			checker
-			[minimum, integer, maximum]
+			[minimum, copy integer, maximum]
 			[isLess, isLess]
 			span
 		)
@@ -141,7 +141,7 @@ function parsedInteger = (
 			body
 			operation
 			"ParseError"
-			[text, template(checker, parts, span)]
+			[copy text, template(checker, parts, span)]
 			span
 		)
 			?? return none
@@ -156,7 +156,7 @@ function template = (
 	parts: Array<TemplatePart>
 	span: SourceSpan
 ): Value mutates checker.state.code =>
-	Value.new(checker.state.code, ExpressionKind.Template { parts }, ValueType.String, span)
+	Value.new(checker.state.code, ExpressionKind.Template { parts = copy parts }, ValueType.String, span)
 
 function textValue = (
 	checker: Checker
@@ -184,7 +184,7 @@ function parseMessage = (
 	let message = template(checker, parts, span)
 	let isEmpty = comparisons.compared(
 		checker
-		[text, textValue(checker, "", span)]
+		[copy text, textValue(checker, "", span)]
 		[ComparisonOperator.equal]
 		span
 	)

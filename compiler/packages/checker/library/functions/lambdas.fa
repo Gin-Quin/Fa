@@ -199,13 +199,13 @@ export namespace = {
 		if isDirect {
 			outer.closures[local] = value
 		}
-		let kind = code.expression(value).kind
+		let kind = copy code.expression(value).kind
 		if kind is not ExpressionKind.Closure {
 			return
 		}
 		mutable sources: Array<LocalId> = []
 		for capture in kind.captures {
-			let captured = code.expression(capture).kind
+			let captured = copy code.expression(capture).kind
 			if captured is ExpressionKind.Local {
 				sources.push(captured.local)
 			}
@@ -268,7 +268,7 @@ export namespace = {
 				Name { start = 0, end = 0, text = "" }
 			}
 		]
-		let valueType = identity.addSignature(checker, { names, parameters, result })
+		let valueType = identity.addSignature(checker, { names, parameters = copy parameters, result })
 		let kind = ExpressionKind.Closure { functionId, captures = captured }
 		Value.new(checker.state.code, kind, valueType, span)
 	}
@@ -398,14 +398,14 @@ function aliasOf = (
 	expression: NodeId
 	value: Value
 ): FunctionId? => {
-	let kind = value.kind(checker.state.code)
+	let kind = copy value.kind(checker.state.code)
 	if annotation is not none
 		or syntax.view(checker.tree, expression) is not View.Name | View.Access
 		or kind is not ExpressionKind.Closure
 		or kind.captures.length > 0 {
 		return none
 	}
-	let entry = checker.state.functions.get(kind.functionId)
+	let entry = copy checker.state.functions.get(kind.functionId)
 	if entry?.signature is none { none } else { kind.functionId }
 }
 
@@ -443,7 +443,7 @@ function readLambda = (
 		span = checker.span(index)
 		name
 		signature
-		expected
+		expected = copy expected
 		infersResult
 		pending
 		isProperty
@@ -496,7 +496,7 @@ function readInterface = (
 	code: WrittenLambda
 	declaration: LocalDeclaration
 ): LambdaInterface? mutates checker.state, body, declaration => {
-	let signature = code.signature
+	let signature = copy code.signature
 	let isVariadic = variadics.checkVariadic(checker, signature.parameters) ?? return none
 	mutable read = lambdaParameters(checker, body, outer, code, declaration) ?? return none
 	-- An instance of a declared function has callbacks with more effects.
@@ -600,8 +600,8 @@ function readAccess = (
 	code: WrittenLambda
 	count: Integer
 ): Boolean mutates checker.state, body => {
-	let signature = code.signature
-	let expected = code.expected
+	let signature = copy code.signature
+	let expected = copy code.expected
 	if signature.mutations.length == 0
 		and signature.invalidations.length == 0
 		and body.access.interface.dependencies.length == 0
@@ -652,8 +652,8 @@ function lambdaContract = (
 	parameters: Array<ValueType>
 	result: ValueType?
 ): Contract? mutates checker.state, body => {
-	let signature = code.signature
-	let expected = code.expected
+	let signature = copy code.signature
+	let expected = copy code.expected
 	if expected is not none
 		and code.name is none
 		and signature.preconditions.length == 0
@@ -689,16 +689,16 @@ function declareOwn = (
 	known: LocalFunction?
 	declaration: LocalDeclaration
 ): LocalId mutates checker.state, body => {
-	mutable public = known
+	mutable public = copy known
 	if interface.result is not none {
 		let valueType = identity.addSignature(checker, {
 			isAsync = body.isAsync
 			variadic = interface.isVariadic
-			names = interface.names
-			parameters = interface.parameters
+			names = copy interface.names
+			parameters = copy interface.parameters
 			result = interface.result
 			errors = body.declaredErrors ?? ValueType.Never
-			contract = interface.contract
+			contract = copy interface.contract
 		})
 		if public is none {
 			public = LocalFunction {
@@ -753,7 +753,7 @@ function checkCode = (
 	interface: LambdaInterface
 	own: LocalId?
 ): LambdaCode? mutates checker.state, body, outer => {
-	let signature = code.signature
+	let signature = copy code.signature
 	mutable prefix: Array<Statement> = []
 	if not code.escapes {
 		let named = elements.nameElement(checker, body, outer, code.index, signature.parameters)
@@ -788,7 +788,7 @@ function checkCode = (
 		return none
 	}
 	for binding in bindings {
-		prefix.push(binding)
+		prefix.push(copy binding)
 	}
 	if own is not none and not checkRecursion(checker, body, own, interface.result, code.span) {
 		return none
@@ -909,8 +909,8 @@ function finishLambda = (
 		isAsync = body.isAsync
 		isLent
 		variadic = interface.isVariadic
-		names = interface.names
-		parameters = interface.parameters
+		names = copy interface.names
+		parameters = copy interface.parameters
 		result = checked.result
 		errors = checked.errors
 		contract
@@ -979,7 +979,7 @@ function checkCapture = (
 	capture: ExpressionId
 	code: WrittenLambda
 ): Boolean mutates checker.state => {
-	let kind = checker.state.code.expression(capture).kind
+	let kind = copy checker.state.code.expression(capture).kind
 	if kind is not ExpressionKind.Local {
 		return true
 	}
@@ -1020,7 +1020,7 @@ function rebuildOwn = (
 	valueType: ValueType
 	span: SourceSpan
 ) mutates checker.state => {
-	let checked = at(checker.state.functions, functionId).checked ?? return
+	let checked = copy at(checker.state.functions, functionId).checked ?? return
 	use code = checker.state.code
 	mutable inputs: Array<ExpressionId> = []
 	for local in checked.body.captures() {
@@ -1064,7 +1064,7 @@ function lambdaParameters = (
 	code: WrittenLambda
 	declaration: LocalDeclaration
 ): LambdaParameters? mutates checker.state, body, declaration => {
-	let expected = code.expected
+	let expected = copy code.expected
 	mutable read: LambdaParameters = {}
 	for index, position in code.signature.parameters {
 		let offered = expected?.parameters.get(position)
@@ -1177,7 +1177,7 @@ function localDefault = (
 	valueType: ValueType
 ): { default: DefaultArgument? }? mutates checker.state, body, declaration => {
 	let span = checker.span(default)
-	let parameters = code.signature.parameters
+	let parameters = copy code.signature.parameters
 	if code.name is none {
 		checker.error(
 			codes.functionTypeDefault
@@ -1203,7 +1203,7 @@ function localDefault = (
 			valueType
 		)
 	}
-	mutable instances = declaration.instances
+	mutable instances = copy declaration.instances
 		?? callableLocals.reserveLocal(checker, outer, code.index, code.name)
 	declaration.instances = copy instances
 	mutable lent = copy instances
@@ -1281,7 +1281,7 @@ function namesParameter = (
 		return true
 	}
 	for parameter, position in parameters {
-		let state = body.locals.get(position) ?? return false
+		let state = copy body.locals.get(position) ?? return false
 		if namesPart(checker, parameter, state, text) {
 			return true
 		}

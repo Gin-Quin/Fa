@@ -249,7 +249,7 @@ function effectInstance = (
 	}
 	let position = checker.state.functions.length
 	let instance = deps.foundation.small(position)
-	checker.state.generics.effectInstances[key] = instance
+	checker.state.generics.effectInstances[copy key] = instance
 	generics.inheritBindings(checker, key.functionId, position)
 	checker.state.functions.push(entry)
 	functions.checkFunction(checker, position)

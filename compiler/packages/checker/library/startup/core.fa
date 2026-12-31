@@ -525,7 +525,7 @@ function startInPlace = (
 	let interval = body.facts.read(local)?.interval
 	let running = RunningCode.named(body, local)
 	let id = store(checker, name, valueType, selection, none, running)
-	let derivation = body.derived.get(local)
+	let derivation = copy body.derived.get(local)
 	if derivation is not none { checker.state.globals.derive(id, derivation) }
 	body.modules.push({ local, module = id })
 	DeclarationState.Ready { initializer = { id, valueType, interval } }

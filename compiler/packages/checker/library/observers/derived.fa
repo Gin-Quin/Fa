@@ -301,7 +301,7 @@ function storeComputed = (
 	let result = checker.state.code.block(known.body.block).result
 	if result is not none {
 		function add = (local: Local): LocalId => {
-			known.body.locals.push(local)
+			known.body.locals.push(copy local)
 			small(known.body.locals.length - 1)
 		}
 		let kept = add({

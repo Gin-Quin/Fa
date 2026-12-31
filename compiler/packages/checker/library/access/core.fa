@@ -270,7 +270,7 @@ export namespace = {
 			values: Array<Value>
 			offset: Integer
 		): Self => {
-			let place = Binding { positions, offset }
+			let place = Binding { positions = copy positions, offset }
 			mutable result = copy self
 			for effect in result.changes {
 				effect.root = place.root(effect.root)

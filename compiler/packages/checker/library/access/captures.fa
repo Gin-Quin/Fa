@@ -144,7 +144,7 @@ export namespace = {
 			writes: Array<Write>
 		) mutates self.functions => {
 			if writes.length > 0 {
-				self.functions[function_] = writes
+				self.functions[function_] = copy writes
 			}
 		}
 
@@ -157,14 +157,14 @@ export namespace = {
 
 		function share = (self, local: LocalId, writes: Array<Write>) mutates self.locals => {
 			if writes.length > 0 {
-				self.locals[local] = writes
+				self.locals[local] = copy writes
 			}
 		}
 
 		-- A call of this local function can give elements that change these places.
 		function give = (self, function_: LocalId, places: Array<LocalId>) mutates self.given => {
 			if places.length > 0 {
-				self.given[function_] = places
+				self.given[function_] = copy places
 			}
 		}
 
@@ -212,7 +212,7 @@ export namespace = {
 	-- repeat counts once, where the last of them runs.
 	function outward = (body: Body, outer: Body): Array<Write> => {
 		mutable known: Array<{ write: Write, isRepeated: Boolean }> = []
-		for write in body.access.captures.writes.reverse() {
+		for write in (copy body.access.captures.writes).reverse() {
 			use other = known.find(
 				(other) => other.write.span == write.span and other.write.isSameChange(write)
 			)

@@ -253,7 +253,7 @@ export namespace = {
 		when payload is {
 			none => tag(checker.state.code, id, none, span)
 			Payload.Literal as { value, valueType } => {
-				let kind = checker.state.code.expression(value).kind
+				let kind = copy checker.state.code.expression(value).kind
 				let data = Value.new(checker.state.code, kind, valueType, span)
 				tag(checker.state.code, id, data, span)
 			}

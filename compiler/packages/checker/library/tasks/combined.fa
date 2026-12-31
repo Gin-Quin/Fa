@@ -205,7 +205,7 @@ function everyResult = (
 			?? return none
 		let zero = Value.integer(checker.state.code, 0n, failed.valueType(), span)
 		let operators = [ComparisonOperator.greaterOrEqual]
-		let isFailure = comparisons.compared(checker, [failed, zero], operators, span)
+		let isFailure = comparisons.compared(checker, [copy failed, zero], operators, span)
 			?? return none
 		let failure = outcomeAt(checker, body, all, failed, all.canBeCancelled) ?? return none
 		let thenBlock = checker.state.code.addBlock({
@@ -253,7 +253,7 @@ function firstOutcome = (
 	let outcome = outcomeAt(checker, body, all, first, all.canBeCancelled) ?? return none
 	let block = outcome.intoBlock(checker.state.code).block
 	use code = checker.state.code.block(block)
-	code.statements = [...statements, ...code.statements]
+	code.statements = [...statements, ...copy code.statements]
 	Value.new(checker.state.code, ExpressionKind.Sequence { block }, outcome.valueType(), span)
 }
 

@@ -88,7 +88,7 @@ export namespace = {
 	): Attempt<Value> mutates checker.state, body => {
 		let call = syntax.derivedCall(checker.tree, node)
 		if call is none { return Attempt.Absent }
-		let { name, typeExpression, items } = call
+		let { name, typeExpression, items } = copy call
 		let span = checker.span(node)
 		if not cells.libraryMark(checker, name, span) { return Attempt.Refused }
 		checker.state.compileTime.isUsed = true
@@ -173,7 +173,7 @@ function fieldDefault = (
 	let written = arguments.get(0) ?? return none
 	let name = syntax.identifier(checker.tree, written) ?? return none
 	if valueType is not ValueType.Object { return none }
-	let fields = checker.state.types.fields(valueType.id)
+	let fields = copy checker.state.types.fields(valueType.id)
 	let position = fieldNamed(fields, name.text) ?? return none
 	let field = fields.get(position) ?? return none
 	let default = field.default
@@ -210,7 +210,7 @@ function derivedFunction = (
 	whole: ValueType
 	span: SourceSpan
 ): WrittenFunction? mutates checker.state => {
-	let known = checker.state.derived.known.get({ purpose, valueType })
+	let known = copy checker.state.derived.known.get({ purpose, valueType })
 	if known is Answer.Function { return { name = known.name, types = copy known.types } }
 	if known is Answer.Refused {
 		refuse(checker, purpose, valueType, whole, known.reason, span)

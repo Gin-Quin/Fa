@@ -48,7 +48,7 @@ export namespace = {
 		let owners = checker.state.generics.members.keys().toArray().sort()
 		for owner in owners {
 			if not hasStructures(checker, owner) { continue }
-			let members = checker.state.generics.members.get(owner) ?? []
+			let members = copy checker.state.generics.members.get(owner) ?? []
 			for member in members {
 				if not member.isFunction() { continue }
 				modules.inScope(checker, member.scope, (checker): Boolean => {
@@ -71,7 +71,7 @@ export namespace = {
 		let types = copy checker.state.types
 		callables.checkCallbackBodies(checker)
 		mutable next = 0
-		while let template = checker.state.generics.pending.get(next) {
+		while let template = copy checker.state.generics.pending.get(next) {
 			next += 1
 			if checker.state.modules.derivedScope() == template.scope { continue }
 			modules.inScope(checker, template.scope, (checker): Boolean => {
@@ -158,7 +158,7 @@ function abstractBindingsWith = (
 	mutable deferred: Array<String> = []
 	for index, position in parameters {
 		let { name, bound, default } = syntax.genericParameter(checker.tree, index) ?? return none
-		let given = fixed.get(position) ?? none
+		let given = copy fixed.get(position) ?? none
 		if given is not none {
 			for choice in choices {
 				checker.state.generics.active = copy choice

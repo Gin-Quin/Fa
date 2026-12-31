@@ -222,7 +222,7 @@ function inferType = (
 	if not inferFromUnion(checker, template, usage.expected, inference, span) { return false }
 	let pattern = usage.payload
 	if pattern is none or inference.isComplete() { return true }
-	let input = usage.input
+	let input = copy usage.input
 	if input is MemberInput.Fields {
 		return matchFields(checker, inference, pattern, body, input.items)
 	}
@@ -246,12 +246,12 @@ function inferFromUnion = (
 ): Boolean mutates inference => {
 	if expected is none { return true }
 	let owner = constructors.expectedInstance(checker, template, expected) ?? return true
-	let bindings = checker.state.generics.bindings.get(Instance.Type { id = owner }) ?? return true
+	let bindings = copy checker.state.generics.bindings.get(Instance.Type { id = owner }) ?? return true
 	for slot, position in inference.slots {
 		if position >= template.parameters.length { break }
 		let name = syntax.genericParameter(checker.tree, template.parameters[position])?.name
 			?? return false
-		let known = bindings.items.find((binding) => binding.name == name)
+		let known = copy bindings.items.find((binding) => binding.name == name)
 		if known is not none and slot is none {
 			slot = { argument = known.argument, span }
 		}
@@ -578,7 +578,7 @@ function recordType = (
 		return true
 	}
 	use slot = at(inference.slots, position)
-	let previous = slot?.argument
+	let previous = copy slot?.argument
 	if previous is Argument.Type
 		and previous.valueType != valueType
 		and previous.valueType != ValueType.Never {
@@ -808,12 +808,12 @@ function matchArguments = (
 	use declaration = at(checker.state.declaredTypes, owner)
 	let home = Home.new(declaration.parent, declaration.scope)
 	let template = checker.state.names.template(home, declaration.name.text) ?? return true
-	let bindings = checker.state.generics.bindings.get(Instance.Type { id = owner }) ?? return true
+	let bindings = copy checker.state.generics.bindings.get(Instance.Type { id = owner }) ?? return true
 	for argument, position in list {
 		if position >= template.parameters.length { break }
 		let name = syntax.genericParameter(checker.tree, template.parameters[position])?.name
 			?? return false
-		let known = bindings.items.find((binding) => binding.name == name)?.argument
+		let known = copy bindings.items.find((binding) => binding.name == name)?.argument
 		if known is Argument.Type
 			and not matchType(checker, inference, argument, known.valueType, span) {
 			return false

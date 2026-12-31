@@ -285,7 +285,7 @@ function stoppedChain = (
 	let last = values.length - 1
 	mutable stop = copy at(values, last)
 	if last > 1 {
-		let tested = values.filter((_value, position) => position < last)
+		let tested = (copy values).filter((_value, position) => position < last)
 		let between = operators.filter((_operator, position) => position < last - 1)
 		let test = compared(checker, tested, between, span) ?? return none
 		return logic.leavingTest(checker, test, stop, true, span)
@@ -344,7 +344,7 @@ function equalLiteral = (
 	value: Value
 	other: Value
 ): Condition? mutates checker.state, body => {
-	let kind = other.kind(checker.state.code)
+	let kind = copy other.kind(checker.state.code)
 	let literal = if kind is ExpressionKind.String {
 		checker.state.types.addLiteral(kind.value)
 	} else if kind is ExpressionKind.Boolean and value.valueType() is ValueType.Union {
@@ -486,7 +486,7 @@ function comparedOperands = (
 	for operand, position in operands {
 		let previous = copy values.get(position - 1) ?? none
 		if position >= 2 {
-			let left = at(values, position - 2)
+			let left = copy at(values, position - 2)
 			if left is not none and previous is not none {
 				let operator = at(operators, position - 2)
 				let condition = comparisonCondition(checker, left, operator, previous)
@@ -497,7 +497,7 @@ function comparedOperands = (
 				}
 			}
 		}
-		let first = previous
+		let first = copy previous
 		let other = if first is none {
 			Wants.Value
 		} else {

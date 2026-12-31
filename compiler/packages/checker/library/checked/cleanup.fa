@@ -75,7 +75,7 @@ function comparedFields = (
 ): cleanup.Cleanup mutates pending => {
 	mutable result = cleanup.Cleanup.same
 	for field in from {
-		let visible = to.find((other) => other.name == field.name)
+		let visible = copy to.find((other) => other.name == field.name)
 		if visible is not none {
 			pending.push({ source = field.valueType, target = visible.valueType })
 		} else if types.ownership(field.valueType) == Category.unique {

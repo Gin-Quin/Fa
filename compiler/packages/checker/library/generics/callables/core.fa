@@ -261,7 +261,7 @@ export namespace = {
 
 	function callbackParameter = (checker: Checker, name: Name): ValueType? => {
 		for binding in checker.state.generics.active.items {
-			let argument = binding.argument
+			let argument = copy binding.argument
 			if argument is Argument.Type {
 				let valueType = argument.valueType
 				if valueType is ValueType.Object
@@ -335,7 +335,7 @@ export namespace = {
 	function checkCallbackBodies = (checker: Checker) mutates checker.state => {
 		let tables = checker.state.generics.callbacks.keys().toArray().sort()
 		for id in tables {
-			let callback = checker.state.generics.callbacks.get(id) ?? continue
+			let callback = copy checker.state.generics.callbacks.get(id) ?? continue
 			let { formal, span, receiver } = callback
 			if formal.parameters.length == 0 or callback.rehearsing { continue }
 			generics.inContext(checker, receiver, (checker): Boolean => {
@@ -343,7 +343,7 @@ export namespace = {
 				let choices = declarations.abstractBindings(checker, formal.parameters)
 					?? return false
 				for bindings in choices {
-					let list = bindings.items
+					let list = (copy bindings.items)
 						.filter((_binding, position) => position >= first)
 						.map((binding) => copy binding.argument)
 					checker.state.generics.active = copy bindings
@@ -620,7 +620,7 @@ function isOpenLambda = (checker: Checker, index: NodeId): Boolean => {
 
 -- The table that the receiver of a callback reads its closures in.
 function boundTable = (checker: Checker, callback: Pending): ObjectId? mutates checker.state => {
-	let { formal, source, context, span } = callback
+	let { formal, source, context, span } = copy callback
 	-- A recursive call forwarding the same parameter under the same
 	-- generic bindings already has the required callback table.
 	if source is Source.Forward {
@@ -675,7 +675,7 @@ function sourceParameters = (checker: Checker, source: Source): Array<NodeId>? =
 -- knows other facts, so it checks the code again. The functions that received the table
 -- name its slots, so it keeps them.
 function callbackTable = (checker: Checker, pending: Pending): ObjectId mutates checker.state => {
-	let { formal, source, context, span } = pending
+	let { formal, source, context, span } = copy pending
 	let site = { turns = checker.state.modules.turn(), position = span.start }
 	let place = { name = formal.name, site }
 	let known = checker.state.loops.callbacks.get(place)
@@ -698,7 +698,7 @@ function callbackTable = (checker: Checker, pending: Pending): ObjectId mutates 
 
 -- Checks again the code of each slot.
 function checkSlots = (checker: Checker, id: ObjectId) mutates checker.state => {
-	let callback = checker.state.generics.callbacks.get(id) ?? return
+	let callback = copy checker.state.generics.callbacks.get(id) ?? return
 	let { formal, span, receiver } = callback
 	mutable slots: Array<{ position: Integer, list: Array<Argument> }> = []
 	for (list, { answer }) in callback.slots {
@@ -784,7 +784,7 @@ function slotArgument = (
 	if callback is none { return none }
 	let forwards = callback.source is Source.Forward
 	use entry = at(callback.entries, slot.position)
-	let writes = entry.writes
+	let writes = copy entry.writes
 	if writes is not none { body.access.captures.register(writes.functionId, writes.writes) }
 	if isLent { return value }
 	let instances = copy entry.instances
@@ -804,7 +804,7 @@ function publicSelection = (
 	checker: Checker
 	selected: Selection
 ): Value? mutates checker.state => {
-	let declaration = selected.declaration
+	let declaration = copy selected.declaration
 	if declaration is none { return copy selected.value }
 	local.publicLocalReference(checker, selected.value, declaration)
 }

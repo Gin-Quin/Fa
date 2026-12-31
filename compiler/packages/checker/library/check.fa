@@ -456,7 +456,7 @@ export namespace = {
 				body.markRead(declaration.local)
 			} else {
 				-- a module value shares its scope with the functions and the types
-				let state = body.local(declaration.local)
+				let state = copy body.local(declaration.local)
 				let isDeclared = state.isModuleValue and names.isDeclared(self, none, state.name)
 				if not isDeclared { return declaration.local }
 			}
@@ -679,7 +679,7 @@ export namespace = {
 			captures.escapingWrites(self, body)
 			captures.keptFunctions(self, body)
 			for id in body.unused() {
-				let local = body.local(id)
+				let local = copy body.local(id)
 				let holdsSubscription = local.valueType is not none
 					and self.state.types.holdsSubscription(local.valueType)
 				let advice = if holdsSubscription {
@@ -766,8 +766,8 @@ export namespace = {
 			let program: Program? = if finished.isWhole and entries.body is not none {
 				Program {
 					target
-					types = checker.state.types
-					code = checker.state.code
+					types = copy checker.state.types
+					code = copy checker.state.code
 					functions
 					modules = storage
 					declared
@@ -860,7 +860,7 @@ export namespace = {
 		Local {
 			isTemporary = state.name == "" and not state.isProvider
 			projection = access.projections.get(id)
-			dependent = access.interface.dependent(position)
+			dependent = copy access.interface.dependent(position)
 			writesThrough
 			isTaken = access.interface.takes(position)
 			name = state.name
@@ -979,7 +979,7 @@ function finish = (checker: Checker, entries: Entries): Finished mutates checker
 	compileTime.reportUnusedConstants(checker)
 	mutable diagnostics = copy checker.state.diagnostics
 	checker.state.diagnostics = []
-	let postponed = checker.state.postponed
+	let postponed = copy checker.state.postponed
 	if postponed is not none
 		and not isWhole
 		and not diagnostics.some((diagnostic) => diagnostic.isError()) {
@@ -1546,15 +1546,15 @@ function missingFiles = (requested: Array<AtomicBoolean>): Array<Integer> => {
 -- declaration can be reached from several concrete calls, followed by a check under the same
 -- constraint.
 function validated = (checker: Checker, result: Checked): Checked => {
-	mutable found = result.diagnostics.filter(
+	mutable found = (copy result.diagnostics).filter(
 		(diagnostic) => not checker.parserReported(diagnostic.span)
 	)
 	for diagnostic in checker.state.diagnostics {
-		if not checker.parserReported(diagnostic.span) { found.push(diagnostic) }
+		if not checker.parserReported(diagnostic.span) { found.push(copy diagnostic) }
 	}
 	mutable diagnostics: Array<Diagnostic> = []
 	for diagnostic in found.sort((first, second) => sourceOrder(first, second)) {
-		if diagnostics.get(-1) != diagnostic { diagnostics.push(diagnostic) }
+		if diagnostics.get(-1) != diagnostic { diagnostics.push(copy diagnostic) }
 	}
 	let isValid = not checker.tree.hasErrors()
 		and not diagnostics.some((diagnostic) => diagnostic.isError())

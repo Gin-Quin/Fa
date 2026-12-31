@@ -39,7 +39,7 @@ export namespace = {
 		valueType: ValueType
 		span: SourceSpan
 	): Value mutates checker.state.code => {
-		let kind = ExpressionKind.Call { callee = Callee.Builtin { builtin }, arguments }
+		let kind = ExpressionKind.Call { callee = Callee.Builtin { builtin }, arguments = copy arguments }
 		let effects = Effects.effect(false, true)
 		Value.new(checker.state.code, kind, valueType, span, effects = effects)
 	}

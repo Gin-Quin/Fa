@@ -468,7 +468,7 @@ export namespace = {
 		-- The innermost first.
 		function providers = (self): Array<Provider> => {
 			mutable providers: Array<Provider> = []
-			for scope in self.scopes.reverse() {
+			for scope in (copy self.scopes).reverse() {
 				for provider in scope.providers.reverse() {
 					providers.push(provider)
 				}

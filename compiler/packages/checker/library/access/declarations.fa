@@ -258,7 +258,7 @@ function declareEffect = (
 	let implied = root.relations.effects.impliedEffects(
 		checker
 		start
-		EffectPath { root = place, path = written.steps }
+		EffectPath { root = place, path = copy written.steps }
 		isInvalidating
 	)
 		?? return false
@@ -274,7 +274,7 @@ function declareEffect = (
 		start.access.interface.changes.push({
 			declared
 			root = effect.root
-			path = effect.path
+			path = copy effect.path
 		})
 		start.access.declarations.push({ span, used = true })
 	}
@@ -341,7 +341,7 @@ function namedPlace = (
 	let module = changes.moduleOf(start, owner) ?? return none
 	-- A module alias names its owner's fields in both the
 	-- declaration and the body, even through a second alias.
-	for step in at(paths, 0).reverse() {
+	for step in (copy at(paths, 0)).reverse() {
 		when step is {
 			PathStep.Field as { object, field } => {
 				if object is not ValueType.Object {

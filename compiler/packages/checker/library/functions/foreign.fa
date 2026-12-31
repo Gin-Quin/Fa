@@ -273,8 +273,8 @@ export namespace = {
 		span: SourceSpan
 	): { functionId: FunctionId, passed: Array<NodeId> }? mutates checker.state, body => {
 		if not reachesC(checker, span) { return none }
-		let entry = at(checker.state.functions, id)
-		let outside = entry.signature?.outside
+		let entry = copy at(checker.state.functions, id)
+		let outside = copy entry.signature?.outside
 		if outside is not Given.Symbol { return none }
 		let symbol = copy outside.symbol
 		let name = entry.name
@@ -310,7 +310,7 @@ export namespace = {
 				continue
 			}
 			given.push(at(arguments, index))
-			let interface = checker.state.types.signature(symbol.interface)
+			let interface = copy checker.state.types.signature(symbol.interface)
 			let isChanged = interface.contract.access.mutatesParameter(position)
 			passed[position] = passedValue(checker, body, argument, valueType, isChanged)
 				?? return none
@@ -331,7 +331,7 @@ export namespace = {
 
 	-- Nothing shows when C calls a function, which could then find a value half changed.
 	function checkCallbacks = (checker: Checker) mutates checker.state => {
-		let callbacks = checker.state.foreign.callbacks
+		let callbacks = copy checker.state.foreign.callbacks
 		checker.state.foreign.callbacks = []
 		for { function_, span } in callbacks {
 			let name = changedValue(checker, function_) ?? continue
@@ -380,9 +380,9 @@ export namespace = {
 		checker: Checker
 		position: Integer
 	): Function? mutates checker.state => {
-		let entry = at(checker.state.functions, position)
-		let signature = entry.signature ?? return none
-		let given = signature.outside ?? return none
+		let entry = copy at(checker.state.functions, position)
+		let signature = copy entry.signature ?? return none
+		let given = copy signature.outside ?? return none
 		let count = signature.defaults.length
 		let outside = when given is {
 			Given.Symbol as { symbol } => Outside.Foreign(Foreign {
@@ -696,7 +696,7 @@ function callbackOfC = (
 	valueType: ValueType
 ): Passing? mutates checker.state, body => {
 	let value = expressions.value(checker, body, argument, Wants.Type { valueType }) ?? return none
-	let kind = value.kind(checker.state.code)
+	let kind = copy value.kind(checker.state.code)
 	if kind is ExpressionKind.Closure and kind.captures.length == 0 {
 		let { functionId } = kind
 		functions.recordCall(checker, functionId, value.span()) ?? return none
@@ -717,7 +717,7 @@ function changedValue = (checker: Checker, id: Integer): Name? => {
 		if seen.includes(position) { continue }
 		seen.add(position)
 		use node = at(checker.state.graph, position)
-		for modules in [node.reads, node.writes] {
+		for modules in [copy node.reads, copy node.writes] {
 			for module in modules {
 				if checker.state.globals.kind(module).isMutable() {
 					return checker.state.globals.nameOf(module)
@@ -735,7 +735,7 @@ function foreignInstance = (
 	symbol: Symbol
 	call: ForeignCall
 ): FunctionId? mutates checker.state => {
-	let entry = at(checker.state.functions, call.functionId)
+	let entry = copy at(checker.state.functions, call.functionId)
 	mutable hasher: Hasher = {}
 	hasher.number(entry.identity)
 	hasher.count(call.passed.length)
@@ -746,7 +746,7 @@ function foreignInstance = (
 		}
 		hasher.number(identities.identity(checker.state.types, valueType))
 	}
-	let { result, contract } = checker.state.types.signature(symbol.interface)
+	let { result, contract } = copy checker.state.types.signature(symbol.interface)
 	let names = entry.parameters().map((parameter) => parameter.parameterName())
 	mutable received: Array<Received> = []
 	for { passing, valueType }, position in call.passed {
@@ -846,7 +846,7 @@ function foreignFunction = (
 	checker: Checker
 	made: ForeignFunction
 ): FunctionId? mutates checker.state => {
-	let { name, declaration, identity, foreign, received, result } = made
+	let { name, declaration, identity, foreign, received, result } = copy made
 	mutable start = Body.new(ReturnRule.Written { valueType = result })
 	start.declaredErrors = ValueType.Never
 	start.access.parameters = received.length
@@ -865,7 +865,7 @@ function foreignFunction = (
 		parameterCount = received.length
 		result
 		body = emptyBody(checker, start) ?? return none
-		outside = Outside.Foreign(foreign)
+		outside = Outside.Foreign(copy foreign)
 		askedAt = none
 	})
 	entry.name = name

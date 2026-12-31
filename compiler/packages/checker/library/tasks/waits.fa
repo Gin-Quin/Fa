@@ -200,7 +200,7 @@ function waitWith = (
 		let reads = sharedReads(checker, body, local) ?? continue
 		if body.iterations.some((iteration) => iteration.root == local) {
 			let shared = Shared {
-				reads
+				reads = copy reads
 				code = codes.iterationWait
 				message = "Other tasks could change this collection while the loop waits. Iterate over a copy (`for item in copy items`) or a local value"
 				span
@@ -281,7 +281,7 @@ function refuseShared = (
 				and known.span.end <= shared.span.end
 	)
 	if checker.state.loops.rehearsing is none and not isKnown {
-		checker.state.shared.push(shared)
+		checker.state.shared.push(copy shared)
 	}
 	true
 }

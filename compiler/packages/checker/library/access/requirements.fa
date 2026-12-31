@@ -113,7 +113,7 @@ export namespace = {
 		if iteration.placeRoot(checker.state.code, value.expression) is not none {
 			let binding = references.borrowPlace(checker, body, none, none, value, false)
 				?? return none
-			let statement = binding.statement
+			let statement = copy binding.statement
 			assert statement is Statement.Borrow
 			body.addProvider(ty, statement.local)
 			return binding
@@ -387,7 +387,7 @@ function selectsTemporary = (checker: Checker, expression: ExpressionId): Boolea
 		} else if kind is ExpressionKind.SharedField {
 			kind.object
 		} else if kind is ExpressionKind.Index {
-			let input = kind.input
+			let input = copy kind.input
 			if input is IndexInput.Returned and input.temporary
 				or iteration.placeRoot(code, kind.array) is none {
 				return true

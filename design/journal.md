@@ -6,6 +6,41 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-31
 
+### Faster compilers
+
+Rust formatting and Clippy passed · 1,138 tests passed
+
+Both compilers, the runtime and the generated code lost the copies, the repeated walks and the repeated questions that a profile showed. The answers are the same. On the sources of the compiler written in Fa (160,000 lines), with 4 cores and 8 threads:
+
+| Command | Compiler | Before | After |
+| --- | --- | --- | --- |
+| Complete optimized build | Rust | 83 to 86 s, 1.7 GB | 20 s, 0.94 GB |
+| | Fa | 202 to 207 s, 1.8 GB | 24 s, 1.06 GB |
+| `fa check`, two targets | Rust | 25 s, 1.7 GB | 4.4 s, 1.3 GB |
+| | Fa | 191 s, 2 GB | 11.4 s, 1.07 GB |
+
+The compiler in Fa now takes less processor time than the Rust one: 7.0 s instead of 7.4 s for the LLVM IR of its own sources, on one core. The Rust one still ends first, because it checks a large program in parts.
+
+What changed the most:
+
+- **An optimized build joins its files in about 32 [units](native-code.md#optimized-builds)** instead of one for each file. They held 450 times the functions of the types that they share.
+- **[A search in the facts](checker.md#69-storage-and-cost)** visits the nearest value first and stops at the bound to prove.
+- **Native code** gives the last read of a local its value, grows arrays and texts in place, keeps a small `BigInt` in its slot, and tests before the calls of the runtime that most often do nothing. Every program gains from it.
+- **The Rust compiler checks in parts** a program [that uses values of the compiler](incremental-compilation.md#a-clean-build-in-parts), as the compiler in Fa does.
+- The bounds of an integer type and the notes of a statement are shared. A type of the checker takes 16 bytes instead of 80, and a note 144 instead of 336.
+- The answers about a type (what it owns, its text, its size, the functions that it can hold) are kept in the table of types.
+
+Both compilers now give the same executable of the compiler, byte for byte: stage 1, which the Rust one builds, is stages 2 and 3. The linker chose another order for some functions, because the objects had other names.
+
+Four older defects came out, all corrected:
+
+- In an optimized build, a call to the second of two [functions with the same name](../conformance/ir/level-2/same-names.ir) could run the first one. LLVM gives this form of name to its own copies.
+- A program checked in parts could take the [local functions](../conformance/modules/level-2/local-functions/main.fa) of a file from a part that had not lowered the code around them. The build then stopped with an internal error.
+- On native, the closure [of an element that a component returns](../conformance/ir/level-6/returned-closure.ir) could stay in the frame of the component, which had ended when it ran.
+- A comment after code on its line, with characters outside ASCII before it, could stop the parser or document the next declaration.
+
+Fa has no good answer yet to twelve needs of its compiler. Each one has [its note](tasks.base), like [a large value that nobody changes](tasks/Share%20a%20large%20value%20that%20nobody%20changes.md) or [stored functions in a parallel loop](tasks/Call%20stored%20functions%20in%20a%20parallel%20loop.md).
+
 ### A compiler written in Fa
 
 Rust formatting and Clippy passed · 1,130 tests passed

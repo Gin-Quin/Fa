@@ -394,7 +394,7 @@ A unit of a development build holds the functions of one file, those of an optim
 
 A build generates and compiles its units at the same time, each one in a single task so that their texts never stand together in memory, and links them.
 
-A [`Linker`](../packages/codegen-native/src/toolchain.rs) keeps the objects of its last links by the text of their units. After [an edit](incremental-compilation.md), only the units with another text are compiled. An edit that gives other names to the functions of a unit costs one compilation more, never a wrong object.
+A [`Linker`](../packages/codegen-native/src/toolchain.rs) keeps the objects of its last links by the text of their units. Their names come from the same texts, and the linker runs in their folder: two builds of the same program give the same bytes, whatever compiler made them. After [an edit](incremental-compilation.md), only the units with another text are compiled. An edit that gives other names to the functions of a unit costs one compilation more, never a wrong object.
 
 ### Optimized builds
 

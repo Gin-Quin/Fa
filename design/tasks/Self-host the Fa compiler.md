@@ -52,27 +52,19 @@ Write the compiler in Fa and use it to build the next version of itself. Keep [L
 
 See the [journal](../journal.md#a-compiler-written-in-fa) of 2026-12-31. The sources are in [`compiler/`](../../compiler/README.md).
 
-The compiler in Fa is right before it is fast: it takes about 2.4 times as long as the Rust one. On its own sources, on a machine with 8 cores that did little else:
+A [pass on speed](../journal.md#faster-compilers) followed the port. On the sources of the compiler, on a machine with 4 cores and 8 threads that did nothing else:
 
-| Compiler | Time | Peak of memory |
+| Compiler | Complete optimized build | `fa check`, two targets |
 | --- | --- | --- |
-| Rust, optimized | 83 to 86 s | 1.7 GB |
-| Fa, optimized (stages 1 and 2) | 202 to 207 s | 1.8 GB |
+| Rust | 20 s, 0.94 GB (83 to 86 s, 1.7 GB before) | 4.4 s, 1.3 GB |
+| Fa | 24 s, 1.06 GB (202 to 207 s, 1.8 GB before) | 11.4 s, 1.07 GB |
 
-A busy machine widens the gap: the same build in Fa took 466 to 556 s beside a test suite.
+The compiler in Fa takes less processor time than the Rust one, whether it builds or checks. It ends later because it checks a target on one core, while the Rust one checks the [parts of a large program](../incremental-compilation.md#a-clean-build-in-parts) at the same time. After several builds in a row, the processor slows down and the same build takes up to 37 s.
 
-`scripts/bootstrap.sh --seed` ran from a clean checkout of `7554d87ac`, with a seed written in Fa and neither `cargo` nor `rustc` in its path: stages 2 and 3 are the same file (SHA-256 `be15af599036…`). When the Rust compiler builds stage 1, stage 1 has the size of stage 2, but a few thousand bytes of its 8.2 MB of code differ.
-
-What makes it slower:
-
-- `Facts` copies its tables at each branch of a body. The Rust checker shares them until one changes.
-- The intervals are big integers, and each read copies two of them.
-- The driver compiles everything again: it has no session and no build in parts.
+`scripts/bootstrap.sh --seed` ran from a clean checkout of `7554d87ac`, with a seed written in Fa and neither `cargo` nor `rustc` in its path: stages 2 and 3 are the same file (SHA-256 `be15af599036…`). Since the pass on speed, stage 1 is this file too when the Rust compiler builds it: both compilers give the same executable, byte for byte.
 
 What remains before it is the default for development:
 
-- Make it faster, first with the three points above.
-- Give the driver sessions and builds in parts, then compare incremental and clean builds.
+- Give the driver sessions and builds in parts, then compare incremental and clean builds. Without them, each edit compiles the whole program again. A parallel loop [can't call the checker yet](Call%20stored%20functions%20in%20a%20parallel%20loop.md).
 - Let `std.process` tell which signal ended a program. `fa run` can't say yet that a program crashed.
-- Look for the few bytes that differ between stages 1 and 2.
 - Push the branch `ci/bootstrap`, which builds the compiler with itself on GitHub, and read its first run. A push that changes a workflow needs a token with the `workflow` scope. How to rebuild after a broken change is already [documented](../../compiler/README.md#building-the-compiler-with-itself).

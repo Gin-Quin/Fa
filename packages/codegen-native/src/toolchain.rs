@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fmt::{self, Display, Formatter};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs, io};
@@ -119,30 +118,31 @@ impl Linker {
 	) -> Result<(), Failure> {
 		let folder = tempfile::tempdir()?;
 		let tools = llvm_tools();
-		let objects = in_parallel(units.into_iter().enumerate(), |(index, unit)| {
-			let path = folder.path().join(format!("{index}.o"));
+		let object = |identity| folder.path().join(object_of(identity));
+		let objects = in_parallel(units, |unit| {
 			let unit = &text(unit)?;
 			let identity = identity(unit, options);
+			let path = object(identity);
 			let known = self.objects.get(&identity);
 			match known {
 				Some(object) => fs::write(&path, &object.bytes)?,
 				None => compile(unit, options, &tools, &path)?,
 			}
-			Ok((path, identity, known.is_some()))
+			Ok((identity, known.is_some()))
 		});
 		let objects = objects.into_iter().collect::<Result<Vec<_>, Failure>>()?;
 		self.links += 1;
 		self.compiled = 0;
-		for (path, identity, is_known) in &objects {
+		for &(identity, is_known) in &objects {
 			if !is_known {
 				self.compiled += 1;
 				let object = Object {
-					bytes: fs::read(path)?,
+					bytes: fs::read(object(identity))?,
 					used: 0,
 				};
-				self.objects.insert(*identity, object);
+				self.objects.insert(identity, object);
 			}
-			if let Some(object) = self.objects.get_mut(identity) {
+			if let Some(object) = self.objects.get_mut(&identity) {
 				object.used = self.links;
 			}
 		}
@@ -158,7 +158,10 @@ impl Linker {
 				RUNTIME
 			},
 		)?;
+		// The names of the objects change some choices of the linker. It runs in their folder, so
+		// that the executable does not depend on where this folder is.
 		let mut linker = Command::new(LINKER);
+		linker.current_dir(folder.path());
 		let lld = tools.join("gcc-ld");
 		if lld.is_dir() {
 			linker.arg(prefixed("-B", &lld)).arg("-fuse-ld=lld");
@@ -171,7 +174,7 @@ impl Linker {
 			linker.args(["-s", "-Wl,--lto-O2,--thinlto-jobs=all"]);
 		}
 		linker
-			.args(objects.iter().map(|(path, ..)| path))
+			.args(objects.iter().map(|&(identity, _)| object_of(identity)))
 			.arg(runtime);
 		for folder in &libraries.folders {
 			linker.args([format!("-L{folder}"), format!("-Wl,-rpath,{folder}")]);
@@ -179,15 +182,23 @@ impl Linker {
 		linker.args(libraries.names.iter().map(|name| format!("-l{name}")));
 		run(linker
 			.args(["-lm", "-Wl,--gc-sections", "-o"])
-			.arg(executable))
+			.arg(std::path::absolute(executable)?))
 	}
 }
 
-/// Names what a unit and the options compile to.
+fn object_of(identity: u64) -> String {
+	format!("{identity}.o")
+}
+
+/// Names what a unit and the options compile to, with FNV-1a: the same name in every build.
 fn identity(unit: &str, options: Options) -> u64 {
-	let mut hasher = DefaultHasher::new();
-	(unit, options.optimize).hash(&mut hasher);
-	hasher.finish()
+	let start = match options.optimize {
+		true => 1469598103934665603,
+		false => 14695981039346656037,
+	};
+	(unit.bytes()).fold(start, |hash, byte| {
+		(hash ^ u64::from(byte)).wrapping_mul(1099511628211)
+	})
 }
 
 /// Compiles the text of a unit to an object. That of an optimized build holds LLVM bitcode with

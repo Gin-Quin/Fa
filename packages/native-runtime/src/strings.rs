@@ -13,7 +13,9 @@ use crate::Global;
 use crate::arrays::Array;
 use crate::memory::size_with_header;
 use crate::output::replace_surrogates;
-use crate::text::{Text, bytes, code_units, fa_text_copy, is_ascii, join, length, units};
+use crate::text::{
+	Text, bytes, code_units, fa_text_copy, is_ascii, join, join_counted, length, units, write,
+};
 use crate::threads::Fresh;
 
 /// The bytes of code points, some of which can be surrogates.
@@ -126,17 +128,26 @@ fn with_cursor<R>(change: impl FnOnce(&Global<Cursor>) -> R) -> R {
 	return CURSOR.with(change);
 }
 
-/// Another string can take the address of one that ends. Stands apart from the releases, since most
-/// of them only count.
-#[inline(never)]
-pub(crate) fn forget_cursor(text: Text) {
-	with_cursor(|cursor| {
-		cursor.with_known(|cursor| {
-			if cursor.text == text {
-				cursor.text = null_mut();
-			}
+/// Another string can take the address of one that ends.
+///
+/// # Safety
+/// `text` is the string of a live slot.
+pub(crate) unsafe fn forget_cursor(text: Text) {
+	/// Stands apart from the releases, since most of them need no more than the question below.
+	#[inline(never)]
+	fn forget(text: Text) {
+		with_cursor(|cursor| {
+			cursor.with_known(|cursor| {
+				if cursor.text == text {
+					cursor.text = null_mut();
+				}
+			});
 		});
-	});
+	}
+	// SAFETY: the caller lends the string.
+	if unsafe { !is_ascii(text) } {
+		forget(text);
+	}
 }
 
 /// The other threads can release the block of any string.
@@ -269,7 +280,7 @@ pub unsafe extern "C" fn fa_text_slice(text: Text, start: usize, end: usize) -> 
 	// SAFETY: the caller lends the string.
 	unsafe {
 		if is_ascii(text) {
-			return join([&bytes(text)[start..end], &[]]);
+			return join_counted([&bytes(text)[start..end], &[]], end - start);
 		}
 		let units = units_from(text, start).take(end - start);
 		join([&encode(code_points(units)), &[]])
@@ -294,8 +305,15 @@ pub unsafe extern "C" fn fa_text_code_unit_at(text: Text, position: usize) -> u3
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_text_code_point_at(text: Text, position: usize) -> Text {
 	// SAFETY: the caller lends the string.
-	let units = unsafe { units_from(text, position) };
-	join([&encode(code_points(units).take(1)), &[]])
+	unsafe {
+		if is_ascii(text) {
+			return fa_text_slice(text, position, position + 1);
+		}
+		join([
+			&encode(code_points(units_from(text, position)).take(1)),
+			&[],
+		])
+	}
 }
 
 /// Whether a string holds no lone surrogate.
@@ -410,11 +428,17 @@ pub unsafe extern "C" fn fa_text_split(
 /// `items` is a live array of strings and `separator` the string of a live slot.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_text_join(items: &Array, separator: Text) -> Text {
-	// SAFETY: the caller lends the strings.
-	let (items, separator) = unsafe { (items.as_slice::<Text>(), bytes(separator)) };
-	// SAFETY: as above.
-	let items: Vec<_> = (items.iter()).map(|&item| unsafe { bytes(item) }).collect();
-	string(&items.join(separator))
+	// SAFETY: the caller lends the strings, and the new one takes the bytes of its parts.
+	unsafe {
+		let items = items.as_slice::<Text>().iter();
+		let texts = items.flat_map(|&item| [separator, item]).skip(1);
+		let parts = texts.clone().map(|text| bytes(text));
+		let size = (parts.clone()).fold(0, |size, part| size_with_header(size, part.len()));
+		if size == texts.map(|text| length(text)).sum() {
+			return write(parts, size, size);
+		}
+		string(&parts.collect::<Vec<_>>().concat())
+	}
 }
 
 #[cfg(test)]

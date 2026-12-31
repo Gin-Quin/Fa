@@ -1,7 +1,7 @@
 //! Byte sequences and the text that they encode in UTF-8.
 
+use alloc::borrow::Cow;
 use alloc::string::String;
-use alloc::vec::Vec;
 use core::ffi::{CStr, c_char};
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
@@ -23,9 +23,11 @@ pub unsafe extern "C" fn fa_encode_utf8(text: Text, target: &mut MaybeUninit<Arr
 }
 
 /// The bytes of a string in UTF-8.
-pub(crate) fn encoded(text: &[u8]) -> Vec<u8> {
-	let mut encoded = text.to_vec();
-	replace_surrogates(&mut encoded);
+pub(crate) fn encoded(text: &[u8]) -> Cow<'_, [u8]> {
+	let mut encoded = Cow::from(text);
+	if text.contains(&0xed) {
+		replace_surrogates(encoded.to_mut());
+	}
 	encoded
 }
 
@@ -89,6 +91,8 @@ pub unsafe extern "C" fn fa_text_from_c(start: *const c_char) -> Text {
 #[cfg(test)]
 mod tests {
 	extern crate std;
+
+	use alloc::vec::Vec;
 
 	use super::*;
 	use crate::memory::fa_release;

@@ -67,25 +67,37 @@ pub(crate) fn join(parts: [&[u8]; 2]) -> Text {
 }
 
 /// The same for parts whose code units are counted. Two halves that meet are still two of them.
-fn join_counted([left, right]: [&[u8]; 2], units: usize) -> Text {
+pub(crate) fn join_counted([left, right]: [&[u8]; 2], units: usize) -> Text {
 	let halves = surrogate_halves(left, right);
 	let joined = halves.map(|(high, low)| encode_pair(high, low));
 	let (left, middle, right) = match &joined {
 		Some(pair) => (&left[..left.len() - 3], &pair[..], &right[3..]),
 		None => (left, &[][..], right),
 	};
-	let length = size_with_header(left.len(), middle.len() + right.len());
-	let block = allocate(block_size(length));
-	let text: NonNull<Header> = block.cast();
-	// SAFETY: the block has room for the header, then for the three parts.
+	let bytes = size_with_header(left.len(), middle.len() + right.len());
+	// SAFETY: these are the bytes of the three parts.
+	unsafe { write([left, middle, right].into_iter(), bytes, units) }
+}
+
+/// A new string holding parts in which no halves meet.
+///
+/// # Safety
+/// The parts have this many bytes together.
+pub(crate) unsafe fn write<'a>(
+	parts: impl Iterator<Item = &'a [u8]>,
+	bytes: usize,
+	units: usize,
+) -> Text {
+	let text: NonNull<Header> = allocate(block_size(bytes)).cast();
+	// SAFETY: the block has room for the header, then for the parts.
 	unsafe {
 		text.write(Header {
 			owners: Owners::one(),
-			bytes: length,
+			bytes,
 			units,
 		});
 		let mut end = text.add(1).cast::<u8>();
-		for part in [left, middle, right] {
+		for part in parts {
 			end.copy_from_nonoverlapping(NonNull::from(part).cast(), part.len());
 			end = end.add(part.len());
 		}
@@ -119,6 +131,9 @@ fn encode_pair(high: u32, low: u32) -> [u8; 4] {
 
 /// Each character of up to three bytes is one code unit. One of four bytes is two.
 pub(crate) fn units(bytes: &[u8]) -> usize {
+	if bytes.is_ascii() {
+		return bytes.len();
+	}
 	(bytes.iter())
 		.map(|&byte| usize::from(byte & 0xc0 != 0x80) + usize::from(byte >= 0xf0))
 		.sum()
@@ -187,12 +202,15 @@ pub unsafe extern "C" fn fa_text_copy(text: Text) -> Text {
 /// `text` is null or the string of a live slot, which is empty afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_text_release(text: Text) {
-	// Another thread can release the block as soon as this one forgets it.
-	if are_running() {
-		forget_cursor(text);
+	if text.is_null() {
+		return;
 	}
 	// SAFETY: the block starts with its owners, and the last one gives it.
 	unsafe {
+		// Another thread can release the block as soon as this one forgets it.
+		if are_running() {
+			forget_cursor(text);
+		}
 		if forget_owner(text) {
 			forget_cursor(text);
 			fa_release(text.cast());

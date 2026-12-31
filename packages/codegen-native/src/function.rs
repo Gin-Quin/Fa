@@ -5,15 +5,17 @@ use std::fmt::Display;
 use std::mem::{replace, take};
 
 use fa_ir::{
-	Assertion, BinaryOperator, Block, Function, FunctionId, Label as LoopLabel, LocalId, ModuleId,
-	Operand, Ownership, Statement, Type, Value,
+	Assertion, BinaryOperator, Block, Function, FunctionId, Kind, Label as LoopLabel, LocalId,
+	ModuleId, Operand, Ownership, Place, Statement, Type, Value,
 };
 
 use crate::calls::Ending;
 use crate::cleanup::Lives;
 use crate::convention::{Convention, Return, passing};
+use crate::copies::Copies;
 use crate::coroutines;
 use crate::foreign;
+use crate::held::{Held, Holdings, arrive};
 use crate::layout::Layout;
 use crate::llvm::{Label, Machine, Word};
 use crate::module::{HIDDEN, Module, SHARED, Writer};
@@ -36,7 +38,12 @@ pub struct Body<'module, 'a> {
 	pub references: HashMap<LocalId, Reference<'a>>,
 	/// The locals that other functions reach as module values.
 	exposed: Vec<(LocalId, ModuleId)>,
+	copies: Copies,
+	/// The locals that the current statement reads for the last time.
+	last_reads: Vec<LocalId>,
 	pub lives: Lives,
+	/// What each local holds at the current statement.
+	pub holdings: Holdings,
 	/// The blocks that hold the current statement, from the body of the function.
 	scopes: Vec<Scope<'a>>,
 }
@@ -47,6 +54,8 @@ struct Scope<'a> {
 	/// What each exit does, in the order of the declarations.
 	endings: Vec<Ending<'a>>,
 	target: Option<Target>,
+	/// What the locals hold after a `break` out of the loop, or after a failure of the block.
+	arrived: Option<Holdings>,
 }
 
 /// Where a statement inside a block can jump.
@@ -86,9 +95,15 @@ pub fn write_version(
 	symbol: impl Display,
 	places: &[(usize, Machine)],
 ) -> Result<()> {
-	let function = module.program.function(id);
-	let convention = Convention::of(function).version(symbol, places);
-	write_body(module, id, convention, SHARED, &function.body.statements)
+	let convention = module.overview.conventions[id.index()].clone();
+	let convention = convention.version(symbol, places);
+	write_body(
+		module,
+		id,
+		convention,
+		SHARED,
+		&module.program.function(id).body.statements,
+	)
 }
 
 /// Writes a function that receives the parameters of a function of the program and runs these
@@ -100,7 +115,8 @@ pub fn write_body<'a>(
 	linkage: &str,
 	statements: &'a [Statement],
 ) -> Result<()> {
-	let function = module.program.function(id);
+	let program = module.program;
+	let function = program.function(id);
 	let mut body = Body {
 		writer: module.writer(),
 		function,
@@ -109,7 +125,10 @@ pub fn write_body<'a>(
 		slots: vec![None; function.locals.len()],
 		references: HashMap::new(),
 		exposed: exposed(&function.body),
+		copies: Copies::of(program, function, statements),
+		last_reads: Vec::new(),
 		lives: Lives::default(),
+		holdings: Holdings::new(function.locals.len()),
 		scopes: vec![Scope::default()],
 	};
 	if body.convention.waits {
@@ -178,6 +197,9 @@ impl<'a> Body<'_, 'a> {
 		if !Layout::of(value_type).managed {
 			return;
 		}
+		if self.is_followed(local) {
+			return self.at_exit(Ending::Local(local));
+		}
 		let release = Ending::Release(value_type, self.address(local));
 		if self.exposed.iter().any(|(owner, _)| *owner == local) {
 			// The detached tasks, which end after every other statement, can read a module value.
@@ -186,6 +208,11 @@ impl<'a> Body<'_, 'a> {
 		} else {
 			self.at_exit(release);
 		}
+	}
+
+	/// Whether `holdings` tell what the local has.
+	pub fn is_followed(&self, local: LocalId) -> bool {
+		self.copies.is_followed(local)
 	}
 
 	/// Adds what each later exit of the current block does.
@@ -216,21 +243,20 @@ impl<'a> Body<'_, 'a> {
 		self.slots[local.index()].clone()
 	}
 
-	fn block(&mut self, block: &Block, scope: Scope<'a>) -> Result<()> {
+	fn block(&mut self, block: &Block, scope: Scope<'a>) -> Result<Scope<'a>> {
 		self.within(scope, |body| body.statements(block))
 	}
 
-	/// Runs `write` in a block, which then releases what it owns.
+	/// Runs `write` in a block, which then releases what it owns. Gives the closed block.
 	fn within(
 		&mut self,
 		scope: Scope<'a>,
 		write: impl FnOnce(&mut Self) -> Result<()>,
-	) -> Result<()> {
+	) -> Result<Scope<'a>> {
 		self.scopes.push(scope);
 		write(self)?;
 		self.leave(self.scopes.len() - 1)?;
-		self.scopes.pop();
-		Ok(())
+		Ok(self.scopes.pop().expect("the block of this call"))
 	}
 
 	fn statements(&mut self, block: &Block) -> Result<()> {
@@ -248,7 +274,19 @@ impl<'a> Body<'_, 'a> {
 		(endings.iter().rev()).try_for_each(|ending| self.end(ending))
 	}
 
+	/// Whether an operand gives its value away: a copy does when nothing reads the local later.
+	pub fn gives(&self, operand: &Operand) -> bool {
+		match operand {
+			Operand::Move(_) => true,
+			Operand::Place(Place { local, path }) => {
+				path.is_empty() && self.last_reads.contains(local)
+			}
+			_ => false,
+		}
+	}
+
 	fn statement(&mut self, statement: &Statement) -> Result<()> {
+		self.last_reads = self.copies.next_last_reads();
 		match statement {
 			Statement::Read(path) => self.read_source(path),
 			Statement::Change(path) => self.change_source(path),
@@ -267,22 +305,8 @@ impl<'a> Body<'_, 'a> {
 						right,
 						..
 					},
-			} if left == place && *self.stored_type(place) == Type::String => {
-				let right = self.read(right, &Type::String)?;
-				let (address, _) = self.designate(place)?;
-				self.writer.call(&runtime::TEXT_APPEND, &[address, right]);
-				Ok(())
-			}
-			Statement::Assign { place, value } => {
-				let value_type = self.stored_type(place);
-				let result = self.writer.temporary(value_type);
-				self.evaluate(value_type, value, &result)?;
-				let (address, _) = self.designate(place)?;
-				self.writer.release(value_type, &address)?;
-				self.writer.move_bytes(value_type, &result, &address)?;
-				self.filled(place);
-				Ok(())
-			}
+			} if left == place && *self.stored_type(place) == Type::String => self.grow(place, right),
+			Statement::Assign { place, value } => self.assign(place, value),
 			Statement::Call(call) => self.call(call, None).map(|_| ()),
 			Statement::If {
 				condition,
@@ -297,6 +321,7 @@ impl<'a> Body<'_, 'a> {
 			Statement::Loop { label, body, .. } => self.repeat(*label, body),
 			Statement::Break(label) => {
 				let (depth, [_, end]) = self.find_loop(*label);
+				self.arrive(depth);
 				self.jump(depth, &end)
 			}
 			Statement::Continue(label) => {
@@ -391,6 +416,11 @@ impl<'a> Body<'_, 'a> {
 			self.slots[local.index()] = Some(self.writer.module.function_value(&code));
 			return Ok(());
 		}
+		if let (true, Some(Value::Use(Operand::Place(place)))) = (self.copies.is_name(local), value)
+		{
+			self.declare_alias(local, place);
+			return self.point(local, place, None);
+		}
 		let slot = self.reserve(local);
 		if let (Ownership::View, Some(Value::Use(operand))) = (declared.ownership, value) {
 			let place = operand.place().expect("a view of a place");
@@ -400,22 +430,59 @@ impl<'a> Body<'_, 'a> {
 			self.at_exit(Ending::ReleaseLent(stored, to, slot));
 			return Ok(());
 		}
-		match value {
-			Some(value) => self.evaluate(&declared.value_type, value, &slot)?,
-			// An assignment releases the previous value: there is none yet.
-			None => {
-				let layout = Layout::of(&declared.value_type);
-				if layout.managed {
-					self.writer.clear(&slot, layout.size);
-				}
+		let is_empty = match value {
+			Some(Value::Closure(id, captures)) => {
+				let function = (self.writer).select(&declared.value_type, Kind::Function, &slot);
+				let is_lent = self.copies.is_lent(local);
+				let is_owned = self.create_closure(*id, captures, &function, is_lent)?;
+				!is_owned && self.copies.is_fixed(local)
 			}
-		}
+			Some(value) => {
+				self.evaluate(&declared.value_type, value, &slot)?;
+				false
+			}
+			None => {
+				// An assignment releases the previous value: there is none yet.
+				self.clear_local(local);
+				true
+			}
+		};
 		self.own(local);
 		self.filled(&local.into());
 		if value.is_none() {
 			self.set_live(local, false);
 		}
+		if is_empty {
+			self.vacate(local);
+		}
 		Ok(())
+	}
+
+	fn assign(&mut self, place: &Place, value: &Value) -> Result<()> {
+		let value_type = self.stored_type(place);
+		if self.is_vacant(place) {
+			// Neither the value nor a failure reads a local without a value.
+			let slot = self.address(place.local);
+			self.evaluate(value_type, value, &slot)?;
+			self.filled(place);
+			return Ok(());
+		}
+		let result = self.writer.temporary(value_type);
+		self.evaluate(value_type, value, &result)?;
+		let (address, _) = self.designate(place)?;
+		if place.path.is_empty() && self.is_followed(place.local) {
+			self.release_local(place.local)?;
+		} else {
+			self.writer.release(value_type, &address)?;
+		}
+		self.writer.move_bytes(value_type, &result, &address)?;
+		self.filled(place);
+		Ok(())
+	}
+
+	/// Whether a place is a local that certainly holds nothing.
+	fn is_vacant(&self, place: &Place) -> bool {
+		place.path.is_empty() && self.holdings.of(place.local) == Held::Nothing
 	}
 
 	fn branch(&mut self, condition: &Operand, then: &Block, otherwise: &Block) -> Result<()> {
@@ -433,12 +500,17 @@ impl<'a> Body<'_, 'a> {
 	) -> Result<()> {
 		let [holds, fails, end] = [(); 3].map(|()| self.writer.label());
 		self.writer.branch(condition, &holds, &fails);
+		let before = self.holdings.clone();
+		let mut after = None;
 		for (label, answer) in [(holds, true), (fails, false)] {
+			self.holdings.clone_from(&before);
 			self.writer.place(&label);
 			self.within(Scope::default(), |body| write(body, answer))?;
+			self.meet(&mut after);
 			self.writer.jump(&end);
 		}
 		self.writer.place(&end);
+		self.holdings = after.unwrap_or(before);
 		Ok(())
 	}
 
@@ -450,9 +522,13 @@ impl<'a> Body<'_, 'a> {
 			next_round: next_round.clone(),
 			end: end.clone(),
 		};
-		self.block(body, Scope::around(target))?;
+		self.holdings.enter_loop(body);
+		let around = self.block(body, Scope::around(target))?;
 		self.writer.jump(&next_round);
 		self.writer.place(&end);
+		if let Some(holdings) = around.arrived {
+			self.holdings = holdings;
+		}
 		Ok(())
 	}
 
@@ -468,6 +544,20 @@ impl<'a> Body<'_, 'a> {
 				_ => None,
 			})
 			.expect("validated label")
+	}
+
+	/// Adds the current path to those that meet at a point, if something reaches it.
+	fn meet(&self, point: &mut Option<Holdings>) {
+		if !self.writer.is_closed() {
+			arrive(point, &self.holdings);
+		}
+	}
+
+	/// Adds the current path to the breaks of the loop at `depth`, or to the failures of its block.
+	fn arrive(&mut self, depth: usize) {
+		if !self.writer.is_closed() {
+			arrive(&mut self.scopes[depth].arrived, &self.holdings);
+		}
 	}
 
 	/// Leaves the blocks from `depth`.
@@ -523,18 +613,22 @@ impl<'a> Body<'_, 'a> {
 			error,
 			start: start.clone(),
 		};
-		self.block(body, Scope::around(target))?;
+		let around = self.block(body, Scope::around(target))?;
+		let mut after = None;
+		self.meet(&mut after);
 		self.writer.jump(&end);
 		self.writer.place(&start);
-		let mut scope = Scope::default();
-		let error_type = &self.function.local(error).value_type;
-		if Layout::of(error_type).managed {
-			let ending = Ending::Release(error_type, self.address(error));
-			scope.endings.push(ending);
+		if let Some(holdings) = around.arrived {
+			self.holdings = holdings;
 		}
 		self.filled(&error.into());
-		self.block(handler, scope)?;
+		self.within(Scope::default(), |body| {
+			body.own(error);
+			body.statements(handler)
+		})?;
+		self.meet(&mut after);
 		self.writer.place(&end);
+		self.holdings = after.unwrap_or_else(|| self.holdings.clone());
 		Ok(())
 	}
 
@@ -542,7 +636,7 @@ impl<'a> Body<'_, 'a> {
 	fn handler(&self) -> Option<(usize, LocalId, &Label)> {
 		(self.scopes.iter().enumerate().rev()).find_map(|(depth, scope)| {
 			match scope.target.as_ref()? {
-				Target::Handler { error, start } => Some((depth, *error, start)),
+				Target::Handler { error, start, .. } => Some((depth, *error, start)),
 				Target::Loop { .. } => None,
 			}
 		})
@@ -578,6 +672,7 @@ impl<'a> Body<'_, 'a> {
 		let convention = replace(&mut self.convention, convention);
 		let errors = replace(&mut self.errors, errors);
 		let lives = take(&mut self.lives);
+		let holdings = self.holdings.clone();
 		let scopes = replace(&mut self.scopes, vec![Scope::default()]);
 		write(self)?;
 		self.leave(0)?;
@@ -586,6 +681,7 @@ impl<'a> Body<'_, 'a> {
 		self.writer.module.add_function(header, &code);
 		self.convention = convention;
 		(self.errors, self.lives, self.scopes) = (errors, lives, scopes);
+		self.holdings = holdings;
 		Ok(())
 	}
 
@@ -594,6 +690,7 @@ impl<'a> Body<'_, 'a> {
 		match self.handler() {
 			Some((depth, _, start)) => {
 				let start = start.clone();
+				self.arrive(depth);
 				self.jump(depth, &start)?;
 			}
 			None => {

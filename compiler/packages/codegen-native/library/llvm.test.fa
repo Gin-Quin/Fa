@@ -1,4 +1,4 @@
-use { Code, quoted } = folder.llvm
+use { Code, pointer, quoted, symbol } = folder.llvm
 
 test "nothing is written after the end of a block" {
 	mutable code = Code {}
@@ -6,14 +6,32 @@ test "nothing is written after the end of a block" {
 	code.jump(end)
 	code.emit("ret void")
 	code.jump(end)
-	assert code.instructions == "\tbr label %.1\n"
-	assert code.ending() == ""
+	assert code.text() == "\tbr label %.1\n"
 	code.place(end)
-	assert code.instructions == "\tbr label %.1\n.1:\n"
-	assert code.ending() == "\tunreachable\n"
+	assert code.text() == "\tbr label %.1\n.1:\n\tunreachable\n"
+}
+
+test "only a doubt keeps what empties a slot" {
+	mutable code = Code {}
+	code.close("ret void")
+	let end = code.text()
+	code = Code {}
+	code.clearSlot(pointer("%known"), 8)
+	code.clearSlot(pointer("%unknown"), 8)
+	code.doubt(pointer("%unknown"))
+	code.close("ret void")
+	assert code.text()
+		== "\tcall void @llvm.memset.p0.i64(ptr %unknown, i8 0, i64 8, i1 false)\n{end}"
 }
 
 test "a name can hold any character" {
 	assert quoted("%", "%0") == "%\"%0\""
 	assert quoted("@", "a\"b\\é") == "@\"a\\22b\\5C\\C3\\A9\""
+}
+
+test "a digest ends a long name" {
+	let long = "a".repeat(101)
+	assert symbol("a") == "@\"a\""
+	assert symbol(long).startsWith("@\"{"a".repeat(50)}..%")
+	assert symbol(long) != symbol(long + "a")
 }

@@ -8,6 +8,7 @@ mod closures;
 mod columnars;
 mod comparison;
 mod convention;
+mod copies;
 mod coroutines;
 mod entry;
 mod floats;
@@ -15,6 +16,7 @@ mod foreign;
 mod function;
 mod growing_arrays;
 mod hashes;
+mod held;
 mod integers;
 mod layout;
 mod llvm;
@@ -43,6 +45,7 @@ use fa_ir::{FunctionId, Ownership, Program, Statement, Type};
 use fa_parallel::in_parallel;
 
 use columnars::whole_objects;
+use convention::Convention;
 use module::Module;
 pub use toolchain::{Failure, Linker, Options};
 pub use unsupported::Unsupported;
@@ -75,6 +78,8 @@ fn files(program: &Program) -> Vec<&str> {
 /// What each unit knows about the whole program.
 struct Overview<'a> {
 	has_threads: bool,
+	/// How to call each function.
+	conventions: Vec<Convention>,
 	whole_objects: HashSet<&'a Type>,
 	/// Each optional type of a parameter that its function changes, without `none`.
 	present: HashMap<&'a Type, Type>,
@@ -84,6 +89,11 @@ impl<'a> Overview<'a> {
 	fn of(program: &'a Program) -> Self {
 		Self {
 			has_threads: has_threads(program),
+			conventions: program
+				.functions
+				.iter()
+				.map(|function| Convention::of(function))
+				.collect(),
 			whole_objects: whole_objects(program).collect(),
 			present: present_types(program).collect(),
 		}

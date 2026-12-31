@@ -1,0 +1,64 @@
+use { Block, LocalId, Operand, Statement, statementInputs } = deps.ir.program.core
+
+-- Which locals own a value where the generator writes: `design/native-code.md`, section 5.
+--
+-- The validator follows the same paths before it accepts a program: nothing reads a local whose
+-- value moved away, and a loop finds again at each round what it needs.
+export namespace = {
+	-- What the paths to a point of the function leave in a local.
+	type Held = Enum {
+		value
+		nothing
+
+		-- Only some of these paths leave a value, or a part of it.
+		unknown
+	}
+
+	-- What each local holds at a point of the function. A local that nothing follows always counts as
+	-- a value.
+	type Holdings = Array<Held>
+
+	-- Adds a path to those that meet at a point. No path reaches it yet when it knows nothing.
+	function joined = (point: Holdings?, path: Holdings): Holdings => {
+		if point is none {
+			return copy path
+		}
+		mutable joined = copy point
+		for held, local in path {
+			if at(joined, local) != held {
+				set(joined, local, Held.unknown)
+			}
+		}
+		joined
+	}
+
+	function set = (holdings: Holdings, local: Integer, held: Held): Void mutates holdings => {
+		assert 0 <= local < holdings.length
+		holdings[local] = held
+	}
+
+	-- Keeps what is true at the start of every round of a loop.
+	function enterLoop = (holdings: Holdings, body: Block): Void mutates holdings =>
+		body.eachStatement((statement) => {
+			if statement is Statement.Assign {
+				change(holdings, statement.place.local, Held.nothing)
+			} else if statement is Statement.Drop {
+				change(holdings, statement.local, Held.value)
+			}
+			for operand in statementInputs(statement) {
+				if operand is Operand.Move {
+					change(holdings, operand.place.local, Held.value)
+				}
+			}
+		})
+}
+
+use { Held, Holdings, set } = held
+use { at } = deps.foundation
+
+-- A round can replace this, where the local still has it.
+function change = (holdings: Holdings, local: LocalId, replaced: Held): Void mutates holdings => {
+	if at(holdings, local) == replaced {
+		set(holdings, local, Held.unknown)
+	}
+}

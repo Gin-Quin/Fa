@@ -112,13 +112,15 @@ impl Environment {
 }
 
 impl<'a> Body<'_, 'a> {
-	/// Writes a function value with the first arguments of the function.
+	/// Writes a function value with the first arguments of the function. `is_lent` tells that the
+	/// block only lends the value to calls. Gives whether something has to release the value.
 	pub fn create_closure(
 		&mut self,
 		id: FunctionId,
 		arguments: &[Operand],
 		target: &Word,
-	) -> Result<()> {
+		is_lent: bool,
+	) -> Result<bool> {
 		let mut places = Vec::with_capacity(arguments.len());
 		for argument in arguments {
 			places.push(match argument {
@@ -132,26 +134,33 @@ impl<'a> Body<'_, 'a> {
 				None => Capture::Value,
 			})
 			.collect();
-		let environment = self.capture(id, arguments, &places, &captures)?;
+		let (environment, is_owned) = self.capture(id, arguments, &places, &captures, is_lent)?;
 		let entry = (self.writer).type_function(TypeFunction::Closure(id, captures))?;
 		self.writer.store_function([&entry, &environment], target);
-		Ok(())
+		Ok(is_owned)
 	}
 
-	/// A new environment, or null when it would hold nothing.
+	/// A new environment, or null when it would hold nothing. Gives whether it counts its owners.
 	fn capture(
 		&mut self,
 		id: FunctionId,
 		arguments: &[Operand],
 		places: &[Option<(Word, &Type)>],
 		captures: &[Capture],
-	) -> Result<Word> {
+		is_lent: bool,
+	) -> Result<(Word, bool)> {
 		if arguments.is_empty() {
-			return Ok(Word::null());
+			return Ok((Word::null(), false));
 		}
 		let function = self.writer.module.program.function(id);
 		let layout = Environment::of(function, captures);
-		let environment = (self.writer).create_environment(layout.size, &layout.values)?;
+		// A function value that borrows a place never reaches the values of the modules.
+		let is_borrowing = places.iter().any(Option::is_some);
+		let is_owned = !(is_lent && is_borrowing) || Layout::of(&layout.values).managed;
+		let environment = match is_owned {
+			true => (self.writer).create_environment(layout.size, &layout.values)?,
+			false => self.writer.frame_environment(layout.size),
+		};
 		for (index, argument) in moves_last(arguments) {
 			let target = (self.writer).offset(&environment, layout.offsets[index]);
 			if let Some((address, _)) = &places[index] {
@@ -161,7 +170,7 @@ impl<'a> Body<'_, 'a> {
 				self.store_operand(argument, value_type, &target)?;
 			}
 		}
-		Ok(environment)
+		Ok((environment, is_owned))
 	}
 
 	/// Lends a callback to a parameter whose type does not declare its errors. Gives the argument,
@@ -178,14 +187,8 @@ impl<'a> Body<'_, 'a> {
 		let errors = signature.errors.as_ref().expect("validated forward");
 		let error = self.error_place(errors);
 
-		// Everything stays in this frame during the call: the copies of the argument count no owner.
-		let environment = Code::temporary(&mut self.writer, "{ i64, ptr, ptr, ptr }", 8);
-		self.writer.store(&Word::new(WORD, -1), &environment);
-		for (offset, part) in [
-			(RELEASE, &Word::null()),
-			(CALLBACK, &callback),
-			(ERROR, &error),
-		] {
+		let environment = self.writer.frame_environment(ERROR + 8 - CAPTURED);
+		for (offset, part) in [(CALLBACK, &callback), (ERROR, &error)] {
 			let place = self.writer.offset(&environment, offset);
 			self.writer.store(part, &place);
 		}
@@ -203,7 +206,7 @@ impl Writer<'_, '_> {
 	/// parameters.
 	pub fn enter_closure(
 		&mut self,
-		symbol: &TypeFunction,
+		symbol: &str,
 		id: FunctionId,
 		captures: &[Capture],
 	) -> Result<String> {
@@ -293,7 +296,7 @@ impl Writer<'_, '_> {
 
 	/// Writes the entry of a forwarded callback, which calls the callback with the place that the
 	/// environment gives for its error. Gives its parameters.
-	pub fn enter_forward(&mut self, symbol: &TypeFunction, signature: &FunctionType) -> String {
+	pub fn enter_forward(&mut self, symbol: &str, signature: &FunctionType) -> String {
 		let entry = Convention::of_value(symbol, signature);
 		let [callback, error] = [CALLBACK, ERROR].map(|offset| {
 			let place = self.offset(&Convention::environment(), offset);
@@ -317,6 +320,16 @@ impl Writer<'_, '_> {
 		let release = self.release_of(Some(values))?;
 		let size = Word::new(WORD, size);
 		Ok(self.compute(&runtime::ENVIRONMENT_CREATE, &[size, release]))
+	}
+
+	/// An environment that stays in the frame. The copies of the function value count no owner, and
+	/// nothing releases what it holds.
+	fn frame_environment(&mut self, size: u64) -> Word {
+		let environment = Code::temporary(self, &format!("{{ i64, ptr, [{size} x i8] }}"), 16);
+		self.store(&Word::new(WORD, -1), &environment);
+		let release = self.offset(&environment, RELEASE);
+		self.store(&Word::null(), &release);
+		environment
 	}
 
 	/// Gives a new cell to a place: an environment that holds one value. Gives the place of this

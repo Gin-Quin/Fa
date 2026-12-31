@@ -30,27 +30,24 @@ define hidden void @"fa.main"() #0 {
 	br i1 %.9, label %.10, label %.11
 .10:
 	%.14 = load ptr, ptr %"longer"
-	call void @llvm.memset.p0.i64(ptr %"longer", i8 0, i64 8, i1 false)
 	store ptr %.14, ptr %".13"
 	%.15 = load ptr, ptr %"kept"
 	call void @fa_text_release(ptr %.15)
 	call void @llvm.memcpy.p0.p0.i64(ptr %"kept", ptr %".13", i64 8, i1 false)
-	%.16 = load ptr, ptr %"longer"
-	call void @fa_text_release(ptr %.16)
 	br label %.3
 .11:
 	br label %.12
 .12:
-	%.17 = load ptr, ptr %"longer"
-	call void @fa_text_release(ptr %.17)
+	%.16 = load ptr, ptr %"longer"
+	call void @fa_text_release(ptr %.16)
 	br label %.4
 .4:
+	%.17 = load ptr, ptr %"kept"
+	call void @"fa.show"(ptr %.17)
 	%.18 = load ptr, ptr %"kept"
-	call void @"fa.show"(ptr %.18)
-	%.19 = load ptr, ptr %"kept"
+	call void @fa_text_release(ptr %.18)
+	%.19 = load ptr, ptr %"text"
 	call void @fa_text_release(ptr %.19)
-	%.20 = load ptr, ptr %"text"
-	call void @fa_text_release(ptr %.20)
 	ret void
 }
 

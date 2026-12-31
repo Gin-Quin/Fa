@@ -50,7 +50,11 @@ use { IntegerRange, named } = root.ranges
 export namespace = {
 	-- The text of a type, with the keys and the tags as the table holds them.
 	function typeText = (types: Types, id: TypeId): String =>
-		describe(types, id, (part) => typeText(types, part), (tag) => tag, (key) => "{key}")
+		typeTextFrom(types, id, (part) => typeText(types, part))
+
+	-- The same text, from those of its parts.
+	function typeTextFrom = (types: Types, id: TypeId, part: (id: TypeId) => String): String =>
+		describe(types, id, part, (tag) => tag, (key) => "{key}")
 
 	function programText = (program: Program): String => {
 		let names = namesOf(program)

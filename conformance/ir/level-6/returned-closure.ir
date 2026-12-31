@@ -1,0 +1,46 @@
+-- A closure can outlive the function that creates it, with the place that it borrows.
+-- prints: 5
+-- prints: 6
+-- prints: 5
+-- prints: 6
+file "returned.fa"
+entry main
+
+function main(): Void {
+	local points: Array<Int53> = array(5, 6)
+	local first: { run: Function<(): Void> } = call built(borrow(points), 0)
+	local second: { run: Function<(): Void> } = call built(borrow(points), 1)
+	call run(borrow(first))
+	call run(borrow(second))
+	local third: { run: Function<(): Void> } = call given(borrow(points), 0)
+	local fourth: { run: Function<(): Void> } = call given(borrow(points), 1)
+	call run(borrow(third))
+	call run(borrow(fourth))
+}
+
+function built(points: Array<Int53>, index: Int53): { run: Function<(): Void> } {
+	local run: Function<(): Void> = closure print(borrow(points), index)
+	local same: Function<(): Void> = run
+	local built: { run: Function<(): Void> } = record(same)
+	return move(built)
+}
+
+function given(points: Array<Int53>, index: Int53): { run: Function<(): Void> } {
+	local run: Function<(): Void> = closure print(borrow(points), index)
+	local given: { run: Function<(): Void> } = call hold(run)
+	return move(given)
+}
+
+function hold(run: Function<(): Void>): { run: Function<(): Void> } {
+	local held: { run: Function<(): Void> } = record(run)
+	return move(held)
+}
+
+function run(held: { run: Function<(): Void> }): Void {
+	local run: Function<(): Void> = held.run
+	call @run()
+}
+
+function print(points: Array<Int53>, index: Int53): Void {
+	call console.log(points[index])
+}

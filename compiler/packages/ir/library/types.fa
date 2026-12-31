@@ -201,6 +201,7 @@ export namespace = {
 	type Held = {
 		task: Boolean = false
 		observer: Boolean = false
+		callable: Boolean = false
 		-- A `state` field.
 		state: Boolean = false
 		-- The tasks and the observers that it can hold at once outside of its cells: none, one, or 2
@@ -362,6 +363,7 @@ export namespace = {
 					task = true
 					handles = 1
 				}
+				TypeKind.Function => Held { callable = true }
 				TypeKind.Array as { item } => several(self.#held(item))
 				TypeKind.Set as { item } => several(self.#held(item))
 				TypeKind.Map as { item } => several(self.#held(item))
@@ -1104,6 +1106,9 @@ export namespace = {
 		-- Whether a value of the type can hold an observer, at any depth.
 		function holdsObserver = (self, id: TypeId): Boolean => self.#held(id).observer
 
+		-- Whether a value of the type can hold a function, at any depth.
+		function holdsFunction = (self, id: TypeId): Boolean => self.#held(id).callable
+
 		-- Whether a value of the type can hold a task or an observer, at any depth.
 		function holdsHandle = (self, id: TypeId): Boolean => {
 			let held = self.#held(id)
@@ -1470,6 +1475,7 @@ function fixedFields = (kind: TypeKind): Array<Field> => {
 function either = (first: Held, second: Held) => Held {
 	task = first.task or second.task
 	observer = first.observer or second.observer
+	callable = first.callable or second.callable
 	state = first.state or second.state
 	handles = Math.max(first.handles, second.handles)
 }

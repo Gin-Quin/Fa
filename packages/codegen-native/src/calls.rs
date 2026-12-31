@@ -17,6 +17,8 @@ use crate::variadic::Gathered;
 /// What stays to do with a value when a call or a block ends, by a success or by a failure.
 #[derive(Clone)]
 pub enum Ending<'a> {
+	/// The value that a local can still have.
+	Local(LocalId),
 	Release(&'a Type, Word),
 	/// The slot holds a value of the first type that was lent as the second one.
 	ReleaseLent(&'a Type, &'a Type, Word),
@@ -281,6 +283,7 @@ impl<'a> Body<'_, 'a> {
 	/// Does what the end of a call or of a block asks for a value.
 	pub fn end(&mut self, ending: &Ending) -> Result<()> {
 		match ending {
+			Ending::Local(local) => self.release_local(*local),
 			Ending::Destroy(local, destructor) => self.destroy_local(*local, *destructor),
 			Ending::DestroyChildren(waiting) => {
 				let waiting = std::slice::from_ref(waiting);
@@ -360,8 +363,7 @@ impl<'a> Body<'_, 'a> {
 	fn receive(&mut self, errors: &Type, place: &Word) -> Result<()> {
 		let (expected, receiver) = self.receiver();
 		if receiver != *place {
-			(self.writer).transfer(Transfer::Move, errors, place, expected, &receiver)?;
-			self.writer.release(errors, place)?;
+			(self.writer).hand_over(errors, place, expected, &receiver)?;
 		}
 		self.fail()
 	}
@@ -414,7 +416,8 @@ impl Writer<'_, '_> {
 				self.release_lent(to, from, slot)
 			}
 			Ending::Gathered(gathered) => self.end_gathered(gathered),
-			Ending::Destroy(..)
+			Ending::Local(_)
+			| Ending::Destroy(..)
 			| Ending::DestroyChildren(_)
 			| Ending::Drain
 			| Ending::LeaveContents(_) => unreachable!("only the end of a block"),

@@ -69,18 +69,23 @@ impl<'a> Module<'a> {
 
 	/// How to call a function of the program, which another unit can contain.
 	pub fn convention(&mut self, function: FunctionId) -> Convention {
-		self.declared(function, Convention::of)
+		self.declared(
+			function,
+			self.overview.conventions[function.index()].clone(),
+		)
 	}
 
 	/// How to call the function that destroys the arguments of another one.
 	pub fn discard_convention(&mut self, function: FunctionId) -> Convention {
-		self.declared(function, Convention::discard)
+		let name = &self.program.function(function).name;
+		self.declared(
+			function,
+			self.overview.conventions[function.index()].discard(name),
+		)
 	}
 
-	fn declared(&mut self, id: FunctionId, of: fn(&Function) -> Convention) -> Convention {
-		let function = self.program.function(id);
-		let convention = of(function);
-		if !self.contains(function) {
+	fn declared(&mut self, id: FunctionId, convention: Convention) -> Convention {
+		if !self.contains(self.program.function(id)) {
 			let declaration = || format!("declare {HIDDEN} {convention}");
 			let symbol = convention.symbol.clone();
 			self.declarations.entry(symbol).or_insert_with(declaration);
@@ -353,7 +358,7 @@ impl<'module, 'a> Writer<'module, 'a> {
 		let address = Word::pointer(&function);
 		// A recursive type calls the function while it is being written.
 		(self.module.type_functions).insert(function.clone(), address.clone());
-		function.write(self.module)?;
+		function.write(self.module, &address.name)?;
 		Ok(address)
 	}
 

@@ -176,6 +176,11 @@ impl Type {
 		self.holds(|ty| matches!(ty, Type::Observer))
 	}
 
+	/// Whether a value of the type can hold a function, at any depth.
+	pub fn holds_function(&self) -> bool {
+		self.holds(|ty| matches!(ty, Type::Function(_)))
+	}
+
 	/// Where the fields of a record or the members of a union are. The copies of the type share them,
 	/// so what is known of one is known of the others as long as the program lives.
 	pub fn address(&self) -> Option<usize> {

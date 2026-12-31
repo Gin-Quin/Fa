@@ -9,7 +9,7 @@ The engine opens with [level 4](tasks/Implement%20language%20level%204.md) and c
 1. **One general form first.** Every value of a type has one layout, and every operation one translation. The representations that save memory or time come [after the engine is complete](compiler-architecture.md#rules-of-the-rebuild), one at a time, behind the same functions.
 2. **LLVM does the optimizing.** The generated code is direct and repetitive. A local is a slot in the frame, and LLVM keeps it in a register.
 3. **The runtime holds what LLVM has no instruction for**: allocation, text, arbitrary precision, output and stops. The generated code holds what depends on the types of the program: layouts, copies, releases, comparisons and printing.
-4. **All zeros means empty.** A slot filled with zeros owns nothing, whatever its type. Releasing it does nothing. This one rule replaces most flags about moved values.
+4. **All zeros means empty.** A slot filled with zeros owns nothing, whatever its type. Releasing it does nothing. This one rule replaces most flags about moved values, and the generator leaves out the zeros that [nothing reads](#copies-and-releases-left-out).
 
 ## 2. From the IR to a program
 
@@ -31,6 +31,8 @@ The target triple gives LLVM the alignments that the [layouts](#3-layouts) rely 
 The generator writes LLVM IR as text and runs the LLVM tools as separate processes. `rustup component add llvm-tools` installs `opt` and `llc` in the version of LLVM that `rustc` uses. A distributed `fa` carries them beside Bun in `libexec`, with `rust-lld` and its folder `gcc-ld`.
 
 The generated text never reaches the user, except with `fa compiler llvm <file.fa>`.
+
+An optimized build first moves the code that leads to a [stop](#6-stops-and-limits) out of each function (`hotcoldsplit`). A small function that checks its arguments then becomes small enough to be inlined. On 2026-12-31, this halved the calls between the functions of the compiler written in Fa, and took away 4 % of its instructions for 3 % more work of `opt` and of the linker.
 
 ## 3. Layouts
 
@@ -108,7 +110,7 @@ An **inline array** has the same header. Its block takes the whole capacity with
 
 A **view** is the temporary header of some items of another array: the address of the first one, their number and a capacity that no array has, 2⁶², which marks it. It owns nothing and is never released. A function borrows it like any array, and an item can be written through it. A slice is a copy of a view.
 
-Generated code finds, copies, moves, releases and compares the items. The runtime moves them as bytes: it opens and closes the room of an item, swaps, reverses and sorts. The sort calls the generated function that gives the order of two items, and it is stable.
+Generated code finds, copies, moves, releases and compares the items. It also adds one at the end of a block that has room, and takes the last one out. The runtime does what moves the other items or changes the block, as bytes: it opens and closes the room of an item, swaps, reverses and sorts. The sort calls the generated function that gives the order of two items, and it is stable.
 
 ### Growing arrays
 
@@ -196,7 +198,7 @@ So a function returns a status when it declares an error type or when one of its
 
 ### Closures
 
-An environment is a block with a number of references, the function that releases it and the captured operands. A capture by `borrow` holds the address of the place, after the captured values. Each function used as a value gets a small entry that reads the environment, then calls the function directly.
+An environment is a block with a number of references, the function that releases it and the captured operands. That of a closure which borrows a place and [only serves the calls of its block](#copies-and-releases-left-out) stands in the frame instead, with a number that no copy counts. A capture by `borrow` holds the address of the place, after the captured values. Each function used as a value gets a small entry that reads the environment, then calls the function directly.
 
 The entry lends a borrowed place as the caller lends an argument, at each call. It reads a scalar when the call starts. This is enough to [see every change](../conformance/ir/level-3/live-read.ir): the checker asks for a `mut` parameter when the place can change during the call, and refuses another argument that reaches a place the call changes (`REF013`). For the same reason a string lent to a call needs no reference of its own. A [`followed`](intermediate-representation.md#22-function) number is given by its address, which an observer reads after the call.
 
@@ -290,14 +292,29 @@ A module value is a global place. The local that the entry [exposes](intermediat
 The [ownership pass](lowering.md#5-ownership) writes every copy, move and destructor call. What is left to the engine is memory.
 
 - **Copy.** A plain read of a stored value and `copy` give an independent value. An unmanaged value is copied bit by bit.
-- **Move.** The bits go to the destination and the source is filled with zeros, whether it is a local, a field or an item. A constructor [reads its other operands first](../conformance/ir/level-3/move-beside-read.ir). An array that changes its item type and a `Rec<n>` that becomes a `Rec<m>` get new blocks, and the source keeps the old ones until its release.
+- **Move.** The bits go to the destination and the source is empty: a field or an item is filled with zeros, and so is a local that a later release can still read. A constructor [reads its other operands first](../conformance/ir/level-3/move-beside-read.ir). An array that changes its item type and a `Rec<n>` that becomes a `Rec<m>` get new blocks, and the source keeps the old ones until its release.
 - **Lend.** A borrowed argument and a view give the address of the value when both sides have the same type. For another type, a temporary shares the blocks of the value: only these two changes need new ones, released when the loan ends. A source gets its node first, so that both share it.
 - **Parameter given another value.** A borrowed parameter that the body [assigns as a whole](../conformance/ir/level-0/parameters-are-copies.ir) starts as a copy that the function owns.
-- **Release.** At each exit of a block, each owned managed local declared so far is released, last first. An assignment releases the previous value after it has computed the new one.
+- **Release.** At each exit of a block, each owned managed local declared so far is released, last first, unless it is [certainly empty](#copies-and-releases-left-out). An assignment releases the previous value after it has computed the new one.
 
 A `mut` parameter of another type receives a temporary too. The owner [takes its contents back](../conformance/ir/level-3/lent-changes.ir) when the call ends, whether it succeeds or fails, and keeps the fields that the parameter does not have. An array takes its items back one by one, because the checker refuses a change of its length through another item type. The [exclusive access](decisions.md#mutating-a-member-through-a-wider-union-parameter-2026-12-12) of the argument makes this temporary invisible.
 
 A [variadic parameter](../conformance/ir/level-3/gathered-items.ir) receives a temporary array. Each place lends its value to one item, and each item of a `spread` collection lends its own. The [free slots of a pool](../conformance/level-7/pools/variadic-arguments.fa) lend nothing. When the call ends, the places of a `mut` parameter take their items back, then the block of the array is released. The number of items cannot change in between: the checker refuses it (`EFF016`). No observer looks at the places in between: the lowering [refuses it](lowering.md#loans-of-tasks-and-observers).
+
+### Copies and releases left out
+
+The IR says what each value is, not what it costs: an ordinary value is a copy for each owner. The generator knows two things more about the locals of a function, and LLVM could prove neither of them through the calls of the runtime.
+
+[`held.rs`](../packages/codegen-native/src/held.rs) follows what each local holds where the generator writes: a value, nothing, or unknown when only some paths leave a value. A local without a value yet, or whose value moved away whole, needs no release before its next value nor at an exit, and this next value is written straight into it. Its zeros are written only when a release reads them on another path.
+
+[`copies.rs`](../packages/codegen-native/src/copies.rs) reads the whole function before the first instruction:
+
+- **The last read moves.** A copy of a whole local that no later statement names takes its value. Each path has its own last read. A round of a loop keeps what the next one reads, and a `do` block what its handler reads. A reference to a part of a local counts as this local.
+- **A name instead of a copy.** `let origin = side.origin` designates the place when nothing changes `side` nor `origin` as long as `origin` exists. A lent parameter never changes, because the checker refuses an argument that the call changes (`REF013`). A part of a text or of an array, and the contents of a cell, are copied as before. So is everything that an async function receives.
+- **A text that grows.** `line + end` adds to the block of `line` when this is its last read, as [`line += end`](#text) does.
+- **An environment in the frame.** A closure that borrows a place and that the block only lends to calls [has its environment in the frame](#closures). The types say whether a callee can keep it: in its result, or in another value that it receives. An element of the interface [does](../conformance/ir/level-6/returned-closure.ir), and it can outlive the function that creates the closure. Such a closure, like one that captures nothing, owns nothing and is not released.
+
+A local that a closure, a task or an observer can reach later than the text shows keeps the plain rules. On 2026-12-31, these rules took away, when the compiler written in Fa checks a file, a third of its instructions, more than half of its copies and releases of big integers, and six releases of arrays out of seven.
 
 ### Destructors
 
@@ -328,7 +345,7 @@ The caller adds an offset to the address of its own value.
 
 ### Type functions
 
-Copy, move, release, equality, order, hash and printing depend on the type. The generator writes one internal function per operation and type the first time it needs it. They all walk a type the same way: fields of a record, active alternative of a union, items of a collection. A copy, a move and a loan take two types, that of the source and that of the destination, so they also convert. An equality takes the types of its two sides and tests each pair of alternatives that can be equal. The equality of keys is a function apart, where NaN equals itself.
+Copy, move, release, equality, order, hash and printing depend on the type. The generator writes one internal function per operation and type the first time it needs it. Its symbol is the text of the types, whose end becomes a digest when it is long: every call repeats the symbol, and whole texts were 97 % of the 3.4 GB of LLVM text of the compiler written in Fa. The generator in Fa keeps the text of each type beside its layout, made from those of its parts, because every unit names the same types again. They all walk a type the same way: fields of a record, active alternative of a union, items of a collection. A copy, a move and a loan take two types, that of the source and that of the destination, so they also convert. An equality takes the types of its two sides and tests each pair of alternatives that can be equal. The equality of keys is a function apart, where NaN equals itself.
 
 ### Recursive values
 
@@ -372,7 +389,7 @@ In tests a second build of the runtime counts the live blocks and overwrites wha
 A unit holds the functions of one file. Each one gives an object, generated [without reading the body of a function of another file](../packages/codegen-native/tests/corpus.rs):
 
 - **A function** has the same symbol in every unit, from its name in the IR, which is unique in the program. A unit declares the functions of the others from their signatures: the modes and the types of the parameters give the whole calling convention.
-- **A type function and a module value** stand in each unit that needs them. The symbol of a type function comes from the text of its types, and the linker keeps one of each.
+- **A type function and a module value** stand in each unit that needs them. The symbol of a type function comes from the text of its types, and the linker keeps one of each. To write each function in a single unit was measured on 2026-12-31: `opt` works 77 s less on the compiler written in Fa, but the linker 102 s more, because it copies the small ones back into each unit.
 - **The function that the runtime calls** stands in the unit of the entry.
 
 A development build generates and compiles its units at the same time, each one in a single task so that their texts never stand together in memory, and links them. An optimized build has the same units and the same text. It uses the [ThinLTO](https://clang.llvm.org/docs/ThinLTO.html) of LLVM:
@@ -407,7 +424,7 @@ Decided by the lead on 2026-12-25, when the owner opened level 4 and confirmed L
 - **The digits of `num-bigint` in blocks of the program.** The block of a Rust `BigInt` cannot be a constant of the program. Each operation reads its operands from their blocks and writes a new one. The library adds 65 KB to a program that uses a `BigInt` and nothing to the others.
 - **Small big integers without a block.** Decided on 2026-12-31. The compiler written in Fa keeps the ranges of its integers in `BigInt`s, and copied 10 million of them to check 49 lines. In their words, they spare 14 % of the instructions of this check.
 - **A short function before some calls, not the runtime in LLVM bitcode.** Decided on 2026-12-31. The linker can copy any small function of a runtime in bitcode, which spares 10 % of the instructions of the same check. But each unit optimizes what it copies, so the link of the compiler takes 40 % more processor time, and `fa` would hold a third archive of 11 MB. The short functions spare about 6 %, and the link takes the same time.
-- **Zero as the empty value.** The alternative is one liveness flag per local and per movable field. LLVM removes the writes of zeros it can prove useless.
+- **Zero as the empty value.** The alternative is one liveness flag per local and per movable field. Writing every zero and leaving LLVM to remove them was the first choice, but it cannot see through a loop of releases: the generator now leaves out [those that nothing reads](#copies-and-releases-left-out).
 - **A status that is an address.** A Boolean says that a call failed but not whose failure crosses it. Unwinding through the C library would need tables for every function and a second path for cleanups.
 - **One width for float operations.** Each one computes in `double` and rounds once for a `Float32` destination, as the IR [defines it](intermediate-representation.md#25-values). LLVM takes the 32-bit instructions that give the same bits. A power goes through the runtime, because LLVM would replace a square by a product whose last bit can differ.
 - **Coroutines of LLVM, not a state machine of the generator.** Decided on 2026-12-27, as the next two. LLVM knows which locals live across a wait and keeps the others in registers. Its frame is private: the runtime only relies on the addresses of the two functions and of the caller at its start, as the libraries of C++ do. The cost is one allocation for each call of an async function.

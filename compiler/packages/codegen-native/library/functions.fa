@@ -9,13 +9,15 @@ use {
 	Operand
 	operandPlace
 	Outside
+	Place
 	placeOf
 	Program
 	Statement
 	Value
 } = deps.ir.program.core
-use { booleanType, Ownership, stringType, TypeId } = deps.ir.types
+use { booleanType, Kind, Ownership, stringType, TypeId } = deps.ir.types
 use { Lives } = folder.cleanup
+use { createClosure } = folder.closures
 use { Side } = folder.comparison
 use {
 	Convention
@@ -28,13 +30,23 @@ use {
 	resultSlot
 	versionOf
 } = folder.convention
+use { Copies, copiesOf } = folder.copies
+use { enterLoop, Held, Holdings, joined } = folder.held
 use { Label, Machine, nullPointer, Word } = folder.llvm
 use { hidden, Module, shared } = folder.module
 use { designate, locate, read, storeOperand, take } = folder.places
 use { Context, printLiteral } = folder.printing
 use { Reference } = folder.references
-use { release, releaseLent, Transfer, transfer, TypeFunction, typeFunction } = folder.typeFunctions
-use { evaluate, printOperand } = folder.values
+use {
+	release
+	releaseLent
+	select
+	Transfer
+	transfer
+	TypeFunction
+	typeFunction
+} = folder.typeFunctions
+use { evaluate, grow, printOperand } = folder.values
 use { Gathered } = folder.variadic
 
 -- One function of the program: its frame, its blocks and what each exit releases.
@@ -54,7 +66,14 @@ export namespace = {
 
 		-- The locals that other functions reach as module values.
 		exposed: Map<LocalId, ModuleId>
+		copies: Copies
+
+		-- The locals that the current statement reads for the last time.
+		lastReads: Array<LocalId> = []
 		lives: Lives = {}
+
+		-- What each local holds at the current statement.
+		holdings: Holdings
 
 		-- The blocks that hold the current statement, from the body of the function.
 		scopes: Array<Scope>
@@ -80,6 +99,9 @@ export namespace = {
 		-- What each exit does, in the order of the declarations.
 		endings: Array<Ending> = []
 		target: Target? = none
+
+		-- What the locals hold after a `break` out of the loop, or after a failure of the block.
+		arrived: Holdings? = none
 	}
 
 	-- Where a statement inside a block can jump.
@@ -92,6 +114,8 @@ export namespace = {
 
 	-- What stays to do with a value when a call or a block ends, by a success or by a failure.
 	type Ending = Union {
+		-- The value that a local can still have.
+		Local = { local: LocalId }
 		Release = { valueType: TypeId, address: Word }
 
 		-- The slot holds a value of the first type that was lent as the second one.
@@ -198,6 +222,8 @@ export namespace = {
 			errors = written.errors
 			slots = written.locals.map((_local): Word? => none)
 			exposed = exposedLocals(written.body)
+			copies = copiesOf(program, module.types, module.table, written, count)
+			holdings = written.locals.map((_local) => Held.value)
 			scopes = [{}]
 		}
 		if convention.waits {
@@ -232,7 +258,15 @@ export namespace = {
 		body.scopes[-1].endings.push(copy ending)
 	}
 
-	-- Starts a block. `closeScope` releases what it owns.
+	-- Whether an operand gives its value away: a copy does when nothing reads the local later.
+	function gives = (body: Body, operand: Operand): Boolean => when operand is {
+		Operand.Move => true
+		Operand.Place as { place } =>
+			place.path.length == 0 and body.lastReads.includes(place.local)
+		else => false
+	}
+
+	-- Starts a block. `closeScope` releases what it owns, and gives the closed block.
 	function openScope = (body: Body, target: Target?): Void mutates body.scopes =>
 		body.scopes.push({ target })
 
@@ -240,9 +274,11 @@ export namespace = {
 		program: Program
 		module: Module
 		body: Body
-	): Void mutates module, body => {
+	): Scope mutates module, body => {
 		leave(program, module, body, body.scopes.length - 1)
-		body.scopes.pop()
+		let closed = body.scopes.pop()
+		assert closed is not none
+		closed
 	}
 
 	-- Releases what the blocks from `depth` own, without closing them: another path stays inside.
@@ -278,6 +314,7 @@ export namespace = {
 		ending: Ending
 	): Void mutates module, body => {
 		when ending is {
+			Ending.Local as { local } => folder.cleanup.releaseLocal(program, module, body, local)
 			Ending.Destroy as { local, destructor } =>
 				folder.cleanup.destroyLocal(program, module, body, local, destructor)
 			Ending.DestroyChildren as { waiting } =>
@@ -335,17 +372,21 @@ export namespace = {
 		let fails = module.code.label()
 		let end = module.code.label()
 		module.code.branch(condition, holds, fails)
-		module.code.place(holds)
-		openScope(body, none)
-		write(module, body, true)
-		closeScope(program, module, body)
-		module.code.jump(end)
-		module.code.place(fails)
-		openScope(body, none)
-		write(module, body, false)
-		closeScope(program, module, body)
-		module.code.jump(end)
+		let before = copy body.holdings
+		mutable after: Holdings? = none
+		for isHeld in [true, false] {
+			body.holdings = copy before
+			module.code.place(if isHeld { holds } else { fails })
+			openScope(body, none)
+			write(module, body, isHeld)
+			closeScope(program, module, body)
+			if not module.code.isClosed {
+				after = joined(after, body.holdings)
+			}
+			module.code.jump(end)
+		}
 		module.code.place(end)
+		body.holdings = after ?? before
 	}
 
 	function repeat = (
@@ -358,11 +399,15 @@ export namespace = {
 		let nextRound = module.code.label()
 		let end = module.code.label()
 		module.code.place(nextRound)
+		enterLoop(body.holdings, block)
 		openScope(body, Target.Loop { label, nextRound, end })
 		writeStatements(program, module, body, block)
-		closeScope(program, module, body)
+		let { arrived } = closeScope(program, module, body)
 		module.code.jump(nextRound)
 		module.code.place(end)
+		if arrived is not none {
+			body.holdings = arrived
+		}
 	}
 
 	-- Returns the status of the call.
@@ -402,7 +447,10 @@ export namespace = {
 		if handler is none {
 			leave(program, module, body, 0)
 			giveStatus(module, body, errorSlot)
-		} else { jump(program, module, body, handler.depth, handler.start) }
+		} else {
+			arrive(module, body, handler.depth)
+			jump(program, module, body, handler.depth, handler.start)
+		}
 	}
 }
 
@@ -439,6 +487,14 @@ function handlerOf = (body: Body): Handler? => {
 
 -- The body of a loop: its depth, and the starts of its next round and of what follows it.
 type LoopPlace = { depth: Integer, nextRound: Label, end: Label }
+
+-- Adds the current path to those that leave for the target of the block at `depth`.
+function arrive = (module: Module, body: Body, depth: Integer): Void mutates body.scopes => {
+	if not module.code.isClosed {
+		assert 0 <= depth < body.scopes.length
+		body.scopes[depth].arrived = joined(body.scopes[depth].arrived, body.holdings)
+	}
+}
 
 function findLoop = (body: Body, label: LoopLabel): LoopPlace => {
 	mutable found: LoopPlace? = none
@@ -502,6 +558,10 @@ function own = (
 	if not module.table.layout(valueType).isManaged {
 		return
 	}
+	if body.copies.isFollowed(local) {
+		atExit(body, Ending.Local { local })
+		return
+	}
 	let release = Ending.Release { valueType, address = body.address(local) }
 	if body.exposed.includes(local) {
 		-- The detached tasks, which end after every other statement, can read a module value.
@@ -543,6 +603,7 @@ function writeStatement = (
 	body: Body
 	statement: Statement
 ): Void mutates module, body => {
+	body.lastReads = body.copies.nextLastReads()
 	when statement is {
 		Statement.Read as { path } => folder.observers.readSource(program, module, body, path)
 		Statement.Change as { path } => folder.observers.changeSource(program, module, body, path)
@@ -557,18 +618,10 @@ function writeStatement = (
 				and value.left is Operand.Place
 				and value.left.place == place
 				and folder.references.storedType(program, module, body, place) == stringType {
-				let right = read(program, module, body, value.right, stringType)
-				let { address } = designate(program, module, body, place)
-				module.call(folder.runtime.textAppend, [address, right])
+				grow(program, module, body, place, value.right)
 				return
 			}
-			let valueType = folder.references.storedType(program, module, body, place)
-			let result = module.temporary(valueType)
-			evaluate(program, module, body, valueType, value, result)
-			let { address } = designate(program, module, body, place)
-			release(program, module, valueType, address)
-			folder.columnars.moveBytes(program, module, valueType, result, address)
-			folder.cleanup.filled(module, body, place)
+			assign(program, module, body, place, value)
 		}
 		Statement.Call as call => {
 			folder.calls.call(program, module, body, call, none)
@@ -589,6 +642,7 @@ function writeStatement = (
 			}
 		Statement.Break as { label } => {
 			let { depth, end } = findLoop(body, label)
+			arrive(module, body, depth)
 			jump(program, module, body, depth, end)
 		}
 		Statement.Continue as { label } => {
@@ -673,6 +727,12 @@ function declare = (
 		body.setAddress(local, module.functionValue(code))
 		return
 	}
+	if value is Value.Use and value.operand is Operand.Place and body.copies.isName(local) {
+		let { place } = value.operand
+		folder.references.declareAlias(program, module, body, local, place)
+		folder.references.point(program, module, body, local, place, none)
+		return
+	}
 	let slot = reserve(program, module, body, local)
 	if ownership == Ownership.view and value is Value.Use {
 		let place = operandPlace(value.operand)
@@ -682,20 +742,50 @@ function declare = (
 		atExit(body, Ending.ReleaseLent { from = stored, to = valueType, address = slot })
 		return
 	}
-	if value is not none {
-		evaluate(program, module, body, valueType, value, slot)
-	} else {
+	mutable isEmpty = value is none
+	if value is none {
 		-- An assignment releases the previous value: there is none yet.
-		let layout = module.table.layout(valueType)
-		if layout.isManaged {
-			module.code.clear(slot, layout.size)
-		}
-	}
+		folder.cleanup.clearLocal(program, module, body, local)
+	} else if value is Value.Closure {
+		let { functionId, captures } = value
+		let place = select(module, valueType, Kind.Function, slot)
+		let isLent = body.copies.isLent(local)
+		let isOwned = createClosure(program, module, body, functionId, captures, place, isLent)
+		isEmpty = not isOwned and body.copies.isFixed(local)
+	} else { evaluate(program, module, body, valueType, value, slot) }
 	own(program, module, body, local)
 	folder.cleanup.filled(module, body, placeOf(local))
 	if value is none {
 		folder.cleanup.setLive(module, body, local, false)
 	}
+	if isEmpty {
+		folder.cleanup.vacate(body, local)
+	}
+}
+
+function assign = (
+	program: Program
+	module: Module
+	body: Body
+	place: Place
+	value: Value
+): Void mutates module, body => {
+	let valueType = folder.references.storedType(program, module, body, place)
+	let isWhole = place.path.length == 0
+	if isWhole and deps.foundation.at(body.holdings, place.local) == Held.nothing {
+		-- Neither the value nor a failure reads a local without a value.
+		evaluate(program, module, body, valueType, value, body.address(place.local))
+		folder.cleanup.filled(module, body, place)
+		return
+	}
+	let result = module.temporary(valueType)
+	evaluate(program, module, body, valueType, value, result)
+	let { address } = designate(program, module, body, place)
+	if isWhole and body.copies.isFollowed(place.local) {
+		folder.cleanup.releaseLocal(program, module, body, place.local)
+	} else { release(program, module, valueType, address) }
+	folder.columnars.moveBytes(program, module, valueType, result, address)
+	folder.cleanup.filled(module, body, place)
 }
 
 -- Leaves the blocks from `depth`.
@@ -743,18 +833,28 @@ function catchErrors = (
 	reserve(program, module, body, error)
 	openScope(body, Target.Handler { error, start })
 	writeStatements(program, module, body, protected)
-	closeScope(program, module, body)
+	let { arrived } = closeScope(program, module, body)
+	mutable after: Holdings? = none
+	if not module.code.isClosed {
+		after = joined(after, body.holdings)
+	}
 	module.code.jump(end)
 	module.code.place(start)
+	if arrived is not none {
+		body.holdings = arrived
+	}
 	folder.cleanup.filled(module, body, placeOf(error))
 	openScope(body, none)
-	let { valueType } = program.functionAt(body.functionId).local(error)
-	if module.table.layout(valueType).isManaged {
-		atExit(body, Ending.Release { valueType, address = body.address(error) })
-	}
+	own(program, module, body, error)
 	writeStatements(program, module, body, handler)
 	closeScope(program, module, body)
+	if not module.code.isClosed {
+		after = joined(after, body.holdings)
+	}
 	module.code.place(end)
+	if after is not none {
+		body.holdings = after
+	}
 }
 
 -- The locals that an entry exposes, all at its outer level.

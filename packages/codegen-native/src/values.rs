@@ -1,7 +1,8 @@
 //! The operations of the IR: the right side of a declaration or of an assignment.
 
 use fa_ir::{
-	BinaryOperator, Callee, Integer, Kind, Operand, Overflow, TaskType, Type, UnaryOperator, Value,
+	BinaryOperator, Callee, Integer, Kind, Operand, Overflow, Place, TaskType, Type, UnaryOperator,
+	Value,
 };
 use fa_operations::integers::Operator;
 
@@ -76,7 +77,8 @@ impl Body<'_, '_> {
 			Value::SourceAmong(places) => self.source_among(places, to, target),
 			Value::Closure(id, captures) => {
 				let function = self.writer.select(to, Kind::Function, target);
-				self.create_closure(*id, captures, &function)
+				self.create_closure(*id, captures, &function, false)?;
+				Ok(())
 			}
 			Value::Select(selected) => self.select(selected.as_deref(), to, target),
 			Value::Module(id) => {
@@ -195,8 +197,7 @@ impl Body<'_, '_> {
 		}
 		let value = self.writer.temporary(from);
 		write(self, &value)?;
-		(self.writer).transfer(Transfer::Move, from, &value, to, target)?;
-		self.writer.release(from, &value)
+		self.writer.hand_over(from, &value, to, target)
 	}
 
 	/// The result of an operation on scalars, with its own type.
@@ -271,6 +272,14 @@ impl Body<'_, '_> {
 		}
 	}
 
+	/// Adds a string at the end of the one in a place.
+	pub fn grow(&mut self, place: &Place, added: &Operand) -> Result<()> {
+		let added = self.read(added, &Type::String)?;
+		let (address, _) = self.designate(place)?;
+		(self.writer).call(&runtime::TEXT_APPEND, &[address, added]);
+		Ok(())
+	}
+
 	fn binary(
 		&mut self,
 		to: &Type,
@@ -281,6 +290,11 @@ impl Body<'_, '_> {
 	) -> Result<(Word, Type)> {
 		use BinaryOperator::*;
 		match operator {
+			// The string that nothing reads later grows in its own block.
+			Concatenate if self.gives(left) && self.operand_type(left) == Type::String => {
+				self.grow(left.place().expect("a given value"), right)?;
+				Ok((self.take(left, &Type::String)?, Type::String))
+			}
 			Concatenate => {
 				let sides = [
 					self.read(left, &Type::String)?,

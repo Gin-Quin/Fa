@@ -1,0 +1,712 @@
+use {
+	BinaryOperator
+	Block
+	Builtin
+	Callee
+	calleeParameter
+	calleeResult
+	Function
+	FunctionId
+	Label
+	LocalId
+	Operand
+	operandPlace
+	PathStep
+	Place
+	placeOf
+	Program
+	signature
+	SourcePath
+	SourceStep
+	Statement
+	statementCall
+	statementCallee
+	statementInputs
+	statementStart
+	Value
+} = deps.ir.program.core
+use { declared } = deps.ir.program.locals
+use { Ownership, TypeId, TypeKind, Types } = deps.ir.types
+use { LayoutTable } = folder.layout
+
+-- The copies that a function can do without: `design/native-code.md`, section 5.
+--
+-- The IR copies an ordinary value for each new owner. Often the previous one ends without another
+-- read: its last read gives the value itself. And a local that takes a part of a value that
+-- nothing changes only names this part.
+export namespace = {
+	-- What the generator asks about the locals of a function.
+	type Copies = {
+		usages: Array<Usage>
+
+		-- The locals that each statement reads for the last time, from the last statement to the
+		-- first.
+		lastReads: Array<Array<LocalId>>
+
+		function isFollowed = (self, local: LocalId): Boolean => at(self.usages, local).isFollowed
+
+		-- Whether the declaration of a local names the place of its value.
+		function isName = (self, local: LocalId): Boolean => at(self.usages, local).isName
+
+		-- Whether nothing changes the value of a local.
+		function isFixed = (self, local: LocalId): Boolean => at(self.usages, local).isFixed
+
+		-- Whether calls only borrow the value of a local.
+		function isLent = (self, local: LocalId): Boolean => {
+			use usage = at(self.usages, local)
+			usage.isFixed and usage.isMovable and not usage.isKept
+		}
+
+		-- The locals that the next statement reads for the last time. The generator writes the
+		-- statements in the order of the text.
+		function nextLastReads = (self): Array<LocalId> mutates self.lastReads => {
+			let next = self.lastReads.pop()
+			assert next is not none
+			next
+		}
+	}
+
+	-- What the statements of a function do with one of its locals.
+	type Usage = {
+		-- They alone give the local a value and take it back.
+		isFollowed: Boolean
+
+		-- The value stays the same as long as the local exists.
+		isFixed: Boolean
+
+		-- Nothing reads the value after the last statement that names the local.
+		isMovable: Boolean
+
+		-- Another value can keep a copy of this one, which is a function.
+		isKept: Boolean = false
+
+		-- The local only names a place, whose value stays the same as long as the local exists.
+		isName: Boolean = false
+
+		-- The local that holds the place that this one designates.
+		owner: LocalId? = none
+	}
+
+	-- `count` is the number of statements of the function that the generator writes.
+	function copiesOf = (
+		program: Program
+		types: Types
+		table: LayoutTable
+		owner: Function
+		count: Integer
+	): Copies => {
+		mutable usages = owner.locals.map((local, index) => {
+			let isOwned = local.ownership == Ownership.owned
+
+			-- Another task can change what a parameter designates while the function waits.
+			let isLent = index < owner.parameterCount and owner.isAsync
+			Usage {
+				isFollowed = isOwned
+				isFixed = isOwned or local.ownership == Ownership.borrowed and not isLent
+				isMovable = isOwned
+					and not local.isStatic
+					and table.layout(local.valueType).isManaged
+			}
+		})
+		owner.body.eachStatement((statement) => {
+			follow(usages, owner, statement)
+			followInputs(usages, program, types, owner, statement)
+		})
+		owner.body.eachStatement((statement) => name(usages, types, owner, statement))
+		let nothing = usages.map((_usage) => false)
+		mutable reads = Reads { usages, kept = { flags = nothing } }
+		mutable later = copy reads.kept
+		walk(reads, owner.body.statements, count, later)
+		Copies { usages = reads.usages, lastReads = reads.lastReads }
+	}
+}
+
+use { Usage } = copies
+use { at } = deps.foundation
+
+function change = (usage: Usage): Void mutates usage => {
+	usage.isFixed = false
+}
+
+-- A closure, a task or an observer can read the value after the last statement that names it.
+function outlast = (usage: Usage): Void mutates usage => {
+	usage.isMovable = false
+}
+
+function keep = (usage: Usage): Void mutates usage => {
+	usage.isKept = true
+}
+
+function expose = (usage: Usage): Void mutates usage => {
+	change(usage)
+	outlast(usage)
+}
+
+-- Remembers what happens to a place, for each local that names it.
+function mark = (
+	usages: Array<Usage>
+	place: Place
+	event: (usage: Usage) => Void mutates usage
+): Void mutates usages => {
+	mutable next: LocalId? = place.local
+	while next is not none {
+		use usage = at(usages, next)
+		event(usage)
+		next = usage.owner
+	}
+}
+
+function follow = (
+	usages: Array<Usage>
+	owner: Function
+	statement: Statement
+): Void mutates usages => {
+	when statement is {
+		Statement.Expose as { local } => {
+			use usage = at(usages, local)
+			usage.isFollowed = false
+			mark(usages, placeOf(local), expose)
+		}
+		Statement.Defer | Statement.Drop => mark(usages, placeOf(statement.local), expose)
+		Statement.Finalize | Statement.DeferChild => mark(usages, statement.place, expose)
+		Statement.Read | Statement.Change => mark(usages, statement.path.source, expose)
+		Statement.Assign as { place } => mark(usages, place, change)
+		Statement.Borrow as { local, place } => designate(usages, local, place)
+		Statement.Resolve as { local, owner as place } => select(usages, local, place)
+		Statement.Reborrow as { local, place } => select(usages, local, place)
+		Statement.ClearReference as { local } => {
+			use usage = at(usages, local)
+			change(usage)
+		}
+		else => {}
+	}
+	when statement is {
+		Statement.Declare as { local, value } => {
+			if value is Value.Use
+				and value.operand is Operand.Place
+				and owner.local(local).ownership == Ownership.view {
+				designate(usages, local, value.operand.place)
+			}
+			if value is not none {
+				followSources(usages, value)
+			}
+		}
+		Statement.Assign as { value } => followSources(usages, value)
+		else => {}
+	}
+}
+
+-- Such a reference can designate several places, one after the other.
+function select = (usages: Array<Usage>, reference: LocalId, place: Place): Void mutates usages => {
+	mark(usages, place, expose)
+	designate(usages, reference, place)
+	use usage = at(usages, reference)
+	change(usage)
+}
+
+function followSources = (usages: Array<Usage>, value: Value): Void mutates usages => {
+	if value is Value.Source and value.path is not none {
+		mark(usages, value.path.source, expose)
+	}
+	if value is Value.SourceAmong {
+		for place in value.places {
+			mark(usages, place, expose)
+		}
+	}
+}
+
+-- A reference keeps its first owner: nothing moves out of the places that it selects later.
+function designate = (
+	usages: Array<Usage>
+	reference: LocalId
+	place: Place
+): Void mutates usages => {
+	use usage = at(usages, reference)
+	if usage.owner is none {
+		usage.owner = place.local
+	}
+}
+
+-- Follows the values that a statement gives to a call, to a closure or to a task.
+function followInputs = (
+	usages: Array<Usage>
+	program: Program
+	types: Types
+	owner: Function
+	statement: Statement
+): Void mutates usages => {
+	let closure = closureOf(statement)
+	let callee: Callee? = if closure is none { statementCallee(statement) } else {
+		Callee.Function { functionId = closure }
+	}
+	let isLater = closure is not none or statementStart(statement) is not none
+	let isArrayChange = statementCall(statement)?.arrayChange() is not none
+
+	-- What happens to the new local tells whether something keeps its value.
+	let isLocal = statement is Statement.Declare and statement.value is Value.Use
+	for input, position in statementInputs(statement) {
+		let { isChanged, isFollowed } = receptionOf(program, owner, callee, isArrayChange, position)
+		let isLent = input is Operand.Borrow
+		let isTaken = input is Operand.Move or input is Operand.Forward
+		for place in places(input) {
+			if not isLocal
+				and isFunction(types, owner, place)
+				and (isLater or callee is none or keeps(program, types, owner, callee)) {
+				mark(usages, place, keep)
+			}
+			if isChanged or isTaken {
+				mark(usages, place, change)
+			}
+			if isFollowed or isLater and isLent {
+				mark(usages, place, outlast)
+			}
+
+			-- It can give a value back to the place whenever it runs.
+			if isChanged and isLater and isLent {
+				mark(usages, place, (usage) => {
+					usage.isFollowed = false
+				})
+			}
+		}
+	}
+}
+
+function closureOf = (statement: Statement): FunctionId? => when statement is {
+	Statement.Declare as { value } => if value is Value.Closure { value.functionId } else { none }
+	Statement.Assign as { value } => if value is Value.Closure { value.functionId } else { none }
+	else => none
+}
+
+-- Whether a callee changes an input, and whether an observer can look at the place of this input
+-- after the call.
+type Reception = { isChanged: Boolean = false, isFollowed: Boolean = false }
+
+function receptionOf = (
+	program: Program
+	owner: Function
+	callee: Callee?
+	isArrayChange: Boolean
+	position: Integer
+): Reception => {
+	if callee is none {
+		return {}
+	}
+	if callee is Callee.Builtin {
+		let { builtin } = callee
+		if builtin is Builtin.consoleLog or builtin is Builtin.consoleError {
+			return {}
+		}
+		let isChanged = not isArrayChange or position == 0
+		return { isChanged, isFollowed = not isArrayChange }
+	}
+	let parameter = calleeParameter(program, owner, callee, position)
+	assert parameter is not none
+	{ isChanged = parameter.ownership == Ownership.mutated, isFollowed = parameter.isFollowed }
+}
+
+-- Whether the callee can keep a function that it borrows: in what it gives, or in another value that
+-- it receives.
+function keeps = (program: Program, types: Types, caller: Function, callee: Callee): Boolean => {
+	if callee is Callee.Builtin {
+		return true
+	}
+	let { count, errors } = when callee is {
+		Callee.Function as { functionId } => {
+			use called = program.functionAt(functionId)
+			{ count = called.parameterCount, errors = called.errors }
+		}
+		Callee.Indirect as { local } => {
+			use called = signature(types, caller, local)
+			{ count = called.parameters.length, errors = called.errors }
+		}
+	}
+	for position in 0..count {
+		let parameter = calleeParameter(program, caller, callee, position)
+		assert parameter is not none
+		let { ownership, valueType } = parameter
+		let isCallback = types.kind(valueType) is TypeKind.Function
+			and ownership != Ownership.mutated
+		if not isCallback and types.holdsFunction(valueType) {
+			return true
+		}
+	}
+	types.holdsFunction(calleeResult(program, caller, callee))
+		or errors is not none and types.holdsFunction(errors)
+}
+
+function isFunction = (types: Types, owner: Function, place: Place): Boolean => {
+	let valueType = place.valueType(types, owner)
+	valueType is not none
+		and types.alternatives(valueType).some((part) => types.kind(part) is TypeKind.Function)
+}
+
+-- Finds whether a declaration can name a place instead of a copy of its value.
+function name = (
+	usages: Array<Usage>
+	types: Types
+	owner: Function
+	statement: Statement
+): Void mutates usages => {
+	if statement is Statement.Borrow {
+		if not keepsValue(usages, statement.place) {
+			use reference = at(usages, statement.local)
+			change(reference)
+		}
+		return
+	}
+	if statement is not Statement.Declare
+		or statement.value is not Value.Use
+		or statement.value.operand is not Operand.Place {
+		return
+	}
+	let { local } = statement
+	let { place } = statement.value.operand
+
+	-- The last read of a whole local gives its value.
+	let isWhole = place.path.length == 0 and at(usages, place.local).isMovable
+	let placeType = place.valueType(types, owner)
+	use usage = at(usages, local)
+	if usage.isFixed
+		and usage.isMovable
+		and keepsValue(usages, place)
+		and not isWhole
+		and placeType is not none
+		and types.same(placeType, owner.local(local).valueType) {
+		designate(usages, local, place)
+		use named = at(usages, local)
+		named.isName = true
+		named.isMovable = false
+	}
+}
+
+-- Whether a place keeps its value as long as its local exists. A part of a text or of an array has
+-- no place of its own, and any handle on a cell can change its contents.
+function keepsValue = (usages: Array<Usage>, place: Place): Boolean =>
+	at(usages, place.local).isFixed
+		and not place.path.some((step) => step is PathStep.View or step is PathStep.Contents)
+
+-- A set of the locals of a function.
+type Locals = {
+	flags: Array<Boolean>
+
+	function includes = (self, local: LocalId): Boolean => at(self.flags, local)
+
+	function put = (self, local: LocalId, isIncluded: Boolean): Void mutates self.flags => {
+		assert local < self.flags.length
+		self.flags[local] = isIncluded
+	}
+
+	-- Adds what another path reads.
+	function addAll = (self, other: Locals): Void mutates self.flags => {
+		for isIncluded, local in other.flags {
+			if isIncluded {
+				self.put(deps.foundation.small(local), true)
+			}
+		}
+	}
+}
+
+-- Finds the last reads of the locals.
+type Reads = {
+	usages: Array<Usage>
+	lastReads: Array<Array<LocalId>> = []
+
+	-- What the handlers around a statement read: they can run after any other one.
+	kept: Locals
+	loops: Array<LoopReads> = []
+}
+
+-- What the program reads after a `break` out of a loop, and after a `continue`.
+type LoopReads = { label: Label, atEnd: Locals, atNextRound: Locals }
+
+-- From what the program reads after the first statements of a list, tells what it reads before them.
+function walk = (
+	reads: Reads
+	statements: Array<Statement>
+	count: Integer
+	later: Locals
+): Void mutates reads, later => {
+	mutable index = count - 1
+	while index >= 0 {
+		step(reads, at(statements, index), later)
+		index -= 1
+	}
+}
+
+function walkBlock = (reads: Reads, block: Block, later: Locals): Void mutates reads, later =>
+	walk(reads, block.statements, block.statements.length, later)
+
+function step = (reads: Reads, statement: Statement, later: Locals): Void mutates reads, later => {
+	when statement is {
+		Statement.If as { thenBlock, elseBlock } => {
+			mutable otherwise = copy later
+			walkBlock(reads, elseBlock, otherwise)
+			walkBlock(reads, thenBlock, later)
+			later.addAll(otherwise)
+		}
+		Statement.Loop as { label, parallelism, body } => {
+			let atEnd = copy later
+
+			-- The next round reads again what this one reads outside of the loop.
+			body.eachStatement((statement) => {
+				eachRead(reads.usages, statement, (local) => later.put(local, true))
+			})
+			body.eachStatement((statement) => {
+				let local = declared(statement)
+				if local is not none {
+					later.put(local, false)
+				}
+			})
+			let around = copy reads.kept
+			if parallelism is not none {
+				reads.kept.addAll(later)
+			}
+			reads.loops.push({ label, atEnd, atNextRound = copy later })
+			mutable round = copy later
+			walkBlock(reads, body, round)
+			reads.loops.pop()
+			reads.kept = around
+		}
+		Statement.Catch as { body, handler } => {
+			mutable handled = copy later
+			walkBlock(reads, handler, handled)
+			let around = copy reads.kept
+			reads.kept.addAll(handled)
+			later.addAll(handled)
+			walkBlock(reads, body, later)
+			reads.kept = around
+		}
+		Statement.Break as { label } => {
+			later.flags = copy loopOf(reads, label).atEnd.flags
+			later.addAll(reads.kept)
+		}
+		Statement.Continue as { label } => {
+			later.flags = copy loopOf(reads, label).atNextRound.flags
+			later.addAll(reads.kept)
+		}
+		Statement.Return | Statement.Throw | Statement.Stop | Statement.AssertionFailed => {
+			later.flags = copy reads.kept.flags
+		}
+		Statement.Assign as { place } => {
+			if isReplaced(reads.usages, place) {
+				later.put(place.local, reads.kept.includes(place.local))
+			}
+		}
+		Statement.Declare as { local, value } => {
+			if value is Value.Use and at(reads.usages, local).isKept {
+				for place in places(value.operand) {
+					mark(reads.usages, place, keep)
+				}
+			}
+		}
+		else => {}
+	}
+	mutable last: Array<LocalId> = []
+	mutable given = statementInputs(statement)
+	let grown = grownText(statement)
+	if grown is not none {
+		given.push(grown)
+	}
+	for input in given {
+		if input is Operand.Place and input.place.path.length == 0 {
+			let { local } = input.place
+			if at(reads.usages, local).isMovable
+				and not later.includes(local)
+				and countReads(reads.usages, statement, local) == 1 {
+				last.push(local)
+			}
+		}
+	}
+	reads.lastReads.push(last)
+	eachRead(reads.usages, statement, (local) => later.put(local, true))
+}
+
+-- The string at the start of a concatenation, which can grow in its own block.
+function grownText = (statement: Statement): Operand? => when statement is {
+	Statement.Declare as { value } => if value is none { none } else { firstText(value) }
+	Statement.Assign as { value } => firstText(value)
+	else => none
+}
+
+function firstText = (value: Value): Operand? =>
+	if value is Value.Binary and value.operator is BinaryOperator.concatenate {
+		copy value.left
+	} else { none }
+
+function loopOf = (reads: Reads, label: Label): LoopReads in reads.loops => {
+	mutable index = reads.loops.length - 1
+	while index > 0 and at(reads.loops, index).label != label {
+		index -= 1
+	}
+	at(reads.loops, index)
+}
+
+-- Whether an assignment to a place replaces the whole value of a local.
+function isReplaced = (usages: Array<Usage>, place: Place): Boolean =>
+	place.path.length == 0 and at(usages, place.local).owner is none
+
+function countReads = (usages: Array<Usage>, statement: Statement, counted: LocalId): Integer => {
+	mutable count = 0
+	eachRead(usages, statement, (local) => {
+		if local == counted {
+			count += 1
+		}
+	})
+	count
+}
+
+-- The locals that a statement reads, without its blocks. A reference reads what it designates.
+function eachRead = (
+	usages: Array<Usage>
+	statement: Statement
+	visit: (local: LocalId) => Void
+): Void => {
+	for input in statementInputs(statement) {
+		readOperand(usages, input, visit)
+	}
+	let callee = statementCall(statement)?.callee
+	if callee is Callee.Indirect {
+		readLocal(usages, callee.local, visit)
+	}
+	when statement is {
+		Statement.Declare as { value } => {
+			if value is not none {
+				readValue(usages, value, visit)
+			}
+		}
+		Statement.Assign as { place, value } => {
+			readValue(usages, value, visit)
+
+			-- The previous value of a local ends unread.
+			if not isReplaced(usages, place) {
+				readPlace(usages, place, visit)
+			}
+		}
+		Statement.Borrow | Statement.Reborrow => {
+			readPlace(usages, statement.place, visit)
+			if statement.guard is not none {
+				readOperand(usages, statement.guard, visit)
+			}
+		}
+		Statement.Resolve as { owner, selection } => {
+			readPlace(usages, owner, visit)
+			readOperand(usages, selection, visit)
+		}
+		Statement.Finalize | Statement.DeferChild => readPlace(usages, statement.place, visit)
+		Statement.Read | Statement.Change => readSource(usages, statement.path, visit)
+		Statement.If as { condition } => readOperand(usages, condition, visit)
+		Statement.Loop as { parallelism } => {
+			if parallelism is not none {
+				for local in parallelism.inputs() {
+					readLocal(usages, local, visit)
+				}
+			}
+		}
+		Statement.AssertionFailed as { operands } => {
+			for operand in operands {
+				readOperand(usages, operand, visit)
+			}
+		}
+		Statement.Expose | Statement.Defer | Statement.Drop | Statement.ClearReference =>
+			readLocal(usages, statement.local, visit)
+		else => {}
+	}
+}
+
+-- What a value reads beside its inputs.
+function readValue = (
+	usages: Array<Usage>
+	value: Value
+	visit: (local: LocalId) => Void
+): Void => {
+	when value is {
+		Value.Select as { selected } => {
+			if selected is not none {
+				readPlace(usages, selected.owner, visit)
+				readPlace(usages, selected.place, visit)
+				if selected.guard is not none {
+					readOperand(usages, selected.guard, visit)
+				}
+			}
+		}
+		Value.Is | Value.Unary => readOperand(usages, value.operand, visit)
+		Value.Binary as { left, right } => {
+			readOperand(usages, left, visit)
+			readOperand(usages, right, visit)
+		}
+		Value.Slice as { source, start, end } => {
+			readOperand(usages, source, visit)
+			readOperand(usages, start, visit)
+			readOperand(usages, end, visit)
+		}
+		Value.Transform as { operands } => {
+			for operand in operands {
+				readOperand(usages, operand, visit)
+			}
+		}
+		Value.Source as { path } => {
+			if path is not none {
+				readSource(usages, path, visit)
+			}
+		}
+		Value.SourceAmong as { places } => {
+			for place in places {
+				readPlace(usages, place, visit)
+			}
+		}
+		else => {}
+	}
+}
+
+function readSource = (
+	usages: Array<Usage>
+	path: SourcePath
+	visit: (local: LocalId) => Void
+): Void => {
+	readPlace(usages, path.source, visit)
+	for step in path.steps {
+		if step is SourceStep.Item {
+			readOperand(usages, step.item, visit)
+		}
+	}
+}
+
+function readOperand = (
+	usages: Array<Usage>
+	operand: Operand
+	visit: (local: LocalId) => Void
+): Void => {
+	for place in places(operand) {
+		readPlace(usages, place, visit)
+	}
+}
+
+function readPlace = (
+	usages: Array<Usage>
+	place: Place
+	visit: (local: LocalId) => Void
+): Void => {
+	readLocal(usages, place.local, visit)
+	place.eachIndex((index) => readOperand(usages, index, visit))
+}
+
+-- Visits a local and those that hold the place that it designates.
+function readLocal = (
+	usages: Array<Usage>
+	local: LocalId
+	visit: (local: LocalId) => Void
+): Void => {
+	mutable next: LocalId? = local
+	while next is not none {
+		visit(next)
+		next = at(usages, next).owner
+	}
+}
+
+function places = (operand: Operand): Array<Place> => {
+	if operand is Operand.Gather {
+		return operand.items.map((item) => copy item.place)
+	}
+	let place = operandPlace(operand)
+	if place is none { [] } else { [place] }
+}

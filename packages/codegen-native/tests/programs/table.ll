@@ -44,21 +44,9 @@ call:
 	call void @fa_table_release(ptr %0)
 	ret void
 }
-declare ptr @fa_text_copy(ptr) nounwind
 declare zeroext i1 @fa_text_equal(ptr, ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
-
-define linkonce_odr hidden void @"copy (String, Int53) to (String, Int53)"(ptr %.first, ptr %.second) #0 {
-	%.1 = load ptr, ptr %.first
-	%.2 = call ptr @fa_text_copy(ptr %.1)
-	store ptr %.2, ptr %.second
-	%.3 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.4 = getelementptr inbounds i8, ptr %.second, i64 8
-	%.5 = load i64, ptr %.3
-	store i64 %.5, ptr %.4
-	ret void
-}
 
 define linkonce_odr hidden zeroext i1 @"same key String and String"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
@@ -182,7 +170,7 @@ define hidden void @"fa.main"() #0 {
 	store i64 1, ptr %.5
 	%.6 = load ptr, ptr %".2"
 	%.7 = getelementptr inbounds { ptr, i64 }, ptr %.6, i64 0
-	call void @"copy (String, Int53) to (String, Int53)"(ptr %"entry", ptr %.7)
+	call void @llvm.memcpy.p0.p0.i64(ptr %.7, ptr %"entry", i64 16, i1 false)
 	call void @llvm.memset.p0.i64(ptr %"scores", i8 0, i64 32, i1 false)
 	store i64 0, ptr %".8"
 	br label %.9
@@ -218,7 +206,6 @@ define hidden void @"fa.main"() #0 {
 	call void @"print Map<String, Int53>"(ptr %"scores")
 	call void @fa_write_line(i1 zeroext false)
 	call void @"release Map<String, Int53>"(ptr %"scores")
-	call void @"release (String, Int53)"(ptr %"entry")
 	ret void
 }
 

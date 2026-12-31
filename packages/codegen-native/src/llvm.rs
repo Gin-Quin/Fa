@@ -1,6 +1,8 @@
 //! Writing LLVM IR: values, the blocks of a function, and nothing about Fa.
 
+use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter, Write};
+use std::ops::Range;
 
 /// The type of a value that one register holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -98,6 +100,10 @@ pub struct Code {
 	/// The slots of the frame. They all stand in the first block, so that a loop reuses them.
 	slots: String,
 	instructions: String,
+	/// The instructions that only empty a slot, with the name of this slot.
+	clears: Vec<(Range<usize>, String)>,
+	/// The slots that an instruction reads without knowing whether they are empty.
+	doubtful: HashSet<String>,
 	closed: bool,
 	names: usize,
 	pub is_coroutine: bool,
@@ -200,6 +206,21 @@ impl Code {
 		}
 	}
 
+	/// Empties a whole slot, unless [`Self::doubt`] never names it: nothing then reads the zeros.
+	pub fn clear_slot(&mut self, slot: &Word, bytes: u64) {
+		let start = self.instructions.len();
+		self.clear(slot, bytes);
+		let clear = start..self.instructions.len();
+		self.clears.push((clear, slot.name.clone()));
+	}
+
+	/// Says that an instruction reads a slot that can be empty.
+	pub fn doubt(&mut self, slot: &Word) {
+		if !self.doubtful.contains(&slot.name) {
+			self.doubtful.insert(slot.name.clone());
+		}
+	}
+
 	pub fn label(&mut self) -> Label {
 		Label(format!(".{}", self.fresh()))
 	}
@@ -255,7 +276,15 @@ impl Code {
 
 impl Display for Code {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
-		write!(output, "{}{}", self.slots, self.instructions)?;
+		output.write_str(&self.slots)?;
+		let mut written = 0;
+		for (clear, slot) in &self.clears {
+			if !self.doubtful.contains(slot) {
+				output.write_str(&self.instructions[written..clear.start])?;
+				written = clear.end;
+			}
+		}
+		output.write_str(&self.instructions[written..])?;
 		if self.closed {
 			Ok(())
 		} else {
@@ -267,6 +296,21 @@ impl Display for Code {
 /// A name of any characters, after the sign of its scope: `%"%0"`, `@"fa.fib"`.
 pub fn quoted(scope: &str, name: &str) -> String {
 	format!("{scope}\"{}\"", escaped(name.as_bytes()))
+}
+
+/// The symbol of a name that can hold the texts of types, which have no limit. Every call of the
+/// function repeats it, so a digest of the whole name replaces the end of a long one.
+pub fn symbol(name: &str) -> String {
+	const LONGEST: usize = 100;
+	if name.len() <= LONGEST {
+		return quoted("@", name);
+	}
+	let start: String = name.chars().take(LONGEST / 2).collect();
+	// FNV-1a, for the same symbol in every unit and in every build.
+	let digest = name.bytes().fold(0xcbf29ce484222325_u64, |digest, byte| {
+		(digest ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+	});
+	quoted("@", &format!("{start}..%{digest}"))
 }
 
 /// The text between the quotes of a constant or a name.

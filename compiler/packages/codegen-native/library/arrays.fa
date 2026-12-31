@@ -40,6 +40,7 @@ use { Context, print, printLiteral } = folder.printing
 use {
 	choose
 	contents
+	handOver
 	release
 	releaseLent
 	select
@@ -513,9 +514,8 @@ export namespace = {
 
 	-- Whether a header is that of a view, which stands in a reference or in a statement.
 	function isView = (module: Module, header: Word): Word mutates module => {
-		let place = module.code.offset(header, capacityOffset)
-		let capacity = module.code.load(Machine.i64, place)
-		module.code.result(Machine.i1, "icmp uge {capacity.text()}, {viewLimit}")
+		let limit = capacity(module, header)
+		module.code.result(Machine.i1, "icmp uge {limit.text()}, {viewLimit}")
 	}
 
 	-- Writes a new array whose items hold anything.
@@ -779,7 +779,7 @@ export namespace = {
 	}
 }
 
-use { createItems, eachItem, isView, item, itemSize, itemType, length } = arrays
+use { capacityOffset, createItems, eachItem, isView, item, itemSize, itemType, length } = arrays
 
 function isCollection = (types: Types, valueType: TypeId): Boolean => {
 	use kind = types.kind(valueType)
@@ -803,7 +803,26 @@ function push = (module: Module, arrayType: TypeId, array: Word): Word mutates m
 		folder.growingArrays.extend(module, arrayType, array, size(1))
 		return item(module, arrayType, array, end)
 	}
+
+	-- Only a full block needs the runtime.
+	let full = module.code.label()
+	let opened = module.code.label()
+	let limit = capacity(module, array)
+	let hasRoom = module.code.result(Machine.i1, "icmp ne {end.text()}, {limit.name}")
+	module.code.goOnIf(hasRoom, full)
+	let next = module.code.result(Machine.i64, "add {end.text()}, 1")
+	let place = module.code.offset(array, lengthOffset)
+	module.code.store(next, place)
+	module.code.jump(opened)
+	module.code.place(full)
 	insert(module, arrayType, array, end)
+	module.code.place(opened)
+	item(module, arrayType, array, end)
+}
+
+function capacity = (module: Module, array: Word): Word mutates module => {
+	let place = module.code.offset(array, capacityOffset)
+	module.code.load(Machine.i64, place)
 }
 
 -- The place of a new item before the one at a position. It holds anything.
@@ -832,10 +851,9 @@ function remove = (
 	let held = itemType(module.types, collection)
 	let designated = item(module, collection, array, position)
 	let place = folder.columnars.whole(program, module, held, designated)
-	if result is not none {
-		transfer(program, module, Transfer.moved, held, place, result.valueType, result.address)
+	if result is none { release(program, module, held, place) } else {
+		handOver(program, module, held, place, result.valueType, result.address)
 	}
-	release(program, module, held, place)
 	if module.types.isPool(collection) {
 		module.call(folder.runtime.poolClose, [array, position])
 	} else if module.types.key(collection) is none {
@@ -856,15 +874,29 @@ function pop = (
 	let count = length(module, array)
 	let last = module.code.result(Machine.i64, "sub {count.text()}, 1")
 	if not module.types.hasNone(result.valueType) {
-		remove(program, module, arrayType, array, last, result)
+		takeLast(program, module, arrayType, array, last, result)
 		return
 	}
 	let isEmpty = module.code.result(Machine.i1, "icmp eq {count.text()}, 0")
 	choose(module, isEmpty, (module, isEmpty) => {
 		if isEmpty {
 			storeEmpty(module, noneType, result.valueType, result.address)
-		} else { remove(program, module, arrayType, array, last, result) }
+		} else { takeLast(program, module, arrayType, array, last, result) }
 	})
+}
+
+function takeLast = (
+	program: Program
+	module: Module
+	arrayType: TypeId
+	array: Word
+	last: Word
+	result: Side
+): Void mutates module => {
+	let place = item(module, arrayType, array, last)
+	let held = itemType(module.types, arrayType)
+	handOver(program, module, held, place, result.valueType, result.address)
+	module.code.store(last, module.code.offset(array, lengthOffset))
 }
 
 -- The type that compares the items of a sorted array. A union can hold two kinds of integers,

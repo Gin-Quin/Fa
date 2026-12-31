@@ -1,4 +1,3 @@
-use { typeText } = deps.ir.text.printer
 use {
 	Function
 	FunctionId
@@ -70,16 +69,17 @@ export namespace = {
 	type Forwarded = { argument: Word, errors: TypeId, error: Word }
 
 	-- Its part in the name of an entry.
-	function captureText = (types: Types, capture: Capture): String =>
+	function captureText = (table: LayoutTable, capture: Capture): String =>
 		if capture is not Capture.Place { "value" } else if capture.machine is Machine.row {
-			"row of {typeText(types, capture.stored)}"
-		} else { "place of {typeText(types, capture.stored)}" }
+			"row of {table.text(capture.stored)}"
+		} else { "place of {table.text(capture.stored)}" }
 
 	-- Where what stands after the contents of a cell starts, from the start of these contents.
 	function afterContentsOffset = (table: LayoutTable, contents: TypeId): Integer =>
 		roundUp(table.layout(contents).size, 8)
 
-	-- Writes a function value with the first arguments of the function.
+	-- Writes a function value with the first arguments of the function. `isLent` tells that the block
+	-- only lends the value to calls. Gives whether something has to release the value.
 	function createClosure = (
 		program: Program
 		module: Module
@@ -87,7 +87,8 @@ export namespace = {
 		id: FunctionId
 		given: Array<Operand>
 		target: Word
-	): Void mutates module, body => {
+		isLent: Boolean
+	): Boolean mutates module, body => {
 		mutable places: Array<Word?> = []
 		mutable captures: Array<Capture> = []
 		for operand in given {
@@ -100,12 +101,22 @@ export namespace = {
 				captures.push(Capture.Value)
 			}
 		}
-		let environment = capture(program, module, body, id, given, places, captures)
+		let { environment, isOwned } = capture(
+			program
+			module
+			body
+			id
+			given
+			places
+			captures
+			isLent
+		)
 		let entry = typeFunction(program, module, TypeFunction.Closure {
 			functionId = id
 			captures
 		})
 		storeFunction(module, entry, environment, target)
+		isOwned
 	}
 
 	-- Lends a callback to a parameter whose type does not declare its errors.
@@ -122,11 +133,7 @@ export namespace = {
 		let errors = kind.errors
 		let error = folder.calls.errorPlace(program, module, body, errors)
 
-		-- Everything stays in this frame during the call: the copies of the argument count no owner.
-		let environment = module.code.temporary("{{ i64, ptr, ptr, ptr }}", 8)
-		module.code.store(size(-1), environment)
-		let releasePlace = module.code.offset(environment, releaseOffset)
-		module.code.store(nullPointer, releasePlace)
+		let environment = frameEnvironment(module, 16)
 		let callbackPlace = module.code.offset(environment, capturedOffset)
 		module.code.store(address, callbackPlace)
 		let errorPlace = module.code.offset(environment, capturedOffset + 8)
@@ -369,6 +376,9 @@ function environmentOf = (
 	Environment { values, size, offsets }
 }
 
+-- An environment, and whether it counts its owners.
+type Captured = { environment: Word, isOwned: Boolean }
+
 -- A new environment, or null when it would hold nothing.
 function capture = (
 	program: Program
@@ -378,13 +388,20 @@ function capture = (
 	given: Array<Operand>
 	places: Array<Word?>
 	captures: Array<Capture>
-): Word mutates module, body => {
+	isLent: Boolean
+): Captured mutates module, body => {
 	if given.length == 0 {
-		return nullPointer
+		return { environment = nullPointer, isOwned = false }
 	}
 	use called = program.functionAt(id)
 	let layout = environmentOf(module, called, captures)
-	let environment = createEnvironment(program, module, layout.size, layout.values)
+
+	-- A function value that borrows a place never reaches the values of the modules.
+	let isBorrowing = places.some((place) => place is not none)
+	let isOwned = not (isLent and isBorrowing) or module.table.layout(layout.values).isManaged
+	let environment = if isOwned {
+		createEnvironment(program, module, layout.size, layout.values)
+	} else { frameEnvironment(module, layout.size) }
 	for index in movesLast(given) {
 		let target = module.code.offset(environment, deps.foundation.at(layout.offsets, index))
 		let place = places.get(index)
@@ -401,6 +418,16 @@ function capture = (
 			)
 		}
 	}
+	{ environment, isOwned }
+}
+
+-- An environment that stays in the frame. The copies of the function value count no owner, and nothing
+-- releases what it holds.
+function frameEnvironment = (module: Module, bytes: Integer): Word mutates module => {
+	let environment = module.code.temporary("{{ i64, ptr, [{bytes} x i8] }}", 16)
+	module.code.store(size(-1), environment)
+	let releasePlace = module.code.offset(environment, releaseOffset)
+	module.code.store(nullPointer, releasePlace)
 	environment
 }
 

@@ -9,6 +9,7 @@ use {
 	Operand
 	operandPlace
 	Overflow
+	Place
 	Program
 	UnaryOperator
 	Value
@@ -27,17 +28,17 @@ use { changeArray, createArray, isSlotLive, kindOf, sequence } = folder.arrays
 use { computeBig, isBig, negateBig } = folder.bigIntegers
 use { createCell, createClosure } = folder.closures
 use { equal, Equality } = folder.comparison
-use { Body } = folder.functions
+use { Body, gives } = folder.functions
 use { arithmetic, Bounded, constant, Operation, Operator, sets, tested } = folder.integers
 use { integers, isFloat } = folder.layout
 use { nullPointer, Word } = folder.llvm
 use { Module } = folder.module
-use { lendOperand, locate, operandType, read, storeOperand } = folder.places
+use { designate, lendOperand, locate, operandType, read, storeOperand, take } = folder.places
 use { Context, printScalar } = folder.printing
 use {
 	choose
+	handOver
 	holds
-	release
 	select
 	storeAs
 	storeEmpty
@@ -49,6 +50,19 @@ use {
 export namespace = {
 	-- A scalar with its type.
 	type Typed = { value: Word, valueType: TypeId }
+
+	-- Adds a string at the end of the one in a place.
+	function grow = (
+		program: Program
+		module: Module
+		body: Body
+		place: Place
+		added: Operand
+	): Void mutates module, body => {
+		let text = read(program, module, body, added, stringType)
+		let { address } = designate(program, module, body, place)
+		module.call(folder.runtime.textAppend, [address, text])
+	}
 
 	-- Writes the result of an operation in a place that owns nothing yet.
 	function evaluate = (
@@ -112,7 +126,7 @@ export namespace = {
 				folder.observers.sourceAmong(program, module, body, places, to, target)
 			Value.Closure as { functionId, captures } => {
 				let place = select(module, to, Kind.Function, target)
-				createClosure(program, module, body, functionId, captures, place)
+				createClosure(program, module, body, functionId, captures, place, false)
 			}
 			Value.Select as { selected } =>
 				folder.references.selectPart(program, module, body, selected, to, target)
@@ -169,8 +183,7 @@ export namespace = {
 		target: Word
 	): Void mutates module => {
 		if not module.types.same(from, to) {
-			transfer(program, module, Transfer.moved, from, place, to, target)
-			release(program, module, from, place)
+			handOver(program, module, from, place, to, target)
 		}
 	}
 
@@ -233,7 +246,7 @@ export namespace = {
 	}
 }
 
-use { closeNew, isText, movesLast, openNew, printOperand, readInteger, Typed } = values
+use { closeNew, grow, isText, movesLast, openNew, printOperand, readInteger, Typed } = values
 
 -- Writes an aggregate from the operands of its fields or of its items.
 function construct = (
@@ -519,6 +532,14 @@ function computeBinary = (
 ): Typed mutates module, body => {
 	when operator is {
 		BinaryOperator.concatenate => {
+			if left is Operand.Place
+				and gives(body, left)
+				and operandType(program, module, body, left) == stringType {
+				-- The string that nothing reads later grows in its own block.
+				grow(program, module, body, left.place, right)
+				let value = take(program, module, body, left, stringType)
+				return { value, valueType = stringType }
+			}
 			let one = read(program, module, body, left, stringType)
 			let other = read(program, module, body, right, stringType)
 			Typed {

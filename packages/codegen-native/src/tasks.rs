@@ -21,7 +21,7 @@ use crate::layout::Layout;
 use crate::llvm::{BOOLEAN, Label, Machine, Word, list};
 use crate::module::{HIDDEN, Module, Writer};
 use crate::runtime;
-use crate::type_functions::{Transfer, TypeFunction};
+use crate::type_functions::TypeFunction;
 use crate::unsupported::Result;
 
 /// Writes the function that destroys the arguments of a call that never runs: the blocks that
@@ -37,7 +37,7 @@ pub fn write_discard(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 	let registrations = (statements.iter())
 		.position(|statement| !matches!(statement, Statement::Defer { .. }))
 		.unwrap_or(statements.len());
-	let convention = Convention::discard(function);
+	let convention = module.overview.conventions[id.index()].discard(&function.name);
 	write_body(module, id, convention, HIDDEN, &statements[..registrations])
 }
 
@@ -280,8 +280,7 @@ impl<'a> Body<'_, 'a> {
 		let failure = (given.errors.as_ref()).map(|errors| (errors, block.clone()));
 		self.check(&status, failure.as_slice(), false, &[])?;
 		if let Some((to, target)) = target {
-			(self.writer).transfer(Transfer::Move, &given.result, &block, to, target)?;
-			self.writer.release(&given.result, &block)?;
+			(self.writer).hand_over(&given.result, &block, to, target)?;
 		}
 		Ok(())
 	}

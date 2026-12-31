@@ -15,7 +15,7 @@ use crate::integers::Bounded;
 use crate::layout::{
 	Layout, Number, VIEW_OFFSET, field_offset, integers, nullable, payload_offset, tag_type,
 };
-use crate::llvm::{BOOLEAN, Machine, Word, list, quoted};
+use crate::llvm::{BOOLEAN, Machine, Word, list, symbol};
 use crate::module::{Module, SHARED, Writer};
 use crate::printing::Context;
 use crate::runtime;
@@ -129,14 +129,14 @@ impl Display for TypeFunction {
 			Self::Compare(worker) => format!("compare {}", Type::Cell(worker.clone())),
 			Self::StopOverflow([left, right]) => format!("stop overflow {left} {right}"),
 		};
-		output.write_str(&quoted("@", &name))
+		output.write_str(&symbol(&name))
 	}
 }
 
 impl TypeFunction {
-	pub fn write(&self, module: &mut Module<'_>) -> Result<()> {
+	pub fn write(&self, module: &mut Module<'_>, symbol: &str) -> Result<()> {
 		if let Self::Version(function, places) = self {
-			return function::write_version(module, *function, self, places);
+			return function::write_version(module, *function, symbol, places);
 		}
 		let mut writer = module.writer();
 		let [first, second] = ["%.first", "%.second"].map(Word::pointer);
@@ -196,9 +196,9 @@ impl TypeFunction {
 				("void", first.to_string())
 			}
 			Self::Closure(function, captured) => {
-				("ptr", writer.enter_closure(self, *function, captured)?)
+				("ptr", writer.enter_closure(symbol, *function, captured)?)
 			}
-			Self::Forward(signature) => ("ptr", writer.enter_forward(self, signature)),
+			Self::Forward(signature) => ("ptr", writer.enter_forward(symbol, signature)),
 			Self::Start(function, captures) => ("ptr", writer.enter_task(*function, captures)?),
 			Self::Close(worker) => {
 				writer.close_parts(worker, &first)?;
@@ -218,7 +218,7 @@ impl TypeFunction {
 			Self::StopOverflow(sides) => ("void", writer.stop_overflow_parts(*sides)),
 			Self::Version(..) => unreachable!("written as a function"),
 		};
-		writer.finish(format_args!("{SHARED} {result} {self}({parameters})"));
+		writer.finish(format_args!("{SHARED} {result} {symbol}({parameters})"));
 		Ok(())
 	}
 }
@@ -383,6 +383,24 @@ impl Writer<'_, '_> {
 		}
 		let function = TypeFunction::Transfer(transfer, from.clone(), to.clone());
 		self.call_type_function(function, &[source, target])
+	}
+
+	/// Moves a value out of a place that nothing reads again, and releases what stays there.
+	pub fn hand_over(
+		&mut self,
+		from: &Type,
+		source: &Word,
+		to: &Type,
+		target: &Word,
+	) -> Result<()> {
+		if from == to {
+			return self.move_bytes(from, source, target);
+		}
+		self.transfer(Transfer::Move, from, source, to, target)?;
+		match moves_whole(from, to) {
+			true => Ok(()),
+			false => self.release(from, source),
+		}
 	}
 
 	fn transfer_parts(
@@ -665,6 +683,11 @@ fn pair(transfer: Transfer, from: &Type, alternative: &Type, to: &Type) -> Optio
 	};
 	let tag = (to.alternatives().iter()).position(|candidate| candidate == paired);
 	tag.filter(|_| accepted)
+}
+
+/// Whether a value that moves to another type leaves nothing to its first owner.
+pub fn moves_whole(from: &Type, to: &Type) -> bool {
+	(from.shared(to)).all(|(given, part)| given == part || Layout::of(given).scalar.is_some())
 }
 
 /// Whether a loan in another type needs blocks of its own: those of an array whose items change.

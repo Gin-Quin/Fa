@@ -64,34 +64,6 @@ call:
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define linkonce_odr hidden void @"release { item: Int53, next: Rec<0>? }"(ptr %.first) #0 {
-	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
-	call void @"release Rec<0>?"(ptr %.1)
-	ret void
-}
-
-define linkonce_odr hidden void @"release Rec<0>"(ptr %.first) #0 {
-	%.1 = load ptr, ptr %.first
-	call void @"short fa_recursive_release"(ptr %.1, ptr @"release { item: Int53, next: Rec<0>? }")
-	ret void
-}
-
-define linkonce_odr hidden void @"release Rec<0>?"(ptr %.first) #0 {
-	%.1 = load ptr, ptr %.first
-	%.2 = icmp eq ptr %.1, null
-	%.3 = zext i1 %.2 to i8
-	switch i8 %.3, label %.7 [ i8 0, label %.5 i8 1, label %.6 ]
-.7:
-	unreachable
-.5:
-	call void @"release Rec<0>"(ptr %.first)
-	br label %.4
-.6:
-	br label %.4
-.4:
-	ret void
-}
-
 define linkonce_odr hidden void @"copy { item: Int53, next: Rec<0>? } to { item: Int53, next: Rec<0>? }"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i64, ptr %.first
 	store i64 %.1, ptr %.second
@@ -680,6 +652,34 @@ define linkonce_odr hidden void @"release Set<Rec<1>?>"(ptr %.first) #0 {
 	ret void
 }
 
+define linkonce_odr hidden void @"release { item: Int53, next: Rec<0>? }"(ptr %.first) #0 {
+	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
+	call void @"release Rec<0>?"(ptr %.1)
+	ret void
+}
+
+define linkonce_odr hidden void @"release Rec<0>"(ptr %.first) #0 {
+	%.1 = load ptr, ptr %.first
+	call void @"short fa_recursive_release"(ptr %.1, ptr @"release { item: Int53, next: Rec<0>? }")
+	ret void
+}
+
+define linkonce_odr hidden void @"release Rec<0>?"(ptr %.first) #0 {
+	%.1 = load ptr, ptr %.first
+	%.2 = icmp eq ptr %.1, null
+	%.3 = zext i1 %.2 to i8
+	switch i8 %.3, label %.7 [ i8 0, label %.5 i8 1, label %.6 ]
+.7:
+	unreachable
+.5:
+	call void @"release Rec<0>"(ptr %.first)
+	br label %.4
+.6:
+	br label %.4
+.4:
+	ret void
+}
+
 define hidden void @"fa.main"() #0 {
 	%"list" = alloca ptr, align 8
 	%"count" = alloca i64, align 8
@@ -719,7 +719,6 @@ define hidden void @"fa.main"() #0 {
 	%.13 = getelementptr inbounds i8, ptr %.11, i64 8
 	call void @llvm.memcpy.p0.p0.i64(ptr %.13, ptr %"list", i64 8, i1 false)
 	call void @llvm.memset.p0.i64(ptr %"list", i8 0, i64 8, i1 false)
-	call void @"release Rec<0>?"(ptr %"list")
 	call void @llvm.memcpy.p0.p0.i64(ptr %"list", ptr %".10", i64 8, i1 false)
 	%.15 = load i64, ptr %"count"
 	%.16 = zext i8 1 to i64
@@ -772,11 +771,9 @@ define hidden void @"fa.main"() #0 {
 	%.37 = load ptr, ptr %".33"
 	%.38 = getelementptr inbounds ptr, ptr %.37, i64 0
 	call void @llvm.memcpy.p0.p0.i64(ptr %.38, ptr %"wide", i64 8, i1 false)
-	call void @llvm.memset.p0.i64(ptr %"wide", i8 0, i64 8, i1 false)
 	%.39 = load ptr, ptr %".33"
 	%.40 = getelementptr inbounds ptr, ptr %.39, i64 1
 	call void @llvm.memcpy.p0.p0.i64(ptr %.40, ptr %"key", i64 8, i1 false)
-	call void @llvm.memset.p0.i64(ptr %"key", i8 0, i64 8, i1 false)
 	call void @llvm.memset.p0.i64(ptr %"lists", i8 0, i64 32, i1 false)
 	store i64 0, ptr %".41"
 	br label %.42
@@ -819,8 +816,6 @@ define hidden void @"fa.main"() #0 {
 	call void @fa_print_text(ptr %.65)
 	call void @fa_write_line(i1 zeroext false)
 	call void @"release Set<Rec<1>?>"(ptr %"lists")
-	call void @"release Rec<1>?"(ptr %"key")
-	call void @"release Rec<1>?"(ptr %"wide")
 	%.66 = load ptr, ptr %"text"
 	call void @fa_text_release(ptr %.66)
 	call void @"release Rec<0>?"(ptr %"other")

@@ -59,7 +59,7 @@ define linkonce_odr hidden i32 @"order String"(ptr %.first, ptr %.second) #0 {
 	ret i32 %.3
 }
 
-define linkonce_odr hidden void @"copy String? to String"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"move String? to String"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = icmp eq ptr %.1, null
 	%.3 = zext i1 %.2 to i8
@@ -68,8 +68,8 @@ define linkonce_odr hidden void @"copy String? to String"(ptr %.first, ptr %.sec
 	unreachable
 .5:
 	%.8 = load ptr, ptr %.first
-	%.9 = call ptr @fa_text_copy(ptr %.8)
-	store ptr %.9, ptr %.second
+	call void @llvm.memset.p0.i64(ptr %.first, i8 0, i64 8, i1 false)
+	store ptr %.8, ptr %.second
 	br label %.4
 .6:
 	unreachable
@@ -121,7 +121,7 @@ define linkonce_odr hidden void @"release Array<String>"(ptr %.first) #0 {
 define hidden void @"fa.main"() #0 {
 	%"items" = alloca { ptr, i64, i64 }, align 8
 	%".6" = alloca ptr, align 8
-	%".14" = alloca ptr, align 8
+	%".24" = alloca ptr, align 8
 	%"last" = alloca ptr, align 8
 	%"first" = alloca ptr, align 8
 	%"%0" = alloca i1, align 1
@@ -142,67 +142,76 @@ define hidden void @"fa.main"() #0 {
 	store ptr %.10, ptr %".6"
 	%.11 = getelementptr inbounds i8, ptr %"items", i64 8
 	%.12 = load i64, ptr %.11
-	%.13 = call ptr @"short fa_array_open"(ptr %"items", i64 %.12, i64 8, i64 4)
-	call void @llvm.memcpy.p0.p0.i64(ptr %.13, ptr %".6", i64 8, i1 false)
-	store ptr @.1, ptr %".14"
-	%.15 = call ptr @"short fa_array_open"(ptr %"items", i64 0, i64 8, i64 4)
-	call void @llvm.memcpy.p0.p0.i64(ptr %.15, ptr %".14", i64 8, i1 false)
-	%.16 = load ptr, ptr %"items"
-	%.17 = getelementptr inbounds ptr, ptr %.16, i64 1
-	%.18 = load ptr, ptr %.17
-	call void @fa_text_release(ptr %.18)
-	call void @fa_array_close(ptr %"items", i64 1, i64 8)
-	%.19 = getelementptr inbounds i8, ptr %"items", i64 8
-	%.20 = load i64, ptr %.19
-	%.21 = sub i64 %.20, 1
-	%.22 = icmp eq i64 %.20, 0
-	br i1 %.22, label %.23, label %.24
-.23:
-	store ptr null, ptr %"last"
-	br label %.25
-.24:
+	%.15 = getelementptr inbounds i8, ptr %"items", i64 16
+	%.16 = load i64, ptr %.15
+	%.17 = icmp ne i64 %.12, %.16
+	br i1 %.17, label %.18, label %.13
+.18:
+	%.19 = add i64 %.12, 1
+	%.20 = getelementptr inbounds i8, ptr %"items", i64 8
+	store i64 %.19, ptr %.20
+	br label %.14
+.13:
+	%.21 = call ptr @"short fa_array_open"(ptr %"items", i64 %.12, i64 8, i64 4)
+	br label %.14
+.14:
+	%.22 = load ptr, ptr %"items"
+	%.23 = getelementptr inbounds ptr, ptr %.22, i64 %.12
+	call void @llvm.memcpy.p0.p0.i64(ptr %.23, ptr %".6", i64 8, i1 false)
+	store ptr @.1, ptr %".24"
+	%.25 = call ptr @"short fa_array_open"(ptr %"items", i64 0, i64 8, i64 4)
+	call void @llvm.memcpy.p0.p0.i64(ptr %.25, ptr %".24", i64 8, i1 false)
 	%.26 = load ptr, ptr %"items"
-	%.27 = getelementptr inbounds ptr, ptr %.26, i64 %.21
+	%.27 = getelementptr inbounds ptr, ptr %.26, i64 1
 	%.28 = load ptr, ptr %.27
-	call void @llvm.memset.p0.i64(ptr %.27, i8 0, i64 8, i1 false)
-	store ptr %.28, ptr %"last"
-	%.29 = load ptr, ptr %.27
-	call void @fa_text_release(ptr %.29)
-	call void @fa_array_close(ptr %"items", i64 %.21, i64 8)
-	br label %.25
-.25:
+	call void @fa_text_release(ptr %.28)
+	call void @fa_array_close(ptr %"items", i64 1, i64 8)
+	%.29 = getelementptr inbounds i8, ptr %"items", i64 8
+	%.30 = load i64, ptr %.29
+	%.31 = sub i64 %.30, 1
+	%.32 = icmp eq i64 %.30, 0
+	br i1 %.32, label %.33, label %.34
+.33:
+	store ptr null, ptr %"last"
+	br label %.35
+.34:
+	%.36 = load ptr, ptr %"items"
+	%.37 = getelementptr inbounds ptr, ptr %.36, i64 %.31
+	%.38 = load ptr, ptr %.37
+	call void @llvm.memset.p0.i64(ptr %.37, i8 0, i64 8, i1 false)
+	store ptr %.38, ptr %"last"
+	%.39 = getelementptr inbounds i8, ptr %"items", i64 8
+	store i64 %.31, ptr %.39
+	br label %.35
+.35:
 	call void @fa_array_sort(ptr %"items", i64 8, ptr @"order String")
-	%.30 = load ptr, ptr %"items"
-	%.31 = getelementptr inbounds ptr, ptr %.30, i64 0
-	%.32 = load ptr, ptr %.31
-	call void @llvm.memset.p0.i64(ptr %.31, i8 0, i64 8, i1 false)
-	store ptr %.32, ptr %"first"
-	%.33 = load ptr, ptr %.31
-	call void @fa_text_release(ptr %.33)
+	%.40 = load ptr, ptr %"items"
+	%.41 = getelementptr inbounds ptr, ptr %.40, i64 0
+	call void @llvm.memcpy.p0.p0.i64(ptr %"first", ptr %.41, i64 8, i1 false)
 	call void @fa_array_close(ptr %"items", i64 0, i64 8)
-	%.34 = load ptr, ptr %"last"
-	%.35 = icmp eq ptr %.34, null
-	%.36 = zext i1 %.35 to i8
-	%.37 = icmp eq i8 %.36, 0
-	store i1 %.37, ptr %"%0"
-	%.38 = load i1, ptr %"%0"
-	br i1 %.38, label %.39, label %.40
-.39:
-	call void @"copy String? to String"(ptr %"last", ptr %"%1")
-	%.42 = load ptr, ptr %"%1"
-	call void @fa_print_text(ptr %.42)
+	%.42 = load ptr, ptr %"last"
+	%.43 = icmp eq ptr %.42, null
+	%.44 = zext i1 %.43 to i8
+	%.45 = icmp eq i8 %.44, 0
+	store i1 %.45, ptr %"%0"
+	%.46 = load i1, ptr %"%0"
+	br i1 %.46, label %.47, label %.48
+.47:
+	call void @"move String? to String"(ptr %"last", ptr %"%1")
+	%.50 = load ptr, ptr %"%1"
+	call void @fa_print_text(ptr %.50)
 	call void @fa_print_literal(ptr @.2, i64 1)
-	%.43 = load ptr, ptr %"first"
-	call void @fa_print_text(ptr %.43)
+	%.51 = load ptr, ptr %"first"
+	call void @fa_print_text(ptr %.51)
 	call void @fa_write_line(i1 zeroext false)
-	%.44 = load ptr, ptr %"%1"
-	call void @fa_text_release(ptr %.44)
-	br label %.41
-.40:
-	br label %.41
-.41:
-	%.45 = load ptr, ptr %"first"
-	call void @fa_text_release(ptr %.45)
+	%.52 = load ptr, ptr %"%1"
+	call void @fa_text_release(ptr %.52)
+	br label %.49
+.48:
+	br label %.49
+.49:
+	%.53 = load ptr, ptr %"first"
+	call void @fa_text_release(ptr %.53)
 	call void @"release String?"(ptr %"last")
 	call void @"release Array<String>"(ptr %"items")
 	ret void

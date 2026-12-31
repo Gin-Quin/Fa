@@ -45,10 +45,8 @@ use { designate, operandType, read, storeOperand, take } = folder.places
 use { RuntimeFunction } = folder.runtime
 use {
 	computeTypeFunction
-	release
+	handOver
 	storeAs
-	Transfer
-	transfer
 	TypeFunction
 	typeFunction
 } = folder.typeFunctions
@@ -470,16 +468,7 @@ function takeOutcome = (
 	}
 	check(program, module, body, status, failures, false, [])
 	if target is not none {
-		transfer(
-			program
-			module
-			Transfer.moved
-			given.result
-			block
-			target.valueType
-			target.address
-		)
-		release(program, module, given.result, block)
+		handOver(program, module, given.result, block, target.valueType, target.address)
 	}
 }
 

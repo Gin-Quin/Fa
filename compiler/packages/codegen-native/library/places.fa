@@ -21,7 +21,8 @@ use {
 use { item, kindOf, readIndex, viewItems } = folder.arrays
 use { capturedOffset } = folder.closures
 use { Side } = folder.comparison
-use { Body } = folder.functions
+use { moveBytes } = folder.columnars
+use { Body, gives } = folder.functions
 use { integers, isFloat, machineOf, payloadOffset } = folder.layout
 use { boolean, floatWord, Machine, nullPointer, Word, word } = folder.llvm
 use { Module } = folder.module
@@ -32,6 +33,7 @@ use {
 	convert
 	copyScalar
 	holds
+	movesWhole
 	payload
 	storeAs
 	storeEmpty
@@ -197,10 +199,15 @@ export namespace = {
 		if operand is Operand.Constant {
 			return value
 		}
-		if operand is not Operand.Move {
+		let place = operandPlace(operand)
+		if place is none or not gives(body, operand) {
 			return copyScalar(module, value, to)
 		}
-		let { valueType, address } = locate(program, module, body, operand.place)
+		if place.path.length == 0 {
+			folder.cleanup.clearLocal(program, module, body, place.local)
+			return value
+		}
+		let { valueType, address } = locate(program, module, body, place)
 		let { size, isManaged } = module.table.layout(valueType)
 		if isManaged {
 			module.code.clear(address, size)
@@ -219,15 +226,14 @@ export namespace = {
 	): Void mutates module, body => {
 		when operand is {
 			Operand.Constant as constant => storeConstant(program, module, constant, to, target)
-			Operand.Place as { place } =>
-				storePlace(program, module, body, Transfer.copied, place, to, target)
-			Operand.Copy as { place } =>
-				storePlace(program, module, body, Transfer.copied, place, to, target)
-			Operand.Borrow as { place } =>
-				storePlace(program, module, body, Transfer.copied, place, to, target)
-			Operand.Move as { place } => {
-				storePlace(program, module, body, Transfer.moved, place, to, target)
-				folder.cleanup.emptied(program, module, body, place)
+			Operand.Place | Operand.Copy | Operand.Borrow | Operand.Move => {
+				use { place } = operand
+				if gives(body, operand) {
+					movePlace(program, module, body, place, to, target)
+				} else {
+					let { valueType, address } = sourceOf(program, module, body, place)
+					transfer(program, module, Transfer.copied, valueType, address, to, target)
+				}
 			}
 			Operand.Forward | Operand.Gather => module.refuse("an argument stored as a value")
 		}
@@ -352,17 +358,31 @@ function readPlace = (
 	load(program, module, address, valueType, to)
 }
 
-function storePlace = (
+-- Gives the value of a place to another one, which owns nothing yet.
+function movePlace = (
 	program: Program
 	module: Module
 	body: Body
-	transfer: Transfer
 	place: Place
 	to: TypeId
 	target: Word
 ): Void mutates module, body => {
-	let { valueType, address } = sourceOf(program, module, body, place)
-	folder.typeFunctions.transfer(program, module, transfer, valueType, address, to, target)
+	let { valueType as from, address as source } = sourceOf(program, module, body, place)
+	let isWhole = place.path.length == 0
+	let isSame = module.types.same(from, to)
+	let { scalar } = module.table.layout(from)
+	if isWhole and scalar is not none {
+		let value = module.code.load(scalar, source)
+		storeAs(program, module, value, from, to, target)
+	} else if isWhole and isSame {
+		moveBytes(program, module, from, source, target)
+	} else { transfer(program, module, Transfer.moved, from, source, to, target) }
+	folder.cleanup.emptied(program, module, body, place)
+	if isWhole and (scalar is not none or isSame) {
+		folder.cleanup.clearLocal(program, module, body, place.local)
+	} else if isWhole and movesWhole(module, from, to) {
+		folder.cleanup.vacate(body, place.local)
+	}
 }
 
 function storeConstant = (

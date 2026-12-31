@@ -1,6 +1,27 @@
 -- A `for` reads its source once. Collection loops bind parts as places.
 -- String loops copy a code point and count by its width in UTF-16.
+use captures = root.access.captures
+use changes = root.access.changes
+use events = root.access.events
+use access = root.access.inputs
+use views = root.access.views
+use arrays = root.arrays
+use { Attempt } = root.attempt
 use codes = root.codes
+use destructuring = root.destructuring
+use errors = root.errors
+use fieldFacts = root.fieldFacts
+use functionArguments = root.functions.arguments
+use objects = root.objects.core
+use derivedValues = root.observers.derived
+use ranges = root.ranges
+use ages = root.references.ages
+use startup = root.startup.core
+use strings = root.strings
+use syntax = root.syntax
+use { BindingPattern, View } = root.syntax
+use actions = root.tasks.actions
+use taskBuiltins = root.tasks.builtins
 use {
 	Code
 	ExpressionId
@@ -18,7 +39,6 @@ use {
 } = root.checked.core
 use indices = root.access.indices
 use { Checker } = root.check
-use check = root.check
 use expressions = root.expressions
 use { Side } = root.facts
 use { Interval } = root.intervals
@@ -30,10 +50,30 @@ use { Change } = root.references.core
 use { Body, LocalKind, LoggedWrite } = root.scopes
 use statements = root.statements
 use { Effects, Value, Wants } = root.values
-use { at } = deps.foundation
+use { append, at } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
-use { Place, Places, optionalPlace, overlaps, place, placeRoot, reaches, unclear } = iteration
+use {
+	Count
+	Counter
+	ItemName
+	Iteration
+	Place
+	Places
+	Source
+	checkChange
+	expandPaths
+	mutablePath
+	mutableRoot
+	optionalPlace
+	overlaps
+	place
+	placeRoot
+	reaches
+	readPlace
+	selecting
+	unclear
+} = iteration
 
 export namespace = {
 	type Counter = {
@@ -94,6 +134,196 @@ export namespace = {
 			}
 			items
 		}
+	}
+
+	function count = (
+		checker: Checker
+		body: Body
+		source: syntax.For
+	): Source? mutates checker.state, body => {
+		let written = syntax.view(checker.tree, source.iterable)
+		if written is not View.Try {
+			return countOver(checker, body, source, source.iterable)
+		}
+		let span = checker.span(source.iterable)
+		errors.propagating(checker, body, span, (checker, body): Source? => {
+			let iterable = countOver(checker, body, source, written.operand) ?? return none
+			if iterable is not Source.Count or iterable.count.stages is none {
+				return iterable
+			}
+			mutable tried = copy iterable.count
+			use steps = tried.stages
+			if steps is not none {
+				if not iterators.stepsFail(checker, body, steps.stages) {
+					return none
+				}
+				steps.stages.isTried = true
+			}
+			Source.Count { count = tried }
+		})
+	}
+
+	-- A map entry can change only through its value. A set item is a key.
+	function mutablePath = (checker: Checker, path: Array<PathStep>): Boolean =>
+		path.every(
+			(step, position) => when step is {
+				PathStep.Index as { collection } => {
+					let next = path.get(position + 1)
+					collection is not ValueType.Table
+						or collection.isMap() and next is PathStep.Field and next.field == 1
+				}
+				PathStep.Field as { object, field } =>
+					object is not ValueType.Object
+						or objects.mayWriteField(checker, object.id, field)
+				PathStep.Shared as field =>
+					objectUnions.hasOneType(checker.state.types, field)
+						and field.choices.every(
+							(choice) => objects.mayWriteField(checker, choice.object, choice.field)
+						)
+				else => true
+			}
+		)
+
+	-- A computed argument is a value. A direct argument can still designate a
+	-- place in the receiver, including through a loop binding.
+	function checkAlias = (
+		checker: Checker
+		body: Body
+		receiver: ExpressionId
+		argument: ExpressionId
+		method: String
+	): Boolean mutates checker.state => {
+		let { code, types } = checker.state
+		let read = readPlace(body, types, code, argument) ?? return true
+		let changed = readPlace(body, types, code, receiver) ?? return true
+		if read.root != changed.root {
+			return true
+		}
+		let path = changed.paths.find(
+			(path) => read.paths.some((argument) => overlaps(path, argument))
+		)
+			?? return true
+		-- A copy would not help if the loop itself forbids this call.
+		let span = code.expression(receiver).span
+		let written = code.expression(argument).span
+		if not canChange(checker, body, changed.root, path, false, span) {
+			return false
+		}
+		checker.error(
+			codes.aliasedArgument
+			"`{method}` changes the collection containing this argument. Copy the argument to a local first"
+			written
+		)
+		false
+	}
+
+	-- Mutating collection methods use the same permission as assignments,
+	-- including when the receiver is a field or an iteration binding.
+	function mutableReceiver = (
+		checker: Checker
+		body: Body
+		receiver: Value
+		method: String
+		prefix: Array<Statement>
+	): LocalId? mutates checker.state, body, receiver, prefix => {
+		receiver.expression = nameSelected(checker, body, receiver.expression, prefix)
+			?? return none
+		if placeRoot(checker.state.code, receiver.expression) is none
+			and access.freshInput(checker, body, receiver.expression) {
+			let local = functionArguments.borrowArgument(checker, body, receiver, prefix)
+				?? return none
+			let { valueType, span } = checker.state.code.expression(receiver.expression)
+			receiver.expression = checker.state.code.local(local, valueType, span)
+		}
+		mutableRoot(checker, body, receiver, method)
+	}
+
+	-- The variable that a change of this place goes through.
+	function mutableRoot = (
+		checker: Checker
+		body: Body
+		receiver: Value
+		method: String
+	): LocalId? mutates checker.state => {
+		let span = receiver.span()
+		let place = place(checker.state.code, receiver.expression)
+		if place is not none {
+			let local = place.root
+			if not views.checkViewWrite(checker, body, local, place.path, span) {
+				return none
+			}
+			if receiver.kind(checker.state.code) is ExpressionKind.Local
+				and body.facts.references.isView(local) {
+				checker.error(
+					codes.viewWrite
+					"A slice has a fixed extent. Change the owner or use `reuse`"
+					span
+				)
+				return none
+			}
+			let kind = body.local(local).kind
+			if kind.isMutable() {
+				return local
+			}
+			if kind is LocalKind.ReadOnlyModule {
+				startup.refuseModuleWrite(checker, span)
+				return none
+			}
+		}
+		checker.error(codes.mutableReceiver, "`{method}` needs a mutable receiver", span)
+		none
+	}
+
+	-- A structural write cannot replace the array or an ancestor. Replacing
+	-- an item by index can change a loop binding that names the same item.
+	function checkWrite = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		path: Array<PathStep>
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		-- A whole assignment was already checked against the actual slot
+		-- type by `referenceDestination`, including a write of `none`.
+		if path.length > 0 and not views.checkViewWrite(checker, body, local, path, span) {
+			return false
+		}
+		checkChange(checker, body, local, path, span, Change.Assign)
+	}
+
+	function checkChange = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		path: Array<PathStep>
+		span: SourceSpan
+		change: Change
+	): Boolean mutates checker.state, body => {
+		if change is Change.Cancel {
+			return taskBuiltins.cancelChange(checker, body, local, path, span)
+		}
+		if change is not Change.RetainItems | Change.Capacity {
+			let valueType = fieldFacts.placeType(checker, body, local, path)
+			if valueType is not none and events.canDisplay(checker, valueType) {
+				body.endsTask = true
+			}
+		}
+		let { root as owner, paths } = expandPaths(body, checker.state.types, local, path)
+		-- The enclosing body knows this alias, and more precisely than its copy.
+		let isAlias = local != owner and body.local(local).captureFrom is not none
+		if isAlias and not changes.recordChange(checker, body, local, path, change, span) {
+			return false
+		}
+		body.facts.setFresh(owner, false)
+		for changed in paths {
+			if not changePlace(checker, body, local, owner, changed, isAlias, change, span) {
+				return false
+			}
+		}
+		if body.local(owner).kind is LocalKind.Property {
+			body.changedProperties.push(owner)
+		}
+		derivedValues.changeDerived(checker, body, owner, span)
 	}
 
 	-- A place that an expression names, from its root.
@@ -420,3 +650,567 @@ function entersView = (path: Array<PathStep>, view: Array<PathStep>): Boolean =>
 				and step is PathStep.Index
 				and at(view, position) is PathStep.View
 	)
+
+type Counted = { start: Value, end: Value?, inclusive: Boolean, span: SourceSpan }
+
+function countOver = (
+	checker: Checker
+	body: Body
+	source: syntax.For
+	iterable: NodeId
+): Source? mutates checker.state, body => {
+	let range = syntax.range(checker.tree, iterable)
+	if range is not none {
+		return rangeCount(checker, body, source, range)
+	}
+	let read = iterators.chainOr(checker, iterable, (checker): Value? => {
+		checker.state.readsSide = checker.span(iterable)
+		expressions.value(checker, body, iterable, Wants.Value)
+	})
+	if read.chain is not none {
+		return chainCount(checker, body, source, read.chain)
+	}
+	mutable value = copy read.value ?? return none
+	access.checkBorrowedInput(checker, body, value)
+	if not value.effects.completes {
+		return Source.Leaves { value }
+	}
+	if value.links is not none {
+		let isList = value.links.isList()
+		let chain = Chain.linked(value)
+		return if isList and chain.source.effects.completes {
+			collectionCount(checker, body, source, chain)
+		} else {
+			chainCount(checker, body, source, chain)
+		}
+	}
+	let valueType = value.valueType()
+	if ranges.isRange(checker, valueType) {
+		return storedCount(checker, body, source, value)
+	}
+	if valueType is ValueType.Array | ValueType.Table {
+		let hasIndices = valueType is ValueType.Array and not valueType.isPool()
+		if not hasIndices and source.index is not none {
+			checker.error(
+				codes.rangeIndex
+				"The items of this collection have no index. Remove the second name"
+				source.index.span()
+			)
+			return none
+		}
+		return collectionCount(checker, body, source, Chain.entries(value))
+	}
+	if checker.state.types.accepts(ValueType.String, valueType) {
+		return if expressions.present(checker, value, "for") {
+			stringCount(checker, body, source, value)
+		} else {
+			none
+		}
+	}
+	let given = expressions.describe(checker, valueType)
+	checker.error(codes.notIterable, "Cannot iterate over {given}", value.span())
+	none
+}
+
+function chainCount = (
+	checker: Checker
+	body: Body
+	source: syntax.For
+	chain: Chain
+): Source? mutates checker.state, body => {
+	if source.index is not none {
+		checker.error(
+			codes.rangeIndex
+			"An iterator has no index. Remove the second name"
+			source.index.span()
+		)
+		return none
+	}
+	if not chain.source.effects.completes {
+		return Source.Leaves { value = copy chain.source }
+	}
+	collectionCount(checker, body, source, chain)
+}
+
+-- The name that receives a number or a character, if the loop writes one.
+function scalarBinding = (
+	checker: Checker
+	source: syntax.For
+): Attempt<Name> mutates checker.state => {
+	let pattern = source.pattern
+	if pattern is none {
+		return Attempt.Absent
+	}
+	when syntax.bindingPattern(checker.tree, pattern) is {
+		BindingPattern.Name as { name } => Attempt.Found { value = name }
+		BindingPattern.Array => {
+			checker.error(
+				codes.arrayLoopPattern
+				"A loop cannot use an array pattern"
+				checker.span(pattern)
+			)
+			Attempt.Refused
+		}
+		else => {
+			checker.error(
+				codes.patternMismatch
+				"A range or string gives one value. Bind it with a name"
+				checker.span(pattern)
+			)
+			Attempt.Refused
+		}
+	}
+}
+
+function rangeBinding = (
+	checker: Checker
+	source: syntax.For
+	hasStart: Boolean
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	if not hasStart {
+		checker.error(
+			codes.missingStart
+			"This range has no start: a `for` counts up from its start"
+			span
+		)
+		return false
+	}
+	if source.index is not none {
+		checker.error(
+			codes.rangeIndex
+			"A range has no index: remove the second name"
+			source.index.span()
+		)
+		return false
+	}
+	true
+}
+
+function storedCount = (
+	checker: Checker
+	body: Body
+	source: syntax.For
+	value: Value
+): Source? mutates checker.state, body => {
+	let hasStart = ranges.startPresence(checker, value).interval.maximum != 0
+	if not rangeBinding(checker, source, hasStart, value.span()) {
+		return none
+	}
+	let name = scalarBinding(checker, source)
+	if name is Attempt.Refused {
+		return none
+	}
+	let start = Side.within(Interval.bounds(checker.target))
+	let local = counterLocal(checker, body, name, start, value.span()) ?? return none
+	let range = IntegerRange.Stored { value = value.expression }
+	Source.Count { count = { counter = { local, range, effects = value.effects } } }
+}
+
+function rangeCount = (
+	checker: Checker
+	body: Body
+	source: syntax.For
+	range: syntax.WrittenRange
+): Source? mutates checker.state, body => {
+	if not rangeBinding(checker, source, range.start is not none, range.span) {
+		return none
+	}
+	let first = range.start ?? return none
+	let last = range.end
+	let wants = Wants.Type { valueType = ValueType.Integer(expressions.integer(checker)) }
+	let start = expressions.value(checker, body, first, wants)
+	if start is not none and not start.effects.completes {
+		return Source.Leaves { value = start }
+	}
+	mutable end: Value? = none
+	if last is not none {
+		end = expressions.value(checker, body, last, wants) ?? return none
+	}
+	if start is none {
+		return none
+	}
+	if end is not none and not end.effects.completes {
+		mutable value = copy end
+		value.after(checker.state.code, start)
+		return Source.Leaves { value }
+	}
+	let name = scalarBinding(checker, source)
+	if name is Attempt.Refused {
+		return none
+	}
+	let counted = Counted { start, end, inclusive = range.inclusive, span = range.span }
+	Source.Count { count = { counter = counter(checker, body, name, counted) ?? return none } }
+}
+
+function counterLocal = (
+	checker: Checker
+	body: Body
+	name: Attempt<Name>
+	start: Side
+	span: SourceSpan
+): LocalId? mutates checker.state, body => {
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let local = if name is Attempt.Found {
+		checker.declare(body, name.value, LocalKind.Let, integer) ?? return none
+	} else {
+		body.temporary(span, integer)
+	}
+	body.facts.declare(local, Interval.bounds(checker.target), start, false)
+	local
+}
+
+function counter = (
+	checker: Checker
+	body: Body
+	name: Attempt<Name>
+	counted: Counted
+): Counter? mutates checker.state, body => {
+	let { start, end, inclusive, span } = counted
+	let local = counterLocal(checker, body, name, start.side(), span) ?? return none
+	Counter {
+		local
+		range = IntegerRange.Direct {
+			start = start.expression
+			end = end?.expression
+			inclusive
+			span
+		}
+		end = end?.side()
+		effects = start.effects.followedBy(end?.effects ?? Effects.nothing())
+	}
+}
+
+-- A counter over the positions of a value that the loop reads in place.
+function positionCounter = (
+	checker: Checker
+	body: Body
+	source: syntax.For
+	collection: Value
+	effects: Effects
+): Counter? mutates checker.state, body => {
+	let span = collection.span()
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let start = Value.integer(checker.state.code, 0, integer, span)
+	let end = arrays.lengthFor(checker, LengthUse.walk, collection, span)
+	let written = source.index
+	let name: Attempt<Name> = if written is none { Attempt.Absent } else {
+		Attempt.Found { value = written }
+	}
+	let counted = Counted { start, end, inclusive = false, span }
+	mutable counter = counter(checker, body, name, counted) ?? return none
+	counter.effects = effects
+	counter
+}
+
+function stringCount = (
+	checker: Checker
+	body: Body
+	source: syntax.For
+	given: Value
+): Source? mutates checker.state, body => {
+	let span = given.span()
+	-- The body may replace the original string.
+	let held = body.temporary(span, ValueType.String)
+	let kept = statements.initialize(checker, body, held, given, none)
+	let text = expressions.localValue(checker, body, held, span) ?? return none
+	mutable counter = positionCounter(checker, body, source, text, given.effects) ?? return none
+	let name = scalarBinding(checker, source)
+	let point = when name is {
+		Attempt.Refused => return none
+		Attempt.Found as { value } =>
+			checker.declare(body, value, LocalKind.Let, ValueType.String) ?? return none
+		Attempt.Absent => body.temporary(span, ValueType.String)
+	}
+	counter.codePoint = point
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let kind = ExpressionKind.Local { local = counter.local }
+	let index = Value.new(checker.state.code, kind, integer, span)
+	let read = strings.readString(checker, text, index, StringRead.codePoint, span)
+	let binding = statements.initialize(checker, body, point, read, none)
+	Source.Count {
+		count = {
+			counter
+			prefix = [copy kept.statement]
+			bindings = [copy binding.statement]
+		}
+	}
+}
+
+type Evaluated = { stages: Stages, effects: Effects }
+
+type Walked = { places: Places, collection: Value }
+
+-- The place of the collection that the loop reads: its own, or a local that holds its value.
+function walkedPlace = (
+	checker: Checker
+	body: Body
+	source: Value
+	prefix: Array<Statement>
+): Walked? mutates checker.state, body, prefix => {
+	mutable collection = copy source
+	if placeRoot(checker.state.code, collection.expression) is not none {
+		collection.expression = nameSelected(checker, body, collection.expression, prefix)
+			?? return none
+		let path = objects.placePath(checker, body, collection, prefix, false) ?? return none
+		let local = placeRoot(checker.state.code, collection.expression) ?? return none
+		return Walked { places = expandPaths(body, checker.state.types, local, path), collection }
+	}
+	let span = collection.span()
+	let local = body.temporary(span, collection.valueType())
+	let held = statements.initialize(checker, body, local, collection, none)
+	prefix.push(copy held.statement)
+	collection = expressions.localValue(checker, body, local, span) ?? return none
+	Walked { places = Places { root = local, paths = [[]] }, collection }
+}
+
+function collectionCount = (
+	checker: Checker
+	body: Body
+	source: syntax.For
+	chain: Chain
+): Source? mutates checker.state, body => {
+	let given = chain.source.valueType()
+	let itemType = checker.state.types.collectionItem(given) ?? return none
+	let span = chain.source.span()
+	let _inferred = arrays.inferredType(checker, given, span) ?? return none
+	mutable prefix: Array<Statement> = []
+	let walked = walkedPlace(checker, body, chain.source, prefix) ?? return none
+	mutable collection = copy walked.collection
+	let read = selecting(body, (body, mark): Evaluated? => {
+		let read = iterators.stagesOf(checker, body, collection, chain, prefix) ?? return none
+		if references.checkHeld(checker, body, collection.expression, mark, span) {
+			read
+		} else {
+			none
+		}
+	})
+		?? return none
+	let effects = chain.source.effects.followedBy(read.effects)
+	if not effects.completes {
+		return Source.Leaves { value = Value.stopped(checker.state.code, prefix, effects, span) }
+	}
+	if collection.origin is none {
+		collection.origin = body.facts.newValue(collection.side().interval).origin
+	}
+	let counter = positionCounter(checker, body, source, collection, effects) ?? return none
+	mutable iteration = Iteration {
+		name = placeRoot(checker.state.code, collection.expression) ?? return none
+		root = walked.places.root
+		paths = copy walked.places.paths
+		length = collection.side()
+	}
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let index = checker.state.code.local(counter.local, integer, span)
+	let kind = ExpressionKind.Index {
+		array = collection.expression
+		input = none
+		index = indices.plain(checker.state.code, index)
+	}
+	let pattern = source.pattern
+	let written = if pattern is none { span } else { checker.span(pattern) }
+	let item = Value.new(checker.state.code, kind, itemType, written)
+	let staged = iterators.staged(checker, body, read.stages, item) ?? return none
+	mutable bindings = copy staged.statements
+	if pattern is not none {
+		let names = destructuring.iterationBindings(checker, body, pattern, staged.item)
+			?? return none
+		if not read.stages.isMade {
+			iterationPlaces(checker, body, iteration, names)
+		}
+		append(bindings, names)
+	}
+	let isIterator = chain.items is not Items.Entries
+	Source.Count {
+		count = {
+			counter
+			prefix
+			bindings
+			iteration
+			item
+			stages = if isIterator { { collection, stages = copy read.stages } } else { none }
+		}
+	}
+}
+
+function iterationPlaces = (
+	checker: Checker
+	body: Body
+	iteration: Iteration
+	bindings: Array<Statement>
+) mutates body, iteration => {
+	for binding in bindings {
+		if binding is not Statement.Declare {
+			continue
+		}
+		let local = binding.local
+		mutable read = readPlace(body, checker.state.types, checker.state.code, binding.value)
+			?? continue
+		for path in read.paths {
+			ages.date(body.facts.references, path)
+		}
+		let kind = body.local(read.root).kind
+		let canChange = kind is LocalKind.Mutable | LocalKind.State | LocalKind.ReadOnlyModule
+			and read.paths.every((path) => mutablePath(checker, path))
+		use state = body.local(local)
+		state.itemOf = read.root
+		if canChange {
+			state.kind = kind
+		}
+		iteration.bindings.push(ItemName { local, root = read.root, paths = copy read.paths })
+	}
+}
+
+-- A call selects its place once. Name it, as `use` does, before using it again.
+function nameSelected = (
+	checker: Checker
+	body: Body
+	id: ExpressionId
+	prefix: Array<Statement>
+): ExpressionId? mutates checker.state, body, prefix => {
+	let { valueType, span } = checker.state.code.expression(id)
+	if checker.state.code.selectedByCall(id) {
+		let value = Value { expression = id, type = valueType, written = span }
+		let local = functionArguments.borrowArgument(checker, body, value, prefix) ?? return none
+		return checker.state.code.local(local, valueType, span)
+	}
+	let kind = copy checker.state.code.expression(id).kind
+	let owner = when kind is {
+		ExpressionKind.Field as { object } => object
+		ExpressionKind.SharedField as { object } => object
+		ExpressionKind.Index as { array } => array
+		else => return id
+	}
+	let named = nameSelected(checker, body, owner, prefix) ?? return none
+	if named == owner {
+		return id
+	}
+	let read = when kind is {
+		ExpressionKind.Field as { field } => ExpressionKind.Field { object = named, field }
+		ExpressionKind.SharedField as { field } => ExpressionKind.SharedField {
+			object = named
+			field = copy field
+		}
+		ExpressionKind.Index as { input, index } => ExpressionKind.Index {
+			array = named
+			input = copy input
+			index = copy index
+		}
+	}
+	checker.state.code.add(read, valueType, span)
+}
+
+-- Whether no loop goes over a collection that the change can move, remove or, when its items
+-- `stay`, resize.
+function canChange = (
+	checker: Checker
+	body: Body
+	owner: LocalId
+	path: Array<PathStep>
+	stay: Boolean
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	function disturbs = (source: FieldPath): Boolean =>
+		reaches(path, source)
+			and not entersView(path, source)
+			and (not stay or path.length == source.length or unclear(path, source) is not none)
+	let isRead = body.iterations.some(
+		(iteration) =>
+			iteration.root == owner and iteration.paths.some((source) => disturbs(source))
+	)
+	if isRead {
+		checker.error(
+			codes.iterationWrite
+			"Cannot change the structure of a collection while iterating over it"
+			span
+		)
+	}
+	not isRead
+}
+
+-- Records the change of one of the places that a path names.
+function changePlace = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	owner: LocalId
+	path: FieldPath
+	isAlias: Boolean
+	change: Change
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	let stay = change is Change.RetainItems | Change.Capacity
+	if not canChange(checker, body, owner, path, stay, span) {
+		return false
+	}
+	if change is Change.Element {
+		let pool = references.ownerPath(path) ?? return false
+		if not canChange(checker, body, owner, pool, true, span) {
+			return false
+		}
+	}
+	captures.shareWrite(body, checker.state.types, owner, path)
+	if checker.state.types.hasWorkers() {
+		for step in path {
+			for field in actions.workerFields(checker, step) {
+				body.renewed.add(field)
+			}
+		}
+	}
+	if not isAlias and not recordNamed(checker, body, owner, path, change, span) {
+		return false
+	}
+	references.changeReferences(checker, body, local, owner, path, span, change)
+	forgetItems(checker, body, local, owner, path, change)
+	if body.isStarting(span) and body.started is not none {
+		body.started.writes.push({ local = owner, path = copy path })
+	}
+	if body.selections is not none {
+		body.selections.push(LoggedWrite { local = owner, path = copy path, change = copy change })
+	}
+	true
+}
+
+-- The change belongs to the parameter that the caller gave for a dependent place.
+function recordNamed = (
+	checker: Checker
+	body: Body
+	owner: LocalId
+	path: FieldPath
+	change: Change
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	let dependent = body.facts.references.dependentPath(owner, path, body.access.interface)
+	if dependent is none {
+		return changes.recordChange(checker, body, owner, path, change, span)
+	}
+	let suffix = path.filter((_step, position) => position >= dependent.length)
+	changes.recordChange(checker, body, dependent.parameter, suffix, change, span)
+}
+
+-- The names of the items that the change can reach no longer have a known value.
+function forgetItems = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	owner: LocalId
+	path: FieldPath
+	change: Change
+) mutates body.facts => {
+	for iteration in body.iterations {
+		for binding in iteration.bindings {
+			if binding.root != owner or binding.local == local {
+				continue
+			}
+			let valueType = body.local(binding.local).valueType ?? continue
+			let keeps = change is Change.Payload and valueType is ValueType.Union
+			let isChanged = binding.paths.some(
+				(bound) => reaches(path, bound) and not (keeps and bound.length == path.length)
+			)
+			let range = ranges.factRange(checker, valueType)
+			if isChanged and range is not none {
+				body.facts.assign(binding.local, Side.within(range))
+			}
+		}
+	}
+}

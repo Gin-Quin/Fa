@@ -1,0 +1,945 @@
+-- A binding pattern reads one saved value. Its declarations share the surrounding
+-- scope, so a later default sees all earlier names, including nested ones.
+use { append, at, small } = deps.foundation
+use { DeclarationKind, Name, NodeId, PatternField } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use arrays = root.arrays
+use { Attempt } = root.attempt
+use { Checker } = root.check
+use {
+	Category
+	ExpressionKind
+	Field
+	fieldNamed
+	LocalId
+	ObjectId
+	ObjectPart
+	PathStep
+	SpreadField
+	Statement
+	UnionSource
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use components = root.components.core
+use errors = root.errors
+use expressions = root.expressions
+use { Proof } = root.facts
+use functionArguments = root.functions.arguments
+use { DefaultArgument } = root.functions.arguments
+use recursion = root.functions.recursion
+use indices = root.indices
+use { Bounds } = root.indices
+use { greatest, Interval } = root.intervals
+use iteration = root.iteration
+use logic = root.logic
+use namedUnions = root.namedUnions
+use objects = root.objects.core
+use objectUnions = root.objectUnions
+use references = root.references.core
+use links = root.relations.links
+use { Body, LocalKind } = root.scopes
+use statements = root.statements
+use syntax = root.syntax
+use { BindingPattern, Member, Parameter, View } = root.syntax
+use signatures = root.typeFunctions.signatures
+use { Checked, Effects, Value, Wants } = root.values
+use whenExpressions = root.whenExpressions
+
+type Context = Enum { declaration, reference, parameter, iteration, branch }
+
+export namespace = {
+	type Bindings = {
+		statements: Array<Statement> = []
+		effects: Effects = {}
+		kind: LocalKind
+		names: Array<Name> = []
+		hasArray: Boolean = false
+		storedStructures: Integer = 0
+		context: Context
+
+		-- The function owns the parameter, with the parts that the pattern names.
+		isTaken: Boolean = false
+
+		function initialize = (
+			self
+			checker: Checker
+			body: Body
+			local: LocalId
+			value: Value
+		) mutates self, checker.state, body => {
+			mutable given = copy value
+			if given.interval is none {
+				given.interval = body.literalParts.interval(checker.state.code, given.expression)
+			}
+			self.push(statements.initialize(checker, body, local, given, none))
+		}
+
+		function push = (self, checked: Checked) mutates self => {
+			if self.effects.completes {
+				self.statements.push(copy checked.statement)
+				self.effects = self.effects.followedBy(checked.effects)
+			}
+		}
+	}
+
+	function declarationKind = (kind: DeclarationKind): LocalKind? => when kind is {
+		DeclarationKind.constant => LocalKind.Let
+		DeclarationKind.variable => LocalKind.Mutable
+		DeclarationKind.alias | DeclarationKind.movableAlias => none
+	}
+
+	function destructuring = (
+		checker: Checker
+		body: Body
+		kind: DeclarationKind
+		pattern: NodeId
+		source: NodeId
+		trySpan: SourceSpan?
+	): Bindings? mutates checker.state, body => {
+		if kind is DeclarationKind.movableAlias {
+			checker.error(
+				codes.expectedPlace
+				"Write a separate `mutable use` for each reference"
+				checker.span(pattern)
+			)
+			recoverPattern(checker, body, pattern)
+			return none
+		}
+		let declared = declarationKind(kind)
+		let result = if trySpan is none {
+			sourceBindings(checker, body, declared, pattern, source, none)
+		} else {
+			errors.propagating(
+				checker
+				body
+				trySpan
+				(checker, body): Bindings? =>
+					sourceBindings(checker, body, declared, pattern, source, trySpan)
+			)
+		}
+		if result is none {
+			recoverPattern(checker, body, pattern)
+		}
+		result
+	}
+
+	-- A loop already holds the collection and its index. Each named part
+	-- designates its own place, while rest creates a separate value.
+	function iterationBindings = (
+		checker: Checker
+		body: Body
+		pattern: NodeId
+		value: Value
+	): Array<Statement>? mutates checker.state, body => {
+		mutable bindings = Bindings { kind = LocalKind.Let, context = Context.iteration }
+		if bindPattern(checker, body, bindings, pattern, value) { bindings.statements } else {
+			none
+		}
+	}
+
+	function branchBindings = (
+		checker: Checker
+		body: Body
+		pattern: NodeId
+		value: Value
+	): Bindings? mutates checker.state, body => {
+		let isName = syntax.bindingPattern(checker.tree, pattern) is BindingPattern.Name
+		mutable bindings = Bindings {
+			kind = if isName { LocalKind.Binding } else { LocalKind.Let }
+			context = Context.branch
+		}
+		if bindPattern(checker, body, bindings, pattern, value) { bindings } else { none }
+	}
+
+	function misplacedDeclarationTry = (
+		checker: Checker
+		span: SourceSpan
+	) mutates checker.state => {
+		checker.error(
+			codes.tryOnStore
+			"Only an array pattern can fail. Put `try` before the initializer if it can fail"
+			span
+		)
+	}
+
+	-- Reserve the actual argument alongside the other formal parameters.
+	-- Bind its names only once all parameter slots have their positions.
+	function patternParameter = (
+		checker: Checker
+		body: Body
+		index: NodeId
+		written: NodeId
+	): ValueType? mutates checker.state, body => {
+		if index != written and syntax.view(checker.tree, written) is View.Object {
+			checker.warning(
+				codes.inlinePatternType
+				"Write each field's type in the parameter itself"
+				checker.span(index)
+			)
+		}
+		let valueType = signatures.writtenIn(checker, body, written, false) ?? return none
+		let declared = body.declare("", checker.span(index), LocalKind.Parameter, valueType)
+		if declared.isDuplicate { none } else { valueType }
+	}
+
+	-- Parameter defaults can read previous names and can fail in the function.
+	-- The entry statements precede even a body made of a single expression.
+	function parameterBindings = (
+		checker: Checker
+		body: Body
+		parameters: Array<NodeId>
+		defaults: Array<DefaultArgument?>
+	): Array<Statement>? mutates checker.state, body => {
+		mutable entry: Array<Statement> = []
+		for index, position in parameters {
+			let given = defaults.get(position)
+			if given is DefaultArgument.Entry {
+				let pending = parameters.filter((_index, other) => other >= position)
+				let bound = functionArguments.bindEntryDefault(
+					checker
+					body
+					position
+					pending
+					given.default
+				)
+					?? return none
+				entry.push(bound)
+				continue
+			}
+			let parameter = syntax.parameter(checker.tree, index)
+			if parameter is Parameter.Typed and parameter.default is not none {
+				readByDefault(checker, body, parameter.default)
+			}
+			let isPattern = parameter is Parameter.Destructured | Parameter.Anonymous
+			if not isPattern {
+				continue
+			}
+			let value = expressions.localValue(checker, body, small(position), checker.span(index))
+				?? return none
+			mutable bindings = Bindings {
+				kind = LocalKind.Let
+				context = Context.parameter
+				isTaken = body.access.interface.takes(position)
+			}
+			body.hiddenParameters = { start = position + 1, end = parameters.length }
+			let isBound = if parameter is Parameter.Destructured {
+				bindPattern(checker, body, bindings, parameter.pattern, value)
+			} else {
+				anonymousBindings(checker, body, bindings, parameter.node, value)
+			}
+			body.hiddenParameters = { start = 0, end = 0 }
+			if not isBound {
+				return none
+			}
+			append(entry, bindings.statements)
+		}
+		entry
+	}
+}
+
+use { Bindings, misplacedDeclarationTry } = destructuring
+
+-- The bindings of a source that `sourceBindings` reads by reference when `kind` is none.
+function sourceBindings = (
+	checker: Checker
+	body: Body
+	kind: LocalKind?
+	pattern: NodeId
+	source: NodeId
+	trySpan: SourceSpan?
+): Bindings? mutates checker.state, body => {
+	mutable bindings = Bindings {
+		kind = kind ?? LocalKind.Let
+		context = if kind is none { Context.reference } else { Context.declaration }
+	}
+	let value = if kind is none {
+		heldReference(checker, body, bindings, source)
+	} else {
+		expressions.value(checker, body, source, Wants.Value)
+	}
+	if not bindPattern(checker, body, bindings, pattern, value ?? return none) {
+		return none
+	}
+	if trySpan is not none and not bindings.hasArray {
+		misplacedDeclarationTry(checker, trySpan)
+		return none
+	}
+	bindings
+}
+
+-- Bind the entire source once. All leaves share its fixed indices.
+function heldReference = (
+	checker: Checker
+	body: Body
+	bindings: Bindings
+	source: NodeId
+): Value? mutates checker.state, body, bindings => {
+	let value = references.referenceValue(checker, body, source) ?? return none
+	let held = references.borrowPlace(checker, body, none, none, value, false) ?? return none
+	let { statement } = held
+	let place = when statement is {
+		Statement.Borrow as { local } =>
+			expressions.localValue(checker, body, local, checker.span(source)) ?? return none
+		else => return none
+	}
+	bindings.push(held)
+	place
+}
+
+-- A bad initializer or pattern still declares its names. Their uses should
+-- not report the same problem as a sequence of unknown names.
+function recoverPattern = (checker: Checker, body: Body, pattern: NodeId) mutates body => {
+	for name in syntax.bindingNames(checker.tree, pattern) {
+		let _declared = body.declare(name.text, name.span(), LocalKind.Let, none)
+	}
+}
+
+function bindPattern = (
+	checker: Checker
+	body: Body
+	bindings: Bindings
+	pattern: NodeId
+	value: Value
+): Boolean mutates checker.state, body, bindings => {
+	let span = checker.span(pattern)
+	if not value.effects.completes {
+		bindings.push(value.intoStatement())
+		for name in syntax.bindingNames(checker.tree, pattern) {
+			let local = checker.declare(body, name, bindings.kind, ValueType.Never) ?? return false
+			body.markRead(local)
+		}
+		return true
+	}
+	let written = syntax.bindingPattern(checker.tree, pattern)
+	if written is BindingPattern.Name {
+		return bindName(checker, body, bindings, written.name, value)
+	}
+	let _inferred = arrays.inferredType(checker, value.valueType(), span) ?? return false
+	let start = bindings.statements.length
+	let before = bindings.storedStructures
+	-- Only a declaration stores its parts. The others name them in place.
+	let isReadInPlace = if bindings.context == Context.declaration {
+		isCopiedByParts(checker, pattern, value)
+	} else {
+		iteration.placeRoot(checker.state.code, value.expression) is not none
+	}
+	let source = if isReadInPlace { value } else {
+		let local = body.temporary(span, value.valueType())
+		bindings.initialize(checker, body, local, value)
+		expressions.localValue(checker, body, local, span) ?? return false
+	}
+	let isBound = checker.nested(
+		span
+		1
+		(checker): Boolean? => bindParts(checker, body, bindings, pattern, source)
+	)
+	if isBound is none or not isBound {
+		return false
+	}
+	-- Looking through an array to bind plain fields borrows the items.
+	-- Only a pattern retaining structural data needs the whole source.
+	if bindings.storedStructures > before {
+		storeSource(checker, bindings, start)
+	}
+	true
+}
+
+-- The declaration at `start` keeps the items of the array that it reads.
+function storeSource = (
+	checker: Checker
+	bindings: Bindings
+	start: Integer
+) mutates checker.state.code, bindings.statements => {
+	if start < 0 or start >= bindings.statements.length {
+		return
+	}
+	let declared = copy bindings.statements[start]
+	if declared is not Statement.Declare {
+		return
+	}
+	let { local, value } = declared
+	let { valueType, span } = checker.state.code.expression(value)
+	let item = checker.state.types.arrayItem(valueType)
+	if item is none or checker.state.types.ownership(item) != Category.structure {
+		return
+	}
+	let kind = ExpressionKind.StoreItems { operand = value }
+	let stored = checker.state.code.add(kind, valueType, span)
+	bindings.statements[start] = Statement.Declare { local, value = stored }
+}
+
+-- Whether nothing can change the plain value before the last name has its part.
+function isCopiedByParts = (checker: Checker, pattern: NodeId, value: Value): Boolean => {
+	mutable owner = value.expression
+	loop {
+		let kind = checker.state.code.expression(owner).kind
+		if kind is not ExpressionKind.Field {
+			break
+		}
+		owner = kind.object
+	}
+	checker.state.code.expression(owner).kind is ExpressionKind.Local
+		and checker.state.types.ownership(value.valueType()) == Category.ordinary
+		and not syntax.hasDefaults(checker.tree, pattern)
+}
+
+function bindName = (
+	checker: Checker
+	body: Body
+	bindings: Bindings
+	name: Name
+	value: Value
+): Boolean mutates checker.state, body, bindings => {
+	let { text } = name
+	if bindings.names.some((bound) => bound.text == text) {
+		checker.error(
+			codes.duplicateBinding
+			"This pattern binds `{text}` twice. Rename one binding with `as`"
+			name.span()
+		)
+		return false
+	}
+	bindings.names.push(name)
+	if bindings.context == Context.reference {
+		let borrowed = references.borrowPlace(checker, body, name, none, value, false)
+			?? return false
+		bindings.push(borrowed)
+		return true
+	}
+	let category = checker.state.types.ownership(value.valueType())
+	if bindings.context == Context.declaration and category == Category.structure {
+		bindings.storedStructures += 1
+	}
+	let kind = nameKind(checker, bindings, category, value)
+	let local = checker.declare(body, name, kind, value.valueType()) ?? return false
+	if bindings.context == Context.branch {
+		references.namePayload(checker, body, local, value)
+	}
+	if value.effects.completes {
+		bindings.initialize(checker, body, local, value)
+	} else {
+		body.markRead(local)
+		bindings.push(value.intoStatement())
+	}
+	true
+}
+
+-- The parts of a parameter or a match stay in their owner.
+function nameKind = (
+	checker: Checker
+	bindings: Bindings
+	category: Category
+	value: Value
+): LocalKind => {
+	let staysInOwner = when bindings.context is {
+		Context.parameter =>
+			category != Category.ordinary
+				and not (bindings.isTaken
+					and iteration.placeRoot(checker.state.code, value.expression) is none)
+		Context.branch => references.matchedInPlace(checker, value)
+		else => false
+	}
+	if staysInOwner { LocalKind.Binding } else { bindings.kind }
+}
+
+function bindParts = (
+	checker: Checker
+	body: Body
+	bindings: Bindings
+	pattern: NodeId
+	given: Value
+): Boolean mutates checker.state, body, bindings => {
+	let span = checker.span(pattern)
+	mutable value = copy given
+	namedUnions.objectData(checker, value)
+	let actual = value.valueType()
+	let expected = when syntax.bindingPattern(checker.tree, pattern) is {
+		BindingPattern.Tuple as { items } => {
+			if actual is ValueType.Object and checker.state.types.isTuple(actual.id) {
+				return bindItems(checker, body, bindings, items, value, actual.id, span)
+			}
+			"a tuple"
+		}
+		BindingPattern.Object as { fields, rest } => {
+			if hasOnlyFields(checker, actual) {
+				return bindFields(checker, body, bindings, fields, rest, value)
+			}
+			"an object"
+		}
+		BindingPattern.Array as { items, rest } => {
+			if bindings.context == Context.iteration {
+				checker.error(
+					codes.arrayLoopPattern
+					"An array pattern can fail. Destructure the item inside the loop"
+					span
+				)
+				return false
+			}
+			if actual is ValueType.Array and not actual.isBytes() and not actual.isPool() {
+				let item = checker.state.types.itemType(actual)
+				return bindArray(checker, body, bindings, items, rest, value, item)
+			}
+			"an array"
+		}
+		else => "an object, tuple or array"
+	}
+	if actual.mayBeNone() {
+		checker.error(
+			codes.mayBeNone
+			"This value may be `none`. Test it before destructuring it"
+			span
+		)
+	} else {
+		let received = expressions.describe(checker, actual)
+		checker.error(
+			codes.patternMismatch
+			"This pattern needs {expected} and received {received}"
+			span
+		)
+	}
+	false
+}
+
+function hasOnlyFields = (checker: Checker, valueType: ValueType): Boolean => {
+	let { types } = checker.state
+	types
+		.members(valueType)
+		.every(
+			(member) => when member is {
+				ValueType.Object as { id } => not types.isTuple(id)
+				ValueType.Tagged as { id } => types.objectPayload(id) is not none
+				else => false
+			}
+		)
+}
+
+function bindItems = (
+	checker: Checker
+	body: Body
+	bindings: Bindings
+	items: Array<NodeId>
+	value: Value
+	id: ObjectId
+	span: SourceSpan
+): Boolean mutates checker.state, body, bindings => {
+	let count = checker.state.types.fields(id).length
+	if items.length != count {
+		checker.error(
+			codes.patternArity
+			"This tuple has {count} items. Bind every item in order"
+			span
+		)
+		return false
+	}
+	for item, position in items {
+		let part = objects.fieldAt(checker, value, id, position, checker.span(item))
+		if not bindPattern(checker, body, bindings, item, part) {
+			return false
+		}
+	}
+	true
+}
+
+function bindFields = (
+	checker: Checker
+	body: Body
+	bindings: Bindings
+	fields: Array<PatternField>
+	rest: NodeId?
+	value: Value
+): Boolean mutates checker.state, body, bindings => {
+	for field in fields {
+		if not bindField(checker, body, bindings, value, field) {
+			return false
+		}
+	}
+	if rest is none {
+		return true
+	}
+	let remaining = remainingFields(checker, body, value, fields, checker.span(rest))
+		?? return false
+	bindPattern(checker, body, bindings, rest, remaining)
+}
+
+function bindArray = (
+	checker: Checker
+	body: Body
+	bindings: Bindings
+	items: Array<NodeId>
+	rest: NodeId?
+	value: Value
+	itemType: ValueType
+): Boolean mutates checker.state, body, bindings => {
+	bindings.hasArray = true
+	if not checkPatternLength(checker, body, bindings, value, items.length) {
+		return false
+	}
+	let category = checker.state.types.ownership(itemType)
+	let integer = ValueType.Integer(expressions.integer(checker))
+	for item, position in items {
+		let span = checker.span(item)
+		let index = Value.integer(checker.state.code, BigInt(position), integer, span)
+		let part = arrays.arrayRead(checker, value, none, index, itemType, span)
+		let start = bindings.statements.length
+		let before = bindings.storedStructures
+		if not bindPattern(checker, body, bindings, item, part) {
+			return false
+		}
+		if bindings.storedStructures > before and category == Category.structure {
+			copyItem(checker, bindings, start)
+		}
+	}
+	if rest is none {
+		return true
+	}
+	let tail = arrayRest(checker, value, items.length, itemType, checker.span(rest))
+	let before = bindings.storedStructures
+	if not bindPattern(checker, body, bindings, rest, tail) {
+		return false
+	}
+	if category == Category.ordinary {
+		-- A fresh tail of ordinary items retains no input storage.
+		bindings.storedStructures = before
+	}
+	true
+}
+
+-- The outer input already contributes all its items.
+function copyItem = (
+	checker: Checker
+	bindings: Bindings
+	start: Integer
+) mutates checker.state.code, bindings.statements => {
+	if start < 0 or start >= bindings.statements.length {
+		return
+	}
+	let declared = copy bindings.statements[start]
+	if declared is not Statement.Declare {
+		return
+	}
+	let { local, value } = declared
+	let { valueType, span } = checker.state.code.expression(value)
+	let copied = checker.state.code.add(ExpressionKind.Copy { operand = value }, valueType, span)
+	bindings.statements[start] = Statement.Declare { local, value = copied }
+}
+
+-- If the last required position exists, all earlier ones and the slice
+-- starting just after it exist. Check before running any nested defaults.
+function checkPatternLength = (
+	checker: Checker
+	body: Body
+	bindings: Bindings
+	array: Value
+	count: Integer
+): Boolean mutates checker.state, body, bindings => {
+	if count == 0 {
+		return true
+	}
+	let span = array.span()
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let index = Value.integer(checker.state.code, BigInt(count - 1), integer, span)
+	let bounds = Bounds.between(body, array.side(), index.side(), false)
+	let proof = bounds.proof()
+	if proof == Proof.always {
+		return true
+	}
+	let isParameter = bindings.context == Context.parameter
+	if proof == Proof.unknown and body.cover is none and not isParameter {
+		let unit = if count == 1 { "item" } else { "items" }
+		checker.error(
+			codes.unhandledError
+			"This pattern needs at least {count} {unit}. Test the length first or prefix the declaration with `try` to propagate `IndexError`"
+			span
+		)
+		return false
+	}
+	let length = arrays.length(checker, array, span)
+	let check = if isParameter {
+		errors.propagating(
+			checker
+			body
+			span
+			(checker, body) =>
+				indices.checkedPosition(checker, body, length, index, bounds, "array pattern")
+		)
+	} else {
+		indices.checkedPosition(checker, body, length, index, bounds, "array pattern")
+	}
+	if check is none {
+		return false
+	}
+	bindings.push(check.intoStatement())
+	true
+}
+
+function arrayRest = (
+	checker: Checker
+	source: Value
+	count: Integer
+	item: ValueType
+	span: SourceSpan
+): Value mutates checker.state => {
+	let length = arrays.length(checker, source, span)
+	let { minimum, maximum } = length.side().interval.plus(BigInt(-count))
+	let interval = Interval { minimum = greatest(minimum, 0n), maximum }
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let start = Value.integer(checker.state.code, BigInt(count), integer, span)
+	let kind = ExpressionKind.Slice {
+		sequence = source.expression
+		start = start.expression
+		end = length.expression
+	}
+	Value.new(checker.state.code, kind, checker.state.types.array(item), span, interval)
+}
+
+function bindField = (
+	checker: Checker
+	body: Body
+	bindings: Bindings
+	source: Value
+	field: PatternField
+): Boolean mutates checker.state, body, bindings => {
+	let written = field.default
+	if written is not none
+		and bindings.context is Context.iteration | Context.branch | Context.reference {
+		checker.error(
+			codes.patternDefault
+			"Only declarations and parameter patterns can supply field defaults"
+			checker.span(written)
+		)
+		return false
+	}
+	let sourceType = source.valueType()
+	if not objects.fieldAccess(checker, sourceType, field.name) {
+		return false
+	}
+	let read = readField(checker, body, source, field.name)
+	if read is Attempt.Refused {
+		return false
+	}
+	let part = if read is Attempt.Found {
+		if written is none {
+			read.value
+		} else {
+			partOrDefault(checker, body, bindings, field.name.text, read.value, written)
+		}
+	} else if written is not none and bindings.context == Context.declaration {
+		requiredDefault(checker, body, written)
+	} else {
+		let { text } = field.name
+		let message = if links.sideNamed(checker, sourceType, text) is none {
+			"This object has no field `{text}`"
+		} else {
+			"`{text}` is a side of a relation: read it from its element"
+		}
+		checker.error(codes.missingPatternField, message, field.name.span())
+		none
+	}
+	if part is none {
+		return false
+	}
+	let nested = field.nested
+	if nested is none {
+		bindName(checker, body, bindings, field.alias ?? field.name, part)
+	} else {
+		bindPattern(checker, body, bindings, nested, part)
+	}
+}
+
+-- The value of a field of the source, absent if the source has no such field.
+function readField = (
+	checker: Checker
+	body: Body
+	source: Value
+	name: Name
+): Attempt<Value> mutates checker.state, body => {
+	let sourceType = source.valueType()
+	let span = name.span()
+	if sourceType is ValueType.Object {
+		let position = fieldNamed(checker.state.types.fields(sourceType.id), name.text)
+			?? return Attempt.Absent
+		let field = objects.fieldAt(checker, source, sourceType.id, position, span)
+		let value = components.readProperty(checker, body, field) ?? return Attempt.Refused
+		return Attempt.Found { value }
+	}
+	let shared = objectUnions.sharedField(checker, sourceType, name.text) ?? return Attempt.Absent
+	let value = objectUnions.readSharedField(checker, body, source, shared, span)
+		?? return Attempt.Refused
+	Attempt.Found { value }
+}
+
+-- The value of a field that exists, or the default that its pattern writes when it is none.
+function partOrDefault = (
+	checker: Checker
+	body: Body
+	bindings: Bindings
+	name: String
+	given: Value
+	default: NodeId
+): Value? mutates checker.state, body => {
+	let valueType = given.valueType()
+	if valueType is ValueType.None {
+		return requiredDefault(checker, body, default)
+	}
+	if not valueType.isOptional() {
+		-- Type-check an unreachable default without running its effects.
+		mutable unreached = copy body
+		let _default = expressions.value(checker, unreached, default, Wants.Type { valueType })
+			?? return none
+		return given
+	}
+	mutable value = copy given
+	-- The caller keeps the parts of its argument. One that a default
+	-- can replace is a copy, like the rest of the pattern.
+	if bindings.context == Context.parameter and not bindings.isTaken {
+		let category = checker.state.types.ownership(valueType)
+		if category == Category.unique {
+			checker.error(
+				codes.patternDefault
+				"The caller keeps the resource `{name}`, so a default can't replace it. Name the whole parameter and test the field in the body"
+				checker.span(default)
+			)
+			return none
+		}
+		if category == Category.structure {
+			value.copied(checker.state.code)
+		}
+	}
+	let expected = checker.withoutNone(valueType) ?? return none
+	logic.fallbackStep(checker, body, value, default, Wants.Type { valueType = expected })
+}
+
+-- When a field is missing or always holds none, the default supplies
+-- the binding's type. A default must resolve the absence.
+function requiredDefault = (
+	checker: Checker
+	body: Body
+	default: NodeId
+): Value? mutates checker.state, body => {
+	let value = expressions.tail(checker, body, default, Wants.Value) ?? return none
+	if value.valueType().isOptional() {
+		checker.error(
+			codes.mayBeNone
+			"This default may be none. Give a value for that case too"
+			value.span()
+		)
+		return none
+	}
+	let _named = statements.named(checker, value, Attempt.Absent, "this default", "a typed value")
+		?? return none
+	value
+}
+
+function remainingFields = (
+	checker: Checker
+	body: Body
+	source: Value
+	fields: Array<PatternField>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let actual = source.valueType()
+	if not components.givesAllFields(checker, actual, span) {
+		return none
+	}
+	if actual is ValueType.Object {
+		return objectRest(checker, source, actual.id, fields, span)
+	}
+	whenExpressions.held(checker, body, source, span, (checker, body, local) => {
+		mutable choices: Array<{ member: ValueType, value: Value }> = []
+		mutable types: Array<ValueType> = []
+		for member in checker.state.types.members(actual) {
+			let kind = ExpressionKind.Local { local }
+			mutable data = Value.new(checker.state.code, kind, member, span)
+			namedUnions.objectData(checker, data)
+			let dataType = data.valueType()
+			if dataType is not ValueType.Object {
+				return none
+			}
+			let value = objectRest(checker, data, dataType.id, fields, span)
+			types.push(value.valueType())
+			choices.push({ member, value })
+		}
+		let result = checker.union(types, UnionSource.join, span) ?? return none
+		objectUnions.selectAlternative(checker, body, local, choices, result, span)
+	})
+}
+
+function objectRest = (
+	checker: Checker
+	source: Value
+	id: ObjectId
+	fields: Array<PatternField>
+	span: SourceSpan
+): Value mutates checker.state => {
+	mutable remaining: Array<Field> = []
+	mutable copied: Array<SpreadField> = []
+	for field, position in checker.state.types.fields(id) {
+		if field.name.startsWith("#") or fields.some((bound) => bound.name.text == field.name) {
+			continue
+		}
+		let step = PathStep.Field { object = source.valueType(), field = position }
+		copied.push({ path = [step], field = remaining.length })
+		remaining.push(copy field)
+	}
+	let result = ValueType.Object { id = checker.state.types.addObject(remaining) }
+	let rest = ObjectPart.Spread {
+		source = source.expression
+		fields = copied
+		preserveDefaults = checker.state.modules.inConfiguration()
+	}
+	Value.new(checker.state.code, ExpressionKind.Object { parts = [rest] }, result, span)
+}
+
+-- The caller runs this default, but it uses the names of the function.
+function readByDefault = (checker: Checker, body: Body, default: NodeId) mutates body => {
+	for name in recursion.names(checker, default) {
+		let local = body.lookup(name.text)
+		if local is not none and body.local(local).captureFrom is none {
+			body.markRead(local)
+		}
+	}
+}
+
+function anonymousBindings = (
+	checker: Checker
+	body: Body
+	bindings: Bindings
+	index: NodeId
+	value: Value
+): Boolean mutates checker.state, body, bindings => {
+	let view = syntax.view(checker.tree, index)
+	let valueType = value.valueType()
+	if view is not View.Object or valueType is not ValueType.Object {
+		return false
+	}
+	-- Type spreads can contribute several fields or repeat an earlier
+	-- field. Declare the final shape once, in field order.
+	let labels = checker.state.types.fields(valueType.id).map((field) => field.name)
+	for label, position in labels {
+		let name = memberNamed(checker, view.items, label)
+		let span = if name is none { checker.span(index) } else { name.span() }
+		let field = objects.fieldAt(checker, value, valueType.id, position, span)
+		if name is not none {
+			if not bindName(checker, body, bindings, name, field) {
+				return false
+			}
+			continue
+		}
+		let local = checker.declareLocal(body, label, span, bindings.kind, field.valueType())
+			?? return false
+		bindings.initialize(checker, body, local, field)
+	}
+	true
+}
+
+-- The name that the object writes for its field `label`.
+function memberNamed = (checker: Checker, members: Array<NodeId>, label: String): Name? => {
+	for id in members {
+		let member = syntax.member(checker.tree, id)
+		if member is Member.Field and member.name.text == label {
+			return member.name
+		}
+	}
+	none
+}

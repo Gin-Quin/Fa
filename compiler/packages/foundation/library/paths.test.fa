@@ -1,0 +1,28 @@
+use { paths } = root
+
+test "a path joins a folder" {
+	assert paths.join("a/b", "c") == "a/b/c"
+	assert paths.join("/", "c") == "/c"
+	assert paths.join("", "c") == "c"
+	assert paths.join("a", "") == "a"
+	assert paths.join("a", "/c") == "/c"
+}
+
+test "a path has a folder and a name" {
+	assert paths.parent("a/b/c.fa") == "a/b"
+	assert paths.parent("/a") == "/"
+	assert paths.parent("a") == ""
+	assert paths.parent("/") is none
+	assert paths.name("a/b/c.fa") == "c.fa"
+	assert paths.name("c.fa") == "c.fa"
+	assert paths.stem("c.test.fa") == "c.test"
+	assert paths.stem(".fa") == ".fa"
+}
+
+test "a folder holds what follows it" {
+	assert paths.inside("/a/b/c", "/a") == "b/c"
+	assert paths.inside("/a/b", "/") == "a/b"
+	assert paths.inside("/ab", "/a") is none
+	assert paths.inside("/a", "/a") == ""
+	assert paths.inside("a/b", "") == "a/b"
+}

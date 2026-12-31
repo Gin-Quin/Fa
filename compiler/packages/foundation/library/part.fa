@@ -1,0 +1,5 @@
+-- The part of a text between two positions that the caller knows to be in it.
+export function = (text: String, start: Integer, end: Integer = text.length): String => {
+	assert 0 <= start <= end <= text.length
+	text[start..end]
+}

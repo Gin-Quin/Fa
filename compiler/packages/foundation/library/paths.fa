@@ -1,0 +1,46 @@
+use { part } = root
+
+-- Operations on the text of a path, whose names are separated with `/`. None reads the disk.
+export namespace = {
+	-- A path written from a directory. An absolute one stays as it is.
+	function join = (directory: String, path: String): String =>
+		if directory == "" or path.startsWith("/") {
+			path
+		} else if path == "" {
+			directory
+		} else if directory.endsWith("/") {
+			directory + path
+		} else {
+			"{directory}/{path}"
+		}
+
+	-- The folder that holds a path. The one of a lone name is the empty path, and the root has none.
+	function parent = (path: String): String? => {
+		if path == "" or path == "/" { return none }
+		let slash = path.lastIndexOf("/") ?? return ""
+		if slash == 0 { "/" } else { part(path, 0, slash) }
+	}
+
+	-- The last name of a path.
+	function name = (path: String): String => {
+		let slash = path.lastIndexOf("/") ?? return path
+		part(path, slash + 1)
+	}
+
+	-- A name without its extension. A name that starts with its only dot has none.
+	function stem = (name: String): String => {
+		let dot = name.lastIndexOf(".") ?? 0
+		if dot == 0 { name } else { part(name, 0, dot) }
+	}
+
+	-- What follows a directory in the path of something that it holds. The directory itself gives "".
+	function inside = (path: String, directory: String): String? =>
+		if path == directory {
+			""
+		} else if directory == "" {
+			if path.startsWith("/") { none } else { path }
+		} else {
+			let start = if directory.endsWith("/") { directory } else { "{directory}/" }
+			if path.startsWith(start) { part(path, start.length) } else { none }
+		}
+}

@@ -32,6 +32,8 @@ The generator writes LLVM IR as text and runs the LLVM tools as separate process
 
 The generated text never reaches the user, except with `fa compiler llvm <file.fa>`.
 
+An optimized build first moves the code that leads to a [stop](#6-stops-and-limits) out of each function (`hotcoldsplit`). A small function that checks its arguments then becomes small enough to be inlined. On 2026-12-31, this halved the calls between the functions of the compiler written in Fa, and took away 4 % of its instructions for 3 % more work of `opt` and of the linker.
+
 ## 3. Layouts
 
 [`layout.rs`](../packages/codegen-native/src/layout.rs) gives each type its LLVM type, size and alignment.

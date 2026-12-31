@@ -135,9 +135,11 @@ function compileUnit = (
 		throw toolchain.Failure.Files { message = problem(error) }
 	}
 	if options.isOptimized {
+		-- The message of a stop goes to a function of its own: what remains of a small function that
+		-- checks its arguments is small enough for its callers.
 		try transform(
 			paths.join(tools, "opt")
-			["-passes=thinlto-pre-link<O2>", "-thinlto-bc"]
+			["-passes=function(sroa),hotcoldsplit,thinlto-pre-link<O2>", "-thinlto-bc"]
 			options
 			text
 			object

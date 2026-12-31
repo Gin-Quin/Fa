@@ -201,7 +201,9 @@ fn compile(unit: &str, options: Options, tools: &Path, object: &Path) -> Result<
 		run(tool.args(arguments).arg("-o").args([output, input]))
 	};
 	if options.optimize {
-		let arguments = "-passes=thinlto-pre-link<O2> -thinlto-bc";
+		// The message of a stop goes to a function of its own: what remains of a small function that
+		// checks its arguments is small enough for its callers.
+		let arguments = "-passes=function(sroa),hotcoldsplit,thinlto-pre-link<O2> -thinlto-bc";
 		return transform("opt", arguments, &text, object);
 	}
 	let arguments = "-O0 -filetype=obj -relocation-model=pic -function-sections";

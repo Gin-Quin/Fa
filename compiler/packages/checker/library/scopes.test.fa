@@ -1,0 +1,31 @@
+use { SourceSpan } = deps.parser.source
+use { ValueType } = root.checked.core
+use { Body, Declared, LocalKind, ReturnRule } = root.scopes
+
+function declare = (body: Body, name: String): Declared mutates body =>
+	body.declare(name, SourceSpan { start = 0, end = 0 }, LocalKind.Let, ValueType.Boolean)
+
+test "an inner scope hides the outer value and closing it restores that value" {
+	mutable body = Body.new(ReturnRule.NotWritten)
+	let outer = declare(body, "value").local
+	body.openScope()
+	let inner = declare(body, "value").local
+	assert outer != inner
+	assert body.lookup("value") == inner
+	body.closeScope()
+	assert body.lookup("value") == outer
+}
+
+test "a name declared twice in one scope gives the first local" {
+	mutable body = Body.new(ReturnRule.NotWritten)
+	let first = declare(body, "value").local
+	assert declare(body, "value") == { local = first, isDuplicate = true }
+}
+
+test "top-level values are module values but inner ones are not" {
+	mutable body = Body.new(ReturnRule.TopLevel)
+	declare(body, "module")
+	body.openScope()
+	declare(body, "inner")
+	assert body.unused().map((local) => body.local(local).name) == ["inner"]
+}

@@ -1,0 +1,744 @@
+use { LocalId, maximumDepth } = root.checked.core
+use { Bound, Condition, Facts, LoopFacts, Proof, Side } = root.facts
+use { Interval } = root.intervals
+
+let first: LocalId = 0
+let second: LocalId = 1
+let third: LocalId = 2
+let fourth: LocalId = 3
+
+function between = (minimum: BigInt, maximum: BigInt): Interval => { minimum, maximum }
+
+function parameter = (facts: Facts, place: LocalId, range: Interval) mutates facts =>
+	facts.declare(place, range, Side.within(range), false)
+
+-- A write of a value known by the type of the place only.
+function forget = (facts: Facts, place: LocalId) mutates facts =>
+	facts.assign(place, Side.within(facts.knownPlace(place).range))
+
+-- The first place in 0 to 10 and the second in −5 to 5.
+function twoPlaces = (): Facts => {
+	mutable facts = Facts.new()
+	parameter(facts, first, between(0n, 10n))
+	parameter(facts, second, between(-5n, 5n))
+	facts
+}
+
+-- The places from 0, each of any `Integer` of the native target.
+function unbounded = (count: Integer): Facts => {
+	mutable facts = Facts.new()
+	for place in 0..count {
+		parameter(facts, index(place), between(-9223372036854775808n, 9223372036854775807n))
+	}
+	facts
+}
+
+function index = (place: Integer): LocalId => UInt32(place) catch _ => 0
+
+function intervalAt = (facts: Facts, place: LocalId): Interval =>
+	facts.read(place)?.interval ?? Interval.exact(-99n)
+
+-- The place plus `offset`, read now.
+function plus = (facts: Facts, place: LocalId, offset: BigInt): Side => {
+	let side = facts.read(place)
+	assert side is not none
+	side.plus(offset)
+}
+
+function read = (facts: Facts, place: LocalId): Side => plus(facts, place, 0n)
+
+function exact = (value: BigInt): Side => Side.within(Interval.exact(value))
+
+function atMost = (left: Side, right: Side, maximum: BigInt): Bound => { left, right, maximum }
+
+-- The first place is smaller than the second one.
+function learnLess = (facts: Facts, left: LocalId, right: LocalId) mutates facts => {
+	let bound = atMost(read(facts, left), read(facts, right), -1n)
+	facts.learn(bound)
+}
+
+function proveAtMost = (facts: Facts, left: LocalId, right: LocalId, maximum: BigInt): Proof =>
+	facts.prove(atMost(read(facts, left), read(facts, right), maximum))
+
+-- The place is smaller than a constant.
+function isBelow = (facts: Facts, place: LocalId, limit: BigInt): Condition =>
+	Condition.atMost(read(facts, place), exact(limit), -1n)
+
+function not_ = (condition: Condition): Condition => Condition.Not { condition }
+
+function both = (left: Condition, right: Condition): Condition => Condition.And { left, right }
+
+function either = (left: Condition, right: Condition): Condition => Condition.Or { left, right }
+
+test "a substitution adds offsets to both values and intervals" {
+	let parameters = twoPlaces()
+	let left = plus(parameters, first, 2n)
+	let right = plus(parameters, second, -1n)
+	let caller = twoPlaces()
+	let given = [plus(caller, second, 3n), Side.within(between(5n, 9n))]
+	let expected = Condition.atMost(plus(caller, second, 5n), Side.within(between(4n, 8n)), -1n)
+	assert Condition.atMost(left, right, -1n).substitute(given) == expected
+}
+
+test "a bound against a constant narrows the place" {
+	mutable facts = twoPlaces()
+	facts.learn(atMost(read(facts, first), exact(0n), 3n))
+	assert intervalAt(facts, first) == between(0n, 3n)
+}
+
+test "a bound between two places narrows both" {
+	mutable facts = twoPlaces()
+	learnLess(facts, first, second)
+	assert intervalAt(facts, first) == between(0n, 4n)
+	assert intervalAt(facts, second) == between(1n, 5n)
+}
+
+test "a bound that contradicts the facts leaves the code unreached and the intervals as they were" {
+	mutable facts = twoPlaces()
+	facts.learn(atMost(read(facts, first), exact(0n), -1n))
+	assert not facts.isReached()
+	assert intervalAt(facts, first) == between(0n, 10n)
+}
+
+test "a bound is proved always, never or unknown" {
+	let facts = twoPlaces()
+	let side = read(facts, first)
+	assert facts.prove(atMost(side, exact(0n), 10n)) == Proof.always
+	assert facts.prove(atMost(side, exact(0n), -1n)) == Proof.never
+	assert facts.prove(atMost(side, exact(0n), 5n)) == Proof.unknown
+}
+
+test "a side read before a write still compares the old value" {
+	mutable facts = twoPlaces()
+	let old = read(facts, first)
+	facts.assign(first, exact(5n))
+	facts.learn(atMost(exact(7n), old, -1n))
+	assert facts.prove(atMost(old, exact(8n), -1n)) == Proof.never
+	assert intervalAt(facts, first) == Interval.exact(5n)
+	assert facts.isReached()
+}
+
+test "forgetting a place gives it the range of its type again" {
+	mutable facts = twoPlaces()
+	facts.assign(first, exact(4n))
+	assert intervalAt(facts, first) == Interval.exact(4n)
+	forget(facts, first)
+	assert intervalAt(facts, first) == between(0n, 10n)
+}
+
+test "a join holds both ways and ignores a way never reached" {
+	mutable one = twoPlaces()
+	mutable other = copy one
+	one.assign(first, exact(2n))
+	other.assign(first, exact(7n))
+	mutable joined = copy one
+	joined.join(other)
+	assert intervalAt(joined, first) == between(2n, 7n)
+	other.neverReached()
+	one.join(other)
+	assert intervalAt(one, first) == Interval.exact(2n)
+}
+
+test "not equal to zero removes zero from the bottom of the interval" {
+	let facts = twoPlaces()
+	let { whenTrue, whenFalse } = facts.outcomes(
+		not_(Condition.equal(read(facts, first), exact(0n)))
+	)
+	assert intervalAt(whenTrue, first) == between(1n, 10n)
+	assert intervalAt(whenFalse, first) == Interval.exact(0n)
+}
+
+test "`and` is false when either side is false" {
+	let facts = twoPlaces()
+	let side = read(facts, first)
+	let condition = both(
+		Condition.atMost(exact(3n), side, 0n)
+		Condition.atMost(side, exact(6n), 0n)
+	)
+	let { whenTrue, whenFalse } = facts.outcomes(condition)
+	assert intervalAt(whenTrue, first) == between(3n, 6n)
+	assert intervalAt(whenFalse, first) == between(0n, 10n)
+}
+
+test "`or` reads its right side with the left side false" {
+	let facts = twoPlaces()
+	let side = read(facts, first)
+	let condition = either(
+		Condition.atMost(side, exact(2n), -1n)
+		Condition.atMost(exact(8n), side, -1n)
+	)
+	let { whenTrue, whenFalse } = facts.outcomes(condition)
+	assert intervalAt(whenTrue, first) == between(0n, 10n)
+	assert intervalAt(whenFalse, first) == between(2n, 8n)
+}
+
+test "an outcome that contradicts the facts is never reached" {
+	let facts = twoPlaces()
+	let condition = Condition.atMost(read(facts, first), exact(20n), 0n)
+	let { whenTrue, whenFalse } = facts.outcomes(condition)
+	assert whenTrue.isReached()
+	assert not whenFalse.isReached()
+}
+
+test "a bound between two places is kept only when it says more than their intervals" {
+	mutable facts = twoPlaces()
+	facts.learn(atMost(read(facts, second), read(facts, first), 5n))
+	assert facts.forward.entries.length == 0
+	learnLess(facts, first, second)
+	assert facts.forward.entries.length == 1
+	assert proveAtMost(facts, first, second, -1n) == Proof.always
+	assert proveAtMost(facts, second, first, 0n) == Proof.never
+}
+
+test "a chain of bounds gives the bound between its ends, learned in any order" {
+	mutable facts = unbounded(3)
+	learnLess(facts, first, second)
+	learnLess(facts, second, third)
+	assert proveAtMost(facts, first, third, -2n) == Proof.always
+	assert proveAtMost(facts, first, third, -3n) == Proof.unknown
+	mutable others = unbounded(3)
+	learnLess(others, second, third)
+	learnLess(others, first, second)
+	assert proveAtMost(others, first, third, -2n) == Proof.always
+}
+
+test "a chain back to its start below zero is never reached" {
+	mutable facts = unbounded(3)
+	learnLess(facts, first, second)
+	learnLess(facts, second, third)
+	assert facts.isReached()
+	learnLess(facts, third, first)
+	assert not facts.isReached()
+	mutable alone = unbounded(1)
+	learnLess(alone, first, first)
+	assert not alone.isReached()
+}
+
+test "an interval that tightens tightens the places bound to it" {
+	mutable facts = unbounded(3)
+	learnLess(facts, first, second)
+	learnLess(facts, second, third)
+	facts.learn(atMost(read(facts, third), exact(10n), 0n))
+	assert intervalAt(facts, second).maximum == 9n
+	assert intervalAt(facts, first).maximum == 8n
+	facts.learn(atMost(exact(0n), read(facts, first), 0n))
+	assert intervalAt(facts, third).minimum == 2n
+}
+
+test "forgetting a place keeps what a chain through it gave" {
+	mutable facts = unbounded(3)
+	learnLess(facts, first, second)
+	learnLess(facts, second, third)
+	forget(facts, second)
+	assert proveAtMost(facts, first, second, -1n) == Proof.unknown
+	assert proveAtMost(facts, first, third, -2n) == Proof.always
+}
+
+test "a place plus a constant is one side of a bound" {
+	mutable facts = unbounded(2)
+	facts.learn(atMost(plus(facts, first, 1n), read(facts, second), -1n))
+	assert proveAtMost(facts, first, second, -2n) == Proof.always
+	assert facts.prove(atMost(plus(facts, first, 1n), read(facts, second), 0n)) == Proof.always
+}
+
+test "assigning a place plus a constant relates the two places" {
+	mutable facts = unbounded(3)
+	learnLess(facts, first, second)
+	facts.assign(third, plus(facts, first, 1n))
+	assert proveAtMost(facts, third, first, 1n) == Proof.always
+	assert proveAtMost(facts, first, third, -1n) == Proof.always
+	assert proveAtMost(facts, third, second, 0n) == Proof.always
+	-- a value whose addition may overflow is known by its interval only
+	facts.assign(third, Side.within(between(0n, 5n)))
+	assert proveAtMost(facts, third, second, 0n) == Proof.unknown
+	assert proveAtMost(facts, first, second, -1n) == Proof.always
+}
+
+test "adding a constant to a place moves its bounds" {
+	mutable facts = twoPlaces()
+	learnLess(facts, first, second)
+	let before = intervalAt(facts, first)
+	facts.assign(first, plus(facts, first, 1n))
+	assert proveAtMost(facts, first, second, 0n) == Proof.always
+	assert proveAtMost(facts, first, second, -1n) == Proof.unknown
+	assert intervalAt(facts, first) == before.plus(1n)
+}
+
+test "a join keeps the larger of the tightest bounds of each way" {
+	mutable one = unbounded(2)
+	mutable other = copy one
+	mutable last = copy one
+	one.assign(first, exact(0n))
+	one.learn(atMost(exact(1n), read(one, second), 0n))
+	learnLess(other, first, second)
+	one.join(other)
+	assert proveAtMost(one, first, second, -1n) == Proof.always
+	-- a way where the first place may pass the second one loses the relation
+	last.assign(first, exact(5n))
+	last.assign(second, exact(5n))
+	other.join(last)
+	assert proveAtMost(other, first, second, -1n) == Proof.unknown
+	assert proveAtMost(other, first, second, 0n) == Proof.always
+}
+
+test "a join gives what the chains of its bounds give" {
+	mutable one = Facts.new()
+	for place in [first, second, third] { parameter(one, place, between(0n, 10n)) }
+	mutable other = copy one
+	-- the first place is at most the third one on both ways, and neither way stores it
+	one.learn(atMost(read(one, first), read(one, second), 0n))
+	one.assign(third, exact(10n))
+	other.assign(first, exact(0n))
+	other.learn(atMost(read(other, second), read(other, third), 0n))
+	one.join(other)
+	assert proveAtMost(one, first, third, 0n) == Proof.always
+}
+
+test "a loop drops a relation that is weaker on the way back" {
+	mutable entry = unbounded(2)
+	learnLess(entry, first, second)
+	mutable back = copy entry
+	back.assign(first, plus(back, first, 1n))
+	mutable dropped: LoopFacts = {}
+	assert dropped.update(entry, back)
+	mutable start = copy entry
+	dropped.apply(start)
+	assert proveAtMost(start, first, second, 0n) == Proof.unknown
+}
+
+test "a dropped relation keeps what a chain of kept bounds proves" {
+	mutable back = unbounded(3)
+	back.learn(atMost(read(back, first), read(back, second), 0n))
+	back.learn(atMost(read(back, second), read(back, third), 0n))
+	mutable entry = copy back
+	entry.learn(atMost(read(entry, first), read(entry, third), -5n))
+	forget(back, first)
+	back.learn(atMost(read(back, first), read(back, second), 0n))
+	mutable dropped: LoopFacts = {}
+	assert dropped.update(entry, back)
+	mutable start = copy entry
+	dropped.apply(start)
+	assert proveAtMost(start, first, third, -5n) == Proof.unknown
+	assert proveAtMost(start, first, third, 0n) == Proof.always
+}
+
+test "copies and offsets share a value without stating a bound" {
+	mutable facts = unbounded(3)
+	let source = read(facts, first)
+	facts.assign(second, source)
+	facts.assign(third, plus(facts, second, 3n))
+	facts.assign(second, plus(facts, second, 1n))
+	assert read(facts, second).origin == source.origin?.plus(1n)
+	assert proveAtMost(facts, third, second, 2n) == Proof.always
+	assert facts.forward.entries.length == 0
+	assert facts.intervals.entries.length == 3
+}
+
+test "a write leaves the old value and its copies bound to the limit" {
+	mutable facts = unbounded(3)
+	learnLess(facts, first, second)
+	let old = read(facts, first)
+	facts.assign(third, plus(facts, first, 1n))
+	facts.assign(first, exact(5n))
+	assert facts.prove(atMost(old, read(facts, second), -1n)) == Proof.always
+	assert proveAtMost(facts, third, second, 0n) == Proof.always
+	assert proveAtMost(facts, first, second, 0n) == Proof.unknown
+}
+
+test "a search revisits a value reached later by a shorter chain" {
+	mutable facts = unbounded(4)
+	learnLess(facts, first, second)
+	learnLess(facts, second, fourth)
+	learnLess(facts, first, third)
+	learnLess(facts, third, second)
+	assert proveAtMost(facts, first, fourth, -3n) == Proof.always
+	assert facts.forward.entries.length == 4
+}
+
+test "a join keeps identical origins and replaces different offsets" {
+	mutable one = twoPlaces()
+	let other = copy one
+	let before = read(one, first).origin?.value
+	one.assign(first, plus(one, first, 1n))
+	let unchanged = read(one, second)
+	one.join(other)
+	assert read(one, second) == unchanged
+	assert read(one, first).origin?.value != before
+	assert intervalAt(one, first) == between(0n, 11n)
+}
+
+test "a join keeps matching statements and searches when they differ" {
+	mutable one = unbounded(3)
+	learnLess(one, first, third)
+	mutable other = copy one
+	learnLess(one, third, second)
+	learnLess(other, first, second)
+	one.join(other)
+	assert proveAtMost(one, first, third, -1n) == Proof.always
+	assert proveAtMost(one, first, second, -1n) == Proof.always
+	assert proveAtMost(one, first, second, -2n) == Proof.unknown
+}
+
+test "a join links two new values when one path has a chain" {
+	mutable one = unbounded(3)
+	mutable other = copy one
+	learnLess(one, first, third)
+	learnLess(one, third, second)
+	other.assign(first, exact(1n))
+	other.assign(second, exact(3n))
+	other.assign(third, exact(20n))
+	one.join(other)
+	assert proveAtMost(one, first, second, -2n) == Proof.always
+}
+
+test "a join drops private values and invents no relation between literals" {
+	mutable one = twoPlaces()
+	mutable other = copy one
+	one.assign(first, exact(1n))
+	one.assign(second, exact(1n))
+	other.assign(first, exact(2n))
+	other.assign(second, exact(2n))
+	let named = read(one, first).origin
+	let otherNamed = read(other, first).origin
+	assert named != otherNamed
+	one.join(other)
+	assert named is not none and not one.hasValue(named.value)
+	assert otherNamed is not none and not one.hasValue(otherNamed.value)
+	assert intervalAt(one, first) == between(1n, 2n)
+	assert intervalAt(one, second) == between(1n, 2n)
+	assert proveAtMost(one, first, second, 0n) == Proof.unknown
+	assert proveAtMost(one, second, first, 0n) == Proof.unknown
+}
+
+test "a loop keeps an entrance bound when only the way back links the places" {
+	mutable entry = unbounded(2)
+	entry.assign(first, exact(0n))
+	entry.learn(atMost(exact(0n), read(entry, second), 0n))
+	mutable back = copy entry
+	learnLess(back, first, second)
+	back.assign(first, plus(back, first, 1n))
+	mutable dropped: LoopFacts = {}
+	assert dropped.update(entry, back)
+	mutable start = copy entry
+	dropped.apply(start)
+	assert read(start, first).origin != read(entry, first).origin
+	assert read(start, second).origin == read(entry, second).origin
+	assert proveAtMost(start, first, second, 0n) == Proof.always
+	assert proveAtMost(start, first, second, -1n) == Proof.unknown
+}
+
+-- Writes the larger of each value and the best one so far: every join rewrites `best`.
+function runningMaximum = (count: Integer): Facts => {
+	mutable facts = Facts.new()
+	for place in 0..count { parameter(facts, index(place), between(0n, 100n)) }
+	let best = index(count)
+	facts.declare(best, between(0n, 100n), read(facts, first), false)
+	for place in 1..count {
+		let value = read(facts, index(place))
+		let outcomes = facts.outcomes(Condition.atMost(read(facts, best), value, -1n))
+		mutable joined = copy outcomes.whenTrue
+		joined.assign(best, value)
+		joined.join(outcomes.whenFalse)
+		facts = joined
+	}
+	facts
+}
+
+test "a place rewritten by every join states a few bounds each time" {
+	let count = 200
+	let facts = runningMaximum(count)
+	let best = read(facts, index(count))
+	for place in 0..count {
+		assert facts.prove(atMost(read(facts, index(place)), best, 0n)) == Proof.always
+	}
+	assert facts.forward.entries.length <= 2 * count
+}
+
+test "a join binds the new value to the values that the place named" {
+	mutable stays = unbounded(2)
+	learnLess(stays, first, second)
+	let before = read(stays, first)
+	mutable moves = copy stays
+	moves.assign(first, plus(moves, first, 1n))
+	moves.join(stays)
+	-- the place holds its old value or one more, so the bound of the old value still bounds it
+	let after = read(moves, first)
+	assert moves.prove(atMost(before, after, 0n)) == Proof.always
+	assert moves.prove(atMost(after, before, 1n)) == Proof.always
+	assert proveAtMost(moves, first, second, 0n) == Proof.always
+	assert proveAtMost(moves, first, second, -1n) == Proof.unknown
+	-- the chain through the old value gives the relation between the two places
+	assert moves.forward.entries.length == 3
+}
+
+test "an equal condition gives the same test and another condition another" {
+	mutable facts = twoPlaces()
+	let known = facts.remembered(isBelow(facts, first, 5n))
+	-- the same value read again, with another interval
+	let narrowed = Side { interval = between(0n, 7n), origin = read(facts, first).origin }
+	let same = Condition.atMost(narrowed, exact(5n), -1n)
+	assert facts.remembered(same).origin == known.origin
+	assert known.interval == between(0n, 1n)
+	let others = [
+		isBelow(facts, first, 6n)
+		isBelow(facts, second, 5n)
+		Condition.atMost(plus(facts, first, 1n), exact(5n), -1n)
+		not_(isBelow(facts, first, 5n))
+	]
+	for other in others {
+		let remembered = facts.remembered(other)
+		assert remembered.origin is not none
+		assert remembered.origin != known.origin
+	}
+}
+
+test "a side without value is not remembered" {
+	mutable facts = twoPlaces()
+	let condition = Condition.atMost(Side.within(between(0n, 20n)), exact(5n), -1n)
+	assert facts.remembered(condition) == Side.within(between(0n, 1n))
+	assert facts.tests.length == 0
+}
+
+test "a test fixed by a bound gives its condition" {
+	mutable facts = twoPlaces()
+	let isSmall = facts.remembered(isBelow(facts, first, 5n))
+	let { whenTrue, whenFalse } = facts.outcomes(Condition.holds(isSmall))
+	assert intervalAt(whenTrue, first) == between(0n, 4n)
+	assert intervalAt(whenFalse, first) == between(5n, 10n)
+}
+
+test "a join keeps the tests of before the split and a value fixed on both paths" {
+	mutable facts = twoPlaces()
+	let isSmall = facts.remembered(isBelow(facts, first, 5n))
+	let value = isSmall.origin?.value ?? -1
+	let outcomes = facts.outcomes(Condition.holds(isSmall))
+	mutable later = copy outcomes.whenTrue
+	let late = later.remembered(isBelow(later, second, 0n))
+	mutable joined = copy outcomes.whenTrue
+	joined.join(outcomes.whenFalse)
+	assert joined.intervalValue(value) == between(0n, 1n)
+	assert joined.testOfValue(value) is not none
+	-- fixed on both paths, it stays fixed; a test of one path only is gone
+	let fixed = copy later
+	later.join(fixed)
+	assert later.intervalValue(value) == Interval.exact(1n)
+	later.join(outcomes.whenFalse)
+	assert later.testOfValue(late.origin?.value ?? -1) is none
+	assert later.tests.length == 1
+}
+
+test "the join outcome of an `or` remembers it" {
+	let facts = twoPlaces()
+	let condition = either(isBelow(facts, first, 2n), isBelow(facts, second, 0n))
+	let { whenTrue } = facts.outcomes(condition)
+	assert not whenTrue.outcomes(condition).whenFalse.isReached()
+	assert intervalAt(whenTrue, first) == between(0n, 10n)
+}
+
+test "a test heavier than the limit is not remembered" {
+	mutable facts = twoPlaces()
+	mutable previous = facts.remembered(isBelow(facts, first, 5n))
+	while previous.origin is not none {
+		previous = facts.remembered(both(Condition.holds(previous), isBelow(facts, second, 0n)))
+	}
+	-- the first test weighs 1, and each next one 3 more: the size of its condition
+	assert facts.tests.length == (maximumDepth - 1) // 3 + 1
+	assert facts.tests.every((remembered) => remembered.weight <= maximumDepth)
+}
+
+test "learning what a chain already gives states nothing" {
+	mutable facts = unbounded(3)
+	learnLess(facts, first, second)
+	learnLess(facts, second, third)
+	let stated = facts.forward.entries.length
+	facts.learn(atMost(read(facts, first), read(facts, third), -1n))
+	assert facts.forward.entries.length == stated
+}
+
+-- The reference: every pair of terms in a matrix, zero first, closed by all the shortest paths
+-- after each operation.
+type Dense = {
+	size: Integer
+	bounds: Map<{ left: Integer, right: Integer }, BigInt> = []
+	ranges: Array<Interval>
+	isReached: Boolean = true
+
+	function new = (ranges: Array<Interval>): Self => {
+		mutable dense = Self { size = ranges.length + 1, ranges = copy ranges }
+		for left in 0..dense.size {
+			for right in 0..dense.size { dense.bounds[{ left, right }] = 0n }
+		}
+		for place in 1..dense.size { dense.forget(place) }
+		dense
+	}
+
+	function bound = (self, left: Integer, right: Integer): BigInt =>
+		self.bounds.get({ left, right }) ?? 0n
+
+	function close = (self) mutates self => {
+		for middle in 0..self.size {
+			for start in 0..self.size {
+				for end in 0..self.size {
+					let through = self.bound(start, middle) + self.bound(middle, end)
+					if through < self.bound(start, end) {
+						self.bounds[{ left = start, right = end }] = through
+					}
+				}
+			}
+		}
+		for term in 0..self.size {
+			if self.bound(term, term) < 0n { self.isReached = false }
+		}
+	}
+
+	function learn = (self, left: Integer, right: Integer, maximum: BigInt) mutates self => {
+		if maximum < self.bound(left, right) { self.bounds[{ left, right }] = maximum }
+		self.close()
+	}
+
+	function forget = (self, place: Integer) mutates self => {
+		let range = self.ranges.get(place - 1) ?? Interval.exact(0n)
+		self.bounds[{ left = place, right = 0 }] = range.maximum
+		self.bounds[{ left = 0, right = place }] = -range.minimum
+		for other in 1..self.size {
+			if other != place {
+				self.bounds[{ left = place, right = other }] = range.maximum + self.bound(0, other)
+				self.bounds[{ left = other, right = place }] = self.bound(other, 0) - range.minimum
+			}
+		}
+		self.close()
+	}
+
+	function join = (self, other: Self) mutates self => {
+		if not other.isReached { return }
+		for left in 0..self.size {
+			for right in 0..self.size {
+				let bound = other.bound(left, right)
+				if not self.isReached or bound > self.bound(left, right) {
+					self.bounds[{ left, right }] = bound
+				}
+			}
+		}
+		self.isReached = true
+	}
+
+	function assign = (self, place: Integer, source: Integer, offset: BigInt) mutates self => {
+		for other in 0..self.size {
+			if other != place {
+				self.bounds[{ left = place, right = other }] = self.bound(source, other) + offset
+				self.bounds[{ left = other, right = place }] = self.bound(other, source) - offset
+			}
+		}
+	}
+}
+
+-- Small random numbers from a seed, so that a failure can be replayed.
+type Random = {
+	state: Integer
+
+	function below = (self, count: Integer): Integer mutates self => {
+		self.state = (self.state * 1103515245 + 12345) %% 2147483648
+		(self.state // 65536) %% count
+	}
+
+	function within = (self, minimum: Integer, maximum: Integer): BigInt mutates self =>
+		BigInt(minimum + self.below(maximum - minimum + 1))
+}
+
+-- The term `position` of the reference, zero first, as a side of the facts plus `offset`.
+function term = (facts: Facts, position: Integer, offset: BigInt): Side =>
+	if position == 0 { exact(offset) } else { plus(facts, index(position - 1), offset) }
+
+-- One random learn, forget, assignment or shift, on both. A join forks two copies.
+function step = (
+	random: Random
+	facts: Facts
+	dense: Dense
+	forks: Boolean
+) mutates random, facts, dense => {
+	let place = 1 + random.below(dense.size - 1)
+	let other = random.below(dense.size)
+	let constant = random.within(-6, 6)
+	let operation = random.below(if forks { 6 } else { 5 })
+	if operation < 2 {
+		let leftOffset = random.within(-2, 2)
+		let rightOffset = random.within(-2, 2)
+		let left = term(facts, place, leftOffset)
+		facts.learn(atMost(left, term(facts, other, rightOffset), constant))
+		dense.learn(place, other, constant - leftOffset + rightOffset)
+	} else if operation == 2 {
+		forget(facts, index(place - 1))
+		dense.forget(place)
+	} else if operation < 5 {
+		let source = if operation == 3 { other } else { place }
+		facts.assign(index(place - 1), term(facts, source, constant))
+		dense.assign(place, source, constant)
+	} else {
+		mutable forked = copy facts
+		mutable forkedDense = copy dense
+		for _turn in 0..1 + random.below(3) { step(random, forked, forkedDense, false) }
+		for _turn in 0..1 + random.below(3) { step(random, facts, dense, false) }
+		facts.join(forked)
+		dense.join(forkedDense)
+	}
+}
+
+-- Compares every answer with the reference. After a join the facts can prove less, never more.
+function compareWithDense = (forks: Boolean) => {
+	for seed in 1..=1000 {
+		mutable random = Random { state = seed * 7919 }
+		let count = 4 + random.below(3)
+		mutable ranges: Array<Interval> = []
+		for _place in 0..count {
+			let minimum = random.within(-8, 4)
+			ranges.push(between(minimum, minimum + random.within(0, 12)))
+		}
+		mutable facts = Facts.new()
+		for range, place in ranges { parameter(facts, index(place), range) }
+		mutable dense = Dense.new(ranges)
+		for _turn in 0..12 {
+			step(random, facts, dense, forks)
+			assert facts.isReached() == dense.isReached or forks and not dense.isReached
+			if not dense.isReached { break }
+			compareBounds(facts, dense, forks)
+		}
+	}
+}
+
+function compareBounds = (facts: Facts, dense: Dense, forks: Boolean) => {
+	for left in 0..dense.size {
+		for right in 0..dense.size {
+			let expected = dense.bound(left, right)
+			let reverse = dense.bound(right, left)
+			let one = term(facts, left, 0n)
+			let other = term(facts, right, 0n)
+			let tightest = facts.tightest(one, other)
+			assert tightest == expected or forks and tightest > expected
+			for maximum in [expected - 1n, expected, -reverse - 1n] {
+				let wanted = if expected <= maximum { Proof.always } else if -reverse > maximum {
+					Proof.never
+				} else {
+					Proof.unknown
+				}
+				let proof = facts.prove(atMost(one, other, maximum))
+				assert proof == wanted or forks and proof == Proof.unknown
+			}
+		}
+	}
+}
+
+test "without joins every answer matches the dense reference" {
+	compareWithDense(false)
+}
+
+test "joins never prove more than the dense reference" {
+	compareWithDense(true)
+}
+
+test "a remembered test can exclude a middle position" {
+	mutable facts = Facts.new()
+	let side = facts.newValue(between(0n, 2n))
+	let remaining = facts.outcomes(side.atPosition(1n)).whenFalse
+	assert remaining.resolve(side).interval == side.interval
+	assert side.possiblePositions(remaining) == [0, 2]
+}

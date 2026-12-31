@@ -51,6 +51,14 @@ export namespace = {
 		flow
 	}
 
+	-- The point of each statement that `eachStatement` visits: this one gives a statement before those
+	-- of its blocks.
+	function numbers = (block: Block): Array<Point> => {
+		mutable numbers: Array<Point> = []
+		number(block, 0, numbers)
+		numbers
+	}
+
 	-- The statement without the blocks inside it.
 	function withoutBlocks = (statement: Statement): Statement => when statement is {
 		Statement.If as { condition } => Statement.If {
@@ -76,6 +84,31 @@ export namespace = {
 }
 
 use { Edges, Flow, Point, withoutBlocks } = flow
+
+-- Gives the point after the block.
+function number = (block: Block, start: Point, numbers: Array<Point>): Point mutates numbers => {
+	mutable next = start
+	for statement in block.statements {
+		let position = numbers.length
+		numbers.push(next)
+		when statement is {
+			Statement.If as { thenBlock, elseBlock } => {
+				next = number(thenBlock, next, numbers)
+				next = number(elseBlock, next, numbers)
+			}
+			Statement.Catch as { body, handler } => {
+				next = number(body, next, numbers)
+				next = number(handler, next, numbers)
+			}
+			Statement.Loop as { body } => next = number(body, next, numbers)
+			else => {}
+		}
+		assert position < numbers.length
+		numbers[position] = next
+		next += 1
+	}
+	next
+}
 
 type LoopTarget = {
 	label: Label

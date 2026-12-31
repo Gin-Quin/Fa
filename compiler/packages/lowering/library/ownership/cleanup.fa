@@ -26,6 +26,7 @@ use { append, at, small } = deps.foundation
 use { Assembly, rootsOf } = root.assembly
 use { boolean, fieldOf, integer } = root.operands
 use { binary, lengthOf, unary } = root.operators
+use { valueOf } = root.ownership.flow
 use { Notes, Site } = root.ownership.notes
 use { Known, storageType } = root.types
 
@@ -304,7 +305,10 @@ function endsBefore = (kept: Array<LocalId>, ends: Array<LocalId>): Boolean => {
 function startWith = (statement: Statement, destructor: FunctionId?) mutates statement => {
 	when statement is {
 		Statement.Start => statement.destructor = destructor
-		Statement.Declare | Statement.Assign => {
+		Statement.Declare => {
+			if statement.value is Value.Start { statement.value.destructor = destructor }
+		}
+		Statement.Assign => {
 			if statement.value is Value.Start { statement.value.destructor = destructor }
 		}
 		else => {}
@@ -319,8 +323,7 @@ function insertInTable = (
 	statement: Statement
 	site: Site
 ) mutates plans, statement => {
-	if statement is not Statement.Declare | Statement.Assign { return }
-	let given = copy statement.value
+	let given = valueOf(statement)
 	if given is not Value.Call
 		or given.callee is not Callee.Builtin
 		or given.callee.builtin != Builtin.tablePut { return }
@@ -333,11 +336,16 @@ function insertInTable = (
 	mutable arguments = copy given.arguments
 	assert arguments.length > 0
 	arguments[0] = Operand.Borrow { place = receiver }
-	statement.value = Value.Call({
+	let insertion = Value.Call({
 		callee = Callee.Function { functionId = helper }
 		arguments
 		blocks = given.blocks
 	})
+	when statement is {
+		Statement.Declare => statement.value = insertion
+		Statement.Assign => statement.value = insertion
+		else => {}
+	}
 }
 
 function addLocal = (locals: Array<Local>, valueType: TypeId): LocalId mutates locals => {

@@ -36,7 +36,7 @@ use {
 	storageOf
 	typeOf
 } = root.builder
-use { Environment, enter, unknownEnvironment } = root.closures
+use { Environment, enter, ObserverCode, unknownEnvironment } = root.closures
 use { derive } = root.observers
 use { newContracts } = root.ownership.contracts
 use { analyze } = root.ownership.core
@@ -93,7 +93,7 @@ export namespace = {
 		let refused = analyze(program, assembly, notes, contracts, builder.sourceMap)
 		if refused.length > 0 { return { program = none, diagnostics = onePerPlace(refused) } }
 		place(assembly, program.declared, program.modules.map((module) => module.start))
-		let { program = lowered, sites } = assembly
+		let { program as lowered, sites } = assembly
 		mutable errors = loans.check(lowered, sites, sourceMap)
 		if errors.length == 0 { errors = conflicts.check(lowered, sites) }
 		if errors.length == 0 { errors = blocking.check(lowered, sites, program.target) }
@@ -319,7 +319,7 @@ function bindModules = (
 		if isRoot and declared.isDerived and initializer is not none {
 			let span = at(program.functions, initializer).span
 			let source = { span, valueType = program.types.computation() }
-			let compute = { functionId = initializer, captures = [], source }
+			let compute = ObserverCode { functionId = initializer, captures = [], source }
 			derive(program, builder, slot.local, compute)
 			expose(builder, slot.local, none)
 			continue

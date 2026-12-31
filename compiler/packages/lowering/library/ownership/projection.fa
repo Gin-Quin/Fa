@@ -160,9 +160,9 @@ export namespace = {
 			return { category = from, target = accepted }
 		}
 		when cleanupProjection(types, source, accepted) is {
-			Cleanup.same => { category = from, target = accepted }
-			Cleanup.partial => { category = from, omits = true, target = accepted }
-			Cleanup.incompatible => { category = to, isRefused = true, target = accepted }
+			Cleanup.same => Stored { category = from, target = accepted }
+			Cleanup.partial => Stored { category = from, omits = true, target = accepted }
+			Cleanup.incompatible => Stored { category = to, isRefused = true, target = accepted }
 		}
 	}
 }

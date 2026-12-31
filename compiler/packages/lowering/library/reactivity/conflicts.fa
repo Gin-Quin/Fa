@@ -1,0 +1,529 @@
+use codes = deps.checker.codes
+use {
+	Builtin
+	Call
+	Callee
+	FunctionId
+	LocalId
+	Operand
+	Place
+	Program
+	SourceStep
+	Statement
+	Value
+	knownCall
+	observation
+	operandPlace
+	read
+	statementCall
+} = deps.ir.program.core
+use { Ownership } = deps.ir.types
+use { Diagnostic, error } = deps.parser.diagnostics
+use { append, at, small } = deps.foundation
+use { onePerSpan } = root.diagnostics
+use { numbers } = root.ownership.flow
+use { Site } = root.ownership.notes
+use { writtenName } = root.ownership.places
+use { Access, accesses } = root.reactivity.code.accesses
+use { alias, Code, isSelection, newCode, Selections, selections } = root.reactivity.code.core
+use { hasObservers } = root.reactivity.core
+use {
+	Closure
+	ClosureId
+	Closures
+	declaring
+	Frame
+	Meaning
+	ModuleSpots
+	newFrame
+	Spot
+	spotOf
+} = root.reactivity.frame
+use { Part, Reach } = root.reactivity.parts
+use { importOf, reaching } = root.reactivity.sources.core
+
+-- Refuses a `watch` block that changes what it reads (`REA003`). The check follows the code of each
+-- block through the functions that it runs, with what their names stand for.
+export namespace = {
+	-- Refuses the changes that would run their own block again.
+	function check = (program: Program, sites: Array<Array<Site>?>): Array<Diagnostic> => {
+		if not hasObservers(program) { return [] }
+		mutable closures: Closures = {}
+		mutable observers = newObservers(program, closures)
+		mutable errors: Array<Diagnostic> = []
+		for block in declare(program, observers, closures) {
+			let run = runBlock(program, observers, closures, block)
+			for change in run.changes {
+				let read = run.reads.find((read) => reaches(change, read))
+				if read is not none { errors.push(refusal(program, sites, change, read)) }
+			}
+		}
+		onePerSpan(errors)
+	}
+}
+
+-- How many times one block enters the same function, so its check costs at most this number of
+-- readings of the code that it reaches. A recursive function can name ever deeper parts of a place
+-- or give itself ever new functions. An error missed there breaks nothing: a run never restarts its
+-- own block.
+let maximumEntries = 16
+
+-- The file of the library that holds the instances on a display. Its blocks read the values that
+-- the functions of a renderer make it change, and the code of the program has nothing to repair.
+let instances = "std/ui/Element.display.fa"
+
+function refusal = (
+	program: Program
+	sites: Array<Array<Site>?>
+	change: Use
+	read: Use
+): Diagnostic => {
+	let changed = spanOf(program, sites, change.cause)
+	let readAt = spanOf(program, sites, read.cause)
+	mutable refused = error(
+		"This `watch` block changes {name(program, change.spot, read.spot)} that it reads"
+		changed
+		codes.changedDependency
+	)
+	if changed != readAt {
+		refused.related.push({ span = readAt, message = "It reads the value here" })
+	}
+	refused
+}
+
+function spanOf = (
+	program: Program
+	sites: Array<Array<Site>?>
+	cause: Cause
+): deps.parser.source.SourceSpan => {
+	let written = at(sites, cause.functionId)
+	assert written is not none
+	let points = numbers(program.functionAt(cause.functionId).body)
+	at(written, at(points, cause.position)).span()
+}
+
+-- A local with a value that observers follow.
+type Owner = { functionId: FunctionId, local: LocalId }
+
+-- The observers of the program, with the code of each function that they run. The pass reads other
+-- ones: it comes after statements without a site are added.
+type Observers = {
+	selections: Selections
+	codes: Map<FunctionId, Code> = []
+	modules: ModuleSpots = []
+
+	-- Whether each function can name a value of a module.
+	namesModule: Array<Boolean>
+
+	-- The code of the derived values, by the local that holds each one.
+	derived: Map<Owner, ClosureId> = []
+
+	function code = (self, functionId: FunctionId): Code in self.codes => {
+		use code = self.codes.get(functionId)
+		assert code is not none
+		code
+	}
+
+	-- Reads the code of the function, once.
+	function open = (self, program: Program, functionId: FunctionId) mutates self.codes => {
+		if not self.codes.includes(functionId) {
+			self.codes[functionId] = newCode(program, functionId, self.selections)
+		}
+	}
+
+	-- What a value of a module stands for: its own place, or those that a reference designates.
+	function exposed = (
+		self
+		program: Program
+		closures: Closures
+		functionId: FunctionId
+		local: LocalId
+	): Array<Spot> mutates self.codes, closures => {
+		use owner = program.functionAt(functionId)
+		if not isSelection(program.types, owner.local(local).valueType) {
+			return [spotOf(functionId, local)]
+		}
+		mutable isDeclared = false
+		mutable initializer: FunctionId? = none
+		owner.body.eachStatement((statement) => {
+			if not isDeclared and statement is Statement.Declare and statement.local == local {
+				isDeclared = true
+				initializer = knownCall(statement)?.functionId
+			}
+		})
+		if initializer is not none { return self.selected(program, closures, initializer) }
+		self.open(program, functionId)
+		use code = self.code(functionId)
+		mutable spots: Array<Spot> = []
+		owner.body.eachStatement((statement) => {
+			let named = alias(program, code, statement)
+			if named is not none and named.local == local {
+				spots.push({ functionId, part = named.part })
+			}
+		})
+		spots
+	}
+
+	-- The places of the modules before it that an initializer can select.
+	function selected = (
+		self
+		program: Program
+		closures: Closures
+		initializer: FunctionId
+	): Array<Spot> mutates self.codes, closures => {
+		self.open(program, initializer)
+		use code = self.code(initializer)
+		use owner = program.functionAt(initializer)
+		mutable frame = newFrame(owner, initializer, [])
+		mutable spots: Array<Spot> = []
+		owner.body.eachStatement((statement) => {
+			frame.name(program, code, self.modules, closures, statement, [])
+			if statement is Statement.Return and statement.operand is not none {
+				let place = operandPlace(statement.operand)
+				if place is not none {
+					append(spots, frame.spots(code, Part { root = place.local }))
+				}
+			}
+		})
+		spots
+	}
+}
+
+function newObservers = (program: Program, closures: Closures): Observers mutates closures => {
+	mutable observers = Observers {
+		selections = selections(program)
+		namesModule = reaching(program, (statement) => importOf(statement) is not none)
+	}
+	for owner, index in program.functions {
+		owner.body.eachStatement((statement) => {
+			if statement is Statement.Expose and not observers.modules.includes(statement.module) {
+				let spots = observers.exposed(program, closures, small(index), statement.local)
+				observers.modules[statement.module] = spots
+			}
+		})
+	}
+	observers
+}
+
+-- Notes the code of the derived values, and gives that of the `watch` blocks.
+function declare = (
+	program: Program
+	observers: Observers
+	closures: Closures
+): Array<ClosureId> mutates observers, closures => {
+	mutable blocks: Array<ClosureId> = []
+	let declares = reaching(program, (statement) => observation(statement) is not none)
+	-- A function comes after the first one that uses it.
+	mutable captured: Map<FunctionId, Array<Meaning>> = []
+	for owner, index in program.functions {
+		if not at(declares, index) { continue }
+		let functionId = small(index)
+		observers.open(program, functionId)
+		use code = observers.code(functionId)
+		mutable frame = declaring(program, functionId, captured.take(functionId) ?? [])
+		owner.body.eachStatement((statement) => {
+			let found = accesses(program, code, statement)
+			frame.name(program, code, observers.modules, closures, statement, found)
+			if statement is Statement.Declare and statement.value is Value.Closure {
+				let closure = frame.closure(read(statement.local))
+				if closure is not none {
+					captured[statement.value.functionId] = copy closures.closure(closure).given
+				}
+			}
+			let known = knownCall(statement)
+			if known is not none and not captured.includes(known.functionId) {
+				captured[known.functionId] = givenTo(program, code, frame, known, found)
+			}
+			let declared = observation(statement)
+			let block = if declared is none { none } else { frame.closure(read(declared.code)) }
+			if declared is none or block is none { return }
+			if declared.isDerived {
+				for place in observed(frame, declared.observer) { observers.derived[place] = block }
+			} else {
+				blocks.push(block)
+			}
+		})
+	}
+	blocks
+}
+
+-- What the parameters of a function that a declaration calls stand for.
+function givenTo = (
+	program: Program
+	code: Code
+	frame: Frame
+	call: deps.ir.program.core.KnownCall
+	found: Array<Access>
+): Array<Meaning> => {
+	use owner = program.functionAt(code.functionId)
+	use called = program.functionAt(call.functionId)
+	frame
+		.given(code, call.arguments, found)
+		.map((meaning, position) => {
+			let place = operandPlace(at(call.arguments, position))
+			-- The errors name a place as the code of the function does.
+			let hasName = place is not none
+				and writtenName(owner.local(place.local))
+					== writtenName(at(called.locals, position))
+			if hasName { copy meaning } else { Meaning {} }
+		})
+}
+
+-- The places that the observer belongs to.
+function observed = (frame: Frame, observer: Place): Array<Owner> =>
+	frame
+		.owners(observer.local)
+		.map((owner) => Owner { functionId = owner.functionId, local = owner.part.root })
+
+-- What counts in the code that a block runs.
+type Role = {
+	reads: Boolean
+	changes: Boolean
+
+	-- Whether the function that the code returns is a cleanup function.
+	isBlock: Boolean
+}
+
+-- The statement of the block that causes a read or a change.
+type Cause = {
+	functionId: FunctionId
+
+	-- The position of the statement, before those of its blocks.
+	position: Integer
+}
+
+type Use = {
+	spot: Spot
+	cause: Cause
+
+	-- Whether the statement gives another value to a place that exists.
+	isAssigned: Boolean
+}
+
+-- The code that a block still has to run.
+type Step = {
+	code: ClosureId
+	role: Role
+
+	-- None in the block itself: each of its statements is a cause.
+	cause: Cause? = none
+}
+
+type Entry = { role: Role, code: ClosureId }
+
+-- All that one run of a block can do.
+type Run = {
+	reads: Array<Use> = []
+	changes: Array<Use> = []
+	pending: Array<Step>
+	entered: Map<FunctionId, Array<Entry>> = []
+
+	-- Whether the run follows this code in this role from now on.
+	function enters = (
+		self
+		closures: Closures
+		functionId: FunctionId
+		step: Step
+	): Boolean mutates self.entered => {
+		if not self.entered.includes(functionId) { self.entered[functionId] = [] }
+		use entries = self.entered.get(functionId)
+		if entries is none or entries.length >= maximumEntries { return false }
+		use code = closures.closure(step.code)
+		let isKnown = entries.some(
+			(entry) => entry.role == step.role and closures.closure(entry.code) == code
+		)
+		if not isKnown { entries.push({ role = step.role, code = step.code }) }
+		not isKnown
+	}
+}
+
+function runBlock = (
+	program: Program
+	observers: Observers
+	closures: Closures
+	block: ClosureId
+): Run mutates observers.codes, closures => {
+	mutable run = Run {
+		pending = [{ code = block, role = { reads = true, changes = true, isBlock = true } }]
+	}
+	mutable next = 0
+	while next < run.pending.length {
+		let step = copy run.pending[next]
+		next += 1
+		use code = closures.closure(step.code)
+		let functionId = code.functionId
+		let isNothing = code.isAlone() and not at(observers.namesModule, functionId)
+		if isNothing or program.functionAt(functionId).file == instances { continue }
+		if run.enters(closures, functionId, step) {
+			observers.open(program, functionId)
+			follow(program, observers, closures, run, step)
+		}
+	}
+	run
+}
+
+function follow = (
+	program: Program
+	observers: Observers
+	closures: Closures
+	run: Run
+	step: Step
+) mutates closures, run => {
+	let role = step.role
+	let functionId = closures.closure(step.code).functionId
+	use code = observers.code(functionId)
+	use owner = program.functionAt(functionId)
+	mutable frame = newFrame(owner, functionId, closures.closure(step.code).given)
+	mutable position = 0
+	owner.body.eachStatement((statement) => {
+		let cause = step.cause ?? Cause { functionId, position }
+		position += 1
+		let found = accesses(program, code, statement)
+		frame.name(program, code, observers.modules, closures, statement, found)
+		let isAssigned = statement is Statement.Assign
+		for access in found {
+			let part = when access is {
+				Access.Read as { part } => if role.reads { copy part } else { none }
+				Access.ReadFromEnd as { part } => if role.reads { copy part } else { none }
+				Access.Store as { part } => if role.changes { copy part } else { none }
+				Access.Lend => none
+			}
+			if part is none { continue }
+			for spot in frame.spots(code, part) {
+				if isFollowed(program, spot) {
+					let used = Use { spot = copy spot, cause, isAssigned }
+					if access is Access.Store { run.changes.push(used) } else {
+						run.reads.push(used)
+					}
+				}
+			}
+		}
+		if role.isBlock and statement is Statement.Return and statement.operand is not none {
+			let cleanup = frame.closure(statement.operand)
+			if cleanup is not none {
+				run.pending.push({
+					code = cleanup
+					role = { reads = false, changes = role.changes, isBlock = false }
+					cause = step.cause
+				})
+			}
+		}
+		let call = statementCall(statement)
+		if call is none { return }
+		let next = called(observers, closures, code, frame, call, found, role)
+		if next is not none {
+			-- The source of a block inside this one is there too.
+			let origin = if next.role.isBlock { step.cause } else { cause }
+			run.pending.push({ code = next.code, role = next.role, cause = origin })
+		}
+	})
+}
+
+-- The code that a call runs, with what counts in it.
+function called = (
+	observers: Observers
+	closures: Closures
+	code: Code
+	frame: Frame
+	call: Call
+	found: Array<Access>
+	outer: Role
+): Entry? mutates closures => {
+	let role = Role { reads = outer.reads, changes = outer.changes, isBlock = false }
+	let derived = Role { reads = outer.reads, changes = false, isBlock = false }
+	when call.callee is {
+		Callee.Function as { functionId } => {
+			let given = frame.given(code, call.arguments, found)
+			{ role, code = closures.add(functionId, given) }
+		}
+		Callee.Indirect as { local } => {
+			let held = frame.closure(read(local))
+			if held is none { return none }
+			let given = frame.given(code, call.arguments, found)
+			let { functionId, given as captured } = copy closures.closure(held)
+			{ role, code = closures.add(functionId, [...captured, ...given]) }
+		}
+		Callee.Builtin as { builtin } => when builtin is {
+			Builtin.observerRefresh => {
+				let observer = operandPlace(at(call.arguments, 0))
+				if observer is none { return none }
+				for place in observed(frame, observer) {
+					let computed = observers.derived.get(place)
+					if computed is not none { return { role = derived, code = computed } }
+				}
+				none
+			}
+			Builtin.observerDerive => {
+				let computed = frame.closure(at(call.arguments, 1))
+				if computed is none { none } else { { role = derived, code = computed } }
+			}
+			-- Another block that the run declares reads for itself.
+			Builtin.observerWatch => {
+				let block = frame.closure(at(call.arguments, 1))
+				if block is none { none } else {
+					{
+						role = { reads = false, changes = role.changes, isBlock = true }
+						code = block
+					}
+				}
+			}
+			else => none
+		}
+	}
+}
+
+-- Whether the change is one of what the read looks at.
+function reaches = (change: Use, read: Use): Boolean => {
+	use changed = change.spot.part
+	use known = read.spot.part
+	use new = changed.steps
+	use old = known.steps
+	if change.spot.functionId != read.spot.functionId or changed.root != known.root { return false }
+	for step, position in new {
+		if position < old.length and not canBeSame(step, at(old, position)) { return false }
+	}
+	-- Another item at the same index does not change whether there is one.
+	let isTest = old.length >= 2
+		and at(old, old.length - 1) is SourceStep.Present
+		and at(old, old.length - 2) is SourceStep.Item
+	if change.isAssigned and isTest and (not changed.isExact or new.length + 1 == old.length) {
+		return false
+	}
+	not isLength(changed, known) and not isLength(known, changed)
+}
+
+-- What a function finds in a collection is not its length.
+function isLength = (larger: Part, smaller: Part): Boolean =>
+	not larger.isExact and smaller.steps.get(larger.steps.length) is SourceStep.Length
+
+function canBeSame = (first: SourceStep, second: SourceStep): Boolean => {
+	if first is SourceStep.Item and second is SourceStep.Item {
+		let areConstant = first.item is Operand.Constant and second.item is Operand.Constant
+		not areConstant or first.item == second.item
+	} else {
+		first == second
+	}
+}
+
+-- Whether an observer runs again after a change of the part.
+function isFollowed = (program: Program, spot: Spot): Boolean => {
+	use owner = program.functionAt(spot.functionId)
+	use local = owner.local(spot.part.root)
+	-- A parameter behaves as a `state` value during the call.
+	let isParameter = spot.part.root < owner.parameterCount and local.ownership == Ownership.mutated
+	local.isState or isParameter or spot.part.reach != Reach.beside
+}
+
+-- The name of what the two uses have in common, as far as fields lead to it.
+function name = (program: Program, change: Spot, read: Spot): String => {
+	let isDeeper = change.part.steps.length > read.part.steps.length
+	let common = if isDeeper { copy change } else { copy read }
+	use local = program.functionAt(common.functionId).local(common.part.root)
+	if local.isTemporary() { return "a value" }
+	mutable name = "`{writtenName(local)}"
+	for step in common.part.steps {
+		if step is not SourceStep.Field or step.name.startsWith("#") { break }
+		name += ".{step.name}"
+	}
+	name + "`"
+}

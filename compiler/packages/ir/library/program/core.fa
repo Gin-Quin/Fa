@@ -1122,62 +1122,55 @@ export namespace = {
 		}
 	}
 
-	-- Changes each of the inputs in their order: the ownership pass annotates them.
-	function changeInputs = (
+	-- Replaces each of the inputs, in their order: the ownership pass annotates them.
+	function replaceInputs = (
 		statement: Statement
-		change: (operand: Operand) => Void mutates operand
+		replace: (operand: Operand) => Operand
 	): Void mutates statement => {
 		when statement is {
 			Statement.Declare => {
 				if statement.value is not none {
-					changeValueInputs(statement.value, change)
+					replaceValueInputs(statement.value, replace)
 				}
 			}
-			Statement.Assign => changeValueInputs(statement.value, change)
-			Statement.Call | Statement.Start => {
-				for argument in statement.arguments {
-					change(argument)
-				}
+			Statement.Assign => replaceValueInputs(statement.value, replace)
+			Statement.Call | Statement.Start => replaceOperands(statement.arguments, replace)
+			Statement.Throw => {
+				let operand = replace(statement.operand)
+				statement.operand = operand
 			}
-			Statement.Throw => change(statement.operand)
 			Statement.Return => {
 				if statement.operand is not none {
-					change(statement.operand)
+					let operand = replace(statement.operand)
+					statement.operand = operand
 				}
 			}
 			else => {}
 		}
 	}
 
-	function changeValueInputs = (
+	function replaceValueInputs = (
 		value: Value
-		change: (operand: Operand) => Void mutates operand
+		replace: (operand: Operand) => Operand
 	): Void mutates value => {
 		when value is {
-			Value.Use => change(value.operand)
-			Value.Call | Value.Start => {
-				for argument in value.arguments {
-					change(argument)
-				}
+			Value.Use => {
+				let operand = replace(value.operand)
+				value.operand = operand
 			}
-			Value.Array => {
-				for item in value.items {
-					change(item)
-				}
-			}
-			Value.Closure => {
-				for capture in value.captures {
-					change(capture)
-				}
-			}
+			Value.Call | Value.Start => replaceOperands(value.arguments, replace)
+			Value.Array => replaceOperands(value.items, replace)
+			Value.Closure => replaceOperands(value.captures, replace)
 			Value.Record => {
 				for field in value.fields {
-					change(field.operand)
+					let operand = replace(field.operand)
+					field.operand = operand
 				}
 			}
 			Value.Tag => {
 				if value.data is not none {
-					change(value.data)
+					let data = replace(value.data)
+					value.data = data
 				}
 			}
 			else => {}
@@ -1205,7 +1198,17 @@ export namespace = {
 	}
 }
 
-use { Builtin, PathStep, Resolved, resolveStep } = core
+use { Builtin, Operand, PathStep, Resolved, resolveStep } = core
+
+function replaceOperands = (
+	operands: Array<Operand>
+	replace: (operand: Operand) => Operand
+) mutates operands => {
+	for index in 0..operands.length {
+		let operand = replace(operands[index])
+		operands[index] = operand
+	}
+}
 
 -- The number of positions after the place of a change.
 function arrayIndexCount = (method: Builtin): Integer => {

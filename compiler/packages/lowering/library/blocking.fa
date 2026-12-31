@@ -1,0 +1,403 @@
+use { Target } = deps.checker.checked.core
+use codes = deps.checker.codes
+use {
+	Builtin
+	Call
+	Callee
+	Constant
+	Function
+	FunctionId
+	LocalId
+	Operand
+	Outside
+	Program
+	Statement
+	Value
+	operandPlace
+	signature
+	statementCall
+	statementStart
+} = deps.ir.program.core
+use { TypeId, TypeKind, Types } = deps.ir.types
+use { Diagnostic, error } = deps.parser.diagnostics
+use { append, at, small } = deps.foundation
+use { onePerSpan } = root.diagnostics
+use { constantOf } = root.operands
+use { Point, numbers } = root.ownership.flow
+use { Site } = root.ownership.notes
+use { written, writtenName } = root.ownership.places
+
+-- Refuses a blocking call that can wait (`CONC020`), for a target whose only thread has to receive
+-- what the call waits for. An async function that never waits can still be called this way.
+export namespace = {
+	function check = (
+		program: Program
+		sites: Array<Array<Site>?>
+		target: Target
+	): Array<Diagnostic> => {
+		let place = keeper(program, target)
+		if place is none { return [] }
+		if not program.functions.some((owner) => owner.body.someStatement(blocks)) { return [] }
+		let calls = newCalls(program, target == Target.web)
+		let nextSteps = waitsOf(calls, program)
+		mutable errors: Array<Diagnostic> = []
+		for owner, index in program.functions {
+			let refused = refusedCalls(calls, program, nextSteps, small(index))
+			if refused.length == 0 { continue }
+			let points = numbers(owner.body)
+			let written = at(sites, index)
+			assert written is not none
+			for { position, names } in refused {
+				errors.push(
+					error(
+						"This call can wait{writtenWay(names)}, and {place} has no other thread: `await` it, or `start` a task"
+						at(written, at(points, position)).span()
+						codes.blockingWait
+					)
+				)
+			}
+		}
+		onePerSpan(errors)
+	}
+}
+
+-- What a statement runs.
+type Called = Union {
+	Function = { functionId: FunctionId }
+
+	-- A place whose function is not known here, so it can wait.
+	Value = { functionId: FunctionId, local: LocalId }
+
+	Timer
+
+	-- What the platform or another task gives later.
+	Other
+}
+
+-- What has one thread for everything, when a call that waits would stop it.
+function keeper = (program: Program, target: Target): String? => when target is {
+	-- A page runs no test.
+	Target.web => if program.tests.length == 0 { "a page" } else { none }
+	-- Bun can keep the thread for a timer, but not for the network or another task.
+	Target.bun => if program.functions.some(waitsForOther) { "Bun" } else { none }
+	else => none
+}
+
+-- An action can stand behind another one, whose end needs the thread.
+function waitsForOther = (owner: Function): Boolean =>
+	(owner.isAsync and owner.outside is Outside.Platform)
+		or owner.body.someStatement((statement) => {
+			let call = statementCall(statement)
+			if call is not none {
+				return call.callee == Callee.Builtin { builtin = Builtin.taskPark }
+			}
+			statement is not Statement.Start and statementStart(statement)?.isAction == true
+		})
+
+function blocks = (statement: Statement): Boolean => statementCall(statement)?.blocks == true
+
+type RefusedCall = {
+	-- The position of the statement, before those of its blocks.
+	position: Integer
+
+	names: Array<String>
+}
+
+-- The blocking calls of the function that can wait.
+function refusedCalls = (
+	calls: Calls
+	program: Program
+	nextSteps: Array<Called?>
+	functionId: FunctionId
+): Array<RefusedCall> => {
+	mutable refused: Array<RefusedCall> = []
+	mutable position = 0
+	program
+		.functionAt(functionId)
+		.body
+		.eachStatement((statement) => {
+			if blocks(statement) {
+				for called in calls.runs(program, functionId, statement) {
+					let names = way(program, nextSteps, called)
+					if names is not none {
+						refused.push({ position, names })
+						break
+					}
+				}
+			}
+			position += 1
+		})
+	refused
+}
+
+-- A local of a function.
+type Place = { functionId: FunctionId, local: LocalId }
+
+type Held = {
+	functions: Array<FunctionId> = []
+
+	-- The first local on the way that can hold another function.
+	unknown: Place? = none
+}
+
+-- The values that each function gives to its locals that can hold a function, and what it returns.
+type Calls = {
+	given: Array<Map<LocalId, Array<Value>>> = []
+	returned: Array<Array<LocalId>> = []
+
+	-- Whether a timer needs the thread too.
+	hasTimers: Boolean
+
+	-- What the statement runs: its callee or its destructor, then each plain function that it gives
+	-- and those that such a function returns. They can start a task, which a blocking call runs to
+	-- its end.
+	function runs = (
+		self
+		program: Program
+		functionId: FunctionId
+		statement: Statement
+	): Array<Called> => {
+		mutable runs: Array<Called> = []
+		mutable operands: Array<Operand> = []
+		let started = statementStart(statement)
+		let call = statementCall(statement)
+		if started is not none {
+			runs.push(Called.Function { functionId = started.functionId })
+			operands = started.arguments
+		} else if call is not none {
+			runs = self.called(program, functionId, call)
+			operands = call.arguments
+		} else {
+			let destructor = destructorOf(statement)
+			if destructor is none { return [] }
+			runs.push(Called.Function { functionId = destructor })
+		}
+		mutable held = self.held(program, wholes(functionId, operands)).functions
+		mutable returned: Array<Place> = []
+		for holder in held {
+			for local in at(self.returned, holder) {
+				returned.push({ functionId = holder, local })
+			}
+		}
+		append(held, self.held(program, returned).functions)
+		for holder in held {
+			if not program.functionAt(holder).isAsync {
+				runs.push(Called.Function { functionId = holder })
+			}
+		}
+		runs
+	}
+
+	function called = (
+		self
+		program: Program
+		functionId: FunctionId
+		call: Call
+	): Array<Called> => when call.callee is {
+		Callee.Function as { functionId } => [Called.Function { functionId }]
+		Callee.Indirect as { local } => {
+			let held = self.held(program, [{ functionId, local }])
+			let owner = program.functionAt(functionId)
+			let unknown = held.unknown
+			if unknown is not none and signature(program.types, owner, local).isAsync {
+				[Called.Value { functionId = unknown.functionId, local = unknown.local }]
+			} else {
+				held.functions.map((functionId): Called => Called.Function { functionId })
+			}
+		}
+		Callee.Builtin as { builtin } => {
+			if builtin == Builtin.sleep and self.hasTimers { [Called.Timer] } else if builtin
+				== Builtin.taskWait
+				and call.blocks {
+				[Called.Other]
+			} else {
+				[]
+			}
+		}
+	}
+
+	-- The functions that these locals can hold, with those that they keep.
+	function held = (self, program: Program, places: Array<Place>): Held => {
+		mutable found: Held = {}
+		mutable pending = copy places
+		mutable seen: Set<Place> = []
+		while let place = pending.pop() {
+			let { functionId, local } = place
+			use declared = program.functionAt(functionId).local(local)
+			if not holdsFunction(program.types, declared.valueType) or not seen.add(place) {
+				continue
+			}
+			let values = copy at(self.given, functionId).get(local) ?? []
+			-- Other code can give another function to a name.
+			mutable isKnown = declared.isTemporary() and values.length > 0
+			for value in values {
+				when value is {
+					Value.Use as { operand } => {
+						if operand is not Operand.Constant or constantOf(operand) != Constant.None {
+							let whole = wholeOf(operand)
+							if whole is none { isKnown = false } else {
+								pending.push({ functionId, local = whole })
+							}
+						}
+					}
+					Value.Closure as closure => {
+						found.functions.push(closure.functionId)
+						append(pending, wholes(functionId, closure.captures))
+					}
+					Value.Call as call => {
+						isKnown = false
+						append(pending, wholes(functionId, call.arguments))
+						if call.callee is Callee.Function {
+							let callee = call.callee.functionId
+							for returned in at(self.returned, callee) {
+								pending.push({ functionId = callee, local = returned })
+							}
+						}
+					}
+					else => isKnown = false
+				}
+			}
+			if not isKnown and found.unknown is none { found.unknown = place }
+		}
+		found
+	}
+}
+
+function newCalls = (program: Program, hasTimers: Boolean): Calls => {
+	mutable calls = Calls { hasTimers }
+	for owner in program.functions {
+		mutable given: Map<LocalId, Array<Value>> = []
+		mutable returned: Array<LocalId> = []
+		owner.body.eachStatement((statement) => {
+			when statement is {
+				Statement.Declare as { local, value } => {
+					if value is not none
+						and holdsFunction(program.types, owner.local(local).valueType) {
+						give(given, local, value)
+					}
+				}
+				Statement.Assign as { place, value } => {
+					if place.path.length == 0
+						and holdsFunction(program.types, owner.local(place.local).valueType) {
+						give(given, place.local, value)
+					}
+				}
+				Statement.Return as { operand } => {
+					let local = if operand is none { none } else { wholeOf(operand) }
+					if local is not none { returned.push(local) }
+				}
+				else => {}
+			}
+		})
+		calls.given.push(given)
+		calls.returned.push(returned)
+	}
+	calls
+}
+
+function give = (given: Map<LocalId, Array<Value>>, local: LocalId, value: Value) mutates given => {
+	if not given.includes(local) { given[local] = [] }
+	use values = given.get(local)
+	if values is not none { values.push(copy value) }
+}
+
+-- The next step of the shortest way from each function to a wait. A blocking call belongs to none:
+-- it has an error of its own.
+function waitsOf = (calls: Calls, program: Program): Array<Called?> => {
+	mutable waits = program.functions.map((_owner): Called? => none)
+	mutable callers = program.functions.map((_owner): Array<FunctionId> => [])
+	mutable pending: Array<FunctionId> = []
+	for owner, index in program.functions {
+		let functionId = small(index)
+		mutable found: Called? = if waitsForOther(owner) { Called.Other } else { none }
+		owner.body.eachStatement((statement) => {
+			if not blocks(statement) {
+				for called in calls.runs(program, functionId, statement) {
+					if called is Called.Function {
+						at(callers, called.functionId).push(functionId)
+					} else if found is none {
+						found = called
+					}
+				}
+			}
+		})
+		if found is not none {
+			waits[index] = found
+			pending.push(functionId)
+		}
+	}
+	mutable next = 0
+	while next < pending.length {
+		let callee = pending[next]
+		for caller in at(callers, callee) {
+			assert caller < waits.length
+			if waits[caller] is none {
+				waits[caller] = Called.Function { functionId = callee }
+				pending.push(caller)
+			}
+		}
+		next += 1
+	}
+	waits
+}
+
+function destructorOf = (statement: Statement): FunctionId? => when statement is {
+	Statement.Defer as { destructor } => destructor
+	Statement.DeferChild as { destructor } => destructor
+	Statement.Finalize as { destructor } => destructor
+	Statement.Drop as { destructor } => destructor
+	else => none
+}
+
+-- The local whose whole value the operand reads.
+function wholeOf = (operand: Operand): LocalId? => {
+	let place = operandPlace(operand)
+	if place is none or place.path.length > 0 { none } else { place.local }
+}
+
+function wholes = (functionId: FunctionId, operands: Array<Operand>): Array<Place> => {
+	mutable places: Array<Place> = []
+	for operand in operands {
+		let local = wholeOf(operand)
+		if local is not none { places.push({ functionId, local }) }
+	}
+	places
+}
+
+function holdsFunction = (types: Types, valueType: TypeId): Boolean =>
+	types.alternatives(valueType).some((member) => types.kind(member) is TypeKind.Function)
+
+-- The names that lead to a wait, without those that the source does not write.
+function way = (program: Program, nextSteps: Array<Called?>, first: Called): Array<String>? => {
+	mutable names: Array<String> = []
+	mutable called: Called = copy first
+	loop {
+		when called is {
+			Called.Function as { functionId } => {
+				let name = program.functionAt(functionId).name
+				if not name.startsWith("%") { names.push(written(name)) }
+				let next = copy at(nextSteps, functionId)
+				if next is none { return none }
+				called = next
+			}
+			Called.Value as { functionId, local } => {
+				use declared = program.functionAt(functionId).local(local)
+				if not declared.isTemporary() { names.push(writtenName(declared)) }
+				return names
+			}
+			Called.Timer => {
+				names.push("sleep")
+				return names
+			}
+			Called.Other => return names
+		}
+	}
+}
+
+-- A long way keeps its start and its end.
+function writtenWay = (names: Array<String>): String => {
+	if names.length == 0 { return "" }
+	if names.length < 6 { return " (`{names.join("` → `")}`)" }
+	let last = at(names, names.length - 1)
+	" (`{names[0]}` → `{names[1]}` → `{names[2]}` → … → `{last}`)"
+}

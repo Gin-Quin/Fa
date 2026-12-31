@@ -88,7 +88,7 @@ export namespace = {
 			let value = copy step.value
 			if value is none { continue }
 			let paths = when value is {
-				Value.Closure as { functionId, captures = given } => {
+				Value.Closure as { functionId, captures as given } => {
 					if given.length == 0 { continue }
 					if not bodies.includes(functionId) {
 						bodies[functionId] = parameterReads(program, functionId)

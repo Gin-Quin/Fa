@@ -12,9 +12,9 @@ use {
 	Program
 	Statement
 	Value
-	changeInputs
 	operandPlace
 	placeOf
+	replaceInputs
 	statementCall
 	statementCallee
 	statementInputs
@@ -75,7 +75,7 @@ export namespace = {
 		mutable body = copy owner.body
 		mutable sources = locals.map((_local): Place? => none)
 		prepare(program.types, body, locals, uses, sources)
-		assert index < program.functions.length
+		assert 0 <= index < program.functions.length
 		program.functions[index].locals = locals
 		program.functions[index].body = body
 		if positions.size > 0 { notes.expandLookups(positions) }
@@ -184,7 +184,8 @@ function prepare = (
 	sources: Array<Place?>
 ) mutates block, locals[..], sources => {
 	mutable expands = false
-	for statement in block.statements {
+	for index in 0..block.statements.length {
+		use statement = block.statements[index]
 		when statement is {
 			Statement.If => {
 				prepare(types, statement.thenBlock, locals, uses, sources)
@@ -206,13 +207,19 @@ function prepare = (
 		if used.isCopied
 			and valueOf(statement) is Value.Record | Value.Tag | Value.Array | Value.Use {
 			-- A copy around an aggregate or conditional covers its inputs.
-			changeInputs(statement, (operand) => {
-				if operand is Operand.Place {
-					operand = Operand.Copy { place = copy operand.place }
-				}
-			})
+			replaceInputs(
+				statement
+				(operand) =>
+					if operand is Operand.Place {
+						Operand.Copy { place = copy operand.place }
+					} else {
+						copy operand
+					}
+			)
 		}
-		if not used.isStored { observe(types, statement, target, locals, sources) }
+		if used.isStored { continue }
+		let observing = observe(types, statement, target, locals, sources)
+		if observing is not none { block.statements[index] = observing }
 	}
 	if expands { expandLookups(block, locals, uses) }
 }
@@ -225,14 +232,14 @@ function recoverFields = (
 	locals: Array<Local>
 	sources: Array<Place?>
 ) mutates statement => {
-	changeInputs(statement, (operand) => {
-		if operand is not Operand.Place or operand.place.path.length == 0 { return }
-		let place = copy operand.place
+	replaceInputs(statement, (operand) => {
+		if operand is not Operand.Place or operand.place.path.length == 0 { return copy operand }
+		use place = operand.place
 		let source = copy at(sources, place.local)
-		if source is none { return }
+		if source is none { return copy operand }
 		let selected = place.typeFrom(types, at(locals, place.local).valueType)
-		if selected is none or not hasData(types, selected) { return }
-		operand = Operand.Place { place = below(source, place.path) }
+		if selected is none or not hasData(types, selected) { return copy operand }
+		Operand.Place { place = below(source, place.path) }
 	})
 }
 
@@ -243,26 +250,28 @@ function below = (owner: Place, path: Array<PathStep>): Place => Place {
 }
 
 -- A name that is only read needs no storage of its own. Choose between a borrow and a read-only view
--- of fewer fields.
+-- of fewer fields. Gives the statement that takes the place of this one.
 function observe = (
 	types: Types
 	statement: Statement
 	target: LocalId
 	locals: Array<Local>
 	sources: Array<Place?>
-) mutates statement, locals[..], sources => {
-	if statement is not Statement.Declare { return }
+): Statement? mutates locals[..], sources => {
+	if statement is not Statement.Declare { return none }
 	let value = copy statement.value
-	if value is not Value.Use or value.operand is not Operand.Place { return }
+	if value is not Value.Use or value.operand is not Operand.Place { return none }
 	let place = value.operand.place
 	let observed = at(locals, target).valueType
 	let source = place.typeFrom(types, at(locals, place.local).valueType)
-	if source is none { return }
+	if source is none { return none }
 	let isSame = types.same(source, observed)
 	if not isSame and types.kind(observed) is TypeKind.Tagged {
 		-- The view would lose the tag.
-		statement.value = Value.Use { operand = Operand.Copy { place } }
-		return
+		return Statement.Declare {
+			local = target
+			value = Value.Use { operand = Operand.Copy { place } }
+		}
 	}
 	let hasSameLayout = types
 		.alternatives(observed)
@@ -271,14 +280,14 @@ function observe = (
 	if not hasSameLayout {
 		-- The owner, including its hidden fields, stays in place.
 		local.ownership = Ownership.view
-		return
+		return none
 	}
 	if isSame and not hasIndex(place) {
 		assert target < sources.length
 		sources[target] = copy place
 	}
 	local.ownership = Ownership.borrowed
-	statement = Statement.Borrow { local = target, place, guard = none }
+	Statement.Borrow { local = target, place, guard = none }
 }
 
 function hasIndex = (place: Place): Boolean => {

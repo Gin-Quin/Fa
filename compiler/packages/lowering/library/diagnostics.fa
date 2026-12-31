@@ -1,0 +1,15 @@
+use { Diagnostic } = deps.parser.diagnostics
+use { at } = deps.foundation
+
+export namespace = {
+	-- The errors in the order of the source, one for each place.
+	function onePerSpan = (errors: Array<Diagnostic>): Array<Diagnostic> => {
+		let ordered = (copy errors).sort((first, second) => {
+			let start = Integer(first.span.start) - second.span.start
+			if start == 0 { Integer(first.span.end) - second.span.end } else { start }
+		})
+		ordered.filter(
+			(error, position) => position == 0 or at(ordered, position - 1).span != error.span
+		)
+	}
+}

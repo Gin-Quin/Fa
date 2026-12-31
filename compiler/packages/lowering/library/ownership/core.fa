@@ -12,8 +12,8 @@ use {
 	Program
 	Statement
 	Value
-	changeInputs
 	operandPlace
+	replaceInputs
 	statementCall
 	statementCallee
 	statementInputs
@@ -53,7 +53,7 @@ export namespace = {
 		notes: Array<Notes?>
 		contracts: Contracts
 		sourceMap: SourceMap
-	): Array<Diagnostic> mutates assembly, notes => {
+	): Array<Diagnostic> mutates assembly => {
 		mutable diagnostics: Array<Diagnostic> = []
 		mutable analysis = Analysis {
 			sourceMap = copy sourceMap
@@ -157,16 +157,17 @@ function apply = (
 			continue
 		}
 		mutable index = -1
-		changeInputs(statement, (input) => {
+		replaceInputs(statement, (input): Operand => {
 			index += 1
 			let place = operandPlace(input)
-			if place is none { return }
-			if decision.moves.includes(index) {
-				input = Operand.Move { place }
+			if place is none { copy input } else if decision.moves.includes(index) {
+				Operand.Move { place }
 			} else if decision.copies.includes(index) {
-				input = Operand.Copy { place }
+				Operand.Copy { place }
 			} else if decision.borrows.includes(index) {
-				input = Operand.Borrow { place }
+				Operand.Borrow { place }
+			} else {
+				copy input
 			}
 		})
 	}
@@ -243,7 +244,7 @@ function decide = (
 				decision.borrows.push(index)
 			}
 		}
-		let refused = outcome(types, program, analysis, here)
+		let refused = outcome(program, analysis, here)
 		if refused is not none { diagnostics.push(refused) }
 		decisions.push(decision)
 	}
@@ -252,12 +253,7 @@ function decide = (
 
 -- An `await` consumes the task of a place, whose handle stays there: its owner has no use left for
 -- it.
-function outcome = (
-	types: checked.Types
-	program: Program
-	analysis: Analysis
-	here: Point
-): Diagnostic? => {
+function outcome = (program: Program, analysis: Analysis, here: Point): Diagnostic? => {
 	let call = statementCall(analysis.step(here))
 	if call is none
 		or call.callee is not Callee.Builtin
@@ -349,7 +345,7 @@ function isStructure = (types: Types, valueType: TypeId): Boolean =>
 		.some((alternative) => {
 			let kind = types.kind(alternative)
 			when kind is {
-				TypeKind.Array | TypeKind.Set | TypeKind.Map | TypeKind.Bytes | TypeKind.Reference =>
+				TypeKind.Array | TypeKind.Set | TypeKind.Map | TypeKind.Bytes | TypeKind.Recursive =>
 					true
 				else =>
 					types.fields(alternative).some((field) => isStructure(types, field.valueType))

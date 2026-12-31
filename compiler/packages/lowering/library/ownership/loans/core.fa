@@ -1,0 +1,12 @@
+use { Program } = deps.ir.program.core
+use { Diagnostic } = deps.parser.diagnostics
+use { SourceMap } = deps.parser.source
+use { Site } = root.ownership.notes
+
+export namespace = {
+	function check = (
+		_program: Program
+		_sites: Array<Array<Site>?>
+		_sourceMap: SourceMap
+	): Array<Diagnostic> => []
+}

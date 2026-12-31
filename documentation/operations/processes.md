@@ -17,7 +17,7 @@ A page can't start a program: naming `Process` in a program for the target `web`
 
 | Function | Result |
 | --- | --- |
-| `Process.run(command, arguments, directory)` | runs the program, which reads and writes where the current one does, and gives its exit code |
+| `Process.run(command, arguments, directory, timeLimit)` | runs the program, which reads and writes where the current one does, and gives its exit code |
 | `Process.capture(command, arguments, directory)` | runs the program, which has nothing to read, and gives a `ProcessResult` |
 
 A `ProcessResult` is a `{ status: Integer, output: Bytes, errors: Bytes }`: the exit code of the program, and what it wrote on its standard output and its standard error. [`String.fromUtf8Lossy`](/values/bytes) reads them as text.
@@ -26,16 +26,19 @@ The `command` is a path when it contains a `/`. Otherwise, the program is looked
 
 The program starts in the `directory`, or in the one of the current program without it.
 
+With a `timeLimit`, in milliseconds, a program that runs for longer is stopped: the error is `ProcessError.TimedOut`.
+
 A program that a signal ended has the exit code that a shell gives it: 128 and the number of the signal.
 
 ## Errors
 
-An exit code that isn't zero is a result, not an error. Both functions fail with a `ProcessError` when the program could not start. Each of its members holds the `command`:
+An exit code that isn't zero is a result, not an error. Both functions fail with a `ProcessError` when the program could not start, or took too long. Each of its members holds the `command`:
 
 | Member | Reason |
 | --- | --- |
 | `NotFound` | no program has this name, or the `directory` is missing |
 | `PermissionDenied` | the file is not a program, or the system refuses it |
+| `TimedOut` | the program was still running at the end of its `timeLimit` |
 | `Other` | another reason, that the `message` describes |
 
 ## The current program

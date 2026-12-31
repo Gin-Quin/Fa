@@ -325,6 +325,29 @@ pub unsafe extern "C" fn fa_create_directory(answer: &mut MaybeUninit<Answer>, t
 	unsafe { act(answer, text, create) };
 }
 
+/// Creates a directory with a new name, and gives its path.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_create_temporary(answer: &mut MaybeUninit<Answer>) {
+	// SAFETY: the name ends with a zero. Nothing in a program changes the environment, so the value
+	// lives as long as the program.
+	let folder = unsafe {
+		let folder = libc::getenv(c"TMPDIR".as_ptr());
+		(!folder.is_null()).then(|| CStr::from_ptr(folder).to_bytes())
+	};
+	let folder = folder
+		.filter(|folder| !folder.is_empty())
+		.unwrap_or(b"/tmp");
+	let mut path = [folder, b"/fa-XXXXXX\0"].concat();
+	// SAFETY: the path ends with a zero, and the system only writes its last letters.
+	let is_created = !unsafe { libc::mkdtemp(path.as_mut_ptr().cast()) }.is_null();
+	path.pop();
+	let created = match is_created {
+		true => Ok(path),
+		false => Err(Problem::System(error_number())),
+	};
+	answer.write(created.into());
+}
+
 /// # Safety
 /// `text` is a live string.
 #[unsafe(no_mangle)]

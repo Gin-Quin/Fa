@@ -1,4 +1,5 @@
 const files = process.getBuiltinModule("node:fs");
+const { tmpdir } = process.getBuiltinModule("node:os");
 const { getSystemErrorMessage } = process.getBuiltinModule("node:util");
 
 const none = new Uint8Array(0);
@@ -53,5 +54,8 @@ export const readDirectory = (path) =>
 
 export const createDirectory = (path) =>
 	answer(() => void files.mkdirSync(path, { recursive: true }));
+
+export const createTemporary = () =>
+	answer(() => new TextEncoder().encode(files.mkdtempSync(`${tmpdir()}/fa-`)));
 
 export const deleteDirectory = (path) => answer(() => files.rmdirSync(path));

@@ -42,6 +42,7 @@ Writing never creates the directory of the file: the error is `FileError.NotFoun
 | --- | --- |
 | `Directory.read(path)` | an `Array<DirectoryEntry>`, sorted by name |
 | `Directory.create(path)` | creates the directory and those that contain it. It can already exist |
+| `Directory.createTemporary()` | creates a directory with a new name among the temporary files of the system, and gives its path. Nothing deletes it |
 | `Directory.delete(path)` | deletes an empty directory |
 | `Directory.exists(path)` | `true` when a directory is there |
 

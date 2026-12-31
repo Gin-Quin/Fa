@@ -5,13 +5,14 @@ use std::fmt::Display;
 use std::mem::{replace, take};
 
 use fa_ir::{
-	Assertion, BinaryOperator, Block, Function, FunctionId, Label as LoopLabel, LocalId, ModuleId,
-	Operand, Ownership, Place, Program, Statement, Type, Value,
+	Assertion, BinaryOperator, Block, Function, FunctionId, Kind, Label as LoopLabel, LocalId,
+	ModuleId, Operand, Ownership, Place, Statement, Type, Value,
 };
 
 use crate::calls::Ending;
 use crate::cleanup::Lives;
 use crate::convention::{Convention, Return, passing};
+use crate::copies::Copies;
 use crate::coroutines;
 use crate::foreign;
 use crate::held::{Held, Holdings, arrive};
@@ -37,8 +38,9 @@ pub struct Body<'module, 'a> {
 	pub references: HashMap<LocalId, Reference<'a>>,
 	/// The locals that other functions reach as module values.
 	exposed: Vec<(LocalId, ModuleId)>,
-	/// Whether only the statements of the function give each local a value and take it back.
-	followed: Vec<bool>,
+	copies: Copies,
+	/// The locals that the current statement reads for the last time.
+	last_reads: Vec<LocalId>,
 	pub lives: Lives,
 	/// What each local holds at the current statement.
 	pub holdings: Holdings,
@@ -120,7 +122,8 @@ pub fn write_body<'a>(
 		slots: vec![None; function.locals.len()],
 		references: HashMap::new(),
 		exposed: exposed(&function.body),
-		followed: followed(program, function),
+		copies: Copies::of(program, function, statements),
+		last_reads: Vec::new(),
 		lives: Lives::default(),
 		holdings: Holdings::new(function.locals.len()),
 		scopes: vec![Scope::default()],
@@ -206,7 +209,7 @@ impl<'a> Body<'_, 'a> {
 
 	/// Whether `holdings` tell what the local has.
 	pub fn is_followed(&self, local: LocalId) -> bool {
-		self.followed[local.index()]
+		self.copies.is_followed(local)
 	}
 
 	/// Adds what each later exit of the current block does.
@@ -268,7 +271,19 @@ impl<'a> Body<'_, 'a> {
 		(endings.iter().rev()).try_for_each(|ending| self.end(ending))
 	}
 
+	/// Whether an operand gives its value away: a copy does when nothing reads the local later.
+	pub fn gives(&self, operand: &Operand) -> bool {
+		match operand {
+			Operand::Move(_) => true,
+			Operand::Place(Place { local, path }) => {
+				path.is_empty() && self.last_reads.contains(local)
+			}
+			_ => false,
+		}
+	}
+
 	fn statement(&mut self, statement: &Statement) -> Result<()> {
+		self.last_reads = self.copies.next_last_reads();
 		match statement {
 			Statement::Read(path) => self.read_source(path),
 			Statement::Change(path) => self.change_source(path),
@@ -403,6 +418,11 @@ impl<'a> Body<'_, 'a> {
 			self.slots[local.index()] = Some(self.writer.module.function_value(&code));
 			return Ok(());
 		}
+		if let (true, Some(Value::Use(Operand::Place(place)))) = (self.copies.is_name(local), value)
+		{
+			self.declare_alias(local, place);
+			return self.point(local, place, None);
+		}
 		let slot = self.reserve(local);
 		if let (Ownership::View, Some(Value::Use(operand))) = (declared.ownership, value) {
 			let place = operand.place().expect("a view of a place");
@@ -413,6 +433,11 @@ impl<'a> Body<'_, 'a> {
 			return Ok(());
 		}
 		match value {
+			Some(Value::Closure(id, captures)) => {
+				let function = (self.writer).select(&declared.value_type, Kind::Function, &slot);
+				let is_lent = self.copies.is_lent(local);
+				self.create_closure(*id, captures, &function, is_lent)?;
+			}
 			Some(value) => self.evaluate(&declared.value_type, value, &slot)?,
 			// An assignment releases the previous value: there is none yet.
 			None => self.clear_local(local),
@@ -706,44 +731,6 @@ fn exposed(body: &Block) -> Vec<(LocalId, ModuleId)> {
 			_ => None,
 		})
 		.collect()
-}
-
-/// The locals that the function owns alone. A closure or a task can give its value back to a place
-/// that it changes, whenever it runs, and so can every function to a module value.
-fn followed(program: &Program, function: &Function) -> Vec<bool> {
-	let locals = function.locals.iter();
-	let mut followed: Vec<_> = locals
-		.map(|local| local.ownership == Ownership::Owned)
-		.collect();
-	for statement in function.body.all_statements() {
-		let (callee, arguments) = match statement {
-			Statement::Expose { local, .. } => {
-				followed[local.index()] = false;
-				continue;
-			}
-			Statement::Declare {
-				value: Some(Value::Closure(callee, captures)),
-				..
-			}
-			| Statement::Assign {
-				value: Value::Closure(callee, captures),
-				..
-			} => (*callee, captures),
-			_ => match statement.start() {
-				Some(start) => (start.function, &start.arguments),
-				None => continue,
-			},
-		};
-		let parameters = program.function(callee).parameters();
-		for (argument, parameter) in arguments.iter().zip(parameters) {
-			if let Operand::Borrow(place) = argument
-				&& parameter.ownership == Ownership::Mutable
-			{
-				followed[place.local.index()] = false;
-			}
-		}
-	}
-	followed
 }
 
 /// Whether a block gives a whole local another value.

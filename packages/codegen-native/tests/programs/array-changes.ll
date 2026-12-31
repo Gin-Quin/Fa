@@ -21,7 +21,7 @@ define linkonce_odr hidden i32 @"order String"(ptr %.first, ptr %.second) #0 {
 	ret i32 %.3
 }
 
-define linkonce_odr hidden void @"copy String? to String"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"move String? to String"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = icmp eq ptr %.1, null
 	%.3 = zext i1 %.2 to i8
@@ -30,8 +30,8 @@ define linkonce_odr hidden void @"copy String? to String"(ptr %.first, ptr %.sec
 	unreachable
 .5:
 	%.8 = load ptr, ptr %.first
-	%.9 = call ptr @fa_text_copy(ptr %.8)
-	store ptr %.9, ptr %.second
+	call void @llvm.memset.p0.i64(ptr %.first, i8 0, i64 8, i1 false)
+	store ptr %.8, ptr %.second
 	br label %.4
 .6:
 	unreachable
@@ -150,7 +150,7 @@ define hidden void @"fa.main"() #0 {
 	%.38 = load i1, ptr %"%0"
 	br i1 %.38, label %.39, label %.40
 .39:
-	call void @"copy String? to String"(ptr %"last", ptr %"%1")
+	call void @"move String? to String"(ptr %"last", ptr %"%1")
 	%.42 = load ptr, ptr %"%1"
 	call void @fa_print_text(ptr %.42)
 	call void @fa_print_literal(ptr @.2, i64 1)

@@ -1,4 +1,3 @@
-declare ptr @fa_environment_create(i64, ptr) nounwind
 declare void @fa_environment_release(ptr) nounwind
 declare void @fa_print_integer(i64) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
@@ -45,25 +44,28 @@ define hidden void @"fa.main"() #0 {
 	%"total" = alloca i64, align 8
 	%"step" = alloca i64, align 8
 	%"increase" = alloca { ptr, ptr }, align 8
-	%".5" = alloca i64, align 8
+	%".1" = alloca { i64, ptr, [16 x i8] }, align 16
+	%".6" = alloca i64, align 8
 	store i64 1, ptr %"total"
 	store i64 2, ptr %"step"
-	%.1 = call ptr @fa_environment_create(i64 16, ptr null)
-	%.2 = getelementptr inbounds i8, ptr %.1, i64 16
-	store ptr %"total", ptr %.2
-	%.3 = getelementptr inbounds i8, ptr %.1, i64 24
-	store ptr %"step", ptr %.3
+	store i64 -1, ptr %".1"
+	%.2 = getelementptr inbounds i8, ptr %".1", i64 8
+	store ptr null, ptr %.2
+	%.3 = getelementptr inbounds i8, ptr %".1", i64 16
+	store ptr %"total", ptr %.3
+	%.4 = getelementptr inbounds i8, ptr %".1", i64 24
+	store ptr %"step", ptr %.4
 	store ptr @"closure 0 of (place of Int53, place of Int53)", ptr %"increase"
-	%.4 = getelementptr inbounds i8, ptr %"increase", i64 8
-	store ptr %.1, ptr %.4
-	store i64 3, ptr %".5"
-	call void @llvm.memcpy.p0.p0.i64(ptr %"step", ptr %".5", i64 8, i1 false)
-	%.6 = load ptr, ptr %"increase"
-	%.7 = getelementptr inbounds i8, ptr %"increase", i64 8
-	%.8 = load ptr, ptr %.7
-	%.9 = call ptr %.6(ptr %.8, ptr null, ptr null, i64 1)
-	%.10 = load i64, ptr %"total"
-	call void @fa_print_integer(i64 %.10)
+	%.5 = getelementptr inbounds i8, ptr %"increase", i64 8
+	store ptr %".1", ptr %.5
+	store i64 3, ptr %".6"
+	call void @llvm.memcpy.p0.p0.i64(ptr %"step", ptr %".6", i64 8, i1 false)
+	%.7 = load ptr, ptr %"increase"
+	%.8 = getelementptr inbounds i8, ptr %"increase", i64 8
+	%.9 = load ptr, ptr %.8
+	%.10 = call ptr %.7(ptr %.9, ptr null, ptr null, i64 1)
+	%.11 = load i64, ptr %"total"
+	call void @fa_print_integer(i64 %.11)
 	call void @fa_write_line(i1 zeroext false)
 	call void @"release Function<(Int53): Void>"(ptr %"increase")
 	ret void

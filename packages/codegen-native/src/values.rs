@@ -76,7 +76,7 @@ impl Body<'_, '_> {
 			Value::SourceAmong(places) => self.source_among(places, to, target),
 			Value::Closure(id, captures) => {
 				let function = self.writer.select(to, Kind::Function, target);
-				self.create_closure(*id, captures, &function)
+				self.create_closure(*id, captures, &function, false)
 			}
 			Value::Select(selected) => self.select(selected.as_deref(), to, target),
 			Value::Module(id) => {

@@ -79,7 +79,7 @@ define linkonce_odr hidden void @"release Function<(): Void throws Int53>"(ptr %
 define hidden void @"fa.main"() #0 {
 	%"step" = alloca { ptr, ptr }, align 8
 	%"error" = alloca i64, align 8
-	%".4" = alloca { i64, ptr, ptr, ptr }, align 8
+	%".4" = alloca { i64, ptr, [16 x i8] }, align 16
 	%".8" = alloca { ptr, ptr }, align 8
 	store ptr @"closure 0 of ()", ptr %"step"
 	%.1 = getelementptr inbounds i8, ptr %"step", i64 8

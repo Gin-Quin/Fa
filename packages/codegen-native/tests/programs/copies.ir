@@ -1,0 +1,84 @@
+-- The last read of a local gives its value away, on each path by itself. A round, a handler or a
+-- reference that still needs the value keeps it. A local that takes a part of what nothing changes
+-- names this part.
+-- prints: ab
+-- prints: ab! ab!
+-- prints: ab ab-
+-- prints: ab ab
+-- prints: ab
+file "copies.fa"
+entry main
+
+function name(pair: { first: String, count: Int53 }): String {
+	local first: String = pair.first
+	local empty: Boolean = equal(first, "")
+	if empty {
+		return "none"
+	}
+	return first
+}
+
+function choose(text: String, lengthens: Boolean): String {
+	local own: String = concatenate(text, "!")
+	local chosen: String
+	if lengthens {
+		chosen = own
+	} else {
+		local other: { text: String } = record(own)
+		chosen = other.text
+	}
+	return chosen
+}
+
+function repeat(text: String): Array<String> {
+	local items: Array<String> = array()
+	local own: String = concatenate(text, "")
+	loop @0 {
+		local item: String = own
+		local size: Int53 = length(items)
+		local more: Boolean = less(size, 1)
+		if more {
+			call array.push(items, item)
+			continue @0
+		}
+		local longer: String = concatenate(item, "-")
+		call array.push(items, longer)
+		return items
+	}
+}
+
+function refuse(text: String): Void throws String {
+	throw text
+}
+
+function keep(text: String): Void {
+	local own: String = concatenate(text, "")
+	do {
+		local given: { text: String } = record(own)
+		call refuse(given.text)
+	} catch error: String {
+		call console.log(own, error)
+	}
+}
+
+function refer(text: String): Void {
+	local own: { text: String } = record(text)
+	borrow part: String = own.text
+	local other: { text: String } = own
+	other.text = "b"
+	call console.log(part)
+}
+
+function main(): Void {
+	local text: String = concatenate("a", "b")
+	local pair: { first: String, count: Int53 } = record(text, 1)
+	local first: String = call name(pair)
+	call console.log(first)
+	local longer: String = call choose(text, true)
+	local other: String = call choose(text, false)
+	call console.log(longer, other)
+	local items: Array<String> = call repeat(text)
+	call console.log(items[0], items[1])
+	call keep(text)
+	call refer(text)
+}

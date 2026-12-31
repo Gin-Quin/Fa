@@ -86,14 +86,11 @@ define hidden void @"fa.main"() #0 {
 	call void @"print { name: String, point: (Int8, None) }"(ptr %"record")
 	call void @fa_write_line(i1 zeroext false)
 	%.6 = load ptr, ptr %"name"
-	%.7 = call ptr @fa_text_copy(ptr %.6)
-	store ptr %.7, ptr %"label"
+	store ptr %.6, ptr %"label"
 	call void @"print Named.Label(String)"(ptr %"label")
 	call void @fa_write_line(i1 zeroext false)
 	call void @"release Named.Label(String)"(ptr %"label")
 	call void @"release { name: String, point: (Int8, None) }"(ptr %"record")
-	%.8 = load ptr, ptr %"name"
-	call void @fa_text_release(ptr %.8)
 	ret void
 }
 

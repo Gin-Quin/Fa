@@ -14,7 +14,6 @@ declare void @fa_print_quoted_text(ptr) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_release(ptr) nounwind
 declare void @fa_text_append(ptr, ptr) nounwind
-declare ptr @fa_text_copy(ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
@@ -25,13 +24,6 @@ define hidden void @"fa.mark"(ptr %.argument0) #0 {
 	%.3 = load ptr, ptr %.argument0
 	%.4 = getelementptr inbounds { ptr }, ptr %.3, i64 1
 	call void @fa_text_append(ptr %.4, ptr @.0)
-	ret void
-}
-
-define linkonce_odr hidden void @"copy { name: String } to { name: String }"(ptr %.first, ptr %.second) #0 {
-	%.1 = load ptr, ptr %.first
-	%.2 = call ptr @fa_text_copy(ptr %.1)
-	store ptr %.2, ptr %.second
 	ret void
 }
 
@@ -122,7 +114,7 @@ define hidden void @"fa.main"() #0 {
 	store i64 1, ptr %.3
 	%.4 = load ptr, ptr %"more"
 	%.5 = getelementptr inbounds { ptr }, ptr %.4, i64 0
-	call void @"copy { name: String } to { name: String }"(ptr %"second", ptr %.5)
+	call void @llvm.memcpy.p0.p0.i64(ptr %.5, ptr %"second", i64 8, i1 false)
 	%.6 = add i64 0, 1
 	%.7 = getelementptr inbounds i8, ptr %"more", i64 8
 	%.8 = load i64, ptr %.7
@@ -198,7 +190,6 @@ define hidden void @"fa.main"() #0 {
 	call void @"print Array<{ name: String }>"(ptr %"more")
 	call void @fa_write_line(i1 zeroext false)
 	call void @"release Array<{ name: String }>"(ptr %"more")
-	call void @"release { name: String }"(ptr %"second")
 	call void @"release { name: String }"(ptr %"first")
 	ret void
 }

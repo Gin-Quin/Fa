@@ -152,21 +152,6 @@ define linkonce_odr hidden void @"close Worker<\22Counter@1f\22, { state count: 
 	ret void
 }
 
-define linkonce_odr hidden void @"copy { state count: Int53, state label: String, hi..%3866080223869111567"(ptr %.first, ptr %.second) #0 {
-	%.1 = load i64, ptr %.first
-	store i64 %.1, ptr %.second
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.3 = getelementptr inbounds i8, ptr %.second, i64 8
-	%.4 = load ptr, ptr %.2
-	%.5 = call ptr @fa_text_copy(ptr %.4)
-	store ptr %.5, ptr %.3
-	%.6 = getelementptr inbounds i8, ptr %.first, i64 16
-	%.7 = getelementptr inbounds i8, ptr %.second, i64 16
-	%.8 = load i64, ptr %.6
-	store i64 %.8, ptr %.7
-	ret void
-}
-
 define linkonce_odr hidden void @"release { state count: Int53, state label: String }"(ptr %.first) #0 {
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load ptr, ptr %.1
@@ -331,7 +316,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	%.5 = call ptr @fa_environment_create(i64 40, ptr @"close Worker<\22Counter@1f\22, { state count: Int53, state label: String, hidden: Int53 }>")
 	store ptr %.5, ptr %"counter"
 	%.6 = getelementptr inbounds i8, ptr %.5, i64 16
-	call void @"copy { state count: Int53, state label: String, hi..%3866080223869111567"(ptr %"%0", ptr %.6)
+	call void @llvm.memcpy.p0.p0.i64(ptr %.6, ptr %"%0", i64 24, i1 false)
 	%.7 = load ptr, ptr %"counter"
 	%.8 = getelementptr inbounds i8, ptr %.7, i64 40
 	call void @fa_worker_open(ptr %.7, ptr %.8, ptr @"collect Worker<\22Counter@1f\22, { state count: Int53, state label: String, hidden: Int53 }>", ptr @"compare Worker<\22Counter@1f\22, { state count: Int53, state label: String, hidden: Int53 }>")
@@ -406,7 +391,6 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	call void @fa_observer_release(ptr %.50)
 	%.51 = load ptr, ptr %"counter"
 	call void @fa_environment_release(ptr %.51)
-	call void @"release { state count: Int53, state label: String, hidden: Int53 }"(ptr %"%0")
 	br label %.free
 .34:
 	%.52 = load ptr, ptr %"counter"
@@ -465,7 +449,6 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	call void @fa_observer_release(ptr %.83)
 	%.84 = load ptr, ptr %"counter"
 	call void @fa_environment_release(ptr %.84)
-	call void @"release { state count: Int53, state label: String, hidden: Int53 }"(ptr %"%0")
 	br label %.free
 .66:
 	%.85 = load ptr, ptr %"counter"
@@ -514,7 +497,6 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	call void @fa_observer_release(ptr %.111)
 	%.112 = load ptr, ptr %"counter"
 	call void @fa_environment_release(ptr %.112)
-	call void @"release { state count: Int53, state label: String, hidden: Int53 }"(ptr %"%0")
 	br label %.free
 .93:
 	call void @fa_print_text(ptr @.7)
@@ -550,7 +532,6 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	call void @fa_observer_release(ptr %.127)
 	%.128 = load ptr, ptr %"counter"
 	call void @fa_environment_release(ptr %.128)
-	call void @"release { state count: Int53, state label: String, hidden: Int53 }"(ptr %"%0")
 	store ptr null, ptr %.answer
 	br label %.return
 .return:

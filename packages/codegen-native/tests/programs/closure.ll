@@ -1,7 +1,6 @@
 @.0 = private unnamed_addr constant { i64, i64, i64, [1 x i8] } { i64 -1, i64 1, i64 1, [1 x i8] c"a" }
 @.1 = private unnamed_addr constant { i64, i64, i64, [1 x i8] } { i64 -1, i64 1, i64 1, [1 x i8] c"b" }
 
-declare ptr @fa_environment_copy(ptr) nounwind
 declare ptr @fa_environment_create(i64, ptr) nounwind
 declare void @fa_environment_release(ptr) nounwind
 declare void @fa_print_integer(i64) nounwind
@@ -71,17 +70,6 @@ define linkonce_odr hidden ptr @"closure 0 of (value, value)"(ptr %.environment,
 	ret ptr null
 }
 
-define linkonce_odr hidden void @"copy Function<(Int53): Int53> to Function<(Int53): Int53>"(ptr %.first, ptr %.second) #0 {
-	%.1 = load ptr, ptr %.first
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.3 = load ptr, ptr %.2
-	%.4 = call ptr @fa_environment_copy(ptr %.3)
-	store ptr %.1, ptr %.second
-	%.5 = getelementptr inbounds i8, ptr %.second, i64 8
-	store ptr %.4, ptr %.5
-	ret void
-}
-
 define linkonce_odr hidden void @"release Function<(Int53): Int53>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
@@ -106,13 +94,12 @@ define hidden void @"fa.main"() #0 {
 	store ptr @"closure 0 of (value, value)", ptr %"step"
 	%.6 = getelementptr inbounds i8, ptr %"step", i64 8
 	store ptr %.2, ptr %.6
-	call void @"copy Function<(Int53): Int53> to Function<(Int53): Int53>"(ptr %"step", ptr %"other")
+	call void @llvm.memcpy.p0.p0.i64(ptr %"other", ptr %"step", i64 16, i1 false)
 	%.7 = call ptr @"fa.apply"(ptr %"result", ptr null, ptr %"other", i64 7)
 	%.8 = load i64, ptr %"result"
 	call void @fa_print_integer(i64 %.8)
 	call void @fa_write_line(i1 zeroext false)
 	call void @"release Function<(Int53): Int53>"(ptr %"other")
-	call void @"release Function<(Int53): Int53>"(ptr %"step")
 	ret void
 }
 

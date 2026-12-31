@@ -176,32 +176,36 @@ impl<'a> Body<'_, 'a> {
 	/// The value of a scalar operand for a new owner.
 	pub fn take(&mut self, operand: &Operand, to: &Type) -> Result<Word> {
 		let value = self.read(operand, to)?;
-		match operand {
-			Operand::Constant(_) => Ok(value),
-			Operand::Move(place) if place.path.is_empty() => {
-				self.clear_local(place.local);
-				Ok(value)
-			}
-			Operand::Move(place) => {
-				let (address, from) = self.locate(place)?;
-				let layout = Layout::of(from);
-				if layout.managed {
-					self.writer.clear(&address, layout.size);
-				}
-				Ok(value)
-			}
-			_ => self.writer.copy(value, to),
+		if let Operand::Constant(_) = operand {
+			return Ok(value);
 		}
+		let Some(place) = operand.place().filter(|_| self.gives(operand)) else {
+			return self.writer.copy(value, to);
+		};
+		if place.path.is_empty() {
+			self.clear_local(place.local);
+			return Ok(value);
+		}
+		let (address, from) = self.locate(place)?;
+		let layout = Layout::of(from);
+		if layout.managed {
+			self.writer.clear(&address, layout.size);
+		}
+		Ok(value)
 	}
 
 	/// Writes an operand, for a new owner, in a place that owns nothing yet.
 	pub fn store_operand(&mut self, operand: &Operand, to: &Type, target: &Word) -> Result<()> {
-		let (transfer, place) = match operand {
+		let transfer = match self.gives(operand) {
+			true => Transfer::Move,
+			false => Transfer::Copy,
+		};
+		let place = match operand {
 			Operand::Constant(constant) => return self.store_constant(constant, to, target),
-			Operand::Place(place) | Operand::Copy(place) | Operand::Borrow(place) => {
-				(Transfer::Copy, place)
-			}
-			Operand::Move(place) => (Transfer::Move, place),
+			Operand::Place(place)
+			| Operand::Copy(place)
+			| Operand::Borrow(place)
+			| Operand::Move(place) => place,
 			_ => return unsupported(format_args!("the operand {operand:?}")),
 		};
 		let (source, from) = self.source_of(place)?;

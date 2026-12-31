@@ -8,6 +8,7 @@ mod closures;
 mod columnars;
 mod comparison;
 mod convention;
+mod copies;
 mod coroutines;
 mod entry;
 mod floats;

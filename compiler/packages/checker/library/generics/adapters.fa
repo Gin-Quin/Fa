@@ -1,0 +1,21 @@
+-- A function that `then` or `with` builds from generic ones: its parameters are those of the
+-- function it adapts.
+use { Slots, Template } = root.generics.core
+use { Name, NodeId } = deps.parser.nodes
+
+export namespace = {
+	type Candidate = {
+		name: Name
+		statement: NodeId
+		scope: Integer
+		first: NodeId
+	}
+
+	type Adapter = {
+		statement: NodeId
+		first: Template
+		composed: Boolean
+		bound: Array<Name>
+		fixed: Slots
+	}
+}

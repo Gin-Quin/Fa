@@ -1,0 +1,18 @@
+-- What a name after a dot gives: a field, a member of a built-in type, a method.
+use { ValueType } = root.checked.core
+use { Value } = root.values
+use { NodeId } = deps.parser.nodes
+
+export namespace = {
+	-- What a member reads: a value, or the type that a name of the prelude writes.
+	type Receiver = Union {
+		Value = Value
+		Type = ValueType
+	}
+
+	-- A safe call supplies its receiver from the branch where the value is present.
+	type MethodTarget = Union {
+		Path = { path: Array<NodeId> }
+		Value = { value: Value, name: NodeId }
+	}
+}

@@ -1,0 +1,26 @@
+-- A side of an element is read and written through the links of its relation.
+use { ExpressionId, ValueType } = root.checked.core
+use { RelationSide } = root.relations.core
+use { Value } = root.values
+
+export namespace = {
+	-- The links of a relation, and the value that owns its collections.
+	type Links = {
+		value: Value
+		owner: Value?
+	}
+
+	-- A side with several elements, as the methods and the loops read it. Its value is the list of
+	-- their slots.
+	type ManySide = {
+		side: RelationSide
+		links: Links
+		-- The slot of the element that has the side.
+		slot: Value
+		element: ExpressionId
+		-- The collection of the elements that the side gives.
+		items: Value
+		-- The type whose members the side has.
+		valueType: ValueType
+	}
+}

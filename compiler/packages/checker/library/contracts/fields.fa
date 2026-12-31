@@ -1,0 +1,12 @@
+-- A contract observes public fields by parameter position and name. The
+-- identities of those fields in a body are local to that body.
+use { ValueType } = root.checked.core
+
+export namespace = {
+	type FieldInput = {
+		exit: Boolean
+		parameter: Integer
+		path: Array<String>
+		valueType: ValueType
+	}
+}

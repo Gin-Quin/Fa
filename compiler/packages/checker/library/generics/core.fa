@@ -1,0 +1,105 @@
+-- The declarations with generic parameters, and one instance for each list of arguments.
+use { Constant, FieldsId, FunctionId, ObjectId, ValueType } = root.checked.core
+use { Adapter, Candidate } = root.generics.adapters
+use { Callback } = root.generics.callables.core
+use { Returned } = root.generics.returned
+use { Site } = root.scopes
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- What a generic parameter has received so far, and where.
+	type Slots = Array<GivenArgument?>
+
+	type GivenArgument = {
+		argument: Argument
+		span: SourceSpan
+	}
+
+	type Definition = Union {
+		Function = { statement: NodeId, isPredicate: Boolean }
+		Type = { value: NodeId }
+	}
+
+	type Template = {
+		scope: Integer
+		name: Name
+		owner: Integer?
+		parameters: Array<NodeId>
+		definition: Definition
+	}
+
+	type Argument = Union {
+		Type = ValueType
+		Constant = Constant
+		Supplied = NodeId
+	}
+
+	type Binding = {
+		name: Name
+		argument: Argument
+	}
+
+	type Bindings = {
+		items: Array<Binding> = []
+	}
+
+	type Instance = Union {
+		Type = Integer
+		Function = Integer
+	}
+
+	-- A syntax node supplied by a caller keeps its own module and bindings.
+	type Context = {
+		bindings: Bindings
+		module: Integer
+		method: Integer?
+		scope: Integer?
+	}
+
+	-- A declaration and the arguments of one of its instances.
+	type InstanceKey = {
+		name: Name
+		owner: Integer?
+		scope: Integer
+		list: Array<Argument>
+	}
+
+	-- A function and the types of the parameters whose effects its body decides.
+	type EffectKey = {
+		functionId: FunctionId
+		types: Array<{ parameter: Integer, valueType: ValueType }>
+	}
+
+	-- The first error of an argument whose type a probe could not find.
+	type Refusal = {
+		code: String
+		message: String
+		span: SourceSpan
+	}
+
+	type Generics = {
+		candidates: Array<Candidate> = []
+		adapters: Map<Name, Adapter> = []
+		firstSteps: Map<Integer, FunctionId> = []
+		returned: Map<Integer, Returned> = []
+		instances: Map<InstanceKey, Instance> = []
+		bindings: Map<Instance, Bindings> = []
+		active: Bindings = {}
+		effectInstances: Map<EffectKey, FunctionId> = []
+		typeCalls: Array<NodeId> = []
+		callbacks: Map<ObjectId, Callback> = []
+		probing: Boolean = false
+		-- The first error of the last argument whose type a probe could not find.
+		refusal: Refusal? = none
+		probes: Map<{ caller: Integer?, site: Site }, { valueType: ValueType? }> = []
+		abstractParameters: Map<ValueType, Name> = []
+		keys: Map<{ fields: FieldsId, mask: BigInt }, Integer> = []
+		-- The application of the program that led to the code being checked in the library.
+		askedAt: SourceSpan? = none
+		pending: Array<Template> = []
+		-- Members wait for validation of their enclosing declaration. Concrete
+		-- calls can instantiate the owner at indefinitely many different types.
+		members: Map<Integer, Array<Template>> = []
+	}
+}

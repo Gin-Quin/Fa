@@ -1,0 +1,13 @@
+-- The element that a lambda receives is an element of its collection, as its place says it.
+use { LocalId, PathStep, ValueType } = root.checked.core
+
+export namespace = {
+	-- The collection whose elements a lambda receives, as the code around the lambda names it.
+	type Elements = {
+		root: LocalId
+		path: Array<PathStep>
+		pool: ValueType
+		-- The parameter that receives a slot.
+		position: Integer
+	}
+}

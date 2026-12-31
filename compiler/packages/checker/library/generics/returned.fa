@@ -1,0 +1,11 @@
+-- A generic function whose result is one of its own generic parameters.
+use { Template } = root.generics.core
+use { Name } = deps.parser.nodes
+
+export namespace = {
+	type Returned = {
+		template: Template
+		parameter: Name
+		position: Integer
+	}
+}

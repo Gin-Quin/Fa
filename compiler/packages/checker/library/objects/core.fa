@@ -1,0 +1,28 @@
+-- Declared object types, their literals and their fields.
+use { ValueType } = root.checked.core
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- A type declaration, including those nested inside a type. Each has one
+	-- identity regardless of the path used to name it.
+	type DeclaredType = {
+		name: Name
+		parent: Integer?
+		scope: Integer
+		value: NodeId
+		state: Resolution = Resolution.Pending
+		recursive: { valueType: ValueType, span: SourceSpan }? = none
+	}
+
+	type Resolution = Union {
+		Pending
+		-- Being resolved: a type met again now holds itself.
+		Resolving
+		-- Read again inside itself, to reach the object or the union that it holds. See
+		-- `rereadAlias`.
+		Rereading
+		-- `none` after an error, already reported.
+		Done = { valueType: ValueType? }
+	}
+}

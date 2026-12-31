@@ -1,0 +1,77 @@
+-- The sides of the relations between the elements of collections.
+use { SideShape } = root.checked.core
+use { Elements } = root.relations.elements
+use { Value } = root.values
+use { Name, NodeId } = deps.parser.nodes
+
+export namespace = {
+	-- The sides of the elements of each type, by its declaration.
+	type Relations = {
+		sides: Map<Integer, Array<RelationSide>> = []
+		-- The links between the collections of a module, by the reverse side.
+		links: Map<Name, Name> = []
+		-- The side that an assignment changes, once its element is known.
+		assigned: AssignedSide? = none
+		-- The collection whose elements a lambda receives.
+		elements: Map<NodeId, Elements> = []
+		-- The collections refused because their elements move.
+		moving: Set<Name> = []
+		-- The one-way sides that the types inside a type declare.
+		oneWay: Map<Integer, Array<RelationSide>> = []
+		-- The types whose sides are not checked yet.
+		declared: Array<Integer> = []
+		areDeclared: Boolean = false
+		-- The members of the literals that `add` links after it stores the element.
+		given: Set<NodeId> = []
+	}
+
+	type AssignedSide = {
+		element: Value
+		side: RelationSide
+	}
+
+	type RelationKind = Enum {
+		oneToMany
+		oneToOne
+		manyToMany
+		symmetric
+		-- A side without a reverse side, whose target never disappears.
+		oneWay
+		oneWayList
+		ownerField
+	}
+
+	-- What an element is in a relation.
+	type End = Enum {
+		-- It has the direct side, which names its targets.
+		holder
+		target
+	}
+
+	-- A field that is a side of a relation.
+	type RelationSide = {
+		name: Name
+		end: End
+		shape: SideShape
+		relation: Relation
+	}
+
+	type Relation = {
+		kind: RelationKind
+		-- The declaration of the type that owns both collections, or `none` for a module.
+		owner: Integer?
+		direct: Name
+		-- The reverse side, which names the relation, or the direct one when there is no other.
+		reverse: Name
+		-- The name of the hidden field of the owner.
+		links: String
+		holders: Collection
+		targets: Collection
+	}
+
+	type Collection = {
+		-- Where the program declares it, or names it for a field.
+		name: Name
+		isModuleValue: Boolean
+	}
+}

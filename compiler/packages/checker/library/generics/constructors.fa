@@ -1,0 +1,10 @@
+-- The arguments of a generic union that one of its members receives.
+use { NodeId } = deps.parser.nodes
+
+export namespace = {
+	type MemberInput = Union {
+		Bare
+		Arguments = { items: Array<NodeId> }
+		Fields = { items: Array<NodeId> }
+	}
+}

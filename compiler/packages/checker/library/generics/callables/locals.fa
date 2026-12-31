@@ -1,0 +1,11 @@
+-- Generic functions declared inside a body.
+use { ObjectId } = root.checked.core
+use { Argument } = root.generics.core
+
+export namespace = {
+	-- The table of a local function, and the generic arguments of this instance.
+	type Instances = {
+		table: ObjectId
+		list: Array<Argument>
+	}
+}

@@ -1,0 +1,39 @@
+-- The functions that the compiler writes in Fa from a type: how to read it from a text, and how
+-- to write it.
+use { ValueType } = root.checked.core
+
+export namespace = {
+	-- What the function does with a value of its type.
+	type Purpose = Enum { read, write }
+
+	-- The body of a function, and the types that it names `P0`, `P1`, …
+	type WrittenCode = {
+		text: String = ""
+		parts: Array<ValueType> = []
+		-- The types whose functions the text calls.
+		called: Array<ValueType> = []
+	}
+
+	-- The name of a function, and the types that its generic parameters receive.
+	type WrittenFunction = {
+		name: String
+		types: Array<ValueType>
+	}
+
+	type Answer = Union {
+		Function = WrittenFunction
+		-- A type without a function has the reason.
+		Refused = { reason: String }
+	}
+
+	type MissingFunction = {
+		name: String
+		text: String
+	}
+
+	type Functions = {
+		known: Map<{ purpose: Purpose, valueType: ValueType }, Answer> = []
+		-- Those to add to the program: their names and texts.
+		missing: Array<MissingFunction> = []
+	}
+}

@@ -1,0 +1,12 @@
+-- An index counts from the start, or from the end when it is negative.
+use { Proof } = root.facts
+
+export namespace = {
+	-- The original index must be in `-length..length`. Insertion and an exclusive
+	-- endpoint allow one more position, just beyond the last item.
+	type Bounds = {
+		lower: Proof
+		upper: Proof
+		endAllowed: Boolean
+	}
+}

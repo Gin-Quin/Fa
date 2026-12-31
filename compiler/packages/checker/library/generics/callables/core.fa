@@ -1,0 +1,86 @@
+-- Generic callbacks are compile-time parameters. Their runtime argument
+-- is an ordinary record of closures, one for each concrete signature used
+-- by this receiver. Forwarding to a new receiver can widen its signature.
+use { Write } = root.access.changes
+use { ExpressionId, FunctionId, LocalId, ObjectId, ValueType } = root.checked.core
+use { LocalFunction } = root.functions.local
+use { Argument, Context, Template } = root.generics.core
+use { Body } = root.scopes
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	type Callback = {
+		formal: Template
+		receiver: Context
+		span: SourceSpan
+		source: Source
+		context: Context
+		-- The facts around the source are those of a rehearsal.
+		rehearsing: Boolean
+		-- The answer for each list of arguments: without one after an error, which is said once.
+		slots: Map<Array<Argument>, { answer: Answer? }>
+		entries: Array<Entry>
+		captures: Captures
+		escapes: Boolean
+	}
+
+	-- The closure of a table that a list of arguments selects, and its type.
+	type Answer = {
+		position: Integer
+		valueType: ValueType
+	}
+
+	-- What the closures of a table use from the function around them.
+	type Captures = {
+		reads: Array<LocalId> = []
+		stored: Array<LocalId> = []
+		followed: Array<LocalId> = []
+		-- The hidden locals that only the copy of the body has.
+		instances: Array<HiddenInstance> = []
+		-- What the closure of a lambda changes around it.
+		writes: FunctionWrites? = none
+	}
+
+	type HiddenInstance = {
+		local: LocalId
+		slot: Slot
+	}
+
+	type FunctionWrites = {
+		functionId: FunctionId
+		writes: Array<Write>
+	}
+
+	-- One closure of a table.
+	type Slot = {
+		table: ObjectId
+		position: Integer
+	}
+
+	type Entry = {
+		-- `none` when the code is refused.
+		value: ExpressionId?
+		writes: FunctionWrites?
+		-- The instances that the value names by locals of a copied body.
+		instances: Array<HiddenInstance>
+		-- `none` for a place that the default of a parameter lends.
+		declaration: LocalFunction?
+	}
+
+	type Source = Union {
+		-- Only for checking declarations after detaching the runtime program.
+		Abstract
+		Named = Template
+		Local = Body
+		Lambda = { index: NodeId, body: Body }
+		Forward = { local: LocalId, table: ObjectId }
+	}
+
+	type Pending = {
+		formal: Template
+		source: Source
+		context: Context
+		span: SourceSpan
+	}
+}

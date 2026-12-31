@@ -1,0 +1,20 @@
+-- The entry and exit of a call are separate observations. These slots
+-- exist only in the proof, never in the executable body.
+use { LocalId } = root.checked.core
+use { FieldInput } = root.contracts.fields
+use { Side } = root.facts
+
+export namespace = {
+	-- What an `ensures` reads of the end of the call.
+	type Exit = {
+		field: FieldInput
+		local: LocalId
+		side: Side
+	}
+
+	type Moments = {
+		inGuarantee: Boolean = false
+		exits: Array<Exit> = []
+		entry: Array<Side?> = []
+	}
+}

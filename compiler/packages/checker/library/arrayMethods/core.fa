@@ -1,0 +1,14 @@
+-- The methods of an array, those of its order aside.
+export namespace = {
+	type ArrayChange = Enum {
+		push
+		insert
+		delete
+		take
+		pop
+		clear
+		reserve
+		sort
+		reverse
+	}
+}

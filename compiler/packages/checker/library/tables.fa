@@ -1,0 +1,11 @@
+-- The literals and the reads of sets and maps.
+use { ExpressionId } = root.checked.core
+use { Origin, Side } = root.facts
+
+export namespace = {
+	type MapTest = {
+		source: Origin
+		guard: Side?
+		key: ExpressionId
+	}
+}

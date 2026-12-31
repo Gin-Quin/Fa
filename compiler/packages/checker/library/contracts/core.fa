@@ -1,0 +1,30 @@
+-- The clauses of a signature (design/checker.md, section 6.7). A clause is a condition over
+-- the parameters, and `result` in an `ensures`: the signature reads it once. A precondition
+-- starts the body and each call proves it with the values of its arguments. A guarantee is
+-- proved where the body returns, with the returned value as `result`, and each call learns it
+-- about the value of the call.
+use { Access } = root.access.core
+use { FieldInput } = root.contracts.fields
+use { Condition } = root.facts
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	type Contract = {
+		access: Access = {}
+		fields: Array<FieldInput> = []
+		preconditions: Array<Clause> = []
+		guarantees: Array<Clause> = []
+	}
+
+	type Clause = {
+		condition: Condition
+		span: SourceSpan
+	}
+
+	-- A clause that the facts do not prove: its text on one line, and whether it is always false.
+	type Failure = {
+		clause: String
+		isFalse: Boolean
+		missing: String?
+	}
+}

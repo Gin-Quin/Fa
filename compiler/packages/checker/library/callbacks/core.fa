@@ -1,0 +1,31 @@
+-- The methods of the collections that call a function for each element.
+use { ValueType } = root.checked.core
+use { Value } = root.values
+
+export namespace = {
+	-- How the receiver of a function calls it.
+	type CallbackUse = {
+		parameters: Array<ValueType>
+		-- The type of the function chooses the result when nothing does.
+		result: ValueType? = none
+		-- The positions of the arguments that the function takes.
+		owned: Array<Integer> = []
+		isAsync: Boolean = false
+		-- The collection of the elements, and the parameter that receives one.
+		elements: { collection: Value, parameter: Integer }? = none
+		-- Whether the caller only asks for the type of the result.
+		isProbe: Boolean = false
+		needsValue: Boolean = false
+	}
+
+	type Traversal = Enum {
+		map
+		filter
+		reduce
+		find
+		findIndex
+		some
+		every
+		keyedBy
+	}
+}

@@ -1,0 +1,14 @@
+-- The fields that every alternative of a union of objects has, and the literal field that tells
+-- the alternatives apart.
+use { SharedField, UnionId } = root.checked.core
+use { Side } = root.facts
+
+export namespace = {
+	-- The tag at the time of the read. Updates to the source change the place,
+	-- while a saved discriminator continues to describe the previous value.
+	type Discriminant = {
+		field: SharedField
+		union: UnionId
+		side: Side
+	}
+}

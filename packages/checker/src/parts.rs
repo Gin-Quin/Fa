@@ -26,7 +26,7 @@ pub(crate) fn advised(files: &ParsedFiles) -> usize {
 pub(crate) enum Found {
 	Bodies(Memory, Vec<Program>),
 	/// The files and the functions that they need before they start again.
-	Asked(Asked),
+	Asked(Box<Asked>),
 	/// The program has to be checked at once.
 	Nothing,
 }
@@ -56,7 +56,8 @@ pub(crate) fn check(
 		return Err(missing);
 	}
 	if !asked.is_empty() {
-		return Ok(Asked::joined(asked).map_or(Found::Nothing, Found::Asked));
+		let joined = Asked::joined(asked).map(Box::new);
+		return Ok(joined.map_or(Found::Nothing, Found::Asked));
 	}
 	let found: Option<(Vec<_>, Vec<_>)> = found.into_iter().collect();
 	let joined = found.and_then(|(memories, programs)| Some((Memory::joined(memories)?, programs)));

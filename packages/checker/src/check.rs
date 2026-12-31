@@ -279,7 +279,7 @@ pub fn check_after(
 			}
 			Found::Asked(asked) => {
 				return Ok(Recheck {
-					asked: Some(asked),
+					asked: Some(*asked),
 					..Recheck::empty(loaded.to_vec())
 				});
 			}

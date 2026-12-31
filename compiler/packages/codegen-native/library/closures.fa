@@ -71,8 +71,8 @@ export namespace = {
 	-- Its part in the name of an entry.
 	function captureText = (table: LayoutTable, capture: Capture): String =>
 		if capture is not Capture.Place { "value" } else if capture.machine is Machine.row {
-			"row of {table.text(capture.stored)}"
-		} else { "place of {table.text(capture.stored)}" }
+			"row of {table.name(capture.stored)}"
+		} else { "place of {table.name(capture.stored)}" }
 
 	-- Where what stands after the contents of a cell starts, from the start of these contents.
 	function afterContentsOffset = (table: LayoutTable, contents: TypeId): Integer =>

@@ -19,7 +19,7 @@ use crate::layout::{Layout, field_offset};
 use crate::llvm::{Code, Machine, Word};
 use crate::module::Writer;
 use crate::runtime::{self, WORD};
-use crate::type_functions::TypeFunction;
+use crate::type_functions::{TypeFunction, name};
 use crate::unsupported::Result;
 use crate::values::moves_last;
 
@@ -60,8 +60,8 @@ impl Display for Capture {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		match self {
 			Self::Value => output.write_str("value"),
-			Self::Place(stored, Machine::Row) => write!(output, "row of {stored}"),
-			Self::Place(stored, _) => write!(output, "place of {stored}"),
+			Self::Place(stored, Machine::Row) => write!(output, "row of {}", name(stored)),
+			Self::Place(stored, _) => write!(output, "place of {}", name(stored)),
 		}
 	}
 }

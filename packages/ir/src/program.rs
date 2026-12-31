@@ -970,34 +970,34 @@ impl Type {
 		})
 	}
 
-	/// Pair numeric alternatives even across representations. Agreement of
-	/// their underlying types is checked separately for stores and equality.
+	/// The alternatives of this type with their counterparts in another one.
 	pub fn shared<'a>(&'a self, other: &'a Type) -> impl Iterator<Item = (&'a Type, &'a Type)> {
-		self.alternatives().iter().filter_map(move |member| {
-			let kind = member.kind()?;
-			let same = other
-				.alternatives()
-				.iter()
-				.find(|ty| ty.kind() == Some(kind));
-			let target = if self.both_numeric_kinds() || other.both_numeric_kinds() {
-				// Numeric kinds can mean different things in the same union.
-				// Pair a fixed integer with the other fixed integer first.
-				if matches!(member, Type::Integer(_)) {
-					same.filter(|ty| matches!(ty, Type::Integer(_)))
-						.or_else(|| {
-							other
-								.alternatives()
-								.iter()
-								.find(|ty| matches!(ty, Type::Integer(_)))
-						})
-				} else {
-					same.filter(|ty| !matches!(ty, Type::Integer(_)))
-				}
-			} else {
-				same.or_else(|| member.numeric().and_then(|_| other.numeric()))
-			}?;
-			Some((member, target))
-		})
+		(self.alternatives().iter())
+			.filter_map(move |member| Some((member, self.counterpart(member, other)?)))
+	}
+
+	/// The alternative of another type with the kind of this one, or its number for a number, even
+	/// in another representation. Agreement of their underlying types is checked separately for
+	/// stores and equality.
+	pub fn counterpart<'a>(&self, member: &Type, other: &'a Type) -> Option<&'a Type> {
+		let is_integer = |ty: &&Type| matches!(ty, Type::Integer(_));
+		let kind = member.kind()?;
+		let mut alternatives = other.alternatives().iter();
+		let same = alternatives.clone().find(|ty| ty.kind() == Some(kind));
+		if !matches!(kind, Kind::Number | Kind::Wide) {
+			return same;
+		}
+		if !self.both_numeric_kinds() && !other.both_numeric_kinds() {
+			return same.or_else(|| other.numeric());
+		}
+		// Numeric kinds can mean different things in the same union.
+		// Pair a fixed integer with the other fixed integer first.
+		if is_integer(&member) {
+			same.filter(is_integer)
+				.or_else(|| alternatives.find(is_integer))
+		} else {
+			same.filter(|ty| !is_integer(ty))
+		}
 	}
 
 	pub fn shared_records<'a>(

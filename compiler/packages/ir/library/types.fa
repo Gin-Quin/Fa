@@ -551,9 +551,17 @@ export namespace = {
 
 		-- The alternative of this kind, or its definition.
 		function alternative = (self, id: TypeId, kind: Kind): TypeId? => {
+			let alternative = self.alternativeOf(id, kind)
+			if alternative is none { none } else { self.unfold(alternative) }
+		}
+
+		-- The alternative of this kind.
+		function alternativeOf = (self, id: TypeId, kind: Kind): TypeId? => {
 			for alternative in self.alternatives(id) {
-				if self.alternativeKind(alternative) == kind {
-					return self.unfold(alternative)
+				let isRecursive = self.kind(alternative) is TypeKind.Recursive
+				if isRecursive and self.alternativeKind(alternative) == kind
+					or not isRecursive and self.detail(alternative).kind == kind {
+					return alternative
 				}
 			}
 			none
@@ -806,35 +814,28 @@ export namespace = {
 			present == int53Type or present == nativeIntegerType
 		}
 
-		-- Pair numeric alternatives even across representations. Agreement of
-		-- their underlying types is checked separately for stores and equality.
+		-- The alternatives of a type with their counterparts in another one.
 		function shared = (self, id: TypeId, other: TypeId): Array<SharedKind> => {
 			mutable pairs: Array<SharedKind> = []
-			let isMixed = self.bothNumericKinds(id) or self.bothNumericKinds(other)
 			for left in self.alternatives(id) {
-				let kind = self.alternativeKind(left)
-				if kind is not none {
-					let right = self.#counterpart(left, kind, other, isMixed)
-					if right is not none {
-						pairs.push({ left, right })
-					}
+				let right = self.counterpart(id, left, other)
+				if right is not none {
+					pairs.push({ left, right })
 				}
 			}
 			pairs
 		}
 
-		function #counterpart = (
-			self
-			member: TypeId
-			kind: Kind
-			other: TypeId
-			isMixed: Boolean
-		): TypeId? => {
-			let alternatives = copy self.alternatives(other)
-			let same = alternatives.find((alternative) => self.alternativeKind(alternative) == kind)
-			if not isMixed {
-				return same
-					?? (if self.numeric(member) is none { none } else { self.numeric(other) })
+		-- The alternative of another type with the kind of this one, or its number for a number, even in
+		-- another representation. Agreement of their underlying types is checked separately for stores
+		-- and equality.
+		function counterpart = (self, id: TypeId, member: TypeId, other: TypeId): TypeId? => {
+			let kind = self.alternativeKind(member)
+			if kind is none { return none }
+			let same = self.alternativeOf(other, kind)
+			if kind is not Kind.Number and kind is not Kind.Wide { return same }
+			if not self.bothNumericKinds(id) and not self.bothNumericKinds(other) {
+				return same ?? self.numeric(other)
 			}
 			-- Numeric kinds can mean different things in the same union.
 			-- Pair a fixed integer with the other fixed integer first.
@@ -842,7 +843,7 @@ export namespace = {
 				if same is not none and self.isInteger(same) {
 					same
 				} else {
-					alternatives.find((alternative) => self.isInteger(alternative))
+					self.alternatives(other).find((alternative) => self.isInteger(alternative))
 				}
 			} else if same is not none and not self.isInteger(same) {
 				same

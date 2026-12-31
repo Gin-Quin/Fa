@@ -1,4 +1,4 @@
-use { Code, functionSymbol, pointer, quoted, symbol } = folder.llvm
+use { Code, functionSymbol, pointer, quoted, shortened, symbol } = folder.llvm
 
 test "nothing is written after the end of a block" {
 	mutable code = Code {}
@@ -33,6 +33,7 @@ test "a name can hold any character" {
 test "a digest ends a long name" {
 	let long = "a".repeat(101)
 	assert symbol("a") == "@\"a\""
-	assert symbol(long).startsWith("@\"{"a".repeat(50)}..%")
-	assert symbol(long) != symbol(long + "a")
+	assert symbol(long) == "@\"{shortened(long)}\""
+	assert shortened(long).startsWith("{"a".repeat(50)}..%")
+	assert shortened(long) != shortened(long + "a")
 }

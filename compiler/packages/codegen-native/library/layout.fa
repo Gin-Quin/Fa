@@ -2,7 +2,7 @@ use { IntegerRange } = deps.ir.ranges
 use { typeTextFrom } = deps.ir.text.printer
 use { Field, TypeId, TypeKind, Types, noneType, stringType } = deps.ir.types
 use { at } = deps.foundation
-use { Machine, name as machineName } = folder.llvm
+use { Machine, name as machineName, shortened } = folder.llvm
 use { numberOf, powerOfTwo } = folder.numbers
 
 type Structure = { size: Integer, alignment: Integer, isManaged: Boolean }
@@ -39,19 +39,21 @@ export namespace = {
 	type LayoutTable = {
 		layouts: Array<Layout> = []
 
-		-- The text of each type, which names the functions of the type.
+		-- The text of each type, and what stands for it in the names of functions.
 		texts: Array<String> = []
+		names: Array<String> = []
 
 		function layout = (self, id: TypeId): Layout => at(self.layouts, id)
 
-		function text = (self, id: TypeId): String => at(self.texts, id)
+		function name = (self, id: TypeId): String => at(self.names, id)
 
-		-- Adds the layouts and the texts of the last types. The parts of a type stand before it.
-		function complete = (self, types: Types) mutates self.layouts, self.texts => {
+		-- Adds the last types. The parts of a type stand before it.
+		function complete = (self, types: Types) mutates self.layouts, self.texts, self.names => {
 			while self.layouts.length < types.kinds.length {
 				let id: TypeId = deps.foundation.small(self.layouts.length)
 				self.layouts.push(layoutOf(types, self, types.kind(id)))
-				let text = typeTextFrom(types, id, (part) => self.text(part))
+				let text = typeTextFrom(types, id, (part) => at(self.texts, part))
+				self.names.push(shortened(text))
 				self.texts.push(text)
 			}
 		}

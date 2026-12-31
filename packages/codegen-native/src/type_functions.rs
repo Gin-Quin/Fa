@@ -4,6 +4,7 @@
 //! the module writes once for the type.
 
 use std::fmt::{self, Display, Formatter};
+use std::ptr;
 use std::sync::Arc;
 
 use fa_ir::{Cell, FunctionId, FunctionType, Kind, Type};
@@ -15,7 +16,7 @@ use crate::integers::Bounded;
 use crate::layout::{
 	Layout, Number, VIEW_OFFSET, field_offset, integers, nullable, payload_offset, tag_type,
 };
-use crate::llvm::{BOOLEAN, Machine, Word, list, symbol};
+use crate::llvm::{BOOLEAN, Machine, Word, list, shortened, symbol};
 use crate::module::{Module, SHARED, Writer};
 use crate::printing::Context;
 use crate::runtime;
@@ -83,25 +84,44 @@ pub enum Transfer {
 	Return,
 }
 
+/// What stands for a type in the name of a function.
+pub fn name(value_type: &Type) -> String {
+	shortened(&value_type.to_string())
+}
+
 /// The name of the function in the module.
 impl Display for TypeFunction {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		let name = match self {
-			Self::Transfer(Transfer::Copy, from, to) => format!("copy {from} to {to}"),
-			Self::Transfer(Transfer::Move, from, to) => format!("move {from} to {to}"),
-			Self::Transfer(Transfer::Lend, from, to) => format!("lend {from} as {to}"),
-			Self::Transfer(Transfer::Return, from, to) => format!("return {from} as {to}"),
-			Self::Release(value_type) => format!("release {value_type}"),
-			Self::ReleaseLent(from, to) => format!("release {from} lent as {to}"),
-			Self::Gather(value_type) => format!("gather {value_type}"),
-			Self::Scatter(value_type) => format!("scatter {value_type}"),
-			Self::Order(value_type) => format!("order {value_type}"),
-			Self::Equal(Equality::Values, left, right) => format!("equal {left} and {right}"),
-			Self::Equal(Equality::Keys, left, right) => format!("same key {left} and {right}"),
-			Self::Hash(value_type) => format!("hash {value_type}"),
-			Self::Put(value_type) => format!("put {value_type}"),
-			Self::Print(Context::Alone, value_type) => format!("print {value_type}"),
-			Self::Print(Context::Inside, value_type) => format!("print inside {value_type}"),
+			Self::Transfer(Transfer::Copy, from, to) => {
+				format!("copy {} to {}", name(from), name(to))
+			}
+			Self::Transfer(Transfer::Move, from, to) => {
+				format!("move {} to {}", name(from), name(to))
+			}
+			Self::Transfer(Transfer::Lend, from, to) => {
+				format!("lend {} as {}", name(from), name(to))
+			}
+			Self::Transfer(Transfer::Return, from, to) => {
+				format!("return {} as {}", name(from), name(to))
+			}
+			Self::Release(value_type) => format!("release {}", name(value_type)),
+			Self::ReleaseLent(from, to) => format!("release {} lent as {}", name(from), name(to)),
+			Self::Gather(value_type) => format!("gather {}", name(value_type)),
+			Self::Scatter(value_type) => format!("scatter {}", name(value_type)),
+			Self::Order(value_type) => format!("order {}", name(value_type)),
+			Self::Equal(Equality::Values, left, right) => {
+				format!("equal {} and {}", name(left), name(right))
+			}
+			Self::Equal(Equality::Keys, left, right) => {
+				format!("same key {} and {}", name(left), name(right))
+			}
+			Self::Hash(value_type) => format!("hash {}", name(value_type)),
+			Self::Put(value_type) => format!("put {}", name(value_type)),
+			Self::Print(Context::Alone, value_type) => format!("print {}", name(value_type)),
+			Self::Print(Context::Inside, value_type) => {
+				format!("print inside {}", name(value_type))
+			}
 			Self::Version(function, places) => {
 				let places = places.iter().map(|(position, machine)| match machine {
 					Machine::Row => format!("row {position}"),
@@ -119,14 +139,17 @@ impl Display for TypeFunction {
 				format!("closure {} of ({})", function.0, list(captures))
 			}
 			Self::Forward(signature) => {
-				format!("forward {}", Type::Function(Box::new(signature.clone())))
+				format!(
+					"forward {}",
+					name(&Type::Function(Box::new(signature.clone())))
+				)
 			}
 			Self::Start(function, captures) => {
 				format!("start {} with ({})", function.0, list(captures))
 			}
-			Self::Close(worker) => format!("close {}", Type::Cell(worker.clone())),
-			Self::Collect(worker) => format!("collect {}", Type::Cell(worker.clone())),
-			Self::Compare(worker) => format!("compare {}", Type::Cell(worker.clone())),
+			Self::Close(worker) => format!("close {}", name(&Type::Cell(worker.clone()))),
+			Self::Collect(worker) => format!("collect {}", name(&Type::Cell(worker.clone()))),
+			Self::Compare(worker) => format!("compare {}", name(&Type::Cell(worker.clone()))),
 			Self::StopOverflow([left, right]) => format!("stop overflow {left} {right}"),
 		};
 		output.write_str(&symbol(&name))
@@ -327,12 +350,15 @@ impl Writer<'_, '_> {
 
 	fn release_lent_parts(&mut self, from: &Type, to: &Type, address: &Word) -> Result<()> {
 		match (from, to) {
-			(_, Type::Union(_)) => self.each_alternative(to, address, |writer, part, payload| {
-				let given = from.shared(to).find(|(_, paired)| *paired == part);
-				given.map_or(Ok(()), |(given, _)| {
-					writer.release_lent(given, part, payload)
+			(_, Type::Union(_)) => {
+				let shared: Vec<_> = from.shared(to).collect();
+				self.each_alternative(to, address, |writer, part, payload| {
+					let given = shared.iter().find(|(_, paired)| ptr::eq(*paired, part));
+					given.map_or(Ok(()), |(given, _)| {
+						writer.release_lent(given, part, payload)
+					})
 				})
-			}),
+			}
 			(Type::Union(_), _) => (from.shared(to))
 				.try_for_each(|(given, part)| self.release_lent(given, part, address)),
 			(Type::Record(given), Type::Record(fields)) => (fields.iter().enumerate())
@@ -675,14 +701,14 @@ pub fn part<'t>(value_type: &'t Type, kind: Kind<'_>) -> &'t Type {
 
 /// The tag in `to` of what an alternative of `from` becomes.
 fn pair(transfer: Transfer, from: &Type, alternative: &Type, to: &Type) -> Option<usize> {
-	let (_, paired) = (from.shared(to)).find(|(given, _)| *given == alternative)?;
+	let paired = from.counterpart(alternative, to)?;
 	// A value that returns was lent by the type that accepts it.
 	let accepted = match transfer {
 		Transfer::Return => alternative.accepts(paired),
 		_ => paired.accepts(alternative),
 	};
-	let tag = (to.alternatives().iter()).position(|candidate| candidate == paired);
-	tag.filter(|_| accepted)
+	let tag = || (to.alternatives().iter()).position(|candidate| ptr::eq(candidate, paired));
+	accepted.then(tag)?
 }
 
 /// Whether a value that moves to another type leaves nothing to its first owner.

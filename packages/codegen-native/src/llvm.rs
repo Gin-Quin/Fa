@@ -305,19 +305,24 @@ pub fn function_symbol(role: &str, name: &str) -> String {
 	quoted("@", &format!("{role}{}", name.replace('.', "#")))
 }
 
-/// The symbol of a name that can hold the texts of types, which have no limit. Every call of the
-/// function repeats it, so a digest of the whole name replaces the end of a long one.
+/// The symbol of a name that can hold several types or values. Every call of the function repeats it.
 pub fn symbol(name: &str) -> String {
+	quoted("@", &shortened(name))
+}
+
+/// A text without a limit, such as that of a type. A digest of the whole replaces the end of a long
+/// one.
+pub fn shortened(text: &str) -> String {
 	const LONGEST: usize = 100;
-	if name.len() <= LONGEST {
-		return quoted("@", name);
+	if text.len() <= LONGEST {
+		return text.into();
 	}
-	let start: String = name.chars().take(LONGEST / 2).collect();
+	let start: String = text.chars().take(LONGEST / 2).collect();
 	// FNV-1a, for the same symbol in every unit and in every build.
-	let digest = name.bytes().fold(0xcbf29ce484222325_u64, |digest, byte| {
+	let digest = text.bytes().fold(0xcbf29ce484222325_u64, |digest, byte| {
 		(digest ^ u64::from(byte)).wrapping_mul(0x100000001b3)
 	});
-	quoted("@", &format!("{start}..%{digest}"))
+	format!("{start}..%{digest}")
 }
 
 /// The text between the quotes of a constant or a name.

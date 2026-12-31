@@ -361,15 +361,19 @@ export namespace = {
 	function functionSymbol = (role: String, name: String): String =>
 		quoted("@", role + name.split(".").join("#"))
 
-	-- The symbol of a name that can hold the texts of types, which have no limit. Every call of the
-	-- function repeats it, so a digest of the whole name replaces the end of a long one.
-	function symbol = (name: String): String => {
-		if name.utf8Length() <= longestName {
-			return quoted("@", name)
+	-- The symbol of a name that can hold several types or values. Every call of the function repeats
+	-- it.
+	function symbol = (name: String): String => quoted("@", shortened(name))
+
+	-- A text without a limit, such as that of a type. A digest of the whole replaces the end of a
+	-- long one.
+	function shortened = (text: String): String => {
+		if text.utf8Length() <= longestName {
+			return text
 		}
 		mutable start = ""
 		mutable count = 0
-		for character in name {
+		for character in text {
 			if count == longestName // 2 {
 				break
 			}
@@ -379,10 +383,10 @@ export namespace = {
 
 		-- FNV-1a, for the same symbol in every unit and in every build.
 		mutable digest: UInt64 = 14695981039346656037
-		for byte in name.toUtf8() {
+		for byte in text.toUtf8() {
 			digest = digest.bitXor(byte).wrappingMul(1099511628211)
 		}
-		quoted("@", "{start}..%{digest}")
+		"{start}..%{digest}"
 	}
 
 	-- Values with their types, separated by commas.

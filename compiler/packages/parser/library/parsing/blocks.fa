@@ -1,0 +1,84 @@
+use { Context } = root.context
+use { Node, NodeId } = root.nodes
+use { ExpressionRole, parseExpression } = root.parsing.expressions
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+export namespace = {
+	-- Parses statements up to `closing` (or the end of the file when `closing` is `End`). The
+	-- closing token is not consumed. A statement ends at a new line: anything else after it is
+	-- reported, then skipped up to the next line.
+	function parseStatements = (
+		context: Context
+		closing: TokenKind
+	): Array<NodeId> mutates context => {
+		mutable statements: Array<NodeId> = []
+		loop {
+			context.skipStops()
+			let kind = context.kind()
+			if kind == closing or kind == TokenKind.End { return statements }
+			if kind.isClosing() {
+				context.errorAtToken(
+					"Unexpected {context.describeToken()}: there is no opening bracket to close"
+				)
+				context.goToNextToken()
+				continue
+			}
+
+			let before = context.stream.position
+			statements.push(parseStatement(context, closing))
+
+			let next = context.kind()
+			if next != TokenKind.Stop and next != closing and next != TokenKind.End {
+				context.errorAtToken(
+					"Unexpected {context.describeToken()} after the end of the statement: a statement ends at the end of its line. Add an operator, or start a new line"
+				)
+				context.skipToStatementEnd()
+			}
+			if context.stream.position == before { context.goToNextToken() }
+		}
+	}
+
+	-- Parses a block, from its `{` to its `}`, into a `Block` node. `label` names the construct that
+	-- owns the block in diagnostics, like "if". A missing `{` is reported, and gives an empty block.
+	function parseBlock = (context: Context, label: String): NodeId mutates context => {
+		let open = context.token()
+		if open.kind != TokenKind.BracesOpen {
+			context.errorAtToken(
+				"Expected `{{` to start the {label} block, found {context.describeToken()}"
+			)
+			let position = context.lastEnd()
+			context.tree.nodes.push(Node.Block { statements = [] })
+			return context.place(position, position)
+		}
+		context.goToNextToken()
+		let statements = parseStatements(context, TokenKind.BracesClose)
+		if context.kind() == TokenKind.BracesClose {
+			context.goToNextToken()
+		} else {
+			context.error(
+				"This `{{` of the {label} block is never closed: add a `}}`"
+				open.start
+				open.end
+			)
+		}
+		context.tree.nodes.push(Node.Block { statements })
+		context.place(open.start, context.lastEnd())
+	}
+
+	-- Parses the block of a keyword, like `loop { ... }`, `do { ... }` or `watch { ... }`, from the
+	-- keyword.
+	function parseKeywordBlock = (context: Context, keyword: String): NodeId mutates context => {
+		context.goToNextToken()
+		parseBlock(context, keyword)
+	}
+}
+
+function parseStatement = (context: Context, closing: TokenKind): NodeId mutates context => {
+	let priority = Priority.Lowest
+	let role = ExpressionRole.statement
+	if closing == TokenKind.End {
+		return parseExpression(context, priority, role, root.parsing.stops.endOfFile)
+	}
+	parseExpression(context, priority, role, root.parsing.stops.braceClose)
+}

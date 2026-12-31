@@ -1,0 +1,146 @@
+use { byteAt, dash, digitValue, dot, underscore } = root.characters
+use { Context } = root.context
+use { IntegerLiteral } = root.nodes
+
+export namespace = {
+	-- Computes the value of the integer literal at the current token (decimal, `0b`, `0o` or `0x`,
+	-- with an optional leading `-`), reporting misplaced underscores and literals beyond 128 bits.
+	function parseInteger = (context: Context): IntegerLiteral mutates context.tree => {
+		let token = context.token()
+		let isNegative = byteAt(context.tree.source, token.start) == dash
+		let number = Number.at(context, token.start, token.end)
+		if not checkDigits(context, number) {
+			return IntegerLiteral { magnitude = 0n, isNegative }
+		}
+
+		-- 12 digits hold in 48 bits in any base
+		mutable small = 0
+		mutable count = 0
+		mutable magnitude = 0n
+		for index in number.start..number.end {
+			let digit = digitValue(byteAt(context.tree.source, index)) ?? 0
+			if byteAt(context.tree.source, index) == underscore { continue }
+			if count < 12 {
+				assert small is in 0..0x1000000000000
+				small = small * number.base + digit
+			} else {
+				if count == 12 { magnitude = BigInt(small) }
+				magnitude = magnitude * BigInt(number.base) + BigInt(digit)
+			}
+			count += 1
+		}
+		if count <= 12 { magnitude = BigInt(small) }
+
+		if magnitude > maximum {
+			let text = context.slice()
+			context.error(
+				"`{text}` is too large for any integer type (the largest is `UInt128`): write `{text}n` for a `BigInt`"
+				token.start
+				token.end
+			)
+			magnitude = 0n
+		}
+		IntegerLiteral { magnitude, isNegative }
+	}
+
+	-- Checks the digits of the big integer literal at the current token, like `12n` or `0xFFn` (the
+	-- node keeps the literal as written).
+	function checkBigInteger = (context: Context) mutates context.tree => {
+		let token = context.token()
+		checkDigits(context, Number.at(context, token.start, token.end - 1))
+	}
+
+	-- Computes the value of the float literal at the current token, like `1.5`, `2.5e-3` or `1e6`.
+	function parseFloat = (context: Context): Float mutates context.tree => {
+		let token = context.token()
+		let isNegative = byteAt(context.tree.source, token.start) == dash
+		mutable start: Integer = if isNegative { token.start + 1 } else { token.start }
+		mutable isValid = true
+		for index in start..token.end {
+			let byte = byteAt(context.tree.source, index)
+			if byte != dot and byte != 101 { continue }
+			isValid = checkDigits(context, Number { base = 10, start, end = index }) and isValid
+			-- after an exponent, its sign
+			let next = byteAt(context.tree.source, index + 1)
+			start = if digitValue(next) is none and next != underscore { index + 2 } else {
+				index + 1
+			}
+		}
+		isValid = checkDigits(context, Number { base = 10, start, end = token.end }) and isValid
+		if not isValid { return 0.0 }
+		Float.parse(context.slice().replaceAll("_", "")) catch _ => 0.0
+	}
+}
+
+static maximum = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFn
+
+-- The digits of an integer, after its sign and its `0b`, `0o` or `0x`.
+type Number = {
+	base: Integer where self is in 2..=16
+	start: Integer
+	end: Integer
+
+	-- Finds them between two positions of the source.
+	function at = (context: Context, start: Integer, end: Integer): Self => {
+		let first = if byteAt(context.tree.source, start) == dash { start + 1 } else { start }
+		if first + 1 < end and byteAt(context.tree.source, first) == 48 {
+			when byteAt(context.tree.source, first + 1) is {
+				98 => return Self { base = 2, start = first + 2, end }
+				111 => return Self { base = 8, start = first + 2, end }
+				120 => return Self { base = 16, start = first + 2, end }
+				else => {}
+			}
+		}
+		Self { base = 10, start = first, end }
+	}
+}
+
+-- Checks that a part of the current token is made of digits of its base, with underscores only
+-- between two digits. Reports the problem and returns false otherwise.
+function checkDigits = (context: Context, number: Number): Boolean mutates context.tree => {
+	let token = context.token()
+	let base = when number.base is {
+		2 => "binary"
+		8 => "octal"
+		16 => "hexadecimal"
+		else => "decimal"
+	}
+	if number.start >= number.end {
+		context.error(
+			"`{context.slice()}` has no digits: write at least one {base} digit"
+			token.start
+			token.end
+		)
+		return false
+	}
+
+	mutable afterDigit = false
+	for index in number.start..number.end {
+		let byte = byteAt(context.tree.source, index)
+		if byte == underscore {
+			let isBetweenDigits = afterDigit
+				and index + 1 < number.end
+				and byteAt(context.tree.source, index + 1) != underscore
+			if not isBetweenDigits {
+				context.error(
+					"`{context.slice()}`: an underscore must be between two digits, like `1_000`"
+					token.start
+					token.end
+					"E-NUM-2"
+				)
+				return false
+			}
+		} else if (digitValue(byte) ?? 16) >= number.base {
+			let character = root.source.textBetween(context.tree.source, index, index + 1)
+			context.error(
+				"`{context.slice()}` is not a valid number: `{character}` is not a {base} digit"
+				token.start
+				token.end
+				"E-NUM-3"
+			)
+			return false
+		}
+		afterDigit = byte != underscore
+	}
+	true
+}

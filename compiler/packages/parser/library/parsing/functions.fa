@@ -1,0 +1,119 @@
+use { Context } = root.context
+use { Name, Node, NodeId } = root.nodes
+use {
+	parseDeclarationValue
+	parseGenericParameters
+	parseTypeAnnotation
+	reportGenericParametersOnName
+} = root.parsing.declarations
+use { ExpressionRole } = root.parsing.expressions
+use { Stops } = root.parsing.stops
+use { TokenKind } = root.tokens
+
+export namespace = {
+	-- Parses a function declaration, starting at the `function` keyword:
+	-- `function name = <function expression>` or `function name: FunctionType = ...`. `start` is the
+	-- start of the declaration (the `async` keyword of an asynchronous function).
+	function parseFunctionDeclaration = (
+		context: Context
+		isAsync: Boolean
+		start: UInt32
+	): NodeId mutates context => {
+		context.goToNextToken() -- skip `function`
+
+		if context.kind() != TokenKind.Identifier {
+			context.errorExpectedName(
+				"Expected the name of the function after `function`, found {context.describeToken()}"
+			)
+			context.skipToStatementEnd()
+			return context.addInvalid(start, context.lastEnd())
+		}
+
+		let name = context.name()
+		context.goToNextToken()
+		reportGenericParametersOnName(context, "function {name.text}")
+		let (parameters, angleBrackets) = parseGenericParameters(context)
+		let typeExpression = parseTypeAnnotation(context)
+		let expression = parseDeclarationValue(
+			context
+			"function {name.text}"
+			ExpressionRole.value
+			root.parsing.stops.functionValue
+		)
+
+		use value = context.node(expression)
+		if isAsync and value is not Node.ArrowFunction | Node.Invalid {
+			context.errorAt(
+				expression
+				"An `async` function is declared with its parameters and body, like `async function load = (url: String) => ...`"
+			)
+		}
+		context.tree.nodes.push(Node.Function {
+			name
+			isAsync
+			parameters
+			angleBrackets
+			typeExpression
+			expression
+		})
+		context.place(start, context.span(expression).end)
+	}
+
+	-- Parses `predicate name = (parameters) => condition`, or what follows `export` without its name.
+	function parsePredicate = (
+		context: Context
+		start: UInt32
+		isExported: Boolean
+		stopAt: Stops
+	): NodeId mutates context => {
+		context.goToNextToken()
+		mutable name: Name? = none
+		if not isExported {
+			if context.kind() != TokenKind.Identifier {
+				context.errorExpectedName("Expected a name after `predicate`")
+			}
+			name = context.name()
+			context.goToNextToken()
+		}
+		let before = context.tree.diagnostics.length
+		let expression = parseDeclarationValue(context, "predicate", ExpressionRole.value, stopAt)
+		if context.tree.diagnostics.length == before {
+			let message = predicateError(context, expression)
+			if message is not none { context.errorAt(expression, message) }
+		}
+		context.tree.nodes.push(Node.Predicate { name, expression })
+		context.place(start, context.span(expression).end)
+	}
+}
+
+-- What the value of a predicate can't be.
+function predicateError = (context: Context, expression: NodeId): String? => {
+	use node = context.node(expression)
+	if node is not Node.ArrowFunction {
+		return "A predicate is written `predicate name = (parameters) => condition`"
+	}
+	use signature = context.tree.signature(node.signature)
+	if signature.isAsync { return "A predicate cannot be asynchronous" }
+	if signature.returnTypeExpression is not none {
+		return "A predicate always returns `Boolean`: omit the result type"
+	}
+	if signature.errors is not none
+		or signature.requirements.length > 0
+		or signature.mutations.length > 0
+		or signature.invalidations.length > 0 { return "A predicate cannot declare effects" }
+	if signature.clauses.length > 0 {
+		return "A predicate cannot declare `where` or `ensures`"
+	}
+	if not signature.parameters.every((parameter) => isTypedName(context, parameter)) {
+		return "A predicate takes named, typed parameters like `x: Integer`"
+	}
+	if context.node(node.body) is Node.Block { return "A predicate body is a single condition" }
+	none
+}
+
+function isTypedName = (context: Context, parameter: NodeId): Boolean => {
+	use node = context.node(parameter)
+	node is Node.Assignment
+		and node.typeExpression is not none
+		and context.node(node.name) is Node.Identifier
+}

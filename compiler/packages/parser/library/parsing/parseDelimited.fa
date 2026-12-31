@@ -1,0 +1,60 @@
+use { Context } = root.context
+use { TokenKind } = root.tokens
+
+-- Parses items between brackets, separated by commas or new lines, starting at the opening bracket:
+-- `(a, b)`, `[a, b]`, `{ a, b }`... Returns the items and the end of the closing bracket. A missing
+-- closing bracket or separator is reported, and the parsing goes on as if it was there, so that one
+-- mistake gives one diagnostic.
+export function = <Item>(
+	context: Context
+	closing: TokenKind
+	parseItem: (context: Context) => Item mutates context
+): Tuple<Array<Item>, UInt32> mutates context => {
+	let open = context.token()
+	let opening = open.kind.describe()
+	context.goToNextToken()
+	mutable items: Array<Item> = []
+
+	loop {
+		while isSeparator(context.kind()) { context.goToNextToken() }
+
+		let kind = context.kind()
+		if kind == closing {
+			context.goToNextToken()
+			return (items, context.lastEnd())
+		}
+		if kind == TokenKind.End {
+			context.error(
+				"This {opening} is never closed: add a {closing.describe()}"
+				open.start
+				open.end
+			)
+			return (items, context.lastEnd())
+		}
+		if kind.isClosing() {
+			context.errorAtToken(
+				"Expected {closing.describe()} to close the {opening}, found {context.describeToken()}"
+			)
+			return (items, context.lastEnd())
+		}
+
+		let before = context.stream.position
+		items.push(parseItem(context))
+
+		if not endsItem(context.kind()) {
+			context.errorAtToken(
+				"Expected `,` or {closing.describe()}, found {context.describeToken()}: separate the items with commas or new lines"
+			)
+			context.skipUntil(root.parsing.stops.comma)
+		}
+		if context.stream.position == before and not endsItem(context.kind()) {
+			context.goToNextToken()
+		}
+	}
+}
+
+function isSeparator = (kind: TokenKind): Boolean =>
+	kind == TokenKind.Comma or kind == TokenKind.Stop
+
+function endsItem = (kind: TokenKind): Boolean =>
+	isSeparator(kind) or kind == TokenKind.End or kind.isClosing()

@@ -1,0 +1,139 @@
+use { Context } = root.context
+use { Node, NodeId } = root.nodes
+use {
+	parseDeclarationValue
+	parseGenericParameters
+	parseTypeAnnotation
+	reportGenericParametersOnName
+} = root.parsing.declarations
+use { ExpressionRole } = root.parsing.expressions
+use { Stops } = root.parsing.stops
+use { TokenKind } = root.tokens
+
+-- Parses an export, starting at `export`:
+-- `export = value`, `export: Type = value`, `export mutable: Type = value`,
+-- `export function = ...`, `export async function = ...`, `export type<Item> = ...`,
+-- `export predicate = ...`, `export namespace = { ... }`.
+export function = (context: Context, stopAt: Stops): NodeId mutates context => {
+	let start = context.token().start
+	context.goToNextToken()
+	when context.kind() is {
+		TokenKind.Predicate => root.parsing.functions.parsePredicate(context, start, true, stopAt)
+		TokenKind.Function | TokenKind.Async => parseFunction(context, start, stopAt)
+		TokenKind.Type => {
+			context.goToNextToken()
+			let (parameters, angleBrackets) = parseGenericParameters(context)
+			let expression = parseDeclarationValue(
+				context
+				"export type"
+				ExpressionRole.typeExpression
+				stopAt
+			)
+			context.tree.nodes.push(Node.ExportType { parameters, angleBrackets, expression })
+			context.place(start, context.span(expression).end)
+		}
+		TokenKind.Namespace => {
+			context.goToNextToken()
+			let expression = parseDeclarationValue(
+				context
+				"export"
+				ExpressionRole.statement
+				stopAt
+			)
+			context.tree.nodes.push(Node.ExportNamespace { expression })
+			context.place(start, context.span(expression).end)
+		}
+		TokenKind.Mutable | TokenKind.Colon | TokenKind.Equal => {
+			let isMutable = context.kind() == TokenKind.Mutable
+			if isMutable { context.goToNextToken() }
+			let typeExpression = parseTypeAnnotation(context)
+			let expression = parseDeclarationValue(context, "export", ExpressionRole.value, stopAt)
+			context.tree.nodes.push(Node.ExportValue { isMutable, typeExpression, expression })
+			context.place(start, context.span(expression).end)
+		}
+		-- a reactive value belongs to its module
+		TokenKind.State | TokenKind.Derived => {
+			let keyword = context.slice()
+			refuse(
+				context
+				start
+				"A `{keyword}` value can't be exported: export a function that reads it, or a plain value"
+				"REA005"
+			)
+		}
+		-- a compile-time value belongs to its module
+		TokenKind.Static =>
+			refuse(
+				context
+				start
+				"A `static` value can't be exported: declare it as a member of an exported namespace"
+				"META011"
+			)
+		TokenKind.Let | TokenKind.Use =>
+			refuse(
+				context
+				start
+				"A file exports one anonymous value, named after the file: write `export = value`"
+			)
+		TokenKind.Identifier => {
+			let word = context.slice()
+			if word == "component" {
+				context.goToNextToken()
+				return root.parsing.components.parseComponent(context, start, false)
+			}
+			refuse(
+				context
+				start
+				"An export has no name: the file's name is the name of its export. Write `export = {word}` or `export function = ...`"
+			)
+		}
+		else =>
+			refuse(
+				context
+				start
+				"Expected `=`, `mutable`, `function`, `predicate`, `type`, `component` or `namespace` after `export`, found {context.describeToken()}"
+			)
+	}
+}
+
+function parseFunction = (
+	context: Context
+	start: UInt32
+	stopAt: Stops
+): NodeId mutates context => {
+	let isAsync = context.kind() == TokenKind.Async
+	context.goToNextToken()
+	if isAsync {
+		if context.kind() == TokenKind.Function {
+			context.goToNextToken()
+		} else {
+			context.errorAtToken(
+				"Expected `function` after `export async`, like `export async function = (): Integer => ...`"
+			)
+		}
+	}
+	reportGenericParametersOnName(context, "export function")
+	let (parameters, angleBrackets) = parseGenericParameters(context)
+	let typeExpression = parseTypeAnnotation(context)
+	let expression = parseDeclarationValue(context, "export", ExpressionRole.value, stopAt)
+	context.tree.nodes.push(Node.ExportFunction {
+		isAsync
+		parameters
+		angleBrackets
+		typeExpression
+		expression
+	})
+	context.place(start, context.span(expression).end)
+}
+
+-- Reports an export that doesn't exist, and skips it.
+function refuse = (
+	context: Context
+	start: UInt32
+	message: String
+	code: String? = none
+): NodeId mutates context => {
+	context.errorAtToken(message, code)
+	context.skipToStatementEnd()
+	context.addInvalid(start, context.lastEnd())
+}

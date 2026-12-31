@@ -1,0 +1,147 @@
+use { backslash, braceClose, braceOpen, byteAt, digitValue, quote } = root.characters
+use { Context } = root.context
+use { Escape } = escapes
+
+export namespace = {
+	type Escape = {
+		-- The escaped character, nothing for an invalid sequence.
+		text: String
+
+		-- The position after the sequence.
+		end: Integer
+	}
+
+	-- Parses the escape sequence starting at the backslash at `index` (before `end`). An invalid
+	-- sequence is reported.
+	function parseEscapeSequence = (
+		context: Context
+		index: Integer
+		end: Integer
+	): Escape mutates context.tree => {
+		if index + 1 >= end {
+			report(
+				context
+				"A string can't end with a single `\\`: write `\\\\` for a backslash"
+				index
+				index + 1
+				"E-STR-1"
+			)
+			return Escape { text = "", end }
+		}
+		when byteAt(context.tree.source, index + 1) is {
+			backslash => Escape { text = "\\", end = index + 2 }
+			quote => Escape { text = "\"", end = index + 2 }
+			110 => Escape { text = "\n", end = index + 2 }
+			114 => Escape { text = "\r", end = index + 2 }
+			116 => Escape { text = "\t", end = index + 2 }
+			48 => Escape { text = "\0", end = index + 2 }
+			120 => parseByte(context, index, end)
+			117 => parseCodePoint(context, index, end)
+			else => {
+				let after = index + 1 + characterLength(byteAt(context.tree.source, index + 1))
+				let sequence = root.source.textBetween(context.tree.source, index, after)
+				report(
+					context
+					"Unknown escape sequence `{sequence}`: the escapes are `\\\\`, `\\\"`, `\\n`, `\\r`, `\\t`, `\\0`, `\\xNN` and `\\u{{...}}`"
+					index
+					after
+					"E-STR-1"
+				)
+				Escape { text = "", end = after }
+			}
+		}
+	}
+}
+
+function report = (
+	context: Context
+	message: String
+	start: Integer
+	end: Integer
+	code: String
+) mutates context.tree => {
+	context.error(message, deps.foundation.small(start), deps.foundation.small(end), code)
+}
+
+-- How many bytes a character takes, given its first one.
+function characterLength = (first: Byte): Integer =>
+	if first < 0xC0 { 1 } else if first < 0xE0 { 2 } else if first < 0xF0 { 3 } else { 4 }
+
+-- `\xNN`, from the backslash at `index`.
+function parseByte = (
+	context: Context
+	index: Integer
+	end: Integer
+): Escape mutates context.tree => {
+	mutable after = Math.min(index + 4, end)
+	while after < context.tree.source.length and byteAt(context.tree.source, after) is in 128..192 {
+		after += 1
+	}
+	if after == index + 4 {
+		let high = digitValue(byteAt(context.tree.source, index + 2)) ?? 8
+		let low = digitValue(byteAt(context.tree.source, index + 3))
+		if high < 8 and low is not none {
+			return Escape { text = encode(high * 16 + low), end = after }
+		}
+	}
+	report(
+		context
+		"`\\x` is followed by two hexadecimal digits, from `\\x00` to `\\x7F`: write other characters with `\\u{{...}}`"
+		index
+		after
+		"E-STR-2"
+	)
+	Escape { text = "", end = after }
+}
+
+-- `\u{…}`, from the backslash at `index`.
+function parseCodePoint = (
+	context: Context
+	index: Integer
+	end: Integer
+): Escape mutates context.tree => {
+	let isOpen = index + 2 < end and byteAt(context.tree.source, index + 2) == braceOpen
+	mutable after = index + 2
+	mutable value = 0
+	mutable isValid = isOpen
+	if isOpen {
+		after = index + 3
+		while after < end {
+			let digit = digitValue(byteAt(context.tree.source, after))
+			if digit is none { break }
+			if value < 0x1000000 { value = value * 16 + digit }
+			after += 1
+		}
+		let digits = after - index - 3
+		let isClosed = after < end and byteAt(context.tree.source, after) == braceClose
+		if isClosed { after += 1 }
+		isValid = isClosed
+			and digits is in 1..=6
+			and value <= 0x10FFFF
+			and value is not in 0xD800..0xE000
+	}
+	if isValid { return Escape { text = encode(value), end = after } }
+	report(
+		context
+		"`\\u` is followed by a Unicode scalar value of 1 to 6 hexadecimal digits between braces, like `\\u{{1F600}}`"
+		index
+		after
+		"E-STR-3"
+	)
+	Escape { text = "", end = after }
+}
+
+-- The text of a code point.
+function encode = (codePoint: Integer): String => {
+	assert codePoint is in 0..=0x10FFFF
+	if codePoint < 0x80 { return String.fromUtf8Lossy(Bytes.from([codePoint])) }
+	let last = 0x80 + codePoint %% 64
+	let upper = codePoint // 64
+	if codePoint < 0x800 { return String.fromUtf8Lossy(Bytes.from([0xC0 + upper %% 32, last])) }
+	let third = 0x80 + upper %% 64
+	if codePoint < 0x10000 {
+		return String.fromUtf8Lossy(Bytes.from([0xE0 + upper // 64 %% 16, third, last]))
+	}
+	let second = 0x80 + upper // 64 %% 64
+	String.fromUtf8Lossy(Bytes.from([0xF0 + upper // 4096 %% 8, second, third, last]))
+}

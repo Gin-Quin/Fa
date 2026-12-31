@@ -1,0 +1,197 @@
+use { byteAt } = root.characters
+use { TokenKind } = root.tokens
+
+export namespace = {
+	type Word = {
+		hash: UInt32
+		kind: TokenKind
+		text: String
+
+		-- Where its bytes start in `Words.bytes`.
+		start: UInt32
+
+		length: UInt32
+	}
+
+	-- Each word of the sources, once, with the keywords from the start: finding the text of a name
+	-- and whether it is a keyword is one search. A word is a name with its `@` or `#`, if it has one.
+	-- Its position is its number in a `Token`. The first one is the empty text, which no token holds.
+	type Words = {
+		words: Array<Word> = [
+			{ hash = 0, kind = TokenKind.Empty, text = "", start = 0, length = 0 }
+		]
+
+		-- The bytes of every word, one after the other.
+		bytes: Array<Byte> = []
+
+		-- The position of a word at its hash or after it, 0 for a free slot. There are at least twice
+		-- as many slots as words, and their number is a power of two.
+		slots: Array<UInt32>
+
+		function text = (self, word: UInt32): String => deps.foundation.at(self.words, word).text
+
+		function kind = (self, word: UInt32): TokenKind => deps.foundation.at(self.words, word).kind
+
+		-- The position of the word between two offsets of a source, added if it is new.
+		function find = (
+			self
+			source: Bytes
+			start: Integer
+			end: Integer
+		): UInt32 mutates self => {
+			assert 0 <= start <= end and end <= source.length
+			mutable hash: UInt32 = 2166136261
+			for index in start..end { hash = hash.bitXor(source[index]).wrappingMul(16777619) }
+
+			mutable slot = self.slotOf(hash)
+			loop {
+				let position = deps.foundation.at(self.slots, slot)
+				if position == 0 {
+					return self.add(source, start, end, hash)
+				}
+				if self.isAt(position, source, start, end, hash) {
+					return position
+				}
+				slot = if slot + 1 < self.slots.length { slot + 1 } else { 0 }
+			}
+		}
+
+		function slotOf = (self, hash: UInt32): Integer => {
+			assert self.slots.length is in 1..=4294967296
+			hash.bitAnd(self.slots.length - 1)
+		}
+
+		-- Whether a word is the one between two offsets of a source.
+		function isAt = (
+			self
+			position: UInt32
+			source: Bytes
+			start: Integer
+			end: Integer
+			hash: UInt32
+		): Boolean => {
+			use word = deps.foundation.at(self.words, position)
+			if word.hash != hash or word.length != end - start {
+				return false
+			}
+			for index in 0..word.length {
+				if deps.foundation.at(self.bytes, word.start + index)
+					!= byteAt(source, start + index) {
+					return false
+				}
+			}
+			true
+		}
+
+		function add = (
+			self
+			source: Bytes
+			start: Integer
+			end: Integer
+			hash: UInt32
+		): UInt32 mutates self => {
+			assert 0 <= start <= end and end <= source.length
+			let position = deps.foundation.small(self.words.length)
+			self.words.push({
+				hash
+				kind = TokenKind.Identifier
+				text = String.fromUtf8Lossy(source[start..end])
+				start = deps.foundation.small(self.bytes.length)
+				length = deps.foundation.small(end - start)
+			})
+			for index in start..end { self.bytes.push(source[index]) }
+			if self.words.length * 2 > self.slots.length {
+				self.grow()
+			} else {
+				self.place(position)
+			}
+			position
+		}
+
+		-- Writes a word in the first free slot from its hash.
+		function place = (self, position: UInt32) mutates self.slots => {
+			mutable slot = self.slotOf(deps.foundation.at(self.words, position).hash)
+			while deps.foundation.at(self.slots, slot) != 0 {
+				slot = if slot + 1 < self.slots.length { slot + 1 } else { 0 }
+			}
+			use free = deps.foundation.at(self.slots, slot)
+			free = position
+		}
+
+		function grow = (self) mutates self.slots => {
+			self.slots = [for 0..self.slots.length * 2 { 0 }]
+			for index in 1..self.words.length { self.place(deps.foundation.small(index)) }
+		}
+	}
+
+	-- A table that holds the keywords.
+	function withKeywords = (): Words => {
+		mutable words = Words { slots = [for 0..1024 { 0 }] }
+		for (text, kind) in keywords {
+			let bytes = text.toUtf8()
+			let position = words.find(bytes, 0, bytes.length)
+			use word = deps.foundation.at(words.words, position)
+			word.kind = kind
+		}
+		words
+	}
+}
+
+let keywords: Array<Tuple<String, TokenKind>> = [
+	("let", TokenKind.Let)
+	("function", TokenKind.Function)
+	("mutable", TokenKind.Mutable)
+	("static", TokenKind.Static)
+	("type", TokenKind.Type)
+	("state", TokenKind.State)
+	("derived", TokenKind.Derived)
+	("namespace", TokenKind.Namespace)
+	("return", TokenKind.Return)
+	("if", TokenKind.If)
+	("else", TokenKind.Else)
+	("for", TokenKind.For)
+	("parallel", TokenKind.Parallel)
+	("while", TokenKind.While)
+	("loop", TokenKind.Loop)
+	("do", TokenKind.Do)
+	("watch", TokenKind.Watch)
+	("when", TokenKind.When)
+	("export", TokenKind.Export)
+	("true", TokenKind.True)
+	("false", TokenKind.False)
+	("none", TokenKind.None)
+	("Error", TokenKind.ErrorType)
+	("use", TokenKind.Use)
+	("reuse", TokenKind.Reuse)
+	("async", TokenKind.Async)
+	("await", TokenKind.Await)
+	("continue", TokenKind.Continue)
+	("break", TokenKind.Break)
+	("and", TokenKind.And)
+	("or", TokenKind.Or)
+	("not", TokenKind.Not)
+	("is", TokenKind.Is)
+	("in", TokenKind.In)
+	("as", TokenKind.As)
+	("then", TokenKind.Then)
+	("with", TokenKind.With)
+	("where", TokenKind.Where)
+	("ensures", TokenKind.Ensures)
+	("predicate", TokenKind.Predicate)
+	("throws", TokenKind.Throws)
+	("throw", TokenKind.Throw)
+	("try", TokenKind.Try)
+	("catch", TokenKind.Catch)
+	("start", TokenKind.Start)
+	("copy", TokenKind.Copy)
+	("provide", TokenKind.Provide)
+	("assert", TokenKind.Assert)
+	("requires", TokenKind.Requires)
+	("mutates", TokenKind.Mutates)
+	("invalidates", TokenKind.Invalidates)
+	("readonly", TokenKind.Readonly)
+	("@for", TokenKind.AtFor)
+	("@if", TokenKind.AtIf)
+	("@else", TokenKind.AtElse)
+	("@test", TokenKind.AtTest)
+]

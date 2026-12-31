@@ -1,0 +1,138 @@
+use { Context } = root.context
+use { Name, Node, NodeId } = root.nodes
+use { canStartExpression } = root.parsing.canStart
+use { ExpressionRole, parseExpression, parseValue } = root.parsing.expressions
+use { parseMemberItems } = members
+use { Stops } = root.parsing.stops
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+export namespace = {
+	-- Parses the members of an object literal, a type or a namespace, from `{` to `}`:
+	-- `{ a = 12, b: String = "Hello", #x, foo, ...other }`.
+	function parseMembers = (context: Context): NodeId mutates context => {
+		let start = context.token().start
+		let (items, end) = parseMemberItems(context)
+		context.tree.nodes.push(Node.Members { items })
+		context.place(start, end)
+	}
+
+	-- Parses the members between `{` and `}`, and returns them with the end of the `}`.
+	function parseMemberItems = (context: Context): Tuple<Array<NodeId>, UInt32> mutates context =>
+		root.parsing.parseDelimited(
+			context
+			TokenKind.BracesClose
+			(context) =>
+				parseExpression(
+					context
+					Priority.Lowest
+					ExpressionRole.member
+					root.parsing.stops.member
+				)
+		)
+
+	-- Parses one member: a field (`name`, `name = value`, `name: Type = value`), a nested key set
+	-- (`name { a, b }`), a spread (`...other`), or a declaration (`function`, `type`, `mutable`...).
+	function parseMember = (context: Context, stopAt: Stops): NodeId mutates context => {
+		let token = context.token()
+		if token.kind == TokenKind.Identifier {
+			if root.parsing.tests.isTestDeclaration(context) {
+				return parseExpression(context, Priority.Lowest, ExpressionRole.statement, stopAt)
+			}
+			return parseField(context, stopAt)
+		}
+		if isDeclaration(token.kind) {
+			return parseExpression(context, Priority.Lowest, ExpressionRole.statement, stopAt)
+		}
+		if token.kind == TokenKind.Readonly {
+			context.goToNextToken()
+			let right = if context.kind() == TokenKind.Identifier {
+				parseField(context, stopAt)
+			} else {
+				context.errorExpectedName(
+					"Expected a field after `readonly`, like `readonly id: Integer`"
+				)
+				context.addMissing()
+			}
+			context.tree.nodes.push(Node.Readonly { right })
+			return context.place(token.start, context.span(right).end)
+		}
+
+		context.errorExpectedName(
+			"Expected a member, like `name = value`, `name: Type` or `...other`, found {context.describeToken()}"
+		)
+		if canStartExpression(token.kind) {
+			-- parse the expression to skip it as a whole
+			parseValue(context, Priority.Lowest, stopAt)
+		} else if not token.kind.isClosing() {
+			context.goToNextToken()
+		}
+		context.addInvalid(token.start, context.lastEnd())
+	}
+}
+
+function isDeclaration = (kind: TokenKind): Boolean => when kind is {
+	TokenKind.Function | TokenKind.Async | TokenKind.Type | TokenKind.Namespace => true
+	TokenKind.Let | TokenKind.Mutable | TokenKind.Use | TokenKind.Static => true
+	TokenKind.Predicate | TokenKind.State | TokenKind.Derived | TokenKind.Watch => true
+	TokenKind.AtTest | TokenKind.AtIf | TokenKind.AtFor | TokenKind.TripleDot => true
+	else => false
+}
+
+function parseField = (context: Context, stopAt: Stops): NodeId mutates context => {
+	let token = context.token()
+	let written = context.name()
+	context.tree.nodes.push(Node.Identifier { name = written })
+	context.goToNextToken()
+	let name = context.place(token.start, token.end)
+
+	when context.kind() is {
+		TokenKind.Colon => {
+			context.goToNextToken()
+			let typeExpression = parseExpression(
+				context
+				Priority.Assignment
+				ExpressionRole.typeExpression
+				root.parsing.stops.fieldType
+			)
+			let expression = if context.kind() == TokenKind.Equal {
+				parseFieldValue(context, stopAt)
+			} else {
+				none
+			}
+			context.tree.nodes.push(Node.Assignment { name, typeExpression, expression })
+			context.place(token.start, context.span(expression ?? typeExpression).end)
+		}
+		TokenKind.Equal => {
+			let expression = parseFieldValue(context, stopAt)
+			context.tree.nodes.push(Node.Assignment { name, typeExpression = none, expression })
+			context.place(token.start, context.span(expression).end)
+		}
+		TokenKind.Comma | TokenKind.Stop | TokenKind.BracesClose | TokenKind.End => name
+		-- a nested key set, like `nested { bar }` in `{ foo, nested { bar } }`
+		TokenKind.BracesOpen => {
+			let (members, end) = parseMemberItems(context)
+			context.tree.nodes.push(Node.MemberIndex { target = name, members })
+			context.place(token.start, end)
+		}
+		TokenKind.ParenthesisOpen | TokenKind.ParenthesisOpenFunctionDeclaration => {
+			context.errorAtToken(
+				"Methods are declared with the `function` keyword: `function {written.text} = (self) => ...`"
+			)
+			context.skipUntil(root.parsing.stops.comma)
+			name
+		}
+		else => {
+			context.errorAtToken(
+				"Expected `=`, `:`, `,` or a new line after the member `{written.text}`, found {context.describeToken()}"
+			)
+			name
+		}
+	}
+}
+
+-- Parses `= value` in a member.
+function parseFieldValue = (context: Context, stopAt: Stops): NodeId mutates context => {
+	context.goToNextToken() -- skip `=`
+	parseValue(context, Priority.Comma, stopAt)
+}

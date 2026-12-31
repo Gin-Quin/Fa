@@ -1,0 +1,100 @@
+use { Context } = root.context
+use { Name, Node, NodeId } = root.nodes
+use { parseBlock, parseKeywordBlock } = root.parsing.blocks
+use { parseValue } = root.parsing.expressions
+use { Stops } = root.parsing.stops
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+-- `component Name = { … }` and what only its body declares. These words keep their other uses: each
+-- one is recognized at the start of a statement, by what follows it.
+export namespace = {
+	-- Parses the statement at the current token if it is one of a component.
+	function parseComponentStatement = (
+		context: Context
+		stopAt: Stops
+	): NodeId? mutates context => {
+		let start = context.token().start
+		let next = context.nextKind()
+		if next == TokenKind.Identifier {
+			let word = context.slice()
+			if word == "component" {
+				context.goToNextToken()
+				return parseComponent(context, start, true)
+			}
+			if word == "property" { return parseProperty(context, start, false, stopAt) }
+		} else if next == TokenKind.BracesOpen {
+			let word = context.slice()
+			if word == "mount" {
+				let body = parseKeywordBlock(context, "mount")
+				context.tree.nodes.push(Node.Mount { body })
+				return context.place(start, context.lastEnd())
+			}
+			if word == "render" {
+				let body = parseKeywordBlock(context, "render")
+				context.tree.nodes.push(Node.Render { body })
+				return context.place(start, context.lastEnd())
+			}
+		}
+		none
+	}
+
+	-- Whether the `mutable` at the current token starts `mutable property name`.
+	function isMutableProperty = (context: Context): Boolean => {
+		let next = context.nextToken()
+		next.kind == TokenKind.Identifier
+			and context.tokenAt(context.stream.position + 2).kind == TokenKind.Identifier
+			and context.tokenText(next) == "property"
+	}
+
+	-- Parses `Name = { … }`, or `= { … }` after `export component`.
+	function parseComponent = (
+		context: Context
+		start: UInt32
+		isNamed: Boolean
+	): NodeId mutates context => {
+		mutable name: Name? = none
+		if isNamed {
+			name = context.name()
+			context.goToNextToken()
+		}
+		if context.kind() == TokenKind.Equal {
+			context.goToNextToken()
+		} else {
+			context.errorAtToken(
+				"Expected `=` and the body of the component, found {context.describeToken()}: write `component Name = {{ … }}`"
+			)
+		}
+		let body = parseBlock(context, "component")
+		context.tree.nodes.push(Node.Component { name, body })
+		context.place(start, context.lastEnd())
+	}
+
+	-- Parses `name: Type = default` after `property`, the current token.
+	function parseProperty = (
+		context: Context
+		start: UInt32
+		isMutable: Boolean
+		stopAt: Stops
+	): NodeId mutates context => {
+		context.goToNextToken()
+		let name = context.name()
+		context.goToNextToken()
+		let written = root.parsing.declarations.parseTypeAnnotation(context)
+		let typeExpression = if written is none {
+			context.errorAtToken(
+				"Expected the type of the property: write `property {name.text}: Type`"
+			)
+			context.addMissing()
+		} else {
+			written
+		}
+		mutable expression: NodeId? = none
+		if context.kind() == TokenKind.Equal {
+			context.goToNextToken()
+			expression = parseValue(context, Priority.PrefixKeyword, stopAt)
+		}
+		context.tree.nodes.push(Node.Property { isMutable, name, typeExpression, expression })
+		context.place(start, context.lastEnd())
+	}
+}

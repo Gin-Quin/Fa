@@ -1,0 +1,125 @@
+use { backslash, braceClose, braceOpen, byteAt, carriageReturn, newLine, quote } = root.characters
+use { Context } = root.context
+use { Node, NodeId, StringPart } = root.nodes
+use { parseEscapeSequence } = root.parsing.escapes
+use { parseValue } = root.parsing.expressions
+use { Priority } = root.priority
+use { textBetween } = root.source
+use { interpolationEnd } = root.tokenize
+
+-- Parses the string token at the current position: a `StringLiteral`, or a `StringTemplate` when it
+-- interpolates expressions, like `"Hello {name}"`.
+export function = (context: Context): NodeId mutates context => {
+	let token = context.token()
+	context.goToNextToken()
+
+	let end = token.end
+	mutable parts: Array<StringPart> = []
+	mutable literal = ""
+	mutable index: Integer = token.start + 1
+	-- where the part of the string that is written as is starts
+	mutable written = index
+
+	while index < end {
+		let byte = byteAt(context.tree.source, index)
+		when byte is {
+			-- the closing quote (the tokenizer already reported a missing one)
+			quote => break
+			backslash => {
+				literal += textBetween(context.tree.source, written, index)
+				let escape = parseEscapeSequence(context, index, end)
+				literal += escape.text
+				index = escape.end
+				written = index
+			}
+			-- a line break is always `\n`
+			carriageReturn => {
+				if isBefore(context, index, end, newLine) {
+					literal += textBetween(context.tree.source, written, index)
+					written = index + 1
+				}
+				index += 1
+			}
+			braceOpen => {
+				literal += textBetween(context.tree.source, written, index)
+				if isBefore(context, index, end, braceOpen) {
+					written = index + 1
+					index += 2
+					continue
+				}
+				if literal != "" {
+					parts.push(StringPart.Literal(literal))
+					literal = ""
+				}
+				let after = interpolationEnd(context.tree.source, index + 1, end)
+				if after is none {
+					-- the tokenizer reported the string as never closed
+					index = end
+				} else {
+					let expression = parseInterpolation(context, index, after)
+					if expression is not none { parts.push(StringPart.Expression(expression)) }
+					index = after
+				}
+				written = index
+			}
+			braceClose => {
+				if isBefore(context, index, end, braceClose) {
+					literal += textBetween(context.tree.source, written, index)
+					written = index + 1
+					index += 2
+				} else {
+					context.error(
+						"A `}}` in a string must be doubled: write `}}}}` for a literal brace"
+						deps.foundation.small(index)
+						deps.foundation.small(index + 1)
+						"E-STR-4"
+					)
+					index += 1
+				}
+			}
+			else => { index += 1 }
+		}
+	}
+	literal += textBetween(context.tree.source, written, index)
+
+	if parts.length == 0 {
+		context.tree.nodes.push(Node.StringLiteral(literal))
+	} else {
+		if literal != "" { parts.push(StringPart.Literal(literal)) }
+		context.tree.nodes.push(Node.StringTemplate { parts })
+	}
+	context.place(token.start, token.end)
+}
+
+-- Whether the byte after a position is a given one, before the end of the string.
+function isBefore = (context: Context, index: Integer, end: Integer, byte: Integer): Boolean =>
+	index + 1 < end and byteAt(context.tree.source, index + 1) == byte
+
+-- Parses the expression between the `{` at a position and the `}` before another one. An empty one
+-- is reported.
+function parseInterpolation = (
+	context: Context
+	open: Integer
+	after: Integer
+): NodeId? mutates context => {
+	if textBetween(context.tree.source, open + 1, after - 1).trim() == "" {
+		context.error(
+			"Empty `{{}}` in a string: write an expression between the braces, or `{{{{` and `}}}}` for literal braces"
+			deps.foundation.small(open)
+			deps.foundation.small(after)
+			"E-STR-5"
+		)
+		return none
+	}
+	let outer = context.openInterpolation(open + 1, after - 1)
+	context.skipStops()
+	let expression = parseValue(context, Priority.Lowest, root.parsing.stops.nowhere)
+	context.skipStops()
+	if not context.done() {
+		context.errorAtToken(
+			"Unexpected {context.describeToken()} in the interpolated expression: a string interpolates one expression"
+		)
+	}
+	context.closeInterpolation(outer)
+	expression
+}

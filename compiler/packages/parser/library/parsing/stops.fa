@@ -1,0 +1,85 @@
+use { TokenKind } = root.tokens
+
+-- The tokens at which the parsing of an expression stops, given to `parseExpression`.
+export namespace = {
+	type Stops = Array<TokenKind>
+
+	let nowhere: Stops = []
+	let endOfFile: Stops = [TokenKind.End]
+	let braceClose: Stops = [TokenKind.BracesClose]
+	let braceOpen: Stops = [TokenKind.BracesOpen]
+	let bracketClose: Stops = [TokenKind.BracketsClose]
+	let parenthesisClose: Stops = [TokenKind.ParenthesisClose]
+	let equal: Stops = [TokenKind.Equal]
+	let comma: Stops = [TokenKind.Comma]
+	let member: Stops = [TokenKind.BracesClose, TokenKind.Comma]
+	let listItem: Stops = [TokenKind.BracketsClose, TokenKind.Comma]
+	let argument: Stops = [TokenKind.ParenthesisClose, TokenKind.Comma]
+	let parameter: Stops = [TokenKind.Comma, TokenKind.ParenthesisClose]
+	let genericItem: Stops = [TokenKind.Comma, TokenKind.GenericClose]
+
+	-- The items of a list read to recover, after a `<` followed by a space.
+	let spacedGenericItem: Stops = [TokenKind.Comma, TokenKind.GreaterThan]
+
+	let fieldType: Stops = [TokenKind.Equal, TokenKind.Comma, TokenKind.BracesClose]
+	let fieldDefault: Stops = [TokenKind.Comma, TokenKind.BracesClose]
+	let itemDefault: Stops = [TokenKind.Comma, TokenKind.BracketsClose, TokenKind.ParenthesisClose]
+	let whenSubject: Stops = [TokenKind.Is, TokenKind.BracesOpen]
+	let branchPattern: Stops = [
+		TokenKind.FatArrow
+		TokenKind.As
+		TokenKind.Comma
+		TokenKind.BracesClose
+	]
+	let branchValue: Stops = [TokenKind.Stop, TokenKind.Comma, TokenKind.BracesClose]
+	let guard: Stops = [TokenKind.FatArrow, TokenKind.Comma]
+	let forValues: Stops = [TokenKind.In, TokenKind.BracesOpen]
+
+	-- What ends a type annotation, like `Integer` in `let value: Integer = 12`.
+	let typeAnnotation: Stops = [
+		TokenKind.Equal
+		TokenKind.Comma
+		TokenKind.ParenthesisClose
+		TokenKind.BracesClose
+		TokenKind.BracketsClose
+	]
+
+	let functionValue: Stops = [
+		TokenKind.Comma
+		TokenKind.ParenthesisClose
+		TokenKind.BracesClose
+		TokenKind.BracketsClose
+	]
+
+	-- The result of a function type. A clause belongs to the outer type.
+	let functionTypeResult: Stops = [
+		TokenKind.Where
+		TokenKind.Ensures
+		TokenKind.Comma
+		TokenKind.Equal
+	]
+
+	-- What follows an effect written after a contract clause.
+	let misplacedEffect: Stops = [
+		TokenKind.Where
+		TokenKind.Ensures
+		TokenKind.FatArrow
+		TokenKind.Equal
+	]
+
+	-- What ends a requirement, an effect path or a contract condition.
+	let signatureClause: Stops = [
+		TokenKind.Comma
+		TokenKind.FatArrow
+		TokenKind.Throws
+		TokenKind.Requires
+		TokenKind.Mutates
+		TokenKind.Invalidates
+		TokenKind.Where
+		TokenKind.Ensures
+		TokenKind.Equal
+		TokenKind.ParenthesisClose
+		TokenKind.BracesClose
+		TokenKind.BracketsClose
+	]
+}

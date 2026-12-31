@@ -1,0 +1,191 @@
+use { Context, maximumDepth } = root.context
+use { Name, Node, NodeId, PatternField } = root.nodes
+use { canStartPattern } = root.parsing.canStart
+use { parseValue } = root.parsing.expressions
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+-- Parses a name or a destructuring pattern:
+-- `name`, `{ a, b as c, d = 4, nested { e }, ...rest }`, `[first, second, ...others]` or
+-- `(number, name)`.
+export function = (context: Context): NodeId mutates context => {
+	if context.depth >= maximumDepth { return context.skipTooDeepCode() }
+	context.depth += 1
+	let pattern = parseNested(context)
+	context.depth -= 1
+	pattern
+}
+
+function parseNested = (context: Context): NodeId mutates context => {
+	let token = context.token()
+	when token.kind is {
+		TokenKind.Identifier => parseIdentifier(context)
+		TokenKind.BracesOpen => {
+			let (items, end) = root.parsing.parseDelimited(
+				context
+				TokenKind.BracesClose
+				(context) => parseObjectItem(context)
+			)
+			let rest = findRest(context, items, "object")
+			mutable fields: Array<PatternField> = []
+			for item in items {
+				if item is PatternItem.Field { fields.push({ ...item }) }
+			}
+			context.tree.nodes.push(Node.ObjectPattern { fields, rest })
+			context.place(token.start, end)
+		}
+		TokenKind.BracketsOpen => {
+			let (items, end) = root.parsing.parseDelimited(
+				context
+				TokenKind.BracketsClose
+				(context) => parseArrayItem(context)
+			)
+			let rest = findRest(context, items, "array")
+			context.tree.nodes.push(Node.ArrayPattern { items = positions(items), rest })
+			context.place(token.start, end)
+		}
+		TokenKind.ParenthesisOpen | TokenKind.ParenthesisOpenFunctionDeclaration => {
+			let (items, end) = root.parsing.parseDelimited(
+				context
+				TokenKind.ParenthesisClose
+				(context) => parseArrayItem(context)
+			)
+			let rest = findRest(context, items, "tuple")
+			if rest is not none {
+				context.errorAt(
+					rest
+					"A tuple pattern has exactly one name per element: `...rest` is only allowed in object and array patterns"
+					"E-DST-6"
+				)
+			}
+			context.tree.nodes.push(Node.TuplePattern { items = positions(items) })
+			context.place(token.start, end)
+		}
+		else => {
+			context.errorExpectedName(
+				"Expected a name or a destructuring pattern, like `{{ a, b }}` or `[first, second]`, found {context.describeToken()}"
+			)
+			context.addMissing()
+		}
+	}
+}
+
+-- An item of an object or array pattern, before it is sorted into fields and rest.
+type PatternItem = Union {
+	Field = PatternField
+	Item = NodeId
+	-- `...name`, with the position of its `Identifier` node
+	Rest = NodeId
+	Invalid
+}
+
+function parseIdentifier = (context: Context): NodeId mutates context => {
+	let token = context.token()
+	context.tree.nodes.push(Node.Identifier { name = context.name() })
+	context.goToNextToken()
+	context.place(token.start, token.end)
+}
+
+-- The rest of a pattern, which must be last and unique.
+function findRest = (
+	context: Context
+	items: Array<PatternItem>
+	what: String
+): NodeId? mutates context.tree => {
+	mutable rest: NodeId? = none
+	for item in items {
+		when item is {
+			PatternItem.Rest as name => {
+				if rest is not none {
+					context.errorAt(name, "An {what} pattern has at most one `...rest`")
+				}
+				rest = name
+			}
+			PatternItem.Invalid => {}
+			PatternItem.Field | PatternItem.Item => {
+				if rest is not none {
+					context.errorAt(rest, "`...rest` must be the last item of a pattern", "E-DST-9")
+				}
+			}
+		}
+	}
+	rest
+}
+
+-- The items of an array or tuple pattern, without its rest.
+function positions = (items: Array<PatternItem>): Array<NodeId> => {
+	mutable positions: Array<NodeId> = []
+	for item in items {
+		when item is {
+			PatternItem.Item as position => positions.push(position)
+			PatternItem.Field | PatternItem.Rest | PatternItem.Invalid => {}
+		}
+	}
+	positions
+}
+
+-- Parses `...name` in a pattern, starting at `...`.
+function parseRest = (context: Context): PatternItem mutates context => {
+	context.goToNextToken()
+	if context.kind() == TokenKind.Identifier {
+		return PatternItem.Rest(parseIdentifier(context))
+	}
+	context.errorExpectedName("Expected a name after `...`, like `...rest`")
+	PatternItem.Invalid
+}
+
+function parseObjectItem = (context: Context): PatternItem mutates context => {
+	if context.kind() == TokenKind.TripleDot { return parseRest(context) }
+	if context.kind() != TokenKind.Identifier {
+		context.errorExpectedName(
+			"Expected a field name in the pattern, found {context.describeToken()}"
+		)
+		return PatternItem.Invalid
+	}
+
+	let name = context.name()
+	context.goToNextToken()
+	mutable alias: Name? = none
+	mutable nested: NodeId? = none
+	mutable default: NodeId? = none
+	if canStartPattern(context.kind()) {
+		nested = root.parsing.parsePattern(context)
+	} else if context.kind() == TokenKind.As {
+		context.goToNextToken()
+		if context.kind() == TokenKind.Identifier {
+			alias = context.name()
+			context.goToNextToken()
+		} else {
+			context.errorExpectedName("Expected a name after `as`, like `{name.text} as other`")
+		}
+	} else if context.kind() == TokenKind.Colon {
+		context.errorAtToken(
+			"`:` is always followed by a type: to rename a field, write `{name.text} as other`"
+			"E-DST-8"
+		)
+		context.skipUntil(root.parsing.stops.comma)
+	}
+
+	if context.kind() == TokenKind.Equal {
+		context.goToNextToken()
+		default = parseValue(context, Priority.Comma, root.parsing.stops.fieldDefault)
+	}
+	PatternItem.Field({ name, alias, nested, default })
+}
+
+function parseArrayItem = (context: Context): PatternItem mutates context => {
+	if context.kind() == TokenKind.TripleDot { return parseRest(context) }
+	let before = context.stream.position
+	let item = root.parsing.parsePattern(context)
+	if context.stream.position == before { return PatternItem.Invalid }
+	-- `[a = 0]`: items are read by position, a default would hide a missing item
+	if context.kind() == TokenKind.Equal {
+		context.errorAtToken(
+			"The items of an array or tuple pattern have no default value: check the length first, or use an object pattern"
+			"E-DST-6"
+		)
+		context.goToNextToken()
+		parseValue(context, Priority.Comma, root.parsing.stops.itemDefault)
+	}
+	PatternItem.Item(item)
+}

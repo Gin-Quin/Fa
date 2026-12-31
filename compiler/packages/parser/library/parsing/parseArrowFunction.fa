@@ -1,0 +1,185 @@
+use { Context } = root.context
+use { ContractKind, EffectKind, effectKeyword, FunctionSignature, Node, NodeId } = root.nodes
+use { ExpressionRole, parseExpression, parseValue } = root.parsing.expressions
+use { Stops } = root.parsing.stops
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+-- Parses a lambda or function type from its first contract clause or arrow. `left` is what precedes
+-- it: the parameters, with the result type and the effects.
+export function = (
+	context: Context
+	left: NodeId
+	stopAt: Stops
+	isType: Boolean
+): NodeId mutates context => {
+	mutable signature = FunctionSignature { isType }
+	resolveSignature(context, left, signature)
+	if context.kind() != TokenKind.FatArrow {
+		if isType {
+			context.errorAtToken("Write the clauses of a function type after its result type")
+		}
+		parseContract(context, signature.clauses)
+	}
+
+	let body = parseBody(context, isType, stopAt)
+	let next = context.kind()
+	if (next == TokenKind.Where or next == TokenKind.Ensures) and not stopAt.includes(next) {
+		if not isType {
+			context.errorAtToken(
+				"Write contract clauses before `=>` in a function, after it only in a function type"
+			)
+		} else if stopAt.includes(TokenKind.GenericClose)
+			or stopAt == root.parsing.stops.parameter {
+			context.errorAtToken("Put a nested function type with contract clauses in parentheses")
+		}
+		parseContract(context, signature.clauses)
+	}
+
+	let position = deps.foundation.small(context.tree.signatures.length)
+	context.tree.signatures.push(signature)
+	context.tree.nodes.push(Node.ArrowFunction { signature = position, body })
+	context.place(context.span(left).start, context.lastEnd())
+}
+
+static clauseOrder = "in the order `: ReturnType`, `throws`, `requires`, `mutates`, `invalidates`"
+
+-- The rank of the last clause of the signature, to check their order:
+-- `: Return throws … requires … mutates … invalidates …`
+function lastClauseRank = (signature: FunctionSignature): Integer =>
+	if signature.invalidations.length > 0 {
+		4
+	} else if signature.mutations.length > 0 {
+		3
+	} else if signature.requirements.length > 0 {
+		2
+	} else if signature.errors is not none {
+		1
+	} else {
+		0
+	}
+
+-- Keeps the conditions in written order even when a clause is misplaced.
+function parseContract = (context: Context, clauses: Array<NodeId>) mutates context, clauses => {
+	mutable afterEnsures = false
+	loop {
+		let start = context.token().start
+		let kind = when context.kind() is {
+			TokenKind.Where => {
+				if afterEnsures {
+					context.errorAtToken("Write all `where` clauses before `ensures`")
+				}
+				ContractKind.precondition
+			}
+			TokenKind.Ensures => ContractKind.postcondition
+			TokenKind.Throws | TokenKind.Requires | TokenKind.Mutates | TokenKind.Invalidates => {
+				context.errorAtToken("Write effects before `where` and `ensures`")
+				context.skipUntil(root.parsing.stops.misplacedEffect)
+				continue
+			}
+			else => return
+		}
+		afterEnsures = kind == ContractKind.postcondition
+		context.goToNextToken()
+		let condition = parseValue(
+			context
+			Priority.TypeAssignment
+			root.parsing.stops.signatureClause
+		)
+		context.tree.nodes.push(Node.ContractClause { kind, condition })
+		clauses.push(context.place(start, context.lastEnd()))
+	}
+}
+
+function parseBody = (context: Context, isType: Boolean, stopAt: Stops): NodeId mutates context => {
+	if context.kind() != TokenKind.FatArrow {
+		context.errorAtToken("Expected `=>` after the contract")
+		return context.addMissing()
+	}
+	context.goToNextToken()
+
+	let kind = context.kind()
+	if kind == TokenKind.BracesOpen {
+		root.parsing.blocks.parseBlock(context, "function")
+	} else if isType {
+		-- A clause belongs to the outer type. A group opens a new type expression.
+		parseExpression(
+			context
+			Priority.Assignment
+			ExpressionRole.typeExpression
+			root.parsing.stops.functionTypeResult
+		)
+	} else if kind == TokenKind.Where or kind == TokenKind.Ensures {
+		context.addMissing()
+	} else {
+		parseValue(context, Priority.Comma, stopAt)
+	}
+}
+
+-- Reads the signature placed before `=>` in `signature`:
+-- `(parameters): ReturnType throws Errors requires name: Type mutates path invalidates path`
+function resolveSignature = (
+	context: Context
+	left: NodeId
+	signature: FunctionSignature
+) mutates context, signature => {
+	let node = copy context.node(left)
+	when node is {
+		Node.Effect as { signature as inner, kind, paths } => {
+			resolveSignature(context, inner, signature)
+			let rank = if kind == EffectKind.mutation { 3 } else { 4 }
+			if lastClauseRank(signature) >= rank {
+				context.errorAt(left, "`{effectKeyword(kind)}` must be written once, {clauseOrder}")
+			}
+			for path in paths {
+				when kind is {
+					EffectKind.mutation => signature.mutations.push(path)
+					EffectKind.invalidation => signature.invalidations.push(path)
+				}
+			}
+		}
+		Node.Requires as { signature as inner, requirements } => {
+			resolveSignature(context, inner, signature)
+			if lastClauseRank(signature) >= 2 {
+				context.errorAt(left, "`requires` must be written once, {clauseOrder}")
+			}
+			for requirement in requirements { signature.requirements.push(requirement) }
+		}
+		Node.Throws as { signature as inner, errors } => {
+			resolveSignature(context, inner, signature)
+			if lastClauseRank(signature) >= 1 {
+				context.errorAt(left, "`throws` must be written once, {clauseOrder}")
+			}
+			signature.errors = errors
+		}
+		Node.Assignment as { name, typeExpression, expression } => {
+			resolveSignature(context, name, signature)
+			if expression is not none {
+				context.errorAt(
+					left
+					"Unexpected `=` in the signature of a function: a lambda is written `(parameters) => body`"
+				)
+			}
+			if signature.returnTypeExpression is not none or lastClauseRank(signature) > 0 {
+				context.errorAt(
+					left
+					"The return type must be written right after the parameters, {clauseOrder}"
+				)
+			}
+			signature.returnTypeExpression = typeExpression
+		}
+		Node.Parameters as { items } => { signature.parameters = copy items }
+		Node.Group as { expression } => {
+			use inner = context.node(expression)
+			signature.parameters = if inner is Node.Tuple { copy inner.items } else { [expression] }
+		}
+		Node.EmptyGroup | Node.Invalid => {}
+		else => {
+			context.errorAt(
+				left
+				"The parameters of a function are written between parentheses: write `({context.textOf(left)}) => ...`"
+			)
+			signature.parameters = [left]
+		}
+	}
+}

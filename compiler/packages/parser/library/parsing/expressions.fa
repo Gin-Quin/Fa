@@ -1,0 +1,516 @@
+use { Context, maximumDepth } = root.context
+use { Node, NodeId } = root.nodes
+use {
+	ExpressionRole
+	parseExpression
+	parseRangeEnd
+	parseRefinement
+	parseValue
+} = expressions
+use { canStartExpression, canStartRangeBound } = root.parsing.canStart
+use { parseKeywordBlock } = root.parsing.blocks
+use {
+	parseGenericFunction
+	parseReuse
+	parseTypeDeclaration
+	parseVariableDeclaration
+	TypeDeclaration
+	VariableDeclaration
+} = root.parsing.declarations
+use { parseExpressionRight, RightResult } = root.parsing.operators
+use { parseFunctionDeclaration, parsePredicate } = root.parsing.functions
+use { Stops } = root.parsing.stops
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+export namespace = {
+	-- Where an expression is: some words only declare something at the start of a statement.
+	type ExpressionRole = Enum {
+		statement
+
+		-- In the braces of an object, a type or a namespace.
+		member
+
+		value
+
+		-- A type, whose functions are function types.
+		typeExpression
+	}
+
+	-- Parses an expression: a left expression, then the operators, calls and accesses that apply to
+	-- it, as long as they bind tighter than `priority`. Stops before the tokens of `stopAt`. Always
+	-- returns a node: what can't be parsed becomes `Node.Invalid`, with a diagnostic.
+	function parseExpression = (
+		context: Context
+		priority: Priority
+		role: ExpressionRole
+		stopAt: Stops
+	): NodeId mutates context => {
+		if context.depth >= maximumDepth { return context.skipTooDeepCode() }
+		context.depth += 1
+		let node = parseNested(context, priority, role, stopAt)
+		context.depth -= 1
+		node
+	}
+
+	-- Parses an expression that is a value: neither a statement nor a type.
+	function parseValue = (
+		context: Context
+		priority: Priority
+		stopAt: Stops
+	): NodeId mutates context => parseExpression(context, priority, ExpressionRole.value, stopAt)
+
+	-- Parses the end of a range after `..` or `..=`, if there is one.
+	function parseRangeEnd = (
+		context: Context
+		inclusive: Boolean
+		stopAt: Stops
+	): NodeId? mutates context => {
+		let kind = context.kind()
+		if canStartRangeBound(kind) and not stopAt.includes(kind) {
+			return parseValue(context, Priority.Range, stopAt)
+		}
+		if inclusive {
+			context.errorAtToken("An inclusive range `..=` must have an end, like `1..=10`")
+		}
+		none
+	}
+
+	-- `type where condition`, from the `where`. The condition reads the value as `self`, and extends
+	-- up to the end of the type: a limited type inside another one goes in parentheses, like
+	-- `(Integer where self >= 0)?`.
+	function parseRefinement = (
+		context: Context
+		base: NodeId
+		stopAt: Stops
+	): NodeId mutates context => {
+		let start = context.span(base).start
+		context.goToNextToken()
+		let condition = parseValue(context, Priority.TypeAssignment, stopAt)
+		context.tree.nodes.push(Node.Refinement { base, condition })
+		context.place(start, context.span(condition).end)
+	}
+}
+
+function parseNested = (
+	context: Context
+	priority: Priority
+	role: ExpressionRole
+	stopAt: Stops
+): NodeId mutates context => {
+	if role == ExpressionRole.member {
+		return root.parsing.members.parseMember(context, stopAt)
+	}
+	let first = parseLeft(context, role, stopAt)
+	if first is none { return reportMissing(context, stopAt) }
+
+	mutable left = first
+	let isType = role == ExpressionRole.typeExpression
+	let startsWithParameters = context.node(left) is Node.Parameters
+	-- each new node that contains the previous one, like each call of `f()()`, nests the tree one
+	-- level deeper
+	mutable links = 0
+	while not context.done() {
+		let kind = context.kind()
+		-- Only a parameter list can take clauses before the arrow. After a type, `where` limits its
+		-- values, unless the clauses of a function end the type. Leave a clause after a body for the
+		-- enclosing function to diagnose.
+		if not startsWithParameters and (kind == TokenKind.Where or kind == TokenKind.Ensures) {
+			let limits = isType and kind == TokenKind.Where and not stopAt.includes(TokenKind.Where)
+			if not limits or context.node(left) is Node.Refinement { break }
+			left = parseRefinement(context, left, stopAt)
+			continue
+		}
+		when parseExpressionRight(context, priority, stopAt, left, isType) is {
+			RightResult.Stopped => break
+			RightResult.Extended => {}
+			RightResult.Wrapped as node => {
+				left = node
+				links += 1
+				context.depth += 1
+				if context.depth >= maximumDepth {
+					context.skipTooDeepCode()
+					break
+				}
+			}
+		}
+	}
+	context.depth -= links
+	left
+}
+
+-- Reports that an expression is expected at the current token, and returns an `Invalid` node. The
+-- token is skipped, unless it can end the enclosing construct.
+function reportMissing = (context: Context, stopAt: Stops): NodeId mutates context => {
+	let token = context.token()
+	let found = context.describeToken()
+	let previous = context.previousKind()
+	context.errorAtToken(
+		if previous == TokenKind.Empty or previous == TokenKind.Stop {
+			"Expected an expression, found {found}"
+		} else {
+			"Expected an expression after {previous.describe()}, found {found}"
+		}
+	)
+	let endsConstruct = token.kind == TokenKind.Stop
+		or token.kind == TokenKind.End
+		or token.kind == TokenKind.Comma
+		or token.kind.isClosing()
+		or stopAt.includes(token.kind)
+	if endsConstruct { return context.addMissing() }
+	context.goToNextToken()
+	context.addInvalid(token.start, token.end)
+}
+
+-- Adds the node just pushed, which is the current token alone, and moves after it.
+function single = (context: Context): NodeId mutates context => {
+	let token = context.token()
+	context.goToNextToken()
+	context.place(token.start, token.end)
+}
+
+-- Parses the left side of an expression: a literal, a name, a prefix operator, a declaration, a
+-- group... Returns `none` (without moving) if the current token can't start an expression.
+function parseLeft = (
+	context: Context
+	role: ExpressionRole
+	stopAt: Stops
+): NodeId? mutates context => {
+	let token = context.token()
+	let start = token.start
+	when token.kind is {
+		TokenKind.Identifier => {
+			if role == ExpressionRole.statement {
+				let statement = parseNamedStatement(context, stopAt)
+				if statement is not none { return statement }
+			}
+			context.tree.nodes.push(Node.Identifier { name = context.name() })
+			single(context)
+		}
+		TokenKind.Invalid => {
+			-- already reported by the tokenizer
+			context.tree.nodes.push(Node.Invalid)
+			single(context)
+		}
+		TokenKind.BigInteger | TokenKind.NegativeBigInteger => {
+			root.parsing.numbers.checkBigInteger(context)
+			context.tree.nodes.push(Node.BigInteger(context.name()))
+			single(context)
+		}
+		TokenKind.Number => {
+			let value = root.parsing.numbers.parseFloat(context)
+			context.tree.nodes.push(Node.Number(value))
+			single(context)
+		}
+		TokenKind.String => root.parsing.parseString(context)
+		TokenKind.None => {
+			context.tree.nodes.push(Node.None)
+			single(context)
+		}
+		TokenKind.ErrorType => {
+			context.tree.nodes.push(Node.ErrorType)
+			single(context)
+		}
+		TokenKind.True => {
+			context.tree.nodes.push(Node.Boolean(true))
+			single(context)
+		}
+		TokenKind.False => {
+			context.tree.nodes.push(Node.Boolean(false))
+			single(context)
+		}
+		TokenKind.Continue => {
+			context.tree.nodes.push(Node.Continue)
+			single(context)
+		}
+		TokenKind.Dot => parseLeadingDot(context)
+		TokenKind.Minus => {
+			let right = parsePrefixed(context, Priority.Prefix, stopAt)
+			context.tree.nodes.push(Node.Negate { right })
+			context.place(start, context.span(right).end)
+		}
+		TokenKind.TripleDot => {
+			let next = context.nextKind()
+			if not canStartExpression(next) or stopAt.includes(next) {
+				context.tree.nodes.push(Node.Placeholder)
+				return single(context)
+			}
+			let right = parsePrefixed(context, Priority.Prefix, stopAt)
+			context.tree.nodes.push(Node.Spread { right })
+			context.place(start, context.span(right).end)
+		}
+		-- many-to-many relation target, ex: `Bag(in Self->bestFriends)`
+		TokenKind.In => {
+			let right = parsePrefixed(context, Priority.Exponentiation, stopAt)
+			context.tree.nodes.push(Node.InRelation { right })
+			context.place(start, context.span(right).end)
+		}
+		TokenKind.DoubleDot | TokenKind.DoubleDotEqual => {
+			let inclusive = token.kind == TokenKind.DoubleDotEqual
+			context.goToNextToken()
+			let end = parseRangeEnd(context, inclusive, stopAt)
+			context.tree.nodes.push(Node.Range { start = none, end, inclusive })
+			context.place(start, if end is none { token.end } else { context.span(end).end })
+		}
+		TokenKind.Not => {
+			let right = parsePrefixed(context, Priority.Not, stopAt)
+			context.tree.nodes.push(Node.Not { right })
+			context.place(start, context.span(right).end)
+		}
+		TokenKind.Try => parseTry(context, stopAt)
+		TokenKind.Await => {
+			let right = parsePrefixed(context, Priority.TryAwaitStart, stopAt)
+			context.tree.nodes.push(Node.Await { right })
+			context.place(start, context.span(right).end)
+		}
+		TokenKind.Copy => {
+			let right = parsePrefixed(context, Priority.Prefix, stopAt)
+			context.tree.nodes.push(Node.Copy { right })
+			context.place(start, context.span(right).end)
+		}
+		TokenKind.Start => {
+			let right = parsePrefixed(context, Priority.TryAwaitStart, stopAt)
+			context.tree.nodes.push(Node.Start { right })
+			context.place(start, context.span(right).end)
+		}
+		TokenKind.Throw => {
+			let right = parsePrefixed(context, Priority.PrefixKeyword, stopAt)
+			context.tree.nodes.push(Node.Throw { right })
+			context.place(start, context.span(right).end)
+		}
+		TokenKind.Assert => {
+			let right = parsePrefixed(context, Priority.PrefixKeyword, stopAt)
+			context.tree.nodes.push(Node.Assert { right })
+			context.place(start, context.span(right).end)
+		}
+		TokenKind.Return | TokenKind.Break => {
+			context.goToNextToken()
+			let next = context.kind()
+			let expression = if canStartExpression(next) and not stopAt.includes(next) {
+				parseValue(context, Priority.PrefixKeyword, stopAt)
+			} else {
+				none
+			}
+			if token.kind == TokenKind.Return {
+				context.tree.nodes.push(Node.Return { expression })
+			} else {
+				context.tree.nodes.push(Node.Break { expression })
+			}
+			context.place(
+				start
+				if expression is none { token.end } else { context.span(expression).end }
+			)
+		}
+		TokenKind.Provide => parseProvide(context, stopAt)
+		TokenKind.Let => parseVariableDeclaration(context, VariableDeclaration.constant, stopAt)
+		TokenKind.Mutable => {
+			if root.parsing.components.isMutableProperty(context) {
+				context.goToNextToken()
+				return root.parsing.components.parseProperty(context, start, true, stopAt)
+			}
+			if context.nextKind() != TokenKind.Use {
+				return parseVariableDeclaration(context, VariableDeclaration.variable, stopAt)
+			}
+			context.goToNextToken()
+			parseVariableDeclaration(context, VariableDeclaration.movableAlias, stopAt)
+		}
+		TokenKind.Use => parseVariableDeclaration(context, VariableDeclaration.alias, stopAt)
+		TokenKind.Static =>
+			parseVariableDeclaration(context, VariableDeclaration.compileTime, stopAt)
+		TokenKind.State => parseVariableDeclaration(context, VariableDeclaration.reactive, stopAt)
+		TokenKind.Derived => parseVariableDeclaration(context, VariableDeclaration.computed, stopAt)
+		TokenKind.Reuse => parseReuse(context, stopAt)
+		TokenKind.Type => parseTypeDeclaration(context, TypeDeclaration.typeName, stopAt)
+		TokenKind.Namespace => parseTypeDeclaration(context, TypeDeclaration.namespaceName, stopAt)
+		TokenKind.Export => root.parsing.parseExport(context, stopAt)
+		TokenKind.For => root.parsing.parseFor(context, false)
+		TokenKind.AtFor => root.parsing.parseFor(context, true)
+		TokenKind.If => root.parsing.parseIf(context, false)
+		TokenKind.AtIf => root.parsing.parseIf(context, true)
+		TokenKind.AtTest => root.parsing.tests.parseTest(context, true)
+		TokenKind.When => root.parsing.parseWhen(context)
+		TokenKind.While => root.parsing.parseWhile(context)
+		TokenKind.Loop => {
+			let body = parseKeywordBlock(context, "loop")
+			context.tree.nodes.push(Node.Loop { body })
+			context.place(start, context.lastEnd())
+		}
+		TokenKind.Do => {
+			let body = parseKeywordBlock(context, "do")
+			context.tree.nodes.push(Node.Do { body })
+			context.place(start, context.lastEnd())
+		}
+		TokenKind.Watch => {
+			let body = parseKeywordBlock(context, "watch")
+			context.tree.nodes.push(Node.Watch { body })
+			context.place(start, context.lastEnd())
+		}
+		TokenKind.BracesOpen => root.parsing.members.parseMembers(context)
+		TokenKind.BracketsOpen => root.parsing.parseList(context)
+		-- a group or a tuple (function calls are parsed in `parseExpressionRight`)
+		TokenKind.ParenthesisOpen => parseGroup(context, role)
+		-- In a clause or result type, the following `where`, `ensures` or `=>` belongs to the
+		-- enclosing function, and in a pattern the `=>` belongs to the branch. These parentheses
+		-- group an expression.
+		TokenKind.ParenthesisOpenFunctionDeclaration =>
+			if stopAt.includes(TokenKind.Where) or stopAt.includes(TokenKind.FatArrow) {
+				parseGroup(context, role)
+			} else {
+				root.parsing.parseParameters(context)
+			}
+		TokenKind.Predicate => parsePredicate(context, start, false, stopAt)
+		TokenKind.Function => parseFunctionDeclaration(context, false, start)
+		-- a generic function, like `<Item>(items: Array<Item>) => …`
+		TokenKind.GenericOpen => parseGenericFunction(context, role, stopAt)
+		TokenKind.Async => parseAsync(context, role, stopAt)
+		else => {
+			if not token.kind.isInteger() { return none }
+			let literal = root.parsing.numbers.parseInteger(context)
+			context.tree.nodes.push(Node.Integer(literal))
+			single(context)
+		}
+	}
+}
+
+-- `test "name" { … }`, or a statement of a component, whose words keep their other uses.
+function parseNamedStatement = (context: Context, stopAt: Stops): NodeId? mutates context =>
+	if root.parsing.tests.isTestDeclaration(context) {
+		root.parsing.tests.parseTest(context, false)
+	} else {
+		root.parsing.components.parseComponentStatement(context, stopAt)
+	}
+
+-- A member of the expected type, like `.red`, or a number without its `0`, like `.5`.
+function parseLeadingDot = (context: Context): NodeId? mutates context => {
+	let dot = context.token()
+	let next = context.nextToken()
+	if next.start != dot.end { return none }
+	if next.kind == TokenKind.Identifier {
+		context.goToNextToken()
+		context.tree.nodes.push(Node.ImplicitMember { name = context.name() })
+		context.goToNextToken()
+		return context.place(dot.start, next.end)
+	}
+	if next.kind != TokenKind.Integer { return none }
+	let text = context.text(dot.start, next.end)
+	context.error("`{text}` is not a number: write `0{text}`", dot.start, next.end, "E-NUM-1")
+	context.goToNextToken()
+	context.goToNextToken()
+	context.addInvalid(dot.start, next.end)
+}
+
+-- Parses the operand of a prefix operator, from the operator.
+function parsePrefixed = (
+	context: Context
+	priority: Priority
+	stopAt: Stops
+): NodeId mutates context => {
+	context.goToNextToken()
+	parseValue(context, priority, stopAt)
+}
+
+-- `( expression )`, `(a, b)` or `()`. In parentheses, `where` always limits a type: a function
+-- takes its clauses before its `=>`.
+function parseGroup = (context: Context, role: ExpressionRole): NodeId mutates context => {
+	let open = context.token()
+	context.goToNextToken()
+	context.skipStops()
+
+	if context.kind() == TokenKind.ParenthesisClose {
+		context.goToNextToken()
+		context.tree.nodes.push(Node.EmptyGroup)
+		return context.place(open.start, context.lastEnd())
+	}
+
+	let isType = role == ExpressionRole.typeExpression
+	let inner = if isType { ExpressionRole.typeExpression } else { ExpressionRole.value }
+	mutable expression = parseExpression(
+		context
+		Priority.Lowest
+		inner
+		root.parsing.stops.parenthesisClose
+	)
+	-- a type outside an annotation, like the pattern of `value is (Integer where self >= 0)`
+	if not isType and context.kind() == TokenKind.Where {
+		expression = parseRefinement(context, expression, root.parsing.stops.parenthesisClose)
+	}
+
+	if context.kind() != TokenKind.ParenthesisClose {
+		context.errorAtToken("Expected `)` to close the `(`, found {context.describeToken()}")
+		-- skip the rest of the group, up to its `)` if it is on the same line
+		context.skipToStatementEnd()
+	}
+	if context.kind() == TokenKind.ParenthesisClose { context.goToNextToken() }
+	context.tree.nodes.push(Node.Group { expression })
+	context.place(open.start, context.lastEnd())
+}
+
+-- `try expression`, and `try target = value` when the target of an assignment can fail.
+function parseTry = (context: Context, stopAt: Stops): NodeId mutates context => {
+	let start = context.token().start
+	mutable right = parsePrefixed(context, Priority.TryAwaitStart, stopAt)
+	-- `try scores[index] = 0`: `try` covers an assignment whose target can fail
+	if isAssignment(context.kind()) {
+		when parseExpressionRight(context, Priority.Comma, stopAt, right, false) is {
+			RightResult.Wrapped as assignment => { right = assignment }
+			RightResult.Stopped | RightResult.Extended => {}
+		}
+	}
+	context.tree.nodes.push(Node.Try { right })
+	context.place(start, context.span(right).end)
+}
+
+function isAssignment = (kind: TokenKind): Boolean =>
+	kind == TokenKind.Equal or root.parsing.operators.compoundOperator(kind) is not none
+
+-- `provide Type = value`
+function parseProvide = (context: Context, stopAt: Stops): NodeId mutates context => {
+	let start = context.token().start
+	let typeExpression = parsePrefixed(context, Priority.Assignment, root.parsing.stops.equal)
+	let expression = if context.kind() == TokenKind.Equal {
+		context.goToNextToken()
+		parseValue(context, Priority.PrefixKeyword, stopAt)
+	} else {
+		context.errorAtToken(
+			"Expected `=` after the provided type, like `provide Database = PostgresDatabase(url)`"
+		)
+		context.addMissing()
+	}
+	context.tree.nodes.push(Node.Provide { typeExpression, expression })
+	context.place(start, context.span(expression).end)
+}
+
+-- `async function name = ...`, or an asynchronous lambda or function type, like
+-- `async (request: Request) => Response`.
+function parseAsync = (
+	context: Context
+	role: ExpressionRole
+	stopAt: Stops
+): NodeId mutates context => {
+	let start = context.token().start
+	context.goToNextToken()
+	if context.kind() == TokenKind.Function {
+		return parseFunctionDeclaration(context, true, start)
+	}
+
+	let isType = role == ExpressionRole.typeExpression
+	let expression = parseExpression(
+		context
+		Priority.Assignment
+		if isType { ExpressionRole.typeExpression } else { ExpressionRole.value }
+		stopAt
+	)
+	use node = context.node(expression)
+	if node is Node.ArrowFunction {
+		use signature = context.tree.signature(node.signature)
+		signature.isAsync = true
+		context.tree.setStart(expression, start)
+	} else {
+		context.error(
+			"`async` must be followed by `function` or by a function, like `async (url: String) => ...`"
+			start
+			context.span(expression).end
+		)
+	}
+	expression
+}

@@ -1,0 +1,279 @@
+use { byteAt, isLowercase } = root.characters
+use { Diagnostic } = root.diagnostics
+use { Name, Node, NodeId } = root.nodes
+use { SourceSpan, textBetween } = root.source
+use { SyntaxTree } = root.syntaxTree
+use { tokenizeRange } = root.tokenize
+use { Token, TokenKind } = root.tokens
+use { Words } = root.words
+
+export namespace = {
+	-- The deepest nesting of expressions the parser accepts. Deeper code is reported instead of
+	-- overflowing the stack.
+	let maximumDepth = 128
+
+	-- Where the parser reads the tokens. The ones of an interpolated expression are written after
+	-- those of the file for the time of its parsing.
+	type Stream = {
+		-- The position of its first token.
+		start: Integer
+
+		-- The position of the current token.
+		position: Integer
+	}
+
+	-- The state of the parser: the tokens, the position in them, and the tree being built.
+	type Context = {
+		tree: SyntaxTree
+		words: Words
+		tokens: Array<Token> = []
+		stream: Stream = { start = 0, position = 0 }
+
+		-- the current nesting: the `parseExpression` and `parsePattern` calls, and the links of the
+		-- chains being parsed, like `f()()`
+		depth: Integer = 0
+
+		-- set once the nesting limit is reported, to report it once
+		depthExceeded: Boolean = false
+
+		-- Starts to read a part of the source: a fresh token stream and nesting budget for each file.
+		-- The text is limited to the end of this file, even when recovering a broken token.
+		function openFile = (self, start: Integer, end: Integer) mutates self => {
+			let tokenized = tokenizeRange(self.tree.source, self.words, start, end, false)
+			for diagnostic in tokenized.diagnostics { self.tree.diagnostics.push(copy diagnostic) }
+			for comment in tokenized.comments { self.tree.comments.push(comment) }
+			-- most tokens become a node
+			self.tree.nodes.reserve(tokenized.tokens.length)
+			self.tree.spans.reserve(tokenized.tokens.length)
+			self.tokens = tokenized.tokens
+			self.stream = { start = 0, position = 0 }
+			self.depth = 0
+			self.depthExceeded = false
+		}
+
+		-- Starts to read the expression interpolated between two offsets, and returns the stream to
+		-- give to `closeInterpolation`.
+		function openInterpolation = (self, start: Integer, end: Integer): Stream mutates self => {
+			let outer = self.stream
+			let tokenized = tokenizeRange(self.tree.source, self.words, start, end, false)
+			for diagnostic in tokenized.diagnostics { self.tree.diagnostics.push(copy diagnostic) }
+			let first = self.tokens.length
+			for token in tokenized.tokens { self.tokens.push(token) }
+			self.stream = { start = first, position = first }
+			outer
+		}
+
+		-- Comes back to the tokens around an interpolated expression.
+		function closeInterpolation = (self, outer: Stream) mutates self => {
+			while self.tokens.length > self.stream.start { self.tokens.pop() }
+			self.stream = outer
+		}
+
+		function tokenAt = (self, position: Integer): Token => {
+			if 0 <= position < self.tokens.length { return self.tokens[position] }
+			let last = deps.foundation.at(self.tokens, self.tokens.length - 1)
+			Token { kind = TokenKind.End, start = last.end, end = last.end, word = 0 }
+		}
+
+		function token = (self): Token => deps.foundation.at(self.tokens, self.stream.position)
+
+		function kind = (self): TokenKind => self.token().kind
+
+		function nextToken = (self): Token => self.tokenAt(self.stream.position + 1)
+
+		function nextKind = (self): TokenKind => self.nextToken().kind
+
+		-- The kind of the last consumed token, `Empty` at the start.
+		function previousKind = (self): TokenKind =>
+			if self.stream.position == self.stream.start {
+				TokenKind.Empty
+			} else {
+				self.tokenAt(self.stream.position - 1).kind
+			}
+
+		-- The end of the last consumed token.
+		function lastEnd = (self): UInt32 =>
+			if self.stream.position == self.stream.start {
+				self.token().start
+			} else {
+				self.tokenAt(self.stream.position - 1).end
+			}
+
+		-- The text of the current token.
+		function slice = (self): String => self.tokenText(self.token())
+
+		function tokenText = (self, token: Token): String =>
+			if token.word != 0 { self.words.text(token.word) } else {
+				self.text(token.start, token.end)
+			}
+
+		-- The current token, as a name.
+		function name = (self): Name => {
+			let token = self.token()
+			Name { start = token.start, end = token.end, text = self.tokenText(token) }
+		}
+
+		-- The name of something missing.
+		function missingName = (self): Name => {
+			let position = self.lastEnd()
+			Name { start = position, end = position, text = "" }
+		}
+
+		function text = (self, start: UInt32, end: UInt32): String =>
+			textBetween(self.tree.source, start, end)
+
+		-- The text of a node.
+		function textOf = (self, node: NodeId): String => self.tree.text(node)
+
+		-- Moves to the next token (the `End` token is never passed).
+		function goToNextToken = (self) mutates self.stream => {
+			if self.kind() != TokenKind.End { self.stream.position += 1 }
+		}
+
+		-- True if all tokens have been processed.
+		function done = (self): Boolean => self.kind() == TokenKind.End
+
+		-- Skips the new lines at the current position.
+		function skipStops = (self) mutates self.stream => {
+			while self.kind() == TokenKind.Stop { self.goToNextToken() }
+		}
+
+		-- Gives a span to the last node, just added to `tree.nodes`, and returns its position.
+		function place = (self, start: UInt32, end: UInt32): NodeId mutates self.tree =>
+			self.tree.place(start, end)
+
+		function node = (self, id: NodeId): Node in self.tree.nodes => {
+			assert id < self.tree.nodes.length
+			self.tree.nodes[id]
+		}
+
+		function span = (self, id: NodeId): SourceSpan => self.tree.span(id)
+
+		-- Reports an error. A second error at the same position is dropped: it is almost always a
+		-- consequence of the first one. `code` is the rule of the specification that the code breaks
+		-- (`E-DST-9`).
+		function error = (
+			self
+			message: String
+			start: UInt32
+			end: UInt32
+			code: String? = none
+		) mutates self.tree => {
+			use last = self.tree.diagnostics.get(-1)
+			if last is not none and last.span.start == start and last.isError() { return }
+			let span = SourceSpan { start, end = if end < start { start } else { end } }
+			self.tree.diagnostics.push(root.diagnostics.error(message, span, code))
+		}
+
+		-- Reports an error on the code of a node.
+		function errorAt = (
+			self
+			node: NodeId
+			message: String
+			code: String? = none
+		) mutates self.tree => {
+			let span = self.span(node)
+			self.error(message, span.start, span.end, code)
+		}
+
+		-- Reports an error on the current token.
+		function errorAtToken = (self, message: String, code: String? = none) mutates self.tree => {
+			let token = self.token()
+			if token.kind == TokenKind.Stop {
+				-- point at the end of the line rather than at the line break
+				self.error(message, self.lastEnd(), self.lastEnd(), code)
+			} else {
+				self.error(message, token.start, token.end, code)
+			}
+		}
+
+		-- Reports a missing name, with an actionable explanation for reserved `copy`.
+		function errorExpectedName = (self, message: String) mutates self.tree => {
+			if self.kind() == TokenKind.Copy {
+				self.errorAtToken(
+					"`copy` is reserved: it copies a value (`copy items`); choose another name"
+					"E-LEX-3"
+				)
+			} else if self.isAtKeyword() {
+				self.errorAtToken(message, "E-LEX-3")
+			} else {
+				self.errorAtToken(message)
+			}
+		}
+
+		-- Reports that the code is nested deeper than `maximumDepth` (once per file), skips the rest
+		-- of the statement, and returns an `Invalid` node for it.
+		function skipTooDeepCode = (self): NodeId mutates self => {
+			if not self.depthExceeded {
+				self.depthExceeded = true
+				self.errorAtToken(
+					"This code is nested too deeply (more than {maximumDepth} levels): split it into smaller functions"
+				)
+			}
+			let start = self.token().start
+			self.skipToStatementEnd()
+			self.addInvalid(start, self.lastEnd())
+		}
+
+		function addInvalid = (self, start: UInt32, end: UInt32): NodeId mutates self.tree => {
+			self.tree.nodes.push(Node.Invalid)
+			self.place(start, end)
+		}
+
+		-- Inserts an `Invalid` node at the current position, for something missing.
+		function addMissing = (self): NodeId mutates self.tree => {
+			let position = self.lastEnd()
+			self.addInvalid(position, position)
+		}
+
+		-- Whether the current token is a keyword (`if`, `loop`, `true`): a keyword used where a name
+		-- is expected is `E-LEX-3`.
+		function isAtKeyword = (self): Boolean => {
+			let token = self.token()
+			token.kind != TokenKind.Identifier
+				and token.kind != TokenKind.ErrorType
+				and token.start < token.end
+				and isLowercase(byteAt(self.tree.source, token.start))
+		}
+
+		-- Describes the current token for a diagnostic, like "`)`" or "`foo`".
+		function describeToken = (self): String => {
+			let kind = self.kind()
+			if kind == TokenKind.Identifier or kind == TokenKind.Invalid {
+				"`{self.slice()}`"
+			} else {
+				kind.describe()
+			}
+		}
+
+		-- Skips tokens up to the end of the current statement: a new line or the end of the file
+		-- outside of brackets, or a closing bracket that was opened before. Used to recover after an
+		-- error.
+		function skipToStatementEnd = (self) mutates self.stream => {
+			self.skipUntil([])
+		}
+
+		-- Like `skipToStatementEnd`, but also stops before one of `kinds` outside of brackets.
+		function skipUntil = (self, kinds: Array<TokenKind>) mutates self.stream => {
+			mutable depth = 0
+			loop {
+				let kind = self.kind()
+				if kind == TokenKind.End { return }
+				if depth == 0 and (kind == TokenKind.Stop or kinds.includes(kind)) { return }
+				if kind.isOpening() {
+					depth += 1
+				} else if kind.isClosing() {
+					if depth == 0 { return }
+					depth -= 1
+				}
+				self.goToNextToken()
+			}
+		}
+	}
+
+	-- The state that parses a source, before any of it is read.
+	function create = (source: Bytes): Context => Context {
+		tree = { source = copy source, sourceMap = root.source.sourceMap(source) }
+		words = root.words.withKeywords()
+	}
+}

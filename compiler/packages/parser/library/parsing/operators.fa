@@ -1,0 +1,705 @@
+use { isLetter, byteAt } = root.characters
+use { Context } = root.context
+use {
+	ComparisonOperator
+	CompoundOperator
+	compoundSymbol
+	EffectKind
+	effectKeyword
+	Node
+	NodeId
+} = root.nodes
+use { canStartExpression } = root.parsing.canStart
+use { ExpressionRole, parseExpression, parseRangeEnd, parseValue } = root.parsing.expressions
+use { compoundOperator, RightResult } = operators
+use {
+	isSpacedGenericOpen
+	parseGenericArguments
+	reportSpacedGenericOpen
+} = root.parsing.genericLists
+use { Stops } = root.parsing.stops
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+export namespace = {
+	type RightResult = Union {
+		-- the token doesn't continue the expression
+		Stopped
+
+		-- the expression was extended in place
+		Extended
+
+		-- a new node, that contains the previous expression
+		Wrapped = NodeId
+	}
+
+	-- Parses the right side of an expression: the operator at the current token (if it binds tighter
+	-- than `priority`) and its right operand.
+	function parseExpressionRight = (
+		context: Context
+		priority: Priority
+		stopAt: Stops
+		left: NodeId
+		isType: Boolean
+	): RightResult mutates context => {
+		let token = context.token()
+		if stopAt.includes(token.kind) { return RightResult.Stopped }
+		let operator = operatorPriority(context, token.kind, left, stopAt)
+		if operator is none or priority.isAtLeast(operator) { return RightResult.Stopped }
+
+		if isFlat(token.kind) and operator != Priority.Postfix {
+			context.goToNextToken()
+			let right = parseValue(context, operator, stopAt)
+			return addOperand(context, left, token.kind, right)
+		}
+		when token.kind is {
+			TokenKind.FatArrow | TokenKind.Where | TokenKind.Ensures =>
+				RightResult.Wrapped(root.parsing.parseArrowFunction(context, left, stopAt, isType))
+			TokenKind.LessThan | TokenKind.LessThanOrEqual => parseComparison(context, left, stopAt)
+			TokenKind.GreaterThan | TokenKind.GreaterThanOrEqual =>
+				parseComparison(context, left, stopAt)
+			TokenKind.Dot => parseAccess(context, left, false)
+			TokenKind.QuestionMarkDot => parseAccess(context, left, true)
+			TokenKind.Equal => parseAssignment(context, left, stopAt)
+			else => RightResult.Wrapped(parseWrapping(context, left, stopAt))
+		}
+	}
+
+	function compoundOperator = (kind: TokenKind): CompoundOperator? => when kind is {
+		TokenKind.PlusEqual => CompoundOperator.add
+		TokenKind.MinusEqual => CompoundOperator.subtract
+		TokenKind.StarEqual => CompoundOperator.multiply
+		TokenKind.DoubleStarEqual => CompoundOperator.power
+		TokenKind.SlashEqual => CompoundOperator.divide
+		TokenKind.DoubleSlashEqual => CompoundOperator.integerDivide
+		TokenKind.DoublePercentEqual => CompoundOperator.remainder
+		TokenKind.DotEqual => CompoundOperator.update
+		else => none
+	}
+}
+
+-- How tight the operator at the current token binds, or `none` when it is no operator: the caller
+-- decides if the token is expected.
+function operatorPriority = (
+	context: Context
+	kind: TokenKind
+	left: NodeId
+	stopAt: Stops
+): Priority? => when kind is {
+	TokenKind.FatArrow | TokenKind.Where | TokenKind.Ensures => Priority.TypeAssignment
+	TokenKind.Throws | TokenKind.Requires | TokenKind.Mutates | TokenKind.Invalidates =>
+		Priority.TypeAssignment
+	TokenKind.Colon => Priority.TypeAssignment
+	TokenKind.Plus | TokenKind.Minus => Priority.Additive
+	TokenKind.Star | TokenKind.Slash | TokenKind.DoubleSlash | TokenKind.DoublePercent =>
+		Priority.Multiplicative
+	TokenKind.DoubleQuestionMark => {
+		let next = context.nextKind()
+		-- without an operand, a type made optional twice, like `Integer??` (which is `Integer?`)
+		if canStartExpression(next) and not stopAt.includes(next) {
+			Priority.Fallback
+		} else {
+			Priority.Postfix
+		}
+	}
+	TokenKind.DoubleStar => Priority.Exponentiation
+	TokenKind.DoubleEqual | TokenKind.NotEqual | TokenKind.Is => Priority.Equality
+	TokenKind.LessThan =>
+		if isSpacedGenericOpen(context, left) { Priority.Application } else { Priority.Comparison }
+	TokenKind.LessThanOrEqual | TokenKind.GreaterThan | TokenKind.GreaterThanOrEqual =>
+		Priority.Comparison
+	TokenKind.In => Priority.Comparison
+	TokenKind.And => Priority.And
+	TokenKind.Or => Priority.Or
+	TokenKind.Union => Priority.Union
+	TokenKind.Then => Priority.Compose
+	TokenKind.Comma => Priority.Comma
+	TokenKind.Catch => Priority.Catch
+	TokenKind.DoubleDot | TokenKind.DoubleDotEqual => Priority.Range
+	TokenKind.Arrow => Priority.Relation
+	TokenKind.Percent | TokenKind.QuestionMark => Priority.Postfix
+	TokenKind.Dot | TokenKind.QuestionMarkDot | TokenKind.With => Priority.Access
+	TokenKind.GenericOpen | TokenKind.BracesOpen | TokenKind.BracketsOpen => Priority.Application
+	-- a call (the parenthesis can be marked as a function declaration when the call is followed by
+	-- `=>`, like in the return type `(): Array(Integer) => ...`)
+	TokenKind.ParenthesisOpen | TokenKind.ParenthesisOpenFunctionDeclaration => Priority.Application
+	TokenKind.Equal => Priority.Assignment
+	else =>
+		if compoundOperator(kind) is none {
+			none
+		} else {
+			Priority.Assignment
+		}
+}
+
+-- A left-associative operator whose chains are stored flat, like `a + b + c`.
+function isFlat = (kind: TokenKind): Boolean => when kind is {
+	TokenKind.Plus | TokenKind.Minus | TokenKind.Star | TokenKind.Slash => true
+	TokenKind.DoubleSlash | TokenKind.DoublePercent | TokenKind.DoubleQuestionMark => true
+	TokenKind.And | TokenKind.Or | TokenKind.Union | TokenKind.Then | TokenKind.Comma => true
+	else => false
+}
+
+-- The operands of a node made by a flat operator, or `none` for another node.
+function operandsOf = (
+	context: Context
+	id: NodeId
+	kind: TokenKind
+): (Array<NodeId> in context.tree.nodes)? => {
+	assert id < context.tree.nodes.length
+	use node = context.tree.nodes[id]
+	let made = when node is {
+		Node.Add => TokenKind.Plus
+		Node.Subtract => TokenKind.Minus
+		Node.Multiply => TokenKind.Star
+		Node.Divide => TokenKind.Slash
+		Node.IntegerDivide => TokenKind.DoubleSlash
+		Node.Remainder => TokenKind.DoublePercent
+		Node.Fallback => TokenKind.DoubleQuestionMark
+		Node.And => TokenKind.And
+		Node.Or => TokenKind.Or
+		Node.Union => TokenKind.Union
+		Node.Compose => TokenKind.Then
+		Node.Tuple => TokenKind.Comma
+		Node.Access => TokenKind.Dot
+		Node.OptionalAccess => TokenKind.QuestionMarkDot
+		else => return none
+	}
+	if made != kind { return none }
+	when node is {
+		Node.Add | Node.Subtract | Node.Multiply | Node.Divide | Node.IntegerDivide as {
+			operands
+		} => operands
+		Node.Remainder | Node.Fallback | Node.And | Node.Or | Node.Union as { operands } => operands
+		Node.Compose | Node.Access | Node.OptionalAccess as { operands } => operands
+		Node.Tuple as { items } => items
+	}
+}
+
+-- Adds the right operand of a flat operator to its left one when it is a chain of the same
+-- operator, or makes a node of both.
+function addOperand = (
+	context: Context
+	left: NodeId
+	kind: TokenKind
+	right: NodeId
+): RightResult mutates context => {
+	let end = context.span(right).end
+	use operands = operandsOf(context, left, kind)
+	if operands is not none {
+		operands.push(right)
+		context.tree.setEnd(left, end)
+		return RightResult.Extended
+	}
+	let both = [left, right]
+	when kind is {
+		TokenKind.Plus => context.tree.nodes.push(Node.Add { operands = both })
+		TokenKind.Minus => context.tree.nodes.push(Node.Subtract { operands = both })
+		TokenKind.Star => context.tree.nodes.push(Node.Multiply { operands = both })
+		TokenKind.Slash => context.tree.nodes.push(Node.Divide { operands = both })
+		TokenKind.DoubleSlash => context.tree.nodes.push(Node.IntegerDivide { operands = both })
+		TokenKind.DoublePercent => context.tree.nodes.push(Node.Remainder { operands = both })
+		TokenKind.DoubleQuestionMark => context.tree.nodes.push(Node.Fallback { operands = both })
+		TokenKind.And => context.tree.nodes.push(Node.And { operands = both })
+		TokenKind.Or => context.tree.nodes.push(Node.Or { operands = both })
+		TokenKind.Union => context.tree.nodes.push(Node.Union { operands = both })
+		TokenKind.Then => context.tree.nodes.push(Node.Compose { operands = both })
+		TokenKind.Comma => context.tree.nodes.push(Node.Tuple { items = both })
+		TokenKind.Dot => context.tree.nodes.push(Node.Access { operands = both })
+		else => {
+			assert kind == TokenKind.QuestionMarkDot
+			context.tree.nodes.push(Node.OptionalAccess { operands = both })
+		}
+	}
+	RightResult.Wrapped(context.place(context.span(left).start, end))
+}
+
+-- A comparison, or the next one of a chain like `0 <= index < length`.
+function parseComparison = (
+	context: Context
+	left: NodeId
+	stopAt: Stops
+): RightResult mutates context => {
+	let operator = when context.kind() is {
+		TokenKind.LessThan => {
+			if isSpacedGenericOpen(context, left) {
+				-- `Array< Integer>`: reported, and read as a generic application
+				reportSpacedGenericOpen(context)
+				return RightResult.Wrapped(
+					parseGenericApplication(context, left, TokenKind.GreaterThan, stopAt)
+				)
+			}
+			ComparisonOperator.lessThan
+		}
+		TokenKind.LessThanOrEqual => ComparisonOperator.lessThanOrEqual
+		TokenKind.GreaterThan => ComparisonOperator.greaterThan
+		else => ComparisonOperator.greaterThanOrEqual
+	}
+	context.goToNextToken()
+	let right = parseValue(context, Priority.Comparison, stopAt)
+	let end = context.span(right).end
+	use node = context.node(left)
+	if node is Node.Comparison {
+		node.operands.push(right)
+		node.operators.push(operator)
+		context.tree.setEnd(left, end)
+		return RightResult.Extended
+	}
+	context.tree.nodes.push(Node.Comparison { operands = [left, right], operators = [operator] })
+	RightResult.Wrapped(context.place(context.span(left).start, end))
+}
+
+-- `target<arguments>`, from the `<`: `closing` is `GenericClose`, or `GreaterThan` after a `<`
+-- followed by a space (see `isSpacedGenericOpen`).
+function parseGenericApplication = (
+	context: Context
+	left: NodeId
+	closing: TokenKind
+	stopAt: Stops
+): NodeId mutates context => {
+	let (arguments, end) = parseGenericArguments(context, closing, left, stopAt)
+	context.tree.nodes.push(Node.GenericApplication { target = left, arguments })
+	context.place(context.span(left).start, end)
+}
+
+-- Parses the operators that always make a new node around the left operand.
+function parseWrapping = (
+	context: Context
+	left: NodeId
+	stopAt: Stops
+): NodeId mutates context => {
+	let token = context.token()
+	let start = context.span(left).start
+	when token.kind is {
+		-- only without an operand: the chains of `??` are flat
+		TokenKind.DoubleQuestionMark => {
+			context.goToNextToken()
+			context.tree.nodes.push(Node.Optional { value = left })
+			let inner = context.place(start, deps.foundation.small(token.end - 1))
+			context.tree.nodes.push(Node.Optional { value = inner })
+			context.place(start, token.end)
+		}
+		-- right-associative: `2 ** 3 ** 2` is `2 ** (3 ** 2)`
+		TokenKind.DoubleStar => {
+			context.goToNextToken()
+			let right = parseValue(context, Priority.Multiplicative, stopAt)
+			context.tree.nodes.push(Node.Power { operands = [left, right] })
+			context.place(start, context.span(right).end)
+		}
+		TokenKind.DoubleEqual | TokenKind.NotEqual => parseEquality(context, left, stopAt)
+		-- a generic application, like `Array<Integer>`, `first<Integer>(items)` or
+		-- `Pair<String, Integer> { … }`
+		TokenKind.GenericOpen =>
+			parseGenericApplication(context, left, TokenKind.GenericClose, stopAt)
+		TokenKind.Is => parseIs(context, left, stopAt)
+		TokenKind.In => {
+			context.goToNextToken()
+			let right = parseValue(context, Priority.Comparison, stopAt)
+			context.tree.nodes.push(Node.In { left, right })
+			context.place(start, context.span(right).end)
+		}
+		TokenKind.With => {
+			context.goToNextToken()
+			mutable arguments: Array<NodeId> = []
+			if context.kind().isParenthesisOpen() {
+				arguments = root.parsing.parseArguments(context)
+			} else {
+				context.errorAtToken(
+					"Expected the bound parameters after `with`, like `with (y = 0)`"
+				)
+			}
+			context.tree.nodes.push(Node.PartialApplication { callee = left, arguments })
+			context.place(start, context.lastEnd())
+		}
+		TokenKind.Catch => parseCatch(context, left, stopAt)
+		TokenKind.Throws => {
+			context.goToNextToken()
+			let errors = parseValue(context, Priority.TypeAssignment, stopAt)
+			context.tree.nodes.push(Node.Throws { signature = left, errors })
+			context.place(start, context.span(errors).end)
+		}
+		TokenKind.Requires => {
+			let requirements = parseClauseItems(context, none)
+			context.tree.nodes.push(Node.Requires { signature = left, requirements })
+			context.place(start, context.lastEnd())
+		}
+		TokenKind.Mutates | TokenKind.Invalidates => {
+			let kind = if token.kind == TokenKind.Mutates {
+				EffectKind.mutation
+			} else {
+				EffectKind.invalidation
+			}
+			let paths = parseClauseItems(context, kind)
+			context.tree.nodes.push(Node.Effect { signature = left, kind, paths })
+			context.place(start, context.lastEnd())
+		}
+		TokenKind.DoubleDot | TokenKind.DoubleDotEqual => {
+			let inclusive = token.kind == TokenKind.DoubleDotEqual
+			context.goToNextToken()
+			let end = parseRangeEnd(context, inclusive, stopAt)
+			context.tree.nodes.push(Node.Range { start = left, end, inclusive })
+			context.place(start, if end is none { token.end } else { context.span(end).end })
+		}
+		TokenKind.Arrow => {
+			context.goToNextToken()
+			let right = parseValue(context, Priority.Relation, stopAt)
+			context.tree.nodes.push(Node.Relation { left, right })
+			context.place(start, context.span(right).end)
+		}
+		TokenKind.Percent => {
+			checkPercentage(context, left)
+			context.goToNextToken()
+			context.tree.nodes.push(Node.Percentage { value = left })
+			context.place(start, token.end)
+		}
+		TokenKind.QuestionMark => {
+			reportOptionalIndexOrCall(context, left)
+			context.goToNextToken()
+			context.tree.nodes.push(Node.Optional { value = left })
+			context.place(start, token.end)
+		}
+		TokenKind.ParenthesisOpen | TokenKind.ParenthesisOpenFunctionDeclaration => {
+			let parameters = root.parsing.parseArguments(context)
+			context.tree.nodes.push(Node.FunctionCall { callee = left, parameters })
+			context.place(start, context.lastEnd())
+		}
+		-- an object of a named type, like `Point { x = 1 }`
+		TokenKind.BracesOpen => {
+			let (members, end) = root.parsing.members.parseMemberItems(context)
+			context.tree.nodes.push(Node.MemberIndex { target = left, members })
+			context.place(start, end)
+		}
+		TokenKind.BracketsOpen => {
+			let index = root.parsing.parseIndex(context)
+			context.tree.nodes.push(Node.Index { target = left, index })
+			context.place(start, context.lastEnd())
+		}
+		TokenKind.Colon => parseAnnotation(context, left, stopAt)
+		else => parseCompoundAssignment(context, left, stopAt)
+	}
+}
+
+function parseEquality = (
+	context: Context
+	left: NodeId
+	stopAt: Stops
+): NodeId mutates context => {
+	let token = context.token()
+	let start = context.span(left).start
+	use node = context.node(left)
+	if node is Node.Equal | Node.NotEqual {
+		context.error(
+			"{token.kind.describe()} can't be chained: compare two values at a time, like `a == b and b == c`, or add parentheses"
+			start
+			token.end
+			"E-CMP-3"
+		)
+	}
+	context.goToNextToken()
+	let right = parseValue(context, Priority.Equality, stopAt)
+	if token.kind == TokenKind.DoubleEqual {
+		context.tree.nodes.push(Node.Equal { operands = [left, right] })
+	} else {
+		context.tree.nodes.push(Node.NotEqual { operands = [left, right] })
+	}
+	context.place(start, context.span(right).end)
+}
+
+-- `value is type`, `value is not type`, `value is in range` or `value is not in range`.
+function parseIs = (context: Context, left: NodeId, stopAt: Stops): NodeId mutates context => {
+	context.goToNextToken()
+	let negated = context.kind() == TokenKind.Not
+	if negated { context.goToNextToken() }
+	let isIn = context.kind() == TokenKind.In
+	if isIn { context.goToNextToken() }
+	let right = parseValue(context, Priority.Equality, stopAt)
+	if context.kind() == TokenKind.As { skipIsBinding(context, left) }
+	if isIn {
+		context.tree.nodes.push(Node.IsIn { left, right, negated })
+	} else {
+		context.tree.nodes.push(Node.Is { left, right, negated })
+	}
+	context.place(context.span(left).start, context.span(right).end)
+}
+
+-- `E-CMP-10`: `as` after `is` (`if value is Integer as number`). The test narrows the value under
+-- its own name; the binding is skipped.
+function skipIsBinding = (context: Context, left: NodeId) mutates context => {
+	let start = context.token().start
+	context.goToNextToken()
+	root.parsing.parsePattern(context)
+	let value = context.textOf(left)
+	context.error(
+		"`as` only binds in a `when` branch: remove it, `is` narrows `{value}` itself, so use `{value}` where the test holds"
+		start
+		context.lastEnd()
+		"E-CMP-10"
+	)
+}
+
+function checkPercentage = (context: Context, left: NodeId) mutates context => {
+	use node = context.node(left)
+	if node is Node.Integer | Node.Number | Node.BigInteger | Node.Group | Node.Invalid { return }
+	let text = context.textOf(left)
+	context.error(
+		"`%` only applies to a number literal or to an expression in parentheses: write `({text})%`"
+		context.span(left).start
+		context.token().end
+		"E-NUM-5"
+	)
+}
+
+-- `E-OPT-5`: `?[` or `?(` right after a value (`scores?[0]`, `callback?()`): `?.` is the only safe
+-- access. The current token is the `?`.
+function reportOptionalIndexOrCall = (context: Context, left: NodeId) mutates context => {
+	let question = context.token()
+	let next = context.nextToken()
+	if next.start != question.end { return }
+	let value = context.textOf(left)
+	let message = if next.kind == TokenKind.BracketsOpen {
+		"There is no `?[`: narrow `{value}` first with `if {value} is not none {{ ... }}`, or write `{value}?.get(...)`"
+	} else if next.kind.isParenthesisOpen() {
+		"There is no `?(`: narrow `{value}` first with `if {value} is not none {{ ... }}`, then call it"
+	} else {
+		return
+	}
+	context.error(message, question.start, next.end, "E-OPT-5")
+}
+
+-- `expression catch error => handler`, the handler being a block or an expression that extends as
+-- far as possible, like a lambda body. A comma ends both: it separates the items around them.
+function parseCatch = (context: Context, left: NodeId, stopAt: Stops): NodeId mutates context => {
+	let keyword = context.token()
+	let start = context.span(left).start
+	context.goToNextToken()
+
+	if context.node(left) is Node.Try {
+		context.error(
+			"`try` and `catch` can't be used on the same expression: `try` passes the error to the caller, `catch` handles it. Remove one of them"
+			start
+			keyword.end
+			"E-ERR-6"
+		)
+	}
+
+	let errorName = if context.kind() == TokenKind.Identifier {
+		let name = context.name()
+		context.goToNextToken()
+		name
+	} else {
+		context.errorExpectedName(
+			"Expected the name of the error after `catch`, like `catch error => ...`"
+		)
+		context.missingName()
+	}
+
+	if context.kind() == TokenKind.FatArrow {
+		context.goToNextToken()
+	} else {
+		context.errorAtToken(
+			"Expected `=>` after `catch {errorName.text}`, like `catch {errorName.text} => fallback`"
+		)
+	}
+
+	let handler = if context.kind() == TokenKind.BracesOpen {
+		root.parsing.blocks.parseBlock(context, "catch")
+	} else {
+		parseValue(context, Priority.Comma, stopAt)
+	}
+	context.tree.nodes.push(Node.Catch { expression = left, errorName, handler })
+	context.place(start, context.lastEnd())
+}
+
+-- Parses the comma-separated items after `requires`, `mutates` or `invalidates`, and checks each
+-- one: a path of the given effect, or a requirement.
+function parseClauseItems = (
+	context: Context
+	effect: EffectKind?
+): Array<NodeId> mutates context => {
+	mutable items: Array<NodeId> = []
+	loop {
+		context.goToNextToken() -- skip the keyword or the comma
+		let item = parseValue(context, Priority.Comma, root.parsing.stops.signatureClause)
+		if effect is none {
+			checkRequirement(context, item)
+		} else {
+			checkEffectPath(context, item, effect)
+		}
+		items.push(item)
+		if context.kind() != TokenKind.Comma { return items }
+	}
+}
+
+function checkRequirement = (context: Context, item: NodeId) mutates context => {
+	use node = context.node(item)
+	if node is Node.Assignment and node.typeExpression is not none and node.expression is none {
+		return
+	}
+	context.errorAt(
+		item
+		"Expected a requirement like `name: Type` after `requires`, like `requires database: Database`"
+	)
+}
+
+function checkEffectPath = (context: Context, path: NodeId, effect: EffectKind) mutates context => {
+	if isEffectPath(context, path) { return }
+	context.errorAt(
+		path
+		"Expected a parameter, a field or an index after `{effectKeyword(effect)}`, like `self`, `self.balance`, `self[index]`, `self[index..]` or `players[..].score`"
+	)
+}
+
+-- Whether a node is a valid path for `mutates` / `invalidates`: a parameter (`self`), a field
+-- (`self.balance`), an index (`self[index]`, `self[index..]`), every element (`players[..].score`),
+-- or a path through them (`self.#nodes[..].next`).
+function isEffectPath = (context: Context, id: NodeId): Boolean => {
+	use node = context.node(id)
+	when node is {
+		Node.Identifier | Node.Invalid => true
+		Node.Access as { operands } => operands.every(
+			(operand, index) =>
+				if index == 0 {
+					isEffectPath(context, operand)
+				} else {
+					context.node(operand) is Node.Identifier
+				}
+		)
+		Node.Index as { target, index } =>
+			isEffectPath(context, target) and isEffectIndex(context, index)
+		else => false
+	}
+}
+
+-- ex: `index`, `0`, `self.length - 1`, `index..`, `..`
+function isEffectIndex = (context: Context, id: NodeId): Boolean => {
+	use node = context.node(id)
+	when node is {
+		Node.Integer => true
+		Node.Identifier | Node.Access | Node.Index => isEffectPath(context, id)
+		Node.Add | Node.Subtract as { operands } =>
+			operands.every((operand) => isEffectIndex(context, operand))
+		Node.Range as { start, end } =>
+			(start is none or isEffectIndex(context, start))
+				and (end is none or isEffectIndex(context, end))
+		else => false
+	}
+}
+
+-- `a.b` or `a?.b`: the name after the dot is added to the access, so `a.b.c` is one access.
+function parseAccess = (
+	context: Context
+	left: NodeId
+	optional: Boolean
+): RightResult mutates context => {
+	let operator = context.kind()
+	context.goToNextToken()
+	let token = context.token()
+	-- any word is a valid field name after a dot, even a keyword, like `range.start`
+	let isName = token.start < token.end
+		and (token.kind == TokenKind.Identifier
+			or isLetter(byteAt(context.tree.source, token.start)))
+	if isName and token.kind != TokenKind.End {
+		context.tree.nodes.push(Node.Identifier { name = context.name() })
+		context.goToNextToken()
+		let right = context.place(token.start, token.end)
+		return addOperand(context, left, operator, right)
+	}
+
+	if context.node(left) is Node.Integer {
+		let number = context.textOf(left)
+		context.errorAtToken("`{number}.` is not a number: write `{number}.0`", "E-NUM-1")
+	} else if token.kind == TokenKind.Integer {
+		context.errorAtToken(
+			"Tuples are indexed with brackets: write `{context.textOf(left)}[{context.slice()}]`"
+			"E-TUP-4"
+		)
+	} else {
+		let dot = if optional { "?." } else { "." }
+		context.errorAtToken("Expected a field name after `{dot}`, found {context.describeToken()}")
+	}
+	let right = context.addMissing()
+	addOperand(context, left, operator, right)
+}
+
+-- A type annotation, or the return type of a function.
+function parseAnnotation = (
+	context: Context
+	left: NodeId
+	stopAt: Stops
+): NodeId mutates context => {
+	context.goToNextToken()
+	-- After parameters, like `(a: Integer): Integer`, the type is a return type and stops at `=>`.
+	-- Otherwise, it's a type annotation that can be a function type.
+	use node = context.node(left)
+	let typeExpression = if node is Node.Parameters | Node.Group | Node.EmptyGroup {
+		parseExpression(
+			context
+			Priority.TypeAssignment
+			ExpressionRole.typeExpression
+			root.parsing.stops.signatureClause
+		)
+	} else {
+		parseExpression(context, Priority.Assignment, ExpressionRole.typeExpression, stopAt)
+	}
+	context.tree.nodes.push(Node.Assignment { name = left, typeExpression, expression = none })
+	context.place(context.span(left).start, context.span(typeExpression).end)
+}
+
+function parseCompoundAssignment = (
+	context: Context
+	left: NodeId
+	stopAt: Stops
+): NodeId mutates context => {
+	use node = context.node(left)
+	if node is Node.CompoundAssignment
+		or (node is Node.Assignment and node.expression is not none) {
+		context.errorAtToken(
+			"Assignments can't be chained, like `a += b += c`: write one assignment per line"
+			"E-DECL-8"
+		)
+	}
+	let operator = compoundOperator(context.kind()) ?? CompoundOperator.update
+	context.goToNextToken()
+	let expression = parseValue(context, Priority.Assignment, stopAt)
+	use value = context.node(expression)
+	if operator == CompoundOperator.update and value is not Node.Members | Node.Invalid {
+		context.errorAt(
+			expression
+			"`.=` expects an object literal, like `settings .= {{ port = 8080 }}`"
+			"E-OBJ-13"
+		)
+	}
+	context.tree.nodes.push(Node.CompoundAssignment { operator, target = left, expression })
+	context.place(context.span(left).start, context.span(expression).end)
+}
+
+function parseAssignment = (
+	context: Context
+	left: NodeId
+	stopAt: Stops
+): RightResult mutates context => {
+	context.goToNextToken()
+	let right = parseValue(context, Priority.Assignment, stopAt)
+	let end = context.span(right).end
+	use node = context.node(left)
+	if node is Node.Assignment {
+		if node.expression is none {
+			-- the value of a typed name, like `a: Integer = 1`
+			node.expression = right
+			context.tree.setEnd(left, end)
+		} else {
+			context.errorAt(
+				right
+				"Assignments can't be chained, like `a = b = c`: write one assignment per line"
+				"E-DECL-8"
+			)
+		}
+		return RightResult.Extended
+	}
+	context.tree.nodes.push(Node.Assignment {
+		name = left
+		typeExpression = none
+		expression = right
+	})
+	RightResult.Wrapped(context.place(context.span(left).start, end))
+}

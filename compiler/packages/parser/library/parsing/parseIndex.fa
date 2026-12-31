@@ -1,0 +1,22 @@
+use { Context } = root.context
+use { NodeId } = root.nodes
+use { parseValue } = root.parsing.expressions
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+-- Parses `[index]` after an expression, starting at `[`, and returns the index.
+export function = (context: Context): NodeId mutates context => {
+	let open = context.token()
+	context.goToNextToken()
+	context.skipStops()
+	let index = parseValue(context, Priority.Lowest, root.parsing.stops.bracketClose)
+	if context.done() {
+		context.error("This `[` is never closed: add a `]`", open.start, open.end)
+	} else if context.kind() != TokenKind.BracketsClose {
+		context.errorAtToken("Expected `]` to close the `[`, found {context.describeToken()}")
+		-- skip the rest of the index, up to its `]` if it is on the same line
+		context.skipToStatementEnd()
+	}
+	if context.kind() == TokenKind.BracketsClose { context.goToNextToken() }
+	index
+}

@@ -1,0 +1,98 @@
+use { Context } = root.context
+use { Node, NodeId, WhenBranch, WhenBranchPattern } = root.nodes
+use { parseBlock } = root.parsing.blocks
+use { parseValue } = root.parsing.expressions
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+-- Parses `when <expression> is { <branches> }`.
+export function = (context: Context): NodeId mutates context => {
+	let start = context.token().start
+	context.goToNextToken()
+
+	let expression = if context.kind() == TokenKind.BracesOpen or context.kind() == TokenKind.Is {
+		context.errorAtToken(
+			"A `when` needs a subject, like `when shape is {{ ... }}`: to test conditions one after the other, write `if ... {{ ... }} else if ... {{ ... }}`"
+			"E-WHEN-7"
+		)
+		context.addMissing()
+	} else {
+		parseValue(context, Priority.Lowest, root.parsing.stops.whenSubject)
+	}
+
+	if context.kind() == TokenKind.Is {
+		context.goToNextToken()
+	} else {
+		context.errorAtToken(
+			"Expected `is` after the value of `when`, like `when shape is {{ ... }}`, found {context.describeToken()}"
+		)
+	}
+
+	mutable branches: Array<WhenBranch> = []
+	if context.kind() == TokenKind.BracesOpen {
+		-- Branches are separated by new lines or commas: `{ 1 => "one", else => "many" }`.
+		let (items, _end) = root.parsing.parseDelimited(
+			context
+			TokenKind.BracesClose
+			(context) => parseBranch(context)
+		)
+		branches = items
+	} else {
+		context.errorAtToken("Expected `{{` after `when ... is`, found {context.describeToken()}")
+	}
+	context.tree.nodes.push(Node.When { expression, branches })
+	context.place(start, context.lastEnd())
+}
+
+function parseBranch = (context: Context): WhenBranch mutates context => {
+	let isElse = context.kind() == TokenKind.Else
+	let pattern: WhenBranchPattern = if isElse {
+		context.goToNextToken()
+		WhenBranchPattern.Else
+	} else {
+		WhenBranchPattern.Expression(
+			parseValue(context, Priority.Lowest, root.parsing.stops.branchPattern)
+		)
+	}
+
+	mutable binding: NodeId? = none
+	if context.kind() == TokenKind.As {
+		if isElse {
+			context.errorAtToken(
+				"The `else` branch can't be bound with `as`: bind the subject before the `when`"
+				"E-WHEN-6"
+			)
+		}
+		context.goToNextToken()
+		binding = root.parsing.parsePattern(context)
+	}
+	if context.kind() == TokenKind.If { skipGuard(context) }
+
+	if context.kind() == TokenKind.FatArrow {
+		context.goToNextToken()
+	} else {
+		context.errorAtToken(
+			"Expected `=>` after the pattern of the branch, like `Shape.Circle => ...`, found {context.describeToken()}"
+		)
+	}
+
+	let value = if context.kind() == TokenKind.BracesOpen {
+		parseBlock(context, "when branch")
+	} else {
+		parseValue(context, Priority.Lowest, root.parsing.stops.branchValue)
+	}
+	WhenBranch { pattern, binding, value }
+}
+
+-- `E-WHEN-4`: a guard after a pattern (`Integer as n if n > 0 =>`). It is skipped, up to the `=>`
+-- of the branch.
+function skipGuard = (context: Context) mutates context => {
+	let start = context.token().start
+	context.skipUntil(root.parsing.stops.guard)
+	context.error(
+		"A `when` branch has no guard: remove this `if ...`, and test the condition with an `if` inside the branch"
+		start
+		context.lastEnd()
+		"E-WHEN-4"
+	)
+}

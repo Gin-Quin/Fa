@@ -1,0 +1,79 @@
+use { Context } = root.context
+use { Node, NodeId } = root.nodes
+use { canStartPattern } = root.parsing.canStart
+use { ExpressionRole, parseExpression, parseRefinement, parseValue } = root.parsing.expressions
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+-- Parses the parameters of a function, starting at the opening parenthesis:
+-- `(self, name: Type, other: Type = default, ...rest: Integer, { x, y }: Point, { anonymous: Type })`.
+export function = (context: Context): NodeId mutates context => {
+	let start = context.token().start
+	let (items, end) = root.parsing.parseDelimited(
+		context
+		TokenKind.ParenthesisClose
+		(context) => parseParameter(context)
+	)
+	context.tree.nodes.push(Node.Parameters { items })
+	context.place(start, end)
+}
+
+function parseParameter = (context: Context): NodeId mutates context => {
+	let start = context.token().start
+
+	if context.kind() == TokenKind.Mutable {
+		context.errorAtToken(
+			"Parameters can't be `mutable`: declare the mutation in the signature instead, like `(self) mutates self => ...`"
+		)
+		context.goToNextToken()
+	}
+
+	if context.kind() == TokenKind.TripleDot and context.nextKind() == TokenKind.Copy {
+		context.goToNextToken()
+	}
+	if context.kind() == TokenKind.Copy {
+		context.errorExpectedName("Expected a parameter name")
+		context.skipUntil(root.parsing.stops.parameter)
+		return context.addInvalid(start, context.lastEnd())
+	}
+
+	-- a destructured parameter, like `{ x, y }: Point`
+	if canStartPattern(context.kind()) and kindAfterGroup(context) == TokenKind.Colon {
+		let pattern = root.parsing.parsePattern(context)
+		context.goToNextToken() -- skip `:`
+		let typeExpression = parseExpression(
+			context
+			Priority.Assignment
+			ExpressionRole.typeExpression
+			root.parsing.stops.parameter
+		)
+		context.tree.nodes.push(Node.DestructuredParameter { pattern, typeExpression })
+		return context.place(start, context.span(typeExpression).end)
+	}
+
+	-- a named parameter, `self`, a variadic parameter, or an anonymous structure parameter
+	let parameter = parseValue(context, Priority.Comma, root.parsing.stops.parameter)
+	-- the type of a parameter without a name, like `(Integer where self >= 0) => Integer`
+	if context.kind() == TokenKind.Where {
+		parseRefinement(context, parameter, root.parsing.stops.parameter)
+	} else {
+		parameter
+	}
+}
+
+-- The kind of the token that follows the group opened at the current token.
+function kindAfterGroup = (context: Context): TokenKind => {
+	mutable depth = 0
+	mutable position = context.stream.position
+	loop {
+		let kind = context.tokenAt(position).kind
+		if kind == TokenKind.End { return kind }
+		if kind.isOpening() {
+			depth += 1
+		} else if kind.isClosing() {
+			depth -= 1
+			if depth <= 0 { return context.tokenAt(position + 1).kind }
+		}
+		position += 1
+	}
+}

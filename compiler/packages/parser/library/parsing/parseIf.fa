@@ -1,0 +1,81 @@
+use { Context } = root.context
+use { Node, NodeId } = root.nodes
+use { parseBlock } = root.parsing.blocks
+use { parseValue } = root.parsing.expressions
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+-- An `if` of a chain, whose `else` is not known yet.
+type Link = {
+	start: UInt32
+	condition: NodeId
+	thenBody: NodeId
+}
+
+-- Parses `if` / `else`, or the compile-time `@if` / `@else`. The links of an `else if` chain are
+-- parsed in a loop, not by recursion: a long chain must not exhaust the stack.
+export function = (context: Context, isCompileTime: Boolean): NodeId mutates context => {
+	let ifKeyword = if isCompileTime { "@if" } else { "if" }
+	let elseKeyword = if isCompileTime { "@else" } else { "else" }
+	let ifKind = if isCompileTime { TokenKind.AtIf } else { TokenKind.If }
+	mutable links: Array<Link> = []
+	mutable elseBody: NodeId? = none
+	loop {
+		let start = context.token().start
+		context.goToNextToken()
+		let condition = if context.kind() == TokenKind.BracesOpen {
+			context.errorAtToken(
+				"Expected a condition after `{ifKeyword}`, like `{ifKeyword} count > 0 {{ ... }}`"
+			)
+			context.addMissing()
+		} else {
+			parseValue(context, Priority.Lowest, root.parsing.stops.braceOpen)
+		}
+		let thenBody = parseBlock(context, ifKeyword)
+		links.push({ start, condition, thenBody })
+
+		-- `else` on the next line: report it, and attach it anyway
+		if context.kind() == TokenKind.Stop and isElse(context.nextKind()) {
+			context.goToNextToken()
+			let word = context.slice()
+			context.errorAtToken(
+				"`{word}` must be on the line of the `}}` that closes the `{ifKeyword}` block: write `}} {word} {{`"
+				"E-LEX-5"
+			)
+		}
+
+		let next = context.kind()
+		if isCompileTime and next == TokenKind.Else {
+			context.errorAtToken("A compile-time `@if` continues with `@else`, not `else`")
+		} else if not isCompileTime and next == TokenKind.AtElse {
+			context.errorAtToken("An `if` continues with `else`, not `@else`")
+		}
+
+		if not isElse(next) { break }
+		context.goToNextToken()
+		if context.kind() == ifKind { continue }
+		if context.kind() == TokenKind.BracesOpen {
+			elseBody = parseBlock(context, elseKeyword)
+		} else {
+			context.errorAtToken(
+				"Expected `{ifKeyword}` or `{{` after `{elseKeyword}`, found {context.describeToken()}"
+			)
+		}
+		break
+	}
+
+	-- each `if` is the `else` of the one before, and ends where the chain ends
+	let end = context.lastEnd()
+	while let link = links.pop() {
+		context.tree.nodes.push(Node.If {
+			isCompileTime
+			condition = link.condition
+			thenBody = link.thenBody
+			elseBody
+		})
+		elseBody = context.place(link.start, end)
+	}
+	elseBody ?? context.addMissing()
+}
+
+function isElse = (kind: TokenKind): Boolean => kind == TokenKind.Else or kind == TokenKind.AtElse

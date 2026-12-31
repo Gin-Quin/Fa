@@ -1,0 +1,846 @@
+use {
+	ampersand
+	apostrophe
+	at
+	backslash
+	backtick
+	bar
+	braceClose
+	braceOpen
+	bracketClose
+	bracketOpen
+	byteAt
+	carriageReturn
+	caret
+	colon
+	comma
+	dash
+	digitValue
+	dot
+	equal
+	exclamationMark
+	firstBeyondAscii
+	greaterThan
+	hash
+	isDigit
+	isLetter
+	isWordByte
+	lessThan
+	newLine
+	parenthesisClose
+	parenthesisOpen
+	percent
+	plus
+	questionMark
+	quote
+	semicolon
+	slash
+	space
+	star
+	tab
+	tilde
+	underscore
+} = root.characters
+use { Diagnostic } = root.diagnostics
+use { SourceSpan, textBetween } = root.source
+use { Token, TokenKind } = root.tokens
+use { Words } = root.words
+
+export namespace = {
+	type Tokenized = {
+		tokens: Array<Token>
+		comments: Array<SourceSpan>
+
+		-- The problems found: unknown characters, unclosed strings or comments...
+		diagnostics: Array<Diagnostic>
+	}
+
+	-- Tokenizes a source, keeping the comments. The `End` token is not included.
+	function tokenize = (source: Bytes): Tokenized => {
+		mutable words = root.words.withKeywords()
+		mutable tokenized = tokenizeRange(source, words, 0, source.length, true)
+		let _end = tokenized.tokens.pop()
+		tokenized
+	}
+
+	-- Whether a program can give this name to a field: it is not a word of the language.
+	function isName = (text: String): Boolean => {
+		let source = text.toUtf8()
+		let tokens = tokenize(source).tokens
+		if tokens.length != 1 { return false }
+		let token = tokens[0]
+		token.start == 0 and token.end == source.length and isIdentifierLike(token.kind)
+	}
+
+	-- Tokenizes a part of a source, with the offsets of the tokens in the whole source. New lines
+	-- become `Stop` tokens, except where a line continues the previous one (see
+	-- `TokenKind.skipsNewLinesBefore` and `TokenKind.skipsNewLinesAfter`). The last token is always
+	-- `End`. Without `keepComments`, the comments are not among the tokens.
+	function tokenizeRange = (
+		source: Bytes
+		words: Words
+		start: Integer
+		end: Integer
+		keepComments: Boolean
+	): Tokenized mutates words => {
+		mutable lexer = Lexer { offset = start, end }
+		-- a token every 4 bytes is a good upper estimate for code
+		mutable tokens = Array<Token>.from([], capacity = Math.max((end - start) // 4 + 1, 1))
+		mutable comments: Array<SourceSpan> = []
+		mutable pendingStop: Token? = none
+		-- `Empty` at the start: new lines before the first token are ignored
+		mutable previousKind: TokenKind = TokenKind.Empty
+
+		loop {
+			skipSpaces(lexer, source)
+			if lexer.offset >= lexer.end { break }
+
+			let tokenStart = lexer.offset
+			let first = byteAt(source, tokenStart)
+			if first == newLine {
+				lexer.offset += 1
+				if pendingStop is none
+					and previousKind != TokenKind.Empty
+					and not previousKind.skipsNewLinesAfter() {
+					pendingStop = token(TokenKind.Stop, tokenStart, tokenStart + 1)
+					-- a `-` at the start of a line starts a new statement: `-1` is a constant
+					previousKind = TokenKind.Stop
+				}
+				continue
+			}
+
+			lexer.word = 0
+			let kind = nextKind(lexer, source, words, previousKind)
+			mutable next = token(kind, tokenStart, lexer.offset)
+			next.word = lexer.word
+
+			if kind == TokenKind.InlineComment or kind == TokenKind.BlockComment {
+				if keepComments { tokens.push(next) }
+				comments.push({ start = next.start, end = next.end })
+				continue
+			}
+
+			let stop = pendingStop
+			pendingStop = none
+			if stop is not none and not kind.skipsNewLinesBefore() {
+				tokens.push(stop)
+				endStatement(lexer, kind)
+			} else if kind == TokenKind.Else {
+				-- like in `if a<b { x } else if c > d { y }`
+				endStatement(lexer, kind)
+			}
+
+			tokens.push(next)
+			-- a keyword after a dot is the name of a member, which ends an operand
+			let isMember = (previousKind == TokenKind.Dot
+				or previousKind == TokenKind.QuestionMarkDot)
+				and isLetter(first)
+			previousKind = if isMember { TokenKind.Identifier } else { kind }
+		}
+
+		tokens.push(token(TokenKind.End, end, end))
+		resolveContextualKeywords(tokens)
+		resolveStartKeywords(tokens)
+		markFunctionParentheses(tokens)
+		Tokenized { tokens, comments, diagnostics = copy lexer.diagnostics }
+	}
+
+	-- The offset after the `}` that closes an interpolation whose content starts at `start` (right
+	-- after its `{`), or `none` if it is never closed.
+	function interpolationEnd = (source: Bytes, start: Integer, end: Integer): Integer? => {
+		mutable frames: Array<StringFrame> = [
+			StringFrame.Interpolation { depth = 0, open = start - 1 }
+		]
+		scanFrames(source, start, end, frames)
+	}
+}
+
+-- A bracket opened before the current token: the generic lists are told apart from the comparisons
+-- with them (see `Lexer.brackets`).
+type Bracket = Enum { parenthesis, brace, square, generic }
+
+type StringFrame = Union {
+	Text
+	-- `open` is the offset of its `{`.
+	Interpolation = { depth: Integer, open: Integer }
+}
+
+type Lexer = {
+	offset: Integer
+	end: Integer
+	diagnostics: Array<Diagnostic> = []
+
+	-- the position of the word just read in the table of the words
+	word: UInt32 = 0
+
+	-- the brackets open at the current offset. A `<` not followed by a space opens a generic list,
+	-- and a `>` closes it when the list is the innermost bracket: inside a `(`, `[` or `{` opened in
+	-- the list, `>` is a comparison again, like in `Storage<(size > 255)>`
+	brackets: Array<Bracket> = []
+}
+
+function token = (kind: TokenKind, start: Integer, end: Integer): Token => Token {
+	kind
+	start = deps.foundation.small(start)
+	end = deps.foundation.small(end)
+	word = 0
+}
+
+-- The byte at a distance from the current offset, -1 after the end.
+function peek = (lexer: Lexer, source: Bytes, distance: Integer): Integer => {
+	let index = lexer.offset + distance
+	if index < lexer.end { byteAt(source, index) } else { -1 }
+}
+
+function skipSpaces = (lexer: Lexer, source: Bytes) mutates lexer.offset => {
+	while lexer.offset < lexer.end {
+		let byte = byteAt(source, lexer.offset)
+		if byte != space and byte != tab and byte != carriageReturn { return }
+		lexer.offset += 1
+	}
+}
+
+function dropGenericLists = (lexer: Lexer) mutates lexer.brackets => {
+	while lexer.brackets.get(-1) == Bracket.generic { lexer.brackets.pop() }
+}
+
+-- A closing bracket: the generic lists still open inside it are dropped (they are never closed,
+-- which the parser reports where they open), then its opening bracket.
+function close = (lexer: Lexer, bracket: Bracket) mutates lexer.brackets => {
+	dropGenericLists(lexer)
+	if not lexer.brackets.includes(bracket) { return }
+	while let open = lexer.brackets.pop() {
+		if open == bracket { return }
+	}
+}
+
+-- The end of a statement or of its branch, before the token of `kind` just read. A generic list
+-- never holds one (a line break doesn't separate its items), so the lists still open were a mistake,
+-- like `a <b`, which the parser reports where they open: `>` is a comparison again.
+function endStatement = (lexer: Lexer, kind: TokenKind) mutates lexer.brackets => {
+	-- the bracket opened by the token itself belongs to the next statement
+	let opened = if kind.isOpening() { lexer.brackets.pop() } else { none }
+	dropGenericLists(lexer)
+	if opened is not none { lexer.brackets.push(opened) }
+}
+
+function report = (
+	lexer: Lexer
+	message: String
+	start: Integer
+	end: Integer
+	code: String? = none
+) mutates lexer.diagnostics => {
+	let span = SourceSpan { start = deps.foundation.small(start), end = deps.foundation.small(end) }
+	lexer.diagnostics.push(root.diagnostics.error(message, span, code))
+}
+
+-- Moves after the token of a given length.
+function advance = (
+	lexer: Lexer
+	length: Integer
+	kind: TokenKind
+): TokenKind mutates lexer.offset => {
+	lexer.offset += length
+	kind
+}
+
+-- An operator that continues with another character, like `+=` after `+`.
+function either = (
+	lexer: Lexer
+	source: Bytes
+	second: Integer
+	long: TokenKind
+	short: TokenKind
+): TokenKind mutates lexer.offset =>
+	if peek(lexer, source, 1) == second { advance(lexer, 2, long) } else {
+		advance(lexer, 1, short)
+	}
+
+-- A character that can be doubled, and followed by `=`: `*`, `*=`, `**` and `**=`.
+function doubled = (
+	lexer: Lexer
+	source: Bytes
+	single: TokenKind
+	singleEqual: TokenKind
+	double: TokenKind
+	doubleEqual: TokenKind
+): TokenKind mutates lexer.offset => {
+	let character = byteAt(source, lexer.offset)
+	if peek(lexer, source, 1) != character {
+		either(lexer, source, equal, singleEqual, single)
+	} else if peek(lexer, source, 2) == equal {
+		advance(lexer, 3, doubleEqual)
+	} else {
+		advance(lexer, 2, double)
+	}
+}
+
+function open = (
+	lexer: Lexer
+	bracket: Bracket
+	kind: TokenKind
+): TokenKind mutates lexer.offset, lexer.brackets => {
+	lexer.brackets.push(bracket)
+	advance(lexer, 1, kind)
+}
+
+function closeWith = (
+	lexer: Lexer
+	bracket: Bracket
+	kind: TokenKind
+): TokenKind mutates lexer.offset, lexer.brackets => {
+	close(lexer, bracket)
+	advance(lexer, 1, kind)
+}
+
+-- Reads the token at the current offset (never a space or a new line), moves after it and returns
+-- its kind.
+function nextKind = (
+	lexer: Lexer
+	source: Bytes
+	words: Words
+	previousKind: TokenKind
+): TokenKind mutates lexer, words => {
+	let start = lexer.offset
+	let byte = byteAt(source, start)
+	when byte is {
+		97..=122 | 65..=90 | underscore => word(lexer, source, words, start)
+		48..=57 => number(lexer, source)
+		quote => string(lexer, source)
+		comma => advance(lexer, 1, TokenKind.Comma)
+		colon => advance(lexer, 1, TokenKind.Colon)
+		bar => advance(lexer, 1, TokenKind.Union)
+		dot => dots(lexer, source)
+		parenthesisOpen => open(lexer, Bracket.parenthesis, TokenKind.ParenthesisOpen)
+		parenthesisClose => closeWith(lexer, Bracket.parenthesis, TokenKind.ParenthesisClose)
+		braceOpen => open(lexer, Bracket.brace, TokenKind.BracesOpen)
+		braceClose => closeWith(lexer, Bracket.brace, TokenKind.BracesClose)
+		bracketOpen => open(lexer, Bracket.square, TokenKind.BracketsOpen)
+		bracketClose => closeWith(lexer, Bracket.square, TokenKind.BracketsClose)
+		equal => when peek(lexer, source, 1) is {
+			equal => advance(lexer, 2, TokenKind.DoubleEqual)
+			greaterThan => advance(lexer, 2, TokenKind.FatArrow)
+			else => advance(lexer, 1, TokenKind.Equal)
+		}
+		dash => minus(lexer, source, previousKind)
+		plus => either(lexer, source, equal, TokenKind.PlusEqual, TokenKind.Plus)
+		star =>
+			doubled(
+				lexer
+				source
+				TokenKind.Star
+				TokenKind.StarEqual
+				TokenKind.DoubleStar
+				TokenKind.DoubleStarEqual
+			)
+		slash =>
+			doubled(
+				lexer
+				source
+				TokenKind.Slash
+				TokenKind.SlashEqual
+				TokenKind.DoubleSlash
+				TokenKind.DoubleSlashEqual
+			)
+		-- `%` is the percentage suffix, `%%` the remainder (like `//` is the integer division)
+		percent => if peek(lexer, source, 1) != percent {
+			advance(lexer, 1, TokenKind.Percent)
+		} else if peek(lexer, source, 2) == equal {
+			advance(lexer, 3, TokenKind.DoublePercentEqual)
+		} else {
+			advance(lexer, 2, TokenKind.DoublePercent)
+		}
+		questionMark => when peek(lexer, source, 1) is {
+			dot => advance(lexer, 2, TokenKind.QuestionMarkDot)
+			questionMark => advance(lexer, 2, TokenKind.DoubleQuestionMark)
+			else => advance(lexer, 1, TokenKind.QuestionMark)
+		}
+		lessThan => lessThanSign(lexer, source)
+		greaterThan => greaterThanSign(lexer, source)
+		at => compileTimeName(lexer, source, words)
+		hash => privateName(lexer, source, words)
+		exclamationMark => exclamation(lexer, source)
+		else => unknownCharacter(lexer, source, byte)
+	}
+}
+
+function dots = (lexer: Lexer, source: Bytes): TokenKind mutates lexer.offset => {
+	let second = peek(lexer, source, 1)
+	-- partial update, ex: `settings .= { port = 8080 }`
+	if second == equal { return advance(lexer, 2, TokenKind.DotEqual) }
+	if second != dot { return advance(lexer, 1, TokenKind.Dot) }
+	when peek(lexer, source, 2) is {
+		dot => advance(lexer, 3, TokenKind.TripleDot)
+		equal => advance(lexer, 3, TokenKind.DoubleDotEqual)
+		else => advance(lexer, 2, TokenKind.DoubleDot)
+	}
+}
+
+function minus = (
+	lexer: Lexer
+	source: Bytes
+	previousKind: TokenKind
+): TokenKind mutates lexer => when peek(lexer, source, 1) is {
+	dash => if peek(lexer, source, 2) == dash {
+		blockComment(lexer, source)
+	} else {
+		inlineComment(lexer, source)
+	}
+	greaterThan => advance(lexer, 2, TokenKind.Arrow)
+	equal => advance(lexer, 2, TokenKind.MinusEqual)
+	-- a minus sign written before a literal is part of the constant, unless it follows an operand:
+	-- `-1`, `[-1]` and `x = -1` hold a constant, `x-1` and `x - 1` are subtractions
+	48..=57 => if previousKind.endsOperand() {
+		advance(lexer, 1, TokenKind.Minus)
+	} else {
+		lexer.offset += 1
+		negative(number(lexer, source))
+	}
+	else => advance(lexer, 1, TokenKind.Minus)
+}
+
+function negative = (kind: TokenKind): TokenKind => when kind is {
+	TokenKind.Integer => TokenKind.NegativeInteger
+	TokenKind.BinaryInteger => TokenKind.NegativeBinaryInteger
+	TokenKind.OctalInteger => TokenKind.NegativeOctalInteger
+	TokenKind.HexadecimalInteger => TokenKind.NegativeHexadecimalInteger
+	TokenKind.BigInteger => TokenKind.NegativeBigInteger
+	else => kind
+}
+
+function exclamation = (lexer: Lexer, source: Bytes): TokenKind mutates lexer => {
+	if peek(lexer, source, 1) == equal { return advance(lexer, 2, TokenKind.NotEqual) }
+	let start = lexer.offset
+	lexer.offset += 1
+	report(
+		lexer
+		"`!` is not an operator: use `not` to negate a boolean, or `!=` for inequality"
+		start
+		lexer.offset
+		"E-LEX-4"
+	)
+	TokenKind.Invalid
+}
+
+-- `<` followed by a space, a tab or a new line is a comparison, any other `<` opens a generic list,
+-- like `Array<Integer>`.
+function lessThanSign = (lexer: Lexer, source: Bytes): TokenKind mutates lexer => when peek(
+	lexer
+	source
+	1
+) is {
+	equal => advance(lexer, 2, TokenKind.LessThanOrEqual)
+	-1 | space | tab | carriageReturn | newLine => advance(lexer, 1, TokenKind.LessThan)
+	else => open(lexer, Bracket.generic, TokenKind.GenericOpen)
+}
+
+-- `>` closes the innermost bracket when it is a generic list.
+function greaterThanSign = (lexer: Lexer, source: Bytes): TokenKind mutates lexer => {
+	if lexer.brackets.get(-1) != Bracket.generic {
+		return either(lexer, source, equal, TokenKind.GreaterThanOrEqual, TokenKind.GreaterThan)
+	}
+	lexer.brackets.pop()
+	if peek(lexer, source, 1) == equal {
+		-- `>=` is a comparison, which a generic list only holds in parentheses: `Box<T>= 1` was meant
+		-- as `Box<T> = 1`, and is read that way to recover
+		report(
+			lexer
+			"`>=` is a comparison, so it doesn't close this generic list: write `> =` with a space, like `Box<T> = value`. A comparison inside a generic list goes in parentheses, like `Storage<(size >= 256)>`"
+			lexer.offset
+			lexer.offset + 2
+		)
+	}
+	advance(lexer, 1, TokenKind.GenericClose)
+}
+
+function skipWord = (lexer: Lexer, source: Bytes) mutates lexer.offset => {
+	while lexer.offset < lexer.end and isWordByte(byteAt(source, lexer.offset)) {
+		lexer.offset += 1
+	}
+}
+
+-- A keyword or a name: ASCII letters, digits and underscores.
+function word = (
+	lexer: Lexer
+	source: Bytes
+	words: Words
+	start: Integer
+): TokenKind mutates lexer, words => {
+	skipWord(lexer, source)
+	lexer.word = words.find(source, start, lexer.offset)
+	words.kind(lexer.word)
+}
+
+-- Compile-time names, like `@foo`, `@type(x)` or `@import(source)`.
+function compileTimeName = (
+	lexer: Lexer
+	source: Bytes
+	words: Words
+): TokenKind mutates lexer, words => {
+	let start = lexer.offset
+	lexer.offset += 1
+	let kind = word(lexer, source, words, start)
+	if lexer.offset > start + 1 { return kind }
+	report(
+		lexer
+		"Expected a name after `@`, like `@readFile(path)`. Compile-time values are declared with `static name = value`"
+		start
+		lexer.offset
+	)
+	TokenKind.Invalid
+}
+
+-- Private names, like `#bag`.
+function privateName = (
+	lexer: Lexer
+	source: Bytes
+	words: Words
+): TokenKind mutates lexer, words => {
+	let start = lexer.offset
+	lexer.offset += 1
+	let kind = word(lexer, source, words, start)
+	if lexer.offset > start + 1 { return kind }
+	report(
+		lexer
+		"Expected a name after `#`, like `#count`. Comments start with `--`"
+		start
+		lexer.offset
+	)
+	TokenKind.Invalid
+}
+
+-- A character beyond ASCII, or an ASCII character that is not valid Fa.
+function unknownCharacter = (lexer: Lexer, source: Bytes, byte: Byte): TokenKind mutates lexer => {
+	let start = lexer.offset
+	lexer.offset += 1
+	while peek(lexer, source, 0) >= firstBeyondAscii { lexer.offset += 1 }
+	let end = lexer.offset
+	if byte >= firstBeyondAscii {
+		report(
+			lexer
+			"Names can only use ASCII letters, digits and `_`: other characters are only allowed in strings and comments"
+			start
+			end
+			"E-LEX-2"
+		)
+		return TokenKind.Invalid
+	}
+	when byte is {
+		ampersand | caret | tilde =>
+			report(
+				lexer
+				"`{String.fromUtf8Lossy(Bytes.from([byte]))}` is not an operator: use `and`, `or`, `not` for booleans, and the methods of integers for bitwise operations"
+				start
+				end
+			)
+		semicolon =>
+			report(lexer, "Statements are separated by new lines, not `;`", start, end, "E-LEX-1")
+		apostrophe | backtick =>
+			report(
+				lexer
+				"Strings are written between double quotes, like \"text\""
+				start
+				end
+				"E-STR-13"
+			)
+		else => report(lexer, "Unexpected character {quoted(byte)}", start, end)
+	}
+	TokenKind.Invalid
+}
+
+-- An ASCII character that no token starts with, between quotes and escaped when it isn't visible.
+function quoted = (byte: Byte): String => when byte is {
+	0 => "'\\0'"
+	backslash => "'\\\\'"
+	0..=31 | 127 => "'\\u{{{hexadecimal(byte)}}}'"
+	else => "'{String.fromUtf8Lossy(Bytes.from([byte]))}'"
+}
+
+function hexadecimal = (byte: Byte): String => {
+	let digits = "0123456789abcdef"
+	let low = digits.get(byte %% 16) ?? ""
+	if byte < 16 { low } else { "{digits.get(byte // 16) ?? ""}{low}" }
+}
+
+function inlineComment = (lexer: Lexer, source: Bytes): TokenKind mutates lexer.offset => {
+	while lexer.offset < lexer.end and byteAt(source, lexer.offset) != newLine { lexer.offset += 1 }
+	TokenKind.InlineComment
+}
+
+-- A block comment, from `---` to the next `---`.
+function blockComment = (lexer: Lexer, source: Bytes): TokenKind mutates lexer => {
+	let start = lexer.offset
+	lexer.offset += 3
+	while lexer.offset + 2 < lexer.end {
+		if byteAt(source, lexer.offset) == dash
+			and byteAt(source, lexer.offset + 1) == dash
+			and byteAt(source, lexer.offset + 2) == dash {
+			lexer.offset += 3
+			return TokenKind.BlockComment
+		}
+		lexer.offset += 1
+	}
+	lexer.offset = lexer.end
+	report(
+		lexer
+		"This block comment is never closed: end it with `---`"
+		start
+		start + 3
+		"E-LEX-6"
+	)
+	TokenKind.BlockComment
+}
+
+-- Reads a number literal. The digits are checked by the parser, which computes the value.
+function number = (lexer: Lexer, source: Bytes): TokenKind mutates lexer => {
+	let start = lexer.offset
+	mutable kind = numberKind(lexer, source)
+	if kind != TokenKind.Number and peek(lexer, source, 0) == 110 {
+		lexer.offset += 1
+		kind = TokenKind.BigInteger
+	}
+
+	-- a number directly followed by letters, like `12px` or `0b102`
+	if not isWordByte(peek(lexer, source, 0)) { return kind }
+	skipWord(lexer, source)
+	let text = textBetween(source, start, lexer.offset)
+	-- `12.5n`: `n` on a float (E-NUM-4); `0XFF`, `1E6`, `0b2`: E-NUM-3
+	let code = if kind == TokenKind.Number and text.endsWith("n") { "E-NUM-4" } else { "E-NUM-3" }
+	report(
+		lexer
+		"`{text}` is not a valid number: a number literal can't be followed by letters or digits of another base"
+		start
+		lexer.offset
+		code
+	)
+	TokenKind.Invalid
+}
+
+function numberKind = (lexer: Lexer, source: Bytes): TokenKind mutates lexer.offset => {
+	if byteAt(source, lexer.offset) != 48 { return decimalNumber(lexer, source) }
+	let (kind, base) = when peek(lexer, source, 1) is {
+		98 => (TokenKind.BinaryInteger, 2)
+		111 => (TokenKind.OctalInteger, 8)
+		120 => (TokenKind.HexadecimalInteger, 16)
+		else => return decimalNumber(lexer, source)
+	}
+	lexer.offset += 2
+	loop {
+		let byte = peek(lexer, source, 0)
+		if byte != underscore and (digitValue(byte) ?? 16) >= base { return kind }
+		lexer.offset += 1
+	}
+}
+
+-- Reads a decimal number, with optional `_` separators, decimals and exponent.
+function decimalNumber = (lexer: Lexer, source: Bytes): TokenKind mutates lexer.offset => {
+	mutable kind: TokenKind = TokenKind.Integer
+	skipDigits(lexer, source)
+
+	-- decimals: a `.` followed by a digit (`1..5` is a range, `1.max(2)` a method call)
+	if peek(lexer, source, 0) == dot and isDigit(peek(lexer, source, 1)) {
+		kind = TokenKind.Number
+		lexer.offset += 1
+		skipDigits(lexer, source)
+	}
+
+	-- exponent: `e`, an optional sign, then digits
+	if peek(lexer, source, 0) == 101 {
+		let sign = peek(lexer, source, 1)
+		let digitsAt = if sign == plus or sign == dash { 2 } else { 1 }
+		if isDigit(peek(lexer, source, digitsAt)) {
+			kind = TokenKind.Number
+			lexer.offset += digitsAt
+			skipDigits(lexer, source)
+		}
+	}
+	kind
+}
+
+function skipDigits = (lexer: Lexer, source: Bytes) mutates lexer.offset => {
+	loop {
+		let byte = peek(lexer, source, 0)
+		if not isDigit(byte) and byte != underscore { return }
+		lexer.offset += 1
+	}
+}
+
+-- Reads a string literal, including the nested strings of its interpolations, like
+-- `"Name: {user.name ?? "anonymous"}"`.
+function string = (lexer: Lexer, source: Bytes): TokenKind mutates lexer => {
+	let start = lexer.offset
+	mutable frames: Array<StringFrame> = [StringFrame.Text]
+	let end = scanFrames(source, start + 1, lexer.end, frames)
+	lexer.offset = end ?? lexer.end
+	if end is none { reportUnclosedString(lexer, frames, start) }
+	TokenKind.String
+}
+
+-- `E-STR-6` at the `{` of the first interpolation that is never closed (its closing quote was read
+-- as the start of a nested string), else `E-LEX-6` at the quote.
+function reportUnclosedString = (
+	lexer: Lexer
+	frames: Array<StringFrame>
+	start: Integer
+) mutates lexer.diagnostics => {
+	for frame in frames {
+		if frame is StringFrame.Interpolation {
+			report(
+				lexer
+				"This `{{` starts an interpolation that is never closed: end it with `}}`, or write `{{{{` for a literal brace"
+				frame.open
+				frame.open + 1
+				"E-STR-6"
+			)
+			return
+		}
+	}
+	report(lexer, "This string is never closed: end it with `\"`", start, start + 1, "E-LEX-6")
+}
+
+-- Scans nested strings and interpolations until the outermost frame closes, and returns the offset
+-- after it, or `none` if it is never closed.
+function scanFrames = (
+	source: Bytes
+	start: Integer
+	end: Integer
+	frames: Array<StringFrame>
+): Integer? mutates frames => {
+	mutable index = start
+	while index < end {
+		let byte = byteAt(source, index)
+		if frames.length == 0 { return index }
+		use frame = frames[frames.length - 1]
+		if frame is StringFrame.Interpolation {
+			when byte is {
+				quote => frames.push(StringFrame.Text)
+				braceOpen => { frame.depth += 1 }
+				braceClose => if frame.depth > 0 {
+					frame.depth -= 1
+				} else {
+					frames.pop()
+					if frames.length == 0 { return index + 1 }
+				}
+				else => {}
+			}
+		} else {
+			when byte is {
+				backslash => { index += 1 }
+				quote => {
+					frames.pop()
+					if frames.length == 0 { return index + 1 }
+				}
+				braceOpen => if index + 1 < end and byteAt(source, index + 1) == braceOpen {
+					index += 1
+				} else {
+					frames.push(StringFrame.Interpolation { depth = 0, open = index })
+				}
+				else => {}
+			}
+		}
+		index += 1
+	}
+	none
+}
+
+-- Marks the parentheses that open the parameters of a function: the ones whose closing parenthesis
+-- is followed by a result annotation, an arrow, an effect or a contract clause.
+function markFunctionParentheses = (tokens: Array<Token>) mutates tokens => {
+	mutable open: Array<Integer> = []
+	for index in 0..tokens.length {
+		let kind = tokens[index].kind
+		if kind == TokenKind.ParenthesisOpen { open.push(index) }
+		if kind != TokenKind.ParenthesisClose { continue }
+		let start = open.pop()
+		if start is not none and isFollowedBySignature(tokens, index) {
+			use opening = deps.foundation.at(tokens, start)
+			opening.kind = TokenKind.ParenthesisOpenFunctionDeclaration
+		}
+	}
+}
+
+function isFollowedBySignature = (tokens: Array<Token>, close: Integer): Boolean => {
+	mutable index = close + 1
+	while 0 <= index < tokens.length {
+		when tokens[index].kind is {
+			TokenKind.Stop | TokenKind.InlineComment | TokenKind.BlockComment => { index += 1 }
+			TokenKind.Colon | TokenKind.FatArrow | TokenKind.Throws | TokenKind.Requires =>
+				return true
+			TokenKind.Mutates | TokenKind.Invalidates | TokenKind.Where | TokenKind.Ensures =>
+				return true
+			else => return false
+		}
+	}
+	false
+}
+
+-- The kind of a token, or `Empty` outside of the tokens.
+function kindAt = (tokens: Array<Token>, index: Integer): TokenKind =>
+	if 0 <= index < tokens.length { tokens[index].kind } else { TokenKind.Empty }
+
+-- Contextual keywords, like `type` or `namespace`, are only keywords when they declare something,
+-- like `type Foo = ...` or `export type = ...`. Otherwise, they are regular names.
+function resolveContextualKeywords = (tokens: Array<Token>) mutates tokens => {
+	for index in 0..tokens.length {
+		let kind = tokens[index].kind
+		if not isContextualKeyword(kind) { continue }
+		let next = kindAt(tokens, index + 1)
+		-- `type Error = Errors { … }` in a type: a name, reached as `Self.Error`
+		-- (the word alone stays the prelude's `Error`)
+		if kind == TokenKind.Type
+			and next == TokenKind.ErrorType
+			and kindAt(tokens, index + 2) == TokenKind.Equal {
+			use name = deps.foundation.at(tokens, index + 1)
+			name.kind = TokenKind.Identifier
+			continue
+		}
+		if not declares(kind, kindAt(tokens, index - 1), index == 0, next) {
+			use name = deps.foundation.at(tokens, index)
+			name.kind = TokenKind.Identifier
+		}
+	}
+}
+
+-- Whether a contextual keyword declares something, given the tokens around it.
+function declares = (
+	kind: TokenKind
+	previous: TokenKind
+	isFirst: Boolean
+	next: TokenKind
+): Boolean => {
+	-- Keep malformed declarations before reserved `copy` for the name diagnostic.
+	if isIdentifierLike(next) or next == TokenKind.Copy { return true }
+	when kind is {
+		TokenKind.Type | TokenKind.Predicate | TokenKind.Namespace => previous == TokenKind.Export
+		-- `state { a } = b` can't be written: the declaration says it better than an assignment
+		TokenKind.State | TokenKind.Derived =>
+			next == TokenKind.BracesOpen and (isFirst or previous == TokenKind.Stop)
+		else => false
+	}
+}
+
+-- `start` is only a keyword before a call or a block, like `start fetch(url)` or `start do { }`, so
+-- that it can still be used as a name, like `range.start` or `Range(start = 1)`.
+function resolveStartKeywords = (tokens: Array<Token>) mutates tokens => {
+	for index in 0..tokens.length {
+		if tokens[index].kind != TokenKind.Start { continue }
+		let previous = kindAt(tokens, index - 1)
+		let next = kindAt(tokens, index + 1)
+		let startsTask = next == TokenKind.Identifier or next == TokenKind.Do
+		if not startsTask or previous == TokenKind.Dot or previous == TokenKind.QuestionMarkDot {
+			tokens[index].kind = TokenKind.Identifier
+		}
+	}
+}
+
+function isContextualKeyword = (kind: TokenKind): Boolean => when kind is {
+	TokenKind.Type | TokenKind.Predicate | TokenKind.Namespace => true
+	TokenKind.State | TokenKind.Derived => true
+	else => false
+}
+
+-- A token that can be a declared name: a name, or a contextual keyword (`start` included, which is a
+-- name after a declaration keyword, like in `state start = 0`).
+function isIdentifierLike = (kind: TokenKind): Boolean =>
+	kind == TokenKind.Identifier or kind == TokenKind.Start or isContextualKeyword(kind)

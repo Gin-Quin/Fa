@@ -1,0 +1,51 @@
+use { Context } = root.context
+use { Node, NodeId } = root.nodes
+use { parseBlock } = root.parsing.blocks
+use { parseValue } = root.parsing.expressions
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+-- Parses a `while` loop: `while <condition> { <body> }` or
+-- `while let <name> = <optional> { <body> }`.
+export function = (context: Context): NodeId mutates context => {
+	let start = context.token().start
+	context.goToNextToken()
+
+	let pattern = if context.kind() == TokenKind.Let { parseBinding(context) } else { none }
+
+	let expression = if context.kind() == TokenKind.BracesOpen {
+		context.errorAtToken("Expected a condition after `while`, like `while count > 0 {{ ... }}`")
+		context.addMissing()
+	} else {
+		parseValue(context, Priority.Lowest, root.parsing.stops.braceOpen)
+	}
+
+	let body = parseBlock(context, "while")
+	if pattern is none {
+		context.tree.nodes.push(Node.While { expression, body })
+	} else {
+		context.tree.nodes.push(Node.WhileLet { pattern, expression, body })
+	}
+	context.place(start, context.lastEnd())
+}
+
+-- `let <name> =`, from the `let`.
+function parseBinding = (context: Context): NodeId mutates context => {
+	context.goToNextToken()
+	let pattern = root.parsing.parsePattern(context)
+	if context.node(pattern) is not Node.Identifier | Node.Invalid {
+		context.errorAt(
+			pattern
+			"`while let` binds a name, not a pattern: write `while let item = stack.pop() {{ ... }}` and destructure inside the loop"
+			"E-LOOP-9"
+		)
+	}
+	if context.kind() == TokenKind.Equal {
+		context.goToNextToken()
+	} else {
+		context.errorAtToken(
+			"Expected `=` after the name, like `while let item = stack.pop() {{ ... }}`"
+		)
+	}
+	pattern
+}

@@ -1,0 +1,35 @@
+use { TokenKind } = root.tokens
+
+export namespace = {
+	-- Whether a token can start an expression.
+	function canStartExpression = (kind: TokenKind): Boolean => when kind is {
+		TokenKind.True | TokenKind.False | TokenKind.None | TokenKind.ErrorType => true
+		TokenKind.Identifier | TokenKind.Invalid | TokenKind.String => true
+		TokenKind.Return | TokenKind.Continue | TokenKind.Break | TokenKind.Start => true
+		TokenKind.Copy | TokenKind.Type | TokenKind.Predicate | TokenKind.State => true
+		TokenKind.Derived | TokenKind.Namespace | TokenKind.Minus | TokenKind.Dot => true
+		TokenKind.DoubleDot | TokenKind.DoubleDotEqual | TokenKind.TripleDot => true
+		TokenKind.If | TokenKind.For | TokenKind.While | TokenKind.Loop | TokenKind.Do => true
+		TokenKind.Watch | TokenKind.When | TokenKind.Export | TokenKind.Use => true
+		TokenKind.Reuse | TokenKind.Async | TokenKind.Await | TokenKind.Try => true
+		TokenKind.Throw | TokenKind.Provide | TokenKind.Assert | TokenKind.Not => true
+		TokenKind.Let | TokenKind.Function | TokenKind.Mutable | TokenKind.Static => true
+		TokenKind.AtFor | TokenKind.AtIf | TokenKind.AtTest | TokenKind.In => true
+		else => kind.isOpening() or kind.isNumber()
+	}
+
+	-- Whether a token can start the end bound of a range, like `b` in `a..b`.
+	function canStartRangeBound = (kind: TokenKind): Boolean => when kind is {
+		TokenKind.Identifier | TokenKind.String | TokenKind.Minus => true
+		else => kind.isNumber() or kind.isParenthesisOpen()
+	}
+
+	-- Whether a token starts a destructuring pattern.
+	function canStartPattern = (kind: TokenKind): Boolean =>
+		kind == TokenKind.BracesOpen or kind == TokenKind.BracketsOpen or kind.isParenthesisOpen()
+
+	-- Whether a token after a declared name opens its generic parameters: `<` (with or without a
+	-- space after it), or `(`.
+	function canStartGenericParameters = (kind: TokenKind): Boolean =>
+		kind == TokenKind.GenericOpen or kind == TokenKind.LessThan or kind.isParenthesisOpen()
+}

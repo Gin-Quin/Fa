@@ -1,0 +1,253 @@
+use { byteAt, isUppercase } = root.characters
+use { Context } = root.context
+use { comparisonSymbol, Node, NodeId } = root.nodes
+use { parseGenericList } = genericLists
+use { ExpressionRole, parseExpression } = root.parsing.expressions
+use { Stops } = root.parsing.stops
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+-- Generic lists, written between `<` and `>`: the arguments of a generic application, like
+-- `Map<String, Array<Integer>>`, and the generic parameters of a declaration, like
+-- `type Pair<Left, Right> = …`. The tokenizer tells them apart from the comparisons (see
+-- `Lexer.brackets`): a `<` not followed by a space is `GenericOpen`, and the `>` that closes it is
+-- `GenericClose`.
+export namespace = {
+	-- Parses a generic list from its `<` to its `>`, and returns the items with the end of the `>`.
+	-- `closing` is `GenericClose`, or `GreaterThan` for a list whose `<` is followed by a space, like
+	-- `Array< Integer>` (reported by the caller, and parsed as a list to recover). Items are
+	-- separated by commas: a line break never separates two items, it ends a list left open (only the
+	-- list read to recover takes its items line by line). A list that is never closed is reported
+	-- where it opens: it is often a comparison written without a space after `<`, which the message
+	-- spells with `target`, the expression before the `<` of an application. The items stop at
+	-- `stopAt`: a comma and `closing`, or what follows a list left open.
+	function parseGenericList = (
+		context: Context
+		closing: TokenKind
+		target: NodeId?
+		stopAt: Stops
+		parseItem: (context: Context) => NodeId mutates context
+	): Tuple<Array<NodeId>, UInt32> mutates context => {
+		let open = context.token()
+		context.goToNextToken()
+		let recovers = closing != TokenKind.GenericClose
+		mutable items: Array<NodeId> = []
+
+		loop {
+			while context.kind() == TokenKind.Comma
+				or (recovers and context.kind() == TokenKind.Stop) {
+				context.goToNextToken()
+			}
+
+			let kind = context.kind()
+			if kind == closing {
+				context.goToNextToken()
+				let end = context.lastEnd()
+				if items.length == 0 {
+					context.error("A generic list can't be empty: remove the `<>`", open.start, end)
+				}
+				return (items, end)
+			}
+			if endsItem(kind, stopAt) {
+				context.error(unclosedMessage(context, target, items), open.start, open.end)
+				return (items, context.lastEnd())
+			}
+
+			let before = context.stream.position
+			let item = parseItem(context)
+			if not recovers { checkComparison(context, item) }
+			items.push(item)
+
+			let next = context.kind()
+			if next != TokenKind.Comma and not endsItem(next, stopAt) {
+				context.errorAtToken(
+					"Expected `,` or `>`, found {context.describeToken()}: separate the items of a generic list with commas"
+				)
+				context.skipUntil(stopAt)
+			}
+			let last = context.kind()
+			if context.stream.position == before
+				and last != TokenKind.Comma
+				and not endsItem(last, stopAt) { context.goToNextToken() }
+		}
+	}
+
+	-- Parses the arguments of the generic application of `target`, from `<` to `>`: types and
+	-- compile-time values, positional or named, like `<String, Integer>` or `<size = 10>`. Before a
+	-- block, like in `if count<limit { … }`, a list left open leaves the block out: `stopAt` ends its
+	-- items.
+	function parseGenericArguments = (
+		context: Context
+		closing: TokenKind
+		target: NodeId
+		stopAt: Stops
+	): Tuple<Array<NodeId>, UInt32> mutates context => {
+		if stopAt.includes(TokenKind.BracesOpen) and not isClosed(context, closing) {
+			return parseTypes(context, closing, target, stopAt)
+		}
+		if closing == TokenKind.GenericClose {
+			return parseTypes(context, closing, target, root.parsing.stops.genericItem)
+		}
+		parseTypes(context, closing, target, root.parsing.stops.spacedGenericItem)
+	}
+
+	-- Whether the `<` at the current token, followed by a space, was meant to open a generic list,
+	-- like `Array< Integer>`: it touches a capitalized name (types are capitalized), and a `>`
+	-- follows on the same line, in the same brackets. A comparison like `a < b` has spaces on both
+	-- sides.
+	function isSpacedGenericOpen = (context: Context, left: NodeId): Boolean => {
+		let token = context.token()
+		if token.kind != TokenKind.LessThan or context.span(left).end != token.start {
+			return false
+		}
+		use node = context.node(left)
+		let name = when node is {
+			Node.Identifier => left
+			Node.Access as { operands } => operands.get(-1) ?? left
+			else => return false
+		}
+		use identifier = context.node(name)
+		identifier is Node.Identifier
+			and identifier.name.start < identifier.name.end
+			and isUppercase(byteAt(context.tree.source, identifier.name.start))
+			and isClosed(context, TokenKind.GreaterThan)
+	}
+
+	-- The list written between the bracket at the current token and the bracket that closes it, like
+	-- `Left, Right` in `(Left, Right)`, for a message that tells where to write it. `Item` when the
+	-- list is empty, never closed or on several lines.
+	function writtenGenericList = (context: Context): String => {
+		let open = context.token()
+		mutable depth = 0
+		mutable position = context.stream.position + 1
+		loop {
+			let token = context.tokenAt(position)
+			if token.kind == TokenKind.End { return "Item" }
+			if token.kind.isOpening() { depth += 1 }
+			if token.kind.isClosing() {
+				if depth == 0 {
+					let list = context.text(open.end, token.start).trim()
+					return if list == "" or list.includes("\n") { "Item" } else { list }
+				}
+				depth -= 1
+			}
+			position += 1
+		}
+	}
+
+	-- Reports a `<` followed by a space where a generic list is expected, like `Array< Integer>`.
+	function reportSpacedGenericOpen = (context: Context) mutates context.tree => {
+		context.errorAtToken(
+			"Remove the space after `<`: a generic list starts with `<` directly followed by its first item, like `Array<Integer>` (a `<` followed by a space is a comparison)"
+		)
+	}
+}
+
+-- What ends the item of a generic list, except the comma.
+function endsItem = (kind: TokenKind, stopAt: Stops): Boolean =>
+	kind == TokenKind.Stop or kind == TokenKind.End or kind.isClosing() or stopAt.includes(kind)
+
+function parseTypes = (
+	context: Context
+	closing: TokenKind
+	target: NodeId
+	stopAt: Stops
+): Tuple<Array<NodeId>, UInt32> mutates context =>
+	parseGenericList(
+		context
+		closing
+		target
+		stopAt
+		(context) => parseExpression(context, Priority.Comma, ExpressionRole.typeExpression, stopAt)
+	)
+
+-- Reports a comparison written without parentheses inside a generic list: `Storage<size < 256>`
+-- reads, but a comparison holding `>` can't.
+function checkComparison = (context: Context, item: NodeId) mutates context.tree => {
+	use node = context.node(item)
+	when node is {
+		Node.Comparison as { operators } => {
+			let first = operators.get(0)
+			let symbol = if first is none { "<" } else { comparisonSymbol(first) }
+			context.errorAt(
+				item
+				"A comparison inside a generic list goes in parentheses, like `Storage<(size {symbol} 256)>`"
+			)
+		}
+		Node.Refinement as { condition } => {
+			if holdsComparison(context, condition) {
+				context.errorAt(
+					item
+					"A comparison inside a generic list goes in parentheses, like `Array<(Integer where self > 0)>`"
+				)
+			}
+		}
+		-- `<count: Integer where self > 0>`, a parameter of a declaration
+		Node.Assignment as { typeExpression } => {
+			let declared = typeExpression
+			if declared is not none { checkComparison(context, declared) }
+		}
+		else => {}
+	}
+}
+
+-- Whether the condition of a type holds a comparison out of parentheses. The list ends at the first
+-- `>`, so `Array<Integer where self > 0>` leaves `self` alone.
+function holdsComparison = (context: Context, condition: NodeId): Boolean => {
+	use node = context.node(condition)
+	when node is {
+		Node.Comparison | Node.Identifier => true
+		Node.And | Node.Or as { operands } =>
+			operands.some((operand) => holdsComparison(context, operand))
+		Node.Not as { right } => holdsComparison(context, right)
+		else => false
+	}
+}
+
+static maximumOperandLength = 40
+
+-- The message of a generic list that is never closed. After an expression, like in
+-- `if count<limit { … }`, it gives the comparison to write: `count < limit`.
+function unclosedMessage = (context: Context, target: NodeId?, items: Array<NodeId>): String => {
+	let first = items.get(0)
+	if target is not none and first is not none {
+		let span = context.span(target)
+		-- the operand only, not the block that follows it, like in `if count<limit { … }`
+		let operand = firstWord(context.textOf(first))
+		if operand != "" and span.end - span.start <= maximumOperandLength {
+			let text = context.textOf(target)
+			return "`<{operand}` opens a generic list that is never closed: close it with `>`, or put a space after `<` for a comparison: write `{text} < {operand}`"
+		}
+	}
+	"This `<` opens a generic list that is never closed: close it with `>`, or put a space after `<` for a comparison, like `a < b`"
+}
+
+-- A text up to its first space or `{`.
+function firstWord = (text: String): String => {
+	mutable word = ""
+	for character in text {
+		if character == "{{" or character.trim() == "" { return word }
+		word += character
+	}
+	word
+}
+
+-- Whether `closing` follows the `<` at the current token on the same line, in the same brackets.
+function isClosed = (context: Context, closing: TokenKind): Boolean => {
+	mutable depth = 0
+	mutable position = context.stream.position + 1
+	loop {
+		let kind = context.tokenAt(position).kind
+		if kind == TokenKind.End { return false }
+		if depth == 0 {
+			if kind == closing { return true }
+			if kind == TokenKind.Stop or kind.isClosing() { return false }
+		}
+		if kind.isOpening() {
+			depth += 1
+		} else if kind.isClosing() {
+			depth -= 1
+		}
+		position += 1
+	}
+}

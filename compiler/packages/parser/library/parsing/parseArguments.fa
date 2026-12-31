@@ -1,0 +1,15 @@
+use { Context } = root.context
+use { NodeId } = root.nodes
+use { parseValue } = root.parsing.expressions
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+-- Parses the arguments of a call, from `(` to `)`.
+export function = (context: Context): Array<NodeId> mutates context => {
+	let (arguments, _end) = root.parsing.parseDelimited(
+		context
+		TokenKind.ParenthesisClose
+		(context) => parseValue(context, Priority.Comma, root.parsing.stops.argument)
+	)
+	arguments
+}

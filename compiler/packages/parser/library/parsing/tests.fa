@@ -1,0 +1,51 @@
+use { Context } = root.context
+use { Node, NodeId, TestModifier } = root.nodes
+use { TokenKind } = root.tokens
+
+export namespace = {
+	-- Whether the name at the current token starts a test declaration: `test "name" { }`,
+	-- `test skip "name" { }` or `test only "name" { }`.
+	function isTestDeclaration = (context: Context): Boolean => {
+		let next = context.nextToken()
+		if next.kind == TokenKind.String { return context.slice() == "test" }
+		if next.kind != TokenKind.Identifier
+			or context.tokenAt(context.stream.position + 2).kind != TokenKind.String {
+			return false
+		}
+		let word = context.tokenText(next)
+		(word == "skip" or word == "only") and context.slice() == "test"
+	}
+
+	-- Parses a test declaration: `test [skip | only] "name" { body }` or `@test "name" { body }`.
+	function parseTest = (context: Context, isCompileTime: Boolean): NodeId mutates context => {
+		let start = context.token().start
+		context.goToNextToken() -- skip `test` or `@test`
+
+		mutable modifier: TestModifier? = none
+		if context.kind() == TokenKind.Identifier {
+			let word = context.slice()
+			if word == "skip" {
+				modifier = TestModifier.skip
+			} else if word == "only" {
+				modifier = TestModifier.only
+			} else {
+				context.errorAtToken(
+					"Unknown test modifier `{word}`: write `test skip \"...\"` or `test only \"...\"`"
+				)
+			}
+			context.goToNextToken()
+		}
+
+		let name = if context.kind() == TokenKind.String {
+			root.parsing.parseString(context)
+		} else {
+			context.errorAtToken(
+				"Expected the name of the test, like `test \"adds numbers\" {{ ... }}`"
+			)
+			context.addMissing()
+		}
+		let body = root.parsing.blocks.parseBlock(context, "test")
+		context.tree.nodes.push(Node.Test { name, modifier, body, isCompileTime })
+		context.place(start, context.lastEnd())
+	}
+}

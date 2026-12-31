@@ -1,0 +1,97 @@
+use { Context } = root.context
+use { Name, Node, NodeId } = root.nodes
+use { parseBlock } = root.parsing.blocks
+use { parseValue } = root.parsing.expressions
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+-- Parses a `for` loop: `for [parallel[(options)]] [<pattern>[, <index>] in] <iterable> { <body> }`.
+export function = (context: Context, isCompileTime: Boolean): NodeId mutates context => {
+	let start = context.token().start
+	let keyword = if isCompileTime { "@for" } else { "for" }
+	context.goToNextToken()
+
+	let parallelArguments = parseParallelModifier(context)
+	mutable pattern: NodeId? = none
+	mutable index: Name? = none
+	if hasBinding(context) {
+		pattern = root.parsing.parsePattern(context)
+		if context.kind() == TokenKind.Comma {
+			context.goToNextToken()
+			if context.kind() == TokenKind.Identifier {
+				index = context.name()
+				context.goToNextToken()
+			} else {
+				context.errorExpectedName(
+					"Expected the name of the index after `,`, like `{keyword} item, index in items`"
+				)
+			}
+		}
+
+		if context.kind() != TokenKind.In {
+			context.errorAtToken(
+				"Expected `in` after the values of the loop, like `{keyword} item in items`, found {context.describeToken()}"
+			)
+			context.skipUntil(root.parsing.stops.forValues)
+		}
+		if context.kind() == TokenKind.In { context.goToNextToken() }
+	}
+
+	let iterable = if context.kind() == TokenKind.BracesOpen {
+		context.errorAtToken(
+			"Expected what to iterate after `{keyword}`, like `{keyword} item in items {{ ... }}`"
+		)
+		context.addMissing()
+	} else {
+		parseValue(context, Priority.Lowest, root.parsing.stops.braceOpen)
+	}
+	let body = parseBlock(context, keyword)
+	context.tree.nodes.push(Node.For {
+		pattern
+		index
+		iterable
+		parallelArguments
+		body
+		isCompileTime
+	})
+	context.place(start, context.lastEnd())
+}
+
+-- Parses the optional `parallel` or `parallel(options)` modifier of a for loop. After a space, the
+-- parenthesis opens the pattern of the item.
+function parseParallelModifier = (context: Context): Array<NodeId>? mutates context => {
+	if context.kind() != TokenKind.Parallel { return none }
+	let end = context.token().end
+	context.goToNextToken()
+	if context.kind().isParenthesisOpen() and context.token().start == end {
+		root.parsing.parseArguments(context)
+	} else {
+		[]
+	}
+}
+
+-- Whether the loop declares its values, i.e. if `in` appears before the body.
+function hasBinding = (context: Context): Boolean => {
+	mutable depth = 0
+	mutable position = context.stream.position
+	mutable previous: TokenKind = TokenKind.Empty
+	loop {
+		let kind = context.tokenAt(position).kind
+		if kind == TokenKind.End { return false }
+		if depth == 0 {
+			if kind == TokenKind.In { return true }
+			if kind == TokenKind.Stop { return false }
+			-- a `{` at the start or after a comma begins a pattern, otherwise it begins the body
+			let beginsPattern = position == context.stream.position or previous == TokenKind.Comma
+			if kind == TokenKind.BracesOpen and not beginsPattern { return false }
+		}
+		if kind.isOpening() {
+			depth += 1
+		} else if kind.isClosing() {
+			if depth == 0 { return false }
+			depth -= 1
+		}
+		previous = kind
+		position += 1
+	}
+}

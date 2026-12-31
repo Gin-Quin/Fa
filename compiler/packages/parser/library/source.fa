@@ -99,6 +99,14 @@ export namespace = {
 		column: Integer
 	}
 
+	-- The text between two offsets of a source, empty when they are not in it.
+	function textBetween = (source: Bytes, start: Integer, end: Integer): String =>
+		if 0 <= start <= end and end <= source.length {
+			String.fromUtf8Lossy(source[start..end])
+		} else {
+			""
+		}
+
 	function sourceMap = (text: Bytes): SourceMap => {
 		mutable lineStarts: Array<UInt32> = [0]
 		mutable continuations: Array<UInt32> = []

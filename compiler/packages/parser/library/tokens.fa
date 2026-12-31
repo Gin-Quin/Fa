@@ -1,0 +1,321 @@
+export namespace = {
+	type Token = {
+		kind: TokenKind
+		start: UInt32
+		end: UInt32
+
+		-- The position of its text in the table of the words, 0 for a token that is not a word.
+		word: UInt32
+	}
+
+	-- The kind of a token. The order of the members encodes how the new lines around it are handled
+	-- (see the sections below).
+	type TokenKind = Enum {
+		Empty
+		Stop
+		End
+
+		InlineComment
+		BlockComment
+
+		-- Primitive tokens: the new lines around them count.
+
+		Integer
+		NegativeInteger
+		BinaryInteger
+		NegativeBinaryInteger
+		OctalInteger
+		NegativeOctalInteger
+		HexadecimalInteger
+		NegativeHexadecimalInteger
+		BigInteger
+		NegativeBigInteger
+		Number
+		True
+		False
+		String
+		None
+		ErrorType
+		Identifier
+		-- a character or a sequence that is not valid Fa, reported by the tokenizer
+		Invalid
+
+		Return
+		Continue
+		Break
+		-- contextual keyword (see `resolveStartKeywords`), so it keeps the following newline
+		Start
+		-- contextual keywords (see `resolveContextualKeywords`), so they keep the following newline
+		Type
+		Predicate
+		State
+		Derived
+		Namespace
+
+		Minus
+		DoubleDot
+		DoubleDotEqual
+		TripleDot
+
+		QuestionMark
+		Percent
+
+		-- Closing tokens: the new lines before them are skipped.
+
+		ParenthesisClose
+		BracesClose
+		BracketsClose
+		-- the `>` that closes a generic list (see `GenericOpen`)
+		GenericClose
+
+		-- Opening tokens: the new lines after them are skipped.
+
+		If
+		Else
+		For
+		Parallel
+		While
+		Loop
+		Do
+		Watch
+		When
+		Export
+		Use
+		Reuse
+		Async
+		Await
+		Copy
+		Try
+		Throw
+		Provide
+		Assert
+		Not
+		Let
+		Function
+		Mutable
+		Static
+		Readonly
+		AtFor
+		AtIf
+		AtElse
+		AtTest
+
+		Colon
+		Comma
+
+		ParenthesisOpen
+		ParenthesisOpenFunctionDeclaration
+		BracesOpen
+		BracketsOpen
+		-- a `<` that is not followed by a space: it opens a generic list, like `Array<Integer>`
+		-- (a `<` followed by a space, a tab or a new line is the comparison `LessThan`)
+		GenericOpen
+
+		-- Chainable tokens: the new lines before and after them are skipped.
+
+		Plus
+		Star
+		DoubleStar
+		Slash
+		DoubleSlash
+		DoublePercent
+		DoubleQuestionMark
+		Equal
+		PlusEqual
+		MinusEqual
+		StarEqual
+		DoubleStarEqual
+		SlashEqual
+		DoubleSlashEqual
+		DoublePercentEqual
+		DotEqual
+		DoubleEqual
+		NotEqual
+		LessThan
+		LessThanOrEqual
+		GreaterThan
+		GreaterThanOrEqual
+		FatArrow
+		Union
+		And
+		Or
+		Is
+		In
+		As
+		Then
+		With
+		Throws
+		Requires
+		Mutates
+		Invalidates
+		Where
+		Ensures
+		Catch
+		Arrow
+		Dot
+		QuestionMarkDot
+
+		-- A closing bracket: `)`, `}`, `]` or the `>` of a generic list.
+		function isClosing = (self): Boolean =>
+			Integer(self) >= Integer(Self.ParenthesisClose) and Integer(self) < Integer(Self.If)
+
+		-- A token after which new lines are ignored.
+		function skipsNewLinesAfter = (self): Boolean => Integer(self) >= Integer(Self.If)
+
+		-- A token before which new lines are ignored: the line continues the previous one.
+		function skipsNewLinesBefore = (self): Boolean =>
+			Integer(self) >= Integer(Self.Plus) or self.isClosing()
+
+		-- A literal or a name, i.e. a token that ends an operand: a `-` after it is a subtraction.
+		function endsOperand = (self): Boolean => when self is {
+			Self.True | Self.False | Self.String | Self.None | Self.ErrorType | Self.Identifier =>
+				true
+			Self.Type | Self.Predicate | Self.State | Self.Derived | Self.Namespace | Self.Start =>
+				true
+			Self.ParenthesisClose | Self.BracesClose | Self.BracketsClose | Self.GenericClose =>
+				true
+			Self.QuestionMark | Self.Percent => true
+			else => self.isNumber()
+		}
+
+		function isNumber = (self): Boolean =>
+			self.isInteger()
+				or self == Self.BigInteger
+				or self == Self.NegativeBigInteger
+				or self == Self.Number
+
+		-- An integer literal in any base, except a `BigInt`.
+		function isInteger = (self): Boolean => when self is {
+			Self.Integer | Self.BinaryInteger | Self.OctalInteger | Self.HexadecimalInteger => true
+			Self.NegativeInteger | Self.NegativeBinaryInteger => true
+			Self.NegativeOctalInteger | Self.NegativeHexadecimalInteger => true
+			else => false
+		}
+
+		-- `(`, whether or not the tokenizer marked it as the start of the parameters of a function.
+		function isParenthesisOpen = (self): Boolean =>
+			self == Self.ParenthesisOpen or self == Self.ParenthesisOpenFunctionDeclaration
+
+		-- An opening bracket: `(`, `{`, `[` or the `<` of a generic list.
+		function isOpening = (self): Boolean => when self is {
+			Self.ParenthesisOpen | Self.ParenthesisOpenFunctionDeclaration => true
+			Self.BracesOpen | Self.BracketsOpen | Self.GenericOpen => true
+			else => false
+		}
+
+		-- How the token is written, for diagnostics.
+		function describe = (self): String => when self is {
+			Self.Empty => "nothing"
+			Self.Stop => "a new line"
+			Self.End => "the end of the file"
+			Self.InlineComment | Self.BlockComment => "a comment"
+			Self.Integer | Self.BinaryInteger | Self.OctalInteger | Self.HexadecimalInteger =>
+				"a number"
+			Self.NegativeInteger | Self.NegativeBinaryInteger => "a number"
+			Self.NegativeOctalInteger | Self.NegativeHexadecimalInteger => "a number"
+			Self.BigInteger | Self.NegativeBigInteger | Self.Number => "a number"
+			Self.True => "`true`"
+			Self.False => "`false`"
+			Self.String => "a string"
+			Self.None => "`none`"
+			Self.ErrorType => "`Error`"
+			Self.Identifier => "a name"
+			Self.Invalid => "an invalid character"
+			Self.Return => "`return`"
+			Self.Continue => "`continue`"
+			Self.Break => "`break`"
+			Self.Start => "`start`"
+			Self.Copy => "`copy`"
+			Self.Type => "`type`"
+			Self.Predicate => "`predicate`"
+			Self.Where => "`where`"
+			Self.Ensures => "`ensures`"
+			Self.State => "`state`"
+			Self.Derived => "`derived`"
+			Self.Namespace => "`namespace`"
+			Self.Minus => "`-`"
+			Self.DoubleDot => "`..`"
+			Self.DoubleDotEqual => "`..=`"
+			Self.TripleDot => "`...`"
+			Self.QuestionMark => "`?`"
+			Self.Percent => "`%`"
+			Self.ParenthesisClose => "`)`"
+			Self.BracesClose => "`}}`"
+			Self.BracketsClose => "`]`"
+			Self.GenericClose => "`>`"
+			Self.If => "`if`"
+			Self.Else => "`else`"
+			Self.For => "`for`"
+			Self.Parallel => "`parallel`"
+			Self.While => "`while`"
+			Self.Loop => "`loop`"
+			Self.Do => "`do`"
+			Self.Watch => "`watch`"
+			Self.When => "`when`"
+			Self.Export => "`export`"
+			Self.Use => "`use`"
+			Self.Reuse => "`reuse`"
+			Self.Async => "`async`"
+			Self.Await => "`await`"
+			Self.Try => "`try`"
+			Self.Throw => "`throw`"
+			Self.Provide => "`provide`"
+			Self.Assert => "`assert`"
+			Self.Not => "`not`"
+			Self.Let => "`let`"
+			Self.Function => "`function`"
+			Self.Mutable => "`mutable`"
+			Self.Static => "`static`"
+			Self.Readonly => "`readonly`"
+			Self.AtFor => "`@for`"
+			Self.AtIf => "`@if`"
+			Self.AtElse => "`@else`"
+			Self.AtTest => "`@test`"
+			Self.Colon => "`:`"
+			Self.Comma => "`,`"
+			Self.ParenthesisOpen | Self.ParenthesisOpenFunctionDeclaration => "`(`"
+			Self.BracesOpen => "`{{`"
+			Self.BracketsOpen => "`[`"
+			Self.GenericOpen => "`<`"
+			Self.Plus => "`+`"
+			Self.Star => "`*`"
+			Self.DoubleStar => "`**`"
+			Self.Slash => "`/`"
+			Self.DoubleSlash => "`//`"
+			Self.DoublePercent => "`%%`"
+			Self.DoubleQuestionMark => "`??`"
+			Self.Equal => "`=`"
+			Self.PlusEqual => "`+=`"
+			Self.MinusEqual => "`-=`"
+			Self.StarEqual => "`*=`"
+			Self.DoubleStarEqual => "`**=`"
+			Self.SlashEqual => "`/=`"
+			Self.DoubleSlashEqual => "`//=`"
+			Self.DoublePercentEqual => "`%%=`"
+			Self.DotEqual => "`.=`"
+			Self.DoubleEqual => "`==`"
+			Self.NotEqual => "`!=`"
+			Self.LessThan => "`<`"
+			Self.LessThanOrEqual => "`<=`"
+			Self.GreaterThan => "`>`"
+			Self.GreaterThanOrEqual => "`>=`"
+			Self.FatArrow => "`=>`"
+			Self.Union => "`|`"
+			Self.And => "`and`"
+			Self.Or => "`or`"
+			Self.Is => "`is`"
+			Self.In => "`in`"
+			Self.As => "`as`"
+			Self.Then => "`then`"
+			Self.With => "`with`"
+			Self.Throws => "`throws`"
+			Self.Requires => "`requires`"
+			Self.Mutates => "`mutates`"
+			Self.Invalidates => "`invalidates`"
+			Self.Catch => "`catch`"
+			Self.Arrow => "`->`"
+			Self.Dot => "`.`"
+			Self.QuestionMarkDot => "`?.`"
+		}
+	}
+}

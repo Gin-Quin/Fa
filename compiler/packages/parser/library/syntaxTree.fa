@@ -1,6 +1,6 @@
 use { Diagnostic } = root.diagnostics
 use { FunctionSignature, Node, NodeId, SignatureId } = root.nodes
-use { SourceMap, SourceSpan } = root.source
+use { SourceMap, SourceSpan, textBetween } = root.source
 
 export namespace = {
 	-- The result of parsing: the nodes, stored by position, with the span of each node in the source.
@@ -42,6 +42,18 @@ export namespace = {
 			deps.foundation.small(self.nodes.length - 1)
 		}
 
+		-- Changes where a node starts.
+		function setStart = (self, id: NodeId, start: UInt32) mutates self.spans => {
+			assert id < self.spans.length
+			self.spans[id].start = start
+		}
+
+		-- Changes where a node ends.
+		function setEnd = (self, id: NodeId, end: UInt32) mutates self.spans => {
+			assert id < self.spans.length
+			self.spans[id].end = end
+		}
+
 		-- Calls `visit` with the position of every child of a node, in source order (except for the
 		-- signature of a lambda, visited before its body).
 		function forEachChild = (self, id: NodeId, visit: (child: NodeId) => Void) => {
@@ -58,16 +70,7 @@ export namespace = {
 		-- The source text of a node.
 		function text = (self, id: NodeId): String => {
 			let span = self.span(id)
-			self.textBetween(span.start, span.end)
-		}
-
-		-- The source text between two positions.
-		function textBetween = (self, start: Integer, end: Integer): String => {
-			if 0 <= start <= end and end <= self.source.length {
-				String.fromUtf8Lossy(self.source[start..end])
-			} else {
-				""
-			}
+			textBetween(self.source, span.start, span.end)
 		}
 
 		-- A pattern or one of its alternatives, without its parentheses. Before `=>` the parser reads
@@ -116,7 +119,7 @@ export namespace = {
 				let position = self.sourceMap.position(comment.start)
 				let endLine = self.sourceMap.position(comment.end).line
 				if endLine + 1 != expectedLine or not self.startsItsLine(comment.start) { break }
-				lines.push(withoutMarkers(self.textBetween(comment.start, comment.end)))
+				lines.push(withoutMarkers(textBetween(self.source, comment.start, comment.end)))
 				expectedLine = position.line
 				index -= 1
 			}

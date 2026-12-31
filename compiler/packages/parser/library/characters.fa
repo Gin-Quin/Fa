@@ -1,0 +1,69 @@
+-- The ASCII characters of the syntax, by name.
+export namespace = {
+	static tab = 9
+	static newLine = 10
+	static carriageReturn = 13
+	static space = 32
+	static exclamationMark = 33
+	static quote = 34
+	static hash = 35
+	static percent = 37
+	static ampersand = 38
+	static apostrophe = 39
+	static parenthesisOpen = 40
+	static parenthesisClose = 41
+	static star = 42
+	static plus = 43
+	static comma = 44
+	static dash = 45
+	static dot = 46
+	static slash = 47
+	static colon = 58
+	static semicolon = 59
+	static lessThan = 60
+	static equal = 61
+	static greaterThan = 62
+	static questionMark = 63
+	static at = 64
+	static bracketOpen = 91
+	static backslash = 92
+	static bracketClose = 93
+	static caret = 94
+	static underscore = 95
+	static backtick = 96
+	static braceOpen = 123
+	static bar = 124
+	static braceClose = 125
+	static tilde = 126
+
+	-- The first byte that is no ASCII character.
+	static firstBeyondAscii = 128
+
+	-- The byte at a position that the caller knows to be valid.
+	function byteAt = (source: Bytes, index: Integer): Byte => {
+		assert 0 <= index < source.length
+		source[index]
+	}
+
+	function isDigit = (byte: Integer): Boolean => byte is in 48..=57
+
+	-- `a` to `z`.
+	function isLowercase = (byte: Integer): Boolean => byte is in 97..=122
+
+	-- `A` to `Z`.
+	function isUppercase = (byte: Integer): Boolean => byte is in 65..=90
+
+	function isLetter = (byte: Integer): Boolean => isLowercase(byte) or isUppercase(byte)
+
+	-- What a word holds: an ASCII letter, a digit or an underscore.
+	function isWordByte = (byte: Integer): Boolean =>
+		isLowercase(byte) or isUppercase(byte) or isDigit(byte) or byte == underscore
+
+	-- The value of a digit in any base up to 16, or `none` for another character.
+	function digitValue = (byte: Integer): Integer? => when byte is {
+		48..=57 => byte - 48
+		97..=102 => byte - 87
+		65..=70 => byte - 55
+		else => none
+	}
+}

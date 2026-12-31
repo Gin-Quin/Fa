@@ -1,0 +1,445 @@
+use { isUppercase } = root.characters
+use { Context } = root.context
+use { DeclarationKind, Node, NodeId } = root.nodes
+use { canStartExpression, canStartGenericParameters, canStartPattern } = root.parsing.canStart
+use { parseTypeAnnotation, VariableDeclaration } = declarations
+use { ExpressionRole, parseExpression, parseValue } = root.parsing.expressions
+use {
+	parseGenericList
+	reportSpacedGenericOpen
+	writtenGenericList
+} = root.parsing.genericLists
+use { Stops } = root.parsing.stops
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+-- Declarations: `let`, `mutable`, `use`, `static`, `state`, `derived`, `reuse`, `type`, `namespace`,
+-- their destructuring forms, and the generic parameters of types and functions.
+export namespace = {
+	type VariableDeclaration = Enum {
+		-- `let`
+		constant
+
+		-- `static`
+		compileTime
+
+		-- `mutable`
+		variable
+
+		-- `use`
+		alias
+
+		-- `mutable use`
+		movableAlias
+
+		-- `state`
+		reactive
+
+		-- `derived`
+		computed
+
+		function keyword = (self): String => when self is {
+			Self.constant => "let"
+			Self.compileTime => "static"
+			Self.variable => "mutable"
+			Self.alias => "use"
+			Self.movableAlias => "mutable use"
+			Self.reactive => "state"
+			Self.computed => "derived"
+		}
+	}
+
+	type TypeDeclaration = Enum {
+		typeName
+		namespaceName
+
+		function keyword = (self): String =>
+			if self == Self.typeName { "type" } else { "namespace" }
+	}
+
+	-- Parses `let`, `mutable`, `use`, `mutable use`, `static`, `state` and `derived` declarations,
+	-- starting at the keyword: `let name: Type = value`, or a destructuring like `let { a } = b`.
+	function parseVariableDeclaration = (
+		context: Context
+		kind: VariableDeclaration
+		stopAt: Stops
+	): NodeId mutates context => {
+		let start = context.token().start
+		let keyword = kind.keyword()
+		context.goToNextToken()
+
+		let next = context.kind()
+		if canStartPattern(next) { return parseDestructuring(context, kind, start, stopAt) }
+
+		-- `mutable type`, `let function`...: report the keyword, and parse the declaration
+		if next == TokenKind.Type
+			or next == TokenKind.Namespace
+			or next == TokenKind.Function
+			or next == TokenKind.Async {
+			let what = if next == TokenKind.Type {
+				"a type"
+			} else if next == TokenKind.Namespace {
+				"a namespace"
+			} else {
+				"a function"
+			}
+			context.error(
+				"`{keyword}` can't declare {what}: remove `{keyword}` and write {context.describeToken()} alone"
+				start
+				context.token().start
+			)
+			return parseExpression(context, Priority.Lowest, ExpressionRole.statement, stopAt)
+		}
+
+		if next != TokenKind.Identifier {
+			context.errorExpectedName(
+				"Expected a name after `{keyword}`, found {context.describeToken()}"
+			)
+			context.skipToStatementEnd()
+			return context.addInvalid(start, context.lastEnd())
+		}
+
+		let name = context.name()
+		context.goToNextToken()
+		let typeExpression = parseTypeAnnotation(context)
+		mutable expression: NodeId? = none
+		if context.kind() == TokenKind.Equal {
+			context.goToNextToken()
+			expression = parseValue(context, Priority.PrefixKeyword, stopAt)
+		}
+
+		let requiresValue = kind == VariableDeclaration.alias
+			or kind == VariableDeclaration.movableAlias
+			or kind == VariableDeclaration.compileTime
+		if expression is none and requiresValue {
+			context.errorAtToken(
+				"A `{keyword}` declaration needs a value: write `{keyword} {name.text} = ...`"
+			)
+		} else if expression is none and typeExpression is none {
+			context.errorAtToken(
+				"Expected `=` or `:` after `{keyword} {name.text}`: give it a value (`= ...`) or a type (`: Type`)"
+			)
+		}
+
+		-- `let f = (x) => …` parses: the checker reports it (E-DECL-6)
+		let last = expression ?? typeExpression
+		let end = if last is none { name.end } else { context.span(last).end }
+		when kind is {
+			VariableDeclaration.constant =>
+				context.tree.nodes.push(Node.Let { name, typeExpression, expression })
+			VariableDeclaration.variable =>
+				context.tree.nodes.push(Node.Mutable { name, typeExpression, expression })
+			VariableDeclaration.reactive =>
+				context.tree.nodes.push(Node.State { name, typeExpression, expression })
+			VariableDeclaration.computed =>
+				context.tree.nodes.push(Node.Derived { name, typeExpression, expression })
+			VariableDeclaration.compileTime => {
+				let value = expression ?? context.addMissing()
+				context.tree.nodes.push(Node.Static { name, typeExpression, expression = value })
+			}
+			VariableDeclaration.alias | VariableDeclaration.movableAlias => {
+				let value = expression ?? context.addMissing()
+				let isMutable = kind == VariableDeclaration.movableAlias
+				context.tree.nodes.push(Node.Use {
+					name
+					typeExpression
+					expression = value
+					isMutable
+				})
+			}
+		}
+		context.place(start, end)
+	}
+
+	-- Parses `reuse name = value`, which moves a `mutable use` reference.
+	function parseReuse = (context: Context, stopAt: Stops): NodeId mutates context => {
+		let start = context.token().start
+		context.goToNextToken()
+
+		if context.kind() != TokenKind.Identifier {
+			context.errorExpectedName(
+				"Expected the name of a `mutable use` reference after `reuse`, like `reuse best = player`"
+			)
+			context.skipToStatementEnd()
+			return context.addInvalid(start, context.lastEnd())
+		}
+
+		let name = context.name()
+		context.goToNextToken()
+		let expression = if context.kind() == TokenKind.Equal {
+			context.goToNextToken()
+			parseValue(context, Priority.PrefixKeyword, stopAt)
+		} else {
+			context.errorAtToken(
+				"Expected `=` after `reuse {name.text}`, like `reuse {name.text} = other`"
+			)
+			context.addMissing()
+		}
+		context.tree.nodes.push(Node.Reuse { name, expression })
+		context.place(start, context.span(expression).end)
+	}
+
+	-- Parses `type Name<Parameters> = expression` or `namespace name = expression`.
+	function parseTypeDeclaration = (
+		context: Context
+		kind: TypeDeclaration
+		stopAt: Stops
+	): NodeId mutates context => {
+		let start = context.token().start
+		let keyword = kind.keyword()
+		context.goToNextToken()
+
+		if context.kind() != TokenKind.Identifier {
+			context.errorExpectedName(
+				"Expected a name after `{keyword}`, found {context.describeToken()}"
+			)
+			context.skipToStatementEnd()
+			return context.addInvalid(start, context.lastEnd())
+		}
+
+		-- The tokenizer keeps the declaration keyword when a name follows.
+		let name = context.name()
+		context.goToNextToken()
+
+		let isType = kind == TypeDeclaration.typeName
+		if not isType and canStartGenericParameters(context.kind()) {
+			context.errorAtToken(
+				"A namespace has no parameters: only types and functions can be generic"
+			)
+		}
+		let (parameters, angleBrackets) = parseGenericParameters(context)
+		let expression = parseDeclarationValue(
+			context
+			"{keyword} {name.text}"
+			if isType { ExpressionRole.typeExpression } else { ExpressionRole.statement }
+			stopAt
+		)
+		if isType {
+			context.tree.nodes.push(Node.Type { name, parameters, angleBrackets, expression })
+		} else {
+			context.tree.nodes.push(Node.Namespace { name, expression })
+		}
+		context.place(start, context.span(expression).end)
+	}
+
+	-- Parses `= value` after a declared name (`declaration` is how the declaration starts, for
+	-- diagnostics). A missing `=` is reported, and the value is parsed anyway if there is one.
+	function parseDeclarationValue = (
+		context: Context
+		declaration: String
+		role: ExpressionRole
+		stopAt: Stops
+	): NodeId mutates context => {
+		if context.kind() == TokenKind.Equal {
+			context.goToNextToken()
+		} else {
+			context.errorAtToken(
+				"Expected `=` after `{declaration}`, found {context.describeToken()}"
+			)
+			if not canStartExpression(context.kind()) or stopAt.includes(context.kind()) {
+				return context.addMissing()
+			}
+		}
+		parseExpression(context, Priority.PrefixKeyword, role, stopAt)
+	}
+
+	-- Parses the generic parameters if the current token opens them: `<`, or `(` (the parenthesized
+	-- spelling of the transition). Returns them with whether they are written `<…>` (`false` without
+	-- parameters).
+	function parseGenericParameters = (
+		context: Context
+	): Tuple<Array<NodeId>, Boolean> mutates context => {
+		let open = context.token()
+		if open.kind == TokenKind.GenericOpen {
+			let (parameters, _end) = parseGenericList(
+				context
+				TokenKind.GenericClose
+				none
+				root.parsing.stops.genericItem
+				(context) => parseGenericParameter(context, root.parsing.stops.genericItem)
+			)
+			return (parameters, true)
+		}
+		if open.kind == TokenKind.LessThan {
+			-- `type Pair< Left, Right>`: reported, and read as a generic list
+			reportSpacedGenericOpen(context)
+			let (parameters, _end) = parseGenericList(
+				context
+				TokenKind.GreaterThan
+				none
+				root.parsing.stops.spacedGenericItem
+				(context) => parseGenericParameter(context, root.parsing.stops.spacedGenericItem)
+			)
+			return (parameters, true)
+		}
+		if not open.kind.isParenthesisOpen() { return ([], false) }
+
+		context.errorAtToken(
+			"Generic parameters use angle brackets: write `<{writtenGenericList(context)}>`. Run `fa migrate-generics --write <path>` to update existing code"
+			"GN031"
+		)
+		let (parameters, _end) = root.parsing.parseDelimited(
+			context
+			TokenKind.ParenthesisClose
+			(context) => parseGenericParameter(context, root.parsing.stops.parameter)
+		)
+		if parameters.length == 0 {
+			context.error(
+				"Generic parameters can't be empty: remove the `()`"
+				open.start
+				context.lastEnd()
+			)
+		}
+		(parameters, false)
+	}
+
+	-- A generic function, from its `<`: the generic parameters belong to the function value, like
+	-- `<Item>(items: Array<Item>): Item? => items.get(0)`, a method
+	-- `<Output>(self, transform: (item: Item) => Output) => …`, or a generic function type
+	-- `<T>(value: T) => T`. The parameters are stored in the signature of the `ArrowFunction`.
+	function parseGenericFunction = (
+		context: Context
+		role: ExpressionRole
+		stopAt: Stops
+	): NodeId mutates context => {
+		let start = context.token().start
+		let (generics, _end) = parseGenericList(
+			context
+			TokenKind.GenericClose
+			none
+			root.parsing.stops.genericItem
+			(context) => parseGenericParameter(context, root.parsing.stops.genericItem)
+		)
+		if not context.kind().isParenthesisOpen() {
+			context.errorAtToken(
+				"Expected the parameters of a generic function after its generic list, {genericExample}"
+			)
+			return context.addInvalid(start, context.lastEnd())
+		}
+		let expression = parseExpression(context, Priority.Assignment, role, stopAt)
+		use node = context.node(expression)
+		if node is Node.ArrowFunction {
+			use signature = context.tree.signature(node.signature)
+			signature.generics = generics
+			context.tree.setStart(expression, start)
+		} else {
+			context.errorAt(
+				expression
+				"A generic list `<…>` is followed by a function, {genericExample}"
+			)
+		}
+		expression
+	}
+
+	-- Reports the generic parameters written after the name of a function, like
+	-- `function first<Item> = …`: they belong to its value, `function first = <Item>(…) => …`.
+	function reportGenericParametersOnName = (
+		context: Context
+		declaration: String
+	) mutates context.tree => {
+		let kind = context.kind()
+		if not canStartGenericParameters(kind) { return }
+		let list = writtenGenericList(context)
+		let message = "The generic parameters of a function belong to its value: write `{declaration} = <{list}>(…) => …`"
+		if kind.isParenthesisOpen() {
+			context.errorAtToken(
+				"{message}. Run `fa migrate-generics --write <path>` to update existing code"
+				"GN031"
+			)
+		} else {
+			context.errorAtToken(message)
+		}
+	}
+
+	-- Parses `: Type` if the current token is `:`.
+	function parseTypeAnnotation = (context: Context): NodeId? mutates context => {
+		if context.kind() != TokenKind.Colon { return none }
+		context.goToNextToken()
+		parseExpression(
+			context
+			Priority.Assignment
+			ExpressionRole.typeExpression
+			root.parsing.stops.typeAnnotation
+		)
+	}
+}
+
+static genericExample = "like `<Item>(items: Array<Item>): Item? => items.get(0)`"
+
+-- Parses a destructuring declaration, like `let { a, b as c } = object`.
+function parseDestructuring = (
+	context: Context
+	declaration: VariableDeclaration
+	start: UInt32
+	stopAt: Stops
+): NodeId mutates context => {
+	let keyword = declaration.keyword()
+	let kind = when declaration is {
+		VariableDeclaration.constant => DeclarationKind.constant
+		VariableDeclaration.variable => DeclarationKind.variable
+		VariableDeclaration.alias => DeclarationKind.alias
+		VariableDeclaration.movableAlias => DeclarationKind.movableAlias
+		else => {
+			context.errorAtToken(
+				"A `{keyword}` value can't be destructured: declare it with a name, like `{keyword} name = ...`"
+			)
+			DeclarationKind.constant
+		}
+	}
+	let pattern = root.parsing.parsePattern(context)
+
+	if context.kind() == TokenKind.Colon {
+		context.errorAtToken(
+			"A destructuring declaration has no type annotation: the type comes from the value"
+		)
+		parseTypeAnnotation(context)
+	}
+
+	let expression = if context.kind() == TokenKind.Equal {
+		context.goToNextToken()
+		parseValue(context, Priority.PrefixKeyword, stopAt)
+	} else {
+		context.errorAtToken(
+			"Expected `=` after the pattern: a destructuring declaration needs a value, like `{keyword} {{ a, b }} = object`"
+		)
+		context.addMissing()
+	}
+	context.tree.nodes.push(Node.Destructuring { kind, pattern, expression })
+	context.place(start, context.span(expression).end)
+}
+
+-- Parses one generic parameter, like `Item`, `Value: Integer | Float`, `Index = Integer` or
+-- `rows: Integer`. A capitalized parameter is a type parameter, a lowercase one is a compile-time
+-- value.
+function parseGenericParameter = (context: Context, stopAt: Stops): NodeId mutates context => {
+	if context.kind() != TokenKind.Identifier {
+		context.errorExpectedName(
+			"Expected a generic parameter, like `Item`, `Value: Integer | Float` or `rows: Integer`, found {context.describeToken()}"
+		)
+	}
+	let parameter = parseValue(context, Priority.Comma, stopAt)
+	mutable hasType = false
+	mutable name = parameter
+	use node = context.node(parameter)
+	if node is Node.Assignment {
+		hasType = node.typeExpression is not none
+		name = node.name
+	}
+	use identifier = context.node(name)
+	if identifier is not Node.Identifier {
+		context.errorAt(
+			parameter
+			"Expected a generic parameter, like `Item`, `Value: Integer | Float` or `rows: Integer`"
+		)
+		return parameter
+	}
+	let text = identifier.name.text
+	if not hasType and not isUppercase(text.toUtf8().get(0) ?? 0) {
+		context.errorAt(
+			parameter
+			"The compile-time value parameter `{text}` needs a type, like `{text}: Integer`. Type parameters are capitalized"
+			"GN001"
+		)
+	}
+	parameter
+}

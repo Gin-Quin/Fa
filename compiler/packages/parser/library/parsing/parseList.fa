@@ -1,0 +1,17 @@
+use { Context } = root.context
+use { Node, NodeId } = root.nodes
+use { parseValue } = root.parsing.expressions
+use { Priority } = root.priority
+use { TokenKind } = root.tokens
+
+-- Parses `[a, b, c]`.
+export function = (context: Context): NodeId mutates context => {
+	let start = context.token().start
+	let (items, end) = root.parsing.parseDelimited(
+		context
+		TokenKind.BracketsClose
+		(context) => parseValue(context, Priority.Comma, root.parsing.stops.listItem)
+	)
+	context.tree.nodes.push(Node.List { items })
+	context.place(start, end)
+}

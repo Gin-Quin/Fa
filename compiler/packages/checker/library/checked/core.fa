@@ -501,14 +501,14 @@ export namespace = {
 		function hasCount = (self, name: String): Boolean => self.countName() == name
 
 		function countName = (self): String? => when self is {
-			Self.Array as id => if id.isPool() { "size" } else { "length" }
+			Self.Array as { storage } => if storage.isPool() { "size" } else { "length" }
 			Self.Table => "size"
 			Self.String => "length"
 			else => none
 		}
 
 		function isPool = (self): Boolean => when self is {
-			Self.Array as id => id.isPool()
+			Self.Array as { storage } => storage.isPool()
 			else => false
 		}
 	}

@@ -29,8 +29,9 @@ export namespace = {
 		---
 		function codebase = (self, name: String, files: Array<String>): Codebase => {
 			mutable members: Array<{ package: Integer, path: String }> = []
-			for modules, package in [copy files, ...copy self.modules] {
-				-- The files of the package itself are those that the caller chose.
+			-- The files of the package itself are those that the caller chose.
+			for path in files { members.push({ package = 0, path }) }
+			for modules, package in self.modules {
 				for path in modules { members.push({ package, path }) }
 			}
 			mutable codebase = fromPackages(members, self.aliases)

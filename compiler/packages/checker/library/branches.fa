@@ -287,7 +287,8 @@ function buildIf = <Test>(
 		elseNode = end.node
 		otherwise = copy elseBranch ?? return none
 	} else if end is ChainEnd.Exhaustive {
-		elseNode = at(links, links.length - 1).body
+		let lastLink = copy links.get(-1) ?? return none
+		elseNode = lastLink.body
 		let last = branches.pop() ?? return none
 		let { condition, block } = last
 		mutable final = block

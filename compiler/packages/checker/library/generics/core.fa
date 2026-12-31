@@ -181,7 +181,7 @@ export namespace = {
 		refusal: Refusal? = none
 		probes: Map<{ caller: Integer?, site: Site }, { valueType: ValueType? }> = []
 		abstractParameters: Map<ValueType, Name> = []
-		keys: Map<{ fields: FieldsId, mask: BigInt }, Integer> = []
+		keys: Map<{ fields: FieldsId, mask: BigInt }, NodeId> = []
 		-- The application of the program that led to the code being checked in the library.
 		askedAt: SourceSpan? = none
 		pending: Array<Template> = []
@@ -540,7 +540,7 @@ export namespace = {
 		identity.ofList(
 			list.map(
 				(argument) => when argument is {
-					Argument.Type as { valueType } => checker.state.types.identity(valueType)
+					Argument.Type as { valueType } => identity.identity(checker.state.types, valueType)
 					Argument.Constant as { constant } => constant.identity(checker.state.types)
 					Argument.Supplied as { node } => compileTime.placeIdentity(checker, node)
 				}

@@ -63,7 +63,7 @@ use logic = root.logic
 use members = root.members.core
 use { MethodTarget, Receiver } = root.members.core
 use modules = root.modules.core
-use { Reference } = root.modules.core
+use { Reference } = root.modules.paths
 use paths = root.modules.paths
 use declaredNames = root.names
 use { Home } = root.names
@@ -263,6 +263,7 @@ export namespace = {
 	): ValueType? mutates checker.state => {
 		use declared = at(checker.state.declaredTypes, position)
 		let state = declared.state
+		let value = declared.value
 		when state is {
 			Resolution.Done as { valueType } => valueType
 			Resolution.Resolving => recursion.recursiveSlot(checker, position, span)
@@ -270,7 +271,7 @@ export namespace = {
 				recursion.namelessCycle(checker, span)
 				none
 			}
-			Resolution.Pending => resolvePending(checker, position, declared.value, span)
+			Resolution.Pending => resolvePending(checker, position, value, span)
 		}
 	}
 
@@ -1580,7 +1581,7 @@ function givenField = (
 	let isRepeated = literal.names.includes(text)
 	literal.names.push(text)
 	let isUnknown = position is none and object is not none
-	if isUnknown and object is not none {
+	if isUnknown {
 		let side = links.sideNamed(checker, ValueType.Object { id = object }, text)
 		if side is not none {
 			checker.error(
@@ -2032,7 +2033,8 @@ function heldReceiver = (
 ): Value? mutates checker.state, body => {
 	use kind = subject.kind(checker.state.code)
 	if kind is ExpressionKind.Local {
-		return testedReceiver(checker, body, kind.local, none, part)
+		let local = kind.local
+		return testedReceiver(checker, body, local, none, part)
 	}
 	let isPlaced = iteration.placeRoot(checker.state.code, subject.expression) is not none
 	if not calls or not isPlaced {
@@ -2131,7 +2133,8 @@ function safeFields = (
 ): Value? mutates checker.state, body => {
 	use kind = left.kind(checker.state.code)
 	if kind is ExpressionKind.Local {
-		return testedReceiver(checker, body, kind.local, left.expression, part)
+		let local = kind.local
+		return testedReceiver(checker, body, local, left.expression, part)
 	}
 	body.openScope()
 	let result = checker.nested(part.span, 1, (checker): Value? => {

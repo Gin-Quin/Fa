@@ -8,6 +8,7 @@ use { Constant } = root.compileTime.constant
 use compileTime = root.compileTime.core
 use { Known } = root.compileTime.core
 use values = root.constants
+use expressions = root.expressions
 use generics = root.generics.core
 use { Argument, Context } = root.generics.core
 use identity = root.identity

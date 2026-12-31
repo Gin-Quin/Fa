@@ -67,7 +67,7 @@ export namespace = {
 			if template is not none and template.isFunction() and template.parameters.length > 0 {
 				ready.push(template)
 			}
-			use followers = following.getOrInsert(first, () => [])
+			use followers = following.getOrInsert(first, [])
 			followers.push(candidate)
 		}
 		while let first = ready.pop() {

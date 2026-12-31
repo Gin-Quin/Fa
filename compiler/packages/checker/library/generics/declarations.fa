@@ -45,7 +45,7 @@ export namespace = {
 	-- Visit only owners in the source application. Specializing a method
 	-- can itself mention an unbounded sequence of different owners.
 	function checkMemberOwnership = (checker: Checker) mutates checker.state => {
-		let owners = checker.state.generics.members.keys().toArray().sort((a, b) => a - b)
+		let owners = checker.state.generics.members.keys().toArray().sort()
 		for owner in owners {
 			if not hasStructures(checker, owner) { continue }
 			let members = checker.state.generics.members.get(owner) ?? []

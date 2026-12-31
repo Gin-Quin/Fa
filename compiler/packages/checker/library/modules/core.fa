@@ -341,12 +341,9 @@ export namespace = {
 			none
 		}
 
-		-- The file of the platform with the name of the current file and this ending.
-		function beside = (self, ending: String): Integer? => {
-			let file = self.source()
-			use files = at(self.codebase.folders, file.folder).implementations
-			self.needed(files.get("{file.name}{ending}") ?? return none)
-		}
+		-- The file that holds the functions of the platform for the current one.
+		function platform = (self): Integer? =>
+			self.needed(self.codebase.platform(self.position(self.file())) ?? return none)
 
 		-- The scope of the functions that the compiler writes, once one was asked.
 		function derivedScope = (self): Integer? =>
@@ -659,12 +656,23 @@ export namespace = {
 	): Set<Integer> => {
 		mutable named: Set<Integer> = []
 		for file, position in loaded {
+			if target != Target.native {
+				let beside = codebase.platform(file)
+				if beside is not none { named.add(beside) }
+			}
 			-- The folders that the names of the file designate.
 			mutable folders: Map<String, FolderId> = []
 			for { alias, names } in syntax.writtenPaths(files.tree, at(files.roots, position), target) {
 				let first = names.get(0)?.text ?? continue
-				let start = if first == "std" { codebase.standard() } else { folders.get(first) }
-				mutable entry = if start is none { codebase.lookup(file, first) } else {
+				let isLibrary = first == "std"
+				let start = if isLibrary { codebase.standard() } else { folders.get(first) }
+				mutable entry = if isLibrary and names.get(1)?.text == "package" {
+					let settings = codebase.settings(file)
+					if settings is none { none } else { Entry.File { file = settings } }
+				} else if names.length == 1 and alias is none {
+					-- A name of its own can be the one of a value of the file.
+					codebase.prelude(first)
+				} else if start is none { codebase.lookup(file, first) } else {
 					Entry.Folder { id = start }
 				}
 				for name, depth in names {

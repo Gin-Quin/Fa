@@ -278,6 +278,13 @@ export namespace = {
 		-- The file of the functions that the compiler writes.
 		function derived = (self): Integer? => self.derivedPosition
 
+		-- The file that holds the functions of the platform for this one: `now.platform.js` for
+		-- `now.fa`.
+		function platform = (self, file: Integer): Integer? => {
+			use source = at(self.files, file)
+			at(self.folders, source.folder).implementations.get("{source.name}.platform.js")
+		}
+
 		-- The file `std.package` for the code of this one.
 		function settings = (self, file: Integer): Integer? =>
 			self.settingsPositions.get(at(self.files, file).package)

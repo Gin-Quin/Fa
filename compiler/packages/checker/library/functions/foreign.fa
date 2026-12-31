@@ -539,7 +539,7 @@ function platformBeside = (checker: Checker, name: String): PlatformFile? mutate
 	if checker.target == Target.native {
 		return { package = 0, path = "", text = "", exports = [], isRenderer = false }
 	}
-	let beside = checker.state.modules.beside(".platform.js") ?? return none
+	let beside = checker.state.modules.platform() ?? return none
 	let file = platform.platformFile(checker, beside) ?? return none
 	if platform.exportedBy(checker, file, beside, name) { file } else { none }
 }

@@ -118,11 +118,16 @@ export namespace = {
 			found = [for index in named { if not loaded.includes(index) { index } }]
 			append(loaded, found)
 		}
+		-- The files of the last check, when the next one reads the same texts.
+		mutable known: ParsedFiles? = none
 		loop {
 			loaded = loaded.sort((first, second) => first - second)
-			let parsed = parsedFiles(project, loaded, target, overflowChecks) catch error => {
-				return unreadable(error.file, error.error)
+			let parsed = if known is not none { known } else {
+				parsedFiles(project, loaded, target, overflowChecks) catch error => {
+					return unreadable(error.file, error.error)
+				}
 			}
+			known = none
 			if parsed.tree.hasErrors() {
 				let { diagnostics, sourceMap } = parsed.tree
 				return { file, diagnostics = inOrder(diagnostics), program = none, sourceMap }
@@ -158,6 +163,7 @@ export namespace = {
 							}
 						}
 					}
+					if asked.functions.length == 0 { known = parsed }
 				}
 				CheckResult.Checked as { program, diagnostics } => {
 					let found = [...parsed.tree.diagnostics, ...diagnostics]

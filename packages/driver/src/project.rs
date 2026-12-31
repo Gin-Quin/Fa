@@ -189,12 +189,19 @@ impl Project {
 		// What the compiler computed for the check, which starts again with it.
 		let mut answers = Arc::new(Answers::new());
 		let mut reads = Vec::new();
+		// The files of the last check, when this one reads the same texts.
+		let mut parsed = None;
 		loop {
-			let files = match texts.parse(&loaded) {
-				Ok(files) => files,
-				Err(unreadable) => return Ok(*unreadable),
+			let files = match parsed.take() {
+				Some(files) => files,
+				None => match texts.parse(&loaded) {
+					Ok(files) => {
+						session.work.parsed += loaded.len();
+						files
+					}
+					Err(unreadable) => return Ok(*unreadable),
+				},
 			};
-			session.work.parsed += loaded.len();
 			let mut memory = None;
 			let mut parts = Vec::new();
 			let checked = if files.tree.has_errors() {
@@ -215,6 +222,7 @@ impl Project {
 					}) => {
 						let computed = Arc::make_mut(&mut answers);
 						let found = asked.reads.into_iter();
+						let is_same = asked.functions.is_empty();
 						texts.derive(asked.functions, &mut loaded);
 						for (key, read) in found {
 							let found = self.read(&read);
@@ -229,6 +237,7 @@ impl Project {
 							None => Vec::new(),
 						};
 						if errors.is_empty() {
+							parsed = is_same.then_some(files);
 							continue;
 						}
 						Some(Checked {

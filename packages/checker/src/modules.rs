@@ -61,18 +61,25 @@ pub fn named_files(
 	let tree = &files.tree;
 	let mut named = BTreeSet::new();
 	for (&file, &root) in loaded.iter().zip(&files.roots) {
+		if target != Target::Native {
+			named.extend(codebase.platform(file));
+		}
 		// The folders that the names of the file designate.
 		let mut folders = HashMap::default();
 		for (alias, path) in syntax::paths(tree, root, target) {
-			let mut names = path.iter().map(|&name| tree.name(name));
-			let Some(first) = names.next() else { continue };
-			let folder = match first {
-				"std" => codebase.standard(),
-				_ => folders.get(first).copied(),
+			let names: Vec<_> = path.iter().map(|&name| tree.name(name)).collect();
+			let mut entry = match names[..] {
+				["std", "package", ..] => codebase.settings(file).map(Entry::File),
+				["std", ..] => codebase.standard().map(Entry::Folder),
+				// A name of its own can be the one of a value of the file.
+				[name] if alias.is_none() => codebase.prelude(name),
+				[first, ..] => {
+					let folder = folders.get(first).copied().map(Entry::Folder);
+					folder.or_else(|| codebase.lookup(file, first))
+				}
+				[] => None,
 			};
-			let mut entry = folder
-				.map(Entry::Folder)
-				.or_else(|| codebase.lookup(file, first));
+			let mut names = names.into_iter().skip(1);
 			while let Some(Entry::Folder(folder)) = entry
 				&& let Some(name) = names.next()
 			{
@@ -479,12 +486,9 @@ impl<'tree> Modules<'tree> {
 		})
 	}
 
-	/// The file of the platform with the name of the current file and this ending.
-	pub(crate) fn beside(&self, ending: &str) -> Option<usize> {
-		let file = self.loaded_file(self.file());
-		let folder = &self.codebase.folders[file.folder.index()];
-		let name = format!("{}{ending}", file.name);
-		self.needed(*folder.implementations.get(&name)?)
+	/// The file that holds the functions of the platform for the current one.
+	pub(crate) fn platform(&self) -> Option<usize> {
+		self.needed(self.codebase.platform(self.position(self.file()))?)
 	}
 
 	/// The scope of the functions that the compiler writes, once one was asked.

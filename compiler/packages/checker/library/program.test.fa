@@ -17,6 +17,7 @@ use {
 } = root.checked.core
 use { fromPaths, Layout } = deps.codebase.codebase
 use { parse, ParsedFiles } = deps.parser.parser
+use { textBetween } = deps.parser.source
 
 function check = (source: String, target: Target): Checked => {
 	let tree = parse(source.toUtf8())
@@ -104,7 +105,7 @@ function text = (code: Code, id: ExpressionId): String => {
 			let others = rest.map((next) => " {next.operator} {text(code, next.right)}")
 			"{text(code, first)}{others.join("")}"
 		}
-		ExpressionKind.Call as { callee, arguments = values } =>
+		ExpressionKind.Call as { callee, arguments as values } =>
 			"{calleeText(callee)}({values.map((value) => text(code, value)).join(", ")})"
 		ExpressionKind.If as { condition, thenBlock, elseBlock } => {
 			let otherwise = if elseBlock is none { "" } else {
@@ -125,7 +126,7 @@ function calleeText = (callee: Callee): String => when callee is {
 }
 
 function partText = (code: Code, part: TemplatePart): String => when part is {
-	TemplatePart.Text as { text = written } => "'{written}'"
+	TemplatePart.Text as { text as written } => "'{written}'"
 	TemplatePart.Expression as { value } => text(code, value)
 }
 
@@ -139,7 +140,7 @@ function valueOf = (program: Program, position: Integer): Expression => {
 }
 
 function overflow = (program: Program, position: Integer): Overflow => {
-	use kind = valueOf(program, position).kind
+	let kind = valueOf(program, position).kind
 	if kind is ExpressionKind.Negate { return kind.overflow }
 	assert kind is ExpressionKind.Arithmetic
 	kind.overflow
@@ -168,7 +169,7 @@ test "the last expression of a body is its result" {
 		== ["let #1 = (#0 add 1, possible)", "= #1"]
 	assert bodySteps("function answer = () => 42\nanswer()") == ["= 42"]
 	let program = programOf("console.log(later())\nfunction later = () => true")
-	assert program.functions[0].result is ValueType.Boolean
+	assert program.functions.get(0)?.result is ValueType.Boolean
 }
 
 test "shadowing gives two locals" {
@@ -232,7 +233,7 @@ let total = a + a + a")
 	assert overflow(program, 1) == Overflow.impossible
 	assert valueOf(program, 2).valueType == whole(IntegerBase.int8, Target.bun)
 	assert overflow(program, 2) == Overflow.possible
-	use total = valueOf(program, 3).kind
+	let total = valueOf(program, 3).kind
 	assert total is ExpressionKind.Arithmetic
 	assert program.code.expression(total.left).valueType == whole(IntegerBase.integer, Target.bun)
 	assert text(program.code, total.left) == "(#0 add #0, impossible)"
@@ -248,7 +249,7 @@ let checked: Int16 = try x.checkedSub(255)")
 	}
 	assert overflow(program, 1) == Overflow.wrap
 	assert overflow(program, 2) == Overflow.saturate
-	use checked = valueOf(program, 3).kind
+	let checked = valueOf(program, 3).kind
 	assert checked is ExpressionKind.Fallback
 	assert text(program.code, checked.right) == "throw"
 	use difference = program.code.expression(checked.left)
@@ -371,7 +372,7 @@ test "every inferred function that calls itself gets `EFF020`" {
 			let errors = checked.diagnostics.filter((problem) => problem.isError())
 			assert errors.every((problem) => problem.code == "EFF020")
 			let found = errors.map((problem) => {
-				let before = String.fromUtf8Lossy(source.toUtf8().take(problem.span.start))
+				let before = textBetween(source.toUtf8(), 0, problem.span.start)
 				before.split("function ").length - 2
 			})
 			let expected = [
@@ -388,7 +389,7 @@ type CallGraph = {
 	edges: Integer
 
 	function calls = (self, from: Integer, to: Integer): Boolean =>
-		self.edges.bitAnd(1.shiftLeft(from * 3 + to)) != 0
+		self.edges.bitAnd(1.shiftLeft(from * 3 + to) catch _ => 0) != 0
 
 	-- Whether `from` calls `to` in at most `steps` calls.
 	function reaches = (self, from: Integer, to: Integer, steps: Integer): Boolean =>

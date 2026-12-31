@@ -121,7 +121,7 @@ function resultOf = (operator: ArithmeticOperator, number: Integer, operand: Int
 		return product
 	}
 	if operand == 0 { return none }
-	let quotient = (Float(number) / Float(operand)).floor()
+	let quotient = Integer.floor(Float(number) / Float(operand)) catch _ => 0
 	if operator == ArithmeticOperator.floorDivide { quotient } else {
 		number - quotient * operand
 	}

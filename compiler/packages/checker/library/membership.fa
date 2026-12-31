@@ -1,0 +1,382 @@
+-- Membership, equality and patterns can restrict a string or float to a set of literals.
+use access = root.access.inputs
+use { Checker } = root.check
+use { ArrayId, ExpressionId, ExpressionKind, ValueType } = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use expressions = root.expressions
+use { Condition, Origin, Side } = root.facts
+use fields = root.fields
+use functions = root.functions.core
+use { Interval } = root.intervals
+use logic = root.logic
+use ranges = root.ranges
+use recordStores = root.recordStores
+use { Body } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use tables = root.tables
+use { Effects, Value, Wants } = root.values
+use whenExpressions = root.whenExpressions
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { literalTest } = membership
+
+export namespace = {
+	-- The positions of a literal union plus one final position for any other
+	-- value. The normal condition and join rules decide when that last position
+	-- has been excluded. A new assignment changes the origin of the local.
+	type LiteralTest = { source: Origin, members: ValueType, position: Side }
+
+	type LiteralMembers = { members: ValueType, position: Side }
+
+	function literalMembers = (body: Body, current: Side): LiteralMembers? => {
+		let source = current.origin ?? return none
+		mutable next = body.literalTests.length - 1
+		while 0 <= next < body.literalTests.length {
+			let { source as tested, members, position as written } = body.literalTests[next]
+			if tested == source {
+				let position = body.facts.resolve(written)
+				if position.interval.maximum < written.interval.maximum {
+					return LiteralMembers { members, position }
+				}
+			}
+			next -= 1
+		}
+		none
+	}
+
+	function membership = (
+		checker: Checker
+		body: Body
+		value: NodeId
+		collection: NodeId
+		negated: Boolean
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		if checker.tree.hasRange(collection) {
+			return whenExpressions.patternExpression(
+				checker
+				body
+				value
+				collection
+				negated
+				span
+			)
+		}
+		if syntax.view(checker.tree, collection) is View.Union {
+			checker.error(
+				codes.notACollection
+				"These alternatives have no range: remove `in`, or test each collection separately"
+				checker.span(collection)
+			)
+			return none
+		}
+		let read = operands(checker, body, value, collection) ?? return none
+		mutable { item, set } = read
+		if not item.effects.completes {
+			item.at(checker.state.code, span)
+			return item
+		}
+		if not set.effects.completes {
+			set.after(checker.state.code, item)
+			set.at(checker.state.code, span)
+			return set
+		}
+		mutable test = membershipIn(checker, body, item, set, span) ?? return none
+		if negated {
+			logic.negation(checker, test)
+		}
+		test
+	}
+
+	function searchArray = (
+		checker: Checker
+		body: Body
+		array: Value
+		id: ArrayId
+		argument: NodeId
+		name: String
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		-- An implicit member or key set needs the element type. A computed
+		-- operand keeps its own type for the ordinary comparison rule.
+		let expected = Wants.Type { valueType = checker.state.types.itemType(id) }
+		let wants = if syntax.view(checker.tree, argument) is View.ImplicitMember {
+			expected
+		} else {
+			fields.keySetWants(checker, argument, expected, Wants.Value)
+		}
+		mutable item = expressions.value(checker, body, argument, wants) ?? return none
+		if not item.effects.completes {
+			item.after(checker.state.code, array)
+			item.at(checker.state.code, span)
+			return item
+		}
+		mutable searched = copy array
+		if not comparableItem(checker, body, searched, item, id, span) {
+			return none
+		}
+		let effects = searched.effects.followedBy(item.effects)
+		let result = if name == "includes" {
+			ValueType.Boolean
+		} else {
+			checker.optional(ValueType.Integer(expressions.integer(checker)))
+		}
+		let kind = ExpressionKind.FindInArray {
+			array = searched.expression
+			item = item.expression
+		}
+		Value.new(checker.state.code, kind, result, span, none, effects)
+	}
+
+	-- Reserve one position for values outside the matched set. The test
+	-- only excludes that position on the path where it succeeds.
+	function literalTest = (
+		checker: Checker
+		body: Body
+		item: Value
+		literals: Array<ValueType>
+	): Condition? mutates checker.state, body => {
+		let valueType = item.valueType()
+		let first = literals.find((literal) => literal is not ValueType.None) ?? return none
+		let base = when first is {
+			ValueType.BooleanLiteral =>
+				if valueType is ValueType.Union { ValueType.Boolean } else { return none }
+			ValueType.FloatLiteral => ValueType.Float
+			ValueType.Literal => ValueType.String
+			else => return none
+		}
+		if not checker.state.types.accepts(valueType, base)
+			or not literals.every(
+				(literal) => literal is ValueType.None or checker.state.types.accepts(base, literal)
+			) {
+			return none
+		}
+		let includesNone = literals.includes(ValueType.None)
+		let members = checker.state.types.union(literals)
+		if checker.state.types.accepts(members, base) {
+			return none
+		}
+		let outside = BigInt(checker.state.types.members(members).length)
+		let source = item.origin ?? return none
+		let position = body.facts.newValue(Interval { minimum = 0, maximum = outside })
+		body.literalTests.push(LiteralTest { source, members, position })
+		let matches = Condition.atMost(position, Side.within(Interval.exact(outside)), -1)
+		if valueType is not ValueType.Union {
+			return matches
+		}
+		-- Keep the original union position too, so both a saved Boolean
+		-- and a later read through an alias can use the proof. Only none
+		-- can be excluded completely on the negative path.
+		let present = item.holds(checker, valueType, base)
+		if not includesNone {
+			return Condition.And { left = present, right = matches }
+		}
+		let absent = item.holds(checker, valueType, ValueType.None)
+		let possible = Condition.Or { left = present, right = copy absent }
+		Condition.And { left = possible, right = matches }.covers([absent])
+	}
+}
+
+type Operands = { item: Value, set: Value }
+
+-- The item, then the collection, read in this order. The collection repeats the item when the item
+-- leaves.
+function operands = (
+	checker: Checker
+	body: Body
+	value: NodeId
+	collection: NodeId
+): Operands? mutates checker.state, body => {
+	if syntax.keySet(checker.tree, value) {
+		let read = fields.keySetOperands(checker, body, value, collection, Wants.Value)
+			?? return none
+		return Operands { item = read.literal, set = read.value }
+	}
+	let item = expressions.value(checker, body, value, Wants.Value) ?? return none
+	if not item.effects.completes {
+		return Operands { set = copy item, item }
+	}
+	let expected = Wants.Type { valueType = item.valueType() }
+	let wants = fields.keySetWants(checker, collection, expected, Wants.Value)
+	let set = functions.afterArguments(
+		checker
+		body
+		[item.expression]
+		(checker, body): Value? => expressions.value(checker, body, collection, wants)
+	)
+		?? return none
+	Operands { item, set }
+}
+
+function membershipIn = (
+	checker: Checker
+	body: Body
+	item: Value
+	set: Value
+	span: SourceSpan
+): Value? mutates checker.state, body, item, set => {
+	let valueType = set.valueType()
+	if valueType is ValueType.Table {
+		let wants = Wants.Type { valueType = checker.state.types.tableKey(valueType) }
+		if not expressions.typed(checker, body, item, wants, false) {
+			return none
+		}
+		return tables.tableMembership(checker, body, set, item, true, span)
+	}
+	if valueType is ValueType.Array and not valueType.isBytes() {
+		return arrayMembership(checker, body, item, set, valueType, span)
+	}
+	if fields.expectedFlags(checker, Wants.Type { valueType }) is not none {
+		return fields.flagMembership(checker, item, set, span)
+	}
+	if ranges.isRange(checker, valueType) {
+		return ranges.rangeMembership(checker, body, item, set, span)
+	}
+	checker.error(
+		codes.notACollection
+		"Cannot test membership in {expressions.describe(checker, valueType)}"
+		set.span()
+	)
+	none
+}
+
+-- Gives the item and the items of the array one form in which they compare.
+function comparableItem = (
+	checker: Checker
+	body: Body
+	array: Value
+	item: Value
+	id: ArrayId
+	span: SourceSpan
+): Boolean mutates checker.state, body, array, item => {
+	let element = checker.state.types.itemType(id)
+	if not expressions.adapted(checker, item, element) {
+		return false
+	}
+	let itemType = item.valueType()
+	if not comparisons.comparable(checker, itemType, element) {
+		let given = expressions.describe(checker, itemType)
+		let owner = expressions.describe(checker, array.valueType())
+		checker.error(
+			codes.incompatibleComparison
+			"Cannot compare {given} with the items of {owner}"
+			span
+		)
+		return false
+	}
+	if checker.state.types.accepts(element, itemType) {
+		if not recordStores.recordStore(checker, body, item, element) {
+			return false
+		}
+	} else if checker.state.types.accepts(itemType, element)
+		and recordStores.changesRecords(checker.state.types, element, itemType) {
+		let target = checker.state.types.arrayWithStorage(itemType, id.storage)
+		if not recordStores.recordStore(checker, body, array, target) {
+			return false
+		}
+	}
+	access.checkBorrowedInput(checker, body, array)
+	access.checkBorrowedInput(checker, body, item)
+	true
+}
+
+function arrayMembership = (
+	checker: Checker
+	body: Body
+	item: Value
+	array: Value
+	id: ArrayId
+	span: SourceSpan
+): Value? mutates checker.state, body, item, array => {
+	if not comparableItem(checker, body, array, item, id, span) {
+		return none
+	}
+	let written = array.kind(checker.state.code)
+	let meaning = if written is ExpressionKind.Array {
+		let items = copy written.items
+		literalMembership(checker, body, item, items)
+	} else {
+		none
+	}
+	let effects = item.effects.followedBy(array.effects)
+	let kind = ExpressionKind.InArray { item = item.expression, array = array.expression }
+	mutable result = Value.new(checker.state.code, kind, ValueType.Boolean, span, none, effects)
+	result.meaning = meaning
+	result
+}
+
+function literalMembership = (
+	checker: Checker
+	body: Body
+	item: Value
+	items: Array<ExpressionId>
+): Condition? mutates checker.state, body => {
+	if items.length == 0 {
+		return none
+	}
+	let valueType = item.valueType()
+	if valueType is ValueType.Integer | ValueType.Boolean {
+		return numberMembership(checker, item, items)
+	}
+	mutable literals: Array<ValueType> = []
+	for id in items {
+		let literal = literalOf(checker, id) ?? return none
+		if checker.state.types.accepts(valueType, literal) {
+			literals.push(literal)
+		}
+	}
+	if literals.length == 0 {
+		return none
+	}
+	-- Finite alternatives already have positions. Using them also narrows
+	-- the negative branch to the remaining alternatives.
+	if valueType is ValueType.Union {
+		let alternatives = checker.state.types.alternatives(valueType)
+		if literals.every((literal) => alternatives.includes(literal)) {
+			return Condition.any(literals.map((literal) => item.holds(checker, valueType, literal)))
+		}
+	}
+	literalTest(checker, body, item, literals)
+}
+
+-- The item is one of these numbers, or one of these values of a `Boolean`.
+function numberMembership = (
+	checker: Checker
+	item: Value
+	items: Array<ExpressionId>
+): Condition? => {
+	let isInteger = item.valueType() is ValueType.Integer
+	mutable tests: Array<Condition> = []
+	for id in items {
+		use kind = checker.state.code.expression(id).kind
+		if isInteger and kind is ExpressionKind.Integer {
+			tests.push(item.side().atPosition(kind.value))
+		} else if not isInteger and kind is ExpressionKind.Boolean {
+			tests.push(item.side().atPosition(if kind.value { 1 } else { 0 }))
+		} else {
+			return none
+		}
+	}
+	Condition.any(tests)
+}
+
+-- The literal type of a written item.
+function literalOf = (
+	checker: Checker
+	id: ExpressionId
+): ValueType? mutates checker.state.types => {
+	let { kind, valueType } = checker.state.code.expression(id)
+	when kind is {
+		ExpressionKind.String as { value } => checker.state.types.addLiteral(value)
+		ExpressionKind.Float as { value } => if valueType is ValueType.Float and value.isFinite() {
+			ValueType.floatLiteral(value)
+		} else {
+			none
+		}
+		ExpressionKind.None => ValueType.None
+		else => none
+	}
+}

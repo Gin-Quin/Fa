@@ -1,0 +1,369 @@
+-- Tuples: object types whose fields are named by their positions, `0`, `1`, …, so that only
+-- their written forms are their own (design/checker.md, section 5.19).
+use accessInputs = root.access.inputs
+use arrays = root.arrays
+use { Attempt } = root.attempt
+use { Checker } = root.check
+use {
+	ExpressionKind
+	Field
+	IntegerBase
+	Kind
+	ObjectId
+	ObjectPart
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use compileTime = root.compileTime.core
+use { ConstantKey } = root.compileTime.core
+use constants = root.constants
+use { ConstantError } = root.constants
+use expressions = root.expressions
+use fieldFacts = root.fieldFacts
+use composition = root.functions.composition
+use iteration = root.iteration
+use objects = root.objects.core
+use references = root.references.core
+use links = root.relations.links
+use { Body } = root.scopes
+use slices = root.slices
+use statements = root.statements
+use syntax = root.syntax
+use { View } = root.syntax
+use tables = root.tables
+use signatures = root.typeFunctions.signatures
+use { Effects, Value, Wants } = root.values
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan, textBetween } = deps.parser.source
+use { changingIndex, itemOf } = tuples
+
+export namespace = {
+	-- `Tuple<Integer, String>`: at least two items, each a type that has values.
+	function tupleType = (
+		checker: Checker
+		items: Array<NodeId>
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		if items.length < 2 {
+			checker.error(
+				codes.tooFewItems
+				"A tuple has at least two items: write the type of the value itself"
+				span
+			)
+			return none
+		}
+		mutable fields: Array<Field> = []
+		for item, position in items {
+			let valueType = checker.writtenType(item, false)
+			if valueType is not none {
+				fields.push(Field { name = "{position}", valueType })
+			}
+		}
+		if fields.length != items.length {
+			return none
+		}
+		ValueType.Object { id = checker.state.types.addObject(fields) }
+	}
+
+	-- `(1, "one")`: each item goes into the item of the expected tuple type, when it has as many,
+	-- as an argument into its parameter. Otherwise each item has the type that a declaration
+	-- without a type gives its value. The items are evaluated in the written order.
+	function tupleLiteral = (
+		checker: Checker
+		body: Body
+		items: Array<NodeId>
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		let expected = expectedTuple(checker, items.length, wants)
+		mutable isValid = true
+		mutable given: Array<ObjectPart> = []
+		mutable fields: Array<Field> = []
+		mutable effects = Effects.nothing()
+		for item, position in items {
+			let checked = tupleItem(checker, body, item, position, expected)
+			if checked is none {
+				isValid = false
+			} else if isValid {
+				effects = effects.followedBy(checked.value.effects)
+				given.push(ObjectPart.Value { field = position, value = checked.value.expression })
+				fields.push(Field { name = "{position}", valueType = checked.valueType })
+			}
+			if not effects.completes {
+				return if isValid {
+					Value.stoppedObject(checker.state.code, given, effects, span)
+				} else {
+					none
+				}
+			}
+		}
+		if not isValid {
+			return none
+		}
+		let tuple = ValueType.Object { id = checker.state.types.addObject(fields) }
+		let kind = ExpressionKind.Object { parts = given }
+		Value.new(checker.state.code, kind, tuple, span, none, effects)
+	}
+
+	-- `a, b` without parentheses. Braces that hold fields, like `=> { x = 0, y = 0 }`, are a
+	-- block whose statement is such a list.
+	function tupleWithoutParentheses = (
+		checker: Checker
+		items: Array<NodeId>
+		span: SourceSpan
+	) mutates checker.state => {
+		let text = textBetween(checker.tree.source, span.start, span.end)
+		let holdsFields = items.some((item) => {
+			let view = syntax.view(checker.tree, item)
+			view is View.Assignment and view.operator is none
+		})
+		if holdsFields {
+			checker.error(
+				codes.blockOfFields
+				"Braces that hold statements are a block, not an object: write the type before them, like `Point {{ {text} }}`"
+				span
+			)
+		} else {
+			checker.error(
+				codes.tupleWithoutParentheses
+				"A tuple is written between parentheses: write `({text})`"
+				span
+			)
+		}
+	}
+
+	-- Read the collection before checking the index.
+	function item = (
+		checker: Checker
+		body: Body
+		target: NodeId
+		index: NodeId
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let outside = checker.state.readsSide
+		checker.state.readsSide = checker.span(target)
+		let read = expressions.value(checker, body, target, Wants.Operand)
+		checker.state.readsSide = outside
+		mutable value = read ?? return none
+		accessInputs.checkBorrowedInput(checker, body, value)
+		let many = copy value.links
+		if many is none or not many.isList() {
+			if not links.noSide(checker, value) {
+				return none
+			}
+			return itemOf(checker, body, value, index, span, false)
+		}
+		value.links = none
+		if syntax.range(checker.tree, index) is none and body.cover is none {
+			let message = "`[]` can fail with `IndexError`: use `get`, `try` or `catch`"
+			checker.error(codes.unhandledError, message, span)
+			return none
+		}
+		let slot = itemOf(checker, body, value, index, span, false) ?? return none
+		if slot.valueType() is ValueType.Array {
+			let message = "A range does not select the elements of a side: use `filter`, which receives their index too"
+			checker.error(codes.typeMismatch, message, span)
+			return none
+		}
+		let element = checker.state.types.collectionItem(many.items.valueType()) ?? return none
+		arrays.indexed(checker, many.items, none, slot, element, span)
+	}
+
+	-- A tuple position, an array item or a UTF-16 code unit.
+	function itemOf = (
+		checker: Checker
+		body: Body
+		value: Value
+		index: NodeId
+		span: SourceSpan
+		writing: Boolean
+	): Value? mutates checker.state, body => {
+		mutable owner = copy value
+		if not owner.effects.completes {
+			owner.at(checker.state.code, span)
+			return owner
+		}
+		if not expressions.present(checker, owner, "[…]") {
+			return none
+		}
+		let container = owner.expression
+		iteration.selecting(body, (body, mark): Value? => {
+			let item = selectedItem(checker, body, owner, index, span, writing) ?? return none
+			let given = checker.state.types.given(checker.state.code, container)
+			let place = iteration.place(checker.state.code, given) ?? return item
+			let written = checker.state.code.expression(container).span
+			if not references.checkReference(checker, body, place.root, written) {
+				return none
+			}
+			-- The length of a place is read again once the index has changed it.
+			let isReceiver = given != container
+			if iteration.invalidated(
+				body
+				checker.state.types
+				mark
+				place.root
+				place.path
+				isReceiver
+			) {
+				changingIndex(checker, checker.span(index))
+				return none
+			}
+			item
+		})
+	}
+
+	function changingIndex = (checker: Checker, span: SourceSpan) mutates checker.state =>
+		checker.error(
+			codes.conflictingChange
+			"This index changes the place that it selects from. Compute it first with `let`"
+			span
+		)
+}
+
+function expectedTuple = (checker: Checker, length: Integer, wants: Wants): ObjectId? => {
+	let expected = expressions.wanted(checker, wants, Kind.Tuple)
+	if expected is not Wants.Type {
+		return none
+	}
+	let tuple = expected.valueType
+	if tuple is ValueType.Object
+		and checker.state.types.isTuple(tuple.id)
+		and checker.state.types.fields(tuple.id).length == length {
+		tuple.id
+	} else {
+		none
+	}
+}
+
+type TupleItem = { value: Value, valueType: ValueType }
+
+function tupleItem = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	position: Integer
+	expected: ObjectId?
+): TupleItem? mutates checker.state, body => {
+	if expected is not none {
+		let valueType = at(checker.state.types.fields(expected), position).valueType
+		let wants = Wants.Type { valueType }
+		let value = expressions.value(checker, body, node, wants) ?? return none
+		return TupleItem { value, valueType }
+	}
+	let value = expressions.tail(checker, body, node, Wants.Value) ?? return none
+	let example = "Tuple<Integer?, String>"
+	let valueType = statements.namedType(
+		checker
+		value.valueType()
+		value.span()
+		Attempt.Absent
+		"this item"
+		example
+	)
+		?? return none
+	TupleItem { value, valueType }
+}
+
+function selectedItem = (
+	checker: Checker
+	body: Body
+	value: Value
+	index: NodeId
+	span: SourceSpan
+	writing: Boolean
+): Value? mutates checker.state, body => {
+	let valueType = value.valueType()
+	if valueType is ValueType.Function and not writing {
+		let slice = signatures.reflecting(
+			checker
+			body
+			[index]
+			(checker) => composition.compositionSlice(checker, value, index, span)
+		)
+			?? return none
+		return slice.value
+	}
+	if valueType is ValueType.Table and valueType.isMap() {
+		return tables.mapItem(checker, body, value, valueType, index, span)
+	}
+	if valueType is ValueType.Array and valueType.isPool() {
+		checker.error(
+			codes.typeMismatch
+			"The elements of a pool have no positions. Keep the reference that `add` gives, or look for one with `find`"
+			span
+		)
+		return none
+	}
+	if valueType is ValueType.Array | ValueType.String {
+		return slices.sequenceItem(checker, body, value, index, span, writing)
+	}
+	if valueType is ValueType.Object {
+		if checker.state.types.isTuple(valueType.id) {
+			return tupleField(checker, body, value, valueType.id, index, span)
+		}
+		let key = compileTime.constantKeyOf(checker, body, index)
+		if key is not none {
+			if key is not ConstantKey.Text {
+				return none
+			}
+			return compileTime.fieldNamed(checker, body, value, key.text, index, span)
+		}
+	}
+	let owner = expressions.describe(checker, valueType)
+	checker.error(
+		codes.typeMismatch
+		"Cannot index {owner}. Use a tuple, array, string or byte sequence"
+		span
+	)
+	none
+}
+
+-- The position that an index of a tuple gives.
+type Position = Union {
+	Constant = { number: BigInt }
+	Computed
+	Reported
+}
+
+function tupleField = (
+	checker: Checker
+	body: Body
+	value: Value
+	id: ObjectId
+	index: NodeId
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let count = checker.state.types.fields(id).length
+	let position = signatures.reflecting(checker, body, [index], (checker): Position => {
+		let number = constants.constantInteger(
+			checker
+			index
+			IntegerBase.integer
+		) catch error => when error is {
+			ConstantError.Reported => return Position.Reported
+			ConstantError.Invalid => return Position.Computed
+		}
+		Position.Constant { number }
+	})
+	mutable code = codes.indexOutside
+	mutable problem = "This tuple has {count} items"
+	when position is {
+		Position.Constant as { number } => if 0 <= number < BigInt(count) {
+			let field = Integer(number) catch _ => 0
+			mutable read = objects.fieldAt(checker, value, id, field, span)
+			fieldFacts.observedField(checker, body, read)
+			return read
+		}
+		Position.Reported => return none
+		Position.Computed => {
+			if syntax.view(checker.tree, index) is View.Invalid {
+				return none
+			}
+			code = codes.computedIndex
+			problem = "A tuple index must be a constant integer so the type of its item is known"
+		}
+	}
+	checker.error(code, "{problem}: write `[0]` to `[{count - 1}]`", checker.span(index))
+	none
+}

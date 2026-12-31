@@ -1,0 +1,1666 @@
+-- Expressions: the dispatch over their kinds, whether a value goes where a type is expected,
+-- literals, templates and names.
+use accessInputs = root.access.inputs
+use accessReturns = root.access.returns
+use accessViews = root.access.views
+use arithmetic = root.arithmetic
+use arrays = root.arrays
+use { Attempt } = root.attempt
+use bigIntegers = root.bigIntegers
+use branches = root.branches
+use { Checker } = root.check
+use {
+	ArrayStorage
+	ExpressionId
+	ExpressionKind
+	FunctionTypeId
+	IntegerBase
+	IntegerType
+	Kind
+	LocalId
+	ObjectId
+	Target
+	TemplatePart
+	UnionId
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use compileTime = root.compileTime.core
+use { Known } = root.compileTime.core
+use reflection = root.compileTime.reflection
+use turns = root.compileTime.turns
+use places = root.components.places
+use renderers = root.components.renderers
+use contracts = root.contracts.core
+use moments = root.contracts.moments
+use derived = root.derived.core
+use entry = root.entry
+use { Role } = root.entry
+use enumerations = root.enumerations
+use errors = root.errors
+use { Side } = root.facts
+use fieldFacts = root.fieldFacts
+use composition = root.functions.composition
+use consoleLines = root.functions.consoleLines
+use functions = root.functions.core
+use foreign = root.functions.foreign
+use lambdas = root.functions.lambdas
+use localFunctions = root.functions.local
+use partials = root.functions.partial
+use functionValues = root.functions.values
+use callables = root.generics.callables.core
+use genericConstants = root.generics.constants
+use constructors = root.generics.constructors
+use { MemberInput } = root.generics.constructors
+use generics = root.generics.core
+use { Usage } = root.generics.inference
+use genericDeclarations = root.generics.declarations
+use integerUnions = root.integerUnions
+use { Interval } = root.intervals
+use iteration = root.iteration
+use listItems = root.listItems
+use { ListItems } = root.listItems
+use logic = root.logic
+use membership = root.membership
+use namedUnions = root.namedUnions
+use objectUnions = root.objectUnions
+use objects = root.objects.core
+use observers = root.observers.core
+use ranges = root.ranges
+use recordStores = root.recordStores
+use references = root.references.core
+use relations = root.relations.core
+use links = root.relations.links
+use { Body, ReturnRule } = root.scopes
+use slices = root.slices
+use startup = root.startup.core
+use moduleReferences = root.startup.references
+use statements = root.statements
+use strings = root.strings
+use syntax = root.syntax
+use { View } = root.syntax
+use taskBuiltins = root.tasks.builtins
+use combinedTasks = root.tasks.combined
+use tasks = root.tasks.core
+use taskStarts = root.tasks.starts
+use tuples = root.tuples
+use typeLogic = root.typeFunctions.logic
+use { Effects, Value, Wants } = root.values
+use whenExpressions = root.whenExpressions
+use { at, floatText, part } = deps.foundation
+use { IntegerLiteral, Name, NodeId, StringPart } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use {
+	adapted
+	defaultInteger
+	describe
+	expression
+	goesInto
+	integer
+	localValue
+	position
+	present
+	readFacts
+	readGlobal
+	roundedFloat
+	typeName
+	typed
+	value
+	wanted
+} = expressions
+
+export namespace = {
+	-- `an Integer`, `a UInt8`, `a Boolean`, …
+	function describe = (checker: Checker, valueType: ValueType): String => {
+		if not valueType.hasValues() {
+			return "no value"
+		}
+		if valueType is ValueType.Object {
+			let worker = ValueType.Cell { id = valueType.id }
+			if checker.state.types.isWorker(worker) {
+				return "the inside of {describe(checker, worker)}"
+			}
+		}
+		let name = typeName(checker, valueType)
+		let hasVowel = ["A", "E", "I", "O"].some((letter) => name.startsWith(letter))
+		if hasVowel { "an `{name}`" } else { "a `{name}`" }
+	}
+
+	function typeName = (checker: Checker, valueType: ValueType): String => {
+		let recursive = checker.state.types.recursiveName(valueType)
+		if recursive is not none {
+			return recursive
+		}
+		let parameter = genericDeclarations.abstractParameter(checker, valueType)
+		if parameter is not none {
+			return checker.text(parameter)
+		}
+		if checker.state.errorTypes.all == valueType {
+			return "Error"
+		}
+		reflection.declaredName(checker, valueType) ?? writtenTypeName(checker, valueType)
+	}
+
+	-- A literal or operation takes its expected type from its own kind. Several ranges give the
+	-- one that holds them all: the result is then compared with each.
+	function wanted = (checker: Checker, wants: Wants, kind: Kind): Wants => {
+		let expected = wants.type() ?? return wants.value()
+		use types = checker.state.types
+		if kind is Kind.Number and integerUnions.multipleIntegers(types, expected) {
+			let hull = integerUnions.integerHull(types, expected)
+			if hull is not none {
+				return Wants.Type { valueType = ValueType.Integer(hull) }
+			}
+		}
+		Wants.Type { valueType = types.alternative(expected, kind) ?? expected }
+	}
+
+	-- The value as an operation reads it: one alternative, which is not `none`. A string literal
+	-- type, or a union of string literals alone, is a `String` there, the facts of its position
+	-- aside.
+	function present = (
+		checker: Checker
+		value: Value
+		operator: String
+	): Boolean mutates checker.state, value => {
+		let actual = value.valueType()
+		if checker.state.types.onlyFloatLiterals(actual) {
+			reread(checker, value, ValueType.Float, none)
+			return true
+		}
+		if actual is ValueType.Union and integerUnions.onlyIntegers(checker.state.types, actual) {
+			integerUnions.intoIntegerValue(checker, value)
+			return true
+		}
+		let length = strings.literalLength(checker, actual)
+		if length is not none {
+			reread(checker, value, ValueType.String, length)
+			return true
+		}
+		let subject = arithmetic.subject(checker, value.span())
+		if actual is ValueType.Union {
+			let alternatives = checker.state.types.alternatives(actual)
+			if alternatives.length != 2 or at(alternatives, 0) is not ValueType.None {
+				checker.error(
+					codes.needsNarrowing
+					"{subject} can hold any of `{typeName(checker, actual)}`: narrow it with `is` before using `{operator}`"
+					value.span()
+				)
+				return false
+			}
+		} else if actual is not ValueType.None {
+			return true
+		}
+		-- `.` has a safe form, `?.`, which reads only a value that is there
+		let advice = if operator == "." {
+			": write `?.` to read it only when it holds one"
+		} else {
+			""
+		}
+		checker.error(
+			codes.mayBeNone
+			"{subject} may be `none`, and `{operator}` needs a value{advice}"
+			value.span()
+		)
+		false
+	}
+
+	-- `Integer` on the target.
+	function integer = (checker: Checker): IntegerType => IntegerBase.integer.whole(checker.target)
+
+	-- Checks an expression, one level deeper, and its type when one is expected.
+	function value = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+	): Value? mutates checker.state, body => checkedValue(checker, body, node, wants, false)
+
+	-- The last expression of a block: a value of the expected type, or no value, which leaves
+	-- the block without one for its caller to report.
+	function tail = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+	): Value? mutates checker.state, body => checkedValue(checker, body, node, wants, true)
+
+	-- Whether the value has the type expected, once it is converted to it.
+	function typed = (
+		checker: Checker
+		body: Body
+		value: Value
+		wants: Wants
+		acceptsVoid: Boolean
+	): Boolean mutates checker.state, body, value => {
+		if not value.effects.completes or value.valueType() is ValueType.Never {
+			value.effects = { ...value.effects, completes = false }
+			value.retype(checker.state.code, ValueType.Never)
+			return true
+		}
+		-- In an unannotated place a member literal infers its enumeration.
+		-- The exact value stays in the facts. A copied subset keeps its type.
+		let given = value.valueType()
+		if wants is Wants.Value
+			and given is ValueType.Enumeration
+			and value.kind(checker.state.code) is ExpressionKind.Integer {
+			let whole = checker.state.types.wholeEnumeration(given)
+			value.retype(checker.state.code, ValueType.Enumeration(whole))
+		}
+		let expected = wants.type()
+		if expected is none {
+			let target = value.valueType()
+			return recordStores.recordStore(checker, body, value, target)
+		}
+		if not converted(checker, body, value, expected) {
+			return false
+		}
+		let isVoid = value.valueType() is ValueType.Void
+		if not (acceptsVoid and isVoid) and not goesInto(checker, body, value, expected) {
+			return false
+		}
+		if value.valueType() is ValueType.Union
+			and integerUnions.onlyIntegers(checker.state.types, value.valueType())
+			and not checker.state.types.accepts(expected, value.valueType()) {
+			-- A test proved each value: the ranges of the two types can still differ.
+			integerUnions.intoIntegerValue(checker, value)
+		}
+		if checker.state.types.bothNumericKinds(expected)
+			and not integerUnions.intoIntegerAlternative(checker, value, expected) {
+			return false
+		}
+		if checker.state.types.needsItemType(value.valueType()) {
+			-- A store supplies a type even when the value came from an indexed expression.
+			let target = checker.state.types.alternativeFor(expected, value.valueType()) ?? expected
+			let { block, interval } = value.intoBlock(checker.state.code)
+			value.wrap(checker.state.code, ExpressionKind.Sequence { block }, target, value.span())
+			value.interval = interval
+		}
+		let target = if isVoid { value.valueType() } else { expected }
+		if wants is Wants.Copy
+			and recordStores.changesRecords(checker.state.types, value.valueType(), target)
+			and iteration.placeRoot(checker.state.code, value.expression) is not none {
+			value.copied(checker.state.code)
+		}
+		recordStores.recordStore(checker, body, value, target)
+	}
+
+	-- An already checked value. An integer can fit by its interval or compare
+	-- with an integer of another range even when its type alone is too wide.
+	function position = (checker: Checker, union: UnionId, given: ValueType): BigInt => {
+		use types = checker.state.types
+		use alternatives = types.alternatives(union)
+		if given is ValueType.Object {
+			let exact = alternatives.indexOf(given)
+			if exact is not none {
+				return BigInt(exact)
+			}
+		}
+		let isMixed = integerUnions.bothIntegerKinds(types, ValueType.Union(union))
+		mutable found: Integer? = none
+		for item, index in alternatives {
+			let holds = if item is ValueType.Integer and given is ValueType.Integer {
+				(not isMixed or item.base.isWide() == given.base.isWide())
+					and Interval.of(item).contains(Interval.of(given))
+			} else {
+				types.holds(item, given)
+			}
+			if holds {
+				found = index
+				break
+			}
+		}
+		-- a checked value has an alternative
+		assert found is not none
+		BigInt(found)
+	}
+
+	-- An integer has its own interval, which even its type can fail to contain in a clause.
+	function goesInto = (
+		checker: Checker
+		body: Body
+		value: Value
+		expected: ValueType
+	): Boolean mutates checker.state, value => {
+		let actual = value.valueType()
+		if not objectUnions.checkObjectChoice(checker, expected, actual, value.span()) {
+			return false
+		}
+		if integerUnions.onlyIntegers(checker.state.types, actual)
+			and integerUnions.integerHull(checker.state.types, expected) is not none
+			and (actual is ValueType.Integer or not checker.state.types.accepts(expected, actual)) {
+			let fits = integerUnions.isInRanges(checker, body.facts, value, expected)
+			if not fits {
+				let isLiteral = value.kind(checker.state.code) is ExpressionKind.Integer
+				let { interval } = integerUnions.numericSide(checker, value)
+				integerUnions.misfit(
+					checker
+					value.span()
+					isLiteral
+					interval
+					expected
+					body.offsets
+				)
+			}
+			return fits
+		}
+		let target = checker.state.types.alternativeFor(expected, actual) ?? expected
+		if holdsMembers(checker, body, value, target) {
+			-- Each arm proves the destination separately. Their interval
+			-- alone at the join could include an excluded member.
+			value.retype(checker.state.code, target)
+			return true
+		}
+		let refusal = refusal(checker, value, expected, target) ?? return true
+		checker.error(refusal.code, refusal.message, value.span())
+		false
+	}
+
+	-- Every arm is a call: this function is on the stack once per level of nesting.
+	function expression = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		let span = checker.span(node)
+		if wants is Wants.Item and not syntax.choosesItems(checker.tree, node) {
+			return listItems.listItem(checker, body, node)
+		}
+		if compileTime.isEvaluated(checker, node) {
+			return compileTime.evaluatedCall(checker, body, node, wants)
+		}
+		when derived.derivedCall(checker, body, node) is {
+			Attempt.Refused => return none
+			Attempt.Found as { value } => return value
+			Attempt.Absent => {}
+		}
+		if body.returnRule is ReturnRule.Constant {
+			if checker.state.compileTime.unfolded != node {
+				return closedExpression(checker, body, node, wants)
+			}
+			checker.state.compileTime.unfolded = none
+		}
+		let expected = wants.type()
+		if expected is not none
+			and expected is ValueType.Object
+			and callables.isCallbackTable(checker, expected.id) {
+			return callables.callbackArgument(checker, body, expected.id, node)
+		}
+		if callables.callbackAt(checker, body, node) is not none {
+			return callables.callbackInstance(checker, body, node, Usage.Reference { wants })
+		}
+		when constructors.inferredMember(checker, body, node, MemberInput.Bare, wants) is {
+			Attempt.Refused => return none
+			Attempt.Found as { value } => return namedUnions.bareMember(checker, value, span)
+			Attempt.Absent => {}
+		}
+		if isTypeForm(checker, body, node) {
+			return typeFormValue(checker, body, node, span, wants)
+		}
+		if syntax.lambda(checker.tree, node) {
+			let function_ = wanted(checker, wants, Kind.Function)
+			let signature = if function_ is Wants.Type
+				and function_.valueType is ValueType.Function {
+				copy checker.state.types.signature(function_.valueType.id)
+			} else {
+				none
+			}
+			return lambdas.lambda(checker, body, node, signature, false)
+		}
+		viewValue(checker, body, node, span, wants)
+	}
+
+	function defaultInteger = (
+		checker: Checker
+		value: BigInt
+		span: SourceSpan
+	): BigInt? mutates checker.state => {
+		let exact = Interval.exact(value)
+		if not Target.native.integerBounds().contains(exact) {
+			checker.error(
+				codes.literalTooLarge
+				"{value} doesn't fit in an `Integer`, which holds −2^63 to 2^63 − 1"
+				span
+			)
+			return none
+		}
+		if not checker.target.integerBounds().contains(exact) {
+			checker.error(
+				codes.outsideJavascriptBounds
+				"{value} doesn't fit in an `Integer` on JavaScript, which holds ±(2^53 − 1)"
+				span
+			)
+			return none
+		}
+		value
+	}
+
+	-- A float literal as the nearest value of the float type `float`, refused when that is an
+	-- infinity.
+	function roundedFloat = (
+		checker: Checker
+		value: Float
+		float: ValueType
+		span: SourceSpan
+	): Float? mutates checker.state => {
+		let nearest = float.nearest(value)
+		if not nearest.isFinite() {
+			checker.error(
+				codes.floatLiteralDoesNotFit
+				"This literal is too large for {describe(checker, float)}"
+				span
+			)
+			return none
+		}
+		nearest
+	}
+
+	-- A number literal beside a float is a value of that float: `ratio * 2` multiplies by `2.0`,
+	-- `single + 1.5` adds the `Float32` nearest to `1.5`. A string literal beside a type that
+	-- holds literals is a literal type, which that type may hold.
+	function adapted = (
+		checker: Checker
+		value: Value
+		other: ValueType
+	): Boolean mutates checker.state, value => {
+		if not literalAdapted(checker, value, other) {
+			return false
+		}
+		scalarLiteral(checker, none, value, other)
+		namedUnions.taggedLiteral(checker, value, other)
+		objectUnions.checkObjectChoice(checker, other, value.valueType(), value.span())
+	}
+
+	-- A value of a module. The compiler only knows the `static` ones outside the functions that
+	-- it runs.
+	function readGlobal = (
+		checker: Checker
+		body: Body
+		declaration: Name
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let known = compileTime.staticDeclared(checker, declaration)
+		if known is not none {
+			if known is not Known.Value {
+				return none
+			}
+			return compileTime.constantValue(checker, body, known.constant, span)
+		}
+		if body.returnRule is ReturnRule.Constant {
+			compileTime.unknownValue(checker, checker.text(declaration), span)
+			return none
+		}
+		moduleReferences.readModule(checker, body, declaration, span)
+	}
+
+	-- A local keeps its side unless narrowing changes the type and hence the positions.
+	function localValue = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		body.markRead(local)
+		if not references.checkReference(checker, body, local, span) {
+			return none
+		}
+		let valueType = body.local(local).valueType ?? return none
+		let input = accessViews.viewInput(body, checker.state.types, local, [])
+		let kind = if input is none {
+			ExpressionKind.Local { local }
+		} else {
+			mutable read = Value.new(
+				checker.state.code
+				ExpressionKind.Local { local }
+				input
+				span
+			)
+			if not recordStores.recordStore(checker, body, read, valueType) {
+				return none
+			}
+			ExpressionKind.ReadView { local, value = read.expression }
+		}
+		mutable value = Value.new(checker.state.code, kind, valueType, span)
+		-- A name whose initializer leaves can only be read in unreachable code.
+		if valueType is ValueType.Never {
+			value.effects = Effects.effect(false, false)
+		}
+		let slot = factSlot(checker, body, local, valueType, span)
+		if not readFacts(checker, body, slot, value) {
+			return none
+		}
+		value
+	}
+
+	function readFacts = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		value: Value
+	): Boolean mutates checker.state, body, value => {
+		mutable valueType = value.valueType()
+		mutable side = body.facts.read(local) ?? return true
+		let members = membership.literalMembers(body, side)
+		if members is not none and holdsLiterals(checker, valueType) {
+			valueType = members.members
+			side = members.position
+			value.retype(checker.state.code, valueType)
+		}
+		if valueType is ValueType.Float {
+			value.origin = side.origin
+			return true
+		}
+		if valueType is ValueType.BooleanLiteral {
+			value.interval = Interval.ofType(valueType)
+			return true
+		}
+		if valueType is ValueType.Enumeration {
+			let numbers = checker.state.types.enumeration(valueType).values()
+			body.facts.trackMembers(side, numbers)
+		}
+		if valueType is ValueType.Union {
+			return readUnion(checker, body, local, value, valueType, side)
+		}
+		value.interval = side.interval
+		value.origin = side.origin
+		true
+	}
+}
+
+-- The same value read as another type, without what was known of it.
+function reread = (
+	checker: Checker
+	value: Value
+	valueType: ValueType
+	interval: Interval?
+) mutates checker.state.code, value => {
+	let kind = copy value.kind(checker.state.code)
+	let { effects } = value
+	value.become(Value.new(checker.state.code, kind, valueType, value.span(), interval, effects))
+}
+
+-- The name of a type inside another one, where a condition goes in parentheses.
+function grouped = (name: String): String => {
+	let split = name.indexOf(" where ") ?? return name
+	let isWord = part(name, 0, split).characters().every((letter) => isAlphanumeric(letter))
+	if isWord { "({name})" } else { name }
+}
+
+function isAlphanumeric = (letter: String): Boolean =>
+	letter >= "a" and letter <= "z"
+		or letter >= "A" and letter <= "Z"
+		or letter >= "0" and letter <= "9"
+
+-- The name of a type inside another one.
+function innerName = (checker: Checker, valueType: ValueType): String =>
+	grouped(typeName(checker, valueType))
+
+-- The name of a type that no declaration names.
+function writtenTypeName = (checker: Checker, valueType: ValueType): String => {
+	use types = checker.state.types
+	when valueType is {
+		ValueType.Integer as integer => integer.name(checker.target)
+		ValueType.Fields as { id } => reflection.fieldsName(checker, id)
+		ValueType.BigInt => "BigInt"
+		ValueType.Enumeration as id => types.enumerationName(id)
+		ValueType.FloatLiteral as { value } => floatText(value)
+		ValueType.BooleanLiteral as { value } => if value { "true" } else { "false" }
+		ValueType.Float => "Float"
+		ValueType.Float32 => "Float32"
+		ValueType.Percentage => "Percentage"
+		ValueType.Boolean => "Boolean"
+		ValueType.String => "String"
+		ValueType.Literal as { id } => "\"{types.literal(id)}\""
+		ValueType.None => "None"
+		ValueType.Tagged as { id } => types.tagged(id).tag()
+		ValueType.Union as union => unionName(checker, union)
+		ValueType.Object as { id } => objectName(checker, valueType, id)
+		ValueType.Cell as { id } => objects.objectName(checker, id)
+		ValueType.Table as id => {
+			let pair = types.mapPair(id)
+			if pair is none {
+				"{id.kind.name()}<{innerName(checker, types.tableItem(id))}>"
+			} else {
+				"{id.kind.name()}<{innerName(checker, pair.key)}, {innerName(checker, pair.value)}>"
+			}
+		}
+		ValueType.Array as id => {
+			let item = innerName(checker, types.itemType(id))
+			when id.storage is {
+				ArrayStorage.Inline as { limit } => "InlineArray<{item}, {limit}>"
+				ArrayStorage.Bytes => "Bytes"
+				else => "{id.storage.name()}<{item}>"
+			}
+		}
+		ValueType.Function as { id } => functionName(checker, id)
+		ValueType.Task as { id } => {
+			let { result, errors } = types.task(id)
+			"Task<{innerName(checker, result)}>{thrownNames(checker, errors)}"
+		}
+		ValueType.Pointer as { id } => {
+			let target = types.pointerTarget(id)
+			if target is ValueType.String {
+				"CString"
+			} else {
+				"Pointer<{innerName(checker, target)}>"
+			}
+		}
+		ValueType.Subscription => "Subscription"
+		ValueType.Void => "Void"
+		ValueType.Never => "Never"
+	}
+}
+
+function objectName = (checker: Checker, valueType: ValueType, id: ObjectId): String => {
+	if ranges.isRange(checker, valueType) {
+		return "Range"
+	}
+	let component = checker.state.types.component(valueType)
+	if component is not none {
+		return checker.text(at(checker.state.declaredTypes, component).name)
+	}
+	objects.objectName(checker, id)
+}
+
+function thrownNames = (checker: Checker, errors: ValueType): String =>
+	if errors is ValueType.Never { "" } else { " throws {innerName(checker, errors)}" }
+
+function unionName = (checker: Checker, union: UnionId): String => {
+	use types = checker.state.types
+	let valueType = ValueType.Union(union)
+	let alternatives = types.alternatives(union)
+	let present = alternatives.filter((item) => item is not ValueType.None)
+	if at(alternatives, 0) is ValueType.None {
+		let name = types.unionName(present)
+		if name is not none {
+			return "{name}?"
+		}
+	}
+	let declared = types.unionName(alternatives)
+	if declared is not none {
+		return declared
+	}
+	let integers = integerUnions.integersName(types, valueType, checker.target)
+	mutable names: Array<String> = []
+	for item in present {
+		let name = if item is ValueType.Integer and integers is not none {
+			integers
+		} else {
+			typeName(checker, item)
+		}
+		if names.get(-1) != name {
+			names.push(name)
+		}
+	}
+	let mayBeNone = valueType.mayBeNone()
+	if names.length == 1 {
+		return if mayBeNone { "{grouped(at(names, 0))}?" } else { at(names, 0) }
+	}
+	if mayBeNone {
+		names.push("None")
+	}
+	names.map((name) => grouped(name)).join(" | ")
+}
+
+function functionName = (checker: Checker, id: FunctionTypeId): String => {
+	use types = checker.state.types
+	use signature = types.signature(id)
+	let parameters = signature.parameters
+		.map((parameter, position) => {
+			let written = signature.names.get(position)
+			let name = if written is none or written.text.length == 0 {
+				""
+			} else {
+				"{checker.text(written)}: "
+			}
+			let item = if signature.variadic and position + 1 == signature.parameters.length {
+				types.arrayItem(parameter)
+			} else {
+				none
+			}
+			if item is none {
+				name + innerName(checker, parameter)
+			} else {
+				"...{name}{innerName(checker, item)}"
+			}
+		})
+		.join(", ")
+	let mode = if signature.isAsync { "async " } else { "" }
+	let result = innerName(checker, signature.result)
+	"{mode}({parameters}) => {result}{thrownNames(checker, signature.errors)}"
+}
+
+function checkedValue = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	wants: Wants
+	acceptsVoid: Boolean
+): Value? mutates checker.state, body => {
+	let span = checker.span(node)
+	let isDesignated = wants is Wants.Result
+		and body.access.returned is not none
+		and syntax.view(checker.tree, node) is View.Call | View.Try
+	let request = if isDesignated { Wants.Reference } else { wants }
+	mutable value = checker.nested(
+		span
+		1
+		(checker): Value? => expression(checker, body, node, request)
+	)
+		?? return none
+	if checker.state.readsSide != span and not links.noSide(checker, value) {
+		return none
+	}
+	if not typed(checker, body, value, wants, acceptsVoid)
+		or not foreign.staysForeign(checker, value.valueType(), span) {
+		return none
+	}
+	if wants is not Wants.Result {
+		return value
+	}
+	-- A property gives its component a value of its own, like `Column { children = items }`.
+	if body.returnRule is ReturnRule.Property
+		and iteration.placeRoot(checker.state.code, value.expression) is not none {
+		value.storedItem(checker)
+	}
+	-- A written branch checks its own returns. An operation that merely
+	-- uses a branch or a block internally still owes a proof here.
+	if value.effects.completes
+		and value.valueType() is not ValueType.Void
+		and not syntax.forwardsResult(checker.tree, node) {
+		if body.access.returned is not none {
+			slices.borrowView(checker, value)
+		}
+		if not accessReturns.checkReturnOwner(checker, body, value) {
+			return none
+		}
+		let returned = value.saved(checker, body.facts, wants.valueType)
+		contracts.proveGuarantees(checker, body, returned, value.span())
+	}
+	value
+}
+
+-- Gives the value the form that the expected type stores, when it has one. A value that has none
+-- keeps its own for the refusal.
+function converted = (
+	checker: Checker
+	body: Body
+	value: Value
+	expected: ValueType
+): Boolean mutates checker.state, body, value => {
+	useLiteralString(checker, body, value, expected)
+	scalarLiteral(checker, body, value, expected)
+	namedUnions.taggedLiteral(checker, value, expected)
+	if checker.state.types.holdsLent(value.valueType())
+		and not renderers.asAnyElement(checker, body, value, expected) {
+		return false
+	}
+	let function_ = value.valueType()
+	let wantedFunction = checker.state.types.alternative(expected, Kind.Function)
+	if function_ is ValueType.Function
+		and wantedFunction is not none
+		and wantedFunction is ValueType.Function
+		and function_ != wantedFunction
+		and not functionValues.adaptFunction(checker, value, function_.id, wantedFunction.id) {
+		return false
+	}
+	let task = value.valueType()
+	let wantedTask = checker.state.types.alternative(expected, Kind.Task)
+	if task is ValueType.Task
+		and wantedTask is not none
+		and wantedTask is ValueType.Task
+		and checker.state.types.widensTask(wantedTask.id, task.id)
+		{
+		value.become(
+			combinedTasks.convertedTask(checker, body, value, wantedTask.id) ?? return false
+		)
+	}
+	if checker.state.types.alternative(expected, Kind.Object) is not none
+		and checker.state.types.alternativeFor(expected, value.valueType()) is none {
+		namedUnions.objectData(checker, value)
+	}
+	if value.valueType() is ValueType.Union
+		and integerUnions.onlyIntegers(checker.state.types, value.valueType())
+		and integerUnions.integerHull(checker.state.types, expected) is not none
+		and not integerUnions.multipleIntegers(checker.state.types, expected) {
+		integerUnions.intoIntegerValue(checker, value)
+	}
+	true
+}
+
+-- A local whose value is a known text reads it as the literal type that a place expects.
+function useLiteralString = (
+	checker: Checker
+	body: Body
+	value: Value
+	expected: ValueType
+) mutates checker.state.code, value => {
+	let kind = value.kind(checker.state.code)
+	if value.valueType() is not ValueType.String or kind is not ExpressionKind.Local {
+		return
+	}
+	let text = body.local(kind.local).literalString ?? return
+	let literal = checker.state.types
+		.members(expected)
+		.find(
+			(member) =>
+				member is ValueType.Literal and checker.state.types.literal(member.id) == text
+		)
+	if literal is not none {
+		value.retype(checker.state.code, literal)
+		value.interval = none
+		value.origin = none
+	}
+}
+
+-- Whether every member that the value can hold is one of the enumeration `target`.
+function holdsMembers = (
+	checker: Checker
+	body: Body
+	value: Value
+	target: ValueType
+): Boolean => {
+	let actual = value.valueType()
+	if target is not ValueType.Enumeration
+		or actual is not ValueType.Enumeration
+		or not target.sameDeclaration(actual) {
+		return false
+	}
+	use types = checker.state.types
+	types.accepts(target, actual)
+		or types
+			.enumerationMembers(actual)
+			.every(
+				(member) =>
+					types.includesMember(target, member.value)
+						or not value.side().mayEqual(body.facts, member.value)
+			)
+}
+
+-- Why a value doesn't go where `expected` is, or `none` when it does.
+type Refusal = { code: String, message: String }
+
+function refusal = (
+	checker: Checker
+	value: Value
+	expected: ValueType
+	target: ValueType
+): Refusal? mutates checker.state => {
+	let actual = value.valueType()
+	let kind = value.kind(checker.state.code)
+	if target is ValueType.Never {
+		let given = describe(checker, actual)
+		let message = "No value satisfies `Never`. This expression produces {given}"
+		return Refusal { code = codes.typeMismatch, message }
+	}
+	if target is ValueType.Object and actual is ValueType.Object and kind is ExpressionKind.Object {
+		let name = checker.state.types.missingField(actual.id, target.id)
+		if name is not none {
+			let message = "`{name}` is not a field of the expected type"
+			return Refusal { code = codes.unknownFieldGiven, message }
+		}
+	}
+	if checker.state.types.accepts(expected, actual) {
+		return none
+	}
+	if target is ValueType.Table and actual is ValueType.Table and target.kind == actual.kind {
+		let wantedKey = checker.state.types.tableKey(target)
+		let key = checker.state.types.tableKey(actual)
+		if wantedKey != key and checker.state.types.accepts(wantedKey, key) {
+			let given = describe(checker, actual)
+			let exact = describe(checker, wantedKey)
+			let message = "The keys of {given} must match {exact} exactly. Convert the collection with .from()"
+			return Refusal { code = codes.inexactKey, message }
+		}
+	}
+	if target is ValueType.Percentage and kind is ExpressionKind.Integer | ExpressionKind.Float {
+		let message = "Expected a `Percentage` here: write the number with a `%` suffix"
+		return Refusal { code = codes.missingPercent, message }
+	}
+	if actual is ValueType.None and kind is ExpressionKind.None {
+		let optional = typeName(checker, checker.optional(expected))
+		let wanted = describe(checker, expected)
+		let message = "Expected {wanted} here, which is never `none`: write the type `{optional}` to accept it"
+		return Refusal { code = codes.noneNotAccepted, message }
+	}
+	if actual.mayBeNone() and not expected.mayBeNone() {
+		let subject = arithmetic.subject(checker, value.span())
+		let wanted = describe(checker, target)
+		let message = "{subject} may be `none`, but {wanted} is expected here"
+		return Refusal { code = codes.mayBeNone, message }
+	}
+	Refusal { code = codes.typeMismatch, message = mismatch(checker, value, expected, target) }
+}
+
+function mismatch = (
+	checker: Checker
+	value: Value
+	expected: ValueType
+	target: ValueType
+): String => {
+	let actual = value.valueType()
+	let kind = value.kind(checker.state.code)
+	let wanted = describe(checker, expected)
+	if target is ValueType.Object and actual is ValueType.Object {
+		let name = checker.state.types.missingField(target.id, actual.id)
+		if name is not none {
+			let missing = if relations.isLinksName(name) {
+				"relations between its collections"
+			} else {
+				"`{name}`"
+			}
+			return "Expected {wanted} here, but this `{typeName(checker, actual)}` has no {missing}"
+		}
+	}
+	if actual is ValueType.Literal and kind is ExpressionKind.String {
+		return "\"{kind.value}\" doesn't satisfy `{typeName(checker, expected)}`"
+	}
+	let given = describe(checker, actual)
+	if kind is ExpressionKind.Arithmetic | ExpressionKind.Negate {
+		"The result is {given}, not {wanted}"
+	} else {
+		"Expected {wanted} here, but this is {given}"
+	}
+}
+
+-- A constant expression: the checker computes some of them itself.
+function closedExpression = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	wants: Wants
+): Value? mutates checker.state, body => {
+	let view = syntax.view(checker.tree, node)
+	if view is View.Arithmetic | View.Negate {
+		when genericConstants.constantNumber(checker, node, wants) is {
+			Attempt.Refused => return none
+			Attempt.Found as { value } => return value
+			Attempt.Absent => {}
+		}
+	}
+	if view is View.Is and checker.namesType(view.value) {
+		let holds = typeLogic.typeCondition(checker, node) ?? return none
+		return Value.boolean(checker.state.code, holds, checker.span(node))
+	}
+	checker.state.compileTime.unfolded = node
+	expression(checker, body, node, wants)
+}
+
+-- Whether the code names a generic function or writes a type, which `typeFormValue` checks.
+function isTypeForm = (checker: Checker, body: Body, node: NodeId): Boolean mutates checker.state =>
+	generics.genericAt(checker, body, node) is not none
+		or syntax.refinement(checker.tree, node) is not none
+		or syntax.application(checker.tree, node) is not none
+
+function typeFormValue = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	span: SourceSpan
+	wants: Wants
+): Value? mutates checker.state, body => {
+	let named = generics.genericAt(checker, body, node)
+	if named is not none {
+		if not named.template.isFunction() {
+			checker.typeAsValue(span)
+			return none
+		}
+		let id = generics.appliedFunction(
+			checker
+			named.template
+			named.explicit ?? []
+			span
+			body
+			Usage.Reference { wants }
+		)
+			?? return none
+		return functionValues.functionValue(checker, id, span)
+	}
+	let applied = syntax.application(checker.tree, node)
+	if syntax.refinement(checker.tree, node) is not none or applied is none {
+		checker.typeAsValue(span)
+		return none
+	}
+	let name = syntax.identifier(checker.tree, applied.target)
+	if name is not none and body.lookup(checker.text(name)) is not none {
+		checker.error(codes.genericArity, "This value takes no generic arguments", span)
+	} else if checker.typeOrConstraint(node, true) is not none {
+		checker.typeAsValue(span)
+	}
+	none
+}
+
+function viewValue = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	span: SourceSpan
+	wants: Wants
+): Value? mutates checker.state, body => {
+	let view = syntax.view(checker.tree, node)
+	when view is {
+		View.Template as { parts } => template(checker, body, parts, span)
+		View.Name as { name } => named(checker, body, name, span, wants)
+		View.Fields => {
+			let message = "A Fields declaration gives a type, not a value"
+			checker.error(codes.typeMismatch, message, span)
+			none
+		}
+		View.Enumeration => {
+			enumerations.anonymousEnumeration(checker, span)
+			none
+		}
+		View.NamedUnion => {
+			namedUnions.anonymousUnion(checker, span)
+			none
+		}
+		View.ImplicitMember as { name } => enumerations.implicitMember(checker, name, span, wants)
+		View.Percentage as { operand } => percentageExpression(checker, body, operand, span)
+		View.Copy as { operand } => copyExpression(checker, body, operand, span, wants)
+		View.Negate as { operand } => arithmetic.negate(checker, body, operand, span, wants)
+		View.Not as { operand } => logic.notExpression(checker, body, operand, span)
+		View.Arithmetic as { operator, operands } =>
+			arithmetic.arithmetic(checker, body, operator, operands, span, wants)
+		View.Comparison as { operands, operators } =>
+			comparisons.comparison(checker, body, operands, operators, span)
+		View.Is as { value, pattern, negated } =>
+			whenExpressions.isExpression(checker, body, value, pattern, negated, span)
+		View.Range as range => ranges.rangeValue(checker, body, range)
+		View.IsIn as { value, collection, negated } =>
+			membership.membership(checker, body, value, collection, negated, span)
+		View.Logic as { operator, operands } => logic.logic(checker, body, operator, operands, span)
+		View.Fallback as { items } => logic.fallback(checker, body, items, span, wants)
+		View.Partial => partials.partial(checker, body, node, false, none, wants)?.value
+		View.Compose as { items } =>
+			composition.composition(checker, body, items, span, none, wants)?.value
+		View.Call as { callee, arguments } =>
+			callValue(checker, body, node, callee, arguments, span, wants)
+		View.Access as { items } => {
+			let first = syntax.view(checker.tree, at(items, 0))
+			if first is View.Name and checker.text(first.name) == "console" {
+				consoleLines.consoleReference(checker, body, items, span)
+			} else {
+				objects.access(checker, body, items, span)
+			}
+		}
+		View.Object as { items } => objects.objectLiteral(checker, body, none, items, span, wants)
+		View.TypedObject as { typeName, members } =>
+			objects.objectLiteral(checker, body, typeName, members, span, wants)
+		View.List as { items } =>
+			arrays.arrayLiteral(checker, body, ListItems.Written { items }, span, wants)
+		View.Tuple as { items, isGrouped } => if isGrouped {
+			tuples.tupleLiteral(checker, body, items, span, wants)
+		} else {
+			tuples.tupleWithoutParentheses(checker, items, span)
+			none
+		}
+		View.Index as { target, index } => tuples.item(checker, body, target, index, span)
+		View.SafeAccess as { left, steps } =>
+			objects.safeAccess(checker, body, left, steps, wants, span)
+		View.If => branches.ifExpression(checker, body, node, wants)
+		View.When as { subject, branches } =>
+			whenExpressions.whenExpression(checker, body, subject, branches, span, wants)
+		View.StaticIf => turns.staticIf(checker, body, node, span, wants)
+		View.For as source => if wants is Wants.Item {
+			statements.forItems(checker, body, source, span)
+		} else {
+			loopWithoutValue(checker, span)
+			none
+		}
+		View.StaticFor => if wants is Wants.Item {
+			turns.staticCode(checker, body, node, wants)
+		} else {
+			statementWithoutValue(checker, span)
+			none
+		}
+		View.Do as { operand } => branches.doBlock(checker, body, operand, span, wants)
+		View.Loop as { operand } => statements.loopExpression(checker, body, operand, span, wants)
+		-- `try` leaves no trace: its operand gives the value.
+		View.Try as { operand } =>
+			errors.propagating(
+				checker
+				body
+				span
+				(checker, body): Value? => expression(checker, body, operand, wants)
+			)
+		View.Catch as { left, name, handler } =>
+			errors.catchError(checker, body, left, name, handler, span, wants)
+		View.Throw as { operand } => errors.throwError(checker, body, operand, span)
+		View.Await as { operand } => tasks.awaitExpression(checker, body, operand, span, wants)
+		View.Start as { operand } => taskStarts.startExpression(checker, body, operand, span, wants)
+		View.Watch => observers.watch(checker, body, node, span, true)
+		View.Break | View.Return | View.Continue => statements.jump(checker, body, node, span)
+		View.Misplaced => if syntax.spread(checker.tree, node) is none {
+			statementWithoutValue(checker, span)
+			none
+		} else {
+			checker.error(
+				codes.invalidSpread
+				"Spread a value inside a collection or into a variadic parameter"
+				span
+			)
+			none
+		}
+		else => simple(checker, view, span, wants)
+	}
+}
+
+function callValue = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	callee: NodeId
+	arguments: Array<NodeId>
+	span: SourceSpan
+	wants: Wants
+): Value? mutates checker.state, body => {
+	if arguments.length == 1 and body.access.observations.inGuarantee {
+		let name = syntax.identifier(checker.tree, callee)
+		let moment = if name is none { "" } else { checker.text(name) }
+		if moment == "old" or moment == "new" {
+			let isExit = moment == "new"
+			return moments.contractMoment(checker, body, at(arguments, 0), isExit, span)
+		}
+	}
+	functions.call(checker, body, node, callee, arguments, wants)
+}
+
+function percentageExpression = (
+	checker: Checker
+	body: Body
+	operand: NodeId
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	mutable number = value(checker, body, operand, Wants.Operand) ?? return none
+	if not number.effects.completes {
+		number.at(checker.state.code, span)
+		return number
+	}
+	arithmetic.percentage(checker, number, span)
+}
+
+-- A copy has its own storage but proves the same facts as its input.
+function copyExpression = (
+	checker: Checker
+	body: Body
+	operand: NodeId
+	span: SourceSpan
+	wants: Wants
+): Value? mutates checker.state, body => {
+	let expected = wants.type()
+	let operandWants = if expected is not none and checker.state.types.hasPlaces(expected) {
+		Wants.Copy { valueType = expected }
+	} else {
+		wants.value()
+	}
+	mutable copied = value(checker, body, operand, operandWants) ?? return none
+	if copied.effects.completes {
+		-- A copy to a narrower record duplicates only the selected
+		-- data. The original owner retains its destructor.
+		let given = copied.valueType()
+		let valueType = if expected is not none and given is ValueType.Object {
+			checker.state.types.alternativeFor(expected, given) ?? given
+		} else {
+			given
+		}
+		let kind = ExpressionKind.Copy { operand = copied.expression }
+		copied.expression = checker.state.code.add(kind, valueType, span)
+		copied.type = valueType
+		copied.written = span
+	}
+	copied.at(checker.state.code, span)
+	copied
+}
+
+function loopWithoutValue = (checker: Checker, span: SourceSpan) mutates checker.state =>
+	checker.error(
+		codes.loopWithoutValue
+		"A `for` or a `while` may run zero times, so it has no value: use a `loop` and `break` with the value"
+		span
+	)
+
+function statementWithoutValue = (checker: Checker, span: SourceSpan) mutates checker.state =>
+	checker.error(codes.voidValue, "This statement has no value. Write it on its own line", span)
+
+-- A literal, or an expression refused without looking inside.
+function simple = (
+	checker: Checker
+	view: View
+	span: SourceSpan
+	wants: Wants
+): Value? mutates checker.state => {
+	if view is View.Integer | View.BigInteger | View.Float | View.String
+		and checker.parserReported(span) {
+		return none
+	}
+	when view is {
+		View.Integer as { value } => return literal(checker, value, span, wants)
+		View.BigInteger as { name } =>
+			return bigIntegers.bigLiteral(checker, checker.text(name), span)
+		View.Float as { value } => {
+			let expected = wants.type()
+			let float = if expected is none {
+				ValueType.Float
+			} else {
+				checker.state.types.floatType(expected) ?? ValueType.Float
+			}
+			return roundedLiteral(checker, value, float, span)
+		}
+		View.Boolean as { value } => return Value.boolean(checker.state.code, value, span)
+		View.String as { value } => {
+			let kind = ExpressionKind.String { value }
+			let length = strings.units(value)
+			mutable text = Value.new(checker.state.code, kind, ValueType.String, span, length)
+			let expected = wants.type() ?? return text
+			return if adapted(checker, text, expected) { text } else { none }
+		}
+		View.None => return Value.new(checker.state.code, ExpressionKind.None, ValueType.None, span)
+		View.Invalid => {}
+		View.EmptyGroup =>
+			checker.error(
+				codes.tooFewItems
+				"`()` is not a value: write a value between the parentheses"
+				span
+			)
+		View.Placeholder =>
+			checker.error(
+				codes.laterLevel
+				"`...` leaves out code in an example: write the code it stands for"
+				span
+			)
+		View.Test =>
+			checker.error(
+				codes.misplacedTest
+				"Declare a test at the top level of a `.test.fa` file or in one of its namespaces"
+				span
+			)
+		View.ErrorType | View.Optional | View.Union => checker.typeAsValue(span)
+		View.While => loopWithoutValue(checker, span)
+		View.Property | View.Mount | View.Render =>
+			checker.error(
+				codes.componentStatement
+				"Only the body of a component declares this: write it directly there"
+				span
+			)
+		else => statementWithoutValue(checker, span)
+	}
+	none
+}
+
+function literal = (
+	checker: Checker
+	literal: IntegerLiteral
+	span: SourceSpan
+	wants: Wants
+): Value? mutates checker.state => {
+	let expected = wants.type()
+	let number = literal.value()
+	if expected is not none
+		and checker.state.types.members(expected).includes(ValueType.BigInt)
+		and checker.state.types.floatType(expected) is not none {
+		checker.error(
+			codes.typeMismatch
+			"This integer literal could denote a float or a BigInt. Write a decimal point or the suffix `n`"
+			span
+		)
+		return none
+	}
+	let wantedNumber = wanted(checker, wants, Kind.Number)
+	if wantedNumber is Wants.Type {
+		let valueType = wantedNumber.valueType
+		if valueType is ValueType.BigInt {
+			return bigIntegers.bigInteger(checker, number, span)
+		}
+		if valueType.isFloat() {
+			let { magnitude, isNegative } = literal
+			return floatLiteral(checker, magnitude, isNegative, valueType.scalarBase(), span)
+		}
+		let isMixed = expected is not none
+			and integerUnions.bothIntegerKinds(checker.state.types, expected)
+		if not isMixed and valueType is ValueType.Integer and valueType.base.isWide() {
+			return Value.integerLiteral(checker.state.code, number, valueType, span)
+		}
+		if isMixed {
+			let ordinary = ValueType.Integer(integer(checker))
+			return Value.integerLiteral(checker.state.code, number, ordinary, span)
+		}
+	}
+	let keepsWidth = wants is Wants.NumericOperand
+		and number >= -170141183460469231731687303715884105728n
+	let fitting = if keepsWidth { number } else {
+		defaultInteger(checker, number, span) ?? return none
+	}
+	Value.integerLiteral(checker.state.code, fitting, ValueType.Integer(integer(checker)), span)
+}
+
+-- An integer literal as a value of the float type `float`: it adapts when the float holds it
+-- exactly. The integer zero has no sign.
+function floatLiteral = (
+	checker: Checker
+	magnitude: BigInt
+	isNegative: Boolean
+	float: ValueType
+	span: SourceSpan
+): Value? mutates checker.state => {
+	let sign = if isNegative and magnitude != 0 { "-" } else { "" }
+	-- A float holds the integers whose odd part has at most 53 bits.
+	mutable odd = magnitude
+	while odd >= 9007199254740992n and odd %% 2 == 0 {
+		odd = odd // 2
+	}
+	let number = Float(magnitude)
+	if odd >= 9007199254740992n or float.nearest(number) != number {
+		checker.error(
+			codes.floatLiteralDoesNotFit
+			"A `{typeName(checker, float)}` cannot represent {sign}{magnitude} exactly"
+			span
+		)
+		return none
+	}
+	let signed = if sign.length == 0 { number } else { -number }
+	Value.float(checker.state.code, signed, float, span)
+}
+
+function roundedLiteral = (
+	checker: Checker
+	value: Float
+	float: ValueType
+	span: SourceSpan
+): Value? mutates checker.state => {
+	let nearest = roundedFloat(checker, value, float, span) ?? return none
+	Value.float(checker.state.code, nearest, float, span)
+}
+
+-- Gives a literal the kind of number or of text that the type beside it has.
+function literalAdapted = (
+	checker: Checker
+	value: Value
+	other: ValueType
+): Boolean mutates checker.state, value => {
+	let span = value.span()
+	let given = value.valueType()
+	let kind = value.kind(checker.state.code)
+	let float = checker.state.types.floatType(other)
+	if kind is ExpressionKind.Integer {
+		let number = checker.state.types.alternative(other, Kind.Number)
+		if value.isIntegerLiteral and number is not none and number is ValueType.BigInt {
+			value.become(bigIntegers.bigInteger(checker, kind.value, span))
+		} else if float is not none
+			and integerUnions.integerHull(checker.state.types, other) is none
+			and given is ValueType.Integer {
+			let isNegative = kind.value < 0
+			let magnitude = if isNegative { -kind.value } else { kind.value }
+			value.become(floatLiteral(checker, magnitude, isNegative, float, span) ?? return false)
+		}
+		return true
+	}
+	-- An infinity or NaN is a constant (`Float.nan`), not a literal: it keeps its type.
+	if kind is ExpressionKind.Float {
+		if float is not none and given is ValueType.Float and kind.value.isFinite() {
+			value.become(roundedLiteral(checker, kind.value, float, span) ?? return false)
+		}
+		return true
+	}
+	if kind is ExpressionKind.String
+		and given is ValueType.String
+		and checker.state.types.members(other).some((item) => item is ValueType.Literal) {
+		value.retype(checker.state.code, checker.state.types.addLiteral(kind.value))
+		value.interval = none
+	}
+	true
+}
+
+-- Preserve singleton facts at a typed boundary, while unannotated
+-- literals continue to infer Boolean and Float.
+function scalarLiteral = (
+	checker: Checker
+	body: Body?
+	value: Value
+	expected: ValueType
+) mutates checker.state.code, value => {
+	let given = value.valueType()
+	mutable literal: ValueType? = none
+	if given is ValueType.Boolean {
+		let constant = value.constant()
+		if constant is not none {
+			literal = ValueType.BooleanLiteral { value = constant != 0 }
+		}
+	} else if given is ValueType.Float {
+		let number = value.knownFloat(checker.state.code, body)
+		if number is not none {
+			literal = ValueType.floatLiteral(number)
+		}
+	}
+	if literal is not none and checker.state.types.members(expected).includes(literal) {
+		value.retype(checker.state.code, literal)
+	}
+}
+
+function template = (
+	checker: Checker
+	body: Body
+	written: Array<StringPart>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	mutable parts: Array<TemplatePart> = []
+	mutable operands: Array<ExpressionId> = []
+	mutable isChecked = true
+	mutable effects = Effects.nothing()
+	mutable length = Interval.exact(0)
+	for item in written {
+		when item is {
+			StringPart.Literal as text => {
+				length = strings.concatenated(length, strings.units(text))
+				parts.push(TemplatePart.Text { text })
+			}
+			StringPart.Expression as node => {
+				let printed = interpolated(checker, body, node)
+				if printed is none {
+					isChecked = false
+				} else {
+					effects = effects.followedBy(printed.effects)
+					length = strings.concatenated(length, strings.printedLength(checker, printed))
+					parts.push(TemplatePart.Expression { value = printed.expression })
+					operands.push(printed.expression)
+				}
+			}
+		}
+		if not effects.completes {
+			return if isChecked {
+				Value.stoppedOperands(checker.state.code, operands, effects, span)
+			} else {
+				none
+			}
+		}
+	}
+	if not isChecked {
+		return none
+	}
+	let kind = ExpressionKind.Template { parts }
+	Value.new(checker.state.code, kind, ValueType.String, span, length, effects)
+}
+
+function interpolated = (
+	checker: Checker
+	body: Body
+	node: NodeId
+): Value? mutates checker.state, body => {
+	let printed = value(checker, body, node, Wants.Operand) ?? return none
+	if not functionValues.printable(checker, printed) {
+		return none
+	}
+	accessInputs.checkBorrowedInput(checker, body, printed)
+	if printed.valueType() is ValueType.Void {
+		checker.error(
+			codes.interpolateVoid
+			"This expression gives no value: there is nothing to write in the string"
+			printed.span()
+		)
+		return none
+	}
+	printed
+}
+
+function named = (
+	checker: Checker
+	body: Body
+	name: Name
+	span: SourceSpan
+	wants: Wants
+): Value? mutates checker.state, body => {
+	let text = checker.text(name)
+	let local = body.lookup(text) ?? return declaredValue(checker, body, text, span)
+	let expected = wants.type()
+	let isLent = expected is not none and places.lendsFunction(checker, body, local, expected, span)
+	if not isLent {
+		body.storeFunction(local)
+	}
+	localFunctions.localReference(checker, body, local, span)
+}
+
+-- The value of a name that the body doesn't declare.
+function declaredValue = (
+	checker: Checker
+	body: Body
+	text: String
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let known = compileTime.constantNamed(checker, text)
+	if known is not none {
+		if known is not Known.Value {
+			return none
+		}
+		let constant = compileTime.refined(checker, known.constant, span)
+		return compileTime.constantValue(checker, body, constant, span)
+	}
+	if checker.state.modules.namesNamespace(text) {
+		checker.error(
+			codes.typeValueContext
+			"A namespace has no value. Select one of its members"
+			span
+		)
+		return none
+	}
+	let declaration = startup.globalNamed(checker, body, text)
+	if declaration is not none {
+		return readGlobal(checker, body, declaration, span)
+	}
+	if checker.state.modules.namesSleep(text) {
+		return taskBuiltins.sleep(checker, span)
+	}
+	if text == "arguments"
+		and body.returnRule is ReturnRule.TopLevel
+		and checker.state.modules.role() == Role.standalone {
+		return entry.programArguments(checker, span)
+	}
+	let error = errors.builtinError(checker, text)
+	if error is not none and checker.state.types.tagged(error).unionName.length == 0 {
+		return namedUnions.bareMember(checker, error, span)
+	}
+	let function_ = functions.functionNamed(checker, text)
+	if function_ is not none {
+		return functionValues.functionValue(checker, function_, span)
+	}
+	if objects.declaredType(checker, text) is not none {
+		checker.typeAsValue(span)
+	} else {
+		checker.unknownName(body, text, span)
+	}
+	none
+}
+
+-- The place of the facts of a local: a reference shares those of the field that it designates.
+function factSlot = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	valueType: ValueType
+	span: SourceSpan
+): LocalId mutates body => {
+	if not body.facts.references.contains(local) {
+		return local
+	}
+	let path = fieldFacts.observationPath(checker, body, local, [])
+	if path.fields.length == 0 {
+		return local
+	}
+	fieldFacts.observe(body, path.root, path.fields, valueType, span) ?? local
+}
+
+function holdsLiterals = (checker: Checker, valueType: ValueType): Boolean =>
+	[ValueType.String, ValueType.Float, ValueType.Boolean].some(
+		(literal) => checker.state.types.accepts(valueType, literal)
+	)
+
+function readUnion = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	value: Value
+	union: UnionId
+	side: Side
+): Boolean mutates checker.state, body, value => {
+	value.discriminant = copy body.local(local).discriminant
+	let payload = unionPayload(checker, body, union, side)
+	value.integerPayload = payload
+	let alternatives = copy checker.state.types.alternatives(union)
+	let possible = side.possiblePositions(body.facts).map((position) => at(alternatives, position))
+	if possible.length == alternatives.length {
+		value.interval = side.interval
+		value.origin = side.origin
+		return true
+	}
+	let narrowed = checker.state.types.union(possible)
+	value.retype(checker.state.code, narrowed)
+	when narrowed is {
+		ValueType.Union => {
+			value.narrowedFrom = { union, side }
+		}
+		ValueType.Integer => integerUnions.intoIntegerValue(checker, value)
+		ValueType.String | ValueType.Float | ValueType.Boolean | ValueType.Array | ValueType.Table => {
+			let content = fieldFacts.payloadFacts(body, local, narrowed, value.span())
+				?? return false
+			let members = membership.literalMembers(body, content)
+			let known = members?.position ?? content
+			if members is not none {
+				value.retype(checker.state.code, members.members)
+			}
+			value.interval = if value.valueType() is ValueType.Float { none } else {
+				known.interval
+			}
+			value.origin = known.origin
+		}
+		ValueType.Enumeration => {
+			if payload is not none {
+				value.integerPayload = none
+				let selected = side.atPosition(position(checker, union, narrowed))
+				body.facts.recoverMembers(selected, payload)
+				value.interval = payload.interval
+				value.origin = payload.origin
+			}
+		}
+		else => {}
+	}
+	true
+}
+
+-- What is known of the number that a union can hold.
+function unionPayload = (
+	checker: Checker
+	body: Body
+	union: UnionId
+	side: Side
+): Side? mutates body => {
+	let valueType = ValueType.Union(union)
+	let number = checker.state.types.alternative(valueType, Kind.Number)
+	if number is not none and number is ValueType.Enumeration {
+		let bounds = Interval.ofType(number) ?? return none
+		let payload = integerUnions.integerSide(body, side, bounds)
+		body.facts.trackMembers(payload, checker.state.types.enumeration(number).values())
+		return payload
+	}
+	let hull = integerUnions.integerHull(checker.state.types, valueType) ?? return none
+	integerUnions.integerSide(body, side, Interval.of(hull))
+}

@@ -1,0 +1,407 @@
+-- A record in a union of several objects carries its alternative. A store can
+-- introduce or remove that tag, even inside another record or collection.
+-- Perform these conversions explicitly while literal field types are available.
+use views = root.access.views
+use { Checker } = root.check
+use {
+	BlockId
+	ExpressionId
+	ExpressionKind
+	FieldMode
+	ObjectId
+	ObjectPart
+	Types
+	ValueType
+	fieldNamed
+} = root.checked.core
+use construction = root.construction
+use errors = root.errors
+use expressions = root.expressions
+use fieldFacts = root.fieldFacts
+use identity = root.identity
+use iteration = root.iteration
+use objectUnions = root.objectUnions
+use objects = root.objects.core
+use { Body } = root.scopes
+use { Value } = root.values
+use whenExpressions = root.whenExpressions
+use { at } = deps.foundation
+use { changesRecords, joinedRecord, openedField, recordStore, sameStorage } = recordStores
+
+export namespace = {
+	-- A `readonly` field of an object type.
+	type OpenedField = { object: ValueType, field: Integer }
+
+	-- A change of object alternative requires rebuilding the containing value.
+	-- A map also needs an explicit copy when the form of its values changes. The IR
+	-- only accepts maps with exactly matching key and value types.
+	function changesRecords = (types: Types, source: ValueType, target: ValueType): Boolean => {
+		mutable active: Array<TypePair> = []
+		changedPair(types, source, target, active)
+	}
+
+	-- Whether a place of one type can be written as the other. The engines hold both in the
+	-- same form: a record keeps the order of its fields, a recursive type its declaration.
+	function sameStorage = (types: Types, left: ValueType, right: ValueType): Boolean => {
+		if left == right {
+			return true
+		}
+		if types.isRecursive(left) or types.isRecursive(right) {
+			return false
+		}
+		if left is ValueType.Object and right is ValueType.Object {
+			use others = types.fields(right.id)
+			use fields = types.fields(left.id)
+			return fields.length == others.length
+				and fields.every((field, position) => {
+					use other = at(others, position)
+					field.name == other.name
+						and sameStorage(types, field.valueType, other.valueType)
+				})
+		}
+		if left is ValueType.Array and right is ValueType.Array {
+			return left.storage == right.storage
+				and sameStorage(types, types.itemType(left), types.itemType(right))
+		}
+		if left is ValueType.Table and right is ValueType.Table {
+			return left.kind == right.kind
+				and sameStorage(types, types.tableItem(left), types.tableItem(right))
+		}
+		if left is ValueType.Union and right is ValueType.Union {
+			let members = types.members(left)
+			let others = types.members(right)
+			let hasChoice = objectUnions.hasObjectChoice(types, left)
+			return members.length == others.length
+				and members.every((member, position) => {
+					let other = at(others, position)
+					if hasChoice and member is ValueType.Object and other is ValueType.Object {
+						sameAlternative(types, member.id, other.id)
+					} else {
+						sameStorage(types, member, other)
+					}
+				})
+		}
+		types.accepts(left, right) and types.accepts(right, left)
+	}
+
+	-- A `readonly` field of a place that code seeing the place as `written` could change. The
+	-- types have the same storage.
+	function openedField = (types: Types, stored: ValueType, written: ValueType): OpenedField? => {
+		if stored == written {
+			return none
+		}
+		if stored is ValueType.Object and written is ValueType.Object {
+			use others = types.fields(written.id)
+			for field, position in types.fields(stored.id) {
+				if position >= others.length { break }
+				use other = others[position]
+				if field.mode == FieldMode.isReadonly and other.mode != FieldMode.isReadonly {
+					return OpenedField { object = stored, field = position }
+				}
+				let opened = openedField(types, field.valueType, other.valueType)
+				if opened is not none {
+					return opened
+				}
+			}
+			return none
+		}
+		if stored is ValueType.Union and written is ValueType.Union {
+			let others = types.members(written)
+			for member, position in types.members(stored) {
+				if position >= others.length { break }
+				let opened = openedField(types, member, others[position])
+				if opened is not none {
+					return opened
+				}
+			}
+			return none
+		}
+		let item = types.collectionItem(stored) ?? return none
+		openedField(types, item, types.collectionItem(written) ?? return none)
+	}
+
+	-- In an inferred join the destination was unknown while the arm was
+	-- checked. Its effects and facts have already been collected.
+	function joinedRecord = (
+		checker: Checker
+		body: Body
+		id: ExpressionId
+		target: ValueType
+	): ExpressionId? mutates checker.state, body => {
+		let { valueType, span } = checker.state.code.expression(id)
+		if not changesRecords(checker.state.types, valueType, target) {
+			return id
+		}
+		mutable source = Value { expression = id, type = valueType, written = span }
+		if recordStore(checker, body, source, target) { source.expression } else { none }
+	}
+
+	function joinedBlock = (
+		checker: Checker
+		body: Body
+		block: BlockId
+		target: ValueType
+	): Boolean mutates checker.state, body => {
+		let result = checker.state.code.block(block).result ?? return true
+		let joined = joinedRecord(checker, body, result, target) ?? return false
+		use written = checker.state.code.block(block)
+		written.result = joined
+		true
+	}
+
+	-- A place that a test narrowed still stores its whole union, which needs no conversion.
+	-- Converting a copy copies the parts that the target selects: the source keeps all of them.
+	function recordStore = (
+		checker: Checker
+		body: Body
+		value: Value
+		target: ValueType
+	): Boolean mutates checker.state, body, value => {
+		let source = value.valueType()
+		let from = value.narrowedFrom
+		let isNarrowedObject = from is not none
+			and objectUnions.hasObjectChoice(checker.state.types, ValueType.Union(from.union))
+			and objectUnions.objectAlternatives(checker.state.types, source).length == 1
+		if not isNarrowedObject and not changesRecords(checker.state.types, source, target) {
+			return true
+		}
+		let owner = iteration.placeRoot(checker.state.code, value.expression)
+		if storesWhole(checker, body, value, target) and target is ValueType.Union {
+			let copies = value.copySource(checker.state.code)
+			value.widened(checker, target)
+			value.copiedIf(copies, checker)
+			return true
+		}
+		let span = value.span()
+		if not objectUnions.checkObjectChoice(checker, target, source, span) {
+			return false
+		}
+		let given = copy value
+		mutable converted = checker.nested(
+			span
+			1
+			(checker): Value? => conversion(checker, body, given, target, not isNarrowedObject)
+		)
+			?? return false
+		converted.stored = if owner is none { none } else { { local = owner, valueType = source } }
+		value.become(converted)
+		true
+	}
+}
+
+type TypePair = { source: ValueType, target: ValueType }
+
+function changedPair = (
+	types: Types
+	source: ValueType
+	target: ValueType
+	active: Array<TypePair>
+): Boolean mutates active => {
+	let pair = TypePair { source, target }
+	if source == target or active.includes(pair) {
+		return false
+	}
+	active.push(pair)
+	mutable isChanged = false
+	for item in types.members(source) {
+		let destination = types.alternativeFor(target, item)
+		if destination is not none and changedMember(types, pair, item, destination, active) {
+			isChanged = true
+			break
+		}
+	}
+	active.pop()
+	isChanged
+}
+
+-- Whether one alternative of a pair changes on its way to its destination.
+function changedMember = (
+	types: Types
+	pair: TypePair
+	item: ValueType
+	destination: ValueType
+	active: Array<TypePair>
+): Boolean mutates active => {
+	if item is ValueType.Object and destination is ValueType.Object {
+		let from = item.id
+		let to = destination.id
+		let wasTagged = not types.isTuple(from) and objectUnions.hasObjectChoice(types, pair.source)
+		let willTag = not types.isTuple(to) and objectUnions.hasObjectChoice(types, pair.target)
+		if wasTagged != willTag or wasTagged and not sameAlternative(types, from, to) {
+			return true
+		}
+		return from != to and changedFields(types, from, to, active)
+	}
+	if item is ValueType.Array and destination is ValueType.Array {
+		return changedPair(types, types.itemType(item), types.itemType(destination), active)
+	}
+	item is ValueType.Table
+		and destination is ValueType.Table
+		and types.accepts(destination, item)
+		and not sameStorage(types, destination, item)
+}
+
+function changedFields = (
+	types: Types
+	from: ObjectId
+	to: ObjectId
+	active: Array<TypePair>
+): Boolean mutates active => {
+	use fields = types.fields(from)
+	for field in types.fields(to) {
+		let position = fieldNamed(fields, field.name)
+		if position is not none
+			and changedPair(types, at(fields, position).valueType, field.valueType, active) {
+			return true
+		}
+	}
+	false
+}
+
+-- Whether two objects are the same alternative of the unions that hold them.
+function sameAlternative = (types: Types, left: ObjectId, right: ObjectId): Boolean =>
+	left == right
+		or identity.storageIdentity(types, ValueType.Object { id = left })
+			== identity.storageIdentity(types, ValueType.Object { id = right })
+
+-- Whether the value reads a place that stores the whole union `target`.
+function storesWhole = (checker: Checker, body: Body, value: Value, target: ValueType): Boolean => {
+	if target is not ValueType.Union {
+		return false
+	}
+	use kind = value.kind(checker.state.code)
+	let read = if kind is ExpressionKind.Copy { kind.operand } else { value.expression }
+	let place = iteration.place(checker.state.code, read) ?? return false
+	views.storage(body, checker.state.types, place.root, place.path) is none
+		and fieldFacts.placeType(checker, body, place.root, place.path) == target
+}
+
+function conversion = (
+	checker: Checker
+	body: Body
+	value: Value
+	target: ValueType
+	isForced: Boolean
+): Value? mutates checker.state, body => {
+	let source = value.valueType()
+	if source is ValueType.Union {
+		return convertedUnion(checker, body, value, target, isForced)
+	}
+	if source is ValueType.Object {
+		let to = checker.state.types.alternativeFor(target, source) ?? return none
+		if to is not ValueType.Object {
+			return none
+		}
+		mutable given = if changesRecords(checker.state.types, source, to) {
+			projectFields(checker, body, value, source.id, to.id) ?? return none
+		} else {
+			copy value
+		}
+		objectUnions.objectAlternative(checker, given, target)
+		return given
+	}
+	if source is ValueType.Array | ValueType.Table {
+		let to = checker.state.types.alternativeFor(target, source) ?? return none
+		-- The collection kind and map keys stay the same, preserving length.
+		let length = value.side()
+		mutable collected = construction.collectItems(checker, body, value, to) ?? return none
+		collected.interval = length.interval
+		collected.origin = length.origin
+		return collected
+	}
+	copy value
+}
+
+function convertedUnion = (
+	checker: Checker
+	body: Body
+	value: Value
+	target: ValueType
+	isForced: Boolean
+): Value? mutates checker.state, body => {
+	let span = value.span()
+	let members = checker.state.types.members(value.valueType())
+	mutable source = copy value
+	let copies = source.copySource(checker.state.code)
+	checker.nested(
+		span
+		members.length
+		(checker): Value? => -- Use the original local to unpack a narrowed record. Otherwise,
+			-- read the source as it was in its arm before the facts joined.
+			whenExpressions.capture(
+				checker
+				body
+				source
+				span
+				isForced
+				(checker, body, local) => {
+					mutable result: Value? = none
+					for member in members.reverse() {
+						let kind = ExpressionKind.Local { local }
+						mutable item = Value.new(checker.state.code, kind, member, span)
+						item.copiedIf(copies, checker)
+						if not recordStore(checker, body, item, target) {
+							return none
+						}
+						let other = copy result
+						result = if other is none {
+							item
+						} else {
+							let test = whenExpressions.alternativeTest(
+								checker
+								body
+								local
+								member
+								span
+							)
+								?? return none
+							errors.choice(checker, test, item, other, target, span)
+						}
+					}
+					result
+				}
+			)
+	)
+}
+
+function projectFields = (
+	checker: Checker
+	body: Body
+	value: Value
+	from: ObjectId
+	to: ObjectId
+): Value? mutates checker.state, body => {
+	let span = value.span()
+	let target = ValueType.Object { id = to }
+	let known = fieldFacts.knownFields(checker, body, value, target)
+	mutable source = copy value
+	let copies = source.copySource(checker.state.code)
+	mutable projected = whenExpressions.held(
+		checker
+		body
+		source
+		span
+		(checker, body, local) => {
+			mutable parts: Array<ObjectPart> = []
+			for field, position in copy checker.state.types.fields(to) {
+				let index = fieldNamed(checker.state.types.fields(from), field.name) ?? return none
+				let object = Value.new(
+					checker.state.code
+					ExpressionKind.Local { local }
+					ValueType.Object { id = from }
+					span
+				)
+				mutable read = objects.fieldAt(checker, object, from, index, span)
+				read.copiedIf(copies, checker)
+				if not recordStore(checker, body, read, field.valueType) {
+					return none
+				}
+				parts.push(ObjectPart.Value { field = position, value = read.expression })
+			}
+			Value.new(checker.state.code, ExpressionKind.Object { parts }, target, span)
+		}
+	)
+		?? return none
+	projected.converted = known
+	projected
+}

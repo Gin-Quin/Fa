@@ -351,7 +351,7 @@ function equalLiteral = (
 		ValueType.BooleanLiteral { value = kind.value }
 	} else if other.valueType() is ValueType.Float {
 		let number = other.knownFloat(checker.state.code, body) ?? return none
-		membership.floatLiteral(number)
+		ValueType.floatLiteral(number)
 	} else {
 		return none
 	}

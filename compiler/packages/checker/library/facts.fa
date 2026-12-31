@@ -300,7 +300,7 @@ function joinRewritten = (
 		mutable linked: Set<LocalId> = []
 		addLinked(linked, joined, first, one.value, firstNames)
 		addLinked(linked, joined, second, other.value, secondNames)
-		let places = linked.values().toArray().sort((left, right) => left - right)
+		let places = linked.values().toArray().sort()
 		let known = joined.differences(place, places)
 		let ones = first.differences(place, places)
 		let others = second.differences(place, places)
@@ -410,6 +410,23 @@ export namespace = {
 		-- The value is exactly this position.
 		function atPosition = (self, position: BigInt): Condition =>
 			Condition.equal(self, Self.within(Interval.exact(position)))
+
+		function mayEqual = (self, facts: Facts, number: BigInt): Boolean =>
+			self.interval.contains(Interval.exact(number))
+				and facts.mayHold(self.atPosition(number))
+
+		-- A remembered test can exclude a position inside the interval.
+		function possiblePositions = (self, facts: Facts): Array<Integer> => {
+			mutable positions: Array<Integer> = []
+			mutable position = self.interval.minimum
+			while position <= self.interval.maximum {
+				if self.mayEqual(facts, position) {
+					positions.push(Integer(position) catch _ => 0)
+				}
+				position += 1
+			}
+			positions
+		}
 	}
 
 	-- `left − right <= maximum`.
@@ -1399,7 +1416,7 @@ export namespace = {
 			let rewritten = self.rewritten
 				.values()
 				.toArray()
-				.sort((first, second) => first - second)
+				.sort()
 			mutable kept: Map<Pair, BigInt> = []
 			for place in rewritten {
 				if start.place(place) is not none {

@@ -36,7 +36,7 @@ use { Effects, Value, Wants, known } = root.values
 use whenExpressions = root.whenExpressions
 use { at } = deps.foundation
 use { NodeId } = deps.parser.nodes
-use { SourceSpan } = deps.parser.source
+use { SourceSpan, textBetween } = deps.parser.source
 use {
 	binary
 	checkOperands
@@ -259,7 +259,7 @@ export namespace = {
 
 	-- The code there.
 	function source = (checker: Checker, span: SourceSpan): String =>
-		syntax.textAt(checker.tree, span)
+		textBetween(checker.tree.source, span.start, span.end)
 
 	-- A possible failure guards the right operand. The ordinary lowering of a
 	-- binary operation still evaluates the left first, even if the guard throws.

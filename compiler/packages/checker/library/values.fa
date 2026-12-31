@@ -186,10 +186,10 @@ export namespace = {
 		}
 
 		-- A literal or its immutable copy. Infinity and NaN are named constants.
-		function knownFloat = (self, code: Code, body: Body): Float? => {
+		function knownFloat = (self, code: Code, body: Body?): Float? => {
 			use kind = self.kind(code)
 			if kind is ExpressionKind.Local {
-				return body.local(kind.local).literalFloat
+				return if body is none { none } else { body.local(kind.local).literalFloat }
 			}
 			let value = self.literalFloat(code)
 			if value is not none and value.isFinite() { value } else { none }
@@ -666,22 +666,6 @@ export namespace = {
 	-- The interval of an integer or a `Boolean`: the one known, or else the range of its type.
 	function known = (interval: Interval?, valueType: ValueType): Interval =>
 		interval ?? Interval.ofType(valueType) ?? Interval.exact(0)
-
-	function mayEqual = (side: Side, facts: Facts, number: BigInt): Boolean =>
-		side.interval.contains(Interval.exact(number)) and facts.mayHold(side.atPosition(number))
-
-	-- A remembered test can exclude a position inside the interval.
-	function possiblePositions = (side: Side, facts: Facts): Array<Integer> => {
-		mutable possible: Array<Integer> = []
-		mutable position = side.interval.minimum
-		while position <= side.interval.maximum {
-			if mayEqual(side, facts, position) {
-				possible.push(Integer(position) catch _ => 0)
-			}
-			position += 1
-		}
-		possible
-	}
 }
 
 -- The positions of the alternatives that can hold an integer.

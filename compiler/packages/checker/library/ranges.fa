@@ -1,0 +1,183 @@
+-- A stored `Range` is an ordinary record. Its start presence is the one
+-- fact needed to refuse an iteration known to have no first value.
+use { Checker } = root.check
+use { ExpressionKind, Field, LocalId, ObjectPart, PathStep, ValueType } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use { Side } = root.facts
+use { Interval } = root.intervals
+use { Body } = root.scopes
+use { WrittenRange } = root.syntax
+use { Effects, Value, Wants } = root.values
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { isRange, rangeBounds, rangeType } = ranges
+
+export namespace = {
+	type RangeBounds = { start: Value? = none, end: Value? = none }
+
+	function rangeType = (checker: Checker): ValueType mutates checker.state => {
+		let endpoint = checker.optional(ValueType.Integer(expressions.integer(checker)))
+		let id = checker.state.types.addObject([
+			Field { name = "start", valueType = endpoint }
+			Field { name = "end", valueType = endpoint }
+			Field { name = "includesEnd", valueType = ValueType.Boolean }
+		])
+		ValueType.Object { id }
+	}
+
+	function isRange = (checker: Checker, valueType: ValueType): Boolean => {
+		if valueType is not ValueType.Object {
+			return false
+		}
+		use fields = checker.state.types.fields(valueType.id)
+		if fields.length != 3 {
+			return false
+		}
+		use start = at(fields, 0)
+		use end = at(fields, 1)
+		use includesEnd = at(fields, 2)
+		if start.name != "start"
+			or end.name != "end"
+			or includesEnd.name != "includesEnd"
+			or includesEnd.valueType is not ValueType.Boolean
+			or start.valueType != end.valueType {
+			return false
+		}
+		let endpoint = start.valueType
+		endpoint is ValueType.Union
+			and checker.state.types.alternatives(endpoint)
+				== [ValueType.None, ValueType.Integer(expressions.integer(checker))]
+	}
+
+	-- Read the two endpoints in order and keep the facts of each for slices.
+	function rangeBounds = (
+		checker: Checker
+		body: Body
+		range: WrittenRange
+	): RangeBounds? mutates checker.state, body => {
+		mutable bounds = RangeBounds {}
+		let first = range.start
+		if first is not none {
+			let start = readBound(checker, body, first) ?? return none
+			bounds.start = copy start
+			if not start.effects.completes {
+				return bounds
+			}
+		}
+		let last = range.end
+		if last is not none {
+			bounds.end = readBound(checker, body, last) ?? return none
+		}
+		bounds
+	}
+
+	function rangeValue = (
+		checker: Checker
+		body: Body
+		range: WrittenRange
+	): Value? mutates checker.state, body => {
+		let bounds = rangeBounds(checker, body, range) ?? return none
+		mutable effects = Effects.nothing()
+		mutable parts: Array<ObjectPart> = []
+		for bound, field in [copy bounds.start, copy bounds.end] {
+			let value = if bound is none {
+				Value.new(checker.state.code, ExpressionKind.None, ValueType.None, range.span)
+			} else {
+				copy bound
+			}
+			effects = effects.followedBy(value.effects)
+			parts.push(ObjectPart.Value { field, value = value.expression })
+			if not effects.completes {
+				return Value.stoppedObject(checker.state.code, parts, effects, range.span)
+			}
+		}
+		let includesEnd = Value.boolean(checker.state.code, range.inclusive, range.span)
+		parts.push(ObjectPart.Value { field = 2, value = includesEnd.expression })
+		let valueType = rangeType(checker)
+		let kind = ExpressionKind.Object { parts }
+		Value.new(checker.state.code, kind, valueType, range.span, none, effects)
+	}
+
+	function rangeMembership = (
+		checker: Checker
+		body: Body
+		item: Value
+		range: Value
+		span: SourceSpan
+	): Value? mutates checker.state, body, item => {
+		let wants = Wants.Type { valueType = ValueType.Integer(expressions.integer(checker)) }
+		if not expressions.typed(checker, body, item, wants, false) {
+			return none
+		}
+		let effects = item.effects.followedBy(range.effects)
+		let kind = ExpressionKind.InRange { item = item.expression, range = range.expression }
+		Value.new(checker.state.code, kind, ValueType.Boolean, span, none, effects)
+	}
+
+	function factRange = (checker: Checker, valueType: ValueType): Interval? =>
+		if isRange(checker, valueType) {
+			Interval.ofType(ValueType.Boolean)
+		} else {
+			Interval.tracked(valueType)
+		}
+
+	function startPresence = (checker: Checker, value: Value): Side => {
+		if isRange(checker, value.valueType()) {
+			use kind = value.kind(checker.state.code)
+			if kind is ExpressionKind.Object {
+				for part in kind.parts {
+					if part is ObjectPart.Value and part.field == 0 {
+						return presence(checker.state.code.expression(part.value).valueType)
+					}
+				}
+			}
+			if value.interval is not none {
+				return value.side()
+			}
+		}
+		Side.within(Interval { minimum = 0, maximum = 1 })
+	}
+
+	function writeStart = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		path: Array<PathStep>
+		given: ValueType
+	) mutates body.facts => {
+		let step = path.get(0)
+		if path.length == 1
+			and step is not none
+			and step is PathStep.Field
+			and step.field == 0
+			and isRange(checker, step.object)
+			and body.local(local).valueType == step.object {
+			body.facts.assign(local, presence(given))
+		}
+	}
+}
+
+function readBound = (
+	checker: Checker
+	body: Body
+	node: NodeId
+): Value? mutates checker.state, body => {
+	mutable value = expressions.value(checker, body, node, Wants.Operand) ?? return none
+	if not value.effects.completes {
+		return value
+	}
+	if value.valueType() is not ValueType.Integer {
+		checker.error(codes.rangeBound, "A range bound must be an integer", value.span())
+		return none
+	}
+	let wants = Wants.Type { valueType = ValueType.Integer(expressions.integer(checker)) }
+	if expressions.typed(checker, body, value, wants, false) { value } else { none }
+}
+
+function presence = (valueType: ValueType): Side => Side.within(when valueType is {
+	ValueType.None => Interval.exact(0)
+	ValueType.Integer => Interval.exact(1)
+	else => Interval { minimum = 0, maximum = 1 }
+})

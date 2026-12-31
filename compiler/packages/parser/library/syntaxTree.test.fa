@@ -1,0 +1,113 @@
+use { Node, NodeId } = root.nodes
+use { parse, parseFiles, SourceText } = root.parser
+use { sourceMap, SourceMap } = root.source
+use { SyntaxTree } = root.syntaxTree
+use diagnostics = root.diagnostics
+
+function read = (source: String): SyntaxTree => parse(source.toUtf8())
+
+function mapOf = (source: String): SourceMap => sourceMap(source.toUtf8())
+
+-- The line and the column of an offset, from zero.
+function position = (source: String, offset: Integer): String => {
+	let { line, column } = mapOf(source).position(offset)
+	"{line}:{column}"
+}
+
+function files = (texts: Array<String>): Array<SourceText> =>
+	texts.map((text, index) => SourceText { name = "{index}.fa", source = text.toUtf8() })
+
+function documentation = (source: String): String? => {
+	let tree = read(source)
+	tree.documentation(tree.children(tree.root).get(0) ?? tree.root)
+}
+
+test "a position is a line and a number of characters" {
+	assert mapOf("a\nb\nc").lineStarts == [0, 2, 4]
+	assert position("alpha\nbeta\ngamma", 0) == "0:0"
+	assert position("alpha\nbeta\ngamma", 3) == "0:3"
+	assert position("alpha\nbeta\ngamma", 6) == "1:0"
+	assert position("alpha\nbeta\ngamma", 10) == "1:4"
+	assert position("", 0) == "0:0"
+	assert position("ab\n", 3) == "1:0"
+	-- letters of two or three bytes
+	assert position("é = \"日本\" + x\nñ", 2) == "0:1"
+	assert position("é = \"日本\" + x\nñ", 16) == "0:11"
+	assert position("é = \"日本\" + x\nñ", 20) == "1:1"
+}
+
+test "a tree gives the text of its nodes" {
+	let tree = read("let a = 1\nlet b = 2")
+	assert tree.text(tree.root) == "let a = 1\nlet b = 2"
+	assert tree.children(tree.root).map((id) => tree.text(id)) == ["let a = 1", "let b = 2"]
+	let function_ = read("(a: Integer): Integer throws E => a")
+	let parts = function_.children(function_.children(function_.root).get(0) ?? 0)
+	assert parts.map((id) => function_.text(id)) == ["a: Integer", "Integer", "E", "a"]
+}
+
+test "a warning is no error" {
+	let warning = diagnostics.warning("Unused value", { start = 4, end = 5 })
+	assert not warning.isError()
+	assert warning.display(mapOf("let a = 1")) == "1:5: warning: Unused value"
+}
+
+test "files have roots and places of their own" {
+	let parsed = parseFiles(files(["let broken = (", "", "-- é\nlet word = \"été\""]))
+	use tree = parsed.tree
+	assert parsed.roots.length == 3
+	assert tree.hasErrors()
+	for problem in tree.diagnostics {
+		assert tree.sourceMap.filePosition("", problem.span.start).name == "0.fa"
+	}
+	assert parsed.roots.map((id) => tree.text(id)) == ["let broken = (", "", "let word = \"été\""]
+	let end = tree.span(parsed.roots.get(2) ?? 0).end
+	let { name, line, column } = tree.sourceMap.filePosition("", end)
+	assert "{name} {line} {column}" == "2.fa 1 16"
+	assert parsed.text(1) == ""
+	assert parsed.text(2) == "-- é\nlet word = \"été\""
+	assert parseFiles([]).roots.length == 0
+}
+
+test "a token does not continue into the next file" {
+	for broken in ["\"oops", "---unfinished", "1 +", "let"] {
+		let parsed = parseFiles(files([broken, "let x = 1"]))
+		assert parsed.tree.text(parsed.roots.get(1) ?? 0) == "let x = 1"
+		let end = parsed.tree.sourceMap.filePosition("", broken.toUtf8().length)
+		assert end.name == "0.fa"
+	}
+	let parsed = parseFiles(files(["-- end", "export = 2"]))
+	assert parsed.tree.documentation(parsed.roots.get(1) ?? 0) is none
+}
+
+test "the documentation is the comment above a declaration" {
+	assert documentation("-- the answer\n-- to everything\nlet answer = 42")
+		== "the answer\nto everything"
+	assert documentation("-- a note\n\nlet answer = 42") is none
+}
+
+test "a pattern has a range when one of its alternatives is written as one" {
+	for { source, hasRange } in [
+		{ source = "x is 0..5", hasRange = true }
+		{ source = "x is ..", hasRange = true }
+		{ source = "x is not (0..5)", hasRange = true }
+		{ source = "x is in ((0..5))", hasRange = true }
+		{ source = "x is 1 | 2..5", hasRange = true }
+		{ source = "x is not in (none | (2..))", hasRange = true }
+		{ source = "let f = () => x is (1..5)", hasRange = true }
+		{ source = "when true is {{ x is (1..5) => 1, else => 2 }}", hasRange = true }
+		{ source = "x is 1 | 2", hasRange = false }
+		{ source = "x is Integer", hasRange = false }
+		{ source = "x is in passing", hasRange = false }
+		{ source = "x is in items[0..5]", hasRange = false }
+		{ source = "x is in slice(0..5)", hasRange = false }
+		{ source = "x is in [0..5]", hasRange = false }
+	] {
+		let tree = read(source)
+		assert not tree.hasErrors()
+		mutable pattern: NodeId? = none
+		for node in tree.nodes {
+			if node is Node.Is | Node.IsIn { pattern = node.right }
+		}
+		assert tree.hasRange(pattern ?? tree.root) == hasRange
+	}
+}

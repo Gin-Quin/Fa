@@ -1,0 +1,386 @@
+use { isName, tokenize } = root.tokenize
+use { TokenKind } = root.tokens
+use { textBetween } = root.source
+
+function kinds = (source: String): String =>
+	tokenize(source.toUtf8())
+		.tokens
+		.map((token) => "{token.kind}".replace("TokenKind.", ""))
+		.join(" ")
+
+-- The tokens of a source with the text of each one, `<` and `>` for the brackets of a generic list,
+-- `lt`, `le`, `gt` and `ge` for the comparisons, and `¶` for a new line.
+function short = (source: String): String => {
+	let bytes = source.toUtf8()
+	tokenize(bytes)
+		.tokens
+		.map(
+			(token) => when token.kind is {
+				TokenKind.GenericOpen => "<"
+				TokenKind.GenericClose => ">"
+				TokenKind.LessThan => "lt"
+				TokenKind.LessThanOrEqual => "le"
+				TokenKind.GreaterThan => "gt"
+				TokenKind.GreaterThanOrEqual => "ge"
+				TokenKind.Stop => "¶"
+				else => textBetween(bytes, token.start, token.end)
+			}
+		)
+		.join(" ")
+}
+
+function messages = (source: String): Array<String> =>
+	tokenize(source.toUtf8()).diagnostics.map((problem) => problem.message)
+
+test "new lines" {
+	assert kinds(" ") == ""
+	assert kinds(" \t ") == ""
+	assert kinds("  \n ") == ""
+	assert kinds("  \n \t \n ") == ""
+	assert kinds("  \n identifier \t \n ") == "Identifier"
+	assert kinds("  \n identifier \t \n .zabu") == "Identifier Dot Identifier"
+	assert kinds("  \n identifier \t \n + zabu") == "Identifier Plus Identifier"
+	assert kinds("  \n identifier \t \n + \n\nzabu") == "Identifier Plus Identifier"
+}
+
+test "comments" {
+	assert kinds("-- inline comment") == "InlineComment"
+	assert kinds("-- this is an inline comment") == "InlineComment"
+	assert kinds("--empty") == "InlineComment"
+	assert kinds("identifier -- single line comment") == "Identifier InlineComment"
+	assert kinds("123 -- number comment") == "Integer InlineComment"
+	assert kinds("--- This is a multi-line comment---") == "BlockComment"
+	assert kinds("--- This is a\n multi-line \ncomment---") == "BlockComment"
+	assert kinds("--- This is a\n multi-line \ncomment---\n") == "BlockComment"
+	assert kinds("--- This is a\n multi-line \ncomment---  \n  ") == "BlockComment"
+	assert kinds("--- This is a\n multi-line \ncomment---  \n  \n") == "BlockComment"
+	assert kinds("identifier --- comment after token ---") == "Identifier BlockComment"
+	assert kinds("--- comment before token --- identifier") == "BlockComment Identifier"
+}
+
+test "brackets" {
+	assert kinds("()") == "ParenthesisOpen ParenthesisClose"
+	assert kinds("()=>") == "ParenthesisOpenFunctionDeclaration ParenthesisClose FatArrow"
+	assert kinds("(x)") == "ParenthesisOpen Identifier ParenthesisClose"
+	assert kinds("(x)=>")
+		== "ParenthesisOpenFunctionDeclaration Identifier ParenthesisClose FatArrow"
+	assert kinds("(x, y)=>")
+		== "ParenthesisOpenFunctionDeclaration Identifier Comma Identifier ParenthesisClose FatArrow"
+	assert kinds("{{}}") == "BracesOpen BracesClose"
+	assert kinds("{{x}}") == "BracesOpen Identifier BracesClose"
+	assert kinds("[]") == "BracketsOpen BracketsClose"
+	assert kinds("[x]") == "BracketsOpen Identifier BracketsClose"
+	assert kinds("if (x == 10) {{ return true }}")
+		== "If ParenthesisOpen Identifier DoubleEqual Integer ParenthesisClose BracesOpen Return True BracesClose"
+	assert kinds("(x, y)=> {{ return x + y }}")
+		== "ParenthesisOpenFunctionDeclaration Identifier Comma Identifier ParenthesisClose FatArrow BracesOpen Return Identifier Plus Identifier BracesClose"
+}
+
+test "literals and names" {
+	assert kinds("123") == "Integer"
+	assert kinds("0") == "Integer"
+	assert kinds("true") == "True"
+	assert kinds("false") == "False"
+	assert kinds("none") == "None"
+	assert kinds("Error") == "ErrorType"
+	assert kinds("variable") == "Identifier"
+	assert kinds("_underscore") == "Identifier"
+	assert kinds("camelCase") == "Identifier"
+	assert kinds("PascalCase") == "Identifier"
+	assert kinds("snake_case") == "Identifier"
+	assert kinds("😀") == "Invalid"
+	assert kinds("\"hello\"") == "String"
+	assert kinds("\"Hello {{name}}\"") == "String"
+	assert kinds("@foo") == "Identifier"
+	assert kinds("@type") == "Identifier"
+	assert kinds("#bag") == "Identifier"
+	assert kinds("let @foo = 12") == "Let Identifier Equal Integer"
+	assert kinds("self.#bag") == "Identifier Dot Identifier"
+}
+
+test "keywords" {
+	assert kinds("let") == "Let"
+	assert kinds("function") == "Function"
+	assert kinds("mutable") == "Mutable"
+	assert kinds("static") == "Static"
+	assert kinds("type") == "Identifier"
+	assert kinds("type =") == "Identifier Equal"
+	assert kinds("export type =") == "Export Type Equal"
+	assert kinds("type foo") == "Type Identifier"
+	assert kinds("union") == "Identifier"
+	assert kinds("union foo") == "Identifier Identifier"
+	assert kinds("errors") == "Identifier"
+	assert kinds("enum") == "Identifier"
+	assert kinds("fields") == "Identifier"
+	assert kinds("state") == "Identifier"
+	assert kinds("state foo") == "State Identifier"
+	assert kinds("state = 1") == "Identifier Equal Integer"
+	assert kinds("pool.state") == "Identifier Dot Identifier"
+	assert kinds("reactive foo") == "Identifier Identifier"
+	assert kinds("derived") == "Identifier"
+	assert kinds("derived foo") == "Derived Identifier"
+	assert kinds("namespace") == "Identifier"
+	assert kinds("namespace foo") == "Namespace Identifier"
+	assert kinds("return") == "Return"
+	assert kinds("if") == "If"
+	assert kinds("else") == "Else"
+	assert kinds("for") == "For"
+	assert kinds("@for") == "AtFor"
+	assert kinds("while") == "While"
+	assert kinds("loop") == "Loop"
+	assert kinds("do") == "Do"
+	assert kinds("when") == "When"
+	assert kinds("use") == "Use"
+	assert kinds("reuse") == "Reuse"
+	assert kinds("async") == "Async"
+	assert kinds("await") == "Await"
+	assert kinds("yield") == "Identifier"
+	assert kinds("parallel") == "Parallel"
+	assert kinds("continue") == "Continue"
+	assert kinds("break") == "Break"
+	assert kinds("if true") == "If True"
+	assert kinds("return value") == "Return Identifier"
+	assert kinds("type Foo") == "Type Identifier"
+	assert kinds("type type") == "Type Identifier"
+	assert kinds("let type") == "Let Identifier"
+	assert kinds("let type = 12") == "Let Identifier Equal Integer"
+	assert kinds("let x = type\nif a {{ b }}")
+		== "Let Identifier Equal Identifier Stop If Identifier BracesOpen Identifier BracesClose"
+	assert kinds("start fetch(url)")
+		== "Start Identifier ParenthesisOpen Identifier ParenthesisClose"
+	assert kinds("start do {{}}") == "Start Do BracesOpen BracesClose"
+	assert kinds("range.start = 2") == "Identifier Dot Identifier Equal Integer"
+	assert kinds("start\nend") == "Identifier Stop Identifier"
+}
+
+test "operators" {
+	assert kinds("=") == "Equal"
+	assert kinds("==") == "DoubleEqual"
+	assert kinds("=>") == "FatArrow"
+	assert kinds("<") == "LessThan"
+	assert kinds("<=") == "LessThanOrEqual"
+	assert kinds(">") == "GreaterThan"
+	assert kinds(">=") == "GreaterThanOrEqual"
+	assert kinds("*") == "Star"
+	assert kinds("**") == "DoubleStar"
+	assert kinds("/") == "Slash"
+	assert kinds("//") == "DoubleSlash"
+	assert kinds("%") == "Percent"
+	assert kinds("%%") == "DoublePercent"
+	assert kinds("%%=") == "DoublePercentEqual"
+	assert kinds("??") == "DoubleQuestionMark"
+	assert kinds("?") == "QuestionMark"
+	assert kinds("?.") == "QuestionMarkDot"
+	assert kinds("->") == "Arrow"
+	assert kinds("!=") == "NotEqual"
+	assert kinds(".") == "Dot"
+	assert kinds("..") == "DoubleDot"
+	assert kinds("..=") == "DoubleDotEqual"
+	assert kinds("...") == "TripleDot"
+	assert kinds("+=") == "PlusEqual"
+	assert kinds("-=") == "MinusEqual"
+	assert kinds("*=") == "StarEqual"
+	assert kinds("**=") == "DoubleStarEqual"
+	assert kinds("/=") == "SlashEqual"
+	assert kinds("//=") == "DoubleSlashEqual"
+	assert kinds(">>") == "GreaterThan GreaterThan"
+	assert kinds("<<") == "GenericOpen LessThan"
+	assert kinds("< <") == "LessThan LessThan"
+	assert kinds("and") == "And"
+	assert kinds("or") == "Or"
+	assert kinds("not") == "Not"
+	assert kinds("is") == "Is"
+	assert kinds("in") == "In"
+	assert kinds("as") == "As"
+	assert kinds("then") == "Then"
+	assert kinds("x and y") == "Identifier And Identifier"
+	assert kinds("x or y") == "Identifier Or Identifier"
+	assert kinds("not x") == "Not Identifier"
+	assert kinds("x is y") == "Identifier Is Identifier"
+	assert kinds(",") == "Comma"
+	assert kinds(":") == "Colon"
+	assert kinds("x, y") == "Identifier Comma Identifier"
+	assert kinds("x: y") == "Identifier Colon Identifier"
+}
+
+test "numbers" {
+	assert kinds("-123") == "NegativeInteger"
+	assert kinds("-0") == "NegativeInteger"
+	assert kinds("123n") == "BigInteger"
+	assert kinds("-123n") == "NegativeBigInteger"
+	assert kinds("123.456") == "Number"
+	assert kinds("0.123") == "Number"
+	assert kinds("-123.456") == "Number"
+	assert kinds("-0.123") == "Number"
+	assert kinds("0b101") == "BinaryInteger"
+	assert kinds("-0b101") == "NegativeBinaryInteger"
+	assert kinds("0o755") == "OctalInteger"
+	assert kinds("-0o755") == "NegativeOctalInteger"
+	assert kinds("0xFF") == "HexadecimalInteger"
+	assert kinds("-0xFF") == "NegativeHexadecimalInteger"
+	assert kinds("0xABC123") == "HexadecimalInteger"
+	assert kinds("-0xABC123") == "NegativeHexadecimalInteger"
+	assert kinds("x = 123") == "Identifier Equal Integer"
+	assert kinds("y = -123.456") == "Identifier Equal Number"
+	assert kinds("z = 0xFF + 0b101") == "Identifier Equal HexadecimalInteger Plus BinaryInteger"
+	assert kinds("1e10") == "Number"
+	assert kinds("1.5e10") == "Number"
+	assert kinds("1e+10") == "Number"
+	assert kinds("1e-10") == "Number"
+	assert kinds("1.5e-10") == "Number"
+	assert kinds("-1e10") == "Number"
+	assert kinds("-1.5e-10") == "Number"
+	assert kinds("x = 1.5e-10") == "Identifier Equal Number"
+	assert kinds("y = -1e10 * 2") == "Identifier Equal Number Star Integer"
+}
+
+test "generic brackets" {
+	assert kinds("Offset<-1>") == "Identifier GenericOpen NegativeInteger GenericClose"
+	assert kinds("Size<T>-1") == "Identifier GenericOpen Identifier GenericClose Minus Integer"
+	assert kinds("\"{{a<b>}}\"") == "String"
+	assert kinds("\"a<b\"") == "String"
+	assert kinds("Array<Integer>") == "Identifier GenericOpen Identifier GenericClose"
+	assert kinds("a < b") == "Identifier LessThan Identifier"
+	assert kinds("a <\nb") == "Identifier LessThan Identifier"
+	assert kinds("a<b") == "Identifier GenericOpen Identifier"
+	assert kinds("a > b") == "Identifier GreaterThan Identifier"
+	assert kinds("A<B<C>>")
+		== "Identifier GenericOpen Identifier GenericOpen Identifier GenericClose GenericClose"
+	assert kinds("C<(a > b)>")
+		== "Identifier GenericOpen ParenthesisOpen Identifier GreaterThan Identifier ParenthesisClose GenericClose"
+	assert kinds("A<(x) => B>")
+		== "Identifier GenericOpen ParenthesisOpenFunctionDeclaration Identifier ParenthesisClose FatArrow Identifier GenericClose"
+	assert kinds("Pool<a->b>") == "Identifier GenericOpen Identifier Arrow Identifier GenericClose"
+	assert kinds("a<b\nc > d")
+		== "Identifier GenericOpen Identifier Stop Identifier GreaterThan Identifier"
+	assert kinds("(a<b) > c")
+		== "ParenthesisOpen Identifier GenericOpen Identifier ParenthesisClose GreaterThan Identifier"
+	assert kinds("Map<String, {{\n\tid: Integer\n}}>")
+		== "Identifier GenericOpen Identifier Comma BracesOpen Identifier Colon Identifier BracesClose GenericClose"
+}
+
+test "generic lists" {
+	assert short("Array<Integer>") == "Array < Integer >"
+	assert short("Map<String, Array<Integer>>") == "Map < String , Array < Integer > >"
+	assert short("Page<size = 0, count = 9>") == "Page < size = 0 , count = 9 >"
+	assert short("first<Integer>(items)") == "first < Integer > ( items )"
+	assert short("Pair<A, B> {{ left = a }}") == "Pair < A , B > {{ left = a }}"
+	assert short("Set<Float>.from(values)") == "Set < Float > . from ( values )"
+	assert short("type Pair<Left, Right> = {{}}") == "type Pair < Left , Right > = {{ }}"
+	assert short("Bag<in Self->friends>") == "Bag < in Self -> friends >"
+	assert short("Handler<(event: Event) => Void>") == "Handler < ( event : Event ) => Void >"
+	assert short("Omit<Entity, {{ password }}>") == "Omit < Entity , {{ password }} >"
+	assert short("1<2") == "1 < 2"
+	assert short("a <b>") == "a < b >"
+	assert short("(<T>)") == "( < T > )"
+	assert short("a >> b") == "a gt gt b"
+	assert short("A<B<C<D>>>") == "A < B < C < D > > >"
+	assert short("<<") == "< lt"
+}
+
+test "comparisons next to generic lists" {
+	assert short("a < b") == "a lt b"
+	assert short("a\t<\tb") == "a lt b"
+	assert short("a > b") == "a gt b"
+	assert short("a>b") == "a gt b"
+	assert short("a <= b") == "a le b"
+	assert short("a<=b") == "a le b"
+	assert short("x >= y") == "x ge y"
+	assert short("0 <= index < length") == "0 le index lt length"
+	assert short("a <") == "a lt"
+	assert short("a<") == "a lt"
+}
+
+test "comparisons inside generic lists are in brackets" {
+	assert short("Storage<(size > 255)>") == "Storage < ( size gt 255 ) >"
+	assert short("Storage<(size >= 256)>") == "Storage < ( size ge 256 ) >"
+	assert short("Storage<(a < b)>") == "Storage < ( a lt b ) >"
+	assert short("Check<[a > b]>") == "Check < [ a gt b ] >"
+	assert short("Check<{{ ok = a > b }}>") == "Check < {{ ok = a gt b }} >"
+	assert short("Check<(a > b), c>") == "Check < ( a gt b ) , c >"
+	assert short("A<(B<C> > d)>") == "A < ( B < C > gt d ) >"
+	assert short("A<b < c>") == "A < b lt c >"
+	assert short("A<B> > c") == "A < B > gt c"
+	assert short("A<B>>c") == "A < B > gt c"
+}
+
+test "comparison operators keep priority over generic brackets" {
+	assert short("a<=b>") == "a le b gt"
+	assert short("A<(x) => y>") == "A < ( x ) => y >"
+	assert short("A<b->c>") == "A < b -> c >"
+	assert short("Box<T>= 1") == "Box < T > = 1"
+}
+
+test "generic lists and new lines" {
+	assert short("Map<String,\n\tInteger\n>") == "Map < String , Integer >"
+	assert short("type Pair<Left\n\tRight\n> = {{}}") == "type Pair < Left ¶ Right gt = {{ }}"
+	assert short("Array<Integer>\nnext") == "Array < Integer > ¶ next"
+	assert short("Map<\n\tString,\n\tInteger\n>") == "Map lt String , Integer gt"
+	assert short("a<\nb") == "a lt b"
+	assert short("a <\n b") == "a lt b"
+	assert short("a\n< b") == "a lt b"
+}
+
+test "unclosed generic lists" {
+	assert short("f(a <b) > c") == "f ( a < b ) gt c"
+	assert short("[a <b] > c") == "[ a < b ] gt c"
+	assert short("{{ a <b }} > c") == "{{ a < b }} gt c"
+	assert short("f(A<B<C) > d") == "f ( A < B < C ) gt d"
+	assert short("a <b\nc > d") == "a < b ¶ c gt d"
+	assert short("a <b\n<T>(c) => c") == "a < b ¶ < T > ( c ) => c"
+	assert short("a <b\n(c > d)") == "a < b ¶ ( c gt d )"
+	assert short("a <b else c > d") == "a < b else c gt d"
+	assert short("A<(a else b)>") == "A < ( a else b ) >"
+	assert short("([A<b]) > c") == "( [ A < b ] ) gt c"
+	assert short("(A<b] > c") == "( A < b ] gt c"
+}
+
+test "generic lists in strings" {
+	assert short("A<\"x{{a <b}}\" > c") == "A < \"x{{a <b}}\" > c"
+}
+
+test "refused characters" {
+	for source in ["😀", "value!", "a & b", "@[1, 2]", "# comment", "let café = 1"] {
+		assert messages(source).length > 0
+	}
+}
+
+test "only `>=` after a generic list is reported by the tokenizer" {
+	assert messages("type Box<T>= Integer").map(
+		(message) => message.includes("write `> =` with a space, like `Box<T> = value`")
+	)
+		== [true]
+	for source in ["Box<T> = 1", "x >= y", "List<(x >= y)>", "[x >= y]", "a <b", "f(a <b)"] {
+		assert messages(source).length == 0
+	}
+}
+
+test "a keyword after a dot is a name" {
+	for word in ["parallel", "type", "use", "for"] {
+		assert short("std.{word}\nlet") == "std . {word} ¶ let"
+		assert kinds("std.{word} -1").endsWith("Minus Integer")
+	}
+	assert kinds("await\nvalue") == "Await Identifier"
+	assert kinds("copy\nvalue") == "Copy Identifier"
+	assert kinds("source.copy") == "Identifier Dot Copy"
+}
+
+test "brackets that close are never more than those that open" {
+	let pieces = ["<", ">", "(", ")", "[", "]", "{{", "}}", " ", "\n", "a", ">=", "<=", "=", ","]
+	mutable state = 12345
+	for _round in 0..500 {
+		mutable source = ""
+		for _piece in 0..12 {
+			state = state * 16807 %% 2147483647
+			source += pieces.get(state // 65536 %% pieces.length) ?? ""
+		}
+		let found = tokenize(source.toUtf8()).tokens.map((token) => token.kind)
+		let opened = found.filter((kind) => kind == TokenKind.GenericOpen).length
+		assert found.filter((kind) => kind == TokenKind.GenericClose).length <= opened
+	}
+}
+
+test "names of fields" {
+	for name in ["count", "_x", "type", "state", "start"] { assert isName(name) }
+	for name in ["", "let", "a b", " a", "1", "a-b"] { assert not isName(name) }
+}

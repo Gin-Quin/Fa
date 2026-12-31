@@ -1,0 +1,1391 @@
+use { Node, NodeId } = root.nodes
+use { parse, parseSingleStatement } = root.parser
+use { textBetween } = root.source
+use { SyntaxTree } = root.syntaxTree
+use { ascending } = deps.foundation
+
+-- Each text is a source where `‹ ›` holds every part that has parts of its own, statements aside.
+-- The parser finds the same parts without these marks.
+function reads = (texts: Array<String>) => {
+	for text in texts {
+		let source = text.replaceAll("‹", "").replaceAll("›", "")
+		assert marked(source) == text
+	}
+}
+
+function marked = (source: String): String => {
+	let tree = parse(source.toUtf8())
+	assert not tree.hasErrors()
+	markedPart(tree, tree.root, 0, tree.source.length)
+}
+
+function markedPart = (tree: SyntaxTree, id: NodeId, start: Integer, end: Integer): String => {
+	mutable text = ""
+	mutable position = start
+	let children = tree
+		.children(id)
+		.sort((a, b) => ascending(tree.span(a).start, tree.span(b).start))
+	for child in children {
+		let span = tree.span(child)
+		if span.start < position { continue }
+		let part = markedPart(tree, child, span.start, span.end)
+		let isPlain = id == tree.root or tree.children(child).length == 0
+		text += textBetween(tree.source, position, span.start)
+		text += if isPlain { part } else { "‹{part}›" }
+		position = span.end
+	}
+	text + textBetween(tree.source, position, end)
+}
+
+function problems = (source: String): Array<String> => {
+	let tree = parse(source.toUtf8())
+	tree.diagnostics.map((problem) => problem.display(tree.sourceMap))
+}
+
+function codes = (source: String): Array<String?> =>
+	parse(source.toUtf8()).diagnostics.map((problem) => problem.code)
+
+function says = (source: String, message: String): Boolean =>
+	problems(source).some((problem) => problem.includes(message))
+
+function hasErrors = (source: String): Boolean => parse(source.toUtf8()).hasErrors()
+
+-- The first statement of a source, as the text of its node.
+function first = (source: String): String => {
+	let tree = parse(source.toUtf8())
+	"{tree.node(tree.children(tree.root).get(0) ?? tree.root)}"
+}
+
+function lastText = (source: String): String => {
+	let tree = parse(source.toUtf8())
+	tree.text(tree.children(tree.root).get(-1) ?? tree.root)
+}
+
+test "precedence of the operators" {
+	reads([
+		"copy ‹values[0]›"
+		"‹copy ‹source.items›› + other"
+		"copy ‹(‹left ?? right›)›"
+		"copy ‹copy value›"
+		"copy‹(value)›"
+		"copy ‹(value)›"
+		"copy‹[0]›"
+		"copy ‹[1, 2]›"
+		"copy ‹-value›"
+		"copy -2"
+		"copy ‹- 2›"
+		"copy ‹‹‹source.items›()›[0]›"
+		"‹not a› or b"
+		"not ‹a == b›"
+		"x is ‹A | B›"
+		"answer is ‹\"y\" | \"yes\"›"
+		"x is in ‹1 | ‹2..5››"
+		"x is not in ‹-8..=‹n + 1››"
+		"‹x is in ‹1..5›› and y"
+		"‹x is none› and y"
+		"‹a ?? b› then c"
+		"2 ** ‹3 ** 2›"
+		"‹-x› ** 2"
+		"-2 ** 2"
+		"a-1"
+		"a -1"
+		"a - 1"
+		"‹f(x)›-1"
+		"a * -1"
+		"[1, -2]"
+		"‹(‹a < b›)› < c"
+		"‹(‹a == b›)› == c"
+		"try ‹10 // divisor›"
+		"try ‹‹scores[index]› = 0›"
+		"‹await ‹load()›› catch error => 0"
+		"‹parse(‹read(path)›)› catch error => ‹fallback + 1›"
+		"(‹‹‹a()› catch _ => 1›, 2›)"
+		"(‹1, ‹‹a()› catch _ => ‹2 + 3››, 4›)"
+		"(‹1, ‹(x) => x›, 2›)"
+		"x = ‹‹load()› catch error => 0›"
+		"‹a.b› with (‹c = 1›)"
+		"-‹‹(a)›%›"
+		"‹(fifty)›%"
+		"‹‹‹items\n\t.map›(f)›\n\t.sum›()"
+		"-‹a.b›"
+		"-‹a(b)›"
+		"-‹a[0]›"
+		"-‹a with (‹b = 1›)›"
+		"‹‹‹a.b.c›(d)›[e]›.f"
+		"‹a with (‹b = 1›)›.c"
+		"‹‹x?.y›.z›?.w"
+		"-5%"
+		"‹‹(a)›%›.value"
+		"a ** ‹-b›"
+		"‹-a› ** ‹-b›"
+		"‹‹‹a // b› %% c› * d› / e"
+		"‹a - 1›..‹b * 2›"
+		"a < ‹b..c›"
+		"‹a..b› < c"
+		"‹a + 1› in b"
+		"‹a < b› == ‹c < d›"
+		"‹a in b› == c"
+		"a is ‹b < c›"
+		"‹x is in list› and y"
+		"not ‹not a›"
+		"not ‹-a›"
+		"‹a and b and c› or d"
+		"a ?? b ?? c"
+		"f then ‹g ?? h›"
+		"try ‹a then b›"
+		"await ‹a ?? b›"
+		"start ‹‹fetch(url)› then b›"
+		"‹a + b› catch e => 0"
+		"f(‹a catch e => 0›, b)"
+		"return ‹a catch e => 0›"
+		"throw ‹a or b›"
+		"break ‹a ?? b›"
+		"x = ‹a ?? b›"
+		"f = ‹a then b›"
+		"a: Integer = ‹1 + 2›"
+		"‹items[0]› = 1"
+		"a->‹b.c›"
+		"‹a.b›->c"
+		"a ** ‹b->c›"
+		"a.."
+		"‹a.b›?"
+		"‹‹f(x)›?›?"
+		"‹source.await›(value)"
+		"source?.copy"
+		"0 < x <= 100"
+		"‹‹a.b›(c)›.d"
+		"‹Shape.Circle› {{ ‹radius = 1› }}"
+		"‹Integer?›?"
+	])
+}
+
+test "expressions" {
+	reads([
+		"a+b"
+		"a-b"
+		"a*b"
+		"a + b"
+		"a - b"
+		"a * b"
+		"a / b"
+		"a ** b"
+		"a + b + c"
+		"a - b - c"
+		"a * b * c"
+		"‹a + b› - c"
+		"‹a - b› + c"
+		"‹a * b› + c"
+		"a + ‹b * c›"
+		"a + 1"
+		"1 + a"
+		"1 + 2"
+		"a + true"
+		"false - b"
+		"a | b"
+		"a | b | c"
+		"a then b"
+		"a then b then c"
+		"a %% b"
+		"a %% b %% c"
+		"a + ‹b %% c›"
+		"a%%b"
+		"‹50%› + ‹a %% 2›"
+		"a ?? b"
+		"‹user?.name› ?? \"anonymous\""
+		"a ?? ‹b or c›"
+		"a -> b"
+		"  a+‹b *c›"
+		"‹a*b›+ c"
+		"a + ‹b * c› + d"
+		"‹a * b› + ‹c * d›"
+		"a + b + ‹c * d›"
+		"‹a * b * c› + d"
+		"a + ‹b / c›"
+		"‹a / b› + c"
+		"‹a * b› / c"
+		"‹a / b› * c"
+		"‹a ** b› * c"
+		"a * ‹b ** c›"
+		"‹a + ‹b * c›› - d"
+		"a * ‹(‹b + c›)› * d"
+		"a then ‹b * c›"
+		"‹a * b› then c"
+		"‹a or b› then c"
+		"-a"
+		"-1"
+		"-true"
+		"...a"
+		"‹-a› + b"
+		"a + ‹-b›"
+		"‹-a› * b"
+		"a * ‹-b›"
+		"-‹(‹-a›)›"
+		"-‹(‹a + b›)›"
+		"‹-a› * ‹-b›"
+		"[]"
+		"[a, b, c]"
+		"[‹[1, 2]›, ‹[3, 4]›]"
+		"[‹{{ ‹a = 1› }}›, ‹{{ ‹b = 2› }}›]"
+		"{{ ‹a = ‹[1, 2]››, ‹b = ‹[3]›› }}"
+		"let @foo = 12"
+		"let z = ‹@add(2, 4)›"
+		"‹console.log›(‹@type(x)›)"
+		"use weather = ‹@import(\"https://api.weather.com/fa/types.fa\")›"
+		"@for fruit in @fruits ‹{{ ‹‹console.log›(fruit)› }}›"
+		"‹self.#bag.delete›(node)"
+		"Self in #bag"
+		"mutable use best = ‹players[0]›"
+		"mutable use best: ‹Player in players› = ‹players[0]›"
+		"reuse best = player"
+		"reuse best = ‹players[‹index + 1›]›"
+		"continue"
+		"break"
+		"break value"
+		"mutable value = other"
+		"use value = other"
+		"use value: Number = other"
+		"static version = 12"
+		"static version: String = ‹@readFile(\"version.txt\")›"
+		"none"
+		"for values ‹{{ continue }}›"
+		"@for values ‹{{ continue }}›"
+		"for value in values ‹{{ continue }}›"
+		"for item, index in items ‹{{ continue }}›"
+		"for {{ name, age as years }} in columnar ‹{{ continue }}›"
+		"for ‹(id, name)› in usersById ‹{{ continue }}›"
+		"for i in ‹1..=10› ‹{{ continue }}›"
+		"for ‹1..10› ‹{{ continue }}›"
+		"@for fruit in fruits ‹{{ continue }}›"
+		"for item in ‹getItems(‹filter = ‹{{ ‹active = true› }}››)› ‹{{ continue }}›"
+		"for parallel number in numbers ‹{{ continue }}›"
+		"for parallel(‹threads = 2›) number in numbers ‹{{ continue }}›"
+		"for parallel ‹(key, value)› in ages ‹{{ continue }}›"
+		"while condition ‹{{ ‹break value› }}›"
+		"loop ‹{{ continue }}›"
+		"while let value = ‹‹stack.pop›()› ‹{{ continue }}›"
+		"do ‹{{ continue }}›"
+		"‹do ‹{{ value }}›› + other"
+		"if condition ‹{{ continue }}›"
+		"if condition ‹{{ continue }}› else ‹{{ break }}›"
+		"if a ‹{{ continue }}› else ‹if b ‹{{ break }}› else ‹{{ return }}››"
+		"let result = ‹if condition ‹{{ value }}› else ‹{{ other }}››"
+		"‹if condition ‹{{ value }}›› + other"
+		"when foo is {{\n1 => bar\n2 => ‹{{ baz }}›\nelse => ‹{{ other }}›\n}}"
+		"when value is {{\nNumber => one\nString => two\n}}"
+		"when foo is {{\n1 => bar\n2 => baz\n3 => qux\n}}"
+		"when foo is {{\n1 => ‹{{ bar }}›\n2 => ‹{{ baz }}›\nelse => other\n}}"
+		"when shape is {{\n‹Shape.Point› => 0\n‹Shape.Circle› as circle => ‹circle.radius›\n}}"
+		"when shape is {{\n‹Shape.Rectangle› as {{ width, height }} => ‹width * height›\n}}"
+		"when shape is {{\n‹Shape.Segment› as ‹(start, end)› => start\nelse => none\n}}"
+		"foo.bar"
+		"foo.bar.baz"
+		"foo {{ bar }}"
+		"foo {{ ‹a = 1›, b }}"
+		"50%"
+		"-12%"
+		"50.5%"
+		"123n%"
+		"value?"
+		"‹Array<Integer>›?"
+		"‹a?.b›.c"
+		"‹‹a.b›?.c›.d"
+		"a..b"
+		"1..10"
+		"1..=10"
+		"start.."
+		"..end"
+		"..=end"
+		".."
+		"0..‹count + 1›"
+		"array[‹1..4›]"
+		"array[‹1..›]"
+		"x is in ‹1..10›"
+		"count += 1"
+		"count -= 2"
+		"count *= ‹a + b›"
+		"count **= 2"
+		"count /= 4"
+		"count //= 4"
+		"count %%= 4"
+		"‹player.score› += 1"
+		"foo[bar]"
+		"‹foo[bar]›[baz]"
+		"\"hello\""
+		"\"Hello {{name}}\""
+		"\"Hello {{{{name}}}}\""
+		"\"Hello {{name}} and {{count}}\""
+		"\"line\\nfeed\""
+		"\"quote: \\\"\""
+		"\"braces: {{{{name}}}}\""
+		"\"none\\0byte\""
+		"\"hex: \\x41\""
+		"\"unicode: \\u{{2603}}\""
+		"\"emoji: 😀\""
+		"\"Value {{‹a + ‹b * c››}}\""
+		"\"Call {{‹sum(a, ‹b + c›)›}}\""
+		"\"Access {{‹‹a?.b›.c.d›}}\""
+		"\"Relation {{‹a -> b›}}\""
+		"( a   )"
+		"‹(‹a + b›)› * c"
+		"a * ‹(‹b * c›)›"
+		"a * ‹(‹b + c›)›"
+		"(‹(a)›)"
+		"(‹a + ‹(‹b + c›)››)"
+		"(‹‹-a› + b›)"
+		"()"
+		"(  )"
+		"a and b"
+		"a and b and c"
+		"a or b"
+		"not a"
+		"a is b"
+		"a is not b"
+		"a is none"
+		"a is not none"
+		"a is in b"
+		"a is not in b"
+		"‹a is not none› and b"
+		"‹a and b› or c"
+		"a or ‹b and c›"
+		"‹not a› and b"
+		"‹(‹not a›)› and b"
+		"a == b"
+		"a != b"
+		"a < b"
+		"a <= b"
+		"a <= b <= c"
+		"a >= b >= c"
+		"a > b"
+		"a >= b"
+		"‹a + b› == c"
+		"a == ‹b + c›"
+		"‹a < b› and ‹c > d›"
+		"@if ‹‹std.build.target› is \"native\"› ‹{{ a }}› @else ‹{{ b }}›"
+		"@if debug ‹{{ a }}› @else ‹@if verbose ‹{{ b }}››"
+		"test \"adds numbers\" ‹{{ ‹assert ‹‹add(1, 2)› == 3›› }}›"
+		"test skip \"slow\" ‹{{ ‹run()› }}›"
+		"test only \"focus\" ‹{{ ‹run()› }}›"
+		"@test \"at compile time\" ‹{{ ‹assert ‹‹sum(‹[1, 2]›)› == 3›› }}›"
+		"test = 2"
+		"test(value)"
+		"8_100_000_000"
+		"0b1111_0000"
+		"1_000.5"
+		"Bag<‹Self->bestFriend›>"
+		"Bag<‹in ‹Self->bestFriends››>"
+		"‹(‹Self->bestFriend›)›?"
+		"watch ‹{{ ‹‹console.log›(count)› }}›"
+		"mutable subscription = ‹watch ‹{{ ‹‹console.log›(count)› }}››"
+		"type Counter = ‹{{ ‹state count: Integer = 0›, ‹derived double = ‹count * 2›› }}›"
+		"settings .= ‹{{ ‹port = 8080›, ‹host = \"localhost\"› }}›"
+		"‹settings.build› .= ‹{{ ‹minify = false› }}›"
+		"type Optionalize<Value> = ‹when Value is {{\nNone => None\nelse => ‹Value?›\n}}›"
+		"type Storage<‹size: Integer›> = ‹if ‹size <= 255› ‹{{ UInt8 }}› else ‹{{ UInt64 }}››"
+		"type Capitalized<Input> = ‹do ‹{{\n‹let schema = ‹@typeToSchema(Input)››\n‹TypeFromSchema<schema>›\n}}››"
+	])
+}
+
+test "calls" {
+	reads([
+		"toto()"
+		"toto( )"
+		"toto(zabu)"
+		"calculateResult(42)"
+		"toto(‹a + b›)"
+		"getValue(‹x * y›)"
+		"calculateResult(‹a and b›)"
+		"toto(zabu, tintin)"
+		"calculateResult(42, true)"
+		"toto(‹a + b›, ‹c * d›)"
+		"getValue(‹x and y›, ‹z or w›)"
+		"calculateResult(‹a < b›, ‹c > d›)"
+		"toto(a, b, c)"
+		"getValue(x, y, z, w)"
+		"toto(‹x = zabu›)"
+		"toto(‹x = zabu›, ‹machin = tintin›)"
+		"toto(zabu, ‹machin = tintin›)"
+		"getValue(a, b, ‹key = value›)"
+		"toto(‹x = ‹a + b››)"
+		"getValue(‹key = ‹x and y››)"
+		"toto(‹getValue()›)"
+		"outer(‹inner(x)›)"
+		"toto(‹getValue(x, y)›)"
+		"outer(‹inner(a, b)›, ‹another(c, d)›)"
+		"toto(‹x = ‹getValue(y)››)"
+		"outer(‹a = ‹inner(‹x = value›)››)"
+		"‹toto()› + ‹getValue()›"
+		"a * ‹func(b)›"
+		"‹toto(x)› + ‹‹getValue(y)› * ‹calculate(z)››"
+		"‹a and ‹func(b)›› or ‹func(c)›"
+		"toto(‹a + ‹getValue(b)››)"
+		"func(‹x = ‹a and ‹getValue(y)›››)"
+	])
+}
+
+test "errors, tasks and requirements" {
+	reads([
+		"let score = ‹try ‹loadScore()››"
+		"let user = ‹try ‹await ‹fetchUser(id)›››"
+		"let user = ‹try ‹‹database.findUser›(id)››"
+		"throw ‹‹ApiError.NetworkError›(\"Serious network issue\")›"
+		"if ‹user is none› ‹{{ ‹throw ‹‹UserError.NotFound›(id)›› }}›"
+		"let score = ‹‹loadScore()› catch error => 0›"
+		"let score = ‹‹loadScore()› catch error => ‹when error is {{\nTimeoutError => 0\nelse => ‹throw error›\n}}››"
+		"let score = ‹‹loadScore()› catch error => ‹{{\n‹‹console.log›(error)›\n0\n}}››"
+		"let data = ‹await ‹fetchData(url)››"
+		"let task = ‹start ‹fetchData(url)››"
+		"start ‹do ‹{{ ‹‹console.log›(item)› }}››"
+		"let sums = ‹await ‹[‹start ‹‹worker1.sum›()››, ‹start ‹‹worker2.sum›()››]››"
+		"await ‹a + b›"
+		"‹range.start› = 2"
+		"Range(‹start = 1›, ‹end = 3›)"
+		"provide Database = ‹PostgresDatabase(\"postgres://localhost/app\")›"
+		"provide Session = ‹{{ ‹user = currentUser› }}›"
+		"assert ‹score == 42›"
+		"assert ‹user is not none›"
+		"function getUser = ‹(‹id: String›): User throws ‹DbError | UserError› requires ‹database: Database› => ‹{{\n\t‹let user = ‹try ‹‹database.findUser›(id)›››\n\t‹if ‹user is none› ‹{{\n\t\t‹throw ‹‹UserError.NotFound›(id)››\n\t}}››\n\tuser\n}}››"
+	])
+}
+
+test "assignments" {
+	reads([
+		"result = ‹‹a and b› or c›"
+		"comparison = ‹‹a < b› and ‹c > d››"
+		"x: Int"
+		"x: Int = 5"
+		"flag: Boolean = true"
+		"sum: Int = ‹a + ‹b * c››"
+		"valid: Boolean = ‹‹x > 0› and ‹y < 10››"
+	])
+}
+
+test "declarations and constructors of types" {
+	reads([
+		"mutable count = 1"
+		"type User = Id"
+		"static version = 1"
+		"state value = ‹source()›"
+		"derived total = ‹a + b›"
+		"namespace Ui = ‹styles()›"
+		"state start = 0"
+		"derived start = ‹count * 2›"
+		"namespace start = {{}}"
+		"let start = 1"
+		"let task = ‹start ‹load()››"
+		"type Color = ‹Enum {{ red, green, blue }}›"
+		"type Status = ‹Enum {{ ‹pending = 0›, ‹archived = 9› }}›"
+		"type Shape = ‹Union {{ ‹Circle = ‹{{ ‹radius: Float› }}››, Point }}›"
+		"type ApiError = ‹Errors {{ ‹NotFound = ‹{{ ‹id: String› }}››, Timeout }}›"
+		"type Permissions = ‹Fields {{ read, write }}›"
+	])
+}
+
+test "destructuring" {
+	reads([
+		"let {{ a, b }} = object"
+		"mutable {{ a, b }} = object"
+		"use {{ a, b }} = object"
+		"let {{ x, y }} = ‹getPoint()›"
+		"let {{ a as first, b as second }} = object"
+		"use {{ Button as UIButton }} = ‹ui.components›"
+		"let ‹{{ a, d = 4 }}› = object"
+		"let ‹{{ a as first = ‹1 + 2› }}› = object"
+		"let ‹{{ nested {{ c }} }}› = object"
+		"use ‹{{\n\tcows\n\tmachines {{ tractor, harvester }}\n}}› = farm"
+		"let ‹[first, second]› = array"
+		"let ‹(number, name)› = tuple"
+		"let ‹[{{ x }}, ‹[y, z]›]› = values"
+		"function draw = ‹(‹prefix: String›, ‹{{ x, y }}: Point›) => x›"
+		"function draw = ‹(‹{{ x as left, y as top }}: Point›): Integer => left›"
+		"function sum = ‹(‹‹[first, second]›: ‹Array<Integer>››) => ‹first + second››"
+		"function greet = ‹(‹{{ name }}: User›, ‹{{ ‹greeting: String = \"Hello\"› }}›) => name›"
+	])
+}
+
+test "members" {
+	reads([
+		"{{ foo }}"
+		"{{ ‹foo: Int› }}"
+		"{{ ‹foo = 1› }}"
+		"{{ ‹foo: Int = 1› }}"
+		"{{\nfoo\n‹bar: Int›\n‹baz = 1›\n‹qux: Int = 2›\n}}"
+		"{{}}"
+		"{{ }}"
+		"{{ foo, bar }}"
+		"{{ ‹foo: Int›, ‹bar = 1›, ‹baz: Int = 2› }}"
+		"{{\nfoo, bar\nbaz\n‹qux: Int = 2›, quux\n}}"
+		"{{ ‹#bag: ‹Bag<Node>››, ‹#secret = \"private\"› }}"
+		"{{\n‹outer = ‹{{\ninner\n‹inner_typed: Int›\n}}››\n}}"
+		"{{ ‹function double = ‹(self): Integer => ‹‹self.value› * 2››› }}"
+		"{{\n‹value: Integer›\n‹function increment = ‹(self) mutates self => ‹{{ ‹‹self.value› += 1› }}›››\n}}"
+		"{{ ‹async function load = ‹(self): Data => ‹fetch(‹self.url›)››› }}"
+		"{{ ‹format: ‹(‹value: Integer›) => String›› }}"
+		"{{ ‹format = ‹(value) => value›› }}"
+		"{{ ‹readonly ‹balance: Integer = 0›› }}"
+		"{{ ‹...values›, ‹...other› }}"
+		"type Point<NumberType> = ‹{{ ‹x: NumberType›, ‹y: NumberType› }}›"
+		"type Farm = ‹{{ ‹type Error = ‹Errors {{ Empty }}›› }}›"
+		"let e = ‹Farm.Error.Empty›"
+		"let e: Error = x"
+		"let point = ‹‹Point<Integer>› {{ ‹x = 12›, ‹y = 13› }}›"
+		"let point: ‹Point<Integer>› = ‹{{ ‹x = 12›, ‹y = 13› }}›"
+		"let numbers: ‹Set<Integer>› = ‹[1, 2, 3]›"
+		"let count = ‹‹‹‹Set.from›(‹[1, 2, 2]›)›.size›()›"
+		"type LinkedList<Data> = ‹{{\n‹type Node = ‹{{ ‹data: Data› }}››\n‹#bag: ‹Bag<Node>››\n}}›"
+		"namespace Math = ‹{{\n‹namespace constants = ‹{{ ‹pi = 3.14› }}››\n}}›"
+		"type Collection<Item, ‹Index = Integer›> = ‹{{ ‹items: ‹Array<Item>›› }}›"
+		"function first = ‹<Item>(‹items: ‹Array<Item>››): ‹Item?› => ‹items[0]››"
+		"function sum = ‹<‹Value: ‹Integer | Float››>(‹values: ‹Array<Value>››): Value => ‹values.length››"
+		"function get = ‹<Object, ‹Key: ‹Keys<Object>››>(‹object: Object›, ‹key: Key›) => ‹object[key]››"
+		"let total = ‹‹sum<Float>›(‹[1, 2, 3]›)›"
+		"‹‹makeAdder<Float>›(5)›(3)"
+		"‹f(a)›(b)"
+		"let page: ‹Page<‹size = 0›, ‹count = ‹rows - 1››>› = first"
+		"let pairs: ‹Array<‹Tuple<Integer, String>›>› = []"
+		"let handlers: ‹Array<‹(‹event: Event›) => Void›>› = []"
+		"type Index = ‹Choose<‹(‹count > 255›)›, UInt16, UInt8>›"
+		"let numbers = ‹‹‹Set<Float>›.from›(‹[1, 2, 3]›)›"
+		"let friends: ‹Pool<‹people->bestFriend›>› = []"
+		"type Lookup = ‹Map<String, ‹{{\n\t‹id: Integer›\n}}›>›"
+		"type Score<‹maximum: ‹Limit<‹low = 1›>››> = ‹Limit<‹low = 0›, ‹high = maximum›>›"
+		"if ‹count < limit› {{ }}"
+		"let identity = ‹<Value>(‹value: Value›): Value => value›"
+		"function applyToBoth = ‹(‹transform: ‹<Value>(‹value: Value›) => Value››, ‹number: Integer›) => ‹transform(number)››"
+		"applyToBoth(‹<Value>(‹value: Value›) => value›, 1)"
+		"export function = ‹async <Item>(‹items: ‹Array<Item>››) => items›"
+		"function map = ‹<Result>(self, ‹transform: ‹(‹item: Item›) => Result››) => ‹‹Stack<Result>› {{ ‹#items = []› }}››"
+		"let picked = ‹Pick(User, ‹{{ name, ‹address {{ city }}› }}›)›"
+		"export namespace = ‹{{\n‹let version = 1›\n‹use User = User›\n‹static answer = 42›\n‹test \"adds\" ‹{{ ‹assert ‹‹1 + 1› == 2›› }}››\n}}›"
+	])
+}
+
+test "functions" {
+	reads([
+		"function foo = someOtherFunction"
+		"() => {{ }}"
+		"(): Result => ‹{{ ‹return value› }}›"
+		"(value) => ‹value + 1›"
+		"(): Result => expression"
+		"(‹left: Number›, ‹right: Number›) => ‹left * right›"
+		"(‹left: Number›, ‹right: Number›): Number => ‹left * right›"
+		"function foo = ‹() => {{ }}›"
+		"function foo = ‹(): Result => ‹{{ ‹return value› }}››"
+		"function foo = ‹(value) => ‹value + 1››"
+		"function greet = ‹(‹name: String›, ‹greeting: String = \"Hello\"›) => name›"
+		"async function fetchData = ‹(‹url: String›): Response => ‹get(url)››"
+		"function load = ‹(): Integer throws ApiError => value›"
+		"function save = ‹(‹score: Integer›) throws ‹ApiError | StorageError› => ‹{{ ‹save(score)› }}››"
+		"function greet = ‹() requires ‹session: Session› => ‹session.user››"
+		"function getUser = ‹(‹id: String›): User throws DbError requires ‹database: Database›, ‹logger: Logger› => user›"
+		"function getUser = ‹(‹id: String›): User\n\tthrows DbError\n\trequires ‹database: Database›\n=> user›"
+		"type Callback = ‹(‹message: String›) => Void›"
+		"type Loader = ‹(‹id: String›) => ‹‹User throws LoadError› requires ‹database: Database›››"
+		"function addAndMultiply = ‹add then multiply›"
+		"function add3 = ‹makeAdd(3)›"
+		"function increment = ‹(self) mutates self => ‹{{ ‹‹self.value› += 1› }}››"
+		"function set = ‹(self, ‹index: Integer›, ‹item: Item›) mutates ‹self[index]› => item›"
+		"function deposit = ‹(self, ‹amount: Integer›): Integer throws Overflow requires ‹log: Logger› mutates ‹self.balance›, log => amount›"
+		"function push = ‹(self, ‹item: Item›) invalidates self => item›"
+		"function swap = ‹(self, ‹a: Integer›, ‹b: Integer›) mutates ‹self[a]›, ‹self[b]› invalidates other => self›"
+		"type Push = ‹(‹item: Integer›) => ‹Void invalidates self››"
+		"function delete = ‹(self, ‹index: Integer›) invalidates ‹self[‹index..›]› => index›"
+		"function pop = ‹(self) invalidates ‹self[‹‹self.length› - 1›]› => self›"
+		"function delete = ‹(self, ‹key: Key›) invalidates ‹self[key]› => key›"
+		"function delete = ‹(self, ‹element: ‹Element in self››) invalidates element => element›"
+		"function clearFirst = ‹(self) invalidates ‹self[0]› => self›"
+		"function sum = ‹(‹‹...values›: Integer›): Integer => ‹values.length››"
+		"let addOne = ‹(‹x: Integer›) => ‹x + 1››"
+		"let add = ‹makeAdd(3)›"
+		"function foo = ‹(): Result => expression›"
+		"function multiply = ‹(‹left: Number›, ‹right: Number›) => ‹left * right››"
+		"function multiply = ‹(‹left: Number›, ‹right: Number›): Number => ‹left * right››"
+		"function run = ‹(‹callback: ‹(‹value: Integer›) => String››) => ‹callback(1)››"
+		"mutable handler: ‹(‹value: Integer›) => String› = format"
+		"function greet = ‹(‹{{ ‹name: String›, ‹greeting: String = \"Hello\"› }}›) => name›"
+		"function f = ‹(self, ‹data: ‹Array<Integer>››): ‹Array<Integer>› => data›"
+		"function xz = ‹xyz with (‹y = 0›)›"
+		"function f = ‹a then ‹b with (‹x = 1›)››"
+		"let total = ‹sum(‹...numbers›)›"
+		"let f: ‹(‹a: Integer›) throws E => Integer› = g"
+		"type T = ‹{{ ‹handler: ‹(‹a: Integer›) throws E => Integer›› }}›"
+		"function run = ‹(‹callback: ‹() throws E => Void››) => ‹callback()››"
+		"handler = ‹(x) throws E => 1›"
+		"handler = ‹(x) requires ‹db: Db› => 1›"
+		"f(‹callback = ‹(x) mutates x => x››)"
+		"function f = ‹() requires ‹a: A› mutates a => a›"
+		"function foo = ‹() => {{ }}›\nlet value = 1"
+		"-- a comment\nlet a = 1 -- after a value\n--- a block\ncomment ---\nfunction f = ‹() => ‹{{ -- inside\n\ta -- end of line\n}}››"
+		"if a ‹{{\n\t‹f()›\n\t‹function f = ‹() => 1››\n}}›"
+	])
+}
+
+test "generic lists" {
+	reads([
+		"Array<Integer>"
+		"Map<String, User>"
+		"Map<String, ‹Array<Integer>›>"
+		"A<‹B<‹C<D>›>›>"
+		"Matrix<Float, 4, 4>"
+		"Omit<Entity, ‹{{ password }}›>"
+		"TypeFromSchema<schema>"
+		"Array<‹Integer | Float›>"
+		"Handler<‹(‹event: Event›) => Void›>"
+		"Page<‹size = 0›, ‹count = 200›>"
+		"Page<‹size = 0›, ‹count = ‹rows - 1››>"
+		"Page<‹size = 0›>"
+		"Offset<-1>"
+		"Repeat<\"ab\", 3>"
+		"Matrix<Float, ‹2 + 2›, 4>"
+		"Storage<‹(‹size > 255›)›>"
+		"Storage<‹(‹size >= 256›)›>"
+		"‹Pair<String, Integer>› {{ ‹left = \"age\"›, ‹right = 42› }}"
+		"‹first<Integer>›(items)"
+		"‹sum<Float>›(‹[1, 2, 3]›)"
+		"‹empty<Integer>›()"
+		"‹‹Set<Float>›.from›(‹[1, 2, 3]›)"
+		"‹‹‹Map<String, Integer>›.from›(entries)›.size"
+		"‹shapes.Circle›<Float>"
+		"let numbers = ‹‹‹Array<Integer>›.from›([])›"
+		"let count = ‹try ‹‹parse<Integer>›(\"42\")››"
+		"‹select<User, ‹{{ name, email }}›>›(user)"
+		"let names: ‹Array<String>› = []"
+		"mutable cache: ‹Map<String, ‹Array<Integer>›>› = ‹‹Map<String, ‹Array<Integer>›>› {{}}›"
+		"function first = ‹<Item>(‹items: ‹Array<Item>››): ‹Item?› => ‹‹items.get›(0)››"
+		"function sum = ‹<‹Value: ‹Integer | Float››>(‹values: ‹Array<Value>››): Value => 0›"
+		"let f: ‹(‹items: ‹Array<Integer>››) => ‹Map<String, Integer>›› = g"
+		"0 <= index < length"
+		"‹Array<Integer>› > b"
+		"‹‹count<Integer>›()› < limit"
+		"[‹a > b›, ‹c < d›]"
+		"f(‹a > b›, ‹c >= d›)"
+		"type Pair<Left, Right> = ‹{{ ‹left: Left›, ‹right: Right› }}›"
+		"type Point<‹NumberType: ‹Integer | Float››> = ‹{{ ‹x: NumberType› }}›"
+		"type Collection<Item, ‹Index = Integer›> = ‹{{ ‹get: ‹(‹index: Index›) => ‹Item?››› }}›"
+		"type Matrix<Element, ‹rows: Integer›, ‹columns: Integer›> = ‹{{ ‹values: ‹Array<Element>›› }}›"
+		"function select = ‹<Entity, ‹keys: ‹Keys<Entity>››>(‹entity: Entity›): ‹Pick<Entity, keys>› => ‹pick(entity, keys)››"
+		"async function load = ‹<Item>(‹url: String›): Item => ‹fetch(url)››"
+		"type Pair<Left,\n\tRight\n> = {{}}"
+		"type Registry<‹Key: ‹String | Integer››,\n\t‹Entry: ‹{{ ‹id: Key› }}››,\n\t‹Fallback = Entry›\n> = {{}}"
+		"let lookup: ‹Map<String,\n\t‹Array<Integer>›\n>› = []"
+		"type Stack<Item> = ‹{{\n\t‹#items: ‹Array<Item>››\n\t‹function map = ‹<Result>(self, ‹transform: ‹(‹item: Item›) => Result››) => ‹‹Stack<Result>› {{ ‹#items = ‹‹self.#items.map›(transform)›› }}›››\n}}›"
+		"export type<First, Second> = ‹{{ ‹first: First›, ‹second: Second› }}›"
+		"export async function = ‹<Item>(‹url: String›): Item => ‹fetch(url)››"
+		"Array(Integer)"
+		"Map<String, ‹Array(Integer)›>"
+		"if ‹value is ‹Map<String, ‹{{ ‹id: Integer› }}›>›› ‹{{ ‹f(value)› }}›"
+		"let identity = ‹<T>(‹value: T›) => value›"
+		"type Identity = ‹<T>(‹value: T›) => T›"
+		"function f: Identity = ‹<T>(‹value: T›): T => value›"
+		"function load = ‹async <Item>(‹url: String›): Item => ‹fetch(url)››"
+		"‹items.map›(‹<T>(‹value: T›) => value›)"
+		"function sum = ‹<‹Value: ‹Integer | Float››, ‹Index = Integer›>(‹values: ‹Array<Value>››): Value throws E => 0›"
+		"Array<Integer>"
+		"‹Pair<String, Integer>› {{ ‹left = \"age\"›, ‹right = 42› }}"
+		"‹first<Integer>›(items)"
+		"type Pair<Left> = {{}}"
+	])
+}
+
+test "conditions on types" {
+	reads([
+		"type Month = ‹Integer where ‹self is in ‹1..=12›››"
+		"type Outside = ‹Integer where ‹‹self < 0› or ‹self > 9›››"
+		"type Digits = ‹‹Text | Integer› where ‹self is ‹0 | 1›››"
+		"type Hour = ‹Integer\n  where ‹self is in ‹0..24›››\ntype Minute = ‹Integer where ‹self is in ‹0..60›››"
+		"let age: ‹‹(‹Integer where ‹self >= 0››)›?› = none"
+		"type Size = ‹‹(‹Integer where ‹self >= 0››)› | None›"
+		"type Pair = ‹Tuple<‹Integer where ‹self is ‹0 | 1›››, ‹(‹Integer where ‹self < 0››)›>›"
+		"let day: ‹Integer where ‹self is in ‹1..=31››› = 4"
+		"function f = ‹(‹n: ‹Integer where ‹self >= 0›››, ‹m: ‹Integer where ‹self < 0›› = -1›) => n›"
+		"type Clock = ‹{{ ‹hour: ‹Integer where ‹self is in ‹0..24››››, ‹minute: ‹Integer where ‹self is in ‹0..60››› = 0› }}›"
+		"function f = ‹(‹n: Integer›): Integer ‹where ‹n >= 0›› => n›"
+		"function f = ‹(): ‹(‹Integer where ‹self >= 0››)› => 0›"
+		"function f = ‹(‹n: ‹Integer where ‹self >= 0›››): ‹(‹Integer where ‹self < 9››)› ‹where ‹n < 9›› ‹ensures ‹result == n›› => n›"
+		"type Read = ‹(‹n: Integer›) => Integer ‹where ‹n >= 0›››"
+		"type Read = ‹(‹n: Integer›) => ‹(‹Integer where ‹self >= 0››)››"
+		"type Read = ‹(‹Integer where ‹self >= 0››, String) => Integer›"
+		"type Read = ‹(‹get: ‹(‹n: ‹Integer where ‹self > 0›››) => Integer››) => Integer ‹where ‹valid(get)›››"
+		"let hours: ‹Array<‹Integer where ‹self is in ‹0..24›››>› = []"
+		"n is ‹(‹Integer where ‹self >= 0››)›"
+		"when n is {{ ‹(‹Integer where ‹self >= 0››)› => 1, else => 0 }}"
+		"‹(‹Integer where ‹self >= 0››)›(4)"
+		"let sizes: ‹Array<‹(‹Integer where ‹self > 0››)›>› = []"
+		"let sizes: ‹Map<String, ‹Integer where ‹(‹self > 0›)››>› = []"
+	])
+}
+
+test "contracts" {
+	reads([
+		"function at = ‹(‹i: Integer›): Integer throws E requires ‹store: Store› mutates store invalidates ‹store.items›\n‹where ‹i >= 0››\n‹where ‹i < ‹store.size›››\n‹ensures ‹result >= i››\n=> i›"
+		"(x) ‹where ready› ‹ensures done› => x"
+		"type Reader = ‹(‹n: Integer›) => ‹Integer throws E›\n‹where ‹n >= 0›› ‹ensures ‹result >= n›››"
+		"let read: ‹(‹n: Integer›) => Integer ‹where ‹n >= 0››› = get"
+		"type Readers = ‹Array<‹(‹(‹n: Integer›) => Integer ‹where ‹n > 0›››)›>›"
+		"predicate(result, old, new)"
+		"function check = ‹(‹x: ‹Integer?››) ‹where ‹‹‹not ‹missing(x)›› and ‹0 <= x < 10›› or ‹valid(x)››› ‹ensures ‹x is not none›› => {{}}›"
+		"predicate valid = ‹<Item>(‹items: ‹Array<Item>››, ‹i: Integer›) => ‹i < ‹items.length›››"
+		"export predicate = ‹<Item>(‹items: ‹Array<Item>››, ‹i: Integer›) => ‹i < ‹items.length›››"
+		"namespace Checks = ‹{{ ‹predicate valid = ‹(‹x: Integer›) => ‹x > 0››› }}›"
+		"function f = ‹() => ‹{{ ‹predicate valid = ‹(‹x: Integer›) => ‹x > 0›››\n ‹valid(1)› }}››"
+		"predicate valid = ‹(‹x: Integer = 1›) => ‹valid(x)››"
+		"let predicate = 1"
+		"let result = 1"
+		"type Factory = ‹() => ‹(‹(‹x: Integer›) => Integer ‹where ‹x > 0›››)››"
+		"function factory = ‹(): ‹(‹(‹x: Integer›) => Integer ‹where ‹x > 0›››)› ‹where ready› => f›"
+		"function run = ‹(‹callback: ‹(‹(‹n: Integer›) => Integer ‹where ‹n >= 0›››)››) => ‹callback(0)››"
+		"export type = ‹(‹n: Integer›) => Integer ‹where ‹n >= 0›››"
+		"type Check = ‹<Item>(‹items: ‹Array<Item>››) => Boolean ‹where ‹‹items.length› > 0›››"
+		"type Check = ‹(‹n: Integer›) => ‹‹Integer requires ‹data: Store›› mutates data› ‹where ‹n > 0›››"
+		"type Check = ‹(‹n: Integer›) => ‹(‹Integer | String›)› ‹where ‹n > 0›››"
+	])
+}
+
+test "components" {
+	reads([
+		"component Counter = ‹{{\n\t‹property initial: Integer = 0›\n\t‹mutable property value: String›\n\n\t‹state count = initial›\n\t‹mount ‹{{ ‹start()› }}››\n\t‹render ‹{{ ‹Text {{ ‹value = ‹\"{{count}}\"›› }}› }}››\n}}›"
+		"export component = {{}}"
+		"component = 1"
+		"let property = ‹render(mount)›"
+		"mutable property = 2"
+		"‹html.render›(mail)"
+	])
+}
+
+test "exports" {
+	reads([
+		"export = value"
+		"export: Int = 42"
+		"export function = add"
+		"export function: Function = add"
+		"export type = Foo"
+		"export namespace = Foo"
+		"export type = ‹Enum {{ red, green }}›"
+	])
+}
+
+test "other forms" {
+	reads([
+		"export mutable: ‹Pool<Person>› = []"
+		"export mutable = 0"
+		"export async function = ‹(‹url: String›): String throws HttpError => url›"
+		"export type<First, Second> = ‹{{ ‹first: First› }}›"
+		"export function = ‹<Item>(‹items: ‹Array<Item>››): ‹Item?› => ‹‹items.get›(0)››"
+		"namespace counters = ‹{{ ‹mutable count = 0› }}›"
+		"(‹players: ‹Array<Player>››) mutates ‹‹players[..]›.score› => none"
+		"(‹c: C›, ‹i: Integer›) mutates ‹‹c[i]›.d› => none"
+		"(self) mutates ‹‹‹self.#nodes›[..]›.next›, ‹self.firstChild› => none"
+		"type Handler = ‹async (‹request: Request›) => Response›"
+		"run(‹async () => ‹await ‹load()›››)"
+		"function ascending: Comparator = ‹(a, b) => ‹a - b››"
+		"function close: ‹(‹database: ‹Pointer<Sqlite3>››) => ‹‹c.Int› mutates database›› = ‹@extern(\"sqlite3_close\")›"
+		"let ‹{{ name, ...details }}› = person"
+		"let ‹[first, ...others]› = items"
+		"\"Name: {{‹‹user.name› ?? \"anonymous\"›}}\""
+		"\"Origin: {{‹Point {{ ‹x = 0› }}›}}\""
+		"\"a {{‹f(‹\"b {{c}}\"›)›}} d\""
+		"type Config = ‹{{ ... }}›"
+		"function f = ‹() => ‹{{ ... }}››"
+		"{{ ‹...other› }}"
+		"let favoriteColor: Color = .red"
+		"when x is {{ 1 => \"a\", 2 => \"b\", else => \"c\" }}"
+		"when result is {{ ‹Result.Ok› => 1, ‹Result.Error› as {{ message }} => 2 }}"
+		"let n: ‹‹Integer?›?› = none"
+		"Array<‹‹Integer?›?›>"
+		"mutable use best = ‹players[0]›\nreuse best = ‹players[1]›"
+		"try ‹let ‹[first, second]› = values›"
+	])
+}
+
+test "forms close to a mistake" {
+	reads([
+		"let x = 18446744073709551615"
+		"let huge = 10_000_000_000_000_000_000"
+		"let x = 340282366920938463463374607431768211455"
+		"\"\\u{{1F600}}\""
+		"(a\n)"
+		"x[\n1\n]"
+		"{{ ‹readonly ‹id: Integer›› }}"
+		"@test \"x\" {{ }}"
+		"test skip \"x\" {{ }}"
+		"test only \"x\" {{ }}"
+		"mutable use r = x"
+		"if state ‹{{ ‹a()› }}›"
+		"@if a {{ }} @else ‹@if b {{ }} @else {{ }}›"
+		"for parallel(‹threads = 2›) x in xs {{ }}"
+		"for parallel x in xs {{ }}"
+		"a catch e => ‹{{ 1 }}›"
+		"provide Database = ‹Postgres(url)›"
+		"async (‹url: String›) => ‹fetch(url)›"
+		"#private"
+		"@readFile(\"x\")"
+		"1.5e3"
+		"2.5e-3"
+		"1_000.000_1"
+		"-0x10"
+		"12n"
+		"\"\\x41\\u{{1F600}}\\t\""
+		"\"{{{{}}}}\""
+		"\"a {{b}} c {{d}}\""
+	])
+}
+
+test "refused sources" {
+	for source in [
+		"a == b == c"
+		"a != b == c"
+		"try a // b catch error => 0"
+		"x += y += z"
+		"fifty%"
+		"a..="
+		"x = ..="
+		"let source = {{ copy = 1 }}"
+		"let source = {{ await = 1 }}"
+		"for parallel in parallels {{ continue }}"
+		"for item, {{ index }} in items {{ continue }}"
+		"while let {{ name }} = queue.next() {{ continue }}"
+		"when shape is {{\nelse as other => other\n}}"
+		"1..="
+		"\"braces: \\{{name\\}}\""
+		"static version"
+		"@if debug {{ a }} else {{ b }}"
+		"f(}})"
+		"settings .= other"
+		"let score = loadScore() catch => 0"
+		"let {{ x, y }}: Point = getPoint()"
+		"let {{ x, y }}"
+		"{{ foo(a) => a }}"
+		"{{ 1 }}"
+		"{{ \"hello\" }}"
+		"{{ foo + bar }}"
+		"{{ value? }}"
+		"let numbers = Set<Integer> {{ 1, 2, 3 }}"
+		"type Box<value> = {{ content: value }}"
+		"type Matrix<Element, rows> = {{ cells: Array<Element> }}"
+		"value => value + 1"
+		"function f = () requires a: A throws E => a"
+		"function f = (self) invalidates self[compute()] => self"
+		"function increment = (mutable self) => self"
+		"function f = (self) mutates self requires a: A => self"
+		"function f = (self) mutates self.items.map(x) => self"
+		"function f = () requires a: A requires b: B => a"
+		"<T>"
+		"a + <T>"
+		"Map<String,"
+		"Map<(String>"
+		"let f = <>(x) => x"
+		"let f = <T(x) => x"
+		"type Month = Integer where"
+		"type Month = where self > 0"
+		"type Month = Integer where self > 0 where self < 13"
+		"type Month = Integer ensures self > 0"
+		"let n = 4 where self > 0"
+		"type Readers = Array<(n: Integer) => Integer where valid(n)>"
+		"let where = 1"
+		"let ensures = 1"
+		"function run = (callback: (n: Integer) => Integer where n >= 0) => callback(0)"
+		"predicate valid = (x: Integer): Boolean => true"
+		"predicate valid = () throws E => true"
+		"predicate valid = () where ready => true"
+		"predicate valid = () ensures result => true"
+		"predicate valid = (x) => true"
+		"predicate valid = (...xs: Integer) => true"
+		"predicate valid = () => {{ true }}"
+		"predicate valid = other"
+		"export let x = 1"
+		"export name = 1"
+		"let x = async 12"
+		"let [...others, last] = items"
+		"let {{ ...a, ...b }} = items"
+		"let (first, ...others) = tuple"
+		"0XFF"
+		"1E6"
+		"0b102"
+		"12.5n"
+		"0x"
+		"\"\\x80\""
+		"\"\\xé\""
+		"\"\\u{{D800}}\""
+		"\"\\u{{110000}}\""
+	] {
+		assert parse(source.toUtf8()).hasErrors()
+		assert parseSingleStatement(source.toUtf8()).hasErrors()
+	}
+}
+
+test "problems of generic lists" {
+	assert says("type Pair<Left\n\tRight> = {{}}", "never closed")
+	assert says("let pair: Pair<Left\n\tRight> = []", "never closed")
+	assert says(
+		"type Pair(Left, Right) = {{ left: Left }}"
+		"Generic parameters use angle brackets: write `<Left, Right>`"
+	)
+	assert says(
+		"function first(Item) = (items: Array(Item)): Item? => items.get(0)"
+		"write `function first = <Item>"
+	)
+	assert says("1<2", "put a space after `<` for a comparison")
+	assert says("if a <b {{\n\tc\n}}", "never closed")
+	assert says("let items: Array< Integer> = []", "Remove the space after `<`")
+	assert says("type Pair< Left, Right> = {{}}", "Remove the space after `<`")
+	assert says("type Box< Item> = {{ item: Item }}", "Remove the space")
+	assert says("type Pair<\n\tLeft\n\tRight\n> = {{}}", "Remove the space")
+	assert says("Storage<size >= 256>", "goes in parentheses")
+	assert says("Storage<size < 256>", "`Storage<(size < 256)>`")
+	assert says("Storage<a <= b>", "`Storage<(size <= 256)>`")
+	assert says("Array<>", "can't be empty")
+	assert says("type Pair<> = {{}}", "can't be empty")
+	assert says("Map<String Integer>", "Expected `,` or `>`")
+	assert says("type Grid<size> = {{}}", "needs a type")
+	assert says("type Grid<1> = {{}}", "Expected a generic parameter")
+	assert says("namespace Tools<T> = {{}}", "A namespace has no parameters")
+	assert says(
+		"function first<Item> = (items: Array<Item>) => items"
+		"write `function first = <Item>(…) => …`"
+	)
+	assert says(
+		"export function<Item> = (items: Array<Item>) => items"
+		"write `export function = <Item>(…) => …`"
+	)
+	assert says(
+		"function pair<Left, Right: Integer> = (left: Left, right: Right) => left"
+		"write `function pair = <Left, Right: Integer>(…) => …`"
+	)
+	assert says(
+		"function first(Item) = (items: Array(Item)) => items"
+		"write `function first = <Item>"
+	)
+	assert says("let f = <T>", "Expected the parameters of a generic function")
+	assert says("let f = <T>(x)", "is followed by a function")
+	assert says("let f = <T>x => x", "Expected the parameters of a generic function")
+}
+
+test "problems of conditions on types" {
+	assert says(
+		"type Buffer<size: Integer where self >= 1> = {{ size: Integer }}"
+		"like `Array<(Integer where self > 0)>`"
+	)
+}
+
+test "problems of components" {
+	assert says("export component Counter = {{}}", "Expected `=`")
+	assert says("component Counter = {{ property initial = 0 }}", "write `property initial: Type`")
+	assert says("component Counter = 3", "component")
+}
+
+test "problems of forms close to a mistake" {
+	assert says(
+		"when v is {{ Integer as n if n > 0 => 1, else => 2 }}"
+		"test the condition with an `if` inside the branch"
+	)
+	assert says("when {{ s > 2 => 1 }}", "write `if ... {{ ... }} else if ... {{ ... }}`")
+	assert says("if v is Integer as n {{ }}", "`is` narrows `v` itself")
+	assert says("let x = s?[0]", "write `s?.get(...)`")
+	assert says("let s = \"a {{b\"", "never closed: end it with `}}`")
+	assert says("let x = 5.", "write `5.0`")
+	assert says("pair.0", "write `pair[0]`")
+	assert says("let x = .5", "write `0.5`")
+	assert says("a b", "a statement ends at the end of its line")
+	assert says("if a {{\n\tb\n}}\nelse {{\n\tc\n}}", "must be on the line of the `}}`")
+	assert says("let x = 999_999_999_999_999_999_999_999_999_999_999_999_999_999", "for a `BigInt`")
+	assert says("1_", "an underscore must be between two digits")
+	assert says("1__0", "an underscore must be between two digits")
+	assert says("0x_FF", "an underscore must be between two digits")
+	assert says("1_.5", "an underscore must be between two digits")
+	assert says("\"a\\qb\"", "Unknown escape sequence `\\q`")
+	assert says("\"a }} b\"", "must be doubled")
+	assert says("\"a {{}} b\"", "Empty `{{}}`")
+	assert says("let s = \"abc", "never closed")
+	assert says("--- abc", "never closed")
+	assert says("if !ready {{ }}", "use `not`")
+	assert says("a; b", "new lines")
+	assert says("[1, 2 3]", "Expected `,` or `]`")
+	assert says("f(a b)", "Expected `,` or `)`")
+	assert says("{{ a b }}", "after the member `a`")
+	assert says("{{ foo(x) }}", "function foo = (self)")
+	assert says("{{ readonly 1 }}", "Expected a field after `readonly`")
+	assert says("@test foo \"x\" {{ }}", "Unknown test modifier `foo`")
+	assert says("@test {{ }}", "Expected the name of the test")
+	assert says("reuse 1 = 2", "Expected the name of a `mutable use` reference")
+	assert says("reuse x", "Expected `=` after `reuse x`")
+	assert says("use r", "A `use` declaration needs a value")
+	assert says("mutable use r", "A `mutable use` declaration needs a value")
+	assert says("static {{ a }} = b", "A `static` value can't be destructured")
+	assert says("state {{ a }} = b", "A `state` value can't be destructured")
+	assert says("derived {{ a }} = b", "A `derived` value can't be destructured")
+	assert says("namespace foo(T) = {{}}", "A namespace has no parameters")
+	assert says("type T<> = Integer", "A generic list can't be empty")
+	assert says("let a: Array<> = []", "A generic list can't be empty")
+	assert says("function f = <>() => x", "A generic list can't be empty")
+	assert says("function f = <x>() => x", "needs a type")
+	assert says("if a {{ }} @else {{ }}", "An `if` continues with `else`")
+	assert says("@if a {{ }} else {{ }}", "continues with `@else`, not `else`")
+	assert says("if a {{ }} else 1", "Expected `if` or `{{` after `else`")
+	assert says("while {{ }}", "Expected a condition after `while`")
+	assert says("for {{ }}", "Expected what to iterate after `for`")
+	assert says("for x in {{ }}", "Expected what to iterate after `for`")
+	assert says("for x, 1 in xs {{ }}", "Expected the name of the index")
+	assert says("for x xs {{ }}", "Expected `{{` to start the for block")
+	assert says("when {{ }}", "A `when` needs a subject")
+	assert says("when x {{ }}", "Expected `is` after the value of `when`")
+	assert says("when x is 1", "Expected `{{` after `when ... is`")
+	assert says("when x is {{ 1 \"a\" }}", "Expected `=>` after the pattern")
+	assert says("a catch => 1", "Expected the name of the error after `catch`")
+	assert says("a catch e 1", "Expected `=>` after `catch e`")
+	assert says("f with 1", "Expected the bound parameters after `with`")
+	assert says("x = 1 = 2", "Assignments can't be chained")
+	assert says("export async x", "Expected `function` after `export async`")
+	assert says("export foo", "An export has no name")
+	assert says(
+		"export 1"
+		"Expected `=`, `mutable`, `function`, `predicate`, `type`, `component` or `namespace`"
+	)
+	assert says("export static x = 1", "A `static` value can't be exported")
+	assert says("provide Database", "Expected `=` after the provided type")
+	assert says("async 1", "`async` must be followed by `function`")
+	assert says("async function load = 1", "An `async` function is declared with its parameters")
+	assert says("function 1 = 2", "Expected the name of the function")
+	assert says("(a) throws E: T => a", "are written between parentheses")
+	assert says(
+		"function f = (self) invalidates self mutates self => self"
+		"`mutates` must be written once"
+	)
+	assert says("a?.", "Expected a field name after `?.`")
+	assert says("a?.1", "write `a[1]`")
+	assert says("'a'", "Strings are written between double quotes")
+	assert says("`a`", "Strings are written between double quotes")
+	assert says("a ^ b", "`^` is not an operator")
+	assert says("a ~ b", "`~` is not an operator")
+	assert says("@", "Expected a name after `@`")
+	assert says("#", "Expected a name after `#`")
+	assert says("0b", "has no digits")
+	assert says("0o9", "is not a valid number")
+	assert says("0x1g", "is not a valid number")
+	assert says("1e", "is not a valid number")
+	assert says("1.5n", "is not a valid number")
+	assert says("2.", "write `2.0`")
+	assert says("\"\\xé1\"", "`\\x` is followed by two hexadecimal digits")
+	assert says("\"\\x4\"", "`\\x` is followed by two hexadecimal digits")
+	assert says("\"\\x1é\"", "`\\x` is followed by two hexadecimal digits")
+	assert says("\"\\u{{}}\"", "`\\u` is followed by a Unicode scalar value")
+	assert says("\"\\u1234\"", "`\\u` is followed by a Unicode scalar value")
+	assert says("\"\\u{{1234567}}\"", "`\\u` is followed by a Unicode scalar value")
+	assert says("\"\\", "A string can't end with a single `\\`")
+	assert says("\"{{a b}}\"", "a string interpolates one expression")
+	assert says("x = \"{{a\"", "an interpolation that is never closed")
+	assert says("x = \"{{a}}", "This string is never closed")
+	assert says("Map<String, Array<Integer>", "never closed")
+	assert says("if count<limit {{ }}", "write `count < limit`")
+	assert says("let a = x<1", "write `x < 1`")
+	assert says(
+		"type Pair(Left, Right) = Left"
+		"Generic parameters use angle brackets: write `<Left, Right>`"
+	)
+	assert says(
+		"function first(Item) = (items: Array<Item>) => items"
+		"write `function first = <Item>(…) => …`"
+	)
+	assert says(
+		"function first<Item> = (items: Array<Item>) => items"
+		"write `function first = <Item>(…) => …`"
+	)
+	assert says(
+		"export function<Item> = (items: Array<Item>) => items"
+		"write `export function = <Item>(…) => …`"
+	)
+	assert says("let f = <Item> 12", "Expected the parameters of a generic function")
+}
+
+test "one mistake gives one problem" {
+	for source in [
+		"f(a <b)"
+		"f(a <b)\nlet c = d"
+		"let x = Array<Integer"
+		"let items: Array< Integer> = []"
+		"type Pair< Left, Right> = {{}}"
+		"type Pair<\n\tLeft\n\tRight\n> = {{}}"
+		"function first<Item> = (items: Array<Item>) => items"
+		"when v is {{ 1 if ok => 1, else => 2 }}\nlet a = 1"
+		"let x = (1 + \nlet y = 2"
+		"f(a, b"
+		"let list = [1, 2"
+		"(a\nlet y = 2"
+		"x[1\nlet y = 2"
+		"(a b)"
+		"x[1 2]"
+		"f((a b), c)"
+		"let ok = f(a <b)\nlet next = 1"
+		"if a {{\n\tlet b = c <d\n}}\nlet e = 1"
+		"let items: Array<Integer = []"
+		"let items: Array< Integer> = []"
+		"type Pair< Left, Right> = {{}}"
+		"let box: Box<Integer>= other"
+		"function f = () where => 0"
+		"function f = () where ready"
+		"function f = () => where ready"
+		"function f = () where ready requires data: Store mutates data ensures done => 0"
+		"function f = () where ensures done => 0"
+		"function f = () => 0 where ready"
+		"function f = () => {{}} ensures done"
+		"function f = () ensures done where ready where allowed => 0"
+		"function f = () where ready throws E => 0"
+		"type F = () => Integer ensures done where ready"
+		"type F = () => Integer where ready throws E"
+		"type F = () where ready => Integer"
+		"let 1 = 2"
+		"when x is {{\n\tInteger => 1\n\telse as y => 2\n}}"
+	] { assert problems(source).length == 1 }
+}
+
+test "a statement alone is the root of its tree" {
+	let tree = parseSingleStatement("(a)".toUtf8())
+	assert tree.node(tree.root) is Node.Group
+	assert tree.text(tree.root) == "(a)"
+	assert not tree.hasErrors()
+	assert parseSingleStatement("a\nb".toUtf8()).hasErrors()
+}
+
+test "values of the literals" {
+	for literal in [
+		{ source = "1.5e3", value = "1500" }
+		{ source = "2.5e-3", value = "0.0025" }
+		{ source = "1_000.000_1", value = "1000.0001" }
+	] { assert first(literal.source) == "Node.Number({literal.value})" }
+	for literal in [
+		{ source = "-0x10", value = "-16" }
+		{ source = "0o17", value = "15" }
+		{ source = "0b1010", value = "10" }
+		{ source = "-2", value = "-2" }
+	] {
+		let tree = parseSingleStatement(literal.source.toUtf8())
+		use node = tree.node(tree.root)
+		assert node is Node.Integer
+		assert "{node.value()}" == literal.value
+	}
+	for literal in [
+		{ source = "\"\\x41\\u{{1F600}}\\t\"", value = "A😀\t" }
+		{ source = "\"{{{{}}}}\"", value = "{{}}" }
+		{ source = "\"a\r\nb\"", value = "a\nb" }
+	] {
+		let tree = parseSingleStatement(literal.source.toUtf8())
+		let value = when tree.node(tree.root) is {
+			Node.StringLiteral as text => text
+			else => "no text"
+		}
+		assert value == literal.value
+	}
+}
+
+test "integers of 128 bits are kept for the checker" {
+	for text in ["18446744073709551615", "340282366920938463463374607431768211455"] {
+		let tree = parseSingleStatement(text.toUtf8())
+		use node = tree.node(tree.root)
+		assert node is Node.Integer
+		assert "{node.magnitude}" == text
+	}
+}
+
+test "rules of the specification carry their code" {
+	for { source, code } in [
+		{ source = "when x is {{\n\tInteger => 1\n\telse as y => 2\n}}", code = "E-WHEN-6" }
+		{ source = "type Grid<size> = {{ cells: Array<Integer> }}", code = "GN001" }
+		{ source = "export static limit = 3", code = "META011" }
+		{
+			source = "when v is {{\n\tInteger as n if n > 0 => 1\n\telse => 2\n}}"
+			code = "E-WHEN-4"
+		}
+		{ source = "when v is {{ 1 if ready => 1, else => 2 }}", code = "E-WHEN-4" }
+		{ source = "when {{ s > 2 => 1 }}", code = "E-WHEN-7" }
+		{ source = "if v is Integer as n {{ }}", code = "E-CMP-10" }
+		{ source = "if v is in 1..5 as n {{ }}", code = "E-CMP-10" }
+		{ source = "let s = scores?[0]", code = "E-OPT-5" }
+		{ source = "callback?()", code = "E-OPT-5" }
+		{ source = "let name = \"Hello {{name\"", code = "E-STR-6" }
+		{ source = "let name = \"Hello {{name}}", code = "E-LEX-6" }
+	] { assert codes(source) == [code] }
+}
+
+test "`copy` names nothing" {
+	for source in [
+		"let copy = 1"
+		"mutable copy = 1"
+		"use copy = source"
+		"static copy = 1"
+		"function copy = () => 1"
+		"type copy = Integer"
+		"namespace copy = {{}}"
+		"state copy = 1"
+		"derived copy = 1"
+		"function apply = (copy: Integer) => 1"
+		"function apply = (copy) => 1"
+		"function apply = (...copy: Integer) => 1"
+		"let [copy] = [1]"
+		"let {{ field as copy }} = source"
+		"for copy in values {{}}"
+		"for item, copy in values {{}}"
+		"read() catch copy => 0"
+		"reuse copy = source"
+		"type Record = {{ copy: Integer }}"
+		"function generic = <copy>(item: Integer) => item"
+	] {
+		assert codes(source).includes("E-LEX-3")
+		assert says(source, "`copy items`")
+		assert says(source, "choose another name")
+	}
+}
+
+test "forms that are allowed close to a mistake" {
+	for source in [
+		"let t: Integer? = none"
+		"let x = user?.scores.get(0)"
+		"when v is {{ Integer as n => n }}"
+		"let small = a< b"
+		"Array< Integer"
+		"Storage<(size < 256)>"
+		"let a = 1\r\nlet b = 2\r\n"
+	] { assert problems(source).length == 0 }
+}
+
+test "the parser goes on after a mistake" {
+	for source in [
+		"let = 1\nlet b = 2"
+		"(a\nlet b = 2"
+		"x[1\nlet b = 2"
+		"let ok = f(a <b)\nlet b = 2"
+		"if a {{\n\tlet b = c <d\n}}\nlet b = 2"
+	] {
+		assert hasErrors(source)
+		assert lastText(source) == "let b = 2"
+	}
+	let attached = "if a {{\n\tb\n}}\nelse {{\n\tc\n}}"
+	assert lastText(attached) == attached
+	assert first("mutable type MyType = {{ foo: String }}").startsWith("Node.Type")
+}
+
+test "a missing name of a member is a part of the access, for the completions" {
+	let tree = parseSingleStatement("user.".toUtf8())
+	assert tree.hasErrors()
+	use node = tree.node(tree.root)
+	assert node is Node.Access
+	assert tree.node(node.operands.get(1) ?? tree.root) is Node.Invalid
+}
+
+-- Every part of the tree is a part of the source.
+function staysInside = (source: String) => {
+	let tree = parse(source.toUtf8())
+	for span in tree.spans { assert span.start <= span.end <= tree.source.length }
+}
+
+function places = (source: String): Array<String> =>
+	problems(source).map((problem) => problem.split(" ").get(0) ?? "")
+
+test "places of the mistakes" {
+	assert places("if a {{\n\tb").includes("1:6:")
+	assert places("let small = a <b") == ["1:15:"]
+	assert places("let a = 1\nlet = 2").includes("2:5:")
+	assert places("(x) ensures (x > 0) where valid(x) => x") == ["1:21:"]
+	staysInside("let x = (1 +\n")
+}
+
+test "every node belongs to the tree" {
+	let tree = parse("let total = price * (1 + rate)".toUtf8())
+	mutable count = 0
+	mutable waiting = [tree.root]
+	while let id = waiting.pop() {
+		count += 1
+		for child in tree.children(id) { waiting.push(child) }
+	}
+	assert count == tree.nodes.length
+}
+
+-- The number of levels of the tree of a source.
+function depth = (source: String): Integer => {
+	let tree = parse(source.toUtf8())
+	mutable deepest = 0
+	mutable waiting = [{ id = tree.root, level = 0 }]
+	while let part = waiting.pop() {
+		let { id, level } = part
+		deepest = Math.max(deepest, level)
+		for child in tree.children(id) { waiting.push({ id = child, level = level + 1 }) }
+	}
+	deepest
+}
+
+test "deep code is refused before the stack overflows" {
+	for { open, close } in [
+		{ open = "(", close = ")" }
+		{ open = "[", close = "]" }
+		{ open = "{{ a = ", close = " }}" }
+		{ open = "- ", close = "" }
+		{ open = "not ", close = "" }
+		{ open = "\"{{", close = "}}\"" }
+		{ open = "A<", close = ">" }
+	] {
+		assert hasErrors(open.repeat(2000) + "x" + close.repeat(2000))
+		assert not hasErrors(open.repeat(30) + "x" + close.repeat(30))
+	}
+	for source in [
+		"x" + " ** x".repeat(5000)
+		"let " + "{{ a ".repeat(5000) + "}}".repeat(5000) + " = b"
+		"let " + "[".repeat(5000) + "]".repeat(5000) + " = b"
+		"f = () " + "throws E ".repeat(5000) + "=> 1"
+	] { assert hasErrors(source) }
+	for part in ["()", "[0]", "?", "->a", " is a", ".a()", " with (a)", "<a>"] {
+		let source = "f" + part.repeat(5000)
+		assert hasErrors(source)
+		assert depth(source) < 300
+	}
+	assert not hasErrors("items" + ".map(f)".repeat(50))
+}
+
+test "a long chain of `else if` has no limit" {
+	let source = "if a {{}} else ".repeat(20_000) + "{{}}"
+	assert not hasErrors(source)
+	assert lastText(source) == source
+}
+
+test "garbled code never stops the parser" {
+	for source in [
+		"<"
+		">"
+		"><"
+		"a<"
+		"a<<>"
+		"a<(>)"
+		"a<[>]"
+		"a<{{>}}"
+		"(<)"
+		"[<]"
+		"{{<}}"
+		"a<b>="
+		"a<b>>"
+		"type T<"
+		"type T<a"
+		"function f<T"
+		"export type<"
+		"export function<T"
+		"f<T>("
+		"A<B>{{"
+		"A<B>."
+		"A< B>>"
+		"type A< B"
+		"A<b\n>"
+		"A<b,\n"
+		"A<b\nc>"
+	] {
+		staysInside(source)
+		staysInside("let x = {source}\nlet y = 1")
+		staysInside("f({source})")
+	}
+	let pieces = "{{ }} ( ) [ ] \" => = . , \n @ # é \\ if else let function when is catch try .. ... - ? % : x 1 type export mutable for in {{{{ }}}} --- -- < > <x X< >= <="
+		.split(" ")
+	mutable state = 12345
+	assert pieces.length > 0
+	for _round in 0..500 {
+		mutable source = ""
+		for _piece in 0..12 {
+			state = state * 16807 %% 2147483647
+			source += (pieces.get(state // 65536 %% pieces.length) ?? "") + " "
+		}
+		staysInside(source)
+	}
+}

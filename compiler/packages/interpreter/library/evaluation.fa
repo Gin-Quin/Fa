@@ -1,0 +1,54 @@
+use { Program } = deps.ir.program.core
+use { Data } = deps.operations.data
+
+-- What a program gives to the compiler: the value of a constant, or that of a configuration.
+export namespace = {
+	-- Why the code that the compiler runs gives no value, with the message.
+	type Failure = Errors {
+		Thrown = { message: String }
+		Stopped = { message: String }
+		-- It takes too many steps, too many nested calls or too much memory.
+		Limit = { message: String }
+		-- The compiler can't keep this value.
+		Refused = { code: String, message: String }
+	}
+
+	-- Runs a program checked by `validate.forEvaluation`. Without a test, gives the value that the
+	-- program exports, without the fields that only its type supplies: a configuration tells an explicit
+	-- setting from its default. With a test, gives what its function gives, or `Data.None` for nothing.
+	function evaluate = (_program: Program, test: Integer? = none): Data throws Failure => {
+		if test is none {
+			throw Failure.Refused {
+				code = "E-LEVEL-1"
+				message = "The interpreter isn't written yet"
+			}
+		}
+		try fail("stop: E-LEVEL-1: the interpreter isn't written yet\n")
+	}
+}
+
+use { Failure } = evaluation
+
+-- The messages of the stops for a limit, and what the program takes too much of.
+let limits: Map<String, String> = [
+	("compile-time evaluation step limit exceeded", "100 million steps")
+	("out of memory", "the memory that it can use")
+	("stack overflow", "the number of nested calls")
+]
+
+-- Fails with what a run wrote on its error output.
+function fail = (
+	written: String
+): Never throws Failure.Thrown | Failure.Stopped | Failure.Limit => {
+	-- The place of a stop is on a second line.
+	let message = written.trimEnd().replaceAll("\n  at ", " at ")
+	if message.startsWith("error: ") {
+		throw Failure.Thrown { message = message.replace("error: ", "") }
+	}
+	let reason = if message.startsWith("stop: ") { message.replace("stop: ", "") } else { message }
+	let limit = limits.get(reason)
+	if limit is not none {
+		throw Failure.Limit { message = limit }
+	}
+	throw Failure.Stopped { message = reason }
+}

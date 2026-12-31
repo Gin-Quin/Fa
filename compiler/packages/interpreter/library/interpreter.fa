@@ -1,0 +1,26 @@
+use { Program } = deps.ir.program.core
+
+export namespace = {
+	-- Runs a program and gives its exit code. The two functions receive what it writes on its output
+	-- and on its error output. The arguments are those after the name of the program.
+	function run = (
+		_program: Program
+		_arguments: Array<String>
+		_write: (text: String) => Void
+		writeError: (text: String) => Void
+	): Integer => {
+		writeError("stop: E-LEVEL-1: the interpreter isn't written yet\n")
+		101
+	}
+
+	-- Runs one of the tests of a program, by its position.
+	function runTest = (
+		_program: Program
+		_index: Integer
+		_write: (text: String) => Void
+		writeError: (text: String) => Void
+	): Integer => {
+		writeError("stop: E-LEVEL-1: the interpreter isn't written yet\n")
+		101
+	}
+}

@@ -17,7 +17,7 @@ use { at, small } = deps.foundation
 use { Point, valueOf } = root.ownership.flow
 use { startedCallbacks } = root.ownership.loans.callbacks
 use { callLoans, followsItself, runs, startLoans } = root.ownership.loans.calls
-use { Closure, Code, handles } = root.ownership.loans.code
+use { Closure, Code } = root.ownership.loans.code
 use {
 	Access
 	accessOf
@@ -125,14 +125,14 @@ export namespace = {
 
 	function placeHandles = (program: Program, code: Code, place: Place): Integer => {
 		let valueType = place.valueType(program.types, program.functionAt(code.functionId))
-		if valueType is none { 0 } else { handles(program.types, valueType) }
+		if valueType is none { 0 } else { program.types.handles(valueType) }
 	}
 
 	-- The handles of the place end or leave it. Another one can stay in the same owner.
 	function release = (program: Program, code: Code, place: Place, state: State) mutates state => {
 		if placeHandles(program, code, place) == 0 { return }
 		let spot = code.spot(program, place)
-		if spot.isWhole() or handles(program.types, code.rootType(program, spot.root)) == 1 {
+		if spot.isWhole() or program.types.handles(code.rootType(program, spot.root)) == 1 {
 			remove(state, spot.root)
 		}
 	}
@@ -337,7 +337,7 @@ function statesOf = (
 	mutable first: State = []
 	for index in 0..owner.parameterCount {
 		let local = small(index)
-		if handles(program.types, owner.local(local).valueType) == 0 { continue }
+		if program.types.handles(owner.local(local).valueType) == 0 { continue }
 		let holder = code.spot(program, placeOf(local)).root
 		mutable loans = walk.held(first, holder)
 		loans.put(Loan.Held { parameter = local }, 0)
@@ -455,7 +455,7 @@ function step = (
 			if code.isOwner(local) {
 				let holder: Holder = Root.Local { local }
 				remove(state, holder)
-				if handles(program.types, owner.local(local).valueType) > 0 {
+				if program.types.handles(owner.local(local).valueType) > 0 {
 					let destination = Destination.Holder { holder }
 					keep(program, code, walk, here, destination, loans, state)
 				}
@@ -469,7 +469,7 @@ function step = (
 			}
 		}
 		Statement.Return as { operand } => {
-			if operand is not none and handles(program.types, owner.result) > 0 {
+			if operand is not none and program.types.handles(owner.result) > 0 {
 				keep(program, code, walk, here, Destination.Result, loans, state)
 			}
 		}

@@ -21,7 +21,7 @@ use { Ownership, TypeId, TypeKind } = deps.ir.types
 use { at, small } = deps.foundation
 use { Point } = root.ownership.flow
 use { functionsOf } = root.ownership.loans.callbacks
-use { Closure, Code, handles } = root.ownership.loans.code
+use { Closure, Code } = root.ownership.loans.code
 use { byNumber, insert } = root.ownership.loans.sorted
 use { Root } = root.ownership.loans.spots
 use { Act, Asked, Effects, Known } = root.ownership.loans.summary
@@ -276,7 +276,7 @@ function runAny = (
 				let captureType = owner.local(local).valueType
 				if program.types.kind(captureType) is TypeKind.Function {
 					if summary.effects.runs.includes(local) { pending.push(captureType) }
-				} else if handles(program.types, captureType) > 0 {
+				} else if program.types.handles(captureType) > 0 {
 					found.isTied = true
 				} else if code.borrows
 					.includes(local) {

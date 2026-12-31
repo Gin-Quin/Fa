@@ -561,7 +561,7 @@ export namespace = {
 
 		function hasHandles = (self, program: Program): Boolean => {
 			use code = program.functionAt(self.functionId)
-			code.locals.some((local) => handles(program.types, local.valueType) > 0)
+			code.locals.some((local) => program.types.handles(local.valueType) > 0)
 				or deps.ir.program.references.detaches(code)
 		}
 	}
@@ -592,17 +592,9 @@ export namespace = {
 		code.counters = countersOf(program, code)
 		code
 	}
-
-	-- The tasks and the observers that a value can hold at once: none, one, or 2 for any other
-	-- number.
-	function handles = (types: Types, valueType: TypeId): Integer => {
-		if types.isScalar(valueType) { return 0 }
-		mutable open: Set<UInt64> = []
-		countHandles(types, valueType, open)
-	}
 }
 
-use { Code, handles, Input, Scope } = code
+use { Code, Input, Scope } = code
 
 function setSlice = (slices: Array<Boolean>, local: LocalId, isSlice: Boolean) mutates slices => {
 	assert local < slices.length
@@ -793,7 +785,7 @@ function endTransfers = (types: Types, owner: Function, code: Code) mutates code
 		for input in statementInputs(step) {
 			if input is not Operand.Move or input.place.path.length > 0 { continue }
 			let local = input.place.local
-			if not dropped.includes(local) and handles(types, owner.local(local).valueType) > 0 {
+			if not dropped.includes(local) and types.handles(owner.local(local).valueType) > 0 {
 				use scope = at(code.scopes, local)
 				scope.end = point
 			}
@@ -859,41 +851,3 @@ function pathsThrough = (
 	pathsTo(types, wanted, valueType, path, found)
 	path.pop()
 }
-
-function countHandles = (
-	types: Types
-	valueType: TypeId
-	open: Set<UInt64>
-): Integer mutates open => {
-	use kind = types.kind(valueType)
-	when kind is {
-		TypeKind.Task | TypeKind.Observer => 1
-		TypeKind.Record as { fields } => {
-			mutable count = 0
-			for field in fields { count += countHandles(types, field.valueType, open) }
-			Math.min(count, 2)
-		}
-		TypeKind.Tagged as { data } => if data is none { 0 } else {
-			countHandles(types, data, open)
-		}
-		TypeKind.Union as { alternatives } => {
-			mutable count = 0
-			for member in alternatives {
-				count = Math.max(count, countHandles(types, member, open))
-			}
-			count
-		}
-		TypeKind.Array as { item } => severalHandles(types, item, open)
-		TypeKind.Set as { item } => severalHandles(types, item, open)
-		TypeKind.Map as { item } => severalHandles(types, item, open)
-		TypeKind.Recursive as { key } =>
-			if open.add(key) { severalHandles(types, types.unfold(valueType), open) } else { 0 }
-		else => 0
-	}
-}
-
-function severalHandles = (
-	types: Types
-	valueType: TypeId
-	open: Set<UInt64>
-): Integer mutates open => if countHandles(types, valueType, open) > 0 { 2 } else { 0 }

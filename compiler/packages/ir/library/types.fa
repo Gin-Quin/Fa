@@ -197,6 +197,17 @@ export namespace = {
 		}
 	}
 
+	-- What a value of a type can hold, at any depth.
+	type Held = {
+		task: Boolean = false
+		observer: Boolean = false
+		-- A `state` field.
+		state: Boolean = false
+		-- The tasks and the observers that it can hold at once outside of its cells: none, one, or 2
+		-- for any other number.
+		handles: Integer = 0
+	}
+
 	-- What the table keeps about a type beside its description.
 	type TypeDetail = {
 		-- The fixed fields: those of a record, the data of a tagged member, the contents of a cell.
@@ -211,6 +222,7 @@ export namespace = {
 		readType: TypeId?
 		-- None for a reference, whose definition gives the kind.
 		kind: Kind?
+		held: Held
 	}
 
 	-- What two types have to agree on.
@@ -293,6 +305,7 @@ export namespace = {
 				present
 				readType
 				kind = kindOf(kind)
+				held = self.#heldBy(kind)
 			})
 			self.kinds.push(copy kind)
 			self.positions[copy kind] = id
@@ -340,6 +353,46 @@ export namespace = {
 			}
 		}
 
+		-- What the type holds, from what its parts hold.
+		function #heldBy = (self, kind: TypeKind): Held => {
+			when kind is {
+				TypeKind.Observer => Held { observer = true, handles = 1 }
+				TypeKind.Task as { result } => Held {
+					...self.#held(result)
+					task = true
+					handles = 1
+				}
+				TypeKind.Array as { item } => several(self.#held(item))
+				TypeKind.Set as { item } => several(self.#held(item))
+				TypeKind.Map as { item } => several(self.#held(item))
+				TypeKind.Recursive as { key } => several(self.#held(self.#definition(key)))
+				TypeKind.Cell as { contents } => Held { ...self.#held(contents), handles = 0 }
+				TypeKind.Tagged as { data } => if data is none { Held {} } else {
+					self.#held(data)
+				}
+				TypeKind.Record as { fields } => {
+					mutable held: Held = {}
+					for field in fields {
+						let part = self.#held(field.valueType)
+						let handles = Math.min(held.handles + part.handles, 2)
+						held = { ...either(held, part), handles }
+						if field.isState { held.state = true }
+					}
+					held
+				}
+				TypeKind.Union as { alternatives } => {
+					mutable held: Held = {}
+					for alternative in alternatives {
+						held = either(held, self.#held(alternative))
+					}
+					held
+				}
+				else => Held {}
+			}
+		}
+
+		function #held = (self, id: TypeId): Held => self.detail(id).held
+
 		-- Flatten and order the alternatives. Leave repeated kinds for ValidUnion.
 		function union = (self, types: Array<TypeId>): TypeId mutates self => {
 			mutable alternatives: Array<TypeId> = []
@@ -386,10 +439,12 @@ export namespace = {
 		-- The definition of a reference, or the type itself.
 		function unfold = (self, id: TypeId): TypeId => {
 			use kind = self.kind(id)
-			if kind is not TypeKind.Recursive {
-				return id
-			}
-			let definition = self.layouts.definition(kind.key)
+			if kind is TypeKind.Recursive { self.#definition(kind.key) } else { id }
+		}
+
+		-- The definition of a reference, which is `Never` as long as it has none.
+		function #definition = (self, key: UInt64): TypeId => {
+			let definition = self.layouts.definition(key)
 			if definition is not none and isLayout(self.kind(definition)) { definition } else {
 				neverType
 			}
@@ -1025,58 +1080,24 @@ export namespace = {
 					}
 				})
 
-		-- Whether a value of the type can hold a task or an observer, at any depth.
-		function holdsHandle = (self, id: TypeId): Boolean =>
-			self.holdsTask(id) or self.holdsObserver(id)
+		-- The tasks and the observers that a value can hold at once: none, one, or 2 for any other
+		-- number.
+		function handles = (self, id: TypeId): Integer => self.#held(id).handles
 
 		-- Whether a value of the type can hold a task, at any depth.
-		function holdsTask = (self, id: TypeId): Boolean =>
-			self.holds(id, (types, part) => types.kind(part) is TypeKind.Task)
+		function holdsTask = (self, id: TypeId): Boolean => self.#held(id).task
 
 		-- Whether a value of the type can hold an observer, at any depth.
-		function holdsObserver = (self, id: TypeId): Boolean =>
-			self.holds(id, (_types, part) => part == observerType)
+		function holdsObserver = (self, id: TypeId): Boolean => self.#held(id).observer
+
+		-- Whether a value of the type can hold a task or an observer, at any depth.
+		function holdsHandle = (self, id: TypeId): Boolean => {
+			let held = self.#held(id)
+			held.task or held.observer
+		}
 
 		-- Whether a value of the type can hold a `state` field, at any depth.
-		function holdsState = (self, id: TypeId): Boolean =>
-			self.holds(id, (types, part) => {
-				use kind = types.kind(part)
-				kind is TypeKind.Record and kind.fields.some((field) => field.isState)
-			})
-
-		-- Whether the type, or one that a value of it can hold, is wanted.
-		function holds = (
-			self
-			id: TypeId
-			isWanted: (types: Types, part: TypeId) => Boolean
-		): Boolean => {
-			mutable open: Set<TypeId> = []
-			self.#holdsOne(id, isWanted, open)
-		}
-
-		function #holdsOne = (
-			self
-			id: TypeId
-			isWanted: (types: Types, part: TypeId) => Boolean
-			open: Set<TypeId>
-		): Boolean mutates open => {
-			if isWanted(self, id) {
-				return true
-			}
-			use kind = self.kind(id)
-			when kind is {
-				TypeKind.Function | TypeKind.Selection => false
-				TypeKind.Task as { result } => self.#holdsOne(result, isWanted, open)
-				TypeKind.Recursive => {
-					if open.includes(id) {
-						return false
-					}
-					open.add(id)
-					self.#holdsOne(self.unfold(id), isWanted, open)
-				}
-				else => self.parts(id).some((part) => self.#holdsOne(part, isWanted, open))
-			}
-		}
+		function holdsState = (self, id: TypeId): Boolean => self.#held(id).state
 
 		-- Whether both types say the same about which fields are `state` fields.
 		function hasStatesOf = (self, id: TypeId, other: TypeId): Boolean => {
@@ -1188,6 +1209,24 @@ export namespace = {
 				attached.push({ key = layout.key, definition = self.attach(layout.definition) })
 			}
 			self.layouts = { definitions = attached }
+			self.#findHeld()
+		}
+
+		-- What a reference holds comes from a definition that can hold the same reference: each round
+		-- goes one reference further.
+		function #findHeld = (self): Void mutates self.details => {
+			mutable isSettled = false
+			while not isSettled {
+				isSettled = true
+				for kind, id in self.kinds {
+					let held = self.#heldBy(kind)
+					assert id < self.details.length
+					if held != self.details[id].held {
+						self.details[id].held = held
+						isSettled = false
+					}
+				}
+			}
 		}
 
 		-- The type with its unions in the order that the layouts give.
@@ -1323,7 +1362,7 @@ export namespace = {
 	}
 }
 
-use { Agreement, arePositions, ArrayStorage, Field, isPoolStorage, Kind, TypeKind } = types
+use { Agreement, arePositions, ArrayStorage, Field, Held, isPoolStorage, Kind, TypeKind } = types
 
 -- In the order of the constants of their positions.
 let fixedKinds: Array<TypeKind> = [
@@ -1411,6 +1450,20 @@ function fixedFields = (kind: TypeKind): Array<Field> => {
 			if data is none { [] } else { [{ name = "value", valueType = data }] }
 		else => []
 	}
+}
+
+-- What a value holds when it holds one of these or the other.
+function either = (first: Held, second: Held) => Held {
+	task = first.task or second.task
+	observer = first.observer or second.observer
+	state = first.state or second.state
+	handles = Math.max(first.handles, second.handles)
+}
+
+-- What a value holds when it holds any number of these.
+function several = (item: Held) => Held {
+	...item
+	handles = if item.handles > 0 { 2 } else { 0 }
 }
 
 -- Whether a layout can define this type.

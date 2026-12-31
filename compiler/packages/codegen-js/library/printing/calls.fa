@@ -1,0 +1,537 @@
+use {
+	Builtin
+	FloatFunction
+	FunctionId
+	LocalId
+	Place
+	Program
+	Statement
+	StringOperation
+} = deps.ir.program.core
+use { TypeId } = deps.ir.types
+use { Helper } = root.helpers
+use { Helper as Observed } = root.observers
+use { Helper as TaskHelper } = root.tasks
+use {
+	Callee
+	Duration
+	Expression
+	ExpressionId
+	isConstant
+	item as itemLocal
+} = root.tree
+use { quoted } = root.words
+use { copyText, pairPosition, writableView } = root.printing.copies
+use { expression } = root.printing.expressions
+use { bindingText, destination, isSlice, placeText } = root.printing.places
+use { conditional, primary } = root.printing.precedence
+use { Printer } = root.printing.printer
+
+-- The text of a call.
+export namespace = {
+	function callText = (
+		program: Program
+		printer: Printer
+		callee: Callee
+		arguments: Array<ExpressionId>
+	): String mutates printer => {
+		when callee is {
+			-- A test module receives the entry selector from the runner.
+			Callee.Arguments => if printer.isTesting { "[]" } else { "process.argv.slice(2)" }
+			Callee.Module as { module } =>
+				if printer.mutableModules.includes(module) { "$modules[{module}].read()" } else {
+					"$modules[{module}]()"
+				}
+			Callee.Expose as { module, local } => exposed(program, printer, module, local)
+			Callee.Capture as { functionId } =>
+				capture(program, printer, functionId, arguments, false)
+			Callee.Bind as { functionId } => bound(program, printer, functionId, arguments)
+			Callee.Transform as { operation } => transformed(program, printer, operation, arguments)
+			Callee.Start as { functionId, destructor, helper } =>
+				startText(program, printer, functionId, destructor, helper, arguments)
+			Callee.Observers as { helper } => observersCall(program, printer, helper, arguments)
+			Callee.Outcome => {
+				let task = printer.parameter("task")
+				"{printer.needs.task(TaskHelper.result)}({task})"
+			}
+			Callee.Builtin as { builtin } => builtinCall(program, printer, builtin, arguments)
+			Callee.Helper as { helper, hasBounds } => {
+				if helper is Helper.treeEqual {
+					printer.needs.helper(helper, hasBounds)
+					return equalTrees(printer, arguments)
+				}
+				if helper is Helper.treeText and printer.isFragment {
+					return applied(program, printer, "$child", arguments)
+				}
+				applied(program, printer, printer.needs.helper(helper, hasBounds), arguments)
+			}
+			Callee.String => {
+				if printer.isFragment {
+					return expression(
+						program
+						printer
+						deps.foundation.at(arguments, 0)
+						conditional
+					)
+				}
+				applied(program, printer, "String", arguments)
+			}
+			else => applied(program, printer, calleeName(printer, callee), arguments)
+		}
+	}
+
+	-- A place that a callee uses. When it does so after the call, the place keeps the indices that
+	-- it has now.
+	function loan = (
+		program: Program
+		printer: Printer
+		place: Place
+		target: TypeId
+		duration: Duration
+	): String mutates printer => {
+		if duration is Duration.call {
+			return accessor(program, printer, place, target, false)
+		}
+		mutable saved: Array<SavedIndex> = []
+		let selected = copy printer.scope.selections.get(place.local)
+		if selected is not none and printer.isRebound(place.local) {
+			saved.push({ name = selected.keys, value = selected.keys })
+		}
+		printer.scope.savedIndices = saved
+		let text = accessor(program, printer, place, target, duration is Duration.readLater)
+		let known = copy printer.scope.savedIndices
+		printer.scope.savedIndices = none
+		if known is none or known.length == 0 {
+			return text
+		}
+		let names = known.map((index) => index.name).join(", ")
+		let values = known.map((index) => index.value).join(", ")
+		"(({names}) => ({text}))({values})"
+	}
+}
+
+use { at } = deps.foundation
+use { SavedIndex } = root.printing.printer
+use { ModuleId } = deps.ir.program.core
+
+-- A call with the texts of its arguments.
+function applied = (
+	program: Program
+	printer: Printer
+	callee: String
+	arguments: Array<ExpressionId>
+): String mutates printer => {
+	mutable positions: Array<String> = []
+	mutable text = ""
+	for argument, index in arguments {
+		if printer.tree.expression(argument) is Expression.Forward {
+			positions.push("{index}")
+		}
+		if index > 0 {
+			text += ", "
+		}
+		text += expression(program, printer, argument, conditional)
+	}
+	if positions.length == 0 {
+		return "{callee}({text})"
+	}
+	let forward = printer.needs.helper(Helper.forward)
+	"{forward}({callee}, [{positions.join(", ")}], {text})"
+}
+
+function calleeName = (
+	printer: Printer
+	callee: Callee
+): String mutates printer.needs, printer.scope.savedIndices => {
+	when callee is {
+		Callee.Function as { functionId } => printer.names.functionName(functionId)
+		Callee.Indirect as { local } => bindingText(printer, local, false)
+		Callee.Task as { helper } => printer.needs.task(helper)
+		Callee.Stop => {
+			printer.needs.callsStop = true
+			"$stop"
+		}
+		-- A page has no status, and the entry ends here.
+		Callee.Exit => if printer.isPage { "void " } else { "process.exit" }
+		Callee.String => "String"
+		Callee.Number => "Number"
+		Callee.BigInt => "BigInt"
+		Callee.AsIntN => "BigInt.asIntN"
+		Callee.AsUintN => "BigInt.asUintN"
+		Callee.IsArray => "Array.isArray"
+		Callee.IsBytes => "ArrayBuffer.isView"
+		Callee.ToBytes => "Uint8Array.from"
+		Callee.BytesToArray => "Array.from"
+		Callee.FloatFunction as { name } => floatFunctionName(printer, name)
+		Callee.Minimum => "Math.min"
+		Callee.Maximum => "Math.max"
+		Callee.Power => "Math.pow"
+		Callee.RoundToFloat32 => "Math.fround"
+		Callee.FromCodePoint => "String.fromCodePoint"
+		else => ""
+	}
+}
+
+function floatFunctionName = (
+	printer: Printer
+	name: FloatFunction
+): String mutates printer.needs => {
+	when name is {
+		FloatFunction.floor => "Math.floor"
+		FloatFunction.ceiling => "Math.ceil"
+		FloatFunction.truncate => "Math.trunc"
+		FloatFunction.round => printer.needs.helper(Helper.round)
+		FloatFunction.squareRoot => "Math.sqrt"
+		FloatFunction.absolute => "Math.abs"
+		FloatFunction.isNan => "Number.isNaN"
+		FloatFunction.isFinite => "Number.isFinite"
+	}
+}
+
+function exposed = (
+	program: Program
+	printer: Printer
+	module: ModuleId
+	local: LocalId
+): String mutates printer => {
+	let valueType = deps.foundation.at(program.modules, module)
+	let snapshot = copyText(program, printer, { local }, valueType).text
+	if not printer.mutableModules.includes(module) {
+		return "$modules[{module}] = () => ({snapshot})"
+	}
+	let name = printer.local(local)
+	"$modules[{module}] = {{ get value() {{ return {name}; }}, set value($v) {{ {name} = $v; }}, read: () => ({snapshot}) }}"
+}
+
+function bound = (
+	program: Program
+	printer: Printer
+	functionId: FunctionId
+	arguments: Array<ExpressionId>
+): String mutates printer => {
+	let name = printer.names.functionName(functionId)
+	if arguments.length == 0 {
+		return name
+	}
+	"{name}.bind(undefined, {argumentTexts(program, printer, arguments).join(", ")})"
+}
+
+function argumentTexts = (
+	program: Program
+	printer: Printer
+	arguments: Array<ExpressionId>
+): Array<String> mutates printer => {
+	mutable texts: Array<String> = []
+	for argument in arguments {
+		texts.push(expression(program, printer, argument, conditional))
+	}
+	texts
+}
+
+function builtinCall = (
+	program: Program
+	printer: Printer
+	builtin: Builtin
+	arguments: Array<ExpressionId>
+): String mutates printer => {
+	let helper = helperOf(printer, builtin, arguments)
+	if helper is not none {
+		return applied(program, printer, printer.needs.helper(helper), arguments)
+	}
+	if builtin is Builtin.consoleLog {
+		return applied(program, printer, "console.log", arguments)
+	}
+	if builtin is Builtin.consoleError {
+		return applied(program, printer, "console.error", arguments)
+	}
+	assert arguments.length > 0
+	let receiver = expression(program, printer, arguments[0], primary)
+	let given = argumentTexts(program, printer, arguments[1..])
+	when builtin is {
+		Builtin.arrayPush => "{receiver}.push({at(given, 0)})"
+		Builtin.arrayInsert => "{receiver}.splice({at(given, 0)}, 0, {at(given, 1)})"
+		Builtin.arrayDelete => "{receiver}.splice({at(given, 0)}, 1)"
+		Builtin.arrayTake | Builtin.tableTake => "{receiver}.splice({at(given, 0)}, 1)[0]"
+		Builtin.arrayPop => "{receiver}.pop()"
+		Builtin.arrayReverse => "{receiver}.reverse()"
+		-- Relational comparisons cover exact integers and UTF-16
+		-- strings. Equivalent values keep their order and NaNs go last.
+		else =>
+			"{receiver}.sort((a, b) => a < b ? -1 : a > b ? 1 : Number.isNaN(a) - Number.isNaN(b))"
+	}
+}
+
+-- The helper that does the work of a function of the engine.
+function helperOf = (
+	printer: Printer
+	builtin: Builtin
+	arguments: Array<ExpressionId>
+): Helper? => {
+	when builtin is {
+		Builtin.arraySwap => Helper.arraySwap
+		Builtin.poolAdd => Helper.poolAdd
+		Builtin.tablePut => Helper.tablePut
+		Builtin.arrayDelete | Builtin.arrayTake => {
+			use receiver = printer.tree.expression(deps.foundation.at(arguments, 0))
+			let isPool = receiver is Expression.Place
+				and printer.tree.types.isPool(printer.placeType(receiver.place))
+			if isPool { Helper.poolTake } else { none }
+		}
+		else => none
+	}
+}
+
+function equalTrees = (
+	printer: Printer
+	sides: Array<ExpressionId>
+): String mutates printer.needs, printer.scope.savedIndices => {
+	assert sides.length == 3
+	use left = printer.tree.expression(sides[0])
+	use right = printer.tree.expression(sides[1])
+	use keys = printer.tree.expression(sides[2])
+	assert left is Expression.Place and right is Expression.Place and keys is Expression.Boolean
+	let source = printer.placeType(left.place)
+	let target = printer.placeType(right.place)
+	let pair = pairPosition(printer.tree.types, printer.needs.equalities, {
+		source
+		target
+		areKeys = keys.value
+	})
+	let first = placeText(printer, left.place)
+	let second = placeText(printer, right.place)
+	"{printer.childEquality}({pair}, {first}, {second})"
+}
+
+function transformed = (
+	program: Program
+	printer: Printer
+	operation: StringOperation
+	arguments: Array<ExpressionId>
+): String mutates printer => {
+	assert arguments.length > 0
+	let receiver = expression(program, printer, arguments[0], primary)
+	let name = when operation is {
+		StringOperation.utf8Length => return "{printer.needs.helper(Helper.utf8Length)}({receiver})"
+		StringOperation.characters =>
+			return "Array.from(new Intl.Segmenter(\"und\").segment({receiver}), part => part.segment)"
+		StringOperation.codePoints => return "Array.from({receiver}, unit => unit.codePointAt(0))"
+		StringOperation.upperCase => "toUpperCase"
+		StringOperation.lowerCase => "toLowerCase"
+		StringOperation.wellFormed => "isWellFormed"
+		else => "{operation}"
+	}
+	let replaces = operation is StringOperation.replace or operation is StringOperation.replaceAll
+	mutable parameters: Array<String> = []
+	for argument in arguments[1..] {
+		parameters.push(
+			if replaces and parameters.length == 1 {
+				replacement(program, printer, argument)
+			} else {
+				expression(program, printer, argument, conditional)
+			}
+		)
+	}
+	"{receiver}.{name}({parameters.join(", ")})"
+}
+
+-- Pass a function for a dynamic replacement. Its argument is
+-- evaluated once even if the search has no matches.
+function replacement = (
+	program: Program
+	printer: Printer
+	argument: ExpressionId
+): String mutates printer => {
+	use value = printer.tree.expression(argument)
+	if value is Expression.String {
+		return quoted(value.value.replaceAll("$", "$$"))
+	}
+	let helper = printer.needs.helper(Helper.replacement)
+	"{helper}({expression(program, printer, argument, conditional)})"
+}
+
+function observersCall = (
+	program: Program
+	printer: Printer
+	helper: Observed
+	arguments: Array<ExpressionId>
+): String mutates printer => {
+	let name = printer.needs.observer(helper)
+	let hasSteps = helper is Observed.part or helper is Observed.read or helper is Observed.change
+	if hasSteps and arguments.length > 1 {
+		printer.needs.observesParts = true
+	}
+	mutable texts: Array<String> = []
+	for argument in arguments {
+		let value = copy printer.tree.expression(argument)
+		let captured = if value is Expression.Call {
+			capturedFunction(printer, value.callee, value.arguments)
+		} else { none }
+		texts.push(
+			if captured is not none and value is Expression.Call {
+				capture(program, printer, captured, value.arguments, true)
+			} else {
+				expression(program, printer, argument, conditional)
+			}
+		)
+	}
+	let creation = if helper is Observed.observer { "new " } else { "" }
+	"{creation}{name}({texts.join(", ")})"
+}
+
+-- The function whose closure an observer runs, when the closure can read what it holds later.
+function capturedFunction = (
+	printer: Printer
+	callee: Callee
+	arguments: Array<ExpressionId>
+): FunctionId? => {
+	if callee is Callee.Capture {
+		return callee.functionId
+	}
+	if callee is Callee.Bind and arguments.length > 0 and areSettled(printer, arguments) {
+		return callee.functionId
+	}
+	none
+}
+
+-- The task that calls the function with these arguments from its first turn.
+function startText = (
+	program: Program
+	printer: Printer
+	functionId: FunctionId
+	destructor: FunctionId?
+	helper: TaskHelper
+	arguments: Array<ExpressionId>
+): String mutates printer => {
+	let values = argumentTexts(program, printer, arguments)
+	mutable inputs = [printer.names.functionName(functionId), "[{values.join(", ")}]"]
+	let abandon = abandoned(program, printer, functionId)
+	if helper is TaskHelper.detach {
+		-- Only the run of an observer cancels a task without a handle.
+		if abandon is not none and printer.usesObservers {
+			inputs.push(abandon)
+		}
+		return "{printer.needs.task(helper)}({inputs.join(", ")})"
+	}
+	if destructor is not none {
+		inputs.push(printer.names.functionName(destructor))
+	} else if abandon is not none {
+		inputs.push("undefined")
+	}
+	if abandon is not none {
+		inputs.push(abandon)
+	}
+	"{printer.needs.task(helper)}({inputs.join(", ")})"
+}
+
+-- A task cancelled before its first turn destroys the arguments that it owns, as the
+-- registrations that open the body of its function would.
+function abandoned = (program: Program, printer: Printer, functionId: FunctionId): String? => {
+	use called = program.functionAt(functionId)
+	mutable drops: Array<String> = []
+	mutable count = 0
+	for statement in called.body.statements {
+		if statement is not Statement.Defer or statement.local >= called.parameterCount {
+			break
+		}
+		count = Math.max(count, statement.local + 1)
+		let local = printer.names.local(functionId, statement.local)
+		drops.insert(0, "{printer.names.functionName(statement.destructor)}({local});")
+	}
+	if count == 0 {
+		return none
+	}
+	mutable parameters: Array<String> = []
+	for index in 0..count {
+		parameters.push(printer.names.local(functionId, deps.foundation.small(index)))
+	}
+	"({parameters.join(", ")}) => {{ {drops.join(" ")} }}"
+}
+
+function accessor = (
+	program: Program
+	printer: Printer
+	place: Place
+	target: TypeId
+	isReadOnly: Boolean
+): String mutates printer => {
+	let owner = destination(printer, place)
+	let view = writableView(program, printer, place, target).text
+	-- What the function received to use this very place.
+	if view == owner and view.endsWith(".value") {
+		for entry in printer.scope.imports {
+			if entry[1] == view {
+				return deps.foundation.part(view, 0, view.length - 6)
+			}
+		}
+	}
+	-- A slice has a fixed extent: only its elements are written.
+	if isReadOnly or isSlice(printer, place) {
+		return "{{ get value() {{ return {view}; }} }}"
+	}
+	let write = if printer.hasHiddenTag(place) { "Object.assign({owner}, $v)" } else {
+		"{owner} = $v"
+	}
+	"{{ get value() {{ return {view}; }}, set value($v) {{ {write}; }} }}"
+}
+
+-- A closure that reads what it borrows at each call, and the rest when it is made. The code
+-- of an observer has no parameters, and also reads later what cannot change until then.
+function capture = (
+	program: Program
+	printer: Printer
+	functionId: FunctionId
+	arguments: Array<ExpressionId>
+	isObserved: Boolean
+): String mutates printer => {
+	mutable names: Array<String> = []
+	mutable values: Array<String> = []
+	mutable captures: Array<String> = []
+	for argument in arguments {
+		let value = expression(program, printer, argument, conditional)
+		let isLater = printer.tree.expression(argument) is Expression.Lent
+			or isObserved and isSettled(printer, argument)
+		if isLater {
+			captures.push(value)
+			continue
+		}
+		let name = printer.parameter("captured{names.length}")
+		captures.push(name)
+		names.push(name)
+		values.push(value)
+	}
+	mutable parameters = ""
+	if not isObserved {
+		parameters = "...{printer.parameter("args")}"
+		captures.push(parameters)
+	}
+	let called = printer.names.functionName(functionId)
+	let call = "({parameters}) => {called}({captures.join(", ")})"
+	if names.length > 0 {
+		return "(({names.join(", ")}) => {call})({values.join(", ")})"
+	}
+	if isObserved { call } else { "({call})" }
+}
+
+function areSettled = (printer: Printer, values: Array<ExpressionId>): Boolean =>
+	values.every((value) => isSettled(printer, value))
+
+-- Whether the expression gives the same thing at any time.
+function isSettled = (printer: Printer, id: ExpressionId): Boolean => {
+	use value = printer.tree.expression(id)
+	when value is {
+		Expression.Loan => true
+		Expression.Place as { place } =>
+			place.path.length == 0
+				and not printer.isAssigned(place.local)
+				and not printer.scope.imports.includes(place.local)
+				and deps.foundation.at(printer.scope.references, place.local) is none
+		Expression.Call as { callee, arguments } => {
+			let isPath = callee is Callee.Observers
+				and (callee.helper is Observed.part
+					or callee.helper is Observed.among
+					or callee.helper is Observed.key)
+			isPath and areSettled(printer, arguments)
+		}
+		else => isConstant(value)
+	}
+}

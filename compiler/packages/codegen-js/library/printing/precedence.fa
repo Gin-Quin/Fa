@@ -1,0 +1,48 @@
+use { Operator } = root.tree
+
+-- The precedence levels of the operators the output uses, from the loosest.
+export namespace = {
+	let conditional = 1
+	-- `??` is looser than `||` here, so that the two never stand side by side without parentheses,
+	-- which JavaScript refuses.
+	let coalesce = 2
+	let disjunction = 3
+	let conjunction = 4
+	let bitOr = 5
+	let bitXor = 6
+	let bitAnd = 7
+	let equality = 8
+	let relational = 9
+	let shift = 10
+	let additive = 11
+	let multiplicative = 12
+	let unary = 13
+	let primary = 14
+
+	-- How a binary operator is written.
+	type Symbol = { text: String, precedence: Integer }
+
+	function symbolOf = (operator: Operator): Symbol => {
+		when operator is {
+			Operator.add | Operator.concatenate => Symbol { text = "+", precedence = additive }
+			Operator.subtract => Symbol { text = "-", precedence = additive }
+			Operator.multiply => Symbol { text = "*", precedence = multiplicative }
+			Operator.divide => Symbol { text = "/", precedence = multiplicative }
+			Operator.bitAnd => Symbol { text = "&", precedence = bitAnd }
+			Operator.bitOr => Symbol { text = "|", precedence = bitOr }
+			Operator.bitXor => Symbol { text = "^", precedence = bitXor }
+			Operator.shiftLeft => Symbol { text = "<<", precedence = shift }
+			Operator.shiftRight => Symbol { text = ">>", precedence = shift }
+			Operator.unsignedShiftRight => Symbol { text = ">>>", precedence = shift }
+			Operator.equal => Symbol { text = "===", precedence = equality }
+			Operator.notEqual => Symbol { text = "!==", precedence = equality }
+			Operator.less => Symbol { text = "<", precedence = relational }
+			Operator.lessOrEqual => Symbol { text = "<=", precedence = relational }
+			Operator.greater => Symbol { text = ">", precedence = relational }
+			Operator.greaterOrEqual => Symbol { text = ">=", precedence = relational }
+			Operator.conjunction => Symbol { text = "&&", precedence = conjunction }
+			Operator.disjunction => Symbol { text = "||", precedence = disjunction }
+			Operator.coalesce => Symbol { text = "??", precedence = coalesce }
+		}
+	}
+}

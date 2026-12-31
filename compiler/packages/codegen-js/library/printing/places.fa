@@ -1,0 +1,244 @@
+use { LocalId, Operand, PathStep, Place } = deps.ir.program.core
+use { int53 } = deps.ir.ranges
+use { arePositions, Shape, TypeKind, Types } = deps.ir.types
+use { inlineData } = root.tree
+use { member } = root.words
+use { Printer } = root.printing.printer
+
+-- The text of a place.
+export namespace = {
+	function placeText = (
+		printer: Printer
+		place: Place
+	): String mutates printer.needs, printer.scope.savedIndices =>
+		pathText(printer, place, 0, bindingText(printer, place.local, false))
+
+	-- A place that receives a value.
+	function destination = (
+		printer: Printer
+		place: Place
+	): String mutates printer.needs, printer.scope.savedIndices =>
+		pathText(printer, place, 0, bindingText(printer, place.local, true))
+
+	-- What a local stands for, to read it or to write it.
+	function bindingText = (
+		printer: Printer
+		local: LocalId
+		isWriting: Boolean
+	): String mutates printer.needs, printer.scope.savedIndices => {
+		if printer.scope.callbacks.length > 0 {
+			return printer.rootName(local)
+		}
+		let reference = copy deps.foundation.at(printer.scope.references, local)
+		if reference is none {
+			return printer.local(local)
+		}
+		let canChange = printer.isRebound(local)
+		mutable names: Array<String> = []
+		for index in reference.indices {
+			names.push(savedName(printer, index, canChange))
+		}
+		let target = keyedPath(printer, reference.place, names)
+		let present = reference.present
+		if isWriting or present is none { target } else { "({present} ? {target} : undefined)" }
+	}
+
+	-- What a place reads below `start`, which stands for the steps before `skip`.
+	function pathText = (
+		printer: Printer
+		place: Place
+		skip: Integer
+		start: String
+	): String mutates printer.needs, printer.scope.savedIndices => {
+		if place.path.length <= skip {
+			return start
+		}
+		let resolved = place.resolveFrom(printer.tree.types, printer.rootType(place.local))
+		assert resolved is not none
+		mutable text = start
+		for step, position in place.path {
+			if position < skip {
+				continue
+			}
+			when step is {
+				PathStep.Index as { index } => {
+					let name = indexText(printer, index)
+					text += "[{name}]"
+				}
+				PathStep.Byte as { index } => {
+					let name = indexText(printer, index)
+					text += "[{name}]"
+				}
+				PathStep.View as { start, end } => {
+					let first = indexText(printer, start)
+					let last = indexText(printer, end)
+					text = viewText(printer, text, first, last)
+				}
+				else => {
+					let shape = deps.foundation.at(resolved, position).shape
+					text += fieldText(printer.tree.types, shape, step)
+				}
+			}
+		}
+		text
+	}
+
+	-- What a place holds once its value has left. A cleanup still reads the tag
+	-- of a union whose payload is stored inline, and no alternative must match.
+	function movedText = (printer: Printer, place: Place): String => {
+		let resolved = place.resolveFrom(printer.tree.types, printer.rootType(place.local))
+		assert resolved is not none
+		let isInline = resolved.length > 0
+			and inlineData(printer.tree.types, resolved[-1].shape.valueType)
+		if isInline { "{{}}" } else { "undefined" }
+	}
+
+	-- The text of an index, or the name that keeps it for a task when its variable can change.
+	function indexText = (
+		printer: Printer
+		index: Operand
+	): String mutates printer.needs, printer.scope.savedIndices => {
+		let number = integerConstant(index)
+		if number is not none {
+			return if int53.contains(number) { "{number}" } else { "{number}n" }
+		}
+		let place = operandPlace(index)
+		assert place is not none
+		let name = bindingText(printer, place.local, false)
+		if printer.scope.savedIndices is none {
+			return name
+		}
+		let canChange = name != printer.names.local(printer.scope.functionId, place.local)
+			or printer.isAssigned(place.local)
+		savedName(printer, name, canChange)
+	}
+
+	-- The name that keeps an index for a task, when its variable can change before the task uses
+	-- the place.
+	function savedName = (
+		printer: Printer
+		index: String
+		canChange: Boolean
+	): String mutates printer.scope.savedIndices => {
+		if printer.scope.savedIndices is none or not canChange {
+			return index
+		}
+		for { name, value } in printer.scope.savedIndices {
+			if value == index {
+				return name
+			}
+		}
+		let name = printer.parameter("index{printer.scope.savedIndices.length}")
+		printer.scope.savedIndices.push({ name, value = index })
+		name
+	}
+
+	-- What a step that selects no item adds to a path.
+	function fieldText = (types: Types, shape: Shape, step: PathStep): String => {
+		when step is {
+			PathStep.AsArray | PathStep.AsSet | PathStep.AsMap => ""
+			PathStep.Contents => ".contents"
+			-- Every participating tag carries an inline object.
+			PathStep.Shared as { name } => member(name)
+			PathStep.Position as { position } => {
+				if inlineData(types, shape.valueType) {
+					return ""
+				}
+				let index = position - shape.offset
+				use fields = types.fields(shape.valueType)
+				if arePositions(fields) { "[{index}]" } else {
+					member(deps.foundation.at(fields, index).name)
+				}
+			}
+			PathStep.Index | PathStep.Byte | PathStep.View => ""
+		}
+	}
+
+	function viewText = (
+		printer: Printer
+		text: String
+		first: String
+		end: String
+	): String mutates printer.needs => {
+		printer.needs.usesViews = true
+		"$view({text}, {first}, {end})"
+	}
+
+	-- Whether the items of the collection are found by their keys.
+	function isTable = (types: Types, shape: Shape): Boolean => {
+		use kind = types.kind(shape.valueType)
+		kind is TypeKind.Map | TypeKind.Set
+	}
+
+	-- Whether the path reads the local itself, whose payload can be stored as the local.
+	function isWhole = (printer: Printer, place: Place): Boolean mutates printer.needs => {
+		if place.path.length == 0 {
+			return true
+		}
+		let resolved = place.resolveFrom(printer.tree.types, printer.rootType(place.local))
+		assert resolved is not none
+		mutable isWhole = true
+		for step, position in place.path {
+			when step is {
+				PathStep.View => {
+					printer.needs.usesViews = true
+					isWhole = false
+				}
+				PathStep.Index | PathStep.Byte => {
+					isWhole = false
+				}
+				else => {
+					let shape = deps.foundation.at(resolved, position).shape
+					isWhole = isWhole and fieldText(printer.tree.types, shape, step) == ""
+				}
+			}
+		}
+		isWhole
+	}
+
+	-- Whether the place is a part of a collection, which has a fixed extent.
+	function isSlice = (printer: Printer, place: Place): Boolean => {
+		if place.path.length > 0 {
+			return place.path[-1] is PathStep.View
+		}
+		use reference = deps.foundation.at(printer.scope.references, place.local)
+		reference is not none
+			and reference.place.path.length > 0
+			and reference.place.path[-1] is PathStep.View
+	}
+}
+
+use { integerConstant, operandPlace } = deps.ir.program.core
+use { fieldText, isTable, viewText } = places
+
+-- The path of a reference, whose indices already have their texts. That of a table is a key.
+function keyedPath = (
+	printer: Printer
+	place: Place
+	names: Array<String>
+): String mutates printer.needs => {
+	let resolved = place.resolveFrom(printer.tree.types, printer.rootType(place.local))
+	assert resolved is not none
+	mutable text = printer.local(place.local)
+	mutable next = 0
+	for step, position in place.path {
+		let shape = deps.foundation.at(resolved, position).shape
+		if step is PathStep.View {
+			let first = deps.foundation.at(names, next)
+			let end = deps.foundation.at(names, next + 1)
+			text = viewText(printer, text, first, end)
+			next += 2
+		} else if step is PathStep.Index or step is PathStep.Byte {
+			let name = deps.foundation.at(names, next)
+			text = if isTable(printer.tree.types, shape) {
+				"{text}[$keyIndex({text}, {name})]"
+			} else {
+				"{text}[{name}]"
+			}
+			next += 1
+		} else {
+			text += fieldText(printer.tree.types, shape, step)
+		}
+	}
+	text
+}

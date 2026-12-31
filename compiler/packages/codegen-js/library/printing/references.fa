@@ -1,0 +1,416 @@
+use {
+	Constant
+	integerConstant
+	LocalId
+	Operand
+	operandPlace
+	PathStep
+	Place
+	Program
+	Selected
+} = deps.ir.program.core
+use { TypeKind } = deps.ir.types
+use { ExpressionId, inlineData } = root.tree
+use { quoted } = root.words
+use { Helper } = root.helpers
+use { expression } = root.printing.expressions
+use {
+	destination
+	fieldText
+	indexText
+	isSlice
+	isTable
+	placeText
+	viewText
+} = root.printing.places
+use { conditional, primary } = root.printing.precedence
+use { Printer, Reference, SelectedKeys } = root.printing.printer
+
+-- The borrows: a name for a place, which reads and writes its owner.
+export namespace = {
+	-- A text with the precedence of what it holds.
+	type Written = { text: String, precedence: Integer }
+
+	-- The keys that lead from an owner to the place that a call selects.
+	function selection = (
+		printer: Printer
+		source: Selected
+	): Written mutates printer.needs, printer.scope.savedIndices => {
+		let reference = copy deps.foundation.at(printer.scope.references, source.place.local)
+		mutable place = copy source.place
+		mutable indices: Array<String> = []
+		mutable tests: Array<String> = []
+		if reference is not none {
+			indices = copy reference.indices
+			if reference.present is not none {
+				tests.push(reference.present)
+			}
+			place = extended(reference.place, source.place)
+		}
+		if source.guard is not none {
+			tests.push(guardText(printer, source.guard))
+		}
+		let inherited = indices.length
+		addIndices(printer, source.place, indices)
+		for key in captureKeys(printer, place, indices, inherited) {
+			assert 0 <= key < indices.length
+			indices[key] = "(($key) => $table => $table[$keyIndex($table, $key)])({indices[key]})"
+		}
+		let { skip, prefix, trim } = startOf(printer, source.owner, place.local)
+		mutable keys = keysOf(printer, place, indices, skip)
+		if prefix is not none {
+			keys.insert(0, prefix)
+		}
+		mutable text = "[{keys.join(", ")}]"
+		if trim is not none {
+			text += ".slice({trim})"
+		}
+		if tests.length == 0 {
+			return { text, precedence = primary }
+		}
+		{ text = "{tests.join(" && ")} ? {text} : undefined", precedence = conditional }
+	}
+
+	-- Keep the final access assignable. In particular a replacement of
+	-- an inline object does not leave a reference pointing at its old copy.
+	function resolve = (
+		printer: Printer
+		local: LocalId
+		owner: Place
+		path: String
+		rebinds: Boolean
+	): Void mutates printer => {
+		let name = "$keys${local}"
+		let keyword = if rebinds { "" } else { "{keywordOf(printer, local)} " }
+		printer.line("{keyword}{name} = {path};")
+		let localType = printer.rootType(local)
+		mutable present: String? = none
+		if printer.tree.types.hasNone(localType) {
+			let test = "$present${local}"
+			printer.line("{keyword}{test} = {name} !== undefined;")
+			present = test
+		}
+		if rebinds {
+			return
+		}
+		let whole = placeText(printer, owner)
+		printer.needs.helper(Helper.parent)
+		let parent = "$parent({whole}, {name})"
+		let canBeWhole = printer.tree.types.accepts(localType, printer.placeType(owner))
+			or deps.foundation.at(printer.scope.hiddenTags, local)
+		let target = if canBeWhole {
+			-- The empty path selects the root itself or its data, including on
+			-- a later reseat. Keep both arms writable with the same final subscript.
+			-- Nothing replaces a whole slice.
+			let setter = if isSlice(printer, owner) { "" } else {
+				", set value($v) {{ {destination(printer, owner)} = $v; }}"
+			}
+			"({name}.length ? {parent} : {{ get value() {{ return {whole}; }}{setter} }})[{name}.at(-1) ?? \"value\"]"
+		} else { "{parent}[{name}.at(-1)]" }
+		printer.scope.imports[local] = target
+		printer.scope.selections[local] = { owner = copy owner, keys = name }
+		setReference(printer, local, { place = { local }, indices = [], present })
+	}
+
+	-- Capture indices at the declaration. The root and inline fields stay
+	-- live, including when a later assignment replaces the whole object.
+	function borrow = (
+		program: Program
+		printer: Printer
+		local: LocalId
+		place: Place
+		guard: ExpressionId?
+		rebinds: Boolean
+	): Void mutates printer => {
+		let selected = copy printer.scope.selections.get(place.local)
+		if selected is not none and (place.path.length == 0 or printer.isRebound(place.local)) {
+			borrowSelected(program, printer, local, place, guard, rebinds, selected)
+			return
+		}
+		mutable reference = copy deps.foundation.at(printer.scope.references, place.local)
+			?? Reference { place = { local = place.local }, indices = [], present = none }
+		-- A projection already requires its base to be present. A direct
+		-- alias of an optional reference snapshots its designation as well.
+		if place.path.length > 0 {
+			reference.present = none
+		}
+		if guard is not none {
+			let test = expression(program, printer, guard, conditional)
+			let previous = reference.present
+			reference.present = if previous is none { test } else { "{previous} && {test}" }
+		}
+		let inherited = reference.indices.length
+		reference.place = extended(reference.place, place)
+		addIndices(printer, place, reference.indices)
+		let keys = captureKeys(printer, reference.place, reference.indices, inherited)
+		if rebinds {
+			assignReference(printer, local, reference)
+			return
+		}
+		declareReference(printer, local, place.local, reference, inherited, keys)
+	}
+}
+
+use { resolve, selection, Written } = references
+
+function keywordOf = (printer: Printer, local: LocalId): String =>
+	if printer.isRebound(local) { "let" } else { "const" }
+
+function setReference = (
+	printer: Printer
+	local: LocalId
+	reference: Reference
+): Void mutates printer.scope.references => {
+	assert local < printer.scope.references.length
+	printer.scope.references[local] = copy reference
+}
+
+-- The place that starts where another one ends.
+function extended = (base: Place, place: Place): Place => {
+	mutable whole = copy base
+	deps.foundation.append(whole.path, place.path)
+	whole
+}
+
+function addIndices = (
+	printer: Printer
+	place: Place
+	indices: Array<String>
+): Void mutates printer.needs, printer.scope.savedIndices, indices => {
+	for index in indicesOf(place) {
+		indices.push(indexText(printer, index))
+	}
+}
+
+function indicesOf = (place: Place): Array<Operand> => {
+	mutable indices: Array<Operand> = []
+	place.eachIndex((index) => {
+		indices.push(copy index)
+	})
+	indices
+}
+
+function guardText = (
+	printer: Printer
+	guard: Operand
+): String mutates printer.needs, printer.scope.savedIndices => {
+	let place = operandPlace(guard)
+	if place is not none {
+		return placeText(printer, place)
+	}
+	when guard is {
+		Operand.Constant as constant => when constant is {
+			Constant.Boolean as value => "{value}"
+			else => ""
+		}
+		else => ""
+	}
+}
+
+-- Where the keys of a selection start, below the owner that the call receives.
+type Start = {
+	-- The steps of the owner.
+	skip: Integer
+	-- The keys of the selection that holds the place.
+	prefix: String? = none
+	-- How many of them the owner already has.
+	trim: String? = none
+}
+
+-- The selected place may have a dynamic prefix itself. Pass only
+-- the keys *below* this call's owner, which can be a prefix of
+-- that dynamic selection or the very binding it was made from.
+function startOf = (printer: Printer, given: Place, selected: LocalId): Start => {
+	mutable skip = given.path.length
+	mutable owner = given.local
+	use reference = deps.foundation.at(printer.scope.references, owner)
+	if reference is not none {
+		owner = reference.place.local
+		skip += reference.place.path.length
+	}
+	use holder = printer.scope.selections.get(selected)
+	if owner == selected or holder is none {
+		return { skip }
+	}
+	use prefix = printer.scope.selections.get(owner)
+	{
+		skip = 0
+		prefix = "...{holder.keys}"
+		trim = if prefix is none { none } else { "{prefix.keys}.length" }
+	}
+}
+
+function keysOf = (
+	printer: Printer
+	place: Place
+	indices: Array<String>
+	skip: Integer
+): Array<String> => {
+	let resolved = place.resolveFrom(
+		printer.tree.types
+		deps.foundation.at(printer.scope.types, place.local)
+	)
+	assert resolved is not none
+	mutable keys: Array<String> = []
+	mutable next = 0
+	for step, position in place.path {
+		let shape = deps.foundation.at(resolved, position).shape
+		mutable key: String? = none
+		when step is {
+			PathStep.Position as { position as field } => {
+				if not inlineData(printer.tree.types, shape.valueType) {
+					use fields = printer.tree.types.fields(shape.valueType)
+					key = quoted(deps.foundation.at(fields, field - shape.offset).name)
+				}
+			}
+			PathStep.Shared as { name } => {
+				key = quoted(name)
+			}
+			PathStep.Contents => {
+				key = quoted("contents")
+			}
+			PathStep.View => {
+				let start = deps.foundation.at(indices, next)
+				let end = deps.foundation.at(indices, next + 1)
+				next += 2
+				key = "(($a, $b) => $o => ({{ value: $view($o, $a, $b) }}))({start}, {end}), \"value\""
+			}
+			PathStep.Byte | PathStep.Index => {
+				key = deps.foundation.at(indices, next)
+				next += 1
+			}
+			PathStep.AsArray | PathStep.AsSet | PathStep.AsMap => {}
+		}
+		if position >= skip and key is not none {
+			keys.push(key)
+		}
+	}
+	keys
+}
+
+-- Convert the suffix below an owner to field names and frozen keys.
+-- A forwarded selection carries only this suffix across the next call.
+-- A table borrow captures the logical key. Deleting a different entry
+-- may move the physical row without invalidating the borrow.
+function captureKeys = (
+	printer: Printer
+	place: Place
+	indices: Array<String>
+	inherited: Integer
+): Array<Integer> mutates printer.needs, indices => {
+	let resolved = place.resolveFrom(printer.tree.types, printer.rootType(place.local))
+	assert resolved is not none
+	mutable text = printer.local(place.local)
+	mutable keys: Array<Integer> = []
+	mutable next = 0
+	for step, position in place.path {
+		let shape = deps.foundation.at(resolved, position).shape
+		if step is PathStep.View {
+			let first = deps.foundation.at(indices, next)
+			let end = deps.foundation.at(indices, next + 1)
+			text = viewText(printer, text, first, end)
+			next += 2
+		} else if step is not PathStep.Index and step is not PathStep.Byte {
+			text += fieldText(printer.tree.types, shape, step)
+		} else {
+			assert 0 <= next < indices.length
+			if isTable(printer.tree.types, shape) {
+				if next >= inherited {
+					let isMap = printer.tree.types.kind(shape.valueType) is TypeKind.Map
+					let field = if isMap { "?.[0]" } else { "" }
+					indices[next] = "{text}[{indices[next]}]{field}"
+				}
+				keys.push(next)
+				text = "{text}[$keyIndex({text}, {indices[next]})]"
+			} else {
+				text += "[{indices[next]}]"
+			}
+			next += 1
+		}
+	}
+	if keys.length > 0 {
+		printer.needs.helper(Helper.keyIndex)
+	}
+	keys
+}
+
+-- A borrow of what a selection designates, or of a part of it.
+function borrowSelected = (
+	program: Program
+	printer: Printer
+	local: LocalId
+	place: Place
+	guard: ExpressionId?
+	rebinds: Boolean
+	selected: SelectedKeys
+): Void mutates printer => {
+	mutable path = selected.keys
+	-- A subplace of a movable selection freezes its parent's keys
+	-- too. Reading them again after `reuse` would select a sibling.
+	if place.path.length > 0 {
+		let source = Selected { owner = copy selected.owner, place = copy place, guard = none }
+		path = selection(printer, source).text
+	}
+	if guard is not none {
+		let test = expression(program, printer, guard, conditional)
+		path = "{test} ? {path} : undefined"
+	}
+	resolve(printer, local, selected.owner, path, rebinds)
+}
+
+-- Gives other indices to the names of a declared reference.
+function assignReference = (
+	printer: Printer
+	local: LocalId
+	reference: Reference
+): Void mutates printer.output => {
+	let previous = copy deps.foundation.at(printer.scope.references, local)
+	assert previous is not none
+	mutable targets = copy previous.indices
+	mutable sources = copy reference.indices
+	if previous.present is not none {
+		targets.push(previous.present)
+		sources.push(reference.present ?? "true")
+	}
+	if sources.length == 0 {
+		return
+	}
+	if sources.length == 1 {
+		printer.line("{deps.foundation.at(targets, 0)} = {sources[0]};")
+		return
+	}
+	printer.line("[{targets.join(", ")}] = [{sources.join(", ")}];")
+}
+
+-- Declares the names of the indices that can change, then the reference.
+function declareReference = (
+	printer: Printer
+	local: LocalId
+	owner: LocalId
+	given: Reference
+	inherited: Integer
+	keys: Array<Integer>
+): Void mutates printer.output, printer.scope.references => {
+	mutable reference = copy given
+	let isRebound = printer.isRebound(local)
+	let keyword = keywordOf(printer, local)
+	let hasNone = printer.tree.types.hasNone(printer.rootType(local))
+	if reference.present is not none or isRebound and hasNone {
+		let name = "$present${local}"
+		printer.line("{keyword} {name} = {reference.present ?? "true"};")
+		reference.present = name
+	}
+	for source, position in indicesOf(reference.place) {
+		let isStable = if position < inherited { not printer.isRebound(owner) } else {
+			not keys.includes(position) and source is Operand.Constant
+		}
+		if not isRebound and isStable {
+			continue
+		}
+		let name = "$index${local}${position}"
+		printer.line("{keyword} {name} = {deps.foundation.at(reference.indices, position)};")
+		assert position < reference.indices.length
+		reference.indices[position] = name
+	}
+	setReference(printer, local, reference)
+}

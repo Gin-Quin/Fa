@@ -1,0 +1,392 @@
+use { PathStep, Place, stepForSequence } = deps.ir.program.core
+use {
+	bytesType
+	Field
+	fieldPosition
+	Kind
+	noneType
+	Shape
+	TypeId
+	TypeKind
+	Types
+} = deps.ir.types
+use { Helper } = root.helpers
+use {
+	copiedRecords
+	copiesRecords
+	Expression
+	ExpressionId
+	fieldPlace
+	inlineData
+	item as itemLocal
+	Iteration
+} = root.tree
+use { assigned, convertsFields, convertsNumber } = root.translation.conversions
+use { kindTest } = root.translation.tests
+use { property, quoted } = root.words
+use { expression, iterate } = root.printing.expressions
+use { placeText } = root.printing.places
+use {
+	conditional
+	conjunction
+	disjunction as disjunctionLevel
+	primary
+} = root.printing.precedence
+use { Binding, Printer, TreePair } = root.printing.printer
+use { Written } = root.printing.references
+
+-- What a receiver of another type gets from a place: a copy, or a view of its fields.
+export namespace = {
+	-- A structural view exposes exactly the promised fields. A setter
+	-- changes their original slots even when control leaves by throwing.
+	function writableView = (
+		program: Program
+		printer: Printer
+		place: Place
+		target: TypeId
+	): Written mutates printer => {
+		let source = printer.placeType(place)
+		let isSame = not printer.hasHiddenTag(place)
+			and not convertsNumber(printer.tree.types, source, target)
+			and not convertsFields(printer.tree.types, source, target)
+		if isSame {
+			return { text = placeText(printer, place), precedence = primary }
+		}
+		if printer.tree.types.recursiveMember(source)
+			and printer.tree.types.recursiveMember(target) {
+			let pair = pairPosition(printer.tree.types, printer.needs.views, { source, target })
+			let text = "$treeView({pair}, {placeText(printer, place)})"
+			return { text, precedence = primary }
+		}
+		members(program, printer, place, target, true)
+	}
+
+	function viewItems = (
+		program: Program
+		printer: Printer
+		place: Place
+		target: TypeId
+	): String mutates printer => {
+		let source = printer.placeType(place)
+		let sequence = printer.tree.types.sequence(source)
+		assert sequence is not none
+		let items = placeText(printer, place)
+		let item = printer.parameter("item")
+		let isPool = printer.tree.types.isPool(source)
+		printer.scope.callbacks.push([{ name = item, valueType = sequence.item }])
+		let view = writableView(program, printer, { local = itemLocal }, target).text
+		printer.scope.callbacks.pop()
+		if view == item {
+			return items
+		}
+		let text = "{items}.map({item} => ({view}))"
+		if isPool { copyFreeSlots(printer, place, text) } else { text }
+	}
+
+	function copyText = (
+		program: Program
+		printer: Printer
+		place: Place
+		target: TypeId
+	): Written mutates printer => {
+		let source = printer.placeType(place)
+		if printer.tree.types.recursiveMember(target)
+			and printer.tree.types.recursiveMember(source) {
+			let pair = pairPosition(printer.tree.types, printer.needs.copies, { source, target })
+			printer.needs.helper(Helper.treeCopy)
+			let text = "$treeCopy({pair}, {placeText(printer, place)})"
+			return { text, precedence = primary }
+		}
+		members(program, printer, place, target, false)
+	}
+
+	-- Give a value to a receiver of another type, with the text of each record that it can hold: a
+	-- view of it, or a copy.
+	function members = (
+		program: Program
+		printer: Printer
+		place: Place
+		target: TypeId
+		isView: Boolean
+	): Written mutates printer => {
+		let sourceType = printer.placeType(place)
+		let source = placeText(printer, place)
+		let scalars = printer.tree.types
+			.shared(sourceType, target)
+			.filter((pair) => not printer.tree.types.isAggregate(pair.left))
+		mutable isOnlyNone = scalars.length == 1 and scalars[0].left == noneType
+		mutable result: Written? = none
+		if scalars.length > 0 {
+			let value = printer.tree.place(place)
+			let rounds = printer.roundsIntegers
+			let scalar = assigned(printer.tree, value, sourceType, target, rounds)
+			let text = expression(program, printer, scalar, primary)
+			result = { text, precedence = primary }
+		}
+		for pair in copiedRecords(printer.tree.types, sourceType, target) {
+			let converted = if isView {
+				viewRecord(program, printer, place, pair[0], pair[1])
+			} else {
+				copyRecord(program, printer, place, pair[0], pair[1])
+			}
+			if result is none {
+				result = { text = converted, precedence = primary }
+			} else if result.text == converted { isOnlyNone = false } else if isOnlyNone
+				and result.precedence == primary {
+				result = { text = "{source} && {converted}", precedence = conjunction }
+			} else {
+				let kind = printer.tree.types.alternativeKind(pair[0].valueType)
+				assert kind is not none
+				let test = kindTest(printer.tree, place, sourceType, kind)
+				let condition = expression(program, printer, test, disjunctionLevel)
+				let text = "{condition} ? {converted} : {result.text}"
+				result = { text, precedence = conditional }
+			}
+		}
+		result ?? { text = source, precedence = primary }
+	}
+
+	function copyArray = (
+		program: Program
+		printer: Printer
+		place: Place
+		slice: String?
+		target: TypeId
+	): String mutates printer => {
+		let valueType = printer.placeType(place)
+		let sequence = printer.tree.types.sequence(valueType)
+		assert sequence is not none
+		if not copiesRecords(printer.tree.types, sequence.item, target)
+			and not convertsNumber(printer.tree.types, sequence.item, target) {
+			if slice is not none {
+				return slice
+			}
+			let source = placeText(printer, place)
+			-- A slice keeps the holes of a pool.
+			return if printer.tree.types.isPool(valueType) { "{source}.slice()" } else {
+				"[...{source}]"
+			}
+		}
+		let isExact = printer.makesExactCopies
+		let body = printer.tree.add(Expression.Copy {
+			place = { local = itemLocal }
+			target
+			isExact
+		})
+		let source = slice ?? placeText(printer, place)
+		iterate(program, printer, place, source, Iteration.Map, body)
+	}
+
+	-- The first of the pairs that compare two items of a table by their types, when they need it.
+	function sameItems = (printer: Printer, table: TypeId): Integer? mutates printer.needs => {
+		for typed, index in printer.tables {
+			if printer.tree.types.same(typed, table) {
+				printer.needs.helper(Helper.treeEqual)
+				return index * comparisons
+			}
+		}
+		none
+	}
+
+	-- Two keys, two values, and two values inside a key.
+	let comparisons = 3
+
+	-- The position of a pair of recursive types, which the generated functions share.
+	function pairPosition = (
+		types: Types
+		pairs: Array<TreePair>
+		pair: TreePair
+	): Integer mutates pairs => {
+		for known, index in pairs {
+			if types.same(known.source, pair.source)
+				and types.same(known.target, pair.target)
+				and known.areKeys == pair.areKeys {
+				return index
+			}
+		}
+		pairs.push(copy pair)
+		pairs.length - 1
+	}
+}
+
+use { Program } = deps.ir.program.core
+use { copyArray, copyText, sameItems, viewItems, writableView } = copies
+
+function copyFreeSlots = (
+	printer: Printer
+	pool: Place
+	items: String
+): String mutates printer.needs, printer.scope.savedIndices => {
+	let helper = printer.needs.helper(Helper.poolCopy)
+	"{helper}({placeText(printer, pool)}, {items})"
+}
+
+function viewRecord = (
+	program: Program
+	printer: Printer
+	place: Place
+	given: Shape
+	expected: Shape
+): String mutates printer => {
+	let isSame = not printer.hasHiddenTag(place)
+		and not convertsFields(printer.tree.types, given.valueType, expected.valueType)
+	if isSame {
+		return placeText(printer, place)
+	}
+	let kind = copy printer.tree.types.kind(expected.valueType)
+	if kind is not TypeKind.Array {
+		return viewFields(program, printer, place, given, expected)
+	}
+	mutable array = copy place
+	array.path.push(PathStep.AsArray)
+	viewItems(program, printer, array, kind.item)
+}
+
+-- The records whose fields a receiver holds. The object of a member holds those of its data.
+type Records = { place: Place, given: Shape, expected: Shape }
+
+function dataRecords = (types: Types, place: Place, given: Shape, expected: Shape): Records => {
+	if not inlineData(types, expected.valueType) {
+		return { place = copy place, given = copy given, expected = copy expected }
+	}
+	let source = types.fieldType(given.valueType, 0)
+	let target = types.fieldType(expected.valueType, 0)
+	let pairs = copiedRecords(types, source, target)
+	assert pairs.length > 0
+	{
+		place = fieldPlace(place, given.offset)
+		given = copy pairs[0][0]
+		expected = copy pairs[0][1]
+	}
+}
+
+-- The place of the field of the given record that has the name of an expected one.
+function givenField = (types: Types, records: Records, field: Field, index: Integer): Place => {
+	let position = fieldPosition(types.fields(records.given.valueType), field.name, index)
+	assert position is not none
+	fieldPlace(records.place, records.given.offset + position)
+}
+
+-- The entry of an object that tells its member.
+function tagEntry = (printer: Printer, shape: Shape): String? => {
+	let kind = printer.tree.types.alternativeKind(shape.valueType)
+	if kind is Kind.Tagged { "$t: {printer.names.tag(kind.tag)}" } else { none }
+}
+
+function viewFields = (
+	program: Program
+	printer: Printer
+	place: Place
+	given: Shape
+	expected: Shape
+): String mutates printer => {
+	let records = dataRecords(printer.tree.types, place, given, expected)
+	mutable entries: Array<String> = []
+	let tag = tagEntry(printer, given)
+	if tag is not none {
+		entries.push(tag)
+	}
+	let isTuple = printer.tree.types.isTuple(records.expected.valueType)
+	let fields = copy printer.tree.types.fields(records.expected.valueType)
+	for field, index in fields {
+		let part = givenField(printer.tree.types, records, field, index)
+		let access = placeText(printer, part)
+		let view = writableView(program, printer, part, field.valueType).text
+		let key = quoted(field.name)
+		entries.push(
+			if isTuple {
+				"{key}: {{ get: () => ({view}), set: $v => {{ {access} = $v; }} }}"
+			} else {
+				"get [{key}]() {{ return {view}; }}, set [{key}]($v) {{ {access} = $v; }}"
+			}
+		)
+	}
+	let text = entries.join(", ")
+	if isTuple { "Object.defineProperties([], {{ {text} }})" } else { "{{ {text} }}" }
+}
+
+-- Spread equal fields unless a tuple needs nested copies.
+function copyRecord = (
+	program: Program
+	printer: Printer
+	place: Place
+	given: Shape
+	expected: Shape
+): String mutates printer => {
+	if expected.valueType == bytesType {
+		return "{placeText(printer, place)}.slice()"
+	}
+	let item = printer.tree.types.sequenceItem(expected.valueType)
+	if item is not none {
+		return copyItems(program, printer, place, given, expected, item)
+	}
+	let tag = tagEntry(printer, given)
+	let isInline = inlineData(printer.tree.types, given.valueType)
+	let becomesInline = inlineData(printer.tree.types, expected.valueType)
+	let isHidden = printer.hasHiddenTag(place)
+	let records = dataRecords(printer.tree.types, place, given, expected)
+	let source = placeText(printer, records.place)
+	let isTuple = printer.tree.types.isTuple(records.expected.valueType)
+	let fields = copy printer.tree.types.fields(records.expected.valueType)
+	let spreads = haveSameFields(printer.tree.types, records)
+		and not printer.makesExactCopies
+		and not isHidden
+		and not (isTuple and fields.some((field) => isRecord(printer.tree.types, field)))
+	mutable entries: Array<String> = []
+	-- Data taken out of `value` has no tag to spread.
+	if tag is not none and not (spreads and (isInline or not becomesInline)) {
+		entries.push(tag)
+	}
+	if spreads {
+		entries.push("...{source}")
+	}
+	for field, index in fields {
+		if spreads and not isRecord(printer.tree.types, field) {
+			continue
+		}
+		let part = givenField(printer.tree.types, records, field, index)
+		let value = copyText(program, printer, part, field.valueType).text
+		entries.push(if isTuple { value } else { property(field.name, value) })
+	}
+	let text = entries.join(", ")
+	if isTuple { "[{text}]" } else { "{{{text}}}" }
+}
+
+function isRecord = (types: Types, field: Field): Boolean =>
+	types.records(field.valueType).length > 0
+
+-- Whether both records have the same fields, in the same order.
+function haveSameFields = (types: Types, records: Records): Boolean => {
+	use given = types.fields(records.given.valueType)
+	use expected = types.fields(records.expected.valueType)
+	given.length == expected.length
+		and given.every((field, index) => {
+			use other = deps.foundation.at(expected, index)
+			field.name == other.name and types.same(field.valueType, other.valueType)
+		})
+}
+
+function copyItems = (
+	program: Program
+	printer: Printer
+	place: Place
+	given: Shape
+	expected: Shape
+	item: TypeId
+): String mutates printer => {
+	let step = stepForSequence(printer.tree.types, given.valueType)
+	assert step is not none
+	mutable selected = copy place
+	selected.path.push(step)
+	mutable text = copyArray(program, printer, selected, none, item)
+	if printer.tree.types.isPool(given.valueType) {
+		text = copyFreeSlots(printer, selected, text)
+	}
+	if printer.tree.types.key(expected.valueType) is none {
+		return text
+	}
+	let isMap = printer.tree.types.kind(expected.valueType) is TypeKind.Map
+	let position = sameItems(printer, expected.valueType)
+	let same = if position is none { "" } else { ", $same: {position}" }
+	"Object.assign({text}, {{ $map: {isMap}{same} }})"
+}

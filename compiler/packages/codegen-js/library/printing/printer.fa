@@ -1,0 +1,172 @@
+use { FunctionId, Label, LocalId, ModuleId, Place } = deps.ir.program.core
+use { TypeId } = deps.ir.types
+use { Helper } = root.helpers
+use { Names } = root.names
+use { Helper as Observed } = root.observers
+use { Helper as TaskHelper } = root.tasks
+use { Tree } = root.tree
+
+-- What the text of a module is written with.
+export namespace = {
+	-- A direct path with its already evaluated indices. The reference itself allocates no object at
+	-- run time.
+	type Reference = { place: Place, indices: Array<String>, present: String? }
+
+	-- A borrow whose place a call selected: the name that holds the keys below its owner.
+	type SelectedKeys = { owner: Place, keys: String }
+
+	-- A parameter of a callback, or what stands for it.
+	type Binding = { name: String, valueType: TypeId }
+
+	-- The name given to an index that a task uses later, with its value now.
+	type SavedIndex = { name: String, value: String }
+
+	-- Two recursive types that a generated function goes over together. `areKeys` tells that a
+	-- comparison is about two keys.
+	type TreePair = { source: TypeId, target: TypeId, areKeys: Boolean = false }
+
+	-- The function whose statements are printed.
+	type Scope = {
+		functionId: FunctionId = 0
+		-- The types of the locals.
+		types: Array<TypeId> = []
+		-- The locals that stand for a place of another function or of a module.
+		imports: Map<LocalId, String> = []
+		selections: Map<LocalId, SelectedKeys> = []
+		-- The locals that the function assigns again.
+		assigned: Array<Boolean> = []
+		-- Direct JavaScript destinations, resolved when a borrow is printed.
+		references: Array<Reference?> = []
+		rebound: Array<Boolean> = []
+		hiddenTags: Array<Boolean> = []
+		-- The labels of the loops around the current statement.
+		loops: Array<Label> = []
+		-- Callback parameters replace the local scope while printing an array operation.
+		callbacks: Array<Array<Binding>> = []
+		-- The names given to the indices of a place that a task uses later.
+		savedIndices: Array<SavedIndex>? = none
+	}
+
+	-- What the printed functions need from the module.
+	type Needs = {
+		-- The helpers the program calls, each with whether one of its calls passes bounds.
+		helpers: Map<Helper, Boolean> = []
+		-- The parts of the runtime of the tasks that the program calls.
+		tasks: Set<TaskHelper> = []
+		-- The parts of the runtime of the observers that the program calls, and whether a path to
+		-- what it reads or changes has steps.
+		observers: Set<Observed> = []
+		observesParts: Boolean = false
+		-- Whether a place shows a part of a collection.
+		usesViews: Boolean = false
+		callsStop: Boolean = false
+		-- Whether the module throws or catches a failure, which needs the class of failures.
+		fails: Boolean = false
+		-- The recursive types that the copies of the program read and give, then those of its views
+		-- and of its equalities.
+		copies: Array<TreePair> = []
+		views: Array<TreePair> = []
+		equalities: Array<TreePair> = []
+
+		-- The name of a helper that the module must hold.
+		function helper = (
+			self
+			helper: Helper
+			hasBounds: Boolean = false
+		): String mutates self.helpers => {
+			let isBounded = self.helpers.get(helper) ?? false
+			self.helpers[helper] = isBounded or hasBounds
+			root.helpers.name(helper)
+		}
+
+		function task = (self, helper: TaskHelper): String mutates self.tasks => {
+			self.tasks.add(helper)
+			root.tasks.name(helper)
+		}
+
+		function observer = (self, helper: Observed): String mutates self.observers => {
+			self.observers.add(helper)
+			root.observers.name(helper)
+		}
+	}
+
+	type Printer = {
+		tree: Tree
+		names: Names
+		roundsIntegers: Boolean = false
+		catchesLimits: Boolean = false
+		usesObservers: Boolean = false
+		readsClosing: Boolean = false
+		-- The module is the script of a page, which can hold a display.
+		isPage: Boolean
+		-- The module holds the entries of the tests.
+		isTesting: Boolean = false
+		-- Someone reads what a worker shows.
+		showsWorkers: Boolean = false
+		-- The modules whose values the program can change.
+		mutableModules: Set<ModuleId> = []
+		-- The tables that compare their items by type. Their comparisons start `equalities`.
+		tables: Array<TypeId> = []
+		output: String = ""
+		depth: Integer = 0
+		needs: Needs = {}
+		scope: Scope = {}
+		-- The text of a recursive layout is made of fragments.
+		isFragment: Boolean = false
+		-- What compares two children of recursive values.
+		childEquality: String = "$treeEqual"
+		-- A generic helper reads every field of these copies: they leave the hidden ones behind.
+		makesExactCopies: Boolean = false
+
+		function line = (self, text: String): Void mutates self.output => {
+			for _ in 0..self.depth {
+				self.output += "\t"
+			}
+			self.output += text
+			self.output += "\n"
+		}
+
+		-- The name of a local, or the place that it stands for.
+		function local = (self, local: LocalId): String =>
+			self.scope.imports.get(local) ?? self.names.local(self.scope.functionId, local)
+
+		-- What a local is, in the callback if there is one.
+		function rootName = (self, local: LocalId): String => {
+			let depth = self.scope.callbacks.length
+			if depth == 0 { self.local(local) } else {
+				deps.foundation.at(self.scope.callbacks[depth - 1], local).name
+			}
+		}
+
+		function rootType = (self, local: LocalId): TypeId => {
+			let depth = self.scope.callbacks.length
+			if depth == 0 { deps.foundation.at(self.scope.types, local) } else {
+				deps.foundation.at(self.scope.callbacks[depth - 1], local).valueType
+			}
+		}
+
+		function placeType = (self, place: Place): TypeId => {
+			let valueType = place.typeFrom(self.tree.types, self.rootType(place.local))
+			assert valueType is not none
+			valueType
+		}
+
+		function hasHiddenTag = (self, place: Place): Boolean => {
+			let isTagged = self.scope.callbacks.length == 0
+				and deps.foundation.at(self.scope.hiddenTags, place.local)
+			hasTagAt(self.tree.types, place, self.rootType(place.local), isTagged)
+		}
+
+		-- A name for a binding that the output adds.
+		function parameter = (self, name: String): String =>
+			self.names.parameter(self.scope.functionId, name, self.scope.callbacks.length)
+
+		function isRebound = (self, local: LocalId): Boolean =>
+			deps.foundation.at(self.scope.rebound, local)
+
+		function isAssigned = (self, local: LocalId): Boolean =>
+			deps.foundation.at(self.scope.assigned, local)
+	}
+}
+
+use { hasHiddenTag as hasTagAt } = root.tree

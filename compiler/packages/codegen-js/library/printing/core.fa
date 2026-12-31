@@ -1,0 +1,462 @@
+use { Builtin, Function, FunctionId, ModuleId, Program, Statement } = deps.ir.program.core
+use { Ownership } = deps.ir.types
+use { checksResult, failureClass, Helper, limit, overflow, stop } = root.helpers
+use { usesOf } = root.observers
+use { Helper as TaskHelper } = root.tasks
+use { Body, Module } = root.tree
+use { marksOf } = root.translation.marks
+use { markAssigned, markLoans, schedulesChildren } = root.printing.assignments
+use { copyText } = root.printing.copies
+use { Printer, Reference, Scope } = root.printing.printer
+use { printBlock, printStatements } = root.printing.statements
+use {
+	printLayoutText
+	printTreeFunction
+	tableComparisons
+	TreeFunction
+	typedTables
+} = root.printing.trees
+
+-- The text of the JavaScript tree: tabs, semicolons, double quotes, braces always, and the
+-- parentheses the precedence needs.
+export namespace = {
+	-- The printer has the tree of the module and the names of the program.
+	function print = (
+		program: Program
+		module: Module
+		printer: Printer
+	): String mutates printer => {
+		prepare(program, module, printer)
+		addSection(printer, root.foreign.start(program))
+		if not printer.isPage {
+			addSection(printer, root.platform.files(program, false))
+		}
+		if program.modules.length > 0 {
+			addSection(printer, "const $modules = [];\n")
+		}
+		for body in module.functions {
+			startSection(printer)
+			printFunction(program, printer, body)
+		}
+		-- The entries of an empty program write nothing.
+		let written = printer.output
+		printer.output = ""
+		printEntries(program, printer, module)
+		let entries = printer.output
+		printer.output = written
+		addSection(printer, entries)
+		let lanes = laneState(program, printer)
+		printTrees(program, printer)
+		completeHelpers(printer)
+		let helpers = root.helpers.sections()
+		printHelpers(printer, helpers, module.usesTasks)
+		let runtime = tasksOf(printer.needs.tasks)
+		-- A task keeps the failure that ends it.
+		printer.needs.fails = printer.needs.fails or runtime.includes(TaskHelper.core)
+		mutable text = printRuntime(printer, runtime, lanes)
+		let endsAtLimits = catchesHere(program, module) or runtime.includes(TaskHelper.run)
+		printStops(printer, helpers, endsAtLimits)
+		text += printer.output
+		text
+	}
+}
+
+function prepare = (program: Program, module: Module, printer: Printer): Void mutates printer => {
+	printer.roundsIntegers = module.roundsIntegers
+	printer.catchesLimits = module.catchesLimits
+	printer.usesObservers = module.usesObservers
+	printer.readsClosing = module.readsClosing
+	printer.isTesting = program.tests.length > 0
+	printer.showsWorkers = program.functions.some((owner) => owner.body.someStatement(readsWorker))
+	printer.scope.functionId = module.topLevel.functionId
+	printer.tables = typedTables(program, printer.tree.types)
+	for table in printer.tables {
+		let pairs = tableComparisons(printer.tree.types, table)
+		deps.foundation.append(printer.needs.equalities, pairs)
+	}
+	for owner in program.functions {
+		for { module as changed } in owner.mutableModules() {
+			printer.mutableModules.add(changed)
+		}
+	}
+}
+
+function readsWorker = (statement: Statement): Boolean => {
+	let call = statementCall(statement)
+	call is not none and call.callee is Callee.Builtin and call.callee.builtin is Builtin.workerRead
+}
+
+use { Callee, statementCall } = deps.ir.program.core
+
+-- A blank line stands between two sections.
+function startSection = (printer: Printer): Void mutates printer.output => {
+	if printer.output.length > 0 {
+		printer.output += "\n"
+	}
+}
+
+function addSection = (printer: Printer, text: String): Void mutates printer.output => {
+	if text.length > 0 {
+		startSection(printer)
+		printer.output += text
+	}
+}
+
+-- The entries that the module can run.
+function printEntries = (
+	program: Program
+	printer: Printer
+	module: Module
+): Void mutates printer => {
+	let hasTests = module.tests.length > 0
+	-- The loop of the tasks catches the limits itself, also in the turns that a timer starts.
+	let isGuarded = catchesHere(program, module)
+	let sendsActions = root.workers.areUsed(program)
+	if sendsActions {
+		printer.line("if ($lane > 0) {{")
+		printer.line("\t$serve();")
+		printer.line("}} else {{")
+		printer.depth += 1
+	}
+	if isGuarded {
+		printer.line("try {{")
+		printer.depth += 1
+	}
+	if hasTests { printTests(program, printer, module.tests) } else {
+		printEntry(program, printer, module.topLevel)
+	}
+	if isGuarded {
+		printer.depth -= 1
+		printer.line("}} catch (error) {{")
+		printer.line("\t$limit(error);")
+		printer.line("}}")
+	}
+	if sendsActions {
+		printer.depth -= 1
+		printer.line("}}")
+	}
+}
+
+function catchesHere = (program: Program, module: Module): Boolean => {
+	function isAsync = (entry: Body): Boolean => program.functionAt(entry.functionId).isAsync
+	let areAsync = if module.tests.length == 0 { isAsync(module.topLevel) } else {
+		module.tests.every((test) => isAsync(test))
+	}
+	module.catchesLimits and not areAsync
+}
+
+function printTests = (
+	program: Program
+	printer: Printer
+	tests: Array<Body>
+): Void mutates printer => {
+	for test, index in tests {
+		printer.line("if (process.argv[2] === \"{index}\") {{")
+		printer.depth += 1
+		printEntry(program, printer, test)
+		printer.depth -= 1
+		printer.line("}}")
+	}
+}
+
+-- An async entry runs as a task. Its statements read the outcome of this task.
+function printEntry = (program: Program, printer: Printer, entry: Body): Void mutates printer => {
+	enter(program, printer, entry)
+	if not program.functionAt(entry.functionId).isAsync {
+		printStatements(program, printer, entry.block)
+		return
+	}
+	mutable run = printer.needs.task(TaskHelper.run)
+	let name = printer.names.functionName(entry.functionId)
+	-- The renderer starts the platform first, and says when the page closes.
+	let start = root.page.startOf(program)
+	if start is not none {
+		printer.line("let $close;")
+		printer.line("{start}(() => {{")
+		printer.depth += 1
+		run = "$close = {run}"
+	}
+	if printer.tree.block(entry.block).length == 0 {
+		printer.line("{run}({name});")
+	} else {
+		printer.line("{run}({name}, {printer.parameter("task")} => {{")
+		printBlock(program, printer, entry.block)
+		printer.line("}});")
+	}
+	if start is not none {
+		printer.depth -= 1
+		printer.line("}}, () => $close?.());")
+	}
+}
+
+function printFunction = (program: Program, printer: Printer, body: Body): Void mutates printer => {
+	let id = body.functionId
+	let name = printer.names.functionName(id)
+	use source = program.functionAt(id)
+	let outside = outsideText(program, printer, name, source, id)
+	if outside is not none {
+		printer.output += outside
+		return
+	}
+	enter(program, printer, body)
+	mutable parameters: Array<String> = []
+	for index in 0..source.parameterCount {
+		parameters.push(printer.names.local(id, deps.foundation.small(index)))
+	}
+	if schedulesChildren(printer.tree, body.block) {
+		let drain = printer.needs.helper(Helper.drain)
+		let input = deps.foundation.at(parameters, 0)
+		printer.line("function {name}({input}, $pending) {{")
+		printer.line("\tif ($pending === undefined) return {drain}({name}, {input});")
+	} else {
+		let keyword = if source.isAsync { "function*" } else { "function" }
+		printer.line("{keyword} {name}({parameters.join(", ")}) {{")
+	}
+	printBlock(program, printer, body.block)
+	printer.line("}}")
+}
+
+-- The text of a function whose code comes from outside the program.
+function outsideText = (
+	program: Program
+	printer: Printer
+	name: String
+	source: Function
+	id: FunctionId
+): String? mutates printer.needs => {
+	let element = root.page.elementFunction(program, name, source)
+	if element is not none {
+		return element
+	}
+	let platform = root.platform.platformFunction(program, name, source)
+	if platform is not none {
+		if source.isAsync {
+			printer.needs.task(TaskHelper.external)
+		}
+		return platform
+	}
+	root.foreign.foreignFunction(program, printer.names, id)
+}
+
+function enter = (program: Program, printer: Printer, body: Body): Void mutates printer => {
+	use source = program.functionAt(body.functionId)
+	let count = source.locals.length
+	mutable references: Array<Reference?> = []
+	mutable unmarked: Array<Boolean> = []
+	for _ in 0..count {
+		references.push(none)
+		unmarked.push(false)
+	}
+	printer.scope = Scope {
+		functionId = body.functionId
+		types = source.locals.map((local) => local.valueType)
+		assigned = copy unmarked
+		references
+		rebound = unmarked
+		hiddenTags = marksOf(printer.tree.types, source).hiddenTags
+	}
+	markAssigned(printer, body.block)
+	markLoans(printer, source.body)
+	for { local, module } in source.mutableModules() {
+		printer.scope.imports[local] = "$modules[{module}].value"
+	}
+	for index in 0..source.parameterCount {
+		let local = deps.foundation.small(index)
+		use parameter = source.local(local)
+		if parameter.ownership == Ownership.mutated or parameter.isFollowed {
+			let name = printer.names.local(body.functionId, local)
+			printer.scope.imports[local] = "{name}.value"
+		}
+	}
+	for statement in source.body.statements {
+		if statement is Statement.Expose and printer.mutableModules.includes(statement.module) {
+			mark(printer.scope.assigned, statement.local)
+		}
+	}
+}
+
+use { mark } = root.translation.marks
+
+-- The declarations that the lanes share, when the program sends actions.
+type LaneState = { text: String, sharesValues: Boolean }
+
+function laneState = (program: Program, printer: Printer): LaneState? mutates printer => {
+	if not root.workers.areUsed(program) {
+		return none
+	}
+	let { actions, modules } = root.workers.reachOf(program)
+	mutable shared: Array<String> = []
+	for module in modules {
+		shared.push(sharedModule(program, printer, module))
+	}
+	let names = actions.map((action) => printer.names.functionName(action))
+	{
+		text = root.workers.state(printer.isPage, names, shared)
+		sharesValues = shared.length > 0
+	}
+}
+
+-- The number of a module value that an action reads, with what exposes it in another lane as
+-- `Callee.Expose` does in the program.
+function sharedModule = (
+	program: Program
+	printer: Printer
+	module: ModuleId
+): String mutates printer => {
+	let valueType = deps.foundation.at(program.modules, module)
+	printer.scope.callbacks.push([{ name = "value", valueType }])
+	let value = copyText(program, printer, { local = itemLocal }, valueType).text
+	printer.scope.callbacks.pop()
+	let exposed = if printer.mutableModules.includes(module) {
+		"({{ value, read: () => ({value}) }})"
+	} else {
+		"() => ({value})"
+	}
+	"[{module}, value => {exposed}]"
+}
+
+use { item as itemLocal } = root.tree
+
+function printTrees = (program: Program, printer: Printer): Void mutates printer => {
+	if printer.needs.helpers.includes(Helper.treeText) {
+		startSection(printer)
+		printLayoutText(program, printer)
+	}
+	if printer.needs.views.length > 0 {
+		startSection(printer)
+		printTreeFunction(program, printer, TreeFunction.views)
+	}
+	-- Comparing the tables of a node copies them.
+	if printer.needs.equalities.length > 0 {
+		startSection(printer)
+		printTreeFunction(program, printer, TreeFunction.equalities)
+	}
+	if printer.needs.copies.length > 0 {
+		startSection(printer)
+		printTreeFunction(program, printer, TreeFunction.copies)
+	}
+}
+
+-- Adds the helpers that others call.
+function completeHelpers = (printer: Printer): Void mutates printer.needs => {
+	if printer.needs.usesViews {
+		printer.needs.helper(Helper.view)
+	}
+	function has = (helper: Helper): Boolean => printer.needs.helpers.includes(helper)
+	let hasPower = has(Helper.checkedPower) or has(Helper.roundedBigPower)
+	let hasTable = has(Helper.table)
+	let hasKeys = hasTable or has(Helper.tablePut) or has(Helper.tableEqual) or has(Helper.keyIndex)
+	if hasPower {
+		printer.needs.helper(Helper.power)
+	}
+	if hasTable {
+		printer.needs.helper(Helper.tablePut)
+	}
+	if hasKeys {
+		printer.needs.helper(Helper.tableEqual)
+		printer.needs.helper(Helper.keyIndex)
+	}
+}
+
+function printHelpers = (
+	printer: Printer
+	sections: Map<String, String>
+	usesTasks: Boolean
+): Void mutates printer.output => {
+	for helper in root.helpers.order {
+		let isBounded = printer.needs.helpers.get(helper)
+		if isBounded is none {
+			continue
+		}
+		let text = if usesTasks and helper is Helper.forward {
+			root.tasks.sections().get(root.tasks.forward)
+		} else { root.helpers.text(sections, helper, isBounded) }
+		assert text is not none
+		addSection(printer, text)
+	}
+}
+
+-- Writes what the program calls of the runtime of the tasks and of the observers, and gives the
+-- state that they share, which opens the module.
+function printRuntime = (
+	printer: Printer
+	runtime: Set<TaskHelper>
+	lanes: LaneState?
+): String mutates printer.output => {
+	mutable uses = usesOf(
+		printer.needs.observers
+		printer.needs.observesParts
+		runtime
+		printer.isPage
+	)
+	if lanes is not none and lanes.sharesValues {
+		uses.marks.add("shares")
+	}
+	mutable state = ""
+	if runtime.includes(TaskHelper.core) {
+		state += root.tasks.state
+		state += "\n"
+	}
+	if printer.needs.observers.size > 0 {
+		let shared = uses.state()
+		if shared.length > 0 {
+			state += shared
+			state += "\n"
+		}
+		for text in uses.texts(printer.needs.observers) {
+			addSection(printer, text)
+		}
+	}
+	if lanes is not none {
+		state += lanes.text
+		state += "\n"
+	}
+	if runtime.size == 0 {
+		return state
+	}
+	let sections = root.tasks.sections()
+	for helper in root.tasks.order {
+		if runtime.includes(helper) {
+			addSection(printer, uses.select(root.tasks.text(sections, helper)))
+		}
+	}
+	state
+}
+
+-- The parts of the runtime of the tasks that the program calls, with those that they need.
+function tasksOf = (called: Set<TaskHelper>): Set<TaskHelper> => {
+	mutable found: Set<TaskHelper> = []
+	mutable pending = Array.from(called)
+	while pending.length > 0 {
+		let next = pending.pop()
+		assert next is not none
+		if found.add(next) {
+			deps.foundation.append(pending, root.tasks.needs(next))
+		}
+	}
+	found
+}
+
+-- What ends the program, and the class of the failures.
+function printStops = (
+	printer: Printer
+	sections: Map<String, String>
+	endsAtLimits: Boolean
+): Void mutates printer.output => {
+	mutable checksResults = false
+	for entry in printer.needs.helpers {
+		checksResults = checksResults or checksResult(entry[0])
+	}
+	if checksResults {
+		addSection(printer, overflow(printer.needs.callsStop))
+	}
+	if printer.needs.callsStop {
+		addSection(printer, stop(printer.isTesting))
+	}
+	if printer.needs.fails {
+		addSection(printer, sections.get(failureClass) ?? "")
+	}
+	if endsAtLimits {
+		addSection(printer, sections.get(limit) ?? "")
+	}
+}

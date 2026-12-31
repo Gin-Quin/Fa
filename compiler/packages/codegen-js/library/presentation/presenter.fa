@@ -145,11 +145,9 @@ function hasParts = (types: Types, valueType: TypeId): Boolean =>
 	types
 		.alternatives(valueType)
 		.some((alternative) => {
-			when types.alternativeKind(alternative) is {
-				Kind.Object | Kind.Array | Kind.Set | Kind.Map | Kind.Tagged | Kind.Recursive =>
-					true
-				else => false
-			}
+			use kind = types.kind(alternative)
+			kind
+				is TypeKind.Record | TypeKind.Array | TypeKind.Set | TypeKind.Map | TypeKind.Tagged | TypeKind.Recursive
 		})
 
 function countBlock = (

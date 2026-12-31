@@ -1,0 +1,148 @@
+use {
+	Block
+	LocalId
+	Operand
+	Place
+	Statement as Instruction
+	statementInputs
+} = deps.ir.program.core
+use {
+	BlockId
+	blocksOf
+	Expression
+	ExpressionId
+	isChange
+	operandsOf
+	Statement
+	Tree
+} = root.tree
+use { mark } = root.translation.marks
+use { isWhole } = root.printing.places
+use { Printer } = root.printing.printer
+
+-- What the statements of a function do to its locals.
+export namespace = {
+	-- Marks the locals that the block assigns again, and those whose borrow changes.
+	function markAssigned = (
+		printer: Printer
+		block: BlockId
+	): Void mutates printer.scope, printer.needs => {
+		for id in copy printer.tree.block(block) {
+			use statement = printer.tree.statement(id)
+			let rebound = reboundLocal(statement)
+			if rebound is not none {
+				mark(printer.scope.rebound, rebound)
+			}
+			if statement is Statement.Drop {
+				mark(printer.scope.assigned, statement.local)
+			}
+			let place = writtenPlace(statement)
+			if place is not none and isWhole(printer, place) {
+				mark(printer.scope.assigned, place.local)
+			}
+			for inner in blocksOf(printer.tree.statement(id)) {
+				markAssigned(printer, inner)
+			}
+		}
+	}
+
+	-- Marks the locals that a call can change.
+	function markLoans = (
+		printer: Printer
+		block: Block
+	): Void mutates printer.scope, printer.needs => {
+		for statement in block.statements {
+			for input in statementInputs(statement) {
+				-- Leaving with its payload empties the local.
+				let isLoan = input is Operand.Borrow
+					or input is Operand.Move and input.place.path.length > 0
+				if isLoan and isWhole(printer, input.place) {
+					mark(printer.scope.assigned, input.place.local)
+				}
+			}
+			when statement is {
+				Instruction.If as { thenBlock, elseBlock } => {
+					markLoans(printer, thenBlock)
+					markLoans(printer, elseBlock)
+				}
+				Instruction.Catch as { body, handler } => {
+					markLoans(printer, body)
+					markLoans(printer, handler)
+				}
+				Instruction.Loop as { body } => markLoans(printer, body)
+				else => {}
+			}
+		}
+	}
+
+	-- Whether a `break` or a `continue` aims at the loop `label` from a loop inside it.
+	function needsLabel = (tree: Tree, body: BlockId, label: Label, isNested: Boolean): Boolean =>
+		tree
+			.block(body)
+			.some((id) => {
+				use statement = tree.statement(id)
+				when statement is {
+					Statement.Break as { label as target } => isNested and target == label
+					Statement.Continue as { label as target } => isNested and target == label
+					Statement.While as { body as inner } => needsLabel(tree, inner, label, true)
+					else =>
+						blocksOf(statement).some(
+							(block) => needsLabel(tree, block, label, isNested)
+						)
+				}
+			})
+
+	-- Whether the value can replace an object on the way to its destination, which JavaScript
+	-- resolves first: a removal shifts the very item whose field receives the result, a callee
+	-- replaces what it borrows, and other tasks run during a wait.
+	function replacesOwner = (tree: Tree, id: ExpressionId, destination: Place): Boolean => {
+		use value = tree.expression(id)
+		if value is Expression.Call and isChange(value) {
+			use items = tree.expression(deps.foundation.at(value.arguments, 0))
+			if items is Expression.Place {
+				return distance(items.place, destination) > 1
+			}
+		}
+		when value is {
+			Expression.Wait => destination.path.length > 0
+			Expression.Loan as { place } => distance(place, destination) > 0
+			else => operandsOf(value).some((operand) => replacesOwner(tree, operand, destination))
+		}
+	}
+
+	-- Whether a block gives the children of a value to the loop that destroys them.
+	function schedulesChildren = (tree: Tree, body: BlockId): Boolean =>
+		tree
+			.block(body)
+			.some((id) => {
+				use statement = tree.statement(id)
+				statement is Statement.DeferChild
+					or blocksOf(statement).some((block) => schedulesChildren(tree, block))
+			})
+}
+
+use { Label } = deps.ir.program.core
+
+function reboundLocal = (statement: Statement): LocalId? => {
+	when statement is {
+		Statement.ClearReference as { local } => local
+		Statement.Resolve as { local, rebind } => if rebind { local } else { none }
+		Statement.Borrow as { local, rebind } => if rebind { local } else { none }
+		else => none
+	}
+}
+
+function writtenPlace = (statement: Statement): Place? => {
+	when statement is {
+		Statement.Borrow as { place } => copy place
+		Statement.Resolve as { owner } => copy owner
+		Statement.Assign as { place } => copy place
+		else => none
+	}
+}
+
+-- How many steps stand between an owner and a destination, 0 when it does not hold it.
+function distance = (owner: Place, destination: Place): Integer =>
+	if owner.local == destination.local {
+		Math.max(0, destination.path.length - owner.path.length)
+	} else { 0 }

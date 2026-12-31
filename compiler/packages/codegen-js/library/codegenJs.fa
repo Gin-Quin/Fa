@@ -1,0 +1,59 @@
+use { Program } = deps.ir.program.core
+use { namesOf } = root.names
+use { script } = root.page
+use { present } = root.presentation.core
+use { print } = root.printing.core
+use { Printer } = root.printing.printer
+use { translate, withEntryErrors } = root.translation.core
+use { refusal } = root.unsupported
+
+-- The JavaScript engine of Fa. `design/javascript-output.md` specifies its output.
+export namespace = {
+	-- A program that JavaScript cannot represent.
+	type JavascriptError = Errors { Unsupported = { message: String } }
+
+	-- What runs the JavaScript.
+	type Host = Enum {
+		bun
+		-- The script of a page, which can hold a display.
+		page
+	}
+
+	-- Generates the JavaScript module of a program that passed the validation of the IR.
+	function generate = (program: Program, host: Host): String throws JavascriptError.Unsupported =>
+		try generateStyle(program, host, true)
+
+	-- The direct translation of section 3 of the specification, then the presentation of section 4
+	-- when `isPresented` asks for it.
+	function generateStyle = (
+		program: Program
+		host: Host
+		isPresented: Boolean
+	): String throws JavascriptError.Unsupported => {
+		let message = refusal(program)
+		if message is not none {
+			throw JavascriptError.Unsupported { message }
+		}
+		let extended = withEntryErrors(program)
+		if extended is none { moduleText(program, host, isPresented) } else {
+			moduleText(extended, host, isPresented)
+		}
+	}
+}
+
+use { Host } = codegenJs
+
+function moduleText = (program: Program, host: Host, isPresented: Boolean): String => {
+	mutable { module, tree } = translate(program)
+	if isPresented {
+		for body in module.functions {
+			present(program, tree, body)
+		}
+		present(program, tree, module.topLevel)
+	}
+	let isPage = host is Host.page
+	let names = namesOf(program, module)
+	mutable printer = Printer { tree, names, isPage }
+	let text = print(program, module, printer)
+	if isPage { script(program, text) } else { text }
+}

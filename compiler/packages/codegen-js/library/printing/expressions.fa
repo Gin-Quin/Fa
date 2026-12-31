@@ -1,0 +1,552 @@
+use { calleeResult, Operand, Place, Program } = deps.ir.program.core
+use { floatText } = deps.ir.text.printer
+use { Cell, Kind, TypeId, TypeKind, valuesArePositions } = deps.ir.types
+use { Helper } = root.helpers
+use { Helper as TaskHelper } = root.tasks
+use {
+	Expression
+	ExpressionId
+	inlineData
+	item as itemLocal
+	Iteration
+	Operator
+	Reading
+	Source
+	TemplatePart
+} = root.tree
+use { taskResult } = root.translation.translator
+use { escaped, property, quoted } = root.words
+use { callText, loan } = root.printing.calls
+use { copyArray, copyText, sameItems, viewItems, writableView } = root.printing.copies
+use { indexText, movedText, pathText, placeText, savedName } = root.printing.places
+use {
+	coalesce
+	conditional
+	disjunction
+	equality
+	primary
+	symbolOf
+	unary
+} = root.printing.precedence
+use { Binding, Printer } = root.printing.printer
+use { selection, Written } = root.printing.references
+
+-- The text of an expression.
+export namespace = {
+	-- The text of an expression, in parentheses when its precedence is below `minimum`.
+	function expression = (
+		program: Program
+		printer: Printer
+		id: ExpressionId
+		minimum: Integer
+	): String mutates printer => {
+		use read = printer.tree.expression(id)
+		if read is Expression.Place {
+			return placeText(printer, read.place)
+		}
+		if read is Expression.Lent {
+			let operand = read.operand
+			return expression(program, printer, operand, minimum)
+		}
+		let { text, precedence } = written(program, printer, id)
+		if precedence < minimum { "({text})" } else { text }
+	}
+
+	-- Parenthesize an expression where a leading brace would open a block.
+	function outsideBlock = (
+		program: Program
+		printer: Printer
+		id: ExpressionId
+	): String mutates printer => {
+		let text = expression(program, printer, id, conditional)
+		if text.startsWith("{{") { "({text})" } else { text }
+	}
+
+	-- The callback operates on an item and, for comparisons, its peer at the same index.
+	function iterate = (
+		program: Program
+		printer: Printer
+		place: Place
+		source: String
+		method: Iteration
+		body: ExpressionId
+	): String mutates printer => {
+		let valueType = printer.placeType(place)
+		let sequence = printer.tree.types.sequence(valueType)
+		assert sequence is not none
+		let item = sequence.item
+		if method is Iteration.Pair {
+			return pairItems(program, printer, source, item, method.other, body)
+		}
+		-- The filter skips the free slots.
+		let isJoin = method is Iteration.Join
+		let items = if isJoin and printer.tree.types.isPool(valueType) {
+			"{source}.filter(() => true)"
+		} else { source }
+		if isJoin and printer.tree.expression(body) is Expression.Place {
+			return "{items}.join(\", \")"
+		}
+		let parameter = printer.parameter("item")
+		mutable bindings: Array<Binding> = [{ name = parameter, valueType = item }]
+		mutable parameters = parameter
+		if method is Iteration.Every | Iteration.Some {
+			let index = printer.parameter("index")
+			let name = "{placeText(printer, method.other)}[{index}]"
+			let peer = printer.tree.types.arrayPart(printer.placeType(method.other))
+			assert peer is not none
+			bindings.push({ name, valueType = peer.item })
+			parameters = "({parameter}, {index})"
+		}
+		printer.scope.callbacks.push(bindings)
+		let text = outsideBlock(program, printer, body)
+		printer.scope.callbacks.pop()
+		if isJoin and printer.isFragment {
+			return "{items}.map(({parameters}, $i) => [$i ? \", \" : \"\", {text}])"
+		}
+		let name = when method is {
+			Iteration.Every => "every"
+			Iteration.Some => "some"
+			else => "map"
+		}
+		let call = "{items}.{name}({parameters} => {text})"
+		if isJoin { "{call}.join(\", \")" } else { call }
+	}
+}
+
+use { expression, outsideBlock, iterate } = expressions
+
+-- The equality of two pools, whose items have no order.
+function pairItems = (
+	program: Program
+	printer: Printer
+	source: String
+	item: TypeId
+	other: Place
+	body: ExpressionId
+): String mutates printer => {
+	let one = printer.parameter("item")
+	let peer = printer.parameter("peer")
+	let sequence = printer.tree.types.arrayPart(printer.placeType(other))
+	assert sequence is not none
+	printer.scope.callbacks.push([
+		{ name = one, valueType = item }
+		{ name = peer, valueType = sequence.item }
+	])
+	-- The search needs each answer at once.
+	let childEquality = printer.childEquality
+	printer.childEquality = "$treeEqual"
+	let same = outsideBlock(program, printer, body)
+	if same.includes("$treeEqual(") {
+		printer.needs.helper(Helper.treeEqual)
+	}
+	printer.childEquality = childEquality
+	printer.scope.callbacks.pop()
+	let helper = printer.needs.helper(Helper.poolEqual)
+	"{helper}({source}, {placeText(printer, other)}, ({one}, {peer}) => {same})"
+}
+
+function atom = (text: String): Written => Written { text, precedence = primary }
+
+function written = (
+	program: Program
+	printer: Printer
+	id: ExpressionId
+): Written mutates printer => {
+	let read = copy printer.tree.expression(id)
+	when read is {
+		Expression.Caught => atom("{root.helpers.caught}.value")
+		Expression.Take as { operand, places } => {
+			let value = expression(program, printer, operand, conditional)
+			mutable wipe = ""
+			for place in places {
+				wipe += "{placeText(printer, place)} = {movedText(printer, place)}; "
+			}
+			atom("(($v) => {{ {wipe}return $v; }})({value})")
+		}
+		Expression.Place as { place } => atom(placeText(printer, place))
+		Expression.Forward as { place } => atom(placeText(printer, place))
+		Expression.Optional as { base, place, start } => {
+			let owner = expression(program, printer, base, primary)
+			let path = pathText(printer, place, start, "")
+			let separator = if path.startsWith(".") { "?" } else { "?." }
+			atom("{owner}{separator}{path}")
+		}
+		Expression.StringSlice as { text, start, end } => {
+			let value = expression(program, printer, text, primary)
+			let first = expression(program, printer, start, conditional)
+			let last = expression(program, printer, end, conditional)
+			atom("{value}.slice({first}, {last})")
+		}
+		Expression.Slice as { place, start, end, target } => {
+			let first = expression(program, printer, start, conditional)
+			let last = expression(program, printer, end, conditional)
+			let source = "{placeText(printer, place)}.slice({first}, {last})"
+			let part = if target is none { none } else { printer.tree.types.arrayPart(target) }
+			atom(
+				if part is none { source } else {
+					copyArray(program, printer, place, source, part.item)
+				}
+			)
+		}
+		Expression.Length as { operand } =>
+			atom("{expression(program, printer, operand, primary)}.length")
+		Expression.ReadString as { reading, text, argument } => {
+			let value = expression(program, printer, text, primary)
+			let given = expression(program, printer, argument, conditional)
+			atom("{value}{readingText(reading, given)}")
+		}
+		Expression.Iterate as { place, method, body } => {
+			let source = placeText(printer, place)
+			atom(iterate(program, printer, place, source, method, body))
+		}
+		Expression.TableKind as { place } => atom("{placeText(printer, place)}?.$map")
+		Expression.Tag as { place, isOptional } => {
+			let access = if isOptional { "?.$t" } else { ".$t" }
+			atom("{placeText(printer, place)}{access}")
+		}
+		Expression.TagIdentifier as { tag } => atom("{printer.names.tag(tag)}")
+		Expression.Layout as { key } => {
+			let position = printer.tree.types.layouts.position(key)
+			assert position is not none
+			atom("{position}")
+		}
+		Expression.Select as { selected } => selection(printer, selected)
+		Expression.SlotOf as { operand, place } => atom(slotOf(program, printer, operand, place))
+		Expression.Lent as { operand } => written(program, printer, operand)
+		Expression.View as { place, target } => writableView(program, printer, place, target)
+		Expression.Gather as { parts, item, isMutable } => {
+			mutable items: Array<String> = []
+			for { place, spread } in parts {
+				items.push(
+					if spread { spreadItems(program, printer, place, item) } else {
+						writableView(program, printer, place, item).text
+					}
+				)
+			}
+			let list = "[{items.join(", ")}]"
+			atom(if isMutable { "{{ value: {list} }}" } else { list })
+		}
+		Expression.Loan as { place, target, duration } =>
+			atom(loan(program, printer, place, target, duration))
+		Expression.Boxed as { operand } =>
+			atom("{{ value: {expression(program, printer, operand, conditional)} }}")
+		Expression.Copy as { place, target, isExact } => {
+			let outer = printer.makesExactCopies
+			printer.makesExactCopies = outer or isExact
+			let text = copyText(program, printer, place, target)
+			printer.makesExactCopies = outer
+			text
+		}
+		Expression.ProjectCall as { source, target, operand } => {
+			let argument = expression(program, printer, operand, conditional)
+			let name = printer.parameter("result")
+			let valueType = sourceType(program, printer, source)
+			printer.scope.callbacks.push([{ name, valueType }])
+			let converted = copyText(program, printer, { local = itemLocal }, target).text
+			printer.scope.callbacks.pop()
+			atom("({name} => ({converted}))({argument})")
+		}
+		Expression.Object as { valueType, values } =>
+			atom(objectText(program, printer, valueType, values))
+		Expression.MemberName as { enumeration, operand } => {
+			let index = expression(program, printer, operand, conditional)
+			atom("{memberNames(printer, enumeration)}[{index}]")
+		}
+		Expression.BigInt as { value } => signed("{value}n")
+		Expression.Integer as { value } => signed("{value}")
+		Expression.Float64 as { value } => {
+			let isNegative = deps.foundation.floatBits(value) >= 9_223_372_036_854_775_808
+			let precedence = if isNegative { unary } else { primary }
+			Written { text = floatText(value), precedence }
+		}
+		Expression.Boolean as { value } => atom("{value}")
+		Expression.String as { value } => atom(quoted(value))
+		Expression.Undefined => atom("undefined")
+		Expression.TypeOf as { operand } => prefixed(program, printer, "typeof ", operand, unary)
+		-- A nested minus must print as -(-x), never --x.
+		Expression.Negate as { operand } => prefixed(program, printer, "-", operand, primary)
+		Expression.BitNot as { operand } => prefixed(program, printer, "~", operand, unary)
+		Expression.Not as { operand } => prefixed(program, printer, "!", operand, unary)
+		Expression.Binary as { operator, left, right } =>
+			binaryText(program, printer, operator, left, right)
+		Expression.Conditional as { condition, thenValue, elseValue } => {
+			let test = expression(program, printer, condition, disjunction)
+			-- `c ? (d ? e : f) : g` reads better than `c ? d ? e : f : g`.
+			let first = expression(program, printer, thenValue, disjunction)
+			let second = expression(program, printer, elseValue, conditional)
+			Written { text = "{test} ? {first} : {second}", precedence = conditional }
+		}
+		Expression.Call as { callee, arguments } =>
+			atom(callText(program, printer, callee, arguments))
+		-- `yield*` stands wherever a conditional does.
+		Expression.Wait as { operand } => {
+			let call = expression(program, printer, operand, conditional)
+			Written { text = "yield* {call}", precedence = conditional }
+		}
+		Expression.Template as { parts } => atom(templateText(program, printer, parts))
+	}
+}
+
+function signed = (text: String): Written => Written {
+	text
+	precedence = if text.startsWith("-") { unary } else { primary }
+}
+
+function prefixed = (
+	program: Program
+	printer: Printer
+	operator: String
+	operand: ExpressionId
+	minimum: Integer
+): Written mutates printer => {
+	let value = expression(program, printer, operand, minimum)
+	{ text = "{operator}{value}", precedence = unary }
+}
+
+function binaryText = (
+	program: Program
+	printer: Printer
+	operator: Operator
+	left: ExpressionId
+	right: ExpressionId
+): Written mutates printer => {
+	let { text as symbol, precedence } = symbolOf(operator)
+	mutable leftMinimum = precedence
+	mutable rightMinimum = precedence + 1
+	if operator is Operator.conjunction or operator is Operator.disjunction {
+		rightMinimum = precedence
+	}
+	-- `a ?? b ?? c` groups from the left, and `&&` or `||` stands in parentheses.
+	if operator is Operator.coalesce {
+		use first = printer.tree.expression(left)
+		let isChain = first is Expression.Binary and first.operator is Operator.coalesce
+		leftMinimum = if isChain { coalesce } else { equality }
+		rightMinimum = equality
+	}
+	let first = expression(program, printer, left, leftMinimum)
+	let second = expression(program, printer, right, rightMinimum)
+	{ text = "{first} {symbol} {second}", precedence }
+}
+
+function readingText = (reading: Reading, argument: String): String => {
+	when reading is {
+		Reading.unit => "[{argument}]"
+		Reading.codeUnit => ".charCodeAt({argument})"
+		Reading.codePoint => ".codePointAt({argument})"
+		Reading.includes => ".includes({argument})"
+		Reading.startsWith => ".startsWith({argument})"
+		Reading.endsWith => ".endsWith({argument})"
+		Reading.indexOf => ".indexOf({argument})"
+		Reading.lastIndexOf => ".lastIndexOf({argument})"
+	}
+}
+
+-- The items of a collection, spread in the array of a variadic parameter.
+function spreadItems = (
+	program: Program
+	printer: Printer
+	place: Place
+	item: TypeId
+): String mutates printer => {
+	let isPool = printer.tree.types.isPool(printer.placeType(place))
+	let items = viewItems(program, printer, place, item)
+	-- A filter goes over the holes of a pool.
+	if isPool { "...{items}.filter(() => true)" } else { "...{items}" }
+}
+
+-- The last index on the way to an item, which a reference keeps with the others. A function
+-- that receives the item alone searches for it.
+function slotOf = (
+	program: Program
+	printer: Printer
+	pool: ExpressionId
+	place: Place
+): String mutates printer => {
+	mutable last: Operand? = none
+	place.eachIndex((index) => {
+		last = copy index
+	})
+	if last is not none {
+		return indexText(printer, last)
+	}
+	let selected = copy printer.scope.selections.get(place.local)
+	if selected is not none {
+		return "{selected.keys}.at(-1)"
+	}
+	let reference = copy deps.foundation.at(printer.scope.references, place.local)
+	if reference is not none and reference.indices.length > 0 {
+		return savedName(printer, reference.indices[-1], printer.isRebound(place.local))
+	}
+	let helper = printer.needs.helper(Helper.poolSlot)
+	let owner = expression(program, printer, pool, 0)
+	"{helper}({owner}, {placeText(printer, place)})"
+}
+
+function sourceType = (program: Program, printer: Printer, source: Source): TypeId => {
+	when source is {
+		Source.Module as { module } => deps.foundation.at(program.modules, module)
+		Source.Call as { callee } =>
+			calleeResult(program, program.functionAt(printer.scope.functionId), callee)
+		Source.Task as { place } => taskResult(printer.tree.types, printer.placeType(place))
+	}
+}
+
+-- The names of the members of an enumeration, by their values.
+function memberNames = (printer: Printer, enumeration: TypeId): String => {
+	use kind = printer.tree.types.kind(enumeration)
+	assert kind is TypeKind.Enumeration
+	if valuesArePositions(kind.members) {
+		return "[{kind.members.map((member) => quoted(member.name)).join(", ")}]"
+	}
+	let fields = kind.members.map((member) => property("{member.value}", quoted(member.name)))
+	"{{{fields.join(", ")}}}"
+}
+
+function objectText = (
+	program: Program
+	printer: Printer
+	shape: TypeId
+	values: Array<ExpressionId>
+): String mutates printer => {
+	let kind = copy printer.tree.types.kind(shape)
+	if kind is TypeKind.Cell {
+		return workerText(program, printer, kind, values)
+	}
+	let alternative = printer.tree.types.alternativeKind(shape)
+	if alternative is not Kind.Tuple
+		and alternative is not Kind.Set
+		and alternative is not Kind.Map {
+		return "{{{properties(program, printer, shape, values).join(", ")}}}"
+	}
+	mutable items: Array<String> = []
+	for value in values {
+		items.push(expression(program, printer, value, conditional))
+	}
+	let array = "[{items.join(", ")}]"
+	if printer.tree.types.key(shape) is none {
+		return array
+	}
+	let helper = printer.needs.helper(Helper.table)
+	let isMap = kind is TypeKind.Map
+	let position = sameItems(printer, shape)
+	let same = if position is none { "" } else { ", {position}" }
+	"{helper}({array}, {isMap}{same})"
+}
+
+function workerText = (
+	program: Program
+	printer: Printer
+	cell: Cell
+	values: Array<ExpressionId>
+): String mutates printer => {
+	mutable inputs = [
+		expression(program, printer, deps.foundation.at(values, 0), conditional)
+	]
+	if printer.showsWorkers {
+		mutable shown: Array<String> = []
+		use fields = printer.tree.types.fields(cell.contents)
+		for index in printer.tree.types.shown(cell) {
+			shown.push(quoted(deps.foundation.at(fields, index).name))
+		}
+		if shown.length > 0 {
+			inputs.push("[{shown.join(", ")}]")
+		}
+	}
+	let worker = printer.needs.task(TaskHelper.worker)
+	"new {worker}({inputs.join(", ")})"
+}
+
+function properties = (
+	program: Program
+	printer: Printer
+	shape: TypeId
+	values: Array<ExpressionId>
+): Array<String> mutates printer => {
+	mutable entries: Array<String> = []
+	let kind = copy printer.tree.types.kind(shape)
+	if kind is TypeKind.Tagged {
+		entries.push("$t: {printer.names.tag(kind.tag)}")
+		if inlineData(printer.tree.types, shape) {
+			let id = deps.foundation.at(values, 0)
+			let value = copy printer.tree.expression(id)
+			if value is Expression.Object {
+				let inner = properties(program, printer, value.valueType, value.values)
+				deps.foundation.append(entries, inner)
+			} else {
+				entries.push("...{expression(program, printer, id, conditional)}")
+			}
+			return entries
+		}
+	}
+	let fields = copy printer.tree.types.fields(shape)
+	for field, index in fields {
+		if index >= values.length {
+			break
+		}
+		entries.push(fieldEntry(program, printer, field.name, deps.foundation.at(values, index)))
+	}
+	entries
+}
+
+-- `{name}` when the value is the local of that name, which only a computed key
+-- `["__proto__"]` cannot be.
+function fieldEntry = (
+	program: Program
+	printer: Printer
+	name: String
+	id: ExpressionId
+): String mutates printer => {
+	let text = expression(program, printer, id, conditional)
+	use value = printer.tree.expression(id)
+	let isLocal = value is Expression.Place and value.place.path.length == 0
+	if isLocal and text == name and name != "__proto__" { name } else { property(name, text) }
+}
+
+-- A template without a value is written as the string it is.
+function templateText = (
+	program: Program
+	printer: Printer
+	parts: Array<TemplatePart>
+): String mutates printer => {
+	if parts.length == 0 {
+		return quoted("")
+	}
+	if parts.length == 1 {
+		use only = parts[0]
+		if only is TemplatePart.Text {
+			return quoted(only.text)
+		}
+	}
+	if printer.isFragment {
+		return fragments(program, printer, parts)
+	}
+	mutable text = "`"
+	for part in parts {
+		when part is {
+			TemplatePart.Text as { text as literal } => {
+				text += escaped(literal, true)
+			}
+			TemplatePart.Value as { value } => {
+				text += "${{"
+				text += expression(program, printer, value, 0)
+				text += "}}"
+			}
+		}
+	}
+	text + "`"
+}
+
+function fragments = (
+	program: Program
+	printer: Printer
+	parts: Array<TemplatePart>
+): String mutates printer => {
+	mutable texts: Array<String> = []
+	for part in parts {
+		texts.push(when part is {
+			TemplatePart.Text as { text } => quoted(text)
+			TemplatePart.Value as { value } => expression(program, printer, value, 0)
+		})
+	}
+	"[{texts.join(", ")}]"
+}

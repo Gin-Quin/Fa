@@ -1,0 +1,382 @@
+use { FunctionId, Label, LocalId, Place, Program } = deps.ir.program.core
+use { Ownership } = deps.ir.types
+use { caught, failure } = root.helpers
+use { Helper as Observed } = root.observers
+use { Helper as TaskHelper } = root.tasks
+use { BlockId, Expression, ExpressionId, Statement, StatementId } = root.tree
+use { needsLabel, replacesOwner } = root.printing.assignments
+use { expression, outsideBlock } = root.printing.expressions
+use { destination, placeText } = root.printing.places
+use { conditional } = root.printing.precedence
+use { Printer } = root.printing.printer
+use { borrow, resolve } = root.printing.references
+
+-- The text of the statements.
+export namespace = {
+	function printBlock = (
+		program: Program
+		printer: Printer
+		block: BlockId
+	): Void mutates printer => {
+		printer.depth += 1
+		printStatements(program, printer, block)
+		printer.depth -= 1
+	}
+
+	-- One try per block, even for thousands of declarations. Only
+	-- registrations reached before a failure run, in reverse order.
+	function printStatements = (
+		program: Program
+		printer: Printer
+		block: BlockId
+	): Void mutates printer => {
+		let statements = copy printer.tree.block(block)
+		for id, index in statements {
+			let first = registrationOf(printer.tree.statement(id))
+			if first is not none {
+				let rest = index + 1
+				printProtected(program, printer, first, statements[rest..])
+				return
+			}
+			printStatement(program, printer, id)
+		}
+	}
+}
+
+use { printBlock, printStatements } = statements
+
+-- What the exits of a block run: the drop of a local, or the wait for the detached tasks.
+type Registration = Union { Drop = { local: LocalId, destructor: FunctionId }, Drain }
+
+function registrationOf = (statement: Statement): Registration? => {
+	when statement is {
+		Statement.Defer as { local, destructor } => Registration.Drop { local, destructor }
+		Statement.DeferDrain => Registration.Drain
+		else => none
+	}
+}
+
+function printProtected = (
+	program: Program
+	printer: Printer
+	first: Registration
+	statements: Array<StatementId>
+): Void mutates printer => {
+	mutable registered = [copy first]
+	-- Declarations reached later need a binding visible to finally.
+	mutable hoisted: Set<LocalId> = []
+	for id in statements {
+		let registration = registrationOf(printer.tree.statement(id))
+		if registration is not none {
+			if registration is Registration.Drop {
+				hoisted.add(registration.local)
+			}
+			registered.push(registration)
+		}
+	}
+	-- A count also distinguishes later loop rounds and failed stores.
+	let count = printer.parameter("deferred")
+	if registered.length > 1 {
+		printer.line("let {count} = 1;")
+		for id in statements {
+			use statement = printer.tree.statement(id)
+			if statement is Statement.Declare and hoisted.includes(statement.local) {
+				printer.line("let {printer.local(statement.local)};")
+			}
+		}
+	}
+	printer.line("try {{")
+	printer.depth += 1
+	printReached(program, printer, statements, hoisted, count)
+	printer.depth -= 1
+	let isAsync = program.functionAt(printer.scope.functionId).isAsync
+	let drains = registered.some((registration) => registration is Registration.Drain)
+	if drains and (isAsync or printer.catchesLimits) {
+		-- A limit of the engine ends the program before the other tasks go on.
+		printer.line("}} catch (error) {{")
+		printer.line("\t$limit(error);")
+	}
+	printer.line("}} finally {{")
+	printer.depth += 1
+	for index in 0..registered.length {
+		let position = registered.length - 1 - index
+		let registration = deps.foundation.at(registered, position)
+		printRegistration(printer, registration, position, count, isAsync)
+	}
+	printer.depth -= 1
+	printer.line("}}")
+}
+
+-- The statements of the block, which count the registrations that they reach.
+function printReached = (
+	program: Program
+	printer: Printer
+	statements: Array<StatementId>
+	hoisted: Set<LocalId>
+	count: String
+): Void mutates printer => {
+	mutable reached = 1
+	for id in statements {
+		let statement = copy printer.tree.statement(id)
+		if registrationOf(statement) is not none {
+			reached += 1
+			printer.line("{count} = {reached};")
+		} else if statement is Statement.Declare and hoisted.includes(statement.local) {
+			if statement.value is not none {
+				let value = expression(program, printer, statement.value, conditional)
+				printer.line("{printer.local(statement.local)} = {value};")
+			}
+		} else { printStatement(program, printer, id) }
+	}
+}
+
+function printRegistration = (
+	printer: Printer
+	registration: Registration
+	position: Integer
+	count: String
+	isAsync: Boolean
+): Void mutates printer => {
+	mutable conditions: Array<String> = []
+	if position > 0 {
+		conditions.push("{count} > {position}")
+	}
+	mutable action = ""
+	if registration is Registration.Drop {
+		conditions.push("$live${registration.local}")
+		let destructor = printer.names.functionName(registration.destructor)
+		action = "{destructor}({printer.local(registration.local)});"
+	} else if isAsync {
+		action = "yield* {printer.needs.task(TaskHelper.join)}();"
+	} else {
+		let flush = printer.needs.observer(Observed.flush)
+		action = if printer.readsClosing { "{{ {flush}(); $tasks.isClosing = true; }}" } else {
+			"{flush}();"
+		}
+	}
+	printer.line(
+		if conditions.length == 0 { action } else { "if ({conditions.join(" && ")}) {action}" }
+	)
+}
+
+function printStatement = (
+	program: Program
+	printer: Printer
+	id: StatementId
+): Void mutates printer => {
+	let statement = copy printer.tree.statement(id)
+	when statement is {
+		Statement.Borrow as { local, place, guard, rebind } =>
+			borrow(program, printer, local, place, guard, rebind)
+		Statement.Resolve as { local, owner, selection, rebind } => {
+			let path = expression(program, printer, selection, conditional)
+			resolve(printer, local, owner, path, rebind)
+		}
+		Statement.ClearReference as { local } => {
+			let reference = copy deps.foundation.at(printer.scope.references, local)
+			assert reference is not none and reference.present is not none
+			printer.line("{reference.present} = false;")
+		}
+		Statement.Live as { local, declares, value } => {
+			let keyword = if declares { "let " } else { "" }
+			printer.line("{keyword}$live${local} = {value};")
+		}
+		-- The enclosing block writes them.
+		Statement.Defer | Statement.DeferDrain => {}
+		Statement.DeferChild as { place, destructor } => {
+			let value = placeText(printer, place)
+			let name = printer.names.functionName(destructor)
+			printer.line("if ({value} !== undefined) $pending.push({name}, {value});")
+		}
+		Statement.Finalize as { place, destructor } => {
+			let value = placeText(printer, place)
+			let name = printer.names.functionName(destructor)
+			printer.line("if ({value} !== undefined) {name}({value});")
+		}
+		Statement.Drop as { local, destructor, conditional as isConditional } =>
+			printDrop(printer, local, destructor, isConditional)
+		Statement.Declare as { local, value } => printDeclaration(program, printer, local, value)
+		Statement.Assign as { place, value } => printAssignment(program, printer, place, value)
+		Statement.Expression as { value } => {
+			let text = outsideBlock(program, printer, value)
+			printer.line("{text};")
+		}
+		Statement.If as { condition, thenBlock, elseBlock } =>
+			printIf(program, printer, condition, thenBlock, elseBlock, "")
+		Statement.While as { label, condition, body } =>
+			printLoop(program, printer, label, condition, body)
+		Statement.Break as { label } => jump(printer, "break", label)
+		Statement.Continue as { label } => jump(printer, "continue", label)
+		Statement.Return as { value } => {
+			if value is none { printer.line("return;") } else {
+				let text = expression(program, printer, value, conditional)
+				printer.line("return {text};")
+			}
+		}
+		Statement.Throw as { value } => {
+			printer.needs.fails = true
+			let text = expression(program, printer, value, conditional)
+			printer.line("throw new {failure}({text});")
+		}
+		Statement.Try as { body, handler } => printTry(program, printer, body, handler)
+	}
+}
+
+function printDrop = (
+	printer: Printer
+	local: LocalId
+	destructor: FunctionId?
+	isConditional: Boolean
+): Void mutates printer.output, printer.depth => {
+	let name = printer.local(local)
+	if isConditional {
+		printer.line("if ($live${local}) {{")
+		printer.depth += 1
+	}
+	if destructor is not none {
+		printer.line("{printer.names.functionName(destructor)}({name});")
+	}
+	printer.line("{name} = undefined;")
+	if isConditional {
+		printer.depth -= 1
+		printer.line("}}")
+	}
+}
+
+function printDeclaration = (
+	program: Program
+	printer: Printer
+	local: LocalId
+	value: ExpressionId?
+): Void mutates printer => {
+	if value is none {
+		printer.line("let {printer.local(local)};")
+		return
+	}
+	if printer.scope.imports.includes(local) {
+		return
+	}
+	let keyword = if printer.isAssigned(local) { "let" } else { "const" }
+	let text = expression(program, printer, value, conditional)
+	printer.line("{keyword} {printer.local(local)} = {text};")
+}
+
+function printAssignment = (
+	program: Program
+	printer: Printer
+	place: Place
+	value: ExpressionId
+): Void mutates printer => {
+	if empties(program, printer, place, value) {
+		let items = placeText(printer, place)
+		printer.line("{items}.length = 0;")
+		if printer.tree.types.isPool(printer.placeType(place)) {
+			printer.line("{items}.free = {items}.departures = undefined;")
+		}
+		return
+	}
+	let text = expression(program, printer, value, conditional)
+	let target = destination(printer, place)
+	if not replacesOwner(printer.tree, value, place) {
+		printer.line("{target} = {text};")
+		return
+	}
+	let result = printer.parameter("result")
+	printer.line("{{")
+	printer.depth += 1
+	printer.line("const {result} = {text};")
+	printer.line("{target} = {result};")
+	printer.depth -= 1
+	printer.line("}}")
+}
+
+-- Whether a store takes every item out of a lent collection, which nothing can have moved
+-- away. The caller can know this very array, as an item of a variadic argument.
+function empties = (
+	program: Program
+	printer: Printer
+	place: Place
+	id: ExpressionId
+): Boolean => {
+	use value = printer.tree.expression(id)
+	let ownership = program
+		.functionAt(printer.scope.functionId)
+		.local(place.local)
+		.ownership
+	ownership != Ownership.owned
+		and value is Expression.Object
+		and value.values.length == 0
+		and printer.tree.types.sequenceItem(printer.placeType(place)) is not none
+}
+
+-- Writes an `if`, after `prefix` on its first line. An `else` block that holds one `if` and
+-- nothing else declares nothing, so `else if` keeps its meaning.
+function printIf = (
+	program: Program
+	printer: Printer
+	condition: ExpressionId
+	thenBlock: BlockId
+	elseBlock: BlockId
+	prefix: String
+): Void mutates printer => {
+	let test = expression(program, printer, condition, conditional)
+	printer.line("{prefix}if ({test}) {{")
+	printBlock(program, printer, thenBlock)
+	let others = copy printer.tree.block(elseBlock)
+	if others.length == 0 {
+		printer.line("}}")
+		return
+	}
+	if others.length == 1 {
+		let only = copy printer.tree.statement(others[0])
+		if only is Statement.If {
+			let { condition as next, thenBlock as first, elseBlock as second } = only
+			printIf(program, printer, next, first, second, "}} else ")
+			return
+		}
+	}
+	printer.line("}} else {{")
+	printBlock(program, printer, elseBlock)
+	printer.line("}}")
+}
+
+function printLoop = (
+	program: Program
+	printer: Printer
+	label: Label
+	condition: ExpressionId
+	body: BlockId
+): Void mutates printer => {
+	let prefix = if needsLabel(printer.tree, body, label, false) { "loop{label}: " } else { "" }
+	let test = expression(program, printer, condition, conditional)
+	printer.line("{prefix}while ({test}) {{")
+	printer.scope.loops.push(label)
+	printBlock(program, printer, body)
+	printer.scope.loops.pop()
+	printer.line("}}")
+}
+
+-- A jump names its loop only when an inner loop stands between them.
+function jump = (printer: Printer, keyword: String, label: Label): Void mutates printer.output => {
+	let isInnermost = printer.scope.loops.length > 0 and printer.scope.loops[-1] == label
+	printer.line(if isInnermost { "{keyword};" } else { "{keyword} loop{label};" })
+}
+
+function printTry = (
+	program: Program
+	printer: Printer
+	body: BlockId
+	handler: BlockId
+): Void mutates printer => {
+	printer.needs.fails = true
+	printer.line("try {{")
+	printBlock(program, printer, body)
+	printer.line("}} catch ({caught}) {{")
+	printer.depth += 1
+	printer.line("if (!({caught} instanceof {failure})) {{")
+	printer.line("\tthrow {caught};")
+	printer.line("}}")
+	printStatements(program, printer, handler)
+	printer.depth -= 1
+	printer.line("}}")
+}

@@ -68,11 +68,17 @@ function proveAtMost = (facts: Facts, left: LocalId, right: LocalId, maximum: Bi
 function isBelow = (facts: Facts, place: LocalId, limit: BigInt): Condition =>
 	Condition.atMost(read(facts, place), exact(limit), -1n)
 
-function not_ = (condition: Condition): Condition => Condition.Not { condition }
+function not_ = (condition: Condition): Condition => Condition.Not { condition = copy condition }
 
-function both = (left: Condition, right: Condition): Condition => Condition.And { left, right }
+function both = (left: Condition, right: Condition): Condition => Condition.And {
+	left = copy left
+	right = copy right
+}
 
-function either = (left: Condition, right: Condition): Condition => Condition.Or { left, right }
+function either = (left: Condition, right: Condition): Condition => Condition.Or {
+	left = copy left
+	right = copy right
+}
 
 test "a substitution adds offsets to both values and intervals" {
 	let parameters = twoPlaces()

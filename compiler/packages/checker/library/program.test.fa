@@ -334,6 +334,21 @@ let second: Tint = .green"
 	assert valueOf(program, 1).valueType == first
 }
 
+-- How many members of `Issue` the first parameter of `show` can hold.
+function issuesOf = (program: Program): Integer => {
+	use show = program.functions.find((known) => known.name == "show")
+	assert show is not none
+	let errors = copy show.body.local(0).valueType
+	assert errors is ValueType.Union
+	let issues = program.types
+		.alternatives(errors)
+		.filter(
+			(member) =>
+				member is ValueType.Tagged and program.types.tagged(member.id).unionName == "Issue"
+		)
+	issues.length
+}
+
 test "`Error` keeps only the concrete members used in the program" {
 	let source = "type Issue<T> = Errors {{ Wrong = {{ value: T }} }}
 function show = (e: Error) => e.toString()
@@ -342,19 +357,7 @@ function relay = <T>(value: T) => show(Issue.Wrong {{ value }})"
 		{ calls = "", count = 0 }
 		{ calls = "relay(2)\nrelay(\"x\")", count = 2 }
 	] {
-		let program = programOf("{source}\n{calls}")
-		let show = program.functions.find((known) => known.name == "show")
-		assert show is not none
-		let errors = copy show.body.local(0).valueType
-		assert errors is ValueType.Union
-		let problems = program.types
-			.alternatives(errors)
-			.filter(
-				(member) =>
-					member is ValueType.Tagged
-						and program.types.tagged(member.id).unionName == "Issue"
-			)
-		assert problems.length == count
+		assert issuesOf(programOf("{source}\n{calls}")) == count
 	}
 }
 

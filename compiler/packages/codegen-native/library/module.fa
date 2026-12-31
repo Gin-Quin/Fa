@@ -248,7 +248,7 @@ export namespace = {
 			let position = alternatives.indexOf(noneType)
 			assert position is not none
 			let tag = word(tagMachine(alternatives.length), "{position}")
-			let rest = size - scalar(tag.machine).size
+			let rest = Math.max(size - scalar(tag.machine).size, 0)
 			self.constant(
 				"<{{ {machineName(tag.machine)}, [{rest} x i8] }}> <{{ {tag.text()}, [{rest} x i8] zeroinitializer }}>, align {alignment}"
 			)

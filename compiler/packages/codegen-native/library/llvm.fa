@@ -1,0 +1,329 @@
+use { floatBits, hexadecimal } = deps.foundation
+
+-- The bytes that a name and a constant can hold as they are: the printable ones without `"` and `\`.
+function isPlain = (byte: UInt8): Boolean => 32 <= byte <= 126 and byte != 34 and byte != 92
+
+function isPlainText = (text: String): Boolean => {
+	for byte in text.toUtf8() {
+		if not isPlain(byte) {
+			return false
+		}
+	}
+	true
+}
+
+-- Writing LLVM IR: values, the blocks of a function, and nothing about Fa.
+export namespace = {
+	-- The type of a value that one register holds.
+	type Machine = Enum {
+		i1
+		i8
+		i16
+		i32
+		i64
+		i128
+		i256
+		i512
+		float
+		double
+		pointer
+
+		-- The address of an item whose fields stand in columns: `columnars.fa`.
+		row
+
+		-- What a function receives for an optional parameter whose place can't hold `none`: the
+		-- address of this place, or null.
+		present
+
+		-- The same with the address of a row.
+		presentRow
+	}
+
+	function name = (machine: Machine): String => when machine is {
+		Machine.i1 => "i1"
+		Machine.i8 => "i8"
+		Machine.i16 => "i16"
+		Machine.i32 => "i32"
+		Machine.i64 => "i64"
+		Machine.i128 => "i128"
+		Machine.i256 => "i256"
+		Machine.i512 => "i512"
+		Machine.float => "float"
+		Machine.double => "double"
+		Machine.pointer | Machine.row | Machine.present | Machine.presentRow => "ptr"
+	}
+
+	-- The integer type with this number of bits.
+	function integerMachine = (bits: Integer): Machine => when bits is {
+		1 => Machine.i1
+		8 => Machine.i8
+		16 => Machine.i16
+		32 => Machine.i32
+		64 => Machine.i64
+		128 => Machine.i128
+		256 => Machine.i256
+		else => Machine.i512
+	}
+
+	-- A register, a constant or an address of the module.
+	type Word = {
+		machine: Machine
+
+		-- The value without its type: `%.3`, `42`.
+		name: String
+
+		-- The value with its type, as an argument: `i64 %.3`.
+		function text = (self): String => "{name(self.machine)} {self.name}"
+
+		function isRow = (self): Boolean => self.machine == Machine.row
+
+		function asRow = (self): Word => Word { machine = Machine.row, name = self.name }
+	}
+
+	function word = (machine: Machine, name: String): Word => Word { machine, name }
+
+	function boolean = (value: Boolean): Word => Word {
+		machine = Machine.i1
+		name = if value { "true" } else { "false" }
+	}
+
+	function pointer = (name: String): Word => Word { machine = Machine.pointer, name }
+
+	-- A number that takes 64 bits, such as a size or a position.
+	function size = (value: Integer): Word => Word { machine = Machine.i64, name = "{value}" }
+
+	function nullPointer = (): Word => pointer("null")
+
+	-- LLVM reads the bits of a `double`, also for a `float` that holds the same value.
+	function floatWord = (machine: Machine, value: Float): Word => Word {
+		machine
+		name = "0x{hexadecimal(floatBits(value), 16)}"
+	}
+
+	-- A block of instructions that a jump can reach.
+	type Label = String
+
+	-- A case of a `switch`: the value and the block that it reaches.
+	type Case = { value: Integer, label: Label }
+
+	-- The instructions of one function, in order.
+	--
+	-- An instruction after a jump, a return or a stop is not written: nothing reaches it. Placing a
+	-- label opens the next block.
+	type Code = {
+		-- The slots of the frame. They all stand in the first block, so that a loop reuses them.
+		slots: String = ""
+		instructions: String = ""
+
+		-- Whether nothing reaches the next instruction.
+		isClosed: Boolean = false
+		names: Integer = 0
+		isCoroutine: Boolean = false
+
+		-- A name that no local of the source can have.
+		function fresh = (self): Integer mutates self.names => {
+			self.names += 1
+			self.names
+		}
+
+		function emit = (self, instruction: String) mutates self.instructions => {
+			if not self.isClosed {
+				self.instructions += "\t{instruction}\n"
+			}
+		}
+
+		-- An instruction with a result: `%.4 = add i64 %.2, 1`.
+		function result = (
+			self
+			machine: Machine
+			instruction: String
+		): Word mutates self.instructions, self.names => {
+			let name = "%.{self.fresh()}"
+			if not self.isClosed {
+				self.instructions += "\t{name} = {instruction}\n"
+			}
+			Word { machine, name }
+		}
+
+		function negated = (self, condition: Word): Word mutates self.instructions, self.names =>
+			self.result(Machine.i1, "xor {condition.text()}, true")
+
+		-- A slot of the frame, which holds anything until the first write.
+		function slot = (
+			self
+			name: String
+			valueType: String
+			alignment: Integer
+		): Word mutates self.slots => {
+			let slot = pointer(quoted("%", name))
+			self.reserve(slot, valueType, alignment)
+			slot
+		}
+
+		-- Makes a slot under a name that the function does not have yet.
+		function reserve = (
+			self
+			slot: Word
+			valueType: String
+			alignment: Integer
+		) mutates self.slots => {
+			self.slots += "\t{slot.name} = alloca {valueType}, align {alignment}\n"
+		}
+
+		-- A slot for an address, which stays out of the frame of a coroutine.
+		function reserveOutsideFrame = (self, slot: Word) mutates self.slots => {
+			self.slots += "\t{slot.name} = alloca ptr, align 8, !coro.outside.frame !0\n"
+		}
+
+		-- A slot for a value that the source does not name.
+		function temporary = (
+			self
+			valueType: String
+			alignment: Integer
+		): Word mutates self.slots, self.names => {
+			let slot = pointer("%\".{self.fresh()}\"")
+			self.reserve(slot, valueType, alignment)
+			slot
+		}
+
+		function load = (
+			self
+			machine: Machine
+			address: Word
+		): Word mutates self.instructions, self.names => {
+			assert not address.isRow()
+			self.result(machine, "load {name(machine)}, {address.text()}")
+		}
+
+		function store = (self, value: Word, address: Word) mutates self.instructions => {
+			assert not address.isRow()
+			self.emit("store {value.text()}, {address.text()}")
+		}
+
+		-- The address `bytes` after another one, in the same value.
+		function offset = (
+			self
+			address: Word
+			bytes: Integer
+		): Word mutates self.instructions, self.names => {
+			assert not address.isRow()
+			if bytes == 0 {
+				return address
+			}
+			self.result(Machine.pointer, "getelementptr inbounds i8, {address.text()}, i64 {bytes}")
+		}
+
+		-- Copies the bytes of a value to a place that does not overlap it.
+		function copyBytes = (
+			self
+			source: Word
+			target: Word
+			bytes: Integer
+		) mutates self.instructions => {
+			assert not source.isRow() and not target.isRow()
+			if bytes > 0 {
+				self.emit(
+					"call void @llvm.memcpy.p0.p0.i64({target.text()}, {source.text()}, i64 {bytes}, i1 false)"
+				)
+			}
+		}
+
+		-- Fills a place with zeros, which own nothing.
+		function clear = (self, target: Word, bytes: Integer) mutates self.instructions => {
+			assert not target.isRow()
+			if bytes > 0 {
+				self.emit(
+					"call void @llvm.memset.p0.i64({target.text()}, i8 0, i64 {bytes}, i1 false)"
+				)
+			}
+		}
+
+		function label = (self): Label mutates self.names => ".{self.fresh()}"
+
+		-- Opens the block of a label. A block that was open goes on into it.
+		function place = (self, label: Label) mutates self.instructions, self.isClosed => {
+			self.jump(label)
+			self.instructions += "{label}:\n"
+			self.isClosed = false
+		}
+
+		function jump = (self, label: Label) mutates self.instructions, self.isClosed =>
+			self.close("br label %{label}")
+
+		function branch = (
+			self
+			condition: Word
+			holds: Label
+			fails: Label
+		) mutates self.instructions, self.isClosed =>
+			self.close("br {condition.text()}, label %{holds}, label %{fails}")
+
+		-- Goes on when a condition holds. Otherwise jumps.
+		function goOnIf = (
+			self
+			condition: Word
+			otherwise: Label
+		) mutates self.instructions, self.isClosed, self.names => {
+			let next = self.label()
+			self.branch(condition, next, otherwise)
+			self.place(next)
+		}
+
+		-- Jumps to the label of a value, or to `otherwise`.
+		function switch = (
+			self
+			value: Word
+			cases: Array<Case>
+			otherwise: Label
+		) mutates self.instructions, self.isClosed => {
+			let machine = name(value.machine)
+			mutable text = "switch {value.text()}, label %{otherwise} ["
+			for { value as number, label } in cases {
+				text += " {machine} {number}, label %{label}"
+			}
+			self.close("{text} ]")
+		}
+
+		-- Writes the last instruction of a block.
+		function close = (self, instruction: String) mutates self.instructions, self.isClosed => {
+			self.emit(instruction)
+			self.isClosed = true
+		}
+
+		-- The end of a function that nothing reaches.
+		function ending = (self): String => if self.isClosed { "" } else { "\tunreachable\n" }
+	}
+
+	-- The text between the quotes of a constant or a name.
+	function escaped = (text: String): String => {
+		if isPlainText(text) {
+			return text
+		}
+		mutable result = ""
+		mutable plain: Array<UInt8> = []
+		for byte in text.toUtf8() {
+			if isPlain(byte) {
+				plain.push(byte)
+			} else {
+				result += "{String.fromUtf8Lossy(Bytes.from(plain))}\\{hexadecimal(byte, 2)}"
+				plain.clear()
+			}
+		}
+		result + String.fromUtf8Lossy(Bytes.from(plain))
+	}
+
+	-- A name of any characters, after the sign of its scope: `%"%0"`, `@"fa.fib"`.
+	function quoted = (scope: String, name: String): String => "{scope}\"{escaped(name)}\""
+
+	-- Values with their types, separated by commas.
+	function list = (values: Array<Word>): String => {
+		mutable text = ""
+		for value, index in values {
+			if index > 0 {
+				text += ", "
+			}
+			text += value.text()
+		}
+		text
+	}
+}

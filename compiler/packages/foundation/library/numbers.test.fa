@@ -1,0 +1,21 @@
+use { floatBits, hexadecimal } = folder
+
+test "the bits of a float follow the binary64 format" {
+	assert floatBits(0.0) == 0
+	assert floatBits(-0.0) == 0x8000000000000000
+	assert floatBits(1.0) == 0x3FF0000000000000
+	assert floatBits(-2.5) == 0xC004000000000000
+	assert floatBits(0.1) == 0x3FB999999999999A
+	assert floatBits(Float.maxValue) == 0x7FEFFFFFFFFFFFFF
+	assert floatBits(5e-324) == 1
+	assert floatBits(2.2250738585072014e-308) == 0x0010000000000000
+	assert floatBits(-Float.infinity) == 0xFFF0000000000000
+	assert floatBits(Float.nan) == 0x7FF8000000000000
+}
+
+test "a number in base 16 has the digits asked for" {
+	assert hexadecimal(0, 2) == "00"
+	assert hexadecimal(255, 2) == "FF"
+	assert hexadecimal(0x7FF8000000000000, 16) == "7FF8000000000000"
+	assert hexadecimal(4096, 1) == "1000"
+}

@@ -1,0 +1,382 @@
+use { Machine, name as machineName } = folder.llvm
+
+function giving = (
+	name: String
+	result: Machine
+	parameters: Array<Machine>
+): runtime.RuntimeFunction => runtime.RuntimeFunction {
+	name
+	result
+	parameters = copy parameters
+}
+
+function acting = (
+	name: String
+	parameters: Array<Machine>
+): runtime.RuntimeFunction => runtime.RuntimeFunction {
+	name
+	result = none
+	parameters = copy parameters
+}
+
+function stopping = (
+	name: String
+	parameters: Array<Machine>
+): runtime.RuntimeFunction => runtime.RuntimeFunction {
+	name
+	result = none
+	parameters = copy parameters
+	stops = true
+}
+
+-- The functions of `fa-native-runtime` that generated code calls. Their signatures repeat those of
+-- the Rust source: the two change together.
+export namespace = {
+	type RuntimeFunction = {
+		name: String
+		result: Machine?
+		parameters: Array<Machine>
+
+		-- Whether the function ends the program.
+		stops: Boolean = false
+
+		-- The declaration of the function in a module.
+		function declaration = (self): String => {
+			mutable text = "declare "
+			if self.result is not none {
+				text += "{extension(self.result)}{machineName(self.result)}"
+			} else {
+				text += "void"
+			}
+			text += " @{self.name}("
+			for machine, index in self.parameters {
+				if index > 0 {
+					text += ", "
+				}
+				text += machineName(machine)
+				if machine == Machine.i1 {
+					text += " zeroext"
+				}
+			}
+			text + (if self.stops { ") nounwind noreturn cold" } else { ") nounwind" })
+		}
+	}
+
+	-- The C interface extends a Boolean to a whole register, on both sides of a call.
+	function extension = (machine: Machine): String =>
+		if machine == Machine.i1 { "zeroext " } else { "" }
+
+	let arguments = acting("fa_arguments", [Machine.pointer])
+	let testIndex = giving("fa_test_index", Machine.i64, [])
+
+	let allocate = giving("fa_allocate", Machine.pointer, [Machine.i64])
+	let release = acting("fa_release", [Machine.pointer])
+
+	let recursiveTransfer = acting("fa_recursive_transfer", [
+		Machine.pointer
+		Machine.pointer
+		Machine.pointer
+	])
+	let recursiveRelease = acting("fa_recursive_release", [Machine.pointer, Machine.pointer])
+	let recursiveHash = giving("fa_recursive_hash", Machine.i64, [Machine.pointer, Machine.pointer])
+	let recursivePrint = acting("fa_recursive_print", [Machine.pointer, Machine.pointer])
+	let recursiveEqual = giving("fa_recursive_equal", Machine.i1, [
+		Machine.pointer
+		Machine.pointer
+		Machine.pointer
+	])
+
+	let allocateItems = giving("fa_allocate_items", Machine.pointer, [Machine.i64, Machine.i64])
+	let arrayOpen = giving("fa_array_open", Machine.pointer, [
+		Machine.pointer
+		Machine.i64
+		Machine.i64
+		Machine.i64
+	])
+	let arrayClose = acting("fa_array_close", [Machine.pointer, Machine.i64, Machine.i64])
+	let arraySwap = acting("fa_array_swap", [
+		Machine.pointer
+		Machine.i64
+		Machine.i64
+		Machine.i64
+	])
+	let arrayReverse = acting("fa_array_reverse", [Machine.pointer, Machine.i64])
+	let holdContents = acting("fa_hold_contents", [Machine.pointer])
+	let leaveContents = acting("fa_leave_contents", [Machine.pointer])
+	let runRounds = giving("fa_run_rounds", Machine.pointer, [Machine.pointer])
+
+	let arraySort = acting("fa_array_sort", [Machine.pointer, Machine.i64, Machine.pointer])
+
+	let openDestructor = giving("fa_open_destructor", Machine.i64, [Machine.pointer])
+	let closeDestructor = acting("fa_close_destructor", [Machine.i64])
+	let deferChild = acting("fa_defer_child", [Machine.pointer, Machine.pointer])
+	let addHole = acting("fa_add_hole", [Machine.pointer, Machine.pointer])
+	let removeHoles = acting("fa_remove_holes", [Machine.i64])
+	let isHole = giving("fa_is_hole", Machine.i1, [Machine.pointer, Machine.pointer])
+
+	let hashPair = giving("fa_hash_pair", Machine.i64, [Machine.i64, Machine.i64])
+	let hashKey = giving("fa_hash_key", Machine.i64, [Machine.pointer, Machine.pointer])
+	let hashText = giving("fa_hash_text", Machine.i64, [Machine.pointer])
+	let hashBig = giving("fa_hash_big", Machine.i64, [Machine.pointer])
+	let tableFind = giving("fa_table_find", Machine.i64, [
+		Machine.pointer
+		Machine.pointer
+		Machine.i64
+		Machine.pointer
+	])
+	let tablePush = giving("fa_table_push", Machine.pointer, [
+		Machine.pointer
+		Machine.i64
+		Machine.i64
+	])
+	let tableRemove = acting("fa_table_remove", [Machine.pointer, Machine.i64])
+	let tableCopy = acting("fa_table_copy", [Machine.pointer, Machine.pointer, Machine.i64])
+	let tableRelease = acting("fa_table_release", [Machine.pointer])
+
+	let growingExtend = acting("fa_growing_extend", [Machine.pointer, Machine.i64, Machine.i64])
+	let growingRelease = acting("fa_growing_release", [Machine.pointer])
+	let poolOpen = giving("fa_pool_open", Machine.i64, [Machine.pointer, Machine.i64])
+	let columnarExtend = acting("fa_columnar_extend", [
+		Machine.pointer
+		Machine.i64
+		Machine.i64
+		Machine.i64
+	])
+	let columnarOpen = giving("fa_columnar_open", Machine.i64, [
+		Machine.pointer
+		Machine.i64
+		Machine.i64
+	])
+	let columnarRelease = acting("fa_columnar_release", [Machine.pointer, Machine.i64])
+	let poolClose = acting("fa_pool_close", [Machine.pointer, Machine.i64])
+	let poolSize = giving("fa_pool_size", Machine.i64, [Machine.pointer])
+	let poolIsLive = giving("fa_pool_is_live", Machine.i1, [Machine.pointer, Machine.i64])
+	let poolDepartures = giving("fa_pool_departures", Machine.i64, [Machine.pointer, Machine.i64])
+	let poolSlotOf = giving("fa_pool_slot_of", Machine.i64, [
+		Machine.pointer
+		Machine.pointer
+		Machine.i64
+	])
+	let poolCopyHoles = acting("fa_pool_copy_holes", [Machine.pointer, Machine.pointer])
+	let poolRelease = acting("fa_pool_release", [Machine.pointer])
+	let poolEqual = giving("fa_pool_equal", Machine.i1, [
+		Machine.pointer
+		Machine.i64
+		Machine.pointer
+		Machine.i64
+		Machine.pointer
+	])
+
+	let encodeUtf8 = acting("fa_encode_utf8", [Machine.pointer, Machine.pointer])
+	let decodeUtf8 = giving("fa_decode_utf8", Machine.pointer, [Machine.pointer, Machine.pointer])
+	let decodeUtf8Lossy = giving("fa_decode_utf8_lossy", Machine.pointer, [Machine.pointer])
+
+	let environmentCreate = giving("fa_environment_create", Machine.pointer, [
+		Machine.i64
+		Machine.pointer
+	])
+	let environmentCopy = giving("fa_environment_copy", Machine.pointer, [Machine.pointer])
+	let environmentRelease = acting("fa_environment_release", [Machine.pointer])
+
+	let openTasks = acting("fa_open_tasks", [])
+	let runTasks = giving("fa_run_tasks", Machine.pointer, [])
+	let openBlockingCall = acting("fa_open_blocking_call", [])
+	let closeBlockingCall = acting("fa_close_blocking_call", [])
+
+	let taskStart = giving("fa_task_start", Machine.pointer, [
+		Machine.pointer
+		Machine.pointer
+		Machine.i1
+	])
+	let taskSend = giving("fa_task_send", Machine.pointer, [
+		Machine.pointer
+		Machine.pointer
+		Machine.i1
+		Machine.pointer
+		Machine.pointer
+	])
+	let workerOpen = acting("fa_worker_open", [
+		Machine.pointer
+		Machine.pointer
+		Machine.pointer
+		Machine.pointer
+	])
+	let workerClose = acting("fa_worker_close", [Machine.pointer])
+	let workerRead = giving("fa_worker_read", Machine.pointer, [Machine.pointer, Machine.i64])
+	let taskCopy = giving("fa_task_copy", Machine.pointer, [Machine.pointer])
+	let taskRelease = acting("fa_task_release", [Machine.pointer])
+	let taskCancel = acting("fa_task_cancel", [Machine.pointer])
+	let taskBegin = acting("fa_task_begin", [Machine.pointer])
+	let taskIsCancelled = giving("fa_task_is_cancelled", Machine.i1, [Machine.pointer])
+	let taskIsClosing = giving("fa_task_is_closing", Machine.i1, [])
+	let taskResult = giving("fa_task_result", Machine.pointer, [Machine.pointer])
+	let taskBlock = giving("fa_task_block", Machine.pointer, [Machine.pointer])
+	let runningTaskBlock = giving("fa_running_task_block", Machine.pointer, [])
+
+	let taskAwait = acting("fa_task_await", [Machine.pointer])
+	let taskReturn = acting("fa_task_return", [Machine.pointer])
+	let taskStatus = giving("fa_task_status", Machine.pointer, [])
+
+	-- The last argument of a function that can wait is the frame of its caller. The answer says
+	-- whether the caller has to suspend itself.
+	let taskWait = giving("fa_task_wait", Machine.i1, [Machine.pointer, Machine.pointer])
+	let taskFirst = giving("fa_task_first", Machine.i64, [
+		Machine.pointer
+		Machine.i1
+		Machine.pointer
+	])
+	let taskYield = giving("fa_task_yield", Machine.i1, [Machine.pointer])
+	let taskTicket = giving("fa_task_ticket", Machine.i64, [])
+	let taskPark = giving("fa_task_park", Machine.i1, [Machine.i64, Machine.pointer])
+	let taskWake = acting("fa_task_wake", [Machine.i64])
+	let taskTurn = giving("fa_task_turn", Machine.i1, [Machine.pointer])
+	let taskSleep = giving("fa_task_sleep", Machine.i1, [Machine.i64, Machine.pointer])
+	let taskDrain = giving("fa_task_drain", Machine.i1, [Machine.pointer])
+
+	-- The steps of a path stand side by side, with their number after their address.
+	let sourceOpen = acting("fa_source_open", [Machine.pointer])
+	let sourcePart = giving("fa_source_part", Machine.pointer, [
+		Machine.pointer
+		Machine.pointer
+		Machine.i64
+	])
+	-- The addresses of the sources stand side by side, with their number after their address.
+	let sourceAmong = giving("fa_source_among", Machine.pointer, [Machine.pointer, Machine.i64])
+	let sourceRead = acting("fa_source_read", [Machine.pointer, Machine.pointer, Machine.i64])
+	let sourceChange = acting("fa_source_change", [Machine.pointer, Machine.pointer, Machine.i64])
+	let sourceRelease = acting("fa_source_release", [Machine.pointer])
+
+	let observerCreate = giving("fa_observer_create", Machine.pointer, [])
+	let observerCopy = giving("fa_observer_copy", Machine.pointer, [Machine.pointer])
+	let observerRelease = acting("fa_observer_release", [Machine.pointer])
+	let observerWatch = acting("fa_observer_watch", [
+		Machine.pointer
+		Machine.pointer
+		Machine.pointer
+	])
+	let observerDerive = acting("fa_observer_derive", [
+		Machine.pointer
+		Machine.pointer
+		Machine.pointer
+	])
+	let observerRefresh = acting("fa_observer_refresh", [Machine.pointer])
+	let observerEnd = acting("fa_observer_end", [Machine.pointer])
+
+	let textCopy = giving("fa_text_copy", Machine.pointer, [Machine.pointer])
+	let textRelease = acting("fa_text_release", [Machine.pointer])
+	let textConcatenate = giving("fa_text_concatenate", Machine.pointer, [
+		Machine.pointer
+		Machine.pointer
+	])
+	let textAppend = acting("fa_text_append", [Machine.pointer, Machine.pointer])
+	-- The bytes of a string and a zero, which the caller releases.
+	let textToC = giving("fa_text_to_c", Machine.pointer, [Machine.pointer])
+	let textFromC = giving("fa_text_from_c", Machine.pointer, [Machine.pointer])
+	let textEqual = giving("fa_text_equal", Machine.i1, [Machine.pointer, Machine.pointer])
+	let textOrder = giving("fa_text_order", Machine.i32, [Machine.pointer, Machine.pointer])
+
+	let textPosition = giving("fa_text_position", Machine.i64, [
+		Machine.pointer
+		Machine.pointer
+		Machine.i1
+	])
+	let textStartsWith = giving("fa_text_starts_with", Machine.i1, [
+		Machine.pointer
+		Machine.pointer
+	])
+	let textEndsWith = giving("fa_text_ends_with", Machine.i1, [Machine.pointer, Machine.pointer])
+	let textSlice = giving("fa_text_slice", Machine.pointer, [
+		Machine.pointer
+		Machine.i64
+		Machine.i64
+	])
+	let textCodeUnitAt = giving("fa_text_code_unit_at", Machine.i32, [Machine.pointer, Machine.i64])
+	let textCodePointAt = giving("fa_text_code_point_at", Machine.pointer, [
+		Machine.pointer
+		Machine.i64
+	])
+	let textIsWellFormed = giving("fa_text_is_well_formed", Machine.i1, [Machine.pointer])
+	let textChangeCase = giving("fa_text_change_case", Machine.pointer, [
+		Machine.pointer
+		Machine.i1
+	])
+	let textTrim = giving("fa_text_trim", Machine.pointer, [
+		Machine.pointer
+		Machine.i1
+		Machine.i1
+	])
+	let textReplace = giving("fa_text_replace", Machine.pointer, [
+		Machine.pointer
+		Machine.pointer
+		Machine.pointer
+		Machine.i1
+	])
+	let textRepeat = giving("fa_text_repeat", Machine.pointer, [Machine.pointer, Machine.i64])
+	let textPad = giving("fa_text_pad", Machine.pointer, [
+		Machine.pointer
+		Machine.i64
+		Machine.pointer
+		Machine.i1
+	])
+
+	let textCodePoints = acting("fa_text_code_points", [Machine.pointer, Machine.pointer])
+	let textCharacters = acting("fa_text_characters", [Machine.pointer, Machine.pointer])
+	let textSplit = acting("fa_text_split", [Machine.pointer, Machine.pointer, Machine.pointer])
+	let textJoin = giving("fa_text_join", Machine.pointer, [Machine.pointer, Machine.pointer])
+
+	let bigCopy = giving("fa_big_copy", Machine.pointer, [Machine.pointer])
+	let bigRelease = acting("fa_big_release", [Machine.pointer])
+	let bigCompute = giving("fa_big_compute", Machine.pointer, [
+		Machine.i32
+		Machine.pointer
+		Machine.pointer
+	])
+	let bigOrder = giving("fa_big_order", Machine.i32, [Machine.pointer, Machine.pointer])
+	let bigFromInteger = giving("fa_big_from_integer", Machine.pointer, [Machine.pointer])
+	let bigToInteger = acting("fa_big_to_integer", [Machine.pointer, Machine.pointer])
+	let bigToFloat = giving("fa_big_to_float", Machine.double, [Machine.pointer])
+	let parseInteger = giving("fa_parse_integer", Machine.pointer, [Machine.pointer])
+	let printBig = acting("fa_print_big", [Machine.pointer])
+
+	let printLiteral = acting("fa_print_literal", [Machine.pointer, Machine.i64])
+	let printText = acting("fa_print_text", [Machine.pointer])
+	let printQuotedText = acting("fa_print_quoted_text", [Machine.pointer])
+	let printInteger = acting("fa_print_integer", [Machine.i64])
+	let printWideInteger = acting("fa_print_wide_integer", [Machine.pointer])
+	let printFields = acting("fa_print_fields", [Machine.pointer, Machine.pointer, Machine.i64])
+	let printFloat = acting("fa_print_float", [Machine.double])
+	let printSingle = acting("fa_print_single", [Machine.double])
+	let printPercentage = acting("fa_print_percentage", [Machine.double])
+	let printedText = giving("fa_printed_text", Machine.pointer, [])
+	let flush = acting("fa_flush", [])
+	let writeLine = acting("fa_write_line", [Machine.i1])
+
+	let power = acting("fa_power", [Machine.pointer, Machine.pointer, Machine.pointer])
+	let powerModulo = acting("fa_power_modulo", [
+		Machine.pointer
+		Machine.pointer
+		Machine.pointer
+		Machine.pointer
+	])
+
+	let floatFloorDivide = giving("fa_float_floor_divide", Machine.double, [
+		Machine.double
+		Machine.double
+	])
+	let floatFloorRemainder = giving("fa_float_floor_remainder", Machine.double, [
+		Machine.double
+		Machine.double
+	])
+	let floatPower = giving("fa_float_power", Machine.double, [Machine.double, Machine.double])
+	let parseFloat = giving("fa_parse_float", Machine.i1, [Machine.pointer, Machine.pointer])
+
+	let stop = stopping("fa_stop", [Machine.pointer, Machine.pointer])
+	let assertionFailed = stopping("fa_assertion_failed", [Machine.pointer, Machine.i1])
+	let stopOverflow = stopping("fa_stop_overflow", [
+		Machine.i32
+		Machine.pointer
+		Machine.pointer
+		Machine.pointer
+		Machine.pointer
+	])
+}

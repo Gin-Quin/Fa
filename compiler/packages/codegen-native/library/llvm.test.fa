@@ -1,0 +1,19 @@
+use { Code, quoted } = folder.llvm
+
+test "nothing is written after the end of a block" {
+	mutable code = Code {}
+	let end = code.label()
+	code.jump(end)
+	code.emit("ret void")
+	code.jump(end)
+	assert code.instructions == "\tbr label %.1\n"
+	assert code.ending() == ""
+	code.place(end)
+	assert code.instructions == "\tbr label %.1\n.1:\n"
+	assert code.ending() == "\tunreachable\n"
+}
+
+test "a name can hold any character" {
+	assert quoted("%", "%0") == "%\"%0\""
+	assert quoted("@", "a\"b\\é") == "@\"a\\22b\\5C\\C3\\A9\""
+}

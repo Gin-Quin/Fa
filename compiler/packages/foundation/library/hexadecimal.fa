@@ -1,0 +1,14 @@
+static digits = "0123456789ABCDEF"
+
+-- A number in base 16, with zeros before it up to this number of digits.
+export function = (value: UInt64, length: Integer): String => {
+	mutable text = ""
+	mutable rest = value
+	while rest > 0 or text.length < length {
+		let digit = Integer(rest.bitAnd(15)) catch _ => 0
+		assert 0 <= digit < 16
+		text = digits[digit] + text
+		rest = rest.shiftRight(4)
+	}
+	text
+}

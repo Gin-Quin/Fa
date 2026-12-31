@@ -1,0 +1,42 @@
+static fractions: Float = 4503599627370496.0 -- 2^52, what the fraction of a number counts
+
+function whole = (value: Float): UInt64 => {
+	let integer = Integer.truncate(value) catch _ => 0
+	assert integer >= 0
+	integer
+}
+
+-- The bits of a positive finite number.
+function positive = (value: Float): UInt64 => {
+	mutable significand = value
+	mutable exponent = 0
+	while significand >= 2.0 {
+		significand /= 2.0
+		exponent += 1
+	}
+	while significand < 1.0 and exponent > -1022 {
+		significand *= 2.0
+		exponent -= 1
+	}
+	if significand < 1.0 {
+		return whole(significand * fractions)
+	}
+	let biased = exponent + 1023
+	assert 0 < biased < 2047
+	UInt64(biased).shiftLeft(52).bitOr(whole((significand - 1.0) * fractions))
+}
+
+-- The bits of a `Float` in the binary64 format. Every `NaN` has the same ones.
+export function = (value: Float): UInt64 => {
+	if value != value {
+		return 0x7FF8000000000000
+	}
+	let isNegative = value < 0.0 or value == 0.0 and 1.0 / value < 0.0
+	let magnitude = if isNegative { -value } else { value }
+	let bits: UInt64 = if magnitude == Float.infinity {
+		0x7FF0000000000000
+	} else {
+		positive(magnitude)
+	}
+	if isNegative { bits.bitOr(0x8000000000000000) } else { bits }
+}

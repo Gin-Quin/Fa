@@ -1,0 +1,1497 @@
+-- The facts at one point of a body (design/checker.md, section 6): bounds between values,
+-- which never change. A place names a value plus a constant, so a copy and an exact offset
+-- state nothing and a write forgets nothing. The interval of each value is kept tight as the
+-- bounds are learned. A bound between two values is stored as stated, and a question searches
+-- the chains.
+use { LocalId, maximumDepth } = root.checked.core
+use { Interval } = root.intervals
+use { References } = root.references.core
+use { at, small } = deps.foundation
+use { AtomicInteger } = std.concurrency
+
+use { Condition, Facts, Origin, Side } = facts
+
+type ValueId = Integer
+
+function boolean = (): Interval => Interval { minimum = 0, maximum = 1 }
+
+type Place = {
+	-- A finite set of alternatives. A join can keep holes between positions.
+	positions: Boolean
+	-- The range of its type: what a loop leaves of an end that it drops.
+	range: Interval
+	origin: Origin
+}
+
+type Entry<Item> = { key: Integer, value: Item }
+
+-- A table in the order of its keys. The paths of a body copy it often and change it little.
+-- The number of a value grows along a path, so a new entry goes near the end.
+type Table<Item> = {
+	entries: Array<Entry<Item>> = []
+
+	-- The first entry whose key is not smaller.
+	function place = (self, key: Integer): (Integer where self >= 0) => {
+		mutable low: Integer where self >= 0 = 0
+		mutable high: Integer where self >= 0 = self.entries.length
+		while low < high {
+			let middle = (low + high) // 2
+			if at(self.entries, middle).key < key {
+				low = middle + 1
+			} else {
+				high = middle
+			}
+		}
+		low
+	}
+
+	function get = (self, key: Integer): Item? => {
+		let entry = self.entries.get(self.place(key))
+		if entry is not none and entry.key == key { entry.value } else { none }
+	}
+
+	function contains = (self, key: Integer): Boolean => {
+		use entry = self.entries.get(self.place(key))
+		entry is not none and entry.key == key
+	}
+
+	function set = (self, key: Integer, value: Item) mutates self => {
+		let place = self.place(key)
+		if place >= self.entries.length {
+			self.entries.push({ key, value })
+		} else if self.entries[place].key == key {
+			self.entries[place].value = value
+		} else {
+			self.entries.insert(place, { key, value })
+		}
+	}
+}
+
+-- The stated bounds, ordered by the value that a search starts from: the pair `(a, b)` holds the
+-- tightest `k` stated for `a − b <= k`, or for `b − a <= k` in the index that reads backward.
+type Edges = Table<BigInt>
+
+static valuesOfPair = 4294967296
+
+function pairKey = (source: ValueId, target: ValueId): Integer => source * valuesOfPair + target
+
+function edgesFrom = (edges: Edges, source: ValueId): Array<Entry<BigInt>> => {
+	mutable found: Array<Entry<BigInt>> = []
+	mutable place = edges.place(pairKey(source, 0))
+	let end = pairKey(source + 1, 0)
+	while place < edges.entries.length and edges.entries[place].key < end {
+		use entry = edges.entries[place]
+		found.push({ key = entry.key %% valuesOfPair, value = entry.value })
+		place += 1
+	}
+	found
+}
+
+-- The shortest chain from `source` to each value that its chains reach, itself included.
+-- A bound can be negative, so a value is visited again when a shorter chain reaches it.
+-- This ends because no chain of stated bounds comes back to its start below zero: `learn`
+-- refuses the bound that would close one, and a join or the start of a loop states only
+-- bounds that hold on a path.
+function chains = (edges: Edges, source: ValueId): Table<BigInt> => {
+	mutable shortest: Table<BigInt> = { entries = [{ key = source, value = 0 }] }
+	mutable pending: Array<Entry<BigInt>> = [{ key = source, value = 0 }]
+	mutable next = 0
+	while next < pending.length {
+		let current = pending[next]
+		next += 1
+		-- A shorter chain that was found since has its own visit.
+		if shortest.get(current.key) == current.value {
+			for edge in edgesFrom(edges, current.key) {
+				let candidate = current.value + edge.value
+				let known = shortest.get(edge.key)
+				if known is none or candidate < known {
+					shortest.set(edge.key, candidate)
+					pending.push({ key = edge.key, value = candidate })
+				}
+			}
+		}
+	}
+	shortest
+}
+
+-- A remembered test (design/checker.md, section 5.9): a Boolean value that is 1 exactly when
+-- its condition holds. Both are about values, so this never becomes false.
+type Test = {
+	value: ValueId
+	-- The condition as remembered tests compare it.
+	key: String
+	-- The size of the condition plus the weights of the tests whose values it reads: following
+	-- the test walks at most this many levels, and copies the facts at each one. The facts
+	-- remember no test heavier than `maximumDepth`, the limit that a call of a predicate
+	-- counts its condition in.
+	weight: Integer
+	-- The copies of the facts share the condition through this function.
+	condition: () => Condition
+}
+
+-- The numbers that a value of an enumeration can have, shared by the copies of the facts.
+type Members = { origin: Origin, numbers: () => Array<BigInt> }
+
+type Key = { text: String = "", weight: Integer = 0 }
+
+type Pair = { left: LocalId, right: LocalId }
+
+type Difference = { pair: Pair, maximum: BigInt, linked: Boolean }
+
+function anyBetween = (tests: Array<Condition>, start: Integer, end: Integer): Condition => {
+	if start >= end {
+		return Condition.holds(Side.within(Interval.exact(0)))
+	}
+	if end - start == 1 {
+		return copy at(tests, start)
+	}
+	let middle = start + (end - start) // 2
+	Condition.Or { left = anyBetween(tests, start, middle), right = anyBetween(tests, middle, end) }
+}
+
+-- The intervals of the values that both paths know, each wide enough for both.
+function sharedIntervals = (first: Table<Interval>, second: Table<Interval>): Table<Interval> => {
+	mutable shared: Array<Entry<Interval>> = []
+	mutable place = 0
+	for entry in first.entries {
+		while place < second.entries.length and second.entries[place].key < entry.key {
+			place += 1
+		}
+		if place < second.entries.length and second.entries[place].key == entry.key {
+			shared.push({ key = entry.key, value = entry.value.hull(second.entries[place].value) })
+		}
+	}
+	{ entries = shared }
+}
+
+function joinPaths = (first: Facts, second: Facts): Facts => {
+	mutable joined = Facts {
+		next = first.next
+		reached = first.reached
+		references = first.references.join(second.references)
+		freshLocals = first.freshLocals.filter((local) => second.isFresh(local))
+		-- Shared values survive even if neither path still names them.
+		intervals = sharedIntervals(first.intervals, second.intervals)
+	}
+	-- A test remembered before the split has a value that both paths know, and a test is
+	-- remembered with a new value.
+	for remembered in first.tests {
+		if joined.hasValue(remembered.value) {
+			joined.tests.push(remembered)
+		}
+	}
+	joinMembers(joined, first, second)
+	let rewritten = joinPlaces(joined, first, second)
+	joinBounds(joined, first, second)
+	if rewritten.length > 0 {
+		joinRewritten(joined, first, second, rewritten)
+	}
+	joined
+}
+
+-- Enumeration values can be arbitrarily far apart. Consult only
+-- actual members between the ends, never every integer in the hull.
+function joinMembers = (joined: Facts, first: Facts, second: Facts) mutates joined => {
+	for members in first.memberValues {
+		joined.memberValues.push(members)
+	}
+	for members in first.memberValues {
+		let origin = members.origin
+		if joined.hasValue(origin.value) {
+			let interval = joined.intervalOf(origin)
+			let side = Side { interval, origin }
+			for number in members.numbers() {
+				if interval.minimum < number < interval.maximum
+					and first.excludes(origin, number)
+					and second.excludes(origin, number) {
+					joined.keep(side.atPosition(number), 0)
+				}
+			}
+		}
+	}
+}
+
+-- Names the value of each place that both paths know, and gives the places that need a new one.
+function joinPlaces = (
+	joined: Facts
+	first: Facts
+	second: Facts
+): Array<LocalId> mutates joined => {
+	mutable rewritten: Array<LocalId> = []
+	for place in first.commonPlaces(second) {
+		let one = first.knownPlace(place)
+		let other = second.knownPlace(place)
+		mutable origin = one.origin
+		if one.origin != other.origin {
+			rewritten.push(place)
+			origin = joined.newOrigin(
+				first.intervalOf(one.origin).hull(second.intervalOf(other.origin))
+			)
+		}
+		joined.name(place, { ...one, origin })
+		if one.positions {
+			let side = Side { interval = joined.intervalOf(origin), origin }
+			-- The hull can include a position neither way allows, for example
+			-- the middle of three alternatives after testing the two ends.
+			mutable position = side.interval.minimum + 1
+			while position < side.interval.maximum {
+				if first.excludes(one.origin, position)
+					and second.excludes(other.origin, position) {
+					joined.keep(side.atPosition(position), 0)
+				}
+				position += 1
+			}
+		}
+	}
+	rewritten
+}
+
+-- Every retained bound holds on both paths, so the hulls are already tight.
+function joinBounds = (joined: Facts, first: Facts, second: Facts) mutates joined => {
+	for entry in first.forward.entries {
+		joinBound(joined, first, second, entry.key)
+	}
+	for entry in second.forward.entries {
+		if not first.forward.contains(entry.key) {
+			joinBound(joined, first, second, entry.key)
+		}
+	}
+}
+
+function joinBound = (joined: Facts, first: Facts, second: Facts, pair: Integer) mutates joined => {
+	let left = pair // valuesOfPair
+	let right = pair %% valuesOfPair
+	if not joined.hasValue(left) or not joined.hasValue(right) {
+		return
+	}
+	let one = first.forward.get(pair)
+	if one is not none and one == second.forward.get(pair) {
+		joined.store(left, right, one)
+	} else {
+		joined.store(
+			left
+			right
+			larger(first.betweenValues(left, right), second.betweenValues(left, right))
+		)
+	}
+}
+
+function larger = (first: BigInt, second: BigInt): BigInt =>
+	if second > first { second } else { first }
+
+function joinRewritten = (
+	joined: Facts
+	first: Facts
+	second: Facts
+	rewritten: Array<LocalId>
+) mutates joined => {
+	let firstNames = first.names()
+	let secondNames = second.names()
+	for place in rewritten {
+		-- The two values that the place named come first, where both paths know them: on
+		-- its own path the place is that value, and a chain through it gives most of what
+		-- the place knew.
+		let one = first.knownPlace(place).origin
+		let other = second.knownPlace(place).origin
+		joinNamed(joined, place, one, second, other)
+		joinNamed(joined, place, other, first, one)
+		-- Then each other place that a chain links on one path at least, for what the
+		-- joined facts do not prove yet.
+		mutable linked: Set<LocalId> = []
+		addLinked(linked, joined, first, one.value, firstNames)
+		addLinked(linked, joined, second, other.value, secondNames)
+		let places = linked.values().toArray().sort((left, right) => left - right)
+		let known = joined.differences(place, places)
+		let ones = first.differences(place, places)
+		let others = second.differences(place, places)
+		for bound, index in ones {
+			use opposite = at(others, index)
+			let maximum = larger(bound.maximum, opposite.maximum)
+			if (bound.linked or opposite.linked) and maximum < at(known, index).maximum {
+				joined.relate(
+					joined.knownPlace(bound.pair.left).origin
+					joined.knownPlace(bound.pair.right).origin
+					maximum
+				)
+			}
+		}
+	}
+}
+
+-- Binds the new value of a place to the value that it named on one path. The other path gives
+-- the distance between that value and what the place names there.
+function joinNamed = (
+	joined: Facts
+	place: LocalId
+	old: Origin
+	path: Facts
+	named: Origin
+) mutates joined => {
+	if joined.hasValue(old.value) {
+		let new = joined.knownPlace(place).origin
+		joined.relate(new, old, larger(path.between(named, old), 0))
+		joined.relate(old, new, larger(path.between(old, named), 0))
+	}
+}
+
+-- The places whose values a chain links to a value, in either direction.
+function addLinked = (
+	linked: Set<LocalId>
+	joined: Facts
+	path: Facts
+	value: ValueId
+	names: Map<ValueId, Array<LocalId>>
+) mutates linked => {
+	for edges in [chains(path.forward, value), chains(path.backward, value)] {
+		for entry in edges.entries {
+			use places = names.get(entry.key)
+			if places is not none {
+				for place in places {
+					if joined.place(place) is not none {
+						linked.add(place)
+					}
+				}
+			}
+		}
+	}
+}
+
+function comparePairs = (first: Pair, second: Pair): Integer =>
+	if first.left == second.left {
+		first.right - second.right
+	} else {
+		first.left - second.left
+	}
+
+export namespace = {
+	-- A value plus a constant: what a place names, and what an expression computed exactly is.
+	-- It stays true when the place is written, because a value never changes.
+	type Origin = {
+		value: ValueId
+		offset: BigInt
+
+		-- In a signature, `value` is the index among parameters with a side.
+		function parameterAt = (value: Integer): Self => Self { value, offset = 0n }
+
+		function plus = (self, constant: BigInt): Self => Self {
+			value = self.value
+			offset = self.offset + constant
+		}
+	}
+
+	-- One side of a bound: a value plus a constant, when the expression is one, and the interval
+	-- read with it. The interval stands alone when the facts no longer know the value: a join
+	-- drops a value that only one of its paths knew.
+	type Side = {
+		interval: Interval
+		origin: Origin?
+
+		-- A side that is no value of the facts: a literal, the result of an operation.
+		function within = (interval: Interval): Self => Self { interval, origin = none }
+
+		-- The side of the argument in place of the parameter that this side names, plus the
+		-- constant that this side adds to it.
+		function substitute = (self, inputs: Array<Side>): Self => {
+			let parameter = self.origin
+			if parameter is none {
+				return self
+			}
+			-- A default can compute a new value locally. Only the interval
+			-- of such a result outlives the invocation that computed it.
+			inputs.get(parameter.value)?.plus(parameter.offset) ?? Self.within(self.interval)
+		}
+
+		-- The side with a constant added to it.
+		function plus = (self, constant: BigInt): Self => Self {
+			interval = self.interval.plus(constant)
+			origin = self.origin?.plus(constant)
+		}
+
+		-- The value is exactly this position.
+		function atPosition = (self, position: BigInt): Condition =>
+			Condition.equal(self, Self.within(Interval.exact(position)))
+	}
+
+	-- `left − right <= maximum`.
+	type Bound = {
+		left: Side
+		right: Side
+		maximum: BigInt
+
+		-- `not (left − right <= maximum)` is `right − left <= −maximum − 1`.
+		function negation = (self): Self => Self {
+			left = self.right
+			right = self.left
+			maximum = -self.maximum - 1
+		}
+	}
+
+	-- What a Boolean expression says when it is true.
+	type Condition = Union {
+		Bound = { bound: Bound }
+		Not = { condition: Condition }
+		And = { left: Condition, right: Condition }
+		Or = { left: Condition, right: Condition }
+		-- The test covers every remaining value at these positions. A
+		-- negative answer excludes them. A positive one retains the test.
+		Covers = { test: Condition, positions: Condition }
+
+		-- `left − right <= maximum`.
+		function atMost = (left: Side, right: Side, maximum: BigInt): Self => Self.Bound {
+			bound = { left, right, maximum }
+		}
+
+		-- A Boolean is true: it is 1. This says nothing of the result of a call, which is no value
+		-- of the facts, and never holds for the literal `false`.
+		function holds = (boolean: Side): Self =>
+			Self.atMost(Side.within(Interval.exact(0)), boolean, -1)
+
+		-- `left == right`: two bounds.
+		function equal = (left: Side, right: Side): Self => Self.And {
+			left = Self.atMost(left, right, 0)
+			right = Self.atMost(right, left, 0)
+		}
+
+		-- A balanced test of alternative positions keeps the recursion
+		-- depth logarithmic in the number of members of a union.
+		function any = (tests: Array<Condition>): Self => anyBetween(tests, 0, tests.length)
+
+		function covers = (self, positions: Array<Condition>): Self => {
+			if positions.length == 0 {
+				return copy self
+			}
+			let covered = Self.any(positions)
+			if self == covered {
+				return covered
+			}
+			Self.Covers { test = copy self, positions = covered }
+		}
+
+		-- How many tests and combinations the condition holds, those of the predicates that it
+		-- calls included: never less than the depth that the facts walk.
+		function size = (self): Integer => when self is {
+			Self.Bound => 1
+			Self.Not as { condition } => 1 + condition.size()
+			Self.And as { left, right } => 1 + left.size() + right.size()
+			Self.Or as { left, right } => 1 + left.size() + right.size()
+			Self.Covers as { test as covering, positions } => 1 + covering.size() + positions.size()
+		}
+
+		-- A condition of a signature, with the sides of the arguments in place of its parameters.
+		-- A signature declares its parameters before anything else, so the value of its integer
+		-- or Boolean parameter number `n` is the value `n` of its facts: `inputs` follows that
+		-- order.
+		function substitute = (self, inputs: Array<Side>): Self => when self is {
+			Self.Bound as { bound } =>
+				Self.atMost(
+					bound.left.substitute(inputs)
+					bound.right.substitute(inputs)
+					bound.maximum
+				)
+			Self.Not as { condition } => Self.Not { condition = condition.substitute(inputs) }
+			Self.And as { left, right } => Self.And {
+				left = left.substitute(inputs)
+				right = right.substitute(inputs)
+			}
+			Self.Or as { left, right } => Self.Or {
+				left = left.substitute(inputs)
+				right = right.substitute(inputs)
+			}
+			Self.Covers as { test as covering, positions } => Self.Covers {
+				test = covering.substitute(inputs)
+				positions = positions.substitute(inputs)
+			}
+		}
+	}
+
+	-- Whether a bound or a condition holds.
+	type Proof = Enum { always, never, unknown }
+
+	type Outcomes = { whenTrue: Facts, whenFalse: Facts }
+
+	type Facts = {
+		references: References = {}
+		-- The number of the next value. Every path of a body draws from the same sequence, so two
+		-- paths that meet never give one number to two values.
+		next: AtomicInteger
+		places: Array<Place?> = []
+		intervals: Table<Interval> = {}
+		forward: Edges = {}
+		backward: Edges = {}
+		-- The remembered tests, in the order of their values.
+		tests: Array<Test> = []
+		-- Finite sets of pinned values for which a join can preserve holes.
+		memberValues: Array<Members> = []
+		-- The locals whose tasks nothing can have cancelled.
+		freshLocals: Set<LocalId> = []
+		reached: Boolean = true
+
+		function new = (): Self => Self { next = AtomicInteger { value = 0 } }
+
+		function hasValue = (self, value: ValueId): Boolean => self.intervals.contains(value)
+
+		function intervalValue = (self, value: ValueId): Interval => {
+			let interval = self.intervals.get(value)
+			assert interval is not none
+			interval
+		}
+
+		function setInterval = (
+			self
+			value: ValueId
+			interval: Interval
+		) mutates self.intervals => {
+			if self.intervals.get(value) != interval {
+				self.intervals.set(value, interval)
+			}
+		}
+
+		-- What a closure can know. Its body has its own places, but a value
+		-- never changes, so all that is known of the values around it holds.
+		function enclosed = (self): Self => {
+			if not self.reached {
+				return Self { next = self.next }
+			}
+			Self {
+				next = self.next
+				intervals = copy self.intervals
+				forward = copy self.forward
+				backward = copy self.backward
+				tests = copy self.tests
+				memberValues = copy self.memberValues
+				freshLocals = copy self.freshLocals
+			}
+		}
+
+		-- Give a capture the value that it had when the closure was created.
+		function adopt = (
+			self
+			capture: LocalId
+			outer: Self
+			source: LocalId
+		) mutates self.places => {
+			let place = outer.place(source)
+			if place is not none and self.hasValue(place.origin.value) {
+				self.name(capture, place)
+			}
+		}
+
+		function isFresh = (self, local: LocalId): Boolean => self.freshLocals.includes(local)
+
+		function setFresh = (self, local: LocalId, isFresh: Boolean) mutates self.freshLocals => {
+			if isFresh {
+				self.freshLocals.add(local)
+			} else {
+				self.freshLocals.delete(local)
+			}
+		}
+
+		function isReached = (self): Boolean => self.reached
+
+		function neverReached = (self) mutates self.reached => {
+			self.reached = false
+		}
+
+		function newOrigin = (self, interval: Interval): Origin mutates self.intervals => {
+			let value = self.next.increment() - 1
+			self.setInterval(value, interval)
+			Origin { value, offset = 0 }
+		}
+
+		-- A new value known by its interval: the value of a call that guarantees something of it.
+		function newValue = (self, interval: Interval): Side mutates self.intervals => Side {
+			interval
+			origin = self.newOrigin(interval)
+		}
+
+		-- A payload first read in a short-circuited operand belongs to its
+		-- source even on the path that skipped the read. Keep its original
+		-- interval there. A later test can then constrain the same value.
+		function includePayload = (self, source: Origin, payload: Side) mutates self.intervals => {
+			let origin = payload.origin
+			if self.hasValue(source.value)
+				and origin is not none
+				and not self.hasValue(origin.value) {
+				assert origin.offset == 0
+				self.setInterval(origin.value, payload.interval)
+			}
+		}
+
+		-- The Boolean value that is 1 exactly when the condition holds: the one remembered for an
+		-- equal condition, or a new value in `0..=1`. A condition that is not remembered gives a
+		-- side without value.
+		function remembered = (
+			self
+			condition: Condition
+		): Side mutates self.intervals, self.tests => {
+			let value = self.remember(condition)
+			if value is none {
+				return Side.within(boolean())
+			}
+			Side { interval = self.intervalValue(value), origin = Origin { value, offset = 0 } }
+		}
+
+		function remember = (
+			self
+			condition: Condition
+		): ValueId? mutates self.intervals, self.tests => {
+			let key = self.key(condition)
+			if key is none {
+				return none
+			}
+			let known = self.testWithKey(key.text)
+			if known is not none {
+				return known
+			}
+			let value = self.newOrigin(boolean()).value
+			let kept = copy condition
+			self.tests.push({
+				value
+				key = key.text
+				weight = key.weight
+				condition = () => copy kept
+			})
+			value
+		}
+
+		function testWithKey = (self, key: String): ValueId? => {
+			for remembered in self.tests {
+				if remembered.key == key {
+					return remembered.value
+				}
+			}
+			none
+		}
+
+		function testOfValue = (self, value: ValueId): Test? => {
+			mutable low = 0
+			mutable high = self.tests.length
+			while low < high {
+				let middle = (low + high) // 2
+				let found = at(self.tests, middle).value
+				if found == value {
+					return at(self.tests, middle)
+				}
+				if found < value {
+					low = middle + 1
+				} else {
+					high = middle
+				}
+			}
+			none
+		}
+
+		-- The condition as remembered tests compare it, with its weight. Two conditions are equal
+		-- when they have the same shape and, side by side, the same value plus the same constant,
+		-- or the same literal. `none` for a side that is neither, the result of an operation or of
+		-- a call, and once the weight passes `maximumDepth`.
+		function key = (self, condition: Condition): Key? => {
+			mutable key: Key = {}
+			self.writeKey(condition, key)
+			if key.weight > maximumDepth { none } else { key }
+		}
+
+		function writeKey = (self, condition: Condition, key: Key) mutates key => {
+			key.weight += 1
+			if key.weight > maximumDepth {
+				return
+			}
+			when condition is {
+				Condition.Bound as { bound } => {
+					self.writeTerm(bound.left, key)
+					key.text += "-"
+					self.writeTerm(bound.right, key)
+					key.text += "<{bound.maximum}"
+				}
+				Condition.Not as { condition } => {
+					key.text += "!"
+					self.writeKey(condition, key)
+				}
+				Condition.And as { left, right } => self.writeKeys("&", left, right, key)
+				Condition.Or as { left, right } => self.writeKeys("|", left, right, key)
+				Condition.Covers as { test as covering, positions } =>
+					self.writeKeys("*", covering, positions, key)
+			}
+		}
+
+		function writeKeys = (
+			self
+			operator: String
+			left: Condition
+			right: Condition
+			key: Key
+		) mutates key => {
+			key.text += operator
+			self.writeKey(left, key)
+			self.writeKey(right, key)
+		}
+
+		-- A side of a key: the interval of a value is left out.
+		function writeTerm = (self, side: Side, key: Key) mutates key => {
+			let { interval, origin } = self.resolve(side)
+			if origin is not none {
+				key.weight += self.testOfValue(origin.value)?.weight ?? 0
+				key.text += "v{origin.value}+{origin.offset}"
+			} else if interval.minimum == interval.maximum {
+				key.text += "{interval.minimum}"
+			} else {
+				key.weight = maximumDepth + 1
+			}
+		}
+
+		function originOf = (self, side: Side): Origin mutates self.intervals =>
+			self.resolve(side).origin ?? self.newOrigin(side.interval)
+
+		-- A field can be read for the first time on one side of a short circuit.
+		function includeField = (
+			self
+			place: LocalId
+			initial: Side
+			positions: Boolean
+		) mutates self.places, self.intervals => {
+			let origin = initial.origin
+			if self.place(place) is none and origin is not none {
+				if not self.hasValue(origin.value) {
+					self.setInterval(origin.value, initial.interval)
+				}
+				self.declare(place, initial.interval, initial, positions)
+			}
+		}
+
+		-- A module value read for the first time on one side of a short circuit has any value of
+		-- its range on the other side.
+		function includeModule = (
+			self
+			place: LocalId
+			read: Self
+		) mutates self.places, self.intervals => {
+			let named = read.place(place)
+			if named is none or self.place(place) is not none {
+				return
+			}
+			let { value, offset } = named.origin
+			if offset == 0 and not self.hasValue(value) {
+				self.setInterval(value, named.range)
+				self.name(place, named)
+			} else {
+				self.declare(place, named.range, Side.within(named.range), named.positions)
+			}
+		}
+
+		function declare = (
+			self
+			place: LocalId
+			range: Interval
+			initial: Side
+			positions: Boolean
+		) mutates self.places, self.intervals => {
+			let origin = self.originOf(initial)
+			self.name(place, { range, origin, positions })
+		}
+
+		function name = (self, place: LocalId, named: Place) mutates self.places => {
+			while self.places.length <= place {
+				self.places.push(none)
+			}
+			self.places[place] = named
+		}
+
+		function place = (self, place: LocalId): Place? => self.places.get(place) ?? none
+
+		function knownPlace = (self, place: LocalId): Place => {
+			let named = self.place(place)
+			assert named is not none
+			named
+		}
+
+		function intervalOf = (self, origin: Origin): Interval =>
+			self.intervalValue(origin.value).plus(origin.offset)
+
+		function read = (self, place: LocalId): Side? => {
+			let origin = self.place(place)?.origin
+			if origin is none {
+				return none
+			}
+			Side { interval = self.intervalOf(origin), origin }
+		}
+
+		-- A write: the place names the value of the side, or a new value with its interval.
+		-- Nothing is forgotten of the value it named.
+		function assign = (
+			self
+			place: LocalId
+			side: Side
+		) mutates self.places, self.intervals => {
+			let current = self.place(place)
+			if current is not none {
+				self.name(place, { ...current, origin = self.originOf(side) })
+			}
+		}
+
+		-- The side with the interval that the facts give it now, or its interval alone when they no
+		-- longer know its value.
+		function resolve = (self, side: Side): Side => {
+			let origin = side.origin
+			let known = if origin is none { none } else { self.intervals.get(origin.value) }
+			if origin is none or known is none {
+				return Side.within(side.interval)
+			}
+			Side { interval = known.plus(origin.offset), origin }
+		}
+
+		-- Express an output of a default argument in terms of values already
+		-- bound by the caller. Only an exact difference survives this boundary.
+		function relativeTo = (self, side: Side, inputs: Array<Side>): Side => {
+			let output = self.resolve(side)
+			let target = output.origin
+			if target is none {
+				return output
+			}
+			for input, index in inputs {
+				let source = self.resolve(input).origin
+				if source is not none {
+					let delta = self.between(target, source)
+					if delta == -self.between(source, target) {
+						return {
+							interval = output.interval
+							origin = Origin.parameterAt(index).plus(delta)
+						}
+					}
+				}
+			}
+			Side.within(output.interval)
+		}
+
+		-- Chains through zero are already accounted for by the intervals.
+		function difference = (self, left: ValueId, right: ValueId, chain: BigInt?): BigInt => {
+			let throughZero = self.intervalValue(left).maximum - self.intervalValue(right).minimum
+			if chain is not none and chain < throughZero { chain } else { throughZero }
+		}
+
+		function betweenValues = (self, left: ValueId, right: ValueId): BigInt =>
+			self.difference(left, right, chains(self.forward, left).get(right))
+
+		function between = (self, left: Origin, right: Origin): BigInt =>
+			self.betweenValues(left.value, right.value) + left.offset - right.offset
+
+		function tightest = (self, left: Side, right: Side): BigInt => {
+			let first = left.origin
+			let second = right.origin
+			if first is not none and second is not none {
+				return self.between(first, second)
+			}
+			left.interval.maximum - right.interval.minimum
+		}
+
+		function prove = (self, bound: Bound): Proof => {
+			let left = self.resolve(bound.left)
+			let right = self.resolve(bound.right)
+			if self.tightest(left, right) <= bound.maximum {
+				Proof.always
+			} else if -self.tightest(right, left) > bound.maximum {
+				Proof.never
+			} else {
+				Proof.unknown
+			}
+		}
+
+		-- Store only information not already given by the intervals.
+		function store = (
+			self
+			left: ValueId
+			right: ValueId
+			maximum: BigInt
+		) mutates self.forward, self.backward => {
+			if left == right
+				or maximum >= self.intervalValue(left).maximum - self.intervalValue(right).minimum {
+				return
+			}
+			let known = self.forward.get(pairKey(left, right))
+			if known is none or maximum < known {
+				self.forward.set(pairKey(left, right), maximum)
+				self.backward.set(pairKey(right, left), maximum)
+			}
+		}
+
+		-- States `left − right <= maximum` between two values plus their constants.
+		function relate = (
+			self
+			left: Origin
+			right: Origin
+			maximum: BigInt
+		) mutates self.forward, self.backward =>
+			self.store(left.value, right.value, maximum - left.offset + right.offset)
+
+		-- A bound that the facts already prove states nothing, and one that they refute leaves
+		-- the code never reached.
+		function learn = (self, bound: Bound) mutates self => {
+			when self.prove(bound) is {
+				Proof.always => {}
+				Proof.never => self.neverReached()
+				Proof.unknown => self.learnUnknown(bound)
+			}
+		}
+
+		function learnUnknown = (self, bound: Bound) mutates self => {
+			let left = self.resolve(bound.left)
+			let right = self.resolve(bound.right)
+			let first = left.origin
+			let second = right.origin
+			if first is not none and second is not none {
+				self.relate(first, second, bound.maximum)
+			}
+			if first is not none {
+				self.tighten(first.value, {
+					minimum = self.intervalValue(first.value).minimum
+					maximum = right.interval.maximum + bound.maximum - first.offset
+				})
+			}
+			if second is not none {
+				self.tighten(second.value, {
+					minimum = left.interval.minimum - bound.maximum - second.offset
+					maximum = self.intervalValue(second.value).maximum
+				})
+			}
+		}
+
+		-- For a − b <= k, a higher minimum of a raises that of b, and
+		-- a lower maximum of b lowers that of a.
+		function tighten = (
+			self
+			first: ValueId
+			limit: Interval
+		) mutates self.intervals, self.reached => {
+			mutable pending: Array<Entry<Interval>> = [{ key = first, value = limit }]
+			mutable next = 0
+			while next < pending.length {
+				let { key as value, value as limit } = pending[next]
+				next += 1
+				let old = self.intervalValue(value)
+				let minimum = if limit.minimum > old.minimum { limit.minimum } else { old.minimum }
+				let maximum = if limit.maximum < old.maximum { limit.maximum } else { old.maximum }
+				if minimum > maximum {
+					self.neverReached()
+					return
+				}
+				if minimum > old.minimum {
+					for edge in edgesFrom(self.forward, value) {
+						let known = self.intervalValue(edge.key)
+						pending.push({
+							key = edge.key
+							value = { minimum = minimum - edge.value, maximum = known.maximum }
+						})
+					}
+				}
+				if maximum < old.maximum {
+					for edge in edgesFrom(self.backward, value) {
+						let known = self.intervalValue(edge.key)
+						pending.push({
+							key = edge.key
+							value = { minimum = known.minimum, maximum = maximum + edge.value }
+						})
+					}
+				}
+				self.setInterval(value, { minimum, maximum })
+			}
+		}
+
+		-- The places that have a value, in their order.
+		function namedPlaces = (self): Array<LocalId> => {
+			mutable named: Array<LocalId> = []
+			for place, index in self.places {
+				if place is not none {
+					named.push(small(index))
+				}
+			}
+			named
+		}
+
+		-- The places that both facts know: two paths can hold different sets of locals.
+		function commonPlaces = (self, other: Self): Array<LocalId> =>
+			self.namedPlaces().filter((place) => other.place(place) is not none)
+
+		-- The places that name each value.
+		function names = (self): Map<ValueId, Array<LocalId>> => {
+			mutable names: Map<ValueId, Array<LocalId>> = []
+			for place in self.namedPlaces() {
+				use named = names.getOrInsert(self.knownPlace(place).origin.value, [])
+				named.push(place)
+			}
+			names
+		}
+
+		-- The tightest bound between the value of `place` and the value of each other place of
+		-- `others`, in their order: the pair `(place, other)`, then the pair `(other, place)`.
+		-- One search in each direction answers for all of them.
+		function differences = (
+			self
+			place: LocalId
+			others: Array<LocalId>
+		): Array<Difference> => {
+			let origin = self.knownPlace(place).origin
+			let forward = chains(self.forward, origin.value)
+			let backward = chains(self.backward, origin.value)
+			mutable found: Array<Difference> = []
+			for other in others {
+				if other != place {
+					let target = self.knownPlace(other).origin
+					let after = forward.get(target.value)
+					let before = backward.get(target.value)
+					found.push({
+						pair = { left = place, right = other }
+						maximum = self.difference(origin.value, target.value, after)
+							+ origin.offset - target.offset
+						linked = after is not none
+					})
+					found.push({
+						pair = { left = other, right = place }
+						maximum = self.difference(target.value, origin.value, before)
+							+ target.offset - origin.offset
+						linked = before is not none
+					})
+				}
+			}
+			found
+		}
+
+		-- The value can be the payload of an optional, without a place of its own.
+		function trackMembers = (
+			self
+			side: Side
+			numbers: Array<BigInt>
+		) mutates self.memberValues => {
+			let origin = side.origin
+			if origin is not none
+				and not self.memberValues.some((members) => members.origin == origin) {
+				let kept = copy numbers
+				self.memberValues.push({ origin, numbers = () => copy kept })
+			}
+		}
+
+		-- An earlier negative comparison excludes a member if this
+		-- alternative is selected, even if it could also have been `none`.
+		function excludedMembers = (self, position: Condition, payload: Side): Array<BigInt> => {
+			mutable excluded: Array<BigInt> = []
+			let origin = payload.origin
+			if origin is none {
+				return excluded
+			}
+			use members = self.memberValues.find((members) => members.origin == origin)
+			if members is none {
+				return excluded
+			}
+			for number in members.numbers() {
+				let test = Condition.And {
+					left = copy position
+					right = payload.atPosition(number)
+				}
+				if self.decision(test) == false {
+					excluded.push(number)
+				}
+			}
+			excluded
+		}
+
+		function recoverMembers = (self, position: Condition, payload: Side) mutates self => {
+			for number in self.excludedMembers(position, payload) {
+				self.keep(payload.atPosition(number), 0)
+			}
+		}
+
+		function excludes = (self, origin: Origin, position: BigInt): Boolean => {
+			let side = Side { interval = self.intervalOf(origin), origin }
+			not side.interval.contains(Interval.exact(position))
+				or self.decision(side.atPosition(position)) == false
+		}
+
+		function join = (self, other: Self) mutates self => {
+			if self.reached and not other.reached {
+				return
+			}
+			let joined = if self.reached == other.reached { joinPaths(self, other) } else { copy other }
+			self .= {
+				references = joined.references
+				next = joined.next
+				places = joined.places
+				intervals = joined.intervals
+				forward = joined.forward
+				backward = joined.backward
+				tests = joined.tests
+				memberValues = joined.memberValues
+				freshLocals = joined.freshLocals
+				reached = joined.reached
+			}
+		}
+
+		-- A condition holds exactly when its false outcome is never reached.
+		function proveCondition = (self, condition: Condition): Proof => {
+			if not self.reached {
+				return self.revived().proveCondition(condition)
+			}
+			let { whenTrue, whenFalse } = self.outcomes(condition)
+			if not whenFalse.reached {
+				Proof.always
+			} else if not whenTrue.reached {
+				Proof.never
+			} else {
+				Proof.unknown
+			}
+		}
+
+		-- The facts when the condition is true and when it is false, in one visit of its tree.
+		function outcomes = (self, condition: Condition): Outcomes => when condition is {
+			Condition.Bound as { bound } => self.boundOutcomes(bound)
+			Condition.Not as { condition } => {
+				let { whenTrue, whenFalse } = self.outcomes(condition)
+				Outcomes { whenTrue = whenFalse, whenFalse = whenTrue }
+			}
+			Condition.Covers as { test as covering, positions } => {
+				let { whenTrue, whenFalse } = self.outcomes(covering)
+				Outcomes { whenTrue, whenFalse = whenFalse.outcomes(positions).whenFalse }
+			}
+			-- the right side runs when the left side is true; either side may make it false, and
+			-- that join remembers the test
+			Condition.And as { left, right } => {
+				let decided = self.decided(condition)
+				if decided is not none {
+					return decided
+				}
+				let first = self.outcomes(left)
+				let second = first.whenTrue.outcomes(right)
+				mutable whenFalse = first.whenFalse
+				whenFalse.join(second.whenFalse)
+				whenFalse.keep(condition, 0)
+				Outcomes { whenTrue = second.whenTrue, whenFalse }
+			}
+			Condition.Or as { left, right } => {
+				let decided = self.decided(condition)
+				if decided is not none {
+					return decided
+				}
+				let first = self.outcomes(left)
+				let second = first.whenFalse.outcomes(right)
+				mutable whenTrue = first.whenTrue
+				whenTrue.join(second.whenTrue)
+				whenTrue.keep(condition, 1)
+				Outcomes { whenTrue, whenFalse = second.whenFalse }
+			}
+		}
+
+		-- Whether the condition can be true. Unlike `outcomes`, a conjunction never joins the ways
+		-- to be false: a union asks this for each of its alternatives at each read.
+		function mayHold = (self, condition: Condition): Boolean => {
+			if not self.reached {
+				return self.revived().mayHold(condition)
+			}
+			self.whenTrue(condition).reached
+		}
+
+		-- Whether the value can be in the range. An earlier test can leave a hole between the two
+		-- ends that the facts know, like `n < 0 or n > 9`: supposing the value in this hole
+		-- contradicts the answer of that test. Several tests can each leave out a part of the range,
+		-- like `n != 3 and n != 4`: they are read again as long as one of them narrows the value.
+		function mayBeIn = (self, side: Side, range: Interval): Boolean => {
+			if not self.reached {
+				return self.revived().mayBeIn(side, range)
+			}
+			let start = Side.within(Interval.exact(range.minimum))
+			let end = Side.within(Interval.exact(range.maximum))
+			mutable inside = self
+				.whenTrue(Condition.atMost(side, end, 0))
+				.whenTrue(Condition.atMost(start, side, 0))
+			loop {
+				let before = inside.resolve(side).interval
+				for remembered in self.tests {
+					let answer = inside.intervalValue(remembered.value)
+					if inside.reached and answer.minimum == answer.maximum {
+						inside = inside.recall(remembered.condition(), answer.minimum == 1)
+					}
+				}
+				if not inside.reached or inside.resolve(side).interval == before {
+					return inside.reached
+				}
+			}
+		}
+
+		-- What the answer of an earlier test says with the facts learned since. When `a and b` is
+		-- false and `a` is now certain, `b` is false.
+		function recall = (self, condition: Condition, answer: Boolean): Self => when condition is {
+			Condition.Bound => {
+				let { whenTrue, whenFalse } = self.outcomes(condition)
+				if answer { whenTrue } else { whenFalse }
+			}
+			Condition.Not as { condition } => self.recall(condition, not answer)
+			Condition.Covers as { test as covering } => self.recall(covering, answer)
+			Condition.And as { left, right } => self.recallBoth(left, right, true, answer)
+			Condition.Or as { left, right } => self.recallBoth(left, right, false, answer)
+		}
+
+		function recallBoth = (
+			self
+			left: Condition
+			right: Condition
+			both: Boolean
+			answer: Boolean
+		): Self => {
+			if answer == both {
+				return self.recall(left, answer).recall(right, answer)
+			}
+			let leavesItOpen = if both { Proof.always } else { Proof.never }
+			if self.proveCondition(left) == leavesItOpen {
+				self.recall(right, answer)
+			} else if self.proveCondition(right) == leavesItOpen {
+				self.recall(left, answer)
+			} else {
+				copy self
+			}
+		}
+
+		-- Dead code is still checked, and its constants still go through IR validation.
+		function revived = (self): Self => {
+			mutable facts = copy self
+			facts.reached = true
+			facts
+		}
+
+		function whenTrue = (self, condition: Condition): Self => {
+			if condition is Condition.And {
+				let holds = self.decision(condition)
+				return if holds is none {
+					self.whenTrue(condition.left).whenTrue(condition.right)
+				} else {
+					self.reachedWhen(holds)
+				}
+			}
+			self.outcomes(condition).whenTrue
+		}
+
+		-- The outcomes of a condition that an equal remembered test decides: the facts already hold
+		-- the outcome reached, and the other one is never reached.
+		function decision = (self, condition: Condition): Boolean? => {
+			if self.tests.length == 0 {
+				return none
+			}
+			let key = self.key(condition)
+			let value = if key is none { none } else { self.testWithKey(key.text) }
+			if value is none {
+				return none
+			}
+			let interval = self.intervalValue(value)
+			if interval.minimum == interval.maximum { interval.minimum == 1 } else { none }
+		}
+
+		function decided = (self, condition: Condition): Outcomes? => {
+			let holds = self.decision(condition)
+			if holds is none {
+				return none
+			}
+			Outcomes { whenTrue = self.reachedWhen(holds), whenFalse = self.reachedWhen(not holds) }
+		}
+
+		function reachedWhen = (self, isReached: Boolean): Self => {
+			mutable facts = copy self
+			if not isReached {
+				facts.neverReached()
+			}
+			facts
+		}
+
+		-- An outcome that is a join remembers the condition, with the value that it has there.
+		function keep = (self, condition: Condition, value: BigInt) mutates self => {
+			if self.reached {
+				let remembered = self.remember(condition)
+				if remembered is not none {
+					self.tighten(remembered, Interval.exact(value))
+				}
+			}
+		}
+
+		-- The facts with the bound learned, and with its negation learned. When one of them newly
+		-- fixes the value of a remembered test at 1 or at 0, it starts from the outcome of the
+		-- condition of that test, read once for both while the test is still open: fixed, it would
+		-- decide its own condition. Only the first side that is such a test is followed, so a test
+		-- costs one visit of its condition, which its weight bounds.
+		function boundOutcomes = (self, bound: Bound): Outcomes => {
+			let negation = bound.negation()
+			mutable whenTrue = copy self
+			whenTrue.learn(bound)
+			mutable whenFalse = copy self
+			whenFalse.learn(negation)
+			for side in [bound.left, bound.right] {
+				let remembered = self.openTest(side)
+				if remembered is not none {
+					let first = whenTrue.answer(remembered.value)
+					let second = whenFalse.answer(remembered.value)
+					if first is not none or second is not none {
+						let followed = self.outcomes(remembered.condition())
+						if first is not none {
+							whenTrue = if first { copy followed.whenTrue } else {
+								copy followed.whenFalse
+							}
+							whenTrue.learn(bound)
+						}
+						if second is not none and second != first {
+							whenFalse = if second { copy followed.whenTrue } else {
+								copy followed.whenFalse
+							}
+							whenFalse.learn(negation)
+						}
+						break
+					}
+				}
+			}
+			Outcomes { whenTrue, whenFalse }
+		}
+
+		-- The remembered test that a side names, when its answer is not known.
+		function openTest = (self, side: Side): Test? => {
+			let origin = side.origin
+			if origin is none {
+				return none
+			}
+			let remembered = self.testOfValue(origin.value)
+			if remembered is none {
+				return none
+			}
+			let interval = self.intervalValue(remembered.value)
+			if interval.minimum < interval.maximum { remembered } else { none }
+		}
+
+		-- What reached facts say of a test.
+		function answer = (self, value: ValueId): Boolean? => {
+			let interval = self.intervalValue(value)
+			if self.reached and interval.minimum == interval.maximum {
+				interval.minimum == 1
+			} else {
+				none
+			}
+		}
+	}
+
+	-- What the rehearsals of a loop found so far (section 6.5). It names places: the values of a
+	-- rehearsal do not survive it.
+	type LoopFacts = {
+		references: References = {}
+		-- The locals whose tasks a way back can have cancelled.
+		received: Set<LocalId> = []
+		-- The places that a way back rewrites: each names a new value at the start.
+		rewritten: Set<LocalId> = []
+		-- The rewritten places whose lower end a way back weakens, then those for the upper end:
+		-- the range of the type is left.
+		lower: Set<LocalId> = []
+		upper: Set<LocalId> = []
+		-- The pairs that a chain links at the entrance or on a way back: the start states the
+		-- bound that the entrance gives for each one.
+		candidates: Set<Pair> = []
+		-- The candidates whose bound a way back weakens.
+		dropped: Set<Pair> = []
+
+		-- Makes the facts at the entrance of the loop those of its start. Every bound of the
+		-- entrance is read before any value is replaced.
+		function apply = (self, start: Facts) mutates self.candidates, start => {
+			start.references.apply(self.references)
+			for local in self.received {
+				start.setFresh(local, false)
+			}
+			let places = start.namedPlaces()
+			let rewritten = self.rewritten.values().toArray().sort((first, second) => first - second)
+			mutable kept: Map<Pair, BigInt> = []
+			for place in rewritten {
+				if start.place(place) is not none {
+					for bound in start.differences(place, places) {
+						if bound.linked {
+							self.candidates.add(bound.pair)
+						}
+						if self.candidates.includes(bound.pair)
+							and not self.dropped.includes(bound.pair) {
+							kept[bound.pair] = bound.maximum
+						}
+					}
+				}
+			}
+			for place in rewritten {
+				let current = start.place(place)
+				if current is not none {
+					let known = start.intervalOf(current.origin)
+					start.assign(
+						place
+						Side.within({
+							minimum = if self.lower.includes(place) { current.range.minimum } else {
+								known.minimum
+							}
+							maximum = if self.upper.includes(place) { current.range.maximum } else {
+								known.maximum
+							}
+						})
+					)
+				}
+			}
+			for pair in kept.keys().toArray().sort(comparePairs) {
+				let left = start.read(pair.left)
+				let right = start.read(pair.right)
+				let maximum = kept.get(pair)
+				assert left is not none and right is not none and maximum is not none
+				start.learn({ left, right, maximum })
+			}
+		}
+
+		-- Compares the ways back with the start, and says whether the next rehearsal starts with
+		-- other facts: a place newly rewritten, a new candidate, an end or a bound dropped.
+		function update = (self, start: Facts, back: Facts): Boolean mutates self => {
+			if not back.reached {
+				return false
+			}
+			let places = start.commonPlaces(back)
+			mutable changed = start.references.update(back.references, self.references)
+			for local in start.freshLocals {
+				if not back.isFresh(local) and self.received.add(local) {
+					changed = true
+				}
+			}
+			for place in places {
+				let first = start.knownPlace(place)
+				let last = back.knownPlace(place)
+				if first.origin != last.origin and self.rewritten.add(place) {
+					changed = true
+				}
+				if self.rewritten.includes(place) {
+					let before = start.intervalOf(first.origin)
+					let after = back.intervalOf(last.origin)
+					if after.minimum < before.minimum and self.lower.add(place) {
+						changed = true
+					}
+					if after.maximum > before.maximum and self.upper.add(place) {
+						changed = true
+					}
+					if self.updateBounds(
+						start.differences(place, places)
+						back.differences(place, places)
+					) {
+						changed = true
+					}
+				}
+			}
+			changed
+		}
+
+		function updateBounds = (
+			self
+			before: Array<Difference>
+			after: Array<Difference>
+		): Boolean mutates self.candidates, self.dropped => {
+			mutable changed = false
+			for first, index in before {
+				use last = at(after, index)
+				if (first.linked or last.linked) and self.candidates.add(first.pair) {
+					changed = true
+				}
+				if self.candidates.includes(first.pair)
+					and last.maximum > first.maximum
+					and self.dropped.add(first.pair) {
+					changed = true
+				}
+			}
+			changed
+		}
+	}
+}

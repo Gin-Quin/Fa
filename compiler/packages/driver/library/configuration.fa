@@ -1,0 +1,244 @@
+use { configuration as schema } = deps.checker
+use { Target } = deps.checker.checked.core
+use { Initial, Shape } = deps.checker.configuration
+use { fromPaths, Layout, SourceFile } = deps.codebase.codebase
+use { findWorkspace } = deps.codebase.workspace
+use { paths } = deps.foundation
+use { evaluate, Failure } = deps.interpreter.evaluation
+use { Data, DataField } = deps.operations.data
+use { dependencies, problem, project, settings, targetName } = root
+use { Directory, File, FileError } = std.fs
+
+---
+Evaluates each configuration file once, and keeps only the options that it writes until those of the
+workspace, of the package and of its target are combined.
+---
+export namespace = {
+	-- What is wrong with the files of a project, as the command line writes it.
+	type Refusal = Errors { Refused = { message: String } }
+
+	-- The first of the default targets.
+	let firstTarget = Target.web
+
+	-- The settings of a package for one target.
+	type Configuration = {
+		target: Target
+		name: String
+		targets: Array<String>
+		entry: String
+		-- What displays a component, when it is not the default of the target.
+		renderer: String?
+		output: String
+		overflowChecks: Boolean?
+		include: Array<String>
+		-- In milliseconds, for each test.
+		timeout: Integer
+		-- All that the files write, for the values of `std.package` and of its neighbors.
+		settings: settings.Settings
+
+		function namesTargets = (self): Boolean =>
+			settings.list(self.settings, "targets") is not none
+
+		-- The targets that it has, of those that the compiler has.
+		function knownTargets = (self): Array<Target> => {
+			mutable targets: Array<Target> = []
+			for name in self.targets {
+				let target = [Target.web, Target.bun, Target.native].find(
+					(target) => targetName(target) == name
+				)
+				if target is not none and not targets.includes(target) { targets.push(target) }
+			}
+			targets
+		}
+	}
+
+	---
+	Checks a configuration that the command names, in its own folder. No application nor script of the
+	package takes part in it. Gives false for a file that is not a configuration.
+	---
+	function checkFile = (path: String): Boolean throws Refusal => {
+		let directory = paths.parent(path) ?? return false
+		let isMember = File.exists(paths.join(directory, "package.fa"))
+			or File.exists(paths.join(directory, "workspace.fa"))
+		when paths.name(path) is {
+			"workspace.fa" => { let _defaults = try defaultsOf(directory) }
+			"package.fa" => { let _package = try load(directory, findWorkspace(directory)) }
+			"dependencies.fa" => {
+				if not isMember { return false }
+				try dependencies.verify(directory)
+			}
+			else => return false
+		}
+		true
+	}
+
+	-- Without a target, the configuration is for the first one that the package names.
+	function load = (
+		directory: String
+		workspace: String?
+		target: Target? = none
+	): Configuration throws Refusal => {
+		let defaults = if workspace is none { [] } else { try defaultsOf(workspace) }
+		try combine(directory, workspace, defaults, target)
+	}
+
+	-- What a workspace gives to its packages.
+	function defaultsOf = (workspace: String): settings.Settings throws Refusal =>
+		try read(workspace, "workspace.fa", none)
+
+	function combine = (
+		directory: String
+		workspace: String?
+		defaults: settings.Settings
+		target: Target?
+	): Configuration throws Refusal => {
+		let package = try read(directory, "package.fa", workspace)
+		let first = try merge(directory, defaults, package, target ?? firstTarget)
+		let own = first.knownTargets().get(0)
+		if target is not none or own is none or own == first.target { return first }
+		try merge(directory, defaults, package, own)
+	}
+
+	---
+	The value that a configuration file exports. Its neighbors and those of the workspace are its
+	modules.
+	---
+	function evaluated = (
+		directory: String
+		file: String
+		workspace: String?
+	): Data throws Refusal => {
+		let path = paths.join(directory, file)
+		mutable names = [file]
+		mutable sources = [path]
+		function gather = (
+			start: String
+			holder: String
+		) throws FileError mutates names, sources => {
+			for { name, path, isDirectory } in try Directory.read(holder) {
+				let isModule = name.endsWith(".fa") and not name.endsWith(".test.fa")
+				let isConfiguration = ["package.fa", "workspace.fa", "dependencies.fa"].includes(
+					name
+				)
+				if isDirectory or not isModule or isConfiguration { continue }
+				names.push(start + name)
+				sources.push(path)
+			}
+		}
+		function refused = (error: FileError): Refusal => Refusal.Refused {
+			message = "cannot read {path}: {problem(error)}"
+		}
+		gather("", directory) catch error => throw refused(error)
+		if workspace is not none {
+			gather("workspace/", workspace) catch error => throw refused(error)
+		}
+		let codebase = fromPaths(Layout.package, names, none)
+		let entry = codebase.fileByPath(file) ?? 0
+		let files = codebase.files.map((found) => sources[names.indexOf(found.path) ?? 0])
+		mutable loaded = project.load(codebase, entry, files, []) catch error => when error is {
+			FileError => throw refused(error)
+			else => throw Refusal.Refused { message = error.message }
+		}
+		let compiled = project.compile(loaded, Target.bun, true) catch error => {
+			throw Refusal.Refused { message = "internal compiler error: {error.message}" }
+		}
+		if compiled.program is none {
+			throw Refusal.Refused { message = compiled.text().trimEnd() }
+		}
+		evaluate(compiled.program) catch error => {
+			throw Refusal.Refused { message = "{path}: error[CFG007]: {error.message}" }
+		}
+	}
+}
+
+function merge = (
+	directory: String
+	defaults: settings.Settings
+	package: settings.Settings
+	target: Target
+): configuration.Configuration throws configuration.Refusal => {
+	let name = settings.text(package, "name")
+	if name is none {
+		let file = paths.join(directory, "package.fa")
+		let message = "{file}: error[STR001]: the package needs a name"
+		throw configuration.Refusal.Refused { message }
+	}
+	mutable merged = settings.replaced(withoutOverrides(defaults), withoutOverrides(package))
+	for layer in [defaults, package] {
+		let overrides = settings.object(layer, "overrides") ?? []
+		merged = settings.replaced(merged, settings.object(overrides, targetName(target)) ?? [])
+	}
+	let build = settings.object(merged, "build") ?? []
+	let test = settings.object(merged, "test") ?? []
+	let timeout = settings.number(test, "timeout")
+	{
+		target
+		name
+		targets = settings.list(merged, "targets") ?? copy schema.defaultTargets
+		entry = settings.text(merged, "entry") ?? schema.entry
+		renderer = settings.text(merged, "renderer")
+		output = settings.text(build, "output") ?? schema.output
+		overflowChecks = settings.boolean(build, "overflowChecks")
+		include = settings.list(test, "include") ?? copy schema.tests
+		timeout = if timeout is none { schema.timeout } else { Integer(timeout) }
+		settings = merged
+	}
+}
+
+function withoutOverrides = (values: settings.Settings): settings.Settings =>
+	values.filter((field) => field.name != "overrides")
+
+function read = (
+	directory: String
+	file: String
+	workspace: String?
+): settings.Settings throws configuration.Refusal => {
+	let shape = if file == "workspace.fa" { "WorkspaceConfiguration" } else {
+		"PackageConfiguration"
+	}
+	let value = try configuration.evaluated(directory, file, workspace)
+	let problem = problemOf(shape, value)
+	if problem is not none {
+		throw configuration.Refusal.Refused { message = "{paths.join(directory, file)}: {problem}" }
+	}
+	settings.written(value)
+}
+
+-- What a value of this type of the configuration has wrong.
+function problemOf = (shape: String, value: Data): String? => {
+	if value is not Data.Fields { return "error[E-TYPE-1]: expected a {shape} object" }
+	let fields = schema.settings(shape) ?? []
+	let isWorkspace = shape == "WorkspaceConfiguration"
+	for { name, data } in value.fields {
+		let setting = fields.find((setting) => setting.name == name)
+		if setting is none { return "error[E-OBJ-1]: unknown {shape} field `{name}`" }
+		if data is Data.None and (isWorkspace or setting.initial is Initial.Optional) { continue }
+		if setting.shape is Shape.Object {
+			let nested = problemOf(setting.shape.name, data)
+			if nested is not none { return nested }
+		} else if not fits(data, setting.shape) {
+			return "error[E-TYPE-1]: invalid value for {shape} field `{name}`"
+		}
+	}
+	if isWorkspace { return none }
+	for { name, initial } in fields {
+		let written = value.fields.some(
+			(field) => field.name == name and field.data is not Data.None
+		)
+		if initial is Initial.Required and not written {
+			return "error[STR001]: {shape} needs a `{name}` field"
+		}
+	}
+	none
+}
+
+function fits = (data: Data, shape: Shape): Boolean => when shape is {
+	Shape.Text => data is Data.Text
+	Shape.Boolean => data is Data.Boolean
+	Shape.Positive as { limit } => data is Data.Integer and 1n <= data.value <= limit
+	Shape.Strings => data is Data.Items and data.items.every((item) => item is Data.Text)
+	Shape.Targets =>
+		data is Data.Items
+			and data.items.every((item) => item is Data.Text and schema.targets.includes(item.text))
+	Shape.Object => data is Data.Fields
+}

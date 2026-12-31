@@ -1,0 +1,42 @@
+use { paths } = deps.foundation
+use { compilation, installation, problem } = root
+use { Directory, File, FileError } = std.fs
+
+-- The part of `std` that is written in Fa, beside the compiler. See `design/components.md`, 3.15.
+export namespace = {
+	-- The files of the library, by their paths in it.
+	function files = (): Array<String> throws compilation.InternalError => {
+		mutable files: Array<String> = []
+		let directory = installation.standard()
+		collect(directory, "", files) catch error => {
+			let message = "cannot read the standard library in {directory}: {problem(error)}"
+			throw compilation.InternalError.Bug { message }
+		}
+		files
+	}
+
+	function source = (file: String): Bytes throws FileError =>
+		try File.read(paths.join(installation.standard(), file))
+
+	-- The start of the file that holds the functions written by the compiler.
+	let derived = "use {{ Json, JsonProblem, Reader, Writer, schemaOf }} = std.json
+
+type Wrapped<Data> = {{ value: Data }}
+
+function parsed = <text: String>(): TypeFromSchema<@schemaOf(text)> => @Json.parse(text)
+function parsedAs = <Value, text: String>(): Value => @Json.parse<Value>(text)
+
+export = 0
+"
+}
+
+function collect = (
+	directory: String
+	start: String
+	files: Array<String>
+) throws FileError mutates files => {
+	for { name, path, isDirectory } in try Directory.read(directory) {
+		let file = paths.join(start, name)
+		if isDirectory { try collect(path, file, files) } else { files.push(file) }
+	}
+}

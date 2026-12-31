@@ -1,0 +1,11 @@
+use { part } = deps.foundation
+
+-- Writes a text that ends its last line itself, like those of the diagnostics.
+export namespace = {
+	function onOutput = (text: String) => if text != "" { console.log(withoutEnd(text)) }
+
+	function onErrors = (text: String) => if text != "" { console.error(withoutEnd(text)) }
+}
+
+function withoutEnd = (text: String): String =>
+	if text.endsWith("\n") { part(text, 0, text.length - 1) } else { text }

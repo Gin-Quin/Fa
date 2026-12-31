@@ -1,0 +1,208 @@
+use { isTestFile } = deps.checker.check
+use { problem, toolchain } = deps.driver
+use { Compilation } = deps.driver.compilation
+use { paths } = deps.foundation
+use { interpreter } = deps.interpreter
+use { TestMode } = deps.ir.program.core
+use { arguments, executable, failure, sources, written } = root
+use { Settings } = root.arguments
+use { Executable } = root.executable
+use { Directory, File, FileError } = std.fs
+use { Process } = std.process
+use { now } = std.time
+
+-- In milliseconds, for all the tests of a file.
+let fileTimeout = 300_000
+
+type Suite = { file: String, compiled: Compilation, timeout: Integer }
+
+---
+Runs the tests of the chosen files, on the target or on the interpreter. All the files are checked
+first, because a test marked `only` in any of them changes which tests run in every file. Gives the
+exit code.
+---
+export function = (
+	linker: toolchain.Linker
+	files: Array<String>
+	isInterpreted: Boolean
+	settings: Settings
+): Integer throws failure mutates linker => {
+	let suites = try suitesOf(files, settings)
+	mutable hasFocus = false
+	mutable hasErrors = false
+	for { file, compiled } in suites {
+		if compiled.program is none {
+			hasErrors = true
+			continue
+		}
+		let focused = compiled.program.tests.find((test) => test.mode == TestMode.only)
+		if focused is none { continue }
+		hasFocus = true
+		let reason = refusedFocus(file)
+		if reason is not none {
+			let place = focused.location.inFile(file)
+			console.error("fa: {place}: remove `only` before running tests {reason}")
+			hasErrors = true
+		}
+	}
+	if hasErrors { throw failure.Reported }
+	let limit = try fileLimit()
+	mutable status = 0
+	for suite in suites {
+		use program = suite.compiled.program
+		assert program is not none
+		if isInterpreted and not program.isWhole() {
+			throw failure.Refused { message = notInterpreted }
+		}
+		let isSelected = (mode: TestMode): Boolean =>
+			mode == TestMode.only or not hasFocus and mode == TestMode.run
+		let hasTests = program.tests.some((test) => isSelected(test.mode))
+		let runner = if isInterpreted or not hasTests {
+			none
+		} else {
+			try executable.temporary(linker, suite.compiled, settings.target, "test")
+		}
+		let found = runSuite(suite, runner, limit, isSelected) catch error => {
+			runner?.remove()
+			throw error
+		}
+		runner?.remove()
+		if found != 0 { status = found }
+	}
+	status
+}
+
+let notInterpreted = "the interpreter can't call C, nor reach the files, the network and the clock: use `fa run`"
+
+-- The chosen files, those of a package or those of the current directory, compiled.
+function suitesOf = (files: Array<String>, settings: Settings): Array<Suite> throws failure => {
+	mutable suites: Array<Suite> = []
+	let first = files.get(0)
+	let name = if first is none or isTestFile(first) { none } else { first }
+	let selected = if files.length == 0 or name is not none {
+		try sources.find(name, settings.target)
+	} else {
+		none
+	}
+	if selected is none and name is not none {
+		throw failure.Refused { message = "no package named `{name}`" }
+	}
+	if selected is not none {
+		let current = try sources.currentDirectory()
+		for package in selected {
+			for path in package.tests() {
+				let whole = paths.join(package.directory, path)
+				let compiled = try sources.compileMember(package, path, settings, true)
+				suites.push({
+					file = paths.inside(whole, current) ?? whole
+					compiled
+					timeout = package.configuration.timeout
+				})
+			}
+		}
+		return suites
+	}
+	for file in if files.length == 0 { try discovered() } else { files } {
+		let { compilation, timeout } = try sources.compileFile(file, settings, true)
+		suites.push({ file, compiled = compilation, timeout })
+	}
+	suites
+}
+
+function discovered = (): Array<String> throws failure => {
+	let entries = Directory.read(".") catch error => {
+		throw failure.Refused { message = "cannot list test files: {problem(error)}" }
+	}
+	entries
+		.filter((entry) => isTestFile(entry.name) and not entry.isDirectory)
+		.map((entry) => entry.name)
+}
+
+function fileLimit = (): Integer throws failure => {
+	let chosen = Process.variable("FA_TEST_TIMEOUT") ?? return fileTimeout
+	let seconds = Integer.parse(chosen) catch _error => 0
+	if seconds is not in 1..=9_000_000_000 {
+		throw failure.Refused { message = "FA_TEST_TIMEOUT must be a positive number of seconds" }
+	}
+	seconds * 1000
+}
+
+-- Where a test marked `only` can't run.
+function refusedFocus = (file: String): String? => {
+	if Process.variable("CI") is not none { return "in CI" }
+	let resolved = File.resolve(file) catch _error => return none
+	let directory = paths.parent(resolved) ?? return none
+	function git = (texts: Array<String>): String? => {
+		let result = Process.capture("git", texts, directory) catch _error => return none
+		if result.status == 0 { String.fromUtf8Lossy(result.output).trim() } else { none }
+	}
+	-- A detached HEAD, or no repository, has no current branch.
+	let branch = git(["symbolic-ref", "--quiet", "HEAD"]) ?? return none
+	let start = "refs/remotes/origin/"
+	let remote = git(["symbolic-ref", "--quiet", "{start}HEAD"])
+	let default = if remote is not none and remote.startsWith(start) {
+		remote.replace(start, "")
+	} else {
+		git(["config", "--get", "init.defaultBranch"]) ?? "main"
+	}
+	if branch == "refs/heads/{default}" { "on the default branch" } else { none }
+}
+
+function runSuite = (
+	{ file, compiled, timeout }: Suite
+	runner: Executable?
+	limit: Integer
+	isSelected: (mode: TestMode) => Boolean
+): Integer throws failure => {
+	use program = compiled.program
+	assert program is not none
+	let end = now() + limit
+	mutable hasFailed = false
+	mutable isStopped = false
+	for test, index in program.tests {
+		mutable outcome = "skip"
+		if isSelected(test.mode) {
+			outcome = "not run"
+			if not isStopped {
+				let status = if runner is none {
+					interpreter.runTest(program, index, written.onOutput, written.onErrors)
+				} else {
+					try runTest(runner, file, index, end, limit, timeout)
+				}
+				outcome = if status == 0 { "pass" } else { "fail" }
+				if status != 0 { hasFailed = true }
+				-- A failed test ends itself alone. A stop ends the file.
+				if status is not in 0..=1 { isStopped = true }
+			}
+		}
+		console.log("{outcome} {test.location.inFile(file)} {shownName(test.name)}")
+	}
+	if hasFailed { 1 } else { 0 }
+}
+
+function runTest = (
+	runner: Executable
+	file: String
+	index: Integer
+	end: Integer
+	limit: Integer
+	timeout: Integer
+): Integer throws failure => {
+	let left = Math.max(end - now(), 0)
+	let status = if left == 0 { none } else { try runner.test(index, Math.min(left, timeout)) }
+	if status is not none { return status }
+	if left <= timeout {
+		console.error("fa: {file}: file exceeded FA_TEST_TIMEOUT ({limit // 1000} s)")
+	} else {
+		console.error("fa: {file}: test exceeded its timeout ({timeout} ms)")
+	}
+	101
+}
+
+-- The name on one line.
+function shownName = (name: String): String =>
+	name
+		.replaceAll("\n", "\\n")
+		.replaceAll("\r", "\\r")
+		.replaceAll("\t", "\\t")
+		.replaceAll("\0", "\\0")

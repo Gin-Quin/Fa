@@ -1,0 +1,136 @@
+use { Target } = deps.checker.checked.core
+use { formatting, generation, problem, toolchain } = deps.driver
+use { compilation } = deps.driver
+use { interpreter } = deps.interpreter
+use { emptySourceMap } = deps.parser.source
+use { arguments, executable, failure, help, sources, testing, written } = root
+use { Command, Selection } = root.arguments
+use { File, FileError } = std.fs
+
+-- The `fa` command. `design/driver.md` specifies it.
+export function = (texts: Array<String>): Integer => {
+	run(texts) catch error => when error is {
+		failure.Refused as { message } => {
+			console.error("fa: {message}")
+			1
+		}
+		failure.Reported => 1
+		failure.Internal as { message } => {
+			console.error(message)
+			70
+		}
+	}
+}
+
+-- Runs a command with the objects that its links share, and deletes them.
+function run = (texts: Array<String>): Integer throws failure => {
+	let command = try arguments.parse(texts)
+	mutable linker = toolchain.open() catch error => {
+		throw failure.Refused { message = "cannot create a temporary directory: {error.message}" }
+	}
+	let status = execute(command, linker) catch error => {
+		toolchain.close(linker)
+		throw error
+	}
+	toolchain.close(linker)
+	status
+}
+
+function execute = (
+	command: Command
+	linker: toolchain.Linker
+): Integer throws failure mutates linker => {
+	when command is {
+		Command.Nothing => {
+			console.error(help)
+			return 1
+		}
+		Command.Help => console.log(help)
+		Command.Version => console.log("fa {std.package.version}")
+		Command.Check as { selection, target } => try sources.check(selection, target)
+		Command.Run as { selection, texts, settings } => {
+			let compiled = try sources.runnable(selection, settings)
+			let program = try executable.temporary(linker, compiled, settings.target, "run")
+			let status = program.run(texts) catch error => {
+				program.remove()
+				throw error
+			}
+			program.remove()
+			return status
+		}
+		Command.Test as { files, settings } => return try testing(linker, files, false, settings)
+		Command.Build as { selection, output, settings } =>
+			try sources.build(linker, selection, output, settings)
+		Command.Format as { files, isCheck } => return try formatAll(files, isCheck)
+		Command.Intermediate as { file, settings } => {
+			let { program } = try sources.runnable(Selection.File { path = file }, settings)
+			assert program is not none
+			written.onOutput(program.toText())
+		}
+		Command.Llvm as { file, settings } => {
+			let compiled = try sources.runnable(Selection.File { path = file }, settings)
+			let text = generation.llvm(compiled) catch error => throw internal(error)
+			written.onOutput(text)
+		}
+		Command.Interpret as { file, texts, settings } => {
+			if file.endsWith(".test.fa") { return try testing(linker, [file], true, settings) }
+			if settings.target == Target.web {
+				throw failure.Refused {
+					message = "the interpreter has no page: use another target"
+				}
+			}
+			let { program } = try sources.runnable(Selection.File { path = file }, settings)
+			assert program is not none
+			if not program.isWhole() {
+				let message = "the interpreter can't call C, nor reach the files, the network and the clock: use `fa run`"
+				throw failure.Refused { message }
+			}
+			return interpreter.run(program, texts, written.onOutput, written.onErrors)
+		}
+	}
+	0
+}
+
+function internal = (error: compilation.InternalError): failure => failure.Internal {
+	message = "internal compiler error: {error.message}"
+}
+
+function formatAll = (files: Array<String>, isCheck: Boolean): Integer throws failure => {
+	let selected = formatting.sources(try sources.currentDirectory(), files) catch error => {
+		throw failure.Refused { message = error.message }
+	}
+	mutable status = 0
+	for file in selected {
+		format(file, isCheck) catch error => when error is {
+			failure.Refused as { message } => {
+				console.error("fa: {message}")
+				status = 1
+			}
+			else => status = 1
+		}
+	}
+	status
+}
+
+function format = (file: String, isCheck: Boolean) throws failure => {
+	let source = File.read(file) catch error => {
+		throw failure.Refused { message = "cannot read {file}: {problem(error)}" }
+	}
+	let { text, diagnostics } = deps.formatter.formatter.format(source)
+	if text is none {
+		for diagnostic in diagnostics {
+			written.onErrors(
+				compilation.display(diagnostic, file, deps.parser.source.sourceMap(source))
+			)
+		}
+		throw failure.Reported
+	}
+	if text.toUtf8() == source { return }
+	if isCheck {
+		console.log(file)
+		throw failure.Reported
+	}
+	File.writeText(file, text) catch error => {
+		throw failure.Refused { message = "cannot write {file}: {problem(error)}" }
+	}
+}

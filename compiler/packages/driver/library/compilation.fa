@@ -1,0 +1,64 @@
+use { Target } = deps.checker.checked.core
+use { Program } = deps.ir.program.core
+use { validate as validateProgram } = deps.ir.validation.core
+use { Diagnostic, Severity } = deps.parser.diagnostics
+use { SourceMap, SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- One entry and its loaded sources compiled for one target.
+	type Compilation = {
+		-- The name of the file, as the diagnostics and the stops write it.
+		file: String
+		-- The diagnostics of the parser, and those of the checker when the syntax is right, in the
+		-- order of the source.
+		diagnostics: Array<Diagnostic>
+		-- The program, when no diagnostic is an error.
+		program: Program?
+		sourceMap: SourceMap
+
+		function hasErrors = (self): Boolean =>
+			self.diagnostics.some((diagnostic) => diagnostic.isError())
+
+		-- Each diagnostic as the command line writes it.
+		function texts = (self): Array<String> =>
+			self.diagnostics.map((diagnostic) => display(diagnostic, self.file, self.sourceMap))
+
+		-- All of them.
+		function text = (self): String => self.texts().join("")
+	}
+
+	-- A bug of the compiler, never of the program it compiles.
+	type InternalError = Errors { Bug = { message: String } }
+
+	-- The lowering promises a valid program: a broken rule is its bug.
+	function validate = (
+		program: Program
+		file: String
+		isEvaluated: Boolean
+	) throws InternalError => {
+		let errors = validateProgram(program, isEvaluated)
+		if errors.length == 0 { return }
+		mutable message = "the lowering of {file} gave an invalid program"
+		for error in errors { message += "\n  {error.rule}: {error.message}" }
+		throw InternalError.Bug { message }
+	}
+
+	---
+	The text of a diagnostic: one line, then one for each related place. A place is the file, the line
+	and the column of the start of a span, both counted from 1.
+	---
+	function display = (diagnostic: Diagnostic, file: String, sourceMap: SourceMap): String => {
+		function place = (span: SourceSpan): String => {
+			let { name, line, column } = sourceMap.filePosition(file, span.start)
+			"{name}:{line + 1}:{column + 1}"
+		}
+		let severity = when diagnostic.severity is {
+			Severity.error => "error"
+			Severity.warning => "warning"
+		}
+		let code = if diagnostic.code is none { "" } else { "[{diagnostic.code}]" }
+		mutable text = "{place(diagnostic.span)}: {severity}{code}: {diagnostic.message}\n"
+		for { span, message } in diagnostic.related { text += "  {place(span)}: {message}\n" }
+		text
+	}
+}

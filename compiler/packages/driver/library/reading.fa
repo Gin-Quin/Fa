@@ -1,0 +1,80 @@
+use { Answer, Read } = deps.checker.compileTime.core
+use { part, paths } = deps.foundation
+use { Data } = deps.operations.data
+use { problem } = root
+use { Directory, File, FileError } = std.fs
+
+-- The size of a file that the compiler can keep in the program.
+let maximumSize = 67_108_864
+
+---
+Reads a file or a directory that a check asks for, from the path of the source that names it. It
+can't leave the directory of its package.
+---
+export function = (source: String, packageDirectory: String, read: Read): Answer => {
+	function failure = (code: String, reason: String): Answer => Answer.Failure {
+		code
+		message = "Cannot read `{read.path}`: {reason}"
+	}
+	let path = inside(source, packageDirectory, read.path)
+	if path is none or leaves(path, packageDirectory) {
+		return failure("META008", "it is outside the package")
+	}
+	if read.isDirectory {
+		let entries = Directory.read(path) catch error => return failure("META009", problem(error))
+		return Answer.Value {
+			data = Data.Items { items = entries.map((entry) => shown(entry, read.path)) }
+		}
+	}
+	-- The text of a file, which a pipe or a device is not.
+	if Directory.exists(path) { return failure("META009", "it is not a file") }
+	let content = File.read(path) catch error => return failure("META009", problem(error))
+	if content.length > maximumSize {
+		return failure("META009", "it holds more than 64 MB")
+	}
+	let text = String.fromUtf8(content) catch _error => {
+		return failure("META009", "stream did not contain valid UTF-8")
+	}
+	Answer.Value { data = Data.Text { text } }
+}
+
+---
+A path written in a source, without its `..`, which could leave the directory of the package before
+the name of a missing file.
+---
+function inside = (source: String, packageDirectory: String, written: String): String? => {
+	if written.startsWith("/") { return none }
+	let start = paths.inside(paths.parent(source) ?? "", packageDirectory)
+	if start is none { return none }
+	mutable names: Array<String> = []
+	for name in "{start}/{written}".split("/") {
+		when name is {
+			"" | "." => {}
+			".." => {
+				if names.pop() is none { return none }
+			}
+			else => names.push(name)
+		}
+	}
+	paths.join(if packageDirectory == "" { "." } else { packageDirectory }, names.join("/"))
+}
+
+-- Whether a link leads out of the directory of the package.
+function leaves = (path: String, packageDirectory: String): Boolean => {
+	let resolved = File.resolve(path) catch _error => return false
+	let limit = File.resolve(
+		if packageDirectory == "" { "." } else { packageDirectory }
+	) catch _error => return false
+	paths.inside(resolved, limit) is none
+}
+
+-- An entry of a directory, with the path that reads it from the same source.
+function shown = (entry: DirectoryEntry, written: String): Data => {
+	mutable start = written
+	while start.endsWith("/") { start = part(start, 0, start.length - 1) }
+	Data.Fields { fields = [
+		{ name = "name", data = Data.Text { text = entry.name } }
+		{ name = "path", data = Data.Text { text = paths.join(start, entry.name) } }
+		{ name = "isDirectory", data = Data.Boolean { value = entry.isDirectory } }
+	] }
+}

@@ -1,0 +1,298 @@
+use { isTestFile } = deps.checker.check
+use { Target } = deps.checker.checked.core
+use { compilation, configuration, packages, problem, project, targetName, toolchain } = deps.driver
+use { Compilation, InternalError } = deps.driver.compilation
+use { Package } = deps.driver.packages
+use { Project } = deps.driver.project
+use { ordered, paths } = deps.foundation
+use { arguments, executable, failure, written } = root
+use { Selection, Settings } = root.arguments
+use { Directory, File, FileError } = std.fs
+
+---
+Chooses projects before compiling. An explicit file outside the roots of packages keeps its own
+standalone discovery, even inside a workspace.
+---
+export namespace = {
+	function currentDirectory = (): String throws failure =>
+		File.resolve(".") catch error => throw failure.Refused { message = problem(error) }
+
+	-- Those that a name designates, or those of the current directory.
+	function find = (name: String?, target: Target?): Array<Package>? throws failure =>
+		packages.find(try currentDirectory(), name, target) catch error => {
+			throw failure.Refused { message = error.message }
+		}
+
+	type Compiled = {
+		compilation: Compilation
+		-- In milliseconds, for each test of the file.
+		timeout: Integer
+	}
+
+	-- Compiles a file and writes its diagnostics. `isChecked` is the default of the overflow checks.
+	function compileFile = (
+		file: String
+		settings: Settings
+		isChecked: Boolean
+	): Compiled throws failure => {
+		let path = paths.join(try currentDirectory(), file)
+		let member = packages.containing(path, settings.target) catch error => {
+			throw failure.Refused { message = error.message }
+		}
+		if member is not none {
+			let compilation = try compileMember(member.package, member.path, settings, isChecked)
+			return { compilation, timeout = member.package.configuration.timeout }
+		}
+		mutable alone = try standalone(file)
+		let compilation = try compile(alone, settings.target, settings.overflowChecks ?? isChecked)
+		{ compilation, timeout = 5000 }
+	}
+
+	function compileMember = (
+		package: Package
+		path: String
+		settings: Settings
+		isChecked: Boolean
+	): Compilation throws failure => {
+		mutable member = try projectOf(package, path)
+		let checks = settings.overflowChecks ?? package.configuration.overflowChecks
+		try compile(member, settings.target, checks ?? isChecked)
+	}
+
+	function check = (selection: Selection, target: Target?) throws failure => {
+		mutable hasFailed = false
+		when selection is {
+			Selection.File as { path = file } => {
+				let path = paths.join(try currentDirectory(), file)
+				let isConfiguration = configuration.checkFile(path) catch error => {
+					throw failure.Refused { message = error.message }
+				}
+				if isConfiguration { return }
+				let member = packages.containing(path, none) catch error => {
+					throw failure.Refused { message = error.message }
+				}
+				if member is not none {
+					try refuseTarget(target)
+					hasFailed = try checkPackage(member.package, member.path)
+				} else {
+					mutable alone = try standalone(file)
+					let own = target ?? project.targetAlone(alone)
+					hasFailed = (try compile(alone, own, true)).hasErrors()
+				}
+			}
+			Selection.Packages as { name } => {
+				try refuseTarget(target)
+				for package in try selected("check", name, none) {
+					if try checkPackage(package, none) { hasFailed = true }
+				}
+			}
+		}
+		if hasFailed { throw failure.Reported }
+	}
+
+	-- The program that a command runs, without any error.
+	function runnable = (selection: Selection, settings: Settings): Compilation throws failure => {
+		if selection is Selection.File {
+			let { compilation } = try compileFile(selection.path, settings, true)
+			return try withoutErrors(compilation)
+		}
+		let found = try selected("run", selection.name, settings.target)
+		let package = found.get(0)
+		if package is none or found.length != 1 {
+			throw failure.Refused { message = "choose one package to run" }
+		}
+		let application = package.application() catch error => {
+			throw failure.Refused { message = error.message }
+		}
+		if application is none {
+			let message = "package `{package.configuration.name}` has no application"
+			throw failure.Refused { message }
+		}
+		try withoutErrors(try compileMember(package, application, settings, true))
+	}
+
+	function build = (
+		linker: toolchain.Linker
+		selection: Selection
+		output: String?
+		settings: Settings
+	) throws failure mutates linker => {
+		let { target } = settings
+		if selection is Selection.File {
+			let file = selection.path
+			let name = paths.stem(paths.name(file))
+			let compiled = try withoutErrors((try compileFile(file, settings, false)).compilation)
+			let holder = output ?? paths.join(paths.parent(file) ?? "", "build")
+			let path = paths.join(
+				try outputDirectory(holder, target)
+				executable.fileName(name, target)
+			)
+			try executable.emit(linker, name, compiled, target, true, path)
+			return
+		}
+		let found = try selected("build", selection.name, target)
+		let current = try currentDirectory()
+		mutable planned: Array<Planned> = []
+		for package in found {
+			let { name } = package.configuration
+			let application = package.application() catch error => {
+				throw failure.Refused { message = error.message }
+			}
+			if application is none {
+				-- The build of a workspace only takes applications. That of the library itself checks
+				-- its modules without writing any code.
+				let isChosen = selection.name is not none
+					or paths.inside(current, package.directory) is not none
+				let library = package.library()
+				if isChosen and library is not none {
+					let _library = try withoutErrors(
+						try compileMember(package, library, settings, false)
+					)
+				}
+				continue
+			}
+			let compiled = try withoutErrors(
+				try compileMember(package, application, settings, false)
+			)
+			let holder = if output is not none and found.length == 1 {
+				output
+			} else {
+				paths.join(package.directory, output ?? package.configuration.output)
+			}
+			-- Two relative paths can name one directory, so each is resolved before any program is
+			-- written.
+			let directory = try outputDirectory(holder, target)
+			let resolved = File.resolve(directory) catch error => {
+				throw failure.Refused { message = "cannot resolve {directory}: {problem(error)}" }
+			}
+			let path = paths.join(resolved, applicationName(name, target))
+			let other = planned.find((plan) => plan.path == path)
+			if other is not none {
+				let message = "packages {other.name} and {name} both write {path}. Choose separate output directories or build one package at a time"
+				throw failure.Refused { message }
+			}
+			planned.push({ name, path, compiled })
+		}
+		for { name, path, compiled } in planned.sort(
+			(first, second) => ordered(first.path, second.path)
+		) {
+			try executable.emit(linker, name, compiled, target, true, path)
+		}
+	}
+}
+
+type Planned = { name: String, path: String, compiled: Compilation }
+
+function selected = (
+	command: String
+	name: String?
+	target: Target?
+): Array<Package> throws failure => {
+	let found = try sources.find(name, target)
+	if found is none {
+		throw failure.Refused {
+			message = if name is none { "`fa {command}` needs a file" } else {
+				"no package named `{name}`"
+			}
+		}
+	}
+	found
+}
+
+function standalone = (file: String): Project throws failure =>
+	project.standalone(file) catch error => when error is {
+		FileError => throw failure.Refused { message = "cannot read {file}: {problem(error)}" }
+		else => throw internal(error)
+	}
+
+function internal = (error: InternalError): failure => failure.Internal {
+	message = "internal compiler error: {error.message}"
+}
+
+function compile = (
+	project: Project
+	target: Target
+	checks: Boolean
+): Compilation throws failure mutates project => {
+	let compiled = deps.driver.project.compile(project, target, checks) catch error =>
+		throw internal(error)
+	written.onErrors(compiled.text())
+	compiled
+}
+
+function projectOf = (package: Package, path: String): Project throws failure =>
+	packages.projectOf(package, path) catch error => {
+		throw failure.Refused { message = error.message }
+	}
+
+function withoutErrors = (compiled: Compilation): Compilation throws failure =>
+	if compiled.program is none { throw failure.Reported } else { copy compiled }
+
+function refuseTarget = (target: Target?) throws failure => {
+	if target is none { return }
+	throw failure.Refused {
+		message = "a package is checked for each of its targets: remove `--target`"
+	}
+}
+
+---
+Checks one file or all those of the package, for each of its targets. Says once what several targets
+say, and names them when it does not hold for all. Gives whether there is an error.
+---
+function checkPackage = (package: Package, file: String?): Boolean throws failure => {
+	let others = packages.forOtherTargets(package) catch error => {
+		throw failure.Refused { message = error.message }
+	}
+	let all = [package, ...others]
+	mutable hasFailed = false
+	mutable said: Map<String, Array<String>> = []
+	for current in all {
+		let target = targetName(current.configuration.target)
+		let scripts = packages.forScripts(current) catch error => {
+			throw failure.Refused { message = error.message }
+		}
+		let entries = if file is none {
+			current.checkEntries() catch error => throw failure.Refused { message = error.message }
+		} else {
+			[file]
+		}
+		for path in entries {
+			let isScript = path.startsWith("scripts/") or isTestFile(path)
+			let runner = if isScript and scripts is not none { scripts } else { current }
+			mutable member = try projectOf(runner, path)
+			let checks = runner.configuration.overflowChecks ?? true
+			let compiled = project.compile(
+				member
+				runner.configuration.target
+				checks
+			) catch error => {
+				throw internal(error)
+			}
+			if compiled.hasErrors() { hasFailed = true }
+			for text in compiled.texts() {
+				let targets = said.getOrInsert(text, [])
+				if not targets.includes(target) { said[text] = [...targets, target] }
+			}
+		}
+	}
+	for text, targets in said {
+		written.onErrors(text)
+		if targets.length < all.length { console.error("  only for {targets.join(" and ")}") }
+	}
+	hasFailed
+}
+
+-- The entry of a JavaScript build and a page have one name. An executable has that of its package.
+function applicationName = (package: String, target: Target): String => when target is {
+	Target.bun => executable.fileName("main", target)
+	Target.web => executable.fileName("index", target)
+	Target.native => executable.fileName(package, target)
+}
+
+function outputDirectory = (output: String, target: Target): String throws failure => {
+	let directory = paths.join(output, targetName(target))
+	Directory.create(directory) catch error => {
+		throw failure.Refused { message = "cannot create {directory}: {problem(error)}" }
+	}
+	directory
+}

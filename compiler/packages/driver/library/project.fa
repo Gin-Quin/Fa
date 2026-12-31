@@ -1,0 +1,241 @@
+use { check, CheckResult } = deps.checker.check
+use { Answer, Answers, Read } = deps.checker.compileTime.core
+use { Target } = deps.checker.checked.core
+use { exportedComponent } = deps.checker.syntax
+use { Codebase, FileKind, Layout, Root, SourceFile } = deps.codebase.codebase
+use { fromPaths, scanStandalone } = deps.codebase.codebase
+use { at, paths, small } = deps.foundation
+use { lower } = deps.lowering.lowering
+use { parseFiles } = deps.parser.parser
+use { Diagnostic, error as diagnosticError } = deps.parser.diagnostics
+use { sourceMap } = deps.parser.source
+use { compilation, evaluation, problem, reading, settings, standard, toolchain } = root
+use { Compilation, InternalError } = root.compilation
+use { File, FileError } = std.fs
+
+---
+Collects the sources visible from a program. The codebase owns the lookup in folders, the parser
+owns locations and the checker owns the resolution of names.
+---
+export namespace = {
+	type Project = {
+		codebase: Codebase
+		-- The position of the entry in the codebase.
+		entry: Integer
+		-- The path of each file of the codebase.
+		files: Array<String>
+		-- The texts read so far, by their positions. The first ones are in every compilation.
+		sources: Map<Integer, Bytes>
+		-- The files that every compilation reads, in the order of the codebase.
+		members: Array<Integer>
+		-- Those of each package, for the code that reads them.
+		settings: Array<settings.Settings>
+		-- The libraries of C that the packages name.
+		libraries: toolchain.Libraries = { names = [], directories = [] }
+	}
+
+	-- The program of a lone file, which can use its neighbors.
+	function standalone = (path: String): Project throws FileError | InternalError => {
+		let { codebase, entry } = try scanStandalone(path)
+		let directory = paths.parent(path) ?? ""
+		let files = codebase.files.map((file) => paths.join(directory, file.path))
+		try load(codebase, entry, files, [[]])
+	}
+
+	---
+	Reads the files that belong to a program: `files` gives the path of each file of the codebase, and
+	the settings of a configuration itself are empty.
+	---
+	function load = (
+		codebase: Codebase
+		entry: Integer
+		files: Array<String>
+		packages: Array<settings.Settings>
+	): Project throws FileError | InternalError => {
+		mutable sources: Map<Integer, Bytes> = []
+		for file, index in codebase.files {
+			-- A standalone neighbor or another script can be an unrelated program. Only a resolved
+			-- name can bring it into this entry.
+			let isMember = file.package == 0
+				and file.kind != FileKind.Test
+				and file.kind != FileKind.Platform
+			let isAlone = file.root == Root.standalone or file.root == Root.scripts
+			if index == entry or isMember and not isAlone {
+				sources[index] = try readSource(at(files, index))
+			}
+		}
+		let generated = if packages.length == 0 { [] } else { settings.files(packages.length) }
+		let library = [...try standard.files(), "derived.fa", ...generated]
+		mutable project: Project = {
+			codebase = copy codebase
+			entry
+			files = copy files
+			members = sources.keys().toArray()
+			sources
+			settings = copy packages
+		}
+		project.codebase.addStandard(library)
+		for index in files.length..project.codebase.files.length {
+			project.files.push("std/{at(project.codebase.files, index).path}")
+		}
+		project
+	}
+
+	-- The target of an entry without a configuration: a page for one that starts with a component.
+	function targetAlone = (project: Project): Target => {
+		let source = project.sources[project.entry]
+		let parsed = parseFiles([{ name = "", source }])
+		if exportedComponent(parsed.tree, parsed.tree.root) is none { Target.bun } else {
+			Target.web
+		}
+	}
+
+	---
+	Parses, checks and lowers a program, and validates what it gives. The check asks for the files that
+	it resolves, then for the values that the compiler computes, and starts again with them.
+	---
+	function compile = (
+		project: Project
+		target: Target
+		overflowChecks: Boolean
+	): Compilation throws InternalError mutates project.sources => {
+		let file = at(project.files, project.entry)
+		mutable loaded = copy project.members
+		mutable answers: Answers = []
+		mutable derived: Map<String, String> = []
+		while true {
+			loaded = loaded.sort((first, second) => first - second)
+			for index in loaded {
+				if project.sources.includes(index) { continue }
+				project.sources[index] = sourceOf(
+					project
+					index
+					target
+					overflowChecks
+				) catch error => {
+					return unreadable(at(project.files, index), error)
+				}
+			}
+			let texts = loaded.map((index) => {
+				{ name = at(project.files, index), source = copy project.sources[index] }
+			})
+			let parsed = parseFiles(texts)
+			if parsed.tree.hasErrors() {
+				let { diagnostics, sourceMap } = parsed.tree
+				return { file, diagnostics = inOrder(diagnostics), program = none, sourceMap }
+			}
+			let entry = loaded.indexOf(project.entry) ?? 0
+			let result = check(parsed, project.codebase, loaded, entry, target, answers)
+			when result is {
+				CheckResult.Requested as { files } => for index in files { loaded.push(index) }
+				CheckResult.Asked as { asked } => {
+					for { name, text } in asked.functions { derived[name] = text }
+					let functionsFile = project.codebase.derived()
+					if asked.functions.length > 0 and functionsFile is not none {
+						project.sources[functionsFile] = derivedSource(derived)
+						if not loaded.includes(functionsFile) { loaded.push(functionsFile) }
+					}
+					for { identity, item } in asked.reads {
+						answers[identity] = readFor(project, item)
+					}
+					if asked.program is not none {
+						let errors = try evaluation(
+							asked.program
+							asked.questions
+							file
+							parsed.tree.sourceMap
+							answers
+						)
+						if errors.length > 0 {
+							return {
+								file
+								diagnostics = inOrder([...parsed.tree.diagnostics, ...errors])
+								program = none
+								sourceMap = parsed.tree.sourceMap
+							}
+						}
+					}
+				}
+				CheckResult.Checked as { program, diagnostics } => {
+					let found = [...parsed.tree.diagnostics, ...diagnostics]
+					if program is none {
+						if not found.some((diagnostic) => diagnostic.isError()) {
+							let message = "checking {file} produced neither a program nor an error"
+							throw InternalError.Bug { message }
+						}
+						return {
+							file
+							diagnostics = inOrder(found)
+							program = none
+							sourceMap = parsed.tree.sourceMap
+						}
+					}
+					let lowered = lower(program, file, parsed.tree.sourceMap, overflowChecks)
+					if lowered.program is not none {
+						let isEvaluated = at(project.codebase.files, project.entry).kind
+							is FileKind.Configuration
+						try compilation.validate(lowered.program, file, isEvaluated)
+					}
+					return {
+						file
+						diagnostics = inOrder([...found, ...lowered.diagnostics])
+						program = lowered.program
+						sourceMap = parsed.tree.sourceMap
+					}
+				}
+			}
+		}
+	}
+}
+
+function readSource = (path: String): Bytes throws FileError => {
+	let source = try File.read(path)
+	let _text = String.fromUtf8(source) catch _error => throw FileError.InvalidText { path }
+	source
+}
+
+-- The text of a file that the check resolved.
+function sourceOf = (
+	project: project.Project
+	index: Integer
+	target: Target
+	overflowChecks: Boolean
+): Bytes throws FileError => {
+	if not project.codebase.isStandard(index) { return try readSource(at(project.files, index)) }
+	let file = at(project.codebase.files, index).path
+	if project.codebase.derived() == index { return standard.derived.toUtf8() }
+	if settings.files(project.settings.length).includes(file) {
+		return settings.source(file, project.settings, target, overflowChecks).toUtf8()
+	}
+	try standard.source(file)
+}
+
+-- The file of the functions that the compiler writes, in the order of their names.
+function derivedSource = (functions: Map<String, String>): Bytes => {
+	mutable text = standard.derived
+	for name in functions.keys().toArray().sort() { text += functions[name] }
+	text.toUtf8()
+}
+
+function readFor = (project: project.Project, read: Read): Answer => {
+	let source = at(project.files, read.file)
+	let file = at(project.codebase.files, read.file)
+	-- A configuration names the directory of the workspace otherwise.
+	let depth = if file.root == Root.workspace { 1 } else { file.path.split("/").length }
+	mutable directory = source
+	for _level in 0..depth { directory = paths.parent(directory) ?? "" }
+	reading(source, directory, read)
+}
+
+function inOrder = (diagnostics: Array<Diagnostic>): Array<Diagnostic> =>
+	diagnostics.sort((first, second) => first.span.start - second.span.start)
+
+function unreadable = (file: String, error: FileError): Compilation => {
+	let message = "cannot read module source: {problem(error)}"
+	{
+		file
+		diagnostics = [diagnosticError(message, { start = 0, end = 0 })]
+		program = none
+		sourceMap = sourceMap("".toUtf8())
+	}
+}

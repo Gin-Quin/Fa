@@ -1,0 +1,36 @@
+use { Answer, Answers } = deps.checker.compileTime.core
+use { Program } = deps.checker.checked.core
+use { evaluate, Failure } = deps.interpreter.evaluation
+use { lower } = deps.lowering.lower
+use { Diagnostic } = deps.parser.diagnostics
+use { SourceMap } = deps.parser.source
+use { compilation } = root
+
+---
+Runs what a check asks for on the interpreter, and adds the answers of these questions to the others.
+Gives the errors of the code that they run, if any. See `design/compile-time.md`.
+---
+export function = (
+	checked: Program
+	questions: Array<UInt64>
+	file: String
+	sourceMap: SourceMap
+	answers: Answers
+): Array<Diagnostic> throws compilation.InternalError mutates answers => {
+	let lowered = lower(checked, file, sourceMap, true)
+	if lowered.program is none { return lowered.diagnostics }
+	try compilation.validate(lowered.program, file, true)
+	for question, index in questions {
+		let data = evaluate(lowered.program, index) catch error => {
+			answers[question] = when error is {
+				Failure.Refused as { code, message } => Answer.Failure { code, message }
+				Failure.Thrown as { message } => Answer.Failure { code = "META005", message }
+				Failure.Stopped as { message } => Answer.Failure { code = "META013", message }
+				Failure.Limit as { message } => Answer.Failure { code = "META003", message }
+			}
+			continue
+		}
+		answers[question] = Answer.Value { data }
+	}
+	[]
+}

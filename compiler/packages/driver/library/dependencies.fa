@@ -1,0 +1,148 @@
+use { Target } = deps.checker.checked.core
+use { Codebase, FileKind } = deps.codebase.codebase
+use { fromPackages, scanLibrary } = deps.codebase.codebase
+use { discover, findWorkspace } = deps.codebase.workspace
+use { at, paths } = deps.foundation
+use { Data } = deps.operations.data
+use { configuration, problem, settings, targetName } = root
+use { Refusal } = root.configuration
+use { File } = std.fs
+
+---
+Local dependencies are aliases for the libraries of a workspace. Each package has its own aliases
+and one copy of its files, even in a diamond.
+---
+export namespace = {
+	type Libraries = {
+		-- The package itself comes first, here and in `modules`.
+		directories: Array<String>
+		-- The names of the packages, from the first dependency.
+		names: Array<String> = []
+		aliases: Array<Map<String, Integer>> = []
+		modules: Array<Array<String>>
+		-- From the first dependency, like the names.
+		settings: Array<settings.Settings> = []
+
+		---
+		Supplies the name tables of all the dependencies. The checker asks for the files that it
+		resolves through these tables.
+		---
+		function codebase = (self, name: String, files: Array<String>): Codebase => {
+			mutable members = files.map((path) => { package = 0, path })
+			for paths, package in self.modules {
+				for path in paths { members.push({ package, path }) }
+			}
+			mutable codebase = fromPackages(members, self.aliases)
+			codebase.addNames([name, ...self.names])
+			codebase
+		}
+	}
+
+	function load = (directory: String, target: Target): Libraries throws Refusal => {
+		let resolved = File.resolve(directory) catch error => {
+			throw Refusal.Refused { message = problem(error) }
+		}
+		let workspace = findWorkspace(resolved)
+		let shared = if workspace is none { [] } else { try sourcesOf(workspace, none) }
+		mutable libraries: Libraries = { directories = [resolved], modules = [[]] }
+		while libraries.aliases.length < libraries.directories.length {
+			let index = libraries.aliases.length
+			let current = at(libraries.directories, index)
+			let local = try sourcesOf(current, workspace)
+			if index != 0 {
+				let { configuration, modules } = try libraryOf(current, workspace, target)
+				libraries.names.push(configuration.name)
+				libraries.settings.push(copy configuration.settings)
+				libraries.modules.push(modules)
+			}
+			let inherited = shared.filter(
+				(source) => not local.some((own) => own.name == source.name)
+			)
+			mutable aliases: Map<String, Integer> = []
+			for source in [...local, ...inherited] {
+				let path = try resolve(source, workspace)
+				let known = libraries.directories.indexOf(path)
+				if known is none { libraries.directories.push(path) }
+				aliases[source.name] = known ?? libraries.directories.length - 1
+			}
+			libraries.aliases.push(aliases)
+		}
+		libraries
+	}
+
+	-- Checks the file `dependencies.fa` of a package or of a workspace.
+	function verify = (directory: String) throws Refusal => {
+		let file = paths.join(directory, "dependencies.fa")
+		if not File.exists(file) { throw Refusal.Refused { message = "cannot read {file}" } }
+		let workspace = findWorkspace(directory)
+		if File.exists(paths.join(directory, "package.fa")) {
+			let package = try configuration.load(directory, workspace)
+			let _libraries = try load(directory, package.target)
+			return
+		}
+		for source in try sourcesOf(directory, none) { let _path = try resolve(source, workspace) }
+	}
+}
+
+-- A dependency as `dependencies.fa` writes it, and the directory of this file.
+type Source = { name: String, directory: String, text: String }
+
+function sourcesOf = (directory: String, workspace: String?): Array<Source> throws Refusal => {
+	let file = paths.join(directory, "dependencies.fa")
+	if not File.exists(file) { return [] }
+	function refused = (message: String): Refusal => Refusal.Refused {
+		message = "{file}: error[E-TYPE-1]: {message}"
+	}
+	let value = try configuration.evaluated(directory, "dependencies.fa", workspace)
+	if value is not Data.Fields { throw refused("dependencies must be an object") }
+	mutable sources: Array<Source> = []
+	for { name, data } in value.fields {
+		if data is not Data.Text { throw refused("dependency `{name}` needs a source string") }
+		sources.push({ name, directory, text = data.text })
+	}
+	sources.sort((first, second) => deps.foundation.ordered(first.name, second.name))
+}
+
+-- The directory of the package that a dependency names.
+function resolve = (source: Source, workspace: String?): String throws Refusal => {
+	function refused = (code: String, message: String): Refusal => {
+		let file = paths.join(source.directory, "dependencies.fa")
+		let written = "dependency `{source.name}` = \"{source.text}\""
+		Refusal.Refused { message = "{file}: error[{code}]: {written} {message}" }
+	}
+	if source.text.includes(":") or source.text.startsWith("/") {
+		throw refused("E-LEVEL-1", "requires external dependency resolution")
+	}
+	let invalid = refused("DEP008", "must name a workspace package")
+	let directory = File.resolve(paths.join(source.directory, source.text)) catch _error =>
+		throw invalid
+	if source.text == "" or not File.exists(paths.join(directory, "package.fa")) { throw invalid }
+	if workspace is none {
+		throw refused("E-LEVEL-1", "requires a lockfile outside a workspace")
+	}
+	let around = discover(paths.parent(directory) ?? throw invalid)
+	let isMember = paths.inside(directory, paths.join(workspace, "packages")) is not none
+	if not isMember or around.packageDirectory is not none or around.workspace != workspace {
+		throw invalid
+	}
+	directory
+}
+
+type Library = { configuration: configuration.Configuration, modules: Array<String> }
+
+function libraryOf = (
+	directory: String
+	workspace: String?
+	target: Target
+): Library throws Refusal => {
+	let configuration = try configuration.load(directory, workspace, target)
+	if not configuration.targets.includes(targetName(target)) {
+		let reason = "`{configuration.name}` does not support the target `{targetName(target)}`"
+		throw Refusal.Refused { message = "{directory}: error[DEP009]: {reason}" }
+	}
+	let codebase = scanLibrary(directory) catch error => {
+		throw Refusal.Refused { message = problem(error) }
+	}
+	let modules = codebase.files.filter((file) => file.kind.isShared()).map((file) => file.path)
+	{ configuration, modules }
+}

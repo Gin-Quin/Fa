@@ -1,0 +1,59 @@
+use { Target } = deps.checker.checked.core
+use { generate as generateJavascript, Host } = deps.codegenJs.codegenJs
+use { files, overviewOf, write } = deps.codegenNative.codegenNative
+use { Compilation, InternalError } = root.compilation
+use { toolchain } = root
+
+-- The code of a target from a compiled program, which has no error.
+export namespace = {
+	-- The JavaScript module of a program for Bun, or the script of a page.
+	function javascript = (compiled: Compilation, target: Target): String throws InternalError => {
+		assert compiled.program is not none
+		let host = if target == Target.web { Host.page } else { Host.bun }
+		generateJavascript(compiled.program, host) catch refusal => {
+			let message = "the JavaScript generator refused the program: {refusal.message}"
+			throw InternalError.Bug { message }
+		}
+	}
+
+	-- The LLVM IR of the whole program.
+	function llvm = (compiled: Compilation): String throws InternalError => {
+		assert compiled.program is not none
+		write(compiled.program, none, overviewOf(compiled.program)) catch refusal => {
+			throw InternalError.Bug { message = refusal.message }
+		}
+	}
+
+	-- Compiles each file of the program to an object, and links them.
+	function executable = (
+		linker: toolchain.Linker
+		compiled: Compilation
+		options: toolchain.Options
+		path: String
+	) throws toolchain.Failure | InternalError mutates linker => {
+		assert compiled.program is not none
+		use program = compiled.program
+		let overview = overviewOf(program)
+		let text = (file: String): String throws InternalError =>
+			write(program, file, overview) catch refusal => {
+				throw InternalError.Bug { message = refusal.message }
+			}
+		toolchain.link(
+			linker
+			files(program)
+			text
+			options
+			compiled.libraries
+			path
+		) catch error => {
+			when error is {
+				toolchain.Failure.Tool as { name, message } => {
+					if name != toolchain.linkerCommand or not program.callsC() { throw error }
+					let advice = "The libraries of C can't be linked. Name each one in `build.link` of `package.fa`, and its folder in `build.libraryPaths`:\n{message.trimEnd()}"
+					throw toolchain.Failure.Missing { advice }
+				}
+				else => throw error
+			}
+		}
+	}
+}

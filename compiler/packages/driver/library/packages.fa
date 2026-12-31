@@ -1,0 +1,300 @@
+use { Target } = deps.checker.checked.core
+use { Codebase, FileKind, Root, SourceFile } = deps.codebase.codebase
+use { scanPackage } = deps.codebase.codebase
+use { discover, findWorkspace, scanWorkspace } = deps.codebase.workspace
+use { at, ordered, paths } = deps.foundation
+use { configuration, dependencies, problem, project, settings } = root
+use { InternalError } = root.compilation
+use { Configuration, firstTarget, Refusal } = root.configuration
+use { Project } = root.project
+use { File, FileError } = std.fs
+
+---
+The limits of packages, the choice of sources and the discovery of tests. Only the chosen script or
+test joins the modules of its roots.
+---
+export namespace = {
+	type Package = {
+		directory: String
+		configuration: Configuration
+		codebase: Codebase
+		libraries: dependencies.Libraries
+
+		-- The entry of the application, for a package that has one.
+		function application = (self): String? throws Refusal => {
+			function isEntry = (file: SourceFile): Boolean =>
+				file.root == Root.application and file.kind is FileKind.Module
+			if not self.codebase.files.some(isEntry) { return none }
+			let path = self.configuration.entry
+			if not self.codebase.files.some((file) => file.path == path and isEntry(file)) {
+				let name = self.configuration.name
+				let message = "package `{name}` has no application entry at `{path}`"
+				throw Refusal.Refused { message }
+			}
+			path
+		}
+
+		function scripts = (self): Array<String> =>
+			self.codebase.files
+				.filter((file) => file.root == Root.scripts and file.kind is FileKind.Program)
+				.map((file) => file.path)
+
+		-- The tests that `fa test` runs.
+		function tests = (self): Array<String> =>
+			self
+				.testFiles()
+				.filter(
+					(path) =>
+						self.configuration.include.some((pattern) => matchesGlob(pattern, path))
+				)
+
+		function testFiles = (self): Array<String> =>
+			self.codebase.files
+				.filter((file) => {
+					let isMember = file.root == Root.application or file.root == Root.library
+					isMember and file.kind is FileKind.Test
+				})
+				.map((file) => file.path)
+
+		-- Any module checks the whole library, without running an export.
+		function library = (self): String? =>
+			self.codebase.files.find((file) => {
+				let isModule = file.kind is FileKind.Module or file.kind is FileKind.Foreign
+				file.root == Root.library and isModule
+			})?.path
+
+		---
+		The entries that `fa check` compiles. Scripts compile separately: their shared table of names
+		comes first.
+		---
+		function checkEntries = (self): Array<String> throws Refusal => {
+			for { file, path, code, message } in self.codebase.diagnostics {
+				if at(self.codebase.files, file).root != Root.scripts { continue }
+				let place = paths.join(self.directory, path)
+				throw Refusal.Refused { message = "{place}: error[{code}]: {message}" }
+			}
+			let main = (try self.application()) ?? self.library()
+			let entries = if main is none { [] } else { [main] }
+			[...entries, ...self.scripts(), ...self.testFiles()]
+		}
+	}
+
+	---
+	The package of a directory, the nearest one, or those of the workspace by their declared name.
+	Gives nothing outside a project. Without a target, each package is for the first one that it names.
+	---
+	function find = (
+		start: String
+		selected: String?
+		target: Target?
+	): Array<Package>? throws Refusal => {
+		if selected is not none {
+			let path = paths.join(start, selected)
+			if File.exists(paths.join(path, "package.fa")) {
+				let directory = File.resolve(path) catch error => throw refused(problem(error))
+				return [try load(directory, findWorkspace(directory), target)]
+			}
+		}
+		let { packageDirectory, workspace } = discover(start)
+		if packageDirectory is not none and (selected is none or workspace is none) {
+			let package = try load(packageDirectory, workspace, target)
+			if selected is not none and selected != package.configuration.name {
+				throw refused("error[CLI004]: no package named `{selected}`")
+			}
+			return [package]
+		}
+		if workspace is none { return none }
+		let defaults = try configuration.defaultsOf(workspace)
+		let found = scanWorkspace(workspace) catch error => throw refused(problem(error))
+		let nested = found.nested.get(0)
+		if nested is not none { throw refusedNested(nested) }
+		if found.packages.length == 0 and File.exists(paths.join(workspace, "dependencies.fa")) {
+			try dependencies.verify(workspace)
+		}
+		mutable all: Array<{ directory: String, configuration: Configuration }> = []
+		for directory in found.packages {
+			let configuration = try configuration.combine(directory, workspace, defaults, target)
+			if all.some((other) => other.configuration.name == configuration.name) {
+				let name = configuration.name
+				throw refused("error[CFG004]: two packages of the workspace are named `{name}`")
+			}
+			all.push({ directory, configuration })
+		}
+		if selected is not none {
+			let chosen = all.find((package) => package.configuration.name == selected)
+			if chosen is none {
+				throw refused("error[CLI004]: the workspace has no package named `{selected}`")
+			}
+			return [try configured(chosen.directory, chosen.configuration)]
+		}
+		mutable packages: Array<Package> = []
+		let inOrder = all.sort(
+			(first, second) => ordered(first.configuration.name, second.configuration.name)
+		)
+		for { directory, configuration } in inOrder {
+			packages.push(try configured(directory, configuration))
+		}
+		packages
+	}
+
+	---
+	The package whose roots hold a file, and the path of the file in it. A file outside them remains a
+	standalone program.
+	---
+	function containing = (
+		file: String
+		target: Target?
+	): { package: Package, path: String }? throws Refusal => {
+		let resolved = File.resolve(file) catch _error => file
+		let { packageDirectory, workspace } = discover(paths.parent(resolved) ?? return none)
+		if packageDirectory is none { return none }
+		let path = paths.inside(resolved, packageDirectory) ?? return none
+		let roots = ["library/", "application/", "scripts/"]
+		if not roots.some((root) => path.startsWith(root)) { return none }
+		{ package = try load(packageDirectory, workspace, target), path }
+	}
+
+	---
+	The package for each of its other targets, after the one that it is for. An application that
+	displays a component is a page, unless the package names its targets.
+	---
+	function forOtherTargets = (package: Package): Array<Package> throws Refusal => {
+		let { target } = package.configuration
+		if not package.configuration.namesTargets() {
+			let entry = try package.application()
+			if entry is not none and project.targetAlone(try projectOf(package, entry)) == target {
+				return []
+			}
+		}
+		mutable packages: Array<Package> = []
+		for other in package.configuration.knownTargets() {
+			if other != target { packages.push(try forTarget(package, other)) }
+		}
+		packages
+	}
+
+	-- The package that runs its scripts and its tests, when it is not itself: a page runs none.
+	function forScripts = (package: Package): Package? throws Refusal =>
+		if package.configuration.target == Target.web { try forTarget(package, Target.bun) } else {
+			none
+		}
+
+	---
+	The program of an entry. All the scripts share a table of names, and the checker tells which of the
+	others this entry uses as modules.
+	---
+	function projectOf = (package: Package, path: String): Project throws Refusal => {
+		use { codebase, libraries } = package
+		let position = codebase.fileByPath(path)
+		if position is none {
+			throw refused("no source file {paths.join(package.directory, path)}")
+		}
+		let { root } = at(codebase.files, position)
+		let modules = codebase.files.filter((file) => {
+			let isShared = file.kind.isShared() or file.kind is FileKind.Test
+			let isScript = file.root == Root.scripts and file.kind is FileKind.Program
+			file.path == path
+				or root == Root.scripts and isScript
+				or isShared and (file.root == Root.library or file.root == root)
+		})
+		mutable joined = libraries.codebase(
+			package.configuration.name
+			modules.map((file) => file.path)
+		)
+		mutable entry = 0
+		for file, index in joined.files {
+			if file.path == path and file.package == 0 {
+				entry = index
+				if root == Root.application and path == package.configuration.entry {
+					file.kind = FileKind.Program
+				}
+			} else if file.kind is FileKind.Program {
+				file.kind = FileKind.Module
+			}
+		}
+		joined.renderer = package.configuration.renderer
+		let all = [package.configuration.settings, ...libraries.settings]
+		let files = joined.files.map(
+			(file) => paths.join(at(libraries.directories, file.package), file.path)
+		)
+		mutable loaded = project.load(joined, entry, files, all) catch error => when error is {
+			FileError => throw refused("cannot read {path}: {problem(error)}")
+			else => throw refused("internal compiler error: {error.message}")
+		}
+		for options, index in all {
+			let build = settings.object(options, "build") ?? continue
+			for name in settings.list(build, "link") ?? [] { loaded.libraries.names.push(name) }
+			for path in settings.list(build, "libraryPaths") ?? [] {
+				loaded.libraries.directories.push(
+					paths.join(at(libraries.directories, index), path)
+				)
+			}
+		}
+		loaded
+	}
+}
+
+function refused = (message: String): Refusal => Refusal.Refused { message }
+
+function refusedNested = (path: String): Refusal =>
+	refused("{path}: error[CFG006]: packages cannot be nested")
+
+function load = (
+	directory: String
+	workspace: String?
+	target: Target?
+): packages.Package throws Refusal =>
+	try configured(directory, try configuration.load(directory, workspace, target))
+
+function configured = (
+	directory: String
+	configuration: Configuration
+): packages.Package throws Refusal => {
+	let codebase = scanPackage(directory) catch error => throw refused(problem(error))
+	let inner = codebase.files.find((file) => file.path.endsWith("/package.fa"))
+	if inner is not none { throw refusedNested(paths.join(directory, inner.path)) }
+	let around = discover(paths.parent(directory) ?? "")
+	if around.packageDirectory is not none {
+		throw refusedNested(paths.join(directory, "package.fa"))
+	}
+	let libraries = try dependencies.load(directory, configuration.target)
+	{ directory, configuration = copy configuration, codebase, libraries }
+}
+
+function forTarget = (package: packages.Package, target: Target): packages.Package throws Refusal =>
+	try load(package.directory, findWorkspace(package.directory), target)
+
+---
+Whether a pattern accepts a path, one name at a time. A double star takes any number of names, zero
+included. The table of the starts that the pattern can reach avoids going back.
+---
+function matchesGlob = (pattern: String, path: String): Boolean =>
+	matches(
+		pattern.split("/")
+		path.split("/")
+		"**"
+		(pattern, name) =>
+			matches(pattern.split(""), name.split(""), "*", (a, b) => a == "?" or a == b)
+	)
+
+function matches = (
+	pattern: Array<String>
+	names: Array<String>
+	star: String
+	fits: (pattern: String, name: String) => Boolean
+): Boolean => {
+	mutable reached = [true, ...names.map((_name) => false)]
+	for part in pattern {
+		mutable next: Array<Boolean> = []
+		for _before, index in reached {
+			let isReached = if part == star {
+				at(reached, index) or index > 0 and at(next, index - 1)
+			} else {
+				index > 0 and at(reached, index - 1) and fits(part, at(names, index - 1))
+			}
+			next.push(isReached)
+		}
+		reached = next
+	}
+	at(reached, names.length)
+}

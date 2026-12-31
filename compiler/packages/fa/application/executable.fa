@@ -1,0 +1,170 @@
+use { Target } = deps.checker.checked.core
+use { InternalError } = deps.driver.compilation
+use { generation, problem, toolchain } = deps.driver
+use { Compilation } = deps.driver.compilation
+use { paths } = deps.foundation
+use { failure } = root
+use { Directory, File, FileError } = std.fs
+use { Process, ProcessError } = std.process
+
+---
+What a target makes of a program: a JavaScript module for Bun, a page or a native executable, in its
+place or in a private temporary file.
+---
+export namespace = {
+	-- The name of the file that holds a program, after a name of its source.
+	function fileName = (name: String, target: Target): String => when target is {
+		Target.bun => "{name}.js"
+		Target.web => "{name}.html"
+		Target.native => name
+	}
+
+	-- Writes the program that a target runs. A page also has a script, beside it.
+	function emit = (
+		linker: toolchain.Linker
+		name: String
+		compiled: Compilation
+		target: Target
+		isOptimized: Boolean
+		path: String
+	) throws failure mutates linker => {
+		if target == Target.native {
+			let options: toolchain.Options = { isOptimized }
+			generation.executable(linker, compiled, options, path) catch error => when error is {
+				toolchain.Failure.Tool as { name, message } => {
+					let text = "internal compiler error: `{name}` failed:\n{message}"
+					throw failure.Internal { message = text }
+				}
+				toolchain.Failure.Missing as { advice } =>
+					throw failure.Refused { message = advice }
+				toolchain.Failure.Files as { message } => throw failure.Refused { message }
+				InternalError.Bug as { message } => {
+					throw failure.Internal { message = "internal compiler error: {message}" }
+				}
+			}
+			return
+		}
+		let script = generation.javascript(compiled, target) catch error => {
+			throw failure.Internal { message = "internal compiler error: {error.message}" }
+		}
+		if target == Target.bun {
+			try write(path, script)
+			return
+		}
+		let file = "{paths.stem(paths.name(path))}.js"
+		try write(paths.join(paths.parent(path) ?? "", file), script)
+		try write(path, page(name, file))
+	}
+
+	-- A program compiled for `fa run` or for a file of `fa test`. `remove` deletes it.
+	type Executable = {
+		-- Bun, when the program needs it.
+		runtime: String?
+		path: String
+
+		function run = (self, texts: Array<String>): Integer throws failure => {
+			let { command, texts } = commandOf(self, texts)
+			Process.run(command, texts) catch error => throw cannotRun(self, error)
+		}
+
+		-- A fresh process for each test. Gives nothing when it is still running at the end of its time.
+		function test = (self, index: Integer, timeLimit: Integer): Integer? throws failure => {
+			let { command, texts } = commandOf(self, ["{index}"])
+			Process.run(command, texts, none, timeLimit) catch error => when error is {
+				ProcessError.TimedOut => none
+				else => throw cannotRun(self, error)
+			}
+		}
+
+		function remove = (self) => {
+			File.delete(self.path) catch _error => {}
+			Directory.delete(paths.parent(self.path) ?? "") catch _error => {}
+		}
+	}
+
+	-- `action` is the command that needs the executable.
+	function temporary = (
+		linker: toolchain.Linker
+		compiled: Compilation
+		target: Target
+		action: String
+	): Executable throws failure mutates linker => {
+		let runtime = if target == Target.bun { bun() } else { none }
+		if target == Target.bun and runtime is none {
+			throw failure.Refused {
+				message = "Bun is not found in PATH nor in ~/.bun/bin: `fa {action}` needs it"
+			}
+		}
+		if target == Target.web {
+			throw failure.Refused {
+				message = "`fa {action}` can't open a page: write it with `fa build --target=web`"
+			}
+		}
+		let directory = Directory.createTemporary() catch error => {
+			throw failure.Refused {
+				message = "cannot create a temporary directory: {problem(error)}"
+			}
+		}
+		let executable: Executable = {
+			runtime
+			path = paths.join(directory, fileName("fa-{action}", target))
+		}
+		emit(linker, "fa-{action}", compiled, target, false, executable.path) catch error => {
+			executable.remove()
+			throw error
+		}
+		executable
+	}
+}
+
+function write = (path: String, text: String) throws failure =>
+	File.writeText(path, text) catch error => {
+		throw failure.Refused { message = "cannot write {path}: {problem(error)}" }
+	}
+
+-- A page that only holds what its script displays.
+function page = (title: String, script: String): String => {
+	function written = (text: String): String =>
+		text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("\"", "&quot;")
+	let address = script
+		.replaceAll("%", "%25")
+		.replaceAll("#", "%23")
+		.replaceAll("?", "%3F")
+		.replaceAll("\\", "%5C")
+	"<!doctype html>
+<html>
+	<head>
+		<meta charset=\"utf-8\">
+		<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
+		<title>{written(title)}</title>
+		<script defer src=\"./{written(address)}\"></script>
+	</head>
+	<body></body>
+</html>
+"
+}
+
+-- Bun, found through `PATH`, then in `~/.bun/bin`.
+function bun = (): String? => {
+	let directories = (Process.variable("PATH") ?? "").split(":").filter((path) => path != "")
+	let home = Process.variable("HOME")
+	let installed = if home is none { [] } else { [paths.join(home, ".bun/bin")] }
+	[...directories, ...installed]
+		.map((directory) => paths.join(directory, "bun"))
+		.find((path) => File.exists(path))
+}
+
+function commandOf = (
+	executable: executable.Executable
+	texts: Array<String>
+): { command: String, texts: Array<String> } =>
+	if executable.runtime is none {
+		{ command = executable.path, texts = copy texts }
+	} else {
+		{ command = executable.runtime, texts = [executable.path, ...texts] }
+	}
+
+function cannotRun = (executable: executable.Executable, error: ProcessError): failure => {
+	let name = if executable.runtime is none { "the program" } else { "Bun" }
+	failure.Refused { message = "cannot run {name}: {error}" }
+}

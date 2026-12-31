@@ -1,0 +1,191 @@
+use { isTestFile } = deps.checker.check
+use { Target } = deps.checker.checked.core
+use { failure, help } = root
+use { Directory } = std.fs
+
+-- Reads the arguments of the command line into a `Command`.
+export namespace = {
+	-- The options of every command that compiles.
+	type Settings = { target: Target, overflowChecks: Boolean? }
+
+	type Selection = Union {
+		File = { path: String }
+		Packages = { name: String? }
+	}
+
+	-- What the person asked for.
+	type Command = Union {
+		-- `fa` alone: the help, as a mistake.
+		Nothing
+		Help
+		Version
+		-- The target is the one that the program names, for a file without a package.
+		Check = { selection: Selection, target: Target? }
+		Run = { selection: Selection, texts: Array<String>, settings: Settings }
+		Test = { files: Array<String>, settings: Settings }
+		Build = { selection: Selection, output: String?, settings: Settings }
+		Format = { files: Array<String>, isCheck: Boolean }
+		Intermediate = { file: String, settings: Settings }
+		-- The LLVM IR of the native program.
+		Llvm = { file: String, settings: Settings }
+		Interpret = { file: String, texts: Array<String>, settings: Settings }
+	}
+
+	-- The command that the arguments ask for, or what is wrong with them.
+	function parse = (texts: Array<String>): Command throws failure => {
+		let first = texts.get(0) ?? return Command.Nothing
+		let isInternal = first == "compiler" and texts.length > 1
+		let name = if isInternal { "compiler {texts.get(1) ?? ""}" } else { first }
+		let rest = texts.filter((_text, index) => index >= (if isInternal { 2 } else { 1 }))
+		if ["help", "--help", "version"].includes(name) {
+			let extra = rest.get(0)
+			if extra is not none { throw refused("`fa {name}` takes no argument: `{extra}`") }
+			return if name == "version" { Command.Version } else { Command.Help }
+		}
+		if name == "compiler" {
+			throw refused("`fa compiler` needs a command: `ir`, `llvm` or `interpret`")
+		}
+		if not commands.includes(name) {
+			throw refused("unknown command `{name}`; `fa help` lists the commands")
+		}
+		let { own, given } = separated(name, rest)
+		let options = try optionsOf(name, own)
+		let settings: Settings = {
+			target = if name == "compiler llvm" { Target.native } else {
+				options.target ?? Target.bun
+			}
+			overflowChecks = options.overflowChecks
+		}
+		let { files } = options
+		if name == "test" {
+			let other = files.find((file) => not isTestFile(file))
+			if other is not none and (files.length > 1 or other.endsWith(".fa")) {
+				throw refused("`{other}` is not a test file: its name must end with `.test.fa`")
+			}
+			return Command.Test { files, settings }
+		}
+		if name == "format" {
+			let other = files.find(
+				(file) => not file.endsWith(".fa") and not Directory.exists(file)
+			)
+			if other is not none { throw refusedName(other) }
+			return Command.Format { files, isCheck = options.isCheck }
+		}
+		if files.length > 1 {
+			throw refused("`fa {name}` takes one file: `{files.get(1) ?? ""}` is one too many")
+		}
+		let file = files.get(0)
+		let selection = try selectionOf(name, file)
+		if selection is Selection.File {
+			let path = selection.path
+			if ["build", "run"].includes(name) and isTestFile(path) {
+				throw refused("`{path}` is a test file: use `fa test` or `fa check`")
+			}
+			when name is {
+				"compiler ir" => return Command.Intermediate { file = path, settings }
+				"compiler llvm" => return Command.Llvm { file = path, settings }
+				"compiler interpret" =>
+					return Command.Interpret { file = path, texts = given, settings }
+				else => {}
+			}
+		}
+		when name is {
+			"check" => Command.Check { selection, target = options.target }
+			"run" => Command.Run { selection, texts = given, settings }
+			else => Command.Build { selection, output = options.output, settings }
+		}
+	}
+}
+
+let commands = [
+	"check"
+	"run"
+	"test"
+	"build"
+	"format"
+	"compiler ir"
+	"compiler llvm"
+	"compiler interpret"
+]
+
+function refused = (message: String): failure => failure.Refused { message }
+
+function refusedName = (file: String): failure =>
+	refused("`{file}` is not a Fa file: its name does not end with `.fa`")
+
+-- The arguments of the command, and those that it gives to the program after the name of its file.
+function separated = (
+	name: String
+	texts: Array<String>
+): { own: Array<String>, given: Array<String> } => {
+	let position = texts.indexOf(texts.find((text) => not text.startsWith("-")) ?? "")
+	let runs = name == "run" or name == "compiler interpret"
+	if not runs or position is none or isTestFile(texts.get(position) ?? "") {
+		return { own = copy texts, given = [] }
+	}
+	let start = position + (if texts.get(position + 1) == "--" { 2 } else { 1 })
+	{
+		own = texts.filter((_text, index) => index <= position)
+		given = texts.filter((_text, index) => index >= start)
+	}
+}
+
+type Options = {
+	files: Array<String> = []
+	output: String? = none
+	isCheck: Boolean = false
+	target: Target? = none
+	overflowChecks: Boolean? = none
+}
+
+function optionsOf = (name: String, texts: Array<String>): Options throws failure => {
+	mutable options: Options = {}
+	for text in texts {
+		let value = text.split("=").filter((_part, index) => index > 0).join("=")
+		if not text.startsWith("-") {
+			options.files.push(text)
+		} else if text.startsWith("--target=") and name != "format" and name != "compiler llvm" {
+			if options.target is not none { throw refused("`--target` is given twice") }
+			options.target = when value is {
+				"bun" => Target.bun
+				"web" => Target.web
+				"native" => Target.native
+				else => throw refused("unknown target `{value}`: choose `bun`, `web` or `native`")
+			}
+		} else if text == "--check" and name == "format" {
+			options.isCheck = true
+		} else if name == "build" and (text == "--output" or text.startsWith("--output=")) {
+			if value == "" {
+				throw refused("`--output` needs a directory: `--output=<directory>`")
+			}
+			if options.output is not none { throw refused("`--output` is given twice") }
+			options.output = value
+		} else if name != "format"
+			and name != "check"
+			and (text == "--overflow-checks" or text.startsWith("--overflow-checks=")) {
+			if options.overflowChecks is not none {
+				throw refused("`--overflow-checks` is given twice")
+			}
+			options.overflowChecks = when value is {
+				"true" => true
+				"false" => false
+				else =>
+					throw refused("expected `--overflow-checks=true` or `--overflow-checks=false`")
+			}
+		} else {
+			throw refused("unknown option `{text}` for `fa {name}`")
+		}
+	}
+	options
+}
+
+-- A name without a dot, or a directory, is a package.
+function selectionOf = (name: String, file: String?): arguments.Selection throws failure => {
+	let takesPackages = ["build", "check", "run"].includes(name)
+	if takesPackages and (file is none or not file.includes(".") or Directory.exists(file)) {
+		return arguments.Selection.Packages { name = file }
+	}
+	if file is none { throw refused("`fa {name}` needs a file") }
+	if not file.endsWith(".fa") { throw refusedName(file) }
+	arguments.Selection.File { path = file }
+}

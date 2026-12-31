@@ -1,0 +1,211 @@
+use { configuration } = deps.checker
+use { Target } = deps.checker.checked.core
+use { Initial, Shape } = deps.checker.configuration
+use { settingsOf } = deps.codebase.codebase
+use { at, ordered } = deps.foundation
+use { Data, DataField } = deps.operations.data
+use { targetName } = root
+use { Process } = std.process
+
+---
+The settings that a package writes, and the values of `std.package`, `std.build`, `std.develop` and
+`std.test`: files of `std` whose text comes from these settings.
+---
+export namespace = {
+	-- The fields that a configuration writes. Those that it leaves out keep their default.
+	type Settings = Array<DataField>
+
+	-- The fields of a value, without those that are `none`. Its shape is checked already.
+	function written = (value: Data): Settings => {
+		if value is not Data.Fields { return [] }
+		value.fields
+			.filter((field) => field.data is not Data.None)
+			.map((field) => {
+				name = field.name
+				data = if field.data is Data.Fields {
+					Data.Fields { fields = written(field.data) }
+				} else {
+					copy field.data
+				}
+			})
+	}
+
+	-- These settings, where those that another configuration writes replace them at every depth.
+	function replaced = (settings: Settings, others: Settings): Settings => {
+		mutable result = settings.map((field) => {
+			let other = others.find((other) => other.name == field.name)
+			if other is none { return copy field }
+			let data = if field.data is Data.Fields and other.data is Data.Fields {
+				Data.Fields { fields = replaced(field.data.fields, other.data.fields) }
+			} else {
+				copy other.data
+			}
+			{ name = field.name, data }
+		})
+		for other in others {
+			if not settings.some((field) => field.name == other.name) { result.push(copy other) }
+		}
+		result
+	}
+
+	function object = (settings: Settings, name: String): Settings? => {
+		let data = value(settings, name)
+		if data is Data.Fields { copy data.fields } else { none }
+	}
+
+	function text = (settings: Settings, name: String): String? => {
+		let data = value(settings, name)
+		if data is Data.Text { data.text } else { none }
+	}
+
+	function boolean = (settings: Settings, name: String): Boolean? => {
+		let data = value(settings, name)
+		if data is Data.Boolean { data.value } else { none }
+	}
+
+	function number = (settings: Settings, name: String): BigInt? => {
+		let data = value(settings, name)
+		if data is Data.Integer { data.value } else { none }
+	}
+
+	function list = (settings: Settings, name: String): Array<String>? => {
+		let data = value(settings, name)
+		if data is Data.Items { texts(data.items) } else { none }
+	}
+
+	-- The paths of the files in `std` whose text comes from the settings, for this number of packages.
+	function files = (packages: Integer): Array<String> => {
+		mutable files: Array<String> = []
+		for index in 0..packages { files.push(settingsOf(index)) }
+		[...files, "build.fa", "develop.fa", "test.fa"]
+	}
+
+	-- The text of one of them. The first package is the one that is built.
+	function source = (
+		file: String
+		packages: Array<Settings>
+		target: Target
+		overflowChecks: Boolean
+	): String => {
+		let options = (name: String): Settings => object(at(packages, 0), name) ?? []
+		when file is {
+			"build.fa" => {
+				let checks = {
+					name = "overflowChecks"
+					data = Data.Boolean { value = overflowChecks }
+				}
+				let build = replaced(options("build"), [checks])
+				let types = "type CLibraryOptions = {{ header: String, prefix: String, api: String }}\n"
+				let first = "\tstatic target: Target = {quoted(targetName(target))}\n\tstatic builtAt = {builtAt}\n"
+				inNamespace(targetType() + types, first + values(build, "BuildOptions"))
+			}
+			"develop.fa" => inNamespace("", values(options("develop"), "DevelopOptions"))
+			"test.fa" => inNamespace("", values(options("test"), "TestOptions"))
+			else => {
+				for settings, index in packages {
+					if settingsOf(index) == file {
+						return inNamespace(targetType(), values(settings, "PackageConfiguration"))
+					}
+				}
+				assert false
+				""
+			}
+		}
+	}
+}
+
+function value = (settings: Settings, name: String): (Data in settings)? =>
+	settings.find((field) => field.name == name)?.data
+
+-- The texts of a list. Its shape is checked already.
+function texts = (items: Array<Data>): Array<String> => {
+	mutable texts: Array<String> = []
+	for item in items { if item is Data.Text { texts.push(item.text) } }
+	texts
+}
+
+function inNamespace = (types: String, values: String): String =>
+	"{types}export namespace = {{\n{values}}}\n"
+
+-- One `static` value for each field of this type of the configuration.
+function values = (settings: Settings, shape: String): String => {
+	mutable text = ""
+	for field in configuration.settings(shape) ?? [] {
+		-- The package itself: the other namespaces hold the rest.
+		let others = ["renderer", "build", "develop", "test", "overrides"]
+		if shape == "PackageConfiguration" and others.includes(field.name) { continue }
+		let known = value(settings, field.name)
+		let written = if known is none { defaultLiteral(field.initial) } else { literal(known) }
+		let canBeNone = field.initial is Initial.Optional and field.name != "overflowChecks"
+		let mark = if canBeNone { "?" } else { "" }
+		text += "\tstatic {field.name}: {writtenType(field.shape)}{mark} = {written}\n"
+	}
+	text
+}
+
+function defaultLiteral = (initial: Initial): String => when initial is {
+	Initial.Optional => "none"
+	-- A program outside a package.
+	Initial.Required => quoted("")
+	Initial.String as { text } => quoted(text)
+	Initial.List as { texts } => "[{texts.map(quoted).join(", ")}]"
+	Initial.Number as { number } => "{number}"
+	Initial.Flag as { value } => "{value}"
+	Initial.Defaults => literal(Data.Fields { fields = [] })
+}
+
+-- The literal that writes a setting in Fa.
+function literal = (data: Data): String => when data is {
+	Data.Text as { text } => quoted(text)
+	Data.Boolean as { value } => "{value}"
+	Data.Integer as { value } => "{value}"
+	Data.Items as { items } => "[{items.map(literal).join(", ")}]"
+	Data.Fields as { fields } => {
+		let texts = fields
+			.sort((first, second) => ordered(first.name, second.name))
+			.map((field) => "{field.name} = {literal(field.data)}")
+		"{{ {texts.join(", ")} }}"
+	}
+	else => {
+		assert false
+		""
+	}
+}
+
+function quoted = (text: String): String => {
+	mutable quoted = "\""
+	for character in text {
+		quoted += when character is {
+			"\n" => "\\n"
+			"\r" => "\\r"
+			"\t" => "\\t"
+			"\0" => "\\0"
+			"\"" | "\\" => "\\" + character
+			"{{" | "}}" => "{character}{character}"
+			else => character
+		}
+	}
+	quoted + "\""
+}
+
+function writtenType = (shape: Shape): String => when shape is {
+	Shape.Text => "String"
+	Shape.Strings => "Array<String>"
+	Shape.Targets => "Array<Target>"
+	Shape.Boolean => "Boolean"
+	Shape.Positive as { limit } => "(Integer where self is in 1..={limit})"
+	Shape.Object as { name } => name
+}
+
+function targetType = (): String =>
+	"type Target = {configuration.targets.map((target) => quoted(target)).join(" | ")}\n"
+
+-- The start of the command in milliseconds since 1970, or the instant that the environment gives.
+let builtAt = chosenInstant() ?? std.time.now()
+
+function chosenInstant = (): Integer? => {
+	let seconds = Process.variable("SOURCE_DATE_EPOCH")
+	if seconds is none { return none }
+	let chosen = Integer.parse(seconds.trim()) catch _error => return none
+	if chosen is in 0..9_000_000_000_000 { chosen * 1000 } else { none }
+}

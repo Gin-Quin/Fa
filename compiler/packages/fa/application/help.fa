@@ -1,0 +1,37 @@
+-- The commands, as `fa help` writes them.
+export = "fa {std.package.version}, the compiler of the Fa language
+
+Usage: fa <command> [arguments]
+
+Commands:
+  check <file.fa>                           check a file and write its diagnostics
+  check [<package>]                         check a package or workspace
+  run <package> [args...]                   run the application
+  build [<package>] [--output=<directory>]  build package applications
+                                            (relative output for several packages
+                                             starts at each package root)
+  test [<package>]                          run package tests
+  run <file.fa> [args...]                   compile a file and run it
+  test [<file.test.fa>...]                  run test files (the current directory by default)
+  build <file.fa> [--output=<directory>]    compile a file into <directory>/<target>/
+                                            (`build` beside the file by default)
+  format [<file or folder>...] [--check]    format files or the closest package or workspace
+                                            --check lists unformatted files without writing
+  help                                      describe the commands
+  version                                   write the version of fa
+
+Target:
+  --target=bun|web|native                   what the program is for: JavaScript
+                                            that runs on Bun (the default), a page (build
+                                            and check) or a native executable; applies to
+                                            compiler commands too
+
+Arithmetic:
+  --overflow-checks=true|false              stop on possible integer overflow (on by
+                                            default except for build; applies to
+                                            run, test, build and compiler commands)
+
+For the developers of the compiler:
+  compiler ir <file.fa>                     write the intermediate representation of a file
+  compiler llvm <file.fa>                   write the LLVM IR of a native program
+  compiler interpret <file.fa> [args...]    run a file on the reference interpreter"

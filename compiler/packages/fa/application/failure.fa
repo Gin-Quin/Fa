@@ -1,0 +1,9 @@
+-- Why a command fails.
+export type = Errors {
+	-- A message of the command itself: status 1.
+	Refused = { message: String }
+	-- What went wrong is written already, like diagnostics: status 1.
+	Reported
+	-- A bug of the compiler: status 70.
+	Internal = { message: String }
+}

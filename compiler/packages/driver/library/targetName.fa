@@ -1,0 +1,4 @@
+use { Target } = deps.checker.checked.core
+
+-- The name of a target in a configuration, on the command line and in the output folder.
+export function = (target: Target): String => "{target}"

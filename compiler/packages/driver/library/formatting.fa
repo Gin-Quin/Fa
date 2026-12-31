@@ -1,0 +1,104 @@
+use { skippedDirectories } = deps.codebase.codebase
+use { discover } = deps.codebase.workspace
+use { ordered, paths } = deps.foundation
+use { problem } = root
+use { Directory, File, FileError } = std.fs
+
+type Scope = Enum { workspace, members, package, sources }
+
+export namespace = {
+	type Failure = Errors { Refused = { message: String } }
+
+	---
+	The files that `fa format` changes. A broken configuration still needs formatting, so only the
+	markers of a project and the names of directories guide this walk.
+	---
+	function sources = (start: String, selected: Array<String>): Array<String> throws Failure => {
+		mutable roots = selected.map((path) => paths.join(start, path))
+		if roots.length == 0 {
+			let { packageDirectory, workspace } = discover(start)
+			let found = packageDirectory ?? workspace
+			if found is none { throw Failure.Refused { message = "`fa format` needs a file" } }
+			roots.push(found)
+		}
+		mutable files: Set<String> = []
+		for path in roots {
+			if crossesLink(path, start) {
+				let message = "cannot format through a symbolic link at {path}"
+				throw Failure.Refused { message }
+			}
+			if Directory.exists(path) {
+				collect(path, scopeOf(path), files) catch error => {
+					throw Failure.Refused { message = "cannot scan {path}: {problem(error)}" }
+				}
+			} else {
+				files.add(path)
+			}
+		}
+		files.toArray().sort(ordered).map((file) => paths.inside(file, start) ?? file)
+	}
+}
+
+-- Whether a path is a link, or goes through one below the start.
+function crossesLink = (path: String, start: String): Boolean => {
+	mutable current: String? = path
+	while current is not none and current != start {
+		if isLink(current) { return true }
+		current = paths.parent(current)
+	}
+	false
+}
+
+function isLink = (path: String): Boolean => {
+	let resolved = File.resolve(path) catch _error => return false
+	let directory = paths.parent(path) ?? return false
+	let holder = File.resolve(if directory == "" { "." } else { directory }) catch _error =>
+		return false
+	resolved != paths.join(holder, paths.name(path))
+}
+
+function scopeOf = (path: String): Scope => {
+	let { packageDirectory, workspace } = discover(path)
+	if packageDirectory is not none {
+		if path == packageDirectory { Scope.package } else { Scope.sources }
+	} else if workspace is not none and path == workspace {
+		Scope.workspace
+	} else if workspace is not none
+		and paths.inside(path, paths.join(workspace, "packages")) is not none {
+		Scope.members
+	} else {
+		Scope.sources
+	}
+}
+
+function childScope = (scope: Scope, path: String, name: String): Scope? => {
+	let ignored = ["vendor", "vendored", "dependencies", "dist"]
+	if skippedDirectories.includes(name) or ignored.includes(name) { return none }
+	if File.exists(paths.join(path, "workspace.fa")) { return none }
+	let isPackage = File.exists(paths.join(path, "package.fa"))
+	if scope == Scope.members or scope == Scope.workspace and name == "packages" {
+		return if isPackage { Scope.package } else { Scope.members }
+	}
+	let isSource = ["library", "application", "scripts"].includes(name)
+	let holdsSources = scope == Scope.sources or scope == Scope.package and isSource
+	if holdsSources and not isPackage { Scope.sources } else { none }
+}
+
+function collect = (
+	directory: String
+	scope: Scope
+	files: Set<String>
+) throws FileError mutates files => {
+	for { name, path, isDirectory } in try Directory.read(directory) {
+		if name.startsWith(".") { continue }
+		if isDirectory {
+			let child = childScope(scope, path, name)
+			if child is not none and not isLink(path) { try collect(path, child, files) }
+		} else if scope != Scope.members
+			and name.endsWith(".fa")
+			and File.exists(path)
+			and not isLink(path) {
+			files.add(path)
+		}
+	}
+}

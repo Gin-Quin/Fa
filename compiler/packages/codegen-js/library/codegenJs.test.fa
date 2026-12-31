@@ -1,0 +1,51 @@
+use { Outside, PlatformFile, Program } = deps.ir.program.core
+use { parser } = deps.ir.text
+use { codegenJs } = root
+
+static source = @readFile("../tests/outside.ir")
+static expected = @readFile("../tests/outside.js")
+static expectedPage = @readFile("../tests/outsidePage.js")
+
+-- The text of the IR leaves out what the platform gives: the names of these functions tell it.
+function withPlatform = (program: Program): Void mutates program => {
+	let renderer = PlatformFile {
+		package = 0
+		path = "renderer.js"
+		text = "const saved = 1;\nfunction start(run, close) {{ run(); }}\n"
+		exports = [
+			"create"
+			"label"
+			"watch"
+			"insert"
+			"remove"
+			"display"
+			"start"
+			"destroy"
+		]
+		isRenderer = true
+	}
+	let tools = PlatformFile {
+		package = 0
+		path = "tools.js"
+		text = "function size(text) {{ return text.length; }}\n"
+		exports = ["size", "load"]
+		isRenderer = false
+	}
+	for index in 0..program.functions.length {
+		use called = program.functions[index]
+		if called.name.startsWith("element_") {
+			let name = called.name.replace("element_", "")
+			called.outside = Outside.Element { file = copy renderer, name }
+		} else if called.name.startsWith("platform_") {
+			let name = called.name.replace("platform_", "")
+			called.outside = Outside.Platform { file = copy tools, name }
+		}
+	}
+}
+
+test "the functions of the platform and of the elements" {
+	mutable program = try parser.parse(source)
+	withPlatform(program)
+	assert try codegenJs.generate(program, codegenJs.Host.bun) == expected
+	assert try codegenJs.generate(program, codegenJs.Host.page) == expectedPage
+}

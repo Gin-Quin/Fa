@@ -1,0 +1,73 @@
+file "outside.fa"
+entry main
+
+async function main(): Void {
+	local element: Int53 = 1
+	local press: Function<(): Void> = closure pressed()
+	local change: Function<(Int53): Void> = closure changed()
+	defer_drain()
+	call element_create(element)
+	call element_label(element, "title")
+	call element_flags(element, press, element)
+	call element_watch(element, "width", change)
+	call element_insert(element, element)
+	call element_remove(element)
+	call element_display(element)
+	call element_destroy(element)
+	local size: Int53 = call platform_size("a")
+	call console.log(size)
+	call platform_load("b")
+	start save(size)
+	local %0: { count: Int53 } = record(1)
+	local counter: Worker<"Counter@1f", { count: Int53 }> = record(%0)
+	local first: Task<Void> = act add(copy(counter), 7)
+	call task.wait(first)
+}
+
+async function save(size: Int53): Void {
+	call time.sleep(1)
+	call console.log("saved", size)
+}
+
+function add(own counter: Worker<"Counter@1f", { count: Int53 }>, own amount: Int53): Void {
+	counter[contents].count = amount
+}
+
+function pressed(): Void {
+	call console.log("pressed")
+}
+
+function changed(value: Int53): Void {
+	call console.log("changed", value)
+}
+
+function element_create(element: Int53): Void {
+}
+
+function element_destroy(element: Int53): Void {
+}
+
+function element_label(element: Int53, value: String): Void {
+}
+
+function element_flags(element: Int53, value: Function<(): Void>, other: Int53): Void {
+}
+
+function element_watch(element: Int53, name: String, value: Function<(Int53): Void>): Void {
+}
+
+function element_insert(parent: Int53, element: Int53): Void {
+}
+
+function element_remove(element: Int53): Void {
+}
+
+function element_display(element: Int53): Void {
+}
+
+function platform_size(text: String): Int53 {
+	return 0
+}
+
+async function platform_load(text: String): Void {
+}

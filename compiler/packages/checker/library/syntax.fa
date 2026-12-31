@@ -1,0 +1,1853 @@
+-- The view of the syntax tree: the only module that reads `Node`. A group disappears here, before
+-- anything classifies the node. Forms reserved for a later language level carry the name of the
+-- feature and its level.
+use {
+	CompoundOperator
+	ContractKind
+	DeclarationKind
+	EffectKind
+	IntegerLiteral
+	Name
+	Node
+	NodeId
+	PatternField
+	StringPart
+	TestModifier
+	WhenBranch
+} = deps.parser.nodes
+use syntaxNodes = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { SyntaxTree } = deps.parser.syntaxTree
+use { append, at, small } = deps.foundation
+use { ArithmeticOperator, ComparisonOperator, FieldMode, TestMode, ValueType } = root.checked.core
+use { Body, LocalKind, LocalState } = root.scopes
+use {
+	Alias
+	BindingPattern
+	Bound
+	Member
+	Parameter
+	Pattern
+	RelationSide
+	SideKind
+	SideShape
+	Signature
+	Step
+	View
+} = syntax
+
+export namespace = {
+	type LogicOperator = Enum { conjunction, disjunction }
+
+	-- A construct of a later level, as the diagnostic names it.
+	type Later = { construct: String, level: Integer }
+
+	-- A field name, an item read with its index, or the call after a member or function value.
+	type Step = Union {
+		Field = { name: NodeId }
+		Call = { node: NodeId }
+		Item = { index: NodeId, node: NodeId }
+
+		-- The node whose span ends the step.
+		function end = (self): NodeId => when self is {
+			Self.Field as { name } => name
+			Self.Call as { node } => node
+			Self.Item as { node } => node
+		}
+	}
+
+	-- A step of a chain, which `?.` comes before when it is safe.
+	type SafeStep = { isSafe: Boolean, step: Step }
+
+	type For = {
+		pattern: NodeId?
+		index: Name?
+		iterable: NodeId
+		body: NodeId
+
+		-- The arguments of `parallel`.
+		parallelArguments: Array<NodeId>?
+	}
+
+	type WrittenRange = {
+		start: NodeId?
+		end: NodeId?
+		inclusive: Boolean
+		span: SourceSpan
+	}
+
+	-- A name and what follows it between angle brackets.
+	type Application = { name: Name, arguments: Array<NodeId> }
+
+	type View = Union {
+		Integer = { value: IntegerLiteral }
+		BigInteger = { name: Name }
+		Float = { value: Float }
+		Percentage = { operand: NodeId }
+		Boolean = { value: Boolean }
+		String = { value: String }
+		-- `none`.
+		None
+		ErrorType
+		Template = { parts: Array<StringPart> }
+		Name = { name: Name }
+		ImplicitMember = { name: Name }
+		Enumeration = { items: Array<NodeId> }
+		Fields = { items: Array<NodeId> }
+		-- `Union { … }`, or `Errors { … }` when its members are errors.
+		NamedUnion = { members: Array<NodeId>, areErrors: Boolean }
+		-- `T?`, a type.
+		Optional = { operand: NodeId }
+		Union = { items: Array<NodeId> }
+		-- `value is pattern`, or `value is not pattern` when `negated`.
+		Is = { value: NodeId, pattern: NodeId, negated: Boolean }
+		-- `value is in collection`, where the collection can be a pattern with a range.
+		IsIn = { value: NodeId, collection: NodeId, negated: Boolean }
+		Range = WrittenRange
+		Copy = { operand: NodeId }
+		Negate = { operand: NodeId }
+		Not = { operand: NodeId }
+		-- `a + b + c`, folded from the left.
+		Arithmetic = { operator: ArithmeticOperator, operands: Array<NodeId> }
+		-- `a < b <= c`, and `a == b` as a chain of one.
+		Comparison = { operands: Array<NodeId>, operators: Array<ComparisonOperator> }
+		-- `a and b and c`, folded from the left.
+		Logic = { operator: LogicOperator, operands: Array<NodeId> }
+		-- `a ?? b ?? c`, folded from the left.
+		Fallback = { items: Array<NodeId> }
+		Compose = { items: Array<NodeId> }
+		Partial = { callee: NodeId, arguments: Array<NodeId> }
+		Call = { callee: NodeId, arguments: Array<NodeId> }
+		-- `a.b.c`: the first operand is an expression, the others are names.
+		Access = { items: Array<NodeId> }
+		List = { items: Array<NodeId> }
+		-- `(a, b)`, or `a, b` without its parentheses.
+		Tuple = { items: Array<NodeId>, isGrouped: Boolean }
+		-- `target[index]`.
+		Index = { target: NodeId, index: NodeId }
+		-- `left?.a.b?.c`: the steps of a chain from a `?.` to the end of the written path.
+		SafeAccess = { left: NodeId, steps: Array<SafeStep> }
+		-- `{ … }`: an object literal, or an object type where a type is written.
+		Object = { items: Array<NodeId> }
+		-- `Point { … }`: an object literal after its type.
+		TypedObject = { typeName: NodeId, members: Array<NodeId> }
+		If = {
+			condition: NodeId
+			thenBody: NodeId
+			-- A block, or an `if` for `else if`.
+			elseBody: NodeId?
+		}
+		When = { subject: NodeId, branches: Array<WhenBranch> }
+		Block = { items: Array<NodeId> }
+		Declaration = {
+			-- `Let`, `Mutable`, `State` or `Derived`.
+			kind: LocalKind
+			name: Name
+			typeExpression: NodeId?
+			value: NodeId?
+		}
+		Provide = { typeExpression: NodeId, value: NodeId }
+		Use = { name: Name, typeExpression: NodeId?, source: NodeId, isMutable: Boolean }
+		Reuse = { name: Name, source: NodeId }
+		Destructuring = {
+			trySpan: SourceSpan?
+			kind: DeclarationKind
+			pattern: NodeId
+			value: NodeId
+		}
+		-- `target = value`, or `target += value` with its operator.
+		Assignment = { target: NodeId, operator: CompoundOperator?, value: NodeId }
+		For = For
+		While = { binding: Name?, condition: NodeId, body: NodeId }
+		Loop = { operand: NodeId }
+		-- `do { … }`.
+		Do = { operand: NodeId }
+		Break = { value: NodeId? }
+		Continue
+		Return = { value: NodeId? }
+		Test = {
+			name: NodeId
+			mode: TestMode
+			-- Written `@test`: the compiler runs it.
+			isCompiled: Boolean
+			body: NodeId
+		}
+		-- `assert condition`.
+		Assert = { operand: NodeId }
+		-- `try` and the code it covers.
+		Try = { operand: NodeId }
+		Catch = { left: NodeId, name: Name, handler: NodeId }
+		-- `throw error`.
+		Throw = { operand: NodeId }
+		-- `await` and the call or the task it waits for.
+		Await = { operand: NodeId }
+		-- `start` and the call or the `do` block it runs in the background.
+		Start = { operand: NodeId }
+		-- `watch { … }`.
+		Watch
+		-- `static name = value`.
+		Static = { name: Name, typeExpression: NodeId?, value: NodeId }
+		-- `@if`, whose condition chooses the branch that the program keeps.
+		StaticIf = {
+			condition: NodeId
+			thenBody: NodeId
+			-- A block, or an `@if` for `@else if`.
+			elseBody: NodeId?
+		}
+		-- `@for`, which repeats its body once for each item of a constant.
+		StaticFor = For
+		-- `type Name = value`, with its generic parameters.
+		TypeDeclaration = { name: Name, parameters: Array<NodeId>, value: NodeId }
+		-- `property name: Type = default`, in a component.
+		Property = { name: Name, isMutable: Boolean, typeExpression: NodeId, default: NodeId? }
+		-- `mount { … }`, in a component.
+		Mount
+		-- `render { … }`, in a component.
+		Render = { operand: NodeId }
+		-- A function declaration, read by `specializedSignature`.
+		Function = { name: Name, isPredicate: Boolean }
+		-- `()`.
+		EmptyGroup
+		-- `...`, which leaves out code in an example.
+		Placeholder
+		-- A known form outside the context in which it has a meaning.
+		Misplaced
+		-- Code the parser could not read: it already reported it.
+		Invalid
+	}
+
+	-- The syntax shared by a literal range loop, a slice and a range value.
+	function range = (tree: SyntaxTree, id: NodeId): WrittenRange? => {
+		let index = ungrouped(tree, id)
+		use node = tree.node(index)
+		if node is not Node.Range { return none }
+		WrittenRange {
+			start = node.start
+			end = node.end
+			inclusive = node.inclusive
+			span = tree.span(index)
+		}
+	}
+
+	-- Whether a body's last expression checks the function result at its own branches, block result,
+	-- or `break` values.
+	function forwardsResult = (tree: SyntaxTree, id: NodeId): Boolean => when view(tree, id) is {
+		View.Try as { operand } => forwardsResult(tree, operand)
+		View.If | View.Catch | View.When | View.Do | View.Loop => true
+		else => false
+	}
+
+	-- Whether the node is a statement, which never gives the value of a block. An `if` chain without
+	-- a last `else` is one.
+	function isStatement = (tree: SyntaxTree, id: NodeId): Boolean => when view(tree, id) is {
+		View.If as { elseBody } => elseBody is none or isStatement(tree, elseBody)
+		View.StaticIf as { elseBody } => elseBody is none or isStatement(tree, elseBody)
+		View.Try as { operand } => isStatement(tree, operand)
+		View.StaticFor | View.Static | View.Declaration | View.Use | View.Provide | View.Reuse | View.Destructuring | View.Assignment | View.For | View.While | View.Loop | View.Break | View.Continue | View.Return | View.Test | View.Assert | View.TypeDeclaration | View.Property | View.Mount | View.Render | View.Function =>
+			true
+		else => false
+	}
+
+	-- Whether an item of a list literal is code that adds items one by one: a `for`, or a condition
+	-- with a branch that adds none or several.
+	function choosesItems = (tree: SyntaxTree, id: NodeId): Boolean => when view(tree, id) is {
+		View.For | View.StaticFor => true
+		View.If as { thenBody, elseBody } => conditionChoosesItems(tree, thenBody, elseBody)
+		View.StaticIf as { thenBody, elseBody } => conditionChoosesItems(tree, thenBody, elseBody)
+		View.When as { branches } =>
+			branches.some((branch) => branchChoosesItems(tree, branch.value))
+		else => false
+	}
+
+	-- Whether the last expression of a block gives an item of a list literal.
+	function givesItem = (tree: SyntaxTree, id: NodeId): Boolean =>
+		choosesItems(tree, id) or not isStatement(tree, id)
+
+	-- The cleanup function of a `watch` block: a lambda that is its last expression.
+	function cleanup = (tree: SyntaxTree, body: NodeId): NodeId? => {
+		let written = view(tree, body)
+		if written is not View.Block { return none }
+		let last = written.items.get(-1)
+		if last is not none and lambda(tree, last) { last } else { none }
+	}
+
+	function identifier = (tree: SyntaxTree, id: NodeId): Name? => {
+		use node = tree.node(id)
+		if node is Node.Identifier { unmarked(node.name) } else { none }
+	}
+
+	function span = (tree: SyntaxTree, id: NodeId): SourceSpan => tree.span(id)
+
+	function children = (tree: SyntaxTree, id: NodeId): Array<NodeId> => tree.children(id)
+
+	-- Only a module, including a standalone program, can declare an export.
+	function module = (tree: SyntaxTree, id: NodeId): Array<NodeId> => {
+		use node = tree.node(id)
+		if node is Node.Module { copy node.statements } else { [] }
+	}
+
+	-- The file provides the name. The keyword gives the declaration its location.
+	function exportName = (tree: SyntaxTree, id: NodeId): Name? => {
+		use node = tree.node(id)
+		let isExport = when node is {
+			Node.ExportValue | Node.ExportFunction | Node.ExportType | Node.ExportNamespace => true
+			Node.Component as { name } => name is none
+			Node.Predicate as { name } => name is none
+			else => false
+		}
+		if isExport { keywordName(tree, id, "export") } else { none }
+	}
+
+	-- A `watch` block has no name either.
+	function watchName = (tree: SyntaxTree, id: NodeId): Name => keywordName(tree, id, "watch")
+
+	-- The statements of a component, given its declaration.
+	function componentStatements = (tree: SyntaxTree, id: NodeId): Array<NodeId>? => {
+		use node = tree.node(id)
+		if node is not Node.Component { return none }
+		use body = tree.node(node.body)
+		if body is Node.Block { copy body.statements } else { [] }
+	}
+
+	-- The component that a file exports.
+	function exportedComponent = (tree: SyntaxTree, file: NodeId): Name? => {
+		for id in module(tree, file) {
+			if tree.node(id) is Node.Component {
+				let name = exportName(tree, id)
+				if name is not none { return name }
+			}
+		}
+		none
+	}
+
+	-- Names written in an expression, for finding forward references among standalone declarations.
+	-- Field names do not refer to module declarations.
+	function identifiers = (tree: SyntaxTree, id: NodeId): Array<Name> =>
+		namesWithin(tree, id, (id) => scopedChildren(tree, id))
+
+	-- Names written in an expression, also those of the fields and of the members of other files.
+	function everyName = (tree: SyntaxTree, id: NodeId): Array<Name> =>
+		namesWithin(tree, id, (id) => tree.children(id))
+
+	-- The children whose names are looked up in the scope, unlike the name of a field.
+	function scopedChildren = (tree: SyntaxTree, id: NodeId): Array<NodeId> => {
+		use node = tree.node(id)
+		when node is {
+			Node.Access as { operands } => operands.firstValues(1).toArray()
+			Node.OptionalAccess as { operands } => operands.firstValues(1).toArray()
+			Node.Members as { items } => scopedParts(tree, items)
+			Node.MemberIndex as { members } => scopedParts(tree, members)
+			else => tree.children(id)
+		}
+	}
+
+	-- These declarations share a block's lexical names but do not allocate locals.
+	function blockDeclaration = (tree: SyntaxTree, id: NodeId): Name? => when view(tree, id) is {
+		View.TypeDeclaration as { name } => name
+		View.Static as { name } => name
+		View.Function as { name, isPredicate } => if isPredicate { name } else { none }
+		else => none
+	}
+
+	-- The type of a field that is a side of a relation.
+	type RelationSide = {
+		collection: NodeId
+		kind: SideKind
+		shape: SideShape
+	}
+
+	-- How many elements a side has.
+	type SideShape = Enum {
+		-- `(…)?`
+		optional
+
+		-- Always one element, which nothing can promise.
+		required
+
+		-- `Pool<…>`: each element once, in no order.
+		pool
+
+		-- `Array<…>`: in order, and the same element can be there twice.
+		array
+
+		function isMany = (self): Boolean => self is Self.pool | Self.array
+	}
+
+	type SideKind = Union {
+		-- `Item in collection`.
+		Direct = { item: NodeId }
+		-- `collection->field`, or `in collection->field` when that field is a pool.
+		Reverse = { field: Name, isInside: Boolean }
+	}
+
+	-- `(Item in items)?`, `Pool<Item in items>`, `Array<Item in items>`, `(items->field)?`,
+	-- `Pool<items->field>` or `Pool<in items->field>`.
+	function relationSide = (tree: SyntaxTree, id: NodeId): RelationSide? => {
+		let written = shapedSide(tree, id) ?? return none
+		let named = ungrouped(tree, written.side)
+		use node = tree.node(named)
+		if node is Node.In {
+			return RelationSide {
+				collection = ungrouped(tree, node.right)
+				kind = SideKind.Direct { item = node.left }
+				shape = written.shape
+			}
+		}
+		let isInside = node is Node.InRelation
+		let relation = if node is Node.InRelation { ungrouped(tree, node.right) } else { named }
+		use sides = tree.node(relation)
+		if sides is not Node.Relation { return none }
+		RelationSide {
+			collection = ungrouped(tree, sides.left)
+			kind = SideKind.Reverse {
+				field = identifier(tree, ungrouped(tree, sides.right)) ?? return none
+				isInside
+			}
+			shape = written.shape
+		}
+	}
+
+	-- `Item in collection`. Only the outer reference annotation on a binding describes its owner.
+	function referenceType = (tree: SyntaxTree, id: NodeId): {
+		item: NodeId
+		owner: NodeId
+	}? => {
+		use node = tree.node(ungrouped(tree, id))
+		if node is Node.In { { item = node.left, owner = node.right } } else { none }
+	}
+
+	-- What a `use` declares, and the expression that it names.
+	type Alias = Union {
+		Name = { name: Name, source: NodeId }
+		Pattern = { pattern: NodeId, source: NodeId }
+	}
+
+	function alias = (tree: SyntaxTree, id: NodeId): Alias? => {
+		use node = tree.node(id)
+		if node is Node.Use and node.typeExpression is none and not node.isMutable {
+			return Alias.Name { name = node.name, source = node.expression }
+		}
+		if node is Node.Destructuring and node.kind == DeclarationKind.alias {
+			return Alias.Pattern { pattern = node.pattern, source = node.expression }
+		}
+		none
+	}
+
+	-- A namespace and the declarations or tests inside it.
+	function namespaceOf = (
+		tree: SyntaxTree
+		id: NodeId
+	): { name: Name, members: Array<NodeId> }? => {
+		use node = tree.node(id)
+		if node is Node.Namespace { return namespaceWith(tree, node.name, node.expression) }
+		if node is Node.ExportNamespace {
+			let name = exportName(tree, id) ?? return none
+			return namespaceWith(tree, name, node.expression)
+		}
+		none
+	}
+
+	function lambda = (tree: SyntaxTree, id: NodeId): Boolean => {
+		use node = tree.node(ungrouped(tree, id))
+		node is Node.ArrowFunction and not tree.signature(node.signature).isType
+	}
+
+	-- Whether the type of a function is written somewhere in this type or this parameter.
+	function holdsFunctionType = (tree: SyntaxTree, id: NodeId): Boolean => {
+		use node = tree.node(id)
+		if node is Node.ArrowFunction and tree.signature(node.signature).isType { return true }
+		tree.children(id).some((child) => holdsFunctionType(tree, child))
+	}
+
+	-- Whether the code starts a task.
+	function startsTask = (tree: SyntaxTree, id: NodeId): Boolean =>
+		tree.node(id) is Node.Start or tree.children(id).some((child) => startsTask(tree, child))
+
+	-- The names that the parameters of a lambda declare.
+	function lambdaNames = (tree: SyntaxTree, id: NodeId): Array<Name> => {
+		mutable names: Array<Name> = []
+		use node = tree.node(ungrouped(tree, id))
+		if node is not Node.ArrowFunction { return names }
+		for item in tree.signature(node.signature).parameters {
+			when parameter(tree, item) is {
+				Parameter.Typed as { name } => names.push(name)
+				Parameter.Untyped as { name } => names.push(name)
+				Parameter.Destructured as { pattern } => append(names, bindingNames(tree, pattern))
+				else => {}
+			}
+		}
+		names
+	}
+
+	-- The expression inside any number of parentheses.
+	function ungrouped = (tree: SyntaxTree, id: NodeId): NodeId => {
+		mutable index = id
+		loop {
+			use node = tree.node(index)
+			if node is not Node.Group { return index }
+			index = node.expression
+		}
+	}
+
+	-- The function that a renderer calls to give the value of an element.
+	let renderFunction = "@render"
+
+	-- The function that a renderer calls to display an element.
+	let displayFunction = "@display"
+
+	-- The functions that belong to the renderers. Only the library calls those after the first two,
+	-- to manage the instances on a display. A program can call its own `create` with `@create(…)`.
+	let renderers = [
+		"@render"
+		"@display"
+		"@displayKey"
+		"@displayCreate"
+		"@displayUpdate"
+		"@displayBegin"
+	]
+
+	-- How the library makes a task wait for another one: the first gives a ticket, the second waits
+	-- with it, and the third ends this wait.
+	let tickets = ["@taskTicket", "@taskPark", "@taskWake"]
+
+	-- The mark of a type whose copies share their contents, and the function that opens them.
+	let cell = "@Cell"
+	let contents = "@contents"
+
+	-- The functions that the compiler writes for each type, and the default of a field: only the
+	-- library calls them.
+	let derivedFunctions = ["@derivedRead", "@derivedWrite", "@derivedDefault"]
+
+	-- The mark of a function of C.
+	let extern = "@extern"
+
+	-- The mark of a function that the platform gives to the standard library.
+	let platform = "@platform"
+
+	-- Whether a name has the mark of the operations of the compiler.
+	function isMarked = (text: String): Boolean =>
+		text.startsWith("@")
+			and text != extern
+			and text != platform
+			and not renderers.includes(text)
+			and not tickets.includes(text)
+			and text != cell
+			and text != contents
+			and not derivedFunctions.includes(text)
+
+	-- Whether a type is written `CStruct { … }`.
+	function isCStructure = (tree: SyntaxTree, id: NodeId): Boolean =>
+		hasNameBeforeFields(tree, id, "CStruct")
+
+	-- Whether a type is written `@Cell { … }` or `Worker { … }`: its copies share their contents.
+	function isCell = (tree: SyntaxTree, id: NodeId): Boolean =>
+		hasNameBeforeFields(tree, id, cell) or isWorker(tree, id)
+
+	-- The name of a type whose methods run one at a time.
+	let worker = "Worker"
+
+	-- Whether a type is written `Worker { … }`. A program can give this name to a type of its own,
+	-- whose values have neither a function nor a field with a type between their braces.
+	function isWorker = (tree: SyntaxTree, id: NodeId): Boolean => {
+		if not hasNameBeforeFields(tree, id, worker) { return false }
+		use node = tree.node(ungrouped(tree, id))
+		node is Node.MemberIndex and node.members.some((item) => declaresMember(tree, item))
+	}
+
+	function hasNameBeforeFields = (tree: SyntaxTree, id: NodeId, expected: String): Boolean => {
+		use node = tree.node(ungrouped(tree, id))
+		node is Node.MemberIndex and isNamed(tree, node.target, expected)
+	}
+
+	-- The name that `@extern("name")` gives, or `@platform("name")`.
+	function outsideName = (tree: SyntaxTree, id: NodeId, mark: String): String? => {
+		let call = view(tree, id)
+		if call is not View.Call or call.arguments.length != 1 { return none }
+		let callee = view(tree, call.callee)
+		if callee is not View.Name or callee.name.text != mark { return none }
+		let name = view(tree, call.arguments[0])
+		if name is View.String { name.value } else { none }
+	}
+
+	-- The name, the type and the arguments of a call of one of the functions of `derivedFunctions`.
+	function derivedCall = (tree: SyntaxTree, id: NodeId): {
+		name: String
+		typeExpression: NodeId
+		arguments: Array<NodeId>
+	}? => {
+		use node = tree.node(ungrouped(tree, id))
+		if node is not Node.FunctionCall { return none }
+		let applied = genericType(tree, node.callee) ?? return none
+		if applied.arguments.length != 1 { return none }
+		let name = applied.name.text
+		if not derivedFunctions.includes(name) { return none }
+		{ name, typeExpression = applied.arguments[0], arguments = copy node.parameters }
+	}
+
+	-- The marked name of a call that the compiler runs, like `@name(…)`, `@name<…>(…)` or
+	-- `@folder.name(…)`.
+	function evaluated = (tree: SyntaxTree, id: NodeId): NodeId? => {
+		use node = tree.node(ungrouped(tree, id))
+		if node is not Node.FunctionCall { return none }
+		let callee = ungrouped(tree, application(tree, node.callee)?.target ?? node.callee)
+		use named = tree.node(callee)
+		let first = if named is Node.Access {
+			named.operands.get(0) ?? return none
+		} else {
+			callee
+		}
+		if isMarkedName(tree, first) { first } else { none }
+	}
+
+	-- Whether the last branch of an `@if` has no condition.
+	function hasLastElse = (tree: SyntaxTree, id: NodeId): Boolean => {
+		let written = view(tree, id)
+		if written is not View.StaticIf { return true }
+		written.elseBody is not none and hasLastElse(tree, written.elseBody)
+	}
+
+	-- The marked names that no call of the compiler needs.
+	function misplacedMarks = (tree: SyntaxTree): Array<NodeId> => {
+		mutable marked: Array<NodeId> = []
+		mutable called: Set<NodeId> = []
+		for position in 0..tree.nodes.length {
+			let id = small(position)
+			if isMarkedName(tree, id) { marked.push(id) }
+			let first = evaluated(tree, id)
+			if first is not none { called.add(first) }
+		}
+		marked.filter((id) => not called.includes(id))
+	}
+
+	-- A single name or a group in a Fields declaration or a key set.
+	function flag = (tree: SyntaxTree, id: NodeId): { name: Name, members: Array<NodeId>? }? => {
+		use node = tree.node(id)
+		let target = if node is Node.MemberIndex { node.target } else { id }
+		use named = tree.node(target)
+		if named is not Node.Identifier { return none }
+		let members = if node is Node.MemberIndex { copy node.members } else { none }
+		{ name = named.name, members }
+	}
+
+	-- The braces can denote a key set when the surrounding type calls for one.
+	function keySet = (tree: SyntaxTree, id: NodeId): Boolean => {
+		use node = tree.node(ungrouped(tree, id))
+		node is Node.Members and node.items.every((item) => flag(tree, item) is not none)
+	}
+
+	function view = (tree: SyntaxTree, written: NodeId): View => {
+		let id = ungrouped(tree, written)
+		use node = tree.node(id)
+		when node is {
+			Node.Integer as literal => View.Integer { value = copy literal }
+			Node.BigInteger as name => View.BigInteger { name }
+			Node.ImplicitMember as { name } => View.ImplicitMember { name }
+			Node.Number as value => View.Float { value }
+			Node.Percentage as { value } => View.Percentage { operand = value }
+			Node.Boolean as value => View.Boolean { value }
+			Node.StringLiteral as text => View.String { value = text }
+			Node.None => View.None
+			Node.ErrorType => View.ErrorType
+			Node.Optional as { value } => View.Optional { operand = value }
+			Node.Union as { operands } => View.Union { items = copy operands }
+			Node.Is as { left, right, negated } => View.Is {
+				value = left
+				pattern = right
+				negated
+			}
+			Node.IsIn as { left, right, negated } => View.IsIn {
+				value = left
+				collection = right
+				negated
+			}
+			Node.Range as { start, end, inclusive } => View.Range {
+				start
+				end
+				inclusive
+				span = tree.span(id)
+			}
+			Node.StringTemplate as { parts } => View.Template { parts = copy parts }
+			Node.Identifier as { name } => View.Name { name = unmarked(name) }
+			Node.EmptyGroup => View.EmptyGroup
+			Node.Provide as { typeExpression, expression } => View.Provide {
+				typeExpression
+				value = expression
+			}
+			Node.Use as { name, typeExpression, expression, isMutable } => View.Use {
+				name
+				typeExpression
+				source = expression
+				isMutable
+			}
+			Node.Reuse as { name, expression } => View.Reuse { name, source = expression }
+			Node.Copy as { right } => View.Copy { operand = right }
+			Node.Negate as { right } => View.Negate { operand = right }
+			Node.Not as { right } => View.Not { operand = right }
+			Node.Add as { operands } => arithmetic(ArithmeticOperator.add, operands)
+			Node.Subtract as { operands } => arithmetic(ArithmeticOperator.subtract, operands)
+			Node.Multiply as { operands } => arithmetic(ArithmeticOperator.multiply, operands)
+			Node.Divide as { operands } => arithmetic(ArithmeticOperator.divide, operands)
+			Node.IntegerDivide as { operands } =>
+				arithmetic(ArithmeticOperator.floorDivide, operands)
+			Node.Remainder as { operands } =>
+				arithmetic(ArithmeticOperator.floorRemainder, operands)
+			Node.Power as { operands } => arithmetic(ArithmeticOperator.power, operands)
+			Node.Equal as { operands } => equality(ComparisonOperator.equal, operands)
+			Node.NotEqual as { operands } => equality(ComparisonOperator.notEqual, operands)
+			Node.Comparison as { operands, operators } =>
+				if operands.length == operators.length + 1 {
+					View.Comparison {
+						operands = copy operands
+						operators = operators.map((operator) => ordering(operator))
+					}
+				} else {
+					View.Misplaced
+				}
+			Node.And as { operands } => logic(LogicOperator.conjunction, operands)
+			Node.Or as { operands } => logic(LogicOperator.disjunction, operands)
+			Node.Fallback as { operands } => if operands.length >= 2 {
+				View.Fallback { items = copy operands }
+			} else {
+				View.Misplaced
+			}
+			Node.Compose as { operands } => View.Compose { items = copy operands }
+			Node.PartialApplication as partial => View.Partial {
+				callee = partial.callee
+				arguments = copy partial.arguments
+			}
+			Node.FunctionCall as { callee, parameters } =>
+				safeAccess(tree, id) ?? View.Call { callee, arguments = copy parameters }
+			Node.Access as { operands } => safeAccess(tree, id) ?? if operands.length > 0 {
+				View.Access { items = copy operands }
+			} else {
+				View.Misplaced
+			}
+			Node.OptionalAccess => safeAccess(tree, id) ?? View.Misplaced
+			Node.Index as { target, index } => safeAccess(tree, id) ?? View.Index { target, index }
+			Node.List as { items } => View.List { items = copy items }
+			Node.Tuple as { items } => View.Tuple { items = copy items, isGrouped = id != written }
+			Node.Members as { items } => View.Object { items = copy items }
+			Node.MemberIndex as { target, members } => bracesView(tree, id, target, members)
+			Node.If as branch => if branch.isCompileTime {
+				View.StaticIf {
+					condition = branch.condition
+					thenBody = branch.thenBody
+					elseBody = branch.elseBody
+				}
+			} else {
+				View.If {
+					condition = branch.condition
+					thenBody = branch.thenBody
+					elseBody = branch.elseBody
+				}
+			}
+			Node.Static as { name, typeExpression, expression } => View.Static {
+				name
+				typeExpression
+				value = expression
+			}
+			Node.When as { expression, branches } => View.When {
+				subject = expression
+				branches = copy branches
+			}
+			Node.Block as { statements } => View.Block { items = copy statements }
+			Node.Destructuring as { kind, pattern, expression } => View.Destructuring {
+				trySpan = none
+				kind
+				pattern
+				value = expression
+			}
+			Node.ExportValue as { isMutable, typeExpression, expression } => View.Declaration {
+				kind = if isMutable { LocalKind.Mutable } else { LocalKind.Let }
+				name = keywordName(tree, id, "export")
+				typeExpression
+				value = expression
+			}
+			Node.Let as { name, typeExpression, expression } => View.Declaration {
+				kind = LocalKind.Let
+				name
+				typeExpression
+				value = expression
+			}
+			Node.Mutable as { name, typeExpression, expression } => View.Declaration {
+				kind = LocalKind.Mutable
+				name
+				typeExpression
+				value = expression
+			}
+			Node.State as { name, typeExpression, expression } => View.Declaration {
+				kind = LocalKind.State
+				name
+				typeExpression
+				value = expression
+			}
+			Node.Derived as { name, typeExpression, expression } => View.Declaration {
+				kind = LocalKind.Derived
+				name
+				typeExpression
+				value = expression
+			}
+			Node.Watch => View.Watch
+			Node.Assignment as { name, typeExpression, expression } =>
+				if typeExpression is none and expression is not none {
+					View.Assignment { target = name, operator = none, value = expression }
+				} else {
+					View.Misplaced
+				}
+			Node.CompoundAssignment as { operator, target, expression } => View.Assignment {
+				target
+				operator
+				value = expression
+			}
+			Node.For as source => {
+				let written = For {
+					pattern = source.pattern
+					index = source.index
+					iterable = source.iterable
+					body = source.body
+					parallelArguments = copy source.parallelArguments
+				}
+				if source.isCompileTime { View.StaticFor(written) } else { View.For(written) }
+			}
+			Node.WhileLet as { pattern, expression, body } => {
+				use binding = tree.node(pattern)
+				if binding is Node.Identifier {
+					View.While { binding = binding.name, condition = expression, body }
+				} else {
+					View.Invalid
+				}
+			}
+			Node.While as { expression, body } => View.While {
+				binding = none
+				condition = expression
+				body
+			}
+			Node.Loop as { body } => View.Loop { operand = body }
+			Node.Do as { body } => View.Do { operand = body }
+			Node.Break as { expression } => View.Break { value = expression }
+			Node.Continue => View.Continue
+			Node.Return as { expression } => View.Return { value = expression }
+			Node.Assert as { right } => View.Assert { operand = right }
+			Node.Test as { name, body, modifier, isCompileTime } => View.Test {
+				isCompiled = isCompileTime
+				name
+				body
+				mode = if modifier is none {
+					TestMode.run
+				} else if modifier == TestModifier.skip {
+					TestMode.skip
+				} else {
+					TestMode.only
+				}
+			}
+			Node.Try as { right } => {
+				use covered = tree.node(right)
+				if covered is Node.Destructuring {
+					View.Destructuring {
+						trySpan = tree.span(id)
+						kind = covered.kind
+						pattern = covered.pattern
+						value = covered.expression
+					}
+				} else {
+					View.Try { operand = right }
+				}
+			}
+			Node.Catch as { expression, errorName, handler } => View.Catch {
+				left = expression
+				name = errorName
+				handler
+			}
+			Node.Throw as { right } => View.Throw { operand = right }
+			Node.Await as { right } => View.Await { operand = right }
+			Node.Start as { right } => View.Start { operand = right }
+			-- It declares the type of its elements: see `componentStatements`.
+			Node.Component as { name } => View.TypeDeclaration {
+				name = name ?? keywordName(tree, id, "export")
+				parameters = []
+				value = id
+			}
+			Node.Property as { isMutable, name, typeExpression, expression } => View.Property {
+				name
+				isMutable
+				typeExpression
+				default = expression
+			}
+			Node.Mount => View.Mount
+			Node.Render as { body } => View.Render { operand = body }
+			Node.Type as { name, parameters, expression } => View.TypeDeclaration {
+				name
+				parameters = copy parameters
+				value = expression
+			}
+			Node.ExportType as { parameters, expression } => View.TypeDeclaration {
+				name = keywordName(tree, id, "export")
+				parameters = copy parameters
+				value = expression
+			}
+			Node.ExportFunction => View.Function {
+				name = keywordName(tree, id, "export")
+				isPredicate = false
+			}
+			Node.Function as { name } => View.Function { name, isPredicate = false }
+			Node.Predicate as { name } => View.Function {
+				name = name ?? keywordName(tree, id, "export")
+				isPredicate = true
+			}
+			Node.Invalid => View.Invalid
+			Node.Placeholder => View.Placeholder
+			else => View.Misplaced
+		}
+	}
+
+	-- Explicit type arguments and ordinary arguments of a call in a guarded chain.
+	function stepArguments = (tree: SyntaxTree, id: NodeId): {
+		explicit: Array<NodeId>
+		written: Array<NodeId>
+	}? => {
+		use node = tree.node(id)
+		if node is not Node.FunctionCall { return none }
+		{
+			explicit = application(tree, node.callee)?.arguments ?? []
+			written = copy node.parameters
+		}
+	}
+
+	-- The root of a place, before its first field or item: `line` in `line.ends[1].x`.
+	function placeRoot = (tree: SyntaxTree, id: NodeId): NodeId => when view(tree, id) is {
+		View.Access as { items } => placeRoot(tree, at(items, 0))
+		View.Index as { target } => placeRoot(tree, target)
+		else => ungrouped(tree, id)
+	}
+
+	-- A generic application may name a declaration in another module.
+	function application = (tree: SyntaxTree, id: NodeId): {
+		target: NodeId
+		arguments: Array<NodeId>
+	}? => {
+		use node = tree.node(ungrouped(tree, id))
+		if node is not Node.GenericApplication { return none }
+		{ target = node.target, arguments = copy node.arguments }
+	}
+
+	-- A generic parameter: its name, its constraint and its default.
+	type GenericParameter = { name: Name, constraint: NodeId?, default: NodeId? }
+
+	function genericParameter = (tree: SyntaxTree, id: NodeId): GenericParameter? => {
+		use node = tree.node(id)
+		if node is Node.Identifier {
+			return GenericParameter { name = node.name, constraint = none, default = none }
+		}
+		if node is not Node.Assignment { return none }
+		GenericParameter {
+			name = identifier(tree, node.name) ?? return none
+			constraint = node.typeExpression
+			default = node.expression
+		}
+	}
+
+	function functionGenerics = (tree: SyntaxTree, id: NodeId): Array<NodeId> => {
+		use declaration = tree.node(ungrouped(tree, id))
+		let expression = when declaration is {
+			Node.Function as { expression } => expression
+			Node.ExportFunction as { expression } => expression
+			Node.Predicate as { expression } => expression
+			else => id
+		}
+		use node = tree.node(ungrouped(tree, expression))
+		if node is Node.ArrowFunction { copy tree.signature(node.signature).generics } else { [] }
+	}
+
+	-- `Name<arguments>`, a generic type applied to its arguments, like `Array<Integer>`.
+	function genericType = (tree: SyntaxTree, id: NodeId): Application? => {
+		use node = tree.node(ungrouped(tree, id))
+		if node is not Node.GenericApplication { return none }
+		Application {
+			name = identifier(tree, ungrouped(tree, node.target)) ?? return none
+			arguments = copy node.arguments
+		}
+	}
+
+	-- `base where condition`, a type limited to the values that meet a condition.
+	function refinement = (tree: SyntaxTree, id: NodeId): { base: NodeId, condition: NodeId }? => {
+		use node = tree.node(ungrouped(tree, id))
+		if node is not Node.Refinement { return none }
+		{ base = node.base, condition = node.condition }
+	}
+
+	-- Whether an expression holds a test with `is` or `is in`.
+	function hasTest = (tree: SyntaxTree, id: NodeId): Boolean => {
+		use node = tree.node(id)
+		node is Node.Is | Node.IsIn or tree.children(id).some((child) => hasTest(tree, child))
+	}
+
+	-- Whether a type declaration only gives another name to a type, like `type Shade = Color`.
+	function namesType = (tree: SyntaxTree, id: NodeId): Boolean =>
+		tree.node(ungrouped(tree, id)) is Node.Identifier | Node.Access | Node.GenericApplication
+
+	-- Expressions whose type is requested inside an annotation.
+	function typeOperands = (tree: SyntaxTree, id: NodeId): Array<NodeId> => {
+		mutable operands: Array<NodeId> = []
+		mutable pending = [id]
+		while let item = pending.pop() {
+			let applied = genericType(tree, item)
+			if applied is not none
+				and applied.arguments.length == 1
+				and applied.name.text == "Type" {
+				operands.push(applied.arguments[0])
+			} else {
+				append(pending, tree.children(item))
+			}
+		}
+		operands
+	}
+
+	-- An argument written as `name = value`. Keep the value's own source position.
+	function suppliedArgument = (tree: SyntaxTree, id: NodeId): { name: Name, value: NodeId }? => {
+		use node = tree.node(ungrouped(tree, id))
+		if node is not Node.Assignment or node.typeExpression is not none { return none }
+		let value = node.expression ?? return none
+		use name = tree.node(ungrouped(tree, node.name))
+		if name is Node.Identifier { { name = name.name, value } } else { none }
+	}
+
+	-- A named argument of a generic type, including its value when it is an integer literal.
+	function namedArgument = (tree: SyntaxTree, id: NodeId): {
+		name: Name
+		value: IntegerLiteral?
+	}? => {
+		let argument = suppliedArgument(tree, id) ?? return none
+		use value = tree.node(ungrouped(tree, argument.value))
+		{ name = argument.name, value = if value is Node.Integer { copy value } else { none } }
+	}
+
+	function isArrow = (tree: SyntaxTree, id: NodeId): Boolean =>
+		tree.node(ungrouped(tree, id)) is Node.ArrowFunction
+
+	-- A clause of a contract and its condition.
+	type Clause = { span: SourceSpan, condition: NodeId }
+
+	-- A function declaration with its clauses, each kind in source order.
+	type Signature = {
+		isAsync: Boolean = false
+		requirements: Array<NodeId> = []
+		mutations: Array<NodeId> = []
+		invalidations: Array<NodeId> = []
+		parameters: Array<NodeId> = []
+		resultType: NodeId? = none
+
+		-- The type written after `throws`.
+		errors: NodeId? = none
+
+		preconditions: Array<Clause> = []
+		postconditions: Array<Clause> = []
+		body: NodeId
+
+		-- The code before the body.
+		function written = (self): Array<NodeId> => {
+			mutable written = copy self.parameters
+			if self.resultType is not none { written.push(self.resultType) }
+			if self.errors is not none { written.push(self.errors) }
+			for clause in self.preconditions { written.push(clause.condition) }
+			for clause in self.postconditions { written.push(clause.condition) }
+			written
+		}
+
+		-- The function without parameters that a block, a `derived` value or a default stands for.
+		function ofBody = (body: NodeId): Signature => Signature { body }
+	}
+
+	-- The annotation and right side of a declaration with a separate function value.
+	function functionExpression = (tree: SyntaxTree, id: NodeId): {
+		annotation: NodeId?
+		expression: NodeId
+	}? => {
+		use node = tree.node(id)
+		when node is {
+			Node.Function as { typeExpression, parameters, expression } =>
+				functionValue(tree, typeExpression, parameters, expression)
+			Node.ExportFunction as { typeExpression, parameters, expression } =>
+				functionValue(tree, typeExpression, parameters, expression)
+			else => none
+		}
+	}
+
+	-- A declaration with a fixed, directly written signature.
+	function plainSignature = (tree: SyntaxTree, id: NodeId): Signature? =>
+		if functionGenerics(tree, id).length > 0 { none } else { specializedSignature(tree, id) }
+
+	-- Nothing when the right side needs checking as a function value.
+	function specializedSignature = (tree: SyntaxTree, id: NodeId): Signature? => {
+		use declaration = tree.node(ungrouped(tree, id))
+		let arrow = when declaration is {
+			Node.Do as { body } => return Signature { isAsync = true, body }
+			Node.Watch as { body } => return Signature { body }
+			Node.Mount as { body } => return Signature { body }
+			Node.Derived as { expression } => {
+				let body = expression ?? return none
+				return Signature { body }
+			}
+			Node.ArrowFunction => id
+			Node.Predicate as { expression } => expression
+			else => {
+				if functionExpression(tree, id) is not none { return none }
+				functionValueOf(declaration)
+			}
+		}
+		use node = tree.node(ungrouped(tree, arrow))
+		if node is not Node.ArrowFunction { return none }
+		mutable signature = writtenSignature(tree, node.signature, node.body)
+		if declaresAsync(tree, id) { signature.isAsync = true }
+		signature
+	}
+
+	-- Whether the declaration starts with `async function`.
+	function declaresAsync = (tree: SyntaxTree, id: NodeId): Boolean => {
+		use node = tree.node(id)
+		node is Node.Function and node.isAsync or node is Node.ExportFunction and node.isAsync
+	}
+
+	-- `Task<T>`, or `Task<T> throws E`: the result and the errors.
+	function taskType = (tree: SyntaxTree, id: NodeId): {
+		arguments: Array<NodeId>
+		errors: NodeId?
+	}? => {
+		use node = tree.node(ungrouped(tree, id))
+		let task = if node is Node.Throws { node.signature } else { id }
+		let errors = if node is Node.Throws { node.errors } else { none }
+		let applied = genericType(tree, task) ?? return none
+		if applied.name.text != "Task" { return none }
+		{ arguments = copy applied.arguments, errors }
+	}
+
+	-- The first construct outside the condition language. A pattern of a later level that a clause
+	-- does not refuse still gets its ordinary later-level refusal when the expression is checked.
+	function refusedInContract = (
+		tree: SyntaxTree
+		body: Body
+		id: NodeId
+		integerConstant: (base: NodeId, field: String) => Boolean
+		isConstant: (node: NodeId) => Boolean
+		observedField: (operands: Array<NodeId>) => Boolean
+		predicateParameters: (callee: NodeId) => Array<LocalState>?
+	): SourceSpan? => {
+		mutable pending = [id]
+		while let item = pending.pop() {
+			let index = ungrouped(tree, item)
+			let refused = tree.span(item)
+			use node = tree.node(index)
+			when node is {
+				Node.Is | Node.IsIn => {
+					if testsNone(tree, body, index) { continue }
+					let alternatives = testedParts(tree, index) ?? return refused
+					for alternative in alternatives {
+						if alternative.isType { return tree.span(alternative.node) }
+						pending.push(alternative.node)
+					}
+				}
+				Node.Equal as { operands } => {
+					if not comparesNone(tree, body, operands) { pushReversed(pending, operands) }
+				}
+				Node.NotEqual as { operands } => {
+					if not comparesNone(tree, body, operands) { pushReversed(pending, operands) }
+				}
+				Node.Identifier as { name } => {
+					-- Leave an unknown name to the ordinary name diagnostic.
+					let valueType = parameterType(body, name)
+					if valueType is not none
+						and not (valueType is ValueType.Integer | ValueType.Boolean) {
+						return refused
+					}
+				}
+				Node.Access as { operands } => {
+					let isAccepted = isConstant(index)
+						or observedField(operands)
+						or readsNumber(tree, body, operands, integerConstant)
+					if not isAccepted { return refused }
+				}
+				Node.Integer | Node.Boolean | Node.Invalid => {}
+				Node.FunctionCall as { callee, parameters } => {
+					if body.access.observations.inGuarantee and isMarker(tree, index) { continue }
+					let expected = predicateParameters(callee) ?? return refused
+					append(pending, computedArguments(tree, body, parameters, expected))
+				}
+				Node.Not as { right } => pending.push(right)
+				Node.And as { operands } => pushReversed(pending, operands)
+				Node.Or as { operands } => pushReversed(pending, operands)
+				Node.Comparison as { operands } => pushReversed(pending, operands)
+				Node.Add as { operands } => {
+					if not isOffset(tree, operands, true, isConstant) { return refused }
+					append(pending, operands)
+				}
+				Node.Subtract as { operands } => {
+					if not isOffset(tree, operands, false, isConstant) { return refused }
+					append(pending, operands)
+				}
+				else => return refused
+			}
+		}
+		none
+	}
+
+	-- A member of an object literal or of an object type: `name = value`, `name: Type` or
+	-- `name: Type = value`, a spread `...source`, or a refusal. The shorthand `name` is
+	-- `name = name`: the name is its own value.
+	type Member = Union {
+		Field = { mode: FieldMode, name: Name, typeExpression: NodeId?, value: NodeId? }
+		Spread = { source: NodeId }
+		NotField
+		Invalid
+	}
+
+	function member = (tree: SyntaxTree, id: NodeId): Member => {
+		use written = tree.node(id)
+		let isReadonly = written is Node.Readonly
+		let index = if written is Node.Readonly { written.right } else { id }
+		let mode = if isReadonly { FieldMode.isReadonly } else { FieldMode.plain }
+		use node = tree.node(index)
+		when node is {
+			Node.Assignment as { name, typeExpression, expression } => {
+				use named = tree.node(name)
+				if named is Node.Identifier {
+					Member.Field { mode, name = named.name, typeExpression, value = expression }
+				} else if named is Node.Invalid {
+					Member.Invalid
+				} else {
+					Member.NotField
+				}
+			}
+			Node.Identifier as { name } => Member.Field {
+				mode
+				name
+				typeExpression = none
+				value = index
+			}
+			Node.State as { name, typeExpression, expression } => if isReadonly {
+				Member.NotField
+			} else {
+				Member.Field { mode = FieldMode.followed, name, typeExpression, value = expression }
+			}
+			Node.Spread as { right } => if isReadonly {
+				Member.NotField
+			} else {
+				Member.Spread { source = right }
+			}
+			Node.Invalid => Member.Invalid
+			else => Member.NotField
+		}
+	}
+
+	-- A binding after a declaration keyword, within a pattern, or after `as`.
+	type BindingPattern = Union {
+		Name = { name: Name }
+		Object = { fields: Array<PatternField>, rest: NodeId? }
+		Tuple = { items: Array<NodeId> }
+		Array = { items: Array<NodeId>, rest: NodeId? }
+		Invalid
+	}
+
+	function bindingPattern = (tree: SyntaxTree, id: NodeId): BindingPattern => {
+		use node = tree.node(ungrouped(tree, id))
+		when node is {
+			Node.Identifier as { name } => BindingPattern.Name { name }
+			Node.ObjectPattern as { fields, rest } => BindingPattern.Object {
+				fields = copy fields
+				rest
+			}
+			Node.TuplePattern as { items } => BindingPattern.Tuple { items = copy items }
+			Node.Tuple as { items } => BindingPattern.Tuple { items = copy items }
+			Node.ArrayPattern as { items, rest } => BindingPattern.Array {
+				items = copy items
+				rest
+			}
+			else => BindingPattern.Invalid
+		}
+	}
+
+	-- Whether the pattern can run the code of a default.
+	function hasDefaults = (tree: SyntaxTree, pattern: NodeId): Boolean => when bindingPattern(
+		tree
+		pattern
+	) is {
+		BindingPattern.Object as { fields } =>
+			fields.some(
+				(field) =>
+					field.default is not none
+						or field.nested is not none and hasDefaults(tree, field.nested)
+			)
+		BindingPattern.Tuple as { items } => items.some((item) => hasDefaults(tree, item))
+		BindingPattern.Array as { items } => items.some((item) => hasDefaults(tree, item))
+		BindingPattern.Name | BindingPattern.Invalid => false
+	}
+
+	-- Names in binding order, including nested fields and rest bindings.
+	function bindingNames = (tree: SyntaxTree, pattern: NodeId): Array<Name> => {
+		mutable bound: Array<BoundName> = []
+		addBindings(tree, pattern, [], bound)
+		bound.map((binding) => binding.name)
+	}
+
+	-- A name that a pattern binds, with the names that lead to its value.
+	type BoundName = { name: Name, source: Array<Name> }
+
+	-- The names that a statement gives to parts of other values, each one with all the names that
+	-- lead to them.
+	function aliases = (tree: SyntaxTree, id: NodeId): Array<BoundName> => {
+		mutable found: Array<BoundName> = []
+		use node = tree.node(id)
+		when node is {
+			Node.Use as { name, expression } => {
+				found.push({ name, source = everyName(tree, expression) })
+			}
+			Node.Reuse as { name, expression } => {
+				found.push({ name, source = everyName(tree, expression) })
+			}
+			Node.Destructuring as { kind, pattern, expression } => {
+				if kind is DeclarationKind.alias | DeclarationKind.movableAlias {
+					addBindings(tree, pattern, everyName(tree, expression), found)
+				}
+			}
+			Node.For as { pattern, iterable } => {
+				if pattern is not none {
+					addBindings(tree, pattern, everyName(tree, iterable), found)
+				}
+			}
+			Node.When as { expression, branches } => {
+				let source = everyName(tree, expression)
+				for branch in branches {
+					if branch.binding is not none {
+						addBindings(tree, branch.binding, source, found)
+					}
+				}
+			}
+			else => {}
+		}
+		found
+	}
+
+	-- The names of a path, none for another expression. The first one is looked up in the scope.
+	function pathNames = (tree: SyntaxTree, id: NodeId): Array<Name> => {
+		mutable names: Array<Name> = []
+		use node = tree.node(id)
+		if node is Node.Identifier {
+			names.push(unmarked(node.name))
+		} else if node is Node.Access {
+			for operand in node.operands {
+				let name = identifier(tree, ungrouped(tree, operand)) ?? return names
+				names.push(name)
+			}
+		}
+		names
+	}
+
+	-- A named parameter, an anonymous object type, or a pattern with its type.
+	type Parameter = Union {
+		Destructured = { pattern: NodeId, typeExpression: NodeId }
+		Anonymous = { node: NodeId }
+		Typed = { name: Name, typeExpression: NodeId, default: NodeId? }
+		Untyped = { name: Name }
+		MissingType
+		Invalid
+	}
+
+	function spread = (tree: SyntaxTree, id: NodeId): NodeId? => {
+		use node = tree.node(ungrouped(tree, id))
+		if node is Node.Spread { node.right } else { none }
+	}
+
+	function variadic = (tree: SyntaxTree, id: NodeId): Boolean => {
+		use node = tree.node(id)
+		node is Node.Assignment and spread(tree, node.name) is not none or node is Node.Spread
+	}
+
+	function parameter = (tree: SyntaxTree, id: NodeId): Parameter => {
+		use node = tree.node(id)
+		when node is {
+			Node.Spread as { right } => parameter(tree, right)
+			Node.DestructuredParameter as { pattern, typeExpression } => Parameter.Destructured {
+				pattern
+				typeExpression
+			}
+			Node.Members as { items } =>
+				if items.some((item) => identifier(tree, item) is not none) {
+					Parameter.MissingType
+				} else {
+					Parameter.Anonymous { node = id }
+				}
+			Node.Assignment as { name, typeExpression, expression } => {
+				use named = tree.node(spread(tree, name) ?? name)
+				if named is not Node.Identifier {
+					Parameter.MissingType
+				} else if typeExpression is none {
+					Parameter.Untyped { name = named.name }
+				} else {
+					Parameter.Typed { name = named.name, typeExpression, default = expression }
+				}
+			}
+			Node.Identifier as { name } => Parameter.Untyped { name }
+			Node.Invalid => Parameter.Invalid
+			else => Parameter.MissingType
+		}
+	}
+
+	-- A range bound can contain a block that changes a mutable subject. A conservative check here
+	-- allows the subject to be saved before any test.
+	function patternMayWrite = (tree: SyntaxTree, id: NodeId): Boolean =>
+		tree.node(id) is Node.Assignment | Node.CompoundAssignment
+			or tree.children(id).some((child) => patternMayWrite(tree, child))
+
+	type Bound = Union {
+		Start = { node: NodeId }
+		End = { node: NodeId, inclusive: Boolean }
+	}
+
+	type Pattern = Union {
+		Type
+		ImplicitMember = { name: Name }
+		Member = { owner: NodeId }
+		None
+		Literal
+		Range = { bounds: Array<Bound> }
+		Tuple
+		Invalid
+	}
+
+	function pattern = (tree: SyntaxTree, id: NodeId): Pattern => {
+		use node = tree.node(id)
+		when node is {
+			Node.Percentage as { value } => if tree.node(value) is Node.Integer | Node.Number {
+				Pattern.Literal
+			} else {
+				Pattern.Invalid
+			}
+			Node.Integer | Node.BigInteger | Node.Boolean | Node.Number | Node.StringLiteral =>
+				Pattern.Literal
+			Node.Range as { start, end, inclusive } => {
+				mutable bounds: Array<Bound> = []
+				if start is not none { bounds.push(Bound.Start { node = start }) }
+				if end is not none {
+					bounds.push(Bound.End { node = tree.patternItem(end), inclusive })
+				}
+				Pattern.Range { bounds }
+			}
+			Node.Tuple | Node.Parameters => Pattern.Tuple
+			Node.None => Pattern.None
+			Node.ImplicitMember as { name } => Pattern.ImplicitMember { name }
+			Node.Access as { operands } => if operands.length >= 2 {
+				Pattern.Member { owner = operands[0] }
+			} else {
+				Pattern.Invalid
+			}
+			Node.Identifier | Node.GenericApplication | Node.Refinement | Node.Optional | Node.ErrorType | Node.Members =>
+				Pattern.Type
+			else => Pattern.Invalid
+		}
+	}
+}
+
+function keywordName = (tree: SyntaxTree, id: NodeId, keyword: String): Name => {
+	let start = tree.span(id).start
+	Name { start, end = small(start + keyword.length), text = keyword }
+}
+
+-- The name without the mark of the operations of the compiler.
+function unmarked = (name: Name): Name => if syntax.isMarked(name.text) {
+	Name { start = small(name.start + 1), end = name.end, text = name.text[1..] }
+} else {
+	name
+}
+
+function isNamed = (tree: SyntaxTree, id: NodeId, expected: String): Boolean => {
+	use node = tree.node(id)
+	node is Node.Identifier and node.name.text == expected
+}
+
+function isMarkedName = (tree: SyntaxTree, id: NodeId): Boolean => {
+	use node = tree.node(id)
+	node is Node.Identifier and syntax.isMarked(node.name.text)
+}
+
+function conditionChoosesItems = (
+	tree: SyntaxTree
+	thenBody: NodeId
+	elseBody: NodeId?
+): Boolean => {
+	if elseBody is none or branchChoosesItems(tree, thenBody) { return true }
+	let isChain = syntax.view(tree, elseBody) is View.If | View.StaticIf
+	if isChain { syntax.choosesItems(tree, elseBody) } else { branchChoosesItems(tree, elseBody) }
+}
+
+function branchChoosesItems = (tree: SyntaxTree, id: NodeId): Boolean => {
+	let body = syntax.view(tree, id)
+	let last = if body is View.Block { body.items.get(-1) } else { id }
+	last is not none and (syntax.spread(tree, last) is not none or syntax.choosesItems(tree, last))
+}
+
+function namesWithin = (
+	tree: SyntaxTree
+	id: NodeId
+	children: (id: NodeId) => Array<NodeId>
+): Array<Name> => {
+	mutable names: Array<Name> = []
+	mutable pending = [id]
+	while let item = pending.pop() {
+		let name = syntax.identifier(tree, item)
+		if name is none { append(pending, children(item)) } else { names.push(name) }
+	}
+	names
+}
+
+function scopedParts = (tree: SyntaxTree, items: Array<NodeId>): Array<NodeId> => {
+	mutable parts: Array<NodeId> = []
+	for item in items {
+		let member = syntax.member(tree, item)
+		if member is Member.Field {
+			if member.typeExpression is not none { parts.push(member.typeExpression) }
+			if member.value is not none { parts.push(member.value) }
+		} else {
+			parts.push(item)
+		}
+	}
+	parts
+}
+
+-- What gives the number of elements of a side, taken from around it.
+function shapedSide = (tree: SyntaxTree, id: NodeId): { side: NodeId, shape: SideShape }? => {
+	let written = syntax.view(tree, id)
+	if written is View.Optional { return { side = written.operand, shape = SideShape.optional } }
+	let applied = syntax.genericType(tree, id)
+	if applied is none { return { side = id, shape = SideShape.required } }
+	if applied.arguments.length != 1 { return none }
+	when applied.name.text is {
+		"Pool" => { side = applied.arguments[0], shape = SideShape.pool }
+		"Array" => { side = applied.arguments[0], shape = SideShape.array }
+		else => none
+	}
+}
+
+function namespaceWith = (tree: SyntaxTree, name: Name, expression: NodeId): {
+	name: Name
+	members: Array<NodeId>
+}? => {
+	use node = tree.node(expression)
+	if node is Node.Members { { name, members = copy node.items } } else { none }
+}
+
+function declaresMember = (tree: SyntaxTree, id: NodeId): Boolean => {
+	let member = syntax.member(tree, id)
+	if member is Member.Field {
+		member.typeExpression is not none
+	} else {
+		syntax.view(tree, id) is View.Function
+	}
+}
+
+-- What a name or a type before braces makes of them.
+function bracesView = (
+	tree: SyntaxTree
+	id: NodeId
+	target: NodeId
+	written: Array<NodeId>
+): View => {
+	let members = copy written
+	let name = syntax.identifier(tree, target)?.text ?? ""
+	if name == "Fields" { return View.Fields { items = members } }
+	if name == "Enum" { return View.Enumeration { items = members } }
+	if name is "Union" | "Errors" {
+		return View.NamedUnion { members, areErrors = name == "Errors" }
+	}
+	if syntax.isCStructure(tree, id) or syntax.isCell(tree, id) {
+		return View.Object { items = members }
+	}
+	View.TypedObject { typeName = target, members }
+}
+
+-- Keep a chain together from its first safe access. A later guard applies to the actual return type
+-- of the preceding method. Parentheses end the chain.
+function safeAccess = (tree: SyntaxTree, id: NodeId): View? => {
+	mutable steps: Array<{ isSafe: Boolean, step: Step }> = []
+	mutable current = id
+	mutable left: NodeId? = none
+	mutable length = 0
+	loop {
+		use node = tree.node(current)
+		when node is {
+			Node.FunctionCall as { callee } => {
+				steps.push({ isSafe = false, step = Step.Call { node = current } })
+				use called = tree.node(callee)
+				current = if called is Node.GenericApplication { called.target } else { callee }
+			}
+			Node.Access as { operands } => {
+				if operands.length == 0 { break }
+				addFields(steps, operands, false)
+				current = operands[0]
+			}
+			Node.Index as { target, index } => {
+				steps.push({ isSafe = false, step = Step.Item { index, node = current } })
+				current = target
+			}
+			Node.OptionalAccess as { operands } => {
+				if operands.length < 2 { break }
+				addFields(steps, operands, true)
+				current = operands[0]
+				left = current
+				length = steps.length
+			}
+			else => break
+		}
+	}
+	if left is none { return none }
+	View.SafeAccess { left, steps = steps.firstValues(length).toArray().reverse() }
+}
+
+-- The fields of a path from its last one, which its first operand does not name.
+function addFields = (
+	steps: Array<{ isSafe: Boolean, step: Step }>
+	operands: Array<NodeId>
+	isSafe: Boolean
+) mutates steps => {
+	for name in operands[1..].reverse() { steps.push({ isSafe, step = Step.Field { name } }) }
+}
+
+function arithmetic = (operator: ArithmeticOperator, operands: Array<NodeId>): View =>
+	if operands.length < 2 {
+		View.Invalid
+	} else {
+		View.Arithmetic { operator, operands = copy operands }
+	}
+
+function equality = (operator: ComparisonOperator, operands: Array<NodeId>): View =>
+	if operands.length != 2 {
+		View.Invalid
+	} else {
+		View.Comparison { operands = copy operands, operators = [operator] }
+	}
+
+function logic = (operator: syntax.LogicOperator, operands: Array<NodeId>): View =>
+	if operands.length < 2 {
+		View.Misplaced
+	} else {
+		View.Logic { operator, operands = copy operands }
+	}
+
+function ordering = (
+	operator: syntaxNodes.ComparisonOperator
+): ComparisonOperator => when operator is {
+	syntaxNodes.ComparisonOperator.lessThan => ComparisonOperator.less
+	syntaxNodes.ComparisonOperator.lessThanOrEqual => ComparisonOperator.lessOrEqual
+	syntaxNodes.ComparisonOperator.greaterThan => ComparisonOperator.greater
+	syntaxNodes.ComparisonOperator.greaterThanOrEqual => ComparisonOperator.greaterOrEqual
+}
+
+function functionValue = (
+	tree: SyntaxTree
+	annotation: NodeId?
+	parameters: Array<NodeId>
+	expression: NodeId
+): { annotation: NodeId?, expression: NodeId }? =>
+	if parameters.length > 0 or annotation is none and syntax.lambda(tree, expression) {
+		none
+	} else {
+		{ annotation, expression }
+	}
+
+function functionValueOf = (declaration: Node): NodeId => when declaration is {
+	Node.Function as { expression } => expression
+	Node.ExportFunction as { expression } => expression
+	else => {
+		-- only a function or predicate declaration has a signature
+		assert false
+		0
+	}
+}
+
+function writtenSignature = (tree: SyntaxTree, written: UInt32, body: NodeId): Signature => {
+	use source = tree.signature(written)
+	mutable signature = Signature {
+		isAsync = source.isAsync
+		requirements = copy source.requirements
+		mutations = copy source.mutations
+		invalidations = copy source.invalidations
+		parameters = copy source.parameters
+		resultType = source.returnTypeExpression
+		errors = source.errors
+		body
+	}
+	for id in source.clauses {
+		use node = tree.node(id)
+		if node is Node.ContractClause {
+			let clause = { span = tree.span(id), condition = node.condition }
+			if node.kind == ContractKind.precondition {
+				signature.preconditions.push(clause)
+			} else {
+				signature.postconditions.push(clause)
+			}
+		}
+	}
+	-- An `@typeToSchema(…)` holds a type where the parser expects a value.
+	let hasEffects = tree.node(body) is Node.Throws | Node.Effect | Node.Requires
+	if source.isType or hasEffects { readEffects(tree, body, signature) }
+	signature
+}
+
+-- The effects written after the result of a function type.
+function readEffects = (tree: SyntaxTree, body: NodeId, signature: Signature) mutates signature => {
+	mutable result = body
+	loop {
+		use node = tree.node(result)
+		if node is Node.Throws {
+			signature.errors = node.errors
+			result = node.signature
+		} else if node is Node.Effect {
+			if node.kind == EffectKind.mutation {
+				append(signature.mutations, node.paths)
+			} else {
+				append(signature.invalidations, node.paths)
+			}
+			result = node.signature
+		} else if node is Node.Requires {
+			append(signature.requirements, node.requirements)
+			result = node.signature
+		} else {
+			break
+		}
+	}
+	signature.resultType = result
+}
+
+function pushReversed = (pending: Array<NodeId>, operands: Array<NodeId>) mutates pending => {
+	for operand in operands.reverse() { pending.push(operand) }
+}
+
+function parameterType = (body: Body, name: Name): ValueType? => {
+	let local = body.lookup(name.text) ?? return none
+	body.local(local).valueType
+}
+
+function isOptionalParameter = (body: Body, name: Name): Boolean => {
+	let valueType = parameterType(body, name)
+	valueType is not none and valueType.isOptional()
+}
+
+-- `old(path)` or `new(path)`.
+function isMarker = (tree: SyntaxTree, id: NodeId): Boolean => {
+	use node = tree.node(ungrouped(tree, id))
+	if node is not Node.FunctionCall or node.parameters.length != 1 { return false }
+	use callee = tree.node(ungrouped(tree, node.callee))
+	callee is Node.Identifier and callee.name.text is "old" | "new"
+}
+
+function namesOptional = (tree: SyntaxTree, body: Body, value: NodeId, other: NodeId): Boolean => {
+	if tree.node(ungrouped(tree, other)) is not Node.None { return false }
+	use node = tree.node(ungrouped(tree, value))
+	node is Node.Identifier and isOptionalParameter(body, node.name) or isMarker(tree, value)
+}
+
+function testsNone = (tree: SyntaxTree, body: Body, id: NodeId): Boolean => {
+	use node = tree.node(id)
+	node is Node.Is and namesOptional(tree, body, node.left, node.right)
+}
+
+function comparesNone = (tree: SyntaxTree, body: Body, operands: Array<NodeId>): Boolean =>
+	operands.length == 2
+		and (namesOptional(tree, body, operands[0], operands[1])
+			or namesOptional(tree, body, operands[1], operands[0]))
+
+-- The comparisons that a pattern stands for, on a name read once.
+function testedParts = (tree: SyntaxTree, id: NodeId): Array<{
+	node: NodeId
+	isType: Boolean
+}>? => {
+	use node = tree.node(id)
+	mutable subject = id
+	mutable tested = id
+	if node is Node.Is {
+		subject = node.left
+		tested = node.right
+	} else if node is Node.IsIn {
+		if not tree.hasRange(node.right) { return none }
+		subject = node.left
+		tested = node.right
+	}
+	if tree.node(ungrouped(tree, subject)) is not Node.Identifier { return none }
+	mutable parts: Array<{ node: NodeId, isType: Boolean }> = []
+	parts.push({ node = subject, isType = false })
+	for alternative in tree.alternatives(tested) {
+		let pattern = syntax.pattern(tree, alternative)
+		if pattern is Pattern.Range {
+			for bound in pattern.bounds { parts.push({ node = boundNode(bound), isType = false }) }
+		} else {
+			parts.push({ node = alternative, isType = pattern is Pattern.Type })
+		}
+	}
+	parts
+}
+
+function boundNode = (bound: Bound): NodeId => when bound is {
+	Bound.Start as { node } => node
+	Bound.End as { node } => node
+}
+
+-- `Type.constant`, or the length of a parameter.
+function readsNumber = (
+	tree: SyntaxTree
+	body: Body
+	operands: Array<NodeId>
+	integerConstant: (base: NodeId, field: String) => Boolean
+): Boolean => {
+	if operands.length != 2 { return false }
+	use base = tree.node(ungrouped(tree, operands[0]))
+	use field = tree.node(ungrouped(tree, operands[1]))
+	if base is not Node.Identifier or field is not Node.Identifier { return false }
+	if integerConstant(operands[0], field.name.text) { return true }
+	let valueType = parameterType(body, base.name)
+	valueType is not none and valueType.hasCount(field.name.text)
+}
+
+-- A term and a constant. Both operands are visited to check member access.
+function isOffset = (
+	tree: SyntaxTree
+	operands: Array<NodeId>
+	addition: Boolean
+	isConstant: (node: NodeId) => Boolean
+): Boolean => {
+	if operands.length != 2 { return false }
+	let left = operands[0]
+	let right = operands[1]
+	function isNumber = (id: NodeId): Boolean =>
+		tree.node(ungrouped(tree, id)) is Node.Integer or isConstant(ungrouped(tree, id))
+	function isTerm = (id: NodeId): Boolean =>
+		isMarker(tree, id)
+			or tree.node(ungrouped(tree, id)) is Node.Identifier | Node.Access
+			or isNumber(id)
+	isTerm(left) and isNumber(right) or addition and isNumber(left) and isTerm(right)
+}
+
+-- The arguments of a predicate that the call computes. It passes a parameter through unchanged, and
+-- a union passes only its position. Leave extra arguments to the argument count diagnostic.
+function computedArguments = (
+	tree: SyntaxTree
+	body: Body
+	parameters: Array<NodeId>
+	expected: Array<LocalState>
+): Array<NodeId> => {
+	mutable computed: Array<NodeId> = []
+	for written, position in parameters {
+		let supplied = syntax.suppliedArgument(tree, written)
+		let argument = supplied?.value ?? written
+		let target = if supplied is none {
+			expected.get(position)?.valueType
+		} else {
+			expected.find((parameter) => parameter.name == supplied.name.text)?.valueType
+		}
+		let acceptsNone = target is none or target.isOptional()
+		use node = tree.node(ungrouped(tree, argument))
+		let isPassed = if node is Node.Identifier {
+			not isOptionalParameter(body, node.name) or acceptsNone
+		} else {
+			node is Node.None and acceptsNone
+		}
+		if not isPassed { computed.push(argument) }
+	}
+	computed.reverse()
+}

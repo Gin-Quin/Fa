@@ -1,8 +1,43 @@
 -- Partial application. Captures follow source order, while the wrapper
 -- supplies them to the original function in parameter order.
+use accessRequirements = root.access.requirements
+use returns = root.access.returns
+use { BoundPlace } = root.access.returns
+use { Checker } = root.check
+use check = root.check
+use {
+	Callee
+	Code
+	ExpressionId
+	ExpressionKind
+	FunctionId
+	FunctionType
+	LocalId
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use contracts = root.contracts.core
+use { Clause, Contract } = root.contracts.core
+use expressions = root.expressions
+use { Side } = root.facts
+use functionArguments = root.functions.arguments
 use { DefaultArgument } = root.functions.arguments
-use { Value } = root.values
-use { Name } = deps.parser.nodes
+use functions = root.functions.core
+use functionValues = root.functions.values
+use callbacks = root.callbacks.core
+use callables = root.generics.callables.core
+use generics = root.generics.core
+use { Usage } = root.generics.inference
+use identity = root.identity
+use { Interval } = root.intervals
+use { Body, LocalKind, ReturnRule } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use tasks = root.tasks.core
+use { ConditionOf, Effects, Value, Wants } = root.values
+use { at, small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
 
 export namespace = {
 	type Partial = {
@@ -10,4 +45,513 @@ export namespace = {
 		defaults: Array<DefaultArgument?> = []
 		bound: Array<Name> = []
 	}
+
+	function partial = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		isDeclared: Boolean
+		first: FunctionId?
+		wants: Wants
+	): Partial? mutates checker.state, body => {
+		let view = syntax.view(checker.tree, node)
+		if view is not View.Partial { return none }
+		let span = checker.span(node)
+		mutable callee = appliedCallee(checker, body, view.callee, view.arguments, first, wants)
+			?? return none
+		if not callee.effects.completes {
+			callee.at(checker.state.code, span)
+			return Partial { value = callee }
+		}
+		let valueType = callee.valueType()
+		if valueType is not ValueType.Function {
+			let message = "Only a function has parameters to bind"
+			checker.error(codes.notCallable, message, callee.span())
+			return none
+		}
+		let source = copy checker.state.types.signature(valueType.id)
+		mutable known: Known = {}
+		if isDeclared { known = knownFunction(checker, callee, span) ?? return none }
+		mutable effects = callee.effects
+		mutable bound = known.bound
+		mutable values = [callee]
+		mutable positions: Array<Integer?> = [for _parameter in source.parameters { none }]
+		for argument in view.arguments {
+			let supplied = suppliedParameter(checker, source, bound, positions, argument)
+				?? return none
+			let { name, position } = supplied
+			assert 0 <= position < positions.length
+			positions[position] = values.length
+			let wanted = Wants.Type { valueType = at(source.parameters, position) }
+			let value = functions.afterArguments(
+				checker
+				body
+				values.map((value) => value.expression)
+				(checker, body) => expressions.value(checker, body, supplied.value, wanted)
+			)
+				?? return none
+			if isDeclared and not isLiteral(checker.state.code, value) {
+				let message = "Store a function with runtime arguments with `let`"
+				checker.error(codes.dynamicFunction, message, value.span())
+				return none
+			}
+			effects = effects.followedBy(value.effects)
+			values.push(value)
+			bound.push(name)
+			if not effects.completes {
+				let operands = values.map((value) => value.expression)
+				return Partial {
+					value = Value.stoppedOperands(checker.state.code, operands, effects, span)
+				}
+			}
+		}
+		let application = Application { source, positions, values, span }
+		let { contract } = partialContract(checker, body, application) ?? return none
+		let defaults = remainingDefaults(checker, application, known.defaults) ?? return none
+		let value = wrapper(checker, application, contract, effects) ?? return none
+		Partial { value, defaults, bound }
+	}
 }
+
+-- What a declaration knows of the function that it applies.
+type Known = {
+	defaults: Array<DefaultArgument?> = []
+	bound: Array<Name> = []
+}
+
+-- A function whose parameters at these positions have their values. The first value is the
+-- function.
+type Application = {
+	source: FunctionType
+	positions: Array<Integer?>
+	values: Array<Value>
+	span: SourceSpan
+
+	function boundValue = (self, position: Integer): Value? => {
+		let given = self.positions.get(position) ?? return none
+		copy at(self.values, given)
+	}
+}
+
+type SuppliedParameter = {
+	name: Name
+	value: NodeId
+	position: Integer
+}
+
+function isLiteral = (code: Code, value: Value): Boolean => when value.kind(code) is {
+	ExpressionKind.Integer | ExpressionKind.Float | ExpressionKind.BigInt | ExpressionKind.Flags | ExpressionKind.String | ExpressionKind.Boolean | ExpressionKind.None =>
+		true
+	ExpressionKind.Closure as { captures } => captures.length == 0
+	else => false
+}
+
+function appliedCallee = (
+	checker: Checker
+	body: Body
+	callee: NodeId
+	arguments: Array<NodeId>
+	first: FunctionId?
+	wants: Wants
+): Value? mutates checker.state, body => {
+	let span = checker.span(callee)
+	if first is not none { return functionValues.functionValue(checker, first, span) }
+	let usage = Usage.Partial { items = copy arguments, wants }
+	if callables.callbackAt(checker, body, callee) is not none {
+		return callables.callbackInstance(checker, body, callee, usage)
+	}
+	let named = generics.genericAt(checker, body, callee)
+	if named is none or not named.template.isFunction() {
+		return expressions.value(checker, body, callee, Wants.Value)
+	}
+	let { template, explicit } = named
+	let id = generics.appliedFunction(checker, template, explicit ?? [], span, body, usage)
+		?? return none
+	functionValues.functionValue(checker, id, span)
+}
+
+function knownFunction = (
+	checker: Checker
+	callee: Value
+	span: SourceSpan
+): Known? mutates checker.state => {
+	let kind = callee.kind(checker.state.code)
+	if kind is not ExpressionKind.Closure {
+		checker.error(codes.dynamicFunction, "Store this runtime function with `let`", span)
+		return none
+	}
+	let signature = checker.state.functions.get(kind.functionId)?.signature
+	if signature is none {
+		checker.error(codes.dynamicFunction, "This declaration needs a known function", span)
+		return none
+	}
+	{ defaults = copy signature.defaults, bound = copy signature.forward?.bound ?? [] }
+}
+
+-- The parameter that a written argument binds.
+function suppliedParameter = (
+	checker: Checker
+	source: FunctionType
+	bound: Array<Name>
+	positions: Array<Integer?>
+	argument: NodeId
+): SuppliedParameter? mutates checker.state => {
+	let supplied = syntax.suppliedArgument(checker.tree, argument)
+	if supplied is none {
+		let message = "Bind a parameter by name, as in `with (amount = 2)`"
+		checker.error(codes.partialName, message, checker.span(argument))
+		return none
+	}
+	let { name, value } = supplied
+	let text = checker.text(name)
+	mutable found: Integer? = none
+	for known, position in source.names {
+		if found is none and not known.isEmpty() and checker.text(known) == text {
+			found = position
+		}
+	}
+	if found is none {
+		let isBound = bound.some((known) => checker.text(known) == text)
+		let code = if isBound { codes.boundArgument } else { codes.unknownArgument }
+		checker.error(code, "No remaining parameter is named `{text}`", name.span())
+		return none
+	}
+	if source.variadic and found + 1 == source.parameters.length {
+		checker.error(codes.namedVariadic, "A variadic parameter cannot be bound", name.span())
+		return none
+	}
+	if source.changes(found) {
+		let message = "A partial application cannot bind a parameter that the function changes. Pass its mutable place at each call"
+		checker.error(codes.mutableReceiver, message, name.span())
+		return none
+	}
+	if source.contract.access.bindsPlace(found) {
+		let message = "Keep both the reference and its owner as parameters of the function"
+		checker.error(codes.wrongOwner, message, name.span())
+		return none
+	}
+	if positions.get(found) is not none {
+		checker.error(codes.argumentGivenTwice, "This argument is already bound", name.span())
+		return none
+	}
+	{ name, value, position = found }
+}
+
+-- The closure that receives the remaining arguments.
+function wrapper = (
+	checker: Checker
+	application: Application
+	contract: Contract
+	effects: Effects
+): Value? mutates checker.state => {
+	let { source, positions, values, span } = application
+	mutable body = Body.new(ReturnRule.Written { valueType = source.result })
+	body.errors = source.errors
+	body.access.interface = contract.access.bound(checker.state.code, [], [], values.length)
+	for captured in values { declareInput(body, captured.valueType(), span) }
+	mutable parameters: Array<ValueType> = []
+	mutable names: Array<Name> = []
+	mutable inputs: Array<Value> = []
+	for parameter, position in source.parameters {
+		let given = positions.get(position)
+		if given is none {
+			parameters.push(parameter)
+			names.push(copy source.names.get(position) ?? Name { start = 0, end = 0, text = "" })
+		}
+		let local = if given is none { declareInput(body, parameter, span) } else { small(given) }
+		inputs.push(expressions.localValue(checker, body, local, span) ?? return none)
+	}
+	body.isAsync = source.isAsync
+	let callee = expressions.localValue(checker, body, 0, span) ?? return none
+	accessRequirements.wrapperRequirements(checker, body, contract.access, span)
+	if not accessRequirements.supplyRequirements(checker, body, contract.access, inputs, span) {
+		return none
+	}
+	let count = source.parameters.length + source.requirements().length
+	mutable call = callbacks.invokeCallback(
+		checker.state.code
+		callee
+		inputs
+		count
+		source.result
+		span
+	)
+	tasks.awaited(checker, call)
+	if not returns.wrapperResult(checker, body, span) { return none }
+	call = returns.returnedCall(checker, body, source.contract.access, call) ?? return none
+	let { block } = call.intoBlock(checker.state.code)
+	let functionId = functionValues.generatedFunction(
+		checker
+		"partial"
+		span
+		values.length + parameters.length
+		source.result
+		check.checkedBody(body, block) ?? return none
+	)
+	let valueType = identity.addSignature(checker, {
+		isAsync = source.isAsync
+		variadic = source.variadic
+		names
+		parameters
+		contract
+		result = source.result
+		errors = source.errors
+	})
+	let captures = values.map((value) => value.expression)
+	let closure = ExpressionKind.Closure { functionId, captures }
+	Value.new(checker.state.code, closure, valueType, span, none, effects)
+}
+
+function declareInput = (
+	body: Body
+	valueType: ValueType
+	span: SourceSpan
+): LocalId mutates body => body.declare("", span, LocalKind.Parameter, valueType).local
+
+-- The sides of the values of a signature, by their positions in its clauses.
+type ContractSides = {
+	remaining: Array<Integer> = []
+	hidden: Array<Integer> = []
+	sides: Array<Side> = []
+	inputs: Array<Side> = []
+
+	-- A value that the application gives.
+	function give = (self, side: Side, isHidden: Boolean) mutates self => {
+		if isHidden { self.hidden.push(self.sides.length) }
+		self.sides.push(Side.within(side.interval))
+		self.inputs.push(side)
+	}
+
+	-- A value that a call of the result gives.
+	function leave = (self, side: Side, range: Interval) mutates self => {
+		self.remaining.push(self.sides.length)
+		self.sides.push(side)
+		self.inputs.push(Side.within(range))
+	}
+}
+
+-- The contract of the wrapper, and what replaces the values of the one of the function.
+type PartialContract = {
+	contract: Contract
+	sides: Array<Side>
+}
+
+-- A bound-only obligation belongs to the binding site. A residual
+-- clause can name remaining inputs or literal values, never a capture.
+function partialContract = (
+	checker: Checker
+	body: Body
+	application: Application
+): PartialContract? mutates checker.state, body => {
+	let { source, positions, values, span } = application
+	mutable signature = Body.new(ReturnRule.NotWritten)
+	mutable known: ContractSides = {}
+	for parameter, position in source.parameters {
+		let range = Interval.tracked(parameter) ?? continue
+		let value = application.boundValue(position)
+		if value is none {
+			known.leave(signature.facts.newValue(range), range)
+		} else {
+			let side = value.saved(checker, body.facts, parameter)
+			known.give(side, not isLiteral(checker.state.code, value))
+		}
+	}
+	let access = source.contract.access.bound(checker.state.code, positions, values, 0)
+	mutable contract: Contract = { access }
+	for field in source.contract.fields {
+		let value = application.boundValue(field.parameter)
+		if value is none {
+			known.leave(signature.facts.newValue(field.range()), field.range())
+			mutable moved = copy field
+			moved.parameter = 0
+			for given, position in positions {
+				if given is none and position < field.parameter { moved.parameter += 1 }
+			}
+			contract.fields.push(moved)
+		} else {
+			known.give(field.argument(checker, body, value), true)
+		}
+	}
+	for clause in source.contract.preconditions {
+		if not mentionsAny(clause, known.remaining) {
+			let failure = clause.failure(
+				checker.tree
+				body.facts
+				known.inputs
+				(_position) => none
+			)
+			if failure is not none {
+				let kind = ConditionOf.precondition
+				contracts.report(checker, [failure], "partial application", kind, span)
+				return none
+			}
+		} else if mentionsAny(clause, known.hidden) {
+			let message = "A remaining precondition needs a hidden capture. Write a wrapper that checks it"
+			checker.error(codes.unprovedPrecondition, message, span)
+			return none
+		} else {
+			contract.preconditions.push(clause.substitute(known.sides))
+		}
+	}
+	let result = Interval.ofType(source.result)
+	if result is not none { known.sides.push(signature.facts.newValue(result)) }
+	for clause in source.contract.guarantees {
+		if not mentionsAny(clause, known.hidden) {
+			contract.guarantees.push(clause.substitute(known.sides))
+		}
+	}
+	{ contract, sides = known.sides }
+}
+
+function mentionsAny = (clause: Clause, positions: Array<Integer>): Boolean =>
+	positions.some((position) => clause.mentions(position))
+
+-- A default is a helper taking all previous arguments. Fill any
+-- omitted slots in its signature with the same bound literals.
+function remainingDefaults = (
+	checker: Checker
+	application: Application
+	defaults: Array<DefaultArgument?>
+): Array<DefaultArgument?>? mutates checker.state => {
+	let { source, span } = application
+	mutable remaining: Array<DefaultArgument?> = []
+	mutable arguments: Array<ExpressionId> = []
+	mutable body = Body.new(ReturnRule.FieldDefault)
+	for default, position in defaults {
+		let valueType = at(source.parameters, position)
+		let value = application.boundValue(position)
+		if value is not none {
+			let given = checker.state.code.copyExpression(value.expression)
+			let supplied = if default is DefaultArgument.Entry {
+				default.default.supply(checker.state.code, given)
+			} else {
+				given
+			}
+			arguments.push(supplied)
+			continue
+		}
+		let kept = if default is DefaultArgument.Place {
+			let place = default.place.bound(application.positions)
+			when place is {
+				BoundPlace.Place as { place } => DefaultArgument.Place { place }
+				BoundPlace.Argument as { position as given } => {
+					let value = copy at(application.values, given)
+					boundDefault(checker, body, value, valueType, span) ?? return none
+				}
+			}
+		} else if default is DefaultArgument.Helper {
+			helperDefault(checker, body, application, position, default, arguments) ?? return none
+		} else {
+			copy default
+		}
+		remaining.push(kept)
+		let incoming = if default is DefaultArgument.Entry {
+			default.default.incoming
+		} else {
+			valueType
+		}
+		let local = declareInput(body, incoming, span)
+		arguments.push(checker.state.code.add(ExpressionKind.Local { local }, incoming, span))
+	}
+	-- When an argument is omitted after a pattern, the original
+	-- implementation binds it. Its other inputs include bound literals.
+	let target = functionArguments.implementation(remaining) ?? return remaining
+	body.errors = source.errors
+	body.isAsync = source.isAsync
+	body.access.interface = copy source.contract.access
+	let kind = ExpressionKind.Call { callee = Callee.Function { functionId = target }, arguments }
+	mutable call = Value.new(checker.state.code, kind, source.result, span)
+	tasks.awaited(checker, call)
+	call.effects = Effects.effect(false, source.result is not ValueType.Never)
+	let count = body.locals.length
+	let { block } = call.intoBlock(checker.state.code)
+	let entry = functionValues.generatedFunction(
+		checker
+		"partial_entry"
+		span
+		count
+		source.result
+		check.checkedBody(body, block) ?? return none
+	)
+	functionArguments.redirect(remaining, entry)
+	remaining
+}
+
+-- The default of a parameter that takes the value of a bound one.
+function boundDefault = (
+	checker: Checker
+	body: Body
+	given: Value
+	valueType: ValueType
+	span: SourceSpan
+): DefaultArgument? mutates checker.state, body => {
+	mutable value = copy given
+	value.expression = checker.state.code.copyExpression(given.expression)
+	let result = if Interval.ofType(valueType) is none { none } else {
+		Side.within(value.saved(checker, body.facts, valueType).interval)
+	}
+	let { block } = value.intoBlock(checker.state.code)
+	let functionId = functionValues.generatedFunction(
+		checker
+		"partial_default"
+		span
+		body.locals.length
+		valueType
+		check.checkedBody(body, block) ?? return none
+	)
+	DefaultArgument.Helper { functionId, result, summary = {} }
+}
+
+-- The helper of a default, which receives the bound literals too.
+function helperDefault = (
+	checker: Checker
+	body: Body
+	application: Application
+	position: Integer
+	default: DefaultArgument.Helper
+	arguments: Array<ExpressionId>
+): DefaultArgument? mutates checker.state, body => {
+	let { span } = application
+	mutable original = copy application.source
+	original.contract = copy default.summary
+	original.parameters = firstOf(original.parameters, position)
+	original.result = ValueType.Void
+	let earlier = Application {
+		source = original
+		positions = firstOf(application.positions, position)
+		values = copy application.values
+		span
+	}
+	let { contract as summary, sides } = partialContract(checker, body, earlier) ?? return none
+	let helper = checker.state.functions.get(default.functionId)?.checked
+	if helper is none { return none }
+	let { result as helperResult, parameterCount } = helper
+	mutable wrapper = copy body
+	wrapper.errors = helper.body.errors
+	wrapper.access.interface = copy summary.access
+	if not returns.wrapperResult(checker, wrapper, span) { return none }
+	let kind = ExpressionKind.Call {
+		callee = Callee.Function { functionId = default.functionId }
+		arguments = firstOf(arguments, parameterCount)
+	}
+	let call = Value.new(checker.state.code, kind, helperResult, span)
+	let given = returns.returnedCall(checker, wrapper, original.contract.access, call)
+		?? return none
+	let { block } = given.intoBlock(checker.state.code)
+	let functionId = functionValues.generatedFunction(
+		checker
+		"partial_default"
+		span
+		body.locals.length
+		helperResult
+		check.checkedBody(wrapper, block) ?? return none
+	)
+	let result = default.result?.substitute(sides)
+	DefaultArgument.Helper { functionId, result, summary }
+}
+
+function firstOf = <Item>(items: Array<Item>, count: Integer): Array<Item> => [
+	for item, position in items {
+		if position < count { copy item }
+	}
+]

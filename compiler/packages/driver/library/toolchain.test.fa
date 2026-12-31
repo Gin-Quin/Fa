@@ -1,0 +1,138 @@
+use { paths } = deps.foundation
+use { toolchain } = root
+use { InternalError } = root.compilation
+use { Directory, File, FileError } = std.fs
+use { Process } = std.process
+
+-- A tool that copies its input to its output, and a linker that puts the objects one after another.
+let copying = "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && output=$2; shift; done; cp \"$1\" \"$output\""
+let linking = "for word; do case $word in *.o) objects=\"$objects $word\";; esac; output=$word; done
+cat $objects > \"$output\""
+
+type Sample = { directory: String, linker: toolchain.Linker }
+
+function script = (path: String, text: String) throws FileError => {
+	try File.writeText(path, "#!/bin/sh\n{text}\n")
+	let status = Process.run("chmod", ["+x", path]) catch _error => 1
+	assert status == 0
+}
+
+-- The home of a compiler whose tools are scripts, in a folder with spaces and accents.
+function sample = (): Sample throws FileError | toolchain.Failure.Files => {
+	let directory = try Directory.createTemporary()
+	let home = paths.join(directory, "le compilateur é")
+	try Directory.create(paths.join(home, "library/native"))
+	try Directory.create(paths.join(home, "libexec/gcc-ld"))
+	try File.writeText(paths.join(home, "library/native/target"), "machine\n")
+	for tool in ["opt", "llc"] { try script(paths.join(home, "libexec/{tool}"), copying) }
+	mutable linker = try toolchain.open(home)
+	linker.command = paths.join(home, "cc")
+	try script(linker.command, linking)
+	{ directory, linker }
+}
+
+function remove = ({ directory, linker }: Sample) => {
+	toolchain.close(linker)
+	let status = Process.run("rm", ["-r", directory]) catch _error => 1
+	assert status == 0
+}
+
+-- What a link of two units writes in this folder of the sample, or why it fails.
+function linked = (
+	linker: toolchain.Linker
+	options: toolchain.Options
+	executable: String
+): String mutates linker => {
+	function text = (unit: String): String => "; {unit}\n"
+	let libraries: toolchain.Libraries = { names = [], directories = [] }
+	toolchain.link(linker, ["first", "second"], text, options, libraries, executable) catch error =>
+		return when error is {
+			toolchain.Failure.Missing as { advice } => "missing: {advice}"
+			toolchain.Failure.Tool as { name, message } => "{name} failed: {message}"
+			toolchain.Failure.Files as { message } => "files: {message}"
+			InternalError.Bug as { message } => "bug: {message}"
+		}
+	File.readText(executable) catch error => "{error}"
+}
+
+let whole = "target triple = \"machine\"\n; first\ntarget triple = \"machine\"\n; second\n"
+
+test "the units are linked in their order, in folders with spaces and accents" {
+	mutable { directory, linker } = try sample()
+	let output = paths.join(directory, "mon programme à moi")
+	assert linked(linker, {}, output) == whole
+	assert linked(linker, { isOptimized = true }, output) == whole
+	assert linked(linker, { isChecked = true }, output) == whole
+	remove({ directory, linker })
+}
+
+test "a unit is compiled once for the same options" {
+	mutable { directory, linker } = try sample()
+	let output = paths.join(directory, "program")
+	assert linked(linker, {}, output) == whole
+	assert linker.compiled == 2
+	assert linked(linker, {}, output) == whole
+	assert linker.compiled == 0
+	assert linked(linker, { isOptimized = true }, output) == whole
+	assert linker.compiled == 2
+	remove({ directory, linker })
+}
+
+test "a missing tool says what to do" {
+	mutable { directory, linker } = try sample()
+	let output = paths.join(directory, "program")
+	for (tool, isOptimized) in [("llc", false), ("opt", true)] {
+		try File.delete(paths.join(linker.home, "libexec/{tool}"))
+		assert linked(linker, { isOptimized }, output)
+			== "missing: The native target needs `{tool}`. Install it with `rustup component add llvm-tools`"
+	}
+	remove({ directory, linker })
+}
+
+test "a missing linker says what to do" {
+	mutable { directory, linker } = try sample()
+	linker.command = "a-missing-compiler"
+	assert linked(linker, {}, paths.join(directory, "program"))
+		== "missing: The native target needs a C compiler to link: `a-missing-compiler` is not found"
+	remove({ directory, linker })
+}
+
+test "an optimized program needs the linker of LLVM" {
+	mutable { directory, linker } = try sample()
+	try Directory.delete(paths.join(linker.home, "libexec/gcc-ld"))
+	let output = paths.join(directory, "program")
+	assert linked(linker, {}, output) == whole
+	assert linked(linker, { isOptimized = true }, output)
+		== "missing: An optimized native build needs `rust-lld`, which this Rust does not have"
+	remove({ directory, linker })
+}
+
+test "a tool that fails gives what it wrote" {
+	mutable { directory, linker } = try sample()
+	let output = paths.join(directory, "program")
+	try script(linker.command, "echo 'undefined symbol: é' >&2; exit 3")
+	assert linked(linker, {}, output) == "cc failed: undefined symbol: é\n"
+	try script(paths.join(linker.home, "libexec/opt"), "echo 'expected a type' >&2; exit 1")
+	assert linked(linker, { isOptimized = true }, output) == "opt failed: expected a type\n"
+	assert not File.exists(output)
+	remove({ directory, linker })
+}
+
+test "an executable that can't be written is a failure of the linker" {
+	mutable { directory, linker } = try sample()
+	let result = linked(linker, {}, paths.join(directory, "no folder/program"))
+	assert result.startsWith("cc failed: ")
+	remove({ directory, linker })
+}
+
+test "the home of a compiler works in another folder" {
+	mutable { directory, linker } = try sample()
+	toolchain.close(linker)
+	let other = paths.join(directory, "ailleurs")
+	let status = Process.run("mv", [linker.home, other]) catch _error => 1
+	assert status == 0
+	mutable moved = try toolchain.open(other)
+	moved.command = paths.join(other, "cc")
+	assert linked(moved, {}, paths.join(directory, "program")) == whole
+	remove({ directory, linker = moved })
+}

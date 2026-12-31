@@ -1,0 +1,29 @@
+use { Severity } = deps.parser.diagnostics
+use { check, severityName } = root.check
+
+-- The differences between what a program announces and what the parser and the checker report.
+export function = (path: String): Array<String> => {
+	let report = check(path)
+	mutable missing = copy report.expected.diagnostics
+	let announcesError = missing.some((expected) => expected.severity == Severity.error)
+	mutable differences: Array<String> = []
+	for diagnostic in report.diagnostics {
+		let line = report.tree.sourceMap.position(diagnostic.span.start).line + 1
+		let severity = diagnostic.severity
+		let code = diagnostic.code ?? "syntax"
+		let announced = missing.indexOf({ line, severity, code })
+		if announced is not none and announced < missing.length {
+			missing.delete(announced)
+			continue
+		}
+		let found = "found {severityName(severity)} {code}"
+		differences.push("line {line}: {found}, not announced: {diagnostic.message}")
+	}
+	for { line, severity, code } in missing {
+		differences.push("line {line}: expected {severityName(severity)} {code}, not reported")
+	}
+	if differences.length == 0 and not announcesError and not report.hasProgram {
+		differences.push("no error announced, but no checked program")
+	}
+	differences
+}

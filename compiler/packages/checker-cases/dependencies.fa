@@ -1,0 +1,6 @@
+export = {
+	checker = "../checker"
+	codebase = "../codebase"
+	foundation = "../foundation"
+	parser = "../parser"
+}

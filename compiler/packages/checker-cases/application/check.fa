@@ -1,0 +1,63 @@
+use { expectations, Expectations } = root.announced
+use checker = deps.checker.check
+use { CheckResult } = deps.checker.check
+use { fromPaths, Layout } = deps.codebase.codebase
+use { paths } = deps.foundation
+use { Diagnostic, Severity } = deps.parser.diagnostics
+use { parseFiles } = deps.parser.parser
+use { SyntaxTree } = deps.parser.syntaxTree
+use { File } = std.fs
+use { severityName } = check
+
+export namespace = {
+	type Report = {
+		path: String
+		tree: SyntaxTree
+		expected: Expectations
+
+		-- Those of the parser, then those of the checker.
+		diagnostics: Array<Diagnostic>
+
+		hasProgram: Boolean
+
+		-- The diagnostics as `fa check` prints them.
+		function text = (self): String => {
+			mutable text = ""
+			for diagnostic in self.diagnostics {
+				let severity = severityName(diagnostic.severity)
+				let code = if diagnostic.code is none { "" } else { "[{diagnostic.code}]" }
+				let start = self.place(diagnostic.span.start)
+				text += "{start}: {severity}{code}: {diagnostic.message}\n"
+				for { span, message } in diagnostic.related {
+					text += "  {self.place(span.start)}: {message}\n"
+				}
+			}
+			text
+		}
+
+		function place = (self, offset: Integer): String => {
+			let { line, column } = self.tree.sourceMap.position(offset)
+			"{self.path}:{line + 1}:{column + 1}"
+		}
+	}
+
+	function severityName = (severity: Severity): String =>
+		if severity == Severity.error { "error" } else { "warning" }
+
+	-- The diagnostics of a program of one file. No other file on disk belongs to it.
+	function check = (path: String): Report => {
+		let source = File.read(path) catch _error => Bytes.filled(0)
+		let files = parseFiles([{ name = path, source }])
+		let expected = expectations(files.tree)
+		let name = paths.name(path)
+		let codebase = fromPaths(Layout.standalone, [name], name)
+		let result = checker.check(files, codebase, [0], 0, expected.target, [])
+		mutable diagnostics = copy files.tree.diagnostics
+		mutable hasProgram = false
+		if result is CheckResult.Checked {
+			for diagnostic in result.diagnostics { diagnostics.push(diagnostic) }
+			hasProgram = result.program is not none
+		}
+		Report { path, tree = files.tree, expected, diagnostics, hasProgram }
+	}
+}

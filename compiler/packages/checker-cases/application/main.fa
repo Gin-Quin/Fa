@@ -1,0 +1,24 @@
+use { compare } = root
+use { check } = root.check
+
+-- Checks programs of one file, without the standard library. `check <file>...` prints the
+-- diagnostics as `fa check` does. `compare <file>...` compares them with those that the comments
+-- of each program announce, like `-- error: E-NUM-1`.
+export function = (texts: Array<String>): Integer => {
+	let command = texts.get(0) ?? ""
+	mutable paths = copy texts
+	paths.delete(0) catch _error => {}
+	if command == "check" {
+		for path in paths { console.log(check(path).text()) }
+		return 0
+	}
+	mutable differing = 0
+	for path in paths {
+		let differences = compare(path)
+		if differences.length == 0 { continue }
+		differing += 1
+		console.log("{path}\n  {differences.join("\n  ")}")
+	}
+	console.log("{differing} of {paths.length} programs differ")
+	if differing == 0 { 0 } else { 1 }
+}

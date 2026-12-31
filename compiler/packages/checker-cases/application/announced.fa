@@ -1,0 +1,33 @@
+use { Target } = deps.checker.checked.core
+use { textBetween } = deps.parser.source
+use { Severity } = deps.parser.diagnostics
+use { SyntaxTree } = deps.parser.syntaxTree
+
+export namespace = {
+	-- A diagnostic that a comment announces on its line, counted from 1.
+	type Announced = { line: Integer, severity: Severity, code: String }
+
+	type Expectations = {
+		target: Target = Target.native
+		diagnostics: Array<Announced> = []
+	}
+
+	-- What the comments of a program announce, like `-- error: E-NUM-1` or `-- target: bun`.
+	function expectations = (tree: SyntaxTree): Expectations => {
+		mutable found: Expectations = {}
+		for comment in tree.comments {
+			let text = textBetween(tree.source, comment.start, comment.end)
+			let split = text.indexOf(": ") ?? continue
+			let key = text.slice(2, split).trim()
+			let value = text.slice(split + 2)
+			if key == "target" and value.trim() == "bun" { found.target = Target.bun }
+			if key is not "error" | "warning" { continue }
+			let severity = if key == "error" { Severity.error } else { Severity.warning }
+			let line = tree.sourceMap.position(comment.start).line + 1
+			for code in value.split(",") {
+				found.diagnostics.push({ line, severity, code = code.trim() })
+			}
+		}
+		found
+	}
+}

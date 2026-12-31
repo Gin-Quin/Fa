@@ -1,7 +1,7 @@
 -- The walk over one program: the state shared by every body, the diagnostics, the names the checker
 -- refuses, the types written in the source and the checked program at the end.
 use { Codebase } = deps.codebase.codebase
-use { ParsedFiles } = deps.parser.parsing.parse
+use { ParsedFiles } = deps.parser.parser
 use { at, small } = deps.foundation
 use { AtomicBoolean } = std.concurrency
 use captures = root.access.captures
@@ -17,7 +17,7 @@ use enumerations = root.enumerations
 use errors = root.errors
 use expressions = root.expressions
 use fields = root.fields
-use declarations = root.functions.declarations
+use functions = root.functions.core
 use functionEffects = root.functions.effects
 use functionValues = root.functions.values
 use genericDeclarations = root.generics.declarations
@@ -65,7 +65,7 @@ use {
 	LocalId
 	ModuleSlot
 	Program
-	TaggedId
+	TableKind
 	Target
 	Test
 	Types
@@ -96,7 +96,7 @@ use { Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule } = root.scop
 use { Globals } = root.startup.core
 use syntax = root.syntax
 use { Later, View } = root.syntax
-use { Shared } = root.tasks.core
+use { Shared } = root.tasks.waits
 
 export namespace = {
 	-- A default of a field that waits until its owning type is known.
@@ -909,7 +909,7 @@ function furthest = (first: Integer, second: Integer): Integer =>
 
 -- What the bodies of one pass give.
 type Entries = {
-	body: checked.Body?
+	body: checked.Body? = none
 	tests: Array<Test>
 
 	-- The end of the concrete functions.
@@ -935,9 +935,9 @@ function checkEntries = (
 	-- What the files declare can depend on a value that the check asks for.
 	let hasErrors = checker.state.diagnostics.some((diagnostic) => diagnostic.isError())
 	if hasErrors and not compileTime.asks(checker) and roots.length > 1 {
-		return { body = none, tests = [], executable = 0 }
+		return Entries { tests = [], executable = 0 }
 	}
-	declarations.checkDeclarations(checker, 0, 0)
+	functions.checkDeclarations(checker, 0, 0)
 	checker.state.declared = checker.state.functions.length
 	let file = at(roots, entry)
 	let statements = syntax.module(checker.tree, file)
@@ -950,7 +950,7 @@ function checkEntries = (
 	} else {
 		root.statements.topLevel(checker, statements, file)
 	}
-	let executable = declarations.finishFunctions(checker)
+	let executable = functions.finishFunctions(checker)
 	overlap.checkExclusiveCalls(checker)
 	waits.checkShared(checker)
 	foreign.checkCallbacks(checker)
@@ -1172,7 +1172,7 @@ function readCollection = (
 	items: Array<NodeId>
 	span: SourceSpan
 ): Reading mutates checker.state => {
-	let kind = tables.tableNamed(name)
+	let kind = TableKind.named(name)
 	if kind is not none {
 		return Reading.Read {
 			valueType = checker.nested(
@@ -1438,7 +1438,7 @@ function namedType = (
 	}
 	let converted = conversionType(name, checker.target)
 	if converted is not none { return converted }
-	let kind = tables.tableNamed(name)
+	let kind = TableKind.named(name)
 	if kind is not none { return tables.tableType(checker, kind, [], span) }
 	when name is {
 		"Boolean" => ValueType.Boolean

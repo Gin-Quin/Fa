@@ -383,7 +383,7 @@ function readLiterals = (
 		for literal in literals.texts {
 			let value = when member is {
 				ValueType.Tagged as { id } => taggedName(checker, code, id)
-				ValueType.Enumeration => "{code.part(member)}.{literal.replace("\"", "")}"
+				ValueType.Enumeration => "{code.part(member)}.{literal.replaceAll("\"", "")}"
 				else => literal
 			}
 			if arms.some((arm) => arm.literal == literal) { return false }

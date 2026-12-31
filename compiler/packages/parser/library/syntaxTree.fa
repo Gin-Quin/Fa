@@ -20,6 +20,12 @@ export namespace = {
 		-- the spans of the comments, in source order (see `documentation`)
 		comments: Array<SourceSpan> = []
 
+		-- Where the last `export` starts.
+		lastExport: UInt32? = none
+
+		-- Where each `export` starts that follows another one in its file.
+		laterExports: Set<UInt32> = []
+
 		function node = (self, id: NodeId): Node in self.nodes => {
 			assert id < self.nodes.length
 			self.nodes[id]
@@ -40,6 +46,16 @@ export namespace = {
 		function place = (self, start: UInt32, end: UInt32): NodeId mutates self.spans => {
 			self.spans.push({ start, end = if end < start { start } else { end } })
 			deps.foundation.small(self.nodes.length - 1)
+		}
+
+		-- Notes an export, in the order of the source.
+		function addExport = (self, start: UInt32) mutates self.lastExport, self.laterExports => {
+			let last = self.lastExport
+			if last is not none
+				and self.sourceMap.fileIndex(last) == self.sourceMap.fileIndex(start) {
+				self.laterExports.add(start)
+			}
+			self.lastExport = start
 		}
 
 		-- Changes where a node starts.

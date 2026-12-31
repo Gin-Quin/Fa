@@ -1477,9 +1477,11 @@ function addBindings = (
 	}
 }
 
--- An export has the name of its file: `reports/format.fa` exports `format`.
+-- An export has the name of its file: `reports/format.fa` exports `format`. A second one, which the
+-- checker refuses, has none.
 function exported = (tree: SyntaxTree, id: NodeId): Name => {
 	let name = keywordName(tree, id, "export")
+	if tree.laterExports.includes(name.start) { return name }
 	let path = tree.sourceMap.fileName(tree.sourceMap.fileIndex(name.start))
 	let file = path.split("/").get(-1) ?? ""
 	let written = withoutEnd(withoutEnd(withoutEnd(file, ".fa"), ".test"), ".foreign")

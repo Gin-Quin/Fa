@@ -65,7 +65,7 @@ export namespace = {
 					severalCollections(checker, span)
 					return none
 				}
-				let found = links.linksAt(checker, body, side.relation, first, steps, span)
+				let found = links.linksAt(checker, body, side.relation, origin, path, span)
 					?? return none
 				linked.push({ links = found, end = side.end })
 			}
@@ -102,8 +102,7 @@ export namespace = {
 	): Boolean mutates checker.state, body, statements => {
 		let linked = linkedBy(checker, body, first, steps, valueType, span) ?? return false
 		for one in linked {
-			let call = links.linksCall(checker, body, one.links, "clear", [], span)
-				?? return false
+			let call = links.linksCall(checker, body, one.links, "clear", [], span) ?? return false
 			statements.push(call.intoStatement().statement)
 		}
 		true
@@ -190,7 +189,9 @@ export namespace = {
 				)
 				return none
 			}
-			let nodes = if view is View.List and side.shape.isMany() { copy view.items } else { [value] }
+			let nodes = if view is View.List and side.shape.isMany() { copy view.items } else {
+				[value]
+			}
 			for node in nodes {
 				let slot = links.targetSlot(
 					checker
@@ -279,7 +280,9 @@ function ownerAt = (
 	use last = path.get(-1)
 	if last is none {
 		for { local, module } in body.modules {
-			if local == first { return Owner.Module { name = checker.state.globals.nameOf(module) } }
+			if local == first {
+				return Owner.Module { name = checker.state.globals.nameOf(module) }
+			}
 		}
 		return none
 	}

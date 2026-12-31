@@ -18,14 +18,14 @@ function main(): Void {
 	call run(borrow(fourth))
 }
 
-function built(points: Array<Int53>, index: Int53): { run: Function<(): Void> } {
+function built(mut points: Array<Int53>, index: Int53): { run: Function<(): Void> } {
 	local run: Function<(): Void> = closure print(borrow(points), index)
 	local same: Function<(): Void> = run
 	local built: { run: Function<(): Void> } = record(same)
 	return move(built)
 }
 
-function given(points: Array<Int53>, index: Int53): { run: Function<(): Void> } {
+function given(mut points: Array<Int53>, index: Int53): { run: Function<(): Void> } {
 	local run: Function<(): Void> = closure print(borrow(points), index)
 	local given: { run: Function<(): Void> } = call hold(run)
 	return move(given)
@@ -41,6 +41,6 @@ function run(held: { run: Function<(): Void> }): Void {
 	call @run()
 }
 
-function print(points: Array<Int53>, index: Int53): Void {
+function print(mut points: Array<Int53>, index: Int53): Void {
 	call console.log(points[index])
 }

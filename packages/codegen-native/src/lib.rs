@@ -34,6 +34,7 @@ mod type_functions;
 mod unsupported;
 mod values;
 mod variadic;
+mod workers;
 
 use fa_ir::{FunctionId, Program, Statement};
 use fa_parallel::in_parallel;
@@ -71,13 +72,14 @@ fn files(program: &Program) -> Vec<&str> {
 fn has_threads(program: &Program) -> bool {
 	let mut statements = (program.functions.iter()).flat_map(|f| f.body.all_statements());
 	statements.any(|statement| {
-		matches!(
+		let is_parallel = matches!(
 			statement,
 			Statement::Loop {
 				parallel: Some(_),
 				..
 			}
-		)
+		);
+		is_parallel || statement.start().is_some_and(|start| start.is_action)
 	})
 }
 

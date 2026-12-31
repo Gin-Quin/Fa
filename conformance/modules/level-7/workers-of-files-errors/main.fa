@@ -1,0 +1,3 @@
+use { Desk, people } = folder
+await Desk {}.keep(people.add({ name = "Ana" }))
+await Desk {}.greet(people.add({ name = "Bao" })) -- error: CONC024

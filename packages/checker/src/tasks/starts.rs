@@ -21,10 +21,13 @@ use super::builtins::call;
 use super::owned::INSTANCE;
 
 /// A task under construction.
-struct Launch {
+pub(super) struct Launch {
 	/// What the handle gives. A detached task gives nothing.
-	gives: TaskType,
-	is_detached: bool,
+	pub gives: TaskType,
+	/// The task uses no place of the code that starts it.
+	pub is_detached: bool,
+	/// The worker that runs the task at its turn, whose handle is its first argument.
+	worker: Option<LocalId>,
 	/// The instance of a component that ends a detached task.
 	instance: Option<LocalId>,
 	/// The code of a `start do` block is checked as a closure.
@@ -39,6 +42,27 @@ struct Launch {
 }
 
 impl Launch {
+	/// An action receives values of its own, as a detached task does. Its first step opens the
+	/// worker.
+	pub fn of_action(
+		worker: LocalId,
+		gives: TaskType,
+		started: Started,
+		opening: Statement,
+	) -> Self {
+		Self {
+			gives,
+			is_detached: true,
+			worker: Some(worker),
+			instance: None,
+			is_block: false,
+			started,
+			owned: Vec::new(),
+			taken: Vec::new(),
+			steps: vec![opening],
+		}
+	}
+
 	/// Whether the local is a value computed for the task, or a name for a place inside one.
 	fn owns(&self, local: LocalId) -> bool {
 		let is_name = |step: &Statement| matches!(step, Statement::Borrow { local: name, .. } if *name == local);
@@ -78,6 +102,7 @@ impl<'tree> Checker<'tree> {
 			errors: Type::Never,
 			writes: Vec::new(),
 			is_endless: false,
+			is_action: false,
 		};
 		let around = body.started.replace(Box::new(started));
 		let value = match syntax::view(self.tree, operand) {
@@ -123,6 +148,7 @@ impl<'tree> Checker<'tree> {
 		let mut launch = Launch {
 			gives,
 			is_detached,
+			worker: None,
 			instance,
 			is_block: matches!(syntax::view(self.tree, operand), View::Do(_)),
 			started,
@@ -199,7 +225,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Keep the steps before the call, and give the call to a task.
-	fn launch(
+	pub(super) fn launch(
 		&mut self,
 		body: &mut Body<'tree>,
 		mut expression: Expression,
@@ -252,6 +278,10 @@ impl<'tree> Checker<'tree> {
 				_ => return None,
 			},
 		};
+		if let ExpressionKind::Join { blocks: true, .. } = &last.kind {
+			let sent = self.sent_action(body, block, task)?;
+			return end_with(block, sent);
+		}
 		block.statements.retain_mut(|step| match step {
 			Statement::Declare { local, value } => {
 				if !self.is_copied(value.value_type) && body.closure(*local).is_none() {
@@ -272,12 +302,7 @@ impl<'tree> Checker<'tree> {
 			_ => true,
 		});
 		let started = self.launch(body, last, task)?;
-		if started.value_type == Type::Void {
-			block.statements.push(Statement::Expression(started));
-		} else {
-			block.result = Some(Box::new(started));
-		}
-		Some(())
+		end_with(block, started)
 	}
 
 	fn launch_call(
@@ -322,7 +347,7 @@ impl<'tree> Checker<'tree> {
 				self.lend_to_task(body, operand, is_captured)?;
 			}
 		}
-		let ty = if task.is_detached {
+		let ty = if task.is_detached && task.worker.is_none() {
 			Type::Void
 		} else {
 			self.types.task_type(task.gives.result, task.gives.errors)
@@ -337,7 +362,13 @@ impl<'tree> Checker<'tree> {
 				let start = self.started_by_instance(body, instance, call, span)?;
 				Value::new(start.kind, ty, span)
 			}
-			None => Value::new(ExpressionKind::Start(Box::new(call)), ty, span),
+			None => {
+				let kind = ExpressionKind::Start {
+					call: Box::new(call),
+					is_action: task.worker.is_some(),
+				};
+				Value::new(kind, ty, span)
+			}
 		};
 		if steps.is_empty() {
 			return Some(start.expression);
@@ -397,7 +428,9 @@ impl<'tree> Checker<'tree> {
 			if task.is_detached
 				&& let Some(access) = &access
 			{
-				let advice = if ty.is_none() {
+				let advice = if ty.is_none() && task.worker.is_some() {
+					"a requirement. Give the value as an argument"
+				} else if ty.is_none() {
 					"a requirement. Provide it inside a `start do` block"
 				} else if access.dependent(position).is_some() {
 					"a reference into another argument. Give a function that receives a value"
@@ -405,8 +438,12 @@ impl<'tree> Checker<'tree> {
 					""
 				};
 				if !advice.is_empty() {
-					let message = format!("Nothing waits for this task, so it can't use {advice}");
-					self.error(codes::DETACHED_LOAN, message, argument.span);
+					let (code, reason) = match task.worker {
+						Some(_) => (codes::WORKER_BOUNDARY, "A worker runs this call"),
+						None => (codes::DETACHED_LOAN, "Nothing waits for this task"),
+					};
+					let message = format!("{reason}, so it can't use {advice}");
+					self.error(code, message, argument.span);
 					return None;
 				}
 			}
@@ -444,14 +481,21 @@ impl<'tree> Checker<'tree> {
 		let is_lost = matches!(argument.kind, ExpressionKind::Local(local) if !task.owns(local))
 			&& self.types.ownership(argument.value_type) != Category::Unique;
 		if is_lost {
-			let advice = match task.instance {
-				Some(_) => "Let a function of the component change it by its name",
-				None => "Keep the task and await it, or write `copy` before the value",
+			let (code, advice) = match (task.worker, task.instance) {
+				(Some(_), _) => (codes::WORKER_BOUNDARY, "Let the action give the new value"),
+				(_, Some(_)) => {
+					let advice = "Let a function of the component change it by its name";
+					(codes::CAPTURE_WRITE, advice)
+				}
+				_ => {
+					let advice = "Keep the task and await it, or write `copy` before the value";
+					(codes::CAPTURE_WRITE, advice)
+				}
 			};
 			let message = format!(
 				"The task would change its own copy of this value, and the change would be lost. {advice}"
 			);
-			self.error(codes::CAPTURE_WRITE, message, argument.span);
+			self.error(code, message, argument.span);
 		}
 		(!is_lost).then_some(())
 	}
@@ -664,7 +708,8 @@ impl<'tree> Checker<'tree> {
 			let is_function = state.direct_function && state.local_function.is_some();
 			is_function || task.borrows(body, *id) && !is_given(id)
 		};
-		let (captures, inputs): (Vec<_>, Vec<_>) = inputs.into_iter().partition(is_captured);
+		let (captures, mut inputs): (Vec<_>, Vec<_>) = inputs.into_iter().partition(is_captured);
+		inputs.sort_by_key(|&id| Some(id) != task.worker);
 		let used = (captures.iter()).filter_map(|id| body.borrowed_captures.get(id));
 		let used: BTreeSet<_> = used.flat_map(BTreeMap::keys).chain(&captures).collect();
 		for &id in &used {
@@ -721,6 +766,7 @@ impl<'tree> Checker<'tree> {
 			errors: task.gives.errors,
 			gives_fresh: false,
 			changes: Vec::new(),
+			renewed: Default::default(),
 		};
 		let function = self.generated_function("start", span, 0, result, checked);
 		let ty = self.add_signature(FunctionType {
@@ -777,6 +823,15 @@ fn operands(call: &Expression) -> impl Iterator<Item = (&Expression, bool)> {
 	captures.chain(arguments.iter().map(|argument| (argument, false)))
 }
 
+fn end_with(block: &mut Block, last: Expression) -> Option<()> {
+	if last.value_type == Type::Void {
+		block.statements.push(Statement::Expression(last));
+	} else {
+		block.result = Some(Box::new(last));
+	}
+	Some(())
+}
+
 /// Whether the block is the way of an absent receiver.
 fn is_absent(block: &Block) -> bool {
 	block.statements.is_empty()
@@ -791,7 +846,7 @@ fn block_type(block: &Block) -> Type {
 }
 
 /// The result of the started call, without the `none` of an absent receiver.
-fn call_result(call: &Expression) -> Type {
+pub(super) fn call_result(call: &Expression) -> Type {
 	let last = |block: &Block| match (&block.result, block.statements.last()) {
 		(Some(result), _) => call_result(result),
 		(None, Some(Statement::Expression(call))) => call_result(call),

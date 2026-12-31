@@ -1,0 +1,32 @@
+-- A call through the handle of a worker is an action. The actions run one at a time, in order.
+type Stock = Worker {
+	available: Integer
+
+	function reserve = (self): Boolean mutates self => {
+		if self.available == 0 { return false }
+		self.available -= 1
+		true
+	}
+
+	function left = (self): Integer => self.available
+}
+
+let stock = Stock { available = 1 }
+let first = start stock.reserve()
+let second = start stock.reserve()
+console.log(await second)
+console.log(await first)
+
+-- Both names designate the same worker.
+let same = stock
+console.log(await same.left())
+console.log(await stock.reserve())
+
+let other = Stock { available = 3 }
+await other.reserve()
+console.log(await other.left(), await stock.left())
+-- prints: false
+-- prints: true
+-- prints: 0
+-- prints: false
+-- prints: 2 0

@@ -1,0 +1,91 @@
+-- An observer follows each field of a worker, whatever their number.
+type Wide = Worker {
+	state f0: Integer = 0
+	state f1: Integer = 0
+	state f2: Integer = 0
+	state f3: Integer = 0
+	state f4: Integer = 0
+	state f5: Integer = 0
+	state f6: Integer = 0
+	state f7: Integer = 0
+	state f8: Integer = 0
+	state f9: Integer = 0
+	state f10: Integer = 0
+	state f11: Integer = 0
+	state f12: Integer = 0
+	state f13: Integer = 0
+	state f14: Integer = 0
+	state f15: Integer = 0
+	state f16: Integer = 0
+	state f17: Integer = 0
+	state f18: Integer = 0
+	state f19: Integer = 0
+	state f20: Integer = 0
+	state f21: Integer = 0
+	state f22: Integer = 0
+	state f23: Integer = 0
+	state f24: Integer = 0
+	state f25: Integer = 0
+	state f26: Integer = 0
+	state f27: Integer = 0
+	state f28: Integer = 0
+	state f29: Integer = 0
+	state f30: Integer = 0
+	state f31: Integer = 0
+	state f32: Integer = 0
+	state f33: Integer = 0
+	state f34: Integer = 0
+	state f35: Integer = 0
+	state f36: Integer = 0
+	state f37: Integer = 0
+	state f38: Integer = 0
+	state f39: Integer = 0
+	state f40: Integer = 0
+	state f41: Integer = 0
+	state f42: Integer = 0
+	state f43: Integer = 0
+	state f44: Integer = 0
+	state f45: Integer = 0
+	state f46: Integer = 0
+	state f47: Integer = 0
+	state f48: Integer = 0
+	state f49: Integer = 0
+	state f50: Integer = 0
+	state f51: Integer = 0
+	state f52: Integer = 0
+	state f53: Integer = 0
+	state f54: Integer = 0
+	state f55: Integer = 0
+	state f56: Integer = 0
+	state f57: Integer = 0
+	state f58: Integer = 0
+	state f59: Integer = 0
+	state f60: Integer = 0
+	state f61: Integer = 0
+	state f62: Integer = 0
+	state f63: Integer = 0
+	state f64: Integer = 0
+	state f65: Integer = 0
+
+	function set = (self, value: Integer) mutates self => {
+		self.f0 = value
+		self.f62 = value + 1
+		self.f63 = value + 2
+		self.f65 = value + 3
+	}
+}
+
+let wide = Wide {}
+derived sum = wide.f0 + wide.f62 + wide.f63 + wide.f64 + wide.f65
+watch { console.log("last", wide.f65) }
+console.log(sum)
+await wide.set(1)
+console.log(sum)
+await wide.set(2)
+console.log(sum)
+-- prints: last 0
+-- prints: 0
+-- prints: last 4
+-- prints: 10
+-- prints: last 5
+-- prints: 14

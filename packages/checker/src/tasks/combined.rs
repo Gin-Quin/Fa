@@ -138,7 +138,11 @@ impl<'tree> Checker<'tree> {
 		let call = Value::new(call, result, span).expression;
 		let ty = self.types.task_type(result, errors);
 		let effects = given.effects.then(Effects::effect(false, true));
-		Some(Value::new(ExpressionKind::Start(Box::new(call)), ty, span).with(None, effects))
+		let kind = ExpressionKind::Start {
+			call: Box::new(call),
+			is_action: false,
+		};
+		Some(Value::new(kind, ty, span).with(None, effects))
 	}
 
 	/// The type that can hold every task of a literal, when they differ.

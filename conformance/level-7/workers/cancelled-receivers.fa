@@ -1,0 +1,52 @@
+-- A task that no longer waits for a value leaves it to the others, on any thread. No value is lost,
+-- and nobody finds the channel closed too early.
+-- target: native
+use { Channel } = std.concurrency
+
+type Reader = Worker {
+	sum: Integer
+	count: Integer
+	isLast: Boolean
+
+	-- Gives up some of its calls, which can wait or have a value to take.
+	async function read = (self, channel: Channel<Integer>) mutates self => {
+		for turn in 0.. {
+			if self.isLast { break }
+			let task = start self.#receive(channel)
+			if turn %% 3 != 0 {
+				await Task.yield()
+				task.cancel()
+			}
+			await task catch _cancelled => {}
+		}
+	}
+
+	async function #receive = (self, channel: Channel<Integer>) mutates self => {
+		let item = await channel.receive()
+		if item is none {
+			self.isLast = true
+		} else {
+			self.sum += item
+			self.count += 1
+		}
+	}
+
+	function sums = (self): Array<Integer> => [self.sum, self.count]
+}
+
+let channel = Channel<Integer> { capacity = 4 }
+mutable readers: Array<Reader> = []
+for _ in 0..4 { readers.push(Reader { sum = 0, count = 0, isLast = false }) }
+let reading = readers.map((reader) => start reader.read(channel))
+for item in 0..2000 { try await channel.send(item) }
+channel.close()
+try await Task.all(reading)
+mutable sum = 0
+mutable count = 0
+for reader in readers {
+	let sums = await reader.sums()
+	sum += sums.get(0) ?? 0
+	count += sums.get(1) ?? 0
+}
+console.log(sum, count)
+-- prints: 1999000 2000

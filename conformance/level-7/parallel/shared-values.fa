@@ -24,11 +24,11 @@ names.lock((guard) => {
 	console.log(guard.value.size, total)
 })
 
-let turns = Semaphore {}
+let turns = Semaphore { limit = 2 }
 let inside = AtomicInteger {}
 let most = AtomicInteger {}
 for parallel(threads = 8) _i in 0..500 {
-	let _permit = turns.acquire(2)
+	let _permit = turns.acquire()
 	let now = inside.increment()
 	if now > 2 { most.store(now) }
 	inside.decrement()

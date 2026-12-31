@@ -66,7 +66,13 @@ impl Display for Type {
 				ArrayStorage::Inline(capacity) => write!(output, "InlineArray<{item}, {capacity}>"),
 			},
 			Type::Set(item) => write!(output, "Set<{item}>"),
-			Type::Cell(contents) => write!(output, "Cell<{}>", contents.value_type),
+			Type::Cell(cell) => {
+				let contents = &cell.contents.value_type;
+				match &cell.worker {
+					Some(name) => write!(output, "Worker<{}, {contents}>", Quoted(name)),
+					None => write!(output, "Cell<{contents}>"),
+				}
+			}
 			Type::Map(item) => match item.fields() {
 				Some([key, value]) => {
 					write!(output, "Map<{}, {}>", key.value_type, value.value_type)
@@ -677,7 +683,8 @@ impl Printer<'_> {
 
 	fn start(&self, start: &Start) -> String {
 		let name = self.program.function_name(start.function);
-		let mut text = format!("start {name}({})", self.arguments(&start.arguments));
+		let keyword = if start.is_action { "act" } else { "start" };
+		let mut text = format!("{keyword} {name}({})", self.arguments(&start.arguments));
 		if let Some(destructor) = start.destructor {
 			text.push_str(" finalize ");
 			text.push_str(&self.program.function_name(destructor));

@@ -1,0 +1,10 @@
+use { Town } = folder
+-- The value that owns the linked collections crosses with their links.
+export type = Worker {
+	town: Town = {}
+
+	function settle = (self, town: Town) mutates self => { self.town = copy town }
+	function popularity = (self, name: String): Integer =>
+		self.town.people.find((person) => person.name == name)?.bestFriendOf.size ?? 0
+	function give = (self): Town => copy self.town
+}

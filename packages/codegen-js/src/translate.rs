@@ -737,8 +737,11 @@ impl<'program> Translator<'program> {
 					})
 					.collect();
 				let shape = match record.kind() {
-					// An object with one field, which every handle shares.
-					Kind::Cell => Type::Record(record.fields.into()),
+					// An object with one field, which every handle shares. The one of a worker can
+					// leave its contents to another lane.
+					Kind::Cell if record.value_type.worker().is_none() => {
+						Type::Record(record.fields.into())
+					}
 					_ => record.value_type.clone(),
 				};
 				let object = Expression::Object(shape, fields);
@@ -808,6 +811,20 @@ impl<'program> Translator<'program> {
 						self.rounds_integers,
 					),
 					Callee::Builtin(Builtin::TaskIsCancelled | Builtin::TaskIsClosing) => value,
+					Callee::Builtin(Builtin::WorkerRead) => {
+						let worker = call.arguments[0].place().expect("validated worker");
+						let Type::Cell(worker) = self.place_type(worker) else {
+							unreachable!("validated worker")
+						};
+						let name = &call.arguments[1];
+						let mut shown = worker.shown();
+						let (_, field) = shown
+							.find(|(_, field)| {
+								*name == Operand::Constant(Constant::String(field.name.clone()))
+							})
+							.expect("validated field");
+						assigned(value, &field.value_type, target, self.rounds_integers)
+					}
 					Callee::Builtin(_) => {
 						let change = call.array_change().expect("value-producing builtin");
 						if change.method == Builtin::TablePut {
@@ -1681,6 +1698,11 @@ impl<'program> Translator<'program> {
 	/// The arguments are evaluated now and wait in an array for the first turn of the task.
 	fn start(&mut self, start: &Start, is_detached: bool) -> Expression {
 		self.uses_tasks = true;
+		let helper = match is_detached {
+			_ if start.is_action => tasks::Helper::Send,
+			true => tasks::Helper::Detach,
+			false => tasks::Helper::Start,
+		};
 		self.calls.push(start.function.index());
 		(self.calls).extend(start.destructor.iter().map(|destructor| destructor.index()));
 		Expression::Call {
@@ -1688,7 +1710,7 @@ impl<'program> Translator<'program> {
 			callee: tree::Callee::Start {
 				function: start.function,
 				destructor: start.destructor,
-				is_detached,
+				helper,
 			},
 		}
 	}
@@ -1964,6 +1986,7 @@ fn observers_helper(builtin: Builtin) -> Option<Observed> {
 		Builtin::ObserverDerive => Observed::Derive,
 		Builtin::ObserverRefresh => Observed::Refresh,
 		Builtin::ObserverEnd => Observed::Dispose,
+		Builtin::WorkerRead => Observed::Look,
 		_ => return None,
 	})
 }

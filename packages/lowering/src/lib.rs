@@ -1302,12 +1302,16 @@ impl<'source> Builder<'source> {
 				self.awaits = true;
 				self.evaluate_at(call);
 			}
-			ExpressionKind::Join { task, cancelled } => {
-				let call = self.join(task, cancelled.as_deref());
+			ExpressionKind::Join {
+				task,
+				cancelled,
+				blocks,
+			} => {
+				let call = self.join(task, cancelled.as_deref(), *blocks);
 				self.emit(Statement::Call(call));
 			}
-			ExpressionKind::Start(call) if !expression.value_type.has_values() => {
-				let start = self.start(call);
+			ExpressionKind::Start { call, is_action } if !expression.value_type.has_values() => {
+				let start = self.start(call, *is_action);
 				self.emit(Statement::Start(start));
 			}
 			_ if expression.value_type == Type::Never => {
@@ -1506,6 +1510,7 @@ impl<'source> Builder<'source> {
 				);
 			}
 			Integer(number) => Value::Use(Operand::Constant(Constant::Integer(*number))),
+			Shown(worker, field) => Value::Call(self.shown(worker, *field)),
 			Capacity(receiver, capacity) => {
 				self.evaluate(receiver);
 				Value::Use(Operand::Constant(Constant::Integer((*capacity).into())))
@@ -1773,8 +1778,12 @@ impl<'source> Builder<'source> {
 				self.awaits = true;
 				return self.expression(call, destination);
 			}
-			Join { task, cancelled } => Value::Call(self.join(task, cancelled.as_deref())),
-			Start(call) => Value::Start(self.start(call)),
+			Join {
+				task,
+				cancelled,
+				blocks,
+			} => Value::Call(self.join(task, cancelled.as_deref(), *blocks)),
+			Start { call, is_action } => Value::Start(self.start(call, *is_action)),
 			Watch(block) => return self.watch(block, destination),
 			Template(parts) => return self.template(parts, destination),
 			Comparison { first, rest } => {

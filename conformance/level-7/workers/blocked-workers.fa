@@ -1,0 +1,58 @@
+-- More workers than threads wait in blocking calls. The calls of one thread end in any order.
+-- target: native
+-- needs: threads
+use { Channel } = std.concurrency
+
+type Stage = Worker {
+	function run = (self, input: Channel<Integer>, output: Channel<Integer>): Integer => {
+		mutable passed = 0
+		loop {
+			let value = input.receive()
+			if value is none { break }
+			output.trySend(value + 1)
+			passed += 1
+		}
+		output.close()
+		passed
+	}
+}
+
+mutable tasks: Array<Task<Integer>> = []
+let first = Channel<Integer> {}
+mutable input = first
+for _ in 0..40 {
+	let output = Channel<Integer> {}
+	tasks.push(start Stage {}.run(input, output))
+	input = output
+}
+for value in 0..50 { first.trySend(value) }
+first.close()
+mutable sum = 0
+loop {
+	let value = await input.receive()
+	if value is none { break }
+	sum += value
+}
+mutable passed = 0
+for count in await Task.all(tasks) { passed += count }
+console.log(sum, passed)
+
+type Second = Worker {
+	function run = (self, first: Channel<Integer>, second: Channel<Integer>) => {
+		first.trySend(1)
+		console.log("second has", second.receive())
+	}
+}
+type First = Worker {
+	function run = (self) => {
+		let first = Channel<Integer> {}
+		let second = Channel<Integer> {}
+		start Second {}.run(first, second)
+		console.log("first has", first.receive())
+		second.trySend(2)
+	}
+}
+await (First {}).run()
+-- prints: 3225 2000
+-- prints: first has 1
+-- prints: second has 2

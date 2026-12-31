@@ -1,0 +1,34 @@
+-- An action uses its own worker and what it receives, never a module value that can change.
+mutable count = 0
+state shown = 0
+derived twice = shown * 2
+let limit = 3
+let doubles = [(value: Integer) => value * 2]
+
+function next = (): Integer mutates count => {
+	count += 1
+	count
+}
+
+function readTwice = (): Integer => twice
+
+type Counter = Worker {
+	value: Integer
+
+	function fill = (self): Integer mutates self, count => { -- error: CONC025
+		self.value = next()
+		self.value
+	}
+
+	function show = (self): Integer => shown                 -- error: CONC025
+	function derive = (self): Integer => readTwice()         -- error: CONC025
+	function apply = (self): Integer => doubles[0](limit)    -- error: CONC025
+	function bounded = (self): Integer => limit
+}
+
+let counter = Counter { value = 0 }
+await counter.fill()
+await counter.show()
+await counter.derive()
+await counter.apply()
+await counter.bounded()

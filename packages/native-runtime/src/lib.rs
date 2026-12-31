@@ -26,7 +26,9 @@ pub mod pools;
 #[cfg(feature = "program")]
 mod program;
 pub mod recursive;
+pub mod shown;
 pub mod sockets;
+mod stacks;
 pub mod stop;
 pub mod strings;
 pub mod tables;
@@ -34,5 +36,6 @@ pub mod tasks;
 pub mod text;
 pub mod threads;
 pub mod waits;
+pub mod workers;
 
 use threads::Global;

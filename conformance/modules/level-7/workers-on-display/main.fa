@@ -1,0 +1,55 @@
+-- A component follows what a worker shows. Two displays can follow the same one.
+use { trace, Stock } = folder
+use { Button } = std.ui
+
+component Buyer = {
+	property name: String
+	property stock: Stock
+
+	derived text = "{name}: {stock.available} {stock.label}"
+
+	mount { () => { console.log("{name} leaves with {stock.available}") } }
+
+	render {
+		Button { text, onClick = () => { start stock.reserve() } }
+	}
+}
+
+async function rest = (stock: Stock): Void => {
+	await Task.yield()
+	await stock.reach()
+	await Task.yield()
+}
+
+export async function = () => do {
+	let stock = Stock { available = 2 }
+	let first = start trace.render(Buyer { name = "Ana", stock })
+	let second = start trace.render(Buyer { name = "Bao", stock })
+	await rest(stock)
+	for text in ["Ana: 2 in stock", "Bao: 1 in stock", "Ana: 0 sold out"] {
+		console.log("-- click on {text}")
+		trace.events.click(text)
+		await rest(stock)
+	}
+	first.cancel()
+	second.cancel()
+}
+-- prints: 3 = Button
+-- prints: 3.text = Ana: 2 in stock
+-- prints: 3.onClick
+-- prints: display 3
+-- prints: 6 = Button
+-- prints: 6.text = Bao: 2 in stock
+-- prints: 6.onClick
+-- prints: display 6
+-- prints: -- click on Ana: 2 in stock
+-- prints: 3.text = Ana: 1 in stock
+-- prints: 6.text = Bao: 1 in stock
+-- prints: -- click on Bao: 1 in stock
+-- prints: 3.text = Ana: 0 sold out
+-- prints: 6.text = Bao: 0 sold out
+-- prints: -- click on Ana: 0 sold out
+-- prints: Ana leaves with 0
+-- prints: destroy 3
+-- prints: Bao leaves with 0
+-- prints: destroy 6

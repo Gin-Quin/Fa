@@ -89,12 +89,23 @@ impl<'a> Body<'_, 'a> {
 				}
 			});
 		}
+		let handle = arguments.first().cloned();
 		let coroutine = TypeFunction::Start(start.function, captures);
 		let arguments: Vec<_> = arguments.iter().collect();
 		let frame = (self.writer).compute_type_function(coroutine, Machine::Pointer, &arguments)?;
 		let outcome = self.writer.outcome(start)?;
-		let inputs = [frame, outcome, Word::boolean(is_detached)];
-		Ok(self.writer.compute(&runtime::TASK_START, &inputs))
+		let mut inputs = vec![frame, outcome, Word::boolean(is_detached)];
+		if !start.is_action {
+			return Ok(self.writer.compute(&runtime::TASK_START, &inputs));
+		}
+		let worker = &function.locals[0].value_type;
+		let Type::Cell(cell) = worker.unfold() else {
+			unreachable!("validated action")
+		};
+		let handle = handle.expect("the first argument");
+		let place = (self.writer).after_contents(&handle, &cell.contents.value_type);
+		inputs.extend([handle, place]);
+		Ok(self.writer.compute(&runtime::TASK_SEND, &inputs))
 	}
 
 	/// The answer of a call whose callee can wait, once it has a status.
@@ -153,7 +164,11 @@ impl<'a> Body<'_, 'a> {
 			unreachable!("an operation on tasks")
 		};
 		let (result, value_type) = match (builtin, call.arguments.as_slice()) {
-			(Sleep, [duration]) if call.blocks => return self.keep_thread(duration),
+			(Sleep, [duration]) if call.blocks => {
+				let duration = self.word(duration)?;
+				self.keep_thread(&runtime::TASK_SLEEP, duration);
+				return Ok(());
+			}
 			(Sleep, [duration]) => {
 				let duration = self.word(duration)?;
 				return self.wait(&runtime::TASK_SLEEP, Some(duration));
@@ -172,7 +187,14 @@ impl<'a> Body<'_, 'a> {
 			(TaskTurn, _) => return self.wait(&runtime::TASK_TURN, None),
 			(TaskWait, [task]) => {
 				let (task, _) = self.task(task)?;
+				if call.blocks {
+					self.keep_thread(&runtime::TASK_WAIT, task);
+					return Ok(());
+				}
 				return self.wait(&runtime::TASK_WAIT, Some(task));
+			}
+			(WorkerRead, [worker, name]) => {
+				return self.read_worker([worker, name], target.expect("the place of a value"));
 			}
 			(TaskBegin | TaskCancel, [task]) => {
 				let (task, _) = self.task(task)?;
@@ -225,12 +247,11 @@ impl<'a> Body<'_, 'a> {
 		(self.writer).settle(&number, Range::NATIVE_INTEGER, &Overflow::Saturate, file)
 	}
 
-	fn keep_thread(&mut self, duration: &Operand) -> Result<()> {
-		let inputs = [self.word(duration)?, Word::null()];
+	/// The same function, which ends the wait before it answers.
+	fn keep_thread(&mut self, function: &runtime::Function, input: Word) {
 		self.writer.call(&runtime::OPEN_BLOCKING_CALL, &[]);
-		self.writer.compute(&runtime::TASK_SLEEP, &inputs);
+		self.writer.compute(function, &[input, Word::null()]);
 		self.writer.call(&runtime::CLOSE_BLOCKING_CALL, &[]);
-		Ok(())
 	}
 
 	/// The position of the first task that ends, or that fails.

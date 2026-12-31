@@ -1,0 +1,23 @@
+-- The same once a worker has run: only the loop outside has threads of its own.
+-- target: native
+-- needs: threads
+use { Channel } = std.concurrency
+
+type Ping = Worker {
+	function ping = (self): Integer => 1
+}
+let ping = Ping {}
+console.log(await ping.ping())
+
+let queue = Channel<Integer> {}
+for parallel(threads = 2) i in 0..2 {
+	if i == 0 {
+		for parallel(threads = 2) j in 0..2 {
+			if j == 0 { queue.receive() } else { queue.trySend(1) }
+		}
+	}
+}
+console.log("never")
+-- prints: 1
+-- stderr: stop: every task waits, and nothing can wake one
+-- exit: 101

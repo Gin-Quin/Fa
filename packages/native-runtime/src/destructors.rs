@@ -37,6 +37,14 @@ struct Hole<'program> {
 
 static HOLES: Global<Vec<Hole>> = Global::new();
 
+/// Runs code that belongs to none of the destructors under way.
+pub(crate) fn apart(code: impl FnOnce()) {
+	let (children, holes) = (CHILDREN.take(), HOLES.take());
+	code();
+	CHILDREN.with(|known| *known = children);
+	HOLES.with(|known| *known = holes);
+}
+
 /// Starts a destructor that can leave values for later. Gives the number of values that wait
 /// until its end. A destructor that the list calls lets the list go on with what it leaves, so
 /// that a chain of any length takes no more stack.

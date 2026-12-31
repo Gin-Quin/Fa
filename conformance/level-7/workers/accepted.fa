@@ -1,0 +1,30 @@
+-- The program ends after every action that it sent, with or without a task to wait for it.
+use { sleep } = std.time
+
+type Printer = Worker {
+	count: Integer
+
+	async function print = (self, text: String): Integer mutates self => {
+		await sleep(5)
+		self.count += 1
+		console.log(self.count, text)
+		self.count
+	}
+
+	async function twice = (self, other: Printer) => {
+		start other.print("sent by another worker")
+	}
+}
+
+function send = (printer: Printer) => {
+	start printer.print("alone")
+	let _task = start printer.print("cancelled before its turn")
+}
+
+let printer = Printer { count = 0 }
+send(printer)
+start printer.print("last")
+console.log("end")
+-- prints: end
+-- prints: 1 alone
+-- prints: 2 last

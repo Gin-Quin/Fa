@@ -1,0 +1,63 @@
+-- Two workers that wait for each other would never end. The rule looks at their types, and at the
+-- fields that hold the workers: a wait through a field that nothing changes leads to an older worker.
+type Shop = Worker {
+	stock: Stock?
+
+	async function sell = (self) => { await self.stock?.reserve() }
+	function open = (self) => {}
+}
+
+type Stock = Worker {
+	shop: Shop
+
+	function reserve = (self) => {}
+	async function refill = (self) => { await visit(self.shop) }    -- error: CONC026
+	async function tell = (self) => { start self.shop.open() }
+}
+
+async function visit = (shop: Shop) => { await shop.open() }
+
+-- An action gives another node to the field.
+type Chain = Worker {
+	next: Chain?
+
+	function attach = (self, next: Chain) mutates self => { self.next = next }
+	async function count = (self): Integer => {                     -- error: CONC026
+		let next = await self.next?.count()
+		(next ?? 0) + 1
+	}
+}
+
+-- Another one adds a child, through a function that receives the list.
+type Tree = Worker {
+	children: Array<Tree>
+
+	function add = (self, child: Tree) mutates self => { append(self.children, child) }
+	async function count = (self): Integer => {                     -- error: CONC026
+		mutable total = 1
+		for child in self.children { total += await child.count() }
+		total
+	}
+}
+
+function append = (all: Array<Tree>, child: Tree) mutates all => { all.push(child) }
+
+-- The worker comes with the call.
+type Friend = Worker {
+	async function greet = (self, other: Friend) => { await other.greet(other) } -- error: CONC026
+}
+
+-- Only `Twin { … }` makes the inside of a worker, which could otherwise hold a newer one.
+type Twin = Worker {
+	next: Twin?
+
+	async function #visit = (self): Integer => (await self.next?.count()) ?? 0
+	async function count = (self): Integer => 1
+	async function copied = (self, next: Twin): Integer => await Twin.#visit({ next }) -- error: E-TYPE-1
+}
+
+let shop = Shop { stock = none }
+let stock = Stock { shop }
+await shop.sell()
+await stock.refill()
+await stock.tell()

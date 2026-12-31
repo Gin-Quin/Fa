@@ -1,0 +1,21 @@
+-- JavaScript has a single thread for the tasks, and its workers share no memory.
+-- target: bun
+use { Mutex } = std.concurrency
+
+type Keeper = Worker { -- error: CONC024
+	mutex: Mutex<Integer>
+}
+
+type Counter = Worker {
+	count: Integer
+
+	function add = (self): Integer mutates self => {
+		self.count += 1
+		self.count
+	}
+
+	function lock = (self, _mutex: Mutex<Integer>) => {}
+}
+
+let counter = Counter { count = 0 }
+await counter.lock(Mutex { value = 1 }) -- error: CONC024

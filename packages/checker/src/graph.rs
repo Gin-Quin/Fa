@@ -20,6 +20,10 @@ pub(crate) struct Node {
 	pub named: Vec<usize>,
 	/// The functions that it calls or keeps.
 	pub calls: Vec<usize>,
+	/// Those that a worker runs for it, which are among its calls.
+	pub actions: Vec<Action>,
+	/// The fields of workers that it changes.
+	pub renewed: BTreeSet<u64>,
 	/// The event handlers that it gives to components, which it never calls.
 	pub handlers: Vec<usize>,
 	/// The destructors of the resources that it creates, which run later.
@@ -44,10 +48,22 @@ pub(crate) struct Node {
 	pub infers_failures: bool,
 }
 
+/// A function that a worker runs at its turn.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Action {
+	pub function: usize,
+	/// Whether a task keeps it. Whoever starts it can then wait for its end.
+	pub is_kept: bool,
+	/// The field that holds this worker, when the one that starts the action has it in its contents.
+	pub field: Option<u64>,
+}
+
 /// The functions that some code can run and the locals that it uses.
 #[derive(Default)]
 pub(crate) struct Uses {
 	pub calls: Vec<usize>,
+	/// Each one with the local that holds its worker.
+	actions: Vec<(Action, LocalId)>,
 	pub handlers: Vec<usize>,
 	pub destroys: Vec<usize>,
 	pub locals: Vec<LocalId>,
@@ -92,9 +108,23 @@ impl Uses {
 					callee: Callee::Builtin(builtin),
 					..
 				} => self.acts |= !builtin.changes_array(),
-				ExpressionKind::Start(_) | ExpressionKind::Contents { changes: true, .. } => {
+				ExpressionKind::Start { call, is_action } => {
 					self.acts = true;
+					if *is_action
+						&& let ExpressionKind::IndirectCall { callee, arguments } = &call.kind
+						&& let ExpressionKind::Closure(function, _) = callee.kind
+						&& let Some(ExpressionKind::Local(worker)) =
+							arguments.first().map(|a| &a.kind)
+					{
+						let action = Action {
+							function: function.0 as usize,
+							is_kept: expression.value_type.has_values(),
+							field: None,
+						};
+						self.actions.push((action, *worker));
+					}
 				}
+				ExpressionKind::Contents { changes: true, .. } => self.acts = true,
 				// Whoever creates a resource runs its destructor later.
 				ExpressionKind::Object(_) => {
 					let destructor = types.destructor(expression.value_type);
@@ -218,6 +248,12 @@ impl Checker<'_> {
 				node.changes = node.modules.iter().copied().filter(changes).collect();
 			}
 			node.calls = uses.calls;
+			let actions = uses.actions.into_iter().map(|(action, worker)| Action {
+				field: body.locals[worker.0 as usize].from_field,
+				..action
+			});
+			node.actions = actions.collect();
+			node.renewed = std::mem::take(&mut body.renewed);
 			node.handlers = uses.handlers;
 			// Whoever reads a derived value can run the code that computes it.
 			let read = node.reads.iter();

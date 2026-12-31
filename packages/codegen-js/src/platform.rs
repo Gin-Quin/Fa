@@ -25,12 +25,24 @@ pub fn constant(program: &Program, file: &PlatformFile) -> String {
 	format!("$file{}", position.expect("a file of the program"))
 }
 
-/// The declarations of these constants.
-pub fn files(program: &Program) -> String {
+/// The declarations of these constants. The files of the elements need a document, which the
+/// other lanes of a page don't have.
+pub fn files(program: &Program, has_lanes: bool) -> String {
 	let mut text = String::new();
+	let elsewhere: Vec<_> = (program.functions.iter())
+		.filter_map(|function| Some(&function.platform()?.file))
+		.collect();
 	for (index, file) in needed(program).into_iter().enumerate() {
 		let exports = file.exports.join(", ");
-		let _ = writeln!(text, "// {}\nconst $file{index} = (() => {{", file.path);
+		let in_page = match has_lanes && !elsewhere.contains(&file) {
+			true => "$lane > 0 ? {} : ",
+			false => "",
+		};
+		let _ = writeln!(
+			text,
+			"// {}\nconst $file{index} = {in_page}(() => {{",
+			file.path
+		);
 		text.push_str(&file.text);
 		let _ = writeln!(text, "\nreturn {{ {exports} }};\n}})();\n");
 	}

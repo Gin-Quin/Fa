@@ -1,0 +1,44 @@
+file "observed.fa"
+entry main
+
+function put(own counter: Worker<"Counter@1f", { state count: Int53, state label: String, hidden: Int53 }>, own amount: Int53): Void {
+	counter[contents].hidden = amount
+	counter[contents].count = amount
+	counter[contents].label = "some"
+}
+
+function hide(own counter: Worker<"Counter@1f", { state count: Int53, state label: String, hidden: Int53 }>, own amount: Int53): Void {
+	counter[contents].hidden = amount
+}
+
+function show(counter: Worker<"Counter@1f", { state count: Int53, state label: String, hidden: Int53 }>): Function<(): Void>? {
+	local %0: Int53 = call worker.read(counter, "count")
+	local %1: String = call worker.read(counter, "label")
+	call console.log("block", %0, %1)
+	return none
+}
+
+async function main(): Void {
+	local %0: { state count: Int53, state label: String, hidden: Int53 } = record(1, "none", 0)
+	local counter: Worker<"Counter@1f", { state count: Int53, state label: String, hidden: Int53 }> = record(%0)
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %1: Function<(): Function<(): Void>?> = closure show(copy(counter))
+	call observer.watch(log, move(%1))
+	local first: Task<Void> = act put(copy(counter), 7)
+	local %2: Int53 = call worker.read(counter, "count")
+	call console.log("before", %2)
+	call task.wait(first)
+	local %3: Int53 = call worker.read(counter, "count")
+	call console.log("after", %3)
+	local second: Task<Void> = act hide(copy(counter), 9)
+	call task.wait(second)
+	local third: Task<Void> = act put(copy(counter), 7)
+	call task.wait(third)
+	call console.log("end")
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

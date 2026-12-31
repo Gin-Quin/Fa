@@ -1,0 +1,22 @@
+-- A worker is a declared type with fields or methods, and its handle is not its contents.
+type Empty = Worker {}                              -- error: TY007
+let inside: Worker { count: Integer }? = none       -- error: TY007
+type Twice = Worker {
+	count: Integer
+	function twice = (self): Twice => Twice { count = self.count }
+	function other = (self, _twice: Twice) => {}
+	async function same = (self) => {
+		await self.other(self)                      -- error: E-TYPE-1
+	}
+}
+type Prices = { price: Integer }
+type Shop = Worker {
+	count: Integer = 0
+	function total = (self): Integer requires prices: Prices => -- error: CONC024
+		prices.price * self.count
+	function #price = (self): Integer requires prices: Prices => prices.price + self.count
+	function inside = (self): Integer => {
+		provide Prices = Prices { price = 5 }
+		self.#price()
+	}
+}

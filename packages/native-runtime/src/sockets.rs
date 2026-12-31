@@ -75,6 +75,7 @@ pub extern "C" fn fa_wait_socket(
 		events.get_or_insert(Events {
 			are_awaited: || WAITING.with(|waiting| !waiting.is_empty()),
 			wait,
+			file: watched,
 			forget,
 		});
 	});

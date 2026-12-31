@@ -1,0 +1,38 @@
+-- A worker lives as long as one of its handles, wherever it is.
+type Counter = Worker {
+	count: Integer
+
+	function add = (self, amount: Integer): Integer mutates self => {
+		self.count += amount
+		self.count
+	}
+
+	-- The worker that an action makes outlives the action.
+	function split = (self): Pair mutates self => {
+		self.count = 0
+		{ first = Counter { count = 10 }, second = Counter { count = 20 } }
+	}
+}
+
+type Pair = { first: Counter, second: Counter }
+
+function make = (): Pair => {
+	let first = Counter { count = 1 }
+	{ first, second = Counter { count = 2 } }
+}
+
+let pair = make()
+console.log(await pair.first.add(1), await pair.second.add(1))
+
+async function parts = (): Pair => {
+	let counter = Counter { count = 5 }
+	await counter.split()
+}
+
+let made = await parts()
+console.log(await made.first.add(1), await made.second.add(1))
+let list = [made.first, pair.first]
+console.log(await list[0].add(1), await list[1].add(1))
+-- prints: 2 3
+-- prints: 11 21
+-- prints: 12 3

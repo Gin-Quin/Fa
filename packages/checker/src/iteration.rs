@@ -669,6 +669,9 @@ impl<'tree> Checker<'tree> {
 				self.can_change(body, root, (pool, true), span)?;
 			}
 			body.share_write(&self.types, root, &path);
+			if self.types.has_workers() {
+				(body.renewed).extend(path.iter().flat_map(|step| self.worker_fields(step)));
+			}
 			if !alias {
 				let (named, suffix) = body
 					.facts

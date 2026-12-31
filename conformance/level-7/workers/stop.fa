@@ -1,0 +1,21 @@
+-- A stop in an action ends the program, which has something else to do.
+use { sleep } = std.time
+
+type Checker = Worker {
+	function check = (self, count: Integer): Integer => {
+		assert count > 1
+		count
+	}
+}
+
+let checker = Checker {}
+console.log(await checker.check(2))
+let task = start checker.check(1)
+await sleep(20_000)
+console.log("never", await task)
+-- prints: 2
+-- stderr: stop: assertion failed: count > 1
+-- stderr:   left: 1
+-- stderr:   right: 1
+-- stderr:   at stop.fa:6:3
+-- exit: 101

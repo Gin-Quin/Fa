@@ -9,7 +9,7 @@
 //! name table only knows the names of the files and folders.
 //!
 //! - A `.fa` file is named by its file name without `.fa` (and without
-//!   `.worker.fa` / `.foreign.fa`); a `*.test.fa` file is never a name.
+//!   `.foreign.fa`); a `*.test.fa` file is never a name.
 //! - A folder containing `.fa` files is a namespace; a `(group)` folder is
 //!   not: its entries merge into its parent's table, recursively.
 //! - Invalid names (`MOD001`), names that differ only by case (`MOD002`) and
@@ -81,8 +81,6 @@ pub enum FileKind {
 	Module,
 	/// A `*.test.fa` file: declarations and tests, no export, never a name.
 	Test,
-	/// A `*.worker.fa` file.
-	Worker,
 	/// A `*.foreign.fa` file.
 	Foreign,
 	/// A `Text.html.fa` file: what the renderer `html` makes of the component `Text`.
@@ -236,7 +234,7 @@ fn is_group(name: &str) -> bool {
 }
 
 /// The kind and name of a file from its file name (`format.fa`,
-/// `math.test.fa`, `MathWorker.worker.fa`).
+/// `math.test.fa`, `Database.foreign.fa`).
 fn classify(file_name: &str) -> Option<(FileKind, &str)> {
 	if is_platform_file(file_name) {
 		return Some((FileKind::Platform, file_name));
@@ -244,9 +242,6 @@ fn classify(file_name: &str) -> Option<(FileKind, &str)> {
 	let stem = file_name.strip_suffix(".fa")?;
 	if let Some(name) = stem.strip_suffix(".test") {
 		return Some((FileKind::Test, name));
-	}
-	if let Some(name) = stem.strip_suffix(".worker") {
-		return Some((FileKind::Worker, name));
 	}
 	if let Some(name) = stem.strip_suffix(".foreign") {
 		return Some((FileKind::Foreign, name));
@@ -1283,11 +1278,10 @@ mod tests {
 	}
 
 	#[test]
-	fn test_worker_and_foreign_files() {
+	fn test_kinds_of_files() {
 		let codebase = package(&[
 			"library/math.fa",
 			"library/math.test.fa",
-			"library/MathWorker.worker.fa",
 			"library/Database.foreign.fa",
 			"scripts/seed.fa",
 		]);
@@ -1304,15 +1298,11 @@ mod tests {
 			Some(Entry::File(math))
 		);
 		assert!(codebase.is_test_name(math, "math"));
-		let worker = codebase
-			.file_by_module("library/MathWorker.worker")
-			.unwrap();
-		assert_eq!(
-			path(&codebase, math, "folder.MathWorker"),
-			Some(Entry::File(worker))
-		);
-		assert_eq!(codebase.files[worker].kind, FileKind::Worker);
 		let foreign = codebase.file_by_module("library/Database.foreign").unwrap();
+		assert_eq!(
+			path(&codebase, math, "folder.Database"),
+			Some(Entry::File(foreign))
+		);
 		assert_eq!(codebase.files[foreign].kind, FileKind::Foreign);
 		let seed = codebase.file_by_module("scripts/seed").unwrap();
 		assert_eq!(codebase.files[seed].kind, FileKind::Program);

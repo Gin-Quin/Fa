@@ -4,6 +4,7 @@
 //! the same thing has one shape. The lowering reads this tree and never the syntax tree, so the
 //! meaning of the syntax is decided in this crate and nowhere else.
 
+use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::sync::Arc;
 
@@ -233,6 +234,8 @@ pub struct Body {
 	pub(crate) gives_fresh: bool,
 	/// The module values that it changes, or that it declares with `mutates`.
 	pub(crate) changes: Vec<Name>,
+	/// The fields of workers that it changes.
+	pub(crate) renewed: BTreeSet<u64>,
 }
 
 impl Function {
@@ -342,6 +345,8 @@ pub struct Local {
 	pub is_live: bool,
 	/// The elements that name it use its place, as long as the instance that declares it.
 	pub is_lasting: bool,
+	/// The field of a worker that gave the value, which nothing else can replace here.
+	pub(crate) from_field: Option<u64>,
 	pub value_type: Type,
 }
 
@@ -380,6 +385,7 @@ impl Local {
 			is_derived: false,
 			is_followed: false,
 			is_live: false,
+			from_field: None,
 			value_type,
 		}
 	}
@@ -885,6 +891,8 @@ pub struct Types {
 	/// The type of the functions that compute the `derived` values.
 	pub(crate) computation: Option<Type>,
 	open_error: Option<Type>,
+	/// The names of the declarations `Worker { … }`.
+	workers: HashMap<usize, String>,
 	recursive: HashMap<Type, String>,
 	/// The arrays that hold themselves, by the identity of their declaration.
 	recursive_arrays: Vec<(ArrayId, u64)>,
@@ -1303,6 +1311,8 @@ impl Types {
 			{
 				false
 			}
+			// Only the literal of a worker creates its contents.
+			(Type::Object(expected), _) if self.is_worker(Type::Cell(expected)) => false,
 			(Type::Object(expected), Type::Object(given)) => {
 				let tuple = self.is_tuple(expected);
 				if tuple != self.is_tuple(given) {
@@ -1359,7 +1369,7 @@ impl Types {
 	/// All uses of a recursive edge already name the reserved id.
 	pub(crate) fn complete(&mut self, reserved: Type, actual: Type) {
 		match (reserved, actual) {
-			(Type::Object(id), Type::Object(other)) => {
+			(Type::Object(id), Type::Object(other)) | (Type::Cell(id), Type::Cell(other)) => {
 				let object = (self.object_origin(id), self.fields(other).to_vec());
 				self.objects.complete(id.0, object);
 			}
@@ -1383,6 +1393,11 @@ impl Types {
 
 	pub(crate) fn mark_recursive(&mut self, ty: Type, name: String) {
 		for member in self.members(&ty).to_vec() {
+			// A handle is never a structure: its contents are the recursive type.
+			let member = match member {
+				Type::Cell(contents) => Type::Object(contents),
+				_ => member,
+			};
 			// A pointer to its own type does not hold it.
 			let holds_itself = match member {
 				Type::Tagged(id) => self.contains_type(self.tagged(id).data(), |v| v == member),
@@ -1466,7 +1481,7 @@ impl Types {
 		roots: impl IntoIterator<Item = Type>,
 		matches: impl FnMut(Type) -> bool,
 	) -> bool {
-		self.visits_type(roots, true, matches)
+		self.visits_type(roots, |_| true, matches)
 	}
 
 	/// The same, without the types that a function receives and gives.
@@ -1475,13 +1490,13 @@ impl Types {
 		roots: impl IntoIterator<Item = Type>,
 		matches: impl FnMut(Type) -> bool,
 	) -> bool {
-		self.visits_type(roots, false, matches)
+		self.visits_type(roots, |ty| !matches!(ty, Type::Function(_)), matches)
 	}
 
 	pub(crate) fn visits_type(
 		&self,
 		roots: impl IntoIterator<Item = Type>,
-		enters_functions: bool,
+		enters: impl Fn(Type) -> bool,
 		mut matches: impl FnMut(Type) -> bool,
 	) -> bool {
 		let mut roots = roots.into_iter();
@@ -1498,9 +1513,10 @@ impl Types {
 				Type::Object(id) => {
 					pending.extend(self.fields(id).iter().map(|field| field.value_type))
 				}
+				Type::Cell(_) | Type::Function(_) if !enters(ty) => {}
 				Type::Cell(id) => pending.push(Type::Object(id)),
 				Type::Array(_) | Type::Table(_) => pending.extend(self.collection_item(ty)),
-				Type::Function(id) if enters_functions => {
+				Type::Function(id) => {
 					let signature = self.function(id);
 					pending.extend(&signature.parameters);
 					pending.extend([signature.result, signature.errors]);
@@ -1666,6 +1682,29 @@ impl Types {
 			}
 		}
 		category
+	}
+
+	pub(crate) fn add_worker(&mut self, declaration: usize, name: String) {
+		self.workers.insert(declaration, name);
+	}
+
+	pub(crate) fn has_workers(&self) -> bool {
+		!self.workers.is_empty()
+	}
+
+	pub(crate) fn declares_worker(&self, declaration: usize) -> bool {
+		self.workers.contains_key(&declaration)
+	}
+
+	/// The name of a shared type that runs the calls of its methods one at a time.
+	pub fn worker(&self, ty: Type) -> Option<&str> {
+		let Type::Cell(object) = ty else { return None };
+		let name = self.workers.get(&self.object_owner(object)?)?;
+		Some(name)
+	}
+
+	pub fn is_worker(&self, ty: Type) -> bool {
+		self.worker(ty).is_some()
 	}
 
 	/// Whether a value of the type can hold a task.
@@ -2849,6 +2888,8 @@ pub enum ExpressionKind {
 	Length(Box<Expression>, LengthUse),
 	/// A compile-time bound. Evaluating the receiver may still have effects.
 	Capacity(Box<Expression>, u32),
+	/// A field that a worker shows to the others, by its position in the contents.
+	Shown(Box<Expression>, usize),
 	/// The sequence and two ordered, half-open bounds in 0..=length.
 	Slice(Box<[Expression; 3]>),
 	Transform(StringOperation, Vec<Expression>),
@@ -2947,8 +2988,12 @@ pub enum ExpressionKind {
 	/// `await` of this call. The other calls of an async function keep the thread.
 	Await(Box<Expression>),
 	/// `start` of this call, of a function or of a closure whose captures are locals. Its type is
-	/// the type of the handle, or `Void` for a detached task.
-	Start(Box<Expression>),
+	/// the type of the handle, or `Void` for a detached task. The first argument of an action is its
+	/// worker, which runs it at its turn.
+	Start {
+		call: Box<Expression>,
+		is_action: bool,
+	},
 	/// `watch`: this function runs now, then after each change of what it read. It gives its
 	/// cleanup function or `none`.
 	Watch(Box<Expression>),
@@ -2957,6 +3002,8 @@ pub enum ExpressionKind {
 		task: Box<Expression>,
 		/// The error thrown when the task was cancelled, unless none can have cancelled it.
 		cancelled: Option<Box<Expression>>,
+		/// Whether the wait keeps the thread, as a call without `await` does.
+		blocks: bool,
 	},
 	/// A field projection through `?.`. The receiver is evaluated once.
 	/// A read may borrow the field while a store may transfer it.

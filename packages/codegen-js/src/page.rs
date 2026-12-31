@@ -4,6 +4,7 @@
 use fa_ir::{Function, Platform, Program, Type};
 
 use crate::platform::{self, constant, needed};
+use crate::workers;
 
 /// What the files of a renderer need, beside those that the program always has.
 pub const NAMES: [&str; 7] = [
@@ -133,17 +134,26 @@ pub fn start(program: &Program) -> Option<String> {
 	Some(format!("{}.start", constant(program, renderer)))
 }
 
-/// The script of the page, given the sections of the program.
+/// The script of the page, given the sections of the program. The other lanes run its text again,
+/// which a function gives without a request.
 pub fn script(program: &Program, sections: &str) -> String {
-	let files = platform::files(program);
-	let text = format!("\"use strict\";\n{{\n{PROCESS}\n{files}");
+	let has_lanes = workers::are_used(program);
+	let files = platform::files(program, has_lanes);
+	let block = block(program, &format!("{PROCESS}\n{files}"), sections);
+	match has_lanes {
+		true => format!("\"use strict\";\n(function $page($lane) {{\n{block}}})(0);\n"),
+		false => format!("\"use strict\";\n{{\n{block}}}\n"),
+	}
+}
+
+fn block(program: &Program, text: &str, sections: &str) -> String {
 	if program
 		.functions
 		.iter()
 		.any(|function| function.element().is_some())
 	{
 		// They call the runtime of the tasks, which the block of the program holds.
-		return format!("{text}const $elements = new Map();\n{{\n{sections}\n{EVENTS}}}\n}}\n");
+		return format!("{text}const $elements = new Map();\n{{\n{sections}\n{EVENTS}}}\n");
 	}
-	format!("{text}{{\n{sections}}}\n}}\n")
+	format!("{text}{{\n{sections}}}\n")
 }

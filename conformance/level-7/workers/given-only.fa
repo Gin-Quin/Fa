@@ -1,0 +1,14 @@
+-- The program ends while the thread of a worker that nobody calls still starts.
+type Leaf = Worker {
+	function count = (self): Integer => 1
+}
+type Hub = Worker {
+	leaf: Leaf
+	function make = (self): Leaf => Leaf {}
+	function given = (self): Leaf => self.leaf
+}
+let hub = Hub { leaf = Leaf {} }
+await hub.make()
+await hub.given()
+console.log("done")
+-- prints: done

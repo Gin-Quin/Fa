@@ -103,7 +103,7 @@ impl Site {
 				vec![Source::from(data.as_ref())]
 			}
 			Await(call) => return Self::at(call, types),
-			Start(call) => Self::at(call, types).inputs,
+			Start { call, .. } => Self::at(call, types).inputs,
 			_ => Vec::new(),
 		};
 		let changes_arguments = match &value.kind {

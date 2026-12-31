@@ -13,9 +13,9 @@ pub use ethnum::I256 as Integer;
 pub use num_bigint::BigInt;
 
 pub use program::{
-	ArrayChange, ArrayStorage, Assertion, BinaryOperator, Block, Builtin, Call, Callee, Constant,
-	Field, FieldOrigin, Float64, FloatFunction, Foreign, ForeignCode, Function, FunctionId,
-	FunctionType, Kind, Label, Layouts, LengthUse, Libraries, Local, LocalId, Location,
+	ArrayChange, ArrayStorage, Assertion, BinaryOperator, Block, Builtin, Call, Callee, Cell,
+	Constant, Field, FieldOrigin, Float64, FloatFunction, Foreign, ForeignCode, Function,
+	FunctionId, FunctionType, Kind, Label, Layouts, LengthUse, Libraries, Local, LocalId, Location,
 	MAXIMUM_NESTING, Member, ModuleId, Observation, Operand, Outside, Overflow, Ownership,
 	Parallel, Parameter, Passing, PathStep, Place, Platform, PlatformFile, Program, Range, Record,
 	RecordFields, Recursive, Reference, Selected, Selection, SourcePath, SourceStep, Start,

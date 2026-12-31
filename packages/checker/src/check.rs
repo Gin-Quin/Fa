@@ -1171,6 +1171,11 @@ impl<'tree> Checker<'tree> {
 				operator: ArithmeticOperator::Subtract,
 				operands,
 			} => return self.type_difference(operands),
+			_ if syntax::has_name_before_fields(self.tree, index, syntax::WORKER) => {
+				let message = "Declare a worker with its fields and its methods, as in `type Stock = Worker { available: Integer }`";
+				self.error(codes::UNKNOWN_TYPE, message, span);
+				return None;
+			}
 			View::Object(members) => {
 				return self.nested(span, 1, |checker| checker.object_type(members));
 			}
@@ -1606,6 +1611,7 @@ pub fn checked_body(body: Body<'_>, block: Block) -> Option<CheckedBody> {
 		block,
 		errors: body.errors,
 		gives_fresh: false,
+		renewed: body.renewed,
 	})
 }
 
@@ -1641,6 +1647,7 @@ pub(crate) fn checked_local(body: &Body<'_>, id: LocalId) -> Option<Local> {
 		is_derived: state.kind.is_derived(),
 		is_followed: state.is_followed && state.capture_from.is_some() && !state.is_snapshot,
 		is_live: state.in_component && state.capture_from.is_some(),
+		from_field: state.from_field,
 		value_type: match (access.views.get(&id), body.derived.get(&id)) {
 			(Some(view), _) => view.storage,
 			(None, Some(derived)) => derived.place,

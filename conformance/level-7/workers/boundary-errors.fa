@@ -1,0 +1,53 @@
+-- What a worker receives, keeps or gives can be on another thread.
+type Refusal = Errors { Closed }
+
+type Listener = Worker { -- error: CONC024
+	action: () => Void
+}
+
+type Box<T> = Worker {
+	value: T
+}
+
+type Conf = { size: Integer }
+function size = (): Integer requires conf: Conf => conf.size
+
+type Desk = Worker {
+	count: Integer
+
+	function run = (self, action: () => Void) => action()
+	function keep = (self, _task: Task<Integer>) => {}
+	function make = (self): (() => Integer) => () => 1
+	function me = (self) => self
+	function pair = (self) => (self, 1)
+	function perhaps = (self) => if self.count == 0 { self } else { none }
+	function boxed = (self) => Box { value = copy self } -- error: CONC024
+	function own = (self, count: Integer = self.count): Integer => count
+	function twice = (self, count: Integer, more: Integer = count * 2): Integer => count + more
+	function priced = (self, count: Integer = size()): Integer => count
+	function rename = (self, name: String) mutates self => { self.count += name.length }
+	function sort = (self, items: Array<Integer>) mutates items => { items.push(1) }
+	function fail = (self) throws Refusal => throw Refusal.Closed
+	function #hidden = (self) => {}
+}
+
+let desk = Desk { count = 1 }
+mutable list = [1, 2]
+let task = start std.time.sleep(1)
+await desk.run(() => {})                  -- error: CONC024
+await desk.make()                         -- error: CONC024
+await desk.me()                           -- error: CONC024
+await desk.pair()                         -- error: CONC024
+await desk.perhaps()                      -- error: CONC024
+await desk.sort(list)                     -- error: CONC024
+await desk.own()                          -- error: FN024
+await desk.twice(1)                       -- error: FN024
+provide Conf = { size = 4 }
+await desk.priced()                       -- error: CONC024
+await desk.own(await desk.twice(1, 2))
+desk.count = 2                            -- error: E-DECL-3
+console.log(desk.count)                   -- error: E-OBJ-5
+desk.#hidden()                            -- error: E-OBJ-4
+start desk.fail()                         -- error: CONC016
+await desk.fail()                         -- error: E-ERR-3
+console.log(desk)                         -- error: E-STR-12

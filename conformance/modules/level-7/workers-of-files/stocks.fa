@@ -1,0 +1,3 @@
+use { Stock } = folder
+-- A worker of the module lives as long as the program.
+export = Stock { available = 3 }

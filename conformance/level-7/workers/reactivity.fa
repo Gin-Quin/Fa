@@ -1,0 +1,34 @@
+type Stock = Worker {
+	state available: Integer
+
+	function take = (self) mutates self => { self.available -= 1 }
+	async function follow = (self) mutates self => {
+		watch { console.log("inside", self.available) }
+		self.available += 10
+		await Task.yield()
+		self.available += 10
+	}
+}
+state count = 0
+state rows = [1, 2]
+function show = (rows: Array<Integer>): Subscription => watch { console.log("rows", rows) }
+watch { console.log("count", count) }
+let stock = Stock { available = 3 }
+await stock.take()
+let shown = show(rows)
+count += 1
+await stock.take()
+rows.push(3)
+rows.push(4)
+-- The block runs before the action can write from another thread.
+await Task.yield()
+await stock.follow()
+count += 1
+await stock.take()
+-- prints: count 0
+-- prints: rows [1, 2]
+-- prints: count 1
+-- prints: rows [1, 2, 3, 4]
+-- prints: inside 1
+-- prints: inside 11
+-- prints: count 2

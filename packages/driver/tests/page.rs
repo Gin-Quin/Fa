@@ -254,6 +254,99 @@ console.log = (text) => {
 }
 
 #[test]
+fn a_page_follows_a_worker_between_its_events() {
+	let main = "use { Button } = std.ui
+use { sleep } = std.time
+
+type Stock = Worker {
+	state available: Integer
+
+	async function reserve = (self) mutates self => {
+		let left = self.available
+		await sleep(5)
+		self.available = left - 1
+	}
+}
+
+let stock = Stock { available = 2 }
+
+export component = {
+	watch { console.log(\"left {stock.available}\") }
+
+	render {
+		Button {
+			text = \"reserve\"
+			onClick = () => { start stock.reserve() }
+		}
+	}
+}
+";
+	let events = "const print = console.log;
+console.log = (text) => {
+	print(text);
+	if (text === \"left 0\") setTimeout(() => leave(false), 20);
+};
+click(\"reserve\");
+click(\"reserve\");";
+	let files = [CONFIGURATION, ("application/main.fa", main)];
+	starts(&output(&files, events), "left 2\nleft 1\nleft 0\n");
+}
+
+/// The other thread runs the script again, without the elements nor the start of the page.
+#[test]
+fn a_page_answers_while_its_worker_computes() {
+	let main = "use { Button, Row } = std.ui
+use { now } = std.time
+
+type Computer = Worker {
+	state ended: Integer = 0
+
+	function compute = (self, duration: Integer) mutates self => {
+		let begin = now()
+		while now() - begin < duration {}
+		assert duration > 10
+		self.ended += 1
+	}
+}
+
+let computer = Computer {}
+
+export component = {
+	state clicks = 0
+
+	mount { start computer.compute(500) }
+	watch { console.log(\"clicks {clicks}, ended {computer.ended}\") }
+
+	render {
+		Row { children = [
+			Button { text = \"click\", onClick = () => clicks += 1 }
+			Button { text = \"stop\", onClick = () => { start computer.compute(1) } }
+		] }
+	}
+}
+";
+	let events = "const print = console.log;
+console.log = (text) => {
+	print(text);
+	if (text === \"clicks 1, ended 1\") setTimeout(() => click(\"stop\"));
+};
+setTimeout(() => click(\"click\"), 20);
+setTimeout(() => click(\"click\"), 2000);";
+	let files = [CONFIGURATION, ("application/main.fa", main)];
+	let printed = output(&files, events);
+	starts(
+		&printed,
+		"clicks 0, ended 0\nclicks 1, ended 0\nclicks 1, ended 1\n",
+	);
+	assert!(
+		printed.contains("assertion failed: duration > 10"),
+		"{printed}"
+	);
+	// Nothing runs any more after the stop.
+	assert!(!printed.contains("clicks 2"), "{printed}");
+}
+
+#[test]
 fn the_renderer_starts_before_the_program() {
 	let renderer = "export const start = (open, close) => {
 	console.log(\"start\");

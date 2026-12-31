@@ -4,8 +4,9 @@
 //! the module writes once for the type.
 
 use std::fmt::{self, Display, Formatter};
+use std::sync::Arc;
 
-use fa_ir::{FunctionId, FunctionType, Kind, Type};
+use fa_ir::{Cell, FunctionId, FunctionType, Kind, Type};
 
 use crate::closures::Capture;
 use crate::comparison::Equality;
@@ -50,6 +51,13 @@ pub enum TypeFunction {
 	/// The coroutine of the task that calls a function with these arguments. It answers its frame
 	/// before the call.
 	Start(FunctionId, Vec<Capture>),
+	/// Gives back the blocks of the contents of a worker that shows some of them. `void (ptr
+	/// contents)`.
+	Close(Arc<Cell>),
+	/// A new environment with the values that a worker shows. `ptr (ptr handle)`.
+	Collect(Arc<Cell>),
+	/// Which values differ in two of these environments. `i64 (ptr left, ptr right)`.
+	Compare(Arc<Cell>),
 	/// Ends the program after an operation on two integers with these registers.
 	/// `void (i32 operator, left, right, ptr type name, ptr location)`.
 	StopOverflow([Number; 2]),
@@ -95,6 +103,9 @@ impl Display for TypeFunction {
 			Self::Start(function, captures) => {
 				format!("start {} with ({})", function.0, list(captures))
 			}
+			Self::Close(worker) => format!("close {}", Type::Cell(worker.clone())),
+			Self::Collect(worker) => format!("collect {}", Type::Cell(worker.clone())),
+			Self::Compare(worker) => format!("compare {}", Type::Cell(worker.clone())),
 			Self::StopOverflow([left, right]) => format!("stop overflow {left} {right}"),
 		};
 		output.write_str(&quoted("@", &name))
@@ -155,6 +166,21 @@ impl TypeFunction {
 			}
 			Self::Forward(signature) => ("ptr", writer.enter_forward(self, signature)),
 			Self::Start(function, captures) => ("ptr", writer.enter_task(*function, captures)?),
+			Self::Close(worker) => {
+				writer.close_parts(worker, &first)?;
+				writer.close("ret void");
+				("void", first.to_string())
+			}
+			Self::Collect(worker) => {
+				let values = writer.collect_parts(worker, &first)?;
+				writer.close(format_args!("ret {values}"));
+				("ptr", first.to_string())
+			}
+			Self::Compare(worker) => {
+				let changes = writer.compare_parts(worker, [&first, &second])?;
+				writer.close(format_args!("ret {changes}"));
+				("i64", format!("{first}, {second}"))
+			}
 			Self::StopOverflow(sides) => ("void", writer.stop_overflow_parts(*sides)),
 		};
 		writer.finish(format_args!("{SHARED} {result} {self}({parameters})"));

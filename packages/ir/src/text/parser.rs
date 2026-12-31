@@ -476,7 +476,7 @@ impl<'text> Parser<'text> {
 				let item = self.value_type()?;
 				let sequence = match token.text {
 					"Set" => Type::Set(Box::new(item)),
-					"Cell" => Type::cell(item),
+					"Cell" => Type::cell(item, None),
 					"Map" => {
 						self.require(",")?;
 						let value = self.value_type()?;
@@ -494,6 +494,14 @@ impl<'text> Parser<'text> {
 				};
 				self.require(">")?;
 				Ok(sequence)
+			}
+			"Worker" => {
+				self.require("<")?;
+				let name = self.take().string()?;
+				self.require(",")?;
+				let contents = self.value_type()?;
+				self.require(">")?;
+				Ok(Type::cell(contents, Some(name)))
 			}
 			"Float32" => Ok(Type::Float32),
 			"Float64" => Ok(Type::Float64),
@@ -764,7 +772,7 @@ impl<'text> Parser<'text> {
 			}
 			"call" => Ok(Statement::Call(self.call(false)?)),
 			"block" => Ok(Statement::Call(self.call(true)?)),
-			"start" => Ok(Statement::Start(self.start()?)),
+			"start" | "act" => Ok(Statement::Start(self.start(keyword.text == "act")?)),
 			"read" => Ok(Statement::Read(self.source_path()?)),
 			"change" => Ok(Statement::Change(self.source_path()?)),
 			"break" => Ok(Statement::Break(self.label()?)),
@@ -1044,7 +1052,7 @@ impl<'text> Parser<'text> {
 		Ok(arguments)
 	}
 
-	fn start(&mut self) -> Parsed<Start> {
+	fn start(&mut self, is_action: bool) -> Parsed<Start> {
 		let name = self.function_name()?;
 		let function = self.function_reference(name, "function")?;
 		let arguments = self.arguments()?;
@@ -1058,6 +1066,7 @@ impl<'text> Parser<'text> {
 		Ok(Start {
 			function,
 			arguments,
+			is_action,
 			destructor,
 		})
 	}
@@ -1117,8 +1126,9 @@ impl<'text> Parser<'text> {
 			let function = self.function_reference(name, "function")?;
 			return Ok(Value::Closure(function, self.arguments()?));
 		}
-		if arguments && self.consume("start") {
-			return Ok(Value::Start(self.start()?));
+		if arguments && matches!(self.current().text, "start" | "act") {
+			let is_action = self.take().text == "act";
+			return Ok(Value::Start(self.start(is_action)?));
 		}
 		if arguments || self.second() == "@" {
 			let blocks = self.current().text == "block";

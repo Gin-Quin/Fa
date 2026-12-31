@@ -1,0 +1,58 @@
+-- prints: 2
+-- prints: first 3
+-- prints: second 4
+-- prints: refused
+-- prints: 5
+file "actions.fa"
+entry main
+
+function put(own counter: Worker<"Counter@1f", { count: Int53 }>, own amount: Int53): Int53 {
+	counter[contents].count = amount
+	return amount
+}
+
+async function show(own counter: Worker<"Counter@1f", { count: Int53 }>, own name: String): Void {
+	call task.yield()
+	counter[contents].count = add(counter[contents].count, 1) or stop "Integer" at 1:1
+	local %0: Int53 = counter[contents].count
+	call task.yield()
+	call console.log(name, %0)
+}
+
+function refuse(own counter: Worker<"Counter@1f", { count: Int53 }>): Int53 throws String {
+	counter[contents].count = add(counter[contents].count, 1) or stop "Integer" at 1:1
+	throw "refused"
+}
+
+async function read(own counter: Worker<"Counter@1f", { count: Int53 }>): Void {
+	call console.log(counter[contents].count)
+}
+
+function %drop(value: Task<Int53>): Void {
+	call task.cancel(value)
+}
+
+async function main(): Void {
+	defer_drain()
+	local %0: { count: Int53 } = record(0)
+	local counter: Worker<"Counter@1f", { count: Int53 }> = record(%0)
+	local first: Task<Int53> = act put(copy(counter), 2)
+	call task.wait(first)
+	local %1: Int53 = call task.result(first)
+	call console.log(%1)
+	act show(copy(counter), "first")
+	act show(copy(counter), "second")
+	local failed: Task<Int53 throws String> = act refuse(copy(counter))
+	call task.wait(failed)
+	do {
+		local %2: Int53 = call task.result(failed)
+		call console.log(%2)
+	} catch error: String {
+		call console.log(error)
+	}
+	act read(copy(counter))
+	local late: Task<Int53> = act put(copy(counter), 9)
+	call task.cancel(late)
+	local last: Task<Void> = act read(copy(counter))
+	call task.cancel(last)
+}

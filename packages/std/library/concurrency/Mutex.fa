@@ -6,7 +6,7 @@ function that it gives to `lock`.
 ---
 export type<Data> = @Cell {
 	value: Data
-	#turn = Semaphore {}
+	#turn = Semaphore { limit = 1 }
 
 	-- Waits for its turn, which goes to the tasks in the order of their calls.
 	async function lock = <Result>(
@@ -14,7 +14,7 @@ export type<Data> = @Cell {
 		change: async (guard: Guard<Data>) mutates guard.value => Result
 	): Result => {
 		mutable use state = @contents(self)
-		let _permit = await state.#turn.acquire(1)
+		let _permit = await state.#turn.acquire()
 		await change(state)
 	}
 
@@ -24,7 +24,7 @@ export type<Data> = @Cell {
 		change: async (guard: Guard<Data>) mutates guard.value => Void
 	): Boolean => {
 		mutable use state = @contents(self)
-		if not state.#turn.tryAcquire(1) { return false }
+		if state.#turn.tryAcquire() is none { return false }
 		let _permit = Permit { semaphore = state.#turn, ticket = @taskTicket() }
 		await change(state)
 		true

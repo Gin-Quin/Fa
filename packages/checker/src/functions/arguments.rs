@@ -20,7 +20,7 @@ use crate::generics::Instances;
 use crate::intervals::Interval;
 use crate::iteration::place;
 use crate::list_items::ListItems;
-use crate::scopes::{Body, LocalKind, OffsetRule, ReturnRule};
+use crate::scopes::{Body, LocalKind, LocalState, OffsetRule, ReturnRule};
 use crate::statements;
 use crate::syntax;
 use crate::values::{CallFact, Effects, Value, Wants};
@@ -159,9 +159,18 @@ impl<'tree> Checker<'tree> {
 			_ => None,
 		};
 		let dependent = written.filter(|&written| self.dependent_type(written).is_some());
-		// An expression that names nothing needs no argument, not even one that is not known.
-		let mut body = if dependent.is_none() && syntax::identifiers(self.tree, index).is_empty() {
-			Body::new(ReturnRule::FieldDefault)
+		// An expression that names nothing needs no argument, not even one that is not known. The
+		// caller of an action doesn't have the first one.
+		let names = syntax::identifiers(self.tree, index);
+		let is_named = |parameter: &LocalState| {
+			// A pattern has names of its own.
+			parameter.name.is_empty() || names.iter().any(|&name| self.text(name) == parameter.name)
+		};
+		let is_apart = self.is_action(start) && !start.locals.iter().any(is_named);
+		let mut body = if dependent.is_none() && (is_apart || names.is_empty()) {
+			let mut body = Body::new(ReturnRule::FieldDefault);
+			body.declared_errors = start.declared_errors;
+			body
 		} else {
 			start.clone()
 		};
@@ -340,22 +349,40 @@ impl<'tree> Checker<'tree> {
 	) -> Option<()> {
 		let task = body.started.take();
 		let omitted = supplied.locals.iter().map(Option::is_none);
-		if let Some((position, _)) = defaults.iter().zip(omitted).enumerate().find(|(_, given)| {
-			task.is_some() && matches!(given, (Some(DefaultArgument::Entry(_)), true))
-		}) {
-			let name = parameters[position].0;
-			self.error(
-				codes::MISSING_ARGUMENT,
-				format!(
-					"The function runs the default of `{name}`, too late for `start`: give this argument"
-				),
-				span,
+		for ((default, is_omitted), (name, _)) in defaults.iter().zip(omitted).zip(parameters) {
+			let (Some(task), Some(default), true) = (&task, default, is_omitted) else {
+				continue;
+			};
+			let reason = match default {
+				DefaultArgument::Entry(_) => "The function runs it, too late for `start`",
+				_ if task.is_action && self.receives_self(default) => {
+					"It uses `self` or another parameter, which only the worker has"
+				}
+				_ => continue,
+			};
+			let message = format!(
+				"The call leaves out `{name}`, which has a default. {reason}: give this argument"
 			);
+			self.error(codes::MISSING_ARGUMENT, message, span);
 			return None;
 		}
 		let bound = self.run_defaults(body, (target, defaults), parameters, supplied, span);
 		body.started = task;
 		bound
+	}
+
+	/// Whether a call needs its receiver for the default. A function that computes one receives all
+	/// the parameters before it, or none.
+	fn receives_self(&self, default: &DefaultArgument) -> bool {
+		match default {
+			DefaultArgument::Place(named) => named.parameter() == Some(0),
+			DefaultArgument::Helper { function, .. } => {
+				let helper = self.functions.get(function.0 as usize);
+				(helper.and_then(|helper| helper.checked.as_ref()))
+					.is_some_and(|helper| helper.parameter_count > 0)
+			}
+			_ => false,
+		}
 	}
 
 	/// A default sees just the arguments before it.
@@ -1197,6 +1224,7 @@ impl<'tree> Checker<'tree> {
 					errors: Type::Never,
 					gives_fresh: false,
 					changes: Vec::new(),
+					renewed: Default::default(),
 				},
 			)
 		});
@@ -1339,6 +1367,7 @@ impl<'tree> Checker<'tree> {
 			errors: function.body.errors,
 			gives_fresh: function.body.gives_fresh,
 			changes: Vec::new(),
+			renewed: Default::default(),
 		};
 		let implementation = self.functions[target.0 as usize]
 			.checked

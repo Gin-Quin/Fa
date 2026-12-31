@@ -5,7 +5,7 @@ use std::slice;
 use fa_ir::{Block, Label, LocalId, Parallel, PathStep, Place, Statement, Type};
 
 use crate::calls::Ending;
-use crate::closures::HOLD_SIZE;
+use crate::closures::after_contents;
 use crate::convention::Convention;
 use crate::function::Body;
 use crate::layout::{Layout, stored};
@@ -32,12 +32,15 @@ enum Kind<'a> {
 
 impl<'a> Body<'_, 'a> {
 	/// Keeps the other threads out of the shared values that the function opens. Such a method never
-	/// waits, and its callers see it as a single step.
+	/// waits, and its callers see it as a single step. The turns of a worker already do this.
 	pub fn hold_contents(&mut self) -> Result<()> {
 		for (local, parameter) in (0..).map(LocalId).zip(self.function.parameters()) {
-			let Type::Cell(contents) = parameter.value_type.unfold() else {
+			let Type::Cell(cell) = parameter.value_type.unfold() else {
 				continue;
 			};
+			if cell.worker.is_some() {
+				continue;
+			}
 			let contents_place = Place {
 				local,
 				path: vec![PathStep::Contents],
@@ -49,8 +52,8 @@ impl<'a> Body<'_, 'a> {
 			};
 			if statements.any(opens) {
 				let (address, _) = self.designate(&contents_place)?;
-				let size = Layout::of(&contents.value_type).size;
-				let hold = (self.writer).offset(&address, size.next_multiple_of(HOLD_SIZE));
+				let hold = after_contents(&cell.contents.value_type);
+				let hold = self.writer.offset(&address, hold);
 				self.writer
 					.call(&runtime::HOLD_CONTENTS, slice::from_ref(&hold));
 				self.at_exit(Ending::LeaveContents(hold));

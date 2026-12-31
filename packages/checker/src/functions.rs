@@ -294,6 +294,7 @@ impl<'tree> Checker<'tree> {
 		self.recall();
 		self.find_cycles();
 		self.report_recursion();
+		self.check_actions();
 		executable
 	}
 
@@ -508,6 +509,7 @@ impl<'tree> Checker<'tree> {
 		}
 		if !is_refused {
 			self.dependent_parameters(&mut start, signature.parameters)?;
+			self.check_action(function, &start, &signature.requirements)?;
 			self.declare_requirements(&mut start, &signature.requirements)?;
 		}
 		let result_type = match signature.result_type {
@@ -762,7 +764,13 @@ impl<'tree> Checker<'tree> {
 		};
 		let text = self.text(name);
 		if text == "self" {
-			let ty = self.resolved(owner?, name.span())?;
+			let ty = match self.resolved(owner?, name.span())? {
+				// The function runs inside the worker, whose contents it uses directly.
+				worker @ Type::Cell(contents) if self.types.is_worker(worker) => {
+					Type::Object(contents)
+				}
+				ty => ty,
+			};
 			let receiver = body
 				.declare(text, name.span(), LocalKind::Parameter, Some(ty))
 				.ok()?;

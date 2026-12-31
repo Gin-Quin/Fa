@@ -1,0 +1,48 @@
+-- The caller receives the error of an action, whose changes stay.
+type Refusal = Errors { TooMuch = Integer, Closed }
+
+type Account = Worker {
+	balance: Integer
+	isClosed: Boolean
+
+	function withdraw = (self, amount: Integer): Integer throws Refusal mutates self => {
+		if self.isClosed { throw Refusal.Closed }
+		self.balance -= amount
+		if self.balance < 0 { throw Refusal.TooMuch(-self.balance) }
+		self.balance
+	}
+
+	function close = (self) mutates self => { self.isClosed = true }
+
+	function read = (self): Integer => self.balance
+}
+
+async function show = (account: Account, amount: Integer) => {
+	let left = await account.withdraw(amount) catch error => {
+		when error is {
+			Refusal.Closed => console.log("closed")
+			Refusal.TooMuch as missing => console.log("missing", missing)
+		}
+		return
+	}
+	console.log("left", left)
+}
+
+let account = Account { balance = 10, isClosed = false }
+await show(account, 4)
+await show(account, 8)
+console.log(await account.read())
+await account.close()
+await show(account, 1)
+let task = start account.withdraw(1)
+let left = await task catch error => {
+	console.log(error)
+	0
+}
+console.log(left)
+-- prints: left 6
+-- prints: missing 2
+-- prints: -2
+-- prints: closed
+-- prints: Refusal.Closed
+-- prints: 0

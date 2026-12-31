@@ -1,0 +1,13 @@
+-- The same when the loop outside has a single round, or a single thread.
+-- target: native
+use { Channel } = std.concurrency
+
+let queue = Channel<Integer> {}
+for parallel(threads = 1) _ in 0..2 {
+	for parallel(threads = 2) j in 0..2 {
+		if j == 0 { queue.receive() } else { queue.trySend(1) }
+	}
+}
+console.log("never")
+-- stderr: stop: a blocking call waits for a task that cannot run
+-- exit: 101

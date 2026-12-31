@@ -92,7 +92,8 @@ impl<'ir> Walk<'_, 'ir> {
 			}
 			Some(Callee::Builtin(builtin)) => {
 				// The end of an observer comes with its declaration.
-				found.is_tied |= builtin.observes() && builtin != Builtin::ObserverEnd;
+				found.is_tied |= builtin.observes() && builtin != Builtin::ObserverEnd
+					|| builtin == Builtin::WorkerRead;
 				self.run_given(&inputs, &mut found);
 			}
 			None => {}

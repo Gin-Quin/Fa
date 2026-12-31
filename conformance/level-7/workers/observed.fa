@@ -1,0 +1,117 @@
+-- The others read the `state` fields of a worker, as the last action known here left them.
+type Refusal = Errors { Empty }
+type Phase = Union { Open, Closed = Integer }
+
+type Stock = Worker {
+	state available: Integer
+	state phase: Phase = Phase.Open
+	state label: String? = none
+	state #taken: Integer = 0
+	note: String = ""
+
+	function take = (self): Integer mutates self => {
+		self.available -= 1
+		self.#taken += 1
+		if self.available == 0 { self.phase = Phase.Closed(self.#taken) }
+		self.available
+	}
+
+	async function refill = (self, count: Integer) mutates self => {
+		self.available = 100
+		await Task.yield()
+		self.available = count
+		self.phase = Phase.Open
+		self.label = "refilled {count}"
+	}
+
+	function fail = (self) throws Refusal mutates self => {
+		self.available = 50
+		throw Refusal.Empty
+	}
+
+	function annotate = (self, note: String) mutates self => {
+		self.note = note
+		self.available = self.available
+	}
+}
+
+let stock = Stock { available = 2 }
+console.log("at first", stock.available, stock.phase, stock.label)
+
+-- Several fields change together, and a value that stays the same tells nothing.
+derived isEmpty = stock.available == 0
+watch { console.log("stock", stock.available, stock.phase) }
+watch { console.log("empty", isEmpty) }
+watch { console.log("label", stock.label) }
+
+-- What was read before a wait can be out of date after it.
+let before = stock.available
+let left = await stock.take()
+console.log(before, left, stock.available)
+await stock.annotate("nothing to see")
+await stock.take()
+console.log("closed", stock.phase, isEmpty)
+
+-- The states between two waits of an action stay in the worker.
+await stock.refill(4)
+
+-- A failure keeps what the action changed.
+await stock.fail() catch error => console.log(error)
+console.log("after a failure", stock.available)
+
+-- An observer that ends reads nothing more.
+async function follow = (stock: Stock) => {
+	watch { console.log("follow", stock.available) }
+	await stock.take()
+}
+await follow(stock)
+await stock.take()
+
+-- A worker reads another one in the same way.
+type Shop = Worker {
+	stock: Stock
+	state sold: Integer = 0
+
+	function count = (self): Integer => self.stock.available
+	async function sell = (self): Integer mutates self => {
+		let left = await self.stock.take()
+		self.sold += 1
+		left - self.stock.available
+	}
+}
+let shop = Shop { stock }
+console.log(await shop.count(), await shop.sell(), shop.sold)
+
+-- The observer follows the worker that the place holds.
+state current = Stock { available = 7 }
+watch { console.log("current", current.available) }
+await current.take()
+current = Stock { available = 30 }
+-- The block reads this value before the action can change it.
+await Task.yield()
+await current.take()
+-- prints: at first 2 Phase.Open none
+-- prints: stock 2 Phase.Open
+-- prints: empty false
+-- prints: label none
+-- prints: stock 1 Phase.Open
+-- prints: 2 1 1
+-- prints: stock 0 Phase.Closed(2)
+-- prints: empty true
+-- prints: closed Phase.Closed(2) true
+-- prints: stock 4 Phase.Open
+-- prints: empty false
+-- prints: label refilled 4
+-- prints: stock 50 Phase.Open
+-- prints: Refusal.Empty
+-- prints: after a failure 50
+-- prints: follow 50
+-- prints: stock 49 Phase.Open
+-- prints: follow 49
+-- prints: stock 48 Phase.Open
+-- prints: stock 47 Phase.Open
+-- prints: 48 0 1
+-- prints: current 7
+-- prints: current 6
+-- prints: current 30
+-- prints: current 29

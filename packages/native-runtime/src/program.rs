@@ -13,7 +13,7 @@ use crate::locks::Shared;
 use crate::memory::Blocks;
 use crate::text::join;
 use crate::threads::Fresh;
-use crate::{Global, output, stop};
+use crate::{Global, output, stacks, stop};
 
 #[global_allocator]
 static ALLOCATOR: Blocks = Blocks;
@@ -107,23 +107,20 @@ impl Fresh for HandlerMemory {
 	const FRESH: Self = Self([0; HANDLER_STACK]);
 }
 
-/// A frame can cross the guard page by as much as this before it touches the memory below.
-const BEYOND_THE_GUARD: usize = 1 << 20;
+/// Notes the addresses of the stack that runs. Gives those noted before.
+pub(crate) fn set_stack(addresses: Option<Range<usize>>) -> Option<Range<usize>> {
+	STACK.with(|stack| core::mem::replace(stack, addresses))
+}
 
 /// Each thread calls it once, from its first function.
 pub(crate) unsafe fn report_stack_overflows() {
 	let local = 0u8;
 	let top = &raw const *core::hint::black_box(&local) as usize;
+	set_stack(Some(
+		top.saturating_sub(stacks::size() + stacks::GUARD)..top,
+	));
 	// SAFETY: the structures are those of the C library, filled before their use.
 	unsafe {
-		let mut limit = MaybeUninit::<libc::rlimit>::uninit();
-		if libc::getrlimit(libc::RLIMIT_STACK, limit.as_mut_ptr()) != 0 {
-			return;
-		}
-		let size = usize::try_from(limit.assume_init().rlim_cur).unwrap_or(usize::MAX);
-		STACK.with(|stack| {
-			*stack = Some(top.saturating_sub(size).saturating_sub(BEYOND_THE_GUARD)..top);
-		});
 		let handler_stack = libc::stack_t {
 			ss_sp: HANDLER_MEMORY.with(|memory| memory.0.as_mut_ptr().cast()),
 			ss_flags: 0,
@@ -152,6 +149,8 @@ extern "C" fn on_segmentation_fault(_: c_int, info: *mut libc::siginfo_t, _: *mu
 #[cfg(feature = "checked")]
 fn report_leaks(status: i32) {
 	crate::tasks::forget();
+	stacks::forget();
+	crate::shown::forget();
 	crate::observers::forget();
 	crate::sockets::forget_all();
 	let blocks = crate::memory::checked::live_blocks() - output::held_blocks();

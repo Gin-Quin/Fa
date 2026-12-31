@@ -87,7 +87,8 @@ impl Lock {
 	}
 
 	fn leave(&self) {
-		if !are_running() {
+		// The other threads can begin after the call that took the lock for free.
+		if !are_running() || self.state.load(Relaxed) & !HAS_SLEEPERS != number() << 1 {
 			return;
 		}
 		self.calls.update(|calls| calls - 1);

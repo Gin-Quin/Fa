@@ -1,0 +1,16 @@
+-- Nothing can wake a task of an action, nor its caller: the program says so.
+use { Channel } = std.concurrency
+
+type Listener = Worker {
+	async function listen = (self): Integer => {
+		let channel = Channel<Integer> {}
+		console.log("listens")
+		(await channel.receive()) ?? 0
+	}
+}
+
+let listener = Listener {}
+console.log(await listener.listen())
+-- prints: listens
+-- stderr: stop: every task waits, and nothing can wake one
+-- exit: 101

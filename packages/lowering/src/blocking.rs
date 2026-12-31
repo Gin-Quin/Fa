@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use fa_checker::{Diagnostic, Target, codes};
 use fa_ir::{
-	Builtin, Callee, Constant, Function, FunctionId, Local, LocalId, Operand, Program, Statement,
-	Type, Value,
+	Builtin, Call, Callee, Constant, Function, FunctionId, Local, LocalId, Operand, Program,
+	Statement, Type, Value,
 };
 
 use crate::ownership::{Site, spans, written, written_name};
@@ -72,13 +72,16 @@ pub(crate) fn check(
 	}
 }
 
+/// An action can stand behind another one, whose end needs the thread.
 fn waits_for_other(function: &Function) -> bool {
-	let parks = |statement: &Statement| {
+	let waits = |statement: &Statement| {
 		let call = statement.call();
+		let is_kept = !matches!(statement, Statement::Start(_));
 		call.is_some_and(|call| call.callee == Callee::Builtin(Builtin::TaskPark))
+			|| is_kept && statement.start().is_some_and(|start| start.is_action)
 	};
 	let is_platform = function.is_async && function.platform().is_some();
-	is_platform || function.body.all_statements().any(parks)
+	is_platform || function.body.all_statements().any(waits)
 }
 
 fn blocks(statement: &Statement) -> bool {
@@ -163,7 +166,7 @@ impl<'a> Calls<'a> {
 	fn runs(&self, id: FunctionId, statement: &'a Statement) -> Vec<Called<'a>> {
 		let (mut runs, arguments) = match (statement, statement.start(), statement.call()) {
 			(_, Some(start), _) => (vec![Called::Function(start.function)], &start.arguments[..]),
-			(_, _, Some(call)) => (self.called(id, call.callee), &call.arguments[..]),
+			(_, _, Some(call)) => (self.called(id, call), &call.arguments[..]),
 			(
 				Statement::Defer { destructor, .. }
 				| Statement::DeferChild { destructor, .. }
@@ -188,8 +191,8 @@ impl<'a> Calls<'a> {
 		runs
 	}
 
-	fn called(&self, id: FunctionId, callee: Callee) -> Vec<Called<'a>> {
-		match callee {
+	fn called(&self, id: FunctionId, call: &Call) -> Vec<Called<'a>> {
+		match call.callee {
 			Callee::Function(id) => vec![Called::Function(id)],
 			Callee::Indirect(local) => {
 				let (held, unknown) = self.held(vec![(id, local)]);
@@ -200,6 +203,7 @@ impl<'a> Calls<'a> {
 				}
 			}
 			Callee::Builtin(Builtin::Sleep) if self.has_timers => vec![Called::Timer],
+			Callee::Builtin(Builtin::TaskWait) if call.blocks => vec![Called::Other],
 			Callee::Builtin(_) => Vec::new(),
 		}
 	}

@@ -4,10 +4,11 @@
 //! module that adds what the environment holds to the arguments of the call.
 
 use std::fmt::{self, Display, Formatter};
+use std::sync::Arc;
 
 use fa_ir::{
-	Field, Function, FunctionId, FunctionType, Kind, Local, Operand, Ownership, Parameter, Place,
-	Type,
+	Cell, Field, Function, FunctionId, FunctionType, Kind, Local, Operand, Ownership, Parameter,
+	Place, Type,
 };
 
 use crate::calls::Ending;
@@ -30,8 +31,16 @@ const ENVIRONMENT: u64 = 8;
 const RELEASE: u64 = 8;
 pub const CAPTURED: u64 = 16;
 
-/// What says which thread has the contents of a shared value, after them.
-pub const HOLD_SIZE: u64 = 8;
+/// What stands after the contents of a cell: what says which thread has them, or `Worker` in the
+/// runtime.
+const HOLD_SIZE: u64 = 8;
+const WORKER_SIZE: u64 = 16;
+
+/// Where it stands from the start of these contents.
+pub fn after_contents(contents: &Type) -> u64 {
+	Layout::of(contents).size.next_multiple_of(8)
+}
+
 /// What the environment of a forwarded callback holds: the address of the callback and that of
 /// the place which receives its error.
 const CALLBACK: u64 = CAPTURED;
@@ -295,29 +304,39 @@ impl Writer<'_, '_> {
 	}
 
 	/// An environment for values of this type, which are not written yet.
-	fn create_environment(&mut self, size: u64, values: &Type) -> Result<Word> {
-		let release = match Layout::of(values).managed {
-			true => self.type_function(TypeFunction::Release(values.clone()))?,
-			false => Word::null(),
-		};
+	pub fn create_environment(&mut self, size: u64, values: &Type) -> Result<Word> {
+		let release = self.release_of(Some(values))?;
 		let size = Word::new(WORD, size);
 		Ok(self.compute(&runtime::ENVIRONMENT_CREATE, &[size, release]))
 	}
 
 	/// Gives a new cell to a place: an environment that holds one value. Gives the place of this
-	/// value, which is not written yet.
-	pub fn create_cell(&mut self, contents: &Type, target: &Word) -> Result<Word> {
-		let size = Layout::of(contents).size;
-		let hold = size.next_multiple_of(HOLD_SIZE);
-		let has_threads = self.module.has_threads;
-		let size = if has_threads { hold + HOLD_SIZE } else { size };
-		let cell = self.create_environment(size, contents)?;
+	/// value, which is not written yet. Those of a worker then need [`Writer::open_worker`].
+	pub fn create_cell(&mut self, cell: &Arc<Cell>, target: &Word) -> Result<Word> {
+		let contents = &cell.contents.value_type;
+		let is_held = self.module.has_threads && cell.worker.is_none();
+		let size = match cell.worker {
+			Some(_) => after_contents(contents) + WORKER_SIZE,
+			None if is_held => after_contents(contents) + HOLD_SIZE,
+			None => Layout::of(contents).size,
+		};
+		let release = match cell.shown().next() {
+			Some(_) => self.type_function(TypeFunction::Close(cell.clone()))?,
+			None => self.release_of(Some(contents))?,
+		};
+		let size = Word::new(WORD, size);
+		let cell = self.compute(&runtime::ENVIRONMENT_CREATE, &[size, release]);
 		self.store(&cell, target);
-		if has_threads {
-			let hold = self.offset(&cell, CAPTURED + hold);
+		if is_held {
+			let hold = self.after_contents(&cell, contents);
 			self.store(&Word::new(WORD, 0), &hold);
 		}
 		Ok(self.offset(&cell, CAPTURED))
+	}
+
+	/// The place after the contents of a cell.
+	pub fn after_contents(&mut self, cell: &Word, contents: &Type) -> Word {
+		self.offset(cell, CAPTURED + after_contents(contents))
 	}
 
 	/// The code and the environment of the function value at an address.

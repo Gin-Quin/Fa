@@ -37,6 +37,15 @@ impl<'run> Reference<'run> {
 			converts: false,
 		}
 	}
+
+	/// A field of the record that this place of its own holds.
+	pub(super) fn field(&self, position: usize) -> Datum<'run> {
+		let locals = self.locals.borrow();
+		let Some(Datum::Record(_, fields)) = &locals[self.slot] else {
+			unreachable!("validated contents")
+		};
+		fields.value[position].clone()
+	}
 }
 
 /// A field, member data or an item, by its position in the value that holds it.

@@ -249,6 +249,9 @@ impl<'tree> Checker<'tree> {
 					return self.side_method(body, value, *name, arguments, span);
 				}
 				if let Some(method) = self.value_method(value.value_type(), self.text(*name)) {
+					if self.types.is_worker(value.value_type()) {
+						return self.action_call(body, value, *name, call);
+					}
 					let function = method.function(self, body, call)?;
 					return self.user_call(
 						body,
@@ -658,6 +661,11 @@ impl<'tree> Checker<'tree> {
 			return self.method_reference(receiver_type, reference, text, span);
 		}
 		let Some(member) = member_of(receiver_type, of_type, text) else {
+			if let (Receiver::Value(value), None) = (&receiver, arguments)
+				&& let Some(field) = self.shown_field(receiver_type, text)
+			{
+				return self.shown(value, field, span);
+			}
 			if self.unconstrained_operation(receiver_type, text, name.span()) {
 				return None;
 			}

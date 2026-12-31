@@ -154,7 +154,7 @@ impl Type {
 		match self {
 			Self::Recursive(edge) => ready(edge),
 			Self::Record(fields) => fields.iter().all(|field| field.value_type.finite(ready)),
-			Self::Cell(contents) => contents.value_type.finite(ready),
+			Self::Cell(cell) => cell.contents.value_type.finite(ready),
 			Self::Tagged(tag) => tag.data().is_none_or(|data| data.finite(ready)),
 			Self::Union(items) => items.iter().any(|item| item.finite(ready)),
 			_ => true,
@@ -212,7 +212,7 @@ impl Type {
 			match ty {
 				_ if is_wanted(ty) => true,
 				Type::Record(fields) => fields.iter().any(|field| inside(&field.value_type)),
-				Type::Cell(contents) => inside(&contents.value_type),
+				Type::Cell(cell) => inside(&cell.contents.value_type),
 				Type::Tagged(tag) => tag.data().is_some_and(inside),
 				Type::Task(task) => inside(&task.result),
 				Type::Union(types) => types.iter().any(inside),
@@ -247,6 +247,7 @@ impl Type {
 			Self::Union(items) => items.iter().for_each(|item| item.each_layout(visit)),
 			Self::Tagged(tag) => tag.data().iter().for_each(|data| data.each_layout(visit)),
 			Self::Array(item, _) | Self::Set(item) | Self::Map(item) => item.each_layout(visit),
+			Self::Cell(cell) => cell.contents.value_type.each_layout(visit),
 			Self::Function(signature) => {
 				let parameters = signature.parameters.iter().map(|p| &p.value_type);
 				(parameters
@@ -275,6 +276,7 @@ impl Type {
 			Self::Union(items) => Arc::make_mut(items).iter_mut().for_each(visit),
 			Self::Tagged(tag) => tag.data.iter_mut().for_each(|f| visit(&mut f.value_type)),
 			Self::Array(item, _) | Self::Set(item) | Self::Map(item) => visit(item),
+			Self::Cell(cell) => visit(&mut Arc::make_mut(cell).contents.value_type),
 			Self::Function(signature) => {
 				(signature.parameters.iter_mut()).for_each(|p| visit(&mut p.value_type));
 				visit(&mut signature.result);

@@ -369,6 +369,46 @@ fn a_task_that_reads_more_is_refused_in_an_unchanged_caller() {
 }
 
 #[test]
+fn a_field_that_an_unchanged_worker_changes_lets_two_workers_wait_for_each_other() {
+	let mut program = Program::of(
+		[
+			(
+				"Shop.fa",
+				"export type = Worker {\n\
+				\tstock: folder.Stock?\n\
+				\tasync function open = (self): Integer => 1\n\
+				}\n",
+			),
+			(
+				"Stock.fa",
+				"export type = Worker {\n\
+				\tshop: folder.Shop?\n\
+				\tfunction attach = (self, shop: folder.Shop) mutates self => { self.shop = shop }\n\
+				\tasync function refill = (self): Integer => (await self.shop?.open()) ?? 2\n\
+				}\n",
+			),
+			(
+				"main.fa",
+				"let stock = folder.Stock { shop = none }\n\
+				let shop = folder.Shop { stock }\n\
+				console.log(await shop.open())\n",
+			),
+		]
+		.map(|(name, text)| (name.to_owned(), text.to_owned()))
+		.into_iter(),
+	);
+	assert_eq!(program.run(), "1\n");
+	let waiting = "(await self.stock?.refill()) ?? 1";
+	let waiting = program.files["Shop.fa"].replace("=> 1", &format!("=> {waiting}"));
+	program.write("Shop.fa", &waiting);
+	let refusal = program.run();
+	let expected = "Stock.fa:4:17: error[CONC026]: These workers could wait for each other";
+	assert!(refusal.starts_with(expected), "{refusal}");
+	program.restore("Shop.fa");
+	assert_eq!(program.run(), "1\n");
+}
+
+#[test]
 fn a_function_that_names_a_lent_value_refuses_the_call_of_an_unchanged_file() {
 	let mut program = Program::of(
 		[

@@ -1,0 +1,29 @@
+-- The caller of an action computes the arguments that it leaves out, in the order of the calls.
+type Options = { depth: Integer = 2, name: String = "none" }
+let base = 100
+mutable made = 0
+function next = (): Integer mutates made => {
+	made += 1
+	made
+}
+type Stock = Worker {
+	available: Integer = 5
+
+	function module = (self, value: Integer = base, other: Integer = base + 1): Integer => value + other
+	function constant = (self, value: Integer = 3, list: Array<Integer> = [1, 2]): Integer => value + list.length
+	function structure = (self, options: Options = Options { depth = 4 }): String => "{options.name} {options.depth}"
+	function same = (self, count: Integer, again: Integer = count): Integer => count + again
+	function numbered = (self, number: Integer = next()): Integer => number
+	function own = (self, count: Integer = self.available): Integer => count
+	-- Inside the worker, a default can use every parameter before it.
+	function inside = (self): Integer => self.own() + self.same(1)
+}
+let stock = Stock {}
+console.log(await stock.module(), await stock.module(1), await stock.constant())
+-- prints: 201 102 5
+console.log(await stock.structure(), await stock.same(4), await stock.own(7), await stock.inside())
+-- prints: none 4 8 7 7
+let first = start stock.numbered()
+let second = start stock.numbered()
+console.log(await second, await first)
+-- prints: 2 1

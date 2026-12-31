@@ -1,0 +1,19 @@
+-- The rounds of a loop read no worker: what a thread knows of it can change its observers.
+-- target: native
+type Counter = Worker {
+	state value: Integer = 0
+
+	function add = (self): Integer mutates self => {
+		self.value += 1
+		self.value
+	}
+}
+
+function read = (counter: Counter): Integer => counter.value
+
+let counter = Counter {}
+await counter.add()
+for parallel _ in 0..4 {
+	console.log(counter.value)      -- error: CONC022
+	console.log(read(counter))      -- error: CONC022
+}

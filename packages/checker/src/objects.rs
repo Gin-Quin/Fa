@@ -259,6 +259,10 @@ impl<'tree> Checker<'tree> {
 						checker.check_structure(object, span)?;
 					}
 					if syntax::is_cell(checker.tree, value) {
+						if syntax::is_worker(checker.tree, value) {
+							let name = checker.text(name).to_owned();
+							checker.types.add_worker(position, name);
+						}
 						return checker.cell_type(object, span);
 					}
 					Some(Type::Object(object))
@@ -672,7 +676,8 @@ impl<'tree> Checker<'tree> {
 			_ if shared.is_some() => shared,
 			Some(Type::Tagged(id)) => Some(self.member_object(id, span)?),
 			Some(value_type) => Some(self.literal_type(value_type, span)?),
-			None => self.expected_object(wants, members),
+			None => (self.expected_object(wants, members))
+				.filter(|&id| !self.types.is_worker(Type::Cell(id))),
 		};
 		let fields = expected.map(|object| self.types.fields(object).to_vec());
 		let mut literal = Literal::new(expected, fields, members.len());

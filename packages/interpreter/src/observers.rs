@@ -5,11 +5,12 @@
 //! a call.
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
-use fa_ir::{Builtin, Call, Integer, Place, SourcePath, SourceStep};
+use fa_ir::{Builtin, Call, Constant, Integer, Operand, Place, SourcePath, SourceStep, Type};
 use fa_operations::observers::{self, Endless};
 
+use crate::places::Reference;
 use crate::tasks::Task;
 use crate::{Datum, Flow, Frame, Metered, Run, Shared};
 
@@ -55,6 +56,14 @@ pub(super) struct Code<'run> {
 	_memory: Metered<'run, ()>,
 }
 
+/// What a worker shows to the others.
+pub(super) struct Shown<'run> {
+	contents: Weak<Reference<'run>>,
+	source: Rc<Source<'run>>,
+	/// Each field, by its position in the contents and its name, as the last action left it.
+	fields: Vec<(usize, &'run str, Datum<'run>)>,
+}
+
 /// The program promises to end each observer that has code.
 impl Drop for Subscription<'_> {
 	fn drop(&mut self) {
@@ -73,7 +82,7 @@ impl<'run> Shared<'run> {
 				let reason = "an observer dropped before its end";
 				return Err(self.run.internal_error(reason));
 			}
-			let next = self.graph.borrow_mut().next_pending();
+			let next = self.graph.borrow_mut().next_pending(|_| true);
 			let stop = |Endless| self.run.stop("the watch blocks keep running each other");
 			let Some(watch) = next.map_err(stop)? else {
 				return Ok(());
@@ -156,6 +165,46 @@ impl<'run> Shared<'run> {
 		}
 	}
 
+	/// Shows the first contents of a worker.
+	pub(super) fn open_worker(&self, cell: &'run Type, contents: &Rc<Reference<'run>>) {
+		let Type::Cell(worker) = cell else {
+			unreachable!("validated worker")
+		};
+		let fields: Vec<_> = (worker.shown())
+			.map(|(position, field)| (position, &*field.name, contents.field(position)))
+			.collect();
+		if !fields.is_empty() {
+			let shown = Shown {
+				contents: Rc::downgrade(contents),
+				source: Rc::default(),
+				fields,
+			};
+			let address = Rc::as_ptr(contents) as usize;
+			self.tasks.borrow_mut().shown.insert(address, shown);
+		}
+	}
+
+	/// Shows together what an action that ends has changed.
+	pub(super) fn show(&self, worker: usize) -> Result<(), i32> {
+		let mut tasks = self.tasks.borrow_mut();
+		let Some(shown) = tasks.shown.get_mut(&worker) else {
+			return Ok(());
+		};
+		let Some(contents) = shown.contents.upgrade() else {
+			return Ok(());
+		};
+		for (position, name, value) in &mut shown.fields {
+			let last = contents.field(*position);
+			if !Datum::equal((value, &last, false), false) {
+				*value = last;
+				let step = self.run.hold(PART, || Part::Field((*name).to_owned()))?;
+				let mut graph = self.graph.borrow_mut();
+				graph.change(&shown.source, [Rc::new(step)]);
+			}
+		}
+		Ok(())
+	}
+
 	/// Runs what reads for no observer.
 	pub(super) fn unobserved<T>(&self, run: impl FnOnce() -> Result<T, i32>) -> Result<T, i32> {
 		self.graph.borrow_mut().begin(None);
@@ -217,6 +266,24 @@ impl<'run> Frame<'run> {
 				Ok(())
 			}
 		}
+	}
+
+	/// A field that a worker shows.
+	pub(super) fn read_worker(&self, call: &Call) -> Result<Datum<'run>, i32> {
+		let [worker, Operand::Constant(Constant::String(name))] = &call.arguments[..] else {
+			unreachable!("validated read of a worker")
+		};
+		let Datum::Cell(_, contents) = self.read(worker)? else {
+			unreachable!("validated worker")
+		};
+		let tasks = self.shared.tasks.borrow();
+		let shown = &tasks.shown[&(Rc::as_ptr(&contents) as usize)];
+		let step = self.run.hold(PART, || Part::Field(name.clone()))?;
+		let mut graph = self.shared.graph.borrow_mut();
+		graph.read(&shown.source, [Rc::new(step)]);
+		let mut fields = shown.fields.iter();
+		let (.., value) = fields.find(|(_, field, _)| field == name).expect("a field");
+		Ok(value.clone())
 	}
 
 	/// A handle on a source counts as much as this source: it can be the only one to need it.

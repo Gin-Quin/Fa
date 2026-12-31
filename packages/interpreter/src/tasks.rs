@@ -7,11 +7,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use fa_ir::{Builtin, Call, FunctionId, Integer, Operand, Start, Statement};
 use fa_operations::turns::{Place, Turns};
 
+use crate::observers::Shown;
 use crate::{Datum, Flow, Frame, Metered, Shared};
 
 /// The microseconds after which `task.turn` yields.
@@ -32,10 +33,23 @@ pub(super) struct Task<'run> {
 	state: RefCell<State<'run>>,
 	/// Where the task waits for its turn.
 	place: Cell<Option<Place>>,
+	/// The worker whose queue holds this action.
+	worker: Cell<Option<usize>>,
 	/// Tells the task, where it waits, to leave its calls.
 	cancelled: Cell<bool>,
 	waiter: RefCell<Option<Rc<Wait<'run>>>>,
+	/// The action whose outcome this task gives. It has no code of its own.
+	action: Option<Action<'run>>,
+	/// The task that gives the outcome of this action, unless nothing waits for it any more.
+	answers: RefCell<Weak<Task<'run>>>,
 	_memory: Metered<'run, ()>,
+}
+
+/// A call in the queue of a worker, which the address of its contents names.
+#[derive(Clone)]
+struct Action<'run> {
+	worker: usize,
+	task: Rc<Task<'run>>,
 }
 
 enum State<'run> {
@@ -104,6 +118,12 @@ impl<'run> Task<'run> {
 #[derive(Default)]
 pub(super) struct Scheduler<'run> {
 	turns: Turns<Rc<Task<'run>>>,
+	/// The actions of each worker that has some. The first one keeps the worker until its end, and
+	/// only this one can be ready.
+	queues: HashMap<usize, VecDeque<Rc<Task<'run>>>>,
+	/// What the workers show, by the addresses of their contents. A new worker replaces the one that
+	/// was at its address.
+	pub(super) shown: HashMap<usize, Shown<'run>>,
 	/// The task of this turn, then those that it runs to their end before it goes on, and those
 	/// that declared an observer whose code runs.
 	running: Vec<Rc<Task<'run>>>,
@@ -209,8 +229,19 @@ impl<'run> Scheduler<'run> {
 		};
 		let rank = self.ends;
 		self.ends += 1;
-		task.state.replace(State::Ended { rank, way, outcome });
-		self.notify(task, way);
+		let answered = task.answers.take().upgrade();
+		if let Some(waited) = answered.filter(|waited| waited.end().is_none()) {
+			task.state.replace(State::Ended {
+				rank,
+				way,
+				outcome: None,
+			});
+			waited.state.replace(State::Ended { rank, way, outcome });
+			self.notify(&waited, way);
+		} else {
+			task.state.replace(State::Ended { rank, way, outcome });
+			self.notify(task, way);
+		}
 		if task.detached {
 			self.detached -= 1;
 			if self.detached == 0
@@ -218,6 +249,18 @@ impl<'run> Scheduler<'run> {
 			{
 				self.make_ready(entry);
 			}
+		}
+	}
+
+	/// The next action of the worker can begin.
+	fn leave_worker(&mut self, worker: usize) {
+		let Some(queue) = self.queues.get_mut(&worker) else {
+			return;
+		};
+		queue.pop_front();
+		match queue.front().cloned() {
+			Some(next) => self.make_ready(next),
+			None => _ = self.queues.remove(&worker),
 		}
 	}
 
@@ -294,6 +337,19 @@ impl<'run> Shared<'run> {
 		destructor: Option<FunctionId>,
 		detached: bool,
 	) -> Result<Rc<Task<'run>>, i32> {
+		let mut task = self.new_task(destructor, detached)?;
+		let mut tasks = self.tasks.borrow_mut();
+		tasks.starts += 1;
+		task.number = tasks.starts;
+		tasks.waiting.insert(task.number, frame);
+		Ok(Rc::new(task))
+	}
+
+	fn new_task(
+		self: &Rc<Self>,
+		destructor: Option<FunctionId>,
+		detached: bool,
+	) -> Result<Task<'run>, i32> {
 		// A detached task reads nothing of its starter.
 		let starter = self.current_task().filter(|_| !detached);
 		// The starters that ended are left out here too: a task that starts the next one and ends,
@@ -302,21 +358,38 @@ impl<'run> Shared<'run> {
 			.as_ref()
 			.and_then(|starter| starter.living_starter());
 		let memory = self.run.hold(size_of::<(Task, Frame)>(), || ())?;
-		let mut tasks = self.tasks.borrow_mut();
-		tasks.starts += 1;
-		let number = tasks.starts;
-		tasks.waiting.insert(number, frame);
-		Ok(Rc::new(Task {
-			number,
+		Ok(Task {
+			number: 0,
 			starter: RefCell::new(starter),
 			detached,
 			destructor,
 			state: RefCell::new(State::Waits),
 			place: Cell::new(None),
+			worker: Cell::new(None),
 			cancelled: Cell::new(false),
 			waiter: RefCell::default(),
+			action: None,
+			answers: RefCell::default(),
 			_memory: memory,
-		}))
+		})
+	}
+
+	/// Runs the actions of the worker up to this one, inside a call that keeps the thread.
+	fn finish_action(self: &Rc<Self>, action: &Action<'run>) -> Result<(), i32> {
+		while action.task.end().is_none() {
+			let mut tasks = self.tasks.borrow_mut();
+			let next = tasks.queues[&action.worker][0].clone();
+			let has_begun = tasks.waiting.get(&next.number);
+			if has_begun.is_none_or(|frame| !frame.position.is_empty()) {
+				return Err(self.run.stop(BLOCKED));
+			}
+			if let Some(place) = next.place.take() {
+				tasks.turns.remove(place);
+			}
+			drop(tasks);
+			self.resume(&next)?;
+		}
+		Ok(())
 	}
 
 	/// Gives the thread to a task until it waits or ends.
@@ -340,12 +413,23 @@ impl<'run> Shared<'run> {
 			tasks.waiting.insert(task.number, frame);
 		} else {
 			tasks.end(task, flow);
+			let worker = task.worker.get();
+			if let Some(worker) = worker {
+				tasks.leave_worker(worker);
+				drop(tasks);
+				self.show(worker)?;
+			}
 		}
 		Ok(())
 	}
 
 	/// Ends a task without an outcome.
 	pub(super) fn cancel(self: &Rc<Self>, task: &Rc<Task<'run>>) -> Result<(), i32> {
+		if task.end().is_none()
+			&& let Some(action) = &task.action
+		{
+			return self.cancel_action(task, action);
+		}
 		if task.end().is_none() {
 			if self.tasks.borrow().is_busy(task) {
 				let mut tasks = self.tasks.borrow_mut();
@@ -372,7 +456,65 @@ impl<'run> Shared<'run> {
 	}
 }
 
+impl<'run> Shared<'run> {
+	/// An action that has not begun leaves the queue. Any other one goes on, and nothing waits for
+	/// what it gives.
+	fn cancel_action(
+		self: &Rc<Self>,
+		waited: &Rc<Task<'run>>,
+		action: &Action<'run>,
+	) -> Result<(), i32> {
+		let mut tasks = self.tasks.borrow_mut();
+		let frame = tasks.waiting.get(&action.task.number);
+		let has_begun = frame.is_none_or(|frame| !frame.position.is_empty());
+		tasks.end(waited, Flow::Cancelled);
+		if has_begun {
+			return Ok(());
+		}
+		if let Some(place) = action.task.place.take() {
+			tasks.turns.remove(place);
+		} else {
+			// Another action has the worker, and this one doesn't make the next one ready.
+			let queue = tasks.queues.get_mut(&action.worker).expect("a queue");
+			queue.retain(|other| !Rc::ptr_eq(other, &action.task));
+			action.task.worker.take();
+		}
+		drop(tasks);
+		action.task.cancelled.set(true);
+		self.resume(&action.task)
+	}
+}
+
 impl<'run> Frame<'run> {
+	/// Puts the call at the end of the queue of its worker. The task given waits for it.
+	pub(super) fn send(&self, start: &Start) -> Result<Rc<Task<'run>>, i32> {
+		let Datum::Cell(_, contents) = self.read(&start.arguments[0])? else {
+			return Err(self.internal_error("an action without a worker"));
+		};
+		let worker = Rc::as_ptr(&contents) as usize;
+		let frame = self.activate(start.function, Vec::new(), &start.arguments)?;
+		let task = self.shared.task(frame, start.destructor, true)?;
+		task.worker.set(Some(worker));
+		let action = Action { worker, task };
+		let waited = Rc::new(Task {
+			action: Some(action.clone()),
+			..self.shared.new_task(start.destructor, false)?
+		});
+		action.task.answers.replace(Rc::downgrade(&waited));
+		let mut tasks = self.shared.tasks.borrow_mut();
+		tasks.detached += 1;
+		let queue = tasks.queues.entry(worker).or_default();
+		queue.push_back(action.task.clone());
+		if queue.len() == 1 {
+			tasks.make_ready(action.task.clone());
+		}
+		if tasks.blocks {
+			drop(tasks);
+			self.shared.finish_action(&action)?;
+		}
+		Ok(waited)
+	}
+
 	/// The arguments are read or lent now. The body runs from the first turn of the task, or at
 	/// once inside a blocking call.
 	pub(super) fn start(&self, start: &Start, detached: bool) -> Result<Rc<Task<'run>>, i32> {
@@ -482,6 +624,14 @@ impl<'run> Frame<'run> {
 				if let Some(position) = answer(&waited, failures) {
 					let position = Datum::Integer(position.into(), None);
 					return Ok(Flow::Return(Some(position)));
+				}
+				if call.blocks
+					&& let [task] = &waited[..]
+					&& let Some(action) = &task.action
+				{
+					return self.without_waiting(|| {
+						self.shared.finish_action(action).map(|()| Flow::Completed)
+					});
 				}
 				if waited.is_empty() {
 					return Err(self.internal_error("a wait for the first of no task"));

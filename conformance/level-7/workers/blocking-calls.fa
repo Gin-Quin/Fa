@@ -1,0 +1,43 @@
+-- Without `await`, the caller keeps its thread until the end of the action, which runs on another
+-- one. A worker that blocks lets the others go on.
+-- target: native
+type Stock = Worker {
+	available: Integer
+
+	function reserve = (self): Boolean mutates self => {
+		if self.available == 0 { return false }
+		self.available -= 1
+		true
+	}
+
+	async function refill = (self, count: Integer) mutates self => {
+		await std.time.sleep(5)
+		self.available += count
+	}
+}
+
+type Shop = Worker {
+	stock: Stock
+	sold: Integer
+
+	function buy = (self): Integer mutates self => {
+		if self.stock.reserve() { self.sold += 1 }
+		self.sold
+	}
+}
+
+function reserve = (stock: Stock): Boolean => stock.reserve()
+
+let stock = Stock { available = 1 }
+console.log(reserve(stock), reserve(stock))
+start stock.refill(40)
+console.log(reserve(stock))
+mutable shops: Array<Shop> = []
+for _ in 0..40 { shops.push(Shop { stock, sold = 0 }) }
+let sales = shops.map((shop) => start shop.buy())
+mutable sold = 0
+for sale in try await Task.all(sales) { sold += sale }
+console.log(sold)
+-- prints: true false
+-- prints: true
+-- prints: 39

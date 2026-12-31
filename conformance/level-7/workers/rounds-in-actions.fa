@@ -1,0 +1,56 @@
+-- Each action has the threads that its loop asks for, even when several loops run at the same time.
+-- target: native
+-- needs: threads
+use { AtomicInteger, Channel } = std.concurrency
+
+type Exchange = Worker {
+	function run = (self, count: Integer): Integer => {
+		let queue = Channel<Integer> { capacity = 1 }
+		let sum = AtomicInteger {}
+		for parallel(threads = 4) i in 0..4 {
+			for value in 0..count {
+				if i %% 2 == 0 {
+					queue.send(value) catch _error => {}
+				} else {
+					sum.add(queue.receive() ?? -100000)
+				}
+			}
+		}
+		sum.load()
+	}
+}
+
+mutable exchanges: Array<Exchange> = []
+for _ in 0..12 { exchanges.push(Exchange {}) }
+let runs = exchanges.map((exchange) => start exchange.run(50))
+mutable sum = 0
+for total in try await Task.all(runs) { sum += total }
+console.log(sum)
+
+-- The rounds wait for the actions of another worker, which can have the thread of the loop.
+type Producer = Worker {
+	async function send = (self, channel: Channel<Integer>, count: Integer) => {
+		await std.time.sleep(5)
+		for value in 0..count { await channel.send(value) catch _error => return }
+	}
+}
+
+type Reader = Worker {
+	function read = (self, producer: Producer, count: Integer): Integer => {
+		let channel = Channel<Integer> { capacity = 1 }
+		let sum = AtomicInteger {}
+		start producer.send(channel, count * 3)
+		-- The first rounds end at once, before the values arrive.
+		for parallel(threads = 6) i in 0..6 {
+			if i < 3 { continue }
+			for _ in 0..count { sum.add(channel.receive() ?? -100000) }
+		}
+		sum.load()
+	}
+}
+
+let producer = Producer {}
+let reader = Reader {}
+console.log(await reader.read(producer, 40))
+-- prints: 29400
+-- prints: 7140

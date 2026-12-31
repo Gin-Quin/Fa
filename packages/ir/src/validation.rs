@@ -446,11 +446,12 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			}
 			self.part(Rule::ValidArray, item);
 		}
-		if let Type::Cell(contents) = value_type {
-			if !contents.value_type.has_values() {
+		if let Type::Cell(cell) = value_type {
+			let contents = &cell.contents.value_type;
+			if !contents.has_values() {
 				self.report(Rule::ValidRecord, format!("invalid cell {value_type}"));
 			}
-			self.part(Rule::ValidRecord, &contents.value_type);
+			self.part(Rule::ValidRecord, contents);
 		}
 		if let Type::Record(fields) = value_type {
 			// A tuple names its fields by their positions, an object by distinct identifiers.
@@ -664,6 +665,7 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			}
 			Statement::Start(start) => {
 				if let Some(Type::Task(task)) = self.start(start)
+					&& !start.is_action
 					&& (task.result.has_values() || task.errors.is_some())
 				{
 					self.report(

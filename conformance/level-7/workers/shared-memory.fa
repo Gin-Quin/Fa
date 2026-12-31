@@ -1,0 +1,44 @@
+-- On native, a worker can receive a shared value, whose locks and tickets work between the threads.
+-- target: native
+use { AtomicInteger, Channel, Mutex } = std.concurrency
+
+type Producer = Worker {
+	channel: Channel<Integer>
+
+	async function send = (self, count: Integer) => {
+		for i in 0..count { await self.channel.send(i) catch _error => return }
+	}
+}
+
+type Consumer = Worker {
+	total: Integer
+
+	async function receive = (self, channel: Channel<Integer>, count: Integer): Integer mutates self => {
+		for _ in 0..count { self.total += (await channel.receive()) ?? 0 }
+		self.total
+	}
+
+	async function count = (self, mutex: Mutex<Integer>, atomic: AtomicInteger) => {
+		for _ in 0..200 {
+			await mutex.lock((guard) => { guard.value += 1 })
+			atomic.add(1)
+		}
+	}
+}
+
+let channel = Channel<Integer> { capacity = 2 }
+let consumers = [Consumer { total = 0 }, Consumer { total = 0 }]
+let producer = Producer { channel }
+let receiving = consumers.map((consumer) => start consumer.receive(channel, 100))
+await producer.send(200)
+mutable sum = 0
+for total in try await Task.all(receiving) { sum += total }
+console.log(sum)
+
+let mutex = Mutex { value = 0 }
+let atomic = AtomicInteger { value = 0 }
+let counting = consumers.map((consumer) => start consumer.count(mutex, atomic))
+try await Task.all(counting)
+console.log(await mutex.lock((guard) => guard.value), atomic.load())
+-- prints: 19900
+-- prints: 400 400

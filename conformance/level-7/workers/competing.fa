@@ -1,0 +1,34 @@
+-- Two workers send messages to the same one, which gives its last item once.
+type Stock = Worker {
+	available: Integer
+
+	function reserve = (self): Boolean mutates self => {
+		if self.available == 0 { return false }
+		self.available -= 1
+		true
+	}
+}
+
+type Shop = Worker {
+	stock: Stock
+	sold: Integer
+
+	async function buy = (self): Boolean mutates self => {
+		await Task.yield()
+		let bought = await self.stock.reserve()
+		if bought { self.sold += 1 }
+		bought
+	}
+
+	function count = (self): Integer => self.sold
+}
+
+let stock = Stock { available = 1 }
+let first = Shop { stock, sold = 0 }
+let second = Shop { stock, sold = 0 }
+let bought = await Task.all([start first.buy(), start second.buy()])
+console.log(bought.filter((bought) => bought).length)
+let counts = [await first.count(), await second.count()]
+console.log(counts[0] + counts[1])
+-- prints: 1
+-- prints: 1

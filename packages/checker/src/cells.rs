@@ -1,8 +1,9 @@
 //! Shared values: `@Cell { … }` is a handle, whose copies all designate the same contents. The
 //! design is in `design/threads.md`.
 //!
-//! Only the standard library declares them. A handle has no place for the rest of the checker, so
-//! nothing follows what the other handles change. A method opens the contents with a name:
+//! Only the standard library declares them, and a program its workers (`tasks/actions.rs`). A
+//! handle has no place for the rest of the checker, so nothing follows what the other handles
+//! change. A method of the library opens the contents with a name:
 //!
 //! ```fa
 //! mutable use state = @contents(self)
@@ -28,10 +29,12 @@ impl<'tree> Checker<'tree> {
 		None
 	}
 
-	/// The type of a declaration `@Cell { … }` with these fields.
+	/// The type of a declaration `@Cell { … }` or `Worker { … }` with these fields.
 	pub(crate) fn cell_type(&mut self, object: ObjectId, span: SourceSpan) -> Option<Type> {
-		self.library_mark(syntax::CELL, span)?;
 		let cell = Type::Cell(object);
+		if !self.types.is_worker(cell) {
+			self.library_mark(syntax::CELL, span)?;
+		}
 		// The fields of an open type are not known: its end checks the cells that it holds.
 		if !(self.types).contains_type([cell], |held| self.is_open(held)) {
 			self.check_cells(cell, span)?;
@@ -51,7 +54,10 @@ impl<'tree> Checker<'tree> {
 			unique.is_some()
 		});
 		let Some(unique) = unique else {
-			return Some(());
+			return match self.types.is_worker(ty) {
+				true => self.check_worker(ty, span),
+				false => Some(()),
+			};
 		};
 		let mut unique = unique.value_type;
 		// The program doesn't know the arrays that the library declares around its type.
@@ -68,10 +74,13 @@ impl<'tree> Checker<'tree> {
 
 	/// Why the contents of a shared value have no name outside its methods.
 	pub(crate) fn closed_contents(&self, ty: Type) -> String {
-		format!(
-			"{} is shared: only its methods read and change its contents",
-			self.describe(ty)
-		)
+		let reason = match self.types.is_worker(ty) {
+			true => {
+				"a worker: only its methods change its contents, and the others read its public `state` fields"
+			}
+			false => "shared: only its methods read and change its contents",
+		};
+		format!("{} is {reason}", self.describe(ty))
 	}
 
 	/// The argument of `@contents(…)`.

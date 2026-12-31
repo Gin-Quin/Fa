@@ -12,6 +12,7 @@ mod tasks;
 mod translate;
 mod tree;
 mod unsupported;
+mod workers;
 
 use fa_ir::Program;
 use fa_parallel::{BATCH, in_parallel};

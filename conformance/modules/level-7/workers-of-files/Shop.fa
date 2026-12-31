@@ -1,0 +1,10 @@
+use { Stock } = folder
+export type = Worker {
+	stock: Stock
+	state sold: Integer = 0
+
+	async function sell = (self): Integer mutates self => {
+		if await self.stock.reserve() { self.sold += 1 }
+		self.stock.available
+	}
+}

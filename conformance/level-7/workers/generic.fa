@@ -1,0 +1,28 @@
+-- A generic worker: each choice of its type is a worker of its own.
+type Stack<Item> = Worker {
+	items: Array<Item>
+	state length: Integer
+
+	function push = (self, item: Item): Void mutates self => {
+		self.items.push(item)
+		self.length = self.items.length
+	}
+
+	function pop = (self): Item? mutates self => {
+		let item = self.items.pop()
+		self.length = self.items.length
+		item
+	}
+}
+
+let numbers = Stack<Integer> { items = [], length = 0 }
+let words = Stack<String> { items = [], length = 0 }
+await numbers.push(4)
+await words.push("a")
+await words.push("b")
+console.log(numbers.length, words.length)
+console.log(await numbers.pop(), await words.pop())
+console.log(await numbers.pop(), words.length)
+-- prints: 1 2
+-- prints: 4 b
+-- prints: none 1

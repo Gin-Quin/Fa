@@ -1,0 +1,18 @@
+-- An action that never waits leaves the thread of the program free.
+use { now, sleep } = std.time
+
+type Computer = Worker {
+	function compute = (self, duration: Integer) => {
+		let begin = now()
+		while now() - begin < duration {}
+		console.log("the worker")
+	}
+}
+
+let computer = Computer {}
+let task = start computer.compute(500)
+await sleep(20)
+console.log("the program")
+await task
+-- prints: the program
+-- prints: the worker

@@ -157,6 +157,41 @@ async function main(): Void {
 	check("early", early, program, (0, "true true\n", ""));
 }
 
+/// With two threads for the actions, the others would have to share the one that is taken.
+#[test]
+fn a_new_worker_leaves_the_thread_of_an_action_that_computes() {
+	let two = "Object.defineProperty(navigator, \"hardwareConcurrency\", { value: 2 });";
+	let program = r#"file "main.fa"
+entry main
+
+function keep(own computer: Worker<"Computer@1f", { }>, own duration: Int53): Void {
+	block time.sleep(duration)
+	call console.log(duration)
+}
+
+async function main(): Void {
+	defer_drain()
+	local %0: { } = record()
+	local first: Worker<"Computer@1f", { }> = record(%0)
+	act keep(copy(first), 1000)
+	local count: Int53 = 0
+	loop @0 {
+		local %1: Boolean = equal(count, 4)
+		if %1 {
+			break @0
+		}
+		local %2: { } = record()
+		local other: Worker<"Computer@1f", { }> = record(%2)
+		local %3: Task<Void> = act keep(copy(other), copy(count))
+		call task.wait(%3)
+		call task.result(%3)
+		count = add(count, 1)
+	}
+}
+"#;
+	check("lanes", two, program, (0, "0\n1\n2\n3\n1000\n", ""));
+}
+
 #[test]
 fn a_program_without_a_running_task_holds_no_scheduler() {
 	let program = r#"file "main.fa"

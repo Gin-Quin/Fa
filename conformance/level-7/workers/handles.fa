@@ -1,0 +1,51 @@
+-- A handle can stand in a union, in a generic type, in a collection, or in its own worker.
+type Node = Worker {
+	value: Integer
+	next: Node?
+
+	function read = (self): Integer => self.value
+	function following = (self): Node? => self.next
+}
+
+type Box<T> = Worker {
+	value: T
+
+	function get = (self): T => copy self.value
+	function set = (self, value: T) mutates self => { self.value = copy value }
+}
+
+async function sum = (first: Node): Integer => {
+	mutable total = 0
+	mutable node: Node? = first
+	loop {
+		if node == none { break }
+		total += await node.read()
+		node = await node.following()
+	}
+	total
+}
+
+let last = Node { value = 3, next = none }
+let first = Node { value = 1, next = Node { value = 2, next = last } }
+console.log(await sum(first))
+
+let absent: Node? = none
+let present: Node? = last
+console.log(await absent?.read(), await present?.read())
+let task = start present?.read()
+console.log(if task != none { await task } else { 0 })
+
+let words = Box<Array<String>> { value = ["a"] }
+await words.set(["b", "c"])
+console.log(await words.get())
+let numbers = Box { value = 1 }
+await numbers.set(5)
+console.log(await numbers.get())
+let boxes: Map<String, Box<Integer>> = [("x", numbers)]
+console.log(await boxes["x"].get())
+-- prints: 6
+-- prints: none 3
+-- prints: 3
+-- prints: ["b", "c"]
+-- prints: 5
+-- prints: 5

@@ -1057,9 +1057,11 @@ pub fn initialize(
 			_ => None,
 		};
 		let float = value.known_float(Some(body));
+		let field = checker.worker_field(body, &value.expression);
 		let state = &mut body.locals[local.0 as usize];
 		state.literal_string = literal;
 		state.literal_float = float;
+		state.from_field = field;
 		state.discriminant = value.discriminant.clone();
 	} else if body.local(local).is_some_and(|s| s.kind.is_mutable()) {
 		checker.store_fields(body, local, &mut Vec::new(), &value.expression);

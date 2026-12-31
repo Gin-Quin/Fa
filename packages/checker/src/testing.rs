@@ -52,6 +52,7 @@ pub fn check<'tree>(
 		errors: Type::Never,
 		gives_fresh: false,
 		changes: Vec::new(),
+		renewed: Default::default(),
 	})
 }
 

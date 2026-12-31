@@ -25,6 +25,12 @@ impl<'tree> Checker<'tree> {
 		if !value_type.has_values() {
 			return "no value".to_string();
 		}
+		if let Type::Object(contents) = value_type
+			&& let worker = Type::Cell(contents)
+			&& self.types.is_worker(worker)
+		{
+			return format!("the inside of {}", self.describe(worker));
+		}
 		let name = self.type_name(value_type);
 		let article = if name.starts_with(['A', 'E', 'I', 'O']) {
 			"an"

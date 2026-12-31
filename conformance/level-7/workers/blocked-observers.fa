@@ -1,0 +1,35 @@
+-- A blocking call keeps one worker of the thread. The `watch` blocks of the others run at the end of
+-- their turns, and those of this worker at the end of its own.
+-- target: native
+-- needs: threads
+use { Channel } = std.concurrency
+
+type Source = Worker {
+	async function send = (self, queue: Channel<Integer>) => {
+		state count = 0
+		watch { console.log("source", count) }
+		count = 1
+		await Task.yield()
+		queue.trySend(2)
+	}
+}
+type Sink = Worker {
+	async function run = (self) => {
+		let queue = Channel<Integer> {}
+		state step = 0
+		watch { console.log("sink", step) }
+		start Source {}.send(queue)
+		step = 1
+		let value = wait(queue)
+		console.log("received", value)
+		step = 2
+		await Task.yield()
+	}
+}
+function wait = (queue: Channel<Integer>): Integer => queue.receive() ?? 0
+await (Sink {}).run()
+-- prints: sink 0
+-- prints: source 0
+-- prints: source 1
+-- prints: received 2
+-- prints: sink 2

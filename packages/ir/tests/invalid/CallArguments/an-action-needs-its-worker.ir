@@ -1,0 +1,11 @@
+file "main.fa"
+entry main
+
+function count(own amount: Int53): Int53 {
+	return amount
+}
+
+async function main(): Void {
+	local task: Task<Int53> = act count(1)
+	call task.cancel(task)
+}

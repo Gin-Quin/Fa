@@ -1,0 +1,38 @@
+-- Many more workers than threads, which call each other and end at any time.
+type Sum = Worker {
+	total: Integer
+
+	function add = (self, amount: Integer) mutates self => { self.total += amount }
+	function read = (self): Integer => self.total
+}
+
+type Relay = Worker {
+	sum: Sum
+	name: String
+
+	async function pass = (self, amount: Integer): String mutates self => {
+		await Task.yield()
+		await self.sum.add(amount)
+		self.name = "{self.name}{amount %% 10}"
+		copy self.name
+	}
+}
+
+async function relay = (sum: Sum, first: Integer): Integer => {
+	let relay = Relay { sum, name = "r" }
+	mutable tasks: Array<Task<String>> = []
+	for i in 0..5 { tasks.push(start relay.pass(first + i)) }
+	-- The last one can still wait for its turn.
+	tasks.get(4)?.cancel()
+	(await relay.pass(0)).length
+}
+
+let sum = Sum { total = 0 }
+mutable relays: Array<Task<Integer>> = []
+for i in 0..300 { relays.push(start relay(sum, 1_000 + i * 10)) }
+let lengths = await Task.all(relays)
+console.log(lengths.length, lengths.every((length) => length == 6 or length == 7))
+let total = await sum.read()
+console.log(total > 0)
+-- prints: 300 true
+-- prints: true

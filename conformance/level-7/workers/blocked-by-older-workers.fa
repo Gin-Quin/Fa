@@ -1,0 +1,11 @@
+-- target: native
+-- A chain of workers of one type, where each one keeps its thread until the next one answers.
+type Node = Worker {
+	next: Node?
+	function count = (self): Integer => 1 + (self.next?.count() ?? 0)
+}
+
+mutable chain = Node { next = none }
+for _ in 1..100 { chain = Node { next = chain } }
+console.log(chain.count())
+-- prints: 100

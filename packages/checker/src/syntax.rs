@@ -748,12 +748,29 @@ pub fn is_c_structure(tree: &TypedSyntaxTree, index: usize) -> bool {
 	has_name_before_fields(tree, index, "CStruct")
 }
 
-/// Whether a type is written `@Cell { … }`.
+/// Whether a type is written `@Cell { … }` or `Worker { … }`: its copies share their contents.
 pub fn is_cell(tree: &TypedSyntaxTree, index: usize) -> bool {
-	has_name_before_fields(tree, index, CELL)
+	has_name_before_fields(tree, index, CELL) || is_worker(tree, index)
 }
 
-fn has_name_before_fields(tree: &TypedSyntaxTree, index: usize, expected: &str) -> bool {
+/// The name of a type whose methods run one at a time.
+pub const WORKER: &str = "Worker";
+
+/// Whether a type is written `Worker { … }`. A program can give this name to a type of its own,
+/// whose values have neither a function nor a field with a type between their braces.
+pub fn is_worker(tree: &TypedSyntaxTree, index: usize) -> bool {
+	let declares = |&index: &usize| match member(tree, index) {
+		Member::Field {
+			type_expression, ..
+		} => type_expression.is_some(),
+		_ => matches!(view(tree, index), View::Function { .. }),
+	};
+	has_name_before_fields(tree, index, WORKER)
+		&& matches!(node(tree, ungrouped(tree, index)), Node::MemberIndex { members, .. }
+			if members.iter().any(declares))
+}
+
+pub fn has_name_before_fields(tree: &TypedSyntaxTree, index: usize, expected: &str) -> bool {
 	let Node::MemberIndex { target, .. } = node(tree, ungrouped(tree, index)) else {
 		return false;
 	};

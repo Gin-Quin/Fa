@@ -1,5 +1,6 @@
 //! Async code and tasks: what an `await` waits for, and the types it reads.
 
+mod actions;
 mod builtins;
 mod combined;
 mod fresh;
@@ -118,6 +119,7 @@ impl<'tree> Checker<'tree> {
 		let kind = ExpressionKind::Join {
 			task: Box::new(place),
 			cancelled: cancelled.map(Box::new),
+			blocks: false,
 		};
 		Some(Value::new(kind, task.result, span))
 	}
@@ -148,6 +150,7 @@ impl<'tree> Checker<'tree> {
 				let first = mark(then_block);
 				else_block.as_mut().is_some_and(mark) || first
 			}
+			ExpressionKind::Join { blocks, .. } => std::mem::take(blocks),
 			ExpressionKind::Index { index, .. } => self.mark_awaited(&mut index.operand),
 			ExpressionKind::Call {
 				callee: Callee::Builtin(builtin),

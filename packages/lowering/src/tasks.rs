@@ -1,14 +1,14 @@
 //! Tasks: the operations on a handle, which stays in its place until its scope ends.
 
 use fa_checker::checked::{self, Expression, ExpressionKind, Type};
-use fa_ir::{Builtin, Call, Callee, FunctionId, Operand, Start, Statement, Value};
+use fa_ir::{Builtin, Call, Callee, Constant, FunctionId, Operand, Start, Statement, Value};
 
 use super::closures::Lent;
 use super::{Builder, Destination, Projection};
 
 impl Builder<'_> {
 	/// The task receives what a call of the function would.
-	pub(super) fn start(&mut self, call: &Expression) -> Start {
+	pub(super) fn start(&mut self, call: &Expression, is_action: bool) -> Start {
 		let (function, arguments) = match &call.kind {
 			ExpressionKind::Call {
 				callee: checked::Callee::Function(function),
@@ -32,6 +32,7 @@ impl Builder<'_> {
 			function,
 			arguments,
 			destructor: None,
+			is_action,
 		}
 	}
 
@@ -40,11 +41,31 @@ impl Builder<'_> {
 		self.emit(Statement::Throw(error));
 	}
 
+	/// The read of a field that a worker shows.
+	pub(super) fn shown(&mut self, worker: &Expression, field: usize) -> Call {
+		let Type::Cell(contents) = worker.value_type else {
+			unreachable!("a worker")
+		};
+		let name = self.context.types.fields(contents)[field].name.clone();
+		let worker = self.operand(worker);
+		let name = Operand::Constant(Constant::String(name));
+		Call::new(Callee::Builtin(Builtin::WorkerRead), vec![worker, name])
+	}
+
 	/// Waits for the task, then gives the call that takes its outcome.
-	pub(super) fn join(&mut self, task: &Expression, cancelled: Option<&Expression>) -> Call {
+	pub(super) fn join(
+		&mut self,
+		task: &Expression,
+		cancelled: Option<&Expression>,
+		blocks: bool,
+	) -> Call {
 		let place = Operand::Place(self.project(task, Projection::Place));
 		let call = |builtin| Call::new(Callee::Builtin(builtin), vec![place.clone()]);
-		self.emit(Statement::Call(call(Builtin::TaskWait)));
+		let wait = Call {
+			blocks,
+			..call(Builtin::TaskWait)
+		};
+		self.emit(Statement::Call(wait));
 		if let Some(error) = cancelled {
 			let test = Value::Call(call(Builtin::TaskIsCancelled));
 			let test = self.write(Destination::Temporary, Type::Boolean, test);

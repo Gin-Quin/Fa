@@ -1,0 +1,58 @@
+file "workers.fa"
+entry %entry
+
+function add(mut self: { state count: Int53, name: String }, amount: Int53): Int53 {
+	self.count = add(self.count, amount) or stop "Integer" at 7:3
+	return self.count
+}
+
+async function count(counter: Worker<"Counter@46e2f53501d0343b", { state count: Int53, name: String }>): Int53 {
+	local %0: Boolean = call task.is_closing()
+	if %0 {
+		stop "a detached task cannot start here" at 13:2
+	}
+	local %1: Worker<"Counter@46e2f53501d0343b", { state count: Int53, name: String }> = counter
+	act %start(copy(%1))
+	local %2: Worker<"Counter@46e2f53501d0343b", { state count: Int53, name: String }> = counter
+	local last: Task<Int53> = act %start.1(copy(%2))
+	defer_drop(last, %cleanup)
+	call task.cancel(last)
+	local %3: Worker<"Counter@46e2f53501d0343b", { state count: Int53, name: String }> = counter
+	local %4: Task<Int53> = act %start.2(copy(%3))
+	defer_drop(%4, %cleanup)
+	call task.wait(%4)
+	local total: Int53 = call task.result(%4)
+	drop_if_live(%4, %cleanup)
+	local %5: Int53 = call worker.read(counter, "count")
+	local %6: Int53 = add(total, %5) or stop "Integer" at 17:2
+	return %6
+}
+
+function %start(own %0: Worker<"Counter@46e2f53501d0343b", { state count: Int53, name: String }>): Int53 {
+	borrow %1: { state count: Int53, name: String } = %0[contents]
+	borrow %2: { state count: Int53, name: String } = %1
+	local %3: Int53 = call add(borrow(%2), 1)
+	return %3
+}
+
+function %start.1(own %0: Worker<"Counter@46e2f53501d0343b", { state count: Int53, name: String }>): Int53 {
+	borrow %1: { state count: Int53, name: String } = %0[contents]
+	borrow %2: { state count: Int53, name: String } = %1
+	local %3: Int53 = call add(borrow(%2), 2)
+	return %3
+}
+
+function %cleanup(value: Task<Int53>): Void {
+	call task.cancel(value)
+}
+
+function %start.2(own %0: Worker<"Counter@46e2f53501d0343b", { state count: Int53, name: String }>): Int53 {
+	borrow %1: { state count: Int53, name: String } = %0[contents]
+	borrow %2: { state count: Int53, name: String } = %1
+	local %3: Int53 = call add(borrow(%2), 3)
+	return %3
+}
+
+async function %entry(): Void {
+	defer_drain()
+}

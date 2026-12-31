@@ -1,0 +1,44 @@
+-- The threads of the workers change nothing for a loop: each round still has its own thread.
+-- target: native
+-- needs: threads
+use { AtomicInteger, Channel } = std.concurrency
+
+type Ping = Worker {
+	function ping = (self): Integer => 1
+}
+let ping = Ping {}
+console.log(await ping.ping())
+
+let queue = Channel<Integer> {}
+for parallel(threads = 2) i in 0..2 {
+	if i == 0 { console.log(queue.receive()) } else { try queue.send(42) }
+}
+
+-- A round wakes a task of the program, which goes on after the loop.
+let waiting = start queue.receive()
+await Task.yield()
+let sum = AtomicInteger {}
+let numbers = Channel<Integer> { capacity = 1 }
+for parallel(threads = 8) i in 0..8 {
+	if i == 5 { queue.trySend(5) }
+	for value in 0..100 {
+		if i %% 2 == 0 { try numbers.send(value) } else { sum.add(numbers.receive() ?? -100000) }
+	}
+}
+console.log(await waiting, sum.load())
+
+-- The rounds read a value that an observer follows.
+type Board = { state items: Array<Integer> }
+function total = (items: Array<Integer>): Integer => items.length
+function check = (board: Board) => {
+	for parallel i in 0..20000 { assert total(board.items) + i > 0 }
+}
+mutable board: Board = { items = [1, 2] }
+watch { console.log("items", total(board.items)) }
+check(board)
+board.items.push(3)
+-- prints: 1
+-- prints: 42
+-- prints: 5 19800
+-- prints: items 2
+-- prints: items 3

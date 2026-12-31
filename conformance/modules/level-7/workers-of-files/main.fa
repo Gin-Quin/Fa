@@ -1,0 +1,24 @@
+use { Hall, Shop, Stock, Town, stocks } = folder
+let stock = Stock { available = 1 }
+let left = Shop { stock }
+let right = Shop { stock }
+derived sold = left.sold + right.sold
+await Task.all([start left.sell(), start right.sell()])
+console.log(sold, stock.available)
+
+watch { console.log("stocks", stocks.available) }
+console.log(await Shop { stock = stocks }.sell())
+
+mutable town: Town = {}
+use ana = town.people.add({ name = "Ana" })
+town.people.add({ name = "Bao", bestFriend = ana })
+let hall = Hall {}
+await hall.settle(copy town)
+ana.name = "Anna"
+let given = await hall.give()
+console.log(await hall.popularity("Ana"), await hall.popularity("Anna"), given.people.size)
+-- prints: 1 0
+-- prints: stocks 3
+-- prints: stocks 2
+-- prints: 2
+-- prints: 1 0 2

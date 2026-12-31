@@ -1,0 +1,42 @@
+-- A cancellation takes an action out of the queue. One that has begun goes on, without an answer.
+use { sleep } = std.time
+
+type Journal = Worker {
+	lines: Array<String>
+
+	async function write = (self, line: String, duration: Integer): Integer mutates self => {
+		self.lines.push("{line} begins")
+		await sleep(duration)
+		self.lines.push("{line} ends")
+		self.lines.length
+	}
+
+	function read = (self): Array<String> => copy self.lines
+}
+
+async function show = (task: Task<Integer>) => {
+	let count = await task catch error => {
+		console.log(error)
+		return
+	}
+	console.log(count)
+}
+
+async function main = () => {
+	let journal = Journal { lines = [] }
+	let running = start journal.write("first", 200)
+	let queued = start journal.write("second", 0)
+	let last = start journal.write("third", 0)
+	await sleep(50)
+	running.cancel()
+	queued.cancel()
+	await show(running)
+	await show(queued)
+	await show(last)
+	console.log(await journal.read())
+}
+await main()
+-- prints: Cancelled
+-- prints: Cancelled
+-- prints: 4
+-- prints: ["first begins", "first ends", "third begins", "third ends"]

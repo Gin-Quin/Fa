@@ -1,0 +1,48 @@
+-- What crosses to a worker is a value of its own: a collection moves, or `copy` keeps it.
+type Kind = Enum { Fruit, Tool }
+type Item = { name: String, kind: Kind, prices: Array<Integer> }
+
+type Shelf = Worker {
+	items: Array<Item>
+	byName: Map<String, Integer>
+
+	function put = (self, item: Item): Integer mutates self => {
+		self.byName[item.name] = item.prices.length
+		self.items.push(copy item)
+		self.items.length
+	}
+
+	function putAll = (self, items: Array<Item>) mutates self => {
+		for item in items { self.items.push(copy item) }
+	}
+
+	function names = (self): Array<String> => self.items.map((item) => item.name)
+	function find = (self, name: String): Item? => copy self.items.find((item) => item.name == name)
+	function sizes = (self): Map<String, Integer> => copy self.byName
+}
+
+let shelf = Shelf { items = [], byName = [] }
+mutable prices = [1, 2]
+let apple = Item { name = "apple", kind = Kind.Fruit, prices = copy prices }
+console.log(await shelf.put(copy apple))
+prices.push(3)
+console.log(apple.prices, prices)
+await shelf.put(apple)
+
+mutable saws = [Item { name = "saw", kind = Kind.Tool, prices }]
+await shelf.putAll(copy saws)
+saws.push(Item { name = "axe", kind = Kind.Tool, prices = [9] })
+console.log(await shelf.names())
+let found = await shelf.find("saw")
+console.log(found?.prices, found?.kind)
+console.log(await shelf.find("axe"))
+console.log(await shelf.sizes())
+await shelf.putAll(saws)
+console.log((await shelf.names()).length)
+-- prints: 1
+-- prints: [1, 2] [1, 2, 3]
+-- prints: ["apple", "apple", "saw"]
+-- prints: [1, 2, 3] Tool
+-- prints: none
+-- prints: [("apple", 2)]
+-- prints: 5

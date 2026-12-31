@@ -11,7 +11,7 @@ export type<Item> = @Cell {
 	-- The tickets of the tasks whose value waits for a place.
 	#senders: Array<Integer> = []
 	-- A permit is a value of the queue.
-	#values = Semaphore {}
+	#values = Semaphore { limit = 0 }
 	#isClosed = false
 
 	-- Waits while the channel is full.
@@ -96,8 +96,8 @@ export type<Item> = @Cell {
 	-- What a call gives without waiting, or `none` when it has to wait. The ticket then does.
 	function #takeReady = (self, ticket: Integer? = none): { item: Item? }? => {
 		use state = @contents(self)
-		let position = state.#values.countCalled()
-		if not state.#values.tryAcquire(0, ticket) { return none }
+		let position = state.#values.tryAcquire(ticket)
+		if position is none { return none }
 		{ item = self.#take(position) }
 	}
 

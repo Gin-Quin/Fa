@@ -1,0 +1,52 @@
+-- A worker can wait for the ones that it received at its creation, even of its own type, when nothing
+-- changes the field that holds them: each wait leads to an older worker.
+type Node = Worker {
+	value: Integer
+	children: Array<Node> = []
+	next: Node? = none
+	visits = 0
+
+	async function last = (self): Integer => (await self.next?.last()) ?? self.value
+
+	-- The other fields can change.
+	async function sum = (self): Integer mutates self => {
+		self.visits += 1
+		mutable total = self.value
+		for child in self.children { total += await child.sum() }
+		total
+	}
+
+	async function together = (self): Integer => {
+		let tasks = [for child in self.children { start child.together() }]
+		mutable total = self.value
+		for part in await Task.all(tasks) { total += part }
+		total
+	}
+
+	async function visited = (self): Integer => {
+		let next = self.next ?? return self.visits
+		self.visits + await next.visited()
+	}
+}
+
+-- Each of these two types can wait for the other one.
+type Buyer = Worker {
+	seller: Seller?
+	async function buy = (self): Integer => 1 + ((await self.seller?.sell()) ?? 0)
+}
+
+type Seller = Worker {
+	buyer: Buyer?
+	async function sell = (self): Integer => 10 + ((await self.buyer?.buy()) ?? 0)
+}
+
+let leaves = [for i in 1..=3 { Node { value = i } }]
+let left = Node { value = 10, children = copy leaves }
+let top = Node { value = 100, children = [left, ...leaves], next = left }
+console.log(await top.last(), await top.sum(), await top.together(), await top.visited())
+
+let first = Buyer { seller = none }
+let last = Buyer { seller = Seller { buyer = first } }
+console.log(await last.buy())
+-- prints: 10 122 122 2
+-- prints: 12

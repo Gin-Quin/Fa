@@ -2,7 +2,7 @@
 //! reached, what its `return` expects and the loops around the code.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -100,6 +100,10 @@ pub struct LocalState<'tree> {
 	pub is_instance: bool,
 	/// It names a place, which ends with its owner.
 	pub is_borrowed: bool,
+	/// The field of a worker that gave the value: see [`Checker::worker_field`].
+	///
+	/// [`Checker::worker_field`]: crate::check::Checker::worker_field
+	pub from_field: Option<u64>,
 }
 
 impl<'tree> LocalState<'tree> {
@@ -298,6 +302,8 @@ pub struct Body<'tree> {
 	pub(crate) changed_properties: Vec<LocalId>,
 	/// The code in progress took a task out of its place, and this task can display components.
 	pub(crate) ends_task: bool,
+	/// The fields of workers that the code changes.
+	pub(crate) renewed: BTreeSet<u64>,
 	/// The one whose place receives its value.
 	pub(crate) set_property: Option<LocalId>,
 	/// The functions captured by each local function.
@@ -348,6 +354,8 @@ pub struct Started {
 	pub writes: Vec<(LocalId, FieldPath)>,
 	/// The call never completes.
 	pub is_endless: bool,
+	/// A worker runs the call.
+	pub is_action: bool,
 }
 
 /// What covers a failing call or a `throw`.
@@ -390,6 +398,7 @@ impl<'tree> Body<'tree> {
 			setters: HashMap::default(),
 			changed_properties: Vec::new(),
 			ends_task: false,
+			renewed: BTreeSet::new(),
 			set_property: None,
 			captured_functions: HashMap::default(),
 			literal_parts: LiteralParts::default(),
@@ -576,6 +585,7 @@ impl<'tree> Body<'tree> {
 			in_component: self.declares_for_component(),
 			is_instance: false,
 			is_borrowed: false,
+			from_field: None,
 		});
 		if let Some(scope) = self.scopes.last_mut() {
 			scope.locals.push(local);

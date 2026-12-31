@@ -1,0 +1,31 @@
+-- An action reads the values of its module, on any thread. A worker can be one of them.
+type Counter = Worker {
+	count: Integer = 0
+
+	function add = (self): Integer mutates self => {
+		self.count += 1
+		self.count
+	}
+}
+
+let counter = Counter {}
+let names = ["a", "b"]
+let sizes: Map<String, Array<Integer>> = [("x", [1]), ("y", [2, 3])]
+
+type User = Worker {
+	async function run = (self): Integer => {
+		mutable own = copy names
+		own.push("c")
+		own.length * 100 + (sizes.get("y")?.length ?? 0) * 10 + await counter.add()
+	}
+	function last = (self): String => late
+}
+
+let user = User {}
+console.log(await user.run(), await user.run(), await User {}.run(), names.length)
+
+-- This value exists after the first actions.
+let late = "late"
+console.log(await user.last(), await User {}.last())
+-- prints: 321 322 323 2
+-- prints: late late

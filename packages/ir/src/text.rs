@@ -73,7 +73,8 @@ OperationNames!(Builtin,
 	ObserverWatch => "observer.watch",
 	ObserverDerive => "observer.derive",
 	ObserverRefresh => "observer.refresh",
-	ObserverEnd => "observer.end"
+	ObserverEnd => "observer.end",
+	WorkerRead => "worker.read"
 );
 
 OperationNames!(StringOperation,

@@ -1,0 +1,11 @@
+use { Person, people } = folder
+-- An element of a pool stays with its pool, which the worker can't use.
+export type = Worker {
+	last: String = ""
+
+	function greet = (self, person: Person in people) mutates self => { -- error: CONC025
+		self.last = person.name
+	}
+	function count = (self): Integer => people.size -- error: CONC025
+	function keep = (self, person: Person) mutates self => { self.last = person.name }
+}

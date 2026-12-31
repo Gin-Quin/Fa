@@ -2,7 +2,7 @@
 //! files that they use promise the same: the bodies of their functions need no new check.
 //! Everything else is always checked. `design/incremental-compilation.md` gives the rules.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ use fa_parser::{Diagnostic, ParsedFiles, SourceSpan};
 use crate::check::Checker;
 use crate::checked::{Local, LocalId, MAXIMUM_DEPTH, ModuleId, StoredCode, Target, Type};
 use crate::functions::Told;
-use crate::graph::Node;
+use crate::graph::{Action, Node};
 use crate::identity::identity;
 use crate::modules::{Use, is_renderer};
 use crate::syntax::{self, DISPLAY, RENDER, View, exported_component};
@@ -68,6 +68,9 @@ pub(crate) struct Outline {
 	identity: u64,
 	named: Vec<u64>,
 	calls: Vec<u64>,
+	/// Each one with whether a task keeps it, and the field that holds its worker.
+	actions: Vec<(u64, bool, Option<u64>)>,
+	renewed: BTreeSet<u64>,
 	handlers: Vec<u64>,
 	destroys: Vec<u64>,
 	ends: Vec<u64>,
@@ -613,6 +616,13 @@ impl<'tree> Checker<'tree> {
 			identity: entry.identity,
 			named: identities(&node.named),
 			calls: identities(&node.calls),
+			actions: (node.actions.iter())
+				.map(|action| {
+					let function = self.functions[action.function].identity;
+					(function, action.is_kept, action.field)
+				})
+				.collect(),
+			renewed: node.renewed.clone(),
 			handlers: identities(&node.handlers),
 			destroys: identities(&node.destroys),
 			ends: identities(&node.ends),
@@ -694,7 +704,17 @@ impl Outline {
 				.map(|id| modules.get(id).copied())
 				.collect()
 		};
+		let action = |&(function, is_kept, field): &(u64, bool, Option<u64>)| {
+			let function = *places.get(&function)?;
+			Some(Action {
+				function,
+				is_kept,
+				field,
+			})
+		};
 		Some(Node {
+			actions: (self.actions.iter()).map(action).collect::<Option<_>>()?,
+			renewed: self.renewed.clone(),
 			named: functions(&self.named)?,
 			calls: functions(&self.calls)?,
 			handlers: functions(&self.handlers)?,

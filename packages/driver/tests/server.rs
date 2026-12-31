@@ -271,6 +271,49 @@ fn a_cancelled_server_closes_its_connections() {
 	}
 }
 
+const SHOP: &str = r#"use { Response, Server } = std.http
+
+type Shop = Worker {
+	left: Integer
+
+	async function buy = (self): String mutates self => {
+		let number = self.left
+		if number == 0 { return "sold out" }
+		await std.time.sleep(1)
+		self.left = number - 1
+		"number {number}"
+	}
+}
+
+export async function = () => {
+	let shop = Shop { left = 10 }
+	mutable server = Server { port = 0, host = "127.0.0.1" }
+	server.get("/", (_request) => Response.text(await shop.buy()))
+	await server.listen((port) => console.log(port)) catch error => console.error(error)
+}
+"#;
+
+/// The handlers run together, and the worker still sells each number once.
+#[test]
+fn the_requests_of_a_server_share_a_worker() {
+	let request = "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n";
+	let mut expected = vec!["200 sold out".to_owned(); 10];
+	expected.extend((1..=10).map(|number| format!("200 number {number}")));
+	expected.sort();
+	for target in [Target::Bun, Target::Native] {
+		let server = Server::run(SHOP, target);
+		let mut answers = std::thread::scope(|scope| {
+			let clients: Vec<_> = (0..20)
+				.map(|_| scope.spawn(|| summary(&server.answer(&[request]))))
+				.collect();
+			let answers = clients.into_iter().map(|client| client.join().unwrap());
+			answers.collect::<Vec<_>>()
+		});
+		answers.sort();
+		assert_eq!(answers, expected, "{target:?}");
+	}
+}
+
 const CLIENT: &str = r#"export async function = (arguments: Array<String>) => {
 	for argument in arguments {
 		let port = argument

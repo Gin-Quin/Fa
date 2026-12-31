@@ -20,7 +20,7 @@ impl Checker<'_> {
 			result.is_none_or(|result| self.is_fresh(body, result))
 		};
 		match &value.kind {
-			ExpressionKind::Start(_) => true,
+			ExpressionKind::Start { .. } => true,
 			ExpressionKind::Local(local) => self.holds_fresh(body, *local),
 			ExpressionKind::Call {
 				callee: Callee::Function(function),

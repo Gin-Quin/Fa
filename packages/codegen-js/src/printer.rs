@@ -16,7 +16,7 @@ use crate::tree::{
 	Callee, Duration, Expression, Function, Helper, ITEM, Iteration, Module, Operator, PEER, Read,
 	Source, Statement, TemplatePart, inline_data,
 };
-use crate::{Host, foreign, observers, page, platform, tasks};
+use crate::{Host, foreign, observers, page, platform, tasks, workers};
 
 /// The precedence levels of the operators the output uses, from the loosest.
 const CONDITIONAL: u8 = 1;
@@ -78,11 +78,15 @@ pub fn print(module: &Module, program: &Program, names: &Names, host: Host) -> S
 		tree_equalities: tables.iter().copied().flat_map(table_comparisons).collect(),
 		child_equality: helpers::name(Helper::TreeEqual),
 		exact_copies: false,
+		shows_workers: (program.functions.iter())
+			.flat_map(|function| function.body.all_statements())
+			.any(reads_worker),
 	};
 	let mut sections = Vec::from_iter(foreign::start(program));
 	if let Host::Bun = host {
-		sections.push(platform::files(program));
+		sections.push(platform::files(program, false));
 	}
+	let sends_actions = workers::are_used(program);
 	if !program.modules.is_empty() {
 		sections.push("const $modules = [];\n".to_string());
 	}
@@ -108,6 +112,12 @@ pub fn print(module: &Module, program: &Program, names: &Names, host: Host) -> S
 	// The loop of the tasks catches the limits itself, also in the turns that a timer starts.
 	let is_async = |entry: &Function| program.function(entry.id).is_async;
 	let is_guarded = module.catch_limits && !entries(module).iter().all(is_async);
+	if sends_actions {
+		printer.line("if ($lane > 0) {");
+		printer.line("\t$serve();");
+		printer.line("} else {");
+		printer.depth += 1;
+	}
 	if is_guarded {
 		printer.line("try {");
 		printer.depth += 1;
@@ -121,7 +131,20 @@ pub fn print(module: &Module, program: &Program, names: &Names, host: Host) -> S
 	} else {
 		printer.entries(module);
 	}
+	if sends_actions {
+		printer.depth -= 1;
+		printer.line("}");
+	}
 	sections.push(std::mem::take(&mut printer.output));
+	let mut lane_state = None;
+	let mut shares = false;
+	if sends_actions {
+		let reach = workers::Reach::of(program);
+		let actions = reach.actions.iter().map(|&action| names.function(action));
+		let shared = Vec::from_iter(reach.modules.iter().map(|&id| printer.shared(id)));
+		shares = !shared.is_empty();
+		lane_state = Some(workers::state(host, &Vec::from_iter(actions), &shared));
+	}
 	if printer.helpers.contains_key(&Helper::TreeText) {
 		sections.push(printer.layout_text());
 	}
@@ -163,7 +186,9 @@ pub fn print(module: &Module, program: &Program, names: &Names, host: Host) -> S
 		sections.push(text);
 	}
 	let runtime = printer.runtime();
-	let uses = observers::Uses::of(&printer.observers, printer.observes_parts, &runtime, host);
+	let mut uses = observers::Uses::of(&printer.observers, printer.observes_parts, &runtime, host);
+	uses.shares = shares;
+	sections.splice(0..0, lane_state);
 	if !printer.observers.is_empty() {
 		sections.splice(0..0, uses.state());
 		sections.extend(uses.texts(&printer.observers));
@@ -256,6 +281,8 @@ struct Printer<'program> {
 	child_equality: &'static str,
 	/// A generic helper reads every field of these copies: they leave the hidden ones behind.
 	exact_copies: bool,
+	/// Someone reads what a worker shows.
+	shows_workers: bool,
 }
 
 impl<'program> Printer<'program> {
@@ -287,6 +314,20 @@ impl<'program> Printer<'program> {
 		// A task keeps the failure that ends it.
 		self.fails |= found.contains(&tasks::Helper::Core);
 		found
+	}
+
+	/// The number of a module value that an action reads, with what exposes it in another lane as
+	/// [`Callee::Expose`] does in the program.
+	fn shared(&mut self, module: ModuleId) -> String {
+		let ty = &self.program.modules[module.index()];
+		self.callbacks.push(vec![("value".into(), ty)]);
+		let (copy, _) = self.copy(&ITEM.into(), ty);
+		self.callbacks.pop();
+		let exposed = match self.mutable_modules.contains(&module) {
+			true => format!("({{ value, read: () => ({copy}) }})"),
+			false => format!("() => ({copy})"),
+		};
+		format!("[{}, value => {exposed}]", module.index())
 	}
 
 	fn observers_helper(&mut self, helper: observers::Helper) -> &'static str {
@@ -417,14 +458,11 @@ impl<'program> Printer<'program> {
 		)
 	}
 
-	/// What compares two items of a table by their types, when they need it.
-	fn same_items(&mut self, table: &Type) -> Option<String> {
+	/// The first of the pairs that compare two items of a table by their types, when they need it.
+	fn same_items(&mut self, table: &Type) -> Option<usize> {
 		let index = self.tables.iter().position(|typed| *typed == table)?;
 		self.helpers.entry(Helper::TreeEqual).or_default();
-		let first = index * COMPARISONS;
-		Some(format!(
-			"(part, left, right) => $treeEqual({first} + part, left, right)"
-		))
+		Some(index * COMPARISONS)
 	}
 
 	fn entries(&mut self, module: &Module) {
@@ -1610,6 +1648,14 @@ impl<'program> Printer<'program> {
 				}
 				(array, PRIMARY)
 			}
+			Expression::Object(Type::Cell(cell), values) => {
+				let mut inputs = vec![self.expression(&values[0], CONDITIONAL)];
+				let shown = cell.shown().map(|(_, field)| quoted(&field.name));
+				let shown = Vec::from_iter(shown.filter(|_| self.shows_workers));
+				inputs.extend((!shown.is_empty()).then(|| format!("[{}]", shown.join(", "))));
+				let worker = self.task_helper(tasks::Helper::Worker);
+				(format!("new {worker}({})", inputs.join(", ")), PRIMARY)
+			}
 			Expression::Object(shape, values) => {
 				let fields = self.properties(shape, values);
 				(format!("{{{}}}", fields.join(", ")), PRIMARY)
@@ -1800,8 +1846,8 @@ impl<'program> Printer<'program> {
 			Callee::Start {
 				function,
 				destructor,
-				is_detached,
-			} => return self.start(function, destructor, is_detached, arguments),
+				helper,
+			} => return self.start(function, destructor, helper, arguments),
 			Callee::Task(helper) => self.task_helper(helper),
 			Callee::Observers(helper) => return self.observers_call(helper, arguments),
 			Callee::Outcome => {
@@ -1955,7 +2001,7 @@ impl<'program> Printer<'program> {
 		&mut self,
 		function: FunctionId,
 		destructor: Option<FunctionId>,
-		is_detached: bool,
+		helper: tasks::Helper,
 		arguments: &[Expression],
 	) -> String {
 		let values: Vec<_> = arguments
@@ -1964,11 +2010,11 @@ impl<'program> Printer<'program> {
 			.collect();
 		let name = self.names.function(function);
 		let mut inputs = vec![name.to_owned(), format!("[{}]", values.join(", "))];
-		if is_detached {
+		if helper == tasks::Helper::Detach {
 			// Only the run of an observer cancels a task without a handle.
 			let abandon = self.abandon(function).filter(|_| self.uses_observers);
 			inputs.extend(abandon);
-			let detach = self.task_helper(tasks::Helper::Detach);
+			let detach = self.task_helper(helper);
 			return format!("{detach}({})", inputs.join(", "));
 		}
 		let abandon = self.abandon(function);
@@ -1977,7 +2023,7 @@ impl<'program> Printer<'program> {
 			inputs.push(name.unwrap_or("undefined").to_owned());
 		}
 		inputs.extend(abandon);
-		let start = self.task_helper(tasks::Helper::Start);
+		let start = self.task_helper(helper);
 		format!("{start}({})", inputs.join(", "))
 	}
 
@@ -2416,6 +2462,21 @@ impl<'program> Printer<'program> {
 		} else {
 			format!("{{{entries}}}")
 		}
+	}
+}
+
+fn reads_worker(statement: &fa_ir::Statement) -> bool {
+	let is_read = |callee| callee == fa_ir::Callee::Builtin(Builtin::WorkerRead);
+	match statement {
+		fa_ir::Statement::Declare {
+			value: Some(fa_ir::Value::Call(call)),
+			..
+		}
+		| fa_ir::Statement::Assign {
+			value: fa_ir::Value::Call(call),
+			..
+		} => is_read(call.callee),
+		_ => false,
 	}
 }
 

@@ -18,7 +18,7 @@ use crate::memory::shared;
 use crate::stop;
 use crate::tasks::{self, OBSERVERS, Observers, Task};
 use crate::text::{Text, bytes, fa_text_copy, fa_text_release};
-use crate::threads::{Fresh, are_running};
+use crate::threads::{Fresh, share_rounds};
 
 /// The place of a source holds the address of its node, or null while nobody needs one.
 pub type Source = observers::Source<Step, Code>;
@@ -214,12 +214,36 @@ fn end(observer: &Observer) {
 const FOR_TASKS: Observers = Observers {
 	run_pending,
 	keep_task,
-	is_observing: || GRAPH.with(|graph| graph.observing().is_some()),
+	is_observing,
 	ignore_reads: || GRAPH.with(|graph| graph.begin(None)),
 	resume_reads: || {
 		GRAPH.with(|graph| graph.finish(false));
 	},
+	apart: |code| {
+		let runs = GRAPH.with(Graph::set_runs_apart);
+		code();
+		GRAPH.with(|graph| graph.resume_runs(runs));
+	},
 };
+
+/// Whether an observer runs, which depends on what this thread reads.
+pub(crate) fn is_observing() -> bool {
+	GRAPH.with(|graph| graph.observing().is_some())
+}
+
+/// The observer that runs depends on the part of a source at this position.
+pub(crate) fn read_position(source: &Rc<Source>, position: usize) {
+	GRAPH.with(|graph| graph.read(source, [at(position)]));
+}
+
+/// Marks the observers that read these parts.
+pub(crate) fn change_positions(source: &Rc<Source>, positions: impl Iterator<Item = usize>) {
+	GRAPH.with(|graph| positions.for_each(|position| graph.change(source, [at(position)])));
+}
+
+fn at(position: usize) -> Step {
+	Step::Position(Integer::from(position as u64))
+}
 
 fn keep_task(task: &Rc<Task>) {
 	if let Some(observer) = GRAPH.with(|graph| graph.observing().cloned()) {
@@ -228,8 +252,9 @@ fn keep_task(task: &Rc<Task>) {
 }
 
 fn run_pending() {
+	let can_run = |code: &Code| !tasks::is_kept(code.declarer.as_deref());
 	loop {
-		match GRAPH.with(Graph::next_pending) {
+		match GRAPH.with(|graph| graph.next_pending(can_run)) {
 			Ok(Some(observer)) => refresh(&observer),
 			Ok(None) => return,
 			Err(observers::Endless) => stop::endless_blocks(),
@@ -286,13 +311,13 @@ unsafe fn path<'a>(steps: *const GivenStep, count: usize) -> impl Iterator<Item 
 /// Makes the node of a source before another place shares it.
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_source_open(place: &mut *const Source) {
-	if !are_running() {
+	if !share_rounds() {
 		node(place);
 	}
 }
 
-/// Another handle: that of the source at the end of a path. Null while several threads run, since
-/// nothing observes a value then.
+/// Another handle: that of the source at the end of a path. Null while threads share the rounds of a
+/// loop, since nothing observes a value then.
 ///
 /// # Safety
 /// `steps` holds `count` steps.
@@ -302,7 +327,7 @@ pub unsafe extern "C" fn fa_source_part(
 	steps: *const GivenStep,
 	count: usize,
 ) -> *const Source {
-	if are_running() {
+	if share_rounds() {
 		return null();
 	}
 	// SAFETY: the caller lends the path.
@@ -319,7 +344,7 @@ pub unsafe extern "C" fn fa_source_among(
 	places: *const *mut *const Source,
 	count: usize,
 ) -> *const Source {
-	if are_running() {
+	if share_rounds() {
 		return null();
 	}
 	// SAFETY: the caller lends the addresses.
@@ -512,7 +537,7 @@ mod tests {
 		GRAPH.with(|graph| graph.finish(false));
 		let is_pending = || {
 			GRAPH
-				.with(Graph::next_pending)
+				.with(|graph| graph.next_pending(|_| true))
 				.is_ok_and(|next| next.is_some())
 		};
 		assert!(!is_pending());

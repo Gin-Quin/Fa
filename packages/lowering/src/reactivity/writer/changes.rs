@@ -7,16 +7,6 @@ use fa_ir::{
 
 use super::Writer;
 
-/// Whether an equal value changes nothing: a scalar, or a member of a named union whose data is
-/// one. Two cells have no equality. To compare two collections or two objects would cost more than to read them. `is_flat` of
-/// the checker has the same rule for the derived values.
-fn is_compared(ty: &Type) -> bool {
-	ty.alternatives().iter().all(|ty| match ty {
-		Type::Tagged(member) => member.data().is_none_or(is_compared),
-		ty => ty.is_scalar() && !matches!(ty, Type::Cell(_)),
-	})
-}
-
 impl Writer<'_> {
 	/// Stores the value, then tells it. One that is compared and equals the one before changes
 	/// nothing.
@@ -26,7 +16,7 @@ impl Writer<'_> {
 		let is_empty = place.path.is_empty()
 			&& (self.known.as_ref()).is_some_and(|known| known.is_empty(place.local));
 		self.statements.extend(self.finalize.take());
-		if self.path(&part).is_none() || is_empty || !is_compared(ty) {
+		if self.path(&part).is_none() || is_empty || !ty.is_compared() {
 			let place = place.clone();
 			self.statements.push(Statement::Assign { place, value });
 			return self.change(&part);
@@ -170,7 +160,7 @@ impl Writer<'_> {
 			};
 			let value = item.with([SourceStep::Field("1".into())]);
 			let ty = new.value_type(code.function).expect("a valid entry");
-			if !is_compared(ty) {
+			if !ty.is_compared() {
 				return writer.change(&value);
 			}
 			let is_different = writer.differ(old, Operand::Place(new));

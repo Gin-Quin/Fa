@@ -196,8 +196,8 @@ const SAME_FLOAT: &str = r#"function $sameFloat(left, right) {
 }
 "#;
 
-// `same` compares two items by their types, when an integer of a key or a value can be a number or
-// a bigint: 0 for two keys, 1 for two values, 2 for two values inside a key.
+// `same` is the first of three comparisons of `$treeEqual`, when an integer of a key or a value can be
+// a number or a bigint: two keys, two values, then two values inside a key.
 const TABLE: &str = r#"function $table(items, map, same) {
 	const entries = [];
 	entries.$map = map;
@@ -338,10 +338,11 @@ const TREE_TEXT: &str = r#"function $treeText(layout, value) {
 // A removal moves the entries and keeps their order: an entry is before its number, by at most
 // the count of removed entries. A key that left the table keeps its number until the next index.
 const KEY_INDEX: &str = r#"function $keyIndex(entries, key) {
-	if (typeof key === "object" || entries.$same || key !== key) {
+	const { $same } = entries;
+	if (typeof key === "object" || $same !== undefined || key !== key) {
 		return entries.findIndex(item => {
 			const own = entries.$map ? item[0] : item;
-			return entries.$same ? entries.$same(0, own, key) : $tableEqual(own, key, true);
+			return $same === undefined ? $tableEqual(own, key, true) : $treeEqual($same, own, key);
 		});
 	}
 	if (entries.length < 16) {
@@ -388,8 +389,8 @@ const TABLE_EQUAL: &str = r#"function $tableEqual(left, right, key = false) {
 				const index = $keyIndex(b, a.$map ? item[0] : item);
 				if (index < 0) return false;
 				if (!a.$map) continue;
-				if (!a.$same) pending.push([item[1], b[index][1]]);
-				else if (!a.$same(key ? 2 : 1, item[1], b[index][1])) return false;
+				if (a.$same === undefined) pending.push([item[1], b[index][1]]);
+				else if (!$treeEqual(a.$same + (key ? 2 : 1), item[1], b[index][1])) return false;
 			}
 			continue;
 		}

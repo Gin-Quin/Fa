@@ -1,0 +1,9 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local %0: { state count: Int53, hidden: Int53 } = record(1, 2)
+	local counter: Worker<"Counter@1f", { state count: Int53, hidden: Int53 }> = record(%0)
+	local %1: Int53 = call worker.read(counter, "size")
+	call console.log(%1)
+}

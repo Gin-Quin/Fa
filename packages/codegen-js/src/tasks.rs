@@ -1,6 +1,8 @@
 //! The runtime of the tasks: section 3.7 of `design/javascript-output.md`. A program without
 //! tasks holds none of it.
 
+use crate::workers;
+
 /// The parts of the runtime. A module holds those that it calls, and what they need.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Helper {
@@ -8,6 +10,9 @@ pub enum Helper {
 	Core,
 	Start,
 	Detach,
+	/// The handle of a worker, then what gives it actions.
+	Worker,
+	Send,
 	Cancel,
 	Result,
 	IsCancelled,
@@ -33,10 +38,12 @@ pub enum Helper {
 }
 
 /// The names of the helpers in the order of [`Helper`], then the others of [`CORE`].
-pub const NAMES: [&str; 37] = [
+pub const NAMES: [&str; 76] = [
 	"$scheduler",
 	"$start",
 	"$detach",
+	"$Worker",
+	"$send",
 	"$cancel",
 	"$result",
 	"$isCancelled",
@@ -71,6 +78,43 @@ pub const NAMES: [&str; 37] = [
 	"$end",
 	"$livingStarter",
 	"$runs",
+	"$lane",
+	"$actions",
+	"$shared",
+	"$mail",
+	"$mailbox",
+	"$ownLane",
+	"$newNumber",
+	"$withdraw",
+	"$numberOf",
+	"$keep",
+	"$drop",
+	"$handle",
+	"$pack",
+	"$unpack",
+	"$tell",
+	"$post",
+	"$postTo",
+	"$isExposed",
+	"$share",
+	"$lanesRest",
+	"$make",
+	"$hold",
+	"$route",
+	"$forward",
+	"$spread",
+	"$releaseUnused",
+	"$settle",
+	"$chooseLane",
+	"$openLane",
+	"$closeLanes",
+	"$serve",
+	"$receive",
+	"$accept",
+	"$answerCaller",
+	"$changes",
+	"$isSame",
+	"$learn",
 ];
 
 pub fn name(helper: Helper) -> &'static str {
@@ -117,7 +161,7 @@ const CORE: &str = r#"function $scheduler() {
 		ends: 0,
 		turnStart: 0,
 		onJoined: undefined,
-[external]		external: 0,
+[events]		external: 0,
 [events]		isTurning: false,
 [page]		isClosed: false,
 		isClosing: false
@@ -469,10 +513,14 @@ const RUN: &str = r#"function $run(entry, finish) {
 [events]		clearTimeout(timer);
 [events]		let start;
 		try {
+[workers][watch]			$flush();
 			while (root.rank === undefined) {
 				const task = next();
+[workers][no parks]				if (task === undefined) $post();
+[workers][parks]				if (task === undefined) $post(sleeping.next === sleeping && $tasks.external === 0);
 [parks][no events]				if (task === undefined && sleeping.next === sleeping) {
-[parks][events][no page]				if (task === undefined && sleeping.next === sleeping && $tasks.external === 0) {
+[parks][events][no workers][no page]				if (task === undefined && sleeping.next === sleeping && $tasks.external === 0) {
+[parks][workers][no page]				if (task === undefined && sleeping.next === sleeping && $tasks.external === 0 && $lanesRest()) {
 [parks][no page]					console.error("stop: every task waits, and nothing can wake one");
 [parks][no page]					process.exit(101);
 [parks][no page]				}
@@ -500,10 +548,13 @@ const RUN: &str = r#"function $run(entry, finish) {
 [watch]					$flush();
 [watch]				}
 				cancellations.length = 0;
+[workers]				$post();
 [page]				if ($tasks.isClosed) return end();
 			}
+[workers]			$closeLanes();
 			finish?.(root);
 		} catch (error) {
+[page][workers]			$closeLanes();
 			$limit(error);
 		}
 	};
@@ -512,6 +563,7 @@ const RUN: &str = r#"function $run(entry, finish) {
 [page]		if (root.rank !== undefined) return;
 [page]		$cancel(root);
 [page][watch]		$flush();
+[page][workers]		$closeLanes();
 [page]	};
 [events]	$tasks.turns = turns;
 	turns();
@@ -556,6 +608,8 @@ pub fn text(helper: Helper) -> (&'static str, &'static [Helper]) {
 		Helper::Core => (CORE, &[]),
 		Helper::Start => (START, &[Helper::Core]),
 		Helper::Detach => (DETACH, &[Helper::Core]),
+		Helper::Worker => (workers::WORKER, &[]),
+		Helper::Send => (workers::SEND, &[Helper::Core, Helper::Worker]),
 		// The end of a turn cancels too: the core has the text.
 		Helper::Cancel => ("", &[Helper::Core]),
 		Helper::Result => (RESULT, &[]),

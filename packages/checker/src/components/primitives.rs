@@ -67,7 +67,7 @@ impl Types {
 	}
 
 	fn crosses_inside(&self, ty: Type) -> bool {
-		!self.visits_type([ty], false, |part| match part {
+		!self.holds_data([ty], |part| match part {
 			Type::Function(_) => true,
 			Type::Pointer(_)
 			| Type::Task(_)

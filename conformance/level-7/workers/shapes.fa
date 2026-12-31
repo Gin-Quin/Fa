@@ -1,0 +1,71 @@
+-- What crosses keeps its value whatever its shape: a long chain, hidden fields, tables, numbers of
+-- two sizes and handles at any depth.
+type Node = { value: Integer, next: Node? }
+type Named = { name: String }
+type Codes = Map<Integer | Int64, String>
+
+type Echo = Worker {
+	names: Array<Named> = []
+
+	function chain = (self, node: Node): Node => copy node
+	function keep = (self, item: Named): Integer mutates self => {
+		self.names.push(copy item)
+		self.names.length
+	}
+	function named = (self): Array<Named> => copy self.names
+	function keys = (self, keys: Codes): Codes => {
+		mutable more = copy keys
+		more[6] = "six"
+		more
+	}
+	function set = (self, words: Set<String>): Set<String> => {
+		mutable more = copy words
+		more.add("w7")
+		more.add("new")
+		more
+	}
+	function numbers = (self, wide: Int64, big: BigInt, float: Float, bytes: Bytes): Tuple<Int64, BigInt, Float, Bytes> => (
+		wide,
+		big * big,
+		-float,
+		copy bytes
+	)
+}
+
+let echo = Echo {}
+
+mutable list = Node { value = 0, next = none }
+for value in 1..=2_000 { list = Node { value, next = list } }
+let given = await echo.chain(list)
+mutable sum = 0
+mutable node: Node? = given
+loop {
+	if node == none { break }
+	sum += node.value
+	node = copy node.next
+}
+console.log(sum)
+
+-- The function stays: the type of the argument doesn't have it.
+let wide = { name = "wide", call = () => 1 }
+let narrow: Named = wide
+await echo.keep(wide)
+console.log(await echo.keep(narrow), await echo.named(), wide.call())
+
+let five: Int64 = 5
+let keys = await echo.keys([(5, "five")])
+console.log(keys.get(five), keys.get(6), keys.size)
+
+mutable words: Set<String> = []
+for number in 0..40 { words.add("w{number}") }
+console.log(words.includes("w39"))
+let more = await echo.set(copy words)
+console.log(more.size, more.includes("w39"), more.includes("new"), words.size)
+
+console.log(await echo.numbers(9_007_199_254_740_993, 12_345_678_901_234_567_890, 0.5, Bytes.from([195, 169])))
+-- prints: 2001000
+-- prints: 2 [{ name = "wide" }, { name = "wide" }] 1
+-- prints: five six 2
+-- prints: true
+-- prints: 41 true true 40
+-- prints: (9007199254740993, 152415787532388367501905199875019052100, -0.5, [195, 169])

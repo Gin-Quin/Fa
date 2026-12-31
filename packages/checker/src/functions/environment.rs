@@ -230,6 +230,7 @@ fn capture<'tree>(
 	let inner = &mut body.locals[local.0 as usize];
 	inner.capture_from = Some(source);
 	inner.is_snapshot = is_snapshot;
+	inner.from_field = state.from_field;
 	inner.holds_snapshot = is_snapshot || state.holds_snapshot;
 	inner.is_instance = state.is_instance;
 	inner.is_given = !is_snapshot && outer.is_given(source);

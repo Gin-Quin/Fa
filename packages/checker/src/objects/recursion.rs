@@ -52,7 +52,11 @@ impl Checker<'_> {
 				}
 				View::Object(_) => {
 					let origin = ObjectOrigin::Declaration(index);
-					Type::Object(self.types.object_with_origin(origin, Vec::new()))
+					let object = self.types.object_with_origin(origin, Vec::new());
+					match syntax::is_cell(self.tree, declared.value) {
+						true => Type::Cell(object),
+						false => Type::Object(object),
+					}
 				}
 				View::NamedUnion {
 					members,

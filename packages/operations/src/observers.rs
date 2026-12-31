@@ -110,6 +110,9 @@ pub struct Graph<Step: Ord, Code> {
 	round: u32,
 }
 
+/// Runs that wait while other code has the thread.
+pub struct Runs<Step: Ord, Code>(Vec<Activity<Step, Code>>);
+
 /// The observers to bring up to date, each for the one before it.
 pub struct Pull<Step: Ord, Code>(Vec<(Rc<Observer<Step, Code>>, usize)>);
 
@@ -171,6 +174,11 @@ impl<Step: Ord + Clone, Code> Source<Step, Code> {
 		let part = Rc::new(part);
 		self.parts.borrow_mut().insert(step, Rc::downgrade(&part));
 		part
+	}
+
+	/// Whether someone reads a part of the source.
+	pub fn has_parts(&self) -> bool {
+		!self.parts.borrow().is_empty()
 	}
 
 	fn existing(&self, step: &Step) -> Option<Rc<Self>> {
@@ -325,6 +333,16 @@ impl<Step: Ord + Clone, Code> Graph<Step, Code> {
 		ended
 	}
 
+	/// Takes the runs under way, for code that belongs to none of them.
+	pub fn set_runs_apart(&mut self) -> Runs<Step, Code> {
+		Runs(core::mem::take(&mut self.running))
+	}
+
+	/// Goes back to these runs.
+	pub fn resume_runs(&mut self, runs: Runs<Step, Code>) {
+		self.running = runs.0;
+	}
+
 	/// The current observer.
 	pub fn observing(&self) -> Option<&Rc<Observer<Step, Code>>> {
 		self.running.last()?.observer()
@@ -387,7 +405,7 @@ impl<Step: Ord + Clone, Code> Graph<Step, Code> {
 		let mut steps = steps.into_iter();
 		while let Some(source) = changed.take() {
 			found.extend(readers(&source.readers));
-			if source.parts.borrow().is_empty() {
+			if !source.has_parts() {
 				break;
 			}
 			let Some(step) = steps.next() else {
@@ -466,19 +484,23 @@ impl<Step: Ord + Clone, Code> Graph<Step, Code> {
 		}
 	}
 
-	/// The next pending `watch` block, in the order of the declarations. It then runs, unless
-	/// [`Graph::next`] finds that nothing it read has changed.
-	pub fn next_pending(&mut self) -> Result<Option<Rc<Observer<Step, Code>>>, Endless> {
-		if self.pending.is_empty() {
+	/// The next pending `watch` block among those that can run, in the order of the declarations. It
+	/// then runs, unless [`Graph::next`] finds that nothing it read has changed.
+	pub fn next_pending(
+		&mut self,
+		can_run: impl Fn(&Code) -> bool,
+	) -> Result<Option<Rc<Observer<Step, Code>>>, Endless> {
+		let next = |first: u64| {
+			let mut pending = self.pending.range(first..);
+			let next = pending.find(|(_, observer)| can_run(&observer.code));
+			next.map(|(number, _)| *number)
+		};
+		let after = next(self.position + 1);
+		let Some(number) = after.or_else(|| next(0)) else {
 			(self.position, self.round) = (0, 0);
 			return Ok(None);
-		}
-		let mut after = self.pending.range(self.position + 1..);
-		let number = after.next().map(|(number, _)| *number);
-		let number = number.unwrap_or_else(|| {
-			self.round += 1;
-			*self.pending.first_key_value().expect("a pending block").0
-		});
+		};
+		self.round += u32::from(after.is_none());
 		if self.round == ROUNDS {
 			return Err(Endless);
 		}

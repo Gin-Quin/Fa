@@ -76,7 +76,7 @@ impl World {
 	}
 
 	fn flush(&mut self) -> Result<(), Endless> {
-		while let Some(watch) = self.graph.next_pending()? {
+		while let Some(watch) = self.graph.next_pending(|_| true)? {
 			self.refresh(&watch);
 		}
 		Ok(())

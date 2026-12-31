@@ -243,7 +243,13 @@ impl Shapes<'_> {
 			}
 			Type::Subscription => fa_ir::Type::Observer,
 			Type::Pointer(_) => fa_ir::Type::Pointer,
-			Type::Cell(object) => fa_ir::Type::cell(self.value_type(Type::Object(object))),
+			Type::Cell(object) => {
+				// The name in the source, then what makes it unique in the program.
+				let name = self.types.worker(value_type);
+				let identity = || self.types.identity(value_type);
+				let worker = name.map(|name| format!("{name}@{:x}", identity()));
+				fa_ir::Type::cell(self.value_type(Type::Object(object)), worker)
+			}
 			Type::Array(id) => {
 				let item = match self.types.item_type(id) {
 					Type::Never => self.empty.clone(),

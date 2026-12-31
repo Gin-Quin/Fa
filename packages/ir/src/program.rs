@@ -549,8 +549,8 @@ pub enum Type {
 	Bytes,
 	/// An object, or a tuple when the fields are named by their positions: see [`is_tuple`].
 	Record(Arc<[Field]>),
-	/// A handle on contents that all its copies share. The field, `contents`, has their type.
-	Cell(Arc<Field>),
+	/// A handle on contents that all its copies share.
+	Cell(Arc<Cell>),
 	Array(Box<Type>, ArrayStorage),
 	Set(Box<Type>),
 	/// A map item is a pair of its key and its value.
@@ -575,6 +575,28 @@ pub enum Type {
 	Void,
 	/// Only the result of a function that never returns: a call of it ends its path.
 	Never,
+}
+
+/// What the handles of a cell share.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Cell {
+	/// The field `contents`, which has their type.
+	pub contents: Field,
+	/// The name of the type, when the contents belong to a worker: only its actions open them.
+	pub worker: Option<String>,
+}
+
+impl Cell {
+	/// The fields that a worker shows to the others, with their positions in its contents.
+	pub fn shown(&self) -> impl Iterator<Item = (usize, &Field)> {
+		let contents = match self.contents.value_type.unfold() {
+			Type::Record(fields) if self.worker.is_some() => &fields[..],
+			_ => &[],
+		};
+		let is_shown = |field: &Field| field.is_state && !field.is_private();
+		(contents.iter().enumerate())
+			.filter(move |(_, field)| is_shown(field) && field.value_type.is_compared())
+	}
 }
 
 /// The order of alternatives in a union. Explicit 64- and 128-bit integers
@@ -663,8 +685,26 @@ impl Type {
 		Self::Array(Box::new(item), ArrayStorage::Dynamic)
 	}
 
-	pub fn cell(contents: Type) -> Self {
-		Self::Cell(Field::new("contents", contents).into())
+	pub fn cell(contents: Type, worker: Option<String>) -> Self {
+		let contents = Field::new("contents", contents);
+		Self::Cell(Cell { contents, worker }.into())
+	}
+
+	/// Whether two values of the type are cheap to compare: scalars, or members of a named union
+	/// whose data is one. Two cells have no equality.
+	pub fn is_compared(&self) -> bool {
+		self.alternatives().iter().all(|ty| match ty {
+			Self::Tagged(member) => member.data().is_none_or(Self::is_compared),
+			ty => ty.is_scalar() && !matches!(ty, Self::Cell(_)),
+		})
+	}
+
+	/// The name of the worker that the value designates.
+	pub fn worker(&self) -> Option<&str> {
+		match self.unfold() {
+			Self::Cell(cell) => cell.worker.as_deref(),
+			_ => None,
+		}
 	}
 
 	pub fn is_pool(&self) -> bool {
@@ -872,12 +912,12 @@ impl Type {
 	/// The shape of a cell: one field for its contents.
 	pub fn contents(&self) -> Option<Record<'_>> {
 		let value_type = self.alternative(Kind::Cell)?;
-		let Type::Cell(contents) = value_type else {
+		let Type::Cell(cell) = value_type else {
 			return None;
 		};
 		Some(Record {
 			value_type,
-			fields: std::slice::from_ref(contents),
+			fields: std::slice::from_ref(&cell.contents),
 			offset: 0,
 		})
 	}
@@ -1856,6 +1896,9 @@ impl Call {
 pub struct Start {
 	pub function: FunctionId,
 	pub arguments: Vec<Operand>,
+	/// Whether the call is an action: it waits for its turn on the worker that its first argument
+	/// designates, and owns all its arguments.
+	pub is_action: bool,
 	/// Destroys a result that nobody takes.
 	pub destructor: Option<FunctionId>,
 }
@@ -1953,6 +1996,9 @@ pub enum Builtin {
 	ObserverRefresh,
 	/// End an observer: the cleanup of a `watch` block runs, and its tasks are cancelled.
 	ObserverEnd,
+	/// What the last action known here left in a field that the worker shows. The observer that runs
+	/// depends on it.
+	WorkerRead,
 }
 
 impl Builtin {

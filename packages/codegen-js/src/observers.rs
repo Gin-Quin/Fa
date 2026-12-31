@@ -21,6 +21,8 @@ pub enum Helper {
 	Refresh,
 	Dispose,
 	Flush,
+	/// Reads a field that a worker shows.
+	Look,
 }
 
 /// What decides the lines of the helpers.
@@ -33,6 +35,8 @@ pub struct Uses {
 	pub observers: bool,
 	pub derived: bool,
 	pub watch: bool,
+	/// Someone looks at what a worker shows.
+	pub shown: bool,
 	/// The observers and the tasks share `$tasks.current`, which says for whom the code runs.
 	pub tasks: bool,
 	pub detached: bool,
@@ -42,6 +46,10 @@ pub struct Uses {
 	pub external: bool,
 	/// The program runs in a page, whose events start tasks.
 	pub page: bool,
+	/// Its actions run in other lanes, whose messages end the waits.
+	pub workers: bool,
+	/// These actions read values of modules.
+	pub shares: bool,
 }
 
 impl Uses {
@@ -58,11 +66,14 @@ impl Uses {
 			observers: called.contains(&Helper::Observer),
 			derived: called.contains(&Helper::Derive),
 			watch: called.contains(&Helper::Watch),
+			shown: called.contains(&Helper::Look),
 			tasks: runtime.contains(&tasks::Helper::Core),
 			detached: runtime.contains(&tasks::Helper::Detach),
 			parks: runtime.contains(&tasks::Helper::Park),
 			external: runtime.contains(&tasks::Helper::External),
 			page: host == Host::Page,
+			workers: runtime.contains(&tasks::Helper::Send),
+			shares: false,
 		}
 	}
 
@@ -97,13 +108,16 @@ impl Uses {
 			// Without any observer, a change still needs one of the two texts.
 			"derived" => self.derived || !self.watch,
 			"watch" => self.watch,
+			"shown" => self.shown,
 			"tasks" => self.tasks,
 			"detached" => self.detached,
 			"parks" => self.parks,
 			"external" => self.external,
 			"page" => self.page,
 			// The loop of the host can call the one of the tasks.
-			"events" => self.page || self.external,
+			"events" => self.page || self.external || self.workers,
+			"workers" => self.workers,
+			"shares" => self.shares,
 			// A run leaves something that ends before the next one.
 			"left" => self.watch || self.detached,
 			_ => unreachable!("the mark of a line"),
@@ -124,6 +138,10 @@ impl Uses {
 		let mut pending = Vec::from_iter(called.iter().map(|&helper| helper as usize));
 		// The end of each turn runs the pending blocks.
 		pending.extend((self.watch && self.tasks).then_some(Helper::Flush as usize));
+		// A message changes what a worker shows.
+		pending.extend(
+			(self.shown && self.workers && self.observers).then_some(Helper::Change as usize),
+		);
 		while let Some(index) = pending.pop() {
 			if texts[index].is_some() {
 				continue;
@@ -151,7 +169,7 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 }
 
 /// The helpers of [`Helper`], then the others.
-const HELPERS: [(&str, &str); 26] = [
+const HELPERS: [(&str, &str); 27] = [
 	("$source", SOURCE),
 	("$part", PART),
 	("$among", AMONG),
@@ -165,6 +183,7 @@ const HELPERS: [(&str, &str); 26] = [
 	("$refresh", REFRESH),
 	("$dispose", DISPOSE),
 	("$flush", FLUSH),
+	("$look", LOOK),
 	("$node", NODE),
 	("$root", ROOT),
 	("$depend", DEPEND),
@@ -313,6 +332,15 @@ const REFRESH: &str = "function $refresh(observer) {
 const DISPOSE: &str = "function $dispose(observer) {
 	observer.isEnded = true;
 	if (!observer.isRunning) $release(observer);
+}
+";
+
+// The contents stay here until the worker has a lane.
+const LOOK: &str = "function $look(worker, name) {
+[observers]	const sources = worker.sources ??= new Map();
+[observers]	if (!sources.has(name)) sources.set(name, $source());
+[observers]	$read(sources.get(name));
+	return (worker.shown ?? worker.contents)[name];
 }
 ";
 

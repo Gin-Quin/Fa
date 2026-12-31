@@ -133,6 +133,7 @@ impl Expression {
 			| ToBytes(operand)
 			| BytesToArray(operand)
 			| Capacity(operand, _)
+			| Shown(operand, _)
 			| FloatFunction { operand, .. }
 			| ToFloat(operand)
 			| ParseInteger(operand)
@@ -151,7 +152,7 @@ impl Expression {
 			Tag(_, data) => data.as_deref().is_some_and(changes),
 			Throw(operand)
 			| Await(operand)
-			| Start(operand)
+			| Start { call: operand, .. }
 			| Watch(operand)
 			| Join { task: operand, .. } => changes(operand),
 			Field { object, .. } | SharedField { object, .. } => changes(object),

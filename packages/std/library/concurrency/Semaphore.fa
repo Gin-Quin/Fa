@@ -5,6 +5,8 @@ Lets a limited number of tasks through. The others wait, and each permit that co
 the first of them.
 ---
 export type = @Cell {
+	-- How many tasks can have a permit at once. With zero, only a `release` lets one through.
+	limit: Integer<min = 0>
 	-- How many permits the tasks have. Those that nobody took first count in advance.
 	#taken = 0
 	-- The tickets of the tasks that wait.
@@ -13,34 +15,28 @@ export type = @Cell {
 	#called: Array<Integer> = []
 	#isOpen = false
 
-	-- Waits until fewer permits than `limit` are taken.
-	async function acquire = (self, limit: Integer): Permit => {
+	-- Waits for a permit, in the order of the calls.
+	async function acquire = (self): Permit => {
 		let ticket = @taskTicket()
 		-- It gives the place back if this task is cancelled, even while it waits.
 		let permit = Permit { semaphore = self, ticket }
-		if not self.tryAcquire(limit, ticket) {
+		if self.tryAcquire(ticket) is none {
 			await @taskPark(ticket)
 			self.arrive(ticket)
 		}
 		permit
 	}
 
-	-- How many tasks have a permit and have not run yet.
-	function countCalled = (self): Integer<min = 0> => {
-		use state = @contents(self)
-		state.#called.length
-	}
-
-	-- Takes a permit if there is one now, and tells whether it did. Otherwise, the ticket waits.
-	function tryAcquire = (self, limit: Integer, ticket: Integer? = none): Boolean => {
+	-- Takes a permit if there is one now, and gives the number of tasks that have one and have not run
+	-- yet. Otherwise, the ticket waits.
+	function tryAcquire = (self, ticket: Integer? = none): Integer<min = 0>? => {
 		mutable use state = @contents(self)
-		let isFree = state.#isOpen or state.#taken < limit
-		if isFree {
+		if state.#isOpen or state.#taken < state.limit {
 			state.#taken += 1
-		} else if ticket is not none {
-			state.#waiting.push(ticket)
+			return state.#called.length
 		}
-		isFree
+		if ticket is not none { state.#waiting.push(ticket) }
+		none
 	}
 
 	function release = (self) => {

@@ -1,0 +1,21 @@
+file "main.fa"
+entry main
+
+function %start(own %0: Worker<"Counter@1f", { count: Int53 }>, own amount: Int53): Int53 {
+	borrow %1: { count: Int53 } = %0[contents]
+	%1.count = amount
+	return amount
+}
+
+async function main(): Void {
+	local %0: { count: Int53 } = record(0)
+	local counter: Worker<"Counter@1f", { count: Int53 }> = record(%0)
+	local task: Task<Int53> = act %start(copy(counter), 2)
+	call task.wait(task)
+	local %1: Int53 = call task.result(task)
+	call console.log(%1)
+	act %start(copy(counter), 3)
+	local other: Task<Int53> = act %start(copy(counter), 4)
+	block task.wait(other)
+	call task.cancel(other)
+}

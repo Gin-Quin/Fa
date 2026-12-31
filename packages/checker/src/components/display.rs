@@ -307,7 +307,10 @@ impl<'tree> Checker<'tree> {
 		};
 		let call = Value::new(kind, Type::Void, span);
 		let task = self.types.task_type(Type::Void, Type::Never);
-		let kind = ExpressionKind::Start(Box::new(call.expression));
+		let kind = ExpressionKind::Start {
+			call: Box::new(call.expression),
+			is_action: false,
+		};
 		let effects = Effects::effect(false, true);
 		let task = Value::new(kind, task, span).called(CallFact::Result(None), effects);
 		self.call_manager(body, "begin", vec![number, task], span)

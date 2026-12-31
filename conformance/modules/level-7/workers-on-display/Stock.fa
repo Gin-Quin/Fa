@@ -1,0 +1,12 @@
+export type = Worker {
+	state available: Integer
+	state label: String = "in stock"
+
+	function reserve = (self) mutates self => {
+		if self.available == 0 { return }
+		self.available -= 1
+		if self.available == 0 { self.label = "sold out" }
+	}
+	-- When it ends, the caller knows what the actions sent before it have changed.
+	function reach = (self) => {}
+}

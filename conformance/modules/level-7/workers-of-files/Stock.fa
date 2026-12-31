@@ -1,0 +1,9 @@
+export type = Worker {
+	state available: Integer
+
+	function reserve = (self): Boolean mutates self => {
+		if self.available == 0 { return false }
+		self.available -= 1
+		true
+	}
+}

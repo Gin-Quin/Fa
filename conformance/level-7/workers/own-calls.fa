@@ -1,0 +1,39 @@
+-- Inside a worker, a call through `self` is an ordinary one: it doesn't wait for the queue.
+type Counter = Worker {
+	#count: Integer = 0
+	step: Integer = 1
+
+	function add = (self): Integer mutates self => {
+		self.#move(self.step)
+		self.#count
+	}
+
+	function addTwice = (self): Integer mutates self => {
+		let first = self.add()
+		first + self.add()
+	}
+
+	async function later = (self): Integer mutates self => {
+		await Task.yield()
+		let task = start self.slow()
+		(await task) + self.add()
+	}
+
+	async function slow = (self): Integer => {
+		await Task.yield()
+		self.#count
+	}
+
+	function #move = (self, step: Integer) mutates self => { self.#count += step }
+
+	-- Without `self`, a function of the type runs where it is called.
+	function starting = (step: Integer): Counter => Counter { step }
+}
+
+let counter = Counter.starting(3)
+console.log(await counter.add())
+console.log(await counter.addTwice())
+console.log(await counter.later())
+-- prints: 3
+-- prints: 15
+-- prints: 21

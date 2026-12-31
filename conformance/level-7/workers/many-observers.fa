@@ -1,0 +1,82 @@
+-- Many workers that change at the same time, each one with its own observers.
+type Counter = Worker {
+	state value: Integer = 0
+	state label: String = "none"
+
+	async function add = (self, count: Integer) mutates self => {
+		self.value += count
+		self.label = "half of {self.value * 2}"
+		await Task.yield()
+		self.label = "value {self.value}"
+	}
+}
+
+-- Whoever reads two fields never sees one of them without the other.
+async function check = (counter: Counter, rounds: Integer): Integer => {
+	state seen = 0
+	derived isWhole = counter.value == 0 or counter.label == "value {counter.value}"
+	watch { if not isWhole { console.log("half", counter.value, counter.label) } }
+	for round in 1..=rounds {
+		let first = start counter.add(round)
+		let second = start counter.add(round)
+		await first
+		if not isWhole { console.log("half", counter.label) }
+		await second
+		seen = counter.value
+	}
+	seen
+}
+
+mutable total = 0
+for _ in 0..20 {
+	mutable checks: Array<Task<Integer>> = []
+	for _ in 0..50 { checks.push(start check(Counter {}, 10)) }
+	for sum in await Task.all(checks) { total += sum }
+}
+console.log(total)
+
+-- Observers of the same worker on the threads of others.
+type Reader = Worker {
+	async function last = (self, counter: Counter): Integer => {
+		derived next = counter.value + 1
+		let before = next
+		await counter.add(1)
+		await counter.add(1)
+		next - before
+	}
+}
+let shared = Counter {}
+mutable tasks: Array<Task<Integer>> = []
+for _ in 0..30 { tasks.push(start Reader {}.last(shared)) }
+mutable isBehind = false
+for steps in await Task.all(tasks) { if steps < 2 { isBehind = true } }
+console.log(isBehind, shared.value, shared.label)
+
+-- A worker that ends while an observer still depends on it.
+state current: Counter? = none
+derived shown = current?.value ?? -1
+watch { console.log("shown", shown) }
+for round in 1..=3 {
+	let counter = Counter {}
+	current = counter
+	-- The block reads this value before the action can change it.
+	await Task.yield()
+	await counter.add(round)
+	console.log(shown)
+}
+current = none
+console.log(shown)
+-- prints: 110000
+-- prints: false 60 value 60
+-- prints: shown -1
+-- prints: shown 0
+-- prints: shown 1
+-- prints: 1
+-- prints: shown 0
+-- prints: shown 2
+-- prints: 2
+-- prints: shown 0
+-- prints: shown 3
+-- prints: 3
+-- prints: -1
+-- prints: shown -1

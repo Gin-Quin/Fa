@@ -122,6 +122,14 @@ pub const CLOSE_BLOCKING_CALL: Function = function("fa_close_blocking_call", Non
 
 pub const TASK_START: Function =
 	function("fa_task_start", Some(POINTER), &[POINTER, POINTER, BOOLEAN]);
+pub const TASK_SEND: Function = function(
+	"fa_task_send",
+	Some(POINTER),
+	&[POINTER, POINTER, BOOLEAN, POINTER, POINTER],
+);
+pub const WORKER_OPEN: Function = function("fa_worker_open", None, &[POINTER; 4]);
+pub const WORKER_CLOSE: Function = function("fa_worker_close", None, &[POINTER]);
+pub const WORKER_READ: Function = function("fa_worker_read", Some(POINTER), &[POINTER, WORD]);
 pub const TASK_COPY: Function = function("fa_task_copy", Some(POINTER), &[POINTER]);
 pub const TASK_RELEASE: Function = function("fa_task_release", None, &[POINTER]);
 pub const TASK_CANCEL: Function = function("fa_task_cancel", None, &[POINTER]);

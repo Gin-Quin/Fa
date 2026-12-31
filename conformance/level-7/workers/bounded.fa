@@ -1,0 +1,29 @@
+-- A permit taken before each action limits how many of them wait in the queue of a worker.
+use { AtomicInteger, Permit, Semaphore } = std.concurrency
+
+type Log = Worker {
+	lines: Array<String> = []
+	function write = (self, line: String) mutates self => { self.lines.push(line) }
+	function count = (self): Integer => self.lines.length
+}
+
+let log = Log {}
+let places = Semaphore { limit = 10 }
+let pending = AtomicInteger {}
+let most = AtomicInteger {}
+
+async function write = (line: String, _place: Permit) => {
+	await log.write(line)
+	pending.decrement()
+}
+
+for i in 0..200 {
+	let place = await places.acquire()
+	let now = pending.increment()
+	if now > most.load() { most.store(now) }
+	start write("line {i}", place)
+}
+mutable permits: Array<Permit> = []
+for _ in 0..10 { permits.push(await places.acquire()) }
+console.log(await log.count(), pending.load(), most.load() <= 10)
+-- prints: 200 0 true

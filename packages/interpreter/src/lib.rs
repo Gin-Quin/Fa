@@ -1274,7 +1274,10 @@ impl<'run> Frame<'run> {
 			}
 			Statement::Assign { place, value } => self.store(place, value)?,
 			Statement::Start(start) => {
-				self.start(start, true)?;
+				match start.is_action {
+					true => self.send(start)?,
+					false => self.start(start, true)?,
+				};
 				self.release_moves(&start.arguments)?;
 			}
 			Statement::Expose { local, module } => self.expose(*local, *module)?,
@@ -1373,6 +1376,7 @@ impl<'run> Frame<'run> {
 	fn store(&self, place: &Place, value: &Value) -> Result<(), i32> {
 		let target = place.value_type(self.function).expect("validated place");
 		let result = match value {
+			Value::Start(start) if start.is_action => Datum::Task(self.send(start)?),
 			Value::Start(start) => Datum::Task(self.start(start, false)?),
 			Value::Use(operand) if self.is_view(place) => {
 				self.project(self.read(operand)?, target)?
@@ -1628,7 +1632,10 @@ impl<'run> Frame<'run> {
 			return Ok(result);
 		}
 		if !matches!(builtin, Builtin::ConsoleLog | Builtin::ConsoleError) {
-			return self.task_operation(builtin, call);
+			return match builtin {
+				Builtin::WorkerRead => Ok(Flow::Return(Some(self.read_worker(call)?))),
+				_ => self.task_operation(builtin, call),
+			};
 		}
 		let arguments = call.arguments.iter().map(|argument| self.read(argument));
 		let arguments = arguments.collect::<Result<Vec<_>, i32>>()?;
@@ -1911,7 +1918,9 @@ impl<'run> Frame<'run> {
 				let (shape, operands) = value.constructor(target).expect("validated constructor");
 				let contents = self.read_as(&operands[0], &shape.fields[0].value_type)?;
 				self.run.has_shared.set(true);
-				Cell(cell, Rc::new(Reference::to(contents)))
+				let contents = Rc::new(Reference::to(contents));
+				self.shared.open_worker(cell, &contents);
+				Cell(cell, contents)
 			}
 			Value::Array(_) | Value::Record(_) | Value::Tag(..) => {
 				let (shape, operands) = value.constructor(target).expect("validated constructor");

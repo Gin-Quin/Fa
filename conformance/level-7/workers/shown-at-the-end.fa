@@ -1,0 +1,68 @@
+-- What an action has changed before a wait stays in the worker, even when another action leaves.
+type Step = Union { Idle, Running = Integer, Failed = Integer }
+
+-- Says when the action has changed the first values, and when it can go on.
+type Gate = Worker {
+	isReached: Boolean = false
+	isOpen: Boolean = false
+
+	function reach = (self): Boolean mutates self => {
+		self.isReached = true
+		self.isOpen
+	}
+	function wasReached = (self): Boolean => self.isReached
+	function open = (self) mutates self => { self.isOpen = true }
+}
+
+type Machine = Worker {
+	state step: Step = Step.Idle
+	state count: Integer = 0
+
+	async function run = (self, gate: Gate) mutates self => {
+		self.count = 100
+		self.step = Step.Running(1)
+		while not await gate.reach() { await Task.yield() }
+		self.count = 1
+		self.step = Step.Failed(3)
+	}
+	function touch = (self) mutates self => { self.count += 1 }
+}
+
+async function reached = (gate: Gate) => {
+	while not await gate.wasReached() { await Task.yield() }
+}
+
+let gate = Gate {}
+let machine = Machine {}
+watch { console.log("count", machine.count) }
+watch { console.log("step", machine.step) }
+let first = start machine.run(gate)
+let second = start machine.touch()
+await reached(gate)
+second.cancel()
+await Machine {}.touch()
+console.log("in the middle", machine.count)
+await gate.open()
+await first
+await machine.touch()
+console.log(machine.step)
+
+-- A cancelled action that has begun goes on, and shows its changes.
+let barrier = Gate {}
+let other = Machine {}
+let last = start other.run(barrier)
+await reached(barrier)
+last.cancel()
+console.log("cancelled", other.count)
+await barrier.open()
+await other.touch()
+console.log(other.count, other.step)
+-- prints: count 0
+-- prints: step Step.Idle
+-- prints: in the middle 0
+-- prints: count 1
+-- prints: step Step.Failed(3)
+-- prints: count 2
+-- prints: Step.Failed(3)
+-- prints: cancelled 0
+-- prints: 2 Step.Failed(3)

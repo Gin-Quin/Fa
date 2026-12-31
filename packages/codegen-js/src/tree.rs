@@ -300,7 +300,8 @@ pub enum Callee {
 	Start {
 		function: FunctionId,
 		destructor: Option<FunctionId>,
-		is_detached: bool,
+		/// `Start`, `Detach` or `Send`.
+		helper: tasks::Helper,
 	},
 	Task(tasks::Helper),
 	/// A read and a change have the source, then the steps from it to the part.

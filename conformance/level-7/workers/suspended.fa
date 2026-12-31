@@ -1,0 +1,25 @@
+-- An action keeps its turn while it waits, and the other workers go on.
+use { sleep } = std.time
+
+type Door = Worker {
+	name: String
+	steps: Array<String>
+
+	async function pass = (self, who: String, duration: Integer) mutates self => {
+		self.steps.push("{who} enters")
+		await sleep(duration)
+		self.steps.push("{who} leaves")
+	}
+
+	function history = (self): Array<String> => copy self.steps
+}
+
+let slow = Door { name = "slow", steps = [] }
+let quick = Door { name = "quick", steps = [] }
+let passing = [start slow.pass("a", 200), start slow.pass("b", 0)]
+await quick.pass("c", 0)
+console.log(await quick.history())
+await Task.all(passing)
+console.log(await slow.history())
+-- prints: ["c enters", "c leaves"]
+-- prints: ["a enters", "a leaves", "b enters", "b leaves"]

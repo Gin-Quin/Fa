@@ -1,0 +1,24 @@
+-- The others only read the public `state` fields that hold a simple value.
+type Point = { x: Integer, y: Integer }
+type Choice = Union { Nothing, One = Integer, Several = Array<Integer> }
+
+type Board = Worker {
+	state score: Integer = 0
+	state #secret: Integer = 1
+	state best: Point? = none
+	state names: Array<String> = []
+	state choice: Choice = Choice.Nothing
+	round: Integer = 0
+
+	function allNames = (self): Array<String> => copy self.names
+}
+
+let board = Board {}
+console.log(board.score)
+console.log(board.#secret)       -- error: E-OBJ-4
+console.log(board.round)         -- error: E-OBJ-5
+console.log(board.best)          -- error: CONC024
+console.log(board.names)         -- error: CONC024
+console.log(board.choice)        -- error: CONC024
+board.score = 3                  -- error: E-DECL-3
+board.score += 1                 -- error: E-DECL-3

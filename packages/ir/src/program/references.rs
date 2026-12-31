@@ -107,10 +107,14 @@ impl Block {
 }
 
 impl Function {
-	/// Whether its code starts a task that no handle holds.
+	/// Whether its code starts a task that can end after every handle: one that no handle holds, or
+	/// an action, which its worker always finishes.
 	pub fn detaches(&self) -> bool {
 		let mut statements = self.body.all_statements();
-		statements.any(|statement| matches!(statement, Statement::Start(_)))
+		statements.any(|statement| {
+			matches!(statement, Statement::Start(_))
+				|| statement.start().is_some_and(|start| start.is_action)
+		})
 	}
 
 	pub fn references(&self) -> impl Iterator<Item = Reference> {

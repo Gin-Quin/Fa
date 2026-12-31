@@ -1,0 +1,21 @@
+-- JavaScript has a single thread for the tasks: a call can't keep it until the end of an action.
+-- target: bun
+type Counter = Worker {
+	count: Integer
+
+	function add = (self): Integer mutates self => {
+		self.count += 1
+		self.count
+	}
+
+	function twice = (self): Integer mutates self => {
+		self.add()
+		self.add()
+	}
+}
+
+function count = (counter: Counter): Integer => counter.twice() -- error: CONC020
+
+let counter = Counter { count = 0 }
+counter.add()                                                   -- error: CONC020
+console.log(await counter.twice(), count(counter))

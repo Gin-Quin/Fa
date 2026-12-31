@@ -22,6 +22,12 @@ pub const NATIVE_ONLY: &str = "CONC010";
 pub const PARALLEL_ROUND: &str = "CONC022";
 /// Two rounds of a parallel loop would use the same place, and one of them changes it.
 pub const PARALLEL_CHANGE: &str = "CONC023";
+/// A value that can't go to a worker, or from it.
+pub const WORKER_BOUNDARY: &str = "CONC024";
+/// An action that uses a module value that can change.
+pub const WORKER_STATE: &str = "CONC025";
+/// Workers that can wait for each other without an end.
+pub const WORKER_CYCLE: &str = "CONC026";
 /// An async function where a call must not wait.
 pub const ASYNC_FUNCTION: &str = "FN063";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.

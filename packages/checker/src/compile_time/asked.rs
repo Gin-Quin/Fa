@@ -192,7 +192,7 @@ fn outside_effect(kind: &ExpressionKind) -> Option<&'static str> {
 			Builtin::ConsoleLog | Builtin::ConsoleError => "writes to the console",
 			_ => "waits for the clock or for a task",
 		}),
-		ExpressionKind::Start(_) => Some("starts a task"),
+		ExpressionKind::Start { .. } => Some("starts a task"),
 		ExpressionKind::Watch(_) => Some("starts a `watch` block"),
 		ExpressionKind::Arguments => Some("reads the arguments of the program"),
 		_ => None,

@@ -72,6 +72,7 @@ impl Validator<'_, '_> {
 				self.observer_call(method, &call.arguments);
 				Type::Void
 			}
+			Callee::Builtin(Builtin::WorkerRead) => self.worker_read(&call.arguments)?,
 			Callee::Builtin(method)
 				if !matches!(method, Builtin::ConsoleLog | Builtin::ConsoleError) =>
 			{
@@ -153,8 +154,9 @@ impl Validator<'_, '_> {
 	fn waits(&mut self, call: &Call) {
 		let is_async = self.is_async(call);
 		if call.blocks {
-			let builtin = matches!(call.callee, Callee::Builtin(b) if b != Builtin::Sleep);
-			if !is_async || builtin {
+			let is_other = matches!(call.callee, Callee::Builtin(builtin)
+				if !matches!(builtin, Builtin::Sleep | Builtin::TaskWait));
+			if !is_async || is_other {
 				self.report(Rule::ValidWait, "a blocking call needs a callee that waits");
 			}
 		} else if is_async && !self.function.is_async {
@@ -268,6 +270,20 @@ impl Validator<'_, '_> {
 		}
 	}
 
+	/// A worker, then the name of a field that it shows.
+	fn worker_read(&mut self, arguments: &[Operand]) -> Option<Type> {
+		let worker = self.operand(arguments.first()?)?;
+		if let (Type::Cell(cell), [_, Operand::Constant(Constant::String(name))]) =
+			(&worker, arguments)
+			&& let Some((_, field)) = cell.shown().find(|(_, field)| field.name == *name)
+		{
+			return Some(field.value_type.clone());
+		}
+		let message = "worker.read requires a worker and a field that it shows";
+		self.report(Rule::CallArguments, message);
+		None
+	}
+
 	/// An operation on an observer, which keeps the closure that it receives.
 	fn observer_call(&mut self, method: Builtin, arguments: &[Operand]) {
 		let closure = |result| {
@@ -362,6 +378,17 @@ impl Validator<'_, '_> {
 		);
 		if let Some(destructor) = start.destructor {
 			self.destructor(&function.result, destructor);
+		}
+		let is_given = |parameter: &Local| {
+			!parameter.is_followed
+				&& (parameter.ownership == Ownership::Owned || parameter.value_type.is_scalar())
+		};
+		let worker = parameters
+			.first()
+			.and_then(|first| first.value_type.worker());
+		if start.is_action && (worker.is_none() || !parameters.iter().all(is_given)) {
+			let message = "an action receives its worker, then values of its own";
+			self.report(Rule::CallArguments, message);
 		}
 		Some(Type::Task(Box::new(TaskType {
 			result: function.result.clone(),

@@ -1,0 +1,345 @@
+-- A Fields declaration gives its leaves consecutive bits. With no empty group, the
+-- ordered list of dotted leaf paths also describes the full shape of the declaration.
+use { Checker } = root.check
+use {
+	ArithmeticOperator
+	ExpressionKind
+	FieldsId
+	FlagOperator
+	IntegerType
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use { Interval } = root.intervals
+use objects = root.objects.core
+use { Body } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use { Value, Wants } = root.values
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	function fieldsType = (
+		checker: Checker
+		items: Array<NodeId>
+	): ValueType? mutates checker.state => {
+		mutable paths: Array<String> = []
+		if not declareFlags(checker, "", items, paths) { return none }
+		checker.state.types.addFlags(paths)
+	}
+
+	function expectedFlags = (checker: Checker, wants: Wants): ValueType? => {
+		let expected = wants.type() ?? return none
+		checker.state.types.members(expected).find((member) => member is ValueType.Fields)
+	}
+
+	-- Only paths qualified by a Fields type select a flag pattern. A tagged
+	-- member beside a set in a union keeps its ordinary type pattern.
+	function flagPattern = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		subject: ValueType
+	): ValueType? mutates checker.state => {
+		let expected = expectedFlags(checker, Wants.Type { valueType = subject }) ?? return none
+		let view = syntax.view(checker.tree, node)
+		let qualifier = when view is {
+			View.Object => if syntax.keySet(checker.tree, node) { return expected } else { none }
+			View.Access as { items } => items.get(0)
+			View.TypedObject as { typeName } => typeName
+			else => none
+		}
+		if qualifier is none { return none }
+		if objects.typeQualifier(checker, body, qualifier) is ValueType.Fields { expected } else {
+			none
+		}
+	}
+
+	-- Only a literal needs the type of the other operand. A computed operand
+	-- keeps its own type, in particular its optional alternatives.
+	function keySetWants = (
+		checker: Checker
+		node: NodeId
+		expected: Wants
+		fallback: Wants
+	): Wants => {
+		let flags = expectedFlags(checker, expected)
+		if flags is not none and syntax.view(checker.tree, node) is View.Object {
+			Wants.Type { valueType = flags }
+		} else {
+			fallback
+		}
+	}
+
+	function keySet = (
+		checker: Checker
+		id: FieldsId
+		items: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		let bits = givenFlags(checker, id, "", items) ?? return none
+		flagsValue(checker, id, bits, span)
+	}
+
+	function qualifiedFlags = (
+		checker: Checker
+		id: FieldsId
+		names: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		mutable path: Array<String> = []
+		for node in names {
+			let view = syntax.view(checker.tree, node)
+			if view is not View.Name {
+				checker.error(codes.invalidFlag, "Expected a flag name", checker.span(node))
+				return none
+			}
+			path.push(view.name.text)
+		}
+		let bits = flagMask(checker, id, path.join("."), false, span) ?? return none
+		flagsValue(checker, id, bits, span)
+	}
+
+	function flagsInteger = (
+		checker: Checker
+		value: Value
+		id: FieldsId
+		integer: IntegerType
+		span: SourceSpan
+	): Boolean mutates checker.state, value => {
+		let count = checker.state.types.flags(id).length
+		let range = Interval { minimum = 0, maximum = flagBit(count) - 1 }
+		if not Interval.of(integer).contains(range) {
+			let name = integer.name(checker.target)
+			checker.error(
+				codes.conversionTooNarrow
+				"A set of {count} flags may not fit in `{name}`. Choose an integer type that holds all {count} bits."
+				span
+			)
+			return false
+		}
+		let kind = ExpressionKind.ToInteger { operand = value.expression }
+		value.wrap(checker.state.code, kind, ValueType.Integer(integer), span)
+		value.interval = range
+		true
+	}
+
+	function flagArithmetic = (
+		checker: Checker
+		left: Value
+		right: Value
+		operator: ArithmeticOperator
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		let flagOperator = when operator is {
+			ArithmeticOperator.add => FlagOperator.union
+			ArithmeticOperator.subtract => FlagOperator.difference
+			else => {
+				checker.error(
+					codes.typeMismatch
+					"Use `+` to combine flags or `-` to remove them"
+					span
+				)
+				return none
+			}
+		}
+		flagOperation(checker, left, right, flagOperator, span)
+	}
+
+	-- A key set has no effects. Resolve its type from the other operand.
+	function keySetOperands = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		other: NodeId
+		wants: Wants
+	): { literal: Value, value: Value }? mutates checker.state, body => {
+		-- Without a Fields context the names read locals in a shorthand object.
+		-- They see the facts before any writes in the right operand.
+		let before = copy body.facts
+		let value = expressions.value(checker, body, other, wants) ?? return none
+		let expected = Wants.Type { valueType = value.valueType() }
+		let literalWants = keySetWants(checker, node, expected, wants)
+		let after = copy body.facts
+		body.facts = before
+		let literal = expressions.value(checker, body, node, literalWants)
+		body.facts = after
+		if literal is none { none } else { { literal, value } }
+	}
+
+	function flagMembership = (
+		checker: Checker
+		item: Value
+		set: Value
+		span: SourceSpan
+	): Value? mutates checker.state, item, set => {
+		if not expressions.present(checker, item, "is in")
+			or not expressions.present(checker, set, "is in") { return none }
+		flagOperation(checker, item, set, FlagOperator.subset, span)
+	}
+}
+
+function flagsValue = (
+	checker: Checker
+	id: FieldsId
+	bits: BigInt
+	span: SourceSpan
+): Value mutates checker.state.code => {
+	let kind = ExpressionKind.Flags { value = bits }
+	Value.new(checker.state.code, kind, ValueType.Fields { id }, span)
+}
+
+-- The value of the bit at this position, 1 for the first.
+function flagBit = (position: Integer where self >= 0): BigInt => 2n ** BigInt(position)
+
+-- Adds the dotted path of each leaf.
+function declareFlags = (
+	checker: Checker
+	prefix: String
+	items: Array<NodeId>
+	paths: Array<String>
+): Boolean mutates checker.state, paths => {
+	mutable names: Set<String> = []
+	for node in items {
+		let { name, members } = readFlag(checker, node, names) ?? return false
+		let path = "{prefix}{name}"
+		let span = checker.span(node)
+		if members is none {
+			if paths.length == 128 {
+				checker.error(
+					codes.tooManyFlags
+					"A Fields type can have at most 128 flags, including those in groups"
+					span
+				)
+				return false
+			}
+			paths.push(path)
+			continue
+		}
+		if members.length == 0 {
+			checker.error(
+				codes.invalidFlag
+				"A declared group must contain at least one flag"
+				span
+			)
+			return false
+		}
+		checker.nested(
+			span
+			1
+			(checker): Boolean? =>
+				if declareFlags(checker, "{path}.", members, paths) { true } else { none }
+		)
+			?? return false
+	}
+	true
+}
+
+-- The bits of the flags that a literal names.
+function givenFlags = (
+	checker: Checker
+	id: FieldsId
+	prefix: String
+	items: Array<NodeId>
+): BigInt? mutates checker.state => {
+	mutable names: Set<String> = []
+	mutable bits: BigInt = 0
+	for node in items {
+		let { name, members } = readFlag(checker, node, names) ?? return none
+		let path = "{prefix}{name}"
+		let span = checker.span(node)
+		let mask = flagMask(checker, id, path, members is not none, span) ?? return none
+		let given = if members is none { mask } else {
+			checker.nested(
+				span
+				1
+				(checker): BigInt? => givenFlags(checker, id, "{path}.", members)
+			)
+				?? return none
+		}
+		-- the names of a group are distinct, so no flag is given twice
+		bits += given
+	}
+	bits
+}
+
+-- The name of a flag or of a group, which occurs once in its group.
+function readFlag = (
+	checker: Checker
+	node: NodeId
+	names: Set<String>
+): { name: String, members: Array<NodeId>? }? mutates checker.state, names => {
+	let span = checker.span(node)
+	let flag = syntax.flag(checker.tree, node)
+	if flag is none {
+		checker.error(codes.invalidFlag, "Write a flag name or a group of flags", span)
+		return none
+	}
+	let name = flag.name.text
+	if not checker.publicKey(name, span) { return none }
+	if names.includes(name) {
+		checker.error(codes.invalidFlag, "The flag `{name}` occurs twice in this group", span)
+		return none
+	}
+	names.add(name)
+	{ name, members = flag.members }
+}
+
+-- A plain name includes every leaf below the path. Explicit braces require a group,
+-- even if the group is empty in this literal.
+function flagMask = (
+	checker: Checker
+	id: FieldsId
+	path: String
+	isGroup: Boolean
+	span: SourceSpan
+): BigInt? mutates checker.state => {
+	mutable bits: BigInt = 0
+	for leaf, position in checker.state.types.flags(id) {
+		if leaf.startsWith("{path}.") or (not isGroup and leaf == path) {
+			bits += flagBit(position)
+		}
+	}
+	if bits == 0 {
+		let what = if isGroup { "group" } else { "flag" }
+		checker.error(codes.unknownFlag, "This Fields type has no {what} `{path}`", span)
+		return none
+	}
+	bits
+}
+
+function flagOperation = (
+	checker: Checker
+	left: Value
+	right: Value
+	operator: FlagOperator
+	span: SourceSpan
+): Value? mutates checker.state => {
+	if left.valueType() != right.valueType() {
+		checker.error(
+			codes.typeMismatch
+			"Both operands must have the same flags in the same order and groups"
+			span
+		)
+		return none
+	}
+	let kind = ExpressionKind.FlagsOperation {
+		operator
+		left = left.expression
+		right = right.expression
+	}
+	let valueType: ValueType = if operator == FlagOperator.subset {
+		ValueType.Boolean
+	} else {
+		left.valueType()
+	}
+	Value.new(
+		checker.state.code
+		kind
+		valueType
+		span
+		effects = left.effects.followedBy(right.effects)
+	)
+}

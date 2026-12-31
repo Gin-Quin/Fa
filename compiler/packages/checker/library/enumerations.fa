@@ -1,0 +1,282 @@
+-- An enumeration declaration gives its members a type of their own. Each member is an
+-- integer constant of that type, including in the facts and in a pattern.
+use { Checker } = root.check
+use {
+	EnumerationId
+	ExpressionId
+	ExpressionKind
+	IntegerType
+	Member
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use { Facts } = root.facts
+use identity = root.identity
+use { Interval } = root.intervals
+use parsing = root.parsing
+use syntax = root.syntax
+use { View } = root.syntax
+use values = root.values
+use { Value, Wants } = root.values
+use { IntegerLiteral, Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- Refuses a second member with this name.
+	function memberName = (
+		checker: Checker
+		name: Name
+		member: Name
+		span: SourceSpan
+		names: Set<String>
+	): Boolean mutates checker.state, names => {
+		if not names.includes(member.text) {
+			names.add(member.text)
+			return true
+		}
+		checker.error(
+			codes.declaredTwice
+			"The member `{member.text}` is declared twice in `{name.text}`"
+			span
+		)
+		false
+	}
+
+	-- `Enum { … }` anywhere but in a `type` declaration: an enumeration needs a name.
+	function anonymousEnumeration = (checker: Checker, span: SourceSpan) mutates checker.state => {
+		checker.error(
+			codes.typeMismatch
+			"An enumeration needs a type declaration: write `type Color = Enum {{ red, green }}`"
+			span
+		)
+	}
+
+	-- `type Name = Enum { … }`: a new type, whose members have distinct names and distinct
+	-- values, their positions or the integers written on every member.
+	function enumeration = (
+		checker: Checker
+		name: Name
+		items: Array<NodeId>
+	): ValueType? mutates checker.state => {
+		mutable members: Array<Member> = []
+		mutable names: Set<String> = []
+		mutable values: Set<BigInt> = []
+		mutable isPinned: Boolean? = none
+		for node in items {
+			let view = syntax.view(checker.tree, node)
+			if view is View.Function {
+				if not memberName(checker, name, view.name, view.name.span(), names) { return none }
+				continue
+			}
+			let span = checker.span(node)
+			let { member, literal } = writtenMember(checker, node) ?? return none
+			if not memberName(checker, name, member, span, names)
+				or not checker.publicKey(member.text, span) { return none }
+			if isPinned is not none and isPinned != (literal is not none) {
+				checker.error(
+					codes.partlyPinned
+					"Give every member a value or leave them all implicit"
+					span
+				)
+				return none
+			}
+			isPinned = literal is not none
+			let value = if literal is none { BigInt(members.length) } else {
+				expressions.integerLiteral(checker, literal, span) ?? return none
+			}
+			if values.includes(value) {
+				checker.error(
+					codes.duplicateMemberValue
+					"Another member already has the value {value}"
+					span
+				)
+				return none
+			}
+			values.add(value)
+			members.push({ name = member.text, value })
+		}
+		if members.length == 0 {
+			checker.error(
+				codes.typeMismatch
+				"An enumeration needs at least one member"
+				name.span()
+			)
+			return none
+		}
+		let declaration = identity.typeDeclaration(checker)
+		checker.state.types.addEnumeration({ declaration, name = name.text, members })
+	}
+
+	-- `.red`: the member of the enumeration expected here.
+	function implicitMember = (
+		checker: Checker
+		name: Name
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state => {
+		let expected = wants.type()
+		let id = if expected is none { none } else { checker.state.types.enumerationId(expected) }
+		if id is not none {
+			let whole = checker.state.types.wholeEnumeration(id)
+			return enumerationMember(checker, whole, name, span)
+		}
+		checker.error(
+			codes.invalidMember
+			"`.{name.text}` needs an expected enumeration: write the type before the dot"
+			span
+		)
+		none
+	}
+
+	-- A declared member takes precedence in a property read. Only a
+	-- qualified read can ask for the list of members.
+	function enumerationProperty = (
+		checker: Checker
+		id: EnumerationId
+		name: Name
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		let text = name.text
+		let members = checker.state.types.enumerationMembers(id)
+		if not members.some((member) => member.name == text) {
+			if text == "members" { return enumerationMembers(checker, id, span) }
+			if text == "parse" {
+				return parsing.parseReference(checker, ValueType.Enumeration(id), span)
+			}
+		}
+		enumerationMember(checker, id, name, span)
+	}
+
+	function enumerationMembers = (
+		checker: Checker
+		id: EnumerationId
+		span: SourceSpan
+	): Value mutates checker.state => {
+		let item = ValueType.Enumeration(id)
+		mutable items: Array<ExpressionId> = []
+		for member in checker.state.types.enumerationMembers(id) {
+			items.push(Value.integer(checker.state.code, member.value, item, span).expression)
+		}
+		let length = Interval.exact(BigInt(items.length))
+		let valueType = checker.state.types.array(item)
+		Value.new(checker.state.code, ExpressionKind.Array { items }, valueType, span, length)
+	}
+
+	-- A name's declaration position indexes the corresponding member,
+	-- even when pinned values are sparse or written out of order.
+	function enumerationPosition = (
+		checker: Checker
+		id: EnumerationId
+		input: Value
+		span: SourceSpan
+	): ExpressionKind mutates checker.state => {
+		mutable items: Array<ExpressionId> = []
+		for member in checker.state.types.enumerationMembers(id) {
+			let kind = ExpressionKind.String { value = member.name }
+			items.push(checker.state.code.add(kind, ValueType.String, span))
+		}
+		let names = checker.state.types.array(ValueType.String)
+		let array = checker.state.code.add(ExpressionKind.Array { items }, names, span)
+		ExpressionKind.FindInArray { array, item = input.expression }
+	}
+
+	-- `Color.red`: the member as an integer constant of the type of its enumeration.
+	function enumerationMember = (
+		checker: Checker
+		id: EnumerationId
+		name: Name
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		let text = name.text
+		let members = checker.state.types.enumerationMembers(id)
+		let member = members.find((member) => member.name == text)
+		if member is not none {
+			let exact = checker.state.types.enumerationSubset(id, [member.value])
+			let valueType = ValueType.Enumeration(exact)
+			return Value.integer(checker.state.code, member.value, valueType, span)
+		}
+		let owner = checker.state.types.enumerationName(id)
+		let names = members.map((member) => member.name).join(", ")
+		checker.error(
+			codes.invalidMember
+			"`{owner}` has no member `{text}`: choose one of {names}"
+			span
+		)
+		none
+	}
+
+	-- `Integer(status)`: the value of the member, which must fit the integer type.
+	-- A sparse enumeration can have gaps even at the ends of a narrowed interval.
+	function enumerationInteger = (
+		checker: Checker
+		facts: Facts
+		value: Value
+		id: EnumerationId
+		integer: IntegerType
+		span: SourceSpan
+	): Boolean mutates checker.state, value => {
+		let range = Interval.of(integer)
+		mutable interval = value.side().interval
+		if not range.contains(interval) {
+			interval = memberInterval(checker, facts, value, id) ?? range
+			if not range.contains(interval) {
+				let name = checker.state.types.enumerationName(id)
+				checker.error(
+					codes.conversionTooNarrow
+					"A member of `{name}` may not fit in `{integer.name(checker.target)}`: convert to a wider type like `Integer`"
+					span
+				)
+				return false
+			}
+		}
+		let kind = ExpressionKind.ToInteger { operand = value.expression }
+		let valueType = ValueType.Integer(integer)
+		value .= {
+			expression = checker.state.code.add(kind, valueType, span)
+			type = valueType
+			written = span
+			interval
+		}
+		true
+	}
+}
+
+function writtenMember = (
+	checker: Checker
+	node: NodeId
+): { member: Name, literal: IntegerLiteral? }? mutates checker.state => {
+	let named = syntax.namedArgument(checker.tree, node)
+	if named is none {
+		let view = syntax.view(checker.tree, node)
+		if view is View.Name { return { member = view.name, literal = none } }
+	} else {
+		let literal = named.value
+		if literal is not none and not literal.isNegative {
+			return { member = named.name, literal }
+		}
+	}
+	checker.error(
+		codes.invalidMemberValue
+		"Write a member name alone or give it a non-negative integer literal"
+		checker.span(node)
+	)
+	none
+}
+
+-- The smallest interval that holds the members that the value can be.
+function memberInterval = (
+	checker: Checker
+	facts: Facts
+	value: Value
+	id: EnumerationId
+): Interval? => {
+	let side = value.side()
+	mutable hull: Interval? = none
+	for member in checker.state.types.enumerationMembers(id) {
+		if not values.mayEqual(side, facts, member.value) { continue }
+		let exact = Interval.exact(member.value)
+		hull = hull?.hull(exact) ?? exact
+	}
+	hull
+}

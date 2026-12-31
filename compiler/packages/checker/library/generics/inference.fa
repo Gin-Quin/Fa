@@ -472,7 +472,7 @@ function inferCallbacks = (
 	deferred: Array<Pattern>
 	needsValue: Boolean
 ): Boolean mutates checker.state, inference => {
-	mutable pending = deferred.filter(({ pattern }) => canInfer(checker, inference, pattern))
+	mutable pending = deferred.filter((waiting) => canInfer(checker, inference, waiting.pattern))
 	while pending.length > 0 {
 		mutable next: Array<Pattern> = []
 		for { pattern, expression } in pending {

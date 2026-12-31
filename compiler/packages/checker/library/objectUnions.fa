@@ -1,14 +1,380 @@
--- The fields that every alternative of a union of objects has, and the literal field that tells
--- the alternatives apart.
-use { SharedField, UnionId } = root.checked.core
-use { Side } = root.facts
+-- Anonymous alternatives are selected by the checker, while fields still
+-- have literal types. The engines only see the selected alternative.
+use { Checker } = root.check
+use {
+	ExpressionKind
+	Field
+	FieldChoice
+	fieldNamed
+	Kind
+	LocalId
+	ObjectId
+	SharedField
+	Types
+	UnionId
+	UnionSource
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use errors = root.errors
+use expressions = root.expressions
+use { Condition, Side } = root.facts
+use { Interval } = root.intervals
+use namedUnions = root.namedUnions
+use objects = root.objects.core
+use recordStores = root.recordStores
+use { Body } = root.scopes
+use syntax = root.syntax
+use { Member, View } = root.syntax
+use { Value, Wants } = root.values
+use whens = root.whenExpressions
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { Discriminant, hasOneType, literalType, selectAlternative } = objectUnions
 
 export namespace = {
+	function literalType = (item: ValueType): Boolean => when item is {
+		ValueType.Integer as integer => integer.minimum == integer.maximum
+		ValueType.Literal | ValueType.FloatLiteral | ValueType.BooleanLiteral => true
+		else => false
+	}
+
+	function objectAlternatives = (types: Types, valueType: ValueType): Array<ObjectId> => {
+		if valueType is not ValueType.Union { return [] }
+		mutable objects: Array<ObjectId> = []
+		for item in types.alternatives(valueType) {
+			if item is ValueType.Object and not types.isTuple(item.id) { objects.push(item.id) }
+		}
+		objects
+	}
+
+	function hasObjectChoice = (types: Types, valueType: ValueType): Boolean =>
+		objectAlternatives(types, valueType).length > 1
+
+	-- Distinct written behavior survives a join even with identical fields.
+	-- A structural conversion to a single destination still uses accepts.
+	function distinctOrigins = (types: Types, first: ObjectId, second: ObjectId): Boolean => {
+		if first == second
+			or types.objectOwner(first) is none
+			or types.objectOwner(second) is none { return false }
+		use fields = types.fields(first)
+		use others = types.fields(second)
+		fields.length == others.length
+			and fields.every((field) => {
+				let position = fieldNamed(others, field.name)
+				position is not none and at(others, position).valueType == field.valueType
+			})
+	}
+
+	function distinguishObjects = (types: Types, first: ObjectId, second: ObjectId): Boolean => {
+		if distinctOrigins(types, first, second) { return true }
+		if first != second
+			and (types.isElement(ValueType.Object { id = first })
+				or types.isElement(ValueType.Object { id = second })) { return true }
+		use fields = types.fields(first)
+		use others = types.fields(second)
+		if requiresOther(fields, others) and requiresOther(others, fields) { return true }
+		fields.some((field) => {
+			let position = fieldNamed(others, field.name)
+			position is not none
+				and separatesLiterals(types, field.valueType, at(others, position).valueType)
+		})
+	}
+
+	-- Choose the context for an unqualified literal before checking its fields.
+	-- Looking only at names and literal text keeps evaluation in source order.
+	function expectedObject = (
+		checker: Checker
+		wants: Wants
+		members: Array<NodeId>
+	): ObjectId? => {
+		let expected = wants.type() ?? return none
+		use types = checker.state.types
+		if not hasObjectChoice(types, expected) {
+			let wanted = expressions.wanted(checker, wants, Kind.Object).type() ?? return none
+			return if wanted is ValueType.Object and not types.isTuple(wanted.id) {
+				wanted.id
+			} else {
+				none
+			}
+		}
+		mutable only: ObjectId? = none
+		for id in objectAlternatives(types, expected) {
+			if not members.every((member) => mayGive(checker, types.fields(id), member)) {
+				continue
+			}
+			if only is not none { return none }
+			only = id
+		}
+		only
+	}
+
+	-- A structural conversion into a union must choose exactly one record.
+	function checkObjectChoice = (
+		checker: Checker
+		expected: ValueType
+		given: ValueType
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		use types = checker.state.types
+		if not hasObjectChoice(types, expected) { return true }
+		let alternatives = types.members(expected)
+		let isAmbiguous = types
+			.members(given)
+			.some(
+				(source) =>
+					source is not ValueType.Never
+						and not alternatives.includes(source)
+						and objectAlternatives(types, expected)
+							.filter((id) => types.accepts(ValueType.Object { id }, source))
+							.length > 1
+			)
+		if isAmbiguous {
+			checker.error(
+				codes.ambiguousObject
+				"This value fits several object alternatives. Bind it to the intended member type first"
+				span
+			)
+		}
+		not isAmbiguous
+	}
+
+	-- Keep the selected destination through a return, an argument or a nested
+	-- literal even when two alternatives erase to the same record layout.
+	function objectAlternative = (
+		checker: Checker
+		value: Value
+		expected: ValueType
+	) mutates checker.state.code, value => {
+		let given = value.valueType()
+		if expected is not ValueType.Union
+			or given is not ValueType.Object
+			or not hasObjectChoice(checker.state.types, expected) { return }
+		let selected = checker.state.types.alternativeFor(expected, given)
+		if selected is not ValueType.Object or checker.state.types.isTuple(selected.id) { return }
+		let position = expressions.position(checker, expected, selected)
+		let kind = ExpressionKind.ObjectAlternative {
+			object = selected.id
+			value = value.expression
+		}
+		value.wrap(checker.state.code, kind, expected, value.span())
+		value.interval = Interval.exact(position)
+	}
+
+	-- Whether each alternative gives the same type to the field.
+	function hasOneType = (types: Types, field: SharedField): Boolean => {
+		let first = choiceType(types, at(field.choices, 0))
+		field.choices.every((choice) => choiceType(types, choice) == first)
+	}
+
 	-- The tag at the time of the read. Updates to the source change the place,
 	-- while a saved discriminator continues to describe the previous value.
 	type Discriminant = {
 		field: SharedField
 		union: UnionId
 		side: Side
+
+		-- A literal discriminant describes its owner's position. If the
+		-- alternative accepts several literals, the test can still fail there.
+		function holds = (self, checker: Checker, literal: ValueType): Condition? => {
+			mutable tests: Array<Condition> = []
+			for choice in self.field.choices {
+				let valueType = choiceType(checker.state.types, choice)
+				if not checker.state.types.accepts(valueType, literal) { continue }
+				let position = expressions.position(checker, self.union, choice.member)
+				let member = self.side.atPosition(position)
+				if literal == valueType {
+					tests.push(member)
+					continue
+				}
+				let anyBoolean = Side.within(Interval { minimum = 0, maximum = 1 })
+				tests.push(Condition.And { left = member, right = Condition.holds(anyBoolean) })
+			}
+			if tests.length == 0 { none } else { Condition.any(tests) }
+		}
+	}
+
+	function sharedField = (checker: Checker, valueType: ValueType, name: String): SharedField? => {
+		if valueType is not ValueType.Union { return none }
+		use types = checker.state.types
+		mutable choices: Array<FieldChoice> = []
+		for member in types.alternatives(valueType) {
+			-- Each component computes its properties by its own functions.
+			if types.isElement(member) { return none }
+			let object = if member is ValueType.Object and not types.isTuple(member.id) {
+				member.id
+			} else if member is ValueType.Tagged {
+				types.objectPayload(member.id) ?? return none
+			} else {
+				return none
+			}
+			let field = fieldNamed(types.fields(object), name) ?? return none
+			choices.push({ member, object, field })
+		}
+		{ name, choices }
+	}
+
+	function narrowBeforeWrite = (checker: Checker, span: SourceSpan) mutates checker.state => {
+		checker.error(
+			codes.needsNarrowing
+			"This field has different types across the alternatives. Narrow the object before writing it"
+			span
+		)
+	}
+
+	function readSharedField = (
+		checker: Checker
+		body: Body
+		object: Value
+		field: SharedField
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let union = object.valueType()
+		if union is not ValueType.Union { return none }
+		let fieldTypes = field.choices.map((choice) => choiceType(checker.state.types, choice))
+		let result = checker.union(fieldTypes, UnionSource.join, span) ?? return none
+		let discriminant = discriminantOf(checker, object, union, field, fieldTypes, result)
+		let isBoolean = result is ValueType.Boolean
+			and fieldTypes.every((valueType) => valueType is ValueType.BooleanLiteral)
+		mutable value = if isReadInPlace(checker, field, result) {
+			Value.new(
+				checker.state.code
+				ExpressionKind.SharedField { object = object.expression, field = copy field }
+				result
+				span
+				effects = object.effects
+			)
+		} else {
+			readChoices(checker, body, object, field, result, span) ?? return none
+		}
+		if isBoolean and discriminant is not none {
+			value.meaning = discriminant.holds(checker, ValueType.BooleanLiteral { value = true })
+		}
+		value.discriminant = discriminant
+		value
+	}
+
+	-- A shared member or rest pattern can produce a different value in
+	-- each alternative. Convert the selected value to the joined type.
+	function selectAlternative = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		choices: Array<{ member: ValueType, value: Value }>
+		result: ValueType
+		span: SourceSpan
+	): Value? mutates checker.state, body =>
+		checker.nested(span, choices.length, (checker): Value? => {
+			mutable selected: Value? = none
+			for { member, value as given } in choices.reverse() {
+				mutable value = copy given
+				if not recordStores.recordStore(checker, body, value, result) { return none }
+				if selected is none {
+					selected = value
+					continue
+				}
+				let test = whens.alternativeTest(checker, body, local, member, span) ?? return none
+				selected = errors.choice(checker, test, value, selected, result, span)
+			}
+			selected
+		})
+}
+
+-- Whether a value with these fields always gives one that the others lack.
+function requiresOther = (fields: Array<Field>, others: Array<Field>): Boolean =>
+	fields.some(
+		(field) => not field.valueType.mayBeNone() and fieldNamed(others, field.name) is none
+	)
+
+-- Whether two fields hold only literals, and none in common.
+function separatesLiterals = (types: Types, first: ValueType, second: ValueType): Boolean => {
+	let members = types.members(first)
+	members.every(literalType)
+		and types.members(second).every(literalType)
+		and members.every((item) => not types.accepts(second, item))
+}
+
+-- Whether an object with these fields may receive the written member.
+function mayGive = (checker: Checker, fields: Array<Field>, node: NodeId): Boolean => {
+	let member = syntax.member(checker.tree, node)
+	if member is not Member.Field { return true }
+	let position = fieldNamed(fields, member.name.text) ?? return false
+	let written = member.value ?? return true
+	let items = checker.state.types.members(at(fields, position).valueType)
+	when syntax.view(checker.tree, written) is {
+		View.String as { value } => items.some(
+			(item) => when item is {
+				ValueType.Literal as { id } => checker.state.types.literal(id) == value
+				ValueType.String => true
+				else => false
+			}
+		)
+		View.Boolean as { value } =>
+			items.includes(ValueType.Boolean) or items.includes(ValueType.BooleanLiteral { value })
+		View.Float as { value } =>
+			not items.every(literalType) or items.includes(ValueType.floatLiteral(value))
+		View.Integer as { value } => {
+			let number = value.value()
+			not items.every(literalType)
+				or items.some((item) => item is ValueType.Integer and item.minimum == number)
+		}
+		else => true
 	}
 }
+
+function choiceType = (types: Types, choice: FieldChoice): ValueType =>
+	at(types.fields(choice.object), choice.field).valueType
+
+-- The tag that the field gives, when it holds only literals.
+function discriminantOf = (
+	checker: Checker
+	object: Value
+	union: UnionId
+	field: SharedField
+	fieldTypes: Array<ValueType>
+	result: ValueType
+): Discriminant? => {
+	let source = object.tested(union)
+	if source.side.origin is none { return none }
+	let tells = if result is ValueType.Boolean {
+		fieldTypes.every((valueType) => valueType is ValueType.BooleanLiteral)
+	} else {
+		result is ValueType.Union and checker.state.types.members(result).every(literalType)
+	}
+	if not tells { return none }
+	{ field = copy field, union = source.union, side = source.side }
+}
+
+-- Whether one read gives the field of every alternative, in the storage of the result.
+function isReadInPlace = (checker: Checker, field: SharedField, result: ValueType): Boolean => {
+	use types = checker.state.types
+	let untagged = field.choices.filter((choice) => choice.member is ValueType.Object)
+	if untagged.length == 1 { return false }
+	hasOneType(types, field)
+		or types.members(result).every((item) => item is ValueType.Literal)
+		or types.onlyFloatLiterals(result)
+		or result is ValueType.Boolean
+}
+
+-- Different field types require a store into the join on each path.
+-- Evaluate the receiver once, even when it came from a call.
+function readChoices = (
+	checker: Checker
+	body: Body
+	object: Value
+	field: SharedField
+	result: ValueType
+	span: SourceSpan
+): Value? mutates checker.state, body =>
+	whens.held(checker, body, object, span, (checker, body, local): Value? => {
+		mutable choices: Array<{ member: ValueType, value: Value }> = []
+		for choice in field.choices {
+			let { member, object, field } = choice
+			let kind = ExpressionKind.Local { local }
+			mutable data = Value.new(checker.state.code, kind, member, span)
+			namedUnions.objectData(checker, data)
+			choices.push({ member, value = objects.fieldAt(checker, data, object, field, span) })
+		}
+		selectAlternative(checker, body, local, choices, result, span)
+	})

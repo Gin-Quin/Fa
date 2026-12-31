@@ -1,0 +1,404 @@
+-- Each member is a nominal alternative. Its only field, when present, is its data.
+use { Checker } = root.check
+use {
+	Category
+	Code
+	DeclaredMember
+	ExpressionId
+	ExpressionKind
+	IntegerType
+	LocalId
+	ObjectId
+	Payload
+	Tagged
+	TaggedId
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use enumerations = root.enumerations
+use errors = root.errors
+use { ErrorMember } = root.errors
+use expressions = root.expressions
+use functionValues = root.functions.values
+use identity = root.identity
+use objects = root.objects.core
+use { Body, ReturnRule } = root.scopes
+use syntax = root.syntax
+use { Pattern, View } = root.syntax
+use { Value, Wants } = root.values
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { memberLiteral } = namedUnions
+
+export namespace = {
+	function anonymousUnion = (checker: Checker, span: SourceSpan) mutates checker.state => {
+		checker.error(
+			codes.typeMismatch
+			"A named union needs a type declaration: write `type Shape = Union {{ Circle, Point }}`"
+			span
+		)
+	}
+
+	function namedUnion = (
+		checker: Checker
+		name: Name
+		items: Array<NodeId>
+		areErrors: Boolean
+	): ValueType? mutates checker.state => {
+		let isLate = areErrors and checker.state.errorTypes.all is not none
+		if areErrors and checker.state.holder is not none {
+			checker.state.errorTypes.isSpecialized = true
+		}
+		mutable shape: Array<ErrorMember> = []
+		mutable names: Set<String> = []
+		mutable members: Array<DeclaredMember> = []
+		for node in items {
+			let view = syntax.view(checker.tree, node)
+			if view is View.Function {
+				if not enumerations.memberName(checker, name, view.name, view.name.span(), names) {
+					return none
+				}
+				continue
+			}
+			let written = writtenMember(checker, node) ?? return none
+			let member = written.name
+			let span = checker.span(node)
+			if not enumerations.memberName(checker, name, member, span, names)
+				or not checker.publicKey(member.text, span) { return none }
+			let definition = written.definition
+			mutable payload: Payload? = none
+			if definition is not none {
+				payload = readPayload(checker, member, definition, members) ?? return none
+			}
+			if areErrors and payload is not none {
+				checkPayloadOwner(checker, member, definition ?? node, payload)
+			}
+			if isLate {
+				shape.push({
+					name = member
+					literal = if payload is Payload.Literal { definition } else { none }
+					lacksEquality = payload is not none
+						and functionValues.lacksEquality(checker, payload.data())
+				})
+			}
+			members.push({ name = member.text, payload })
+		}
+		if members.length == 0 {
+			checker.error(
+				codes.typeMismatch
+				"A named union needs at least one member"
+				name.span()
+			)
+			return none
+		}
+		if isLate { return errors.lateError(checker, name, members, shape) }
+		let declaration = identity.typeDeclaration(checker)
+		checker.state.types.addNamedUnion(name.text, declaration, members, areErrors)
+	}
+
+	-- Check a literal with the ordinary rules for this target. Its data keeps
+	-- the exact type for a branch that binds it.
+	function memberLiteral = (
+		checker: Checker
+		node: NodeId
+	): ExpressionId? mutates checker.state => {
+		mutable body = Body.new(ReturnRule.FieldDefault)
+		let literal = expressions.value(checker, body, node, Wants.Value) ?? return none
+		use expression = checker.state.code.expression(literal.expression)
+		let given = expression.valueType
+		let exact: ValueType = when expression.kind is {
+			ExpressionKind.String as { value } => checker.state.types.addLiteral(value)
+			ExpressionKind.Boolean as { value } => ValueType.BooleanLiteral { value }
+			ExpressionKind.Float as { value } => if given is ValueType.Float {
+				ValueType.floatLiteral(value)
+			} else {
+				given
+			}
+			ExpressionKind.Integer as { value } => ValueType.Integer(IntegerType {
+				...expressions.integer(checker)
+				minimum = value
+				maximum = value
+			})
+			else => given
+		}
+		mutable use stored = checker.state.code.expression(literal.expression)
+		stored.valueType = exact
+		literal.expression
+	}
+
+	-- Keep an ordinary alternative when it accepts the literal. Otherwise
+	-- only a unique matching member can supply a tag.
+	function taggedLiteral = (
+		checker: Checker
+		value: Value
+		expected: ValueType
+	) mutates checker.state.code, value => {
+		mutable only: TaggedId? = none
+		for item in checker.state.types.members(expected) {
+			if item is not ValueType.Tagged { continue }
+			let literal = checker.state.types.tagged(item.id).literal()
+			if literal is none or not sameLiteral(checker.state.code, literal, value.expression) {
+				continue
+			}
+			if only is not none { return }
+			only = item.id
+		}
+		if only is none or checker.state.types.accepts(expected, value.valueType()) { return }
+		let tagged = tag(checker.state.code, only, value, value.span())
+		value.become(tagged)
+	}
+
+	function unionMember = (
+		checker: Checker
+		union: ValueType
+		node: NodeId
+		span: SourceSpan
+	): TaggedId? mutates checker.state => {
+		let owner = checker.state.types.unionOwner(union)
+		let isNamed = owner is not none
+			and checker.state.types.unionName(checker.state.types.members(owner)) is not none
+		let view = syntax.view(checker.tree, node)
+		if not isNamed or view is not View.Name {
+			let name = checker.typeName(union)
+			checker.error(
+				codes.invalidMember
+				"`{name}` has no member types. Use the name of an enumeration, a named union or an error type"
+				span
+			)
+			return none
+		}
+		let text = view.name.text
+		let found = findMember(checker, union, text)
+		if found is none {
+			let name = checker.typeName(union)
+			checker.error(codes.invalidMember, "`{name}` has no member `{text}`", span)
+		}
+		found
+	}
+
+	function findMember = (checker: Checker, union: ValueType, name: String): TaggedId? => {
+		for item in checker.state.types.members(union) {
+			if item is ValueType.Tagged and checker.state.types.tagged(item.id).name == name {
+				return item.id
+			}
+		}
+		none
+	}
+
+	-- Construction always names the member, even when it is the only alternative.
+	function constructorType = (
+		checker: Checker
+		node: NodeId
+	): ValueType? mutates checker.state => {
+		let valueType = checker.writtenType(node, false) ?? return none
+		if valueType is ValueType.Tagged
+			and checker.state.types.tagged(valueType.id).unionName != ""
+			and syntax.view(checker.tree, node) is not View.Access {
+			wrongForm(checker, valueType.id, checker.span(node))
+			return none
+		}
+		valueType
+	}
+
+	function memberObject = (
+		checker: Checker
+		id: TaggedId
+		span: SourceSpan
+	): ObjectId? mutates checker.state => {
+		let object = checker.state.types.objectPayload(id)
+		if object is none { wrongForm(checker, id, span) }
+		object
+	}
+
+	function memberArgument = (
+		checker: Checker
+		id: TaggedId
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		let payload = checker.state.types.tagged(id).payload
+		if payload is Payload.Typed { return payload.valueType }
+		wrongForm(checker, id, span)
+		none
+	}
+
+	function boundMember = (
+		checker: Checker
+		local: LocalId
+		id: TaggedId
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		use member = checker.state.types.tagged(id)
+		let tag = member.tag()
+		let data = member.data()
+		if data is none {
+			checker.error(
+				codes.typeMismatch
+				"`{tag}` has no data to bind: remove `as` and the name"
+				span
+			)
+			return none
+		}
+		let kind = ExpressionKind.Local { local }
+		let value = Value.new(checker.state.code, kind, ValueType.Tagged { id }, span)
+		if checker.state.types.objectPayload(id) is not none { return value }
+		objects.selectField(checker, value, 0, data, span)
+	}
+
+	function bareMember = (
+		checker: Checker
+		id: TaggedId
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		let payload = checker.state.types.tagged(id).payload
+		when payload is {
+			none => tag(checker.state.code, id, none, span)
+			Payload.Literal as { value, valueType } => {
+				let kind = checker.state.code.expression(value).kind
+				let data = Value.new(checker.state.code, kind, valueType, span)
+				tag(checker.state.code, id, data, span)
+			}
+			Payload.Typed | Payload.Record => {
+				wrongForm(checker, id, span)
+				none
+			}
+		}
+	}
+
+	-- A member used as an object selects its data before the ordinary object operation.
+	function objectData = (checker: Checker, value: Value) mutates checker.state.code, value => {
+		let valueType = value.valueType()
+		if valueType is not ValueType.Tagged { return }
+		let object = checker.state.types.objectPayload(valueType.id) ?? return
+		let data = ValueType.Object { id = object }
+		value.become(objects.selectField(checker, value, 0, data, value.span()))
+	}
+
+	function tag = (code: Code, id: TaggedId, data: Value?, span: SourceSpan): Value mutates code =>
+		Value.new(
+			code
+			ExpressionKind.Tag { tag = id, data = data?.expression }
+			ValueType.Tagged { id }
+			span
+			effects = data?.effects ?? {}
+		)
+}
+
+-- The name of a written member, with the node of its data.
+function writtenMember = (
+	checker: Checker
+	node: NodeId
+): { name: Name, definition: NodeId? }? mutates checker.state => {
+	let view = syntax.view(checker.tree, node)
+	if view is View.Name { return { name = view.name, definition = none } }
+	if view is View.Assignment and view.operator is none {
+		let target = syntax.view(checker.tree, view.target)
+		if target is View.Name { return { name = target.name, definition = view.value } }
+	}
+	checker.error(
+		codes.typeMismatch
+		"Write a union member as a name or give its payload with `=`, as in `Found = String`"
+		checker.span(node)
+	)
+	none
+}
+
+function readPayload = (
+	checker: Checker
+	member: Name
+	definition: NodeId
+	members: Array<DeclaredMember>
+): Payload? mutates checker.state => {
+	let written = syntax.ungrouped(checker.tree, definition)
+	if syntax.pattern(checker.tree, written) is Pattern.Literal | Pattern.None {
+		return literalPayload(checker, member, definition, members)
+	}
+	let view = syntax.view(checker.tree, written)
+	if view is View.Object {
+		let id = checker.nested(
+			checker.span(definition)
+			1
+			(checker): ObjectId? => objects.payloadType(checker, view.items)
+		)
+			?? return none
+		return Payload.Record { id }
+	}
+	Payload.Typed { valueType = checker.writtenType(definition, false) ?? return none }
+}
+
+function literalPayload = (
+	checker: Checker
+	member: Name
+	definition: NodeId
+	members: Array<DeclaredMember>
+): Payload? mutates checker.state => {
+	let value = memberLiteral(checker, definition) ?? return none
+	use code = checker.state.code
+	let same = members.find((other) => {
+		let payload = other.payload
+		payload is Payload.Literal and sameLiteral(code, payload.value, value)
+	})
+	if same is not none {
+		checker.error(
+			codes.duplicateLiteral
+			"Members `{same.name}` and `{member.text}` accept the same literal: choose a different value"
+			member.span()
+		)
+		return none
+	}
+	Payload.Literal { value, valueType = checker.state.code.expression(value).valueType }
+}
+
+function checkPayloadOwner = (
+	checker: Checker
+	member: Name
+	definition: NodeId
+	payload: Payload
+) mutates checker.state => {
+	if checker.state.types.ownership(payload.data()) != Category.unique { return }
+	checker.error(
+		codes.uniqueError
+		"The payload of `{member.text}` owns a unique value. Store a description of the resource in the error"
+		checker.span(definition)
+	)
+}
+
+function wrongForm = (checker: Checker, id: TaggedId, span: SourceSpan) mutates checker.state => {
+	use member = checker.state.types.tagged(id)
+	let tag = member.tag()
+	when member.payload is {
+		Payload.Record =>
+			checker.error(
+				codes.needsBraces
+				"Give the fields in braces: write `{tag} {{ … }}`"
+				span
+			)
+		Payload.Typed as { valueType } => {
+			let data = expressions.describe(checker, valueType)
+			checker.error(codes.needsArgument, "Give {data} in parentheses: write `{tag}(…)`", span)
+		}
+		else => checker.error(codes.takesNoData, "This member takes no data: write `{tag}`", span)
+	}
+}
+
+-- Literal identity ignores spelling, source positions and the sign of a floating zero.
+function sameLiteral = (code: Code, literal: ExpressionId, other: ExpressionId): Boolean => {
+	use first = code.expression(literal)
+	use second = code.expression(other)
+	use kind = second.kind
+	when first.kind is {
+		ExpressionKind.String as { value } =>
+			if kind is ExpressionKind.String { value == kind.value } else {
+				first.valueType == second.valueType
+			}
+		ExpressionKind.Integer as { value } =>
+			kind is ExpressionKind.Integer
+				and second.valueType is ValueType.Integer
+				and value == kind.value
+		ExpressionKind.BigInt as { value } => kind is ExpressionKind.BigInt and value == kind.value
+		ExpressionKind.Float as { value } => kind is ExpressionKind.Float and value == kind.value
+		ExpressionKind.Boolean as { value } =>
+			kind is ExpressionKind.Boolean and value == kind.value
+		ExpressionKind.None => kind is ExpressionKind.None
+		else => false
+	}
+}

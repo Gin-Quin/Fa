@@ -1,0 +1,155 @@
+-- Shared values: `@Cell { … }` is a handle, whose copies all designate the same contents. The
+-- design is in `design/threads.md`.
+--
+-- Only the standard library declares them, and a program its workers (`tasks/actions.fa`). A
+-- handle has no place for the rest of the checker, so nothing follows what the other handles
+-- change. A method of the library opens the contents with a name:
+--
+-- ```fa
+-- mutable use state = @contents(self)
+-- ```
+use { Checker } = root.check
+use { Category, Code, ExpressionKind, ObjectId, Statement, ValueType } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use modules = root.modules.core
+use recursion = root.objects.recursion
+use { Body, LocalKind } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use actions = root.tasks.actions
+use { Checked, Value, Wants } = root.values
+use { at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- Reports a mark that only the standard library can write.
+	function libraryMark = (
+		checker: Checker
+		name: String
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		if checker.state.modules.isLibrary(checker.state.modules.file()) { return true }
+		checker.error(codes.misplacedMark, "Only the standard library can write `{name}`", span)
+		false
+	}
+
+	-- The type of a declaration `@Cell { … }` or `Worker { … }` with these fields.
+	function cellType = (
+		checker: Checker
+		object: ObjectId
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		let cell = ValueType.Cell { id = object }
+		if not checker.state.types.isWorker(cell) and not libraryMark(checker, syntax.cell, span) {
+			return none
+		}
+		-- The fields of an open type are not known: its end checks the cells that it holds.
+		let isOpen = checker.state.types.containsType(
+			[cell]
+			(held) => recursion.isOpen(checker, held)
+		)
+		if not isOpen and not checkCells(checker, cell, span) { return none }
+		cell
+	}
+
+	-- Refuses a type that holds a cell on a value with one owner.
+	function checkCells = (
+		checker: Checker
+		valueType: ValueType
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		mutable unique = uniqueContents(checker, valueType)
+		if unique is none {
+			return not checker.state.types.isWorker(valueType)
+				or actions.checkWorker(checker, valueType, span)
+		}
+		-- The program doesn't know the arrays that the library declares around its type.
+		while unique is ValueType.Array { unique = checker.state.types.itemType(unique) }
+		let description = expressions.describe(checker, unique)
+		checker.error(
+			codes.sharedResource
+			"{description} has one owner, so a shared value can't hold it"
+			span
+		)
+		false
+	}
+
+	-- Why the contents of a shared value have no name outside its methods.
+	function closedContents = (checker: Checker, valueType: ValueType): String => {
+		let reason = if checker.state.types.isWorker(valueType) {
+			"a worker: only its methods change its contents, and the others read its public `state` fields"
+		} else {
+			"shared: only its methods read and change its contents"
+		}
+		"{expressions.describe(checker, valueType)} is {reason}"
+	}
+
+	-- The argument of `@contents(…)`.
+	function opened = (checker: Checker, source: NodeId): NodeId? => {
+		let call = syntax.view(checker.tree, source)
+		if call is not View.Call or call.arguments.length != 1 { return none }
+		let callee = syntax.view(checker.tree, call.callee)
+		if callee is View.Name and callee.name.text == syntax.contents {
+			at(call.arguments, 0)
+		} else {
+			none
+		}
+	}
+
+	-- `mutable use state = @contents(cell)`: the name stands for the contents, as a local of its
+	-- own would.
+	function openCell = (
+		checker: Checker
+		body: Body
+		name: Name
+		cell: NodeId
+		isMutable: Boolean
+	): Checked? mutates checker.state, body => {
+		let span = checker.span(cell)
+		if not libraryMark(checker, syntax.contents, span) { return none }
+		let shared = expressions.value(checker, body, cell, Wants.Value) ?? return none
+		let given = shared.valueType()
+		if given is not ValueType.Cell {
+			let description = expressions.describe(checker, given)
+			checker.error(codes.typeMismatch, "{description} is not shared", span)
+			return none
+		}
+		let kind = if isMutable { LocalKind.Mutable } else { LocalKind.Let }
+		let valueType = ValueType.Object { id = given.id }
+		let local = checker.declare(body, name, kind, valueType) ?? return none
+		mutable use declared = body.local(local)
+		declared.isBorrowed = true
+		let contents = ExpressionKind.Contents { cell = shared.expression, changes = isMutable }
+		let value = checker.state.code.add(contents, valueType, span)
+		{ statement = Statement.Borrow { local, value }, effects = shared.effects }
+	}
+
+	-- Makes the value a new handle, the first one on this object.
+	function share = (
+		code: Code
+		value: Value
+		object: ObjectId
+		span: SourceSpan
+	) mutates code, value => {
+		let kind = ExpressionKind.Share { operand = value.expression }
+		value.wrap(code, kind, ValueType.Cell { id = object }, span)
+	}
+}
+
+-- The first value with one owner that a cell of this type holds.
+function uniqueContents = (checker: Checker, valueType: ValueType): ValueType? => {
+	use types = checker.state.types
+	mutable unique: ValueType? = none
+	types.containsType([valueType], (held) => {
+		if held is ValueType.Cell {
+			let field = types
+				.fields(held.id)
+				.find((field) => types.ownership(field.valueType) == Category.unique)
+			unique = field?.valueType
+		}
+		unique is not none
+	})
+	unique
+}

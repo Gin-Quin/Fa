@@ -195,7 +195,13 @@ export namespace = {
 		functions.afterArguments(checker, body, held, (checker, body): Value? => {
 			when name.text is {
 				"toArray" => {
-					let isRight = functions.argumentCount(checker, name.text, span, arguments, [])
+					let isRight = functionArguments.argumentCount(
+						checker
+						name.text
+						span
+						arguments
+						[]
+					)
 					if isRight { collectChain(checker, body, chain, span) } else { none }
 				}
 				"reduce" | "find" | "some" | "every" => {
@@ -571,10 +577,11 @@ function collectChain = (
 				empty
 				(checker, body, _local, output, item, _position): Block? => {
 					mutable round = staged(checker, body, stages, item) ?? return none
+					let kept = stages.kept(checker, round.item)
 					let push = arrayMethods.changeCall(
 						checker.state.code
 						ArrayChange.push
-						[copy output, stages.kept(checker, round.item)]
+						[copy output, kept]
 						ValueType.Void
 						span
 					)

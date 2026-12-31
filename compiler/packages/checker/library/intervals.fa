@@ -2,7 +2,7 @@
 -- verdict on each arithmetic operation against the type its result goes to.
 use { ArithmeticOperator, IntegerType, Target, ValueType } = root.checked.core
 
-use { floorDivide, floorRemainder, Interval } = intervals
+use { floorDivide, floorRemainder, greatest, Interval, least } = intervals
 
 export namespace = {
 	-- Every integer the expression can give, bounds included.
@@ -271,11 +271,5 @@ function raised = (base: BigInt, exponent: BigInt): BigInt => {
 	let isNegative = base < 0n and floorRemainder(exponent, 2n) == 1n
 	saturated(if isNegative { -magnitude } else { magnitude })
 }
-
-function least = (first: BigInt, second: BigInt): BigInt =>
-	if first < second { first } else { second }
-
-function greatest = (first: BigInt, second: BigInt): BigInt =>
-	if first < second { second } else { first }
 
 function saturated = (number: BigInt): BigInt => least(greatest(number, -limit), limit - 1n)

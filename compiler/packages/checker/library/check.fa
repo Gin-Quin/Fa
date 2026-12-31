@@ -55,7 +55,6 @@ use checked = root.checked.core
 use {
 	ArithmeticOperator
 	ArrayStorage
-	Block
 	BlockId
 	Code
 	Function
@@ -92,7 +91,7 @@ use { Names } = root.names
 use names = root.names
 use { DeclaredType } = root.objects.core
 use { Relations } = root.relations.core
-use { Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule } = root.scopes
+use { Body, LocalKind, LoopPass, Rehearsal, ReturnRule } = root.scopes
 use { Globals } = root.startup.core
 use syntax = root.syntax
 use { Later, View } = root.syntax
@@ -502,16 +501,19 @@ export namespace = {
 		) mutates self.state => {
 			if name == syntax.extern {
 				let message = "Declare a function of C at the top of a file, in a type or in a namespace, with its name in plain text: `function close: (handle: c.Int) => c.Int = @extern(\"close\")`"
-				return self.error(codes.foreignDeclaration, message, span)
+				self.error(codes.foreignDeclaration, message, span)
+				return
 			}
 			if self.state.modules.refused(name) { return }
 			let isLocal = self.state.modules.isLocal(name)
 			if body.isConstant() and isLocal {
-				return compileTime.unknownValue(self, name, span)
+				compileTime.unknownValue(self, name, span)
+				return
 			}
 			if isLocal and self.state.modules.localType(name) is none {
 				let message = "`{name}` has no type yet: use the `static` value that inspects it after the declaration of `{name}`"
-				return self.error(codes.undeclared, message, span)
+				self.error(codes.undeclared, message, span)
+				return
 			}
 			let constant = compileTime.constantNamed(self, name)
 			if constant is not none {
@@ -528,13 +530,18 @@ export namespace = {
 			})
 			if isLater {
 				let message = "A default can only use earlier parameters. Move `{name}` before this parameter or pass the argument explicitly."
-				return self.error(codes.laterParameter, message, span)
+				self.error(codes.laterParameter, message, span)
+				return
 			}
 			let level = preludeLevel(name)
 			if level is not none and name != "arguments" and self.seesPrelude(body, name) {
-				if level < 7 { return self.typeAsValue(span) }
+				if level < 7 {
+					self.typeAsValue(span)
+					return
+				}
 				let message = "`{name}` is not available yet (language level {level})"
-				return self.error(codes.laterLevel, message, span)
+				self.error(codes.laterLevel, message, span)
+				return
 			}
 			if self.suggestModule(name, span) { return }
 			let advice = if body.pendingParameters.length > 0 {
@@ -659,8 +666,11 @@ export namespace = {
 		): ValueType? mutates self.state.types => {
 			if valueType is ValueType.None { return none }
 			if valueType is not ValueType.Union or not valueType.mayBeNone() { return valueType }
-			let remaining = self.state.types.alternatives(valueType)[1..]
-			self.state.types.union(remaining)
+			self.state.types.union(
+				self.state.types
+					.alternatives(valueType)
+					.filter((member) => member is not ValueType.None)
+			)
 		}
 
 		-- Reports the parameters and the local values never read. Called only for a body checked
@@ -720,7 +730,7 @@ export namespace = {
 				compileTime = { answers = copy answers }
 				globals = { early = copy early }
 			}
-			let entries = checkEntries(checker, files.roots, entry)
+			mutable entries = checkEntries(checker, files.roots, entry)
 			let replays = functionEffects.resolveCallbacks(checker)
 			effects = copy checker.state.callbacks
 			expected = copy checker.state.errorTypes.found
@@ -750,7 +760,7 @@ export namespace = {
 				}
 				functions.reverseInPlace()
 			}
-			let modules = checker.state.globals.storage()
+			let storage = checker.state.globals.storage()
 			let declared = checker.state.declared
 			let endOfExecutable = entries.executable
 			let program: Program? = if finished.isWhole and entries.body is not none {
@@ -759,7 +769,7 @@ export namespace = {
 					types = checker.state.types
 					code = checker.state.code
 					functions
-					modules
+					modules = storage
 					declared
 					executable = endOfExecutable
 					entry = entries.body
@@ -840,7 +850,7 @@ export namespace = {
 		let isMutable = state.kind is LocalKind.Mutable | LocalKind.State | LocalKind.ReadOnlyModule
 		let writesThrough = access.interface.mutatesParameter(position)
 			or requirement is not none and access.interface.writesRequirement(requirement)
-			or access.captures.writes(id)
+			or access.captures.isWritten(id)
 			or isMutable and isSlot
 		let isCaptured = state.captureFrom is not none
 		let view = access.views.get(id)

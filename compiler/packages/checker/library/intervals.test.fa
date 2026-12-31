@@ -1,0 +1,126 @@
+use { ArithmeticOperator, IntegerBase, Target } = root.checked.core
+use { arithmetic, Interval, negate, Verdict, verdict } = root.intervals
+
+let largestJavascript = 9007199254740991n
+let smallestNative = -9223372036854775808n
+
+function between = (minimum: BigInt, maximum: BigInt): Interval => { minimum, maximum }
+
+test "the sum of two literals is exact" {
+	let sum = arithmetic(ArithmeticOperator.add, Interval.exact(1n), Interval.exact(2n))
+	let range = Interval.bounds(Target.bun)
+	assert verdict(sum, range) == Verdict.Impossible(Interval.exact(3n))
+}
+
+test "a result is checked against the range of its type" {
+	let int8 = Interval.of(IntegerBase.int8.whole(Target.native))
+	assert verdict(arithmetic(ArithmeticOperator.add, int8, int8), int8) == Verdict.Possible
+	let hundred = Interval.exact(100n)
+	let sum = arithmetic(ArithmeticOperator.add, hundred, hundred)
+	assert verdict(sum, int8) == Verdict.Certain(Interval.exact(200n))
+}
+
+test "a product takes the extremes of the four corners" {
+	let product = arithmetic(ArithmeticOperator.multiply, between(-2n, 3n), between(-5n, 4n))
+	assert product == between(-15n, 12n)
+}
+
+test "a subtraction crosses its bounds" {
+	let difference = arithmetic(ArithmeticOperator.subtract, between(0n, 10n), between(1n, 5n))
+	assert difference == between(-5n, 9n)
+}
+
+test "a result that may leave the bounds is possible" {
+	let range = Interval.bounds(Target.bun)
+	let sum = arithmetic(ArithmeticOperator.add, range, Interval.exact(1n))
+	assert verdict(sum, range) == Verdict.Possible
+}
+
+test "a result always outside the bounds is certain" {
+	let largest = Interval.exact(largestJavascript)
+	let sum = arithmetic(ArithmeticOperator.add, largest, Interval.exact(1n))
+	let found = verdict(sum, Interval.bounds(Target.bun))
+	assert found == Verdict.Certain(Interval.exact(largestJavascript + 1n))
+}
+
+test "negating the smallest native integer overflows" {
+	let found = negate(Interval.exact(smallestNative), Interval.bounds(Target.native))
+	assert found == Verdict.Certain(Interval.exact(-smallestNative))
+}
+
+test "the largest products fit in the computation" {
+	let bounds = Interval.bounds(Target.native)
+	let product = arithmetic(ArithmeticOperator.multiply, bounds, bounds)
+	assert verdict(product, bounds) == Verdict.Possible
+}
+
+test "the hull holds both intervals" {
+	assert between(1n, 3n).hull(between(-4n, 2n)) == between(-4n, 3n)
+}
+
+test "a remainder over many quotients is bounded by the divisor" {
+	-- A prime below 2^53 and every divisor up to its square root: one quotient per divisor.
+	let prime = 9007199254740881n
+	let largest = 94906265n
+	let result = arithmetic(
+		ArithmeticOperator.floorRemainder
+		Interval.exact(prime)
+		between(2n, largest)
+	)
+	assert between(0n, largest - 1n).contains(result)
+	for divisor in [2n, 3n, 1000003n, largest - 1n, largest] {
+		let left = prime %% divisor catch _ => -1n
+		assert result.contains(Interval.exact(left))
+	}
+}
+
+test "division, remainder and power reach both ends of their intervals" {
+	let operators = [
+		ArithmeticOperator.floorDivide
+		ArithmeticOperator.floorRemainder
+		ArithmeticOperator.power
+	]
+	for operator in operators {
+		let isPower = operator == ArithmeticOperator.power
+		for left in smallIntervals(-4) {
+			for right in smallIntervals(if isPower { 0 } else { -4 }) {
+				let expected = tried(operator, left, right) ?? continue
+				assert arithmetic(operator, left, right) == expected
+			}
+		}
+	}
+}
+
+function smallIntervals = (minimum: Integer): Array<Interval> => {
+	mutable intervals: Array<Interval> = []
+	for start in minimum..=4 {
+		for end in start..=4 { intervals.push(between(BigInt(start), BigInt(end))) }
+	}
+	intervals
+}
+
+-- The interval of the results of every pair of numbers.
+function tried = (operator: ArithmeticOperator, left: Interval, right: Interval): Interval? => {
+	mutable found: Interval? = none
+	for number in Integer(left.minimum)..=Integer(left.maximum) {
+		for operand in Integer(right.minimum)..=Integer(right.maximum) {
+			let result = resultOf(operator, number, operand) ?? continue
+			let exact = Interval.exact(BigInt(result))
+			found = if found is none { exact } else { found.hull(exact) }
+		}
+	}
+	found
+}
+
+function resultOf = (operator: ArithmeticOperator, number: Integer, operand: Integer): Integer? => {
+	if operator == ArithmeticOperator.power {
+		mutable product = 1
+		for _turn in 0..operand { product *= number }
+		return product
+	}
+	if operand == 0 { return none }
+	let quotient = Integer((Float(number) / Float(operand)).floor())
+	if operator == ArithmeticOperator.floorDivide { quotient } else {
+		number - quotient * operand
+	}
+}

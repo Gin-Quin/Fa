@@ -11,7 +11,7 @@ use {
 	SourceFile
 } = deps.codebase.codebase
 use { isIdentifier } = deps.codebase.codebase
-use { at } = deps.foundation
+use { at, part } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceMap, SourceSpan } = deps.parser.source
 use { AtomicBoolean, AtomicInteger } = std.concurrency
@@ -299,7 +299,7 @@ export namespace = {
 			if file.folder == renderer.folder and position != renderer.file { return true }
 			let start = file.name.indexOf(".")
 			let isNamed = start is not none
-				and file.name == file.name[..start] + "." + renderer.name
+				and file.name == "{part(file.name, 0, start)}.{renderer.name}"
 			file.kind is FileKind.Implementation and (isNamed or file.module == displayManagerFile)
 		}
 

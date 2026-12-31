@@ -34,14 +34,14 @@ export namespace = {
 			ValueType.Enumeration | ValueType.Literal | ValueType.BooleanLiteral | ValueType.FloatLiteral | ValueType.None | ValueType.Tagged =>
 				return readUnion(checker, code, [valueType])
 			ValueType.Fields as { id } => readFlags(code, checker.state.types.flags(id))
-			ValueType.Union as { id } =>
+			ValueType.Union as id =>
 				return readUnion(checker, code, checker.state.types.alternatives(id))
 			ValueType.Object as { id } => {
 				if not checker.state.types.isTuple(id) { return readObject(checker, code, id) }
 				readTuple(checker, code, checker.state.types.fields(id))
 			}
-			ValueType.Array as { id } => readArray(checker, code, id)
-			ValueType.Table as { id } => return readTable(checker, code, id)
+			ValueType.Array as id => readArray(checker, code, id)
+			ValueType.Table as id => return readTable(checker, code, id)
 			else => return "JSON has no form for {expressions.describe(checker, valueType)}"
 		}
 		none
@@ -88,10 +88,10 @@ function simpleRead = (checker: Checker, valueType: ValueType): String? => when 
 	ValueType.Float => "try reader.float()"
 	ValueType.Float32 => "Float32(try reader.float())"
 	ValueType.BigInt => "try reader.bigInteger()"
-	ValueType.Integer as range =>
-		if range == IntegerBase.integer.whole(checker.target) { "try reader.integer()" } else {
-			none
-		}
+	ValueType.Integer => {
+		let whole = ValueType.Integer(IntegerBase.integer.whole(checker.target))
+		if valueType == whole { "try reader.integer()" } else { none }
+	}
 	else => none
 }
 
@@ -130,7 +130,7 @@ function readTuple = (checker: Checker, code: WrittenCode, fields: Array<Field>)
 
 function readArray = (checker: Checker, code: WrittenCode, id: ArrayId) mutates code => {
 	if id.isBytes() {
-		let items = ValueType.Array { id = id.dynamic() }
+		let items = ValueType.Array(id.dynamic())
 		code.line("Bytes.from({readPart(checker, code, items)})")
 		return
 	}
@@ -282,7 +282,7 @@ function startOf = (checker: Checker, member: ValueType): String => when member 
 	ValueType.BooleanLiteral as { value } => if value { "t" } else { "f" }
 	ValueType.String | ValueType.Literal | ValueType.Enumeration => "s"
 	ValueType.Array | ValueType.Fields => "a"
-	ValueType.Table as { id } => if id.isMap() { "o" } else { "a" }
+	ValueType.Table as id => if id.isMap() { "o" } else { "a" }
 	ValueType.Object as { id } => if checker.state.types.isTuple(id) { "a" } else { "o" }
 	ValueType.Tagged as { id } => {
 		let literal = literalOf(checker.state.types.tagged(id))
@@ -571,8 +571,9 @@ function readObjects = (
 	code: WrittenCode
 	objects: Array<ObjectId>
 ): String? mutates code => {
-	mutable forms = objects.map((id): Form => { id, needed = neededFields(checker, id, objects) })
-	forms.sort((first, second) => second.needed.length - first.needed.length)
+	let forms = objects
+		.map((id): Form => Form { id, needed = neededFields(checker, id, objects) })
+		.sort((first, second) => second.needed.length - first.needed.length)
 	for first, position in forms {
 		for second, other in forms {
 			if other > position and not isToldApart(checker, first, second.id) {

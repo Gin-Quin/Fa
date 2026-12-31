@@ -128,7 +128,10 @@ export namespace = {
 			let waiting = copy checker.state.modules.pending
 			checker.state.modules.pending = []
 			let { scope, node, isModule } = at(waiting, 0)
-			modules.inScope(checker, scope, (checker) => declareBranches(checker, node, isModule))
+			modules.inScope(checker, scope, (checker): Boolean => {
+				declareBranches(checker, node, isModule)
+				true
+			})
 			append(checker.state.modules.pending, waiting[1..])
 			modules.resolveAliases(checker)
 		}

@@ -429,9 +429,14 @@ export namespace = {
 		}
 		entry.result = ResultState.Pending
 		let statement = unread.node
-		methods.inFunction(checker, position, (checker) => {
-			checker.once(none, (checker) => readSignature(checker, position, statement))
-		})
+		methods.inFunction(
+			checker
+			position
+			(checker) => checker.once(none, (checker): Boolean => {
+				readSignature(checker, position, statement)
+				true
+			})
+		)
 	}
 
 	function arrowSignature = (
@@ -559,9 +564,14 @@ export namespace = {
 		checker.state.generics.askedAt = entry.askedAt
 		let holder = checker.state.holder
 		checker.state.holder = position
-		methods.inFunction(checker, position, (checker) => {
-			checker.once(position, (checker) => cycles.checkRecursive(checker, position))
-		})
+		methods.inFunction(
+			checker
+			position
+			(checker) => checker.once(position, (checker): Boolean => {
+				cycles.checkRecursive(checker, position)
+				true
+			})
+		)
 		checker.state.holder = holder
 		checker.state.generics.askedAt = askedAt
 	}

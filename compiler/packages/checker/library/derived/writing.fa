@@ -18,7 +18,7 @@ export namespace = {
 			return none
 		}
 		when valueType is {
-			ValueType.Union as { id } => {
+			ValueType.Union as id => {
 				let members = copy checker.state.types.alternatives(id)
 				code.line("when value is {{")
 				for member, position in members {
@@ -64,13 +64,13 @@ export namespace = {
 				}
 				code.line("writer.close(\"}}}}\")")
 			}
-			ValueType.Array as { id } => {
+			ValueType.Array as id => {
 				let write = if id.isBytes() { "writer.text += item.toString()" } else {
 					writePart(code, checker.state.types.itemType(id), "item")
 				}
 				writeItems(code, write)
 			}
-			ValueType.Table as { id } => {
+			ValueType.Table as id => {
 				let pair = checker.state.types.mapPair(id)
 				if pair is none {
 					writeItems(code, writePart(code, checker.state.types.tableKey(id), "item"))

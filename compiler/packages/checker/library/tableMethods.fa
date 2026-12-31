@@ -154,8 +154,8 @@ export namespace = {
 			result = result?.expression
 		})
 		let kind = ExpressionKind.Sequence { block }
-		let given = result?.valueType() ?? ValueType.Void
-		Value.new(checker.state.code, kind, given, span, none, effects)
+		let resultType = result?.valueType() ?? ValueType.Void
+		Value.new(checker.state.code, kind, resultType, span, none, effects)
 	}
 
 	-- Reads or removes the entry of a key, which the table can lack.

@@ -13,6 +13,7 @@ use {
 	ExpressionId
 	ExpressionKind
 	IntegerRange
+	IntegerRange
 	ListItem
 	LocalId
 	Statement
@@ -233,7 +234,11 @@ type Destination = {
 -- in an array, the slot of a pool and the items that left it. An element has a key of its own.
 function roundKey = (checker: Checker, count: Count): ExpressionId? mutates checker.state => {
 	if checker.state.components.display is none { return none }
-	let span = count.counter.range.span()
+	let { range } = count.counter
+	let span = when range is {
+		IntegerRange.Direct as { span } => span
+		IntegerRange.Stored as { value } => checker.state.code.expression(value).span
+	}
 	let integer = ValueType.Integer(expressions.integer(checker))
 	let kind = ExpressionKind.Local { local = count.counter.local }
 	let position = checker.state.code.add(kind, integer, span)
@@ -468,7 +473,7 @@ function gatheredItems = (
 	let list = Value.new(checker.state.code, read, valueType, span)
 	destination.collection = list
 	let empty = checker.state.code.add(ExpressionKind.Array { items = [] }, valueType, span)
-	mutable statements = [Statement.Declare { local, value = empty }]
+	mutable statements: Array<Statement> = [Statement.Declare { local, value = empty }]
 	for value in items { statements.push(Statement.Expression { value }) }
 	let block = checker.state.code.addBlock({ statements, result = list.expression })
 	let length = placeItems(checker, body, block, destination, append) ?? return none
@@ -581,8 +586,9 @@ function keyItems = (
 			continue
 		}
 		if statement is not Statement.Expression { continue }
-		let isKeyed = when checker.state.code.expression(statement.value).kind is {
-			ExpressionKind.Item as item => keyItem(checker, body, statement.value, copy item, key)
+		let kind = copy checker.state.code.expression(statement.value).kind
+		let isKeyed = when kind is {
+			ExpressionKind.Item as item => keyItem(checker, body, statement.value, item, key)
 			ExpressionKind.If as { thenBlock, elseBlock } =>
 				keyItems(checker, body, thenBlock, key)
 					and (elseBlock is none or keyItems(checker, body, elseBlock, key))

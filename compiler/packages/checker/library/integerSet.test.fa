@@ -1,0 +1,35 @@
+use { IntegerSet } = root.integerSet
+use { Interval } = root.intervals
+
+function range = (minimum: BigInt, maximum: BigInt): Interval => { minimum, maximum }
+
+test "consecutive values form one run" {
+	mutable numbers = IntegerSet.fromValues([9n, 2n, 0n, 1n])
+	assert numbers.firstIn(range(0n, 9n)) == range(0n, 2n)
+	assert numbers.remove(range(0n, 2n))
+	assert numbers.firstIn(range(0n, 9n)) == Interval.exact(9n)
+}
+
+test "removing a middle then both ends leaves nothing" {
+	mutable numbers = IntegerSet.new(range(0n, 10n))
+	assert numbers.remove(Interval.exact(5n))
+	assert not numbers.remove(Interval.exact(5n))
+	assert numbers.firstIn(range(2n, 8n)) == range(2n, 4n)
+	assert numbers.remove(range(-5n, 4n))
+	assert numbers.firstIn(range(0n, 5n)) is none
+	assert numbers.firstIn(range(5n, 8n)) == range(6n, 8n)
+	assert numbers.remove(range(6n, 12n))
+	assert numbers.isEmpty()
+	assert not numbers.remove(range(0n, 10n))
+}
+
+test "one removal can cut across several runs" {
+	let whole = range(-1000n, 1000n)
+	mutable numbers = IntegerSet.new(whole)
+	numbers.remove(range(1n, 3n))
+	numbers.remove(range(7n, 9n))
+	assert numbers.remove(range(-1n, 10n))
+	assert numbers.parts == [range(-1000n, -2n), range(11n, 1000n)]
+	assert numbers.remove(whole)
+	assert numbers.isEmpty()
+}

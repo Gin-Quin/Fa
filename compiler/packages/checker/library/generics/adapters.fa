@@ -93,11 +93,10 @@ export namespace = {
 		for candidate in candidates {
 			if not checker.state.generics.adapters.includes(candidate.name) {
 				let { name, statement } = candidate
-				modules.inScope(
-					checker
-					candidate.scope
-					(checker) => functions.reserveFunction(checker, name, false, statement, none, 0)
-				)
+				modules.inScope(checker, candidate.scope, (checker): Boolean => {
+					functions.reserveFunction(checker, name, false, statement, none, 0)
+					true
+				})
 			}
 		}
 	}

@@ -1,0 +1,24 @@
+use { Types, ValueType } = root.checked.core
+
+test "a union has one order and one identifier" {
+	mutable types: Types = {}
+	let first = types.union([ValueType.String, ValueType.Boolean, ValueType.None])
+	assert first == types.union([ValueType.None, ValueType.String, ValueType.Boolean])
+	assert types.members(first).get(0) is ValueType.None
+	assert types.members(first).length == 3
+}
+
+test "a union flattens and keeps each alternative once" {
+	mutable types: Types = {}
+	let left = types.union([ValueType.String, ValueType.None])
+	let right = types.union([ValueType.None, ValueType.Boolean])
+	let whole = types.union([left, right, ValueType.String, ValueType.Never])
+	assert whole == types.union([ValueType.Boolean, ValueType.None, ValueType.String])
+}
+
+test "a union can leave one type or no values" {
+	mutable types: Types = {}
+	let texts = [ValueType.Never, ValueType.String, ValueType.String]
+	assert types.union(texts) is ValueType.String
+	assert types.union([ValueType.Never]) is ValueType.Never
+}

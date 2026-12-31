@@ -472,7 +472,7 @@ function isCType = (checker: Checker, valueType: ValueType): Boolean => when val
 	ValueType.Integer as range => {
 		let isSized = range.base
 			is not IntegerBase.integer | IntegerBase.int128 | IntegerBase.uInt128
-		isSized and range == range.base.whole(checker.target)
+		isSized and valueType == ValueType.Integer(range.base.whole(checker.target))
 	}
 	ValueType.Float | ValueType.Float32 | ValueType.Boolean => true
 	ValueType.Object as { id } => {

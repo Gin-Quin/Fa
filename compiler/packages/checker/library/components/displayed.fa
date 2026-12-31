@@ -41,7 +41,7 @@ use { BlockValue, CallFact, Effects, Value, Wants } = root.values
 use { at, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
-use displayed = displayed
+use { displayedElements, giveChildren, number } = displayed
 
 export namespace = {
 	-- The local that holds the number of an instance on the display.
@@ -266,7 +266,7 @@ function forgetAtTheEnd = (
 	span: SourceSpan
 ): Statement? mutates checker.state, body =>
 	display.writtenWatch(checker, body, span, (checker, body, outer): BlockValue? => {
-		let key = display.captured(checker, body, outer, displayed.number, span) ?? return none
+		let key = display.captured(checker, body, outer, number, span) ?? return none
 		let held = copy key.kind(checker.state.code)
 		if held is not ExpressionKind.Local { return none }
 		mutable forget = lambdas.writtenClosure(
@@ -295,7 +295,7 @@ function forgetInstance = (
 	span: SourceSpan
 ): BlockValue? mutates checker.state, body => {
 	let key = display.captured(checker, body, outer, source, span) ?? return none
-	let table = displayed.displayedElements(checker, body, component, span) ?? return none
+	let table = displayedElements(checker, body, component, span) ?? return none
 	let removed = tableMethods.tableLookup(checker, body, table, "delete", [copy key], span)
 		?? return none
 	let forgotten = display.callManager(checker, body, "forget", [key], span) ?? return none
@@ -329,7 +329,7 @@ function followTree = (
 			let top = display.callFunction(checker, body, held, [], span) ?? return none
 			let kind = ExpressionKind.Array { items = [top.expression] }
 			let list = Value.new(checker.state.code, kind, elements, span)
-			displayed.giveChildren(checker, body, outer, list)
+			giveChildren(checker, body, outer, list)
 		}
 	)
 		?? return false

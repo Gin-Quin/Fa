@@ -36,7 +36,7 @@ use whenExpressions = root.whenExpressions
 use { at, small } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
-use renderers = renderers
+use { element, elementFunction, isAnyElement, rendered } = renderers
 
 export namespace = {
 	-- Finds the renderers of the program, once its files are declared. Those of the standard library
@@ -85,7 +85,7 @@ export namespace = {
 	function anyElement = (checker: Checker): Array<Field>? mutates checker.state => {
 		mutable fields: Array<Field> = []
 		for renderer in 0..checker.state.components.renderers.length {
-			let output = renderers.rendererOutput(checker, renderer) ?? return none
+			let output = rendererOutput(checker, renderer) ?? return none
 			mutable signature = FunctionType { isLent = true, result = output }
 			signature.contract.access.handleEvents()
 			fields.push({
@@ -189,7 +189,7 @@ export namespace = {
 		element: Value
 		renderer: Integer
 	): Value? mutates checker.state, body => {
-		let any = renderers.element(checker) ?? return none
+		let any = element(checker) ?? return none
 		let span = element.span()
 		let given = element.valueType()
 		let component = checker.state.types.component(given)
@@ -249,7 +249,7 @@ function declareRenderer = (
 
 function isAny = (checker: Checker, valueType: ValueType): Boolean => {
 	let component = checker.state.types.component(valueType)
-	component is not none and renderers.isAnyElement(checker, component)
+	component is not none and isAnyElement(checker, component)
 }
 
 -- Whether an array of elements goes where one with other elements is wanted.
@@ -322,7 +322,7 @@ function erased = (
 	mutable parts: Array<ObjectPart> = []
 	for renderer in 0..checker.state.components.renderers.length {
 		let function_ = at(checker.state.types.fields(any.id), renderer).valueType
-		let value = renderers.elementFunction(
+		let value = elementFunction(
 			checker
 			element
 			function_
@@ -356,8 +356,8 @@ function renderCall = (
 		checker.error(codes.rendererShape, message, span)
 		return none
 	}
-	let any = renderers.element(checker) ?? return none
+	let any = element(checker) ?? return none
 	let element = expressions.value(checker, body, argument, Wants.Type { valueType = any })
 		?? return none
-	renderers.rendered(checker, body, element, renderer)
+	rendered(checker, body, element, renderer)
 }

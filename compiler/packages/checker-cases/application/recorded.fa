@@ -1,0 +1,32 @@
+use { part } = deps.foundation
+use { File, FileError } = std.fs
+
+export namespace = {
+	-- The answers for many programs, by their paths: `== path`, then the lines of each one.
+	function read = (path: String): Map<String, String> throws FileError => {
+		mutable answers: Map<String, String> = []
+		for answer in "\n{try File.readText(path)}".split("\n== ") {
+			let end = answer.indexOf("\n") ?? continue
+			answers[part(answer, 0, end)] = part(answer, end + 1).trimEnd()
+		}
+		answers
+	}
+
+	-- The lines that are missing (`-`) and those that are added (`+`).
+	function differences = (expected: String, found: String): Array<String> => {
+		let answer = found.trimEnd()
+		if expected == answer { return [] }
+		mutable added = answer.split("\n")
+		mutable lines: Array<String> = []
+		for line in expected.split("\n") {
+			let position = added.indexOf(line)
+			if position is not none and 0 <= position < added.length {
+				added.delete(position)
+			} else {
+				lines.push("- {line}")
+			}
+		}
+		for line in added { lines.push("+ {line}") }
+		if lines.length == 0 { ["the same lines in another order"] } else { lines }
+	}
+}

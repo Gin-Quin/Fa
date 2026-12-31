@@ -1,9 +1,8 @@
 use { Severity } = deps.parser.diagnostics
-use { check, severityName } = root.check
+use { Report, severityName } = root.check
 
 -- The differences between what a program announces and what the parser and the checker report.
-export function = (path: String): Array<String> => {
-	let report = check(path)
+export function = (report: Report): Array<String> => {
 	mutable missing = copy report.expected.diagnostics
 	let announcesError = missing.some((expected) => expected.severity == Severity.error)
 	mutable differences: Array<String> = []

@@ -1,0 +1,96 @@
+use { at, part, paths } = deps.foundation
+use { Directory, File, FileError } = std.fs
+use { Process } = std.process
+
+export namespace = {
+	type Case = {
+		path: String
+
+		-- The folder that counts it: a folder of the one that is named on the command line.
+		group: String
+	}
+
+	-- The programs of a folder, in the order of their paths. A file is a program.
+	function casesOf = (path: String): Array<Case> => {
+		if not Directory.exists(path) {
+			return [{ path, group = paths.parent(path) ?? "" }]
+		}
+		mutable cases: Array<Case> = []
+		for file in filesOf(path) {
+			let inside = paths.inside(file, path) ?? file
+			let slash = inside.indexOf("/")
+			let group = if slash is none { path } else { part(inside, 0, slash) }
+			cases.push({ path = file, group })
+		}
+		cases
+	}
+
+	-- Checks each program in a process of its own, so one that stops the checker leaves the others.
+	-- `differences` tells what is wrong in the answer of a command of this program. Gives how many
+	-- differ, after the differences of each one and a line for each folder.
+	function compareAll = (
+		cases: Array<Case>
+		command: String
+		differences: (path: String, answer: String) => Array<String>
+	): Integer => {
+		let positions = [for index in 0..cases.length { index }]
+		function verify = (index: Integer): String => {
+			let { path } = at(cases, index)
+			let answer = answerOf(command, path)
+			answer.problem ?? differences(path, answer.text).join("\n  ")
+		}
+		let found = @if std.build.target is "native" {
+			std.parallel.map(positions, verify)
+		} @else {
+			positions.map(verify)
+		}
+		mutable groups: Map<String, { count: Integer, differing: Array<String> }> = []
+		for case, index in cases {
+			let problem = at(found, index)
+			use group = groups.getOrInsert(case.group, { count = 0, differing = [] })
+			group.count += 1
+			if problem == "" { continue }
+			group.differing.push(paths.name(case.path))
+			console.log("{case.path}\n  {problem}")
+		}
+		mutable total = 0
+		for (name, { count, differing }) in groups {
+			total += differing.length
+			let names = if differing.length == 0 { "" } else { ": {differing.join(" ")}" }
+			console.log("{name}: {differing.length} of {count} differ{names}")
+		}
+		console.log("{total} of {cases.length} programs differ")
+		total
+	}
+}
+
+type Answer = { text: String, problem: String? }
+
+-- What this program prints with these arguments, in a process with bounds of memory and time.
+function answerOf = (command: String, path: String): Answer => {
+	let limited = "ulimit -v 4000000; exec timeout 60 \"$0\" \"$1\" \"$2\""
+	let result = Process.capture("bash", [
+		"-c"
+		limited
+		Process.path()
+		command
+		path
+	]) catch error => return { text = "", problem = "{error}" }
+	let text = String.fromUtf8Lossy(result.output)
+	if result.status == 0 { return { text, problem = none } }
+	let lines = String.fromUtf8Lossy(result.errors).split("\n").filter((line) => line != "")
+	let shown = lines.filter((_line, index) => index < 4).join("\n  ")
+	{ text, problem = "the checker stops with the status {result.status}: {shown}" }
+}
+
+function filesOf = (directory: String): Array<String> => {
+	mutable files: Array<String> = []
+	for child in (Directory.read(directory) catch _error => []) {
+		if child.isDirectory {
+			for file in filesOf(child.path) { files.push(file) }
+		} else if child.name.endsWith(".fa") {
+			files.push(child.path)
+		}
+	}
+	files.sort()
+}

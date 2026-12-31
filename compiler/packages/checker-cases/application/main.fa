@@ -1,24 +1,63 @@
-use { compare } = root
+use { compare, recorded } = root
+use { Case, casesOf, compareAll } = root.cases
 use { check } = root.check
+use { FileError } = std.fs
 
--- Checks programs of one file, without the standard library. `check <file>...` prints the
--- diagnostics as `fa check` does. `compare <file>...` compares them with those that the comments
--- of each program announce, like `-- error: E-NUM-1`.
-export function = (texts: Array<String>): Integer => {
-	let command = texts.get(0) ?? ""
-	mutable paths = copy texts
-	paths.delete(0) catch _error => {}
-	if command == "check" {
-		for path in paths { console.log(check(path).text()) }
-		return 0
-	}
-	mutable differing = 0
-	for path in paths {
-		let differences = compare(path)
-		if differences.length == 0 { continue }
-		differing += 1
-		console.log("{path}\n  {differences.join("\n  ")}")
-	}
-	console.log("{differing} of {paths.length} programs differ")
-	if differing == 0 { 0 } else { 1 }
+let usage = "usage: checker-cases <command>
+  check <file>...                      the diagnostics of programs of one file
+  announced <file>                     the differences with what the comments of a program announce
+  compare <folder>...                  the same for every program of these folders
+  compare-with <answers> <folder>...   the differences with the answers of another compiler"
+
+-- Checks programs of one file, without the standard library.
+export function = (texts: Array<String>): Integer => run(texts) catch error => {
+	console.error("{error}")
+	2
 }
+
+function run = (texts: Array<String>): Integer throws FileError => {
+	let command = texts.get(0) ?? ""
+	mutable paths: Array<String> = []
+	for text, index in texts { if index > 0 { paths.push(text) } }
+	when command is {
+		"check" => {
+			for path in paths {
+				if paths.length > 1 { console.log("== {path}") }
+				console.log((try check(path)).text())
+			}
+			0
+		}
+		"announced" => {
+			for path in paths {
+				for line in compare(try check(path)) { console.log(line) }
+			}
+			0
+		}
+		"compare" =>
+			statusOf(
+				compareAll(
+					allOf(paths)
+					"announced"
+					(_path, answer) => answer.split("\n").filter((line) => line != "")
+				)
+			)
+		"compare-with" => {
+			let answers = try recorded.read(paths.get(0) ?? "")
+			paths.delete(0) catch _error => {}
+			statusOf(
+				compareAll(allOf(paths), "check", (path, answer) => {
+					let expected = answers.get(path) ?? return ["no answer to compare with"]
+					recorded.differences(expected, answer)
+				})
+			)
+		}
+		else => {
+			console.error(usage)
+			2
+		}
+	}
+}
+
+function allOf = (paths: Array<String>): Array<Case> => [for path in paths { ...casesOf(path) }]
+
+function statusOf = (differing: Integer): Integer => if differing == 0 { 0 } else { 1 }

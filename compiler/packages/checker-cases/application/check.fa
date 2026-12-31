@@ -4,9 +4,9 @@ use { CheckResult } = deps.checker.check
 use { fromPaths, Layout } = deps.codebase.codebase
 use { paths } = deps.foundation
 use { Diagnostic, Severity } = deps.parser.diagnostics
-use { parseFiles } = deps.parser.parser
+use { parse, ParsedFiles } = deps.parser.parser
 use { SyntaxTree } = deps.parser.syntaxTree
-use { File } = std.fs
+use { File, FileError } = std.fs
 use { severityName } = check
 
 export namespace = {
@@ -20,24 +20,25 @@ export namespace = {
 
 		hasProgram: Boolean
 
-		-- The diagnostics as `fa check` prints them.
+		-- The diagnostics as `fa check` prints them, then whether there is a program.
 		function text = (self): String => {
-			mutable text = ""
+			mutable lines: Array<String> = []
 			for diagnostic in self.diagnostics {
 				let severity = severityName(diagnostic.severity)
 				let code = if diagnostic.code is none { "" } else { "[{diagnostic.code}]" }
 				let start = self.place(diagnostic.span.start)
-				text += "{start}: {severity}{code}: {diagnostic.message}\n"
+				lines.push("{start}: {severity}{code}: {diagnostic.message}")
 				for { span, message } in diagnostic.related {
-					text += "  {self.place(span.start)}: {message}\n"
+					lines.push("  {self.place(span.start)}: {message}")
 				}
 			}
-			text
+			lines.push(if self.hasProgram { "a program" } else { "no program" })
+			lines.join("\n")
 		}
 
 		function place = (self, offset: Integer): String => {
 			let { line, column } = self.tree.sourceMap.position(offset)
-			"{self.path}:{line + 1}:{column + 1}"
+			"{line + 1}:{column + 1}"
 		}
 	}
 
@@ -45,19 +46,19 @@ export namespace = {
 		if severity == Severity.error { "error" } else { "warning" }
 
 	-- The diagnostics of a program of one file. No other file on disk belongs to it.
-	function check = (path: String): Report => {
-		let source = File.read(path) catch _error => Bytes.filled(0)
-		let files = parseFiles([{ name = path, source }])
-		let expected = expectations(files.tree)
+	function check = (path: String): Report throws FileError => {
+		let tree = parse(try File.read(path))
+		let files = ParsedFiles { tree = copy tree, roots = [tree.root] }
+		let expected = expectations(tree)
 		let name = paths.name(path)
 		let codebase = fromPaths(Layout.standalone, [name], name)
 		let result = checker.check(files, codebase, [0], 0, expected.target, [])
-		mutable diagnostics = copy files.tree.diagnostics
+		mutable diagnostics = copy tree.diagnostics
 		mutable hasProgram = false
 		if result is CheckResult.Checked {
-			for diagnostic in result.diagnostics { diagnostics.push(diagnostic) }
+			for diagnostic in result.diagnostics { diagnostics.push(copy diagnostic) }
 			hasProgram = result.program is not none
 		}
-		Report { path, tree = files.tree, expected, diagnostics, hasProgram }
+		Report { path, tree, expected, diagnostics, hasProgram }
 	}
 }

@@ -9,11 +9,11 @@ export namespace = {
 	type Announced = { line: Integer, severity: Severity, code: String }
 
 	type Expectations = {
-		target: Target = Target.native
+		target: Target = Target.bun
 		diagnostics: Array<Announced> = []
 	}
 
-	-- What the comments of a program announce, like `-- error: E-NUM-1` or `-- target: bun`.
+	-- What the comments of a program announce, like `-- error: E-NUM-1` or `-- target: native`.
 	function expectations = (tree: SyntaxTree): Expectations => {
 		mutable found: Expectations = {}
 		for comment in tree.comments {
@@ -21,7 +21,7 @@ export namespace = {
 			let split = text.indexOf(": ") ?? continue
 			let key = part(text, 2, split).trim()
 			let value = part(text, split + 2, text.length)
-			if key == "target" and value.trim() == "bun" { found.target = Target.bun }
+			if key == "target" and value.trim() == "native" { found.target = Target.native }
 			if key is not "error" | "warning" { continue }
 			let severity = if key == "error" { Severity.error } else { Severity.warning }
 			let line = tree.sourceMap.position(comment.start).line + 1

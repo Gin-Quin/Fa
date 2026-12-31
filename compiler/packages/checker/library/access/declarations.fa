@@ -1,0 +1,437 @@
+-- Resolve the paths in `mutates` and `invalidates` while the function's
+-- parameter names and the declaring module are in scope.
+use { Access, Base, Effect, EffectPath, Root, Selection, Step, Term } = root.access.core
+use changes = root.access.changes
+use dependent = root.access.dependent
+use requirements = root.access.requirements
+use { Checker } = root.check
+use { ArithmeticOperator, LocalId, PathStep, ValueType, fieldNamed } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use iteration = root.iteration
+use { Body, LocalKind } = root.scopes
+use startup = root.startup.core
+use syntax = root.syntax
+use { View } = root.syntax
+use { at, small } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	function declareAccess = (
+		checker: Checker
+		start: Body
+		parameters: Integer
+		mutations: Array<NodeId>
+		invalidations: Array<NodeId>
+		infer: Boolean
+	): Boolean mutates checker.state, start => {
+		start.access.parameters = parameters
+		start.access.infer = infer
+		let needs = copy start.access.defaultNeeds
+		start.access.defaultNeeds.clear()
+		for { valueType, span } in needs {
+			let local = requirements.requirementLocal(checker, start, valueType, span)
+				?? return false
+			start.markRead(local)
+		}
+		for node in mutations {
+			if not declareEffect(checker, start, node, false) {
+				return false
+			}
+		}
+		for node in invalidations {
+			if not declareEffect(checker, start, node, true) {
+				return false
+			}
+		}
+		let defaults = copy start.access.defaults
+		start.access.defaults.clear()
+		for { effect, span } in defaults {
+			if not changes.coverEffect(checker, start, effect, span) {
+				return false
+			}
+		}
+		for state, position in start.locals {
+			if position < parameters
+				and (infer or start.access.interface.mayChange(checker.state.types, position)) {
+				state.kind = LocalKind.Mutable
+			}
+		}
+		true
+	}
+
+	-- A path of a signature, with the type of its root.
+	type SignaturePath = {
+		root: Root
+		valueType: ValueType
+		steps: Array<Step>
+	}
+
+	function signaturePath = (
+		checker: Checker
+		start: Body
+		written: NodeId
+		changing: Boolean
+	): SignaturePath? mutates checker.state, start => {
+		mutable node = written
+		mutable steps: Array<Step> = []
+		let span = checker.span(written)
+		mutable name = ""
+		loop {
+			when syntax.view(checker.tree, node) is {
+				View.Name as { name as first } => {
+					name = checker.text(first)
+					break
+				}
+				View.Access as { items } => {
+					for part, position in items.reverse() {
+						if position + 1 < items.length {
+							let field = syntax.identifier(checker.tree, part) ?? return none
+							steps.push(Step.Field { name = checker.text(field) })
+						}
+					}
+					node = at(items, 0)
+				}
+				View.Index as { target, index } => {
+					let selection = writtenSelection(checker, start, index) ?? return none
+					steps.push(Step.Item { selection })
+					node = target
+				}
+				else => return none
+			}
+		}
+		let named = namedPlace(checker, start, name, changing, steps) ?? return none
+		steps = steps.reverse()
+		let valueType = start.local(named.local).valueType ?? return none
+		mutable current = valueType
+		for position in 0..steps.length {
+			let step = resolvedStep(checker, current, at(steps, position))
+			steps[position] = step
+			let next = stepType(checker, current, step)
+			if next is none {
+				if step is not Step.Field {
+					return none
+				}
+				let place = EffectPath { root = named.root, path = [
+					for before, index in steps {
+						if index < position { copy before }
+					}
+				] }
+				let effect = root.relations.links.sideEffect(
+					checker
+					start
+					place
+					current
+					step.name
+					span
+				)
+					?? return none
+				if position + 1 != steps.length {
+					return none
+				}
+				return SignaturePath {
+					root = effect.root
+					valueType = effectRoot(checker, start, effect.root) ?? return none
+					steps = effect.path
+				}
+			}
+			current = next
+		}
+		SignaturePath { root = named.root, valueType, steps }
+	}
+
+	function effectRoot = (
+		checker: Checker
+		start: Body
+		place: Root
+	): ValueType? mutates checker.state, start => {
+		let local = when place is {
+			Root.Parameter as { position } => small(position)
+			Root.Module as { name } => startup.moduleLocal(checker, start, name) ?? return none
+			Root.Requirement as { valueType } => return valueType
+			Root.Events => return none
+		}
+		start.local(local).valueType
+	}
+
+	function stepType = (checker: Checker, valueType: ValueType, step: Step): ValueType? => {
+		use types = checker.state.types
+		when valueType is {
+			ValueType.Object as { id } => {
+				if step is not Step.Field {
+					return none
+				}
+				use fields = types.fields(id)
+				let field = fieldNamed(fields, step.name) ?? return none
+				at(fields, field).valueType
+			}
+			ValueType.Tagged as { id } => {
+				if step is not Step.Field {
+					return none
+				}
+				let payload = types.objectPayload(id) ?? return none
+				stepType(checker, ValueType.Object { id = payload }, step)
+			}
+			ValueType.Array => when step is {
+				Step.Item => types.arrayItem(valueType)
+				Step.Count | Step.Capacity => ValueType.Integer(expressions.integer(checker))
+				else => none
+			}
+			ValueType.Table => when step is {
+				Step.Item => types.mapPair(valueType)?.value
+				Step.Count | Step.Capacity => ValueType.Integer(expressions.integer(checker))
+				else => none
+			}
+			else => none
+		}
+	}
+
+	function finishAccess = (
+		checker: Checker
+		function_: Integer
+		body: Body
+	) mutates checker.state => {
+		for { span, used } in body.access.declarations {
+			if not used {
+				checker.error(
+					codes.unusedEffect
+					"This effect covers no change made by the function. Remove it"
+					span
+				)
+			}
+		}
+		use entry = at(checker.state.functions, function_)
+		if entry.signature is not none {
+			entry.signature.contract.access = copy body.access.interface
+		}
+	}
+}
+
+use { stepType } = root.access.declarations
+
+-- A path after `mutates`, or after `invalidates`, and the effects that it implies.
+function declareEffect = (
+	checker: Checker
+	start: Body
+	node: NodeId
+	isInvalidating: Boolean
+): Boolean mutates checker.state, start => {
+	let span = checker.span(node)
+	let written = declarations.signaturePath(checker, start, node, true)
+	if written is none {
+		checker.error(
+			codes.effectPath
+			"Name an existing parameter or mutable module value and a path inside it"
+			span
+		)
+		return false
+	}
+	let place = written.root
+	let valueType = written.valueType
+	let position = if place is Root.Parameter { place.position } else { -1 }
+	use reference = start.access.interface.dependent(position)
+	let isReference = reference is not none
+	if reference is not none and dependent.isReadOnly(checker.state.types, reference) {
+		checker.error(codes.readOnlyElement, "Set elements and map keys are read-only", span)
+		return false
+	}
+	if isInvalidating and written.steps.length == 0 and not isReference {
+		checker.error(
+			codes.invalidateOwner
+			"Invalidate an element of this owner, or declare `mutates` on the owner"
+			span
+		)
+		return false
+	}
+	if not isReference
+		and place is Root.Parameter | Root.Requirement
+		and not checker.state.types.hasPlaces(valueType) -- C changes the value behind the pointer.
+		and valueType is not ValueType.Pointer {
+		checker.error(
+			codes.flatParameter
+			"A scalar parameter is read-only. Return its new value instead"
+			span
+		)
+		return false
+	}
+	let implied = root.relations.links.impliedEffects(
+		checker
+		start
+		EffectPath { root = place, path = written.steps }
+		isInvalidating
+	)
+		?? return false
+	start.access.interface.changes.push({
+		declared = valueType
+		root = place
+		path = written.steps
+		isInvalidating
+	})
+	start.access.declarations.push({ span, used = false })
+	for effect in implied {
+		let declared = declarations.effectRoot(checker, start, effect.root) ?? return false
+		start.access.interface.changes.push({
+			declared
+			root = effect.root
+			path = effect.path
+		})
+		start.access.declarations.push({ span, used = true })
+	}
+	true
+}
+
+-- The item or the range that a signature writes between brackets.
+function writtenSelection = (checker: Checker, start: Body, index: NodeId): Selection? => {
+	let range = syntax.range(checker.tree, index)
+	if range is none {
+		return Selection.One { term = writtenTerm(checker, start, index) ?? return none }
+	}
+	let first = range.start
+	let last = range.end
+	Selection.Range {
+		start = if first is none { none } else {
+			writtenTerm(checker, start, first) ?? return none
+		}
+		end = if last is none { none } else { writtenTerm(checker, start, last) ?? return none }
+		inclusive = range.inclusive
+	}
+}
+
+-- The value that a path of a signature starts from.
+type NamedRoot = {
+	root: Root
+	local: LocalId
+}
+
+-- A module alias names its owner's fields, which `steps` receives: its last one is the nearest of
+-- the owner.
+function namedPlace = (
+	checker: Checker
+	start: Body
+	name: String
+	changing: Boolean
+	steps: Array<Step>
+): NamedRoot? mutates checker.state, start, steps => {
+	let known = start.lookup(name)
+	if known is not none {
+		let valueType = start.access.requirement(known)
+		if valueType is not none {
+			return NamedRoot { root = Root.Requirement { valueType }, local = known }
+		}
+		return if start.isParameter(known) {
+			NamedRoot { root = Root.Parameter { position = known }, local = known }
+		} else {
+			none
+		}
+	}
+	let global = root.modules.core.globalNamed(checker, start, name) ?? return none
+	if changing and not checker.state.modules.canWrite(global) {
+		return none
+	}
+	let local = startup.moduleLocal(checker, start, global) ?? return none
+	let kind = start.local(local).kind
+	if changing and kind is not (LocalKind.ReadOnlyModule | LocalKind.Mutable | LocalKind.State) {
+		return none
+	}
+	let { root as owner, paths } = iteration.expandPaths(start, checker.state.types, local, [])
+	if paths.length != 1 {
+		return none
+	}
+	let module = changes.moduleOf(start, owner) ?? return none
+	-- A module alias names its owner's fields in both the
+	-- declaration and the body, even through a second alias.
+	for step in at(paths, 0).reverse() {
+		when step is {
+			PathStep.Field as { object, field } => {
+				if object is not ValueType.Object {
+					return none
+				}
+				steps.push(Step.Field {
+					name = at(checker.state.types.fields(object.id), field).name
+				})
+			}
+			PathStep.Shared as { name } => steps.push(Step.Field { name })
+			else => return none
+		}
+	}
+	NamedRoot {
+		root = Root.Module { name = checker.state.globals.nameOf(module) }
+		local = owner
+	}
+}
+
+-- What a written step selects in a value of this type: a number names a part of a tuple, and some
+-- fields are the count or the capacity of a collection.
+function resolvedStep = (checker: Checker, valueType: ValueType, written: Step): Step => {
+	mutable step = copy written
+	if valueType is ValueType.Object
+		and step is Step.Item
+		and checker.state.types.isTuple(valueType.id) {
+		let selection = step.selection
+		if selection is Selection.One and selection.term.base is Base.Zero {
+			step = Step.Field { name = "{selection.term.offset}" }
+		}
+	}
+	if step is not Step.Field {
+		return step
+	}
+	if valueType is not ValueType.String and valueType.hasCount(step.name) {
+		return Step.Count
+	}
+	if valueType is ValueType.Array | ValueType.Table and step.name == "capacity" {
+		return Step.Capacity
+	}
+	step
+}
+
+function writtenTerm = (checker: Checker, start: Body, written: NodeId): Term? => {
+	mutable node = written
+	mutable offset = 0n
+	let sum = syntax.view(checker.tree, written)
+	if sum is View.Arithmetic and sum.operands.length == 2 {
+		let delta = syntax.view(checker.tree, at(sum.operands, 1))
+		if delta is not View.Integer {
+			return none
+		}
+		offset = when sum.operator is {
+			ArithmeticOperator.add => expressions.signed(delta.value)
+			ArithmeticOperator.subtract => -expressions.signed(delta.value)
+			else => return none
+		}
+		node = at(sum.operands, 0)
+	}
+	when syntax.view(checker.tree, node) is {
+		View.Name => Term {
+			base = Base.Parameter { position = parameterNamed(checker, start, node) ?? return none }
+			offset
+		}
+		View.Integer as { value } => Term {
+			base = Base.Zero
+			offset = offset + expressions.signed(value)
+		}
+		View.String as { value } => Term { base = Base.Key { text = value }, offset }
+		View.Access as { items } => {
+			if items.length != 2 {
+				return none
+			}
+			let field = syntax.identifier(checker.tree, at(items, 1)) ?? return none
+			if checker.text(field) is not "length" | "size" {
+				return none
+			}
+			Term {
+				base = Base.Count {
+					position = parameterNamed(checker, start, at(items, 0)) ?? return none
+				}
+				offset
+			}
+		}
+		else => none
+	}
+}
+
+function parameterNamed = (checker: Checker, start: Body, node: NodeId): Integer? => {
+	let name = syntax.identifier(checker.tree, node) ?? return none
+	let local = start.lookup(checker.text(name)) ?? return none
+	if local < start.access.parameters { local } else { none }
+}

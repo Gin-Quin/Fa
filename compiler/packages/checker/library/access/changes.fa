@@ -1,0 +1,356 @@
+-- Express a concrete write in the function's public vocabulary, then
+-- infer its effect or check it against the paths the function declares.
+use { Access, Base, Effect, Root, Selection, Step, Term } = root.access.core
+use declarations = root.access.declarations
+use indices = root.access.indices
+use { Checker } = root.check
+use { LocalId, ModuleId, Owner, PathStep, ValueType } = root.checked.core
+use codes = root.codes
+use { Side } = root.facts
+use variadic = root.functions.variadic
+use ages = root.references.ages
+use { Change, Removal } = root.references.core
+use references = root.references.core
+use { Body, ReturnRule } = root.scopes
+use { at, small } = deps.foundation
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- How a signature names this value.
+	function symbolic = (body: Body, side: Side): Term? => {
+		let origin = side.origin
+		if origin is not none {
+			for position in 0..body.access.parameters {
+				let local = small(position)
+				let start = body.facts.read(local)?.origin
+				if start is not none and start.value == origin.value {
+					let base = if body.local(local).valueType is ValueType.Array | ValueType.Table {
+						Base.Count { position }
+					} else {
+						Base.Parameter { position }
+					}
+					return Term { base, offset = origin.offset - start.offset }
+				}
+			}
+		}
+		if side.interval.isExact() { Term.fixed(side.interval.minimum) } else { none }
+	}
+
+	function recordChange = (
+		checker: Checker
+		body: Body
+		origin: LocalId
+		path: Array<PathStep>
+		change: Change
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		if body.access.variadic == origin and path.length == 0 {
+			variadic.variadicWrite(checker, span)
+		}
+		-- Nothing outside designates an element that the body itself added.
+		let depth = ages.ownElement(body.facts.references, path)
+		if depth is not none {
+			let isRemoved = depth + 1 == path.length and change is Change.Element
+			return not isRemoved
+				or recordChange(
+					checker
+					body
+					origin
+					references.firstSteps(path, depth)
+					Change.RetainItems
+					span
+				)
+		}
+		let { captureFrom, isSnapshot, name, valueType } = copy body.local(origin)
+		if captureFrom is not none {
+			-- An unnamed capture stands for a place that this body reaches
+			-- only through another function.
+			if isSnapshot and (body.isLent or body.returnRule.observes()) {
+				let place = if body.isLent { " at the top of the component" } else { "" }
+				checker.error(
+					codes.captureWrite
+					"This code has its own copy of `{name}`, so the change would be lost: declare it with `state`{place}"
+					span
+				)
+				return false
+			}
+			if name != "" {
+				body.markRead(origin)
+			}
+			body.access.captures.record(captureFrom, path, change, span)
+			return true
+		}
+		let declared = valueType ?? return false
+		let place = namedRoot(checker, body, origin) ?? return true
+		mutable steps = writtenPath(checker, body, path)
+		when change is {
+			Change.RetainItems => steps.push(Step.Count)
+			Change.Capacity => steps.push(Step.Capacity)
+			Change.Table as { key, removed } => {
+				if not removed {
+					mutable count = copy steps
+					count.push(Step.Count)
+					let isCovered = coverEffect(
+						checker
+						body
+						Effect { declared, root = place, path = count }
+						span
+					)
+					if not isCovered {
+						return false
+					}
+				}
+				steps.push(Step.Item { selection = indices.written(body, checker.state.code, key) })
+			}
+			Change.Remove as { removal } =>
+				steps.push(Step.Item { selection = removed(body, place, removal) })
+			Change.Assign | Change.Replace | Change.Payload | Change.Element | Change.Cancel => {}
+		}
+		let isInvalidating = change is Change.Remove | Change.Element
+			or change is Change.Table and change.removed
+		coverEffect(
+			checker
+			body
+			Effect { declared, root = place, path = steps, isInvalidating }
+			span
+		)
+	}
+
+	-- How a signature names the storage of a local, when the caller can reach it.
+	function namedRoot = (checker: Checker, body: Body, local: LocalId): Root? => {
+		if local < body.access.parameters {
+			return Root.Parameter { position = local }
+		}
+		let valueType = body.access.requirement(local)
+		if valueType is not none {
+			return Root.Requirement { valueType }
+		}
+		let module = moduleOf(body, local) ?? return none
+		if body.returnRule is ReturnRule.TopLevel {
+			none
+		} else {
+			Root.Module { name = checker.state.globals.nameOf(module) }
+		}
+	}
+
+	-- The module value that the body reads through this local.
+	function moduleOf = (body: Body, local: LocalId): ModuleId? => {
+		for slot in body.modules {
+			if slot.local == local {
+				return slot.module
+			}
+		}
+		none
+	}
+
+	function writtenPath = (checker: Checker, body: Body, path: Array<PathStep>): Array<Step> => {
+		mutable steps: Array<Step> = []
+		for step, depth in path {
+			-- A map is stored as pairs. In a signature `table[key]`
+			-- already names the value, without the internal tuple field.
+			if step is PathStep.Field and step.field == 1 and depth > 0 {
+				use before = path.get(depth - 1)
+				if before is PathStep.Index
+					and before.collection is ValueType.Table
+					and before.collection.isMap() {
+					continue
+				}
+			}
+			when step is {
+				PathStep.Field as { object, field } => {
+					if object is ValueType.Object {
+						steps.push(Step.Field { name = fieldName(checker, object, field) })
+					}
+				}
+				PathStep.Shared as { name } => steps.push(Step.Field { name })
+				PathStep.Index as { index } =>
+					steps.push(Step.Item {
+						selection = indices.written(body, checker.state.code, index)
+					})
+				else => {}
+			}
+		}
+		steps
+	}
+
+	-- A reference parameter designates an element of its owner. The same change,
+	-- named from this owner.
+	function ownerEffect = (checker: Checker, access: Access, effect: Effect): Effect? => {
+		if effect.root is not Root.Parameter {
+			return none
+		}
+		let isRemoval = effect.isInvalidating and effect.path.length == 0
+		use dependent = access.dependent(effect.root.position)
+		if dependent is none
+			or not isRemoval
+				and not root.access.dependent.changesWithOwner(checker.state.types, dependent) {
+			return none
+		}
+		mutable path: Array<Step> = []
+		for { object, field } in dependent.fields {
+			if object is ValueType.Object {
+				path.push(Step.Field { name = fieldName(checker, object, field) })
+			}
+		}
+		path.push(Step.Item { selection = Selection.every() })
+		for step in effect.path {
+			path.push(copy step)
+		}
+		Effect {
+			declared = effect.declared
+			root = when dependent.owner is {
+				Owner.Parameter as { position } => Root.Parameter { position }
+				Owner.Module as { module } => Root.Module {
+					name = checker.state.globals.nameOf(module)
+				}
+			}
+			path
+			isInvalidating = effect.isInvalidating
+		}
+	}
+
+	function coverEffect = (
+		checker: Checker
+		body: Body
+		actual: Effect
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		let above = ownerEffect(checker, body.access.interface, actual)
+		if isCovered(checker, body, actual, above) {
+			return true
+		}
+		let isInferred = body.access.infer
+			or when actual.root is {
+				-- The callers have no word for it, so they read this body first.
+				Root.Module as { name } =>
+					body.access.inferUnwritten and not checker.state.modules.canName(name)
+				Root.Events => body.access.inferUnwritten or not body.isDeclaredFunction()
+				else => false
+			}
+		if isInferred {
+			body.access.interface.changes.push(nameable(checker, actual))
+			return true
+		}
+		if body.access.interface.changes.some((effect) => effect.allows(actual)) {
+			return true
+		}
+		if actual.isInvalidating {
+			checker.error(
+				codes.invalidationNotCovered
+				"Declare the elements this operation can invalidate with `invalidates`"
+				span
+			)
+		} else if body.access.interface.changes.some(
+			(effect) =>
+				effect.root == actual.root or above is not none and effect.root == above.root
+		) {
+			checker.error(
+				codes.mutationNotCovered
+				"This write is outside the declared mutation path"
+				span
+			)
+		} else {
+			checker.error(
+				codes.mutationNotDeclared
+				missingEffect(checker, body, actual.root)
+				span
+			)
+		}
+		false
+	}
+}
+
+use { ownerEffect } = changes
+
+function fieldName = (checker: Checker, object: ValueType, field: Integer): String => {
+	assert object is ValueType.Object
+	at(checker.state.types.fields(object.id), field).name
+}
+
+-- No path goes through a narrowed union, since a caller can pass another
+-- alternative. The function then changes the whole union.
+function nameable = (checker: Checker, effect: Effect): Effect => {
+	mutable valueType = effect.declared
+	for step, depth in effect.path {
+		if valueType is ValueType.Union and step is Step.Field | Step.Item {
+			mutable whole = copy effect
+			whole.path = [
+				for before, position in effect.path {
+					if position < depth { copy before }
+				}
+			]
+			whole.isInvalidating = false
+			return whole
+		}
+		valueType = declarations.stepType(checker, valueType, step) ?? break
+	}
+	copy effect
+}
+
+-- Whether the declared effects of the body say this one. Those that say it are used.
+function isCovered = (
+	checker: Checker
+	body: Body
+	actual: Effect
+	above: Effect?
+): Boolean mutates body.access.declarations => {
+	mutable covered = false
+	for effect, position in body.access.interface.changes {
+		let removed = if effect.path.length == 0 {
+			ownerEffect(checker, body.access.interface, effect)
+		} else {
+			copy effect
+		}
+		let count = removed?.count()
+		if effect.covers(actual)
+			or above is not none and effect.covers(above)
+			or count is not none and count.covers(actual) {
+			let written = body.access.declarations.get(position)?.span
+			if written is not none {
+				-- The effects that a declaration implies stand for it.
+				for declaration in body.access.declarations {
+					if declaration.span == written {
+						declaration.used = true
+					}
+				}
+			}
+			covered = true
+		}
+	}
+	covered
+}
+
+function missingEffect = (checker: Checker, body: Body, place: Root): String => {
+	if place is Root.Module {
+		if body.returnRule is ReturnRule.Initializer {
+			return "This runs while the values of the files start, in an order that the code around it doesn't give, so it can't change one of them. Change it in a function, which the entry code calls"
+		}
+		if not checker.state.modules.canName(place.name) {
+			return "This changes a private value of another file, which `mutates` can't name. Write the body as one expression, `() => do {{ … }}`: its changes are inferred"
+		}
+	}
+	if place is Root.Events {
+		return "This runs event handlers, which can change what `mutates` can't name. Write the body as one expression, `() => do {{ … }}`: its changes are inferred"
+	}
+	"Declare the place this function changes with `mutates`"
+}
+
+-- The items that a removal takes, as a signature names them.
+function removed = (body: Body, place: Root, removal: Removal): Selection => {
+	if removal.pop and place is Root.Parameter {
+		return Selection.One {
+			term = { base = Base.Count { position = place.position }, offset = -1n }
+		}
+	}
+	let start = changes.symbolic(body, removal.written) ?? return Selection.every()
+	let last = removal.last
+	if last is none {
+		return Selection.Range { start, end = none, inclusive = false }
+	}
+	let end = changes.symbolic(body, last) ?? return Selection.every()
+	if start == end {
+		Selection.One { term = start }
+	} else {
+		Selection.Range { start, end, inclusive = true }
+	}
+}

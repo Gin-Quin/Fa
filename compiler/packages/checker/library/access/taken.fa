@@ -1,0 +1,68 @@
+-- Who owns an argument: a parameter borrows it, except a task, which moves to its callee.
+use { Access } = root.access.core
+use dependent = root.access.dependent
+use { Checker } = root.check
+use { ValueType } = root.checked.core
+use { Body, Rehearsal } = root.scopes
+use syntax = root.syntax
+use { Parameter } = root.syntax
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+
+export namespace = {
+	-- A lambda leaves the owner of each argument as its expected type tells it. The receiver of
+	-- a method is always lent.
+	function declareTaken = (
+		checker: Checker
+		start: Body
+		parameters: Array<NodeId>
+		expected: Access?
+	) mutates checker.state, start => {
+		if expected is not none {
+			start.access.interface.taken = copy expected.taken
+			return
+		}
+		for parameter, position in parameters {
+			let valueType = at(start.locals, position).valueType
+			let written = when syntax.parameter(checker.tree, parameter) is {
+				Parameter.Typed as { typeExpression } => typeExpression
+				Parameter.Destructured as { typeExpression } => typeExpression
+				Parameter.Untyped as { name } => {
+					if checker.text(name) == "self" {
+						continue
+					}
+					syntax.spread(checker.tree, parameter) ?? parameter
+				}
+				else => syntax.spread(checker.tree, parameter) ?? parameter
+			}
+			if valueType is not none
+				and checker.state.types.takes(valueType)
+				and takesAlways(checker, start, written) {
+				start.access.interface.taken.push(position)
+			}
+		}
+	}
+
+	-- A type argument never changes who owns a parameter: the type must hold a task by itself.
+	function takesAlways = (
+		checker: Checker
+		start: Body
+		written: NodeId
+	): Boolean mutates checker.state, start => {
+		let bindings = copy checker.state.generics.active
+		let plain = bindings.withTypes(
+			(valueType) =>
+				if checker.state.types.takes(valueType) { ValueType.Boolean } else { valueType }
+		)
+		if plain == bindings {
+			return true
+		}
+		checker.state.generics.active = plain
+		let rehearsing = checker.state.loops.rehearsing
+		checker.state.loops.rehearsing = Rehearsal.repetition
+		let valueType = dependent.parameterType(checker, start, written)
+		checker.state.loops.rehearsing = rehearsing
+		checker.state.generics.active = bindings
+		valueType is none or checker.state.types.takes(valueType)
+	}
+}

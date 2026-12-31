@@ -1,0 +1,165 @@
+-- A conditional in a borrowing position creates a temporary value.
+-- It may select a freshly constructed resource, but it may not silently
+-- take an existing resource from a place to create that temporary.
+use { Checker } = root.check
+use {
+	BlockId
+	Callee
+	Category
+	Code
+	ExpressionId
+	ExpressionKind
+	LocalId
+	PathStep
+	ValueType
+} = root.checked.core
+use cleanup = root.checked.cleanup
+use { Cleanup } = root.checked.cleanup
+use walk = root.checked.walk
+use codes = root.codes
+use expressions = root.expressions
+use fieldFacts = root.fieldFacts
+use iteration = root.iteration
+use { Body } = root.scopes
+use { Value } = root.values
+
+export namespace = {
+	-- A result built for this call and an explicit copy have their own
+	-- storage. A literal or a place selected by a conditional would lose
+	-- the change. Every arm that produces a value must pass the same test.
+	function freshInput = (checker: Checker, body: Body, expression: ExpressionId): Boolean => {
+		let code = checker.state.code
+		use kind = checker.state.code.expression(expression).kind
+		when kind is {
+			ExpressionKind.Copy | ExpressionKind.IndirectCall => true
+			ExpressionKind.Call as { callee } => callee is Callee.Function
+			ExpressionKind.Field as { object, field } =>
+				isFresh(checker, body, object)
+					and iteration.mutablePath(checker, [
+						PathStep.Field {
+							object = checker.state.code.expression(object).valueType
+							field
+						}
+					])
+			ExpressionKind.Index as { array } => {
+				let collection = checker.state.code.expression(array).valueType
+				(collection is ValueType.Array
+					or collection is ValueType.Table and collection.isMap())
+					and isFresh(checker, body, array)
+			}
+			ExpressionKind.If as { thenBlock, elseBlock } =>
+				givesFresh(checker, body, thenBlock)
+					and (elseBlock is none or givesFresh(checker, body, elseBlock))
+			ExpressionKind.Catch as { body as covered, handler } =>
+				givesFresh(checker, body, covered) and givesFresh(checker, body, handler)
+			ExpressionKind.Fallback as { left, right } =>
+				isFresh(checker, body, left) and isFresh(checker, body, right)
+			ExpressionKind.ObjectAlternative as { value } => isFresh(checker, body, value)
+			ExpressionKind.Do as { block } => givesFresh(checker, body, block)
+			ExpressionKind.Sequence as { block } => givesFresh(checker, body, block)
+			ExpressionKind.Loop as { block } =>
+				not walk.anyBreak(
+					checker.state.code
+					block
+					(value) => not isFresh(checker, body, value)
+				)
+			ExpressionKind.Local as { local } => isFreshLocal(body, local)
+			else => false
+		}
+	}
+
+	function checkBorrowedInput = (
+		checker: Checker
+		body: Body
+		value: Value
+	) mutates checker.state => {
+		let expression = value.expression
+		let stored = value.stored?.valueType
+		if selectsResource(checker, body, expression) {
+			checker.error(
+				codes.uniqueCopy
+				"This expression would copy a resource for a borrow. Borrow its place directly or create a fresh value in each branch"
+				value.span()
+			)
+		} else if stored is not none and checker.state.types.ownership(stored) == Category.unique {
+			checker.error(
+				codes.uniqueCopy
+				"The value would be copied here into another type, but {expressions.describe(checker, stored)} owns a resource. Use it with its own type"
+				value.span()
+			)
+		} else if omitsResource(checker, expression) {
+			checker.error(
+				codes.uniqueCopy
+				"A branch gives a value that owns more than {expressions.describe(checker, value.valueType())}, and the rest would be destroyed before its use. Store the value in a variable first"
+				value.span()
+			)
+		}
+	}
+}
+
+function isFresh = (checker: Checker, body: Body, result: ExpressionId): Boolean =>
+	checker.state.code.expression(result).valueType is ValueType.Never
+		or inputs.freshInput(checker, body, result)
+
+function givesFresh = (checker: Checker, body: Body, block: BlockId): Boolean => {
+	let result = checker.state.code.block(block).result
+	result is none or isFresh(checker, body, result)
+}
+
+function isFreshLocal = (body: Body, local: LocalId): Boolean => {
+	use state = body.local(local)
+	state.name == ""
+		and state.itemOf is none
+		and not state.isModuleValue
+		and not state.isProvider
+		and not state.isReading
+		and state.captureFrom is none
+		and not body.modules.some((slot) => slot.local == local)
+}
+
+function selectsResource = (checker: Checker, body: Body, expression: ExpressionId): Boolean =>
+	anyResult(checker.state.code, expression, (result) => {
+		let origin = iteration.placeRoot(checker.state.code, result)
+		if origin is none {
+			return selectsResource(checker, body, result)
+		}
+		-- For example, the lowering of `pop` produces a temporary
+		-- containing a fresh value, not a borrow of the collection.
+		use state = body.local(origin)
+		(state.name != "" or state.itemOf is not none)
+			and checker.state.types.ownership(checker.state.code.expression(result).valueType)
+				== Category.unique
+	})
+
+-- A plain result copies the fields that it shows, but an owner moves out of its branch.
+function omitsResource = (checker: Checker, expression: ExpressionId): Boolean => {
+	let valueType = checker.state.code.expression(expression).valueType
+	anyResult(checker.state.code, expression, (result) => {
+		let given = checker.state.code.expression(result).valueType
+		checker.state.types.ownership(valueType) == Category.unique
+			and cleanup.cleanupProjection(checker.state.types, given, valueType) == Cleanup.partial
+			or omitsResource(checker, result)
+	})
+}
+
+-- Tests the values that the branches of a conditional can give.
+function anyResult = (
+	code: Code
+	expression: ExpressionId
+	test: (result: ExpressionId) => Boolean
+): Boolean => {
+	function ofBlock = (block: BlockId): Boolean => {
+		let result = code.block(block).result
+		result is not none and test(result)
+	}
+	when code.expression(expression).kind is {
+		ExpressionKind.If as { thenBlock, elseBlock } =>
+			ofBlock(thenBlock) or elseBlock is not none and ofBlock(elseBlock)
+		ExpressionKind.Catch as { body, handler } => ofBlock(body) or ofBlock(handler)
+		ExpressionKind.Fallback as { left, right } => test(left) or test(right)
+		ExpressionKind.Do as { block } => ofBlock(block)
+		ExpressionKind.Sequence as { block } => ofBlock(block)
+		ExpressionKind.Loop as { block } => walk.anyBreak(code, block, (value) => test(value))
+		else => false
+	}
+}

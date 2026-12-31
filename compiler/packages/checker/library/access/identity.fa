@@ -1,0 +1,260 @@
+-- The identity of a contract: what a caller can observe of it, without its place in the source.
+use { Access, Base, Root, Selection as Items, Step, Term } = root.access.core
+use { Projection } = root.access.returns
+use { Checker } = root.check
+use { Dependent, Owner, Selection } = root.checked.core
+use { Clause, Contract } = root.contracts.core
+use { Condition, Side } = root.facts
+use identities = root.identity
+use { Hasher } = root.identity
+
+export namespace = {
+	function contractIdentity = (checker: Checker, contract: Contract): UInt64 => {
+		mutable hasher: Hasher = {}
+		hasher.number(accessIdentity(checker, contract.access))
+		hasher.count(contract.fields.length)
+		for field in contract.fields {
+			hasher.boolean(field.exit)
+			hasher.count(field.parameter)
+			hasher.count(field.path.length)
+			for name in field.path {
+				hasher.text(name)
+			}
+			hasher.number(identities.identity(checker.state.types, field.valueType))
+		}
+		hasher.number(clausesIdentity(contract.preconditions))
+		hasher.number(clausesIdentity(contract.guarantees))
+		hasher.finish()
+	}
+}
+
+function clausesIdentity = (clauses: Array<Clause>): UInt64 => {
+	mutable hasher: Hasher = {}
+	hasher.count(clauses.length)
+	for clause in clauses {
+		addCondition(hasher, clause.condition)
+	}
+	hasher.finish()
+}
+
+function accessIdentity = (checker: Checker, access: Access): UInt64 => {
+	use types = checker.state.types
+	mutable hasher: Hasher = {}
+	hasher.count(access.requirements.length)
+	for valueType in access.requirements {
+		hasher.number(identities.identity(types, valueType))
+	}
+	use result = access.result
+	if result is none {
+		hasher.count(0)
+	} else {
+		hasher.count(1)
+		hasher.number(rootIdentity(checker, result.root))
+		addSteps(hasher, result.steps)
+		hasher.number(selectionIdentity(checker, result.selection))
+	}
+	hasher.numbers(projectionIdentities(checker, access))
+	hasher.count(access.dependencies.length)
+	for { position, dependent } in access.dependencies {
+		hasher.count(position)
+		addDependent(hasher, checker, dependent)
+	}
+	hasher.count(access.changes.length)
+	for effect in access.changes {
+		hasher.number(identities.identity(types, effect.declared))
+		hasher.number(rootIdentity(checker, effect.root))
+		addSteps(hasher, effect.path)
+		hasher.boolean(effect.isInvalidating)
+	}
+	hasher.count(access.loans.length)
+	for loan in access.loans {
+		hasher.count(loan.position)
+		hasher.number(identities.nameIdentity(checker, loan.name))
+	}
+	hasher.count(access.taken.length)
+	for position in access.taken {
+		hasher.count(position)
+	}
+	hasher.finish()
+}
+
+-- The length of each path, and its steps.
+function projectionIdentities = (checker: Checker, access: Access): Array<UInt64> => {
+	use types = checker.state.types
+	mutable numbers: Array<UInt64> = []
+	for path in access.projections {
+		mutable length: Hasher = {}
+		length.count(path.length)
+		numbers.push(length.finish())
+		for step in path {
+			mutable hasher: Hasher = {}
+			when step is {
+				Projection.Index as { collection, term } => {
+					hasher.text("index")
+					hasher.number(identities.identity(types, collection))
+					addOptionalTerm(hasher, term)
+				}
+				Projection.Added as { collection } => {
+					hasher.text("added")
+					hasher.number(identities.identity(types, collection))
+				}
+				Projection.View as { sequence } => {
+					hasher.text("view")
+					hasher.number(identities.identity(types, sequence))
+				}
+				Projection.Field as { object, field } => {
+					hasher.text("field")
+					hasher.number(identities.identity(types, object))
+					hasher.count(field)
+				}
+				Projection.Within => {
+					numbers.push(0)
+					continue
+				}
+			}
+			numbers.push(hasher.finish())
+		}
+	}
+	numbers
+}
+
+function addDependent = (hasher: Hasher, checker: Checker, dependent: Dependent) mutates hasher => {
+	hasher.number(when dependent.owner is {
+		Owner.Parameter as { position } => {
+			mutable owner: Hasher = {}
+			owner.count(position)
+			owner.finish()
+		}
+		Owner.Module as { module } =>
+			identities.nameIdentity(checker, checker.state.globals.nameOf(module))
+	})
+	hasher.count(dependent.fields.length)
+	for { object, field } in dependent.fields {
+		hasher.number(identities.identity(checker.state.types, object))
+		hasher.count(field)
+	}
+	hasher.number(selectionIdentity(checker, dependent.selection))
+}
+
+function rootIdentity = (checker: Checker, place: Root): UInt64 => when place is {
+	Root.Requirement as { valueType } =>
+		identities.labeled("requirement", identities.identity(checker.state.types, valueType))
+	Root.Parameter as { position } => {
+		mutable hasher: Hasher = {}
+		hasher.text("parameter")
+		hasher.count(position)
+		hasher.finish()
+	}
+	Root.Module as { name } => identities.labeled("module", identities.nameIdentity(checker, name))
+	Root.Events => identities.ofText("events")
+}
+
+function selectionIdentity = (checker: Checker, selection: Selection): UInt64 => {
+	mutable hasher: Hasher = {}
+	hasher.number(identities.identity(checker.state.types, selection.owner))
+	hasher.number(identities.identity(checker.state.types, selection.item))
+	hasher.boolean(selection.optional)
+	hasher.finish()
+}
+
+function addSteps = (hasher: Hasher, steps: Array<Step>) mutates hasher => {
+	hasher.count(steps.length)
+	for step in steps {
+		when step is {
+			Step.Field as { name } => {
+				hasher.count(0)
+				hasher.text(name)
+			}
+			Step.Count => hasher.count(1)
+			Step.Capacity => hasher.count(2)
+			Step.Item as { selection } => {
+				hasher.count(3)
+				addItems(hasher, selection)
+			}
+		}
+	}
+}
+
+function addItems = (hasher: Hasher, selection: Items) mutates hasher => when selection is {
+	Items.One as { term } => {
+		hasher.count(0)
+		addTerm(hasher, term)
+	}
+	Items.Range as { start, end, inclusive } => {
+		hasher.count(1)
+		addOptionalTerm(hasher, start)
+		addOptionalTerm(hasher, end)
+		hasher.boolean(inclusive)
+	}
+}
+
+function addOptionalTerm = (hasher: Hasher, term: Term?) mutates hasher => {
+	if term is none {
+		hasher.count(0)
+	} else {
+		hasher.count(1)
+		addTerm(hasher, term)
+	}
+}
+
+function addTerm = (hasher: Hasher, term: Term) mutates hasher => {
+	when term.base is {
+		Base.Zero => hasher.count(0)
+		Base.Parameter as { position } => {
+			hasher.count(1)
+			hasher.count(position)
+		}
+		Base.Count as { position } => {
+			hasher.count(2)
+			hasher.count(position)
+		}
+		Base.Key as { text } => {
+			hasher.count(3)
+			hasher.text(text)
+		}
+	}
+	hasher.integer(term.offset)
+}
+
+function addCondition = (hasher: Hasher, condition: Condition) mutates hasher => {
+	when condition is {
+		Condition.Bound as { bound } => {
+			hasher.count(0)
+			addSide(hasher, bound.left)
+			addSide(hasher, bound.right)
+			hasher.integer(bound.maximum)
+		}
+		Condition.Not as { condition as inner } => {
+			hasher.count(1)
+			addCondition(hasher, inner)
+		}
+		Condition.And as { left, right } => {
+			hasher.count(2)
+			addCondition(hasher, left)
+			addCondition(hasher, right)
+		}
+		Condition.Or as { left, right } => {
+			hasher.count(3)
+			addCondition(hasher, left)
+			addCondition(hasher, right)
+		}
+		Condition.Covers as { test, positions } => {
+			hasher.count(4)
+			addCondition(hasher, test)
+			addCondition(hasher, positions)
+		}
+	}
+}
+
+function addSide = (hasher: Hasher, side: Side) mutates hasher => {
+	hasher.integer(side.interval.minimum)
+	hasher.integer(side.interval.maximum)
+	let origin = side.origin
+	if origin is none {
+		hasher.count(0)
+	} else {
+		hasher.count(1)
+		hasher.count(origin.value)
+		hasher.integer(origin.offset)
+	}
+}

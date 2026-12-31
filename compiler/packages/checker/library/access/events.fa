@@ -1,0 +1,132 @@
+-- What the event handlers of the components can change. No type names it: a component can receive
+-- any handler, and call it from any function.
+use captures = root.access.captures
+use changes = root.access.changes
+use { Effect } = root.access.core
+use { Checker } = root.check
+use { LocalId, ValueType } = root.checked.core
+use codes = root.codes
+use { Body, LocalState } = root.scopes
+use startsTasks = root.tasks.starts
+use waits = root.tasks.waits
+use { Value } = root.values
+use { small } = deps.foundation
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- Runs a handler that a component received: it can change each module value, and each place that
+	-- a component declares.
+	function eventsRun = (
+		checker: Checker
+		body: Body
+		arguments: Array<Value>
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		for local in reachedPlaces(body) {
+			let isComputed = body.derived.includes(local)
+			if isComputed or not body.local(local).kind.isMutable() {
+				continue
+			}
+			if body.iterations.some((iteration) => iteration.root == local) {
+				checker.error(
+					codes.iterationWrite
+					"This function can change the collection while the loop reads it. Iterate over a copy (`for item in copy items`)"
+					span
+				)
+				return false
+			}
+			for argument in arguments {
+				if not startsTasks.isCopied(checker, argument.valueType())
+					and captures.supplies(checker, body, argument, local, [[]]) {
+					checker.error(
+						codes.argumentAlias
+						"This function can change the value while it uses it. Give a copy (`copy value`)"
+						argument.span()
+					)
+					return false
+				}
+			}
+			if not waits.forget(checker, body, local, span) {
+				return false
+			}
+		}
+		changes.coverEffect(checker, body, Effect.events(), span)
+	}
+
+	-- Whether the end of this value can end a display: a task, or a `watch` block that started one.
+	-- The cleanup functions of its components run then, and change what an event handler can.
+	function canDisplay = (checker: Checker, valueType: ValueType): Boolean =>
+		checker.state.components.display is not none
+			and (checker.state.types.holdsTask(valueType)
+				or checker.state.types.holdsSubscription(valueType))
+
+	function taskEnds = (
+		checker: Checker
+		body: Body
+		valueType: ValueType
+		span: SourceSpan
+	): Boolean mutates checker.state, body =>
+		not canDisplay(checker, valueType) or eventsRun(checker, body, [], span)
+
+	-- The end of a call or of a statement that took a task out of its place.
+	function replacedEnd = (
+		checker: Checker
+		body: Body
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		let isEnding = body.endsTask
+		body.endsTask = false
+		not isEnding or eventsRun(checker, body, [], span)
+	}
+
+	-- The locals of the body from this position end, except those that name a place of another one.
+	function localsEnd = (
+		checker: Checker
+		body: Body
+		first: Integer
+		span: SourceSpan
+	): Boolean mutates checker.state, body =>
+		replacedEnd(checker, body, span) and someEnd(checker, body, first, (_) => true, span)
+
+	-- The end of a statement, which held values in locals without a name.
+	function temporariesEnd = (
+		checker: Checker
+		body: Body
+		first: Integer
+		span: SourceSpan
+	): Boolean mutates checker.state, body =>
+		replacedEnd(checker, body, span)
+			and someEnd(checker, body, first, (local) => local.name == "", span)
+}
+
+-- The module values that the body names, and what the components around it declare.
+function reachedPlaces = (body: Body): Array<LocalId> => {
+	mutable places = body.modules.map((slot) => slot.local)
+	for local, position in body.locals {
+		if local.inComponent and not places.includes(small(position)) {
+			places.push(small(position))
+		}
+	}
+	places.sort()
+}
+
+function someEnd = (
+	checker: Checker
+	body: Body
+	first: Integer
+	ends: (local: LocalState) => Boolean
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	if checker.state.components.display is none {
+		return true
+	}
+	let displays = body.locals.some((local, position) => {
+		let valueType = local.valueType
+		position >= first
+			and ends(local)
+			and body.owns(small(position))
+			and valueType is not none
+			and events.canDisplay(checker, valueType)
+	})
+	not displays or events.eventsRun(checker, body, [], span)
+}

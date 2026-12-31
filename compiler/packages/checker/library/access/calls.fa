@@ -1,6 +1,43 @@
 -- Apply a resolved interface to the caller's arguments, shared values
 -- and providers. The call may write even when it returns an error.
-use { FieldPath, LocalId, ValueType } = root.checked.core
+use captures = root.access.captures
+use { Access, Effect, Root, Selection, Step } = root.access.core
+use dependent = root.access.dependent
+use declarations = root.access.declarations
+use events = root.access.events
+use indices = root.access.indices
+use inputs = root.access.inputs
+use views = root.access.views
+use { Checker } = root.check
+use {
+	ExpressionKind
+	FieldMode
+	FieldPath
+	LocalId
+	PathStep
+	ValueType
+	VariadicItem
+	fieldNamed
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use { Side } = root.facts
+use fieldFacts = root.fieldFacts
+use { FieldChange } = root.fieldFacts
+use variadic = root.functions.variadic
+use { Interval } = root.intervals
+use iteration = root.iteration
+use { Place } = root.iteration
+use ranges = root.ranges
+use { Change } = root.references.core
+use references = root.references.core
+use linkChanges = root.relations.changes
+use { Body } = root.scopes
+use startup = root.startup.core
+use startsTasks = root.tasks.starts
+use { Value } = root.values
+use { append, at, small } = deps.foundation
+use { SourceSpan } = deps.parser.source
 
 export namespace = {
 	-- The places that an effect of a call changes.
@@ -11,4 +48,610 @@ export namespace = {
 		-- The type of the places, or `none` when they are elements that leave their pool.
 		collection: ValueType?
 	}
+
+	function applyAccess = (
+		checker: Checker
+		body: Body
+		given: Access
+		values: Array<Value>
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		let access = given.withProviders(values.length - given.requirements.length)
+		if not dependent.checkDependencies(checker, body, access, values) {
+			return false
+		}
+		for value in values {
+			if not captures.captureEffects(
+				checker
+				body
+				value
+				values
+				access.handlesEvents()
+				span
+			) {
+				return false
+			}
+		}
+		-- What the callee captured can take the storage of an argument, but the call keeps the
+		-- numbers and the texts that it receives.
+		if not checkArguments(
+			checker
+			body
+			values
+			(checker, valueType) => not startsTasks.isCopied(checker, valueType)
+		) {
+			return false
+		}
+		for value, position in values {
+			use kind = value.kind(checker.state.code)
+			if kind is ExpressionKind.Gather {
+				let parts = copy kind.items
+				return applyVariadic(checker, body, access, values, position, parts, span)
+			}
+		}
+		mutable changed: Array<Changed> = []
+		for effect in access.changes {
+			let found = applyVisible(checker, body, access, effect, values, false, span)
+				?? return false
+			append(changed, found)
+		}
+		linkChanges.linksFollow(checker, body, changed, span)
+	}
+
+	-- The arguments that name a place of these types still have it. A later argument may have
+	-- taken the storage of an earlier one.
+	function checkArguments = (
+		checker: Checker
+		body: Body
+		values: Array<Value>
+		isChecked: (checker: Checker, valueType: ValueType) => Boolean
+	): Boolean mutates checker.state => {
+		for argument in values {
+			let valueType = argument.valueType()
+			if references.isLoaded(checker, valueType) or not isChecked(checker, valueType) {
+				continue
+			}
+			let local = iteration.placeRoot(checker.state.code, argument.expression)
+			if local is not none
+				and not references.checkReference(checker, body, local, argument.span()) {
+				return false
+			}
+		}
+		true
+	}
+
+	-- The size of the pool that lost an element is no longer known.
+	function elementLeft = (
+		checker: Checker
+		body: Body
+		origin: LocalId
+		selected: Array<FieldPath>
+		span: SourceSpan
+	) mutates body => {
+		for path in selected {
+			use step = path.get(-1)
+			if step is not PathStep.Index {
+				continue
+			}
+			let pool = step.collection
+			let owner = references.firstSteps(path, path.length - 1)
+			fieldFacts.changeFields(checker, body, origin, owner, FieldChange.Contents, span)
+			forgetLength(checker, body, Place { root = origin, path = owner }, pool, span)
+		}
+	}
+
+	-- The argument is no place, or the function would change what a conversion built from it.
+	function refuseChange = (checker: Checker, value: Value) mutates checker.state => {
+		if value.stored is none {
+			checker.error(
+				codes.mutableReceiver
+				"Pass a mutable place for this argument"
+				value.span()
+			)
+			return
+		}
+		let changed = expressions.describe(checker, value.valueType())
+		let stored = expressions.describe(checker, value.stored.valueType)
+		let detail = if stored == changed { " with other methods" } else { "" }
+		checker.error(
+			codes.narrowerWrite
+			"The function changes {changed}, but this place stores {stored}{detail}. Declare it with the type of the parameter"
+			value.span()
+		)
+	}
+
+	-- What an effect does to the place that its path leads to.
+	type EffectChange = {
+		valueType: ValueType
+		change: Change
+	}
+
+	-- Change paths use names and written indices. Actual places use
+	-- positions in the caller's records and the pre-call index facts.
+	function effectPath = (
+		checker: Checker
+		body: Body
+		place: Place
+		given: ValueType
+		effect: Effect
+		values: Array<Value>
+		span: SourceSpan
+	): EffectChange? mutates checker.state, body, place.path => {
+		mutable valueType = given
+		-- A function can store another value in every place that its effects
+		-- name, except in the variable that gives a parameter its value.
+		mutable change: Change = if effect.path.length == 0 and effect.isInvalidating {
+			Change.Element
+		} else if effect.path.length == 0 and effect.root is not Root.Module {
+			Change.Replace
+		} else {
+			Change.Assign
+		}
+		for step, depth in effect.path {
+			if valueType is ValueType.Tagged {
+				let payload = checker.state.types.objectPayload(valueType.id) ?? return none
+				place.path.push(PathStep.Field { object = valueType, field = 0 })
+				valueType = ValueType.Object { id = payload }
+			}
+			-- Earlier indices only select the collection. Deletion affects
+			-- the final index, never its parent in a nested collection.
+			let isRemoval = effect.isInvalidating and depth + 1 == effect.path.length
+			when step is {
+				Step.Capacity => {
+					change = Change.Capacity
+					break
+				}
+				Step.Count => {
+					change = Change.RetainItems
+					break
+				}
+				Step.Field as { name } => {
+					if valueType is not ValueType.Object {
+						return none
+					}
+					let field = fieldNamed(checker.state.types.fields(valueType.id), name)
+						?? return none
+					place.path.push(PathStep.Field { object = valueType, field })
+				}
+				Step.Item as { selection } => {
+					let removal = selectItem(
+						checker
+						body
+						place
+						valueType
+						selection
+						values
+						isRemoval
+						span
+					)
+					if removal is not none {
+						change = removal
+						break
+					}
+				}
+			}
+			valueType = declarations.stepType(checker, valueType, step) ?? return none
+		}
+		EffectChange { valueType, change }
+	}
+}
+
+use { Changed, EffectChange, effectPath } = root.access.calls
+
+-- Each part is a separate argument for the purposes of aliasing.
+-- Compute every relative index before applying the first write.
+function applyVariadic = (
+	checker: Checker
+	body: Body
+	access: Access
+	values: Array<Value>
+	position: Integer
+	parts: Array<VariadicItem>
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	mutable expanded = copy values
+	for part in parts {
+		let { valueType, span as written } = copy checker.state.code.expression(part.value)
+		expanded.push({ expression = part.value, type = valueType, written })
+	}
+	let length = at(values, position).side()
+	mutable changes: Array<{ effect: Effect, isSpread: Boolean }> = []
+	for effect in access.changes {
+		if not effect.root.isParameter(position) {
+			changes.push({ effect = copy effect, isSpread = false })
+			continue
+		}
+		for part, index in parts {
+			mutable change = copy effect
+			use first = change.path.get(0)
+			if first is Step.Item {
+				first.selection = indices.onInput(
+					first.selection
+					body
+					checker.state.code
+					values
+					length
+					part
+				)
+					?? continue
+			}
+			change.root = Root.Parameter { position = values.length + index }
+			if not variadicPath(checker, change, part) {
+				return false
+			}
+			changes.push({ effect = change, isSpread = part.spread })
+		}
+	}
+	mutable changed: Array<Changed> = []
+	for { effect, isSpread } in changes {
+		let found = applyVisible(checker, body, access, effect, expanded, isSpread, span)
+			?? return false
+		append(changed, found)
+	}
+	linkChanges.linksFollow(checker, body, changed, span)
+}
+
+function variadicPath = (
+	checker: Checker
+	change: Effect
+	part: VariadicItem
+): Boolean mutates checker.state, change => {
+	let { valueType, span } = copy checker.state.code.expression(part.value)
+	use first = change.path.get(0)
+	if not part.spread {
+		let isItem = first is Step.Item
+		change.declared = checker.state.types.arrayItem(change.declared) ?? return false
+		if isItem {
+			change.path = [for step, position in change.path { if position > 0 { copy step } }]
+		}
+	} else if valueType is ValueType.Table {
+		-- A spread visits entries. In a map only the second tuple
+		-- field is writable and the index names no key.
+		use second = change.path.get(1)
+		if not valueType.isMap()
+			or first is not Step.Item
+			or second is not Step.Field
+			or second.name != "1" {
+			checker.error(
+				codes.readOnlyElement
+				"Set elements and map keys are read-only. Change only the value of a map entry"
+				span
+			)
+			return false
+		}
+		let item = checker.state.types.arrayItem(change.declared) ?? return false
+		change.declared = checker.state.types.table(item, valueType.kind)
+		change.path = [
+			for step, position in change.path {
+				if position == 0 {
+					Step.Item { selection = Selection.every() }
+				} else if position > 1 {
+					copy step
+				}
+			}
+		]
+	} else if first is none {
+		-- Only the elements can change. Their array never loses slots.
+		change.path.push(Step.Item { selection = Selection.every() })
+	}
+	true
+}
+
+-- The object whose fields the callee sees, when an effect replaces a whole argument.
+function visibleObject = (
+	checker: Checker
+	body: Body
+	effect: Effect
+	values: Array<Value>
+	isSpread: Boolean
+): ValueType? => {
+	if isSpread and effect.path.length == 1 and at(effect.path, 0) is Step.Item {
+		return checker.state.types.arrayItem(effect.declared)
+	}
+	if effect.path.length > 0 or effect.isInvalidating or effect.root is not Root.Parameter {
+		return none
+	}
+	use argument = values.get(effect.root.position)
+	if argument is none {
+		return none
+	}
+	let local = iteration.placeRoot(checker.state.code, argument.expression)
+	let isView = local is not none and body.access.views.includes(local)
+	if isView or argument.valueType() != effect.declared { effect.declared } else { none }
+}
+
+-- A structural view exposes only its writable fields to the callee.
+function applyVisible = (
+	checker: Checker
+	body: Body
+	access: Access
+	effect: Effect
+	values: Array<Value>
+	isSpread: Boolean
+	span: SourceSpan
+): Array<Changed>? mutates checker.state, body => {
+	let view = visibleObject(checker, body, effect, values, isSpread)
+	mutable changed: Array<Changed> = []
+	if view is not ValueType.Object {
+		if not applyChange(checker, body, access, effect, values, isSpread, changed, span) {
+			return none
+		}
+		return changed
+	}
+	-- Only the fields visible in the callee can be replaced.
+	let names = [
+		for field in checker.state.types.fields(view.id) {
+			if field.mode != FieldMode.isReadonly { field.name }
+		}
+	]
+	for name in names {
+		mutable visible = copy effect
+		visible.path.push(Step.Field { name })
+		if not applyChange(checker, body, access, visible, values, isSpread, changed, span) {
+			return none
+		}
+	}
+	changed
+}
+
+-- The place that an effect names for the caller, and the type that the callee sees there.
+type ChangedArgument = {
+	place: Place
+	valueType: ValueType
+}
+
+-- Applies one effect of a call, and adds the places that it changes to `changed`.
+function applyChange = (
+	checker: Checker
+	body: Body
+	access: Access
+	effect: Effect
+	values: Array<Value>
+	isSpread: Boolean
+	changed: Array<Changed>
+	span: SourceSpan
+): Boolean mutates checker.state, body, changed => {
+	mutable place = Place { root = 0, path = [] }
+	mutable given = ValueType.Void
+	when effect.root is {
+		Root.Events => return events.eventsRun(checker, body, values, span)
+		-- requirements have been bound at the call
+		Root.Requirement => return false
+		Root.Parameter as { position } => {
+			use value = values.get(position)
+			if value is none {
+				return false
+			}
+			place = iteration.place(checker.state.code, value.expression)
+				?? return changeTemporary(checker, body, effect, value)
+			given = checkChangedArgument(checker, body, effect, value, place) ?? return false
+		}
+		Root.Module as { name } => {
+			place.root = startup.moduleLocal(checker, body, name) ?? return false
+			given = body.local(place.root).valueType ?? return false
+		}
+	}
+	let local = place.root
+	if body.facts.references.isView(local)
+		and place.path.length == 0
+		and (effect.isInvalidating or effect.path.get(0) is not Step.Item) {
+		checker.error(
+			codes.viewWrite
+			"The call can change the extent of this slice. Pass its owner instead"
+			span
+		)
+		return false
+	}
+	let written = effectPath(checker, body, place, given, effect, values, span) ?? return false
+	let valueType = written.valueType
+	-- The callee can only write what the narrowed argument holds. It can
+	-- still assign the variable of a module value.
+	let isPayload = written.change is Change.Replace and valueType is not ValueType.Union
+	let change = if isPayload { Change.Payload } else { written.change }
+	let fields = if isPayload { FieldChange.Payload } else { FieldChange.Store { value = none } }
+	let { root as owner, paths as selected } = iteration.expandPaths(
+		body
+		checker.state.types
+		local
+		place.path
+	)
+	-- Forwarding a spread retains the callee's item-only contract.
+	-- An ordinary array parameter could replace the selected slot.
+	if not isSpread
+		and body.access.variadic == owner
+		and effect.path.get(-1) is Step.Item
+		and selected.some((path) => path.length == 1 and at(path, 0) is PathStep.Index) {
+		variadic.variadicWrite(checker, span)
+	}
+	if change is Change.Element and not checkLeaving(checker, selected, values, effect.root, span) {
+		return false
+	}
+	if not checkOtherArguments(checker, body, access, effect.root, values, owner, selected)
+		or not iteration.checkChange(checker, body, local, place.path, span, change) {
+		return false
+	}
+	if change is Change.Capacity {
+		return true
+	}
+	captures.callsWrite(body, local, place.path, change, span)
+	if change is Change.Element {
+		calls.elementLeft(checker, body, owner, selected, span)
+		changed.push({ root = owner, places = selected, collection = none })
+		return true
+	}
+	fieldFacts.changeFields(checker, body, local, place.path, fields, span)
+	forgetLength(checker, body, place, valueType, span)
+	-- Elements that arrive have no links yet.
+	if change is not Change.RetainItems {
+		changed.push({ root = owner, places = selected, collection = valueType })
+	}
+	true
+}
+
+-- The value of a changed place, or its length, is any one of its type.
+function forgetLength = (
+	checker: Checker
+	body: Body
+	place: Place
+	valueType: ValueType
+	span: SourceSpan
+) mutates body => {
+	let range = ranges.factRange(checker, valueType) ?? return
+	let slot = fieldFacts.lengthSlot(checker, body, place.root, place.path, valueType, span)
+		?? return
+	body.facts.assign(slot, Side.within(range))
+	references.syncAliases(checker, body, slot, none)
+}
+
+-- Only a whole element can leave its pool.
+function checkLeaving = (
+	checker: Checker
+	selected: Array<FieldPath>
+	values: Array<Value>
+	place: Root
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	if selected.every((path) => {
+		use last = path.get(-1)
+		last is PathStep.Index and last.collection.isPool()
+	}) {
+		return true
+	}
+	let argument = if place is Root.Parameter { values.get(place.position)?.span() } else { none }
+	checker.error(
+		codes.dependentArgument
+		"The function removes this element: pass a reference to a whole element of the pool"
+		argument ?? span
+	)
+	false
+}
+
+-- The change of a value built for this call is lost with it.
+function changeTemporary = (
+	checker: Checker
+	body: Body
+	effect: Effect
+	value: Value
+): Boolean mutates checker.state => {
+	if inputs.freshInput(checker, body, value.expression) {
+		return views.checkEffectType(checker, effect, value.valueType(), value.span())
+	}
+	calls.refuseChange(checker, value)
+	false
+}
+
+-- The type the callee sees. A parameter with the type of the whole place
+-- can change it to another alternative, which ends the narrowing.
+function checkChangedArgument = (
+	checker: Checker
+	body: Body
+	effect: Effect
+	value: Value
+	place: Place
+): ValueType? mutates checker.state, body => {
+	let span = value.span()
+	let local = place.root
+	if not references.checkDesignation(checker, body, local, span) {
+		return none
+	}
+	if not body.local(local).kind.isMutable() {
+		checker.error(
+			codes.mutableReceiver
+			"This argument is read-only, but the function changes it"
+			span
+		)
+		return none
+	}
+	if not views.writableFields(checker, place.path, span) {
+		return none
+	}
+	if body.access.views.includes(local) {
+		let mapped = views.storagePath(body, checker.state.types, local, place.path)
+		if not views.writableFields(checker, mapped, span) {
+			return none
+		}
+	}
+	let whole = fieldFacts.placeType(checker, body, local, place.path)
+	let passed = if whole == effect.declared { effect.declared } else { value.valueType() }
+	let actual = views.storage(body, checker.state.types, local, place.path) ?? passed
+	-- An element that leaves is not written: it can show fewer fields than it has.
+	if not effect.isInvalidating and not views.checkEffectType(checker, effect, actual, span) {
+		return none
+	}
+	passed
+}
+
+-- Adds the items that an effect selects to the path of a place. When it removes them, gives this
+-- change instead.
+function selectItem = (
+	checker: Checker
+	body: Body
+	place: Place
+	collection: ValueType
+	selection: Selection
+	values: Array<Value>
+	isRemoval: Boolean
+	span: SourceSpan
+): Change? mutates checker.state, body, place.path => {
+	let itself = ExpressionKind.Local { local = place.root }
+	if collection is ValueType.Table {
+		let kind = selection.key(body, checker.state.code, values) ?? itself
+		let keyType = checker.state.types.tableKey(collection)
+		let operand = checker.state.code.add(kind, keyType, span)
+		let facts = indices.atCall(selection, body, checker.state.code, values, none)
+		let key = indices.withFacts(checker.state.code, operand, facts)
+		if isRemoval {
+			return Change.Table { key, removed = true }
+		}
+		place.path.push(PathStep.Index { collection, index = key })
+		if collection.isMap() {
+			let entry = checker.state.types.tableItem(collection)
+			place.path.push(PathStep.Field { object = entry, field = 1 })
+		}
+		return none
+	}
+	let slot = fieldFacts.lengthSlot(checker, body, place.root, place.path, collection, span)
+	let length = if slot is none { none } else { body.facts.read(slot) }
+	let facts = indices.atCall(selection, body, checker.state.code, values, length)
+	if isRemoval {
+		let first = facts.first ?? Side.within(Interval.exact(0n))
+		return Change.Remove {
+			removal = {
+				first
+				last = facts.last
+				written = indices.writtenStart(selection, values) ?? first
+				pop = false
+			}
+		}
+	}
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let operand = checker.state.code.add(itself, integer, span)
+	let index = indices.withFacts(checker.state.code, operand, facts)
+	place.path.push(PathStep.Index { collection, index })
+	none
+}
+
+function checkOtherArguments = (
+	checker: Checker
+	body: Body
+	access: Access
+	changed: Root
+	values: Array<Value>
+	owner: LocalId
+	selected: Array<FieldPath>
+): Boolean mutates checker.state => {
+	for argument, other in values {
+		if changed.isParameter(other) or access.declaresAlias(changed, other) {
+			continue
+		}
+		if captures.supplies(checker, body, argument, owner, selected) {
+			checker.error(
+				codes.argumentAlias
+				"This argument overlaps a place the call can change. Pass a separate value"
+				argument.span()
+			)
+			return false
+		}
+	}
+	true
 }

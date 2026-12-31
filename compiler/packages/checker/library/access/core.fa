@@ -11,21 +11,22 @@ use {
 	ExpressionId
 	ExpressionKind
 	LocalId
-	PathStep
 	Returned
 	StoredCode
 	Types
 	ValueType
 } = root.checked.core
 use changes = root.access.changes
+use { changesWithOwner } = root.access.dependent
 use requirements = root.access.requirements
 use { Captures } = root.access.captures
 use { Known } = root.access.overlap
 use { Owner, Projection } = root.access.returns
 use { StructuralView } = root.access.views
-use { Checker } = root.check.core
+use { Checker } = root.check
 use codes = root.codes
 use iteration = root.iteration
+use { Places } = root.iteration
 use { Moments } = root.contracts.moments
 use relations = root.relations.core
 use { Body } = root.scopes
@@ -178,7 +179,7 @@ export namespace = {
 				let isLink = last is Step.Field and relations.isLinksName(last.name)
 				let owner = if dependent is none {
 					none
-				} else if isLink or dependent.changesWithOwner(types) {
+				} else if isLink or changesWithOwner(types, dependent) {
 					dependent.owner
 				} else {
 					none
@@ -412,7 +413,8 @@ export namespace = {
 				return none
 			}
 			mutable path = copy self.path
-			path[path.length - 1] = Step.Count
+			path.pop()
+			path.push(Step.Count)
 			Self { declared = self.declared, root = copy self.root, path }
 		}
 
@@ -622,7 +624,7 @@ export namespace = {
 		saved: Map<LocalId, Term> = []
 
 		-- The place whose value a temporary argument holds until its call.
-		supplied: Map<LocalId, SuppliedPlace> = []
+		supplied: Map<LocalId, Places> = []
 
 		returned: Returned? = none
 		interface: Access = {}
@@ -642,6 +644,15 @@ export namespace = {
 		defaultNeeds: Array<{ valueType: ValueType, span: SourceSpan }> = []
 		declarations: Array<{ span: SourceSpan, used: Boolean }> = []
 		defaults: Array<{ effect: Effect, span: SourceSpan }> = []
+
+		function requirement = (self, local: LocalId): ValueType? => {
+			for requirement in self.requirements {
+				if requirement.local == local {
+					return requirement.valueType
+				}
+			}
+			none
+		}
 
 		-- Whether the callers need the body to know what the function changes.
 		function infersChanges = (self): Boolean => self.infer or self.inferUnwritten
@@ -671,11 +682,6 @@ export namespace = {
 				self.defaults.push({ effect = copy effect, span })
 			}
 		}
-	}
-
-	type SuppliedPlace = {
-		local: LocalId
-		paths: Array<Array<PathStep>>
 	}
 
 	type CleanupFunction = {
@@ -772,7 +778,7 @@ function observes = (
 	if not count or next != effect.path.length - 1 {
 		return false
 	}
-	use last = effect.path[next]
+	use last = at(effect.path, next)
 	last is core.Step.Count or effect.isInvalidating and last is core.Step.Item
 }
 
@@ -782,7 +788,7 @@ type Binding = {
 	offset: Integer
 
 	function isBound = (self, position: Integer): Boolean =>
-		self.positions.get(position) ?? none is not none
+		self.positions.get(position) is not none
 
 	function position = (self, position: Integer): Integer => {
 		mutable moved = self.offset + position
@@ -817,7 +823,7 @@ type Binding = {
 			core.Base.Count as { position } => position
 			else => return copy term
 		}
-		let given = self.positions.get(position) ?? none
+		let given = self.positions.get(position)
 		if given is none {
 			let moved = self.position(position)
 			let base = if isCount {

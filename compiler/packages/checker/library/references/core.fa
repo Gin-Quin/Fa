@@ -6,7 +6,7 @@ use indices = root.access.indices
 use inputs = root.access.inputs
 use views = root.access.views
 use { StructuralView } = root.access.views
-use { Checker } = root.check.core
+use { Checker } = root.check
 use {
 	Code
 	Expression
@@ -29,6 +29,7 @@ use { Side } = root.facts
 use fieldFacts = root.fieldFacts
 use { Interval } = root.intervals
 use iteration = root.iteration
+use { Places } = root.iteration
 use intervals = root.intervals
 use ages = root.references.ages
 use references = root.references.core
@@ -44,7 +45,7 @@ use signatures = root.typeFunctions.signatures
 use { Effects, Value, Wants } = root.values
 use { at } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
-use { SourceSpan } = deps.parser.source
+use { SourceSpan, textBetween } = deps.parser.source
 use { AtomicInteger } = std.concurrency
 
 -- Each selection of places has its own number: two references with the same number designate the
@@ -344,12 +345,6 @@ export namespace = {
 		}
 	}
 
-	-- The places that a name and a path can designate below one root.
-	type Expanded = {
-		root: LocalId
-		paths: Array<FieldPath>
-	}
-
 	-- A path that starts with the place of a dependent parameter.
 	type DependentPath = {
 		parameter: LocalId
@@ -492,12 +487,12 @@ export namespace = {
 				and reference.targets.some((target) => target.path.get(-1) is PathStep.View)
 		}
 
-		function expand = (self, local: LocalId, path: Array<PathStep>): Expanded? => {
+		function expand = (self, local: LocalId, path: Array<PathStep>): Places? => {
 			use reference = self.known.get(local)
 			if reference is none {
 				return none
 			}
-			Expanded {
+			Places {
 				root = reference.root
 				paths = reference.targets.map((target) => target.extend(local, path))
 			}
@@ -659,7 +654,7 @@ export namespace = {
 			if covered is not View.Try {
 				break
 			}
-			target = covered.value
+			target = covered.operand
 		}
 		let isCall = syntax.view(checker.tree, target) is View.Call
 		let wants = if isCall { Wants.Reference } else { Wants.Value }
@@ -797,7 +792,8 @@ export namespace = {
 			reference.storage = value.valueType()
 		}
 		reference.designation = Designation.present
-		body.local(local).itemOf = reference.root
+		use state = body.local(local)
+		state.itemOf = reference.root
 		body.facts.references.known[local] = reference
 	}
 
@@ -841,10 +837,12 @@ export namespace = {
 			checker.declare(body, name, kind, declared) ?? return none
 		} else {
 			let local = body.temporary(value.span(), declared)
-			body.local(local).kind = kind
+			use state = body.local(local)
+			state.kind = kind
 			local
 		}
-		body.local(alias).itemOf = reference.root
+		use state = body.local(alias)
+		state.itemOf = reference.root
 		-- A guarded lookup has an optional read even when the selected slot
 		-- cannot hold `none`. The physical view includes that guard too.
 		let read = if declared.mayBeNone() {
@@ -885,8 +883,10 @@ export namespace = {
 		let statement = initialized.statement
 		assert statement is Statement.Declare
 		let borrowed = checker.state.code.copyExpression(statement.value)
-		checker.state.code.expression(borrowed).valueType = declared
-		body.local(statement.local).isBorrowed = true
+		use source = checker.state.code.expression(borrowed)
+		source.valueType = declared
+		use state = body.local(statement.local)
+		state.isBorrowed = true
 		{
 			statement = Statement.Borrow { local = statement.local, value = borrowed }
 			effects = initialized.effects
@@ -1542,7 +1542,7 @@ function referenceType = (
 ): ValueType? mutates checker.state, body => {
 	let written = syntax.view(checker.tree, annotation)
 	let optional = written is View.Optional
-	let inner = if written is View.Optional { written.inner } else { annotation }
+	let inner = if written is View.Optional { written.operand } else { annotation }
 	let reference = syntax.referenceType(checker.tree, inner)
 	if reference is none {
 		return signatures.writtenIn(checker, body, annotation, false)
@@ -1626,12 +1626,12 @@ function checkValidity = (
 
 -- The source of an operation, on one line.
 function writtenOperation = (checker: Checker, span: SourceSpan): String => {
-	let text = checker.sourceText(span) ?? "a write"
-	let end = text.indexOf("\n")
-	if end is not none {
-		return "`{text.substring(0, end)} …`"
+	let text = textBetween(checker.tree.source, span.start, span.end)
+	if text == "" {
+		return "the other tasks that the loop lets run"
 	}
-	if text == "" { "the other tasks that the loop lets run" } else { "`{text}`" }
+	let line = text.split("\n").get(0) ?? text
+	if line == text { "`{text}`" } else { "`{line} …`" }
 }
 
 function isOnWay = (path: Array<PathStep>, steps: Array<PathStep>, needed: Integer): Boolean =>

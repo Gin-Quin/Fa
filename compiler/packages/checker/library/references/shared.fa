@@ -1,12 +1,14 @@
 -- The aliases of an enclosing body, as a closure sees them.
+use captures = root.access.captures
 use indices = root.access.indices
 use { Operand } = root.access.indices
-use { Checker } = root.check.core
+use { Checker } = root.check
 use { Index, LocalId, PathStep } = root.checked.core
 use iteration = root.iteration
 use ages = root.references.ages
 use { Designation, Reference, References, Route } = root.references.core
 use references = root.references.core
+use { Target } = root.references.targets
 use { Body } = root.scopes
 
 export namespace = {
@@ -25,12 +27,14 @@ export namespace = {
 		}
 		Reference {
 			root = origin
-			targets = paths.map(
-				(path) => ({
-					path = copy path
-					owningEdge = references.owningEdge(checker, body, origin, path)
-				})
-			)
+			targets = [
+				for path in paths {
+					Target {
+						path = copy path
+						owningEdge = references.owningEdge(checker, body, origin, path)
+					}
+				}
+			]
 			choice = references.freshChoice()
 			storage = body.local(local).valueType ?? return none
 			designation = Designation.present
@@ -48,7 +52,7 @@ export namespace = {
 		shared.root = origin
 		shared.way = Route.Lost { reference = alias }
 		for target in shared.targets {
-			detach(target.path, body, alias, (local) => body.captureOf(local))
+			detach(target.path, body, alias, (local) => captures.captureOf(body, local))
 			-- The code can run after another `reuse`.
 			if shared.mutable_ {
 				forgetMoments(target.path)
@@ -56,7 +60,8 @@ export namespace = {
 			ages.date(body.facts.references, target.path)
 		}
 		shared.choice = references.freshChoice()
-		body.local(alias).itemOf = origin
+		use state = body.local(alias)
+		state.itemOf = origin
 		body.facts.references.known[alias] = shared
 	}
 

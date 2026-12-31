@@ -1,0 +1,515 @@
+-- A dependent argument designates a place in another argument. It does
+-- not transfer a copy of the slot, even for an integer.
+use { Access, EffectPath, Root, Step } = root.access.core
+use changes = root.access.changes
+use declarations = root.access.declarations
+use indices = root.access.indices
+use views = root.access.views
+use { StructuralView } = root.access.views
+use { Checker } = root.check
+use {
+	Dependent
+	ExpressionKind
+	FieldMode
+	FieldPath
+	LocalId
+	Owner
+	OwnerField
+	PathStep
+	Selection
+	Types
+	ValueType
+	fieldNamed
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use fieldFacts = root.fieldFacts
+use environment = root.functions.environment
+use iteration = root.iteration
+use { Place } = root.iteration
+use objectUnions = root.objectUnions
+use references = root.references.core
+use { Body } = root.scopes
+use startup = root.startup.core
+use syntax = root.syntax
+use { Parameter, View } = root.syntax
+use signatures = root.typeFunctions.signatures
+use { Value, Wants } = root.values
+use { at, small } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- The same selection with the type that the collection stores. A parameter can hide some
+	-- fields of its place when the types alone tell what the place stores, and when reading them
+	-- needs no conversion.
+	function storedSelection = (
+		checker: Checker
+		selection: Selection
+		isParameter: Boolean
+		span: SourceSpan
+	): Selection? mutates checker.state => {
+		let { owner, item } = selection
+		mutable stored = storedPlaces(checker.state.types, selection).map(
+			(place) => place.valueType
+		)
+		if checker.state.types.accepts(item, owner) {
+			stored.push(owner)
+		}
+		let first = stored.get(0)
+		if first is none or stored.includes(item) {
+			return selection
+		}
+		let addsNone = item.mayBeNone() and not first.mayBeNone()
+		if isParameter
+			and not addsNone
+			and views.hasFields(checker.state.types, item)
+			and not objectUnions.changesRecords(checker.state.types, first, item)
+			and stored.every((valueType) => valueType == first) {
+			return Selection { owner, item = first, optional = selection.optional }
+		}
+		let advice = if addsNone {
+			". Write `(T in place)?` for a reference that may be absent"
+		} else {
+			""
+		}
+		checker.error(
+			codes.referenceType
+			"A reference has the type of its place, and {expressions.describe(checker, owner)} doesn't store {expressions.describe(checker, item)}{advice}"
+			span
+		)
+		none
+	}
+
+	-- The types of a signature say which type a selected place stores.
+	function checkStoredType = (
+		checker: Checker
+		body: Body
+		value: Value
+		place: Place
+		selection: Selection
+	): Boolean mutates checker.state => {
+		let stored = views.storage(body, checker.state.types, place.root, place.path)
+			?? fieldFacts.placeType(checker, body, place.root, place.path)
+			?? value.valueType()
+		if stored == selection.item or checker.withoutNone(stored) == selection.item {
+			return true
+		}
+		checker.error(
+			codes.referenceType
+			"This place holds {expressions.describe(checker, stored)}, but the signature designates {expressions.describe(checker, selection.item)}"
+			value.span()
+		)
+		false
+	}
+
+	-- Whether the item is always an element of a set or a key of a map.
+	function isReadOnly = (types: Types, dependent: Dependent): Boolean =>
+		dependent.selection.owner is ValueType.Table
+			and not storedPlaces(types, dependent.selection).some((place) => place.isWritable)
+
+	-- A caller checks the places a function names. One that only names the owner must be able to
+	-- write the item wherever it is.
+	function changesWithOwner = (types: Types, dependent: Dependent): Boolean => {
+		let places = storedPlaces(types, dependent.selection)
+		places.length > 0
+			and places.every(
+				(place) => place.isWritable and place.valueType == dependent.selection.item
+			)
+	}
+
+	function referenceArgument = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		mutable value = references.placeValue(checker, body, node) ?? return none
+		if expressions.typed(checker, body, value, wants, false) { value } else { none }
+	}
+
+	-- Generated adapters have the same aliases as the function type
+	-- they implement, after shifting past the captured arguments.
+	function wrapperDependencies = (
+		checker: Checker
+		body: Body
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		for { position, dependent } in copy body.access.interface.dependencies {
+			let origin = when dependent.owner is {
+				Owner.Parameter as { position as owner } => small(owner)
+				Owner.Module as { module } =>
+					startup.moduleAt(checker, body, module) ?? return false
+			}
+			if not bindDependency(checker, body, origin, small(position), dependent, span) {
+				return false
+			}
+		}
+		true
+	}
+
+	-- The path of the collection that holds the element given to a parameter.
+	function ownerOfArgument = (
+		checker: Checker
+		access: Access
+		position: Integer
+	): EffectPath? => {
+		use dependent = access.dependent(position)
+		if dependent is none {
+			return none
+		}
+		mutable path: Array<Step> = []
+		for { object, field } in dependent.fields {
+			if object is not ValueType.Object {
+				return none
+			}
+			path.push(Step.Field { name = at(checker.state.types.fields(object.id), field).name })
+		}
+		EffectPath {
+			root = when dependent.owner is {
+				Owner.Parameter as { position } => Root.Parameter { position }
+				Owner.Module as { module } => Root.Module {
+					name = checker.state.globals.nameOf(module)
+				}
+			}
+			path
+		}
+	}
+
+	-- The parts of `item in owner`, and whether it is written `(item in owner)?`.
+	type WrittenDependent = {
+		item: NodeId
+		owner: NodeId
+		optional: Boolean
+	}
+
+	function dependentType = (checker: Checker, node: NodeId): WrittenDependent? => {
+		let written = syntax.view(checker.tree, node)
+		let inner = if written is View.Optional { written.operand } else { node }
+		let { item, owner } = syntax.referenceType(checker.tree, inner) ?? return none
+		WrittenDependent { item, owner, optional = written is View.Optional }
+	}
+
+	function parameterType = (
+		checker: Checker
+		body: Body
+		node: NodeId
+	): ValueType? mutates checker.state, body => {
+		let written = dependentType(checker, node)
+		if written is none {
+			return signatures.writtenIn(checker, body, node, false)
+		}
+		let storage = signatures.writtenIn(checker, body, written.item, false) ?? return none
+		if written.optional { checker.optional(storage) } else { storage }
+	}
+
+	function dependentParameters = (
+		checker: Checker
+		start: Body
+		parameters: Array<NodeId>
+	): Boolean mutates checker.state, start => {
+		for node, position in parameters {
+			let parameter = syntax.parameter(checker.tree, node)
+			if parameter is not Parameter.Typed {
+				continue
+			}
+			let annotation = parameter.typeExpression
+			let written = dependentType(checker, annotation)
+			if written is none {
+				continue
+			}
+			let dependent = dependentParameter(checker, start, written, annotation, position)
+				?? return false
+			if not bindDependency(
+				checker
+				start
+				dependent.local
+				small(position)
+				dependent.dependent
+				checker.span(written.owner)
+			) {
+				return false
+			}
+			start.access.interface.dependencies.push({
+				position
+				dependent = dependent.dependent
+			})
+		}
+		true
+	}
+
+	-- A reference taken around a local function comes to it as a place, without the way to it from
+	-- its collection.
+	function checkOwnElement = (
+		checker: Checker
+		body: Body
+		place: Place
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		let lent = body.facts.references.lent(place.root, place.path)
+		if lent is none {
+			return true
+		}
+		let name = environment.writtenName(checker, body.local(lent))
+		checker.error(
+			codes.dependentArgument
+			"`{name}` is a reference taken around this function. Find the element again here, or receive its collection and the element as parameters"
+			span
+		)
+		false
+	}
+
+	function checkDependencies = (
+		checker: Checker
+		body: Body
+		access: Access
+		values: Array<Value>
+	): Boolean mutates checker.state, body => {
+		for { position, dependent } in access.dependencies {
+			use given = values.get(position)
+			if given is none {
+				return false
+			}
+			let isNone = given.kind(checker.state.code) is ExpressionKind.None
+			let isWriting = access.changes.some((change) => change.root.isParameter(position))
+			if dependent.input().optional and isNone and not isWriting {
+				continue
+			}
+			if isWriting
+				and (isNone
+					or checker.state.code.guardedReceiver(given.expression) is not none
+					or checker.state.code.expression(given.expression).selectsOptionally()) {
+				checker.error(
+					codes.absentReference
+					"The argument may designate nothing. Test the reference first"
+					given.span()
+				)
+				return false
+			}
+			let owner = ownerPlace(checker, body, dependent, values)
+			let place = iteration.place(checker.state.code, given.expression)
+			if owner is none
+				or place is none
+				or not references.provesOwner(
+					body
+					checker.state.types
+					owner.root
+					owner.path
+					place.root
+					place.path
+				) {
+				checker.error(
+					codes.dependentArgument
+					"Pass a reference into the collection named by this parameter"
+					given.span()
+				)
+				return false
+			}
+			if not checkStoredType(checker, body, given, place, dependent.selection)
+				or not checkOwnElement(checker, body, place, given.span()) {
+				return false
+			}
+		}
+		true
+	}
+}
+
+use { WrittenDependent } = root.access.dependent
+
+-- A place that a collection stores.
+type StoredPlace = {
+	valueType: ValueType
+	isWritable: Boolean
+}
+
+-- The places that an argument `item in owner` may designate, as far as the types tell: the
+-- type that each one stores, and whether it can be written. An element of a set, a key and a
+-- read-only field can't.
+function storedPlaces = (types: Types, selection: Selection): Array<StoredPlace> => {
+	mutable pending = itemsOf(types, selection.owner)
+	mutable places: Array<StoredPlace> = []
+	mutable seen: Set<StoredPlace> = []
+	while let place = pending.pop() {
+		if seen.includes(place) {
+			continue
+		}
+		seen.add(place)
+		let isWritable = place.isWritable
+		for held in types.members(place.valueType) {
+			let stored = storedType(types, selection.item, place.valueType, held)
+			if stored is not none {
+				places.push({ valueType = stored, isWritable })
+			}
+			when held is {
+				ValueType.Object as { id } => {
+					for field in types.fields(id) {
+						pending.push({
+							valueType = field.valueType
+							isWritable = isWritable and field.mode != FieldMode.isReadonly
+						})
+					}
+				}
+				ValueType.Tagged as { id } => {
+					let data = types.tagged(id).data()
+					if data is not none {
+						pending.push({ valueType = data, isWritable })
+					}
+				}
+				else => {}
+			}
+		}
+	}
+	places
+}
+
+-- What a collection holds.
+function itemsOf = (types: Types, collection: ValueType): Array<StoredPlace> => {
+	if collection is ValueType.Array {
+		return [{ valueType = types.itemType(collection), isWritable = true }]
+	}
+	if collection is not ValueType.Table {
+		return []
+	}
+	let pair = types.mapPair(collection)
+	if pair is none {
+		return [{ valueType = types.tableItem(collection), isWritable = false }]
+	}
+	[
+		{ valueType = pair.key, isWritable = false }
+		{ valueType = pair.value, isWritable = true }
+	]
+}
+
+-- The type of the place that an item can name: the one of the item itself, or else the widest.
+function storedType = (
+	types: Types
+	item: ValueType
+	place: ValueType
+	held: ValueType
+): ValueType? => {
+	let isPlace = types.accepts(item, place)
+	if types.accepts(item, held) and (not isPlace or held == item) {
+		return held
+	}
+	if isPlace { place } else { none }
+}
+
+-- The parameter can show fewer fields than its place stores.
+function bindDependency = (
+	checker: Checker
+	body: Body
+	origin: LocalId
+	slot: LocalId
+	dependency: Dependent
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let key = checker.state.code.local(slot, integer, span)
+	let { owner, item, optional } = dependency.selection
+	mutable path: FieldPath = [
+		for { object, field } in dependency.fields {
+			PathStep.Field { object, field }
+		}
+	]
+	path.push(PathStep.Index {
+		collection = owner
+		index = indices.plain(checker.state.code, key)
+	})
+	for step in checker.state.types.entrySteps(dependency.selection) {
+		path.push(copy step)
+	}
+	body.markRead(origin)
+	body.facts.references.dependent(slot, origin, path, item, optional)
+	let visible = body.local(slot).valueType ?? return false
+	let storage = if optional { checker.optional(item) } else { item }
+	if visible != storage {
+		body.access.views[slot] = StructuralView { storage }
+	}
+	true
+}
+
+-- A reference parameter, and the local that owns its place.
+type ReferenceParameter = {
+	dependent: Dependent
+	local: LocalId
+}
+
+function dependentParameter = (
+	checker: Checker
+	start: Body
+	written: WrittenDependent
+	annotation: NodeId
+	position: Integer
+): ReferenceParameter? mutates checker.state, start => {
+	let item = signatures.writtenIn(checker, start, written.item, false) ?? return none
+	let span = checker.span(written.owner)
+	let path = declarations.signaturePath(checker, start, written.owner, false)
+	if path is none {
+		checker.error(codes.returnOwner, "Name an owner in this signature or module", span)
+		return none
+	}
+	let place = path.root
+	if place is Root.Requirement | Root.Events
+		or place is Root.Parameter and place.position >= position {
+		checker.error(
+			codes.returnOwner
+			"Declare the owning collection before this parameter"
+			span
+		)
+		return none
+	}
+	mutable local: LocalId = 0
+	mutable owner = Owner.Parameter { position = 0 }
+	if place is Root.Parameter {
+		local = small(place.position)
+		owner = Owner.Parameter { position = place.position }
+	} else if place is Root.Module {
+		local = startup.moduleLocal(checker, start, place.name) ?? return none
+		owner = Owner.Module { module = changes.moduleOf(start, local) ?? return none }
+	}
+	mutable valueType = path.valueType
+	mutable fields: Array<OwnerField> = []
+	for step in path.steps {
+		if valueType is not ValueType.Object or step is not Step.Field {
+			checker.error(codes.returnOwner, "Name a single collection owning this reference", span)
+			return none
+		}
+		let field = fieldNamed(checker.state.types.fields(valueType.id), step.name) ?? return none
+		fields.push({ object = valueType, field })
+		valueType = declarations.stepType(checker, valueType, step) ?? return none
+	}
+	if valueType is not (ValueType.Array | ValueType.Table | ValueType.String) {
+		checker.error(codes.returnOwner, "A reference parameter needs a collection owner", span)
+		return none
+	}
+	let selection = Selection { owner = valueType, item, optional = written.optional }
+	let stored = dependent.storedSelection(checker, selection, true, checker.span(annotation))
+		?? return none
+	ReferenceParameter { dependent = { owner, fields, selection = stored }, local }
+}
+
+-- The collection that an argument for this parameter must be in.
+function ownerPlace = (
+	checker: Checker
+	body: Body
+	dependent: Dependent
+	values: Array<Value>
+): Place? mutates checker.state, body => {
+	mutable place = when dependent.owner is {
+		Owner.Parameter as { position } => {
+			use value = values.get(position)
+			if value is none {
+				return none
+			}
+			iteration.place(checker.state.code, value.expression) ?? return none
+		}
+		Owner.Module as { module } => Place {
+			root = startup.moduleAt(checker, body, module) ?? return none
+			path = []
+		}
+	}
+	for { object, field } in dependent.fields {
+		place.path.push(PathStep.Field { object, field })
+	}
+	place
+}

@@ -1,8 +1,39 @@
 -- A nonescaping closure borrows its lexical environment. Keep the writes
 -- with the declaration, replay them at a call and check escape once all
 -- uses of a named function have been seen.
-use { FieldPath, FunctionId, LocalId } = root.checked.core
+use calls = root.access.calls
+use { Access, Root } = root.access.core
+use events = root.access.events
+use indices = root.access.indices
+use { Checker } = root.check
+use {
+	Code
+	ExpressionId
+	ExpressionKind
+	FieldPath
+	FunctionId
+	LocalId
+	PathStep
+	Types
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use { Side } = root.facts
+use fieldFacts = root.fieldFacts
+use { FieldChange } = root.fieldFacts
+use environment = root.functions.environment
+use iteration = root.iteration
+use { Places } = root.iteration
+use observers = root.observers.core
+use computed = root.observers.derived
+use ranges = root.ranges
 use { Change } = root.references.core
+use references = root.references.core
+use shared = root.references.shared
+use { Body } = root.scopes
+use startsTasks = root.tasks.starts
+use { Value } = root.values
+use { append, at, small } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 
@@ -14,6 +45,59 @@ export namespace = {
 		path: FieldPath = []
 		change: Change = Change.Assign
 		span: SourceSpan
+
+		-- A change of any part of the place.
+		function whole = (source: LocalId, span: SourceSpan): Self => Self { source, span }
+
+		-- The same write by any number of calls, each with its own indexes and lengths.
+		function repeated = (self): Self => {
+			mutable write = copy self
+			for step in write.path {
+				if step is PathStep.Index {
+					indices.repeat(step.index)
+				}
+			}
+			if write.change is Change.Remove {
+				write.change = Change.Replace
+			}
+			use change = write.change
+			if change is Change.Table {
+				indices.repeat(change.key)
+			}
+			write
+		}
+
+		-- Whether the two writes change the same place in the same way.
+		function isSameChange = (self, other: Self): Boolean =>
+			self.source == other.source
+				and indices.samePath(self.path, other.path)
+				and self.change.isSame(other.change)
+
+		-- Add the writes of code that can run any number of times.
+		function includeRepeated = (known: Array<Self>, found: Array<Self>) mutates known => {
+			for written in found {
+				let write = written.repeated()
+				if not known.some((known) => known.isSameChange(write)) {
+					known.push(write)
+				}
+			}
+		}
+
+		function places = (self, body: Body, types: Types): Places =>
+			iteration.expandPaths(body, types, self.source, self.path)
+
+		-- The write as `body` sees it, on the other side of the function that `inner` is the body
+		-- of.
+		function detach = (
+			self
+			body: Body
+			inner: Body
+			names: (local: LocalId) => LocalId?
+		) mutates self => {
+			shared.forgetInner(inner.facts.references, self.path)
+			shared.detach(self.path, body, self.source, names)
+			self.change.detach(body, self.source, names)
+		}
 	}
 
 	type Captures = {
@@ -24,7 +108,7 @@ export namespace = {
 		live: Set<LocalId> = []
 
 		-- The captures of places that the enclosing body only reads.
-		stable: Set<LocalId> = []
+		stable: Array<LocalId> = []
 
 		functions: Map<FunctionId, Array<Write>> = []
 		locals: Map<LocalId, Array<Write>> = []
@@ -34,5 +118,560 @@ export namespace = {
 
 		-- The places that the elements of this body can change later.
 		handled: Set<LocalId> = []
+
+		function record = (
+			self
+			source: LocalId
+			path: Array<PathStep>
+			change: Change
+			span: SourceSpan
+		) mutates self.writes => {
+			self.writes.push({ source, path = copy path, change = copy change, span })
+		}
+
+		function isStable = (self, local: LocalId): Boolean => self.stable.includes(local)
+
+		function keep = (self, local: LocalId) mutates self.stable => {
+			if not self.stable.includes(local) {
+				self.stable.push(local)
+			}
+		}
+
+		function isWritten = (self, local: LocalId): Boolean => self.live.includes(local)
+
+		function register = (
+			self
+			function_: FunctionId
+			writes: Array<Write>
+		) mutates self.functions => {
+			if writes.length > 0 {
+				self.functions[function_] = writes
+			}
+		}
+
+		function bind = (
+			self
+			code: Code
+			local: LocalId
+			expression: ExpressionId
+		) mutates self.locals => self.share(local, self.called(code, expression))
+
+		function share = (self, local: LocalId, writes: Array<Write>) mutates self.locals => {
+			if writes.length > 0 {
+				self.locals[local] = writes
+			}
+		}
+
+		-- A call of this local function can give elements that change these places.
+		function give = (self, function_: LocalId, places: Array<LocalId>) mutates self.given => {
+			if places.length > 0 {
+				self.given[function_] = places
+			}
+		}
+
+		function givenBy = (self, function_: LocalId): Array<LocalId> =>
+			copy self.given.get(function_) ?? []
+
+		-- What a call of this local function can change around it.
+		function changes = (self, local: LocalId): Array<Write> => copy self.locals.get(local) ?? []
+
+		-- Whether the code of this closure changes what is around it. It can also give functions
+		-- that do, which it does not call.
+		function isChanging = (self, code: Code, closure: ExpressionId): Boolean => {
+			use kind = code.expression(closure).kind
+			kind is ExpressionKind.Closure and self.functions.includes(kind.functionId)
+		}
+
+		function called = (self, code: Code, expression: ExpressionId): Array<Write> => {
+			mutable called: Array<Write> = []
+			when code.expression(expression).kind is {
+				ExpressionKind.Closure as { functionId, captures } => {
+					let writes = copy self.functions.get(functionId)
+					if writes is not none {
+						return writes
+					}
+					-- An adapter only calls the function that it captures.
+					for capture in captures {
+						if code.expression(capture).valueType is ValueType.Function {
+							append(called, self.called(code, capture))
+						}
+					}
+				}
+				ExpressionKind.Object as { parts } => {
+					for part in parts {
+						append(called, self.called(code, part.evaluated()))
+					}
+				}
+				ExpressionKind.Local as { local } => return self.changes(local)
+				else => {}
+			}
+			called
+		}
+	}
+
+	-- The writes of a closure body, for the body that creates the closure. One that several calls
+	-- repeat counts once, where the last of them runs.
+	function outward = (body: Body, outer: Body): Array<Write> => {
+		mutable known: Array<{ write: Write, isRepeated: Boolean }> = []
+		for write in body.access.captures.writes.reverse() {
+			use other = known.find(
+				(other) => other.write.span == write.span and other.write.isSameChange(write)
+			)
+			if other is none {
+				known.push({ write = copy write, isRepeated = false })
+			} else {
+				other.isRepeated = true
+			}
+		}
+		[
+			for { write, isRepeated } in known.reverse() {
+				mutable outward = if isRepeated { write.repeated() } else { copy write }
+				outward.detach(outer, body, (local) => sourceOf(body, local))
+				outward
+			}
+		]
+	}
+
+	function rejectCapturedWrites = (
+		checker: Checker
+		writes: Array<Write>
+	) mutates checker.state => {
+		for write in writes {
+			escapeError(checker, write.span)
+		}
+	}
+
+	-- A cleanup function has copies of the values that its block follows.
+	function rejectCleanupWrites = (
+		checker: Checker
+		outer: Body
+		writes: Array<Write>
+	) mutates checker.state => {
+		for write in writes {
+			let advice = if outer.isModule(write.source) {
+				". Change it in a function of the top level, which the cleanup calls"
+			} else {
+				""
+			}
+			let name = environment.writtenName(checker, outer.local(write.source))
+			checker.error(
+				codes.captureWrite
+				"The cleanup function has its own copy of `{name}`, so this change would be lost{advice}"
+				write.span
+			)
+		}
+	}
+
+	function escapingWrites = (checker: Checker, body: Body) mutates checker.state => {
+		for local in body.access.captures.locals.keys().toArray().sort() {
+			use state = body.local(local)
+			if state.localFunction is not none and not state.directFunction {
+				rejectCapturedWrites(checker, body.access.captures.changes(local))
+			}
+		}
+	}
+
+	-- A detached task copies the variables of a function when it starts. A function that is also
+	-- kept saved them where it is declared.
+	function keptFunctions = (checker: Checker, body: Body) mutates checker.state => {
+		for { local, span } in body.startedFunctions {
+			use state = body.local(local)
+			if state.directFunction {
+				continue
+			}
+			let name = state.name
+			checker.error(
+				codes.captureWrite
+				"The task would read other values than `{name}`, which is also kept with a copy of its variables. Start a kept one: `let kept = {name}`, then `start kept(…)`"
+				span
+			)
+		}
+		-- The code that declares the function tells.
+		for function_ in body.borrowedCaptures.keys().toArray().sort() {
+			use state = body.local(function_)
+			let isDeclared = state.localFunction is not none and state.captureFrom is none
+			if isDeclared and not state.directFunction {
+				let places: Map<LocalId, Boolean> = copy body.borrowedCaptures.get(function_) ?? []
+				keptPlaces(checker, body, places, "`{state.name}`", state.nameSpan)
+			}
+		}
+	}
+
+	-- A closure kept as a value also keeps the local functions that it uses. One that was checked
+	-- as if it was lent did not copy the values that it reads.
+	-- The cleanup function of a `watch` block ends with the block, which holds the same places.
+	-- Those that the closure borrows last as long as it.
+	function keptClosure = (
+		checker: Checker
+		body: Body
+		closure: ExpressionId
+		isCleanup: Boolean
+		borrows: (local: LocalId) => Boolean
+	) mutates checker.state => {
+		let { kind, span } = copy checker.state.code.expression(closure)
+		if kind is not ExpressionKind.Closure {
+			return
+		}
+		mutable places: Map<LocalId, Boolean> = []
+		-- The functions of a loop rehearsal have no entry.
+		use entry = checker.state.functions.get(kind.functionId)
+		if entry is none or entry.checked is none {
+			return
+		}
+		use inner = entry.checked.body
+		for local, position in inner.captures() {
+			use capture = inner.local(local)
+			use given = checker.state.code.expression(kind.captures.get(position) ?? break)
+			if given.kind is not ExpressionKind.Local {
+				continue
+			}
+			let source = given.kind.local
+			let isLent = not isCleanup and checker.state.types.holdsLent(given.valueType)
+			if not capture.isSnapshot or isLent {
+				places[source] = capture.isFollowed or (places.get(source) ?? false)
+			}
+			if body.local(source).directFunction {
+				let nested: Map<LocalId, Boolean> = copy body.borrowedCaptures.get(source) ?? []
+				for (place, isReached) in nested {
+					places[place] = isReached or capture.isFollowed or (places.get(place) ?? false)
+				}
+			}
+		}
+		places.deleteWhere((place, _) => borrows(place))
+		keptPlaces(checker, body, places, "This function", span)
+	}
+
+	-- A bound callback changes a provider as if it had captured it.
+	function providedWrites = (
+		checker: Checker
+		body: Body
+		function_: Value
+		access: Access
+		providers: Array<Value>
+		span: SourceSpan
+	): Array<Write>? mutates checker.state, body => {
+		mutable writes = body.access.captures.called(checker.state.code, function_.expression)
+		for effect in access.withProviders(0).changes {
+			if effect.root is Root.Parameter {
+				use provider = at(providers, effect.root.position)
+				mutable place = iteration.place(checker.state.code, provider.expression)
+					?? return none
+				let written = calls.effectPath(
+					checker
+					body
+					place
+					provider.valueType()
+					effect
+					providers
+					span
+				)
+					?? return none
+				writes.push({
+					source = place.root
+					path = place.path
+					change = written.change
+					span
+				})
+			}
+		}
+		writes
+	}
+
+	-- Applies the effects of a call. A call that gives a subscription, or puts one in a place,
+	-- leaves `watch` blocks that can make its changes again at each wait. No block changes the
+	-- local value that keeps it: it would outlive this value.
+	function leavesBlocks = <Result>(
+		checker: Checker
+		body: Body
+		result: ValueType
+		apply: (checker: Checker, body: Body) => Result? mutates checker.state, body
+	): Result? mutates checker.state, body => {
+		body.called = if checker.state.types.hasSubscriptions { [] } else { none }
+		let applied = apply(checker, body) ?? return none
+		let writes = copy body.called ?? []
+		body.called = none
+		use types = checker.state.types
+		let isHeld = types.holdsSubscription(result)
+		let keepers = [
+			for write in writes {
+				let changed = fieldFacts.placeType(checker, body, write.source, write.path)
+				if changed is not none and types.holdsSubscription(changed) {
+					write.places(body, types).root
+				}
+			}
+		]
+		let left = [
+			for write in writes {
+				let origin = write.places(body, types).root
+				if isHeld or keepers.some((keeper) => keeper != origin) { copy write }
+			}
+		]
+		observers.holdWrites(checker, body, left)
+		applied
+	}
+
+	-- The effects of a function that the code calls, or gives to a call that can run it. Only a
+	-- call that runs event handlers runs one that it receives.
+	function captureEffects = (
+		checker: Checker
+		body: Body
+		value: Value
+		arguments: Array<Value>
+		runsHandlers: Boolean
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		let isHandler = checker.state.types.isHandler(value.valueType())
+		for write in body.access.captures.called(checker.state.code, value.expression) {
+			let { root as origin, paths } = write.places(body, checker.state.types)
+			-- The code that runs a handler already has these effects. It still needs the places.
+			if isHandler and (body.isModule(origin) or body.isLasting(origin)) {
+				handlePlaces(checker, body, write, origin, paths, runsHandlers, span)
+				continue
+			}
+			for argument in arguments {
+				if not startsTasks.isCopied(checker, argument.valueType())
+					and supplies(checker, body, argument, origin, paths) {
+					checker.error(
+						codes.argumentAlias
+						"This argument overlaps a capture the callback can change"
+						argument.span()
+					)
+					return false
+				}
+			}
+			if not references.checkReference(checker, body, write.source, span)
+				or not writeAgain(checker, body, write, span) {
+				return false
+			}
+		}
+		true
+	}
+
+	-- The code that runs here makes a write that its declaration found.
+	function writeAgain = (
+		checker: Checker
+		body: Body
+		write: Write
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		let change = replayed(checker, body, write, span)
+		if not iteration.checkChange(checker, body, write.source, write.path, span, change) {
+			return false
+		}
+		if change is Change.Cancel {
+			return true
+		}
+		if change is Change.Element {
+			let { root as origin, paths } = write.places(body, checker.state.types)
+			calls.elementLeft(checker, body, origin, paths, span)
+			callsWrite(body, write.source, write.path, change, span)
+			return true
+		}
+		let unknown = FieldChange.Store { value = none }
+		fieldFacts.changeFields(checker, body, write.source, write.path, unknown, span)
+		if write.path.length == 0 {
+			let valueType = body.local(write.source).valueType ?? return false
+			let range = ranges.factRange(checker, valueType)
+			if range is not none {
+				body.facts.assign(write.source, Side.within(range))
+				references.syncAliases(checker, body, write.source, none)
+			}
+		}
+		callsWrite(body, write.source, write.path, change, span)
+		true
+	}
+
+	function callsWrite = (
+		body: Body
+		source: LocalId
+		path: Array<PathStep>
+		change: Change
+		span: SourceSpan
+	) mutates body.called => {
+		if body.called is not none {
+			body.called.push({ source, path = copy path, change = copy change, span })
+		}
+	}
+
+	-- Whether an argument, borrowed or copied, comes from one of these places.
+	function supplies = (
+		checker: Checker
+		body: Body
+		argument: Value
+		owner: LocalId
+		places: Array<FieldPath>
+	): Boolean => {
+		use types = checker.state.types
+		let given = types.given(checker.state.code, argument.expression)
+		let place = iteration.place(checker.state.code, given) ?? return false
+		let supplied = copy body.access.supplied.get(place.root)
+		let { root as origin, paths } = supplied
+			?? iteration.expandPaths(body, types, place.root, place.path)
+		computed.computesFrom(body, origin, owner)
+			or origin == owner
+				and places.some((place) => paths.some((path) => iteration.overlaps(place, path)))
+	}
+
+	-- The capture of an outer local whose value both bodies agree on.
+	function captureOf = (body: Body, source: LocalId): LocalId? => {
+		mutable first: LocalId? = none
+		for local in body.access.captures.stable {
+			if body.local(local).captureFrom == source and (first is none or local < first) {
+				first = local
+			}
+		}
+		first
+	}
+
+	-- The code gives a function that can change these places: it needs them too, even if it never
+	-- calls the function.
+	function givePlaces = (body: Body, types: Types, function_: Body) mutates body => {
+		for state, position in function_.locals {
+			let source = state.captureFrom
+			if source is not none
+				and not state.isSnapshot
+				and function_.access.captures.isWritten(small(position)) {
+				givePlace(body, types, source)
+			}
+		}
+	}
+
+	function givePlace = (body: Body, types: Types, place: LocalId) mutates body => {
+		body.access.captures.handled.add(place)
+		let { root as origin, paths } = iteration.expandPaths(body, types, place, [])
+		for path in paths {
+			shareWrite(body, types, origin, path)
+		}
+	}
+
+	-- The places around this body that its elements can change.
+	function givenPlaces = (body: Body): Array<LocalId> => {
+		mutable handled = [for local in body.access.captures.handled { local }]
+		[
+			for local in handled.sort() {
+				let source = body.local(local).captureFrom
+				if source is not none { source }
+			}
+		]
+	}
+
+	-- Two captures can name one place. After a write by either name, the
+	-- other one must not read a value saved before it.
+	function shareWrite = (
+		body: Body
+		types: Types
+		origin: LocalId
+		path: Array<PathStep>
+	) mutates body.access.captures.live => {
+		for position in 0..body.locals.length {
+			let local = small(position)
+			if body.local(local).captureFrom is none or body.access.captures.live.includes(local) {
+				continue
+			}
+			let selected = iteration.expandPaths(body, types, local, [])
+			if selected.root == origin
+				and selected.paths.some((other) => iteration.overlaps(path, other)) {
+				body.access.captures.live.add(local)
+			}
+		}
+	}
+}
+
+use { Write, callsWrite } = root.access.captures
+
+function sourceOf = (body: Body, local: LocalId): LocalId? =>
+	if body.access.captures.isStable(local) { body.local(local).captureFrom } else { none }
+
+function escapeError = (checker: Checker, span: SourceSpan) mutates checker.state =>
+	checker.error(
+		codes.captureWrite
+		"This closure can escape. Pass the value as a mutable argument or return its new value"
+		span
+	)
+
+-- The function would need a copy, and the other names of the value stay up to date.
+function keptPlaces = (
+	checker: Checker
+	body: Body
+	places: Map<LocalId, Boolean>
+	subject: String
+	span: SourceSpan
+) mutates checker.state => {
+	for place in places.keys().toArray().sort() {
+		use state = body.local(place)
+		let name = environment.writtenName(checker, state)
+		let valueType = state.valueType
+		if valueType is not none and checker.state.types.holdsLent(valueType) {
+			checker.error(
+				codes.lentValueKept
+				"{subject} is kept, as a value or by a task that nothing waits for, so it can last longer than `{name}`, which can use the values of a component. Only call it, or give it to a component"
+				span
+			)
+			continue
+		}
+		let isNumber = valueType is not none and not checker.state.types.mayHavePlaces(valueType)
+		if state.kind.isDerived() {
+			checker.error(
+				codes.observerEscape
+				"{subject} is kept as a value, and can last longer than the `derived` value `{name}` that it reads. Declare `let value = {name}` before it, and read `value`"
+				span
+			)
+		} else if (places.get(place) ?? false) and isNumber and state.localFunction is none {
+			checker.error(
+				codes.observerEscape
+				"{subject} is kept as a value, and can last longer than `{name}`, which its `watch` block follows. Only call it, or give it the value"
+				span
+			)
+		}
+	}
+}
+
+-- The caller can know the length, and so the item that `pop` removes.
+function replayed = (
+	checker: Checker
+	body: Body
+	write: Write
+	span: SourceSpan
+): Change mutates body => {
+	if write.change is Change.Remove and write.change.removal.pop {
+		let collection = fieldFacts.placeType(checker, body, write.source, write.path)
+		if collection is not none {
+			let slot = fieldFacts.lengthSlot(
+				checker
+				body
+				write.source
+				write.path
+				collection
+				span
+			)
+			let length = if slot is none { none } else { body.facts.read(slot) }
+			if length is not none {
+				return Change.pop(length)
+			}
+		}
+	}
+	copy write.change
+}
+
+-- Gives the places that a handler can change to the code that receives it.
+function handlePlaces = (
+	checker: Checker
+	body: Body
+	write: Write
+	origin: LocalId
+	paths: Array<FieldPath>
+	runsHandlers: Boolean
+	span: SourceSpan
+) mutates body => {
+	body.access.captures.handled.add(origin)
+	let around = body.local(origin).captureFrom
+	for path in paths {
+		captures.shareWrite(body, checker.state.types, origin, path)
+		if body.isStarting(span) and body.started is not none {
+			body.started.writes.push({ local = origin, path = copy path })
+		}
+		if around is not none and runsHandlers {
+			body.access.captures.record(around, path, write.change, span)
+		}
 	}
 }

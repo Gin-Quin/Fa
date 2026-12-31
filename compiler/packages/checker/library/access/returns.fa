@@ -5,7 +5,7 @@ use changes = root.access.changes
 use declarations = root.access.declarations
 use dependent = root.access.dependent
 use indices = root.access.indices
-use { Checker } = root.check.core
+use { Checker } = root.check
 use {
 	Code
 	ExpressionId
@@ -28,8 +28,9 @@ use arguments_ = root.functions.arguments
 use generics = root.generics.core
 use local = root.functions.local
 use recursion = root.functions.recursion
-use { Instances } = root.generics.core
+use { Instances } = root.generics.callables.locals
 use iteration = root.iteration
+use recordStores = root.recordStores
 use objects = root.objects.core
 use ages = root.references.ages
 use references = root.references.core
@@ -129,7 +130,7 @@ export namespace = {
 	): ValueType? mutates checker.state, body => {
 		let written = syntax.view(checker.tree, annotation)
 		let optional = written is View.Optional
-		let inner = if written is View.Optional { written.inner } else { annotation }
+		let inner = if written is View.Optional { written.operand } else { annotation }
 		let reference = syntax.referenceType(checker.tree, inner)
 		if reference is none {
 			return signatures.writtenIn(checker, body, annotation, true)
@@ -292,14 +293,14 @@ export namespace = {
 				Root.Module => PlaceRoot.Module {
 					module = changes.moduleOf(body, local) ?? return none
 				}
-				Root.Requirement | Root.Events => return none
+				Root.Events => return none
 			}
 			return NamedPlace { root = named, fields }
 		}
 		if not arguments_.lendsPlace(checker, value) {
 			return none
 		}
-		let named = firstSteps(path, fields.length)
+		let named = references.firstSteps(path, fields.length)
 		let written = changes.writtenPath(checker, body, named)
 		let valueType = body.local(local).valueType ?? return none
 		let owner = ownerExpression(checker, local, valueType, written, value.span()) ?? return none
@@ -372,8 +373,8 @@ export namespace = {
 		}
 		mutable place = expressions.localValue(checker, body, local, span) ?? return none
 		for { object, field } in named.fields {
-			let value = objects.fieldAt(checker, place, object, field, span)
-			place = fieldFacts.observedField(checker, body, value) ?? return none
+			place = objects.fieldAt(checker, place, object, field, span)
+			fieldFacts.observedField(checker, body, place)
 		}
 		place
 	}
@@ -397,7 +398,7 @@ export namespace = {
 			?? return none
 		let ownerType = checker.state.code.expression(owner).valueType
 		let designated = result.selection.owner
-		if not checker.state.types.sameStorage(ownerType, designated) {
+		if not recordStores.sameStorage(checker.state.types, ownerType, designated) {
 			let expected = expressions.describe(checker, designated)
 			let found = expressions.describe(checker, ownerType)
 			checker.error(
@@ -631,9 +632,3 @@ function declaredPart = (declarations: Array<Statement>, local: LocalId): Expres
 	}
 	none
 }
-
-function firstSteps = (path: Array<PathStep>, count: Integer): Array<PathStep> => [
-	for step, position in path {
-		if position < count { copy step }
-	}
-]

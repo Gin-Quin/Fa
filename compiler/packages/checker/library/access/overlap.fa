@@ -1,7 +1,31 @@
 -- A caller can lend an argument exclusively only if the invoked code
 -- cannot reach it by another route. Local captures are known immediately.
 -- Check paths through other functions once all bodies are available.
-use { FunctionId, LocalId, ModuleId } = root.checked.core
+use { Access, Root } = root.access.core
+use { Checker } = root.check
+use {
+	Code
+	ExpressionId
+	ExpressionKind
+	FieldPath
+	FunctionId
+	LocalId
+	ModuleId
+	Owner
+	Types
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use functionNames = root.functionNames
+use environment = root.functions.environment
+use iteration = root.iteration
+use { Places } = root.iteration
+use computed = root.observers.derived
+use references = root.references.core
+use { Body, LocalKind } = root.scopes
+use startup = root.startup.core
+use { Value } = root.values
+use { append, at } = deps.foundation
 use { SourceSpan } = deps.parser.source
 
 export namespace = {
@@ -18,6 +42,126 @@ export namespace = {
 		enclosing: Boolean = false
 
 		unknown: Boolean = false
+
+		function direct = (function_: FunctionId): Self => Self { functions = [function_] }
+
+		function include = (self, other: Self) mutates self => {
+			for function_ in other.functions {
+				self.functions.add(function_)
+			}
+			for parameter in other.parameters {
+				self.parameters.add(parameter)
+			}
+			for capture in other.captures {
+				self.captures.add(capture)
+			}
+			self.enclosing = self.enclosing or other.enclosing
+			self.unknown = self.unknown or other.unknown
+		}
+
+		-- In the order of their declarations.
+		function orderedCaptures = (self): Array<LocalId> => {
+			mutable captures = [for local in self.captures { local }]
+			captures.sort()
+		}
+
+		function of = (body: Body, types: Types, code: Code, expression: ExpressionId): Self => {
+			mutable running: Self = {}
+			if not types.holdsFunction(code.expression(expression).valueType) {
+				return running
+			}
+			when code.expression(expression).kind is {
+				ExpressionKind.Closure as { functionId, captures } => {
+					running = Self.direct(functionId)
+					for capture in captures {
+						use kind = code.expression(capture).kind
+						if kind is ExpressionKind.Local {
+							running.captures.add(kind.local)
+						}
+						running.include(Self.of(body, types, code, capture))
+					}
+				}
+				ExpressionKind.Array as { items } => {
+					for item in items {
+						running.include(Self.of(body, types, code, item))
+					}
+				}
+				ExpressionKind.Object as { parts } => {
+					for part in parts {
+						running.include(Self.of(body, types, code, part.evaluated()))
+					}
+				}
+				else => {
+					let result = blockResult(code, expression)
+					if result is not none {
+						return Self.of(body, types, code, result)
+					}
+					let origin = iteration.placeRoot(code, expression)
+					if origin is not none {
+						return Self.named(body, origin)
+					}
+					running.unknown = true
+				}
+			}
+			running
+		}
+
+		-- A value that can change may hold any function later.
+		function named = (body: Body, local: LocalId): Self => {
+			use state = body.local(local)
+			let collection = state.itemOf
+			if collection is not none {
+				return Self.named(body, collection)
+			}
+			if local < body.access.parameters
+				and not body.access.interface.changes.some(
+					(change) => change.root.isParameter(local)
+				) {
+				return Self { parameters = [local] }
+			}
+			if state.kind is LocalKind.Let or state.captureFrom is not none {
+				let known = copy body.access.known.code.get(local)
+				if known is not none {
+					return known
+				}
+			}
+			Self { unknown = true }
+		}
+	}
+
+	function bindCode = (
+		body: Body
+		types: Types
+		code: Code
+		local: LocalId
+		expression: ExpressionId
+	) mutates body.access.known => {
+		if not types.holdsFunction(code.expression(expression).valueType) {
+			return
+		}
+		mutable running = RunningCode.of(body, types, code, expression)
+		use state = body.local(local)
+		if state.name != "" and not state.directFunction {
+			-- A stored closure owns its local environment. A module is
+			-- still shared and is read whenever the closure runs.
+			running.captures = [
+				for capture in running.captures {
+					if body.local(capture).isModuleValue { capture }
+				}
+			]
+		}
+		body.access.known.code[local] = running
+	}
+
+	-- A call of the function being checked runs no other code than its body.
+	function recurses = (
+		body: Body
+		own: LocalId
+		captures: Array<LocalId>
+	) mutates body.access.known => {
+		body.access.known.code[own] = RunningCode {
+			captures = [for capture in captures { capture }]
+		}
 	}
 
 	type Exclusive = {
@@ -31,4 +175,399 @@ export namespace = {
 
 		span: SourceSpan
 	}
+
+	-- A captured function runs the same code in the closure.
+	function shareCode = (
+		checker: Checker
+		body: Body
+		outer: Body
+		capture: LocalId
+		source: LocalId
+	): Boolean mutates checker.state, body => {
+		let valueType = outer.local(source).valueType ?? return false
+		if not checker.state.types.holdsFunction(valueType) {
+			return true
+		}
+		mutable code = RunningCode.named(outer, source)
+		code.enclosing = code.enclosing or code.parameters.size > 0
+		code.parameters.clear()
+		let captures = code.orderedCaptures()
+		code.captures.clear()
+		for place in captures {
+			let shared = environment.environment(checker, body, outer, place) ?? return false
+			code.captures.add(shared)
+		}
+		body.access.known.code[capture] = code
+		true
+	}
+
+	function exclusiveCall = (
+		checker: Checker
+		body: Body
+		access: Access
+		values: Array<Value>
+		running: RunningCode
+		span: SourceSpan
+	) mutates checker.state, body => {
+		if checker.state.loops.rehearsing is not none {
+			return
+		}
+		runs(body, running)
+		mutable code = copy running
+		mutable separate = lendsApart(checker, body, access, values, span)
+		mutable held: RunningCode = {}
+		for value, position in values {
+			mutable callback = codeOf(checker, body, value)
+			body.access.storedCode.passesUnknown = body.access.storedCode.passesUnknown
+				or callback.unknown
+			if checker.state.types.isCallback(value.valueType()) {
+				for capture in callback.captures {
+					code.captures.add(capture)
+				}
+			}
+			-- A callback passed beside a changed argument can still
+			-- reach shared state by another name. Only a direct call
+			-- of the parameter can lend it a module value explicitly.
+			callback.unknown = callback.unknown
+				or callback.parameters.size > 0
+				or callback.enclosing
+			-- The callee itself counts what it can put in a value that it changes.
+			if not access.mutatesParameter(position) {
+				held.include(callback)
+			}
+			for write in body.access.captures.called(checker.state.code, value.expression) {
+				let places = write.places(body, checker.state.types)
+				if not exclusive(checker, body, places, none, running, {}, span) {
+					separate = false
+				}
+			}
+		}
+		for effect in access.changes {
+			let position = changedPosition(access, effect.root, values.length)
+			use value = values.get(position)
+			if value is none {
+				continue
+			}
+			-- The function knows that `T in items` is inside the module value `items`.
+			let owner = access.dependent(position)?.owner
+			let known = if owner is Owner.Module { owner.module } else { none }
+			use kind = value.kind(checker.state.code)
+			let inputs = if kind is ExpressionKind.Gather {
+				kind.items.map((item) => item.value)
+			} else {
+				[value.expression]
+			}
+			for input in inputs {
+				let place = iteration.place(checker.state.code, input) ?? continue
+				let places = iteration.expandPaths(
+					body
+					checker.state.types
+					place.root
+					place.path
+				)
+				if not exclusive(checker, body, places, known, code, held, span) {
+					separate = false
+				}
+			}
+		}
+		if separate {
+			for value in values {
+				checkCaptures(checker, body, value, span)
+			}
+		}
+	}
+
+	-- A method that moves or removes the items of its receiver while its
+	-- callback runs lends the callback only the items it passes.
+	function exclusiveReceiver = (
+		checker: Checker
+		body: Body
+		receiver: Value
+		callback: Value
+	): Boolean mutates checker.state, body => {
+		if checker.state.loops.rehearsing is not none {
+			return true
+		}
+		let place = iteration.place(checker.state.code, receiver.expression) ?? return true
+		let places = iteration.expandPaths(body, checker.state.types, place.root, place.path)
+		mutable code = codeOf(checker, body, callback)
+		-- The other elements of a pool stay in their places. The callback can look for one, but
+		-- a reference to it can be the one that leaves.
+		if receiver.valueType().isPool() {
+			let length = at(places.paths, 0).length
+			code = RunningCode { captures = [
+				for capture in code.captures {
+					let named = iteration.expandPaths(body, checker.state.types, capture, [])
+					if named.paths.some((path) => path.length > length) { capture }
+				}
+			] }
+		}
+		exclusive(checker, body, places, none, code, {}, callback.span())
+	}
+
+	-- A built-in operation runs its callback, once or more.
+	function checkRepeated = (
+		checker: Checker
+		body: Body
+		callback: Value
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		runs(body, codeOf(checker, body, callback))
+		checkCaptures(checker, body, callback, span)
+	}
+
+	function checkExclusiveCalls = (checker: Checker) mutates checker.state => {
+		let cleanups = [
+			for node, position in checker.state.graph {
+				if node.stored.isCleanup { position }
+			}
+		]
+		let checks = copy checker.state.exclusive
+		checker.state.exclusive.clear()
+		for check in checks {
+			if not canReach(checker, check, cleanups) {
+				continue
+			}
+			if canReach(checker, check, none) {
+				exclusiveError(checker, check.span)
+			} else {
+				checker.error(
+					codes.argumentAlias
+					"The call can end a value whose destructor, or a `watch` block whose cleanup function, reads this mutable argument. Pass an independent value"
+					check.span
+				)
+			}
+		}
+	}
+}
+
+use { Exclusive, RunningCode } = root.access.overlap
+
+function codeOf = (checker: Checker, body: Body, value: Value): RunningCode =>
+	RunningCode.of(body, checker.state.types, checker.state.code, value.expression)
+
+-- The value of a block that an expression runs.
+function blockResult = (
+	code: Code
+	expression: ExpressionId
+): ExpressionId? => when code.expression(expression).kind is {
+	ExpressionKind.Do as { block } => code.block(block).result
+	ExpressionKind.Sequence as { block } => code.block(block).result
+	else => none
+}
+
+-- Whether the callbacks that a call lends a module value reach it only this way.
+function lendsApart = (
+	checker: Checker
+	body: Body
+	access: Access
+	values: Array<Value>
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	mutable separate = true
+	for { position, name } in access.loans {
+		use argument = values.get(position)
+		if argument is none {
+			continue
+		}
+		let owner = startup.moduleLocal(checker, body, name) ?? continue
+		let callback = codeOf(checker, body, argument)
+		let places = Places { root = owner, paths = [[]] }
+		if not exclusive(checker, body, places, none, callback, {}, span) {
+			separate = false
+		}
+	}
+	separate
+}
+
+-- The position of the argument whose place an effect changes, or -1.
+function changedPosition = (access: Access, place: Root, count: Integer): Integer => when place is {
+	Root.Parameter as { position } => position
+	Root.Module | Root.Events => -1
+	Root.Requirement as { valueType } => {
+		let position = access.requirements.indexOf(valueType) ?? return -1
+		count - access.requirements.length + position
+	}
+}
+
+-- A call can run a callback again after the changes the callback made,
+-- so the references it captures must still be valid.
+function checkCaptures = (
+	checker: Checker
+	body: Body
+	callback: Value
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	if checker.state.types.isCallback(callback.valueType()) {
+		for source in codeOf(checker, body, callback).orderedCaptures() {
+			if not references.checkReference(checker, body, source, span) {
+				return false
+			}
+		}
+	}
+	true
+}
+
+-- Note what the callers must know of the code that this body runs.
+function runs = (body: Body, code: RunningCode) mutates body.access.storedCode => {
+	use stored = body.access.storedCode
+	stored.runsUnknown = stored.runsUnknown or code.unknown
+	stored.runsArgument = stored.runsArgument or code.enclosing or code.parameters.size > 0
+}
+
+-- Whether the code cannot be seen to use one of the places. A use found
+-- through other functions is reported once all bodies are checked.
+function exclusive = (
+	checker: Checker
+	body: Body
+	places: Places
+	known: ModuleId?
+	code: RunningCode
+	held: RunningCode
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	let module = root.access.changes.moduleOf(body, places.root)
+	let isShared = isReadElsewhere(checker, body, places.root, module)
+	-- Callers learn of a loan only to a parameter that is itself a function.
+	mutable isUnknown = code.unknown or code.enclosing
+	for parameter in code.parameters {
+		let valueType = at(body.locals, parameter).valueType
+		if valueType is not none and not checker.state.types.isCallback(valueType) {
+			isUnknown = true
+		}
+	}
+	-- Nothing tells whether a parameter runs what the arguments hold.
+	mutable functions = copy code.functions
+	let runsArgument = code.parameters.size > 0
+	if runsArgument {
+		for function_ in held.functions {
+			functions.add(function_)
+		}
+	}
+	if isShared and (isUnknown or runsArgument and held.unknown)
+		or capturesPlace(checker, body, places, code) {
+		exclusiveError(checker, span)
+		return false
+	}
+	if module is not none {
+		let name = checker.state.globals.nameOf(module)
+		mutable parameters = [for parameter in code.parameters { parameter }]
+		for parameter in parameters.sort() {
+			let isKnown = body.access.interface.loans.some(
+				(loan) => loan.position == parameter and loan.name == name
+			)
+			if not isKnown {
+				body.access.interface.loans.push({ position = parameter, name })
+			}
+		}
+	}
+	if isShared {
+		checker.state.exclusive.push({
+			owner = if known == module { none } else { module }
+			functions
+			held = copy held
+			span
+		})
+	}
+	true
+}
+
+-- Whether other functions name this module value.
+function isReadElsewhere = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	module: ModuleId?
+): Boolean mutates checker.state => {
+	if module is not none {
+		let name = checker.text(checker.state.globals.nameOf(module))
+		return functionNames.namedBy(checker, name) is not none
+	}
+	use state = body.local(local)
+	state.isModuleValue and functionNames.namedBy(checker, state.name) is not none
+}
+
+-- Whether the code captures a name of one of the places.
+function capturesPlace = (
+	checker: Checker
+	body: Body
+	places: Places
+	code: RunningCode
+): Boolean => {
+	for capture in code.captures {
+		let read = iteration.expandPaths(body, checker.state.types, capture, [])
+		if computed.computesFrom(body, read.root, places.root)
+			or read.root == places.root
+				and places.paths.some(
+					(path) => read.paths.some((other) => iteration.overlaps(path, other))
+				) {
+			return true
+		}
+	}
+	false
+}
+
+function exclusiveError = (checker: Checker, span: SourceSpan) mutates checker.state =>
+	checker.error(
+		codes.argumentAlias
+		"The call can also reach this mutable argument through a module or callback. Pass an independent value"
+		span
+	)
+
+-- What runs when a function that this module value holds is called.
+function heldCode = (checker: Checker, module: ModuleId): RunningCode? => {
+	let valueType = checker.state.globals.module(module).valueType
+	if checker.state.types.holdsFunction(valueType) {
+		copy checker.state.globals.code(module)
+	} else {
+		none
+	}
+}
+
+-- Whether the code that a call runs can read its mutable argument by another name. It also runs
+-- the destructors of the values that it ends and, if it ends blocks, these cleanup functions.
+function canReach = (checker: Checker, check: Exclusive, cleanups: Array<Integer>?): Boolean => {
+	mutable pending: Array<Integer> = [for function_ in check.functions { function_ }]
+	mutable seen: Set<Integer> = []
+	mutable isUnknown = false
+	mutable runsArgument = false
+	mutable holdsUnknown = check.held.unknown
+	mutable addsCleanups = cleanups is not none
+	while let id = pending.pop() {
+		use node = checker.state.graph.get(id)
+		if node is none or seen.includes(id) {
+			continue
+		}
+		seen.add(id)
+		-- Follow actual reads, rather than all signature dependencies. A
+		-- dependent parameter already declares its overlap with its owner.
+		for module in node.reads {
+			isUnknown = isUnknown or check.owner == module
+			let code = heldCode(checker, module)
+			if code is not none {
+				isUnknown = isUnknown or code.unknown
+				for function_ in code.functions {
+					pending.push(function_)
+				}
+			}
+		}
+		isUnknown = isUnknown or node.stored.runsUnknown
+		holdsUnknown = holdsUnknown or node.stored.passesUnknown
+		append(pending, node.calls)
+		append(pending, node.handlers)
+		if cleanups is not none {
+			append(pending, node.ends)
+			if node.stored.endsBlocks and addsCleanups {
+				addsCleanups = false
+				append(pending, cleanups)
+			}
+		}
+		if node.stored.runsArgument {
+			runsArgument = true
+			for function_ in check.held.functions {
+				pending.push(function_)
+			}
+		}
+	}
+	isUnknown or runsArgument and holdsUnknown
 }

@@ -1,6 +1,21 @@
 -- A structural view hides fields while retaining the owner's storage.
 -- Paths in facts and effects always use positions in the original layout.
-use { ValueType } = root.checked.core
+use { Effect, Step } = root.access.core
+use declarations = root.access.declarations
+use { Checker } = root.check
+use cleanup = root.checked.cleanup
+use { Cleanup } = root.checked.cleanup
+use { FieldPath, LocalId, PathStep, Types, ValueType, fieldNamed } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use fieldFacts = root.fieldFacts
+use methods = root.functions.methods
+use objectUnions = root.objectUnions
+use objects = root.objects.core
+use recordStores = root.recordStores
+use { Body } = root.scopes
+use { at } = deps.foundation
+use { SourceSpan } = deps.parser.source
 
 export namespace = {
 	-- For example, a value with fields `x` and `y` may be seen as `X`, then
@@ -9,4 +24,269 @@ export namespace = {
 		storage: ValueType
 		input: ValueType? = none
 	}
+
+	function viewInput = (
+		body: Body
+		types: Types
+		local: LocalId
+		path: Array<PathStep>
+	): ValueType? => {
+		mutable input = body.access.views.get(local)?.input ?? return none
+		for step in path {
+			input = viewStep(types, input, step)?.storage ?? return none
+		}
+		input
+	}
+
+	function storage = (
+		body: Body
+		types: Types
+		local: LocalId
+		path: Array<PathStep>
+	): ValueType? => {
+		mutable storage = body.access.views.get(local)?.storage ?? return none
+		for step in path {
+			storage = viewStep(types, storage, step)?.storage ?? return none
+		}
+		storage
+	}
+
+	function storagePath = (
+		body: Body
+		types: Types
+		local: LocalId
+		path: Array<PathStep>
+	): FieldPath => {
+		mutable mapped = copy path
+		mutable storage = body.access.views.get(local)?.storage ?? return mapped
+		for step in mapped {
+			let viewed = viewStep(types, storage, step) ?? break
+			step = viewed.step
+			storage = viewed.storage
+		}
+		mapped
+	}
+
+	-- Whether a reference of this type can hide fields of its place.
+	function hasFields = (types: Types, valueType: ValueType): Boolean =>
+		types.someMember(
+			valueType
+			(member) => member is ValueType.Object | ValueType.Array | ValueType.Table
+		)
+
+	-- Check the choice at the annotation, even if the alias is never read.
+	function checkViewChoices = (
+		checker: Checker
+		input: ValueType
+		output: ValueType
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		mutable pending = [TypePair { source = input, target = output }]
+		mutable visited: Set<TypePair> = []
+		while let pair = pending.pop() {
+			let { source, target } = pair
+			if source == target or visited.includes(pair) {
+				continue
+			}
+			visited.add(pair)
+			if not objectUnions.checkObjectChoice(checker, target, source, span) {
+				return false
+			}
+			for member in checker.state.types.members(source) {
+				let visible = checker.state.types.alternativeFor(target, member)
+				if visible is not none {
+					addParts(checker.state.types, member, visible, pending)
+				}
+			}
+		}
+		true
+	}
+
+	function writableFields = (
+		checker: Checker
+		path: Array<PathStep>
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		for step in path {
+			when step is {
+				PathStep.Field as { object, field } => {
+					if not objects.writableField(checker, object, field, span) {
+						return false
+					}
+				}
+				PathStep.Shared as { choices } => {
+					for { object, field } in choices {
+						let owner = ValueType.Object { id = object }
+						if not objects.writableField(checker, owner, field, span) {
+							return false
+						}
+					}
+				}
+				else => {}
+			}
+		}
+		true
+	}
+
+	function checkViewWrite = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		path: Array<PathStep>
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		let stored = storage(body, checker.state.types, local, path) ?? return true
+		let mapped = storagePath(body, checker.state.types, local, path)
+		if not writableFields(checker, mapped, span) {
+			return false
+		}
+		let written = fieldFacts.placeType(checker, body, local, path) ?? stored
+		writableType(checker, stored, written, span)
+	}
+
+	function checkEffectType = (
+		checker: Checker
+		effect: Effect
+		given: ValueType
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		mutable stored = given
+		mutable written = effect.declared
+		for step in effect.path {
+			if stored is ValueType.Object and step is Step.Field {
+				let field = fieldNamed(checker.state.types.fields(stored.id), step.name)
+					?? return false
+				-- The callee checks access in its own scope. Only a
+				-- structural substitution can introduce a new restriction.
+				if written != stored
+					and not objects.sameDeclaration(
+						checker
+						methods.methodOwnerFor(checker, written)
+						methods.methodOwnerFor(checker, stored)
+					)
+					and not objects.writableField(checker, stored, field, span) {
+					return false
+				}
+			}
+			if step is Step.Count | Step.Capacity {
+				break
+			}
+			stored = declarations.stepType(checker, stored, step) ?? return false
+			written = declarations.stepType(checker, written, step) ?? return false
+		}
+		writableType(checker, stored, written, span)
+	}
+}
+
+type TypePair = {
+	source: ValueType
+	target: ValueType
+}
+
+-- The fields or the items that a value of the first type shows as the second one.
+function addParts = (
+	types: Types
+	source: ValueType
+	visible: ValueType
+	pending: Array<TypePair>
+) mutates pending => {
+	if source is ValueType.Object and visible is ValueType.Object {
+		use fields = types.fields(source.id)
+		for field in types.fields(visible.id) {
+			let stored = fieldNamed(fields, field.name)
+			if stored is not none {
+				let from = at(fields, stored).valueType
+				pending.push({ source = from, target = field.valueType })
+			}
+		}
+		return
+	}
+	let from = types.collectionItem(source)
+	let to = types.collectionItem(visible)
+	if from is not none and to is not none {
+		pending.push({ source = from, target = to })
+	}
+}
+
+-- A step in the original layout, and what it leads to.
+type ViewedStep = {
+	step: PathStep
+	storage: ValueType
+}
+
+function viewStep = (types: Types, storage: ValueType, step: PathStep): ViewedStep? => {
+	if step is PathStep.Field {
+		let view = step.object
+		if view is not ValueType.Object {
+			return none
+		}
+		let object = types.findMember(
+			storage
+			(candidate) => candidate is ValueType.Object and types.accepts(view, candidate)
+		)
+		if object is not ValueType.Object {
+			return none
+		}
+		use fields = types.fields(object.id)
+		let field = fieldNamed(fields, at(types.fields(view.id), step.field).name) ?? return none
+		let held = at(fields, field).valueType
+		return ViewedStep {
+			step = PathStep.Field { object, field }
+			storage = held
+		}
+	}
+	if step is PathStep.Index {
+		let sequence = step.collection
+		let collection = types.findMember(
+			storage
+			(candidate) => types.accepts(sequence, candidate)
+		)
+			?? return none
+		return ViewedStep {
+			step = PathStep.Index { collection, index = copy step.index }
+			storage = types.collectionItem(collection) ?? return none
+		}
+	}
+	if step is PathStep.View {
+		return ViewedStep {
+			step = PathStep.View {
+				sequence = storage
+				bounds = step.bounds
+				span = step.span
+				extent = step.extent
+			}
+			storage
+		}
+	}
+	none
+}
+
+function writableType = (
+	checker: Checker
+	stored: ValueType
+	written: ValueType
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	if stored == written {
+		return true
+	}
+	if not recordStores.sameStorage(checker.state.types, stored, written) {
+		checker.error(
+			codes.narrowerWrite
+			"This write allows {expressions.describe(checker, written)}, but the place stores {expressions.describe(checker, stored)}. Use the original type for the changed fields"
+			span
+		)
+		return false
+	}
+	if cleanup.cleanupProjection(checker.state.types, stored, written) == Cleanup.same
+		and cleanup.cleanupProjection(checker.state.types, written, stored) == Cleanup.same {
+		let opened = recordStores.openedField(checker.state.types, stored, written)
+		return opened is none or objects.writableField(checker, opened.object, opened.field, span)
+	}
+	checker.error(
+		codes.narrowerWrite
+		"This write would change which destructor runs. Use the same resource type for the changed fields"
+		span
+	)
+	false
 }

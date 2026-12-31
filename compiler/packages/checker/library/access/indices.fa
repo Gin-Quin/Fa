@@ -136,7 +136,7 @@ export namespace = {
 
 	-- The key that selects an entry of a table.
 	function keyed = (code: Code, key: Value): Index => {
-		let isInteger = key.valueType().integer() is not none
+		let isInteger = key.valueType() is ValueType.Integer
 		withFacts(code, key.expression, if isInteger { at(key.side()) } else { IndexFacts {} })
 	}
 

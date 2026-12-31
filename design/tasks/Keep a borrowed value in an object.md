@@ -32,7 +32,7 @@ A program with a context (a parser, a checker, a printer) has three ways today, 
 
 [A local reference can't be stored](../../documentation/advanced/owned-references.md#local-and-stored-references): this rule keeps lifetimes out of the types. An exception must stay as simple. One candidate: a field declared `use tree: Tree`, in an object that can only be a local or a parameter. The object could then not be returned, stored, given to a task nor captured by a function that lasts, as a `use` name today. The checker follows it as the reference that it holds.
 
-Measure first what the copy costs in real programs. For the compiler in Fa it was near 1 % of a check.
+Measure first what the copy costs in real programs. For the compiler in Fa it was near 1 % of a check, but a quarter of the time that the native generator takes to write the 450 units of a development build: the context of each unit owns a copy of the types of the program.
 
 ## Acceptance
 

@@ -1,0 +1,15 @@
+-- The binary64 value that these bits write.
+export function = (bits: UInt64): Float => {
+	let isNegative = bits.shiftRight(63) == 1
+	let exponent = bits.shiftRight(52).bitAnd(2047)
+	let fraction = bits.bitAnd(4503599627370495)
+	let size = if exponent == 2047 {
+		if fraction == 0 { Float.infinity } else { Float.nan }
+	} else if exponent == 0 {
+		-- below the smallest normal number
+		Float(fraction) * 2.0 ** -1074
+	} else {
+		Float(fraction + 4503599627370496) * 2.0 ** (exponent - 1075)
+	}
+	if isNegative { -size } else { size }
+}

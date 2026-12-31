@@ -1,0 +1,556 @@
+-- The values that exist while compiling: a type, and data without a type. An answer of the driver
+-- holds the data alone, since each check has its own table of types.
+use { Checker } = root.check
+use {
+	Code
+	EnumerationId
+	ExpressionId
+	ExpressionKind
+	FieldMode
+	IntegerBase
+	IntegerType
+	ObjectPart
+	Types
+	ValueType
+} = root.checked.core
+use identity = root.identity
+use { Hasher } = root.identity
+use { Interval } = root.intervals
+use strings = root.strings
+use { Value } = root.values
+use { floatBits, floatOf } = deps.foundation
+use { Data, DataField } = deps.operations.data
+use { SourceSpan } = deps.parser.source
+use { Constant, fitsData, literalOf, readData } = constant
+
+-- The start of the tag of an object beside others in a union.
+let objectTag = "Fa.Object%"
+
+export namespace = {
+	type Constant = {
+		valueType: ValueType
+		data: Data
+
+		function spelling = (self, types: Types): String => self.shortSpelling(types, none)
+
+		-- The start of a long value is enough for a message.
+		function shortSpelling = (self, types: Types, limit: Integer?): String => {
+			let keys = self.keys(types)
+			if keys is not none { return "{{ {keys.join(", ")} }}" }
+			spelled(self.data, limit)
+		}
+
+		-- The names in a set of fields.
+		function keys = (self, types: Types): Array<String>? => {
+			let valueType = self.valueType
+			use data = self.data
+			if valueType is not ValueType.Fields or data is not Data.Flags { return none }
+			mutable names: Array<String> = []
+			mutable rest = data.bits
+			for name in types.flags(valueType.id) {
+				if rest %% 2n == 1n { names.push(name) }
+				rest = rest // 2n
+			}
+			names
+		}
+
+		function identity = (self, types: Types): UInt64 => {
+			mutable hasher: Hasher = {}
+			hasher.number(identity.identity(types, self.valueType))
+			addData(hasher, self.data)
+			hasher.finish()
+		}
+
+		-- Whether a use of the constant can write it again. Anything else has one storage, also
+		-- what a test can narrow.
+		function isScalar = (self): Boolean => {
+			if self.valueType is ValueType.Union { return false }
+			when self.data is {
+				Data.Member as { data } => data is none
+				Data.Items | Data.Bytes | Data.Set | Data.Map | Data.Fields => false
+				else => true
+			}
+		}
+
+		-- The same value with the type of the member of a union that holds it.
+		function narrowed = (self, valueType: ValueType): Self => {
+			use data = self.data
+			if data is Data.Member and valueType is not ValueType.Union {
+				use held = data.data
+				if held is not none and data.tag.startsWith(objectTag) {
+					return Self { valueType, data = copy held }
+				}
+			}
+			Self { valueType, data = copy data }
+		}
+
+		-- The value of a field of an object, or of an item of a tuple.
+		function field = (self, types: Types, name: String): Self? => {
+			let object = self.valueType
+			use data = self.data
+			if object is not ValueType.Object or data is not Data.Fields { return none }
+			use field = types.fields(object.id).find((field) => field.name == name)
+			use given = data.fields.find((given) => given.name == name)
+			if field is none or given is none { return none }
+			Self { valueType = field.valueType, data = copy given.data }
+		}
+
+		-- The items of a collection.
+		function items = (self, types: Types): Array<Self>? => {
+			let valueType = types.collectionItem(self.valueType) ?? return none
+			when self.data is {
+				Data.Items | Data.Set | Data.Map as { items } =>
+					items.map((data) => Self { valueType, data = copy data })
+				Data.Bytes as { bytes } => bytes
+					.toArray()
+					.map(
+						(byte) => Self {
+							valueType
+							data = Data.Integer { value = BigInt(byte) }
+						}
+					)
+				else => none
+			}
+		}
+
+		function matches = (self, types: Types, expected: ValueType): Boolean => {
+			use data = self.data
+			if data is Data.Integer
+				and self.valueType is ValueType.Integer
+				and expected is ValueType.Integer {
+				return Interval.of(expected).contains(Interval.exact(data.value))
+			}
+			types.accepts(expected, self.valueType)
+		}
+	}
+
+	-- The name of the member that a tag stands for, like `Circle` for `Shape.Circle%12`.
+	function memberName = (tag: String): String => {
+		let path = tag.split("%").get(0) ?? tag
+		path.split(".").get(-1) ?? path
+	}
+
+	function readValue = (checker: Checker, value: Value): Constant? => {
+		let valueType = value.valueType()
+		-- The facts can know the result of a test of constants.
+		let known = value.interval
+		if known is not none and valueType is ValueType.Boolean and known.isExact() {
+			return Constant { valueType, data = Data.Boolean { value = known.minimum != 0n } }
+		}
+		let data = readData(checker.state.types, checker.state.code, value.expression)
+		if data is none { return none }
+		Constant { valueType, data }
+	}
+
+	-- The data of an expression that holds no operation.
+	function readData = (types: Types, code: Code, id: ExpressionId): Data? => {
+		use expression = code.expression(id)
+		when expression.kind is {
+			ExpressionKind.None => Data.None
+			ExpressionKind.Boolean as { value } => Data.Boolean { value }
+			ExpressionKind.Integer as { value } => Data.Integer { value }
+			ExpressionKind.BigInt as { value } => Data.BigInteger { value }
+			ExpressionKind.Float as { value } => Data.Float { bits = floatBits(value) }
+			ExpressionKind.String as { value } => Data.Text { text = value }
+			ExpressionKind.Flags as { value } => Data.Flags { bits = value }
+			-- The items of a set can be equal here.
+			ExpressionKind.Array as { items } => {
+				if expression.valueType is not ValueType.Array { return none }
+				mutable read: Array<Data> = []
+				for item in items { read.push(readData(types, code, item) ?? return none) }
+				Data.Items { items = read }
+			}
+			ExpressionKind.ObjectAlternative as { object, value } => {
+				let data = readData(types, code, value) ?? return none
+				Data.Member { tag = types.objectTag(object), data }
+			}
+			ExpressionKind.Object as { parts } =>
+				readObject(types, code, expression.valueType, parts)
+			ExpressionKind.Tag as { tag, data } => {
+				let name = types.tagged(tag).irTag()
+				if data is none { return Data.Member { tag = name, data = none } }
+				let held = readData(types, code, data) ?? return none
+				Data.Member { tag = name, data = held }
+			}
+			else => none
+		}
+	}
+
+	-- Whether the compiler can keep the values of this type: data, without code nor identity.
+	function isData = (types: Types, valueType: ValueType): Boolean =>
+		not types.containsType(
+			[valueType]
+			(held) => when held is {
+				ValueType.Function | ValueType.Task | ValueType.Subscription => true
+				ValueType.Pointer | ValueType.Cell => true
+				ValueType.Object as { id } =>
+					types.fields(id).some((field) => field.mode == FieldMode.followed)
+						or types.destructor(held) is not none
+				else => false
+			}
+		)
+
+	-- The type of an integer among those of a value, when one of them holds it.
+	function integerWithin = (
+		types: Types
+		valueType: ValueType
+		literal: ValueType
+	): ValueType => {
+		if literal is not ValueType.Integer { return literal }
+		let exact = Interval.of(literal)
+		let found = types.findMember(
+			valueType
+			(member) => member is ValueType.Integer and Interval.of(member).contains(exact)
+		)
+		if found is not ValueType.Integer { return literal }
+		ValueType.Integer {
+			base = found.base
+			minimum = literal.minimum
+			maximum = literal.maximum
+		}
+	}
+
+	-- Whether the type holds this value. The members of a union are always distinguishable, so one
+	-- of them at most holds it.
+	function fitsData = (types: Types, valueType: ValueType, data: Data): Boolean => {
+		if valueType is ValueType.Union {
+			return types.someMember(valueType, (member) => fitsData(types, member, data))
+		}
+		when data is {
+			Data.None => valueType is ValueType.None
+			Data.Boolean as { value } =>
+				if valueType is ValueType.BooleanLiteral { valueType.value == value } else {
+					valueType is ValueType.Boolean
+				}
+			Data.Integer as { value } =>
+				if valueType is ValueType.Integer {
+					Interval.of(valueType).contains(Interval.exact(value))
+				} else {
+					valueType is ValueType.Enumeration and hasNumber(types, valueType, value)
+				}
+			Data.BigInteger => valueType is ValueType.BigInt
+			Data.Float as { bits } =>
+				if valueType is ValueType.FloatLiteral { valueType.value == floatOf(bits) } else {
+					valueType is ValueType.Float | ValueType.Float32 | ValueType.Percentage
+				}
+			Data.Text as { text } =>
+				if valueType is ValueType.Literal { types.literal(valueType.id) == text } else {
+					valueType is ValueType.String
+				}
+			Data.Flags => valueType is ValueType.Fields
+			Data.Bytes => valueType is ValueType.Array and valueType.isBytes()
+			Data.Items as { items } =>
+				valueType is ValueType.Array
+					and not valueType.isBytes()
+					and holdsAll(types, types.itemType(valueType), items)
+			Data.Set as { items } =>
+				valueType is ValueType.Table
+					and not valueType.isMap()
+					and holdsAll(types, types.collectionItem(valueType), items)
+			Data.Map as { items } =>
+				valueType is ValueType.Table
+					and valueType.isMap()
+					and holdsAll(types, types.collectionItem(valueType), items)
+			Data.Fields as { fields as given } => {
+				if valueType is not ValueType.Object { return false }
+				use fields = types.fields(valueType.id)
+				fields.length == given.length and fields.every((field) => {
+					use found = given.find((found) => found.name == field.name)
+					found is not none and fitsData(types, field.valueType, found.data)
+				})
+			}
+			Data.Member as { tag } => when valueType is {
+				ValueType.Tagged as { id } => types.tagged(id).hasTag(tag)
+				ValueType.Object as { id } =>
+					tag.startsWith(objectTag) and types.objectTag(id) == tag
+				else => false
+			}
+		}
+	}
+
+	-- The type of this value alone.
+	function exactType = (
+		checker: Checker
+		constant: Constant
+	): ValueType? mutates checker.state.types => {
+		let valueType = constant.valueType
+		when constant.data is {
+			Data.Integer as { value } => {
+				if valueType is ValueType.Enumeration {
+					return ValueType.Enumeration(
+						checker.state.types.enumerationSubset(valueType, [value])
+					)
+				}
+				let base = if valueType is ValueType.Integer { valueType.base } else {
+					IntegerBase.integer
+				}
+				ValueType.Integer { base, minimum = value, maximum = value }
+			}
+			Data.Text as { text } => checker.state.types.addLiteral(text)
+			Data.Boolean as { value } => ValueType.BooleanLiteral { value }
+			Data.Float as { bits } =>
+				if valueType is ValueType.Float { ValueType.floatLiteral(floatOf(bits)) } else {
+					none
+				}
+			Data.None => ValueType.None
+			Data.Member as { data } =>
+				if data is none and valueType is ValueType.Tagged { valueType } else { none }
+			else => none
+		}
+	}
+
+	-- The value of a literal type or of `None`.
+	function onlyValue = (
+		checker: Checker
+		valueType: ValueType
+		span: SourceSpan
+	): Value? mutates checker.state.code => {
+		let data = when valueType is {
+			ValueType.None => Data.None
+			ValueType.Integer as { minimum } => Data.Integer { value = minimum }
+			ValueType.FloatLiteral as { value } => Data.Float { bits = floatBits(value) }
+			ValueType.BooleanLiteral as { value } => Data.Boolean { value }
+			ValueType.Literal as { id } => Data.Text { text = checker.state.types.literal(id) }
+			else => return none
+		}
+		literalOf(checker, Constant { valueType, data }, span)
+	}
+
+	-- The literal that writes this constant.
+	function literalOf = (
+		checker: Checker
+		constant: Constant
+		span: SourceSpan
+	): Value mutates checker.state.code => {
+		let value = literalData(checker, constant.valueType, constant.data, span)
+		-- the data has the type of the constant
+		assert value is not none
+		value
+	}
+}
+
+-- Stops after about `limit` characters.
+function spelled = (data: Data, limit: Integer?): String => when data is {
+	Data.None => "none"
+	Data.Boolean as { value } => "{value}"
+	Data.Integer as { value } => "{value}"
+	Data.BigInteger as { value } => "{value}n"
+	Data.Float as { bits } => "{floatOf(bits)}"
+	Data.Text as { text } => quoted(text)
+	Data.Flags as { bits } => "{bits}"
+	Data.Bytes as { bytes } => "[{bytes.toArray().join(", ")}]"
+	Data.Items | Data.Set | Data.Map as { items } => spelledList(items, limit)
+	Data.Fields as { fields } => spelledList(fields.map((field) => copy field.data), limit)
+	Data.Member as { tag, data as held } => {
+		let name = if tag.startsWith(objectTag) { "" } else { constant.memberName(tag) }
+		if held is none { return name }
+		if name == "" { spelled(held, limit) } else { "{name} {spelled(held, limit)}" }
+	}
+}
+
+function spelledList = (items: Array<Data>, limit: Integer?): String => {
+	mutable text = "["
+	for item, position in items {
+		if limit is not none and text.length > limit { return text }
+		if position > 0 { text += "," }
+		text += spelled(item, limit)
+	}
+	text + "]"
+}
+
+-- A text as a message writes it.
+function quoted = (text: String): String => {
+	mutable quoted = "\""
+	for character in text {
+		quoted += when character is {
+			"\"" => "\\\""
+			"\\" => "\\\\"
+			"\n" => "\\n"
+			"\r" => "\\r"
+			"\t" => "\\t"
+			"\0" => "\\0"
+			else => character
+		}
+	}
+	quoted + "\""
+}
+
+function addData = (hasher: Hasher, data: Data) mutates hasher => {
+	hasher.number(position(data))
+	when data is {
+		Data.None => {}
+		Data.Boolean as { value } => hasher.boolean(value)
+		Data.Integer as { value } => hasher.integer(value)
+		Data.BigInteger as { value } => addBigInteger(hasher, value)
+		Data.Float as { bits } => hasher.number(bits)
+		Data.Text as { text } => hasher.text(text)
+		Data.Flags as { bits } => {
+			hasher.number(word(bits))
+			hasher.number(word(bits // wordCount))
+		}
+		Data.Bytes as { bytes } => {
+			hasher.count(bytes.length)
+			for byte in bytes { hasher.byte(byte) }
+		}
+		Data.Items | Data.Set | Data.Map as { items } => {
+			hasher.count(items.length)
+			for item in items { addData(hasher, item) }
+		}
+		Data.Fields as { fields } => {
+			hasher.count(fields.length)
+			for field in fields {
+				hasher.text(field.name)
+				addData(hasher, field.data)
+			}
+		}
+		Data.Member as { tag, data as held } => {
+			hasher.text(tag)
+			hasher.number(if held is none { 0 } else { 1 })
+			if held is not none { addData(hasher, held) }
+		}
+	}
+}
+
+let wordCount = 2n ** 64
+
+function word = (value: BigInt): UInt64 => UInt64(value %% wordCount) catch _error => 0
+
+-- Its sign, then the words of its size.
+function addBigInteger = (hasher: Hasher, value: BigInt) mutates hasher => {
+	hasher.number(if value < 0n { 0 } else if value == 0n { 1 } else { 2 })
+	mutable words: Array<UInt64> = []
+	mutable rest = if value < 0n { -value } else { value }
+	while rest > 0n {
+		words.push(word(rest))
+		rest = rest // wordCount
+	}
+	if words.length > 0 { hasher.numbers(words) }
+}
+
+function position = (data: Data): (Integer where self is in 0..13) => when data is {
+	Data.None => 0
+	Data.Boolean => 1
+	Data.Integer => 2
+	Data.BigInteger => 3
+	Data.Float => 4
+	Data.Text => 5
+	Data.Flags => 6
+	Data.Items => 7
+	Data.Bytes => 8
+	Data.Set => 9
+	Data.Map => 10
+	Data.Fields => 11
+	Data.Member => 12
+}
+
+function readObject = (
+	types: Types
+	code: Code
+	valueType: ValueType
+	parts: Array<ObjectPart>
+): Data? => {
+	if valueType is not ValueType.Object { return none }
+	use fields = types.fields(valueType.id)
+	mutable read: Array<DataField> = []
+	for field, position in fields {
+		mutable data: Data? = none
+		for part in parts {
+			if part is not ObjectPart.Value { return none }
+			if part.field == position { data = readData(types, code, part.value) }
+		}
+		if data is none { return none }
+		read.push({ name = field.name, data })
+	}
+	Data.Fields { fields = read }
+}
+
+function hasNumber = (types: Types, id: EnumerationId, number: BigInt): Boolean =>
+	types.enumeration(id).members.some((member) => member.value == number)
+
+function holdsAll = (types: Types, item: ValueType?, items: Array<Data>): Boolean => {
+	if item is none { return false }
+	items.every((data) => fitsData(types, item, data))
+}
+
+function literalData = (
+	checker: Checker
+	valueType: ValueType
+	data: Data
+	span: SourceSpan
+): Value? mutates checker.state.code => {
+	if valueType is ValueType.Union {
+		use types = checker.state.types
+		let member = types.findMember(valueType, (member) => fitsData(types, member, data))
+		if member is none { return none }
+		if member is ValueType.Object and data is Data.Member {
+			use held = data.data ?? return none
+			let value = partOf(checker, member, held, span) ?? return none
+			let kind = ExpressionKind.ObjectAlternative { object = member.id, value }
+			return Value.new(checker.state.code, kind, valueType, span)
+		}
+		return literalData(checker, member, data, span)
+	}
+	mutable interval: Interval? = none
+	let kind = when data is {
+		Data.None => ExpressionKind.None
+		Data.Boolean as { value } => {
+			interval = Interval.exact(if value { 1n } else { 0n })
+			ExpressionKind.Boolean { value }
+		}
+		Data.Integer as { value } => {
+			interval = Interval.exact(value)
+			ExpressionKind.Integer { value }
+		}
+		Data.BigInteger as { value } => ExpressionKind.BigInt { value }
+		Data.Float as { bits } => ExpressionKind.Float { value = floatOf(bits) }
+		Data.Text as { text } => {
+			interval = strings.units(text)
+			ExpressionKind.String { value = text }
+		}
+		Data.Flags as { bits } => ExpressionKind.Flags { value = bits }
+		Data.Bytes as { bytes } => {
+			if valueType is not ValueType.Array { return none }
+			interval = Interval.exact(BigInt(bytes.length))
+			let items = bytes.toArray().map((byte): Data => Data.Integer { value = BigInt(byte) })
+			let array = ValueType.Array(valueType.dynamic())
+			let operand = partOf(checker, array, Data.Items { items }, span) ?? return none
+			ExpressionKind.ToBytes { operand }
+		}
+		Data.Items | Data.Set | Data.Map as { items } => {
+			let item = checker.state.types.collectionItem(valueType) ?? return none
+			interval = Interval.exact(BigInt(items.length))
+			mutable parts: Array<ExpressionId> = []
+			for data in items { parts.push(partOf(checker, item, data, span) ?? return none) }
+			ExpressionKind.Array { items = parts }
+		}
+		Data.Fields as { fields as given } => {
+			if valueType is not ValueType.Object { return none }
+			mutable parts: Array<ObjectPart> = []
+			for field, position in copy checker.state.types.fields(valueType.id) {
+				use found = given.find((found) => found.name == field.name)
+				if found is none { return none }
+				let value = partOf(checker, field.valueType, found.data, span) ?? return none
+				parts.push(ObjectPart.Value { field = position, value })
+			}
+			ExpressionKind.Object { parts }
+		}
+		Data.Member as { data as held } => {
+			if valueType is not ValueType.Tagged { return none }
+			let expected = checker.state.types.tagged(valueType.id).data()
+			mutable part: ExpressionId? = none
+			if expected is not none and held is not none {
+				part = partOf(checker, expected, held, span) ?? return none
+			}
+			ExpressionKind.Tag { tag = valueType.id, data = part }
+		}
+	}
+	Value.new(checker.state.code, kind, valueType, span, interval)
+}
+
+function partOf = (
+	checker: Checker
+	valueType: ValueType
+	data: Data
+	span: SourceSpan
+): ExpressionId? mutates checker.state.code =>
+	literalData(checker, valueType, data, span)?.expression

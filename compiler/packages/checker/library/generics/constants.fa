@@ -4,9 +4,9 @@ use { Attempt } = root.attempt
 use { Checker } = root.check
 use { IntegerBase, ValueType } = root.checked.core
 use codes = root.codes
-use { Constant, ConstantData } = root.compileTime.constant
+use { Constant } = root.compileTime.constant
 use compileTime = root.compileTime.core
-use constants = root.constants
+use values = root.constants
 use generics = root.generics.core
 use { Argument, Context } = root.generics.core
 use identity = root.identity
@@ -43,7 +43,7 @@ export namespace = {
 	-- for each of them.
 	function contextIdentity = (checker: Checker): UInt64 => {
 		let list = checker.state.generics.active.items.map((binding) => copy binding.argument)
-		identity.pair(checker.state.modules.turn(), generics.argumentsIdentity(checker, list))
+		identity.combined([checker.state.modules.turn(), generics.argumentsIdentity(checker, list)])
 	}
 
 	function boundKeys = (checker: Checker, index: NodeId): NodeId? mutates checker.state => {
@@ -77,16 +77,18 @@ export namespace = {
 	): Attempt<Value> mutates checker.state => {
 		let span = checker.span(index)
 		let wanted = wants.type() ?? ValueType.Void
-		let written = if wanted is ValueType.Integer { wanted } else { checker.integer() }
-		let known = constants.constantExpression(checker, index, written.base) catch _error =>
+		let written = if wanted is ValueType.Integer { wanted } else {
+			expressions.integer(checker)
+		}
+		let known = values.constantExpression(checker, index, written.base) catch _error =>
 			return Attempt.Refused
 		let literal = if written.base.isWide() {
 			written
 		} else {
-			if constants.defaultInteger(checker, known.value, span) is none {
+			if values.defaultInteger(checker, known.value, span) is none {
 				return Attempt.Absent
 			}
-			checker.integer()
+			expressions.integer(checker)
 		}
 		let value = Value.integerLiteral(
 			checker.state.code
@@ -141,14 +143,14 @@ export namespace = {
 		let span = checker.span(index)
 		let hint = if expected is ValueType.Integer { expected.base } else { IntegerBase.integer }
 		let whole = ValueType.Integer(hint.whole(checker.target))
-		let known = constants.constantExpression(checker, index, hint) catch _error => none
+		let known = values.constantExpression(checker, index, hint) catch _error => none
 		if known is not none {
-			if expected is none and constants.defaultInteger(checker, known.value, span) is none {
+			if expected is none and values.defaultInteger(checker, known.value, span) is none {
 				return none
 			}
 			return Constant {
 				valueType = whole
-				data = ConstantData.Integer { value = known.value }
+				data = Data.Integer { value = known.value }
 			}
 		}
 		-- The bound of the parameter explains itself what it refuses.
@@ -157,9 +159,9 @@ export namespace = {
 		} else {
 			Wants.Type { valueType = expected }
 		}
-		let read = constants.constantAt(checker, index, wants) catch error => when error is {
-			constants.ConstantError.Reported => return none
-			constants.ConstantError.Invalid => none
+		let read = values.constantAt(checker, index, wants) catch error => when error is {
+			values.ConstantError.Reported => return none
+			values.ConstantError.Invalid => none
 		}
 		if read is none {
 			checker.error(
@@ -179,7 +181,7 @@ function keySet = (constant: Constant): { fields: UInt32, mask: BigInt }? => {
 	let valueType = constant.valueType
 	if valueType is not ValueType.Fields { return none }
 	use data = constant.data
-	if data is ConstantData.Flags { { fields = valueType.id, mask = data.bits } } else { none }
+	if data is Data.Flags { { fields = valueType.id, mask = data.bits } } else { none }
 }
 
 function reportInexact = (checker: Checker, span: SourceSpan) mutates checker.state => {

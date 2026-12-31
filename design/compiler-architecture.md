@@ -54,6 +54,19 @@ The [contracts design](contracts.md) traces a single proof through the checker a
 
 An engine depends on `fa-ir`, on helpers that know nothing of the language, and on nothing else of the compiler. It cannot read the syntax tree, so it cannot decide the meaning of a program again. The dependencies between crates enforce it.
 
+## The compiler in Fa
+
+[`compiler/`](../compiler/README.md) holds the same compiler written in Fa, package by package: the same names, the same stages and the same answers. The Rust compiler stays the model. It builds the first generation, and each part of the Fa compiler is compared with it. Only the native runtime stays in Rust, and [LLVM](native-code.md) is the same.
+
+Fa asks for a few other choices:
+
+- **A table instead of a tree.** The nodes of a syntax tree, the types, the expressions and the statements of a checked program live in one table each, and a node names another one by its position. A copy is a number, and nothing is recursive.
+- **The state is a parameter.** A function of the checker receives `Checker` and `Body`, and says which one it changes: `mutates checker.state, body`. The Rust one has methods on `&mut self`.
+- **An interface is a value.** What a Rust trait gives a stage is an object of functions, like the host that runs a program for the compile time.
+- **No session yet.** The driver of Fa compiles a whole program each time. The [incremental builds](incremental-compilation.md) and the build in parts are only in Rust.
+
+A change of the language goes in both compilers, and the comparison tools show what is missing. See [how to build the compiler with itself](../compiler/README.md#building-the-compiler-with-itself).
+
 ## Rules of the rebuild
 
 1. **One decision, one place.** The table of the pipeline says which stage decides what. A later stage that needs an answer reads it; it never computes it again.
@@ -124,6 +137,7 @@ Run these from the repository root.
 | The driver, or any stage of the chain | `cargo test -p fa-driver` needs Bun and the native tools. It checks [single-file programs](../conformance/level-3/) and [projects](../conformance/modules/level-3/), including the source file of each project diagnostic. Each accepted case runs on the interpreter, on Bun in both JavaScript styles, and in native code without and with optimization. |
 | The command line | `cargo test -p fa` needs Bun. Each test runs the built `fa` on files, packages or workspaces and compares its output, exit status and written files. The [guides](../packages/cli/tests/command/guides.rs) supply two of the test projects. |
 | The conformance programs or their expectations | `cargo test -p fa-conformance` verifies that every case in `conformance/level-*/` and `conformance/modules/level-*/` parses and [announces its expectations](../conformance/README.md#expectations). |
+| The compiler in Fa | See [its guide](../compiler/README.md#working-on-the-compiler). `just bootstrap` builds it with itself and compares the last two generations. |
 | Anything | `just test` runs every test of the workspace. |
 
 A crate adds its row here when it lands.

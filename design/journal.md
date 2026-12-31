@@ -6,6 +6,24 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-31
 
+### A compiler written in Fa
+
+Rust formatting and Clippy passed · 1,130 tests passed
+
+[`compiler/`](../compiler/README.md) holds the whole compiler in Fa: parser, formatter, checker, lowering, interpreter, both code generators, driver and command. [The architecture](compiler-architecture.md#the-compiler-in-fa) says what it does differently, and [its task](tasks/Self-host%20the%20Fa%20compiler.md) says what remains.
+
+- It gives the answers of the Rust compiler on the 948 programs of the checker, down to the text of each message, and passes the 102 tests of the command.
+- The 2,222 conformance programs do what they announce on the interpreter and on Bun. They also do it in native code, with the runtime that finds leaks, then optimized.
+- Of 6,244 conformance files, 6,243 give the same IR as Rust, or are refused with the same messages. The other one holds the time of its compilation.
+- The JavaScript and the LLVM IR are the same bytes as those of Rust on 6,824 IR programs.
+- The parser gives the same tokens and the same trees on the 8,046 Fa files of the repository and on 4,261 examples of the documentation.
+- It builds itself. Stage 1 comes from the Rust compiler, stage 2 from stage 1 and stage 3 from stage 2: the last two are the same file, byte for byte. It is slower than the Rust one, and [its task](tasks/Self-host%20the%20Fa%20compiler.md#results) says why.
+
+Compiling a program of 160,000 lines showed two costs in the Rust compiler:
+
+- Each function had its own copy of the types that it uses, and the pass on loans compared them field by field. It took 17 GB and more than 5 minutes. The functions of a program now share their types, and the build takes 1.6 GB and 87 s.
+- The pass on loans walked every function again when a function used as a value changed. It now only walks those that could call it.
+
 ### Columnars
 
 Rust formatting and Clippy passed · 1,117 tests passed

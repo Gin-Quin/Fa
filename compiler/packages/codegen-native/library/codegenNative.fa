@@ -7,23 +7,65 @@ use { Module } = folder.module
 -- The native engine of Fa. `design/native-code.md` specifies its output.
 export namespace = {
 	-- A construct of the IR without a native form.
-	type NativeError = Errors { Unsupported = { construct: String } }
+	type NativeError = Errors { Unsupported = { message: String } }
 
-	-- Generates the LLVM IR of a program that passed the validation of the IR.
-	function generate = (program: Program): String throws NativeError.Unsupported => {
-		mutable module = moduleOf(program)
-		try writeUnit(program, module, none)
+	-- What each unit knows about the whole program.
+	type Overview = {
+		types: Types
+		table: LayoutTable
+		hasThreads: Boolean
+		wholeObjects: Set<TypeId>
+		present: Map<TypeId, TypeId>
 	}
 
-	-- Generates the unit of each file of a program, from the signatures of the functions of the
-	-- others.
-	function generateUnits = (program: Program): Array<String> throws NativeError.Unsupported => {
-		mutable units: Array<String> = []
-		for file in files(program) {
-			mutable module = moduleOf(program)
-			units.push(try writeUnit(program, module, file))
+	-- Generates the LLVM IR of a program that passed the validation of the IR.
+	function generate = (program: Program): String throws NativeError.Unsupported =>
+		try write(program, none, overviewOf(program))
+
+	function overviewOf = (program: Program): Overview => {
+		let types = copy program.types
+		let present = presentTypes(program, types)
+		mutable table: LayoutTable = {}
+		table.complete(types)
+		{
+			types
+			table
+			hasThreads = hasThreads(program)
+			wholeObjects = wholeObjects(program)
+			present
 		}
-		units
+	}
+
+	-- Generates the unit of a file of the program, from the signatures of the functions of the
+	-- others, or the whole program without a file.
+	function write = (
+		program: Program
+		file: String?
+		overview: Overview
+	): String throws NativeError.Unsupported => {
+		mutable module = Module {
+			types = copy overview.types
+			table = copy overview.table
+			hasThreads = overview.hasThreads
+			wholeObjects = copy overview.wholeObjects
+			present = copy overview.present
+			file
+		}
+		for index in 0..program.functions.length {
+			let id: FunctionId = deps.foundation.small(index)
+			if module.contains(program.functionAt(id).file) {
+				folder.functions.write(program, module, id)
+				folder.tasks.writeDiscard(program, module, id)
+			}
+		}
+		if module.contains(program.functionAt(program.entry).file) {
+			folder.entry.write(program, module)
+		}
+		if module.refusal is not none {
+			let message = "the native generator refused {module.refusal}"
+			throw NativeError.Unsupported { message }
+		}
+		module.unitText()
 	}
 
 	-- The files that declare the functions of a program.
@@ -36,23 +78,6 @@ export namespace = {
 			}
 		}
 		files
-	}
-}
-
-use { files, NativeError } = codegenNative
-
--- What each unit knows about the whole program.
-function moduleOf = (program: Program): Module => {
-	let types = copy program.types
-	let present = presentTypes(program, types)
-	mutable table: LayoutTable = {}
-	table.complete(types)
-	Module {
-		types
-		table
-		hasThreads = hasThreads(program)
-		wholeObjects = wholeObjects(program)
-		present
 	}
 }
 
@@ -84,25 +109,3 @@ function hasThreads = (program: Program): Boolean =>
 			start is not none and start.isAction
 		})
 	)
-
-function writeUnit = (
-	program: Program
-	module: Module
-	file: String?
-): String throws NativeError.Unsupported mutates module => {
-	module.file = file
-	for index in 0..program.functions.length {
-		let id: FunctionId = deps.foundation.small(index)
-		if module.contains(program.functionAt(id).file) {
-			folder.functions.write(program, module, id)
-			folder.tasks.writeDiscard(program, module, id)
-		}
-	}
-	if module.contains(program.functionAt(program.entry).file) {
-		folder.entry.write(program, module)
-	}
-	if module.refusal is not none {
-		throw NativeError.Unsupported { construct = module.refusal }
-	}
-	module.text_()
-}

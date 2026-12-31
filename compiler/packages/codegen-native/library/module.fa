@@ -71,21 +71,6 @@ export namespace = {
 		-- The first construct of the IR without a native form.
 		refusal: String? = none
 
-		-- Starts the unit of another file.
-		function startUnit = (self, file: String?): Void mutates self => {
-			self.file = file
-			self.constants = []
-			self.globals = ""
-			self.functions = ""
-			self.declarations = []
-			self.typeFunctions = []
-			self.moduleValues = []
-			self.callbacks = []
-			self.staticPlaces = 0
-			self.loops = 0
-			self.hasCoroutines = false
-		}
-
 		-- Remembers a construct that has no native form: the rounded integers of JavaScript, or types
 		-- that no earlier stage should have let through. What is written after it has no meaning.
 		function refuse = (self, construct: String): Void mutates self.refusal => {
@@ -345,7 +330,7 @@ export namespace = {
 		}
 
 		-- The whole unit.
-		function text_ = (self): String => {
+		function unitText = (self): String => {
 			mutable text = self.globals
 			if text != "" {
 				text += "\n"

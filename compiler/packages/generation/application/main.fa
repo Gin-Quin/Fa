@@ -1,5 +1,4 @@
 use { codegenNative } = deps.codegenNative
-use { NativeError } = deps.codegenNative.codegenNative
 use { TextError } = deps.ir.text.core
 use { parser } = deps.ir.text
 use { File, FileError } = std.fs
@@ -24,13 +23,19 @@ function generate = (command: String, path: String): Void throws FileError | Tex
 	let program = try parser.parse(source)
 	let text = when command is {
 		"units" => {
-			let units = codegenNative.generateUnits(program) catch error => [refused(error)]
+			let overview = codegenNative.overviewOf(program)
+			mutable units: Array<String> = []
+			for file in codegenNative.files(program) {
+				units.push(
+					codegenNative.write(program, file, overview) catch error =>
+						refused(error.message)
+				)
+			}
 			units.join("\n=== unit\n")
 		}
-		else => codegenNative.generate(program) catch error => refused(error)
+		else => codegenNative.generate(program) catch error => refused(error.message)
 	}
 	try File.writeText("{path}.generated.{command}", text)
 }
 
-function refused = (error: NativeError): String =>
-	"refused: the native generator refused {error.construct}"
+function refused = (message: String): String => "refused: {message}"

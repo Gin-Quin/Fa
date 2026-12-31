@@ -1,0 +1,358 @@
+use { at, ordered, paths, small } = deps.foundation
+use { fileNames } = root
+use {
+	Codebase
+	Configuration
+	Entry
+	FileKind
+	FolderId
+	Layout
+	Listed
+	Root
+	ScanDiagnostic
+} = root.codebase
+
+-- An entry added to the table of a folder, with the path that added it.
+type Added = { folder: FolderId, name: String, path: String, entry: Entry }
+
+-- A name in lower case, in its folder.
+type Spelling = { folder: FolderId, name: String }
+
+type Builder = {
+	layout: Layout
+	codebase: Codebase
+
+	-- The physical folders already made, which stay distinct: groups contribute their entries to the
+	-- parent.
+	folders: Map<Listed, FolderId> = []
+
+	added: Array<Added> = []
+}
+
+-- Builds a codebase from the paths of its files, each in its package.
+export function = (
+	layout: Layout
+	files: Array<Listed>
+	entry: String?
+	aliases: Array<Map<String, Integer>>
+): Codebase => {
+	mutable builder = Builder {
+		layout
+		codebase = { folders = [{ package = 0, path = "", name = "" }] }
+	}
+	if layout == Layout.standalone {
+		builder.codebase.roots.push({ root = Root.standalone, folder = 0 })
+	}
+	for file in listed(files) { addFile(builder, file, entry) }
+	fillTables(builder)
+	checkImplementations(builder.codebase)
+	if layout == Layout.package { addDependencies(builder.codebase, aliases) }
+	builder.codebase
+}
+
+-- The source files in the order of their paths, each one once.
+function listed = (files: Array<Listed>): Array<Listed> => {
+	let sources = files
+		.filter((file) => fileNames.isSource(paths.name(file.path)))
+		.sort((first, second) => {
+			let packages = first.package - second.package
+			if packages == 0 { ordered(first.path, second.path) } else { packages }
+		})
+	mutable once: Array<Listed> = []
+	for file in sources { if once.get(-1) != file { once.push(copy file) } }
+	withoutUnrelatedScripts(once)
+}
+
+-- Leaves the JavaScript files of the folders that hold neither Fa files nor a renderer, as those of
+-- another tool. Such a folder is not a namespace.
+function withoutUnrelatedScripts = (files: Array<Listed>): Array<Listed> => {
+	mutable known: Set<Listed> = []
+	for file in files {
+		let isRenderer = paths.name(file.path) == fileNames.platformRenderer
+		if isRenderer or not file.path.endsWith(".js") { known.add(holder(file)) }
+	}
+	files
+		.filter((file) => not file.path.endsWith(".js") or known.includes(holder(file)))
+		.map((file) => copy file)
+}
+
+-- The folder of a file, in its package.
+function holder = (file: Listed): Listed => Listed {
+	package = file.package
+	path = paths.parent(file.path) ?? ""
+}
+
+function addFile = (builder: Builder, listed: Listed, entry: String?) mutates builder => {
+	let { package, path } = copy listed
+	if package != 0 and (not path.startsWith("library/") or path.endsWith(".test.fa")) { return }
+	let names = path.split("/")
+	if names.some((name) => name == "" or name.startsWith(".")) { return }
+	let place = rootOf(builder.layout, names) ?? return
+	let { kind, name } = fileNames.classify(paths.name(path)) ?? return
+	let isProgram = if builder.layout == Layout.standalone {
+		entry == path
+	} else {
+		place == Root.scripts
+	}
+	let configuration = if place == Root.package { configurationOf(path) } else { none }
+	let actual = if configuration is not none {
+		FileKind.Configuration(configuration)
+	} else if isProgram and (kind is FileKind.Module or kind is FileKind.Foreign) {
+		-- a standalone foreign file runs too (its module stays `name.foreign`)
+		FileKind.Program
+	} else {
+		kind
+	}
+	let holder = addFolders(builder, package, place, names)
+	let file = builder.codebase.files.length
+	when actual is {
+		FileKind.Implementation | FileKind.Platform => {
+			use implementations = at(builder.codebase.folders, holder).implementations
+			implementations[name] = file
+		}
+		FileKind.Test | FileKind.Configuration => {}
+		else => builder.added.push({ folder = holder, name, path, entry = Entry.File { file } })
+	}
+	let module = fileNames.withoutEnd(path, ".fa") ?? path
+	builder.codebase.files.push({
+		package
+		path
+		module
+		name
+		kind = actual
+		folder = holder
+		root = place
+	})
+}
+
+-- The root of a file whose path has these names, or `none` for a file that isn't in one.
+function rootOf = (layout: Layout, names: Array<String>): Root? => {
+	if layout == Layout.standalone { return Root.standalone }
+	if names.length == 1 { return Root.package }
+	when at(names, 0) is {
+		"library" => Root.library
+		"application" => Root.application
+		"scripts" => Root.scripts
+		"workspace" => Root.workspace
+		else => none
+	}
+}
+
+-- The configuration file a top-level file name is.
+function configurationOf = (fileName: String): Configuration? => when fileName is {
+	"package.fa" => Configuration.package
+	"workspace.fa" => Configuration.workspace
+	"dependencies.fa" => Configuration.dependencies
+	else => none
+}
+
+-- Makes the folders on the way to a file, whose path has these names, and gives the one that holds
+-- it. A package root is a root, not an entry of the top folder.
+function addFolders = (
+	builder: Builder
+	package: Integer
+	place: Root
+	names: Array<String>
+): FolderId mutates builder => {
+	mutable holder: FolderId = 0
+	mutable path = ""
+	for name, depth in names {
+		if depth == names.length - 1 { break }
+		path = paths.join(path, name)
+		if fileNames.isGroup(name) { continue }
+		let known = builder.folders.get({ package, path })
+		if known is not none {
+			holder = known
+			continue
+		}
+		let id = small(builder.codebase.folders.length)
+		builder.codebase.folders.push({ package, path, name })
+		builder.folders[{ package, path }] = id
+		if builder.layout == Layout.package and depth == 0 {
+			builder.codebase.roots.push({ root = place, folder = id })
+		} else {
+			builder.added.push({ folder = holder, name, path, entry = Entry.Folder { id } })
+		}
+		holder = id
+	}
+	holder
+}
+
+-- Fills the name tables, reporting invalid names and collisions.
+function fillTables = (builder: Builder) mutates builder => {
+	let added = builder.added.sort((first, second) => {
+		let folders = first.folder - second.folder
+		if folders == 0 { ordered(first.name, second.name) } else { folders }
+	})
+	-- the first name with each spelling in lower case, in its folder
+	mutable spellings: Map<Spelling, Added> = []
+	for entry in added { fill(builder.codebase, entry, spellings) }
+	builder.codebase.diagnostics = withoutRepetitions(builder.codebase.diagnostics)
+}
+
+function fill = (
+	codebase: Codebase
+	added: Added
+	spellings: Map<Spelling, Added>
+) mutates codebase, spellings => {
+	let { folder as holder, name, path, entry } = copy added
+	if not fileNames.isIdentifier(name) {
+		let what = if entry is Entry.File { "file" } else { "folder" }
+		let example = fileNames.suggestIdentifier(name)
+		codebase.diagnostics.push({
+			code = "MOD001"
+			message = "`{paths.name(path)}` is not a valid name: the name of a {what} is an identifier (letters, digits and `_`, not starting with a digit), ex: `{example}`"
+			path
+			file = firstFile(codebase, entry)
+			conflict = none
+		})
+		return
+	}
+	let previous = codebase.member(holder, name)
+	if previous is not none {
+		let other = Added {
+			folder = holder
+			name
+			path = entryPath(codebase, previous)
+			entry = previous
+		}
+		reportSameName(codebase, added, other)
+		reportSameName(codebase, other, added)
+		return
+	}
+	let spelling = Spelling { folder = holder, name = name.toLowerCase() }
+	let other = spellings.get(spelling)
+	if other is none {
+		spellings[spelling] = copy added
+	} else {
+		reportSameSpelling(codebase, added, other)
+		reportSameSpelling(codebase, other, added)
+	}
+	use entries = at(codebase.folders, holder).entries
+	entries[name] = entry
+}
+
+function reportSameName = (
+	codebase: Codebase
+	added: Added
+	other: Added
+) mutates codebase.diagnostics => codebase.diagnostics.push({
+	code = "MOD003"
+	message = "`{added.name}` names both `{added.path}` and `{other.path}`: rename one of them"
+	path = added.path
+	file = firstFile(codebase, added.entry)
+	conflict = { folder = added.folder, file = firstFile(codebase, other.entry) }
+})
+
+function reportSameSpelling = (
+	codebase: Codebase
+	added: Added
+	other: Added
+) mutates codebase.diagnostics => codebase.diagnostics.push({
+	code = "MOD002"
+	message = "`{added.name}` and `{other.name}` differ only by case: some file systems can't tell them apart, rename one of them"
+	path = added.path
+	file = firstFile(codebase, added.entry)
+	conflict = { folder = added.folder, file = firstFile(codebase, other.entry) }
+})
+
+-- The problems in the order of the files, each one once.
+function withoutRepetitions = (found: Array<ScanDiagnostic>): Array<ScanDiagnostic> => {
+	let sorted = found.sort((first, second) => {
+		let files = first.file - second.file
+		let byPath = if files == 0 { ordered(first.path, second.path) } else { files }
+		if byPath == 0 { ordered(first.code, second.code) } else { byPath }
+	})
+	mutable once: Array<ScanDiagnostic> = []
+	for problem in sorted { if once.get(-1) != problem { once.push(copy problem) } }
+	once
+}
+
+function entryPath = (codebase: Codebase, entry: Entry): String => when entry is {
+	Entry.File as { file } => at(codebase.files, file).path
+	Entry.Folder as { id } => at(codebase.folders, id).path
+}
+
+-- The file an entry's diagnostics are shown on: the file, or the first file of a folder (by path).
+function firstFile = (codebase: Codebase, entry: Entry): Integer => {
+	if entry is Entry.File { return entry.file }
+	use holder = at(codebase.folders, entry.id)
+	let start = holder.path + "/"
+	for file, index in codebase.files {
+		if file.package == holder.package and file.path.startsWith(start) { return index }
+	}
+	0
+}
+
+-- A file like `Text.html.fa` is beside the component that it implements, or with the renderer.
+function checkImplementations = (codebase: Codebase) mutates codebase.diagnostics => {
+	for holder in codebase.folders {
+		let isRenderer = holder.entries.includes("render")
+		let script = holder.implementations.get(fileNames.platformRenderer)
+		if script is not none and holder.entries.get("render") is Entry.File {
+			codebase.diagnostics.push({
+				code = "MOD003"
+				message = "A renderer is written in Fa or in JavaScript: keep `render.fa` or `render.js`"
+				path = at(codebase.files, script).path
+				file = script
+				conflict = none
+			})
+		}
+		for name in holder.implementations.keys().toArray().sort(ordered) {
+			let file = holder.implementations.get(name) ?? continue
+			let component = name.split(".").get(0) ?? continue
+			use source = at(codebase.files, file)
+			if source.kind is not FileKind.Implementation { continue }
+			if isRenderer or holder.entries.includes(component) { continue }
+			codebase.diagnostics.push({
+				code = "MOD001"
+				message = "`{name}.fa` implements the component `{component}` for a renderer: put it beside `{component}.fa`, or in the folder of the renderer"
+				path = source.path
+				file
+				conflict = none
+			})
+		}
+	}
+}
+
+-- A dependency alias points at the original library table. Paths through different aliases therefore
+-- select the same file and the same export.
+function addDependencies = (
+	codebase: Codebase
+	aliases: Array<Map<String, Integer>>
+) mutates codebase => {
+	mutable libraries: Map<Integer, FolderId> = []
+	for place in codebase.roots {
+		if place.root == Root.library {
+			libraries[at(codebase.folders, place.folder).package] = place.folder
+		}
+	}
+	if aliases.length == 0 { codebase.dependencies.push(addNamespace(codebase, 0, "deps")) }
+	for targets, package in aliases {
+		let dependencies = addNamespace(codebase, package, "deps")
+		codebase.dependencies.push(dependencies)
+		for name in targets.keys().toArray().sort(ordered) {
+			let target = targets.get(name) ?? continue
+			-- A declared key still exists when the library exports nothing. The package's configuration
+			-- helpers must stay private.
+			let known = libraries.get(target)
+			let shared = if known is none {
+				addNamespace(codebase, target, "library")
+			} else {
+				known
+			}
+			libraries[target] = shared
+			use entries = at(codebase.folders, dependencies).entries
+			entries[name] = Entry.Folder { id = shared }
+		}
+	}
+}
+
+function addNamespace = (
+	codebase: Codebase
+	package: Integer
+	name: String
+): FolderId mutates codebase.folders => {
+	codebase.folders.push({ package, path = name, name })
+	small(codebase.folders.length - 1)
+}

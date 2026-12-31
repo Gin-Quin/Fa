@@ -1,0 +1,85 @@
+use { ordered, paths } = deps.foundation
+use { skippedDirectories } = root.codebase
+use { isLink } = root.scan
+use { Discovered, WorkspacePackages } = workspace
+use { Directory, File, FileError } = std.fs
+
+---
+The packages of a workspace: the folders of `packages/` that contain a `package.fa`, found
+recursively. The scan doesn't enter the folder of a package: a `package.fa` deeper inside one is
+reported (`CFG006`), not taken as another package.
+---
+export namespace = {
+	-- The package folders of a workspace.
+	type WorkspacePackages = {
+		-- The folders of the packages, sorted.
+		packages: Array<String> = []
+
+		-- The `package.fa` files found inside a package's folder (`CFG006`).
+		nested: Array<String> = []
+	}
+
+	-- Scans the `packages/` folder of a workspace for the folders that contain a `package.fa`. A
+	-- workspace without `packages/` has no package.
+	function scanWorkspace = (directory: String): WorkspacePackages throws FileError => {
+		mutable found = WorkspacePackages {}
+		let packages = paths.join(directory, "packages")
+		if Directory.exists(packages) {
+			try visit(packages, try File.resolve(packages), false, found)
+		}
+		{ packages = found.packages.sort(ordered), nested = found.nested.sort(ordered) }
+	}
+
+	-- The package and the workspace a folder belongs to: the closest folders at or above it with a
+	-- `package.fa` and with a `workspace.fa`. Every tool (the command line, the language server)
+	-- finds its project with `discover`.
+	type Discovered = {
+		-- The closest folder with a `package.fa`.
+		packageDirectory: String? = none
+
+		-- The closest folder with a `workspace.fa`.
+		workspace: String? = none
+	}
+
+	-- Finds the package and the workspace of a folder (see `Discovered`), looking at `start` and its
+	-- parents.
+	function discover = (start: String): Discovered => {
+		mutable found = Discovered {}
+		mutable directory: String? = start
+		while directory is not none {
+			if found.packageDirectory is none and File.exists(paths.join(directory, "package.fa")) {
+				found.packageDirectory = directory
+			}
+			if File.exists(paths.join(directory, "workspace.fa")) {
+				found.workspace = directory
+				break
+			}
+			directory = paths.parent(directory)
+		}
+		found
+	}
+
+	-- The workspace folder above a path: the closest folder at or above `start` that contains a
+	-- `workspace.fa` (`discover`).
+	function findWorkspace = (start: String): String? => discover(start).workspace
+}
+
+-- Visits a folder, which can be inside a package.
+function visit = (
+	directory: String
+	resolved: String
+	isInside: Boolean
+	found: WorkspacePackages
+) throws FileError mutates found => {
+	let configuration = paths.join(directory, "package.fa")
+	let isPackage = File.exists(configuration)
+	if isPackage {
+		if isInside { found.nested.push(configuration) } else { found.packages.push(directory) }
+	}
+	for { name, path, isDirectory } in try Directory.read(directory) {
+		if not isDirectory or name.startsWith(".") or skippedDirectories.includes(name) { continue }
+		if isLink(path, name, resolved) { continue }
+		-- an unreadable folder is skipped
+		visit(path, paths.join(resolved, name), isInside or isPackage, found) catch _error => {}
+	}
+}

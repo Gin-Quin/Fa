@@ -1,0 +1,395 @@
+---
+The module graph of a codebase: the files of a standalone program or of a package, and the **name
+table** of each folder.
+
+A codebase is built from the relative paths of its `.fa` files (`fromPaths`), read from the disk by
+`scanPackage` and `scanStandalone`, or given directly (the `-- file:` sections of the analyzer's
+multi-file cases). Nothing is parsed here: a name table only knows the names of the files and
+folders.
+
+- A `.fa` file is named by its file name without `.fa` (and without `.foreign.fa`); a `*.test.fa`
+  file is never a name.
+- A folder containing `.fa` files is a namespace; a `(group)` folder is not: its entries merge into
+  its parent's table, recursively.
+- Invalid names (`MOD001`), names that differ only by case (`MOD002`) and two entries with the same
+  name (`MOD003`) are `ScanDiagnostic`s.
+
+`Codebase.lookup` selects a namespace available in the file's context. `Codebase.member` looks up
+one component in exactly that table.
+---
+
+use { at, small } = deps.foundation
+use { build, fileNames, scan } = root
+use { Codebase, Entry, FileKind, Folder, FolderId, Layout, Listed, Root, SourceFile } = codebase
+use { platformRenderer, withoutEnd } = root.fileNames
+
+export namespace = {
+	-- The shape of a codebase.
+	type Layout = Enum {
+		-- A standalone file and the files and folders next to it.
+		standalone
+
+		-- A package: `package.fa`, `library/`, `application/`, `scripts/`.
+		package
+	}
+
+	-- The root a file belongs to.
+	type Root = Enum {
+		-- `library/`.
+		library
+
+		-- `application/`.
+		application
+
+		-- `scripts/`.
+		scripts
+
+		-- The folder of a package itself: its configuration files and the `.fa` files next to them.
+		package
+
+		-- Shared configuration helpers in the workspace folder.
+		workspace
+
+		-- The folder of a standalone file.
+		standalone
+	}
+
+	-- A configuration file: `package.fa`, `workspace.fa` or `dependencies.fa`.
+	type Configuration = Enum { package, workspace, dependencies }
+
+	-- What a file is.
+	type FileKind = Union {
+		-- A module: declarations and one export.
+		Module
+
+		-- A `*.test.fa` file: declarations and tests, no export, never a name.
+		Test
+
+		-- A `*.foreign.fa` file.
+		Foreign
+
+		-- A `Text.html.fa` file: what the renderer `html` makes of the component `Text`.
+		Implementation
+
+		-- A `Text.dom.js` file, or the `render.js` of its renderer: code for the platform.
+		Platform
+
+		-- A program: the standalone file, or a script of `scripts/`. Top-level statements are
+		-- allowed, the export is optional.
+		Program
+
+		-- `package.fa`, `workspace.fa`, `dependencies.fa`.
+		Configuration = Configuration
+
+		-- Whether the file belongs to the modules of its package: it has one export.
+		function isModule = (self): Boolean =>
+			self is FileKind.Module | FileKind.Foreign | FileKind.Implementation
+
+		-- Whether the other files of its package, and those that depend on it, can need it.
+		function isShared = (self): Boolean => self.isModule() or self is FileKind.Platform
+	}
+
+	-- A folder namespace: its position in `Codebase.folders`.
+	type FolderId = UInt32
+
+	-- An entry of a name table.
+	type Entry = Union {
+		-- A file, by its position in `Codebase.files`: its export.
+		File = { file: Integer }
+
+		-- A folder: a namespace of its entries.
+		Folder = { id: FolderId }
+	}
+
+	-- A `.fa` file of the codebase.
+	type SourceFile = {
+		-- The position of the package that owns this path. Zero denotes the entry package.
+		package: Integer
+
+		-- The path relative to the codebase, with `/` separators (`library/(utils)/format.fa`).
+		path: String
+
+		-- The module path: the path without `.fa` (`library/(utils)/format`).
+		module: String
+
+		-- The name it is known by (`format`); for a test file, its name without `.test`.
+		name: String
+
+		kind: FileKind
+
+		-- The folder whose table holds its siblings (groups are transparent).
+		folder: FolderId
+
+		root: Root
+	}
+
+	-- A folder namespace and its name table.
+	type Folder = {
+		-- Paths of separate packages can have the same spelling.
+		package: Integer
+
+		-- The path relative to the codebase, groups included (`library/reports`); `""` at the top.
+		path: String
+
+		name: String
+
+		-- Its entries by name, the contents of its `(group)` folders merged in.
+		entries: Map<String, Entry> = []
+
+		-- The files that implement a component for a renderer (never names), by their names without
+		-- `.fa`, and the files for the platform, by their whole names.
+		implementations: Map<String, Integer> = []
+	}
+
+	-- A problem found by the scan: `MOD001`, `MOD002` or `MOD003`.
+	type ScanDiagnostic = {
+		code: String
+		message: String
+
+		-- The path of the entry (a file, or a folder).
+		path: String
+
+		-- The file the diagnostic is shown on: the file itself, or for a folder the first file it
+		-- contains.
+		file: Integer
+
+		-- For a collision, its logical namespace and the other file involved.
+		conflict: { folder: FolderId, file: Integer }?
+	}
+
+	-- A file by its path, in the package at a position.
+	type Listed = { package: Integer, path: String }
+
+	-- The files of a codebase and the name tables of its folders.
+	type Codebase = {
+		-- Its `.fa` files, sorted by path.
+		files: Array<SourceFile> = []
+
+		-- Its folders; the first one is the top folder (`""`).
+		folders: Array<Folder> = []
+
+		-- The problems of its names.
+		diagnostics: Array<ScanDiagnostic> = []
+
+		-- The folder of each root.
+		roots: Array<{ root: Root, folder: FolderId }> = []
+
+		-- Each package has its own `deps` namespace of library roots.
+		dependencies: Array<FolderId> = []
+
+		-- The files that the compiler holds: see `addStandard`.
+		standardFolder: FolderId? = none
+
+		-- The names that every file sees, of those that the library declares.
+		preludeFolder: FolderId? = none
+
+		-- The file of `std` that holds `derivedFile`.
+		derivedPosition: Integer? = none
+
+		-- The file of `std` that holds `relationsFile`.
+		relationsPosition: Integer? = none
+
+		-- The files of `std` that hold the settings of each package.
+		settingsPositions: Array<Integer> = []
+
+		-- The renderer that the configuration of the application names.
+		renderer: String? = none
+
+		-- Names the library of each package, which can be a renderer.
+		function addNames = (self, names: Array<String>) mutates self.folders => {
+			for place in self.roots {
+				if place.root != Root.library { continue }
+				use named = at(self.folders, place.folder)
+				named.name = at(names, named.package)
+			}
+		}
+
+		-- Adds the files of the namespace `std`, a package of its own after the others.
+		function addStandard = (self, paths: Array<String>) mutates self => {
+			let added = build(Layout.standalone, inPackage(paths), none, [])
+			let package = Math.max(self.dependencies.length, 1)
+			let files = self.files.length
+			let folders = self.folders.length
+			for file in added.files {
+				self.files.push({ ...copy file, package, folder = small(file.folder + folders) })
+			}
+			for own in added.folders {
+				mutable implementations: Map<String, Integer> = []
+				for (name, file) in own.implementations { implementations[name] = file + files }
+				mutable entries: Map<String, Entry> = []
+				for (name, entry) in own.entries {
+					entries[name] = when entry is {
+						Entry.File as { file } => Entry.File { file = file + files }
+						Entry.Folder as { id } => Entry.Folder { id = small(id + folders) }
+					}
+				}
+				self.folders.push({
+					package
+					path = own.path
+					name = own.name
+					entries
+					implementations
+				})
+			}
+			let standard = small(folders)
+			self.roots.push({ root = Root.standalone, folder = standard })
+			self.standardFolder = standard
+			self.hideFiles(standard)
+		}
+
+		-- Takes the names that no program can write out of the folder of the standard files.
+		function hideFiles = (self, standard: FolderId) mutates self => {
+			let prelude = self.member(standard, "prelude")
+			if prelude is Entry.Folder {
+				self.preludeFolder = prelude.id
+				at(self.folders, standard).entries.delete("prelude")
+			}
+			let derived = self.hide(standard, derivedFile)
+			self.derivedPosition = derived
+			let relations = self.hide(standard, relationsFile)
+			self.relationsPosition = relations
+			while let settings = self.hide(standard, settingsOf(self.settingsPositions.length)) {
+				self.settingsPositions.push(settings)
+			}
+		}
+
+		function hide = (self, standard: FolderId, path: String): Integer? mutates self.folders => {
+			let name = withoutEnd(path, ".fa") ?? path
+			let entry = self.member(standard, name) ?? return none
+			at(self.folders, standard).entries.delete(name)
+			if entry is Entry.File { entry.file } else { none }
+		}
+
+		-- A name of the prelude that the library declares.
+		function prelude = (self, name: String): Entry? =>
+			self.member(self.preludeFolder ?? return none, name)
+
+		-- The file that maintains the links of the relations.
+		function relations = (self): Integer? => self.relationsPosition
+
+		-- The file of the functions that the compiler writes.
+		function derived = (self): Integer? => self.derivedPosition
+
+		-- The file `std.package` for the code of this one.
+		function settings = (self, file: Integer): Integer? =>
+			self.settingsPositions.get(at(self.files, file).package)
+
+		-- The folder of the files that the compiler holds.
+		function standard = (self): FolderId? => self.standardFolder
+
+		-- The folder of a renderer and the file that makes it one, given its name in the standard
+		-- library, its key among the dependencies of the application, or its folder in the library
+		-- of the program.
+		function rendererNamed = (self, name: String): { folder: FolderId, file: Integer }? => {
+			let own = self.packageRoot(0, Root.library)
+			for namespace in [self.standardFolder, self.dependencies.get(0), own] {
+				if namespace is none { continue }
+				let entry = self.member(namespace, name)
+				if entry is not Entry.Folder { continue }
+				let written = self.member(entry.id, "render")
+				let file = if written is Entry.File {
+					written.file
+				} else {
+					at(self.folders, entry.id).implementations.get(platformRenderer)
+				}
+				if file is not none { return { folder = entry.id, file } }
+			}
+			none
+		}
+
+		-- Whether the compiler holds this file.
+		function isStandard = (self, file: Integer): Boolean => {
+			let standard = self.standardFolder ?? return false
+			at(self.files, file).package == at(self.folders, standard).package
+		}
+
+		-- The position of the file with this relative path.
+		function fileByPath = (self, path: String): Integer? => {
+			for file, index in self.files { if file.path == path { return index } }
+			none
+		}
+
+		-- The folder of a root of a package, if the codebase has it.
+		function packageRoot = (self, package: Integer, kind: Root): FolderId? => {
+			let found = self.roots.find((place) => {
+				place.root == kind and at(self.folders, place.folder).package == package
+			})
+			found?.folder
+		}
+
+		-- Selects the first component of an explicit module path. Lexical names, the file's own
+		-- export and the standard library belong to the checker.
+		function lookup = (self, from: Integer, name: String): Entry? => {
+			let file = self.files.get(from) ?? return none
+			let isConfiguration = file.root == Root.package or file.root == Root.workspace
+			let isApplication = file.root == Root.application or file.root == Root.scripts
+			let found = if name == "folder" {
+				file.folder
+			} else if name == "workspace" and file.root == Root.package {
+				self.packageRoot(0, Root.workspace)
+			} else if isConfiguration {
+				none
+			} else if name == "root" {
+				self.packageRoot(file.package, file.root)
+			} else if name == "library" and isApplication {
+				self.packageRoot(file.package, Root.library)
+			} else if name == "deps" and (isApplication or file.root == Root.library) {
+				self.dependencies.get(file.package)
+			} else {
+				none
+			}
+			Entry.Folder { id = found ?? return none }
+		}
+
+		-- The entry of a folder namespace.
+		function member = (self, id: FolderId, name: String): Entry? =>
+			self.folders.get(id)?.entries.get(name)
+
+		-- Suggests a path for a missing bare name without requesting its source.
+		function suggestedPath = (self, from: Integer, name: String): String? => {
+			for prefix in ["folder", "root", "deps", "library", "workspace"] {
+				let namespace = self.lookup(from, prefix)
+				if namespace is not Entry.Folder { continue }
+				let entry = self.member(namespace.id, name) ?? continue
+				if entry is not Entry.File or entry.file != from { return "{prefix}.{name}" }
+			}
+			none
+		}
+	}
+
+	-- The file of `std` that holds the functions that the compiler writes. No program can name it.
+	let derivedFile = "derived.fa"
+
+	-- The file of `std` that maintains the links of the relations. No program can name it.
+	let relationsFile = "relations.fa"
+
+	-- The file of `std` that holds the settings of a package. No program can name it.
+	function settingsOf = (package: Integer): String => "package{package}.fa"
+
+	-- Folder names a scan never enters: outputs and tools' folders (hidden folders are skipped too).
+	let skippedDirectories = ["build", "node_modules", "target"]
+
+	function isIdentifier = fileNames.isIdentifier
+
+	-- Builds the codebase of `.fa` files given by their relative paths (`/` separators). In a
+	-- package, only the configuration files and the files of `library/`, `application/` and
+	-- `scripts/` count; `entry` (a standalone layout) names the program among them.
+	function fromPaths = (layout: Layout, paths: Array<String>, entry: String?): Codebase =>
+		build(layout, inPackage(paths), entry, [])
+
+	-- Package zero is the selected program. Each other package contributes its own library and
+	-- resolves names through its own dependencies.
+	function fromPackages = (
+		files: Array<Listed>
+		aliases: Array<Map<String, Integer>>
+	): Codebase => build(Layout.package, files, none, aliases)
+
+	function scanPackage = scan.scanPackage
+
+	function scanLibrary = scan.scanLibrary
+
+	function scanStandalone = scan.scanStandalone
+}
+
+function inPackage = (paths: Array<String>): Array<Listed> =>
+	paths.map((path) => Listed { package = 0, path })

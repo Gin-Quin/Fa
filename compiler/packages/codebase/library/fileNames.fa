@@ -1,0 +1,72 @@
+use { characterOf, part } = deps.foundation
+use { isDigit, isLetter, isWordByte, underscore } = deps.parser.characters
+use { FileKind } = root.codebase
+use { isIdentifier, platformRenderer, withoutEnd } = fileNames
+
+-- What the name of a file or of a folder says.
+export namespace = {
+	-- The file that makes a folder a renderer written in the language of its platform.
+	let platformRenderer = "render.js"
+
+	-- Whether a name is a valid identifier: an ASCII letter or `_`, then ASCII letters, digits or `_`
+	-- (getting-started/syntax-basics).
+	function isIdentifier = (name: String): Boolean => {
+		for byte, index in name.toUtf8() {
+			if not isWordByte(byte) or index == 0 and isDigit(byte) { return false }
+		}
+		name != ""
+	}
+
+	-- Whether a folder name is a group: `(name)`.
+	function isGroup = (name: String): Boolean =>
+		name.length >= 2 and name.startsWith("(") and name.endsWith(")")
+
+	-- The kind and name of a file from its file name (`format.fa`, `math.test.fa`,
+	-- `Database.foreign.fa`).
+	function classify = (fileName: String): { kind: FileKind, name: String }? => {
+		if isPlatformFile(fileName) { return { kind = FileKind.Platform, name = fileName } }
+		let stem = withoutEnd(fileName, ".fa") ?? return none
+		let test = withoutEnd(stem, ".test")
+		if test is not none { return { kind = FileKind.Test, name = test } }
+		let foreign = withoutEnd(stem, ".foreign")
+		if foreign is not none { return { kind = FileKind.Foreign, name = foreign } }
+		let kind = if isImplementation(stem) { FileKind.Implementation } else { FileKind.Module }
+		{ kind, name = stem }
+	}
+
+	-- Whether a scan keeps a file with this name.
+	function isSource = (fileName: String): Boolean =>
+		fileName.endsWith(".fa") or isPlatformFile(fileName)
+
+	-- A text without what ends it, or `none` when it ends with something else.
+	function withoutEnd = (text: String, end: String): String? =>
+		if text.endsWith(end) { part(text, 0, text.length - end.length) } else { none }
+
+	-- An identifier close to an invalid name (`my-file` → `myFile`).
+	function suggestIdentifier = (name: String): String => {
+		mutable identifier = ""
+		mutable startsWord = false
+		for character in name.codePoints() {
+			if character < 128 and isWordByte(character) {
+				let text = characterOf(character)
+				identifier += if startsWord { text.toUpperCase() } else { text }
+				startsWord = false
+			} else {
+				startsWord = identifier != ""
+			}
+		}
+		if isIdentifier(identifier) { identifier } else { "_" + identifier }
+	}
+}
+
+-- Whether a file with this name, without its extension, implements a component for a renderer.
+function isImplementation = (stem: String): Boolean => {
+	let dot = stem.indexOf(".") ?? return false
+	isIdentifier(part(stem, 0, dot)) and isIdentifier(part(stem, dot + 1).replaceAll("-", "_"))
+}
+
+-- Whether a JavaScript file has the name of a file that a renderer can need.
+function isPlatformFile = (fileName: String): Boolean => {
+	if fileName == platformRenderer { return true }
+	isImplementation(withoutEnd(fileName, ".js") ?? return false)
+}

@@ -1,0 +1,91 @@
+use { paths } = deps.foundation
+use { build } = root
+use { Codebase, Layout, skippedDirectories } = root.codebase
+use { isLink } = scan
+use { isSource } = root.fileNames
+use { Directory, File, FileError } = std.fs
+
+-- Reads the names of the files of a codebase.
+export namespace = {
+	-- Scans a package folder: its top-level `.fa` files (configuration) and the `.fa` files of
+	-- `library/`, `application/` and `scripts/`.
+	function scanPackage = (directory: String): Codebase throws FileError => {
+		mutable found: Array<String> = []
+		let resolved = try File.resolve(directory)
+		for entry in try Directory.read(directory) {
+			if entry.name.startsWith(".") or isLink(entry.path, entry.name, resolved) { continue }
+			if entry.isDirectory {
+				if not ["library", "application", "scripts"].includes(entry.name) { continue }
+				try collect(entry.path, paths.join(resolved, entry.name), entry.name, found)
+			} else if isSource(entry.name) {
+				found.push(entry.name)
+			}
+		}
+		packageOf(found)
+	}
+
+	-- Scans the library of a package used as a dependency: only the `.fa` files of its `library/`
+	-- (its application, scripts and configuration are not what it exports).
+	function scanLibrary = (directory: String): Codebase throws FileError => {
+		mutable found: Array<String> = []
+		let sources = paths.join(directory, "library")
+		if Directory.exists(sources) {
+			try collect(sources, try File.resolve(sources), "library", found)
+		}
+		packageOf(found)
+	}
+
+	-- Indexes names relative to the entry directory. Source text is read only by the driver, once a
+	-- path resolves to a file.
+	function scanStandalone = (
+		path: String
+	): { codebase: Codebase, entry: Integer } throws FileError => {
+		let parent = paths.parent(path) ?? ""
+		let directory = if parent == "" { "." } else { parent }
+		let name = paths.name(path)
+		mutable found: Array<String> = []
+		try collect(directory, try File.resolve(directory), "", found)
+		if not found.includes(name) { found.push(name) }
+		let codebase = root.codebase.fromPaths(Layout.standalone, found, name)
+		let entry = codebase.fileByPath(name)
+		if entry is none {
+			throw FileError.Other { path, message = "the file is not a .fa file" }
+		}
+		{ codebase, entry }
+	}
+
+	-- Whether an entry of a directory is a link, which a scan never follows. `resolved` is the path
+	-- of the directory without links.
+	function isLink = (path: String, name: String, resolved: String): Boolean => {
+		let target = File.resolve(path) catch _error => return true
+		target != paths.join(resolved, name)
+	}
+}
+
+function packageOf = (found: Array<String>): Codebase =>
+	root.codebase.fromPaths(Layout.package, found, none)
+
+-- Collects the relative paths of the source files under a folder (skipping names that start with `.`
+-- and the output folders).
+function collect = (
+	directory: String
+	resolved: String
+	prefix: String
+	found: Array<String>
+) throws FileError mutates found => {
+	for { name, path, isDirectory } in try Directory.read(directory) {
+		if name.startsWith(".") { continue }
+		if isDirectory {
+			if skippedDirectories.includes(name) or isLink(path, name, resolved) { continue }
+			-- an unreadable folder is skipped, like a folder without `.fa` files
+			collect(
+				path
+				paths.join(resolved, name)
+				paths.join(prefix, name)
+				found
+			) catch _error => {}
+		} else if isSource(name) and not isLink(path, name, resolved) {
+			found.push(paths.join(prefix, name))
+		}
+	}
+}

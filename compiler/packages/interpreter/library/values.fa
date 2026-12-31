@@ -1,0 +1,285 @@
+use {
+	Constant
+	constructorShape
+	FieldOrigin
+	Operand
+	operandPlace
+	Place
+	Program
+	Value
+} = deps.ir.program.core
+use { TypeId, TypeKind } = deps.ir.types
+use { size } = deps.operations.integers
+use { binary } = root.arithmetic
+use { kindOf } = root.display
+use { Datum, FloatFormat, Halt } = root.heap
+use { internalError, Machine } = root.machine
+use {
+	commit
+	follow
+	indexOf
+	lend
+	load
+	loadField
+	moduleValue
+	select
+	typeOf
+} = root.places
+use { addValue, project } = root.projection
+use { transform } = root.strings
+use { unary } = root.conversions
+use { newObserver, newSource, partOfSource, sourceAmong } = root.observers
+
+export namespace = {
+	-- Reading a place shares its value. Reading a string constant creates a string.
+	function read = (
+		machine: Machine
+		program: Program
+		operand: Operand
+	): Datum throws Halt mutates machine.heap => {
+		when operand is {
+			Operand.Constant as constant => try constantValue(machine, constant)
+			Operand.Place as { place } => try load(machine, program, place)
+			Operand.Copy as { place } => try load(machine, program, place)
+			Operand.Move as { place } => try load(machine, program, place)
+			Operand.Borrow as { place } => try load(machine, program, place)
+			Operand.Forward as { place } => {
+				let callback = try load(machine, program, place)
+				let id = try machine.heap.addRecord(1)
+				machine.heap.push(id, callback)
+				Datum.Forward { id, scope = machine.storage() }
+			}
+			-- Only an argument gathers.
+			Operand.Gather => Datum.None
+		}
+	}
+
+	function readBoolean = (
+		machine: Machine
+		program: Program
+		operand: Operand
+	): Boolean throws Halt mutates machine.heap => {
+		let value = try read(machine, program, operand)
+		value is Datum.Boolean and value.value
+	}
+
+	-- Puts a value of any type into a place.
+	function keep = (
+		machine: Machine
+		program: Program
+		place: Place
+		value: Datum
+	): Void throws Halt mutates machine.heap => {
+		let target = typeOf(machine, program, place)
+		try commit(machine, program, place, try project(machine, program, value, target))
+	}
+
+	-- A record of this type with the values given. A set or a map keeps one of each key.
+	function newRecord = (
+		machine: Machine
+		program: Program
+		shape: TypeId
+		values: Array<Datum>
+	): Datum throws Halt mutates machine.heap => {
+		let id = try machine.heap.addRecord(values.length)
+		for value in values {
+			addValue(machine, program, id, shape, value)
+		}
+		Datum.Record { id, shape }
+	}
+
+	-- The part of a text or of a collection between two positions that are in it.
+	function slice = (
+		machine: Machine
+		value: Datum
+		start: Integer
+		end: Integer
+	): Datum throws Halt mutates machine.heap => {
+		if value is Datum.Text {
+			return try machine.heap.addText(
+				deps.foundation.part(machine.heap.text(value.id), start, end)
+			)
+		}
+		assert value is Datum.Record
+		let id = try machine.heap.addRecord(end - start)
+		for index in start..end {
+			machine.heap.push(id, machine.heap.value(value.id, index))
+		}
+		Datum.Record { id, shape = value.shape }
+	}
+
+	-- Computes the right side of a declaration or of an assignment.
+	function evaluate = (
+		machine: Machine
+		program: Program
+		target: TypeId
+		value: Value
+	): Datum throws Halt mutates machine => {
+		when value is {
+			Value.Use as { operand } =>
+				try project(machine, program, try read(machine, program, operand), target)
+			Value.Binary as { operator, left, right, overflow } =>
+				try binary(machine, program, target, operator, left, right, overflow)
+			Value.Unary as { operator, operand, overflow } =>
+				try unary(machine, program, target, operator, operand, overflow)
+			Value.Record | Value.Array | Value.Tag => try construct(machine, program, target, value)
+			Value.Select as { selected } =>
+				if selected is none { Datum.Selection { id = none } } else {
+					try select(machine, program, selected)
+				}
+			Value.Is as { operand, member } => {
+				let kind = kindOf(program.types, try read(machine, program, operand))
+				Datum.Boolean { value = kind == program.types.alternativeKind(member) }
+			}
+			Value.Arguments => {
+				mutable texts: Array<Datum> = []
+				for index in 0..machine.arguments.length {
+					let text = machine.arguments.get(index) ?? ""
+					texts.push(try machine.heap.addText(text))
+				}
+				try newRecord(machine, program, arrayOf(program, target), texts)
+			}
+			Value.Module as { module } => {
+				let place = try moduleValue(machine, module)
+				try project(machine, program, try follow(machine, program, place), target)
+			}
+			Value.Closure as { functionId, captures } => {
+				let id = try machine.heap.addRecord(captures.length)
+				for operand, index in captures {
+					let valueType = program
+						.functionAt(functionId)
+						.local(deps.foundation.small(index))
+						.valueType
+					let given = try read(machine, program, operand)
+					let captured = try project(machine, program, given, valueType)
+					let bound = if operand is Operand.Borrow {
+						try lend(machine, program, operand.place, valueType)
+					} else { captured }
+					machine.heap.push(id, bound)
+				}
+				Datum.Closure { id, functionId }
+			}
+			Value.Slice as { source, start, end } => {
+				let sequence = try read(machine, program, source)
+				let isText = sequence is Datum.Text
+				let length = when sequence is {
+					Datum.Text as { id } => machine.heap.text(id).length
+					Datum.Record as { id } => machine.heap.values(id).length
+					else => 0
+				}
+				let first = try indexOf(
+					machine
+					program
+					start
+					length
+					isEnd = true
+					isText = isText
+				)
+				let last = try indexOf(machine, program, end, length, isEnd = true, isText = isText)
+				if first > last {
+					try internalError(machine, program, "slice start {first} exceeds end {last}")
+				}
+				let part = try slice(machine, sequence, first, last)
+				if isText { part } else { try project(machine, program, part, target) }
+			}
+			Value.Transform as { operation, operands } =>
+				try transform(machine, program, target, operation, operands)
+			Value.Observer => newObserver(machine)
+			Value.Source as { path } =>
+				if path is none { newSource(machine) } else {
+					partOfSource(machine, program, path)
+				}
+			Value.SourceAmong as { places } => sourceAmong(machine, program, places)
+			-- The statement calls.
+			Value.Call | Value.Start => Datum.None
+		}
+	}
+}
+
+use { newRecord, read } = values
+
+function constantValue = (
+	machine: Machine
+	constant: Constant
+): Datum throws Halt mutates machine.heap => {
+	when constant is {
+		Constant.Integer as value => machine.heap.addInteger(value)
+		Constant.BigInt as value =>
+			machine.heap.addBig(value, try machine.heap.takeBig(size(value)))
+		Constant.Float64 as value => Datum.Float { value, format = FloatFormat.double }
+		Constant.Boolean as value => Datum.Boolean { value }
+		Constant.String as value => try machine.heap.addText(value)
+		Constant.None => Datum.None
+	}
+}
+
+-- The array type of a result.
+function arrayOf = (program: Program, target: TypeId): TypeId =>
+	program.types.arrayPart(target)?.shape.valueType ?? target
+
+-- An object, a collection, a member of a named union or a cell, from its parts.
+function construct = (
+	machine: Machine
+	program: Program
+	target: TypeId
+	value: Value
+): Datum throws Halt mutates machine => {
+	use types = program.types
+	let shape = constructorShape(types, value, target)
+	assert shape is not none
+	if value is Value.Record and types.kind(shape.valueType) is TypeKind.Cell {
+		assert value.fields.length == 1
+		let contents = try read(machine, program, value.fields[0].operand)
+		let expected = types.slot(shape, 0).valueType
+		let projected = try project(machine, program, contents, expected)
+		let place = machine.heap.addPlace(projected)
+		return Datum.Cell { id = place, shape = shape.valueType }
+	}
+	let count = when value is {
+		Value.Record as { fields } => fields.length
+		Value.Array as { items } => items.length
+		Value.Tag as { data } => if data is none { 0 } else { 1 }
+		else => 0
+	}
+	let id = try machine.heap.addRecord(count)
+	when value is {
+		Value.Record as { fields } => {
+			for field, index in fields {
+				let expected = types.slot(shape, index).valueType
+				let place = operandPlace(field.operand)
+				let found = if field.origin == FieldOrigin.spread and place is not none {
+					try loadField(machine, program, place)
+				} else {
+					{
+						value = try read(machine, program, field.operand)
+						isDefault = field.origin == FieldOrigin.default
+					}
+				}
+				let projected = try project(machine, program, found.value, expected)
+				machine.heap.push(id, projected)
+				if found.isDefault {
+					try machine.heap.markDefault(id, index, count)
+				}
+			}
+		}
+		Value.Array as { items } => {
+			let expected = types.sequenceItem(shape.valueType)
+			assert expected is not none
+			for item in items {
+				let part = try read(machine, program, item)
+				let projected = try project(machine, program, part, expected)
+				addValue(machine, program, id, shape.valueType, projected)
+			}
+		}
+		Value.Tag as { data } => {
+			if data is not none {
+				let part = try read(machine, program, data)
+				let expected = types.slot(shape, 0).valueType
+				let projected = try project(machine, program, part, expected)
+				machine.heap.push(id, projected)
+			}
+		}
+		else => {}
+	}
+	Datum.Record { id, shape = shape.valueType }
+}

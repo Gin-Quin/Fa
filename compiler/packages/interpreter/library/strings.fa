@@ -1,0 +1,194 @@
+use { Operand, Program, StringOperation } = deps.ir.program.core
+use { bytesType, TypeId, uint8Type } = deps.ir.types
+use { exactInteger } = root.equality
+use { Datum, Halt, outOfMemory, stop } = root.heap
+use { Machine } = root.machine
+use { project } = root.projection
+use { newRecord, read } = root.values
+
+-- The operations on texts. Positions and lengths count UTF-16 code units, and a lone surrogate stays
+-- as it is.
+export namespace = {
+	function transform = (
+		machine: Machine
+		program: Program
+		target: TypeId
+		operation: StringOperation
+		operands: Array<Operand>
+	): Datum throws Halt mutates machine.heap => {
+		mutable values: Array<Datum> = []
+		for operand in operands {
+			values.push(try read(machine, program, operand))
+		}
+		assert values.length > 0
+		let first = copy values[0]
+		if operation is StringOperation.join {
+			return try join(machine, first, textOf(machine, values.get(1)))
+		}
+		let text = textOf(machine, first)
+		when operation is {
+			StringOperation.utf8Length => {
+				let length = Datum.Integer { value = text.utf8Length(), storage = none }
+				try project(machine, program, length, target)
+			}
+			StringOperation.wellFormed => Datum.Boolean { value = text.isWellFormed() }
+			StringOperation.codePoints => {
+				mutable points: Array<Datum> = []
+				for point in text.codePoints() {
+					points.push(Datum.Integer { value = point, storage = none })
+				}
+				let array = try newRecord(machine, program, arrayOf(program, target), points)
+				try projectItems(machine, program, array, target)
+			}
+			StringOperation.characters => try textArray(machine, program, target, text.characters())
+			StringOperation.split => {
+				let parts = text.split(textOf(machine, values.get(1)))
+				try textArray(machine, program, target, parts)
+			}
+			StringOperation.repeat => {
+				let count = if text == "" { 0n } else { integerOf(machine, values.get(1)) }
+				try fits(BigInt(text.length) * count)
+				let times = Integer(count) catch _ => 0
+				try machine.heap.addText(if times > 0 { text.repeat(times) } else { "" })
+			}
+			StringOperation.padStart | StringOperation.padEnd => {
+				let filler = textOf(machine, values.get(2))
+				let length = integerOf(machine, values.get(1))
+				if length <= BigInt(text.length) or filler == "" {
+					return first
+				}
+				try fits(length)
+				let size = Integer(length) catch _ => 0
+				try machine.heap.addText(
+					if operation is StringOperation.padStart { text.padStart(size, filler) } else {
+						text.padEnd(size, filler)
+					}
+				)
+			}
+			StringOperation.replace | StringOperation.replaceAll => {
+				let search = textOf(machine, values.get(1))
+				let replacement = textOf(machine, values.get(2))
+				try machine.heap.addText(
+					if operation is StringOperation.replace {
+						text.replace(search, replacement)
+					} else {
+						text.replaceAll(search, replacement)
+					}
+				)
+			}
+			else => try machine.heap.addText(simple(operation, text))
+		}
+	}
+
+	function encodeUtf8 = (
+		machine: Machine
+		program: Program
+		value: Datum
+	): Datum throws Halt mutates machine.heap => {
+		mutable bytes: Array<Datum> = []
+		for byte in textOf(machine, value).toUtf8() {
+			bytes.push(Datum.Integer { value = byte, storage = uint8Type })
+		}
+		try newRecord(machine, program, bytesType, bytes)
+	}
+
+	-- The text of the bytes, or the position of the first invalid ones unless they are replaced.
+	function decodeUtf8 = (
+		machine: Machine
+		program: Program
+		target: TypeId
+		value: Datum
+		isLossy: Boolean
+	): Datum throws Halt mutates machine.heap => {
+		assert value is Datum.Record
+		mutable items: Array<Byte> = []
+		for item in machine.heap.values(value.id) {
+			assert item is Datum.Integer and 0 <= item.value <= 255
+			items.push(item.value)
+		}
+		let bytes = Bytes.from(items)
+		if isLossy {
+			return try machine.heap.addText(String.fromUtf8Lossy(bytes))
+		}
+		let decoded: String | Integer = String.fromUtf8(bytes) catch error => error.position
+		if decoded is String {
+			return try machine.heap.addText(decoded)
+		}
+		let position = Datum.Integer { value = decoded, storage = none }
+		try project(machine, program, position, target)
+	}
+}
+
+function textOf = (machine: Machine, value: Datum?): String =>
+	if value is Datum.Text { machine.heap.text(value.id) } else { "" }
+
+function integerOf = (machine: Machine, value: Datum?): BigInt =>
+	if value is none { 0n } else { exactInteger(machine.heap, value) }
+
+function simple = (operation: StringOperation, text: String): String => {
+	when operation is {
+		StringOperation.upperCase => text.toUpperCase()
+		StringOperation.lowerCase => text.toLowerCase()
+		StringOperation.trim => text.trim()
+		StringOperation.trimStart => text.trimStart()
+		else => text.trimEnd()
+	}
+}
+
+-- A text of this length has to fit in the memory before the program makes it.
+function fits = (length: BigInt): Void throws Halt => {
+	if length < 0n or length > 134217728n {
+		try stop(outOfMemory)
+	}
+}
+
+function arrayOf = (program: Program, target: TypeId): TypeId =>
+	program.types.arrayPart(target)?.shape.valueType ?? target
+
+function projectItems = (
+	machine: Machine
+	program: Program
+	array: Datum
+	target: TypeId
+): Datum throws Halt mutates machine.heap => {
+	let item = program.types.arrayPart(target)?.item
+	assert array is Datum.Record and item is not none
+	for index in 0..machine.heap.values(array.id).length {
+		let value = try project(machine, program, machine.heap.value(array.id, index), item)
+		machine.heap.put(array.id, index, value)
+	}
+	array
+}
+
+function textArray = (
+	machine: Machine
+	program: Program
+	target: TypeId
+	parts: Array<String>
+): Datum throws Halt mutates machine.heap => {
+	mutable texts: Array<Datum> = []
+	for part in parts {
+		texts.push(try machine.heap.addText(part))
+	}
+	try newRecord(machine, program, arrayOf(program, target), texts)
+}
+
+function join = (
+	machine: Machine
+	items: Datum
+	separator: String
+): Datum throws Halt mutates machine.heap => {
+	assert items is Datum.Record
+	mutable parts: Array<String> = []
+	mutable length = 0
+	for item in machine.heap.values(items.id) {
+		let part = textOf(machine, item)
+		length += part.length + separator.length
+		-- a shared text can come back many times
+		if length > 134217728 {
+			try stop(outOfMemory)
+		}
+		parts.push(part)
+	}
+	try machine.heap.addText(parts.join(separator))
+}

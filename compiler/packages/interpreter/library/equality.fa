@@ -1,0 +1,332 @@
+use { fieldPosition, TypeId, TypeKind, Types } = deps.ir.types
+use { ordered } = deps.foundation
+use { kindOf } = root.display
+use { Datum, Heap } = root.heap
+
+export namespace = {
+	-- Whether two values are equal. With `members`, an enumeration equals the integer of its member.
+	-- Set items and map keys compare by SameValueZero at every depth: `isKey`.
+	function equal = (
+		heap: Heap
+		types: Types
+		left: Datum
+		right: Datum
+		members: Boolean
+		isKey: Boolean
+	): Boolean => {
+		mutable pending: Array<Pair> = []
+		if not equalNode(heap, types, left, right, members, isKey, pending) {
+			return false
+		}
+		loop {
+			let pair = pending.pop()
+			if pair is none {
+				return true
+			}
+			if not equalNode(heap, types, pair.left, pair.right, pair.members, isKey, pending) {
+				return false
+			}
+		}
+	}
+
+	-- The position of a key in a set or a map.
+	function keyIndex = (
+		heap: Heap
+		types: Types
+		shape: TypeId
+		id: Integer
+		key: Datum
+	): Integer? => {
+		let isMap = types.kind(shape) is TypeKind.Map
+		use entries = heap.values(id)
+		for entry, index in entries {
+			let found = if isMap { keyOf(heap, entry) } else { copy entry }
+			if equal(heap, types, key, found, false, true) {
+				return index
+			}
+		}
+		none
+	}
+
+	-- The key of an entry of a map.
+	function keyOf = (heap: Heap, entry: Datum): Datum =>
+		if entry is Datum.Record { heap.value(entry.id, 0) } else { copy entry }
+
+	-- A negative integer when the left value comes first, a positive one when it comes last. Nothing
+	-- orders a NaN.
+	function order = (heap: Heap, left: Datum, right: Datum): Integer? => {
+		if left is Datum.Integer and right is Datum.Integer {
+			return if left.value < right.value { -1 } else if left.value > right.value { 1 } else {
+				0
+			}
+		}
+		if left is Datum.Text and right is Datum.Text {
+			return ordered(heap.text(left.id), heap.text(right.id))
+		}
+		if left is Datum.Float and right is Datum.Float {
+			return orderedFloats(left.value, right.value)
+		}
+		if left is Datum.Rounded and right is Datum.Rounded {
+			return orderedFloats(left.value, right.value)
+		}
+		let first = exactInteger(heap, left)
+		let second = exactInteger(heap, right)
+		if first < second { -1 } else if first > second { 1 } else { 0 }
+	}
+
+	-- Stable ordering keeps signed zeros equivalent and groups NaNs last.
+	function naturalOrder = (heap: Heap, left: Datum, right: Datum): Integer =>
+		order(heap, left, right) ?? rankOfNan(left) - rankOfNan(right)
+
+	-- The integer that a value holds, whatever its size. An unchecked number gives the nearest one, or
+	-- one just outside of the widest range.
+	function exactInteger = (heap: Heap, value: Datum): BigInt => {
+		when value is {
+			Datum.Integer as { value } => BigInt(value)
+			Datum.Wide as { id } => heap.integer(id)
+			Datum.Big as { id } => heap.integer(id)
+			Datum.Flags as { id } => heap.integer(id)
+			Datum.Rounded as { value } => roundedInteger(value)
+			else => 0n
+		}
+	}
+
+	-- Compares with every possible exact Fa integer without rounding that integer first. A number
+	-- beyond even the widest range gives one just outside of it.
+	function roundedInteger = (value: Float): BigInt => {
+		if value >= 2.0 ** 128.0 {
+			340282366920938463463374607431768211456n
+		} else if value < -(2.0 ** 127.0) {
+			-170141183460469231731687303715884105729n
+		} else {
+			wholeInteger(value)
+		}
+	}
+}
+
+use { equal, exactInteger, keyIndex, keyOf } = equality
+
+-- Two values to compare.
+type Pair = { left: Datum, right: Datum, members: Boolean }
+
+function rankOfNan = (value: Datum): Integer => {
+	let isNan = when value is {
+		Datum.Float as { value } => value.isNaN()
+		Datum.Rounded as { value } => value.isNaN()
+		else => false
+	}
+	if isNan { 1 } else { 0 }
+}
+
+function orderedFloats = (left: Float, right: Float): Integer? =>
+	if left < right { -1 } else if left > right { 1 } else if left == right { 0 } else { none }
+
+-- The integer part of a finite number. A number holds 53 bits, and a power of 2 gives the others.
+function wholeInteger = (value: Float): BigInt => {
+	mutable significand = value.truncate()
+	mutable scale = 1n
+	while significand.abs() >= 9007199254740992.0 {
+		significand = significand / 2.0
+		scale = scale * 2n
+	}
+	BigInt(Integer.truncate(significand) catch _ => 0) * scale
+}
+
+-- Compares two values, and leaves what they hold in `pending`.
+function equalNode = (
+	heap: Heap
+	types: Types
+	left: Datum
+	right: Datum
+	members: Boolean
+	isKey: Boolean
+	pending: Array<Pair>
+): Boolean mutates pending => {
+	when left is {
+		Datum.Integer as { value, storage } => {
+			if right is Datum.Integer {
+				return value == right.value
+					and (members or isNamed(types, storage) == isNamed(types, right.storage))
+			}
+			right is Datum.Rounded and exactInteger(heap, right) == BigInt(value)
+		}
+		Datum.Wide as { id } =>
+			(right is Datum.Wide or right is Datum.Rounded)
+				and heap.integer(id) == exactInteger(heap, right)
+		Datum.Rounded as { value } => {
+			if right is Datum.Rounded {
+				return value == right.value
+			}
+			(right is Datum.Integer or right is Datum.Wide)
+				and exactInteger(heap, left) == exactInteger(heap, right)
+		}
+		Datum.Flags as { id, shape } =>
+			right is Datum.Flags
+				and types.kind(shape) == types.kind(right.shape)
+				and heap.integer(id) == heap.integer(right.id)
+		Datum.Big as { id } => right is Datum.Big and heap.integer(id) == heap.integer(right.id)
+		Datum.Float as { value } =>
+			right is Datum.Float
+				and (value == right.value or isKey and value.isNaN() and right.value.isNaN())
+		Datum.Boolean as { value } => right is Datum.Boolean and value == right.value
+		Datum.Text as { id } => right is Datum.Text and heap.text(id) == heap.text(right.id)
+		Datum.None => right is Datum.None
+		Datum.Record as { id, shape } => {
+			if right is not Datum.Record or kindOf(types, left) != kindOf(types, right) {
+				return false
+			}
+			equalRecords(heap, types, id, shape, right.id, right.shape, isKey, pending)
+		}
+		else => false
+	}
+}
+
+function isNamed = (types: Types, storage: TypeId?): Boolean =>
+	storage is not none and types.kind(storage) is TypeKind.Enumeration
+
+-- A type that holds both numeric kinds keeps an enumeration and an integer apart.
+function comparesMembers = (types: Types, left: TypeId, right: TypeId): Boolean =>
+	not types.bothNumericKinds(left) and not types.bothNumericKinds(right)
+
+function equalRecords = (
+	heap: Heap
+	types: Types
+	left: Integer
+	leftShape: TypeId
+	right: Integer
+	rightShape: TypeId
+	isKey: Boolean
+	pending: Array<Pair>
+): Boolean mutates pending => {
+	use kind = types.kind(leftShape)
+	use first = heap.values(left)
+	use second = heap.values(right)
+	when kind is {
+		TypeKind.Array | TypeKind.Bytes => {
+			let members = comparesMembers(
+				types
+				types.sequenceItem(leftShape) ?? leftShape
+				types.sequenceItem(rightShape) ?? rightShape
+			)
+			if types.isPool(leftShape) {
+				return equalPools(heap, types, first, second, members, isKey)
+			}
+			if first.length != second.length {
+				return false
+			}
+			mutable index = first.length
+			while index > 0 {
+				index -= 1
+				pending.push({ left = copy first[index], right = copy second[index], members })
+			}
+			true
+		}
+		TypeKind.Set | TypeKind.Map =>
+			equalTables(heap, types, first, right, rightShape, kind is TypeKind.Map, pending)
+		else => {
+			if types.acceptsForEquality(leftShape, rightShape) {
+				equalFields(types, first, leftShape, second, rightShape, pending)
+			} else {
+				equalFields(types, second, rightShape, first, leftShape, pending)
+			}
+			true
+		}
+	}
+}
+
+function equalTables = (
+	heap: Heap
+	types: Types
+	entries: Array<Datum>
+	other: Integer
+	shape: TypeId
+	isMap: Boolean
+	pending: Array<Pair>
+): Boolean mutates pending => {
+	if entries.length != heap.values(other).length {
+		return false
+	}
+	for entry in entries {
+		let key = if isMap { keyOf(heap, entry) } else { copy entry }
+		let position = keyIndex(heap, types, shape, other, key)
+		if position is none {
+			return false
+		}
+		if isMap {
+			let found = heap.value(other, position)
+			assert entry is Datum.Record and found is Datum.Record
+			pending.push({
+				left = heap.value(entry.id, 1)
+				right = heap.value(found.id, 1)
+				members = false
+			})
+		}
+	}
+	true
+}
+
+-- The first type accepts the second one: each of its fields has one in the other.
+function equalFields = (
+	types: Types
+	values: Array<Datum>
+	shape: TypeId
+	given: Array<Datum>
+	givenShape: TypeId
+	pending: Array<Pair>
+): Void mutates pending => {
+	use fields = types.fields(shape)
+	use givenFields = types.fields(givenShape)
+	mutable index = fields.length
+	while index > 0 {
+		index -= 1
+		use field = fields[index]
+		if not field.isPrivate() {
+			let position = fieldPosition(givenFields, field.name, index)
+			assert position is not none
+				and 0 <= position < givenFields.length
+				and position < given.length
+				and index < values.length
+			pending.push({
+				left = copy values[index]
+				right = copy given[position]
+				members = comparesMembers(types, field.valueType, givenFields[position].valueType)
+			})
+		}
+	}
+}
+
+-- Whether each item has an equal one of its own in the other pool. The search starts after the last
+-- one found, so pools filled in the same order compare in one pass.
+function equalPools = (
+	heap: Heap
+	types: Types
+	first: Array<Datum>
+	second: Array<Datum>
+	members: Boolean
+	isKey: Boolean
+): Boolean => {
+	let items = first.filter((item) => item is not Datum.Free)
+	mutable others = second.filter((item) => item is not Datum.Free)
+	if items.length != others.length {
+		return false
+	}
+	for item, position in items {
+		mutable found = position
+		while found < others.length
+			and not equal(heap, types, item, others[found], members, isKey) {
+			found += 1
+		}
+		if found == others.length {
+			return false
+		}
+		-- the item found goes to `position`, and those before it move by one
+		while found > position {
+			assert found < others.length
+			let before = copy others[found - 1]
+			others[found - 1] = copy others[found]
+			others[found] = before
+			found -= 1
+		}
+	}
+	true
+}

@@ -1,0 +1,46 @@
+use { Builtin, Call, FunctionId, Program, Start } = deps.ir.program.core
+use { Code } = root.code
+use { activate, enterFunction } = root.calls
+use { run } = root.execution
+use { Datum, Halt } = root.heap
+use { Flow, Machine, Role } = root.machine
+
+export namespace = {
+	-- Runs the entry or a test until it ends.
+	function runRoot = (
+		machine: Machine
+		program: Program
+		code: Code
+		functionId: FunctionId
+	): Flow throws Halt mutates machine => {
+		let storage = try activate(machine, program, functionId, none, [])
+		try enterFunction(machine, program, code, functionId, storage, Role.Outside)
+		try run(machine, program, code, 0)
+	}
+
+	function drain = (_machine: Machine, _program: Program, _code: Code): Flow => Flow.Completed
+
+	function start = (
+		_machine: Machine
+		_program: Program
+		_code: Code
+		_start: Start
+		_isDetached: Boolean
+	): Datum => Datum.None
+
+	function wait = (
+		_machine: Machine
+		_program: Program
+		_code: Code
+		_builtin: Builtin
+		_call: Call
+	): Flow => Flow.Completed
+
+	function taskOperation = (
+		_machine: Machine
+		_program: Program
+		_code: Code
+		_builtin: Builtin
+		_call: Call
+	): Flow => Flow.Completed
+}

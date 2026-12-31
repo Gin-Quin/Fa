@@ -1,26 +1,68 @@
-use { Program } = deps.ir.program.core
+use { FunctionId, Program } = deps.ir.program.core
+use { codeOf } = root.code
+use { exactInteger } = root.equality
+use { printable, shown } = root.display
+use { Flow, Machine, newMachine } = root.machine
+use { runRoot } = root.tasks
 
 export namespace = {
 	-- Runs a program and gives its exit code. The two functions receive what it writes on its output
 	-- and on its error output. The arguments are those after the name of the program.
 	function run = (
-		_program: Program
-		_arguments: Array<String>
-		_write: (text: String) => Void
+		program: Program
+		arguments: Array<String>
+		write: (text: String) => Void
 		writeError: (text: String) => Void
 	): Integer => {
-		writeError("stop: E-LEVEL-1: the interpreter isn't written yet\n")
-		101
+		mutable machine = newMachine(program, none)
+		machine.arguments = copy arguments
+		let outcome = execute(machine, program, program.entry, write, writeError)
+		if outcome is Integer {
+			return outcome
+		}
+		if outcome is Flow.Return and outcome.value is not none {
+			return Integer(exactInteger(machine.heap, outcome.value)) catch _ => 0
+		}
+		0
 	}
 
 	-- Runs one of the tests of a program, by its position.
 	function runTest = (
-		_program: Program
-		_index: Integer
-		_write: (text: String) => Void
+		program: Program
+		index: Integer
+		write: (text: String) => Void
 		writeError: (text: String) => Void
 	): Integer => {
-		writeError("stop: E-LEVEL-1: the interpreter isn't written yet\n")
-		101
+		mutable machine = newMachine(program, none)
+		machine.isTest = true
+		let test = deps.foundation.at(program.tests, index).functionId
+		let outcome = execute(machine, program, test, write, writeError)
+		if outcome is Integer { outcome } else { 0 }
 	}
+}
+
+-- How the function ended, or the exit code of a program that stops or fails.
+function execute = (
+	machine: Machine
+	program: Program
+	functionId: FunctionId
+	write: (text: String) => Void
+	writeError: (text: String) => Void
+): Flow | Integer mutates machine => {
+	let code = codeOf(program, functionId)
+	let outcome = runRoot(machine, program, code, functionId) catch error => {
+		machine.flush(write, writeError)
+		writeError("{printable(error.message)}\n")
+		return error.status
+	}
+	machine.flush(write, writeError)
+	if outcome is not Flow.Throw {
+		return outcome
+	}
+	let text = shown(machine.heap, program.types, outcome.value) catch error => {
+		writeError("{printable(error.message)}\n")
+		return error.status
+	}
+	writeError("error: {printable(text)}\n")
+	1
 }

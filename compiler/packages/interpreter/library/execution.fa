@@ -1,0 +1,169 @@
+use { FunctionId, Program, Statement } = deps.ir.program.core
+use { callFunction, endBody, endCall } = root.calls
+use { Code, Span, Step } = root.code
+use { Halt, stackOverflow, stop } = root.heap
+use { BlockRole, Flow, Machine } = root.machine
+use { project } = root.projection
+use { drain } = root.tasks
+use { dropLocal, execute } = root.statements
+use { readBoolean } = root.values
+
+-- The loop that runs the steps of a program, one after the other.
+export namespace = {
+	-- Runs the innermost call until this number of others are left. Gives how it ended, or `Flow.Waits`
+	-- when its task gives the thread back.
+	function run = (
+		machine: Machine
+		program: Program
+		code: Code
+		base: Integer
+	): Flow throws Halt mutates machine => {
+		mutable flow: Flow = Flow.Entered
+		loop {
+			flow = when flow is {
+				Flow.Completed | Flow.Entered => try next(machine, program, code)
+				Flow.Waits => {
+					return flow
+				}
+				else => try endBlock(machine, program, code, flow)
+			}
+			if machine.activations.length == base {
+				return flow
+			}
+		}
+	}
+
+	-- A block opens one level of depth, the body of a function included.
+	function openBlock = (
+		machine: Machine
+		code: Code
+		block: Integer
+		role: BlockRole
+	): Flow throws Halt mutates machine => {
+		if machine.blocks.length >= maximumDepth {
+			try stop(stackOverflow)
+		}
+		-- An empty loop still takes one step per iteration.
+		try machine.heap.takeSteps(Math.max(code.block(block).count, 1))
+		machine.blocks.push({ block, role = copy role })
+		Flow.Entered
+	}
+}
+
+use { openBlock } = execution
+
+static maximumDepth = 20_000
+
+-- Runs the next step of the innermost block, or a part of its end.
+function next = (
+	machine: Machine
+	program: Program
+	code: Code
+): Flow throws Halt mutates machine => {
+	machine.heap.collect()
+	if machine.activation().outcome is not none {
+		return try endCall(machine, program, code)
+	}
+	assert machine.blocks.length > 0
+	use open = machine.blocks[-1]
+	let span = code.block(open.block)
+	if open.ending is not none {
+		return try cleanUp(machine, program, code, span)
+	}
+	if open.next == span.count {
+		return try endBlock(machine, program, code, Flow.Completed)
+	}
+	use step = code.step(span.first + open.next)
+	open.next += 1
+	when step is {
+		Step.Simple as { statement } => try execute(machine, program, code, statement)
+		Step.Call as { call, destination } =>
+			try callFunction(machine, program, code, call, destination)
+		Step.Cleanup => {
+			open.registered = open.next
+			Flow.Completed
+		}
+		Step.If as { condition, thenBlock, elseBlock } => {
+			let holds = try readBoolean(machine, program, condition)
+			let block = if holds { thenBlock } else { elseBlock }
+			try openBlock(machine, code, block, BlockRole.Branch)
+		}
+		Step.Loop as { label, body } => try openBlock(machine, code, body, BlockRole.Loop { label })
+		Step.Catch as { body, error, handler } =>
+			try openBlock(machine, code, body, BlockRole.Caught { error, handler })
+	}
+}
+
+-- The innermost block ends, once its cleanup has run.
+function endBlock = (
+	machine: Machine
+	program: Program
+	code: Code
+	flow: Flow
+): Flow throws Halt mutates machine => {
+	assert machine.blocks.length > 0
+	use open = machine.blocks[-1]
+	if open.registered > 0 {
+		open.ending = copy flow
+		return Flow.Entered
+	}
+	try closeBlock(machine, program, code, flow)
+}
+
+-- Runs the cleanup registered last, or ends the block when none is left.
+function cleanUp = (
+	machine: Machine
+	program: Program
+	code: Code
+	span: Span
+): Flow throws Halt mutates machine => {
+	assert machine.blocks.length > 0
+	use open = machine.blocks[-1]
+	if open.registered == 0 {
+		let flow = open.ending ?? Flow.Completed
+		return try closeBlock(machine, program, code, flow)
+	}
+	open.registered -= 1
+	use step = code.step(span.first + open.registered)
+	if step is not Step.Cleanup {
+		return Flow.Completed
+	}
+	use statement = step.statement
+	when statement is {
+		Statement.Defer as { local, destructor } =>
+			try dropLocal(machine, program, code, local, destructor, true)
+		else => try drain(machine, program, code)
+	}
+}
+
+-- What the end of the innermost block does to the statement that holds it.
+function closeBlock = (
+	machine: Machine
+	program: Program
+	code: Code
+	flow: Flow
+): Flow throws Halt mutates machine => {
+	let block = machine.blocks.pop()
+	assert block is not none
+	when block.role is {
+		BlockRole.Branch => copy flow
+		BlockRole.Body => try endBody(machine, program, code, flow)
+		BlockRole.Loop as { label } => {
+			let goesOn = flow is Flow.Completed or flow is Flow.Continue and flow.label == label
+			if goesOn {
+				return try openBlock(machine, code, block.block, block.role)
+			}
+			if flow is Flow.Break and flow.label == label { Flow.Completed } else { copy flow }
+		}
+		BlockRole.Caught as { error, handler } => {
+			if flow is not Flow.Throw {
+				return copy flow
+			}
+			let functionId = machine.activation().functionId
+			let expected = program.functionAt(functionId).local(error).valueType
+			machine.setLocal(error, try project(machine, program, flow.value, expected))
+			machine.heap.leave(flow.value)
+			try openBlock(machine, code, handler, BlockRole.Branch)
+		}
+	}
+}

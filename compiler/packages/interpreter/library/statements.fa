@@ -1,0 +1,237 @@
+use {
+	Assertion
+	FunctionId
+	LocalId
+	Operand
+	operandPlace
+	Place
+	placeOf
+	Program
+	Statement
+	Value
+} = deps.ir.program.core
+use { Ownership, TypeId } = deps.ir.types
+use { childBytes, destroy, give } = root.calls
+use { Code } = root.code
+use { quoted } = root.display
+use { Datum, Halt } = root.heap
+use { Flow, internalError, Machine, stopAt } = root.machine
+use { changeSource, readSource } = root.observers
+use {
+	borrow
+	clearReference
+	commit
+	expose
+	load
+	moduleValue
+	releaseMove
+	releaseMoves
+	resolveSelection
+	typeOf
+} = root.places
+use { project } = root.projection
+use { start } = root.tasks
+use { evaluate, read, readBoolean } = root.values
+
+export namespace = {
+	-- Runs a statement without a block or a call of its own.
+	function execute = (
+		machine: Machine
+		program: Program
+		code: Code
+		statement: Statement
+	): Flow throws Halt mutates machine => {
+		when statement is {
+			Statement.Declare as { local, value } =>
+				try declare(machine, program, code, local, value)
+			Statement.Assign as { place, value } => try store(machine, program, code, place, value)
+			Statement.Break as { label } => {
+				return Flow.Break { label }
+			}
+			Statement.Continue as { label } => {
+				return Flow.Continue { label }
+			}
+			Statement.Return as { operand } => {
+				if operand is none {
+					return Flow.Return { value = none }
+				}
+				let result = program.functionAt(machine.activation().functionId).result
+				let value = try read(machine, program, operand)
+				let projected = try project(machine, program, value, result)
+				try releaseMove(machine, program, operand)
+				return give(machine, projected)
+			}
+			Statement.Throw as { operand } => {
+				let value = try read(machine, program, operand)
+				try releaseMove(machine, program, operand)
+				machine.heap.hold(value)
+				return Flow.Throw { value }
+			}
+			Statement.Borrow as { local, place, guard } =>
+				try borrowGuarded(machine, program, local, place, guard)
+			Statement.Reborrow as { local, place, guard } =>
+				try borrowGuarded(machine, program, local, place, guard)
+			Statement.ClearReference as { local } => try clearReference(machine, program, local)
+			Statement.Drop as { local, destructor, conditional } => {
+				return try dropLocal(machine, program, code, local, destructor, conditional)
+			}
+			Statement.Finalize as { place, destructor } => {
+				return try finalize(machine, program, code, place, destructor)
+			}
+			Statement.DeferChild as { place, destructor } => {
+				let child = try load(machine, program, place)
+				if child is not Datum.None {
+					try machine.heap.take(childBytes)
+					machine.heap.hold(child)
+					machine.activation().children.push({ destructor, value = child })
+				}
+			}
+			Statement.Expose as { local, module } => try expose(machine, program, local, module)
+			Statement.Resolve as { local, owner, selection } =>
+				try resolveSelection(machine, program, local, owner, selection)
+			Statement.Start as call => {
+				try start(machine, program, code, call, true)
+				try releaseMoves(machine, program, call.arguments)
+			}
+			Statement.Read as { path } => try readSource(machine, program, path)
+			Statement.Change as { path } => try changeSource(machine, program, path)
+			Statement.Stop as { reason, location } => try stopAt(machine, program, reason, location)
+			Statement.AssertionFailed as assertion => try failAssertion(machine, program, assertion)
+			else => {}
+		}
+		Flow.Completed
+	}
+
+	-- Consumes a local, after its destructor. A conditional drop leaves an empty local alone.
+	function dropLocal = (
+		machine: Machine
+		program: Program
+		code: Code
+		local: LocalId
+		destructor: FunctionId?
+		conditional: Boolean
+	): Flow throws Halt mutates machine => {
+		if conditional and machine.local(local) is Datum.Free {
+			return Flow.Completed
+		}
+		if destructor is none {
+			machine.setLocal(local, Datum.Free)
+			return Flow.Completed
+		}
+		let value = try load(machine, program, placeOf(local))
+		machine.setLocal(local, Datum.Free)
+		try destroy(machine, program, code, destructor, value)
+	}
+}
+
+use { dropLocal } = statements
+
+function declare = (
+	machine: Machine
+	program: Program
+	code: Code
+	local: LocalId
+	value: Value?
+): Void throws Halt mutates machine => {
+	if value is none {
+		machine.setLocal(local, Datum.Free)
+		return
+	}
+	use declared = program.functionAt(machine.activation().functionId).local(local)
+	if value is Value.Module and declared.ownership == Ownership.mutated {
+		let place = try moduleValue(machine, value.module)
+		machine.setLocal(local, Datum.Live { id = place })
+		return
+	}
+	try store(machine, program, code, placeOf(local), value)
+	if declared.isStatic {
+		let place = machine.heap.addPlace(machine.local(local))
+		machine.setLocal(local, Datum.Live { id = place })
+	}
+}
+
+function store = (
+	machine: Machine
+	program: Program
+	code: Code
+	place: Place
+	value: Value
+): Void throws Halt mutates machine => {
+	let result = if value is Value.Start { try start(machine, program, code, value, false) } else {
+		try evaluate(machine, program, typeOf(machine, program, place), value)
+	}
+	try releaseInputs(machine, program, value)
+	try commit(machine, program, place, result)
+}
+
+-- What the value takes from its operands leaves their places.
+function releaseInputs = (
+	machine: Machine
+	program: Program
+	value: Value
+): Void throws Halt mutates machine.heap => {
+	when value is {
+		Value.Use as { operand } => try releaseMove(machine, program, operand)
+		Value.Start as { arguments } => try releaseMoves(machine, program, arguments)
+		Value.Array as { items } => try releaseMoves(machine, program, items)
+		Value.Closure as { captures } => try releaseMoves(machine, program, captures)
+		Value.Record as { fields } => {
+			for field in fields {
+				try releaseMove(machine, program, field.operand)
+			}
+		}
+		Value.Tag as { data } => {
+			if data is not none {
+				try releaseMove(machine, program, data)
+			}
+		}
+		else => {}
+	}
+}
+
+function borrowGuarded = (
+	machine: Machine
+	program: Program
+	local: LocalId
+	place: Place
+	guard: Operand?
+): Void throws Halt mutates machine.heap => {
+	if guard is none or try readBoolean(machine, program, guard) {
+		try borrow(machine, program, local, place)
+	} else {
+		try clearReference(machine, program, local)
+	}
+}
+
+function finalize = (
+	machine: Machine
+	program: Program
+	code: Code
+	place: Place
+	destructor: FunctionId
+): Flow throws Halt mutates machine => {
+	let ownership = program.functionAt(machine.activation().functionId).local(place.local).ownership
+	if place.path.length == 0 and ownership == Ownership.owned {
+		return try dropLocal(machine, program, code, place.local, destructor, true)
+	}
+	let value = try load(machine, program, place)
+	if value is Datum.None {
+		return Flow.Completed
+	}
+	try destroy(machine, program, code, destructor, value)
+}
+
+function failAssertion = (
+	machine: Machine
+	program: Program
+	assertion: Assertion
+): Never throws Halt mutates machine.heap => {
+	mutable reason = "assertion failed: {assertion.text}"
+	for operand, index in assertion.operands {
+		let value = try read(machine, program, operand)
+		let text = try quoted(machine.heap, program.types, value)
+		reason += "\n  {assertion.label(index)}: {text}"
+	}
+	let status = if machine.isTest { 1 } else { 101 }
+	try stopAt(machine, program, reason, assertion.location, status = status)
+}

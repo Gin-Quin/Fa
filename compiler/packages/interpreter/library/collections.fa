@@ -1,0 +1,229 @@
+use { Builtin, Operand, operandPlace, Program } = deps.ir.program.core
+use { TypeId, TypeKind } = deps.ir.types
+use { keyIndex, keyOf, naturalOrder } = root.equality
+use { Datum, Halt, Reference, slotBytes } = root.heap
+use { internalError, Machine } = root.machine
+use { designate, detach, indexOf, ownRecord, typeOf } = root.places
+use { aggregate, project } = root.projection
+use { read } = root.values
+
+-- The operations that change the items of a collection. The first argument is its place.
+export namespace = {
+	-- Gives the result of the operation, if it has one.
+	function changeArray = (
+		machine: Machine
+		program: Program
+		method: Builtin
+		arguments: Array<Operand>
+	): Datum? throws Halt mutates machine.heap => {
+		assert arguments.length > 0
+		let place = operandPlace(arguments[0])
+		assert place is not none
+		let sequence = program.types.sequence(typeOf(machine, program, place))
+		assert sequence is not none
+		let shape = sequence.shape.valueType
+		let designated = try designate(machine, program, place)
+		let reference = designated.reference
+		let record = try aggregate(machine, program, designated.value, shape)
+		let length = machine.heap.values(record.id).length
+		if method is Builtin.arraySort
+			or method is Builtin.arrayReverse
+			or method is Builtin.arraySwap {
+			let start = reference.view?.start ?? 0
+			let size = (reference.view?.end ?? length) - start
+			mutable swapped: Array<Integer> = []
+			for argument, index in arguments {
+				if index > 0 {
+					swapped.push(start + try indexOf(machine, program, argument, size))
+				}
+			}
+			try order(machine, reference, method, start, start + size, swapped)
+			return none
+		}
+		if reference.view is not none {
+			try internalError(machine, program, "a mutable view changed length")
+		}
+		let hasIndex = method is Builtin.arrayInsert
+			or method is Builtin.arrayDelete
+			or method is Builtin.arrayTake
+			or method is Builtin.tableTake
+		let isEnd = method is Builtin.arrayInsert
+		let position = if hasIndex { copy arguments.get(1) } else { none }
+		let index = if position is none { none } else {
+			try indexOf(machine, program, position, length, isEnd = isEnd)
+		}
+		let isAddition = method is Builtin.arrayInsert
+			or method is Builtin.arrayPush
+			or method is Builtin.tablePut
+			or method is Builtin.poolAdd
+		if isAddition {
+			let given = try read(machine, program, arguments[-1])
+			let value = try project(machine, program, given, sequence.item)
+			return try add(machine, program, reference, method, shape, value, index)
+		}
+		if index is none and length == 0 {
+			return Datum.None
+		}
+		let removed = try remove(
+			machine
+			program
+			reference
+			program.types.isPool(shape)
+			index ?? length - 1
+		)
+		if method is Builtin.arrayDelete { none } else { removed }
+	}
+}
+
+-- Sorts, reverses or swaps the items between two positions.
+function order = (
+	machine: Machine
+	reference: Reference
+	method: Builtin
+	start: Integer
+	end: Integer
+	swapped: Array<Integer>
+): Void throws Halt mutates machine.heap => {
+	let id = try ownRecord(machine, try detach(machine, reference))
+	let items = machine.heap
+		.values(id)
+		.filter((_, index) => start <= index < end)
+	let ordered = when method is {
+		Builtin.arraySort => items.sort((left, right) => naturalOrder(machine.heap, left, right))
+		Builtin.arrayReverse => items.reverse()
+		else => {
+			assert swapped.length == 2
+			let left = swapped[0] - start
+			let right = swapped[1] - start
+			assert 0 <= left < items.length and 0 <= right < items.length
+			items.map(
+				(item, index) =>
+					if index == left { copy items[right] } else if index == right {
+						copy items[left]
+					} else { copy item }
+			)
+		}
+	}
+	use values = machine.heap.values(id)
+	for item, index in ordered {
+		let position = start + index
+		assert 0 <= position < values.length
+		values[position] = copy item
+	}
+}
+
+-- Adds an item, and gives its slot in a pool or whether a table had no such key.
+function add = (
+	machine: Machine
+	program: Program
+	reference: Reference
+	method: Builtin
+	shape: TypeId
+	value: Datum
+	index: Integer?
+): Datum? throws Halt mutates machine.heap => {
+	-- It can hold the collection.
+	machine.heap.hold(value)
+	let id = try ownRecord(machine, try detach(machine, reference))
+	let result = when method is {
+		Builtin.poolAdd => {
+			Datum.Integer { value = try fillSlot(machine, id, value), storage = none }
+		}
+		Builtin.tablePut => {
+			Datum.Boolean { value = try putEntry(machine, program, id, shape, value) }
+		}
+		else => {
+			let position = index ?? machine.heap.values(id).length
+			try resize(machine, id, 1)
+			machine.heap.hold(value)
+			use values = machine.heap.values(id)
+			assert 0 <= position <= values.length
+			values.insert(position, copy value)
+			none
+		}
+	}
+	machine.heap.leave(value)
+	result
+}
+
+-- Whether the entry is a new one.
+function putEntry = (
+	machine: Machine
+	program: Program
+	id: Integer
+	shape: TypeId
+	value: Datum
+): Boolean throws Halt mutates machine.heap => {
+	let isMap = program.types.kind(shape) is TypeKind.Map
+	let key = if isMap { keyOf(machine.heap, value) } else { copy value }
+	let position = keyIndex(machine.heap, program.types, shape, id, key)
+	if position is none {
+		try resize(machine, id, 1)
+		machine.heap.push(id, value)
+		return true
+	}
+	if isMap {
+		machine.heap.put(id, position, value)
+	}
+	false
+}
+
+-- Puts an item in the slot of a pool that was freed last, or in a new one.
+function fillSlot = (
+	machine: Machine
+	id: Integer
+	value: Datum
+): Integer throws Halt mutates machine.heap => {
+	let slot = machine.heap.records.at(id).free.pop()
+	if slot is not none {
+		machine.heap.put(id, slot, value)
+		return slot
+	}
+	try resize(machine, id, 1)
+	machine.heap.push(id, value)
+	machine.heap.values(id).length - 1
+}
+
+function remove = (
+	machine: Machine
+	program: Program
+	reference: Reference
+	isPool: Boolean
+	index: Integer
+): Datum throws Halt mutates machine.heap => {
+	let id = try ownRecord(machine, try detach(machine, reference))
+	let removed = machine.heap.value(id, index)
+	if isPool {
+		if removed is Datum.Free {
+			try internalError(machine, program, "the slot is already free")
+		}
+		machine.heap.put(id, index, Datum.Free)
+		use slots = machine.heap.records.at(id)
+		slots.free.push(index)
+		while slots.departures.length <= index {
+			slots.departures.push(0)
+		}
+		assert 0 <= index < slots.departures.length
+		slots.departures[index] += 1
+		return removed
+	}
+	use values = machine.heap.values(id)
+	assert 0 <= index < values.length
+	values.delete(index)
+	try resize(machine, id, -1)
+	machine.heap.leave(removed)
+	removed
+}
+
+-- Counts the slots that a record gains or loses.
+function resize = (
+	machine: Machine
+	id: Integer
+	change: Integer
+): Void throws Halt mutates machine.heap => {
+	let bytes = machine.heap.records.entry(id).bytes
+	let count = machine.heap.values(id).length + (if change > 0 { change } else { 0 })
+	try machine.heap.resize(bytes, count * slotBytes)
+	use entry = machine.heap.records.entry(id)
+	entry.bytes = count * slotBytes
+}

@@ -1,0 +1,208 @@
+use { FloatFunction, LengthUse, Operand, Overflow, Program, UnaryOperator } = deps.ir.program.core
+use { bytesType, TypeId, TypeKind } = deps.ir.types
+use { selected } = deps.operations.fields
+use { isDecimal, size, small } = deps.operations.integers
+use { exactOperand, floatResult, integerResult, numberOf, rounded, word } = root.arithmetic
+use { pathsOf, shown } = root.display
+use { exactInteger, roundedInteger } = root.equality
+use { Datum, FloatFormat, Halt, stop } = root.heap
+use { internalError, Machine, outside } = root.machine
+use { outsideProof, project } = root.projection
+use { decodeUtf8, encodeUtf8 } = root.strings
+use { newRecord, read } = root.values
+
+-- The operations on one value.
+export namespace = {
+	function unary = (
+		machine: Machine
+		program: Program
+		target: TypeId
+		operator: UnaryOperator
+		operand: Operand
+		overflow: Overflow
+	): Datum throws Halt mutates machine.heap => {
+		let value = try read(machine, program, operand)
+		when operator is {
+			UnaryOperator.Length as { reason } => {
+				let length = when value is {
+					Datum.Text as { id } => machine.heap.text(id).length
+					Datum.Record as { id } => {
+						use slots = machine.heap.records.at(id)
+						let free = if reason is LengthUse.walk { 0 } else { slots.free.length }
+						slots.values.length - free
+					}
+					else => 0
+				}
+				try integerResult(machine, program, target, BigInt(length), overflow)
+			}
+			UnaryOperator.Not => Datum.Boolean {
+				value = value is Datum.Boolean and not value.value
+			}
+			UnaryOperator.Negate => try negate(machine, program, target, value, overflow)
+			UnaryOperator.BitNot => {
+				use kind = program.types.kind(target)
+				assert kind is TypeKind.Integer
+				let bits = -(try exactOperand(machine, value, overflow)) - 1n
+				try integerResult(machine, program, target, word(bits, kind), overflow)
+			}
+			UnaryOperator.EncodeUtf8 => try encodeUtf8(machine, program, value)
+			UnaryOperator.DecodeUtf8 => try decodeUtf8(machine, program, target, value, false)
+			UnaryOperator.DecodeUtf8Lossy => try decodeUtf8(machine, program, target, value, true)
+			UnaryOperator.ToBytes => {
+				assert value is Datum.Record
+				Datum.Record { id = value.id, shape = bytesType }
+			}
+			UnaryOperator.BytesToArray => {
+				let array = program.types.arrayPart(target)
+				assert value is Datum.Record and array is not none
+				Datum.Record { id = value.id, shape = array.shape.valueType }
+			}
+			UnaryOperator.ToFloat =>
+				try floatResult(machine, program, target, numberOf(machine, value))
+			UnaryOperator.ToPercentage =>
+				try floatResult(machine, program, target, numberOf(machine, value) / 100.0)
+			UnaryOperator.ToBigInt => {
+				if value is Datum.Rounded {
+					try stop(outsideProof)
+				}
+				let bytes = try machine.heap.takeBig(128)
+				machine.heap.addBig(exactInteger(machine.heap, value), bytes)
+			}
+			UnaryOperator.ToInteger => try wholeNumber(machine, program, target, value)
+			UnaryOperator.ToText =>
+				if value is Datum.Text { value } else {
+					let text = try shown(machine.heap, program.types, value)
+					try machine.heap.addText(text)
+				}
+			UnaryOperator.ParseInteger => {
+				assert value is Datum.Text
+				let text = machine.heap.text(value.id)
+				try parseInteger(machine, text)
+			}
+			UnaryOperator.ParseFloat => {
+				assert value is Datum.Text
+				let number: Float? = Float.parse(machine.heap.text(value.id)) catch _ => none
+				if number is none { Datum.None } else {
+					Datum.Float { value = number, format = FloatFormat.double }
+				}
+			}
+			UnaryOperator.FlagBits =>
+				try integerResult(
+					machine
+					program
+					target
+					exactInteger(machine.heap, value)
+					overflow
+				)
+			UnaryOperator.FlagNames => {
+				let array = program.types.arrayPart(target)
+				assert value is Datum.Flags and array is not none
+				mutable names: Array<Datum> = []
+				let paths = pathsOf(program.types, value.shape)
+				for name in selected(machine.heap.integer(value.id), paths) {
+					names.push(try machine.heap.addText(name))
+				}
+				let shape = array.shape.valueType
+				try newRecord(machine, program, shape, names)
+			}
+			UnaryOperator.FloatFunction as { name } =>
+				try floatFunction(machine, program, target, name, numberOf(machine, value))
+		}
+	}
+}
+
+function negate = (
+	machine: Machine
+	program: Program
+	target: TypeId
+	value: Datum
+	overflow: Overflow
+): Datum throws Halt mutates machine.heap => {
+	when value is {
+		Datum.Big as { id } => {
+			let number = machine.heap.integer(id)
+			let bytes = try machine.heap.takeBig(size(number))
+			machine.heap.addBig(-number, bytes)
+		}
+		Datum.Float as { value as number } =>
+			if overflow is Overflow.Round { try rounded(-number) } else {
+				try floatResult(machine, program, target, -number)
+			}
+		else => {
+			if overflow is Overflow.Round {
+				return try rounded(-numberOf(machine, value))
+			}
+			if value is Datum.Rounded {
+				try stop(outsideProof)
+			}
+			let number = exactInteger(machine.heap, value)
+			try integerResult(machine, program, target, -number, overflow)
+		}
+	}
+}
+
+-- The integer of a finite whole float, or of a big integer in the range of the destination.
+function wholeNumber = (
+	machine: Machine
+	program: Program
+	target: TypeId
+	value: Datum
+): Datum throws Halt mutates machine.heap => {
+	when value is {
+		Datum.Float as { value as number } => {
+			if not number.isFinite() or number.truncate() != number {
+				try internalError(machine, program, "{number} is not a finite whole number")
+			}
+			let integer = machine.heap.addInteger(roundedInteger(number))
+			try project(machine, program, integer, target)
+		}
+		Datum.Big as { id } => {
+			let number = machine.heap.integer(id)
+			let range = program.types.integerRange(target)
+			if range is not none and not range.contains(number) {
+				try outside(machine, program, value, target)
+			}
+			try project(machine, program, machine.heap.addInteger(number), target)
+		}
+		else => try project(machine, program, value, target)
+	}
+}
+
+function parseInteger = (
+	machine: Machine
+	text: String
+): Datum throws Halt mutates machine.heap => {
+	if not isDecimal(text) {
+		return Datum.None
+	}
+	-- Each decimal digit needs at most four bits.
+	let bytes = try machine.heap.takeBig(4 * text.length)
+	let digits = if text.startsWith("+") { deps.foundation.part(text, 1) } else { text }
+	machine.heap.addBig(BigInt.parse(digits) catch _ => 0n, bytes)
+}
+
+-- Each result is exact, or correctly rounded for the square root. `round` goes away from zero on a
+-- half.
+function floatFunction = (
+	machine: Machine
+	program: Program
+	target: TypeId
+	name: FloatFunction
+	value: Float
+): Datum throws Halt mutates machine.heap => {
+	let result = when name is {
+		FloatFunction.floor => value.floor()
+		FloatFunction.ceiling => value.ceil()
+		FloatFunction.truncate => value.truncate()
+		FloatFunction.round => value.round()
+		FloatFunction.squareRoot => value.sqrt()
+		FloatFunction.absolute => value.abs()
+		FloatFunction.isNan => {
+			return Datum.Boolean { value = value.isNaN() }
+		}
+		FloatFunction.isFinite => {
+			return Datum.Boolean { value = value.isFinite() }
+		}
+	}
+	try floatResult(machine, program, target, result)
+}

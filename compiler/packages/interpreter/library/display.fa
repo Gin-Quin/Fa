@@ -1,0 +1,266 @@
+use { tagLabel } = deps.ir.ir
+use { int53 } = deps.ir.ranges
+use { Kind, TypeId, TypeKind, Types } = deps.ir.types
+use { describe, selected } = deps.operations.fields
+use { escape } = deps.operations.text
+use { Datum, FloatFormat, Halt, Heap, maximumMemory, outOfMemory, stop } = root.heap
+
+export namespace = {
+	-- What the console prints for a value, and what its conversion to a string gives.
+	function shown = (heap: Heap, types: Types, value: Datum): String throws Halt => {
+		mutable output = Output {}
+		try print(heap, types, value, output)
+		output.text
+	}
+
+	-- Strings take quotes in records and diagnostics.
+	function quoted = (heap: Heap, types: Types, value: Datum): String throws Halt => {
+		mutable output = Output {}
+		try printQuoted(heap, types, value, output)
+		output.text
+	}
+
+	-- The console and the messages write UTF-8, so a lone surrogate prints as U+FFFD.
+	function printable = (text: String): String =>
+		if text.isWellFormed() { text } else { String.fromUtf8Lossy(text.toUtf8()) }
+
+	-- What the value is among the alternatives of a union.
+	function kindOf = (types: Types, value: Datum): Kind? => {
+		when value is {
+			Datum.Integer as { storage } =>
+				if storage is none { Kind.Number } else { types.alternativeKind(storage) }
+			Datum.Wide as { storage } =>
+				if storage is none { Kind.Wide } else { types.alternativeKind(storage) }
+			Datum.Rounded | Datum.Float => Kind.Number
+			Datum.Flags as { shape } =>
+				if pathsOf(types, shape).length > 32 { Kind.Wide } else { Kind.Number }
+			Datum.Big => Kind.Wide
+			Datum.Boolean => Kind.Boolean
+			Datum.Text => Kind.String
+			Datum.Record as { shape } => types.alternativeKind(shape)
+			Datum.Forward | Datum.Closure => Kind.Function
+			Datum.Cell => Kind.Cell
+			Datum.Selection => Kind.Selection
+			Datum.None => Kind.None
+			-- They are read through or skipped.
+			Datum.Live | Datum.Free | Datum.Storage => none
+		}
+	}
+
+	-- The names of the flags of a type.
+	function pathsOf = (types: Types, id: TypeId): Array<String> => {
+		use kind = types.kind(id)
+		if kind is TypeKind.Fields { copy kind.paths } else { [] }
+	}
+}
+
+use { kindOf, pathsOf } = display
+
+-- A record can repeat a shared string many times, so its text can exceed the memory limit even when
+-- the record fits.
+type Output = {
+	text: String = ""
+
+	function write = (self, text: String): Void throws Halt mutates self => {
+		self.text += text
+		if self.text.length > maximumMemory // 2 {
+			try stop(outOfMemory)
+		}
+	}
+}
+
+-- What is left to print.
+type Part = Union {
+	Text = { text: String }
+	Value = { value: Datum }
+}
+
+-- A transparent tag keeps the enclosing context, including quotes for strings inside a record.
+function displayed = (heap: Heap, types: Types, value: Datum): Datum => {
+	mutable displayed = copy value
+	while displayed is Datum.Record {
+		use kind = types.kind(displayed.shape)
+		if kind is not TypeKind.Tagged or not kind.isTransparent {
+			break
+		}
+		displayed = heap.value(displayed.id, 0)
+	}
+	displayed
+}
+
+function print = (
+	heap: Heap
+	types: Types
+	hidden: Datum
+	output: Output
+): Void throws Halt mutates output => {
+	let value = displayed(heap, types, hidden)
+	when value is {
+		Datum.Flags as { id, shape } =>
+			try output.write(describe(selected(heap.integer(id), pathsOf(types, shape))))
+		Datum.Integer as { value, storage } =>
+			try output.write(integerText(types, BigInt(value), storage))
+		Datum.Wide as { id, storage } =>
+			try output.write(integerText(types, heap.integer(id), storage))
+		Datum.Big as { id } => try output.write("{heap.integer(id)}")
+		Datum.Rounded as { value } => try output.write("{value}")
+		Datum.Float as { value, format } => try output.write(floatText(value, format))
+		Datum.Boolean as { value } => try output.write("{value}")
+		Datum.Text as { id } => try output.write(heap.text(id))
+		Datum.Record => try printRecord(heap, types, value, output)
+		Datum.Forward | Datum.Closure => try output.write("<function>")
+		Datum.Cell => try output.write("<shared>")
+		Datum.Selection => try output.write("<selection>")
+		Datum.None => try output.write("none")
+		-- They are read through or skipped.
+		Datum.Live | Datum.Free | Datum.Storage => {}
+	}
+}
+
+function integerText = (types: Types, value: BigInt, storage: TypeId?): String =>
+	if storage is none { "{value}" } else { types.member(storage, value)?.name ?? "{value}" }
+
+function floatText = (value: Float, format: FloatFormat): String => {
+	when format is {
+		FloatFormat.double => "{value}"
+		FloatFormat.single => "{Float32(value)}"
+		FloatFormat.percentage => "{(value * 100.0)%}"
+	}
+}
+
+function printQuoted = (
+	heap: Heap
+	types: Types
+	hidden: Datum
+	output: Output
+): Void throws Halt mutates output => {
+	let value = displayed(heap, types, hidden)
+	if value is not Datum.Text {
+		try print(heap, types, value, output)
+		return
+	}
+	mutable text = "\""
+	for character in heap.text(value.id) {
+		text += escape(character) ?? character
+	}
+	try output.write("{text}\"")
+}
+
+function printRecord = (
+	heap: Heap
+	types: Types
+	value: Datum
+	output: Output
+): Void throws Halt mutates output => {
+	mutable pending: Array<Part> = [Part.Value { value = copy value }]
+	loop {
+		let part = pending.pop()
+		if part is none {
+			return
+		}
+		when part is {
+			Part.Text as { text } => try output.write(text)
+			Part.Value as { value } => {
+				let inner = displayed(heap, types, value)
+				if inner is Datum.Record {
+					try openRecord(heap, types, inner.id, inner.shape, output, pending)
+				} else {
+					try printQuoted(heap, types, inner, output)
+				}
+			}
+		}
+	}
+}
+
+-- Writes the start of a record, and leaves the rest in `pending`, the next part last.
+function openRecord = (
+	heap: Heap
+	types: Types
+	id: Integer
+	shape: TypeId
+	output: Output
+	pending: Array<Part>
+): Void throws Halt mutates output, pending => {
+	use values = heap.values(id)
+	use kind = types.kind(shape)
+	when kind is {
+		TypeKind.Tagged as { tag } => {
+			try output.write(tagLabel(tag))
+			if values.length > 0 {
+				let data = copy values[0]
+				if kindOf(types, data) is Kind.Object {
+					try output.write(" ")
+				} else {
+					try output.write("(")
+					pending.push(Part.Text { text = ")" })
+				}
+				pending.push(Part.Value { value = data })
+			}
+		}
+		TypeKind.Record as { fields } => {
+			if types.isRange(shape) and values.length == 3 and values[2] is Datum.Boolean {
+				try printRange(heap, types, values, output)
+				return
+			}
+			if fields.every((field) => field.isPrivate()) {
+				try output.write("{{}}")
+				return
+			}
+			let isTuple = types.isTuple(shape)
+			try output.write(if isTuple { "(" } else { "{{ " })
+			pending.push(Part.Text { text = if isTuple { ")" } else { " }}" } })
+			let shown = fields.map((field) => if field.isPrivate() { none } else { field.name })
+			listValues(values, pending, if isTuple { none } else { shown })
+		}
+		else => {
+			try output.write("[")
+			pending.push(Part.Text { text = "]" })
+			listValues(values, pending, none)
+		}
+	}
+}
+
+-- Leaves the values in reverse order. A field without a name does not print.
+function listValues = (
+	values: Array<Datum>
+	pending: Array<Part>
+	names: Array<String?>?
+): Void mutates pending => {
+	mutable isLast = true
+	mutable index = values.length
+	while index > 0 {
+		index -= 1
+		let value = copy values[index]
+		let name = if names is none { none } else { names.get(index) ?? none }
+		if value is not Datum.Free and (names is none or name is not none) {
+			if not isLast {
+				pending.push(Part.Text { text = ", " })
+			}
+			isLast = false
+			pending.push(Part.Value { value })
+			if name is not none {
+				pending.push(Part.Text { text = "{name} = " })
+			}
+		}
+	}
+}
+
+function printRange = (
+	heap: Heap
+	types: Types
+	values: Array<Datum>
+	output: Output
+): Void throws Halt mutates output => {
+	assert values.length == 3
+	if values[0] is not Datum.None {
+		try print(heap, types, values[0], output)
+	}
+	try output.write("..")
+	if values[1] is not Datum.None {
+		let includesEnd = copy values[2]
+		if includesEnd is Datum.Boolean and includesEnd.value {
+			try output.write("=")
+		}
+		try print(heap, types, values[1], output)
+	}
+}

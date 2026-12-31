@@ -1,0 +1,30 @@
+use { Builtin, Call, Place, Program, SourcePath } = deps.ir.program.core
+use { Code } = root.code
+use { Datum } = root.heap
+use { Flow, Machine } = root.machine
+
+export namespace = {
+	function newObserver = (_machine: Machine): Datum => Datum.None
+
+	function newSource = (_machine: Machine): Datum => Datum.None
+
+	function partOfSource = (_machine: Machine, _program: Program, _path: SourcePath): Datum =>
+		Datum.None
+
+	function sourceAmong = (_machine: Machine, _program: Program, _places: Array<Place>): Datum =>
+		Datum.None
+
+	function readSource = (_machine: Machine, _program: Program, _path: SourcePath): Void => {}
+
+	function changeSource = (_machine: Machine, _program: Program, _path: SourcePath): Void => {}
+
+	function observe = (
+		_machine: Machine
+		_program: Program
+		_code: Code
+		_builtin: Builtin
+		_call: Call
+	): Flow => Flow.Completed
+
+	function readWorker = (_machine: Machine, _program: Program, _call: Call): Datum => Datum.None
+}

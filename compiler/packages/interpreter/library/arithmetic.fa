@@ -1,0 +1,562 @@
+use {
+	BinaryOperator
+	integerConstant
+	invalidRightOperand
+	Operand
+	operandPlace
+	Overflow
+	Program
+} = deps.ir.program.core
+use { int53, int128, IntegerRange, uint128 } = deps.ir.ranges
+use { bytesType, float32Type, TypeId, TypeKind, uint8Type } = deps.ir.types
+use {
+	compute
+	fixed
+	largestSize
+	modularPower
+	Operator
+	remainder
+	saturatingPower
+} = deps.operations.integers
+use { part } = deps.foundation
+use { equal, exactInteger, keyIndex, order } = root.equality
+use { Datum, FloatFormat, Halt, outOfMemory, stop } = root.heap
+use { internalError, Machine, outsideItems, stopAt } = root.machine
+use { indexOf, slotOf, typeOf } = root.places
+use { outsideProof, project } = root.projection
+use { read } = root.values
+
+export namespace = {
+	function binary = (
+		machine: Machine
+		program: Program
+		target: TypeId
+		operator: BinaryOperator
+		left: Operand
+		right: Operand
+		overflow: Overflow
+	): Datum throws Halt mutates machine.heap => {
+		when operator is {
+			BinaryOperator.keyIndex | BinaryOperator.isLive | BinaryOperator.departures =>
+				try readSlot(machine, program, target, operator, left, right, overflow)
+			BinaryOperator.slotOf => {
+				let pool = operandPlace(left)
+				let item = operandPlace(right)
+				assert pool is not none and item is not none
+				let slot = try slotOf(machine, program, pool, item)
+				try integerResult(machine, program, target, BigInt(slot), overflow)
+			}
+			BinaryOperator.equal | BinaryOperator.notEqual => {
+				let members = not isMixed(machine, program, left)
+					and not isMixed(machine, program, right)
+				let first = try read(machine, program, left)
+				let second = try read(machine, program, right)
+				let isEqual = equal(machine.heap, program.types, first, second, members, false)
+				Datum.Boolean { value = isEqual == (operator is BinaryOperator.equal) }
+			}
+			else => {
+				let first = try read(machine, program, left)
+				let second = try read(machine, program, right)
+				if first is Datum.Integer and second is Datum.Integer {
+					let result = smallOperation(operator, first.value, second.value)
+					if result is Datum.Boolean {
+						return result
+					}
+					let bounds = machine.boundsOf(target)
+					if result is Datum.Integer
+						and bounds is not none
+						and bounds.minimum <= result.value <= bounds.maximum {
+						return Datum.Integer { value = result.value, storage = target }
+					}
+				}
+				let isWide = overflow is Overflow.Round
+					and (isWideOperand(machine, program, left)
+						or isWideOperand(machine, program, right))
+				try operate(machine, program, target, operator, first, second, overflow, isWide)
+			}
+		}
+	}
+
+	-- What an operation on integers gives to its destination, by its rule for an overflow.
+	function integerResult = (
+		machine: Machine
+		program: Program
+		target: TypeId
+		result: BigInt
+		overflow: Overflow
+	): Datum throws Halt mutates machine.heap => {
+		let range = program.types.integerRange(target)
+		let isInside = range is none or range.contains(result)
+		if isInside or range is none {
+			return try project(machine, program, machine.heap.addInteger(result), target)
+		}
+		let adjusted = when overflow is {
+			Overflow.None => {
+				return Datum.None
+			}
+			Overflow.Saturate => if result < range.minimum { range.minimum } else { range.maximum }
+			Overflow.Wrap => {
+				let width = range.maximum - range.minimum + 1n
+				range.minimum + remainder(result - range.minimum, width)
+			}
+			Overflow.Stop => try refuse(machine, program, "{result}", overflow)
+			Overflow.Impossible | Overflow.Round => result
+		}
+		try project(machine, program, machine.heap.addInteger(adjusted), target)
+	}
+
+	-- Every float operation computes in binary64. A `Float32` destination rounds the result to the
+	-- nearest binary32 value, ties to even.
+	function floatResult = (
+		machine: Machine
+		program: Program
+		target: TypeId
+		result: Float
+	): Datum throws Halt mutates machine.heap => {
+		let value = if program.types.float(target) == float32Type { Float(Float32(result)) } else {
+			result
+		}
+		let computed = Datum.Float { value, format = FloatFormat.double }
+		try project(machine, program, computed, target)
+	}
+
+	-- An unchecked JavaScript integer.
+	function rounded = (value: Float): Datum throws Halt => {
+		if not value.isFinite() {
+			try stop(outsideProof)
+		}
+		if value.abs() <= 9007199254740991.0 {
+			Datum.Integer { value = Integer.truncate(value) catch _ => 0, storage = none }
+		} else {
+			Datum.Rounded { value }
+		}
+	}
+
+	-- An unchecked number can participate in a modular or wide operation if the exact integer fits. A
+	-- checker proof assumes the entire safe bound.
+	function exactOperand = (
+		machine: Machine
+		value: Datum
+		overflow: Overflow
+	): BigInt throws Halt => {
+		let integer = exactInteger(machine.heap, value)
+		if value is Datum.Rounded {
+			let isModular = overflow is Overflow.Wrap or overflow is Overflow.Round
+			if not isModular or not int128.minimum <= integer <= uint128.maximum {
+				try stop(outsideProof)
+			}
+		}
+		integer
+	}
+
+	-- The low bits, with the sign and the width of the receiver.
+	function word = (value: BigInt, range: IntegerRange): BigInt => {
+		let modulus = modulusOf(range)
+		let bits = remainder(value, modulus)
+		if range.minimum < 0n and bits * 2n >= modulus { bits - modulus } else { bits }
+	}
+
+	-- The number that a value holds.
+	function numberOf = (machine: Machine, value: Datum): Float => {
+		when value is {
+			Datum.Integer as { value } => Float(value)
+			Datum.Float as { value } => value
+			Datum.Rounded as { value } => value
+			else => Float(exactInteger(machine.heap, value))
+		}
+	}
+}
+
+use { exactOperand, floatResult, integerResult, numberOf, rounded, word } = arithmetic
+
+-- The operations on small integers whose result needs no more than 53 bits, or a free slot.
+function smallOperation = (operator: BinaryOperator, left: Integer, right: Integer): Datum => {
+	when operator is {
+		BinaryOperator.less => Datum.Boolean { value = left < right }
+		BinaryOperator.lessOrEqual => Datum.Boolean { value = left <= right }
+		BinaryOperator.greater => Datum.Boolean { value = left > right }
+		BinaryOperator.greaterOrEqual => Datum.Boolean { value = left >= right }
+		BinaryOperator.add =>
+			if isHalf(left) and isHalf(right) { whole(left + right) } else { Datum.Free }
+		BinaryOperator.subtract =>
+			if isHalf(left) and isHalf(right) { whole(left - right) } else { Datum.Free }
+		BinaryOperator.multiply =>
+			if -67108864 <= left <= 67108864 and -67108864 <= right <= 67108864 {
+				whole(left * right)
+			} else { Datum.Free }
+		BinaryOperator.floorDivide => if right > 0 { whole(left // right) } else { Datum.Free }
+		BinaryOperator.floorRemainder => if right > 0 { whole(left %% right) } else { Datum.Free }
+		else => Datum.Free
+	}
+}
+
+function whole = (value: Integer): Datum => Datum.Integer { value, storage = none }
+
+function isHalf = (value: Integer): Boolean => -4503599627370495 <= value <= 4503599627370495
+
+-- A type that holds both numeric kinds keeps an enumeration and an integer apart.
+function isMixed = (machine: Machine, program: Program, operand: Operand): Boolean => {
+	let place = operandPlace(operand)
+	place is not none and program.types.bothNumericKinds(typeOf(machine, program, place))
+}
+
+function isWideOperand = (machine: Machine, program: Program, operand: Operand): Boolean => {
+	if operand is Operand.Place {
+		use kind = program.types.kind(typeOf(machine, program, operand.place))
+		return kind is TypeKind.Integer and kind.wide
+	}
+	let constant = integerConstant(operand)
+	constant is not none and not int53.contains(constant)
+}
+
+function modulusOf = (range: IntegerRange): BigInt => {
+	let width = range.bitWidth()
+	assert width is not none and width > 0
+	2n ** BigInt(width)
+}
+
+-- What a table or a pool knows of a key or of a slot.
+function readSlot = (
+	machine: Machine
+	program: Program
+	target: TypeId
+	operator: BinaryOperator
+	left: Operand
+	right: Operand
+	overflow: Overflow
+): Datum throws Halt mutates machine.heap => {
+	let table = try read(machine, program, left)
+	assert table is Datum.Record
+	if operator is BinaryOperator.keyIndex {
+		let keyType = program.types.key(table.shape)
+		assert keyType is not none
+		let key = try project(machine, program, try read(machine, program, right), keyType)
+		let position = keyIndex(machine.heap, program.types, table.shape, table.id, key) ?? -1
+		return try integerResult(machine, program, target, BigInt(position), overflow)
+	}
+	let slot = try indexOf(machine, program, right, machine.heap.values(table.id).length)
+	if operator is BinaryOperator.isLive {
+		return Datum.Boolean { value = machine.heap.value(table.id, slot) is not Datum.Free }
+	}
+	let count = machine.heap.records.at(table.id).departures.get(slot) ?? 0
+	try integerResult(machine, program, target, BigInt(count), overflow)
+}
+
+function operate = (
+	machine: Machine
+	program: Program
+	target: TypeId
+	operator: BinaryOperator
+	left: Datum
+	right: Datum
+	overflow: Overflow
+	isWide: Boolean
+): Datum throws Halt mutates machine.heap => {
+	when operator is {
+		BinaryOperator.less | BinaryOperator.lessOrEqual | BinaryOperator.greater | BinaryOperator.greaterOrEqual => {
+			let found = order(machine.heap, left, right)
+			let value = found is not none
+				and when operator is {
+					BinaryOperator.less => found < 0
+					BinaryOperator.lessOrEqual => found <= 0
+					BinaryOperator.greater => found > 0
+					else => found >= 0
+				}
+			return Datum.Boolean { value }
+		}
+		BinaryOperator.flagUnion | BinaryOperator.flagDifference | BinaryOperator.flagSubset => {
+			return flagOperation(machine, operator, left, right)
+		}
+		BinaryOperator.filledBytes => {
+			let length = exactInteger(machine.heap, left)
+			if not 0n <= length <= 9007199254740991n {
+				try stop(outOfMemory)
+			}
+			let byte = try project(machine, program, right, uint8Type)
+			let count = Integer(length)
+			let id = try machine.heap.addRecord(count)
+			for _ in 0..count {
+				machine.heap.push(id, byte)
+			}
+			return Datum.Record { id, shape = bytesType }
+		}
+		else => {}
+	}
+	if left is Datum.Text and right is Datum.Text {
+		return try searchText(machine, program, target, operator, left.id, right.id, overflow)
+	}
+	if left is Datum.Text {
+		return try readUnit(machine, program, target, operator, left.id, right, overflow)
+	}
+	if left is Datum.Big and right is Datum.Big {
+		return try bigOperation(machine, program, operator, left.id, right.id)
+	}
+	if left is Datum.Float and right is Datum.Float {
+		return try floatResult(
+			machine
+			program
+			target
+			floatOperation(operator, left.value, right.value)
+		)
+	}
+	try integerOperation(machine, program, target, operator, left, right, overflow, isWide)
+}
+
+function flagOperation = (
+	machine: Machine
+	operator: BinaryOperator
+	left: Datum
+	right: Datum
+): Datum mutates machine.heap => {
+	assert left is Datum.Flags
+	let first = machine.heap.integer(left.id)
+	let second = exactInteger(machine.heap, right)
+	let both = bitwise(BinaryOperator.bitAnd, first, second)
+	when operator is {
+		BinaryOperator.flagUnion => machine.heap.addFlags(first + second - both, left.shape)
+		BinaryOperator.flagDifference => machine.heap.addFlags(first - both, left.shape)
+		else => Datum.Boolean { value = both == first }
+	}
+}
+
+-- An operation on the bits of two integers from 0 to 2^128 - 1.
+function bitwise = (operator: BinaryOperator, left: BigInt, right: BigInt): BigInt => {
+	assert 0n <= left <= 340282366920938463463374607431768211455n
+	assert 0n <= right <= 340282366920938463463374607431768211455n
+	let first = UInt128(left)
+	let second = UInt128(right)
+	BigInt(when operator is {
+		BinaryOperator.bitAnd => first.bitAnd(second)
+		BinaryOperator.bitOr => first.bitOr(second)
+		else => first.bitXor(second)
+	})
+}
+
+function searchText = (
+	machine: Machine
+	program: Program
+	target: TypeId
+	operator: BinaryOperator
+	left: Integer
+	right: Integer
+	overflow: Overflow
+): Datum throws Halt mutates machine.heap => {
+	let text = machine.heap.text(left)
+	let search = machine.heap.text(right)
+	when operator is {
+		BinaryOperator.concatenate => try machine.heap.addText(text + search)
+		BinaryOperator.startsWith => Datum.Boolean { value = text.startsWith(search) }
+		BinaryOperator.endsWith => Datum.Boolean { value = text.endsWith(search) }
+		BinaryOperator.includes => Datum.Boolean { value = text.includes(search) }
+		else => {
+			let position = if operator is BinaryOperator.lastIndexOf {
+				text.lastIndexOf(search)
+			} else {
+				text.indexOf(search)
+			}
+			if position is none { Datum.None } else {
+				try integerResult(machine, program, target, BigInt(position), overflow)
+			}
+		}
+	}
+}
+
+function readUnit = (
+	machine: Machine
+	program: Program
+	target: TypeId
+	operator: BinaryOperator
+	id: Integer
+	position: Datum
+	overflow: Overflow
+): Datum throws Halt mutates machine.heap => {
+	let text = machine.heap.text(id)
+	let index = if position is Datum.Integer { position.value } else { -1 }
+	if not 0 <= index < text.length {
+		try outsideItems(
+			machine
+			program
+			"{exactInteger(machine.heap, position)}"
+			text.length
+			isText = true
+		)
+	}
+	when operator is {
+		BinaryOperator.codeUnitAt =>
+			try integerResult(machine, program, target, BigInt(text.codeUnitAt(index)), overflow)
+		BinaryOperator.unitAt => try machine.heap.addText(part(text, index, index + 1))
+		else => {
+			let isPair = index + 1 < text.length
+				and 0xD800 <= text.codeUnitAt(index) <= 0xDBFF
+				and 0xDC00 <= text.codeUnitAt(index + 1) <= 0xDFFF
+			try machine.heap.addText(part(text, index, if isPair { index + 2 } else { index + 1 }))
+		}
+	}
+}
+
+function bigOperation = (
+	machine: Machine
+	program: Program
+	operator: BinaryOperator
+	left: Integer
+	right: Integer
+): Datum throws Halt mutates machine.heap => {
+	let first = machine.heap.integer(left)
+	let second = machine.heap.integer(right)
+	let mistake = invalidRightOperand(operator, second)
+	if mistake is not none {
+		try internalError(machine, program, mistake)
+	}
+	let name = operatorOf(operator)
+	let bytes = try machine.heap.takeBig(largestSize(name, first, second))
+	let result = compute(name, first, second)
+	assert result is not none
+	machine.heap.addBig(result, bytes)
+}
+
+function operatorOf = (operator: BinaryOperator): Operator => {
+	when operator is {
+		BinaryOperator.add => Operator.add
+		BinaryOperator.subtract => Operator.subtract
+		BinaryOperator.multiply => Operator.multiply
+		BinaryOperator.floorDivide => Operator.floorDivide
+		BinaryOperator.floorRemainder => Operator.floorRemainder
+		else => Operator.power
+	}
+}
+
+function integerOperation = (
+	machine: Machine
+	program: Program
+	target: TypeId
+	operator: BinaryOperator
+	left: Datum
+	right: Datum
+	overflow: Overflow
+	isWide: Boolean
+): Datum throws Halt mutates machine.heap => {
+	let mistake = invalidRightOperand(operator, exactInteger(machine.heap, right))
+	if mistake is not none {
+		try internalError(machine, program, mistake)
+	}
+	if overflow is Overflow.Round and not isWide {
+		return try rounded(
+			numberOperation(operator, numberOf(machine, left), numberOf(machine, right))
+		)
+	}
+	let first = try exactOperand(machine, left, overflow)
+	let second = try exactOperand(machine, right, overflow)
+	if isWide {
+		return try rounded(wideOperation(operator, first, second))
+	}
+	let range = program.types.integerRange(target)
+	assert range is not none
+	let result = try exactResult(machine, program, operator, first, second, range, overflow)
+	try integerResult(machine, program, target, result, overflow)
+}
+
+function exactResult = (
+	machine: Machine
+	program: Program
+	operator: BinaryOperator
+	left: BigInt
+	right: BigInt
+	range: IntegerRange
+	overflow: Overflow
+): BigInt throws Halt => {
+	when operator is {
+		BinaryOperator.bitAnd | BinaryOperator.bitOr | BinaryOperator.bitXor => {
+			let modulus = modulusOf(range)
+			word(bitwise(operator, remainder(left, modulus), remainder(right, modulus)), range)
+		}
+		BinaryOperator.shiftLeft | BinaryOperator.shiftRight => {
+			let width = range.bitWidth() ?? 0
+			if not 0n <= right <= 127n or right >= BigInt(width) {
+				try internalError(machine, program, "shift outside 0..{width}")
+			}
+			let factor = 2n ** right
+			if operator is BinaryOperator.shiftLeft { word(left * factor, range) } else {
+				let low = word(left, range)
+				compute(Operator.floorDivide, low, factor) ?? low
+			}
+		}
+		BinaryOperator.power => {
+			when overflow is {
+				Overflow.Wrap => modularPower(left, right, range.maximum - range.minimum + 1n)
+				-- The side of an overflow beyond all supported ranges is enough to decide the result.
+				Overflow.Saturate | Overflow.None => saturatingPower(left, right)
+				else =>
+					fixed(Operator.power, left, right)
+						?? try refuse(machine, program, "{left} ** {right}", overflow)
+			}
+		}
+		else => {
+			let result = fixed(operatorOf(operator), left, right)
+			assert result is not none
+			result
+		}
+	}
+}
+
+-- The result does not fit in its destination, or in any integer type.
+function refuse = (
+	machine: Machine
+	program: Program
+	result: String
+	overflow: Overflow
+): Never throws Halt => {
+	if overflow is Overflow.Stop {
+		try stopAt(
+			machine
+			program
+			"integer overflow: {result} doesn't fit in {overflow.typeName}"
+			overflow.location
+		)
+	}
+	try internalError(machine, program, "{result} is outside every integer type")
+}
+
+-- The binary64 operations of unchecked JavaScript integers. Uses the same sequence of multiplications
+-- as the power helper of the JavaScript programs.
+function numberOperation = (operator: BinaryOperator, left: Float, right: Float): Float => {
+	when operator is {
+		BinaryOperator.floorDivide => (left / right).floor()
+		BinaryOperator.power => {
+			mutable factor = left
+			mutable exponent = right
+			mutable result = 1.0
+			while exponent > 0.0 {
+				if exponent %% 2.0 == 1.0 {
+					result = result * factor
+				}
+				exponent = (exponent / 2.0).floor()
+				factor = factor * factor
+			}
+			result
+		}
+		else => floatOperation(operator, left, right)
+	}
+}
+
+-- Preserves both wide operands through cancellation, then rounds once.
+function wideOperation = (operator: BinaryOperator, left: BigInt, right: BigInt): Float => {
+	if operator is BinaryOperator.power {
+		let exponent = if right < 1024n { right } else { 1024n + remainder(right, 2n) }
+		return numberOperation(operator, Float(left), Float(exponent))
+	}
+	Float(compute(operatorOf(operator), left, right) ?? 0n)
+}
+
+function floatOperation = (operator: BinaryOperator, left: Float, right: Float): Float => {
+	when operator is {
+		BinaryOperator.add => left + right
+		BinaryOperator.subtract => left - right
+		BinaryOperator.multiply => left * right
+		BinaryOperator.divide => left / right
+		BinaryOperator.floorDivide => left // right
+		BinaryOperator.floorRemainder => left %% right
+		BinaryOperator.power => left ** right
+		BinaryOperator.minimum => Math.min(left, right)
+		else => Math.max(left, right)
+	}
+}

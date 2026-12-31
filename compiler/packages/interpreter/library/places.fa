@@ -1,0 +1,632 @@
+use {
+	isNarrowing
+	LocalId
+	ModuleId
+	Operand
+	PathStep
+	Place
+	Program
+	resolveStep
+	Selected
+} = deps.ir.program.core
+use { fieldPosition, Kind, Ownership, TypeId, TypeKind } = deps.ir.types
+use { kindOf } = root.display
+use { equal, exactInteger, keyIndex, keyOf } = root.equality
+use { Datum, Halt, Reference, Step, stop, View } = root.heap
+use { internalError, Machine, outside, outsideItems } = root.machine
+use { Aggregate, aggregate, project } = root.projection
+use { read, slice } = root.values
+
+-- The places of a program: where the value of a local, a field or an item is stored, and who borrows
+-- it. A borrower reads and writes the storage of the owner, so the activations of several tasks see
+-- each change at once.
+export namespace = {
+	-- The value at the end of a reference.
+	function follow = (machine: Machine, program: Program, id: Integer): Datum throws Halt => {
+		mutable route = Reference { storage = 0, slot = 0 }
+		mutable found = Found { value = Datum.None, holder = 0, position = 0 }
+		try walk(machine, program, id, false, found, route)
+		found.value
+	}
+
+	-- Reading a place shares its value. A view copies the part that it selects.
+	function load = (
+		machine: Machine
+		program: Program
+		place: Place
+	): Datum throws Halt mutates machine.heap => {
+		-- Most reads take a whole local, which needs no search.
+		if place.path.length == 0 {
+			let value = machine.local(place.local)
+			if value is not Datum.Live and not isGathered(machine, value) {
+				return value
+			}
+		}
+		(try loadField(machine, program, place)).value
+	}
+
+	-- A value, and whether it is a field that the program left to its default.
+	type LoadedField = { value: Datum, isDefault: Boolean }
+
+	function loadField = (
+		machine: Machine
+		program: Program
+		place: Place
+	): LoadedField throws Halt mutates machine.heap => {
+		mutable route = Reference { storage = 0, slot = 0 }
+		let found = try locate(machine, program, place, false, route)
+		let isDefault = machine.heap.isDefault(found.holder, found.position)
+		let value = if found.view is none { found.value } else {
+			try slice(machine, found.value, found.view.start, found.view.end)
+		}
+		if found.converts or isGathered(machine, value) {
+			let seen = typeOf(machine, program, place)
+			return { value = try project(machine, program, value, seen), isDefault }
+		}
+		{ value, isDefault }
+	}
+
+	-- The storage of a place, and the value that it has now.
+	type Designated = { reference: Reference, value: Datum }
+
+	function designate = (
+		machine: Machine
+		program: Program
+		place: Place
+	): Designated throws Halt mutates machine.heap => {
+		mutable reference = Reference { storage = 0, slot = 0 }
+		let found = try locate(machine, program, place, true, reference)
+		reference.view = found.view
+		reference.converts = found.converts
+		{ reference, value = found.value }
+	}
+
+	-- The type of a place in the function that runs.
+	function typeOf = (machine: Machine, program: Program, place: Place): TypeId => {
+		use running = program.functionAt(machine.activation().functionId)
+		let valueType = place.valueType(program.types, running)
+		assert valueType is not none
+		valueType
+	}
+
+	function declaredType = (machine: Machine, program: Program, local: LocalId): TypeId =>
+		program.functionAt(machine.activation().functionId).local(local).valueType
+
+	-- Where a value of a storage is: a record of its own, and the position in it.
+	type Slot = { id: Integer, position: Integer }
+
+	-- The slot of a place designated just before. Each shared record on the way gets a copy first, so
+	-- a change of the slot is seen by nobody else.
+	function detach = (
+		machine: Machine
+		reference: Reference
+	): Slot throws Halt mutates machine.heap => {
+		mutable slot = Slot { id = reference.storage, position = reference.slot }
+		for step in reference.path {
+			let id = try ownRecord(machine, slot)
+			machine.heap.clearDefault(id, step.position)
+			slot = { id, position = step.position }
+		}
+		slot
+	}
+
+	-- The record in this slot, which no other storage holds.
+	function ownRecord = (
+		machine: Machine
+		slot: Slot
+	): Integer throws Halt mutates machine.heap => {
+		let value = machine.heap.value(slot.id, slot.position)
+		assert value is Datum.Record
+		if machine.heap.records.entry(value.id).count <= 1 {
+			return value.id
+		}
+		let id = try machine.heap.copyRecord(value.id)
+		machine.heap.put(slot.id, slot.position, Datum.Record { id, shape = value.shape })
+		id
+	}
+
+	-- Puts a value of the right type into a place.
+	function commit = (
+		machine: Machine
+		program: Program
+		place: Place
+		value: Datum
+	): Void throws Halt mutates machine.heap => {
+		if isAbsent(machine, program, place.local) {
+			try internalError(machine, program, "write through an absent reference")
+		}
+		if place.path.length == 0 and machine.local(place.local) is not Datum.Live {
+			machine.setLocal(place.local, value)
+			return
+		}
+		-- The value can hold the record that the change goes through.
+		machine.heap.hold(value)
+		let designated = try designate(machine, program, place)
+		let slot = try detach(machine, designated.reference)
+		machine.heap.put(slot.id, slot.position, value)
+		machine.heap.leave(value)
+	}
+
+	-- The places that these operands gave away have no value any more.
+	function releaseMoves = (
+		machine: Machine
+		program: Program
+		inputs: Array<Operand>
+	): Void throws Halt mutates machine.heap => {
+		for operand in inputs {
+			try releaseMove(machine, program, operand)
+		}
+	}
+
+	function releaseMove = (
+		machine: Machine
+		program: Program
+		input: Operand
+	): Void throws Halt mutates machine.heap => {
+		if input is not Operand.Move {
+			return
+		}
+		if input.place.path.length == 0 {
+			machine.setLocal(input.place.local, Datum.Free)
+		} else {
+			-- The hole is invisible to Fa reads. The enclosing destructor skips it until the field is
+			-- initialized.
+			try commit(machine, program, input.place, Datum.None)
+		}
+	}
+
+	function clearReference = (
+		machine: Machine
+		program: Program
+		local: LocalId
+	): Void throws Halt mutates machine.heap => {
+		let declared = declaredType(machine, program, local)
+		if not program.types.hasNone(declared) {
+			try outside(machine, program, Datum.None, declared)
+		}
+		machine.setLocal(local, Datum.None)
+	}
+
+	function borrow = (
+		machine: Machine
+		program: Program
+		local: LocalId
+		place: Place
+	): Void throws Halt mutates machine.heap => {
+		if isAbsent(machine, program, place.local) {
+			try clearReference(machine, program, local)
+			return
+		}
+		let designated = try designate(machine, program, place)
+		try bind(machine, program, local, designated.reference)
+	}
+
+	-- What a borrower receives for a place, or `none` when it designates nothing.
+	function lend = (
+		machine: Machine
+		program: Program
+		place: Place
+		expected: TypeId
+	): Datum throws Halt mutates machine.heap => {
+		if isAbsent(machine, program, place.local) {
+			return Datum.None
+		}
+		mutable designated = try designate(machine, program, place)
+		-- The items of a gathered list are already lent one by one.
+		if isGathered(machine, designated.value) {
+			return designated.value
+		}
+		if typeOf(machine, program, place) != expected {
+			designated.reference.converts = true
+		}
+		Datum.Live { id = machine.heap.addReference(designated.reference) }
+	}
+
+	-- Shares the storage of a local with every function that names the module value.
+	function expose = (
+		machine: Machine
+		program: Program
+		local: LocalId
+		module: ModuleId
+	): Void throws Halt mutates machine.heap, machine.modules => {
+		let designated = try designate(machine, program, { local })
+		let id = machine.heap.addReference(designated.reference)
+		machine.heap.hold(Datum.Live { id })
+		machine.modules[module] = id
+	}
+
+	-- The place of a module value.
+	function moduleValue = (machine: Machine, module: ModuleId): Integer throws Halt =>
+		machine.modules.get(module) ?? try stop("uninitialized module value")
+
+	function select = (
+		machine: Machine
+		program: Program
+		selected: Selected
+	): Datum throws Halt mutates machine.heap => {
+		let guard = if selected.guard is none { none } else {
+			try read(machine, program, selected.guard)
+		}
+		let isRefused = guard is Datum.Boolean and not guard.value
+		if isAbsent(machine, program, selected.place.local) or isRefused {
+			return Datum.Selection { id = none }
+		}
+		let owner = (try designate(machine, program, selected.owner)).reference
+		let part = (try designate(machine, program, selected.place)).reference
+		let depth = owner.path.length
+		if not isInside(machine, program, part, owner) {
+			try internalError(machine, program, "selection outside its owner")
+		}
+		let path = part.path.filter((_, index) => index >= depth)
+		let start = owner.view?.start ?? 0
+		machine.heap.addSelection(moved({ path, view = part.view }, -start))
+	}
+
+	function resolveSelection = (
+		machine: Machine
+		program: Program
+		local: LocalId
+		owner: Place
+		selection: Operand
+	): Void throws Halt mutates machine.heap => {
+		let chosen = try read(machine, program, selection)
+		assert chosen is Datum.Selection
+		if chosen.id is none {
+			try clearReference(machine, program, local)
+			return
+		}
+		mutable reference = (try designate(machine, program, owner)).reference
+		let start = reference.view?.start ?? 0
+		let below = moved(machine.heap.selections.at(chosen.id), start)
+		for step in below.path {
+			reference.path.push(copy step)
+		}
+		reference.view = below.view
+		try bind(machine, program, local, reference)
+	}
+
+	-- The slot that a place goes through in a pool.
+	function slotOf = (
+		machine: Machine
+		program: Program
+		pool: Place
+		item: Place
+	): Integer throws Halt mutates machine.heap => {
+		let owner = (try designate(machine, program, pool)).reference
+		let part = (try designate(machine, program, item)).reference
+		let step = copy part.path.get(owner.path.length)
+		if step is none or not isInside(machine, program, part, owner) {
+			try internalError(machine, program, "an item outside its pool")
+		}
+		step.position
+	}
+
+	-- A position read in the program, which has to be before the length, or at it for an end.
+	function indexOf = (
+		machine: Machine
+		program: Program
+		operand: Operand
+		length: Integer
+		isEnd: Boolean = false
+		isText: Boolean = false
+	): Integer throws Halt mutates machine.heap => {
+		let value = try read(machine, program, operand)
+		if value is Datum.Integer {
+			let index = value.value
+			if 0 <= index < length or isEnd and index == length {
+				return index
+			}
+		}
+		try outsideItems(
+			machine
+			program
+			"{exactInteger(machine.heap, value)}"
+			length
+			isText = isText
+		)
+	}
+
+	function isGathered = (machine: Machine, value: Datum): Boolean =>
+		value is Datum.Record and machine.heap.records.at(value.id).isGathered
+}
+
+use { designate, follow } = places
+
+-- The value of a place, read where it is stored.
+type Found = {
+	value: Datum
+	view: View? = none
+	converts: Boolean = false
+	-- The record that holds the value, and the position in it.
+	holder: Integer
+	position: Integer
+}
+
+-- An absent designation has no storage. A place containing `none` still has a path and can be
+-- assigned a value.
+function isAbsent = (machine: Machine, program: Program, local: LocalId): Boolean =>
+	program.functionAt(machine.activation().functionId).isReference(local)
+		and machine.local(local) is not Datum.Live
+
+-- Checks the promised bounds and member even for an unused alias.
+function bind = (
+	machine: Machine
+	program: Program
+	local: LocalId
+	reference: Reference
+): Void throws Halt mutates machine.heap => {
+	let id = machine.heap.addReference(reference)
+	let value = try follow(machine, program, id)
+	let declared = places.declaredType(machine, program, local)
+	if value is Datum.None and not program.types.hasNone(declared) {
+		try outside(machine, program, value, declared)
+	}
+	machine.setLocal(local, Datum.Live { id })
+}
+
+-- A selection whose first position counts from another start.
+function moved = (selected: { path: Array<Step>, view: View? }, by: Integer): {
+	path: Array<Step>
+	view: View?
+} => {
+	mutable moved = copy selected
+	if moved.path.length > 0 {
+		moved.path[0].position += by
+	} else if moved.view is not none {
+		moved.view.start += by
+		moved.view.end += by
+	}
+	moved
+}
+
+function isInside = (
+	machine: Machine
+	program: Program
+	part: Reference
+	owner: Reference
+): Boolean =>
+	part.storage == owner.storage
+		and part.slot == owner.slot
+		and owner.path.length <= part.path.length
+		and owner.path.every((step, index) => {
+			let other = part.path.get(index)
+			other is not none and isSameStep(machine, program, step, other)
+		})
+
+function isSameStep = (machine: Machine, program: Program, left: Step, right: Step): Boolean =>
+	if left.key is not none and right.key is not none {
+		equal(machine.heap, program.types, left.key, right.key, false, true)
+	} else { left.position == right.position }
+
+-- Goes to a position of a record. `keeps` tells to note it in the route.
+function enter = (
+	machine: Machine
+	program: Program
+	found: Found
+	record: Aggregate
+	position: Integer
+	keeps: Boolean
+	route: Reference
+): Void mutates found, route => {
+	found.value = machine.heap.value(record.id, position)
+	found.holder = record.id
+	found.position = position
+	if keeps {
+		use kind = program.types.kind(record.shape)
+		let key = when kind is {
+			TypeKind.Set => found.value
+			TypeKind.Map => keyOf(machine.heap, found.value)
+			else => none
+		}
+		route.path.push({ shape = record.shape, position, key })
+	}
+}
+
+-- Goes to the end of a reference.
+function walk = (
+	machine: Machine
+	program: Program
+	id: Integer
+	keeps: Boolean
+	found: Found
+	route: Reference
+): Void throws Halt mutates found, route => {
+	use reference = machine.heap.references.at(id)
+	found.value = machine.heap.value(reference.storage, reference.slot)
+	found.view = reference.view
+	found.converts = found.converts or reference.converts
+	found.holder = reference.storage
+	found.position = reference.slot
+	if keeps {
+		route.storage = reference.storage
+		route.slot = reference.slot
+		route.path = []
+	}
+	for step in reference.path {
+		let record = try aggregate(machine, program, found.value, step.shape)
+		let length = machine.heap.values(record.id).length
+		let position = if step.key is none { step.position } else {
+			keyIndex(machine.heap, program.types, record.shape, record.id, step.key)
+				?? try internalError(machine, program, "missing borrowed key")
+		}
+		if position >= length {
+			try outsideItems(machine, program, "{position}", length)
+		}
+		enter(machine, program, found, record, position, keeps, route)
+	}
+}
+
+-- A borrowed place continues in the storage of its owner.
+function settle = (
+	machine: Machine
+	program: Program
+	found: Found
+	keeps: Boolean
+	route: Reference
+): Void throws Halt mutates found, route => {
+	while found.value is Datum.Live {
+		let loan = found.value.id
+		try walk(machine, program, loan, keeps, found, route)
+	}
+}
+
+-- Follows a place to its value. The alternative and the bounds are verified at every step, for reads
+-- and writes alike.
+function locate = (
+	machine: Machine
+	program: Program
+	place: Place
+	keeps: Boolean
+	route: Reference
+): Found throws Halt mutates machine.heap, route => {
+	mutable found = Found {
+		value = machine.local(place.local)
+		holder = machine.storage()
+		position = place.local
+	}
+	if keeps {
+		route.storage = found.holder
+		route.slot = place.local
+	}
+	mutable valueType = places.declaredType(machine, program, place.local)
+	for step in place.path {
+		try settle(machine, program, found, keeps, route)
+		let resolved = resolveStep(program.types, step, valueType)
+		assert resolved is not none
+		if found.value is Datum.Cell {
+			let contents = found.value.id
+			try walk(machine, program, contents, keeps, found, route)
+		} else {
+			try advance(
+				machine
+				program
+				step
+				valueType
+				resolved.shape.valueType
+				resolved.shape.offset
+				resolved.selected
+				found
+				keeps
+				route
+			)
+		}
+		valueType = resolved.selected
+	}
+	try settle(machine, program, found, keeps, route)
+	found
+}
+
+-- Takes one step of a path, in a value that is no loan.
+function advance = (
+	machine: Machine
+	program: Program
+	step: PathStep
+	current: TypeId
+	shape: TypeId
+	offset: Integer
+	selected: TypeId
+	found: Found
+	keeps: Boolean
+	route: Reference
+): Void throws Halt mutates machine.heap, found, route => {
+	if isNarrowing(step) {
+		try aggregate(machine, program, found.value, selected)
+		return
+	}
+	when step is {
+		PathStep.View as { start, end } =>
+			found.view = try viewed(machine, program, found, selected, start, end)
+		PathStep.Position as { position } =>
+			try enterField(machine, program, found, shape, position - offset, keeps, route)
+		PathStep.Shared as { tags, name } => {
+			let kind = kindOf(program.types, found.value)
+			if kind is not Kind.Tagged or not tags.includes(kind.tag) {
+				try outside(machine, program, found.value, current)
+			}
+			let carrier = program.types.tagged(current, kind.tag)
+			let field = program.types.taggedField(current, kind.tag, name)
+			assert carrier is not none and field is not none
+			let payload = try aggregate(machine, program, found.value, carrier.valueType)
+			enter(machine, program, found, payload, 0, keeps, route)
+			try enterField(
+				machine
+				program
+				found
+				field.shape.valueType
+				field.index
+				keeps
+				route
+			)
+		}
+		PathStep.Index as { index } =>
+			try enterItem(machine, program, found, shape, index, keeps, route)
+		PathStep.Byte as { index } =>
+			try enterItem(machine, program, found, shape, index, keeps, route)
+		else => {}
+	}
+}
+
+-- Goes to a field by its name: the fields of the actual value can be in another order than those that
+-- the borrower sees.
+function enterField = (
+	machine: Machine
+	program: Program
+	found: Found
+	shape: TypeId
+	index: Integer
+	keeps: Boolean
+	route: Reference
+): Void throws Halt mutates found, route => {
+	let record = try aggregate(machine, program, found.value, shape)
+	mutable position = index
+	if record.shape != shape {
+		use fields = program.types.fields(shape)
+		assert 0 <= index < fields.length
+		let actual = fieldPosition(program.types.fields(record.shape), fields[index].name, index)
+		assert actual is not none
+		position = actual
+	}
+	enter(machine, program, found, record, position, keeps, route)
+}
+
+function enterItem = (
+	machine: Machine
+	program: Program
+	found: Found
+	shape: TypeId
+	index: Operand
+	keeps: Boolean
+	route: Reference
+): Void throws Halt mutates machine.heap, found, route => {
+	let record = try aggregate(machine, program, found.value, shape)
+	let view = found.view ?? { start = 0, end = machine.heap.values(record.id).length }
+	let position = view.start + try places.indexOf(machine, program, index, view.end - view.start)
+	found.view = none
+	if machine.heap.value(record.id, position) is Datum.Free {
+		try internalError(machine, program, "no item in the slot")
+	}
+	enter(machine, program, found, record, position, keeps, route)
+}
+
+function viewed = (
+	machine: Machine
+	program: Program
+	found: Found
+	selected: TypeId
+	start: Operand
+	end: Operand
+): View throws Halt mutates machine.heap => {
+	let size = when found.value is {
+		Datum.Text as { id } => machine.heap.text(id).length
+		Datum.Record as { id } => machine.heap.values(id).length
+		else => try outside(machine, program, found.value, selected)
+	}
+	let range = found.view ?? { start = 0, end = size }
+	let length = range.end - range.start
+	let first = try places.indexOf(machine, program, start, length, isEnd = true)
+	let last = try places.indexOf(machine, program, end, length, isEnd = true)
+	if first > last {
+		try internalError(machine, program, "reversed view bounds")
+	}
+	{ start = range.start + first, end = range.start + last }
+}

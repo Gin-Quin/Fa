@@ -1,0 +1,62 @@
+use { parse } = deps.ir.text.parser
+use { validate } = deps.ir.validation.core
+use { Data } = deps.operations.data
+use { evaluate, Failure } = root.evaluation
+
+function evaluated = (text: String): Data throws Failure => {
+	let program = parse(text) catch _ => {
+		throw Failure.Stopped { message = "The text is not a program" }
+	}
+	assert validate(program, true).length == 0
+	try evaluate(program)
+}
+
+function failure = (text: String): String =>
+	do { "{evaluated(text)}" } catch error => error.toString()
+
+test "a configuration gives its data" {
+	let result = evaluated("
+file \"package.fa\"
+entry configuration
+
+function configuration(): {{ name: String, modes: Array<String> }} {{
+	local name: String = call label()
+	local modes: Array<String> = array(\"bun\")
+	local result: {{ name: String, modes: Array<String> }} = record(name, modes)
+	return result
+}}
+
+function label(): String {{
+	return \"calculated\"
+}}
+") catch _ => none
+	let modes = Data.Items { items = [Data.Text { text = "bun" }] }
+	let name = Data.Text { text = "calculated" }
+	assert result
+		== Data.Fields {
+			fields = [{ name = "name", data = name }, { name = "modes", data = modes }]
+		}
+}
+
+test "a loop without end exceeds the steps of the compiler" {
+	assert failure("
+file \"main.fa\"
+entry main
+
+function main(): Int53 {{
+	loop @0 {{
+	}}
+}}
+") == "Failure.Limit {{ message = \"100 million steps\" }}"
+}
+
+test "a failure keeps its error" {
+	assert failure("
+file \"main.fa\"
+entry main
+
+function main(): Int53 throws String {{
+	throw \"no value\"
+}}
+") == "Failure.Thrown {{ message = \"no value\" }}"
+}

@@ -1,0 +1,401 @@
+use {
+	Builtin
+	Call
+	Callee
+	changesFirstArgument
+	Constant
+	FunctionId
+	observes
+	Operand
+	PathStep
+	Place
+	Program
+	VariadicItem
+	waits
+} = deps.ir.program.core
+use { Ownership, TypeId } = deps.ir.types
+use { Code } = root.code
+use { changeArray } = root.collections
+use { shown } = root.display
+use { openBlock } = root.execution
+use { Datum, Halt } = root.heap
+use { BlockRole, Flow, Machine, outside, Role } = root.machine
+use { observe, readWorker } = root.observers
+use { follow, isGathered, lend, load, releaseMoves } = root.places
+use { project } = root.projection
+use { taskOperation, wait } = root.tasks
+use { keep, read } = root.values
+
+export namespace = {
+	-- Calls what the statement names. The place receives the result, now or at the end of the call.
+	function callFunction = (
+		machine: Machine
+		program: Program
+		code: Code
+		call: Call
+		destination: Place?
+	): Flow throws Halt mutates machine => {
+		if call.callee is Callee.Builtin {
+			let flow = try callBuiltin(machine, program, code, call.callee.builtin, call)
+			return try receive(machine, program, destination, flow)
+		}
+		let target = try targetOf(machine, program, call.callee)
+		let storage = try activate(
+			machine
+			program
+			target.functionId
+			target.captures
+			call.arguments
+		)
+		try releaseMoves(machine, program, call.arguments)
+		try enterFunction(
+			machine
+			program
+			code
+			target.functionId
+			storage
+			Role.Statement
+			scope = target.scope
+			keepsThread = call.blocks
+		)
+	}
+
+	-- The locals of a call, before its body runs. The arguments follow the values that a closure
+	-- supplies, in the record with this position.
+	function activate = (
+		machine: Machine
+		program: Program
+		functionId: FunctionId
+		captures: Integer?
+		arguments: Array<Operand>
+	): Integer throws Halt mutates machine.heap => {
+		use locals = program.functionAt(functionId).locals
+		let storage = try machine.heap.addRecord(locals.length)
+		if captures is not none {
+			for index in 0..machine.heap.values(captures).length {
+				machine.heap.push(storage, machine.heap.value(captures, index))
+			}
+		}
+		let first = machine.heap.values(storage).length
+		for argument, index in arguments {
+			let position = first + index
+			assert position < locals.length
+			use parameter = locals[position]
+			let isPlace = parameter.ownership == Ownership.mutated or parameter.isFollowed
+			let value = try receiveArgument(
+				machine
+				program
+				argument
+				parameter.valueType
+				isPlace
+			)
+			let isOwn = argument is Operand.Constant and isPlace
+			let given = if isOwn { Datum.Live { id = machine.heap.addPlace(value) } } else { value }
+			machine.heap.push(storage, given)
+		}
+		for _ in machine.heap.values(storage).length..locals.length {
+			machine.heap.push(storage, Datum.Free)
+		}
+		storage
+	}
+
+	-- Begins a call: the next statement is the first of its body.
+	function enterFunction = (
+		machine: Machine
+		program: Program
+		code: Code
+		functionId: FunctionId
+		storage: Integer
+		role: Role
+		scope: Integer? = none
+		keepsThread: Boolean = false
+	): Flow throws Halt mutates machine => {
+		machine.heap.hold(Datum.Storage { id = storage })
+		machine.activations.push({
+			functionId
+			storage
+			role = copy role
+			scope
+			endsBlocking = keepsThread and not machine.keepsThread
+		})
+		machine.keepsThread = machine.keepsThread or keepsThread
+		use called = program.functionAt(functionId)
+		for index in 0..called.parameterCount {
+			let value = machine.heap.value(storage, index)
+			let isLent = value is Datum.Live or isGathered(machine, value)
+			let expected = called.local(deps.foundation.small(index)).valueType
+			let projected = try project(machine, program, value, expected)
+			if not isLent {
+				machine.heap.put(storage, index, projected)
+			}
+		}
+		try openBlock(machine, code, code.body(functionId), BlockRole.Body)
+	}
+
+	-- Calls a destructor, whose result nothing receives.
+	function destroy = (
+		machine: Machine
+		program: Program
+		code: Code
+		destructor: FunctionId
+		value: Datum
+		role: Role = Role.Destructor
+	): Flow throws Halt mutates machine => {
+		let count = program.functionAt(destructor).locals.length
+		let storage = try machine.heap.addRecord(count)
+		machine.heap.push(storage, value)
+		for _ in 1..count {
+			machine.heap.push(storage, Datum.Free)
+		}
+		try enterFunction(machine, program, code, destructor, storage, role)
+	}
+
+	-- The body of the innermost call has ended this way.
+	function endBody = (
+		machine: Machine
+		program: Program
+		code: Code
+		flow: Flow
+	): Flow throws Halt mutates machine => {
+		mutable outcome = copy flow
+		if flow is Flow.Throw {
+			let errors = program.functionAt(machine.activation().functionId).errors
+			assert errors is not none
+			let error = try project(machine, program, flow.value, errors)
+			machine.heap.hold(error)
+			machine.heap.leave(flow.value)
+			outcome = Flow.Throw { value = error }
+		}
+		use activation = machine.activation()
+		activation.outcome = outcome
+		try endCall(machine, program, code)
+	}
+
+	-- Destroys the next child of the innermost call, or ends the call when none is left.
+	--
+	-- The children stay on a list, and no call outlives the visit to one node: a value can nest much
+	-- deeper than calls.
+	function endCall = (
+		machine: Machine
+		program: Program
+		code: Code
+	): Flow throws Halt mutates machine => {
+		if machine.activation().role is not Role.Child {
+			let child = machine.activation().children.pop()
+			if child is not none {
+				machine.heap.used -= childBytes
+				let flow = try destroy(
+					machine
+					program
+					code
+					child.destructor
+					child.value
+					role = Role.Child
+				)
+				machine.heap.leave(child.value)
+				return flow
+			}
+		}
+		let ended = machine.activations.pop()
+		assert ended is not none
+		machine.heap.empty(ended.storage)
+		machine.heap.leave(Datum.Storage { id = ended.storage })
+		if ended.endsBlocking {
+			machine.keepsThread = false
+		}
+		let flow = ended.outcome ?? Flow.Completed
+		when ended.role is {
+			Role.Outside => flow
+			Role.Destructor | Role.Child => {
+				if flow is Flow.Return and flow.value is not none {
+					machine.heap.leave(flow.value)
+				}
+				if flow is Flow.Throw {
+					machine.heap.leave(flow.value)
+				}
+				if ended.role is Role.Child {
+					use parent = machine.activation()
+					for child in ended.children {
+						parent.children.push(copy child)
+					}
+				}
+				Flow.Completed
+			}
+			Role.Statement => {
+				let destination = machine.destination(code)
+				let scope = machine.storage()
+				if flow is Flow.Throw and ended.scope is not none {
+					return Flow.Forward { scope = ended.scope, value = flow.value }
+				}
+				if flow is Flow.Forward and flow.scope == scope {
+					return Flow.Throw { value = flow.value }
+				}
+				try receive(machine, program, destination, flow)
+			}
+		}
+	}
+
+	-- A value for the statement that calls.
+	function give = (machine: Machine, value: Datum): Flow mutates machine.heap => {
+		machine.heap.hold(value)
+		Flow.Return { value }
+	}
+
+	-- The bytes that a value to destroy counts for.
+	static childBytes = 64
+}
+
+use { activate, give } = calls
+
+-- A failed call leaves its destination untouched. Its arguments can already have transferred ownership
+-- to the callee.
+function receive = (
+	machine: Machine
+	program: Program
+	destination: Place?
+	flow: Flow
+): Flow throws Halt mutates machine.heap => {
+	if flow is not Flow.Return {
+		return copy flow
+	}
+	if flow.value is not none {
+		if destination is not none {
+			try keep(machine, program, destination, flow.value)
+		}
+		machine.heap.leave(flow.value)
+	}
+	Flow.Completed
+}
+
+-- The function that runs, the record of the values that a closure supplies before the arguments, and
+-- the receiver of the extra failures of a forwarded callback.
+type Target = { functionId: FunctionId, captures: Integer? = none, scope: Integer? = none }
+
+function targetOf = (
+	machine: Machine
+	program: Program
+	callee: Callee
+): Target throws Halt mutates machine.heap => {
+	if callee is Callee.Function {
+		return { functionId = callee.functionId }
+	}
+	assert callee is Callee.Indirect
+	mutable callback = try load(machine, program, { local = callee.local })
+	mutable scope: Integer? = none
+	if callback is Datum.Forward {
+		scope = callback.scope
+		callback = machine.heap.value(callback.id, 0)
+	}
+	assert callback is Datum.Closure
+	{ functionId = callback.functionId, captures = callback.id, scope }
+}
+
+-- The contract of the parameter says whether it reads a value or shares a place.
+function receiveArgument = (
+	machine: Machine
+	program: Program
+	argument: Operand
+	valueType: TypeId
+	isPlace: Boolean
+): Datum throws Halt mutates machine.heap => {
+	when argument is {
+		Operand.Gather as { items } => try gather(machine, program, items, valueType, isPlace)
+		Operand.Borrow as { place } =>
+			if isPlace { try lend(machine, program, place, valueType) } else {
+				try load(machine, program, place)
+			}
+		Operand.Place as { place } =>
+			if isPlace { try lend(machine, program, place, valueType) } else {
+				try load(machine, program, place)
+			}
+		else => try read(machine, program, argument)
+	}
+}
+
+-- A variadic list borrows its arguments in order. Each item is converted on its own, so a spread can
+-- hold wider records.
+function gather = (
+	machine: Machine
+	program: Program
+	parts: Array<VariadicItem>
+	valueType: TypeId
+	isPlace: Boolean
+): Datum throws Halt mutates machine.heap => {
+	let list = program.types.arrayPart(valueType)
+	assert list is not none
+	mutable values: Array<Datum> = []
+	for part in parts {
+		let value = try load(machine, program, part.place)
+		if not part.spread {
+			values.push(try gathered(machine, program, part.place, value, list.item, isPlace))
+			continue
+		}
+		if value is not Datum.Record {
+			try outside(machine, program, value, valueType)
+		}
+		for index in 0..machine.heap.values(value.id).length {
+			let item = machine.heap.value(value.id, index)
+			if item is not Datum.Free {
+				mutable place = copy part.place
+				let position = Constant.Integer(BigInt(index))
+				place.path.push(PathStep.Index { index = Operand.Constant(position) })
+				values.push(try gathered(machine, program, place, item, list.item, isPlace))
+			}
+		}
+	}
+	let id = try machine.heap.addRecord(values.length)
+	for value in values {
+		machine.heap.push(id, value)
+	}
+	use slots = machine.heap.records.at(id)
+	slots.isGathered = isPlace
+	Datum.Record { id, shape = list.shape.valueType }
+}
+
+function gathered = (
+	machine: Machine
+	program: Program
+	place: Place
+	value: Datum
+	item: TypeId
+	isPlace: Boolean
+): Datum throws Halt mutates machine.heap =>
+	if isPlace { try lend(machine, program, place, item) } else {
+		try project(machine, program, value, item)
+	}
+
+function callBuiltin = (
+	machine: Machine
+	program: Program
+	code: Code
+	builtin: Builtin
+	call: Call
+): Flow throws Halt mutates machine => {
+	if changesFirstArgument(builtin) {
+		let result = try changeArray(machine, program, builtin, call.arguments)
+		try releaseMoves(machine, program, call.arguments)
+		return if result is none { Flow.Completed } else { give(machine, result) }
+	}
+	if waits(builtin) {
+		return try wait(machine, program, code, builtin, call)
+	}
+	if observes(builtin) {
+		return try observe(machine, program, code, builtin, call)
+	}
+	when builtin is {
+		Builtin.consoleLog | Builtin.consoleError => {
+			mutable parts: Array<String> = []
+			for argument in call.arguments {
+				let value = try read(machine, program, argument)
+				parts.push(try shown(machine.heap, program.types, value))
+			}
+			machine.written.push({
+				isError = builtin is Builtin.consoleError
+				text = parts.join(" ")
+			})
+			Flow.Completed
+		}
+		Builtin.workerRead => give(machine, try readWorker(machine, program, call))
+		else => try taskOperation(machine, program, code, builtin, call)
+	}
+}

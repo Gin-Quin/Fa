@@ -1,0 +1,499 @@
+use { FunctionId } = deps.ir.program.core
+use { TypeId } = deps.ir.types
+use { small } = deps.operations.integers
+
+export namespace = {
+	-- A value while the program runs. What takes room is in the heap, by its position in the table of
+	-- its kind, and its holders share it.
+	type Datum = Union {
+		-- A free slot of a pool, or a local without a value.
+		Free
+		None
+		Boolean = { value: Boolean }
+		-- An integer that a JavaScript number holds exactly. The last typed store selects the numeric
+		-- kind or the enumeration.
+		Integer = { value: Integer, storage: TypeId? }
+		-- Any other integer of a fixed size.
+		Wide = { id: Integer, storage: TypeId? }
+		-- An unchecked JavaScript integer outside the exactly representable interval.
+		Rounded = { value: Float }
+		Float = { value: Float, format: FloatFormat }
+		Flags = { id: Integer, shape: TypeId }
+		Big = { id: Integer }
+		Text = { id: Integer }
+		Record = { id: Integer, shape: TypeId }
+		-- A function with the values of its first parameters.
+		Closure = { id: Integer, functionId: FunctionId }
+		-- A callback, with the storage of the activation that receives its extra failures. The record
+		-- holds the callback alone.
+		Forward = { id: Integer, scope: Integer }
+		Selection = { id: Integer? }
+		-- The place that a borrowing local, capture or gathered item designates. Reading it never
+		-- exposes the loan as Fa data.
+		Live = { id: Integer }
+		-- The place of the contents, which each copy of the handle shares.
+		Cell = { id: Integer, shape: TypeId }
+		-- The locals of an activation, or a place of its own. Only a reference designates it.
+		Storage = { id: Integer }
+	}
+
+	-- The last place a binary64 value entered determines its printed form.
+	type FloatFormat = Enum { double, single, percentage }
+
+	-- The fields of an object, the items of a collection, the captures of a closure or the locals of
+	-- an activation.
+	type Slots = {
+		values: Array<Datum> = []
+		-- For a record of the configuration, whether each field comes from its type. Empty when none
+		-- does.
+		defaults: Array<Boolean> = []
+		-- The items of a variadic parameter that changes them are places lent one by one.
+		isGathered: Boolean = false
+		-- The slots of a pool without an item. The one freed last comes last.
+		free: Array<Integer> = []
+		-- How many items left each slot of a pool. Nothing left those after them.
+		departures: Array<Integer> = []
+	}
+
+	-- A place found once. It stays the same when the indices that selected it change.
+	type Reference = {
+		-- The record that holds the locals.
+		storage: Integer
+		slot: Integer
+		path: Array<Step> = []
+		-- The items or the text that a view selects.
+		view: View? = none
+		-- Whether the borrower sees the place in another type than its owner.
+		converts: Boolean = false
+	}
+
+	-- A field, member data or an item, by its position in the value that holds it.
+	type Step = {
+		shape: TypeId
+		position: Integer
+		-- The position of a table entry shifts when another key is removed. An array item, by contrast,
+		-- stays at its index for the life of a borrow.
+		key: Datum? = none
+	}
+
+	-- The positions from `start` to `end`, which is outside.
+	type View = { start: Integer, end: Integer }
+
+	-- What a selection adds to its owner. Its first position counts from the start of the owner, which
+	-- can itself be a view.
+	type Selected = { path: Array<Step>, view: View? }
+
+	-- The run ends here: with this exit status, after this line on the error output.
+	type Halt = Errors { Halted = { status: Integer, message: String } }
+
+	static stepLimit = "compile-time evaluation step limit exceeded"
+	static outOfMemory = "out of memory"
+	static stackOverflow = "stack overflow"
+
+	-- The bytes that a local, a field or an item counts for.
+	static slotBytes = 48
+
+	-- The bytes of the live values that a run can hold.
+	static maximumMemory = 134_217_728
+
+	-- Every stop exits with the same status.
+	function stop = (reason: String): Never throws Halt => {
+		throw Halt.Halted { status = 101, message = "stop: {reason}" }
+	}
+
+	-- The values that several holders share. Only a storage counts as a holder: a local, a field, an
+	-- item, a key. A value that no storage holds stays until the next statement, so a statement can use
+	-- what it reads and makes without counting it.
+	type Heap = {
+		texts: Table<String> = {}
+		-- The integers that are not in their datum, the big ones and the bits of the flags.
+		integers: Table<BigInt> = {}
+		records: Table<Slots> = {}
+		references: Table<Reference> = {}
+		selections: Table<Selected> = {}
+		-- Every value without a holder is here.
+		released: Array<Datum> = []
+		used: Integer = 0
+		-- What is left of the work that the compiler lets a program do.
+		steps: Integer? = none
+
+		function text = (self, id: Integer): String in self.texts.entries => self.texts.at(id)
+
+		function integer = (self, id: Integer): BigInt in self.integers.entries =>
+			self.integers.at(id)
+
+		function values = (self, id: Integer): Array<Datum> in self.records.entries =>
+			self.records.at(id).values
+
+		-- A copy of the value at a position of a record. The position is in it.
+		function value = (self, id: Integer, position: Integer): Datum => {
+			use values = self.values(id)
+			assert 0 <= position < values.length
+			copy values[position]
+		}
+
+		-- Counts the work of code that the compiler runs.
+		function takeSteps = (self, count: Integer): Void throws Halt mutates self.steps => {
+			let steps = self.steps
+			if steps is none {
+				return
+			}
+			if count > steps {
+				try stop(stepLimit)
+			}
+			self.steps = steps - count
+		}
+
+		-- Counts the bytes of a new value. Writing 64 of them takes about as long as a statement.
+		function take = (self, bytes: Integer): Void throws Halt mutates self.steps, self.used => {
+			try self.takeSteps(bytes // 64)
+			try self.resize(0, bytes)
+		}
+
+		-- Counts a value that changes size.
+		function resize = (
+			self
+			before: Integer
+			after: Integer
+		): Void throws Halt mutates self.used => {
+			if after - before > maximumMemory - self.used {
+				try stop(outOfMemory)
+			}
+			self.used += after - before
+		}
+
+		function addText = (self, text: String): Datum throws Halt mutates self => {
+			let bytes = text.length * 2
+			try self.take(bytes)
+			let added = Datum.Text { id = self.texts.add(text, bytes) }
+			self.released.push(copy added)
+			added
+		}
+
+		-- An integer of a fixed size.
+		function addInteger = (
+			self
+			value: BigInt
+			storage: TypeId? = none
+		): Datum mutates self => {
+			let exact = small(value)
+			if exact is not none {
+				return Datum.Integer { value = exact, storage }
+			}
+			let added = Datum.Wide { id = self.integers.add(value, 0), storage }
+			self.released.push(copy added)
+			added
+		}
+
+		function addFlags = (self, bits: BigInt, shape: TypeId): Datum mutates self => {
+			let added = Datum.Flags { id = self.integers.add(bits, 0), shape }
+			self.released.push(copy added)
+			added
+		}
+
+		-- Finds room for a big integer of this number of bits, before the operation that gives it.
+		function takeBig = (
+			self
+			bits: Integer
+		): Integer throws Halt mutates self.steps, self.used => {
+			let bytes = (bits + 63) // 64 * 8 + 32
+			try self.take(bytes)
+			bytes
+		}
+
+		function addBig = (self, value: BigInt, bytes: Integer): Datum mutates self => {
+			let added = Datum.Big { id = self.integers.add(value, bytes) }
+			self.released.push(copy added)
+			added
+		}
+
+		-- A new record without values yet, with room for this number of them.
+		function addRecord = (self, count: Integer): Integer throws Halt mutates self => {
+			let bytes = count * slotBytes
+			try self.take(bytes)
+			let id = self.records.add({}, bytes)
+			self.released.push(Datum.Storage { id })
+			id
+		}
+
+		-- Adds a value at the end of a record, which has room for it.
+		function push = (self, id: Integer, value: Datum): Void mutates self => {
+			self.hold(value)
+			self.records.at(id).values.push(copy value)
+		}
+
+		-- Notes that a field of a record comes from its type.
+		function markDefault = (
+			self
+			id: Integer
+			position: Integer
+			count: Integer
+		): Void throws Halt mutates self => {
+			use entry = self.records.entry(id)
+			if entry.item.defaults.length == 0 {
+				try self.resize(entry.bytes, entry.bytes + count)
+				entry.bytes += count
+				for _ in 0..count {
+					entry.item.defaults.push(false)
+				}
+			}
+			use defaults = entry.item.defaults
+			assert 0 <= position < defaults.length
+			defaults[position] = true
+		}
+
+		-- Whether a field of a record comes from its type.
+		function isDefault = (self, id: Integer, position: Integer): Boolean =>
+			self.records.at(id).defaults.get(position) ?? false
+
+		-- Gives the free slots of a pool to a copy of its items.
+		function copyHoles = (self, from: Integer, to: Integer): Void mutates self.records => {
+			let free = copy self.records.at(from).free
+			let departures = copy self.records.at(from).departures
+			use slots = self.records.at(to)
+			slots.free = free
+			slots.departures = departures
+		}
+
+		-- The program writes this field.
+		function clearDefault = (
+			self
+			id: Integer
+			position: Integer
+		): Void mutates self.records => {
+			use defaults = self.records.at(id).defaults
+			if 0 <= position < defaults.length {
+				defaults[position] = false
+			}
+		}
+
+		-- A record of its own with the same values.
+		function copyRecord = (self, id: Integer): Integer throws Halt mutates self => {
+			let bytes = self.records.entry(id).bytes
+			try self.take(bytes)
+			let slots = copy self.records.at(id)
+			let copied = self.records.add({}, bytes)
+			use entry = self.records.entry(copied)
+			entry.item = slots
+			self.released.push(Datum.Storage { id = copied })
+			for index in 0..self.values(id).length {
+				self.hold(self.value(id, index))
+			}
+			copied
+		}
+
+		-- Puts a value in place of another one.
+		function put = (self, id: Integer, position: Integer, value: Datum): Void mutates self => {
+			self.hold(value)
+			let previous = self.value(id, position)
+			use values = self.values(id)
+			assert 0 <= position < values.length
+			values[position] = copy value
+			self.leave(previous)
+		}
+
+		-- A new place without an owner. It lasts as long as who borrows it.
+		function addPlace = (self, value: Datum): Integer mutates self => {
+			let id = self.records.add({}, 0)
+			self.push(id, value)
+			self.addReference({ storage = id, slot = 0 })
+		}
+
+		function addReference = (self, reference: Reference): Integer mutates self => {
+			self.hold(Datum.Storage { id = reference.storage })
+			self.#holdKeys(reference.path)
+			let id = self.references.add(reference, 0)
+			self.released.push(Datum.Live { id })
+			id
+		}
+
+		function addSelection = (self, selected: Selected): Datum mutates self => {
+			self.#holdKeys(selected.path)
+			let added = Datum.Selection { id = self.selections.add(selected, 0) }
+			self.released.push(copy added)
+			added
+		}
+
+		function #holdKeys = (self, path: Array<Step>): Void mutates self => {
+			for step in path {
+				if step.key is not none {
+					self.hold(step.key)
+				}
+			}
+		}
+
+		-- One more storage holds the value.
+		function hold = (self, value: Datum): Void mutates self => {
+			when value is {
+				Datum.Text as { id } => self.texts.hold(id)
+				Datum.Wide as { id } => self.integers.hold(id)
+				Datum.Flags as { id } => self.integers.hold(id)
+				Datum.Big as { id } => self.integers.hold(id)
+				Datum.Record as { id } => self.records.hold(id)
+				Datum.Closure as { id } => self.records.hold(id)
+				Datum.Forward as { id } => self.records.hold(id)
+				Datum.Storage as { id } => self.records.hold(id)
+				Datum.Live as { id } => self.references.hold(id)
+				Datum.Cell as { id } => self.references.hold(id)
+				Datum.Selection as { id } => {
+					if id is not none { self.selections.hold(id) }
+				}
+				else => {}
+			}
+		}
+
+		-- A storage does not hold the value any more.
+		function leave = (self, value: Datum): Void mutates self => {
+			let isReleased = when value is {
+				Datum.Text as { id } => self.texts.leave(id)
+				Datum.Wide as { id } => self.integers.leave(id)
+				Datum.Flags as { id } => self.integers.leave(id)
+				Datum.Big as { id } => self.integers.leave(id)
+				Datum.Record as { id } => self.records.leave(id)
+				Datum.Closure as { id } => self.records.leave(id)
+				Datum.Forward as { id } => self.records.leave(id)
+				Datum.Storage as { id } => self.records.leave(id)
+				Datum.Live as { id } => self.references.leave(id)
+				Datum.Cell as { id } => self.references.leave(id)
+				Datum.Selection as { id } => id is not none and self.selections.leave(id)
+				else => false
+			}
+			if isReleased {
+				self.released.push(copy value)
+			}
+		}
+
+		-- Frees the values that no storage holds. What they held can follow them.
+		function collect = (self): Void mutates self => {
+			loop {
+				let value = self.released.pop()
+				if value is none {
+					return
+				}
+				when value is {
+					Datum.Text as { id } => self.used -= self.texts.remove(id, "")
+					Datum.Wide as { id } => self.used -= self.integers.remove(id, 0n)
+					Datum.Flags as { id } => self.used -= self.integers.remove(id, 0n)
+					Datum.Big as { id } => self.used -= self.integers.remove(id, 0n)
+					Datum.Record as { id } => self.#freeRecord(id)
+					Datum.Closure as { id } => self.#freeRecord(id)
+					Datum.Forward as { id } => self.#freeRecord(id)
+					Datum.Storage as { id } => self.#freeRecord(id)
+					Datum.Live as { id } => self.#freeReference(id)
+					Datum.Cell as { id } => self.#freeReference(id)
+					Datum.Selection as { id } => {
+						if id is not none { self.#freeSelection(id) }
+					}
+					else => {}
+				}
+			}
+		}
+
+		function #freeRecord = (self, id: Integer): Void mutates self => {
+			if not self.records.isReleased(id) {
+				return
+			}
+			self.empty(id)
+			self.used -= self.records.remove(id, {})
+		}
+
+		-- Takes every value out of a record.
+		function empty = (self, id: Integer): Void mutates self => {
+			loop {
+				let value = self.records.at(id).values.pop()
+				if value is none {
+					return
+				}
+				self.leave(value)
+			}
+		}
+
+		function #freeReference = (self, id: Integer): Void mutates self => {
+			if not self.references.isReleased(id) {
+				return
+			}
+			let storage = self.references.at(id).storage
+			loop {
+				let step = self.references.at(id).path.pop()
+				if step is none {
+					break
+				}
+				if step.key is not none {
+					self.leave(step.key)
+				}
+			}
+			self.leave(Datum.Storage { id = storage })
+			self.references.remove(id, { storage = 0, slot = 0 })
+		}
+
+		function #freeSelection = (self, id: Integer): Void mutates self => {
+			if not self.selections.isReleased(id) {
+				return
+			}
+			loop {
+				let step = self.selections.at(id).path.pop()
+				if step is none {
+					break
+				}
+				if step.key is not none {
+					self.leave(step.key)
+				}
+			}
+			self.selections.remove(id, { path = [], view = none })
+		}
+	}
+
+	-- The values of one kind, with the number of their holders. A place that a value leaves goes to the
+	-- next one.
+	type Table<Item> = {
+		entries: Array<Entry<Item>> = []
+		free: Array<Integer> = []
+
+		function entry = (self, id: Integer): Entry<Item> in self.entries => {
+			assert 0 <= id < self.entries.length
+			self.entries[id]
+		}
+
+		function at = (self, id: Integer): Item in self.entries => self.entry(id).item
+
+		function add = (self, item: Item, bytes: Integer): Integer mutates self => {
+			let free = self.free.pop()
+			if free is none {
+				self.entries.push({ item = copy item, bytes, count = 0 })
+				return self.entries.length - 1
+			}
+			assert 0 <= free < self.entries.length
+			self.entries[free] = { item = copy item, bytes, count = 0 }
+			free
+		}
+
+		function hold = (self, id: Integer): Void mutates self => {
+			use entry = self.entry(id)
+			entry.count += 1
+		}
+
+		-- Whether the last holder left.
+		function leave = (self, id: Integer): Boolean mutates self => {
+			use entry = self.entry(id)
+			entry.count -= 1
+			self.isReleased(id)
+		}
+
+		function isReleased = (self, id: Integer): Boolean => self.entry(id).count == 0
+
+		-- Frees a value without a holder, and gives its bytes.
+		function remove = (self, id: Integer, empty: Item): Integer mutates self => {
+			if not self.isReleased(id) {
+				return 0
+			}
+			let bytes = self.entry(id).bytes
+			assert 0 <= id < self.entries.length
+			self.entries[id] = { item = copy empty, bytes = 0, count = -1 }
+			self.free.push(id)
+			bytes
+		}
+	}
+
+	-- The count of a free place is -1.
+	type Entry<Item> = { item: Item, bytes: Integer, count: Integer }
+}

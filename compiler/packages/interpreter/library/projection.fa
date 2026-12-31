@@ -1,0 +1,230 @@
+use { isBinary32, Program } = deps.ir.program.core
+use { int53, IntegerRange } = deps.ir.ranges
+use { fieldPosition, TypeId, TypeKind, Types } = deps.ir.types
+use { kindOf } = root.display
+use { exactInteger, keyIndex, keyOf } = root.equality
+use { Datum, FloatFormat, Halt, stop } = root.heap
+use { Machine, outside } = root.machine
+use { follow } = root.places
+
+export namespace = {
+	static outsideProof = "Integer outside the proven range"
+
+	-- A value as a type sees it. Fields are found by their names, and the ones that stay are verified.
+	-- An unchanged record already satisfies its type, since its fields were checked on entry.
+	function project = (
+		machine: Machine
+		program: Program
+		value: Datum
+		expected: TypeId
+	): Datum throws Halt mutates machine.heap => {
+		when value is {
+			Datum.Live as { id } =>
+				try project(machine, program, try follow(machine, program, id), expected)
+			Datum.Integer as { value as number } => {
+				let bounds = machine.boundsOf(expected)
+				if bounds is not none and bounds.minimum <= number <= bounds.maximum {
+					return Datum.Integer { value = number, storage = expected }
+				}
+				try projectInteger(machine, program, value, expected)
+			}
+			Datum.Wide => try projectInteger(machine, program, value, expected)
+			Datum.Record as { id, shape } => {
+				if shape == expected and not machine.heap.records.at(id).isGathered {
+					return copy value
+				}
+				try projectRecord(machine, program, value, expected)
+			}
+			else => try projectOther(machine, program, value, expected)
+		}
+	}
+
+	-- A value with its type and the record that holds its fields or its items.
+	type Aggregate = { id: Integer, shape: TypeId }
+
+	-- Checks that the value is of the same kind as the type.
+	function aggregate = (
+		machine: Machine
+		program: Program
+		value: Datum
+		expected: TypeId
+	): Aggregate throws Halt => {
+		if value is Datum.Record
+			and (value.shape == expected
+				or program.types.alternativeKind(value.shape)
+					== program.types.alternativeKind(expected)) {
+			return { id = value.id, shape = value.shape }
+		}
+		try outside(machine, program, value, expected)
+	}
+
+	-- Adds a field, or an item: one that a set or a map already has replaces it.
+	function addValue = (
+		machine: Machine
+		program: Program
+		id: Integer
+		shape: TypeId
+		value: Datum
+	): Void mutates machine.heap => {
+		use kind = program.types.kind(shape)
+		if kind is TypeKind.Set or kind is TypeKind.Map {
+			let isMap = kind is TypeKind.Map
+			let key = if isMap { keyOf(machine.heap, value) } else { copy value }
+			let position = keyIndex(machine.heap, program.types, shape, id, key)
+			if position is not none {
+				if isMap {
+					machine.heap.put(id, position, value)
+				}
+				return
+			}
+		}
+		machine.heap.push(id, value)
+	}
+}
+
+use { outsideProof, project } = projection
+
+function projectInteger = (
+	machine: Machine
+	program: Program
+	value: Datum
+	expected: TypeId
+): Datum throws Halt mutates machine.heap => {
+	use types = program.types
+	let number = exactInteger(machine.heap, value)
+	let kind = kindOf(types, value)
+	mutable member = if kind is none { none } else { types.alternative(expected, kind) }
+	if member is none {
+		member = types.numeric(expected)
+	} else if types.bothIntegerKinds(expected)
+		and not (rangeOf(types, member)?.contains(number) ?? true) {
+		member = types
+			.alternatives(expected)
+			.find((alternative) => rangeOf(types, alternative)?.contains(number) ?? false)
+	}
+	if member is not none {
+		use target = types.kind(member)
+		when target is {
+			TypeKind.Fields as { paths } => {
+				if 0n <= number < 2n ** BigInt(paths.length) {
+					return machine.heap.addFlags(number, member)
+				}
+			}
+			TypeKind.Integer as range => {
+				if range.contains(number) {
+					return machine.heap.addInteger(number, member)
+				}
+			}
+			TypeKind.Enumeration => {
+				if types.member(member, number) is not none {
+					return machine.heap.addInteger(number, member)
+				}
+			}
+			else => {}
+		}
+	}
+	try outside(machine, program, value, expected)
+}
+
+function rangeOf = (types: Types, id: TypeId?): IntegerRange? => {
+	if id is none {
+		return none
+	}
+	use kind = types.kind(id)
+	if kind is TypeKind.Integer { kind } else { none }
+}
+
+function projectOther = (
+	machine: Machine
+	program: Program
+	value: Datum
+	expected: TypeId
+): Datum throws Halt => {
+	use types = program.types
+	let kind = kindOf(types, value)
+	let member = if kind is none { none } else { types.alternative(expected, kind) }
+	if value is Datum.Rounded {
+		if member is none or rangeOf(types, member) != int53 {
+			try stop(outsideProof)
+		}
+		return copy value
+	}
+	if member is none {
+		try outside(machine, program, value, expected)
+	}
+	use target = types.kind(member)
+	let fits = when value is {
+		Datum.Float as { value as number } => {
+			when target is {
+				TypeKind.Float64 => {
+					return Datum.Float { value = number, format = FloatFormat.double }
+				}
+				TypeKind.Percentage => {
+					return Datum.Float { value = number, format = FloatFormat.percentage }
+				}
+				TypeKind.Float32 => {
+					if isBinary32(number) {
+						return Datum.Float { value = number, format = FloatFormat.single }
+					}
+				}
+				else => {}
+			}
+			false
+		}
+		Datum.Flags as { shape } => types.kind(shape) == target
+		Datum.Cell as { shape } => shape == member
+		else => true
+	}
+	if not fits {
+		try outside(machine, program, value, expected)
+	}
+	copy value
+}
+
+function projectRecord = (
+	machine: Machine
+	program: Program
+	value: Datum
+	expected: TypeId
+): Datum throws Halt mutates machine.heap => {
+	use types = program.types
+	assert value is Datum.Record
+	let source = value.shape
+	let kind = types.alternativeKind(source)
+	let shape = if kind is none { none } else { types.alternative(expected, kind) }
+	if shape is none or not types.accepts(shape, source) {
+		try outside(machine, program, value, expected)
+	}
+	let isGathered = machine.heap.records.at(value.id).isGathered
+	if shape == source and not isGathered {
+		return copy value
+	}
+	let count = machine.heap.values(value.id).length
+	use target = types.kind(shape)
+	if target is TypeKind.Array {
+		let id = try machine.heap.addRecord(count)
+		for index in 0..count {
+			let item = machine.heap.value(value.id, index)
+			let projected = if item is Datum.Free { item } else {
+				try project(machine, program, item, target.item)
+			}
+			machine.heap.push(id, projected)
+		}
+		machine.heap.copyHoles(value.id, id)
+		return Datum.Record { id, shape }
+	}
+	use fields = types.fields(shape)
+	use given = types.fields(source)
+	let id = try machine.heap.addRecord(fields.length)
+	for field, index in fields {
+		let position = fieldPosition(given, field.name, index)
+		assert position is not none
+		let item = machine.heap.value(value.id, position)
+		let projected = try project(machine, program, item, field.valueType)
+		machine.heap.push(id, projected)
+		if machine.heap.isDefault(value.id, position) {
+			try machine.heap.markDefault(id, index, fields.length)
+		}
+	}
+	Datum.Record { id, shape }
+}

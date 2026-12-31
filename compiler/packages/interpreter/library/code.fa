@@ -1,0 +1,165 @@
+use {
+	Block
+	Call
+	Callee
+	FunctionId
+	Label
+	LocalId
+	Operand
+	Place
+	placeOf
+	Program
+	Statement
+	statementCall
+	statementCallee
+	statementStart
+	Value
+} = deps.ir.program.core
+
+-- The statements of the functions that a run can reach, in one table. A position in it says where a
+-- call goes on, so nothing of a call that waits stays on the stack of the host.
+export namespace = {
+	type Code = {
+		steps: Array<Step> = []
+		blocks: Array<Span> = []
+		-- The block that is the body of each function.
+		bodies: Map<FunctionId, Integer> = []
+
+		function step = (self, position: Integer): Step in self.steps => {
+			assert 0 <= position < self.steps.length
+			self.steps[position]
+		}
+
+		function block = (self, id: Integer): Span =>
+			self.blocks.get(id) ?? { first = 0, count = 0 }
+
+		function body = (self, id: FunctionId): Integer => {
+			let body = self.bodies.get(id)
+			assert body is not none
+			body
+		}
+	}
+
+	-- The steps of a block.
+	type Span = { first: Integer, count: Integer }
+
+	type Step = Union {
+		-- A statement without a block or a call of its own.
+		Simple = { statement: Statement }
+		-- The block runs it at its end.
+		Cleanup = { statement: Statement }
+		-- The place receives the result, if there is one.
+		Call = { call: Call, destination: Place? }
+		If = { condition: Operand, thenBlock: Integer, elseBlock: Integer }
+		Loop = { label: Label, body: Integer }
+		Catch = { body: Integer, error: LocalId, handler: Integer }
+	}
+
+	-- The code that a function can run.
+	function codeOf = (program: Program, start: FunctionId): Code => {
+		mutable code = Code {}
+		mutable reached: Array<FunctionId> = [start]
+		mutable known = Set.from([start])
+		loop {
+			let id = reached.pop()
+			if id is none {
+				return code
+			}
+			use body = program.functionAt(id).body
+			for callee in calleesOf(body) {
+				if known.add(callee) {
+					reached.push(callee)
+				}
+			}
+			let block = addBlock(code, body)
+			code.bodies[id] = block
+		}
+	}
+}
+
+use { Code, Step } = code
+
+-- The blocks inside a block come before it in the table of steps.
+function addBlock = (code: Code, block: Block): Integer mutates code => {
+	-- From the last one to the first one, which leaves the list first.
+	mutable steps: Array<Step> = []
+	mutable index = block.statements.length
+	while index > 0 {
+		index -= 1
+		steps.push(stepOf(code, block.statements[index]))
+	}
+	code.blocks.push({ first = code.steps.length, count = steps.length })
+	loop {
+		let step = steps.pop()
+		if step is none {
+			break
+		}
+		code.steps.push(step)
+	}
+	code.blocks.length - 1
+}
+
+function stepOf = (code: Code, statement: Statement): Step mutates code => {
+	when statement is {
+		Statement.If as { condition, thenBlock, elseBlock } => {
+			let first = addBlock(code, thenBlock)
+			let second = addBlock(code, elseBlock)
+			Step.If { condition = copy condition, thenBlock = first, elseBlock = second }
+		}
+		Statement.Loop as { label, body } => Step.Loop { label, body = addBlock(code, body) }
+		Statement.Catch as { body, error, handler } => {
+			let first = addBlock(code, body)
+			Step.Catch { body = first, error, handler = addBlock(code, handler) }
+		}
+		Statement.Defer | Statement.DeferDrain => Step.Cleanup { statement = copy statement }
+		else => {
+			let call = statementCall(statement)
+			if call is none {
+				return Step.Simple { statement = copy statement }
+			}
+			let destination = when statement is {
+				Statement.Declare as { local } => placeOf(local)
+				Statement.Assign as { place } => copy place
+				else => none
+			}
+			Step.Call { call, destination }
+		}
+	}
+}
+
+-- The functions that a block names.
+function calleesOf = (block: Block): Array<FunctionId> => {
+	mutable callees: Array<FunctionId> = []
+	block.eachStatement((statement) => {
+		let callee = statementCallee(statement)
+		if callee is Callee.Function {
+			callees.push(callee.functionId)
+		}
+		let started = statementStart(statement)
+		if started is not none and started.destructor is not none {
+			callees.push(started.destructor)
+		}
+		when statement is {
+			Statement.Defer as { destructor } => callees.push(destructor)
+			Statement.DeferChild as { destructor } => callees.push(destructor)
+			Statement.Finalize as { destructor } => callees.push(destructor)
+			Statement.Drop as { destructor } => {
+				if destructor is not none {
+					callees.push(destructor)
+				}
+			}
+			Statement.Declare as { value } => {
+				if value is Value.Closure {
+					callees.push(value.functionId)
+				}
+			}
+			Statement.Assign as { value } => {
+				if value is Value.Closure {
+					callees.push(value.functionId)
+				}
+			}
+			else => {}
+		}
+	})
+	callees
+}

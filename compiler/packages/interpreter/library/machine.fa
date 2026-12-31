@@ -1,0 +1,217 @@
+use { FunctionId, Label, LocalId, Location, ModuleId, Place, Program } = deps.ir.program.core
+use { TypeId, TypeKind } = deps.ir.types
+use { int53 } = deps.ir.ranges
+use { typeText } = deps.ir.text.printer
+use { small } = deps.operations.integers
+use { Code, Step } = root.code
+use { Datum, Halt, Heap } = root.heap
+use { printable, quoted } = root.display
+
+export namespace = {
+	-- The state of a run. Calls and blocks are on lists rather than on the stack of the host: a program
+	-- can nest them much deeper, and a task can leave with its own.
+	type Machine = {
+		heap: Heap
+		-- The calls under way, the innermost last.
+		activations: Array<Activation> = []
+		-- The blocks that they have open, in the same order.
+		blocks: Array<OpenBlock> = []
+		-- The place of each module value, once the entry exposed it.
+		modules: Map<ModuleId, Integer> = []
+		-- The bounds of the types that hold only integers, by the positions of the types.
+		bounds: Array<Bounds?>
+		-- What the program receives.
+		arguments: Array<String> = []
+		-- Whether it is a test: a false assertion is then an ordinary failure.
+		isTest: Boolean = false
+		-- Whether a call keeps the thread until it ends.
+		keepsThread: Boolean = false
+		-- What it wrote, which the caller of the interpreter has not received yet.
+		written: Array<Line> = []
+
+		-- The storage of the locals of the call under way.
+		function storage = (self): Integer => self.activation().storage
+
+		function activation = (self): Activation in self.activations => {
+			assert self.activations.length > 0
+			self.activations[-1]
+		}
+
+		-- The value of a local.
+		function local = (self, id: LocalId): Datum => self.heap.value(self.storage(), id)
+
+		function setLocal = (self, id: LocalId, value: Datum): Void mutates self.heap =>
+			self.heap.put(self.storage(), id, value)
+
+		-- The place that receives the result of the statement that ran last in the innermost block.
+		function destination = (self, code: Code): Place? => {
+			assert self.blocks.length > 0
+			use open = self.blocks[-1]
+			use step = code.step(code.block(open.block).first + open.next - 1)
+			if step is Step.Call { copy step.destination } else { none }
+		}
+
+		-- Gives what the program wrote to the caller of the interpreter.
+		function flush = (
+			self
+			write: (text: String) => Void
+			writeError: (text: String) => Void
+		): Void mutates self.written => {
+			for line in self.written {
+				let text = printable(line.text)
+				if line.isError { writeError("{text}\n") } else { write("{text}\n") }
+			}
+			self.written = []
+		}
+
+		function boundsOf = (self, id: TypeId): Bounds? => self.bounds.get(id) ?? none
+	}
+
+	-- The least and the greatest integers of a type that a JavaScript number holds exactly.
+	type Bounds = { minimum: Integer, maximum: Integer }
+
+	type Line = { isError: Boolean, text: String }
+
+	-- The run of one call.
+	type Activation = {
+		functionId: FunctionId
+		-- The record that holds its locals.
+		storage: Integer
+		role: Role
+		-- The locals of the activation that receives every failure of this forwarded callback.
+		scope: Integer? = none
+		-- The values to destroy after its body, the first one last.
+		children: Array<Child> = []
+		-- How the body ended, while the children are destroyed.
+		outcome: Flow? = none
+		-- Whether other tasks can run again after the call.
+		endsBlocking: Boolean = false
+	}
+
+	-- What receives the end of a call.
+	type Role = Union {
+		-- The statement before the next one of the block that is open under the call.
+		Statement
+		-- Nothing: the function destroys a value.
+		Destructor
+		-- The call under it goes on with the children that this destructor leaves.
+		Child
+		-- The code of the interpreter that runs the call.
+		Outside
+	}
+
+	-- A value to destroy, with its destructor.
+	type Child = { destructor: FunctionId, value: Datum }
+
+	type OpenBlock = {
+		-- The position of the block in the code.
+		block: Integer
+		role: BlockRole
+		-- The number of statements that ran.
+		next: Integer = 0
+		-- The number of statements up to the last one that registered a cleanup.
+		registered: Integer = 0
+		-- How the block ends, while its cleanup runs.
+		ending: Flow? = none
+	}
+
+	-- What the end of a block means for the statement that holds it.
+	type BlockRole = Union {
+		Body
+		-- Of a condition, or the handler of a failure.
+		Branch
+		Loop = { label: Label }
+		-- A failure goes into the local, then the handler runs.
+		Caught = { error: LocalId, handler: Integer }
+	}
+
+	-- What a statement does to the ones after it, or how a block or a call ends. A value in it counts
+	-- as held.
+	type Flow = Union {
+		Completed
+		-- The next statement is that of a block or of a call which has just begun.
+		Entered
+		Break = { label: Label }
+		Continue = { label: Label }
+		Return = { value: Datum? }
+		-- A failure, with its error: it ends each block up to the innermost handler.
+		Throw = { value: Datum }
+		-- A failure for the call whose locals are in this storage.
+		Forward = { scope: Integer, value: Datum }
+		-- The end of a cancelled task: it leaves every block, and no handler receives it.
+		Cancelled
+		-- The task gives the thread back. It goes on from there later.
+		Waits
+	}
+
+	function newMachine = (program: Program, steps: Integer?): Machine => Machine {
+		heap = { steps }
+		bounds = program.types.kinds.map((kind) => boundsOf(kind))
+	}
+
+	-- A mistake of the compiler: the program does not keep a promise of its text.
+	function internalError = (
+		machine: Machine
+		program: Program
+		reason: String
+	): Never throws Halt => {
+		use running = program.functionAt(machine.activation().functionId)
+		throw Halt.Halted {
+			status = 70
+			message = "internal error: {reason} (function {running.name} of {running.file})"
+		}
+	}
+
+	-- The program stops at this place of its source.
+	function stopAt = (
+		machine: Machine
+		program: Program
+		reason: String
+		location: Location
+		status: Integer = 101
+	): Never throws Halt => {
+		use running = program.functionAt(machine.activation().functionId)
+		throw Halt.Halted {
+			status
+			message = "stop: {reason}\n  at {location.inFile(running.file)}"
+		}
+	}
+
+	function outside = (
+		machine: Machine
+		program: Program
+		value: Datum
+		expected: TypeId
+	): Never throws Halt => {
+		let text = try quoted(machine.heap, program.types, value)
+		try internalError(machine, program, "{text} is outside {typeText(program.types, expected)}")
+	}
+
+	function outsideItems = (
+		machine: Machine
+		program: Program
+		index: String
+		length: Integer
+		isText: Boolean = false
+	): Never throws Halt => {
+		let container = if isText { "a string of {length} code units" } else {
+			"an array of {length} items"
+		}
+		try internalError(machine, program, "index {index} is outside {container}")
+	}
+}
+
+use { Bounds } = machine
+
+function boundsOf = (kind: TypeKind): Bounds? => {
+	if kind is not TypeKind.Integer {
+		return none
+	}
+	if kind.minimum > int53.maximum or kind.maximum < int53.minimum {
+		return { minimum = 1, maximum = 0 }
+	}
+	{
+		minimum = small(kind.minimum) ?? -9007199254740991
+		maximum = small(kind.maximum) ?? 9007199254740991
+	}
+}

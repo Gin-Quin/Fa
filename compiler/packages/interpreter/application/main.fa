@@ -1,0 +1,63 @@
+use { run } = library.interpreter
+use { TextError } = deps.ir.text.core
+use { parse } = deps.ir.text.parser
+use { File, FileError } = std.fs
+
+-- What a program does.
+type Run = { status: Integer, output: String, errors: String }
+
+function runProgram = (text: String): Run throws TextError => {
+	let program = try parse(text)
+	mutable output = ""
+	mutable errors = ""
+	let status = run(program, [], (text) => { output += text }, (text) => { errors += text })
+	{ status, output, errors }
+}
+
+-- What the comments at the start of a program announce: `-- prints: …`, `-- stderr: …` for each line
+-- and `-- exit: …`.
+function expectedRun = (text: String): Run => {
+	mutable expected = Run { status = 0, output = "", errors = "" }
+	for line in text.split("\n") {
+		if line.startsWith("-- prints: ") {
+			expected.output += "{line.replace("-- prints: ", "")}\n"
+		} else if line == "-- prints:" {
+			expected.output += "\n"
+		} else if line.startsWith("-- stderr: ") {
+			expected.errors += "{line.replace("-- stderr: ", "")}\n"
+		} else if line.startsWith("-- exit: ") {
+			expected.status = Integer.parse(line.replace("-- exit: ", "")) catch _ => -1
+		}
+	}
+	expected
+}
+
+function describe = (run: Run): String => "{run.status}\n{run.output}\n--\n{run.errors}"
+
+-- Runs programs in the text form: `run` writes the exit code, the output and the error output of each
+-- one, and `check` compares them with the comments at its start. The exit code is 1 when a program does
+-- something else.
+export function = (arguments: Array<String>): Integer throws FileError => {
+	let command = arguments.get(0) ?? ""
+	if command is not "run" | "check" {
+		console.error("usage: interpreter run|check <file.ir>…")
+		return 1
+	}
+	mutable status = 0
+	for path, index in arguments {
+		if index > 0 {
+			let text = try File.readText(path)
+			let result: Run | String = runProgram(text) catch error => when error is {
+				TextError.Refused as { line, column, message } => "{line}:{column}: {message}"
+			}
+			let answer = if result is String { "{result}\n" } else { describe(result) }
+			if command == "run" {
+				console.log("{path}\n{answer}")
+			} else if result is String or result != expectedRun(text) {
+				console.log("{path}: {answer}")
+				status = 1
+			}
+		}
+	}
+	status
+}

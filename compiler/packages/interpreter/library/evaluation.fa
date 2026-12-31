@@ -1,5 +1,13 @@
 use { Program } = deps.ir.program.core
-use { Data } = deps.operations.data
+use { TypeId, TypeKind, Types } = deps.ir.types
+use { floatBits } = deps.foundation
+use { Data, DataField, maximumNesting, maximumValues, tooLarge } = deps.operations.data
+use { codeOf } = root.code
+use { shown } = root.display
+use { exactInteger } = root.equality
+use { Datum, Heap } = root.heap
+use { Flow, newMachine } = root.machine
+use { runRoot } = root.tasks
 
 -- What a program gives to the compiler: the value of a constant, or that of a configuration.
 export namespace = {
@@ -13,17 +21,34 @@ export namespace = {
 		Refused = { code: String, message: String }
 	}
 
-	-- Runs a program checked by `validate.forEvaluation`. Without a test, gives the value that the
-	-- program exports, without the fields that only its type supplies: a configuration tells an explicit
-	-- setting from its default. With a test, gives what its function gives, or `Data.None` for nothing.
-	function evaluate = (_program: Program, test: Integer? = none): Data throws Failure => {
-		if test is none {
-			throw Failure.Refused {
-				code = "E-LEVEL-1"
-				message = "The interpreter isn't written yet"
-			}
+	-- Runs a program checked by `validate`. Without a test, gives the value that the program exports,
+	-- without the fields that only its type supplies: a configuration tells an explicit setting from its
+	-- default. With a test, gives what its function gives, or `Data.None` for nothing.
+	function evaluate = (program: Program, test: Integer? = none): Data throws Failure => {
+		let functionId = if test is none { program.entry } else {
+			deps.foundation.at(program.tests, test).functionId
 		}
-		try fail("stop: E-LEVEL-1: the interpreter isn't written yet\n")
+		mutable machine = newMachine(program, 100_000_000)
+		let code = codeOf(program, functionId)
+		let outcome = runRoot(machine, program, code, functionId) catch error => {
+			try fail(error.message)
+		}
+		when outcome is {
+			Flow.Throw as { value } => {
+				let text = shown(machine.heap, program.types, value) catch error => {
+					try fail(error.message)
+				}
+				try fail("error: {text}")
+			}
+			Flow.Return as { value } => {
+				if value is none {
+					return Data.None
+				}
+				mutable reader = Reader { keepsDefaults = test is not none }
+				try reader.read(machine.heap, program.types, value, maximumNesting)
+			}
+			else => Data.None
+		}
 	}
 }
 
@@ -51,4 +76,111 @@ function fail = (
 		throw Failure.Limit { message = limit }
 	}
 	throw Failure.Stopped { message = reason }
+}
+
+function refuse = (message: String): Never throws Failure.Refused => {
+	throw Failure.Refused { code = "META015", message }
+}
+
+static notData = "The compiler can only keep data"
+
+-- Copies a value of the program into one that the compiler keeps.
+type Reader = {
+	-- Whether a field that only its type supplies counts.
+	keepsDefaults: Boolean
+	-- How many values it can still hold.
+	left: Integer = maximumValues
+
+	function read = (
+		self
+		heap: Heap
+		types: Types
+		value: Datum
+		depth: Integer
+	): Data throws Failure.Refused mutates self => {
+		if depth == 0 or self.left == 0 {
+			throw Failure.Refused { code = "META003", message = tooLarge(depth == 0) }
+		}
+		self.left -= 1
+		when value is {
+			Datum.None => Data.None
+			Datum.Boolean as { value } => Data.Boolean { value }
+			Datum.Integer as { value } => Data.Integer { value = BigInt(value) }
+			Datum.Wide => Data.Integer { value = exactInteger(heap, value) }
+			Datum.Big => Data.BigInteger { value = exactInteger(heap, value) }
+			Datum.Float as { value } => Data.Float { bits = floatBits(value) }
+			Datum.Flags => Data.Flags { bits = exactInteger(heap, value) }
+			Datum.Text as { id } => {
+				let text = heap.text(id)
+				if not text.isWellFormed() {
+					try refuse("The compiler can't keep a text that holds half of a character")
+				}
+				Data.Text { text }
+			}
+			Datum.Record as { id, shape } => {
+				use kind = types.kind(shape)
+				when kind is {
+					TypeKind.Record => try self.fields(heap, types, id, shape, depth)
+					TypeKind.Tagged as { tag } => {
+						if heap.values(id).length == 0 {
+							return Data.Member { tag, data = none }
+						}
+						let data = try self.read(heap, types, heap.value(id, 0), depth - 1)
+						Data.Member { tag, data }
+					}
+					TypeKind.Bytes => Data.Bytes { bytes = try bytesOf(heap, id) }
+					TypeKind.Set => Data.Set { items = try self.items(heap, types, id, depth) }
+					TypeKind.Map => Data.Map { items = try self.items(heap, types, id, depth) }
+					else => Data.Items { items = try self.items(heap, types, id, depth) }
+				}
+			}
+			else => try refuse(notData)
+		}
+	}
+
+	function items = (
+		self
+		heap: Heap
+		types: Types
+		id: Integer
+		depth: Integer
+	): Array<Data> throws Failure.Refused mutates self => {
+		mutable items: Array<Data> = []
+		for index in 0..heap.values(id).length {
+			let item = heap.value(id, index)
+			if item is not Datum.Free {
+				items.push(try self.read(heap, types, item, depth - 1))
+			}
+		}
+		items
+	}
+
+	function fields = (
+		self
+		heap: Heap
+		types: Types
+		id: Integer
+		shape: TypeId
+		depth: Integer
+	): Data throws Failure.Refused mutates self => {
+		mutable fields: Array<DataField> = []
+		for field, index in types.fields(shape) {
+			if self.keepsDefaults or not heap.isDefault(id, index) {
+				let data = try self.read(heap, types, heap.value(id, index), depth - 1)
+				fields.push({ name = field.name, data })
+			}
+		}
+		Data.Fields { fields }
+	}
+}
+
+function bytesOf = (heap: Heap, id: Integer): Bytes throws Failure.Refused => {
+	mutable bytes: Array<Byte> = []
+	for item in heap.values(id) {
+		if item is not Datum.Integer or not 0 <= item.value <= 255 {
+			try refuse(notData)
+		}
+		bytes.push(item.value)
+	}
+	Bytes.from(bytes)
 }

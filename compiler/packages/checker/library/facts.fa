@@ -1108,7 +1108,9 @@ export namespace = {
 			if self.reached and not other.reached {
 				return
 			}
-			let joined = if self.reached == other.reached { joinPaths(self, other) } else { copy other }
+			let joined = if self.reached == other.reached { joinPaths(self, other) } else {
+				copy other
+			}
 			self .= {
 				references = joined.references
 				next = joined.next
@@ -1394,7 +1396,10 @@ export namespace = {
 				start.setFresh(local, false)
 			}
 			let places = start.namedPlaces()
-			let rewritten = self.rewritten.values().toArray().sort((first, second) => first - second)
+			let rewritten = self.rewritten
+				.values()
+				.toArray()
+				.sort((first, second) => first - second)
 			mutable kept: Map<Pair, BigInt> = []
 			for place in rewritten {
 				if start.place(place) is not none {

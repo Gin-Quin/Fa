@@ -1,0 +1,836 @@
+-- The state of the body being checked: its locals, its scopes, the facts at the point
+-- reached, what its `return` expects and the loops around the code.
+use { Write } = root.access.captures
+use { AccessState } = root.access.core
+use {
+	Code
+	ExpressionId
+	FieldPath
+	LocalId
+	ModuleId
+	ObjectId
+	Types
+	ValueType
+} = root.checked.core
+use { Contract } = root.contracts.core
+use { Condition, Facts, LoopFacts, Origin, Side } = root.facts
+use { Observation } = root.fieldFacts
+use { LocalFunction } = root.functions.local
+use { Slot } = root.generics.callables.core
+use { Interval } = root.intervals
+use { Iteration, placeRoot } = root.iteration
+use { List } = root.listItems
+use { LiteralParts } = root.literalParts
+use { LiteralTest } = root.membership
+use { Discriminant } = root.objectUnions
+use { Derivation } = root.observers.derived
+use { Change } = root.references.core
+use { MapTest } = root.tables
+use { Value, Wants, Way } = root.values
+use { Checker } = root.check
+use { small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { Ways } = scopes
+
+type LexicalScope = {
+	providers: Array<Provider> = []
+	locals: Array<LocalId> = []
+	-- Type declarations and file aliases occupy a name without owning a local.
+	declarations: Array<String> = []
+	-- What the `watch` blocks that live as long as the scope can change at each wait.
+	watched: Array<Write> = []
+}
+
+type Provider = { valueType: ValueType, local: LocalId }
+
+export namespace = {
+	type LocalKind = Union {
+		Parameter
+		Let
+		Binding
+		Mutable
+		-- A `mutable` value that observers follow.
+		State
+		-- Computed again after a change of what it reads.
+		Derived
+		-- A derived value that the code can change: a mutable property.
+		Property
+		-- The binding needs either access from the declaring file or a mutation effect.
+		ReadOnlyModule = { name: Name }
+
+		function isMutable = (self): Boolean => self is Self.Mutable | Self.State | Self.Property
+
+		-- Whether something else computes the value.
+		function isDerived = (self): Boolean => self is Self.Derived | Self.Property
+
+		function isReactive = (self): Boolean => self is Self.State | Self.Derived | Self.Property
+	}
+
+	type LocalState = {
+		name: String
+		-- A spread parameter can introduce a field name absent from this source.
+		isUnwritten: Boolean = false
+		nameSpan: SourceSpan
+		kind: LocalKind
+		-- `none` when the value has an error: its uses then report nothing more.
+		valueType: ValueType?
+		-- Only immutable bindings initialized with a floating-point literal.
+		literalFloat: Float? = none
+		-- Exact contents of a string initialized from a literal or its immutable alias.
+		literalString: String? = none
+		isRead: Boolean = false
+		itemOf: LocalId? = none
+		-- The immutable owner captured when reading a literal field.
+		discriminant: Discriminant? = none
+		-- A value of the outermost scope of the top level is a module value, which is never
+		-- reported as unused.
+		isModuleValue: Boolean = false
+		-- An anonymous declaration kept by a `provide` statement.
+		isProvider: Boolean = false
+		-- A temporary that holds a value of the program, which does not see its changes.
+		isReading: Boolean = false
+		captureFrom: LocalId? = none
+		-- The capture holds the value that its source had when the function was made.
+		isSnapshot: Boolean = false
+		-- It is the snapshot of a function, or the capture of one.
+		holdsSnapshot: Boolean = false
+		-- The capture names a place that the caller of an enclosing function gave.
+		isGiven: Boolean = false
+		-- Observers inside a function read this place, whose value has no places.
+		isFollowed: Boolean = false
+		-- A local function used only as a callee can read its captures at each call.
+		directFunction: Boolean = false
+		localFunction: LocalFunction? = none
+		-- A component declares it, so it lasts as long as each element that names it.
+		inComponent: Boolean = false
+		-- The number of an instance on a display. Code can outlast the one around it, so each
+		-- function has its own copy.
+		isInstance: Boolean = false
+		-- It names a place, which ends with its owner.
+		isBorrowed: Boolean = false
+		-- The field of a worker that gave the value: see `workerField`.
+		fromField: UInt64? = none
+
+		-- Only a name written on a formal parameter can label an argument.
+		function parameterName = (self): String => if self.isUnwritten { "" } else { self.name }
+	}
+
+	-- What a `return` of the body expects.
+	type ReturnRule = Union {
+		-- The top level, which has no `return`.
+		TopLevel
+		-- A module initializer can refer to other declarations in any order.
+		Initializer
+		-- A field default has no enclosing function.
+		FieldDefault
+		-- An exact generic argument, including all its fields and elements.
+		Constant
+		-- A function with a written result type or a predicate with its fixed Boolean result.
+		Written = { valueType: ValueType }
+		-- A function whose result type is not written: `return` has no value.
+		NotWritten
+		-- A `watch` or a `mount` block, which gives its cleanup function or `none`: `return` has
+		-- no value.
+		Watch
+		-- The expression of a `derived` value has no enclosing function.
+		Derived
+		-- The expression of a property has none either.
+		Property
+		-- The statements of a component, which declare an instance.
+		Component
+
+		-- The body runs again after a change of what it reads.
+		function observes = (self): Boolean => self is Self.Watch | Self.Derived | Self.Property
+	}
+
+	-- What a `break` of the innermost loop does with a value.
+	type BreakValue = Union {
+		-- A `for` or a `while`, which may run zero times, has no value.
+		Refused
+		-- The `for` of a list literal can't be left before its end.
+		Unavailable
+		-- An `@for` runs nothing: only its body is there.
+		Unrolled
+		-- The other rounds of a `for parallel` run at the same time.
+		Parallel
+		-- A `loop` used as a statement drops it.
+		Dropped
+		-- A `loop` used as a value gives it, where `Wants` says.
+		Given = { wants: Wants }
+	}
+
+	-- The ways out of the innermost loop body: its facts, and the join of the values of its
+	-- `break`s so far.
+	type Jumps = {
+		breaks: Facts? = none
+		continues: Facts? = none
+		breakValue: BreakValue
+		value: Way? = none
+		-- The final rehearsal already established the result of the loop.
+		destination: ValueType? = none
+	}
+
+	-- Both walks repeat code. Only a loop will be checked again at the same depth and
+	-- with the same caller.
+	type Rehearsal = Enum { repetition, default }
+
+	-- A place of the code: its node or its start, and the turns of the `@for` around it.
+	type Site = { turns: UInt64, position: UInt32 }
+
+	type CallbackSite = { name: Name, site: Site }
+
+	-- All the loops in one outermost loop share a pass. A function called for its
+	-- inferred result has its own passes.
+	type LoopPass = {
+		-- Indexed by the loop body.
+		found: Map<Site, LoopFacts> = []
+		-- Record alternatives need a tag only if another break introduces a second shape.
+		results: Map<Site, ValueType> = []
+		-- The specialization table of each generic callback that a pass met.
+		callbacks: Map<CallbackSite, ObjectId> = []
+		-- What the `watch` blocks whose subscription can outlive a round change at each wait.
+		watched: Array<Write> = []
+		-- Whether the pass changed what the next one reads: loop facts changed or a result was
+		-- inferred.
+		changed: Boolean = false
+		rehearsing: Rehearsal? = none
+
+		-- Whether an outermost loop is being walked: it has its facts from its start.
+		function isWalking = (self): Boolean => self.found.size > 0
+
+		-- Whether a later pass checks the same code again.
+		function isRehearsal = (self): Boolean => self.rehearsing == Rehearsal.repetition
+	}
+
+	-- How an integer operation is computed in the current expression.
+	type OffsetRule = Enum {
+		-- Code: the operation runs, with a check when the facts cannot exclude an overflow.
+		checked
+		-- A clause, which is never run: an offset is a number, exact even outside its type.
+		exact
+		-- A predicate: the operation runs and its callers read the condition as written, so the
+		-- facts must exclude an overflow.
+		mustFit
+	}
+
+	-- What the task of a started call does later, and its caller does not.
+	type Started = {
+		-- The written call. Its arguments are inside, so none has the same span.
+		span: SourceSpan
+		errors: ValueType
+		-- The places that the task changes.
+		writes: Array<{ local: LocalId, path: FieldPath }> = []
+		-- The call never completes.
+		isEndless: Boolean = false
+		-- A worker runs the call.
+		isAction: Boolean = false
+	}
+
+	-- What covers a failing call or a `throw`.
+	type Cover = Union {
+		-- The errors covered so far leave the body.
+		Try = { errors: ValueType }
+		-- The handler receives these errors and the facts at the points of failure.
+		Catch = { errors: ValueType, failures: Facts? }
+	}
+
+	-- A local that a declaration gives, or the one of the same name that its scope already has.
+	type Declared = { local: LocalId, isDuplicate: Boolean }
+
+	-- A write to a part of a local, for the operands that follow it.
+	type LoggedWrite = { local: LocalId, path: FieldPath, change: Change }
+
+	-- The body reads a shared value through one local for the duration of a call.
+	type ModuleLocal = { local: LocalId, module: ModuleId }
+
+	-- How many parameters a nested body has, and its own guarantees.
+	type LambdaContract = { parameterCount: Integer, contract: Contract }
+
+	type PayloadKey = { origin: Origin, range: Interval }
+
+	type Body = {
+		-- A component receives the function: it names the places of the component around it, and
+		-- copies the other values.
+		isLent: Boolean = false
+		-- An async context: the code can use `await`.
+		isAsync: Boolean = false
+		-- The code uses it.
+		waits: Boolean = false
+		-- The code is a round of a `for parallel`.
+		inRounds: Boolean = false
+		-- An `@if` or an `@for` of the body left code out.
+		dropsCode: Boolean = false
+		-- The open scopes of an `@for` of a file: what they declare belongs to the file.
+		unrolled: Integer = 0
+		-- The call that `start` gives to a task.
+		started: Started? = none
+		access: AccessState = {}
+		locals: Array<LocalState> = []
+		modules: Array<ModuleLocal> = []
+		-- The body around this one, while the code of a function inside it is checked: a single
+		-- one, which `pop` takes and `push` gives back.
+		around: Array<Body> = []
+		-- The hidden locals that hold the instances of local functions.
+		instances: Map<Slot, LocalId> = []
+		scopes: Array<LexicalScope> = [{}]
+		-- Number of defaults expanded inside one omitted field, including nested literals.
+		expandedDefaults: Integer = 0
+		-- While checking a parameter default, its own parameter and those after it.
+		pendingParameters: Array<NodeId> = []
+		-- A pattern default can read only parameters bound before it.
+		hiddenParameters: { start: Integer, end: Integer } = { start = 0, end = 0 }
+		-- What is known of the integer and Boolean locals at the point reached.
+		facts: Facts
+		observations: Array<Observation> = []
+		-- A non-escaping local function reads these captures at each call. Whether its observers
+		-- follow the place of each one.
+		borrowedCaptures: Map<LocalId, Map<LocalId, Boolean>> = []
+		-- The closures that each use builds again: of the local functions, and of the lent
+		-- arguments.
+		closures: Map<LocalId, ExpressionId> = []
+		-- The local functions that a task runs, with the variables that they capture.
+		startedFunctions: Array<{ local: LocalId, span: SourceSpan }> = []
+		-- What each `derived` value of the body reads.
+		derived: Map<LocalId, Derivation> = []
+		-- The functions that write the mutable properties.
+		setters: Map<LocalId, LocalId> = []
+		-- The mutable properties that the code in progress has changed.
+		changedProperties: Array<LocalId> = []
+		-- The code in progress took a task out of its place, and this task can display components.
+		endsTask: Boolean = false
+		-- The fields of workers that the code changes.
+		renewed: Set<UInt64> = []
+		-- The one whose place receives its value.
+		setProperty: LocalId? = none
+		-- The functions captured by each local function.
+		capturedFunctions: Map<LocalId, Array<LocalId>> = []
+		literalParts: LiteralParts = {}
+		-- Tests follow the observed value through the temporary of a match.
+		literalTests: Array<LiteralTest> = []
+		mapTests: Array<MapTest> = []
+		integerPayloads: Map<PayloadKey, Side> = []
+		offsets: OffsetRule = OffsetRule.checked
+		returnRule: ReturnRule
+		-- The jumps of the innermost loop body.
+		jumps: Jumps? = none
+		-- What the list literal being checked knows of its items.
+		list: List? = none
+		-- Array places whose structure must stay fixed until their loops end.
+		iterations: Array<Iteration> = []
+		-- Writes while evaluating a destination, its indices and the following operands.
+		selections: Array<LoggedWrite>? = none
+		-- What the call being checked changes, while the program has subscriptions.
+		called: Array<Write>? = none
+		-- The final field being assigned. Earlier steps through the place are reads.
+		assignedField: SourceSpan? = none
+		-- The first `return` without a value, for a function whose result is inferred.
+		bareReturn: SourceSpan? = none
+		-- The errors that may leave the body: those written after `throws`, `Never` for a block
+		-- without `throws`, and any for the top level and a function whose errors are inferred.
+		declaredErrors: ValueType? = none
+		-- The errors that leave the body so far.
+		errors: ValueType = ValueType.Never
+		-- A `return` gave a task that other code may have cancelled.
+		returnsReceived: Boolean = false
+		-- The values of blocks and of `break`s whose tasks were fresh there.
+		freshValues: Set<SourceSpan> = []
+		-- What covers a failure at the point reached.
+		cover: Cover? = none
+		-- A nested body proves its own guarantees, including those from an expected type.
+		lambda: LambdaContract? = none
+
+		function new = (returnRule: ReturnRule): Self => Self { facts = Facts.new(), returnRule }
+
+		-- Whether `start` gives the call written here to a task.
+		function isStarting = (self, call: SourceSpan): Boolean => {
+			use started = self.started
+			started is not none and started.span == call
+		}
+
+		-- Nothing after a call of type `Never` runs, except in the caller of a task.
+		function stopsAt = (
+			self
+			result: ValueType
+			call: SourceSpan
+		) mutates self.started, self.facts => {
+			if result is not ValueType.Never {
+				return
+			}
+			if self.started is not none and self.started.span == call {
+				self.started.isEndless = true
+			} else {
+				self.facts.neverReached()
+			}
+		}
+
+		-- How many bodies are around this one.
+		function depth = (self): Integer => {
+			use outer = self.around.get(0)
+			if outer is none { 0 } else { outer.depth() + 1 }
+		}
+
+		-- A default sees none of the surrounding names. Its locals belong to this body,
+		-- but their unused warnings were already checked at the field.
+		function expandingDefault = <Result>(
+			self
+			check: (body: Body) => Result mutates body
+		): Result mutates self => {
+			let scopes = copy self.scopes
+			self.scopes = [{}]
+			let start = self.locals.length
+			let outermost = self.expandedDefaults == 0
+			self.expandedDefaults += 1
+			let result = check(self)
+			if outermost {
+				self.expandedDefaults = 0
+			}
+			self.scopes = scopes
+			for local, position in self.locals {
+				if position >= start {
+					local.isRead = true
+				}
+			}
+			result
+		}
+
+		-- The outer names are behind the parameters, including for shadowing.
+		function enclose = (self) mutates self.scopes => {
+			let last = self.scopes.pop()
+			if last is not none {
+				self.scopes.insert(0, last)
+			}
+		}
+
+		function addProvider = (
+			self
+			valueType: ValueType
+			local: LocalId
+		) mutates self.locals, self.scopes => {
+			self.local(local).isProvider = true
+			self.innermost().providers.push({ valueType, local })
+		}
+
+		-- The innermost first.
+		function providers = (self): Array<Provider> => {
+			mutable providers: Array<Provider> = []
+			for scope in self.scopes.reverse() {
+				for provider in scope.providers.reverse() {
+					providers.push(provider)
+				}
+			}
+			providers
+		}
+
+		function openScope = (self) mutates self.scopes => self.scopes.push({})
+
+		function closeScope = (self) mutates self.scopes => {
+			self.scopes.pop()
+		}
+
+		function innermost = (self): LexicalScope in self.scopes => {
+			assert self.scopes.length > 0
+			self.scopes[self.scopes.length - 1]
+		}
+
+		-- The writes of a `watch` block that ends with the innermost scope, or with the body when
+		-- other code can hold its subscription.
+		function watchWrites = (
+			self
+			writes: Array<Write>
+			isHeld: Boolean
+		) mutates self.scopes => {
+			assert self.scopes.length > 0
+			let position = if isHeld { 0 } else { self.scopes.length - 1 }
+			Write.includeRepeated(self.scopes[position].watched, writes)
+		}
+
+		function watched = (self): Array<Write> => {
+			mutable watched: Array<Write> = []
+			for scope in self.scopes {
+				for write in scope.watched {
+					watched.push(copy write)
+				}
+			}
+			watched
+		}
+
+		-- The scope of the values that every function of the program can read.
+		function isTopLevel = (self): Boolean =>
+			self.returnRule is ReturnRule.TopLevel and self.scopes.length == 1
+
+		-- Whether what this scope declares lasts as long as the program.
+		function lasts = (self): Boolean =>
+			self.returnRule is ReturnRule.TopLevel | ReturnRule.Initializer
+				and self.scopes.length == 1 + self.unrolled
+
+		-- Whether this is the body of a declaration that other code calls, and not a closure.
+		function isDeclaredFunction = (self): Boolean =>
+			self.lambda is none and self.returnRule is ReturnRule.Written | ReturnRule.NotWritten
+
+		-- Declares a local in the innermost scope, or gives the local of the same name that this
+		-- scope already has: unnamed locals never clash. An integer or a `Boolean` parameter holds
+		-- any value of its type.
+		function declare = (
+			self
+			name: String
+			nameSpan: SourceSpan
+			kind: LocalKind
+			valueType: ValueType?
+		): Declared mutates self.locals, self.scopes, self.facts => {
+			if name != "" {
+				let existing = self.inInnermostScope(name)
+				if existing is not none {
+					return { local = existing, isDuplicate = true }
+				}
+				let imported = if self.isTopLevel() { self.importedSlot(nameSpan) } else { none }
+				if imported is not none {
+					use slot = self.local(imported)
+					slot.name = name
+					slot.kind = kind
+					slot.valueType = valueType
+					slot.isModuleValue = true
+					if not self.innermost().locals.includes(imported) {
+						self.innermost().locals.push(imported)
+					}
+					return { local = imported, isDuplicate = false }
+				}
+			}
+			let local = small(self.locals.length)
+			let isModuleValue = self.isTopLevel()
+			let inComponent = self.declaresForComponent()
+			self.locals.push({
+				name
+				nameSpan
+				kind
+				valueType
+				directFunction = kind is LocalKind.Parameter and valueType is ValueType.Function
+				isModuleValue
+				inComponent
+			})
+			if self.scopes.length > 0 {
+				self.innermost().locals.push(local)
+			}
+			if kind is LocalKind.Parameter and valueType is not none {
+				let range = Interval.tracked(valueType)
+				if range is not none {
+					let isUnion = valueType is ValueType.Union
+					self.facts.declare(local, range, Side.within(range), isUnion)
+				}
+			}
+			{ local, isDuplicate = false }
+		}
+
+		-- Looking up a module alias can import its owner before the
+		-- owner's declaration. Give that slot its source name here.
+		function importedSlot = (self, nameSpan: SourceSpan): LocalId? => {
+			for slot in self.modules {
+				use local = self.local(slot.local)
+				if local.name == "" and local.nameSpan == nameSpan {
+					return slot.local
+				}
+			}
+			none
+		}
+
+		-- An immutable local that no name in the source can reach.
+		function temporary = (
+			self
+			span: SourceSpan
+			valueType: ValueType
+		): LocalId mutates self.locals, self.scopes, self.facts => {
+			let { local } = self.declare("", span, LocalKind.Let, valueType)
+			self.markRead(local)
+			local
+		}
+
+		-- The collection of a search, which reads it where it is.
+		function searched = (
+			self
+			code: Code
+			collection: Value
+		): LocalId mutates self.locals, self.scopes, self.facts => {
+			let local = self.temporary(collection.span(), collection.valueType())
+			self.local(local).isReading = placeRoot(code, collection.expression) is not none
+			local
+		}
+
+		-- Declares the parameters of a function that the compiler writes.
+		function receive = (
+			self
+			parameters: Array<ValueType>
+			span: SourceSpan
+		) mutates self.locals, self.scopes, self.facts => {
+			for parameter in parameters {
+				let { local } = self.declare("", span, LocalKind.Parameter, parameter)
+				self.markRead(local)
+			}
+		}
+
+		-- A local with the name of a function, which still designates the function itself.
+		function hidden = (
+			self
+			name: String
+			span: SourceSpan
+			valueType: ValueType
+		): LocalId mutates self.locals, self.scopes, self.facts => {
+			let local = self.temporary(span, valueType)
+			self.local(local).name = name
+			self.innermost().locals.pop()
+			local
+		}
+
+		-- Goes on with the facts of one outcome of `condition`, and adds those of the other one to
+		-- the ways that leave a construct.
+		function split = (
+			self
+			condition: Condition
+			goesOnWhen: Boolean
+			leaving: Ways
+		) mutates self.facts, leaving => {
+			let { whenTrue, whenFalse } = self.facts.outcomes(condition)
+			if goesOnWhen {
+				self.facts = whenTrue
+				leaving.add(whenFalse)
+			} else {
+				self.facts = whenFalse
+				leaving.add(whenTrue)
+			}
+		}
+
+		-- An operand skipped by short-circuit evaluation cannot change
+		-- what an existing value holds. Its payload can first have been
+		-- observed in the skipped part of the expression.
+		function rejoinTests = (self, ways: Ways) mutates self.facts, ways => {
+			use skipped = ways.facts
+			if skipped is none {
+				return
+			}
+			for field in self.observations {
+				field.include(self.facts, skipped)
+			}
+			for { local } in self.modules {
+				skipped.includeModule(local, self.facts)
+			}
+			for (key, payload) in self.integerPayloads {
+				skipped.includePayload(key.origin, payload)
+			}
+			for test in self.mapTests {
+				if test.guard is not none {
+					skipped.includePayload(test.source, test.guard)
+				}
+			}
+			for test in self.literalTests {
+				skipped.includePayload(test.source, test.position)
+			}
+			self.facts.join(skipped)
+		}
+
+		-- The code after a construct: the facts of the point reached joined with the other ways out.
+		function rejoin = (self, ways: Ways) mutates self.facts => {
+			if ways.facts is not none {
+				self.facts.join(ways.facts)
+			}
+		}
+
+		-- Only an invalid reference can give its name to a new declaration.
+		function retireReference = (self, local: LocalId) mutates self.scopes, self.locals => {
+			if self.scopes.length > 0 {
+				self.innermost().locals.deleteWhere((id) => id == local)
+			}
+			self.markRead(local)
+			-- A previously declared local function can still name the old binding.
+		}
+
+		function inInnermostScope = (self, name: String): LocalId? =>
+			if self.scopes.length == 0 { none } else { self.find(self.innermost(), name) }
+
+		function hideOuter = (self, names: Array<String>) mutates self.scopes => {
+			if self.scopes.length > 0 {
+				for name in names {
+					self.innermost().declarations.push(name)
+				}
+			}
+		}
+
+		-- Whether the compiler runs this code.
+		function isConstant = (self): Boolean =>
+			self.returnRule is ReturnRule.Constant
+				or self.around.some((outer) => outer.isConstant())
+
+		-- The innermost local of this name, up to the nearest lexical declaration.
+		function lookup = (self, name: String): LocalId? => {
+			mutable position = self.scopes.length - 1
+			while 0 <= position < self.scopes.length {
+				use scope = self.scopes[position]
+				let local = self.find(scope, name)
+				if local is not none
+					and not (self.hiddenParameters.start <= local < self.hiddenParameters.end) {
+					return local
+				}
+				if scope.declarations.includes(name) {
+					return none
+				}
+				position -= 1
+			}
+			none
+		}
+
+		function find = (self, scope: LexicalScope, name: String): LocalId? => {
+			mutable position = scope.locals.length - 1
+			while 0 <= position < scope.locals.length {
+				let local = scope.locals[position]
+				if self.local(local).name == name {
+					return local
+				}
+				position -= 1
+			}
+			none
+		}
+
+		function local = (self, id: LocalId): LocalState in self.locals => {
+			assert id < self.locals.length
+			self.locals[id]
+		}
+
+		-- Whether the elements that name this local name its place.
+		function isLasting = (self, local: LocalId): Boolean => {
+			use state = self.local(local)
+			state.inComponent and state.itemOf is none and not self.facts.references.contains(local)
+		}
+
+		-- Whether the tasks and the event handlers of a component take turns to change this place.
+		function isSharedPlace = (self, local: LocalId): Boolean => {
+			use state = self.local(local)
+			state.inComponent and state.kind.isMutable()
+		}
+
+		-- The code of a function that its uses build again.
+		function closure = (self, local: LocalId): ExpressionId? =>
+			if self.local(local).directFunction { self.closures.get(local) } else { none }
+
+		-- The function reads this place at each call, and its observers can follow it.
+		function borrowCapture = (
+			self
+			function_: LocalId
+			source: LocalId
+			isFollowed: Boolean
+		) mutates self.borrowedCaptures => {
+			use borrowed = self.borrowedCaptures.getOrInsert(function_, [])
+			borrowed[source] = isFollowed or (borrowed.get(source) ?? false)
+		}
+
+		-- The function calls these places at each call, even when it has none.
+		function borrowsCaptures = (self, function_: LocalId) mutates self.borrowedCaptures => {
+			self.borrowedCaptures.getOrInsert(function_, [])
+		}
+
+		-- The function reads this place, or what a function in this place reads at each call.
+		function borrowNested = (
+			self
+			function_: LocalId
+			source: LocalId
+		) mutates self.borrowedCaptures => {
+			if self.local(source).directFunction {
+				let nested = copy self.borrowedCaptures.get(source)
+				if nested is not none {
+					for (place, isFollowed) in nested {
+						self.borrowCapture(function_, place, isFollowed)
+					}
+				}
+			}
+			self.borrowCapture(function_, source, false)
+		}
+
+		-- A function used as a value has an immutable environment, which can
+		-- outlive the call.
+		function storeFunction = (
+			self
+			local: LocalId
+		) mutates self.locals, self.capturedFunctions => {
+			self.local(local).directFunction = false
+			self.storeCaptures(local)
+		}
+
+		-- A stored function also stores the parameters it calls, including
+		-- through other local functions. These are rebuilt in its environment.
+		function storeCapture = (
+			self
+			local: LocalId
+		) mutates self.locals, self.capturedFunctions => {
+			use state = self.local(local)
+			state.directFunction = state.directFunction and state.localFunction is not none
+			self.storeCaptures(local)
+		}
+
+		function storeCaptures = (
+			self
+			function_: LocalId
+		) mutates self.locals, self.capturedFunctions => {
+			let captured = self.capturedFunctions.take(function_)
+			if captured is not none {
+				for local in captured {
+					self.storeCapture(local)
+				}
+			}
+		}
+
+		function isParameter = (self, local: LocalId): Boolean => local < self.access.parameters
+
+		-- Whether this is a parameter of this body or of an enclosing one.
+		function isGiven = (self, local: LocalId): Boolean =>
+			self.isParameter(local) or self.local(local).isGiven
+
+		function isModule = (self, local: LocalId): Boolean =>
+			self.modules.some((slot) => slot.local == local)
+
+		-- Whether this is the top of a component, whose declarations last as long as its elements.
+		function declaresForComponent = (self): Boolean =>
+			self.returnRule is ReturnRule.Component and self.scopes.length == 1
+
+		-- Whether the value of this local ends with it. The others name a place of another owner: a
+		-- module value, a capture, an item, a reference, or an argument that is not taken.
+		function owns = (self, local: LocalId): Boolean => {
+			use state = self.local(local)
+			let isLent = self.isParameter(local) and not self.access.interface.takes(local)
+			not isLent
+				and state.captureFrom is none
+				and state.itemOf is none
+				and not state.isBorrowed
+				and not state.isReading
+				and not self.isModule(local)
+		}
+
+		function markRead = (self, local: LocalId) mutates self.locals => {
+			self.local(local).isRead = true
+		}
+
+		-- The locals never read, that their name does not mark as unused on purpose.
+		function unused = (self): Array<LocalId> => {
+			mutable unused: Array<LocalId> = []
+			for local, position in self.locals {
+				if not local.isRead
+					and local.captureFrom is none
+					and not local.isModuleValue
+					and not local.name.startsWith("_") {
+					unused.push(small(position))
+				}
+			}
+			unused
+		}
+	}
+
+	-- The ways that leave a construct: the join of their facts so far.
+	type Ways = {
+		facts: Facts? = none
+
+		-- Adds the facts of one more way.
+		function add = (self, facts: Facts) mutates self => {
+			if self.facts is none {
+				self.facts = copy facts
+			} else {
+				self.facts.join(facts)
+			}
+		}
+	}
+}

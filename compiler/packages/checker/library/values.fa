@@ -1,0 +1,715 @@
+-- What checking an expression gives: its value, with its interval, its condition and its
+-- effects, a block as a value, one way to a joined value, and what the place of an expression
+-- wants of it.
+use {
+	Block
+	BlockId
+	Category
+	Code
+	Expression
+	ExpressionId
+	ExpressionKind
+	FloatFunction
+	IntegerBase
+	LocalId
+	ObjectPart
+	Statement
+	Types
+	UnionId
+	ValueType
+} = root.checked.core
+use { Condition, Facts, Origin, Side } = root.facts
+use { Checker } = root.check
+use expressions = root.expressions
+use { Interval } = root.intervals
+use { Discriminant } = root.objectUnions
+use ranges = root.ranges
+use { ManySide } = root.relations.links
+use { Body } = root.scopes
+use strings = root.strings
+use { Value, known } = values
+use { SourceSpan } = deps.parser.source
+use { at } = deps.foundation
+
+export namespace = {
+	-- What running some code may do: have an effect, reach a `break` of the innermost loop
+	-- around it, and complete.
+	type Effects = {
+		hasEffect: Boolean = false
+		breaks: Boolean = false
+		completes: Boolean = true
+
+		function nothing = (): Self => Self {}
+
+		-- Code that has an effect, may reach a `break`, and may complete.
+		function effect = (breaks: Boolean, completes: Boolean): Self => Self {
+			hasEffect = true
+			breaks
+			completes
+		}
+
+		-- A branch completes if either way completes, and likewise for a `break`.
+		function either = (self, other: Self): Self =>
+			Self.effect(self.breaks or other.breaks, self.completes or other.completes)
+
+		-- A path that can be skipped entirely.
+		function optional = (self): Self => Self { ...self, completes = true }
+
+		-- The effects of two pieces of code run one after the other.
+		function followedBy = (self, next: Self): Self => Self {
+			hasEffect = self.hasEffect or next.hasEffect
+			breaks = self.breaks or next.breaks
+			completes = self.completes and next.completes
+		}
+	}
+
+	-- What a call gives the facts in addition to its type.
+	type CallFact = Union {
+		Result = { side: Side? }
+		Predicate = { condition: Condition }
+	}
+
+	-- What was known of a scalar field or of the size of a collection in a record.
+	type KnownField = {
+		fields: Array<String>
+		valueType: ValueType
+		side: Side
+	}
+
+	-- A checked expression, with its effects and what the facts need of it.
+	type Value = {
+		expression: ExpressionId
+		type: ValueType
+		written: SourceSpan
+		-- What was known of the scalar fields and sizes of a record when it was converted.
+		converted: Array<KnownField> = []
+		-- The owner and the type of the place from which a conversion built this value.
+		stored: { local: LocalId, valueType: ValueType }? = none
+		-- Only an unsuffixed literal can adapt to BigInt. A constant such as
+		-- `Int64.maxValue` retains its type even when its value is known.
+		isIntegerLiteral: Boolean = false
+		-- When a read leaves a smaller union, tests still address the original positions.
+		narrowedFrom: { union: UnionId, side: Side }? = none
+		-- The immutable owner captured when reading a literal field.
+		discriminant: Discriminant? = none
+		-- An integer payload is separate from the position of its alternative.
+		integerPayload: Side? = none
+		-- The interval of an integer, Boolean, collection length or union position. `none` means
+		-- the range of its type.
+		interval: Interval? = none
+		-- The immutable value and exact offset, when known.
+		origin: Origin? = none
+		-- For a predicate call, comparison, `not`, `and` or `or`, what it says when it is true.
+		meaning: Condition? = none
+		-- The side of a relation that this set of links stands for.
+		links: ManySide? = none
+		effects: Effects = {}
+
+		function new = (
+			code: Code
+			kind: ExpressionKind
+			valueType: ValueType
+			span: SourceSpan
+			interval: Interval? = none
+			effects: Effects = {}
+		): Self mutates code => Self {
+			expression = code.add(kind, valueType, span)
+			type = valueType
+			written = span
+			interval
+			effects
+		}
+
+		function integerLiteral = (
+			code: Code
+			value: BigInt
+			valueType: ValueType
+			span: SourceSpan
+		): Self mutates code => {
+			mutable literal = Self.integer(code, value, valueType, span)
+			literal.isIntegerLiteral = true
+			literal
+		}
+
+		function integer = (
+			code: Code
+			value: BigInt
+			valueType: ValueType
+			span: SourceSpan
+		): Self mutates code =>
+			Self.new(code, ExpressionKind.Integer { value }, valueType, span, Interval.exact(value))
+
+		function boolean = (code: Code, value: Boolean, span: SourceSpan): Self mutates code => {
+			let interval = Interval.exact(if value { 1 } else { 0 })
+			Self.new(code, ExpressionKind.Boolean { value }, ValueType.Boolean, span, interval)
+		}
+
+		-- A float constant of the float type `float`, which holds the value exactly.
+		function float = (
+			code: Code
+			value: Float
+			float: ValueType
+			span: SourceSpan
+		): Self mutates code => Self.new(code, ExpressionKind.Float { value }, float, span)
+
+		function kind = (self, code: Code): ExpressionKind in code.expressions =>
+			code.expression(self.expression).kind
+
+		-- A literal, including a minus parsed as a unary operation.
+		function literalFloat = (self, code: Code): Float? => when self.kind(code) is {
+			ExpressionKind.Float as { value } => value
+			ExpressionKind.Negate as { operand } => {
+				use kind = code.expression(operand).kind
+				if kind is ExpressionKind.Float { -kind.value } else { none }
+			}
+			else => none
+		}
+
+		-- A literal or its immutable copy. Infinity and NaN are named constants.
+		function knownFloat = (self, code: Code, body: Body): Float? => {
+			use kind = self.kind(code)
+			if kind is ExpressionKind.Local {
+				return body.local(kind.local).literalFloat
+			}
+			let value = self.literalFloat(code)
+			if value is not none and value.isFinite() { value } else { none }
+		}
+
+		function floatMethod = (
+			self
+			code: Code
+			operation: FloatFunction
+			span: SourceSpan
+		) mutates self, code => {
+			let result = when operation is {
+				FloatFunction.isNan | FloatFunction.isFinite => ValueType.Boolean
+				else => self.type
+			}
+			self.wrap(
+				code
+				ExpressionKind.FloatFunction { operation, operand = self.expression }
+				result
+				span
+			)
+		}
+
+		-- Explicit conversion to the float type `float`, also used for both operands of integer
+		-- division.
+		function intoFloat = (self, code: Code, float: ValueType) mutates self, code => {
+			if self.type != float {
+				self.wrap(
+					code
+					ExpressionKind.ToFloat { operand = self.expression }
+					float
+					self.written
+				)
+			}
+		}
+
+		-- Makes it the value of an expression that holds its own. Only the effects remain.
+		function wrap = (
+			self
+			code: Code
+			kind: ExpressionKind
+			valueType: ValueType
+			span: SourceSpan
+		) mutates self, code => {
+			let effects = self.effects
+			self.forget()
+			self.expression = code.add(kind, valueType, span)
+			self.type = valueType
+			self.written = span
+			self.effects = effects
+		}
+
+		-- Leaves what the facts know of the value.
+		function forget = (self) mutates self => {
+			self .= {
+				converted = []
+				stored = none
+				isIntegerLiteral = false
+				narrowedFrom = none
+				discriminant = none
+				integerPayload = none
+				interval = none
+				origin = none
+				meaning = none
+				links = none
+			}
+		}
+
+		-- The alternatives that a test of this value addresses, and its position among them.
+		function tested = (self, union: UnionId): { union: UnionId, side: Side } =>
+			self.narrowedFrom ?? { union, side = self.side() }
+
+		function holds = (self, checker: Checker, union: UnionId, item: ValueType): Condition => {
+			let condition = self.discriminant?.holds(checker, item)
+			if condition is not none {
+				return condition
+			}
+			let source = self.tested(union)
+			source.side.atPosition(expressions.position(checker, source.union, item))
+		}
+
+		-- The value as a side of a bound.
+		function side = (self): Side => Side {
+			interval = known(self.interval, self.type)
+			origin = self.origin
+		}
+
+		-- The value as a side that the facts keep in a place of type `place`: a local, a parameter,
+		-- a returned value. A condition is the side of its remembered test (design/checker.md,
+		-- section 5.9), and a union place keeps the position of the alternative.
+		function saved = (
+			self
+			checker: Checker
+			facts: Facts
+			place: ValueType
+		): Side mutates facts => {
+			if place is ValueType.Union {
+				return self.positionIn(checker, place)
+			}
+			if place is ValueType.Integer and self.type is ValueType.Union {
+				return self.numericSide(checker)
+			}
+			if place is ValueType.Float and self.type is not ValueType.Float {
+				return Side.within(Interval.exact(0))
+			}
+			if place is ValueType.String and self.type is not ValueType.String {
+				return Side.within(strings.printedLength(checker, self))
+			}
+			if ranges.isRange(checker, place) {
+				return ranges.startPresence(checker, self)
+			}
+			let meaning = self.meaning
+			if meaning is not none { facts.test(meaning) } else { self.side() }
+		}
+
+		-- What an integer of a union of integers can be.
+		function numericSide = (self, checker: Checker): Side =>
+			root.integerUnions.numericSide(checker, self)
+
+		-- A read of the whole union in a place where a test left fewer alternatives.
+		function widened = (
+			self
+			checker: Checker
+			union: UnionId
+		) mutates self, checker.state.code => {
+			let from = self.narrowedFrom
+			let side = if from is not none and from.union == union {
+				from.side
+			} else {
+				self.positionIn(checker, union)
+			}
+			let effects = self.effects
+			self.retype(checker.state.code, ValueType.Union(union))
+			self.forget()
+			self.interval = side.interval
+			self.origin = side.origin
+			self.effects = effects
+		}
+
+		-- A conversion can move every possible position by the same distance, so a test of the
+		-- original still narrows the copy. Otherwise only the interval carries over.
+		function positionIn = (self, checker: Checker, union: UnionId): Side => {
+			use types = checker.state.types
+			if self.type is ValueType.Integer {
+				let range = integerPositions(checker, union, self)
+				if range is not none {
+					return Side.within(range)
+				}
+			}
+			if self.type is not ValueType.Union {
+				return Side.within(Interval.exact(expressions.position(checker, union, self.type)))
+			}
+			let source = self.tested(self.type)
+			mutable distance: BigInt? = none
+			mutable moves = true
+			mutable hull: Interval? = none
+			for item in types.alternatives(self.type) {
+				let position = expressions.position(checker, union, item)
+				let move = position - expressions.position(checker, source.union, item)
+				if distance is none {
+					distance = move
+				} else if distance != move {
+					moves = false
+				}
+				let exact = Interval.exact(position)
+				hull = hull?.hull(exact) ?? exact
+			}
+			assert distance is not none and hull is not none
+			let moved = source.side.plus(distance)
+			let all = Interval.ofType(ValueType.Union(union))
+			if moves and all is not none and all.contains(moved.interval) {
+				moved
+			} else {
+				Side.within(hull)
+			}
+		}
+
+		-- A predicate has only the effects of its arguments. A call of a function of type `Never`
+		-- never completes.
+		function called = (self, fact: CallFact, inputs: Effects) mutates self => {
+			when fact is {
+				CallFact.Predicate as { condition } => {
+					self.effects = inputs
+					self.meaning = copy condition
+				}
+				CallFact.Result as { side } => {
+					let completes = self.type is not ValueType.Never
+					self.effects = inputs.followedBy(Effects.effect(false, completes))
+					if side is not none {
+						self.interval = side.interval
+						self.origin = side.origin
+					}
+				}
+			}
+		}
+
+		-- What a `Boolean` says when it is true: its own condition, or else that it is 1.
+		function condition = (self): Condition => {
+			use meaning = self.meaning
+			if meaning is not none { copy meaning } else { Condition.holds(self.side()) }
+		}
+
+		-- The exact value of this side, when known.
+		function constant = (self): BigInt? => {
+			let interval = self.interval
+			if interval is not none and interval.minimum == interval.maximum {
+				interval.minimum
+			} else {
+				none
+			}
+		}
+
+		function offsetBy = (self, constant: BigInt?): Origin? =>
+			if constant is none { none } else { self.origin?.plus(constant) }
+
+		-- A construction can copy ordinary items. For structures, transfer
+		-- the entire input once before iterating over its elements.
+		function storedCollection = (self, checker: Checker) mutates self, checker.state.code => {
+			let item = checker.state.types.collectionItem(self.type)
+			if item is not none and checker.state.types.ownership(item) == Category.structure {
+				self.storeItems(checker.state.code)
+			} else {
+				self.copied(checker.state.code)
+			}
+		}
+
+		-- Filter, spreads and projections into new collections iterate over
+		-- the source once. Only retained structural items need its ownership.
+		function givingItems = (
+			self
+			checker: Checker
+			item: ValueType
+		) mutates self, checker.state.code => {
+			if checker.state.types.ownership(item) == Category.structure {
+				self.storeItems(checker.state.code)
+			}
+		}
+
+		-- A generated traversal can select its items individually once the
+		-- enclosing store accounts for their source. A unique item must still
+		-- report an attempted duplication, including on an empty loop.
+		function storedItem = (self, checker: Checker) mutates self, checker.state.code => {
+			if checker.state.types.ownership(self.type) != Category.ordinary {
+				self.copied(checker.state.code)
+			}
+		}
+
+		function storeItems = (self, code: Code) mutates self.expression, code => {
+			let kind = ExpressionKind.StoreItems { operand = self.expression }
+			self.expression = code.add(kind, self.type, self.written)
+		}
+
+		-- Leaves the source of a `copy`, and says whether there is one.
+		function copySource = (self, code: Code): Boolean mutates self.expression => {
+			let kind = code.expression(self.expression).kind
+			if kind is not ExpressionKind.Copy {
+				return false
+			}
+			self.expression = kind.operand
+			true
+		}
+
+		-- A part read from the source of a `copy`.
+		function copiedIf = (
+			self
+			copies: Boolean
+			checker: Checker
+		) mutates self, checker.state.code => {
+			if copies {
+				self.storedItem(checker)
+			}
+		}
+
+		-- A storage operation that already has permission to copy its input.
+		function copied = (self, code: Code) mutates self.expression, code => {
+			let kind = ExpressionKind.Copy { operand = self.expression }
+			self.expression = code.add(kind, self.type, self.written)
+		}
+
+		-- The value of a folded chain, which covers the whole chain, parentheses included.
+		function at = (self, code: Code, span: SourceSpan) mutates self, code => {
+			if self.written != span {
+				self.written = span
+				self.expression = respelled(code, self.expression, self.type, span)
+			}
+		}
+
+		-- The same expression with another type.
+		function retype = (self, code: Code, valueType: ValueType) mutates self, code => {
+			if self.type != valueType {
+				self.type = valueType
+				self.expression = respelled(code, self.expression, valueType, self.written)
+			}
+		}
+
+		function valueType = (self): ValueType => self.type
+
+		function span = (self): SourceSpan => self.written
+
+		-- An operation cut short by an operand. Running it means evaluating the prefix,
+		-- including the operand that leaves, with no store or operation afterwards.
+		function stopped = (
+			code: Code
+			statements: Array<Statement>
+			effects: Effects
+			span: SourceSpan
+		): Self mutates code => {
+			assert not effects.completes
+			let block = code.addBlock({ statements = copy statements, result = none })
+			Self.new(code, ExpressionKind.Sequence { block }, ValueType.Never, span, none, effects)
+		}
+
+		function after = (self, code: Code, first: Self) mutates self, code => {
+			let statements = [
+				Statement.Expression { value = first.expression }
+				Statement.Expression { value = self.expression }
+			]
+			let span = SourceSpan { start = first.written.start, end = self.written.end }
+			let effects = first.effects.followedBy(self.effects)
+			let block = code.addBlock({ statements, result = none })
+			self.wrap(code, ExpressionKind.Sequence { block }, ValueType.Never, span)
+			self.effects = effects
+		}
+
+		function stoppedOperands = (
+			code: Code
+			operands: Array<ExpressionId>
+			effects: Effects
+			span: SourceSpan
+		): Self mutates code => {
+			let statements = operands.map((operand) => Statement.Expression { value = operand })
+			Self.stopped(code, statements, effects, span)
+		}
+
+		function stoppedObject = (
+			code: Code
+			parts: Array<ObjectPart>
+			effects: Effects
+			span: SourceSpan
+		): Self mutates code => {
+			let operands = parts.map((part) => part.evaluated())
+			Self.stoppedOperands(code, operands, effects, span)
+		}
+
+		-- The block made of this expression alone.
+		function intoBlock = (self, code: Code): BlockValue mutates code => {
+			let hasValue = self.effects.completes and self.type is not ValueType.Void
+			let block = if hasValue {
+				code.addBlock({ statements = [], result = self.expression })
+			} else {
+				code.addBlock({
+					statements = [Statement.Expression { value = self.expression }]
+					result = none
+				})
+			}
+			BlockValue {
+				block
+				valueType = if hasValue { self.type } else { ValueType.Void }
+				interval = self.interval
+				effects = self.effects
+			}
+		}
+	}
+
+	-- A checked block: its value is its result, `Void` when it has none.
+	type BlockValue = {
+		block: BlockId
+		valueType: ValueType
+		interval: Interval? = none
+		effects: Effects = {}
+
+		-- Adds a statement that acts, and completes.
+		function push = (self, code: Code, statement: Statement) mutates self.effects, code => {
+			self.effects = self.effects.followedBy(Effects.effect(false, true))
+			code.block(self.block).statements.push(copy statement)
+		}
+	}
+
+	-- What a join reads of one way to a value: a branch of an `if`, the value of a `break`.
+	type Way = {
+		-- `none` for a way that never completes: it adds nothing.
+		given: ValueType?
+		interval: Interval?
+		-- A literal, or an `if` whose values are: it adapts to the other ways.
+		isLiteral: Boolean
+		span: SourceSpan
+
+		function ofBranch = (code: Code, branch: BlockValue, span: SourceSpan): Self => Self {
+			given = if branch.effects.completes { branch.valueType } else { none }
+			interval = branch.interval
+			isLiteral = hasLiteralResult(code, branch.block)
+			span
+		}
+
+		function ofValue = (code: Code, value: Value): Self => Self {
+			given = if value.effects.completes { value.type } else { none }
+			interval = value.interval
+			isLiteral = isLiteral(code, value.expression)
+			span = value.written
+		}
+
+		function valueType = (self): ValueType => self.given ?? ValueType.Void
+	}
+
+	-- What the place of an expression does with its value.
+	type Wants = Union {
+		-- A statement: the value is dropped, to no place of its own; an `if` needs no `else`.
+		Discard
+		-- The body of a function whose result is inferred: any value, or none.
+		Any
+		-- A value of any type.
+		Value
+		-- A call used directly by `use` or `reuse` may return a designation.
+		Reference
+		-- A value of any type that goes to no place of its own: an operator computes with it, or it
+		-- is printed or written in a template. Arithmetic there is an intermediate result, checked
+		-- against `Integer` only.
+		Operand
+		-- A numeric operand can adapt to a wide destination or its other operand.
+		NumericOperand = { base: IntegerBase? }
+		-- An item of the list literal around this code, or none: the code adds it to the list.
+		Item
+		-- A constructor supplies a type for list literals in its source.
+		-- A stored inline array keeps its capacity until the copy.
+		ArraySource = { valueType: ValueType }
+		-- A value of this type.
+		Type = { valueType: ValueType }
+		-- A value of this type that `copy` duplicates: its source keeps its parts.
+		Copy = { valueType: ValueType }
+		-- A value of this type that the function returns: each value that an `if` does not hand
+		-- to its arms proves the guarantees of the function.
+		Result = { valueType: ValueType }
+
+		-- The value of a branch has a type even when used as an intermediate result.
+		function branch = (self): Self => when self is {
+			Self.Operand | Self.NumericOperand => Self.Value
+			else => self
+		}
+
+		-- What the place wants of a value, besides the guarantees.
+		function value = (self): Self => when self is {
+			Self.Result as { valueType } => Self.Type { valueType }
+			Self.Copy as { valueType } => Self.Type { valueType }
+			else => self
+		}
+
+		-- The type that the place wants, besides the guarantees.
+		function type = (self): ValueType? => {
+			let wants = self.value()
+			if wants is Self.Type { wants.valueType } else { none }
+		}
+	}
+
+	-- Where the condition appears, for the advice when the facts decide it.
+	type ConditionOf = Enum {
+		ifBranch
+		whenBranch
+		whileLoop
+		assertion
+		precondition
+		postcondition
+	}
+
+	-- The interval of an integer or a `Boolean`: the one known, or else the range of its type.
+	function known = (interval: Interval?, valueType: ValueType): Interval =>
+		interval ?? Interval.ofType(valueType) ?? Interval.exact(0)
+
+	function mayEqual = (side: Side, facts: Facts, number: BigInt): Boolean =>
+		side.interval.contains(Interval.exact(number)) and facts.mayHold(side.atPosition(number))
+
+	-- A remembered test can exclude a position inside the interval.
+	function possiblePositions = (side: Side, facts: Facts): Array<Integer> => {
+		mutable possible: Array<Integer> = []
+		mutable position = side.interval.minimum
+		while position <= side.interval.maximum {
+			if mayEqual(side, facts, position) {
+				possible.push(Integer(position) catch _ => 0)
+			}
+			position += 1
+		}
+		possible
+	}
+}
+
+-- The positions of the alternatives that can hold an integer.
+function integerPositions = (checker: Checker, union: UnionId, value: Value): Interval? => {
+	let given = value.type
+	if given is not ValueType.Integer {
+		return none
+	}
+	use types = checker.state.types
+	let mixed = types.bothIntegerKinds(ValueType.Union(union))
+	let range = value.side().interval
+	mutable positions: Interval? = none
+	for item, position in types.alternatives(union) {
+		if item is ValueType.Integer
+			and (not mixed or given.base.isWide() == item.base.isWide())
+			and not Interval.of(item).isDisjoint(range) {
+			let exact = Interval.exact(BigInt(position))
+			positions = positions?.hull(exact) ?? exact
+		}
+	}
+	positions
+}
+
+function hasLiteralResult = (code: Code, block: BlockId): Boolean => {
+	let result = code.block(block).result
+	result is none or isLiteral(code, result)
+}
+
+-- Whether every result is an integer literal and can adapt in a join.
+function isLiteral = (code: Code, expression: ExpressionId): Boolean => when code.expression(
+	expression
+).kind is {
+	ExpressionKind.Integer => true
+	ExpressionKind.Do as { block } => {
+		code.block(block).result is not none and hasLiteralResult(code, block)
+	}
+	ExpressionKind.Sequence as { block } => {
+		code.block(block).result is not none and hasLiteralResult(code, block)
+	}
+	ExpressionKind.Catch as { body, handler } =>
+		hasLiteralResult(code, body) and hasLiteralResult(code, handler)
+	ExpressionKind.If as { thenBlock, elseBlock } =>
+		hasLiteralResult(code, thenBlock)
+			and (elseBlock is none or hasLiteralResult(code, elseBlock))
+	else => false
+}
+
+-- The same expression with another type or another place in the source. The other places that
+-- name the original keep it.
+function respelled = (
+	code: Code
+	expression: ExpressionId
+	valueType: ValueType
+	span: SourceSpan
+): ExpressionId mutates code => {
+	let id = code.copyExpression(expression)
+	use changed = code.expression(id)
+	changed.valueType = valueType
+	changed.span = span
+	id
+}

@@ -1,0 +1,160 @@
+-- A constraint may require ordinary fields, instance methods, or exactly
+-- one alternative of a union. It does not create a runtime wrapper.
+use { Checker } = root.check
+use { Field, ValueType, fieldNamed } = root.checked.core
+use codes = root.codes
+use methods = root.functions.methods
+use values = root.functions.values
+use { Argument } = root.generics.core
+use syntax = root.syntax
+use { View } = root.syntax
+use { at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	function methodRequirement = (checker: Checker, index: NodeId): Boolean => {
+		if not syntax.isArrow(checker.tree, index) { return false }
+		let first = syntax.plainSignature(checker.tree, index)?.parameters.get(0) ?? return false
+		syntax.identifier(checker.tree, first)?.text == "self"
+	}
+
+	function checkBound = (
+		checker: Checker
+		name: Name
+		argument: Argument
+		bound: NodeId
+		span: SourceSpan
+	): Boolean mutates checker.state, argument => {
+		let view = syntax.view(checker.tree, bound)
+		let alternatives = if view is View.Union { copy view.items } else { [bound] }
+		mutable selected: ValueType? = none
+		mutable missing: String? = none
+		for index in alternatives {
+			let expected = checker.typeOrConstraint(index, false) ?? return false
+			let answer = matchesBound(checker, argument, expected, span) ?? return false
+			missing = answer.missing ?? missing
+			if not answer.isValid { continue }
+			if selected is not none {
+				checker.error(
+					codes.genericAmbiguous
+					"More than one alternative matches `{name.text}`. Supply an unambiguous type"
+					span
+				)
+				return false
+			}
+			selected = expected
+		}
+		if selected is none {
+			reportBound(checker, name, missing, span)
+			return false
+		}
+		-- A union binds one whole member. Numeric ranges in an argument
+		-- must not restrict arithmetic inside the generic body.
+		if alternatives.length > 1 and selected.isNumber() and argument is Argument.Type {
+			argument.valueType = selected
+		}
+		true
+	}
+}
+
+-- Whether an argument satisfies a constraint, and the method that it lacks.
+type Satisfaction = {
+	isValid: Boolean
+	missing: String? = none
+}
+
+function reportBound = (
+	checker: Checker
+	name: Name
+	missing: String?
+	span: SourceSpan
+) mutates checker.state => {
+	if missing is none {
+		checker.error(
+			codes.genericBound
+			"The argument for `{name.text}` does not satisfy its constraint"
+			span
+		)
+	} else {
+		checker.error(
+			codes.genericMethod
+			"The argument for `{name.text}` needs a matching `{missing}` method"
+			span
+		)
+	}
+}
+
+function matchesBound = (
+	checker: Checker
+	argument: Argument
+	expected: ValueType
+	span: SourceSpan
+): Satisfaction? mutates checker.state => when argument is {
+	Argument.Type as { valueType } => satisfies(checker, valueType, expected, span)
+	Argument.Constant as { constant } => Satisfaction {
+		isValid = constant.matches(checker.state.types, expected)
+	}
+	-- A supplied constant has already been checked.
+	Argument.Supplied => {
+		assert false
+		none
+	}
+}
+
+function satisfies = (
+	checker: Checker
+	valueType: ValueType
+	expected: ValueType
+	span: SourceSpan
+): Satisfaction? mutates checker.state => {
+	if expected is not ValueType.Object {
+		return Satisfaction { isValid = checker.state.types.accepts(expected, valueType) }
+	}
+	let fields = copy checker.state.types.fields(expected.id)
+	if not fields.some((field) => field.requiredMethod) {
+		return Satisfaction { isValid = checker.state.types.accepts(expected, valueType) }
+	}
+	for field in fields {
+		let isGiven = givesField(checker, valueType, field)
+		if isGiven { continue }
+		if not field.requiredMethod { return Satisfaction { isValid = false } }
+		if not (matchesMethod(checker, valueType, field, span) ?? return none) {
+			return Satisfaction { isValid = false, missing = field.name }
+		}
+	}
+	Satisfaction { isValid = true }
+}
+
+-- Whether an object has the field, or a parameter of a generic function the same requirement.
+function givesField = (checker: Checker, valueType: ValueType, field: Field): Boolean => {
+	if valueType is not ValueType.Object { return false }
+	use fields = checker.state.types.fields(valueType.id)
+	let position = fieldNamed(fields, field.name) ?? return false
+	use actual = at(fields, position)
+	if field.requiredMethod and not actual.requiredMethod { return false }
+	checker.state.types.accepts(field.valueType, actual.valueType)
+}
+
+function matchesMethod = (
+	checker: Checker
+	valueType: ValueType
+	field: Field
+	span: SourceSpan
+): Boolean? mutates checker.state => {
+	let method = methods.valueMethod(checker, valueType, field.name)
+	if method is none { return false }
+	let id = method.forConstraint(checker, valueType, field.valueType, span) ?? return none
+	let given = (values.functionValue(checker, id, span) ?? return none).type
+	let expected = field.valueType
+	if expected is not ValueType.Function or given is not ValueType.Function { return false }
+	use types = checker.state.types
+	use required = types.signature(expected.id)
+	use actual = types.signature(given.id)
+	actual.names.get(0)?.text == "self"
+		and actual.parameters[1..] == required.parameters
+		and types.accepts(required.result, actual.result)
+		and types.accepts(required.errors, actual.errors)
+		and required.variadic == actual.variadic
+		and required.contract == actual.contract
+}

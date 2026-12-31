@@ -1,6 +1,21 @@
--- A function that `then` or `with` builds from generic ones: its parameters are those of the
--- function it adapts.
-use { Slots, Template } = root.generics.core
+-- A named composition inherits its first step's generic parameters. A
+-- partial application fixes some of them. Resolve both after imports and
+-- before reading signatures, so references may point forward or across files.
+use { Checker } = root.check
+use { FunctionId } = root.checked.core
+use functions = root.functions.core
+use constants = root.generics.constants
+use generics = root.generics.core
+use { Argument, Context, Definition, Instance, InstanceKey, Slots, Template } = root.generics.core
+use inference = root.generics.inference
+use { Usage } = root.generics.inference
+use modules = root.modules.core
+use paths = root.modules.paths
+use { Body, ReturnRule } = root.scopes
+use syntax = root.syntax
+use { Parameter, View } = root.syntax
+use { Wants } = root.values
+use { append, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 
 export namespace = {
@@ -18,4 +33,198 @@ export namespace = {
 		bound: Array<Name>
 		fixed: Slots
 	}
+
+	function deferAdapter = (
+		checker: Checker
+		name: Name
+		statement: NodeId
+	): Boolean mutates checker.state => {
+		let written = syntax.functionExpression(checker.tree, statement) ?? return false
+		if written.annotation is not none { return false }
+		let first = firstStep(checker, written.expression) ?? return false
+		let target = syntax.application(checker.tree, first)?.target ?? first
+		let view = syntax.view(checker.tree, target)
+		if not (view is View.Name or view is View.Access) { return false }
+		let scope = checker.state.modules.current
+		checker.state.generics.candidates.push({ name, statement, scope, first })
+		true
+	}
+
+	function declareAdapters = (checker: Checker) mutates checker.state => {
+		let candidates = copy checker.state.generics.candidates
+		checker.state.generics.candidates.clear()
+		mutable following: Map<Name, Array<Candidate>> = []
+		mutable ready: Array<Template> = []
+		for candidate in candidates {
+			let first = modules.inScope(checker, candidate.scope, (checker): Name? => {
+				let first = syntax.application(checker.tree, candidate.first)?.target
+					?? candidate.first
+				paths.referencedDeclaration(checker, none, first)
+			})
+			if first is none { continue }
+			let template = generics.templateNamed(checker, first)
+			if template is not none and template.isFunction() and template.parameters.length > 0 {
+				ready.push(template)
+			}
+			use followers = following.getOrInsert(first, () => [])
+			followers.push(candidate)
+		}
+		while let first = ready.pop() {
+			let followers = following.take(first.name)
+			if followers is none { continue }
+			for candidate in followers {
+				let built = modules.inScope(
+					checker
+					candidate.scope
+					(checker): Adapter? => adapter(checker, candidate, first)
+				)
+				if built is none { continue }
+				-- Bind constraints and defaults where the first step declares
+				-- them. The composed expression has its own declaration scope.
+				mutable template = copy first
+				template.name = candidate.name
+				checker.state.names.addTemplate(candidate.name.text, template)
+				checker.state.generics.adapters[candidate.name] = built
+				checker.state.generics.pending.push(copy template)
+				ready.push(template)
+			}
+		}
+		for candidate in candidates {
+			if not checker.state.generics.adapters.includes(candidate.name) {
+				let { name, statement } = candidate
+				modules.inScope(
+					checker
+					candidate.scope
+					(checker) => functions.reserveFunction(checker, name, false, statement, none, 0)
+				)
+			}
+		}
+	}
+
+	function remainingInputs = (
+		checker: Checker
+		parameters: Array<NodeId>
+		bound: Array<Name>
+	): Array<NodeId> => parameters.filter((node) => {
+		let parameter = syntax.parameter(checker.tree, node)
+		if parameter is not Parameter.Typed { return true }
+		not bound.some((given) => given.text == parameter.name.text)
+	})
+
+	function fixedSlots = (checker: Checker, template: Template): Slots => {
+		use adapter = checker.state.generics.adapters.get(template.name)
+		if adapter is not none and adapter.fixed.length > 0 { return copy adapter.fixed }
+		[for _parameter in template.parameters { none }]
+	}
+
+	function visibleParameters = (checker: Checker, template: Template): Array<NodeId> => {
+		use adapter = checker.state.generics.adapters.get(template.name)
+		if adapter is none { return copy template.parameters }
+		template.parameters.filter(
+			(_parameter, position) => adapter.fixed.get(position) ?? none is none
+		)
+	}
+
+	function adaptedFirst = (checker: Checker, id: Integer): FunctionId? =>
+		checker.state.generics.firstSteps.get(id)
+
+	function instantiateAdapter = (
+		checker: Checker
+		adapter: Adapter
+		key: InstanceKey
+	): Instance? mutates checker.state => {
+		let first = generics.specialize(checker, adapter.first, key.list) ?? return none
+		if first is not Instance.Function { return none }
+		modules.inDeclaration(checker, key.name, (checker): Instance => {
+			let template = Template {
+				scope = checker.state.modules.current
+				name = key.name
+				owner = none
+				parameters = copy adapter.first.parameters
+				definition = Definition.Function {
+					statement = adapter.statement
+					isPredicate = false
+				}
+			}
+			let id = checker.state.functions.length
+			checker.state.generics.firstSteps[id] = small(first.id)
+			generics.instantiate(checker, template, key)
+		})
+	}
+}
+
+-- The function that the expression adapts.
+function firstStep = (checker: Checker, expression: NodeId): NodeId? => {
+	let view = syntax.view(checker.tree, expression)
+	when view is {
+		View.Compose as { operands } => operands.get(0)
+		View.Partial as { callee } => callee
+		else => none
+	}
+}
+
+function adapter = (
+	checker: Checker
+	candidate: Candidate
+	first: Template
+): Adapter? mutates checker.state => {
+	let statement = candidate.statement
+	let expression = syntax.functionExpression(checker.tree, statement)?.expression ?? return none
+	let source = checker.state.generics.adapters.get(first.name)
+	mutable adapter = Adapter {
+		statement
+		first = copy first
+		composed = source?.composed ?? false
+		bound = if source is none { [] } else { copy source.bound }
+		fixed = if source is none { [] } else { copy source.fixed }
+	}
+	let span = checker.span(expression)
+	let explicit = syntax.application(checker.tree, candidate.first)?.items
+	if explicit is not none {
+		adapter.fixed = generics.explicitArguments(checker, first, explicit, span) ?? return none
+		if adapter.fixed.every((slot) => slot is not none) { return none }
+		if not resolveConstants(checker, first, adapter) { return none }
+	}
+	let view = syntax.view(checker.tree, expression)
+	if view is not View.Partial {
+		adapter.composed = true
+		return adapter
+	}
+	mutable names: Array<Name> = []
+	for node in view.items {
+		names.push(syntax.suppliedArgument(checker.tree, node)?.name ?? return none)
+	}
+	append(adapter.bound, names)
+	let body = Body.new(ReturnRule.FieldDefault)
+	if adapter.fixed.length == 0 { adapter.fixed = fixedSlots(checker, first) }
+	let usage = Usage.Call { items = copy view.items, offset = 0, wants = Wants.Value }
+	if not inference.inferArguments(checker, first, body, usage, adapter.fixed, span) {
+		return none
+	}
+	if adapter.fixed.every((slot) => slot is not none) { none } else { adapter }
+}
+
+-- A fixed constant belongs to the adapter's definition. Resolve
+-- it now, while the caller still names that scope.
+function resolveConstants = (
+	checker: Checker
+	first: Template
+	adapter: Adapter
+): Boolean mutates checker.state, adapter => {
+	let caller = Context.capture(checker)
+	modules.inScope(checker, first.scope, (checker): Boolean => {
+		for slot, position in adapter.fixed {
+			if slot is none or position >= first.parameters.length { continue }
+			let { name, bound } = syntax.genericParameter(checker.tree, first.parameters[position])
+				?? return false
+			let given = copy slot.argument
+			if given is Argument.Supplied {
+				let argument = constants.constantArgument(checker, name, given.node, bound, caller)
+					?? return false
+				slot.argument = argument
+			}
+			checker.state.generics.active.items.push({ name, argument = copy slot.argument })
+		}
+		true
+	})
 }

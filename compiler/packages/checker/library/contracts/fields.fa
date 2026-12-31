@@ -20,7 +20,7 @@ use syntax = root.syntax
 use { View } = root.syntax
 use compileTime = root.compileTime.core
 use { Value } = root.values
-use { at, small } = deps.foundation
+use { append, at, small } = deps.foundation
 use { NodeId } = deps.parser.nodes
 
 export namespace = {
@@ -92,7 +92,7 @@ export namespace = {
 					found.push(node)
 				}
 			} else {
-				pending.push(...syntax.scopedChildren(checker.tree, node))
+				append(pending, syntax.scopedChildren(checker.tree, node))
 			}
 		}
 		found
@@ -240,7 +240,7 @@ function readField = (
 	}
 	let names = fieldFacts.fieldNames(checker, place.path) ?? return none
 	mutable observed = fieldFacts.observationPath(checker, body, place.root, names)
-	observed.fields.push(...field.path)
+	append(observed.fields, field.path)
 	if observed.fields.length == 0 {
 		return parameterSide(body, observed.root)
 	}

@@ -1,4 +1,22 @@
--- The arguments of a generic union that one of its members receives.
+-- An omitted argument list on a union constructor can be learned from its
+-- context and payload. The resulting member is an ordinary nominal tag.
+use { Attempt } = root.attempt
+use { Checker } = root.check
+use { TaggedId, ValueType } = root.checked.core
+use errors = root.errors
+use functionMethods = root.functions.methods
+use generics = root.generics.core
+use { Definition, Instance, NamedTemplate, Template } = root.generics.core
+use { Usage } = root.generics.inference
+use methods = root.generics.methods
+use paths = root.modules.paths
+use namedUnions = root.namedUnions
+use objects = root.objects.core
+use { Body } = root.scopes
+use syntax = root.syntax
+use { Member, View } = root.syntax
+use { Wants } = root.values
+use { at } = deps.foundation
 use { NodeId } = deps.parser.nodes
 
 export namespace = {
@@ -7,4 +25,106 @@ export namespace = {
 		Arguments = { items: Array<NodeId> }
 		Fields = { items: Array<NodeId> }
 	}
+
+	-- The refusal is an error, while an absence is an ordinary member access and not a
+	-- generic constructor.
+	function inferredMember = (
+		checker: Checker
+		body: Body
+		index: NodeId
+		input: MemberInput
+		wants: Wants
+	): Attempt<TaggedId> mutates checker.state => {
+		if not checker.state.names.hasTemplates() { return Attempt.Absent }
+		let access = syntax.view(checker.tree, index)
+		if access is not View.Access { return Attempt.Absent }
+		let last = access.path.get(access.path.length - 1) ?? return Attempt.Refused
+		let name = syntax.identifier(checker.tree, last)?.text ?? return Attempt.Absent
+		let prefix = access.path[..access.path.length - 1]
+		let { template, explicit } = unionPrefix(checker, body, prefix) ?? return Attempt.Absent
+		let definition = template.definition
+		if definition is not Definition.Type { return Attempt.Absent }
+		let declared = syntax.view(checker.tree, definition.value)
+		if declared is not View.NamedUnion { return Attempt.Absent }
+		let member = writtenMember(checker, declared.members, name) ?? return Attempt.Absent
+		mutable expected: ValueType? = none
+		let wanted = wants.type()
+		if wanted is not none {
+			expected = wanted
+		} else if declared.areErrors {
+			expected = body.declaredErrors
+		}
+		-- An expected Error can contain every specialization, including the
+		-- one this payload will introduce. Infer from the payload in that case.
+		if expected is not none
+			and declared.areErrors
+			and errors.includesErrorFamily(checker, expected) {
+			expected = none
+		}
+		let span = checker.span(index)
+		let usage = Usage.Member { payload = member.payload, input = copy input, expected }
+		let instance = generics.application(checker, template, explicit ?? [], span, body, usage)
+			?? return Attempt.Refused
+		if instance is not Instance.Type { return Attempt.Refused }
+		let union = objects.resolved(checker, instance.id, span) ?? return Attempt.Refused
+		let tag = namedUnions.unionMember(checker, union, last, span) ?? return Attempt.Refused
+		Attempt.Found { value = tag }
+	}
+
+	-- A context can contain several members of one instance. If it contains
+	-- two instances of the same declaration it cannot determine the arguments.
+	function expectedInstance = (
+		checker: Checker
+		template: Template
+		valueType: ValueType
+	): Integer? => {
+		mutable found: Integer? = none
+		for item in checker.state.types.members(valueType) {
+			if item is not ValueType.Tagged { continue }
+			let owner = functionMethods.methodOwnerFor(checker, item)
+			if owner is none { continue }
+			use declaration = at(checker.state.declaredTypes, owner)
+			if declaration.name == template.name and declaration.parent == template.owner {
+				if found is not none and found != owner { return none }
+				found = owner
+			}
+		}
+		found
+	}
+}
+
+type WrittenMember = {
+	-- The type of the data, absent from a member without one.
+	payload: NodeId?
+}
+
+function writtenMember = (
+	checker: Checker
+	members: Array<NodeId>
+	name: String
+): WrittenMember? => {
+	for node in members {
+		let member = syntax.member(checker.tree, node)
+		if member is Member.Field and member.name.text == name {
+			let value = member.value
+			return WrittenMember { payload = if value == node { none } else { value } }
+		}
+	}
+	none
+}
+
+function unionPrefix = (
+	checker: Checker
+	body: Body
+	operands: Array<NodeId>
+): NamedTemplate? mutates checker.state => {
+	if operands.length == 1 { return generics.genericAt(checker, body, at(operands, 0)) }
+	let path = paths.referencedPath(checker, body, operands)
+	let template = when path is {
+		Attempt.Refused => none
+		Attempt.Found as { value as name } => generics.templateNamed(checker, name)
+		Attempt.Absent => methods.memberOnPath(checker, body, operands)
+	}
+	if template is none { return none }
+	NamedTemplate { template, explicit = none }
 }

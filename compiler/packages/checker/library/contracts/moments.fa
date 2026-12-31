@@ -14,7 +14,7 @@ use { Body } = root.scopes
 use syntax = root.syntax
 use { View } = root.syntax
 use { Value } = root.values
-use { at, small } = deps.foundation
+use { append, at, small } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 
@@ -122,7 +122,7 @@ export namespace = {
 					return false
 				}
 			} else if not (view is View.Call) or not isMarker(checker, view.callee) {
-				pending.push(...syntax.children(checker.tree, node))
+				append(pending, syntax.children(checker.tree, node))
 			}
 		}
 		true

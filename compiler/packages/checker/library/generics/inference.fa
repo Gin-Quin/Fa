@@ -1,0 +1,831 @@
+-- Infer only type parameters. Explicit arguments take priority over the
+-- expected type, which takes priority over evidence from actual arguments.
+-- The regular call checker subsequently checks and evaluates them in order.
+use callbacks = root.callbacks.core
+use { CallbackUse } = root.callbacks.core
+use { Checker } = root.check
+use { ArrayStorage, FunctionType, ValueType, fieldNamed } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use methods = root.functions.methods
+use adapters = root.generics.adapters
+use constants = root.generics.constants
+use constructors = root.generics.constructors
+use { MemberInput } = root.generics.constructors
+use generics = root.generics.core
+use { Argument, Definition, Instance, Slots, Template } = root.generics.core
+use modules = root.modules.core
+use { Home } = root.names
+use objects = root.objects.core
+use { Body, LoopPass, Rehearsal } = root.scopes
+use syntax = root.syntax
+use { Member, Parameter, Signature, View } = root.syntax
+use { Value, Wants } = root.values
+use { at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- What the code around a generic name does with it. The functions that read the arguments of a
+	-- usage receive the body of the code beside it.
+	type Usage = Union {
+		Type
+		Literal = { members: Array<NodeId>, wants: Wants }
+		Member = { payload: NodeId?, input: MemberInput, expected: ValueType? }
+		Reference = { wants: Wants }
+		Callback = { parameters: Array<ValueType>, result: ValueType? }
+		-- A composition captures its steps and infers only their inputs.
+		Step = { parameters: Array<ValueType> }
+		Partial = { items: Array<NodeId>, wants: Wants }
+		-- The offset skips a receiver supplied separately from the written arguments.
+		Call = { items: Array<NodeId>, offset: Integer, wants: Wants }
+	}
+
+	function appliedObject = (
+		checker: Checker
+		template: Template
+		explicit: Array<NodeId>
+		body: Body
+		members: Array<NodeId>
+		wants: Wants
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		let usage = Usage.Literal { members = copy members, wants }
+		let instance = generics.application(checker, template, explicit, span, body, usage)
+			?? return none
+		if instance is not Instance.Type { return none }
+		objects.resolved(checker, instance.id, span)
+	}
+
+	function inferArguments = (
+		checker: Checker
+		template: Template
+		body: Body?
+		usage: Usage
+		slots: Slots
+		span: SourceSpan
+	): Boolean mutates checker.state, slots => {
+		mutable inference = Inference {
+			names = template.parameters.map((index) => inferredName(checker, index))
+			fixed = slots.map((slot) => slot is not none)
+			slots = copy slots
+		}
+		if inference.isComplete() { return true }
+		let definition = template.definition
+		let isInferred = when definition is {
+			Definition.Type as { value } =>
+				inferType(checker, template, body, value, usage, inference, span)
+			Definition.Function as { statement } =>
+				inferFunction(checker, template, body, statement, usage, inference, span)
+		}
+		if isInferred { slots = copy inference.slots }
+		isInferred
+	}
+
+	-- The type that the source of a function writes for this parameter.
+	function parameterPattern = (checker: Checker, node: NodeId): NodeId? => {
+		let parameter = syntax.parameter(checker.tree, node)
+		when parameter is {
+			Parameter.Typed | Parameter.Destructured as { typeExpression } => typeExpression
+			Parameter.Anonymous as { typeExpression } => typeExpression
+			-- A function type can write the types of its parameters without names.
+			Parameter.Untyped | Parameter.MissingType => syntax.spread(checker.tree, node) ?? node
+			Parameter.Invalid => none
+		}
+	}
+
+	-- The speculative expression and its flow facts are discarded. Keep a
+	-- short-lived memo for nested applications like id(id(id(value))).
+	function probeType = (
+		checker: Checker
+		body: Body
+		node: NodeId
+	): ValueType? mutates checker.state => {
+		let view = syntax.view(checker.tree, node)
+		if view is View.Integer { return ValueType.Integer(checker.integer()) }
+		if view is View.Boolean { return ValueType.Boolean }
+		if view is View.Float { return ValueType.Float }
+		if view is View.String { return ValueType.String }
+		if view is View.None or (view is View.List and view.items.length == 0) { return none }
+		probe(checker, node, false, (checker): Value? => {
+			mutable copied = copy body
+			expressions.value(checker, copied, node, Wants.Value)
+		})
+	}
+
+	function probe = (
+		checker: Checker
+		node: NodeId
+		contextual: Boolean
+		check: (checker: Checker) => Value? mutates checker.state
+	): ValueType? mutates checker.state => {
+		let site = { turns = constants.contextIdentity(checker), position = node }
+		let key = { caller = checker.state.caller, site }
+		-- A callback may now have input types that were missing on a previous probe.
+		let known = checker.state.generics.probes.get(key)
+		if known is not none and (not contextual or known.valueType is not none) {
+			return known.valueType
+		}
+		let nested = checker.state.generics.probing
+		checker.state.generics.probing = true
+		let loops = copy checker.state.loops
+		checker.state.loops = LoopPass { rehearsing = Rehearsal.repetition }
+		let argument = checker.span(node)
+		-- The first error of the outermost argument explains why it has no type. Another probe of
+		-- the same code replaces its error.
+		let before = checker.state.generics.refusal
+		checker.state.generics.refusal = none
+		let valueType = check(checker)?.type
+		let refusal = checker.state.generics.refusal
+		if refusal is not none and (valueType is not none or not isWithin(refusal.span, argument)) {
+			checker.state.generics.refusal = none
+		}
+		if nested and before is not none and not isWithin(before.span, argument) {
+			checker.state.generics.refusal = before
+		}
+		checker.state.loops = loops
+		checker.state.generics.probing = nested
+		if nested {
+			checker.state.generics.probes[key] = { valueType }
+		} else {
+			checker.state.generics.probes.clear()
+		}
+		valueType
+	}
+}
+
+function isWithin = (inner: SourceSpan, outer: SourceSpan): Boolean =>
+	outer.start <= inner.start and inner.end <= outer.end
+
+-- The name of a parameter whose argument can be inferred: that of a type.
+function inferredName = (checker: Checker, index: NodeId): String? => {
+	let name = syntax.genericParameter(checker.tree, index)?.name ?? return none
+	if generics.isTypeParameter(name) { name.text } else { none }
+}
+
+type Pattern = {
+	pattern: NodeId
+	expression: NodeId
+}
+
+type Inference = {
+	names: Array<String?>
+	fixed: Array<Boolean>
+	slots: Slots
+
+	function isComplete = (self): Boolean => {
+		for isFixed, position in self.fixed {
+			if not isFixed and at(self.names, position) is not none { return false }
+		}
+		true
+	}
+
+	function freeze = (self) mutates self.fixed => {
+		for isFixed, position in self.fixed {
+			isFixed = at(self.slots, position) is not none
+		}
+	}
+
+	-- The position of a parameter that can be inferred.
+	function position = (self, text: String): Integer? => {
+		for name, position in self.names {
+			if name == text { return position }
+		}
+		none
+	}
+}
+
+function inferType = (
+	checker: Checker
+	template: Template
+	body: Body?
+	value: NodeId
+	usage: Usage
+	inference: Inference
+	span: SourceSpan
+): Boolean mutates checker.state, inference => {
+	if body is none { return true }
+	if usage is Usage.Literal {
+		let wanted = usage.wants.value()
+		if wanted is Wants.Type {
+			if not matchType(checker, inference, value, wanted.valueType, span) { return false }
+			inference.freeze()
+		}
+		return matchFields(checker, inference, value, body, usage.members)
+	}
+	if usage is not Usage.Member { return true }
+	if not inferFromUnion(checker, template, usage.expected, inference, span) { return false }
+	let pattern = usage.payload
+	if pattern is none or inference.isComplete() { return true }
+	let input = usage.input
+	if input is MemberInput.Fields {
+		return matchFields(checker, inference, pattern, body, input.items)
+	}
+	if input is MemberInput.Arguments and input.items.length == 1 {
+		let expression = at(input.items, 0)
+		let valueType = probeType(checker, body, expression)
+		if valueType is not none {
+			return matchType(checker, inference, pattern, valueType, checker.span(expression))
+		}
+	}
+	true
+}
+
+-- The expected type can hold a member of one instance of the union.
+function inferFromUnion = (
+	checker: Checker
+	template: Template
+	expected: ValueType?
+	inference: Inference
+	span: SourceSpan
+): Boolean mutates checker.state, inference => {
+	if expected is none { return true }
+	let owner = constructors.expectedInstance(checker, template, expected) ?? return true
+	let bindings = checker.state.generics.bindings.get(Instance.Type { id = owner }) ?? return true
+	for slot, position in inference.slots {
+		if position >= template.parameters.length { break }
+		let name = syntax.genericParameter(checker.tree, template.parameters[position])?.name
+			?? return false
+		let known = bindings.items.find((binding) => binding.name == name)
+		if known is not none and slot is none {
+			slot = { argument = known.argument, span }
+		}
+	}
+	inference.freeze()
+	true
+}
+
+function inferFunction = (
+	checker: Checker
+	template: Template
+	body: Body?
+	statement: NodeId
+	usage: Usage
+	inference: Inference
+	span: SourceSpan
+): Boolean mutates checker.state, inference => {
+	mutable signature = syntax.arrowSignature(checker.tree, statement) ?? return false
+	use adapter = checker.state.generics.adapters.get(template.name)
+	if adapter is not none {
+		if adapter.composed {
+			signature.resultType = none
+			signature.errors = none
+		}
+		signature.parameters = adapters.remainingInputs(
+			checker
+			signature.parameters
+			adapter.bound
+		)
+	}
+	if usage is Usage.Call and body is not none {
+		return inferFromCall(
+			checker
+			template
+			signature
+			body
+			usage.items
+			usage.offset
+			usage.wants
+			inference
+			span
+		)
+	}
+	if usage is Usage.Partial and body is not none {
+		let bound = boundNames(checker, signature, usage.items) ?? return false
+		let wanted = usage.wants.value()
+		if wanted is Wants.Type and wanted.valueType is ValueType.Function {
+			signature.parameters = adapters.remainingInputs(checker, signature.parameters, bound)
+			let expected = copy checker.state.types.signature(wanted.valueType.id)
+			if not matchFunction(checker, inference, signature, expected, span) { return false }
+		}
+		-- An expected function type fixes slots before the bound
+		-- values, so literals can adapt to its input types.
+		let call = Usage.Call { items = copy usage.items, offset = 0, wants = Wants.Value }
+		return inferArguments(checker, template, body, call, inference.slots, span)
+	}
+	when usage is {
+		Usage.Reference as { wants } => {
+			let wanted = wants.value()
+			if wanted is not Wants.Type or wanted.valueType is not ValueType.Function {
+				return true
+			}
+			let expected = copy checker.state.types.signature(wanted.valueType.id)
+			matchFunction(checker, inference, signature, expected, span)
+		}
+		Usage.Step as { parameters } =>
+			matchSignature(checker, inference, signature, parameters, none, span)
+		Usage.Callback as { parameters, result } =>
+			matchSignature(checker, inference, signature, parameters, result, span)
+		else => true
+	}
+}
+
+function inferFromCall = (
+	checker: Checker
+	template: Template
+	signature: Signature
+	body: Body
+	list: Array<NodeId>
+	offset: Integer
+	wants: Wants
+	inference: Inference
+	span: SourceSpan
+): Boolean mutates checker.state, inference => {
+	let result = signature.resultType
+	let wanted = wants.value()
+	if result is not none and wanted is Wants.Type {
+		if not matchType(checker, inference, result, wanted.valueType, span) { return false }
+		inference.freeze()
+	}
+	if inference.isComplete() { return true }
+	if offset > signature.parameters.length { return false }
+	let parameters = signature.parameters.filter((_node, position) => position >= offset)
+	mutable deferred: Array<Pattern> = []
+	for argument, position in list {
+		let supplied = syntax.suppliedArgument(checker.tree, argument)
+		let expression = supplied?.value ?? argument
+		let parameter = if supplied is none {
+			parameters.get(position) ?? variadicParameter(checker, parameters)
+		} else {
+			parameters.find((node) => typedName(checker, node) == supplied.name.text)
+		}
+		if parameter is none { continue }
+		let pattern = parameterPattern(checker, parameter)
+		if pattern is none or syntax.functionGenerics(checker.tree, pattern).length > 0 {
+			continue
+		}
+		let valueType = argumentType(checker, body, expression)
+		if valueType is not none {
+			let place = checker.span(expression)
+			if not matchType(checker, inference, pattern, valueType, place) { return false }
+		} else if syntax.isArrow(checker.tree, pattern) {
+			deferred.push({ pattern, expression })
+		}
+	}
+	-- A function without a result fits only where the call gives its result as it is.
+	let needsValue = result is not none and syntax.identifier(checker.tree, result) is none
+	inferCallbacks(checker, inference, template, body, deferred, needsValue)
+}
+
+function variadicParameter = (checker: Checker, parameters: Array<NodeId>): NodeId? => {
+	let last = parameters.get(parameters.length - 1) ?? return none
+	if syntax.variadic(checker.tree, last) { last } else { none }
+}
+
+-- The name of a parameter written with its type.
+function typedName = (checker: Checker, node: NodeId): String? => {
+	let parameter = syntax.parameter(checker.tree, node)
+	if parameter is Parameter.Typed { parameter.name.text } else { none }
+}
+
+function argumentType = (
+	checker: Checker
+	body: Body
+	expression: NodeId
+): ValueType? mutates checker.state => {
+	let spread = syntax.spread(checker.tree, expression)
+	if spread is none { return probeType(checker, body, expression) }
+	let collection = probeType(checker, body, spread) ?? return none
+	checker.state.types.collectionItem(collection)
+}
+
+-- The names that a partial application gives, each of a parameter of the function.
+function boundNames = (
+	checker: Checker
+	signature: Signature
+	list: Array<NodeId>
+): Array<Name>? mutates checker.state => {
+	mutable bound: Array<Name> = []
+	for node in list {
+		let name = syntax.suppliedArgument(checker.tree, node)?.name
+		if name is none {
+			checker.error(
+				codes.partialName
+				"Bind a parameter by name, as in `with (amount = 2)`"
+				checker.span(node)
+			)
+			return none
+		}
+		if not signature.parameters.some((node) => typedName(checker, node) == name.text) {
+			checker.error(
+				codes.unknownArgument
+				"No remaining parameter is named `{name.text}`"
+				name.span()
+			)
+			return none
+		}
+		bound.push(name)
+	}
+	bound
+}
+
+function matchFields = (
+	checker: Checker
+	inference: Inference
+	value: NodeId
+	body: Body
+	members: Array<NodeId>
+): Boolean mutates checker.state, inference => {
+	if inference.isComplete() { return true }
+	let view = syntax.view(checker.tree, value)
+	if view is not View.Object { return true }
+	for node in members {
+		let member = syntax.member(checker.tree, node)
+		if member is not Member.Field { continue }
+		let expression = member.value
+		if expression is none { continue }
+		let field = declaredField(checker, view.members, member.name.text)
+		if field is none { continue }
+		let valueType = probeType(checker, body, expression)
+		if valueType is none { continue }
+		if not matchType(checker, inference, field, valueType, checker.span(expression)) {
+			return false
+		}
+	}
+	true
+}
+
+-- The written type of a field, among the members of an object type.
+function declaredField = (checker: Checker, members: Array<NodeId>, name: String): NodeId? => {
+	for node in members {
+		let member = syntax.member(checker.tree, node)
+		if member is Member.Field and member.name.text == name {
+			let written = member.typeExpression
+			if written is not none { return written }
+		}
+	}
+	none
+}
+
+-- A callback can need type arguments learned from later arguments, even
+-- from another callback. Each successful probe retires one expression.
+function inferCallbacks = (
+	checker: Checker
+	inference: Inference
+	template: Template
+	body: Body
+	deferred: Array<Pattern>
+	needsValue: Boolean
+): Boolean mutates checker.state, inference => {
+	mutable pending = deferred.filter(({ pattern }) => canInfer(checker, inference, pattern))
+	while pending.length > 0 {
+		mutable next: Array<Pattern> = []
+		for { pattern, expression } in pending {
+			if not canInfer(checker, inference, pattern) { continue }
+			let valueType = probe(checker, expression, true, (checker): Value? => {
+				let parameters = callbackInputs(checker, inference, template, pattern)
+					?? return none
+				mutable owned: Array<Integer> = []
+				for parameter, position in parameters {
+					if checker.state.types.takes(parameter) { owned.push(position) }
+				}
+				let signature = syntax.plainSignature(checker.tree, pattern) ?? return none
+				let usage = CallbackUse {
+					parameters
+					owned
+					isAsync = signature.isAsync
+					isProbe = true
+					needsValue
+				}
+				mutable copied = copy body
+				callbacks.callback(checker, copied, none, expression, usage)
+			})
+			if valueType is none {
+				next.push({ pattern, expression })
+			} else if not matchType(
+				checker
+				inference
+				pattern
+				valueType
+				checker.span(expression)
+			) {
+				return false
+			}
+		}
+		if next.length == pending.length { break }
+		pending = next
+	}
+	true
+}
+
+-- A deferred callback gets its input types from already-inferred slots, so
+-- it can only bind or conflict on parameters named in its result or errors.
+function canInfer = (checker: Checker, inference: Inference, pattern: NodeId): Boolean => {
+	let signature = syntax.plainSignature(checker.tree, pattern)
+	if signature is none { return true }
+	mentionsUnfixed(checker, inference, signature.resultType)
+		or mentionsUnfixed(checker, inference, signature.errors)
+}
+
+function mentionsUnfixed = (checker: Checker, inference: Inference, node: NodeId?): Boolean => {
+	if node is none { return false }
+	syntax
+		.identifiers(checker.tree, node)
+		.some((used) => {
+			for name, position in inference.names {
+				if name == used.text and not at(inference.fixed, position) { return true }
+			}
+			false
+		})
+}
+
+-- Read only the input types in the declaration's scope. The body of
+-- the supplied lambda is checked in its own scope, with these inputs.
+function callbackInputs = (
+	checker: Checker
+	inference: Inference
+	template: Template
+	pattern: NodeId
+): Array<ValueType>? mutates checker.state => {
+	let signature = syntax.plainSignature(checker.tree, pattern) ?? return none
+	modules.inScope(checker, template.scope, (checker): Array<ValueType>? => {
+		let owner = template.owner
+		if owner is not none {
+			checker.state.typeScope = owner
+			generics.activateType(checker, owner)
+		}
+		for slot, position in inference.slots {
+			if slot is none or position >= template.parameters.length { continue }
+			let name = syntax.genericParameter(checker.tree, template.parameters[position])?.name
+				?? return none
+			checker.state.generics.active.items.push({ name, argument = copy slot.argument })
+		}
+		mutable types: Array<ValueType> = []
+		for node in signature.parameters {
+			let written = parameterPattern(checker, node) ?? return none
+			types.push(checker.writtenType(written, false) ?? return none)
+		}
+		types
+	})
+}
+
+function recordType = (
+	checker: Checker
+	inference: Inference
+	name: Name
+	valueType: ValueType
+	span: SourceSpan
+): Boolean mutates checker.state, inference => {
+	let position = inference.position(name.text) ?? return true
+	if at(inference.fixed, position)
+		or valueType == ValueType.Never
+		or checker.state.types.needsItemType(valueType) {
+		return true
+	}
+	use slot = at(inference.slots, position)
+	let previous = slot?.argument
+	if previous is Argument.Type
+		and previous.valueType != valueType
+		and previous.valueType != ValueType.Never {
+		let first = expressions.typeName(checker, previous.valueType)
+		let second = expressions.typeName(checker, valueType)
+		checker.error(
+			codes.genericConflict
+			"`{name.text}` cannot be both {first} and {second}. Supply a common type"
+			span
+		)
+		return false
+	}
+	slot = { argument = Argument.Type { valueType }, span }
+	true
+}
+
+function matchFunction = (
+	checker: Checker
+	inference: Inference
+	signature: Signature
+	expected: FunctionType
+	span: SourceSpan
+): Boolean mutates checker.state, inference => {
+	if not matchSignature(
+		checker
+		inference
+		signature
+		expected.parameters
+		expected.result
+		span
+	) {
+		return false
+	}
+	let errors = signature.errors
+	if errors is none { return true }
+	let view = syntax.view(checker.tree, errors)
+	if view is not View.Name or expected.errors != ValueType.Never {
+		return matchType(checker, inference, errors, expected.errors, span)
+	}
+	-- Another function can still give errors to the same parameter.
+	let position = inference.position(view.name.text) ?? return true
+	use slot = at(inference.slots, position)
+	if slot is none {
+		slot = { argument = Argument.Type { valueType = ValueType.Never }, span }
+	}
+	true
+}
+
+function matchSignature = (
+	checker: Checker
+	inference: Inference
+	signature: Signature
+	parameters: Array<ValueType>
+	result: ValueType?
+	span: SourceSpan
+): Boolean mutates checker.state, inference => {
+	for node, position in signature.parameters {
+		if position >= parameters.length { break }
+		let pattern = parameterPattern(checker, node)
+		if pattern is not none
+			and not matchType(checker, inference, pattern, parameters[position], span) {
+			return false
+		}
+	}
+	let pattern = signature.resultType
+	if pattern is none or result is none { return true }
+	matchType(checker, inference, pattern, result, span)
+}
+
+function matchType = (
+	checker: Checker
+	inference: Inference
+	pattern: NodeId
+	valueType: ValueType
+	span: SourceSpan
+): Boolean mutates checker.state, inference => {
+	if not checker.enter(1, span) { return false }
+	let isMatched = matchPattern(checker, inference, pattern, valueType, span)
+	checker.leave(1)
+	isMatched
+}
+
+function matchPattern = (
+	checker: Checker
+	inference: Inference
+	pattern: NodeId
+	valueType: ValueType
+	span: SourceSpan
+): Boolean mutates checker.state, inference => {
+	let view = syntax.view(checker.tree, pattern)
+	if view is View.Name {
+		return recordType(checker, inference, view.name, valueType, span)
+	}
+	if view is View.Optional {
+		return matchOptional(checker, inference, view.operand, valueType, span)
+	}
+	if view is View.Object and (valueType is ValueType.Object or valueType is ValueType.Cell) {
+		return matchObject(checker, inference, view.members, valueType.id, span)
+	}
+	if syntax.isArrow(checker.tree, pattern) {
+		if valueType is not ValueType.Function { return true }
+		let signature = syntax.plainSignature(checker.tree, pattern) ?? return true
+		let expected = copy checker.state.types.signature(valueType.id)
+		return matchFunction(checker, inference, signature, expected, span)
+	}
+	if valueType is ValueType.Task {
+		let written = syntax.taskType(checker.tree, pattern)
+		if written is not none {
+			let { result, errors } = checker.state.types.task(valueType.id)
+			if written.results.length == 1
+				and not matchType(checker, inference, at(written.results, 0), result, span) {
+				return false
+			}
+			let pattern = written.errors ?? return true
+			return matchType(checker, inference, pattern, errors, span)
+		}
+	}
+	let owner = methods.methodOwnerFor(checker, valueType)
+	if view is View.Access and owner is not none {
+		return matchInstance(checker, inference, pattern, owner, span)
+	}
+	let applied = syntax.application(checker.tree, pattern) ?? return true
+	let name = syntax.identifier(checker.tree, applied.target)?.text ?? ""
+	matchApplication(checker, inference, name, applied.items, valueType, span)
+		?? if owner is none { true } else {
+			matchInstance(checker, inference, pattern, owner, span)
+		}
+}
+
+function matchObject = (
+	checker: Checker
+	inference: Inference
+	members: Array<NodeId>
+	id: UInt32
+	span: SourceSpan
+): Boolean mutates checker.state, inference => {
+	for node in members {
+		let member = syntax.member(checker.tree, node)
+		if member is not Member.Field { continue }
+		let inner = member.typeExpression
+		if inner is none { continue }
+		use fields = checker.state.types.fields(id)
+		let position = fieldNamed(fields, member.name.text)
+		if position is none { continue }
+		let given = at(fields, position).valueType
+		if not matchType(checker, inference, inner, given, span) { return false }
+	}
+	true
+}
+
+-- Matches the arguments of a built-in type, or gives `none` for another one.
+function matchApplication = (
+	checker: Checker
+	inference: Inference
+	name: String
+	list: Array<NodeId>
+	valueType: ValueType
+	span: SourceSpan
+): Boolean? mutates checker.state, inference => {
+	if name == "Optional" and list.length == 1 {
+		return matchOptional(checker, inference, at(list, 0), valueType, span)
+	}
+	if name == "Tuple"
+		and valueType is ValueType.Object
+		and checker.state.types.isTuple(valueType.id) {
+		for argument, position in list {
+			let given = checker.state.types.fields(valueType.id).get(position)?.valueType
+			if given is not none and not matchType(checker, inference, argument, given, span) {
+				return false
+			}
+		}
+		return true
+	}
+	if valueType is ValueType.Array
+		and list.length > 0
+		and (ArrayStorage.named(name) is not none or name == "InlineArray") {
+		let item = checker.state.types.itemType(valueType)
+		return matchType(checker, inference, at(list, 0), item, span)
+	}
+	if valueType is not ValueType.Table { return none }
+	if list.length == 1 {
+		let item = checker.state.types.tableItem(valueType)
+		return matchType(checker, inference, at(list, 0), item, span)
+	}
+	if list.length != 2 { return none }
+	let { key, value } = checker.state.types.mapPair(valueType) ?? return none
+	matchType(checker, inference, at(list, 0), key, span)
+		and matchType(checker, inference, at(list, 1), value, span)
+}
+
+-- Bind each argument list to its own declaration. The bindings of
+-- Outer<A>.Inner<B> contain A before B even when only Inner<B> is written.
+function matchInstance = (
+	checker: Checker
+	inference: Inference
+	written: NodeId
+	instance: Integer
+	span: SourceSpan
+): Boolean mutates checker.state, inference => {
+	mutable pattern = written
+	mutable owner = instance
+	loop {
+		let applied = syntax.application(checker.tree, pattern)
+		if applied is not none
+			and not matchArguments(checker, inference, applied.items, owner, span) {
+			return false
+		}
+		let view = syntax.view(checker.tree, applied?.target ?? pattern)
+		if view is not View.Access { break }
+		let first = view.path.get(0)
+		if first is none or syntax.application(checker.tree, first) is none { break }
+		for _name in view.path[1..] {
+			owner = at(checker.state.declaredTypes, owner).parent ?? owner
+		}
+		pattern = first
+	}
+	true
+}
+
+function matchArguments = (
+	checker: Checker
+	inference: Inference
+	list: Array<NodeId>
+	owner: Integer
+	span: SourceSpan
+): Boolean mutates checker.state, inference => {
+	use declaration = at(checker.state.declaredTypes, owner)
+	let home = Home.new(declaration.parent, declaration.scope)
+	let template = checker.state.names.template(home, declaration.name.text) ?? return true
+	let bindings = checker.state.generics.bindings.get(Instance.Type { id = owner }) ?? return true
+	for argument, position in list {
+		if position >= template.parameters.length { break }
+		let name = syntax.genericParameter(checker.tree, template.parameters[position])?.name
+			?? return false
+		let known = bindings.items.find((binding) => binding.name == name)?.argument
+		if known is Argument.Type
+			and not matchType(checker, inference, argument, known.valueType, span) {
+			return false
+		}
+	}
+	true
+}
+
+function matchOptional = (
+	checker: Checker
+	inference: Inference
+	inner: NodeId
+	valueType: ValueType
+	span: SourceSpan
+): Boolean mutates checker.state, inference => {
+	let present = checker.state.types.members(valueType).filter((item) => item != ValueType.None)
+	if present.length == 0 { return true }
+	let given = checker.state.types.union(present)
+	matchType(checker, inference, inner, given, span)
+}

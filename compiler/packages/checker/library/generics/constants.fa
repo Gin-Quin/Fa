@@ -1,0 +1,200 @@
+-- The constants that generic parameters receive. Fold integer arithmetic in the
+-- caller and read the parameter constraint in the defining module.
+use { Attempt } = root.attempt
+use { Checker } = root.check
+use { IntegerBase, ValueType } = root.checked.core
+use codes = root.codes
+use { Constant, ConstantData } = root.compileTime.constant
+use compileTime = root.compileTime.core
+use constants = root.constants
+use generics = root.generics.core
+use { Argument, Context } = root.generics.core
+use identity = root.identity
+use syntax = root.syntax
+use { View } = root.syntax
+use { Value, Wants } = root.values
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	type NamedConstant = {
+		name: Name
+		constant: Constant
+	}
+
+	-- The constant that a generic parameter received.
+	function boundConstant = (checker: Checker, text: String): Constant? => {
+		let argument = generics.boundArgument(checker, text) ?? return none
+		if argument is Argument.Constant { argument.constant } else { none }
+	}
+
+	-- The constants that the generic parameters around the code received.
+	function boundConstants = (checker: Checker): Array<NamedConstant> => {
+		mutable bound: Array<NamedConstant> = []
+		for { name, argument } in checker.state.generics.active.items {
+			if argument is Argument.Constant {
+				bound.push({ name, constant = copy argument.constant })
+			}
+		}
+		bound
+	}
+
+	-- Names the turn of an `@for` and the generic arguments of this code, which is checked again
+	-- for each of them.
+	function contextIdentity = (checker: Checker): UInt64 => {
+		let list = checker.state.generics.active.items.map((binding) => copy binding.argument)
+		identity.pair(checker.state.modules.turn(), generics.argumentsIdentity(checker, list))
+	}
+
+	function boundKeys = (checker: Checker, index: NodeId): NodeId? mutates checker.state => {
+		let view = syntax.view(checker.tree, index)
+		if view is not View.Name { return none }
+		let known = compileTime.constantNamed(checker, view.name.text)
+		if known is not Attempt.Found { return none }
+		let key = keySet(known.value) ?? return none
+		checker.state.generics.keys.get(key)
+	}
+
+	-- The type functions read the keys of a constant where the source writes them.
+	function keepKeys = (
+		checker: Checker
+		constant: Constant
+		index: NodeId
+	) mutates checker.state => {
+		let key = keySet(constant) ?? return
+		if syntax.keySet(checker.tree, index) and not checker.state.generics.keys.includes(key) {
+			checker.state.generics.keys[key] = index
+		}
+	}
+
+	-- Arithmetic inside a composite argument follows the same rules as
+	-- an integer argument. Its destination still checks the final range. An absence is a number
+	-- whose error is reported.
+	function constantNumber = (
+		checker: Checker
+		index: NodeId
+		wants: Wants
+	): Attempt<Value> mutates checker.state => {
+		let span = checker.span(index)
+		let wanted = wants.type() ?? ValueType.Void
+		let written = if wanted is ValueType.Integer { wanted } else { checker.integer() }
+		let known = constants.constantExpression(checker, index, written.base) catch _error =>
+			return Attempt.Refused
+		let literal = if written.base.isWide() {
+			written
+		} else {
+			if constants.defaultInteger(checker, known.value, span) is none {
+				return Attempt.Absent
+			}
+			checker.integer()
+		}
+		let value = Value.integerLiteral(
+			checker.state.code
+			known.value
+			ValueType.Integer(literal)
+			span
+		)
+		Attempt.Found { value }
+	}
+
+	function constantType = (checker: Checker, index: NodeId): ValueType? mutates checker.state => {
+		let valueType = checker.writtenType(index, false) ?? return none
+		if isExact(checker, valueType) { return valueType }
+		reportInexact(checker, checker.span(index))
+		none
+	}
+
+	function constantArgument = (
+		checker: Checker
+		name: Name
+		index: NodeId
+		bound: NodeId?
+		caller: Context?
+	): Argument? mutates checker.state => {
+		mutable expected: ValueType? = none
+		if bound is not none {
+			expected = constantType(checker, bound) ?? return none
+		}
+		let read = if caller is none {
+			readConstant(checker, name, index, expected)
+		} else {
+			generics.inContext(
+				checker
+				caller
+				(checker): Constant? => readConstant(checker, name, index, expected)
+			)
+		}
+		let constant = read ?? return none
+		if not isExact(checker, constant.valueType) {
+			reportInexact(checker, checker.span(index))
+			return none
+		}
+		Argument.Constant { constant }
+	}
+
+	function readConstant = (
+		checker: Checker
+		name: Name
+		index: NodeId
+		expected: ValueType?
+	): Constant? mutates checker.state => {
+		let span = checker.span(index)
+		let hint = if expected is ValueType.Integer { expected.base } else { IntegerBase.integer }
+		let whole = ValueType.Integer(hint.whole(checker.target))
+		let known = constants.constantExpression(checker, index, hint) catch _error => none
+		if known is not none {
+			if expected is none and constants.defaultInteger(checker, known.value, span) is none {
+				return none
+			}
+			return Constant {
+				valueType = whole
+				data = ConstantData.Integer { value = known.value }
+			}
+		}
+		-- The bound of the parameter explains itself what it refuses.
+		let wants = if expected is none or expected is ValueType.Integer {
+			Wants.Value
+		} else {
+			Wants.Type { valueType = expected }
+		}
+		let read = constants.constantAt(checker, index, wants) catch error => when error is {
+			constants.ConstantError.Reported => return none
+			constants.ConstantError.Invalid => none
+		}
+		if read is none {
+			checker.error(
+				codes.genericConstant
+				"`{name.text}` needs a compile-time constant"
+				span
+			)
+			return none
+		}
+		if read.valueType is not ValueType.Integer { return read }
+		Constant { valueType = whole, data = copy read.data }
+	}
+}
+
+-- The key set that a constant holds.
+function keySet = (constant: Constant): { fields: UInt32, mask: BigInt }? => {
+	let valueType = constant.valueType
+	if valueType is not ValueType.Fields { return none }
+	use data = constant.data
+	if data is ConstantData.Flags { { fields = valueType.id, mask = data.bits } } else { none }
+}
+
+function reportInexact = (checker: Checker, span: SourceSpan) mutates checker.state => {
+	checker.error(
+		codes.genericKind
+		"A constant parameter needs a type with exact, comparable values"
+		span
+	)
+}
+
+function isExact = (checker: Checker, valueType: ValueType): Boolean => when valueType is {
+	ValueType.Boolean | ValueType.BooleanLiteral | ValueType.Integer | ValueType.String | ValueType.Literal | ValueType.Enumeration | ValueType.Fields =>
+		true
+	ValueType.Array as id => isExact(checker, checker.state.types.itemType(id))
+	ValueType.Object as { id } =>
+		checker.state.types.fields(id).every((field) => isExact(checker, field.valueType))
+	else => false
+}

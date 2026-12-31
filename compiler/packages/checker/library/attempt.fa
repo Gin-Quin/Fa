@@ -1,0 +1,8 @@
+-- What a search gives when it can also report an error: a refusal ends the work of the caller,
+-- while an absence lets it look elsewhere.
+export type<Item> = Union {
+	-- The error is reported.
+	Refused
+	Absent
+	Found = { value: Item }
+}

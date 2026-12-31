@@ -1,0 +1,117 @@
+-- A generic member belongs to a concrete instance of its enclosing type.
+-- Inference supplies only the member's own parameters.
+use { Attempt } = root.attempt
+use { Checker } = root.check
+use { ValueType } = root.checked.core
+use functionMethods = root.functions.methods
+use generics = root.generics.core
+use { Template } = root.generics.core
+use paths = root.modules.paths
+use { Reference } = root.modules.core
+use { Home } = root.names
+use objects = root.objects.core
+use { Body } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+
+export namespace = {
+	function ownedTemplate = (checker: Checker, owner: Integer, name: String): Template? =>
+		checker.state.names.template(Home.Type { id = owner }, name)
+
+	function genericMethod = (checker: Checker, valueType: ValueType, name: String): Template? => {
+		let owner = functionMethods.methodOwnerFor(checker, valueType) ?? return none
+		let template = ownedTemplate(checker, owner, name) ?? return none
+		if template.isFunction() { template } else { none }
+	}
+
+	-- A nested type can also be named inside the owner of its declaration.
+	function lexicalTemplate = (checker: Checker, name: String): Template? => {
+		mutable scope = checker.state.methodOwner ?? checker.state.typeScope
+		while let owner = scope {
+			let template = ownedTemplate(checker, owner, name)
+			if template is not none {
+				return if template.isFunction() { none } else { template }
+			}
+			if objects.nestedType(checker, owner, name) is not none { break }
+			scope = at(checker.state.declaredTypes, owner).parent
+		}
+		none
+	}
+
+	-- A qualifier such as Outer<Integer> can itself start with an applied
+	-- type. Each step resolves a smaller expression within the depth limit.
+	function appliedOwner = (
+		checker: Checker
+		body: Body?
+		index: NodeId
+	): Integer? mutates checker.state => {
+		if syntax.application(checker.tree, index) is none { return none }
+		let span = checker.span(index)
+		checker.nested(span, 1, (checker): Integer? => {
+			let { template, explicit } = generics.genericAt(checker, body, index) ?? return none
+			if template.isFunction() { return none }
+			let valueType = generics.appliedType(checker, template, explicit ?? [], span)
+				?? return none
+			functionMethods.methodOwnerFor(checker, valueType)
+		})
+	}
+
+	-- Resolve the type qualifier of a generic declaration. A receiver value
+	-- is resolved later by ordinary expression checking.
+	function memberTemplate = (
+		checker: Checker
+		body: Body?
+		target: NodeId
+	): Template? mutates checker.state => {
+		let view = syntax.view(checker.tree, target)
+		if view is not View.Access { return none }
+		memberOnPath(checker, body, view.path)
+	}
+
+	-- A nested union constructor can omit its generic arguments. Its
+	-- qualifier then occupies the prefix of a longer member path.
+	function memberOnPath = (
+		checker: Checker
+		body: Body?
+		operands: Array<NodeId>
+	): Template? mutates checker.state => {
+		let last = operands.get(operands.length - 1) ?? return none
+		let name = syntax.identifier(checker.tree, last)?.text ?? return none
+		if operands.length == 2 {
+			let first = at(operands, 0)
+			if syntax.application(checker.tree, first) is none {
+				let text = syntax.identifier(checker.tree, first)?.text ?? return none
+				if body?.lookup(text) is not none { return none }
+				if text == "Self" {
+					let nested = lexicalTemplate(checker, name)
+					if nested is not none { return nested }
+				}
+			}
+		}
+		let named = pathOwner(checker, body, operands) ?? return none
+		let owner = objects.methodDeclaration(checker, named, checker.span(last)) ?? return none
+		ownedTemplate(checker, owner, name)
+	}
+}
+
+-- The type that the path names before its last member.
+function pathOwner = (
+	checker: Checker
+	body: Body?
+	operands: Array<NodeId>
+): Integer? mutates checker.state => {
+	if operands.length == 2 {
+		let first = at(operands, 0)
+		if syntax.application(checker.tree, first) is not none {
+			return methods.appliedOwner(checker, body, first)
+		}
+		let text = syntax.identifier(checker.tree, first)?.text ?? return none
+		return objects.declaredType(checker, text)
+	}
+	let found = paths.qualified(checker, body, operands)
+	if found is not Attempt.Found { return none }
+	let { reference, length } = found.value
+	if reference is Reference.Type and length + 1 == operands.length { reference.id } else { none }
+}

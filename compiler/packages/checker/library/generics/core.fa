@@ -1,9 +1,36 @@
--- The declarations with generic parameters, and one instance for each list of arguments.
-use { Constant, FieldsId, FunctionId, ObjectId, ValueType } = root.checked.core
+-- Generic declarations live in their defining module. A concrete list of
+-- arguments reserves one ordinary type or function before its body is read.
+-- Recursive calls find the same declaration, including through an alias.
+use arithmetic = root.arithmetic
+use { Checker } = root.check
+use { Constant } = root.compileTime.constant
+use compileTime = root.compileTime.core
+use { FieldsId, FunctionId, LocalId, ObjectId, ValueType } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use functions = root.functions.core
+use adapters = root.generics.adapters
 use { Adapter, Candidate } = root.generics.adapters
+use bounds = root.generics.bounds
+use callables = root.generics.callables.core
 use { Callback } = root.generics.callables.core
+use constants = root.generics.constants
+use inference = root.generics.inference
+use { Usage } = root.generics.inference
+use methods = root.generics.methods
+use returned = root.generics.returned
 use { Returned } = root.generics.returned
-use { Site } = root.scopes
+use { hash } = root.identity
+use modules = root.modules.core
+use paths = root.modules.paths
+use { Home } = root.names
+use objects = root.objects.core
+use { Body, Site } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use logic = root.typeFunctions.logic
+use signatures = root.typeFunctions.signatures
+use { at, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 
@@ -27,6 +54,16 @@ export namespace = {
 		owner: Integer?
 		parameters: Array<NodeId>
 		definition: Definition
+
+		function isFunction = (self): Boolean => self.definition is Definition.Function
+
+		-- The value of a type declaration that is a rule on types, and has no fields or members.
+		function isTypeFunction = (self, checker: Checker): Boolean => {
+			let definition = self.definition
+			if definition is not Definition.Type { return false }
+			let view = syntax.view(checker.tree, definition.value)
+			not (view is View.Object or view is View.NamedUnion or view is View.Enumeration)
+		}
 	}
 
 	type Argument = Union {
@@ -42,6 +79,25 @@ export namespace = {
 
 	type Bindings = {
 		items: Array<Binding> = []
+
+		function types = (self): Array<ValueType> => {
+			mutable types: Array<ValueType> = []
+			for { argument } in self.items {
+				if argument is Argument.Type { types.push(argument.valueType) }
+			}
+			types
+		}
+
+		function withTypes = (self, change: (valueType: ValueType) => ValueType): Self => Self {
+			items = self.items.map((binding) => {
+				let argument = binding.argument
+				if argument is not Argument.Type { return copy binding }
+				Binding {
+					name = binding.name
+					argument = Argument.Type { valueType = change(argument.valueType) }
+				}
+			})
+		}
 	}
 
 	type Instance = Union {
@@ -55,6 +111,20 @@ export namespace = {
 		module: Integer
 		method: Integer?
 		scope: Integer?
+
+		function capture = (checker: Checker): Self => Self {
+			bindings = copy checker.state.generics.active
+			module = checker.state.modules.current
+			method = checker.state.methodOwner
+			scope = checker.state.typeScope
+		}
+
+		function activate = (self, checker: Checker) mutates checker.state => {
+			checker.state.generics.active = copy self.bindings
+			checker.state.modules.current = self.module
+			checker.state.methodOwner = self.method
+			checker.state.typeScope = self.scope
+		}
 	}
 
 	-- A declaration and the arguments of one of its instances.
@@ -102,4 +172,641 @@ export namespace = {
 		-- calls can instantiate the owner at indefinitely many different types.
 		members: Map<Integer, Array<Template>> = []
 	}
+
+	function inContext = <Result>(
+		checker: Checker
+		context: Context
+		run: (checker: Checker) => Result mutates checker.state
+	): Result mutates checker.state => {
+		let around = Context.capture(checker)
+		context.activate(checker)
+		let result = run(checker)
+		around.activate(checker)
+		result
+	}
+
+	function registerGeneric = (
+		checker: Checker
+		name: Name
+		owner: Integer?
+		parameters: Array<NodeId>
+		definition: Definition
+	) mutates checker.state => {
+		let template = Template {
+			scope = checker.state.modules.current
+			name
+			owner
+			parameters = copy parameters
+			definition
+		}
+		checker.state.names.addTemplate(name.text, template)
+		let specialized = if owner is none { none } else { specializedOwner(checker, owner) }
+		if specialized is none {
+			checker.state.generics.pending.push(template)
+		} else {
+			use members = checker.state.generics.members.getOrInsert(specialized, () => [])
+			members.push(template)
+		}
+		mutable names: Array<String> = []
+		for index in parameters {
+			let parameter = syntax.genericParameter(checker.tree, index)?.name
+			if parameter is none {
+				checker.error(
+					codes.genericKind
+					"Declare a type parameter or a constant parameter"
+					checker.span(index)
+				)
+				continue
+			}
+			checker.checkBinding(parameter)
+			if names.includes(parameter.text) {
+				checker.error(
+					codes.declaredTwice
+					"The generic parameter `{parameter.text}` is already declared"
+					parameter.span()
+				)
+			}
+			names.push(parameter.text)
+		}
+	}
+
+	-- A capitalized parameter receives a type, and any other one a constant.
+	function isTypeParameter = (name: Name): Boolean => {
+		let first = name.text.get(0) ?? return false
+		first != first.toLowerCase()
+	}
+
+	function templateNamed = (checker: Checker, name: Name): Template? => {
+		let home = Home.Scope { id = checker.state.modules.scopeOf(name) }
+		let template = checker.state.names.template(home, name.text) ?? return none
+		if template.name == name { template } else { none }
+	}
+
+	function genericPredicate = (checker: Checker, body: Body, index: NodeId): Boolean => {
+		let callee = syntax.application(checker.tree, index)?.target ?? index
+		let name = paths.referencedDeclaration(checker, body, callee) ?? return false
+		let definition = templateNamed(checker, name)?.definition ?? return false
+		definition is Definition.Function and definition.isPredicate
+	}
+
+	function genericDeclaration = (checker: Checker, name: Name): Boolean =>
+		templateNamed(checker, name) is not none
+
+	-- A generic declaration and the arguments written after its name, if any.
+	type NamedTemplate = {
+		template: Template
+		explicit: Array<NodeId>?
+	}
+
+	function genericAt = (
+		checker: Checker
+		body: Body?
+		index: NodeId
+	): NamedTemplate? mutates checker.state => {
+		if not checker.state.names.hasTemplates() { return none }
+		let application = syntax.application(checker.tree, index)
+		let target = application?.target ?? index
+		let explicit = if application is none { none } else { copy application.items }
+		let name = syntax.identifier(checker.tree, target)
+		if name is not none and body?.lookup(name.text) is none {
+			let template = methods.lexicalTemplate(checker, name.text)
+			if template is not none { return NamedTemplate { template, explicit } }
+		}
+		let declaration = paths.referencedDeclaration(checker, body, target)
+		let named = if declaration is none { none } else { templateNamed(checker, declaration) }
+		let template = named ?? methods.memberTemplate(checker, body, target) ?? return none
+		NamedTemplate { template, explicit }
+	}
+
+	-- Whether a generic parameter with the name of this local is declared further in.
+	function isBoundInside = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		text: String
+	): Boolean => {
+		let binding = parameterNamed(checker, text) ?? return false
+		let nameSpan = body.local(local)?.nameSpan ?? return false
+		nameSpan.start < binding.name.start
+	}
+
+	function boundType = (checker: Checker, text: String): ValueType? => {
+		let argument = boundArgument(checker, text) ?? return none
+		if argument is Argument.Type { argument.valueType } else { none }
+	}
+
+	-- What a generic parameter received, unless a declaration further in has its name.
+	function boundArgument = (checker: Checker, text: String): Argument? => {
+		let binding = parameterNamed(checker, text) ?? return none
+		if not checker.state.modules.isAround(text, binding.name) { return none }
+		binding.argument
+	}
+
+	function specializationName = (checker: Checker, owner: Integer): String? => {
+		use bindings = checker.state.generics.bindings.get(Instance.Type { id = owner })
+		if bindings is none { return none }
+		let name = at(checker.state.declaredTypes, owner).name.text
+		let items = bindings.items.map((binding) => {
+			let argument = binding.argument
+			when argument is {
+				Argument.Type as { valueType } => expressions.typeName(checker, valueType)
+				Argument.Constant as { constant } => constant.spelling(checker.state.types)
+				Argument.Supplied as { node } => arithmetic.subject(checker, checker.span(node))
+			}
+		})
+		"{name}<{items.join(", ")}>"
+	}
+
+	function isSpecialization = (checker: Checker, owner: Integer): Boolean =>
+		checker.state.generics.bindings.includes(Instance.Type { id = owner })
+
+	function specializedOwner = (checker: Checker, owner: Integer): Integer? => {
+		mutable current = owner
+		while not isSpecialization(checker, current) {
+			current = at(checker.state.declaredTypes, current).parent ?? return none
+		}
+		current
+	}
+
+	function activateType = (checker: Checker, owner: Integer) mutates checker.state => {
+		let specialized = specializedOwner(checker, owner) ?? return
+		let bindings = checker.state.generics.bindings.get(Instance.Type { id = specialized })
+		if bindings is not none { checker.state.generics.active = bindings }
+	}
+
+	function inheritBindings = (
+		checker: Checker
+		source: Integer
+		target: Integer
+	) mutates checker.state => {
+		let bindings = checker.state.generics.bindings.get(Instance.Function { id = source })
+		if bindings is not none {
+			checker.state.generics.bindings[Instance.Function { id = target }] = bindings
+		}
+	}
+
+	function activateFunction = (
+		checker: Checker
+		id: Integer
+		owner: Integer?
+	) mutates checker.state => {
+		let bindings = checker.state.generics.bindings.get(Instance.Function { id })
+		if bindings is not none {
+			checker.state.generics.active = bindings
+		} else if owner is not none {
+			activateType(checker, owner)
+		}
+	}
+
+	function appliedFunction = (
+		checker: Checker
+		template: Template
+		explicit: Array<NodeId>
+		span: SourceSpan
+		body: Body?
+		usage: Usage
+	): FunctionId? mutates checker.state => {
+		if template.owner is not none
+			and not objects.requireAccess(checker, template.owner, template.name.text, span) {
+			return none
+		}
+		let instance = application(checker, template, explicit, span, body, usage) ?? return none
+		if instance is Instance.Function { small(instance.id) } else { none }
+	}
+
+	function appliedType = (
+		checker: Checker
+		template: Template
+		explicit: Array<NodeId>
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		if template.isFunction() {
+			checker.error(codes.genericKind, "This function does not name a type", span)
+			return none
+		}
+		let instance = application(checker, template, explicit, span, none, Usage.Type)
+			?? return none
+		if instance is not Instance.Type { return none }
+		let definition = template.definition
+		if definition is Definition.Type and template.isTypeFunction(checker) {
+			return logic.typeFunctionResult(checker, instance.id, definition.value, span)
+		}
+		objects.resolved(checker, instance.id, span)
+	}
+
+	-- A local in a type-producing block has the bounds of a value parameter, and holds any
+	-- constant. Its caller restores the enclosing bindings.
+	function bindConstant = (
+		checker: Checker
+		name: Name
+		value: NodeId
+		annotation: NodeId?
+	): Boolean mutates checker.state => {
+		mutable expected: ValueType? = none
+		if annotation is not none {
+			expected = checker.writtenType(annotation, false) ?? return false
+		}
+		let constant = constants.readConstant(checker, name, value, expected) ?? return false
+		mutable argument: Argument = Argument.Constant { constant }
+		if annotation is not none
+			and not bounds.checkBound(checker, name, argument, annotation, name.span()) {
+			return false
+		}
+		checker.state.generics.active.items.push({ name, argument })
+		true
+	}
+
+	function application = (
+		checker: Checker
+		template: Template
+		explicit: Array<NodeId>
+		span: SourceSpan
+		body: Body?
+		usage: Usage
+	): Instance? mutates checker.state => {
+		let before = checker.state.generics.askedAt
+		checker.state.generics.askedAt = askedAt(checker, span)
+		let instance = checker.nested(
+			span
+			1
+			(checker): Instance? => apply(checker, template, explicit, span, body, usage)
+		)
+		checker.state.generics.askedAt = before
+		instance
+	}
+
+	function bindGenericArguments = (
+		checker: Checker
+		parameters: Array<NodeId>
+		slots: Slots
+		span: SourceSpan
+	): Array<Argument>? mutates checker.state => bindFrom(checker, parameters, slots, span, none)
+
+	function specialize = (
+		checker: Checker
+		template: Template
+		list: Array<Argument>
+	): Instance? mutates checker.state => {
+		let key = InstanceKey {
+			name = template.name
+			owner = template.owner
+			scope = template.scope
+			list = copy list
+		}
+		let known = checker.state.generics.instances.get(key)
+		if hasFields(checker, template) and isOpenElsewhere(checker, key, known) {
+			checker.error(
+				codes.infiniteType
+				"A recursive type must use the same generic arguments on each recursive edge"
+				template.name.span()
+			)
+			return none
+		}
+		if known is not none { return known }
+		-- A type counts its depth during resolution, after reserving its
+		-- members. A new function enters its declaration and body now, and takes the
+		-- stack of three levels.
+		if not template.isFunction() { return instantiate(checker, template, key) }
+		-- Two endless instances in each body would fill the levels above the limit.
+		if checker.state.depthErrors > 0 { return none }
+		checker.nested(template.name.span(), 3, (checker): Instance? => {
+			let adapter = checker.state.generics.adapters.get(template.name)
+			if adapter is none {
+				instantiate(checker, template, key)
+			} else {
+				adapters.instantiateAdapter(checker, adapter, key)
+			}
+		})
+	}
+
+	-- The function of the library for these arguments.
+	function libraryInstance = (
+		checker: Checker
+		template: Template
+		list: Array<Argument>
+		span: SourceSpan
+	): FunctionId? mutates checker.state => {
+		let before = checker.state.generics.askedAt
+		checker.state.generics.askedAt = askedAt(checker, span)
+		let instance = modules.inScope(checker, template.scope, (checker): FunctionId? => {
+			for index, position in template.parameters {
+				let name = syntax.genericParameter(checker.tree, index)?.name
+				if name is not none and position < list.length {
+					checker.state.generics.active.items.push({
+						name
+						argument = copy list[position]
+					})
+				}
+			}
+			let instance = specialize(checker, template, list) ?? return none
+			if instance is Instance.Function { small(instance.id) } else { none }
+		})
+		checker.state.generics.askedAt = before
+		instance
+	}
+
+	-- The place in the program of what the library asks at this one.
+	function askedAt = (checker: Checker, span: SourceSpan): SourceSpan => {
+		let asked = checker.state.generics.askedAt
+		let file = checker.tree.sourceMap.fileIndex(span.start)
+		if asked is not none and checker.state.modules.isLibrary(file) { asked } else { span }
+	}
+
+	function argumentsIdentity = (checker: Checker, list: Array<Argument>): UInt64 =>
+		hash.unsigneds(
+			list.map(
+				(argument) => when argument is {
+					Argument.Type as { valueType } => checker.state.types.identity(valueType)
+					Argument.Constant as { constant } => constant.identity(checker.state.types)
+					Argument.Supplied as { node } => compileTime.placeIdentity(checker, node)
+				}
+			)
+		)
+
+	function instantiate = (
+		checker: Checker
+		template: Template
+		key: InstanceKey
+	): Instance mutates checker.state => {
+		let instance = reserveInstance(checker, template, key)
+		checker.state.generics.instances[copy key] = instance
+		let bindings = copy checker.state.generics.active
+		checker.state.generics.bindings[instance] = bindings
+		checker.once(none, (checker) => {
+			when instance is {
+				Instance.Type as { id } => objects.reserveMembers(checker, id)
+				Instance.Function as { id } => {
+					functions.readFunction(checker, id)
+					-- A signature that the compiler writes says all that a caller needs, and the body
+					-- calls the functions of the types inside.
+					let isDerived = checker.state.modules.derivedScope() == template.scope
+					if not isDerived or at(checker.state.functions, id).infers {
+						functions.checkFunction(checker, id)
+					}
+				}
+			}
+		})
+		instance
+	}
+
+	function explicitArguments = (
+		checker: Checker
+		template: Template
+		explicit: Array<NodeId>
+		span: SourceSpan
+	): Slots? mutates checker.state => {
+		mutable slots = adapters.fixedSlots(checker, template)
+		if explicit.length == 0 { return slots }
+		mutable available: Array<Integer> = []
+		for slot, position in slots {
+			if slot is none { available.push(position) }
+		}
+		for written, order in explicit {
+			let supplied = syntax.suppliedArgument(checker.tree, written)
+			let node = supplied?.value ?? written
+			let position = if supplied is none {
+				available.get(order)
+			} else {
+				parameterPosition(checker, template, supplied.name)
+			}
+			if position is none
+				or not (0 <= position < slots.length)
+				or slots[position] is not none {
+				checker.error(
+					codes.genericArity
+					"`{template.name.text}` takes {available.length} generic arguments, each once"
+					span
+				)
+				return none
+			}
+			let name = syntax.genericParameter(
+				checker.tree
+				at(template.parameters, position)
+			)?.name
+				?? return none
+			let argument = readArgument(checker, name, node) ?? return none
+			slots[position] = GivenArgument { argument, span = checker.span(node) }
+		}
+		slots
+	}
+
+	function readArgument = (
+		checker: Checker
+		name: Name
+		index: NodeId
+	): Argument? mutates checker.state => {
+		if not isTypeParameter(name) { return Argument.Supplied { node = index } }
+		-- A parameter may stand for the result of a function. Its uses
+		-- still have to reject Void wherever a value is stored.
+		let valueType = checker.writtenType(index, true) ?? return none
+		Argument.Type { valueType }
+	}
+}
+
+-- The innermost generic parameter with this name.
+function parameterNamed = (checker: Checker, text: String): Binding? => {
+	use items = checker.state.generics.active.items
+	mutable position = items.length - 1
+	while 0 <= position < items.length {
+		if items[position].name.text == text { return copy items[position] }
+		position -= 1
+	}
+	none
+}
+
+function apply = (
+	checker: Checker
+	template: Template
+	explicit: Array<NodeId>
+	span: SourceSpan
+	body: Body?
+	usage: Usage
+): Instance? mutates checker.state => {
+	let given = signatures.reflecting(
+		checker
+		body
+		explicit
+		(checker) => supplyArguments(checker, template, explicit, span)
+	)
+		?? return none
+	mutable slots = copy given.slots
+	let callbacks = callables.callbackArguments(checker, template, body, usage, span) ?? return none
+	let isPartial = usage is Usage.Partial
+		or (usage is Usage.Reference and hasBoundArguments(checker, template))
+	if slots.some((slot) => slot is none) {
+		let before = checker.state.depthErrors
+		if not checker.state.generics.probing { checker.state.generics.refusal = none }
+		if not inference.inferArguments(checker, template, body, usage, slots, span) {
+			return none
+		}
+		if checker.state.depthErrors != before { return none }
+	}
+	if isPartial and lacksArgument(checker, template, slots) {
+		checker.error(
+			codes.genericStorage
+			"A partial application with unbound types needs a named function or a concrete function type"
+			span
+		)
+		return none
+	}
+	modules.inScope(checker, template.scope, (checker): Instance? => {
+		let owner = template.owner
+		if owner is not none {
+			checker.state.typeScope = owner
+			activateType(checker, owner)
+		}
+		mutable key = bindFrom(checker, template.parameters, slots, span, given.caller)
+			?? return none
+		if not callables.bindCallbacks(checker, callbacks, key) { return none }
+		specialize(checker, template, key)
+	})
+}
+
+type SuppliedArguments = {
+	slots: Slots
+	-- Where the caller wrote the arguments that are constants.
+	caller: Context?
+}
+
+function supplyArguments = (
+	checker: Checker
+	template: Template
+	explicit: Array<NodeId>
+	span: SourceSpan
+): SuppliedArguments? mutates checker.state => {
+	let slots = explicitArguments(checker, template, explicit, span) ?? return none
+	let isSupplied = slots.some((slot) => slot?.argument is Argument.Supplied)
+	let caller = if isSupplied { Context.capture(checker) } else { none }
+	SuppliedArguments { slots, caller }
+}
+
+function hasBoundArguments = (checker: Checker, template: Template): Boolean => {
+	use adapter = checker.state.generics.adapters.get(template.name)
+	adapter is not none and adapter.bound.length > 0
+}
+
+-- Whether a parameter without a default has received nothing.
+function lacksArgument = (checker: Checker, template: Template, slots: Slots): Boolean => {
+	for slot, position in slots {
+		if slot is none and position < template.parameters.length {
+			let parameter = syntax.genericParameter(checker.tree, template.parameters[position])
+			if parameter is not none and parameter.default is none { return true }
+		}
+	}
+	false
+}
+
+function bindFrom = (
+	checker: Checker
+	parameters: Array<NodeId>
+	slots: Slots
+	span: SourceSpan
+	caller: Context?
+): Array<Argument>? mutates checker.state => {
+	mutable key: Array<Argument> = []
+	for index, position in parameters {
+		if position >= slots.length { break }
+		let parameter = syntax.genericParameter(checker.tree, index) ?? return none
+		mutable given = parameterValue(checker, parameter, slots[position], span, caller)
+			?? return none
+		let bound = parameter.bound
+		if bound is not none
+			and not bounds.checkBound(checker, parameter.name, given.argument, bound, given.span) {
+			return none
+		}
+		key.push(copy given.argument)
+		checker.state.generics.active.items.push({
+			name = parameter.name
+			argument = copy given.argument
+		})
+	}
+	key
+}
+
+function parameterValue = (
+	checker: Checker
+	parameter: syntax.GenericParameter
+	slot: GivenArgument?
+	span: SourceSpan
+	caller: Context?
+): GivenArgument? mutates checker.state => {
+	let { name, bound, default } = parameter
+	if slot is not none {
+		let given = slot.argument
+		if given is not Argument.Supplied { return copy slot }
+		let argument = constants.constantArgument(checker, name, given.node, bound, caller)
+			?? return none
+		return GivenArgument { argument, span = slot.span }
+	}
+	if default is not none {
+		let argument = if isTypeParameter(name) {
+			readArgument(checker, name, default)
+		} else {
+			constants.constantArgument(checker, name, default, bound, none)
+		}
+		if argument is none { return none }
+		return GivenArgument { argument, span = checker.span(default) }
+	}
+	-- The answers can tell it: the check starts again with them.
+	if compileTime.asks(checker) { return none }
+	let refusal = checker.state.generics.refusal
+	checker.state.generics.refusal = none
+	if refusal is none {
+		checker.error(codes.genericMissing, "Supply an argument for `{name.text}`", span)
+	} else {
+		checker.error(refusal.code, refusal.message, refusal.span)
+	}
+	none
+}
+
+function hasFields = (checker: Checker, template: Template): Boolean => {
+	let definition = template.definition
+	if definition is not Definition.Type { return false }
+	let view = syntax.view(checker.tree, definition.value)
+	view is View.Object or view is View.NamedUnion
+}
+
+-- Whether another instance of the declaration is being resolved.
+function isOpenElsewhere = (checker: Checker, key: InstanceKey, known: Instance?): Boolean =>
+	checker.state.openTypes.some((position) => {
+		use open = at(checker.state.declaredTypes, position)
+		open.name == key.name
+			and open.parent == key.owner
+			and open.scope == key.scope
+			and known != Instance.Type { id = position }
+	})
+
+-- Adds the declaration of an instance, whose members and body are not read yet.
+function reserveInstance = (
+	checker: Checker
+	template: Template
+	key: InstanceKey
+): Instance mutates checker.state => {
+	let list = argumentsIdentity(checker, key.list)
+	let { name, owner, definition } = template
+	when definition is {
+		Definition.Type as { value } => {
+			let id = checker.state.declaredTypes.length
+			objects.pushType(checker, name, value, owner, list)
+			Instance.Type { id }
+		}
+		Definition.Function as { statement, isPredicate } => {
+			let id = checker.state.functions.length
+			if not isPredicate
+				and owner is not none
+				and template.parameters.length == 0
+				and key.list.length == 0 {
+				returned.registerReturnedParameter(checker, name, statement, owner)
+			}
+			functions.reserveFunction(checker, name, isPredicate, statement, owner, list)
+			Instance.Function { id }
+		}
+	}
+}
+
+function parameterPosition = (checker: Checker, template: Template, name: Name): Integer? => {
+	for index, position in template.parameters {
+		if syntax.genericParameter(checker.tree, index)?.name.text == name.text { return position }
+	}
+	none
 }

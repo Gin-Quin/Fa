@@ -1,11 +1,159 @@
--- A generic function whose result is one of its own generic parameters.
-use { Template } = root.generics.core
-use { Name } = deps.parser.nodes
+-- A result written Type<parameter> or inferred from the parameter itself
+-- carries the argument's full object type. The original declaration checks
+-- which fields the body can use. A specialization checks narrower writes.
+use { Checker } = root.check
+use { FunctionId, ValueType } = root.checked.core
+use codes = root.codes
+use generics = root.generics.core
+use { Argument, Definition, Instance, Template } = root.generics.core
+use inference = root.generics.inference
+use modules = root.modules.core
+use { Body } = root.scopes
+use syntax = root.syntax
+use { Parameter } = root.syntax
+use { small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
 
 export namespace = {
 	type Returned = {
 		template: Template
 		parameter: Name
 		position: Integer
+	}
+
+	function registerReturnedParameter = (
+		checker: Checker
+		name: Name
+		statement: NodeId
+		owner: Integer?
+	) mutates checker.state => {
+		let signature = syntax.plainSignature(checker.tree, statement) ?? return
+		let written = signature.resultType
+		let node = if written is none {
+			signature.body
+		} else {
+			typeArgument(checker, written) ?? return
+		}
+		let result = syntax.identifier(checker.tree, node) ?? return
+		for index, position in signature.parameters {
+			let parameter = syntax.parameter(checker.tree, index)
+			if parameter is Parameter.Typed
+				and parameter.name.text == result.text
+				and not syntax.variadic(checker.tree, index) {
+				let template = Template {
+					scope = checker.state.modules.current
+					name
+					owner
+					parameters = []
+					definition = Definition.Function { statement, isPredicate = false }
+				}
+				let id = checker.state.functions.length
+				checker.state.generics.returned[id] = Returned {
+					template
+					parameter = parameter.name
+					position
+				}
+				break
+			}
+		}
+	}
+
+	function returnedBinding = (checker: Checker, name: Name): ValueType? => {
+		for { name as site, argument } in checker.state.generics.active.items {
+			if argument is Argument.Type and site == name { return argument.valueType }
+		}
+		none
+	}
+
+	function returnedInstance = (
+		checker: Checker
+		id: FunctionId
+		body: Body
+		list: Array<NodeId>
+		receiver: Boolean
+		span: SourceSpan
+	): FunctionId mutates checker.state => {
+		let declared = checker.state.generics.returned.get(id) ?? return id
+		let expected = expectedObject(checker, id, declared.position) ?? return id
+		let source = returnedSource(checker, declared, list, receiver) ?? return id
+		let actual = inference.probeType(checker, body, source) ?? return id
+		if actual is not ValueType.Object
+			or actual == expected
+			or not checker.state.types.accepts(expected, actual) {
+			return id
+		}
+		let start = checker.state.diagnostics.length
+		let instance = checker.nested(
+			span
+			1
+			(checker): Instance? => modules.inScope(
+				checker
+				declared.template.scope
+				(checker): Instance? => {
+					let owner = declared.template.owner
+					if owner is not none { generics.activateType(checker, owner) }
+					let argument = Argument.Type { valueType = actual }
+					checker.state.generics.active.items.push({
+						name = declared.parameter
+						argument = copy argument
+					})
+					generics.specialize(checker, declared.template, [argument])
+				}
+			)
+		)
+		explainNarrowerWrites(checker, start, span)
+		if instance is Instance.Function { small(instance.id) } else { id }
+	}
+}
+
+-- The name inside `Type<name>`.
+function typeArgument = (checker: Checker, index: NodeId): NodeId? => {
+	let written = syntax.genericType(checker.tree, index) ?? return none
+	if written.name.text != "Type" or written.items.length != 1 { return none }
+	written.items.get(0)
+}
+
+function expectedObject = (checker: Checker, id: FunctionId, position: Integer): ValueType? => {
+	let index: Integer = id
+	use functions = checker.state.functions
+	if index >= functions.length { return none }
+	let expected = functions[index].parameters().get(position)?.valueType ?? return none
+	if expected is ValueType.Object { expected } else { none }
+}
+
+-- The argument of the parameter that the function returns.
+function returnedSource = (
+	checker: Checker
+	declared: Returned
+	list: Array<NodeId>
+	receiver: Boolean
+): NodeId? => {
+	let skipped = if receiver { 1 } else { 0 }
+	for node, position in list {
+		let supplied = syntax.suppliedArgument(checker.tree, node)
+		if supplied is none {
+			if position + skipped == declared.position { return node }
+		} else if supplied.name.text == declared.parameter.text {
+			return supplied.value
+		}
+	}
+	none
+}
+
+function explainNarrowerWrites = (
+	checker: Checker
+	start: Integer
+	span: SourceSpan
+) mutates checker.state => {
+	for error, position in checker.state.diagnostics {
+		if position >= start and error.code == codes.typeMismatch {
+			error.code = codes.narrowerWrite
+			error.related.push({
+				span = error.span
+				message = "The returned value must retain all fields of the supplied argument"
+			})
+			error.span = span
+		}
 	}
 }

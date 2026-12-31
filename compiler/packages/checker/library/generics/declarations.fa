@@ -1,0 +1,269 @@
+-- Validate operations in generic code even when no concrete caller exists.
+-- This pass follows the ordinary checker with an opaque type per unbounded
+-- parameter, or each alternative of a constraint. Its instances are private
+-- to the pass. Only diagnostics can reach the finished program.
+use { Checker } = root.check
+use { Category, ValueType, maximumDepth } = root.checked.core
+use codes = root.codes
+use functions = root.functions.core
+use adapters = root.generics.adapters
+use bounds = root.generics.bounds
+use callables = root.generics.callables.core
+use constants = root.generics.constants
+use generics = root.generics.core
+use { Argument, Bindings, Definition, Instance, Slots, Template } = root.generics.core
+use modules = root.modules.core
+use objects = root.objects.core
+use syntax = root.syntax
+use { View } = root.syntax
+use { append } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	function abstractParameter = (checker: Checker, valueType: ValueType): Name? =>
+		checker.state.generics.abstractParameters.get(valueType)
+
+	function unconstrainedOperation = (
+		checker: Checker
+		valueType: ValueType
+		operation: String
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		let name = abstractParameter(checker, valueType) ?? return false
+		checker.error(
+			codes.genericOperation
+			"The type parameter `{name.text}` needs a constraint allowing `{operation}`"
+			span
+		)
+		true
+	}
+
+	-- A method may store a field or an argument of its generic owner, even
+	-- when the application never calls that method. Give the ownership
+	-- pass the concrete bodies for owners with non-ordinary bindings.
+	-- Visit only owners in the source application. Specializing a method
+	-- can itself mention an unbounded sequence of different owners.
+	function checkMemberOwnership = (checker: Checker) mutates checker.state => {
+		let owners = checker.state.generics.members.keys().toArray().sort((a, b) => a - b)
+		for owner in owners {
+			if not hasStructures(checker, owner) { continue }
+			let members = checker.state.generics.members.get(owner) ?? []
+			for member in members {
+				if not member.isFunction() { continue }
+				modules.inScope(checker, member.scope, (checker) => {
+					checker.state.typeScope = member.owner
+					generics.activateType(checker, owner)
+					validateTemplate(checker, member)
+				})
+			}
+		}
+	}
+
+	-- The program and its startup order have been detached from this checker.
+	-- Keep the exact type table from before the abstract instances are added.
+	function checkGenericBodies = (checker: Checker) mutates checker.state => {
+		if checker.state.generics.pending.length == 0
+			and checker.state.generics.callbacks.size == 0 {
+			return
+		}
+		let types = copy checker.state.types
+		callables.checkCallbackBodies(checker)
+		mutable next = 0
+		while let template = checker.state.generics.pending.get(next) {
+			next += 1
+			if checker.state.modules.derivedScope() == template.scope { continue }
+			modules.inScope(checker, template.scope, (checker) => {
+				let owner = template.owner
+				if owner is not none {
+					checker.state.typeScope = owner
+					generics.activateType(checker, owner)
+				}
+				validateTemplate(checker, template)
+			})
+		}
+		checker.state.types = types
+	}
+
+	-- The bodies of the generic functions that write everything a caller sees.
+	function closedTemplates = (checker: Checker): Array<NodeId> => {
+		mutable bodies: Array<NodeId> = []
+		for template in checker.state.names.templates() {
+			let definition = template.definition
+			if definition is not Definition.Function or definition.isPredicate { continue }
+			let body = syntax.specializedSignature(checker.tree, definition.statement)?.body
+			if body is not none and syntax.view(checker.tree, body) is View.Block {
+				bodies.push(body)
+			}
+		}
+		bodies
+	}
+
+	function abstractBindings = (
+		checker: Checker
+		parameters: Array<NodeId>
+	): Array<Bindings>? mutates checker.state => abstractBindingsWith(checker, parameters, [])
+}
+
+-- Whether the owner received a type whose values the ownership pass follows.
+function hasStructures = (checker: Checker, owner: Integer): Boolean => {
+	use bindings = checker.state.generics.bindings.get(Instance.Type { id = owner })
+	if bindings is none { return false }
+	bindings
+		.types()
+		.some((valueType) => checker.state.types.ownership(valueType) != Category.ordinary)
+}
+
+function validateTemplate = (checker: Checker, template: Template) mutates checker.state => {
+	-- Even a type function whose result needs a concrete argument
+	-- must declare valid parameters and defaults.
+	let outer = checker.state.generics.active.items.length
+	let fixed = adapters.fixedSlots(checker, template)
+	let choices = abstractBindingsWith(checker, template.parameters, fixed) ?? return
+	if template.isTypeFunction(checker) { return }
+	for bindings in choices {
+		mutable key: Array<Argument> = []
+		for binding, position in bindings.items {
+			if position >= outer { key.push(copy binding.argument) }
+		}
+		checker.state.generics.active = copy bindings
+		let definition = template.definition
+		if definition is Definition.Function
+			and not callables.abstractCallbacks(checker, definition.statement, key) {
+			return
+		}
+		let firstType = checker.state.declaredTypes.length
+		let firstFunction = checker.state.functions.length
+		let instance = generics.specialize(checker, template, key) ?? return
+		if instance is Instance.Type {
+			objects.resolved(checker, instance.id, template.name.span())
+			-- Visit the members of this symbolic owner once. Applications
+			-- inside a body do not schedule another copy of every member.
+			let members = checker.state.generics.members.take(instance.id)
+			if members is not none { append(checker.state.generics.pending, members) }
+		}
+		functions.checkDeclarations(checker, firstType, firstFunction)
+		functions.checkBodies(checker, firstFunction)
+	}
+}
+
+function abstractBindingsWith = (
+	checker: Checker
+	parameters: Array<NodeId>
+	fixed: Slots
+): Array<Bindings>? mutates checker.state => {
+	mutable choices = [copy checker.state.generics.active]
+	mutable deferred: Array<String> = []
+	for index, position in parameters {
+		let { name, bound, default } = syntax.genericParameter(checker.tree, index) ?? return none
+		let given = fixed.get(position) ?? none
+		if given is not none {
+			for choice in choices {
+				checker.state.generics.active = copy choice
+				mutable argument = copy given.argument
+				if bound is not none
+					and not bounds.checkBound(checker, name, argument, bound, given.span) {
+					return none
+				}
+				choice.items.push({ name, argument })
+			}
+			continue
+		}
+		-- A size or key set has no representative valid in every application.
+		-- Defer only what depends on it. Later parameters can still be checked.
+		if bound is not none and namesDeferred(checker, bound, deferred) {
+			deferred.push(name.text)
+			continue
+		}
+		let isKnown = default is not none and not namesDeferred(checker, default, deferred)
+		let known = if isKnown { default } else { none }
+		if not generics.isTypeParameter(name) {
+			if not checkConstantParameter(checker, choices, name, bound, known) { return none }
+			deferred.push(name.text)
+			continue
+		}
+		mutable next: Array<Bindings> = []
+		for choice in choices {
+			checker.state.generics.active = copy choice
+			if not addAlternatives(checker, name, bound, known, next) { return none }
+		}
+		choices = next
+	}
+	if deferred.length == 0 { choices } else { [] }
+}
+
+function namesDeferred = (checker: Checker, index: NodeId, deferred: Array<String>): Boolean =>
+	deferred.length > 0
+		and syntax.identifiers(checker.tree, index).some((name) => deferred.includes(name.text))
+
+function checkConstantParameter = (
+	checker: Checker
+	choices: Array<Bindings>
+	name: Name
+	bound: NodeId?
+	default: NodeId?
+): Boolean mutates checker.state => {
+	for choice in choices {
+		checker.state.generics.active = copy choice
+		if default is not none {
+			mutable argument = constants.constantArgument(checker, name, default, bound, none)
+				?? return false
+			if bound is not none
+				and not bounds.checkBound(checker, name, argument, bound, checker.span(default)) {
+				return false
+			}
+		} else if bound is not none and constants.constantType(checker, bound) is none {
+			return false
+		}
+	}
+	true
+}
+
+-- Adds the bindings of the active choice with each type that stands for the parameter.
+function addAlternatives = (
+	checker: Checker
+	name: Name
+	bound: NodeId?
+	default: NodeId?
+	choices: Array<Bindings>
+): Boolean mutates checker.state, choices => {
+	if default is not none {
+		mutable argument = generics.readArgument(checker, name, default) ?? return false
+		if bound is not none
+			and not bounds.checkBound(checker, name, argument, bound, checker.span(default)) {
+			return false
+		}
+	}
+	if bound is none {
+		-- A distinct private field makes this parameter opaque to
+		-- structural conversions, including to a second parameter.
+		let id = checker.state.types.addObject([
+			{ name = "#%{name.start}", valueType = ValueType.Never }
+		])
+		let valueType = ValueType.Object { id }
+		checker.state.generics.abstractParameters[valueType] = name
+		choices.push(activeWith(checker, name, valueType))
+		return true
+	}
+	let view = syntax.view(checker.tree, bound)
+	let alternatives = if view is View.Union { copy view.items } else { [bound] }
+	for alternative in alternatives {
+		if choices.length >= maximumDepth {
+			checker.error(
+				codes.depthLimit
+				"These constraints expand into more than {maximumDepth} type combinations"
+				name.span()
+			)
+			return false
+		}
+		let valueType = checker.typeOrConstraint(alternative, false) ?? return false
+		choices.push(activeWith(checker, name, valueType))
+	}
+	true
+}
+
+function activeWith = (checker: Checker, name: Name, valueType: ValueType): Bindings => {
+	mutable bindings = copy checker.state.generics.active
+	bindings.items.push({ name, argument = Argument.Type { valueType } })
+	bindings
+}

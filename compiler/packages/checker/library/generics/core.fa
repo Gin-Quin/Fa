@@ -31,7 +31,7 @@ use { View } = root.syntax
 use logic = root.typeFunctions.logic
 use signatures = root.typeFunctions.signatures
 use { at, small } = deps.foundation
-use { Name, NodeId } = deps.parser.nodes
+use { Name, Node, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use {
 	activateType
@@ -284,6 +284,9 @@ export namespace = {
 		let application = syntax.application(checker.tree, index)
 		let target = application?.target ?? index
 		let explicit = if application is none { none } else { copy application.items }
+		-- Each expression asks this, and only a name or a path can be a declaration.
+		let written = syntax.ungrouped(checker.tree, target)
+		if checker.tree.node(written) is not Node.Identifier | Node.Access { return none }
 		let name = syntax.identifier(checker.tree, target)
 		if name is not none and body?.lookup(name.text) is none {
 			let template = methods.lexicalTemplate(checker, name.text)
@@ -540,7 +543,8 @@ export namespace = {
 		identity.ofList(
 			list.map(
 				(argument) => when argument is {
-					Argument.Type as { valueType } => identity.identity(checker.state.types, valueType)
+					Argument.Type as { valueType } =>
+						identity.identity(checker.state.types, valueType)
 					Argument.Constant as { constant } => constant.identity(checker.state.types)
 					Argument.Supplied as { node } => compileTime.placeIdentity(checker, node)
 				}

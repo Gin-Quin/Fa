@@ -52,27 +52,20 @@ export namespace = {
 		let called = syntax.view(checker.tree, callee)
 		if called is not View.Access or called.items.length != 2 { return none }
 		let receiver = at(called.items, 0)
-		let method = syntax.view(checker.tree, at(called.items, 1))
-		if method is not View.Name { return none }
+		let method = syntax.name(checker.tree, at(called.items, 1)) ?? return none
 		let generic = syntax.genericType(checker.tree, receiver)
 		let written = if generic is none { none } else { receiver }
-		let owner = syntax.view(checker.tree, receiver)
-		let name = if generic is not none {
-			generic.name.text
-		} else if owner is View.Name {
-			owner.name.text
-		} else {
-			return none
-		}
+		let owner = generic?.name ?? syntax.name(checker.tree, receiver) ?? return none
+		let name = owner.text
 		if not checker.seesPrelude(body, name) { return none }
-		if method.name.text == "from" {
+		if method.text == "from" {
 			let kind = TableKind.named(name)
 			if kind is not none { return Constructor.Table { kind, written } }
 			let storage = ArrayStorage.named(name)
 			if storage is not none { return Constructor.Array { storage, written } }
 		}
 		if written is not none { return none }
-		when "{name}.{method.name.text}" is {
+		when "{name}.{method.text}" is {
 			"String.from" => Constructor.String
 			"String.fromUtf8" => Constructor.FromUtf8 { isLossy = false }
 			"String.fromUtf8Lossy" => Constructor.FromUtf8 { isLossy = true }

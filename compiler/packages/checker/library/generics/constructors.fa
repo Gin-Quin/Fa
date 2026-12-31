@@ -36,9 +36,7 @@ export namespace = {
 		wants: Wants
 	): Attempt<TaggedId> mutates checker.state => {
 		if not checker.state.names.hasTemplates() { return Attempt.Absent }
-		let access = syntax.view(checker.tree, index)
-		if access is not View.Access { return Attempt.Absent }
-		mutable prefix = copy access.items
+		mutable prefix = syntax.path(checker.tree, index) ?? return Attempt.Absent
 		let last = prefix.pop() ?? return Attempt.Refused
 		let name = syntax.identifier(checker.tree, last)?.text ?? return Attempt.Absent
 		let { template, explicit } = unionPrefix(checker, body, prefix) ?? return Attempt.Absent

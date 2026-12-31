@@ -278,6 +278,17 @@ export namespace = {
 		if node is Node.Identifier { unmarked(node.name) } else { none }
 	}
 
+	-- The name that an expression is. Many questions are about names and paths alone, and asked of
+	-- each expression: these two functions make no `View` of the others.
+	function name = (tree: SyntaxTree, id: NodeId): Name? => identifier(tree, ungrouped(tree, id))
+
+	-- The operands of an expression that is a path.
+	function path = (tree: SyntaxTree, id: NodeId): Array<NodeId>? => {
+		if tree.node(ungrouped(tree, id)) is not Node.Access { return none }
+		let access = view(tree, id)
+		if access is View.Access { access.items } else { none }
+	}
+
 	function span = (tree: SyntaxTree, id: NodeId): SourceSpan => tree.span(id)
 
 	function children = (tree: SyntaxTree, id: NodeId): Array<NodeId> => tree.children(id)
@@ -344,11 +355,17 @@ export namespace = {
 	}
 
 	-- These declarations share a block's lexical names but do not allocate locals.
-	function blockDeclaration = (tree: SyntaxTree, id: NodeId): Name? => when view(tree, id) is {
-		View.TypeDeclaration as { name } => name
-		View.Static as { name } => name
-		View.Function as { name, isPredicate } => if isPredicate { name } else { none }
-		else => none
+	function blockDeclaration = (tree: SyntaxTree, written: NodeId): Name? => {
+		let id = ungrouped(tree, written)
+		use node = tree.node(id)
+		when node is {
+			Node.Static as { name } => name
+			Node.Type as { name } => name
+			Node.ExportType => exported(tree, id)
+			Node.Component as { name } => name ?? exported(tree, id)
+			Node.Predicate as { name } => name ?? exported(tree, id)
+			else => none
+		}
 	}
 
 	-- The type of a field that is a side of a relation.

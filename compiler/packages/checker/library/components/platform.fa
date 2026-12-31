@@ -160,6 +160,30 @@ export namespace = {
 		let kind = ExpressionKind.Closure { functionId, captures = [] }
 		Value.new(checker.state.code, kind, property, span)
 	}
+
+	-- Reads the names that a file of the platform exports, once.
+	function platformFile = (
+		checker: Checker
+		file: Integer
+	): PlatformFile? mutates checker.state => {
+		let known = checker.state.components.platform.get(file)
+		if known is not none { return copy known.file }
+		let read = readFile(checker, file)
+		checker.state.components.platform[file] = { file = copy read }
+		read
+	}
+
+	function exportedBy = (
+		checker: Checker
+		read: PlatformFile
+		file: Integer
+		name: String
+	): Boolean mutates checker.state => {
+		if read.exports.includes(name) { return true }
+		let message = "This file needs a function `{name}`: write `export const {name} = …` at the start of a line"
+		checker.error(codes.rendererShape, message, startOf(checker, file))
+		false
+	}
 }
 
 -- Where an error in a file of the platform is shown.
@@ -171,15 +195,6 @@ function startOf = (checker: Checker, file: Integer): SourceSpan => {
 function spanOf = (start: Integer, end: Integer): SourceSpan => SourceSpan {
 	start = small(start)
 	end = small(end)
-}
-
--- Reads the names that a file of the platform exports, once.
-function platformFile = (checker: Checker, file: Integer): PlatformFile? mutates checker.state => {
-	let known = checker.state.components.platform.get(file)
-	if known is not none { return copy known.file }
-	let read = readFile(checker, file)
-	checker.state.components.platform[file] = { file = copy read }
-	read
 }
 
 function readFile = (checker: Checker, file: Integer): PlatformFile? mutates checker.state => {
@@ -202,16 +217,4 @@ function readFile = (checker: Checker, file: Integer): PlatformFile? mutates che
 		exports = names
 		isRenderer = checker.state.components.display?.file == file
 	}
-}
-
-function exportedBy = (
-	checker: Checker
-	read: PlatformFile
-	file: Integer
-	name: String
-): Boolean mutates checker.state => {
-	if read.exports.includes(name) { return true }
-	let message = "This file needs a function `{name}`: write `export const {name} = …` at the start of a line"
-	checker.error(codes.rendererShape, message, startOf(checker, file))
-	false
 }

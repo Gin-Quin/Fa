@@ -120,8 +120,10 @@ pub fn validate_after(
 			});
 		}
 	}
+	let mut valid = HashSet::default();
 	if !program.functions.is_empty() {
-		let mut validator = Validator::new(program, evaluating, FunctionId(0), &mut errors);
+		let first = FunctionId(0);
+		let mut validator = Validator::new(program, evaluating, first, &mut errors, &mut valid);
 		for layout in program.layouts.references() {
 			validator.written_type(layout.unfold());
 		}
@@ -145,9 +147,9 @@ pub fn validate_after(
 		}
 	}
 	let found = in_parallel(changed.chunks(BATCH), |functions| {
-		let mut errors = Vec::new();
+		let (mut errors, mut valid) = (Vec::new(), valid.clone());
 		for &id in functions {
-			Validator::new(program, evaluating, id, &mut errors).check();
+			Validator::new(program, evaluating, id, &mut errors, &mut valid).check();
 		}
 		errors
 	});
@@ -169,6 +171,8 @@ struct Validator<'program, 'errors> {
 	function: &'program Function,
 	identifier: FunctionId,
 	errors: &'errors mut Vec<ValidationError>,
+	/// The valid types met so far, by [`Type::address`]: many locals have the same one.
+	valid: &'errors mut HashSet<usize>,
 	declared: Vec<bool>,
 	exposed: HashSet<ModuleId>,
 	owners: Owners,
@@ -187,6 +191,7 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 		evaluating: bool,
 		identifier: FunctionId,
 		errors: &'errors mut Vec<ValidationError>,
+		valid: &'errors mut HashSet<usize>,
 	) -> Self {
 		let function = program.function(identifier);
 		Self {
@@ -195,6 +200,7 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			function,
 			identifier,
 			errors,
+			valid,
 			declared: vec![false; function.locals.len()],
 			exposed: HashSet::default(),
 			owners: Owners::default(),
@@ -354,8 +360,21 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 		self.written_type(value_type);
 	}
 
-	/// Check every type, including those nested inside a record.
+	/// Check every type, including those nested inside a record. A type with an error is read again
+	/// at each place that has it.
 	fn written_type(&mut self, value_type: &Type) {
+		let address = value_type.address();
+		if address.is_some_and(|address| self.valid.contains(&address)) {
+			return;
+		}
+		let known = self.errors.len();
+		self.read_type(value_type);
+		if self.errors.len() == known {
+			self.valid.extend(address);
+		}
+	}
+
+	fn read_type(&mut self, value_type: &Type) {
 		if let Type::Recursive(edge) = value_type {
 			if self.program.layouts.position(edge.key()).is_none() {
 				self.report(Rule::ValidLayout, format!("unknown layout {}", edge.key()));

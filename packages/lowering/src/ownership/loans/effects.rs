@@ -7,21 +7,21 @@
 use std::collections::BTreeSet;
 
 use fa_ir::{
-	Builtin, Callee, FunctionId, FunctionType, LocalId, ModuleId, Operand, Ownership, Place,
-	Statement, Type,
+	Builtin, Callee, FunctionId, FunctionType, LocalId, Operand, Ownership, Place, Statement, Type,
 };
 
 use super::super::flow::Point;
 use super::super::places;
-use super::code::{Closure, Root, handles};
+use super::code::{Closure, Root};
+use super::numbers::Modules;
 use super::uses::Act;
 use super::walk::Walk;
 
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Effects {
 	/// The values of the modules that it reads, and those that it changes.
-	pub reads: BTreeSet<ModuleId>,
-	pub changes: BTreeSet<ModuleId>,
+	pub reads: Modules,
+	pub changes: Modules,
 	/// Its parameters whose function it runs. Only the callers know what this function does.
 	pub runs: BTreeSet<LocalId>,
 	/// Whether it uses the observers of its thread, or a task that another function made.
@@ -124,7 +124,7 @@ impl<'ir> Walk<'_, 'ir> {
 		while let Some(place) = pending.pop() {
 			if let Some((_, (_, captures))) = self.code.closure(&place) {
 				pending.extend(captures.iter().filter_map(Operand::place).cloned());
-			} else if self.place_handles(&place) > 0 {
+			} else if self.code.handles(&place) > 0 {
 				roots.push(self.code.root(self.code.spot(&place).root));
 			}
 		}
@@ -241,7 +241,7 @@ impl<'ir> Walk<'_, 'ir> {
 					if summary.effects.runs.contains(&local) {
 						self.run_any(&parameter.value_type, seen, found);
 					}
-				} else if handles(&parameter.value_type) > 0 {
+				} else if code.handles(&local.into()) > 0 {
 					found.is_tied = true;
 				} else if code.borrows.contains(&local) {
 					let mut changed = summary.changes.iter().map(|spot| spot.root);

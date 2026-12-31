@@ -2161,7 +2161,12 @@ impl<'source> Builder<'source> {
 		let Type::Object(id) = object else {
 			return None;
 		};
-		(self.place_type(place)).tagged(&self.context.types.object_tag(id))
+		let stored = self.place_type(place);
+		matches!(
+			stored.unfold(),
+			fa_ir::Type::Union(_) | fa_ir::Type::Tagged(_)
+		)
+		.then(|| stored.tagged(&self.context.types.object_tag(id)))?
 	}
 
 	/// The place of the only alternative that a test left of a union.

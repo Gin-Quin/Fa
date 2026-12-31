@@ -529,7 +529,7 @@ impl<'ir> Walk<'_, 'ir> {
 		for (&argument, parameter) in arguments.iter().zip(parameters) {
 			if parameter.ownership == Ownership::Mutable
 				&& let Some(place) = argument.place()
-				&& self.place_handles(place) > 0
+				&& self.code.handles(place) > 0
 			{
 				let own = self.code.spot(place);
 				let mut kept = loans.clone();

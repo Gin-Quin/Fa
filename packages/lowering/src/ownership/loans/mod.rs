@@ -9,6 +9,7 @@ mod code;
 mod conversions;
 mod derived;
 mod effects;
+mod numbers;
 mod report;
 mod rounds;
 mod uses;
@@ -23,7 +24,7 @@ use super::flow::Point;
 use super::notes::Site;
 use super::value;
 pub(crate) use code::Root;
-use code::{Code, Spot};
+use code::{Code, Contents, Spot};
 use effects::Effects;
 use uses::Act;
 use walk::{Known, Walk};
@@ -228,8 +229,9 @@ pub(crate) fn check(
 	}
 	let (cycles, order) = cycles(calls.len(), |function| &calls[function]);
 	let functions = program.functions.iter().zip(cycles);
+	let mut contents = Contents::default();
 	let mut codes: Vec<_> = functions
-		.map(|(function, cycle)| Code::new(program, function, cycle))
+		.map(|(function, cycle)| Code::new(program, function, cycle, &mut contents))
 		.collect();
 	let has_rounds = codes.iter().any(Code::is_parallel);
 	codes

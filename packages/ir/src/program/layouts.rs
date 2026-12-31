@@ -176,6 +176,16 @@ impl Type {
 		self.holds(|ty| matches!(ty, Type::Observer))
 	}
 
+	/// Where the fields of a record or the members of a union are. The copies of the type share them,
+	/// so what is known of one is known of the others as long as the program lives.
+	pub fn address(&self) -> Option<usize> {
+		match self {
+			Self::Record(fields) => Some(fields.as_ptr().addr()),
+			Self::Union(members) => Some(members.as_ptr().addr()),
+			_ => None,
+		}
+	}
+
 	/// Whether a value of the type can hold a `state` field, at any depth.
 	pub fn holds_state(&self) -> bool {
 		self.holds(|ty| matches!(ty, Type::Record(fields) if fields.iter().any(|f| f.is_state)))

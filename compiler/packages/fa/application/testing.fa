@@ -75,7 +75,10 @@ export function = (
 let notInterpreted = "the interpreter can't call C, nor reach the files, the network and the clock: use `fa run`"
 
 -- The chosen files, those of a package or those of the current directory, compiled.
-function suitesOf = (files: Array<String>, settings: Settings): Array<Suite> throws failure.Refused | failure.Internal => {
+function suitesOf = (
+	files: Array<String>
+	settings: Settings
+): Array<Suite> throws failure.Refused | failure.Internal => {
 	mutable suites: Array<Suite> = []
 	let first = files.get(0)
 	let name = if first is none or isTestFile(first) { none } else { first }
@@ -102,7 +105,7 @@ function suitesOf = (files: Array<String>, settings: Settings): Array<Suite> thr
 		}
 		return suites
 	}
-	for file in if files.length == 0 { try discovered() } else { files } {
+	for file in if files.length == 0 { try discovered() } else { copy files } {
 		let { compilation, timeout } = try sources.compileFile(file, settings, true)
 		suites.push({ file, compiled = compilation, timeout })
 	}

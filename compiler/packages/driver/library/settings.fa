@@ -18,7 +18,7 @@ export namespace = {
 	-- The fields of a value, without those that are `none`. Its shape is checked already.
 	function written = (value: Data): Settings => {
 		if value is not Data.Fields { return [] }
-		value.fields
+		(copy value.fields)
 			.filter((field) => field.data is not Data.None)
 			.map((field) => {
 				let data = if field.data is Data.Fields {
@@ -33,7 +33,7 @@ export namespace = {
 	-- These settings, where those that another configuration writes replace them at every depth.
 	function replaced = (settings: Settings, others: Settings): Settings => {
 		mutable result = settings.map((field): DataField => {
-			let other = others.find((other) => other.name == field.name)
+			use other = others.find((other) => other.name == field.name)
 			if other is none { return copy field }
 			let data = if field.data is Data.Fields and other.data is Data.Fields {
 				Data.Fields { fields = replaced(field.data.fields, other.data.fields) }
@@ -49,27 +49,27 @@ export namespace = {
 	}
 
 	function object = (settings: Settings, name: String): Settings? => {
-		let data = value(settings, name)
+		use data = value(settings, name)
 		if data is Data.Fields { copy data.fields } else { none }
 	}
 
 	function text = (settings: Settings, name: String): String? => {
-		let data = value(settings, name)
+		use data = value(settings, name)
 		if data is Data.Text { data.text } else { none }
 	}
 
 	function boolean = (settings: Settings, name: String): Boolean? => {
-		let data = value(settings, name)
+		use data = value(settings, name)
 		if data is Data.Boolean { data.value } else { none }
 	}
 
 	function number = (settings: Settings, name: String): BigInt? => {
-		let data = value(settings, name)
+		use data = value(settings, name)
 		if data is Data.Integer { data.value } else { none }
 	}
 
 	function list = (settings: Settings, name: String): Array<String>? => {
-		let data = value(settings, name)
+		use data = value(settings, name)
 		if data is Data.Items { texts(data.items) } else { none }
 	}
 
@@ -135,7 +135,7 @@ function values = (settings: settings.Settings, shape: String): String => {
 		-- The package itself: the other namespaces hold the rest.
 		let others = ["renderer", "build", "develop", "test", "overrides"]
 		if shape == "PackageConfiguration" and others.includes(field.name) { continue }
-		let known = value(settings, field.name)
+		use known = value(settings, field.name)
 		let written = if known is none { defaultLiteral(field.initial) } else { literal(known) }
 		let canBeNone = field.initial is Initial.Optional and field.name != "overflowChecks"
 		let mark = if canBeNone { "?" } else { "" }
@@ -162,7 +162,7 @@ function literal = (data: Data): String => when data is {
 	Data.Integer as { value } => "{value}"
 	Data.Items as { items } => "[{items.map((item) => literal(item)).join(", ")}]"
 	Data.Fields as { fields } => {
-		let texts = fields
+		let texts = (copy fields)
 			.sort((first, second) => ordered(first.name, second.name))
 			.map((field) => "{field.name} = {literal(field.data)}")
 		"{{ {texts.join(", ")} }}"

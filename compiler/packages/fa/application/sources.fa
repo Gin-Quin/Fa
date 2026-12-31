@@ -100,7 +100,7 @@ export namespace = {
 			return compilation
 		}
 		let found = try selected("run", selection.name, settings.target)
-		let package = found.get(0)
+		use package = found.get(0)
 		if package is none or found.length != 1 {
 			throw failure.Refused { message = "choose one package to run" }
 		}
@@ -169,7 +169,7 @@ export namespace = {
 				throw failure.Refused { message = "cannot resolve {directory}: {problem(error)}" }
 			}
 			let path = paths.join(resolved, applicationName(name, target))
-			let other = planned.find((plan) => plan.path == path)
+			use other = planned.find((plan) => plan.path == path)
 			if other is not none {
 				let message = "packages {other.name} and {name} both write {path}. Choose separate output directories or build one package at a time"
 				throw failure.Refused { message }
@@ -248,7 +248,7 @@ function checkPackage = (
 	let others = packages.forOtherTargets(package) catch error => {
 		throw failure.Refused { message = error.message }
 	}
-	let all = [package, ...others]
+	let all = [copy package, ...others]
 	mutable hasFailed = false
 	mutable said: Map<String, Array<String>> = []
 	for current in all {
@@ -263,7 +263,7 @@ function checkPackage = (
 		}
 		for path in entries {
 			let isScript = path.startsWith("scripts/") or isTestFile(path)
-			let runner = if isScript and scripts is not none { scripts } else { current }
+			let runner = if isScript and scripts is not none { copy scripts } else { copy current }
 			mutable member = try projectOf(runner, path)
 			let checks = runner.configuration.overflowChecks ?? true
 			let compiled = project.compile(
@@ -275,8 +275,8 @@ function checkPackage = (
 			}
 			if compiled.hasErrors() { hasFailed = true }
 			for text in compiled.texts() {
-				let targets = said.getOrInsert(text, [])
-				if not targets.includes(target) { said[text] = [...targets, target] }
+				use targets = said.getOrInsert(text, [])
+				if not targets.includes(target) { targets.push(target) }
 			}
 		}
 	}

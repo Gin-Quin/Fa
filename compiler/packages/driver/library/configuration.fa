@@ -167,7 +167,7 @@ function merge = (
 		throw configuration.Refusal.Refused { message }
 	}
 	mutable merged = settings.replaced(withoutOverrides(defaults), withoutOverrides(package))
-	for layer in [defaults, package] {
+	for layer in [copy defaults, copy package] {
 		let overrides = settings.object(layer, "overrides") ?? []
 		merged = settings.replaced(merged, settings.object(overrides, targetName(target)) ?? [])
 	}
@@ -191,7 +191,7 @@ function merge = (
 }
 
 function withoutOverrides = (values: settings.Settings): settings.Settings =>
-	values.filter((field) => field.name != "overrides")
+	(copy values).filter((field) => field.name != "overrides")
 
 function read = (
 	directory: String
@@ -215,7 +215,7 @@ function problemOf = (shape: String, value: Data): String? => {
 	let fields = schema.settings(shape) ?? []
 	let isWorkspace = shape == "WorkspaceConfiguration"
 	for { name, data } in value.fields {
-		let setting = fields.find((setting) => setting.name == name)
+		use setting = fields.find((setting) => setting.name == name)
 		if setting is none { return "error[E-OBJ-1]: unknown {shape} field `{name}`" }
 		if data is Data.None and (isWorkspace or setting.initial is Initial.Optional) { continue }
 		if setting.shape is Shape.Object {

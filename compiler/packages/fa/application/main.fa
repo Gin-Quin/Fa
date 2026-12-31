@@ -2,6 +2,7 @@ use { Target } = deps.checker.checked.core
 use { formatting, generation, problem, toolchain } = deps.driver
 use { compilation } = deps.driver
 use { interpreter } = deps.interpreter
+use { programText } = deps.ir.text.printer
 use { arguments, executable, failure, help, sources, testing, written } = root
 use { Command, Selection } = root.arguments
 use { File, FileError } = std.fs
@@ -64,7 +65,7 @@ function execute = (
 		Command.Intermediate as { file, settings } => {
 			let { program } = try sources.runnable(Selection.File { path = file }, settings)
 			assert program is not none
-			written.onOutput(program.toText())
+			written.onOutput(programText(program))
 		}
 		Command.Llvm as { file, settings } => {
 			let compiled = try sources.runnable(Selection.File { path = file }, settings)

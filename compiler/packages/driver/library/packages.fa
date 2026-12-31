@@ -221,7 +221,7 @@ export namespace = {
 			}
 		}
 		joined.renderer = package.configuration.renderer
-		let all = [package.configuration.settings, ...libraries.settings]
+		let all = [copy package.configuration.settings, ...copy libraries.settings]
 		let files = joined.files.map(
 			(file) => paths.join(at(libraries.directories, file.package), file.path)
 		)

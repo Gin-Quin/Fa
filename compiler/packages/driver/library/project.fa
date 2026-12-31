@@ -35,7 +35,7 @@ export namespace = {
 
 		-- The text of a file that was read.
 		function source = (self, index: Integer): Bytes =>
-			self.sources[index] catch _error => "".toUtf8()
+			copy self.sources.get(index) ?? "".toUtf8()
 	}
 
 	-- The program of a lone file, which can use its neighbors.
@@ -232,7 +232,7 @@ function readFor = (project: project.Project, read: Read): Answer => {
 }
 
 function inOrder = (diagnostics: Array<Diagnostic>): Array<Diagnostic> =>
-	diagnostics.sort((first, second) => ascending(first.span.start, second.span.start))
+	copy diagnostics.sort((first, second) => ascending(first.span.start, second.span.start))
 
 function unreadable = (file: String, error: FileError): Compilation => {
 	let message = "cannot read module source: {problem(error)}"

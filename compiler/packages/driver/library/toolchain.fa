@@ -2,6 +2,7 @@ use { Directory, File, FileError } = std.fs
 use { Process, ProcessError, ProcessResult } = std.process
 use { paths } = deps.foundation
 use { installation, problem } = root
+use { InternalError } = root.compilation
 
 -- What the text of a unit holds when one of its functions is a coroutine.
 let coroutine = "@llvm.coro.id("
@@ -62,15 +63,15 @@ export namespace = {
 	function link = (
 		linker: Linker
 		units: Array<String>
-		text: (unit: String) => String
+		text: (unit: String) throws InternalError => String
 		options: Options
 		libraries: Libraries
 		executable: String
-	) throws Failure mutates linker => {
+	) throws Failure | InternalError mutates linker => {
 		let { directory } = linker
 		use known = linker.known
-		function compile = (name: String): Compiled throws Failure => {
-			let unit = text(name)
+		function compile = (name: String): Compiled throws Failure | InternalError => {
+			let unit = try text(name)
 			let identity = identityOf(unit, options)
 			let isKnown = known.includes(identity)
 			if not isKnown {

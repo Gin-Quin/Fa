@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use fa_codebase_parser::{Codebase, discover, find_workspace};
 
 use crate::settings::Settings;
-use crate::{Configuration, Target, configuration, target_name};
+use crate::{Configuration, Target, configuration};
 
 #[derive(Debug)]
 pub(crate) struct Libraries {
@@ -193,7 +193,7 @@ fn scan_library(
 	target: Target,
 ) -> Result<(Configuration, Codebase), String> {
 	let config = Configuration::load(directory, workspace, target)?;
-	let target = target_name(target);
+	let target = target.name();
 	if !config.targets.iter().any(|supported| supported == target) {
 		return Err(format!(
 			"{}: error[DEP009]: `{}` does not support the target `{target}`",

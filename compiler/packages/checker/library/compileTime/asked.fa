@@ -160,7 +160,7 @@ function impurity = (checker: Checker, position: Integer): String? => {
 	use entry = at(checker.state.functions, position)
 	use known = entry.checked
 	if known is none { return none }
-	let globals = copy checker.state.globals
+	use globals = checker.state.globals
 	let changing = node.reads.find((id) => globals.kind(id) is not LocalKind.Let)
 		?? node.writes.get(0)
 	if changing is not none { return "it uses `{globals.nameOf(changing).text}`, which can change" }

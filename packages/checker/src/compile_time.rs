@@ -11,7 +11,8 @@ use rustc_hash::FxHashMap;
 
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	self, Block, Callee, Expression, ExpressionKind, FunctionId, IntegerBase, Type, Visit,
+	self, Block, Callee, ComparisonOperator, Expression, ExpressionKind, FunctionId, IntegerBase,
+	Type, Visit,
 };
 use crate::codes;
 use crate::constants::ConstantError;
@@ -522,6 +523,10 @@ impl<'tree> Checker<'tree> {
 		if let Some(constant) = Constant::read(&self.types, &value) {
 			return Some(constant);
 		}
+		if let Some(holds) = self.decided(&body, &value.expression) {
+			let (ty, data) = (value.value_type(), Data::Boolean(holds));
+			return Some(Constant { ty, data });
+		}
 		let (ty, span) = (value.value_type(), value.span());
 		if !self.types.is_data(ty) {
 			let message = format!(
@@ -538,6 +543,47 @@ impl<'tree> Checker<'tree> {
 		}
 		body.errors = errors;
 		self.answer(body, value, key)
+	}
+
+	/// Whether a test of texts holds, without running it: most conditions of an `@if` ask what the
+	/// program is built for.
+	fn decided(&self, body: &Body, test: &Expression) -> Option<bool> {
+		Some(match &test.kind {
+			ExpressionKind::Boolean(holds) => *holds,
+			ExpressionKind::Not(test) => !self.decided(body, test)?,
+			ExpressionKind::And { left, right } => {
+				self.decided(body, left)? && self.decided(body, right)?
+			}
+			ExpressionKind::Or { left, right } => {
+				self.decided(body, left)? || self.decided(body, right)?
+			}
+			ExpressionKind::Comparison { first, rest } => {
+				let [(operator, second)] = rest.as_slice() else {
+					return None;
+				};
+				let is_equal =
+					self.constant_text(body, first)? == self.constant_text(body, second)?;
+				match operator {
+					ComparisonOperator::Equal => is_equal,
+					ComparisonOperator::NotEqual => !is_equal,
+					_ => return None,
+				}
+			}
+			_ => return None,
+		})
+	}
+
+	fn constant_text<'a>(&'a self, body: &Body, value: &'a Expression) -> Option<&'a str> {
+		match &value.kind {
+			ExpressionKind::String(text) => Some(text),
+			ExpressionKind::Local(local) => {
+				let (_, id) = body.modules.iter().find(|(read, _)| read == local)?;
+				let module = Some(self.globals.module(*id)).filter(|module| module.is_constant)?;
+				let shared = &self.functions[module.initializer?.0 as usize].checked;
+				self.constant_text(body, shared.as_ref()?.body.block.result.as_ref()?)
+			}
+			_ => None,
+		}
 	}
 
 	/// A call of a function of the program, written here without the mark that says when it runs.
@@ -676,6 +722,11 @@ impl<'tree> Checker<'tree> {
 		!self.compile_time.questions.is_empty()
 			|| !self.compile_time.reads.is_empty()
 			|| !self.derived.missing.is_empty()
+	}
+
+	/// Whether it waits for a file or a folder.
+	pub(crate) fn asks_to_read(&self) -> bool {
+		!self.compile_time.reads.is_empty()
 	}
 
 	/// Whether this call has the mark of the compiler, unless the compiler is running it.

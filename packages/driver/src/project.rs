@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use fa_checker::{
 	Answers, Checked, Read, Recheck, check_after, check_in_parts, exported_component, identity,
+	named_files,
 };
 use fa_codebase_parser::{Codebase, DERIVED, FileKind, Layout, Root, SourceFile};
 use fa_parser::{ParsedFiles, parse};
@@ -181,6 +182,10 @@ impl Project {
 		// Codebase indices stay fixed. A newly requested module can precede
 		// the entry, so map the entry back to its source position each time.
 		let mut loaded: BTreeSet<_> = self.sources.keys().copied().collect();
+		match texts.load_named(&mut loaded) {
+			Ok(parsed) => session.work.parsed += parsed,
+			Err(unreadable) => return Ok(*unreadable),
+		}
 		// What the compiler computed for the check, which starts again with it.
 		let mut answers = Arc::new(Answers::new());
 		let mut reads = Vec::new();
@@ -344,6 +349,25 @@ impl<'a> Texts<'a> {
 			Cow::Owned(fa_std::DERIVED.to_owned() + &texts.collect::<String>()),
 		);
 		loaded.insert(file);
+	}
+
+	/// Loads the files that these ones name, and those that they name themselves: each file is parsed
+	/// once here, and once with the others. Gives how many it parsed.
+	fn load_named(&mut self, loaded: &mut BTreeSet<usize>) -> Result<usize, Box<Compilation>> {
+		let mut parsed = 0;
+		let mut found = loaded.clone();
+		while !found.is_empty() {
+			let files = self.parse(&found)?;
+			parsed += found.len();
+			if files.tree.has_errors() {
+				break;
+			}
+			let order: Vec<_> = found.into_iter().collect();
+			let named = named_files(&files, &self.project.codebase, &order, self.target);
+			found = named.difference(loaded).copied().collect();
+			loaded.extend(&found);
+		}
+		Ok(parsed)
 	}
 
 	fn parse(&mut self, files: &BTreeSet<usize>) -> Result<ParsedFiles, Box<Compilation>> {

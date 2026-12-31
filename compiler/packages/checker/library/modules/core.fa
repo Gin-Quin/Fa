@@ -13,6 +13,7 @@ use {
 use { isIdentifier } = deps.codebase.codebase
 use { at, part } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
+use { ParsedFiles } = deps.parser.parser
 use { SourceMap, SourceSpan } = deps.parser.source
 use { AtomicBoolean, AtomicInteger } = std.concurrency
 use { Checker } = root.check
@@ -255,7 +256,7 @@ export namespace = {
 
 		function entrySymbol = (self, entry: Entry): Symbol? => when entry is {
 			Entry.File as { file } => {
-				if self.isMissing(file) { return Symbol.Missing { file } }
+				if isMissing(self.codebase, self.target, file) { return Symbol.Missing { file } }
 				let position = self.needed(file) ?? return none
 				let name = self.exportedBy(position) ?? return none
 				Symbol.Declaration { name }
@@ -270,17 +271,6 @@ export namespace = {
 		function entryDeclaration = (self, entry: Entry): Name? => {
 			let symbol = self.entrySymbol(entry)
 			if symbol is Symbol.Declaration { symbol.name } else { none }
-		}
-
-		-- Whether the target lacks this file of the standard library.
-		function isMissing = (self, file: Integer): Boolean => {
-			let path = at(self.codebase.files, file).path
-			let isMissing = when self.target is {
-				Target.native => false
-				Target.bun => path.startsWith(onlyNative)
-				Target.web => path.startsWith(onlyNative) or withoutPage.includes(path)
-			}
-			isMissing and self.codebase.isStandard(file)
 		}
 
 		-- The name of a renderer that this file can give, and the folder of its files.
@@ -659,6 +649,42 @@ export namespace = {
 		}
 	}
 
+	-- The files that the paths of these ones name. The check asks for each file that it misses and
+	-- starts again: the driver loads these ones first.
+	function namedFiles = (
+		files: ParsedFiles
+		codebase: Codebase
+		loaded: Array<Integer>
+		target: Target
+	): Set<Integer> => {
+		mutable named: Set<Integer> = []
+		for file, position in loaded {
+			-- The folders that the names of the file designate.
+			mutable folders: Map<String, FolderId> = []
+			for { alias, names } in syntax.writtenPaths(files.tree, at(files.roots, position), target) {
+				let first = names.get(0)?.text ?? continue
+				let start = if first == "std" { codebase.standard() } else { folders.get(first) }
+				mutable entry = if start is none { codebase.lookup(file, first) } else {
+					Entry.Folder { id = start }
+				}
+				for name, depth in names {
+					if depth == 0 or entry is not Entry.Folder { continue }
+					entry = codebase.member(entry.id, name.text)
+				}
+				when entry is {
+					Entry.File as { file } => {
+						if not isMissing(codebase, target, file) { named.add(file) }
+					}
+					Entry.Folder as { id } => {
+						if alias is not none { folders[alias.text] = id }
+					}
+					none => {}
+				}
+			}
+		}
+		named
+	}
+
 	-- Declares the names of every loaded file.
 	function declareModules = (
 		checker: Checker
@@ -842,6 +868,17 @@ let withoutPage = ["fs/File.fa", "fs/Directory.fa", "http/Server.fa", "process/P
 
 -- The part that needs several threads with the same memory.
 let onlyNative = "parallel/"
+
+-- Whether the target lacks this file of the standard library.
+function isMissing = (codebase: Codebase, target: Target, file: Integer): Boolean => {
+	let path = at(codebase.files, file).path
+	let isMissing = when target is {
+		Target.native => false
+		Target.bun => path.startsWith(onlyNative)
+		Target.web => path.startsWith(onlyNative) or withoutPage.includes(path)
+	}
+	isMissing and codebase.isStandard(file)
+}
 
 -- What the scan of the folders found, on the files that are loaded.
 function reportScan = (

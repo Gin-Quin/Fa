@@ -16,7 +16,7 @@ use crate::checked::{
 	Local, LocalId, MAXIMUM_DEPTH, Program, TableKind, Target, Test, Type, Types, UnionSource,
 };
 use crate::codes;
-use crate::compile_time::{Answers, Asked, CompileTime};
+use crate::compile_time::{Answers, CompileTime};
 use crate::components::{Components, Computation};
 use crate::derived;
 use crate::entry::Role;
@@ -359,6 +359,9 @@ fn check_sources<'tree>(
 		checker.compile_time.answers = answers.clone();
 		checker.globals.early = early.clone();
 		let (body, tests, end) = checker.check_entries(roots, entry);
+		if !checker.modules.is_complete() {
+			return Some(Recheck::empty(checker.revision.read()));
+		}
 		if checker.revision.grows {
 			// Its callers read what an earlier check knew.
 			revision = checker.revision;
@@ -377,12 +380,14 @@ fn check_sources<'tree>(
 			return None;
 		}
 		if checker.asks()
-			&& checker.modules.is_complete()
 			&& let Some(asked) = checker.asked()
 		{
 			let found = std::mem::take(&mut checker.globals.early);
 			if found == early {
-				return Some(Recheck::asking(asked, checker.revision.read()));
+				return Some(Recheck {
+					asked: Some(asked),
+					..Recheck::empty(checker.revision.read())
+				});
 			}
 			early = found;
 			expected = checker.error_types.found;
@@ -443,7 +448,8 @@ fn check_sources<'tree>(
 }
 
 impl Recheck {
-	fn asking(asked: Asked, read: Vec<usize>) -> Self {
+	/// What a check gives before it starts again with what it misses.
+	fn empty(read: Vec<usize>) -> Self {
 		Self {
 			checked: Checked {
 				program: None,
@@ -452,7 +458,7 @@ impl Recheck {
 			parts: Vec::new(),
 			memory: None,
 			read,
-			asked: Some(asked),
+			asked: None,
 		}
 	}
 }
@@ -522,9 +528,9 @@ impl<'tree> Checker<'tree> {
 	) -> (Option<CheckedBody>, Vec<Test>, usize) {
 		let tree = self.tree;
 		self.declare_modules(roots, entry);
-		// What the files declare can depend on a value that the check asks for.
 		let has_errors = self.diagnostics.iter().any(Diagnostic::is_error);
-		if has_errors && !self.asks() && roots.len() > 1 {
+		// What the files declare can depend on a value that the check asks for.
+		if has_errors && !self.asks() && roots.len() > 1 || !self.modules.is_complete() {
 			self.revision.is_stale = true;
 			return (None, vec![], 0);
 		}
@@ -535,11 +541,12 @@ impl<'tree> Checker<'tree> {
 		self.check_marks();
 		self.check_initializers();
 		self.check_statics(|checker, scope| !checker.modules.is_block(scope));
-		if self.revision.is_part
-			&& self.modules.is_complete()
-			&& self.diagnostics.iter().any(Diagnostic::is_error)
+		// The check starts again with the files to read. The check of the whole program reports the
+		// errors that a part finds.
+		if !self.modules.is_complete()
+			|| self.asks_to_read()
+			|| self.revision.is_part && self.diagnostics.iter().any(Diagnostic::is_error)
 		{
-			// The check of the whole program reports it.
 			self.revision.is_stale = true;
 			return (None, vec![], 0);
 		}

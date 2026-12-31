@@ -19,7 +19,14 @@ use syntaxNodes = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { SyntaxTree } = deps.parser.syntaxTree
 use { append, at, small } = deps.foundation
-use { ArithmeticOperator, ComparisonOperator, FieldMode, TestMode, ValueType } = root.checked.core
+use {
+	ArithmeticOperator
+	ComparisonOperator
+	FieldMode
+	Target
+	TestMode
+	ValueType
+} = root.checked.core
 use { Body, LocalKind, LocalState } = root.scopes
 use {
 	Alias
@@ -623,6 +630,48 @@ export namespace = {
 		let written = view(tree, id)
 		if written is not View.StaticIf { return true }
 		written.elseBody is not none and hasLastElse(tree, written.elseBody)
+	}
+
+	-- A path written in the code, with the name that a `use` gives to its end.
+	type WrittenPath = { alias: Name? = none, names: Array<Name> }
+
+	-- The paths written in a file, in the order of the source. The code that an `@if` drops from the
+	-- program names nothing.
+	function writtenPaths = (tree: SyntaxTree, file: NodeId, target: Target): Array<WrittenPath> => {
+		mutable paths: Array<WrittenPath> = []
+		mutable pending = [file]
+		while let id = pending.pop() {
+			use node = tree.node(id)
+			if node is Node.If and node.isCompileTime {
+				let holds = testsTarget(tree, node.condition, target)
+				let kept = if holds is none { none } else if holds { node.thenBody } else {
+					node.elseBody
+				}
+				if kept is not none { pending.push(kept) }
+				pending.push(node.condition)
+				continue
+			}
+			-- Nothing says yet which turns there are.
+			if node is Node.For and node.isCompileTime { continue }
+			when node is {
+				Node.Access => paths.push({ names = pathNames(tree, id) })
+				Node.Use as { name, expression } => {
+					paths.push({ alias = name, names = pathNames(tree, expression) })
+				}
+				Node.Destructuring as { kind, pattern, expression } => {
+					if kind == DeclarationKind.alias {
+						mutable bound: Array<BoundName> = []
+						addBindings(tree, pattern, pathNames(tree, expression), bound)
+						for { name, source } in bound {
+							paths.push({ alias = name, names = copy source })
+						}
+					}
+				}
+				else => {}
+			}
+			append(pending, tree.children(id).reverse())
+		}
+		paths
 	}
 
 	-- The marked names that no call of the compiler needs.
@@ -1459,6 +1508,19 @@ export namespace = {
 				Pattern.Type
 			else => Pattern.Invalid
 		}
+	}
+}
+
+-- What `std.build.target is "native"` gives for this target, or `none` for another condition.
+function testsTarget = (tree: SyntaxTree, condition: NodeId, target: Target): Boolean? => {
+	use test = tree.node(ungrouped(tree, condition))
+	if test is not Node.Is { return none }
+	let path = syntax.pathNames(tree, test.left).map((name) => name.text)
+	if path != ["std", "build", "target"] { return none }
+	use pattern = tree.node(test.right)
+	when pattern is {
+		Node.StringLiteral as text => (text == "{target}") != test.negated
+		else => none
 	}
 }
 

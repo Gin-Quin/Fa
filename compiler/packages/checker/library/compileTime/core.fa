@@ -7,6 +7,7 @@ use {
 	Block
 	Callee
 	Code
+	ComparisonOperator
 	ExpressionId
 	ExpressionKind
 	FunctionId
@@ -556,6 +557,9 @@ export namespace = {
 			or checker.state.compileTime.reads.length > 0
 			or checker.state.derived.missing.length > 0
 
+	-- Whether it waits for a file or a folder.
+	function asksToRead = (checker: Checker): Boolean => checker.state.compileTime.reads.length > 0
+
 	-- Whether this call has the mark of the compiler, unless the compiler is running it.
 	function isEvaluated = (
 		checker: Checker
@@ -757,6 +761,10 @@ function evaluate = (
 	let constant = constants.readValue(checker, value)
 	if constant is not none { return constant }
 	let valueType = value.valueType()
+	let holds = decided(checker, body, value.expression)
+	if holds is not none {
+		return Constant { valueType, data = Data.Boolean { value = holds } }
+	}
 	if not constants.isData(checker.state.types, valueType) {
 		let message = "The compiler can only keep data, and this is {expressions.describe(checker, valueType)}"
 		checker.error(codes.notData, message, generics.askedAt(checker, value.span()))
@@ -770,6 +778,44 @@ function evaluate = (
 	}
 	body.errors = covered.errors
 	core.answer(checker, body, value, identity)
+}
+
+-- Whether a test of texts holds, without running it: most conditions of an `@if` ask what the program
+-- is built for.
+function decided = (checker: Checker, body: Body, test: ExpressionId): Boolean? => {
+	use kind = checker.state.code.expression(test).kind
+	when kind is {
+		ExpressionKind.Boolean as { value } => value
+		ExpressionKind.Not as { operand } => not (decided(checker, body, operand) ?? return none)
+		ExpressionKind.And as { left, right } =>
+			(decided(checker, body, left) ?? return none) and (decided(checker, body, right) ?? return none)
+		ExpressionKind.Or as { left, right } =>
+			(decided(checker, body, left) ?? return none) or (decided(checker, body, right) ?? return none)
+		ExpressionKind.Comparison as { first, rest } => {
+			if rest.length != 1 { return none }
+			let { operator, right } = at(rest, 0)
+			let isEqual = (constantText(checker, body, first) ?? return none)
+				== (constantText(checker, body, right) ?? return none)
+			when operator is {
+				ComparisonOperator.equal => isEqual
+				ComparisonOperator.notEqual => not isEqual
+				else => none
+			}
+		}
+		else => none
+	}
+}
+
+function constantText = (checker: Checker, body: Body, value: ExpressionId): String? => {
+	use kind = checker.state.code.expression(value).kind
+	if kind is ExpressionKind.String { return kind.value }
+	if kind is not ExpressionKind.Local { return none }
+	let read = body.modules.find((read) => read.local == kind.local) ?? return none
+	let { isConstant, initializer } = checker.state.globals.module(read.module)
+	if not isConstant or initializer is none { return none }
+	use shared = at(checker.state.functions, initializer).checked
+	if shared is none { return none }
+	constantText(checker, body, checker.state.code.block(shared.body.block).result ?? return none)
 }
 
 -- A call of a function of the program, written here without the mark that says when it runs. The

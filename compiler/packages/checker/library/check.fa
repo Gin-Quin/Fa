@@ -731,13 +731,14 @@ export namespace = {
 				globals = { early = copy early }
 			}
 			mutable entries = checkEntries(checker, files.roots, entry)
+			if not checker.state.modules.isComplete() { break }
 			let replays = functionEffects.resolveCallbacks(checker)
 			effects = copy checker.state.callbacks
 			expected = copy checker.state.errorTypes.found
 			if replays or executable is none and not checker.state.errorTypes.isComplete() {
 				continue
 			}
-			if compileTime.asks(checker) and checker.state.modules.isComplete() {
+			if compileTime.asks(checker) {
 				let asked = root.compileTime.asked(checker)
 				if asked is not none {
 					if checker.state.globals.early == early {
@@ -942,9 +943,10 @@ function checkEntries = (
 	entry: Integer
 ): Entries mutates checker.state => {
 	modules.declareModules(checker, roots, entry)
-	-- What the files declare can depend on a value that the check asks for.
 	let hasErrors = checker.state.diagnostics.some((diagnostic) => diagnostic.isError())
-	if hasErrors and not compileTime.asks(checker) and roots.length > 1 {
+	-- What the files declare can depend on a value that the check asks for.
+	let isOver = hasErrors and not compileTime.asks(checker) and roots.length > 1
+	if isOver or not checker.state.modules.isComplete() {
 		return Entries { tests = [], executable = 0 }
 	}
 	functions.checkDeclarations(checker, 0, 0)
@@ -954,6 +956,10 @@ function checkEntries = (
 	compileTime.checkMarks(checker)
 	startup.checkInitializers(checker)
 	compileTime.checkStatics(checker, (checker, scope) => not checker.state.modules.isBlock(scope))
+	-- The check starts again with the files to read.
+	if not checker.state.modules.isComplete() or compileTime.asksToRead(checker) {
+		return Entries { tests = [], executable = 0 }
+	}
 	mutable tests: Array<Test> = []
 	let body = if checker.state.modules.isTest() {
 		testing.check(checker, statements, tests)

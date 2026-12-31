@@ -1,6 +1,7 @@
 use checker = root.check
 use { Checked, CheckResult } = root.check
 use { Body, ExpressionKind, Program, Statement, Target, ValueType } = root.checked.core
+use { namedFiles } = root.modules.core
 use { FileKind, fromPaths, Layout } = deps.codebase.codebase
 use { parse, ParsedFiles, parseFiles } = deps.parser.parser
 
@@ -276,4 +277,27 @@ test "a file outside a package has its own paths" {
 	assert errors(missing) == ["E-DECL-1", "E-DECL-1"]
 	assert messages(missing).every((message) => message.includes("no member named `total`"))
 	assert messages(script("export = 1\nconsole.log(folder.total, root.total)\n")) == []
+}
+
+test "the paths of a file name those to load with it" {
+	let main = "use {{ texts, numbers {{ count }} }} = library
+use {{ line }} = texts
+export function = () => {{
+	console.log(library.format(count()), texts.last, texts.none.first)
+	@if std.build.target is not \"native\" {{ library.page() }} @else {{ library.window() }}
+}}"
+	let paths = [
+		"application/main.fa"
+		"library/format.fa"
+		"library/numbers/count.fa"
+		"library/numbers/total.fa"
+		"library/page.fa"
+		"library/texts/last.fa"
+		"library/texts/line.fa"
+		"library/window.fa"
+	]
+	let codebase = fromPaths(Layout.package, paths, none)
+	let files = parseFiles([{ name = "main", source = main.toUtf8() }])
+	assert namedFiles(files, codebase, [0], Target.bun) == [1, 2, 4, 5, 6]
+	assert namedFiles(files, codebase, [0], Target.native) == [1, 2, 5, 6, 7]
 }

@@ -1,12 +1,13 @@
 use { check, CheckResult } = deps.checker.check
 use { Answer, Answers, Read } = deps.checker.compileTime.core
 use { Target } = deps.checker.checked.core
+use { namedFiles } = deps.checker.modules.core
 use { exportedComponent } = deps.checker.syntax
 use { Codebase, FileKind, Layout, Root, SourceFile } = deps.codebase.codebase
 use { fromPaths, scanStandalone } = deps.codebase.codebase
-use { ascending, at, paths, small } = deps.foundation
+use { append, ascending, at, paths, small } = deps.foundation
 use { lower } = deps.lowering.lowering
-use { parseFiles } = deps.parser.parser
+use { ParsedFiles, parseFiles } = deps.parser.parser
 use { Diagnostic, error as diagnosticError } = deps.parser.diagnostics
 use { sourceMap } = deps.parser.source
 use { compilation, evaluation, problem, reading, settings, standard, toolchain } = root
@@ -106,23 +107,22 @@ export namespace = {
 		mutable loaded = copy project.members
 		mutable answers: Answers = []
 		mutable derived: Map<String, String> = []
+		-- Each file named by the others is parsed once here, and once with them.
+		mutable found = copy loaded
+		while found.length > 0 {
+			let parsed = parsedFiles(project, found, target, overflowChecks) catch error => {
+				return unreadable(error.file, error.error)
+			}
+			if parsed.tree.hasErrors() { break }
+			let named = namedFiles(parsed, project.codebase, found, target)
+			found = [for index in named { if not loaded.includes(index) { index } }]
+			append(loaded, found)
+		}
 		loop {
 			loaded = loaded.sort((first, second) => first - second)
-			for index in loaded {
-				if project.sources.includes(index) { continue }
-				project.sources[index] = sourceOf(
-					project
-					index
-					target
-					overflowChecks
-				) catch error => {
-					return unreadable(at(project.files, index), error)
-				}
+			let parsed = parsedFiles(project, loaded, target, overflowChecks) catch error => {
+				return unreadable(error.file, error.error)
 			}
-			let texts = loaded.map((index) => {
-				{ name = at(project.files, index), source = project.source(index) }
-			})
-			let parsed = parseFiles(texts)
 			if parsed.tree.hasErrors() {
 				let { diagnostics, sourceMap } = parsed.tree
 				return { file, diagnostics = inOrder(diagnostics), program = none, sourceMap }
@@ -195,6 +195,26 @@ export namespace = {
 			}
 		}
 	}
+}
+
+type Refused = Errors { Unreadable = { file: String, error: FileError } }
+
+-- Parses these files, after reading those that no earlier call read.
+function parsedFiles = (
+	project: project.Project
+	files: Array<Integer>
+	target: Target
+	overflowChecks: Boolean
+): ParsedFiles throws Refused mutates project.sources => {
+	for index in files {
+		if project.sources.includes(index) { continue }
+		project.sources[index] = sourceOf(project, index, target, overflowChecks) catch error => {
+			throw Refused.Unreadable { file = at(project.files, index), error }
+		}
+	}
+	parseFiles(files.map((index) => {
+		{ name = at(project.files, index), source = project.source(index) }
+	}))
 }
 
 function readSource = (path: String): Bytes throws FileError => {

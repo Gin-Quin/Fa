@@ -45,6 +45,16 @@ pub struct Parallel {
 }
 
 impl Target {
+	/// Its name in a configuration, in `std.build.target`, on the command line and in the output
+	/// folder.
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Bun => "bun",
+			Self::Web => "web",
+			Self::Native => "native",
+		}
+	}
+
 	pub fn is_javascript(self) -> bool {
 		self != Self::Native
 	}

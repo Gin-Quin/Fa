@@ -1,4 +1,4 @@
-use { Endless, Graph, Pull } = root.observers
+use { Endless, Graph } = root.observers
 
 -- An engine whose programs are functions, and what they did.
 type World = {
@@ -38,7 +38,7 @@ type World = {
 	}
 
 	function refresh = (self, observer: Integer): Void mutates self => {
-		mutable pulls = [Pull { observer }]
+		mutable pulls = [self.graph.pull(observer)]
 		loop {
 			let stale = self.graph.next(pulls)
 			if stale is none {
@@ -385,7 +385,7 @@ test "an observer that ends leaves nothing" {
 	assert world.graph.end(block)
 	assert (try world.done()) == [0]
 	assert world.graph.source(number).readers.size == 0
-	assert world.graph.source(number).holders == 1
+	assert world.graph.sources.entry(number).count == 1
 }
 
 test "an observer can end during its run" {
@@ -394,13 +394,12 @@ test "an observer can end during its run" {
 	let mustEnd = world.state()
 	let block = world.observe((world) => {
 		world.read(number)
-		let itself = world.states.get(mustEnd) ?? 0
-		if itself > 0 {
-			assert not world.graph.end(itself)
+		if world.states.get(mustEnd) == 1 {
+			assert not world.graph.end(0)
 		}
 		world.read(number)
 	})
-	world.states[mustEnd] = block
+	world.states[mustEnd] = 1
 	world.graph.begin(none)
 	world.graph.finish(false)
 	assert world.run(block)

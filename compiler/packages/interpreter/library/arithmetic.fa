@@ -2,6 +2,7 @@ use {
 	BinaryOperator
 	integerConstant
 	invalidRightOperand
+	LocalId
 	Operand
 	operandPlace
 	Overflow
@@ -20,13 +21,49 @@ use {
 } = deps.operations.integers
 use { part } = deps.foundation
 use { equal, exactInteger, keyIndex, order } = root.equality
-use { Datum, FloatFormat, Halt, outOfMemory, stop } = root.heap
+use { Input } = root.code
+use { Datum, FloatFormat, Halt, isAlone, outOfMemory, stop } = root.heap
 use { internalError, Machine, outsideItems, stopAt } = root.machine
 use { indexOf, slotOf, typeOf } = root.places
 use { outsideProof, project } = root.projection
 use { read } = root.values
 
 export namespace = {
+	-- Computes an operation on two small integers. The answer is whether it was one, with a small result
+	-- for a local that holds no more than a number.
+	function compute = (
+		machine: Machine
+		operator: BinaryOperator
+		left: Input
+		right: Input
+		local: LocalId
+		target: TypeId
+	): Boolean mutates machine.heap => {
+		let storage = machine.storage()
+		assert 0 <= storage < machine.heap.records.entries.length
+		use locals = machine.heap.records.entries[storage].item.values
+		let first = smallInput(locals, left)
+		let second = smallInput(locals, right)
+		if first is none or second is none {
+			return false
+		}
+		let result = smallOperation(operator, first, second)
+		assert local < locals.length
+		if result is Datum.Free or not isAlone(locals[local]) {
+			return false
+		}
+		if result is Datum.Integer {
+			let bounds = machine.boundsOf(target)
+			if bounds is none or not bounds.minimum <= result.value <= bounds.maximum {
+				return false
+			}
+			locals[local] = Datum.Integer { value = result.value, storage = target }
+		} else {
+			locals[local] = result
+		}
+		true
+	}
+
 	function binary = (
 		machine: Machine
 		program: Program
@@ -170,8 +207,20 @@ export namespace = {
 use { exactOperand, floatResult, integerResult, numberOf, rounded, word } = arithmetic
 
 -- The operations on small integers whose result needs no more than 53 bits, or a free slot.
+function smallInput = (locals: Array<Datum>, input: Input): Integer? => {
+	when input is {
+		Input.Number as { value } => value
+		Input.Local as { id } => {
+			use value = locals.get(id)
+			if value is Datum.Integer { value.value } else { none }
+		}
+	}
+}
+
 function smallOperation = (operator: BinaryOperator, left: Integer, right: Integer): Datum => {
 	when operator is {
+		BinaryOperator.equal => Datum.Boolean { value = left == right }
+		BinaryOperator.notEqual => Datum.Boolean { value = left != right }
 		BinaryOperator.less => Datum.Boolean { value = left < right }
 		BinaryOperator.lessOrEqual => Datum.Boolean { value = left <= right }
 		BinaryOperator.greater => Datum.Boolean { value = left > right }

@@ -6,7 +6,7 @@ use { small } = deps.operations.integers
 use { Code, Step } = root.code
 use { Graph } = deps.operations.observers
 use { printable, quoted } = root.display
-use { Datum, Halt, Heap } = root.heap
+use { Datum, Halt, Heap, isAlone } = root.heap
 use { ObserverCode, Shown } = root.observers
 use { Scheduler } = root.tasks
 use { Work } = root.works
@@ -26,8 +26,8 @@ export namespace = {
 		base: Integer = 0
 		scheduler: Scheduler = {}
 		graph: Graph = {}
-		-- What each observer runs, by its number.
-		codes: Map<Integer, ObserverCode> = []
+		-- What each observer runs, by its place in the graph.
+		codes: Array<ObserverCode> = []
 		-- What the workers show, by the places of their contents.
 		shown: Map<Integer, Shown> = []
 		-- The place of each module value, once the entry exposed it.
@@ -50,7 +50,16 @@ export namespace = {
 		written: Array<Line> = []
 
 		-- The storage of the locals of the call under way.
-		function storage = (self): Integer => self.activation().storage
+		function storage = (self): Integer => {
+			assert self.activations.length > 0
+			self.activations[-1].storage
+		}
+
+		-- The function of the call under way.
+		function functionId = (self): FunctionId => {
+			assert self.activations.length > 0
+			self.activations[-1].functionId
+		}
 
 		function activation = (self): Activation in self.activations => {
 			assert self.activations.length > 0
@@ -60,8 +69,18 @@ export namespace = {
 		-- The value of a local.
 		function local = (self, id: LocalId): Datum => self.heap.value(self.storage(), id)
 
-		function setLocal = (self, id: LocalId, value: Datum): Void mutates self.heap =>
-			self.heap.put(self.storage(), id, value)
+		function setLocal = (self, id: LocalId, value: Datum): Void mutates self.heap => {
+			let storage = self.storage()
+			assert 0 <= storage < self.heap.records.entries.length
+			use values = self.heap.records.entries[storage].item.values
+			assert id < values.length
+			-- Most values have no holders to count.
+			if isAlone(value) and isAlone(values[id]) {
+				values[id] = copy value
+				return
+			}
+			self.heap.put(storage, id, value)
+		}
 
 		-- The place that receives the result of the statement that ran last in the innermost block.
 		function destination = (self, code: Code): Place? => {
@@ -102,8 +121,9 @@ export namespace = {
 		scope: Integer? = none
 		-- The values to destroy after its body, the first one last.
 		children: Array<Child> = []
-		-- How the body ended, while the children are destroyed.
-		outcome: Flow? = none
+		-- Whether the children are destroyed, and how the body ended before.
+		hasEnded: Boolean = false
+		outcome: Flow = Flow.Completed
 		-- Whether other tasks can run again after the call.
 		endsBlocking: Boolean = false
 	}
@@ -131,8 +151,9 @@ export namespace = {
 		next: Integer = 0
 		-- The number of statements up to the last one that registered a cleanup.
 		registered: Integer = 0
-		-- How the block ends, while its cleanup runs.
-		ending: Flow? = none
+		-- Whether its cleanup runs, and how the block ends after it.
+		isEnding: Boolean = false
+		ending: Flow = Flow.Completed
 	}
 
 	-- What the end of a block means for the statement that holds it.
@@ -175,7 +196,7 @@ export namespace = {
 		program: Program
 		reason: String
 	): Never throws Halt => {
-		use running = program.functionAt(machine.activation().functionId)
+		use running = program.functionAt(machine.functionId())
 		throw Halt.Halted {
 			status = 70
 			message = "internal error: {reason} (function {running.name} of {running.file})"
@@ -190,7 +211,7 @@ export namespace = {
 		location: Location
 		status: Integer = 101
 	): Never throws Halt => {
-		use running = program.functionAt(machine.activation().functionId)
+		use running = program.functionAt(machine.functionId())
 		throw Halt.Halted {
 			status
 			message = "stop: {reason}\n  at {location.inFile(running.file)}"

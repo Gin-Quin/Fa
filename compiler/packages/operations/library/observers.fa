@@ -1,3 +1,5 @@
+use { Table } = root.table
+
 -- Who depends on what: `design/intermediate-representation.md`, section 3.6.
 --
 -- A change marks what depends on it, and computes nothing. An observer runs later, when a program
@@ -6,9 +8,6 @@
 export namespace = {
 	-- A place that observers read, or a part of one. A program changes the part of a value under it.
 	type Source = {
-		-- The number of its handles, of its parts, of the observers that read it and of the sources that
-		-- stand for it among others.
-		holders: Integer = 0
 		-- The source that this one is a part of, and the step from there.
 		parent: Integer? = none
 		step: String = ""
@@ -21,6 +20,8 @@ export namespace = {
 
 	-- A derived value or a `watch` block.
 	type Observer = {
+		-- In the order of the declarations.
+		number: Integer
 		-- The number of the last run that had begun when it was declared.
 		declared: Integer
 		isDerived: Boolean = false
@@ -59,55 +60,45 @@ export namespace = {
 		Unobserved = { declared: Integer }
 	}
 
-	-- An observer to bring up to date, for the one before it, with the number of its dependencies that
-	-- were checked.
-	type Pull = { observer: Integer, checked: Integer = 0 }
+	-- An observer to bring up to date, for the one before it, with how many of its dependencies were
+	-- checked. Another observer can have taken its place meanwhile: the number says it.
+	type Pull = { observer: Integer, number: Integer, checked: Integer = 0 }
+
+	-- A `watch` block to run.
+	type Pending = { number: Integer, observer: Integer }
 
 	-- The pending `watch` blocks keep making each other pending.
 	type Endless = Errors { Rounds }
 
-	-- The sources and the observers have numbers in the order of their declarations.
 	type Graph = {
-		sources: Map<Integer, Source> = []
-		observers: Map<Integer, Observer> = []
-		lastSource: Integer = 0
-		lastObserver: Integer = 0
+		-- The holders of a source are its handles, its parts, the observers that read it and the sources
+		-- that stand for it among others.
+		sources: Table<Source> = {}
+		observers: Table<Observer> = {}
+		-- How many observers were declared.
+		declared: Integer = 0
 		runs: Integer = 0
 		-- How many sources are parts of another one.
 		parts: Integer = 0
 		-- The innermost activity is the last.
 		running: Array<Activity> = []
 		-- The `watch` blocks to run, in order.
-		pending: Array<Integer> = []
+		pending: Array<Pending> = []
 		-- The number of the last pending block that ran, and how many times the blocks started again.
 		position: Integer = 0
 		round: Integer = 0
 
-		function source = (self, number: Integer): Source in self.sources => {
-			use source = self.sources.get(number)
-			assert source is not none
-			source
-		}
+		function source = (self, id: Integer): Source in self.sources.entries => self.sources.at(id)
 
-		function observer = (self, number: Integer): Observer in self.observers => {
-			use observer = self.observers.get(number)
-			assert observer is not none
-			observer
-		}
+		function observer = (self, id: Integer): Observer in self.observers.entries =>
+			self.observers.at(id)
 
 		-- A source without a holder yet.
-		function addSource = (self): Integer mutates self.sources, self.lastSource => {
-			self.lastSource += 1
-			self.sources[self.lastSource] = {}
-			self.lastSource
-		}
+		function addSource = (self): Integer mutates self.sources => self.sources.add({})
 
 		-- What stands for a part of one of these places, when nothing says which part of which one. Who
 		-- reads it depends on all of them.
-		function among = (
-			self
-			sources: Array<Integer>
-		): Integer mutates self.sources, self.lastSource => {
+		function among = (self, sources: Array<Integer>): Integer mutates self.sources => {
 			mutable places: Set<Integer> = []
 			for source in sources {
 				if self.source(source).places.length == 0 {
@@ -130,7 +121,7 @@ export namespace = {
 			self
 			source: Integer
 			step: String
-		): Integer mutates self.sources, self.lastSource, self.parts => {
+		): Integer mutates self.sources, self.parts => {
 			if self.source(source).places.length > 0 {
 				return source
 			}
@@ -145,51 +136,48 @@ export namespace = {
 			added.step = step
 			use whole = self.source(source)
 			whole.parts[step] = part
-			whole.holders += 1
+			self.hold(source)
 			part
 		}
 
-		function hold = (self, number: Integer): Void mutates self.sources => {
-			use source = self.source(number)
-			source.holders += 1
-		}
+		function hold = (self, source: Integer): Void mutates self.sources =>
+			self.sources.hold(source)
 
 		-- A source without a holder leaves the place it is a part of, which may be the last use of that
 		-- one.
-		function leave = (self, number: Integer): Void mutates self.sources, self.parts => {
-			mutable left: Array<Integer> = [number]
+		function leave = (self, source: Integer): Void mutates self.sources, self.parts => {
+			mutable left = [source]
 			loop {
 				let next = left.pop()
 				if next is none {
 					return
 				}
-				use source = self.source(next)
-				source.holders -= 1
-				if source.holders > 0 {
+				if not self.sources.leave(next) {
 					continue
 				}
-				let unused = self.sources.take(next)
-				assert unused is not none
+				use unused = self.source(next)
 				for place in unused.places {
 					left.push(place)
 				}
-				if unused.parent is not none {
-					self.source(unused.parent).parts.delete(unused.step)
+				let parent = unused.parent
+				if parent is not none {
+					let step = unused.step
+					self.source(parent).parts.delete(step)
 					self.parts -= 1
-					left.push(unused.parent)
+					left.push(parent)
 				}
+				self.sources.remove(next, {})
 			}
 		}
 
-		function addObserver = (self): Integer mutates self.observers, self.lastObserver => {
-			self.lastObserver += 1
-			self.observers[self.lastObserver] = { declared = self.runs }
-			self.lastObserver
+		function addObserver = (self): Integer mutates self.observers, self.declared => {
+			self.declared += 1
+			self.observers.add({ number = self.declared, declared = self.runs })
 		}
 
 		-- Makes the observer that of a derived value, which nothing computed yet.
-		function derive = (self, number: Integer): Void mutates self.observers => {
-			use observer = self.observer(number)
+		function derive = (self, id: Integer): Void mutates self.observers => {
+			use observer = self.observer(id)
 			observer.isDerived = true
 			observer.freshness = Freshness.stale
 		}
@@ -253,7 +241,7 @@ export namespace = {
 			self
 			source: Integer
 			steps: Array<String>
-		): Void mutates self.sources, self.observers, self.lastSource, self.parts => {
+		): Void mutates self.sources, self.observers, self.parts => {
 			let observer = self.observing()
 			if observer is none {
 				return
@@ -326,6 +314,12 @@ export namespace = {
 			mark(self, found, Freshness.stale)
 		}
 
+		-- Begins to bring an observer up to date.
+		function pull = (self, observer: Integer): Pull => Pull {
+			observer
+			number = self.observer(observer).number
+		}
+
 		-- Brings observers up to date: gives what must run, one after the other.
 		function next = (self, pulls: Array<Pull>): Integer? mutates self.observers, pulls => {
 			loop {
@@ -333,24 +327,25 @@ export namespace = {
 				if pull is none {
 					return none
 				}
-				let number = pull.observer
-				let freshness = self.observers.get(number)?.freshness ?? Freshness.fresh
+				let id = pull.observer
+				let isThere = self.observer(id).number == pull.number
+				let freshness = if isThere { self.observer(id).freshness } else { Freshness.fresh }
 				when freshness is {
 					Freshness.fresh => {
 						pulls.pop()
 					}
 					Freshness.stale => {
 						pulls.pop()
-						return number
+						return id
 					}
 					Freshness.doubtful => {
-						use observer = self.observer(number)
+						use observer = self.observer(id)
 						let dependency = observer.dependencies.get(pull.checked)
 						pull.checked += 1
 						if dependency is none {
 							observer.freshness = Freshness.fresh
 						} else if dependency is Dependency.Derived {
-							pulls.push({ observer = dependency.observer })
+							pulls.push(self.pull(dependency.observer))
 						}
 					}
 				}
@@ -376,8 +371,9 @@ export namespace = {
 				throw Endless.Rounds
 			}
 			assert 0 <= place < self.pending.length
-			self.position = self.pending.take(place)
-			self.position
+			let next = self.pending.take(place)
+			self.position = next.number
+			next.observer
 		}
 
 		-- Ends an observer. The answer is whether nothing refers to it any more, so that the engine can
@@ -393,13 +389,13 @@ export namespace = {
 		}
 
 		-- Nothing designates this observer any more, and it has ended or never ran.
-		function forget = (self, number: Integer): Void mutates self.observers => {
-			self.observers.delete(number)
+		function forget = (self, id: Integer): Void mutates self.observers => {
+			self.observers.remove(id, { number = 0, declared = 0 })
 		}
 	}
 }
 
-use { Activity, Dependency, Freshness, Graph } = observers
+use { Activity, Dependency, Freshness, Graph, Pending } = observers
 
 -- How many times in a row the pending `watch` blocks can run, from the first declared to the last.
 static rounds = 100
@@ -410,9 +406,9 @@ function runs = (activity: Activity, observer: Integer): Boolean =>
 -- The last run of the observer that read what the dependency designates.
 function lastRead = (graph: Graph, dependency: Dependency, observer: Integer): Integer? => {
 	when dependency is {
-		Dependency.Source as { source } => graph.sources.get(source)?.readers.get(observer)
+		Dependency.Source as { source } => graph.source(source).readers.get(observer)
 		Dependency.Derived as { observer as derived } =>
-			graph.observers.get(derived)?.readers.get(observer)
+			graph.observer(derived).readers.get(observer)
 	}
 }
 
@@ -423,10 +419,10 @@ function removeReader = (
 ): Void mutates graph.sources, graph.observers => {
 	when dependency is {
 		Dependency.Source as { source } => {
-			graph.sources.get(source)?.readers.delete(observer)
+			graph.source(source).readers.delete(observer)
 		}
 		Dependency.Derived as { observer as derived } => {
-			graph.observers.get(derived)?.readers.delete(observer)
+			graph.observer(derived).readers.delete(observer)
 		}
 	}
 }
@@ -552,7 +548,7 @@ function mark = (
 			}
 			derived.push(marked.observer)
 		} else {
-			addPending(graph.pending, marked.observer)
+			addPending(graph.pending, { number = observer.number, observer = marked.observer })
 		}
 	}
 	if isSilent {
@@ -564,27 +560,29 @@ function mark = (
 }
 
 -- The place of the first pending block with this number or a later one.
-function placeOf = (pending: Array<Integer>, number: Integer): Integer => {
+function placeOf = (pending: Array<Pending>, number: Integer): Integer => {
 	mutable first = 0
 	mutable last = pending.length
 	while first < last {
 		let middle = (first + last) // 2
-		if (pending.get(middle) ?? number) < number { first = middle + 1 } else { last = middle }
+		if (pending.get(middle)?.number ?? number) < number { first = middle + 1 } else {
+			last = middle
+		}
 	}
 	first
 }
 
-function addPending = (pending: Array<Integer>, number: Integer): Void mutates pending => {
-	let place = placeOf(pending, number)
+function addPending = (pending: Array<Pending>, added: Pending): Void mutates pending => {
+	let place = placeOf(pending, added.number)
 	assert 0 <= place <= pending.length
-	if pending.get(place) != number {
-		pending.insert(place, number)
+	if pending.get(place)?.number != added.number {
+		pending.insert(place, added)
 	}
 }
 
 -- What still reads a derived value that ends then depends on what this one read.
 function detach = (graph: Graph, number: Integer): Void mutates graph => {
-	graph.pending.deleteWhere((pending) => pending == number)
+	graph.pending.deleteWhere((pending) => pending.observer == number)
 	let dependencies = copy graph.observer(number).dependencies
 	let readers = graph.observer(number).readers.keys().toArray()
 	graph.observer(number).dependencies.clear()

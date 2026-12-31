@@ -3,16 +3,16 @@ use { validate } = deps.ir.validation.core
 use { Data } = deps.operations.data
 use { evaluate, Failure } = root.evaluation
 
-function evaluated = (text: String): Data throws Failure => {
+function evaluated = (text: String, steps: Integer = 100_000_000): Data throws Failure => {
 	let program = parse(text) catch _ => {
 		throw Failure.Stopped { message = "The text is not a program" }
 	}
 	assert validate(program, true).length == 0
-	try evaluate(program)
+	try evaluate(program, steps = steps)
 }
 
-function failure = (text: String): String =>
-	do { "{evaluated(text)}" } catch error => error.toString()
+function failure = (text: String, steps: Integer = 100_000_000): String =>
+	do { "{evaluated(text, steps)}" } catch error => error.toString()
 
 test "a configuration gives its data" {
 	let result = evaluated("
@@ -47,7 +47,7 @@ function main(): Int53 {{
 	loop @0 {{
 	}}
 }}
-") == "Failure.Limit {{ message = \"100 million steps\" }}"
+", 1_000_000) == "Failure.Limit {{ message = \"100 million steps\" }}"
 }
 
 test "a failure keeps its error" {

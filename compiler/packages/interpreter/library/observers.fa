@@ -64,7 +64,7 @@ export namespace = {
 		}
 		let derived = job.derived
 		pop(machine)
-		if derived is not none and machine.codes.includes(derived) {
+		if derived is not none {
 			machine.graph.readDerived(derived)
 		}
 		Flow.Completed
@@ -214,7 +214,12 @@ export namespace = {
 		let task = current(machine)
 		machine.heap.hold(Datum.Task { id = task })
 		let number = machine.graph.addObserver()
-		machine.codes[number] = { task }
+		assert 0 <= number <= machine.codes.length
+		if number == machine.codes.length {
+			machine.codes.push({ task })
+		} else {
+			machine.codes[number] = { task }
+		}
 		machine.heap.addObserver(number)
 	}
 
@@ -364,9 +369,8 @@ static observerBytes = 288
 static partBytes = 560
 
 function codeOf = (machine: Machine, number: Integer): ObserverCode in machine.codes => {
-	use code = machine.codes.get(number)
-	assert code is not none
-	code
+	assert 0 <= number < machine.codes.length
+	machine.codes[number]
 }
 
 function setStage = (machine: Machine, stage: Stage): Void mutates machine.works => {
@@ -419,7 +423,6 @@ function forgetDropped = (machine: Machine): Void mutates machine => {
 
 function forget = (machine: Machine, number: Integer): Void mutates machine => {
 	let task = codeOf(machine, number).task
-	machine.codes.delete(number)
 	machine.graph.forget(number)
 	machine.heap.leave(Datum.Task { id = task })
 	machine.heap.used -= observerBytes
@@ -435,7 +438,7 @@ function countParts = (machine: Machine): Void throws Halt mutates machine => {
 
 -- Brings an observer up to date. The one that runs then depends on this derived value.
 function refresh = (machine: Machine, number: Integer, derived: Integer?): Void mutates machine =>
-	push(machine, Job.Refresh { pulls = [{ observer = number }], derived })
+	push(machine, Job.Refresh { pulls = [machine.graph.pull(number)], derived })
 
 -- Runs the code of an observer once more, after the end of what its last run left.
 function runCode = (machine: Machine, number: Integer): Flow mutates machine => {

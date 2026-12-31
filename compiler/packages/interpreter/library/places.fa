@@ -83,14 +83,22 @@ export namespace = {
 
 	-- The type of a place in the function that runs.
 	function typeOf = (machine: Machine, program: Program, place: Place): TypeId => {
-		use running = program.functionAt(machine.activation().functionId)
-		let valueType = place.valueType(program.types, running)
+		let declared = declaredType(machine, program, place.local)
+		if place.path.length == 0 {
+			return declared
+		}
+		let valueType = place.typeFrom(program.types, declared)
 		assert valueType is not none
 		valueType
 	}
 
-	function declaredType = (machine: Machine, program: Program, local: LocalId): TypeId =>
-		program.functionAt(machine.activation().functionId).local(local).valueType
+	function declaredType = (machine: Machine, program: Program, local: LocalId): TypeId => {
+		let functionId = machine.functionId()
+		assert functionId < program.functions.length
+		use locals = program.functions[functionId].locals
+		assert local < locals.length
+		locals[local].valueType
+	}
 
 	-- Where a value of a storage is: a record of its own, and the position in it.
 	type Slot = { id: Integer, position: Integer }
@@ -344,9 +352,15 @@ type Found = {
 
 -- An absent designation has no storage. A place containing `none` still has a path and can be
 -- assigned a value.
-function isAbsent = (machine: Machine, program: Program, local: LocalId): Boolean =>
-	program.functionAt(machine.activation().functionId).isReference(local)
+function isAbsent = (machine: Machine, program: Program, local: LocalId): Boolean => {
+	let functionId = machine.functionId()
+	assert functionId < program.functions.length
+	use running = program.functions[functionId]
+	assert local < running.locals.length
+	local >= running.parameterCount
+		and running.locals[local].ownership == Ownership.borrowed
 		and machine.local(local) is not Datum.Live
+}
 
 -- Checks the promised bounds and member even for an unused alias.
 function bind = (

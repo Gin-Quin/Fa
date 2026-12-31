@@ -24,11 +24,15 @@ export namespace = {
 	-- Runs a program checked by `validate`. Without a test, gives the value that the program exports,
 	-- without the fields that only its type supplies: a configuration tells an explicit setting from its
 	-- default. With a test, gives what its function gives, or `Data.None` for nothing.
-	function evaluate = (program: Program, test: Integer? = none): Data throws Failure => {
+	function evaluate = (
+		program: Program
+		test: Integer? = none
+		steps: Integer = maximumSteps
+	): Data throws Failure => {
 		let functionId = if test is none { program.entry } else {
 			deps.foundation.at(program.tests, test).functionId
 		}
-		mutable machine = newMachine(program, 100_000_000)
+		mutable machine = newMachine(program, steps)
 		let code = codeOf(program, functionId)
 		let outcome = runRoot(machine, program, code, functionId) catch error => {
 			try fail(error.message)
@@ -53,6 +57,9 @@ export namespace = {
 }
 
 use { Failure } = evaluation
+
+-- How much work a program can ask of the compiler.
+static maximumSteps = 100_000_000
 
 -- The messages of the stops for a limit, and what the program takes too much of.
 let limits: Map<String, String> = [

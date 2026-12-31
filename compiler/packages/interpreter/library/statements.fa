@@ -58,7 +58,7 @@ export namespace = {
 				if operand is none {
 					return Flow.Return { value = none }
 				}
-				let result = program.functionAt(machine.activation().functionId).result
+				let result = program.functionAt(machine.functionId()).result
 				let value = try read(machine, program, operand)
 				let projected = try project(machine, program, value, result)
 				try releaseMove(machine, program, operand)
@@ -141,7 +141,11 @@ function declare = (
 		machine.setLocal(local, Datum.Free)
 		return Flow.Completed
 	}
-	use declared = program.functionAt(machine.activation().functionId).local(local)
+	let functionId = machine.functionId()
+	assert functionId < program.functions.length
+	use locals = program.functions[functionId].locals
+	assert local < locals.length
+	use declared = locals[local]
 	if value is Value.Module and declared.ownership == Ownership.mutated {
 		let place = try moduleValue(machine, value.module)
 		machine.setLocal(local, Datum.Live { id = place })
@@ -219,7 +223,7 @@ function finalize = (
 	place: Place
 	destructor: FunctionId
 ): Flow throws Halt mutates machine => {
-	let ownership = program.functionAt(machine.activation().functionId).local(place.local).ownership
+	let ownership = program.functionAt(machine.functionId()).local(place.local).ownership
 	if place.path.length == 0 and ownership == Ownership.owned {
 		return try dropLocal(machine, program, code, place.local, destructor, true)
 	}

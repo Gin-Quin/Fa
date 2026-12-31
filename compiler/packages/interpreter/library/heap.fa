@@ -1,6 +1,7 @@
 use { FunctionId } = deps.ir.program.core
 use { TypeId } = deps.ir.types
 use { small } = deps.operations.integers
+use { Table } = deps.operations.table
 use { Flow } = root.machine
 use { Started, State } = root.tasks
 
@@ -106,6 +107,14 @@ export namespace = {
 	-- The bytes of the live values that a run can hold.
 	static maximumMemory = 134_217_728
 
+	-- Whether a value is complete in itself: the heap holds no part of it.
+	function isAlone = (value: Datum): Boolean =>
+		value is Datum.Integer
+			or value is Datum.Boolean
+			or value is Datum.Free
+			or value is Datum.None
+			or value is Datum.Float
+
 	-- Every stop exits with the same status.
 	function stop = (reason: String): Never throws Halt => {
 		throw Halt.Halted { status = 101, message = "stop: {reason}" }
@@ -144,7 +153,8 @@ export namespace = {
 
 		-- A copy of the value at a position of a record. The position is in it.
 		function value = (self, id: Integer, position: Integer): Datum => {
-			use values = self.values(id)
+			assert 0 <= id < self.records.entries.length
+			use values = self.records.entries[id].item.values
 			assert 0 <= position < values.length
 			copy values[position]
 		}
@@ -513,60 +523,6 @@ export namespace = {
 			self.used -= self.tasks.remove(id, {})
 		}
 	}
-
-	-- The values of one kind, with the number of their holders. A place that a value leaves goes to the
-	-- next one.
-	type Table<Item> = {
-		entries: Array<Entry<Item>> = []
-		free: Array<Integer> = []
-
-		function entry = (self, id: Integer): Entry<Item> in self.entries => {
-			assert 0 <= id < self.entries.length
-			self.entries[id]
-		}
-
-		function at = (self, id: Integer): Item in self.entries => self.entry(id).item
-
-		function add = (self, item: Item, bytes: Integer): Integer mutates self => {
-			let free = self.free.pop()
-			if free is none {
-				self.entries.push({ item = copy item, bytes, count = 0 })
-				return self.entries.length - 1
-			}
-			assert 0 <= free < self.entries.length
-			self.entries[free] = { item = copy item, bytes, count = 0 }
-			free
-		}
-
-		function hold = (self, id: Integer): Void mutates self => {
-			use entry = self.entry(id)
-			entry.count += 1
-		}
-
-		-- Whether the last holder left.
-		function leave = (self, id: Integer): Boolean mutates self => {
-			use entry = self.entry(id)
-			entry.count -= 1
-			self.isReleased(id)
-		}
-
-		function isReleased = (self, id: Integer): Boolean => self.entry(id).count == 0
-
-		-- Frees a value without a holder, and gives its bytes.
-		function remove = (self, id: Integer, empty: Item): Integer mutates self => {
-			if not self.isReleased(id) {
-				return 0
-			}
-			let bytes = self.entry(id).bytes
-			assert 0 <= id < self.entries.length
-			self.entries[id] = { item = copy empty, bytes = 0, count = -1 }
-			self.free.push(id)
-			bytes
-		}
-	}
-
-	-- The count of a free place is -1.
-	type Entry<Item> = { item: Item, bytes: Integer, count: Integer }
 }
 
 use { Datum } = heap

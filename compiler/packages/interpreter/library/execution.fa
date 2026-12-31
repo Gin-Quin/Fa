@@ -1,8 +1,9 @@
 use { FunctionId, Program, Statement } = deps.ir.program.core
+use { compute } = root.arithmetic
 use { callFunction, endBody, endCall } = root.calls
 use { Code, Span, Step } = root.code
 use { Halt, stackOverflow, stop } = root.heap
-use { BlockRole, Flow, Machine, OpenBlock } = root.machine
+use { BlockRole, Flow, Machine } = root.machine
 use { project } = root.projection
 use { dropLocal, execute } = root.statements
 use { drain, suspend } = root.tasks
@@ -26,10 +27,12 @@ export namespace = {
 				flow = try advance(machine, program, code, flow)
 				continue
 			}
-			flow = when flow is {
-				Flow.Completed | Flow.Entered => try next(machine, program, code)
-				Flow.Waits => suspend(machine)
-				else => try endBlock(machine, program, code, flow)
+			if flow is Flow.Completed or flow is Flow.Entered {
+				flow = try next(machine, program, code)
+			} else if flow is Flow.Waits {
+				flow = suspend(machine)
+			} else {
+				flow = try endBlock(machine, program, code, flow)
 			}
 		}
 	}
@@ -41,22 +44,21 @@ export namespace = {
 		block: Integer
 		role: BlockRole
 	): Flow throws Halt mutates machine => {
-		try addBlock(machine, code, { block, role = copy role })
+		try takeBlock(machine, code, block)
+		machine.blocks.push({ block, role = copy role })
 		Flow.Entered
 	}
 
-	-- Adds a new block, or one of a task that waited.
-	function addBlock = (
+	-- Counts a block, new or of a task that waited.
+	function takeBlock = (
 		machine: Machine
 		code: Code
-		open: OpenBlock
-	): Void throws Halt mutates machine => {
+		block: Integer
+	): Void throws Halt mutates machine.heap => {
 		if machine.blocks.length >= maximumDepth {
 			try stop(stackOverflow)
 		}
-		-- An empty loop still takes one step per iteration.
-		try machine.heap.takeSteps(Math.max(code.block(open.block).count, 1))
-		machine.blocks.push(copy open)
+		try takeSteps(machine, code, block)
 	}
 }
 
@@ -64,43 +66,74 @@ use { openBlock } = execution
 
 static maximumDepth = 20_000
 
+function takeSteps = (
+	machine: Machine
+	code: Code
+	block: Integer
+): Void throws Halt mutates machine.heap => {
+	if machine.heap.steps is not none {
+		-- An empty loop still takes one step per iteration.
+		try machine.heap.takeSteps(Math.max(code.block(block).count, 1))
+	}
+}
+
 -- Runs the next step of the innermost block, or a part of its end.
 function next = (
 	machine: Machine
 	program: Program
 	code: Code
 ): Flow throws Halt mutates machine => {
-	machine.heap.collect()
-	if machine.activation().outcome is not none {
+	if machine.heap.released.length > 0 {
+		machine.heap.collect()
+	}
+	assert machine.activations.length > 0
+	if machine.activations[-1].hasEnded {
 		return try endCall(machine, program, code)
 	}
 	assert machine.blocks.length > 0
 	use open = machine.blocks[-1]
 	let span = code.block(open.block)
-	if open.ending is not none {
+	if open.isEnding {
 		return try cleanUp(machine, program, code, span)
 	}
 	if open.next == span.count {
+		if open.role is BlockRole.Loop and open.registered == 0 {
+			return try restart(machine, code)
+		}
 		return try endBlock(machine, program, code, Flow.Completed)
 	}
-	use step = code.step(span.first + open.next)
+	let position = span.first + open.next
+	assert 0 <= position < code.steps.length
+	use step = code.steps[position]
 	open.next += 1
 	when step is {
-		Step.Simple as { statement } => try execute(machine, program, code, statement)
-		Step.Call as { call, destination } =>
-			try callFunction(machine, program, code, call, destination)
+		Step.Simple as { statement } => {
+			return try execute(machine, program, code, statement)
+		}
+		Step.Compute as { operator, left, right, local, target, statement } => {
+			if compute(machine, operator, left, right, local, target) {
+				return Flow.Completed
+			}
+			return try execute(machine, program, code, statement)
+		}
+		Step.Call as { call, destination } => {
+			return try callFunction(machine, program, code, call, destination)
+		}
 		Step.Cleanup => {
 			open.registered = open.next
-			Flow.Completed
+			return Flow.Completed
 		}
 		Step.If as { condition, thenBlock, elseBlock } => {
 			let holds = try readBoolean(machine, program, condition)
 			let block = if holds { thenBlock } else { elseBlock }
-			try openBlock(machine, code, block, BlockRole.Branch)
+			return try openBlock(machine, code, block, BlockRole.Branch)
 		}
-		Step.Loop as { label, body } => try openBlock(machine, code, body, BlockRole.Loop { label })
-		Step.Catch as { body, error, handler } =>
-			try openBlock(machine, code, body, BlockRole.Caught { error, handler })
+		Step.Loop as { label, body } => {
+			return try openBlock(machine, code, body, BlockRole.Loop { label })
+		}
+		Step.Catch as { body, error, handler } => {
+			return try openBlock(machine, code, body, BlockRole.Caught { error, handler })
+		}
 	}
 }
 
@@ -115,6 +148,7 @@ function endBlock = (
 	use open = machine.blocks[-1]
 	if open.registered > 0 {
 		open.ending = copy flow
+		open.isEnding = true
 		return Flow.Entered
 	}
 	try closeBlock(machine, program, code, flow)
@@ -130,7 +164,7 @@ function cleanUp = (
 	assert machine.blocks.length > 0
 	use open = machine.blocks[-1]
 	if open.registered == 0 {
-		let flow = open.ending ?? Flow.Completed
+		let flow = copy open.ending
 		return try closeBlock(machine, program, code, flow)
 	}
 	open.registered -= 1
@@ -155,6 +189,16 @@ function cleanUp = (
 	}
 }
 
+-- The innermost block is that of a loop, which goes on.
+function restart = (machine: Machine, code: Code): Flow throws Halt mutates machine => {
+	assert machine.blocks.length > 0
+	use open = machine.blocks[-1]
+	open.next = 0
+	open.isEnding = false
+	try takeSteps(machine, code, open.block)
+	Flow.Entered
+}
+
 -- What the end of the innermost block does to the statement that holds it.
 function closeBlock = (
 	machine: Machine
@@ -162,23 +206,27 @@ function closeBlock = (
 	code: Code
 	flow: Flow
 ): Flow throws Halt mutates machine => {
+	assert machine.blocks.length > 0
+	use open = machine.blocks[-1]
+	if open.role is BlockRole.Loop {
+		let label = open.role.label
+		if flow is Flow.Completed or flow is Flow.Continue and flow.label == label {
+			return try restart(machine, code)
+		}
+	}
 	let block = machine.blocks.pop()
 	assert block is not none
 	when block.role is {
 		BlockRole.Branch => copy flow
 		BlockRole.Body => try endBody(machine, program, code, flow)
 		BlockRole.Loop as { label } => {
-			let goesOn = flow is Flow.Completed or flow is Flow.Continue and flow.label == label
-			if goesOn {
-				return try openBlock(machine, code, block.block, block.role)
-			}
 			if flow is Flow.Break and flow.label == label { Flow.Completed } else { copy flow }
 		}
 		BlockRole.Caught as { error, handler } => {
 			if flow is not Flow.Throw {
 				return copy flow
 			}
-			let functionId = machine.activation().functionId
+			let functionId = machine.functionId()
 			let expected = program.functionAt(functionId).local(error).valueType
 			machine.setLocal(error, try project(machine, program, flow.value, expected))
 			machine.heap.leave(flow.value)

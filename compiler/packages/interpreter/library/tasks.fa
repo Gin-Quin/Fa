@@ -12,7 +12,7 @@ use { Turns, Waiting } = deps.operations.turns
 use { activate, destroy, give, prepareCall } = root.calls
 use { Code, Step } = root.code
 use { exactInteger } = root.equality
-use { addBlock, openBlock, run } = root.execution
+use { openBlock, run, takeBlock } = root.execution
 use { Datum, Halt, stop } = root.heap
 use { Activation, BlockRole, Flow, internalError, Machine, OpenBlock, Role } = root.machine
 use { keepForRun, refreshPending, show } = root.observers
@@ -276,7 +276,7 @@ export namespace = {
 		if try refreshPending(machine) {
 			return Flow.Entered
 		}
-		let isAsync = program.functionAt(machine.activation().functionId).isAsync
+		let isAsync = program.functionAt(machine.functionId()).isAsync
 		if isAsync and machine.scheduler.detached > 0 {
 			machine.scheduler.draining = current(machine)
 			return Flow.Waits
@@ -554,7 +554,8 @@ function resume = (
 		if block is none {
 			break
 		}
-		try addBlock(machine, code, block)
+		try takeBlock(machine, code, block.block)
+		machine.blocks.push(block)
 	}
 	machine.isResumed = true
 	Flow.Entered
@@ -568,7 +569,7 @@ function begin = (
 	code: Code
 	isCancelled: Boolean
 ): Flow throws Halt mutates machine => {
-	let functionId = machine.activation().functionId
+	let functionId = machine.functionId()
 	let block = code.body(functionId)
 	if not isCancelled {
 		return try openBlock(machine, code, block, BlockRole.Body)
@@ -586,7 +587,13 @@ function begin = (
 		}
 		registered += 1
 	}
-	machine.blocks.push({ block, role = BlockRole.Body, registered, ending = Flow.Cancelled })
+	machine.blocks.push({
+		block
+		role = BlockRole.Body
+		registered
+		isEnding = true
+		ending = Flow.Cancelled
+	})
 	Flow.Entered
 }
 

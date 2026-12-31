@@ -172,7 +172,7 @@ export namespace = {
 	): Flow throws Halt mutates machine => {
 		mutable outcome = copy flow
 		if flow is Flow.Throw {
-			let errors = program.functionAt(machine.activation().functionId).errors
+			let errors = program.functionAt(machine.functionId()).errors
 			assert errors is not none
 			let error = try project(machine, program, flow.value, errors)
 			machine.heap.hold(error)
@@ -181,6 +181,7 @@ export namespace = {
 		}
 		use activation = machine.activation()
 		activation.outcome = outcome
+		activation.hasEnded = true
 		try endCall(machine, program, code)
 	}
 
@@ -216,7 +217,7 @@ export namespace = {
 		if ended.endsBlocking {
 			machine.keepsThread = false
 		}
-		let flow = ended.outcome ?? Flow.Completed
+		let flow = ended.outcome
 		when ended.role is {
 			Role.Work => flow
 			Role.Destructor | Role.Child => {

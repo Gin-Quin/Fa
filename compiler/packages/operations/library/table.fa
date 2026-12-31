@@ -1,0 +1,62 @@
+export namespace = {
+	-- Values that several holders share, by their positions. A place that a value leaves goes to the next
+	-- one.
+	type Table<Item> = {
+		entries: Array<Entry<Item>> = []
+		free: Array<Integer> = []
+
+		function entry = (self, id: Integer): Entry<Item> in self.entries => {
+			assert 0 <= id < self.entries.length
+			self.entries[id]
+		}
+
+		function at = (self, id: Integer): Item in self.entries => {
+			assert 0 <= id < self.entries.length
+			self.entries[id].item
+		}
+
+		-- A new value, without a holder yet.
+		function add = (self, item: Item, bytes: Integer = 0): Integer mutates self => {
+			let free = self.free.pop()
+			if free is none {
+				self.entries.push({ item = copy item, bytes, count = 0 })
+				return self.entries.length - 1
+			}
+			assert 0 <= free < self.entries.length
+			self.entries[free] = { item = copy item, bytes, count = 0 }
+			free
+		}
+
+		function hold = (self, id: Integer): Void mutates self.entries => {
+			assert 0 <= id < self.entries.length
+			self.entries[id].count += 1
+		}
+
+		-- Whether the last holder left.
+		function leave = (self, id: Integer): Boolean mutates self.entries => {
+			assert 0 <= id < self.entries.length
+			self.entries[id].count -= 1
+			self.entries[id].count == 0
+		}
+
+		function isReleased = (self, id: Integer): Boolean => {
+			assert 0 <= id < self.entries.length
+			self.entries[id].count == 0
+		}
+
+		-- Frees a value without a holder, and gives its bytes.
+		function remove = (self, id: Integer, empty: Item): Integer mutates self => {
+			if not self.isReleased(id) {
+				return 0
+			}
+			let bytes = self.entry(id).bytes
+			assert 0 <= id < self.entries.length
+			self.entries[id] = { item = copy empty, bytes = 0, count = -1 }
+			self.free.push(id)
+			bytes
+		}
+	}
+
+	-- The bytes are those that the value counts for. The count of a free place is -1.
+	type Entry<Item> = { item: Item, bytes: Integer, count: Integer }
+}

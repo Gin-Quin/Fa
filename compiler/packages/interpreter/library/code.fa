@@ -1,11 +1,15 @@
 use {
+	BinaryOperator
 	Block
 	Call
 	Callee
+	Function
 	FunctionId
+	integerConstant
 	Label
 	LocalId
 	Operand
+	operandPlace
 	Place
 	placeOf
 	Program
@@ -15,6 +19,8 @@ use {
 	statementStart
 	Value
 } = deps.ir.program.core
+use { TypeId, Types } = deps.ir.types
+use { small } = deps.operations.integers
 
 -- The statements of the functions that a run can reach, in one table. A position in it says where a
 -- call goes on, so nothing of a call that waits stays on the stack of the host.
@@ -46,6 +52,16 @@ export namespace = {
 	type Step = Union {
 		-- A statement without a block or a call of its own.
 		Simple = { statement: Statement }
+		-- An operation on two locals or constants, whose result goes to a local. The usual case is that
+		-- of small integers, which needs no search. The statement does the same for any other value.
+		Compute = {
+			operator: BinaryOperator
+			left: Input
+			right: Input
+			local: LocalId
+			target: TypeId
+			statement: Statement
+		}
 		-- The block runs it at its end.
 		Cleanup = { statement: Statement }
 		-- The place receives the result, if there is one.
@@ -53,6 +69,11 @@ export namespace = {
 		If = { condition: Operand, thenBlock: Integer, elseBlock: Integer }
 		Loop = { label: Label, body: Integer }
 		Catch = { body: Integer, error: LocalId, handler: Integer }
+	}
+
+	type Input = Union {
+		Local = { id: LocalId }
+		Number = { value: Integer }
 	}
 
 	-- The code that a function can run.
@@ -65,28 +86,34 @@ export namespace = {
 			if id is none {
 				return code
 			}
-			use body = program.functionAt(id).body
+			use reachedFunction = program.functionAt(id)
+			use body = reachedFunction.body
 			for callee in calleesOf(body) {
 				if known.add(callee) {
 					reached.push(callee)
 				}
 			}
-			let block = addBlock(code, body)
+			let block = addBlock(code, program.types, reachedFunction, body)
 			code.bodies[id] = block
 		}
 	}
 }
 
-use { Code, Step } = code
+use { Code, Input, Step } = code
 
 -- The blocks inside a block come before it in the table of steps.
-function addBlock = (code: Code, block: Block): Integer mutates code => {
+function addBlock = (
+	code: Code
+	types: Types
+	owner: Function
+	block: Block
+): Integer mutates code => {
 	-- From the last one to the first one, which leaves the list first.
 	mutable steps: Array<Step> = []
 	mutable index = block.statements.length
 	while index > 0 {
 		index -= 1
-		steps.push(stepOf(code, block.statements[index]))
+		steps.push(stepOf(code, types, owner, block.statements[index]))
 	}
 	code.blocks.push({ first = code.steps.length, count = steps.length })
 	loop {
@@ -99,23 +126,32 @@ function addBlock = (code: Code, block: Block): Integer mutates code => {
 	code.blocks.length - 1
 }
 
-function stepOf = (code: Code, statement: Statement): Step mutates code => {
+function stepOf = (
+	code: Code
+	types: Types
+	owner: Function
+	statement: Statement
+): Step mutates code => {
 	when statement is {
 		Statement.If as { condition, thenBlock, elseBlock } => {
-			let first = addBlock(code, thenBlock)
-			let second = addBlock(code, elseBlock)
+			let first = addBlock(code, types, owner, thenBlock)
+			let second = addBlock(code, types, owner, elseBlock)
 			Step.If { condition = copy condition, thenBlock = first, elseBlock = second }
 		}
-		Statement.Loop as { label, body } => Step.Loop { label, body = addBlock(code, body) }
+		Statement.Loop as { label, body } => Step.Loop {
+			label
+			body = addBlock(code, types, owner, body)
+		}
 		Statement.Catch as { body, error, handler } => {
-			let first = addBlock(code, body)
-			Step.Catch { body = first, error, handler = addBlock(code, handler) }
+			let first = addBlock(code, types, owner, body)
+			Step.Catch { body = first, error, handler = addBlock(code, types, owner, handler) }
 		}
 		Statement.Defer | Statement.DeferDrain => Step.Cleanup { statement = copy statement }
 		else => {
 			let call = statementCall(statement)
 			if call is none {
-				return Step.Simple { statement = copy statement }
+				return operationStep(types, owner, statement)
+					?? Step.Simple { statement = copy statement }
 			}
 			let destination = when statement is {
 				Statement.Declare as { local } => placeOf(local)
@@ -126,6 +162,60 @@ function stepOf = (code: Code, statement: Statement): Step mutates code => {
 		}
 	}
 }
+
+-- An operation that can take the short way.
+function operationStep = (types: Types, owner: Function, statement: Statement): Step? => {
+	let place = when statement is {
+		Statement.Declare as { local } => if owner.local(local).isStatic { none } else {
+			placeOf(local)
+		}
+		Statement.Assign as { place } => copy place
+		else => none
+	}
+	if place is none or place.path.length > 0 or owner.isReference(place.local) {
+		return none
+	}
+	let value = when statement is {
+		Statement.Declare as { value } => copy value
+		Statement.Assign as { value } => copy value
+		else => none
+	}
+	if value is not Value.Binary {
+		return none
+	}
+	let left = inputOf(value.left)
+	let right = inputOf(value.right)
+	if left is none or right is none {
+		return none
+	}
+	-- A type that holds both numeric kinds keeps an enumeration and an integer apart.
+	if isMixed(types, owner, left) or isMixed(types, owner, right) {
+		return none
+	}
+	Step.Compute {
+		operator = value.operator
+		left
+		right
+		local = place.local
+		target = owner.local(place.local).valueType
+		statement = copy statement
+	}
+}
+
+function inputOf = (operand: Operand): Input? => {
+	let constant = integerConstant(operand)
+	if constant is not none {
+		let value = small(constant)
+		return if value is none { none } else { Input.Number { value } }
+	}
+	let place = operandPlace(operand)
+	if place is none or place.path.length > 0 or operand is Operand.Move { none } else {
+		Input.Local { id = place.local }
+	}
+}
+
+function isMixed = (types: Types, owner: Function, input: Input): Boolean =>
+	input is Input.Local and types.bothNumericKinds(owner.local(input.id).valueType)
 
 -- The functions that a block names.
 function calleesOf = (block: Block): Array<FunctionId> => {

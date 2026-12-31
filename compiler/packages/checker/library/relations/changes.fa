@@ -1,0 +1,346 @@
+-- What a change of a linked collection does to the links.
+use { append, at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { Changed } = root.access.calls
+use { Checker } = root.check
+use { fieldNamed, LocalId, PathStep, Statement, ValueType } = root.checked.core
+use codes = root.codes
+use iteration = root.iteration
+use { Place } = root.iteration
+use objects = root.objects.core
+use relations = root.relations.core
+use { End, RelationSide } = root.relations.core
+use effects = root.relations.effects
+use { Owner } = root.relations.effects
+use links = root.relations.links
+use { Links } = root.relations.links
+use { Body } = root.scopes
+use startup = root.startup.core
+use syntax = root.syntax
+use { Member, View } = root.syntax
+use { Effects, Value } = root.values
+use { GivenSide, Linked, linkedBy, LinkTarget } = changes
+
+export namespace = {
+	-- The links that the elements of a collection have in one relation.
+	type Linked = {
+		links: Links
+		end: End
+	}
+
+	-- A side that the literal of a new element gives.
+	type GivenSide = {
+		side: RelationSide
+		value: NodeId
+	}
+
+	-- An element to link, by its slot.
+	type LinkTarget = {
+		links: Links
+		slot: Value
+	}
+
+	-- The relations of a collection, found from its place.
+	function linkedBy = (
+		checker: Checker
+		body: Body
+		first: LocalId
+		steps: Array<PathStep>
+		valueType: ValueType
+		span: SourceSpan
+	): Array<Linked>? mutates checker.state, body => {
+		if not valueType.isPool() { return [] }
+		let { root as origin, paths } = iteration.expandPaths(
+			body
+			checker.state.types
+			first
+			steps
+		)
+		mutable linked: Array<Linked> = []
+		for path in paths {
+			let owner = ownerAt(checker, body, origin, path) ?? continue
+			for side in effects.relationsOf(checker, owner, valueType) {
+				if paths.length > 1 {
+					severalCollections(checker, span)
+					return none
+				}
+				let found = links.linksAt(checker, body, side.relation, first, steps, span)
+					?? return none
+				linked.push({ links = found, end = side.end })
+			}
+		}
+		linked
+	}
+
+	-- Ends the links of an element, before it leaves.
+	function endLinks = (
+		checker: Checker
+		body: Body
+		linked: Array<Linked>
+		slot: Value
+		statements: Array<Statement>
+	): Boolean mutates checker.state, body, statements => {
+		for one in linked {
+			let method = if one.end == End.holder { "removeHolder" } else { "removeTarget" }
+			let call = links.linksCall(checker, body, one.links, method, [slot], slot.span())
+				?? return false
+			statements.push(call.intoStatement().statement)
+		}
+		true
+	}
+
+	-- Ends the links of every element.
+	function endAllLinks = (
+		checker: Checker
+		body: Body
+		first: LocalId
+		steps: Array<PathStep>
+		valueType: ValueType
+		span: SourceSpan
+		statements: Array<Statement>
+	): Boolean mutates checker.state, body, statements => {
+		let linked = linkedBy(checker, body, first, steps, valueType, span) ?? return false
+		for one in linked {
+			let call = links.linksCall(checker, body, one.links, "clear", [], span)
+				?? return false
+			statements.push(call.intoStatement().statement)
+		}
+		true
+	}
+
+	-- The sides that the literal given to `add` sets. They are linked once the element has a slot.
+	function givenSides = (
+		checker: Checker
+		item: ValueType
+		argument: NodeId
+	): Array<GivenSide>? mutates checker.state => {
+		let view = syntax.view(checker.tree, syntax.ungrouped(checker.tree, argument))
+		let members = when view is {
+			View.Object as { items } => items
+			View.TypedObject as { members as items } => items
+			else => return []
+		}
+		mutable given: Array<GivenSide> = []
+		for node in members {
+			let member = syntax.member(checker.tree, node)
+			if member is not Member.Field { continue }
+			let value = member.value ?? continue
+			let name = member.name
+			let side = links.sideNamed(checker, item, name.text) ?? continue
+			let owner = relations.declarationOf(checker, item)
+			if not objects.requireAccess(checker, owner, name.text, name.span()) { return none }
+			if given.some((other) => other.side.name == side.name) {
+				checker.error(
+					codes.fieldGivenTwice
+					"`{name.text}` is given twice: remove one of them"
+					name.span()
+				)
+				return none
+			}
+			if not links.writableSide(checker, side, name.span()) { return none }
+			given.push({ side, value })
+			checker.state.relations.given.add(node)
+		}
+		given
+	}
+
+	-- Finds the elements that a literal gives, before the new one is there.
+	function givenTargets = (
+		checker: Checker
+		body: Body
+		pool: Value
+		place: Place
+		given: Array<GivenSide>
+		statements: Array<Statement>
+	): { targets: Array<LinkTarget>, effects: Effects }? mutates checker.state, body, statements => {
+		mutable targets: Array<LinkTarget> = []
+		mutable ran = Effects.nothing()
+		let { root as origin, paths } = iteration.expandPaths(
+			body
+			checker.state.types
+			place.root
+			place.path
+		)
+		for { side, value } in given {
+			use relation = side.relation
+			if paths.length != 1 {
+				severalCollections(checker, pool.span())
+				return none
+			}
+			let path = at(paths, 0)
+			let owner = ownerAt(checker, body, origin, path)
+			if owner is none or not effects.isEnd(checker, owner, side) {
+				checker.error(
+					codes.copyLink
+					"Only an element of `{relation.holders.name.text}` can have a `{side.name.text}`"
+					pool.span()
+				)
+				return none
+			}
+			let found = links.linksAt(checker, body, relation, origin, path, pool.span())
+				?? return none
+			let view = syntax.view(checker.tree, value)
+			let isList = view is View.List
+			if side.shape.isMany() and not isList {
+				checker.error(
+					codes.notMutable
+					"Write the elements to link between brackets, as in `[ana, bao]`"
+					checker.span(value)
+				)
+				return none
+			}
+			let nodes = if view is View.List and side.shape.isMany() { copy view.items } else { [value] }
+			for node in nodes {
+				let slot = links.targetSlot(
+					checker
+					body
+					found
+					relation.targets
+					node
+					statements
+				)
+					?? return none
+				ran = ran.followedBy(slot.effects)
+				if not ran.completes { return { targets, effects = ran } }
+				targets.push({ links = copy found, slot })
+			}
+		}
+		{ targets, effects = ran }
+	}
+
+	-- Links a new element to what its literal gives.
+	function linkGiven = (
+		checker: Checker
+		body: Body
+		slot: Value
+		targets: Array<LinkTarget>
+		statements: Array<Statement>
+	): Boolean mutates checker.state, body, statements => {
+		for { links as found, slot as target } in targets {
+			let span = target.span()
+			let call = links.linksCall(checker, body, found, "link", [slot, target], span)
+				?? return false
+			statements.push(call.intoStatement().statement)
+		}
+		true
+	}
+
+	-- A function that removes elements ends their links, so it must see them.
+	function linksFollow = (
+		checker: Checker
+		body: Body
+		changed: Array<Changed>
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		if not relations.hasRelations(checker) { return true }
+		for one in changed {
+			for place in one.places {
+				if one.collection is not none {
+					let isSeen = poolLinksFollow(
+						checker
+						body
+						changed
+						one.root
+						place
+						one.collection
+						span
+					)
+					if not isSeen { return false }
+					continue
+				}
+				let last = copy place.get(-1)
+				if last is not PathStep.Index { continue }
+				let path = copy place[..-1]
+				let pool = last.collection
+				if not poolLinksFollow(checker, body, changed, one.root, path, pool, span) {
+					return false
+				}
+			}
+		}
+		true
+	}
+}
+
+function severalCollections = (checker: Checker, span: SourceSpan) mutates checker.state =>
+	checker.error(
+		codes.loneCollection
+		"Several collections can be here: change each one through its owner"
+		span
+	)
+
+-- The owner of the collection at a place.
+function ownerAt = (
+	checker: Checker
+	body: Body
+	first: LocalId
+	path: Array<PathStep>
+): Owner? => {
+	use last = path.get(-1)
+	if last is none {
+		for { local, module } in body.modules {
+			if local == first { return Owner.Module { name = checker.state.globals.nameOf(module) } }
+		}
+		return none
+	}
+	if last is not PathStep.Field { return none }
+	let object = last.object
+	if object is not ValueType.Object { return none }
+	let name = at(checker.state.types.fields(object.id), last.field).name
+	Owner.Field { object, name }
+}
+
+function poolLinksFollow = (
+	checker: Checker
+	body: Body
+	changed: Array<Changed>
+	first: LocalId
+	path: Array<PathStep>
+	pool: ValueType
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	if not pool.isPool() { return true }
+	let owner = ownerAt(checker, body, first, path) ?? return true
+	for side in effects.relationsOf(checker, owner, pool) {
+		use relation = side.relation
+		mutable origin = first
+		mutable place: Array<PathStep> = []
+		use last = path.get(-1)
+		if last is none {
+			let name = links.moduleLinks(checker, relation) ?? return false
+			origin = startup.moduleLocal(checker, body, name) ?? return false
+		} else {
+			assert last is PathStep.Field
+			let object = last.object
+			assert object is ValueType.Object
+			let fields = checker.state.types.fields(object.id)
+			let field = fieldNamed(fields, relation.links) ?? return false
+			place = [...path[..-1], PathStep.Field { object, field }]
+		}
+		let isSeen = changed.some(
+			(one) => one.root == origin and one.places.some((seen) => starts(place, seen))
+		)
+		if not isSeen {
+			let name = relation.collection(side.end).name.text
+			checker.error(
+				codes.loneCollection
+				"The elements of `{name}` have links, which the function doesn't see: give it the value that has this collection, or change the collection here"
+				span
+			)
+			return false
+		}
+	}
+	true
+}
+
+-- Whether a path goes through a place, whatever the elements on the way.
+function starts = (path: Array<PathStep>, place: Array<PathStep>): Boolean =>
+	place.length <= path.length
+		and place.every((step, position) => {
+			let other = at(path, position)
+			when step is {
+				PathStep.Field as { field } => other is PathStep.Field and other.field == field
+				PathStep.Index => other is PathStep.Index
+				else => false
+			}
+		})

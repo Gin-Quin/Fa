@@ -1,8 +1,24 @@
--- The sides of the relations between the elements of collections.
-use { SideShape } = root.syntax
-use { Elements } = root.relations.elements
-use { Value } = root.values
+-- The relations between the elements of the pools (design/relations.md). A type names the two sides
+-- of a relation in its fields. No element holds them: the links are a value of the library, beside
+-- the collection that the reverse side names.
+use { append, at } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { Checker } = root.check
+use { ArrayStorage, Field, FieldDefault, fieldNamed, ValueType } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use generics = root.generics.core
+use modules = root.modules.core
+use paths = root.modules.paths
+use { Home } = root.names
+use objects = root.objects.core
+use { Elements } = root.relations.elements
+use startup = root.startup.core
+use syntax = root.syntax
+use { Member, SideKind, SideShape, View } = root.syntax
+use { Value } = root.values
+use { declarationOf, End, linksType, Relation, RelationKind, RelationSide, sides } = core
 
 export namespace = {
 	-- The sides of the elements of each type, by its declaration.
@@ -39,6 +55,17 @@ export namespace = {
 		oneWay
 		oneWayList
 		ownerField
+
+		-- The type of the library that holds the links.
+		function name = (self): String => when self is {
+			Self.oneToMany => "OneToMany"
+			Self.oneToOne => "OneToOne"
+			Self.manyToMany => "ManyToMany"
+			Self.symmetric => "Symmetric"
+			Self.oneWay => "OneWay"
+			Self.oneWayList => "OneWayList"
+			Self.ownerField => "OwnerField"
+		}
 	}
 
 	-- What an element is in a relation.
@@ -46,6 +73,9 @@ export namespace = {
 		-- It has the direct side, which names its targets.
 		holder
 		target
+
+		function other = (self): Self =>
+			if self == Self.holder { Self.target } else { Self.holder }
 	}
 
 	-- A field that is a side of a relation.
@@ -67,6 +97,13 @@ export namespace = {
 		links: String
 		holders: Collection
 		targets: Collection
+
+		function isOneWay = (self): Boolean =>
+			self.kind is RelationKind.oneWay | RelationKind.oneWayList
+
+		-- The collection of the elements at one end.
+		function collection = (self, end: End): Collection =>
+			if end == End.holder { self.holders } else { self.targets }
 	}
 
 	type Collection = {
@@ -74,4 +111,656 @@ export namespace = {
 		name: Name
 		isModuleValue: Boolean
 	}
+
+	-- Whether a field holds links, and not a value that the program writes.
+	function isLinksName = (name: String): Boolean => (name.lastIndexOf("#") ?? 0) > 0
+
+	-- The fields that hold the links between the collections of a type. Its sides are only read as
+	-- they are written: their types would need this one.
+	function linksFields = (checker: Checker, owner: Integer): Array<Field>? mutates checker.state => {
+		mutable links: Array<HiddenLinks> = []
+		for { name, side } in sidesOf(checker, owner) {
+			if ownerOf(checker, owner, side) == owner and side.shape == SideShape.optional {
+				links.push({ name = linksName(name.text, "target"), kind = RelationKind.ownerField })
+			}
+		}
+		let inside = typesInside(checker, owner)
+		for position in inside {
+			for { name, side } in sidesOf(checker, position) {
+				if ownerOf(checker, position, side) == owner {
+					let hidden = linksOf(checker, owner, inside, position, name, side) ?? continue
+					links.push(hidden)
+				}
+			}
+		}
+		mutable fields: Array<Field> = []
+		for { name, kind } in links {
+			let valueType = linksType(checker, kind) ?? return none
+			fields.push({ name, valueType, default = FieldDefault.Empty })
+		}
+		fields
+	}
+
+	-- Whether a member of a type is a side of a relation, which no value holds.
+	function isSide = (checker: Checker, member: NodeId): Boolean =>
+		writtenSide(checker, member) is not none
+
+	-- The sides that the elements of a type have. The first request checks them.
+	function sides = (
+		checker: Checker
+		valueType: ValueType
+	): Array<RelationSide> mutates checker.state => {
+		let position = declarationOf(checker, valueType) ?? return []
+		let known = copy checker.state.relations.sides.get(position)
+		if known is not none { return known }
+		checker.state.relations.sides[position] = []
+		let given = sidesOf(checker, position)
+		if generics.isSpecialization(checker, position) {
+			for { name, side } in given {
+				if ownerOf(checker, position, side) != position {
+					let declared = at(checker.state.declaredTypes, position).name.text
+					let message = "A type with parameters has no relations: declare the parameters of `{declared}` on the type around it"
+					checker.error(codes.relationShape, message, name.span())
+					return []
+				}
+			}
+		}
+		mutable found: Array<RelationSide> = []
+		for { name, side as written } in given {
+			mutable refusals: Array<Refusal> = []
+			let side = sideOf(checker, position, valueType, name, written, refusals)
+			if side is not none { found.push(side) }
+			for { code, message, span } in refusals { checker.error(code, message, span) }
+		}
+		checker.state.relations.sides[position] = copy found
+		found
+	}
+
+	-- Whether a type of the program has a side.
+	function hasRelations = (checker: Checker): Boolean => checker.state.relations.areDeclared
+
+	-- Remembers a type to check once the collections that it names have theirs.
+	function declaresSides = (checker: Checker, position: Integer) mutates checker.state => {
+		checker.state.relations.areDeclared = true
+		checker.state.relations.declared.push(position)
+	}
+
+	function checkSides = (checker: Checker) mutates checker.state => {
+		while let position = checker.state.relations.declared.pop() {
+			let valueType = at(checker.state.declaredTypes, position).known()
+			if valueType is not none { sides(checker, valueType) }
+		}
+	}
+
+	function declarationOf = (checker: Checker, valueType: ValueType): Integer? =>
+		if valueType is ValueType.Object {
+			checker.state.types.objectOwner(valueType.id)
+		} else {
+			none
+		}
+
+	-- Whether a type writes a side that is not right. An error has already said why.
+	function isWrongSide = (
+		checker: Checker
+		valueType: ValueType
+		name: String
+	): Boolean mutates checker.state => {
+		let position = declarationOf(checker, valueType) ?? return false
+		sidesOf(checker, position).some((written) => written.name.text == name)
+			and not sides(checker, valueType).some((side) => side.name.text == name)
+	}
+
+	-- The one-way sides of the elements that a type owns.
+	function oneWaySides = (
+		checker: Checker
+		owner: Integer
+	): Array<RelationSide> mutates checker.state => {
+		let known = copy checker.state.relations.oneWay.get(owner)
+		if known is not none { return known }
+		mutable found: Array<RelationSide> = []
+		for position in typesInside(checker, owner) {
+			if sidesOf(checker, position).length == 0 { continue }
+			let span = at(checker.state.declaredTypes, position).name.span()
+			let valueType = objects.resolved(checker, position, span) ?? continue
+			for side in sides(checker, valueType) {
+				if side.relation.isOneWay() and side.relation.owner == owner {
+					found.push(copy side)
+				}
+			}
+		}
+		checker.state.relations.oneWay[owner] = copy found
+		found
+	}
+
+	-- The type of the library that holds the links of this kind.
+	function linksType = (
+		checker: Checker
+		kind: RelationKind
+	): ValueType? mutates checker.state => {
+		let scope = checker.state.modules.relationsScope() ?? return none
+		let home = Home.Scope { id = scope }
+		let position = checker.state.names.declaredType(home, kind.name()) ?? return none
+		objects.resolved(checker, position, { start = 0, end = 0 })
+	}
+}
+
+use { AssignedSide, Collection } = core
+
+-- A side as the type writes it.
+type WrittenSide = { name: Name, side: syntax.RelationSide }
+
+-- A hidden field that a type needs.
+type HiddenLinks = { name: String, kind: RelationKind }
+
+-- What is wrong with a side. A function that gives `none` without a refusal leaves the error to
+-- another place, which reports it.
+type Refusal = { code: String, message: String, span: SourceSpan }
+
+let shapes = "The reverse side of `field: (Item in items)?` is `Pool<items->field>` or `(items->field)?`, and the one of `field: Pool<Item in items>` is `Pool<in items->field>`"
+
+-- The name of the hidden field. No program can write it. A relation has the name of the collection
+-- of its holders, and a one-way side the name of their type.
+function linksName = (holders: String, field: String): String =>
+	if field.startsWith("#") {
+		"#{holders}#{field[1..]}#private"
+	} else {
+		"#{holders}#{field}"
+	}
+
+function oneWayKind = (shape: SideShape): RelationKind =>
+	if shape.isMany() { RelationKind.oneWayList } else { RelationKind.oneWay }
+
+-- The links that a side of a type inside the owner declares.
+function linksOf = (
+	checker: Checker
+	owner: Integer
+	inside: Array<Integer>
+	position: Integer
+	name: Name
+	side: syntax.RelationSide
+): HiddenLinks? => {
+	let given = side.kind
+	if given is SideKind.Reverse {
+		let field = given.field.text
+		let kind = if given.isInside {
+			RelationKind.manyToMany
+		} else if side.shape.isMany() {
+			RelationKind.oneToMany
+		} else if field == name.text {
+			RelationKind.symmetric
+		} else {
+			RelationKind.oneToOne
+		}
+		let holders = collectionName(checker, side) ?? return none
+		return HiddenLinks { name = linksName(holders.text, field), kind }
+	}
+	for other in inside {
+		for { side as reverse } in sidesOf(checker, other) {
+			if isReverseOf(reverse, name)
+				and ownerOf(checker, other, reverse) == owner
+				and writtenItem(checker, owner, reverse) == position {
+				return none
+			}
+		}
+	}
+	let holder = pathInside(checker, owner, position)
+	{ name = linksName(holder, name.text), kind = oneWayKind(side.shape) }
+}
+
+-- Whether a side is the reverse side of a field with this name.
+function isReverseOf = (side: syntax.RelationSide, name: Name): Boolean => {
+	let kind = side.kind
+	kind is SideKind.Reverse and kind.field.text == name.text
+}
+
+-- The types declared inside a type, at any depth.
+function typesInside = (checker: Checker, owner: Integer): Array<Integer> => {
+	mutable found = [owner]
+	mutable read = 0
+	while let parent = found.get(read) {
+		read += 1
+		for declared, position in checker.state.declaredTypes {
+			if declared.parent == parent { found.push(position) }
+		}
+	}
+	[...found[1..]]
+}
+
+-- The name of a type for the hidden fields of the type around it: `Road.Lane` gives `Road#Lane`.
+function pathInside = (checker: Checker, owner: Integer?, position: Integer): String => {
+	use declared = at(checker.state.declaredTypes, position)
+	let name = declared.name.text
+	let parent = declared.parent
+	if parent is none or parent == owner { return name }
+	"{pathInside(checker, owner, parent)}#{name}"
+}
+
+function membersOf = (checker: Checker, position: Integer): Array<NodeId> => {
+	let view = syntax.view(checker.tree, at(checker.state.declaredTypes, position).value)
+	if view is View.Object { copy view.items } else { [] }
+}
+
+-- The nearest type around a side that declares its collection.
+function ownerOf = (checker: Checker, position: Integer, side: syntax.RelationSide): Integer? => {
+	let name = collectionName(checker, side) ?? return none
+	mutable owner: Integer? = position
+	while let around = owner {
+		if writtenCollection(checker, around, name) is not none { return around }
+		owner = at(checker.state.declaredTypes, around).parent
+	}
+	none
+}
+
+-- The declaration of the elements of a collection, as the owner writes it.
+function writtenItem = (checker: Checker, owner: Integer, side: syntax.RelationSide): Integer? => {
+	let collection = collectionName(checker, side) ?? return none
+	let written = writtenCollection(checker, owner, collection) ?? return none
+	let items = copy syntax.genericType(checker.tree, written)?.items ?? return none
+	if items.length != 1 { return none }
+	let item = syntax.ungrouped(checker.tree, at(items, 0))
+	let view = syntax.view(checker.tree, item)
+	let operands = if view is View.Access { copy view.items } else { [item] }
+	let named = syntax.identifier(checker.tree, at(operands, 0)) ?? return none
+	let first = objects.declaredType(checker, named.text) ?? return none
+	let { id, length } = paths.nestedPath(checker, first, operands, 1, false)
+	if length == operands.length { id } else { none }
+}
+
+function writtenSide = (checker: Checker, node: NodeId): WrittenSide? => {
+	let member = syntax.member(checker.tree, node)
+	if member is not Member.Field { return none }
+	let written = member.typeExpression ?? return none
+	let side = syntax.relationSide(checker.tree, written) ?? return none
+	{ name = member.name, side }
+}
+
+function sidesOf = (checker: Checker, position: Integer): Array<WrittenSide> => {
+	mutable found: Array<WrittenSide> = []
+	for member in membersOf(checker, position) {
+		let side = writtenSide(checker, member) ?? continue
+		found.push(side)
+	}
+	found
+}
+
+-- The side `name` of a type, or `none` without a refusal when its reverse side reports what is
+-- wrong.
+function sideOf = (
+	checker: Checker
+	position: Integer
+	valueType: ValueType
+	name: Name
+	written: syntax.RelationSide
+	refusals: Array<Refusal>
+): RelationSide? mutates checker.state, refusals => {
+	let shape = written.shape
+	let { owner, collection } = namedCollection(checker, position, written, refusals)
+		?? return none
+	let target = linkedItem(checker, owner, collection, written, refusals) ?? return none
+	if shape == SideShape.required {
+		let many = if onlyGrows(checker, owner, collection) { "an `Array`" } else { "a `Pool`" }
+		refusals.push({
+			code = codes.requiredSide
+			message = "An element can have no target, for example when it is copied: write `(…)?`, or {many} for several targets"
+			span = name.span()
+		})
+		return none
+	}
+	let kind = written.kind
+	if kind is not SideKind.Direct {
+		let relation = relationOf(checker, position, valueType, name, written, refusals)
+			?? return none
+		let end = if relation.kind == RelationKind.symmetric { End.holder } else { End.target }
+		return RelationSide { name, end, shape, relation }
+	}
+	let item = kind.item
+	if typeIn(checker, position, item) != target {
+		let held = expressions.describe(checker, target)
+		refusals.push({
+			code = codes.relationShape
+			message = "`{collection.name.text}` holds {held}: name this type before `in`"
+			span = checker.span(item)
+		})
+		return none
+	}
+	if owner == position {
+		if shape.isMany() {
+			refusals.push({
+				code = codes.relationShape
+				message = "A field that points into a collection of its own type has one target: write `(…)?`"
+				span = name.span()
+			})
+			return none
+		}
+		return RelationSide {
+			name
+			end = End.holder
+			shape
+			relation = {
+				kind = RelationKind.ownerField
+				owner
+				direct = name
+				reverse = name
+				links = linksName(name.text, "target")
+				holders = copy collection
+				targets = collection
+			}
+		}
+	}
+	let other = declarationOf(checker, target)
+	mutable found: Relation? = none
+	if other is not none {
+		for { name as reverse, side } in sidesOf(checker, other) {
+			if not isReverseOf(side, name) { continue }
+			-- Its own type reports what is wrong with it.
+			mutable elsewhere: Array<Refusal> = []
+			let relation = relationOf(checker, other, target, reverse, side, elsewhere) ?? continue
+			let { holders } = relation
+			if linkedItem(checker, relation.owner, holders, side, elsewhere) != valueType {
+				continue
+			}
+			if found is not none {
+				refusals.push({
+					code = codes.secondReverse
+					message = "`{name.text}` has another reverse side"
+					span = reverse.span()
+				})
+				return none
+			}
+			found = relation
+		}
+	}
+	if found is not none { return RelationSide { name, end = End.holder, shape, relation = found } }
+	if other is not none and namesReverse(checker, other, name, valueType) { return none }
+	let grows = onlyGrows(checker, owner, collection)
+	if grows and shape != SideShape.pool {
+		let relation = oneWayRelation(
+			checker
+			position
+			valueType
+			name
+			owner
+			collection
+			written
+			refusals
+		)
+			?? return none
+		return RelationSide { name, end = End.holder, shape, relation }
+	}
+	let otherWay = if grows {
+		"write an `Array` instead of the `Pool`"
+	} else {
+		let owned = ownedType(checker, owner, collection)
+		let storage = if owned is ValueType.Array { owned.storage } else { ArrayStorage.Pool }
+		"make `{collection.name.text}` a `Growing{storage.name()}`, which never removes its elements"
+	}
+	let example = if shape.isMany() { "Pool<in …->{name.text}>" } else { "Pool<…->{name.text}>" }
+	let described = expressions.describe(checker, target)
+	refusals.push({
+		code = codes.noReverse
+		message = "`{name.text}` has no reverse side: declare one in {described}, for example `{name.text}Of: {example}`, or {otherWay}"
+		span = name.span()
+	})
+	none
+}
+
+-- Whether a reverse side of the other type names this field of `valueType`, right or wrong.
+function namesReverse = (
+	checker: Checker
+	position: Integer
+	name: Name
+	valueType: ValueType
+): Boolean mutates checker.state => {
+	for { side } in sidesOf(checker, position) {
+		if not isReverseOf(side, name) { continue }
+		mutable elsewhere: Array<Refusal> = []
+		let { owner, collection } = namedCollection(checker, position, side, elsewhere) ?? continue
+		if linkedItem(checker, owner, collection, side, elsewhere) == valueType { return true }
+	}
+	false
+}
+
+-- The relation that a reverse side declares.
+function relationOf = (
+	checker: Checker
+	position: Integer
+	valueType: ValueType
+	name: Name
+	written: syntax.RelationSide
+	refusals: Array<Refusal>
+): Relation? mutates checker.state, refusals => {
+	let reverse = written.kind
+	if reverse is not SideKind.Reverse { return none }
+	let field = reverse.field.text
+	let { owner, collection as holders } = namedCollection(checker, position, written, refusals)
+		?? return none
+	let holder = linkedItem(checker, owner, holders, written, refusals) ?? return none
+	let declaration = declarationOf(checker, holder)
+	let direct = if declaration is none { none } else {
+		copy sidesOf(checker, declaration).find((side) => side.name.text == field)
+	}
+	if declaration is none or direct is none {
+		let described = expressions.describe(checker, holder)
+		refusals.push({
+			code = codes.unknownDirect
+			message = "{described} has no field `{field}` that refers to another element"
+			span = name.span()
+		})
+		return none
+	}
+	let links = linksName(holders.name.text, field)
+	if name.text == field and not written.shape.isMany() {
+		if declaration != position {
+			refusals.push({
+				code = codes.relationShape
+				message = "Give the two sides different names: a side with the name of its reverse side links two elements of one type"
+				span = name.span()
+			})
+			return none
+		}
+		return Relation {
+			kind = RelationKind.symmetric
+			owner
+			direct = direct.name
+			reverse = name
+			links
+			targets = copy holders
+			holders
+		}
+	}
+	if direct.side.kind is not SideKind.Direct {
+		refusals.push({ code = codes.relationShape, message = shapes, span = name.span() })
+		return none
+	}
+	let { owner as targetOwner, collection as targets } = namedCollection(
+		checker
+		declaration
+		direct.side
+		refusals
+	)
+		?? return none
+	let isShared = if targetOwner == owner {
+		let item = linkedItem(checker, owner, targets, direct.side, refusals) ?? return none
+		item == valueType
+	} else {
+		false
+	}
+	if not isShared {
+		refusals.push({
+			code = codes.relationShape
+			message = "`{field}` refers to the elements of `{targets.name.text}`, which are not these"
+			span = name.span()
+		})
+		return none
+	}
+	let isOptional = direct.side.shape == SideShape.optional
+	let kind = if isOptional and written.shape == SideShape.pool and not reverse.isInside {
+		RelationKind.oneToMany
+	} else if isOptional and written.shape == SideShape.optional and not reverse.isInside {
+		RelationKind.oneToOne
+	} else if direct.side.shape == SideShape.pool
+		and written.shape == SideShape.pool
+		and reverse.isInside {
+		RelationKind.manyToMany
+	} else {
+		-- The direct side reports that it always wants an element.
+		if direct.side.shape != SideShape.required {
+			refusals.push({ code = codes.relationShape, message = shapes, span = name.span() })
+		}
+		return none
+	}
+	{ kind, owner, direct = direct.name, reverse = name, links, holders, targets }
+}
+
+-- Whether the elements of a collection stay there as long as it does.
+function onlyGrows = (
+	checker: Checker
+	owner: Integer?
+	collection: Collection
+): Boolean mutates checker.state => {
+	let owned = ownedType(checker, owner, collection)
+	owned is ValueType.Array and owned.onlyGrows()
+}
+
+-- The relation of a direct side that needs no reverse side.
+function oneWayRelation = (
+	checker: Checker
+	position: Integer
+	valueType: ValueType
+	name: Name
+	owner: Integer?
+	targets: Collection
+	written: syntax.RelationSide
+	refusals: Array<Refusal>
+): Relation? mutates checker.state, refusals => {
+	mutable holders: Array<Collection> = []
+	if owner is none {
+		let item = linkedItem(checker, owner, targets, written, refusals) ?? return none
+		if item == valueType { holders.push(copy targets) }
+	} else {
+		for node in membersOf(checker, owner) {
+			let member = syntax.member(checker.tree, node)
+			if member is not Member.Field { continue }
+			let collection = Collection { name = member.name, isModuleValue = false }
+			let held = ownedType(checker, owner, collection) ?? continue
+			if held.isPool() and checker.state.types.collectionItem(held) == valueType {
+				holders.push(collection)
+			}
+		}
+	}
+	if holders.length != 1 {
+		let advice = if owner is none { "a type owns both collections" } else {
+			let around = at(checker.state.declaredTypes, owner).name.text
+			"exactly one pool of `{around}` holds {expressions.describe(checker, valueType)}"
+		}
+		refusals.push({
+			code = codes.noReverse
+			message = "`{name.text}` needs a reverse side in the elements of `{targets.name.text}`, unless {advice}"
+			span = name.span()
+		})
+		return none
+	}
+	let holder = pathInside(checker, owner, position)
+	{
+		kind = oneWayKind(written.shape)
+		owner
+		direct = name
+		reverse = name
+		links = linksName(holder, name.text)
+		holders = copy at(holders, 0)
+		targets = copy targets
+	}
+}
+
+-- The collection that a side names, and the declaration of the type that owns it.
+function namedCollection = (
+	checker: Checker
+	position: Integer
+	written: syntax.RelationSide
+	refusals: Array<Refusal>
+): { owner: Integer?, collection: Collection }? mutates checker.state, refusals => {
+	let name = collectionName(checker, written)
+	let owner = ownerOf(checker, position, written)
+	if name is not none and owner is not none {
+		return { owner, collection = { name, isModuleValue = false } }
+	}
+	if name is not none {
+		let scope = at(checker.state.declaredTypes, position).scope
+		let stored = modules.inScope(
+			checker
+			scope
+			(checker): Name? => checker.state.modules.lookup(name.text)
+		)
+		if stored is not none and startup.isStored(checker, stored) {
+			return { owner = none, collection = { name = stored, isModuleValue = true } }
+		}
+	}
+	refusals.push({
+		code = codes.undeclared
+		message = "Name a collection of the type around this one, or of the module"
+		span = checker.span(written.collection)
+	})
+	none
+}
+
+-- The type of the elements of a collection that a relation names.
+function linkedItem = (
+	checker: Checker
+	owner: Integer?
+	collection: Collection
+	written: syntax.RelationSide
+	refusals: Array<Refusal>
+): ValueType? mutates checker.state, refusals => {
+	let owned = ownedType(checker, owner, collection) ?? return none
+	if owned is ValueType.Array and owned.isPool() { return checker.state.types.itemType(owned) }
+	if checker.state.relations.moving.includes(collection.name) { return none }
+	checker.state.relations.moving.add(collection.name)
+	let described = expressions.describe(checker, owned)
+	refusals.push({
+		code = codes.movingElements
+		message = "`{collection.name.text}` is {described}, whose elements move: a relation needs a `Pool`, a `Columnar`, a `GrowingPool` or a `GrowingColumnar`"
+		span = checker.span(written.collection)
+	})
+	none
+}
+
+-- The type of a collection of an owner, or of a module.
+function ownedType = (
+	checker: Checker
+	owner: Integer?
+	collection: Collection
+): ValueType? mutates checker.state => {
+	if owner is none { return startup.storedType(checker, collection.name) }
+	let object = objects.resolved(checker, owner, collection.name.span()) ?? return none
+	if object is not ValueType.Object { return none }
+	use fields = checker.state.types.fields(object.id)
+	at(fields, fieldNamed(fields, collection.name.text) ?? return none).valueType
+}
+
+-- A type written inside a declaration.
+function typeIn = (
+	checker: Checker
+	position: Integer
+	written: NodeId
+): ValueType? mutates checker.state => {
+	let scope = at(checker.state.declaredTypes, position).scope
+	modules.inScope(checker, scope, (checker): ValueType? => {
+		checker.state.typeScope = position
+		generics.activateType(checker, position)
+		checker.writtenType(written, false)
+	})
+}
+
+function collectionName = (checker: Checker, side: syntax.RelationSide): Name? =>
+	syntax.identifier(checker.tree, side.collection)
+
+-- The type that an owner writes for a collection. A side isn't one.
+function writtenCollection = (checker: Checker, owner: Integer, name: Name): NodeId? => {
+	for node in membersOf(checker, owner) {
+		let member = syntax.member(checker.tree, node)
+		if member is not Member.Field or member.name.text != name.text { continue }
+		let written = member.typeExpression ?? continue
+		if syntax.relationSide(checker.tree, written) is none { return written }
+	}
+	none
 }

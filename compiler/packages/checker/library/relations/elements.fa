@@ -1,5 +1,34 @@
--- The element that a lambda receives is an element of its collection, as its place says it.
-use { LocalId, PathStep, ValueType } = root.checked.core
+-- A function given to a method of a collection reads the sides of the elements. It receives the
+-- slot of each element, and its parameter designates the element there, like the name of a `for`.
+use { at, small } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use indices = root.access.indices
+use { Index } = root.checked.core
+use arrays = root.arrays
+use { Attempt } = root.attempt
+use { Checker } = root.check
+use {
+	ExpressionKind
+	LocalId
+	ObjectId
+	PathStep
+	Statement
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use environment = root.functions.environment
+use iteration = root.iteration
+use objects = root.objects.core
+use references = root.references.core
+use relations = root.relations.core
+use links = root.relations.links
+use { Body, LocalKind } = root.scopes
+use syntax = root.syntax
+use { Parameter } = root.syntax
+use { Value } = root.values
+use { followPlace, placeAt, selectedSlot } = elements
 
 export namespace = {
 	-- The collection whose elements a lambda receives, as the code around the lambda names it.
@@ -9,5 +38,200 @@ export namespace = {
 		pool: ValueType
 		-- The parameter that receives a slot.
 		position: Integer
+	}
+
+	-- The type of the slots that a lambda receives instead of the elements of this collection.
+	function lendsElements = (
+		checker: Checker
+		outer: Body
+		lambda: NodeId
+		collection: Value
+		position: Integer
+	): ValueType? mutates checker.state => {
+		checker.state.relations.elements.delete(lambda)
+		let pool = collection.valueType()
+		if not pool.isPool()
+			or not relations.hasRelations(checker)
+			or not syntax.lambda(checker.tree, lambda) {
+			return none
+		}
+		let signature = syntax.specializedSignature(checker.tree, lambda) ?? return none
+		let node = signature.parameters.get(position) ?? return none
+		if syntax.parameter(checker.tree, node) is not Parameter.Untyped { return none }
+		let item = checker.state.types.collectionItem(pool) ?? return none
+		if relations.sides(checker, item).length == 0 { return none }
+		let place = iteration.place(checker.state.code, collection.expression) ?? return none
+		let expanded = iteration.expandPaths(
+			outer
+			checker.state.types
+			place.root
+			place.path
+		)
+		if expanded.paths.length != 1 { return none }
+		mutable path = copy at(expanded.paths, 0)
+		mutable first = expanded.root
+		let named = references.nameOnWay(outer, first, path)
+		if named is not none {
+			first = named.local
+			path = [...path[named.length..]]
+		}
+		checker.state.relations.elements[lambda] = { root = first, path, pool, position }
+		links.slotType(checker)
+	}
+
+	-- The parameter of a lambda designates an element of the collection.
+	function nameElement = (
+		checker: Checker
+		body: Body
+		outer: Body
+		lambda: NodeId
+		parameters: Array<NodeId>
+	): Attempt<Statement> mutates checker.state, body => {
+		let elements = copy checker.state.relations.elements.get(lambda) ?? return Attempt.Absent
+		let { pool, position } = elements
+		let parameter = syntax.parameter(checker.tree, at(parameters, position))
+		assert parameter is Parameter.Untyped
+		let name = parameter.name
+		let span = name.span()
+		let known = body.locals.length
+		mutable path: Array<PathStep> = []
+		for step in elements.path {
+			if step is PathStep.Index {
+				use operand = checker.state.code.expression(step.index.operand)
+				let kind = operand.kind
+				if kind is ExpressionKind.Local {
+					let valueType = operand.valueType
+					let written = operand.span
+					let local = environment.environment(checker, body, outer, kind.local)
+						?? return Attempt.Refused
+					body.markRead(local)
+					let read = ExpressionKind.Local { local }
+					let index = checker.state.code.add(read, valueType, written)
+					path.push(PathStep.Index {
+						collection = step.collection
+						index = { ...step.index, operand = index }
+					})
+					continue
+				}
+			}
+			path.push(copy step)
+		}
+		let first = environment.environment(checker, body, outer, elements.root)
+			?? return Attempt.Refused
+		if not environment.shareEnvironment(checker, body, outer, known) { return Attempt.Refused }
+		let collection = placeAt(checker, body, first, path, span) ?? return Attempt.Refused
+		let slot = expressions.localValue(checker, body, small(position), span)
+			?? return Attempt.Refused
+		let item = checker.state.types.collectionItem(pool) ?? return Attempt.Refused
+		let element = arrays.indexed(checker, collection, none, slot, item, span)
+		body.openScope()
+		let { statement } = references.borrowPlace(checker, body, name, none, element, false)
+			?? return Attempt.Refused
+		if statement is Statement.Borrow {
+			use state = body.local(statement.local)
+			state.kind = LocalKind.Let
+		}
+		Attempt.Found { value = statement }
+	}
+
+	-- The arguments of a function that can receive the slots of the elements.
+	function withSlots = (
+		checker: Checker
+		function_: Value
+		arguments: Array<Value>
+	): Array<Value> => {
+		let valueType = function_.valueType()
+		if valueType is not ValueType.Function { return copy arguments }
+		use parameters = checker.state.types.signature(valueType.id).parameters
+		[
+			for given, position in arguments {
+				let isLent = parameters.get(position) is ValueType.Integer
+					and given.valueType() is ValueType.Object
+				let slot = if isLent { selectedSlot(checker, given) } else { none }
+				slot ?? copy given
+			}
+		]
+	}
+
+	-- The place at the end of a path. The path has the type of each value on the way: it is there,
+	-- even where this body didn't test it.
+	function placeAt = (
+		checker: Checker
+		body: Body
+		first: LocalId
+		steps: Array<PathStep>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let { local, length } = references.nameOnWay(body, first, steps)
+			?? { local = first, length = 0 }
+		followPlace(body, local)
+		mutable found = expressions.localValue(checker, body, local, span) ?? return none
+		for step in steps[length..] {
+			if step is PathStep.Field {
+				let object = objectWithin(checker, step.object)
+				if object is not none {
+					found.retype(checker.state.code, step.object)
+					found = objects.fieldAt(checker, found, object, step.field, span)
+					continue
+				}
+			} else if step is PathStep.Index and isCurrent(checker, body, step.index, span) {
+				let { collection, index } = step
+				found.retype(checker.state.code, collection)
+				let item = checker.state.types.collectionItem(collection) ?? return none
+				let array = found.expression
+				let kind = ExpressionKind.Index { array, input = none, index }
+				found = Value.new(checker.state.code, kind, item, span)
+				continue
+			}
+			checker.error(
+				codes.otherOwner
+				"Name the value that owns this element first, with `use`, and reach the element through this name"
+				span
+			)
+			return none
+		}
+		found
+	}
+
+	-- The place of a captured element tells its slot in the place of its collection. Their values
+	-- don't.
+	function followPlace = (body: Body, local: LocalId) mutates body.locals => {
+		use state = body.local(local)
+		if state.captureFrom is not none { state.isFollowed = true }
+	}
+
+	-- The slot from which this value reads an element.
+	function selectedSlot = (checker: Checker, value: Value): Value? => {
+		let kind = value.kind(checker.state.code)
+		if kind is not ExpressionKind.Index { return none }
+		let expression = kind.index.operand
+		use slot = checker.state.code.expression(expression)
+		{ expression, type = slot.valueType, written = slot.span }
+	}
+}
+
+-- The object that a type is, or that a member of a union carries.
+function objectWithin = (checker: Checker, valueType: ValueType): ObjectId? => when valueType is {
+	ValueType.Object as { id } => id
+	ValueType.Tagged as member => checker.state.types.objectPayload(member)
+	else => none
+}
+
+-- Whether the operand of an index still selects the same item.
+function isCurrent = (
+	checker: Checker
+	body: Body
+	index: Index
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	let kind = copy checker.state.code.expression(index.operand).kind
+	when kind is {
+		ExpressionKind.Integer as { value } => value >= 0n
+		ExpressionKind.Local as { local } => {
+			let now = expressions.localValue(checker, body, local, span) ?? return false
+			let before = indices.position(index) ?? return false
+			before.interval.minimum >= 0n and references.samePosition(now.side(), before)
+		}
+		else => false
 	}
 }

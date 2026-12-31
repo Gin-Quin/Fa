@@ -1,7 +1,62 @@
--- A side of an element is read and written through the links of its relation.
-use { ExpressionId, ValueType } = root.checked.core
-use { RelationSide } = root.relations.core
-use { Value } = root.values
+-- Reads and writes of a side of a relation. The code names an element, its slot finds its links.
+use { append, at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use arrays = root.arrays
+use { Attempt } = root.attempt
+use traversals = root.callbacks.core
+use { Traversal } = root.callbacks.core
+use { Checked, Checker } = root.check
+use {
+	ComparisonOperator
+	ExpressionId
+	ExpressionKind
+	fieldNamed
+	IndexInput
+	LocalId
+	PathStep
+	Statement
+	ValueType
+} = root.checked.core
+use walk = root.checked.walk
+use codes = root.codes
+use comparisons = root.comparisons
+use errors = root.errors
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use functions = root.functions.core
+use environment = root.functions.environment
+use iteration = root.iteration
+use { Place } = root.iteration
+use { Chain } = root.iterators
+use members = root.members.core
+use { Receiver } = root.members.core
+use objects = root.objects.core
+use pools = root.pools
+use references = root.references.core
+use { Reference } = root.references.core
+use relations = root.relations.core
+use { AssignedSide, Collection, End, Relation, RelationKind, RelationSide } = root.relations.core
+use elements = root.relations.elements
+use { Body } = root.scopes
+use startup = root.startup.core
+use statements = root.statements
+use syntax = root.syntax
+use { SideShape, View } = root.syntax
+use { Effects, Value, Wants } = root.values
+use tests = root.whenExpressions
+use {
+	Links
+	linksAt
+	linksCall
+	ManySide
+	moduleLinks
+	readSide
+	slotOf
+	slotType
+	targetSlot
+	writableSide
+} = links
 
 export namespace = {
 	-- The links of a relation, and the value that owns its collections.
@@ -22,5 +77,635 @@ export namespace = {
 		items: Value
 		-- The type whose members the side has.
 		valueType: ValueType
+
+		-- Whether the elements have an order.
+		function isList = (self): Boolean => self.side.shape == SideShape.array
 	}
+
+	function sideNamed = (
+		checker: Checker
+		valueType: ValueType
+		name: String
+	): RelationSide? mutates checker.state =>
+		copy relations.sides(checker, valueType).find((side) => side.name.text == name)
+
+	-- The value of a side. A pool keeps the side with it, for the code that reads its elements.
+	function readSide = (
+		checker: Checker
+		body: Body
+		element: Value
+		side: RelationSide
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		use relation = side.relation
+		let isPlace = iteration.place(checker.state.code, element.expression) is not none
+		if relation.kind == RelationKind.ownerField and not isPlace {
+			return tests.held(checker, body, element, span, (checker, body, owner): Value? => {
+				let place = expressions.localValue(checker, body, owner, span) ?? return none
+				readSide(checker, body, place, side, span)
+			})
+		}
+		let gives = relation.collection(side.end.other())
+		let position = sidePosition(checker, body, element, side, span)
+		if position is Attempt.Refused { return none }
+		if position is Attempt.Absent { return copiedSide(checker, body, side, gives, span) }
+		let { links, slot } = position.value
+		let items = collectionValue(checker, body, links, gives) ?? return none
+		let isHolder = side.end == End.holder
+		if not side.shape.isMany() {
+			let method = if isHolder { "targetOf" } else { "holderOf" }
+			let found = linksCall(checker, body, links, method, [slot], span) ?? return none
+			return foundTarget(checker, body, items, found, span)
+		}
+		let method = if isHolder { "targetsAt" } else { "holdersAt" }
+		let found = linksCall(checker, body, links, method, [slot], span) ?? return none
+		let name = if isHolder { "targets" } else { "holders" }
+		let list = hiddenField(checker, links.value, name) ?? return none
+		let set = checker.state.types.collectionItem(list.valueType()) ?? return none
+		mutable value = arrays.indexed(checker, list, none, found, set, span)
+		let valueType = manyType(checker, side, items.valueType()) ?? return none
+		value.links = ManySide {
+			side = copy side
+			links
+			slot
+			element = element.expression
+			items
+			valueType
+		}
+		value
+	}
+
+	-- The links of a relation, from the place of one of its collections.
+	function linksAt = (
+		checker: Checker
+		body: Body
+		relation: Relation
+		root: LocalId
+		steps: Array<PathStep>
+		span: SourceSpan
+	): Links? mutates checker.state, body => {
+		if relation.owner is none {
+			let name = moduleLinks(checker, relation) ?? return none
+			let local = startup.moduleLocal(checker, body, name) ?? return none
+			let value = expressions.localValue(checker, body, local, span) ?? return none
+			return Links { value, owner = none }
+		}
+		let collection = elements.placeAt(checker, body, root, steps, span) ?? return none
+		let kind = collection.kind(checker.state.code)
+		if kind is not ExpressionKind.Field { return none }
+		let owner = valueOf(checker, kind.object)
+		let value = hiddenField(checker, owner, relation.links) ?? return none
+		{ value, owner }
+	}
+
+	-- The hidden value that holds the links between two collections of the modules.
+	function moduleLinks = (checker: Checker, relation: Relation): Name? mutates checker.state => {
+		let known = checker.state.relations.links.get(relation.reverse)
+		if known is not none { return known }
+		let valueType = relations.linksType(checker, relation.kind) ?? return none
+		-- What observes one of the collections observes the links.
+		let holders = startup.storedKind(checker, relation.holders.name) ?? return none
+		let targets = startup.storedKind(checker, relation.targets.name) ?? return none
+		let kind = if holders.isReactive() { holders } else { targets }
+		let name = startup.hiddenValue(checker, relation.reverse, kind, valueType) ?? return none
+		checker.state.relations.links[relation.reverse] = name
+		name
+	}
+
+	function slotType = (checker: Checker): ValueType => {
+		mutable slot = expressions.integer(checker)
+		slot.minimum = 0n
+		ValueType.Integer(slot)
+	}
+
+	-- Calls a function of the library on the links.
+	function linksCall = (
+		checker: Checker
+		body: Body
+		links: Links
+		method: String
+		arguments: Array<Value>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable receiver = copy links.value
+		receiver.at(checker.state.code, span)
+		functions.writtenCall(checker, body, receiver, method, arguments, span)
+	}
+
+	-- `element.side = target`.
+	function assignSide = (
+		checker: Checker
+		body: Body
+		assigned: AssignedSide
+		target: NodeId?
+		span: SourceSpan
+	): Checked? mutates checker.state, body => {
+		let { element, side } = assigned
+		if not writableSide(checker, side, span) { return none }
+		let name = side.name.text
+		if target is none or side.shape.isMany() {
+			let message = when side.shape is {
+				SideShape.pool => "Change `{name}` with `add`, `delete` and `clear`"
+				SideShape.array => "Change `{name}` with `push` and `clear`"
+				else => "Assign an element or `none` to `{name}`"
+			}
+			checker.error(codes.notMutable, message, span)
+			return none
+		}
+		let { links, slot } = linkedElement(checker, body, element, side, span) ?? return none
+		mutable steps: Array<Statement> = []
+		let linked = targetSlot(checker, body, links, side.relation.targets, target, steps)
+			?? return none
+		if not linked.effects.completes {
+			return Value.stopped(checker.state.code, steps, linked.effects, span).intoStatement()
+		}
+		let place = iteration.place(checker.state.code, element.expression) ?? return none
+		if not references.checkReference(checker, body, place.root, element.span()) { return none }
+		let link = linksCall(checker, body, links, "link", [slot, linked], span) ?? return none
+		let effects = linked.effects
+			.followedBy(link.effects)
+			.followedBy(Effects.effect(false, true))
+		steps.push(link.intoStatement().statement)
+		let block = checker.state.code.addBlock({ statements = steps, result = none })
+		let kind = ExpressionKind.Sequence { block }
+		let value = Value.new(checker.state.code, kind, ValueType.Void, span, none, effects)
+		value.intoStatement()
+	}
+
+	function writableSide = (
+		checker: Checker
+		side: RelationSide
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		if side.end == End.holder { return true }
+		let direct = side.relation.direct.text
+		checker.error(
+			codes.reverseWrite
+			"`{side.name.text}` is the reverse side of `{direct}` and is read-only: change `{direct}` of the other element"
+			span
+		)
+		false
+	}
+
+	-- The slot of the element that an expression designates, or -1 for `none`.
+	function targetSlot = (
+		checker: Checker
+		body: Body
+		links: Links
+		collection: Collection
+		target: NodeId
+		steps: Array<Statement>
+	): Value? mutates checker.state, body, steps => {
+		let span = checker.span(target)
+		let integer = ValueType.Integer(expressions.integer(checker))
+		mutable absent = Value.integer(checker.state.code, -1n, integer, span)
+		if syntax.view(checker.tree, target) is View.None { return absent }
+		let value = references.placeValue(checker, body, target) ?? return none
+		let effects = value.effects
+		if not effects.completes or value.valueType() is ValueType.None {
+			steps.push(value.intoStatement().statement)
+			absent.effects = effects
+			return absent
+		}
+		let pool = collectionValue(checker, body, links, collection) ?? return none
+		let item = checker.state.types.collectionItem(pool.valueType()) ?? return none
+		let { root as owner, path } = iteration.place(checker.state.code, pool.expression)
+			?? return none
+		let kind = value.kind(checker.state.code)
+		let element = if kind is ExpressionKind.Local {
+			kind.local
+		} else if iteration.place(checker.state.code, value.expression) is not none {
+			functionArguments.lendPlace(checker, body, value, steps) ?? return none
+		} else {
+			noTarget(checker, collection, span)
+			return none
+		}
+		if not references.checkReference(checker, body, element, span) { return none }
+		let mayBeNone = value.valueType().mayBeNone()
+		if not mayBeNone and not references.checkDesignation(checker, body, element, span) {
+			return none
+		}
+		let present = checker.withoutNone(value.valueType()) ?? value.valueType()
+		if present != item
+			or not references.provesOwner(body, checker.state.types, owner, path, element, [])
+			or not pools.namesElement(checker, body, element) {
+			noTarget(checker, collection, span)
+			return none
+		}
+		let local = ExpressionKind.Local { local = element }
+		let named = Value.new(checker.state.code, local, item, span)
+		mutable slot = slotOf(checker, pool, named, slotType(checker), span)
+		if mayBeNone {
+			let isNone = Value.new(
+				checker.state.code
+				ExpressionKind.Is { local = element, alternative = ValueType.None }
+				ValueType.Boolean
+				span
+			)
+			slot = errors.choice(checker, isNone, absent, slot, integer, span)
+		}
+		slot.interval = none
+		slot.effects = effects
+		slot
+	}
+
+	-- A method of a side that is a pool. The arguments run after the code has read the element.
+	function sideMethod = (
+		checker: Checker
+		body: Body
+		value: Value
+		name: Name
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let many = copy value.links ?? return none
+		functions.afterArguments(checker, body, [many.element], (checker, body): Value? => {
+			sideCall(checker, body, value, many, name, arguments, span)
+		})
+	}
+
+	-- A side that is a pool stands for the links of its element: it is read where it is named.
+	function noSide = (checker: Checker, value: Value): Boolean mutates checker.state => {
+		let name = value.links?.side.name.text ?? return true
+		checker.error(
+			codes.keptIterator
+			"`{name}` is not a value to keep: read its elements here, or collect what you need with `map`"
+			value.span()
+		)
+		false
+	}
+
+	-- The slot of an element that a pool holds.
+	function slotOf = (
+		checker: Checker
+		pool: Value
+		element: Value
+		slot: ValueType
+		span: SourceSpan
+	): Value mutates checker.state.code => {
+		let kind = ExpressionKind.Slot { pool = pool.expression, element = element.expression }
+		Value.new(checker.state.code, kind, slot, span)
+	}
+}
+
+-- The links of an element, and its slot in them.
+type LinkedElement = { links: Links, slot: Value }
+
+-- The side of a copy, which has no links.
+function copiedSide = (
+	checker: Checker
+	body: Body
+	side: RelationSide
+	gives: Collection
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let pool = collectionType(checker, side.relation, gives) ?? return none
+	let item = checker.state.types.collectionItem(pool) ?? return none
+	if side.shape.isMany() {
+		let valueType = manyType(checker, side, pool) ?? return none
+		return Value.new(checker.state.code, ExpressionKind.Array { items = [] }, valueType, span)
+	}
+	-- The code can ask, as it does of an element with links.
+	let valueType = checker.optional(item)
+	let local = body.temporary(span, valueType)
+	let nothing = Value.new(checker.state.code, ExpressionKind.None, ValueType.None, span)
+	let declared = statements.initialize(checker, body, local, nothing, none)
+	let absent = Value.new(checker.state.code, ExpressionKind.Local { local }, valueType, span)
+	sequence(checker, [declared.statement], absent, span)
+}
+
+-- The type of a side with several elements, of which this pool has the type.
+function manyType = (
+	checker: Checker
+	side: RelationSide
+	pool: ValueType
+): ValueType? mutates checker.state => {
+	let item = checker.state.types.collectionItem(pool) ?? return none
+	if side.shape == SideShape.array { checker.state.types.array(item) } else { pool }
+}
+
+-- The element at a slot, or `none` for -1.
+function foundTarget = (
+	checker: Checker
+	body: Body
+	items: Value
+	slot: Value
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let input = IndexInput.Find { local = body.searched(checker.state.code, items) }
+	let item = checker.state.types.collectionItem(items.valueType()) ?? return none
+	arrays.indexed(checker, items, input, slot, checker.optional(item), span)
+}
+
+-- A field that the compiler reads for itself.
+function hiddenField = (
+	checker: Checker
+	object: Value
+	name: String
+): Value? mutates checker.state.code => {
+	let valueType = object.valueType()
+	if valueType is not ValueType.Object { return none }
+	let position = fieldNamed(checker.state.types.fields(valueType.id), name) ?? return none
+	objects.fieldAt(checker, object, valueType.id, position, object.span())
+}
+
+-- An expression as a value of which nothing more is known.
+function valueOf = (checker: Checker, id: ExpressionId): Value => {
+	use expression = checker.state.code.expression(id)
+	{ expression = id, type = expression.valueType, written = expression.span }
+}
+
+function collectionType = (
+	checker: Checker
+	relation: Relation
+	collection: Collection
+): ValueType? mutates checker.state => {
+	let owner = relation.owner ?? return startup.storedType(checker, collection.name)
+	let object = at(checker.state.declaredTypes, owner).known() ?? return none
+	if object is not ValueType.Object { return none }
+	use fields = checker.state.types.fields(object.id)
+	at(fields, fieldNamed(fields, collection.name.text) ?? return none).valueType
+}
+
+function collectionValue = (
+	checker: Checker
+	body: Body
+	links: Links
+	collection: Collection
+): Value? mutates checker.state, body => {
+	if links.owner is not none {
+		return hiddenField(checker, links.owner, collection.name.text)
+	}
+	let local = startup.moduleLocal(checker, body, collection.name) ?? return none
+	expressions.localValue(checker, body, local, links.value.span())
+}
+
+-- Finds the links of an element from the place that the code names. A copy has none.
+function sidePosition = (
+	checker: Checker
+	body: Body
+	element: Value
+	side: RelationSide
+	span: SourceSpan
+): Attempt<LinkedElement> mutates checker.state, body => {
+	use relation = side.relation
+	let { root as local, path as suffix } = iteration.place(checker.state.code, element.expression)
+		?? return Attempt.Absent
+	elements.followPlace(body, local)
+	let wanted = slotType(checker)
+	if relation.kind == RelationKind.ownerField {
+		let value = hiddenField(checker, element, relation.links) ?? return Attempt.Refused
+		let slot = Value.integer(checker.state.code, 0n, wanted, span)
+		return Attempt.Found { value = { links = { value, owner = copy element }, slot } }
+	}
+	let collection = relation.collection(side.end)
+	let { root as first, paths } = iteration.expandPaths(body, checker.state.types, local, suffix)
+	if body.local(first).holdsSnapshot and paths.some((path) => path.length == 0) {
+		let name = environment.writtenName(checker, body.local(first))
+		checker.error(
+			codes.copyLink
+			"This code runs later with a copy of `{name}`, and a copy has no links: read `{side.name.text}` before it, with `let`"
+			span
+		)
+		return Attempt.Refused
+	}
+	mutable found: Array<PathStep>? = none
+	for path in paths {
+		let steps = collectionSteps(checker, body, first, path, relation, collection)
+		if steps is Attempt.Found and (found is none or found == steps.value) {
+			found = steps.value
+			continue
+		}
+		if steps is Attempt.Absent and paths.length == 1 { return Attempt.Absent }
+		let example = "{expressions.typeName(checker, element.valueType())} in {collection.name.text}"
+		let advice = if body.local(first).name == "self" {
+			"write a function that receives it as a `{example}`"
+		} else {
+			"type it `{example}`"
+		}
+		checker.error(
+			codes.copyLink
+			"Only an element of `{collection.name.text}` has the links of `{side.name.text}`, and this one can be a copy: {advice}"
+			span
+		)
+		return Attempt.Refused
+	}
+	-- The code that finds the links runs before the element, and can't use what it names.
+	mutable inside: Array<{ local: LocalId, reference: Reference }> = []
+	for declared in walk.declaredLocals(checker.state.code, element.expression) {
+		let reference = copy body.facts.references.known.get(declared) ?? continue
+		inside.push({ local = declared, reference })
+		body.facts.references.known.delete(declared)
+	}
+	let links = linksAt(checker, body, relation, first, found ?? return Attempt.Refused, span)
+	for { local, reference } in inside { body.facts.references.known[local] = reference }
+	if links is none { return Attempt.Refused }
+	let pool = collectionValue(checker, body, links, collection) ?? return Attempt.Refused
+	let slot = slotOf(checker, pool, element, wanted, span)
+	Attempt.Found { value = { links, slot } }
+}
+
+-- The steps of the collection of an element in a path. `Absent` when the path leads to a copy, and
+-- `Refused`, without an error, when it can lead to one.
+function collectionSteps = (
+	checker: Checker
+	body: Body
+	first: LocalId
+	path: Array<PathStep>
+	relation: Relation
+	collection: Collection
+): Attempt<Array<PathStep>> => {
+	let mayBeCopy: Attempt<Array<PathStep>> = if body.isGiven(first) {
+		Attempt.Refused
+	} else {
+		Attempt.Absent
+	}
+	use last = path.get(-1)
+	if last is none { return mayBeCopy }
+	if last is not PathStep.Index or not last.collection.isPool() {
+		return if last is PathStep.Index | PathStep.Field {
+			Attempt.Absent
+		} else {
+			Attempt.Refused
+		}
+	}
+	let steps = copy path[..-1]
+	if relation.owner is none {
+		if steps.length > 0 { return Attempt.Absent }
+		if isModuleValue(checker, body, first, collection.name) {
+			return Attempt.Found { value = steps }
+		}
+		return mayBeCopy
+	}
+	use before = steps.get(-1)
+	if before is PathStep.Field {
+		let object = before.object
+		if object is ValueType.Object
+			and checker.state.types.objectOwner(object.id) == relation.owner
+			and at(checker.state.types.fields(object.id), before.field).name
+				== collection.name.text {
+			return Attempt.Found { value = steps }
+		}
+	}
+	mayBeCopy
+}
+
+function isModuleValue = (checker: Checker, body: Body, local: LocalId, name: Name): Boolean =>
+	body.modules.some(
+		(slot) => slot.local == local and checker.state.globals.nameOf(slot.module) == name
+	)
+
+-- The links of an element that the code changes.
+function linkedElement = (
+	checker: Checker
+	body: Body
+	element: Value
+	side: RelationSide
+	span: SourceSpan
+): LinkedElement? mutates checker.state, body => {
+	let position = sidePosition(checker, body, element, side, span)
+	when position is {
+		Attempt.Found as { value } => copy value
+		Attempt.Refused => none
+		Attempt.Absent => {
+			checker.error(
+				codes.copyLink
+				"This value is a copy, so nothing can link it: change `{side.name.text}` of the element of `{side.relation.holders.name.text}`"
+				span
+			)
+			none
+		}
+	}
+}
+
+function noTarget = (
+	checker: Checker
+	collection: Collection
+	span: SourceSpan
+) mutates checker.state =>
+	checker.error(
+		codes.otherOwner
+		"Link an element of the `{collection.name.text}` of the same owner, such as the one that `add` or `find` gives"
+		span
+	)
+
+function sideCall = (
+	checker: Checker
+	body: Body
+	value: Value
+	many: ManySide
+	name: Name
+	arguments: Array<NodeId>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let text = name.text
+	let isList = many.isList()
+	let { links, slot, items } = many
+	mutable steps: Array<Statement> = []
+	if text == "clear" {
+		if not writableSide(checker, many.side, span)
+			or not functionArguments.argumentCount(checker, text, span, arguments, []) {
+			return none
+		}
+		return linksCall(checker, body, links, "removeHolder", [slot], span)
+	}
+	if isList and text == "push" or not isList and text is "add" | "delete" {
+		if not writableSide(checker, many.side, span) { return none }
+		let argument = functionArguments.singleArgument(checker, text, span, arguments, "target")
+			?? return none
+		let target = presentSlot(checker, body, many, argument, steps) ?? return none
+		let method = if text == "delete" { "unlink" } else { "link" }
+		let call = linksCall(checker, body, links, method, [slot, target], span) ?? return none
+		return sequence(checker, steps, call, span)
+	}
+	if text == "includes" {
+		let argument = functionArguments.singleArgument(checker, text, span, arguments, "target")
+			?? return none
+		let other = presentSlot(checker, body, many, argument, steps) ?? return none
+		let ends = if many.side.end == End.holder { [slot, other] } else { [other, slot] }
+		let found = linksCall(checker, body, links, text, ends, span) ?? return none
+		return sequence(checker, steps, found, span)
+	}
+	if text == "find" {
+		let position = traversals.traverseCollection(
+			checker
+			body
+			Chain.linked(value)
+			Traversal.findIndex
+			arguments
+			span
+		)
+			?? return none
+		return foundTarget(checker, body, items, position, span)
+	}
+	if text == "get" and isList {
+		let argument = functionArguments.singleArgument(checker, text, span, arguments, "index")
+			?? return none
+		let integer = ValueType.Integer(expressions.integer(checker))
+		let wants = Wants.Type { valueType = integer }
+		let index = expressions.value(checker, body, argument, wants) ?? return none
+		let found = linksCall(checker, body, links, "targetAt", [slot, index], span)
+			?? return none
+		return foundTarget(checker, body, items, found, span)
+	}
+	mutable list = copy value
+	list.links = none
+	if text == "isEmpty" and not isList {
+		let size = arrays.length(checker, list, span)
+		if not functionArguments.argumentCount(checker, text, span, arguments, []) { return none }
+		let zero = Value.integer(checker.state.code, 0n, size.valueType(), span)
+		return comparisons.compared(checker, [size, zero], [ComparisonOperator.equal], span)
+	}
+	let method = Traversal.named(many.valueType, text)
+	if method is not none {
+		let chain = Chain.linked(value)
+		return traversals.traverseCollection(checker, body, chain, method, arguments, span)
+	}
+	if text == (if isList { "length" } else { "size" }) {
+		let receiver = Receiver.Value { value = list }
+		return members.builtinMember(checker, receiver, name, arguments, span)
+	}
+	checker.error(
+		codes.unknownMember
+		"`{many.side.name.text}` is a side of a relation, which has no `{text}`"
+		name.span()
+	)
+	none
+}
+
+-- The slot of the element given to a method.
+function presentSlot = (
+	checker: Checker
+	body: Body
+	many: ManySide
+	argument: NodeId
+	steps: Array<Statement>
+): Value? mutates checker.state, body, steps => {
+	let collection = many.side.relation.collection(many.side.end.other())
+	let slot = targetSlot(checker, body, many.links, collection, argument, steps) ?? return none
+	if slot.valueType() != slotType(checker) {
+		checker.error(
+			codes.needsNarrowing
+			"This element may be `none`: test it first"
+			checker.span(argument)
+		)
+		return none
+	}
+	slot
+}
+
+function sequence = (
+	checker: Checker
+	given: Array<Statement>
+	value: Value
+	span: SourceSpan
+): Value mutates checker.state.code => {
+	if given.length == 0 { return copy value }
+	mutable steps = copy given
+	let valueType = value.valueType()
+	let result = if valueType.hasValues() { value.expression } else { none }
+	if result is none { steps.push(Statement.Expression { value = value.expression }) }
+	let block = checker.state.code.addBlock({ statements = steps, result })
+	let kind = ExpressionKind.Sequence { block }
+	Value.new(checker.state.code, kind, valueType, span, none, value.effects)
 }

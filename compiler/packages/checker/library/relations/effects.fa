@@ -1,0 +1,149 @@
+-- The declared effects on the sides of a relation. The checker follows the links as a whole, so a
+-- path that names a side stands for them.
+use { append, at } = deps.foundation
+use { Name } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { EffectPath, Root, Step } = root.access.core
+use declarations = root.access.declarations
+use dependents = root.access.dependent
+use { Checker } = root.check
+use { ValueType } = root.checked.core
+use relations = root.relations.core
+use { End, Relation, RelationKind, RelationSide } = root.relations.core
+use links = root.relations.links
+use { Body } = root.scopes
+use { isEnd, Owner, relationsOf } = effects
+
+export namespace = {
+	-- The value that owns a collection.
+	type Owner = Union {
+		Module = { name: Name }
+		-- The type of the value, and the name of its field.
+		Field = { object: ValueType, name: String }
+	}
+
+	-- The relations of a collection, each with the end that its elements have.
+	function relationsOf = (
+		checker: Checker
+		owner: Owner
+		collection: ValueType
+	): Array<RelationSide> mutates checker.state => {
+		let item = checker.state.types.collectionItem(collection) ?? return []
+		mutable sides = relations.sides(checker, item)
+		if owner is Owner.Field {
+			mutable others = relations.sides(checker, owner.object)
+			others.deleteWhere((side) => side.relation.kind != RelationKind.ownerField)
+			let declaration = relations.declarationOf(checker, owner.object)
+			if declaration is not none {
+				append(others, relations.oneWaySides(checker, declaration))
+			}
+			for side in others { sides.push({ ...side, end = End.target }) }
+		}
+		sides.filter((side) => isEnd(checker, owner, side))
+	}
+
+	-- Whether the elements of a collection have this side.
+	function isEnd = (checker: Checker, owner: Owner, side: RelationSide): Boolean => {
+		use relation = side.relation
+		let name = relation.collection(side.end).name
+		when owner is {
+			Owner.Module as { name as module } => relation.owner is none and module == name
+			Owner.Field as { object, name as field } => object is ValueType.Object
+				and relation.owner is not none
+				and checker.state.types.objectOwner(object.id) == relation.owner
+				and field == name.text
+		}
+	}
+
+	-- The path of the links when a path ends with the side of an element.
+	function sideEffect = (
+		checker: Checker
+		start: Body
+		place: EffectPath
+		valueType: ValueType
+		name: String
+		span: SourceSpan
+	): EffectPath? mutates checker.state, start => {
+		let side = links.sideNamed(checker, valueType, name) ?? return none
+		-- The path still has a meaning after this error.
+		links.writableSide(checker, side, span)
+		use relation = side.relation
+		if relation.kind == RelationKind.ownerField {
+			let field = Step.Field { name = relation.links }
+			return EffectPath { root = place.root, path = [...place.path, field] }
+		}
+		let collection = collectionOf(checker, start, place) ?? return none
+		linksPath(checker, collection, relation)
+	}
+
+	-- The links that change with the elements of a collection.
+	function impliedEffects = (
+		checker: Checker
+		start: Body
+		place: EffectPath
+		isInvalidating: Boolean
+	): Array<EffectPath>? mutates checker.state, start => {
+		if isInvalidating and not namesElement(place) { return [] }
+		let collection = if isInvalidating {
+			collectionOf(checker, start, place) ?? return none
+		} else {
+			copy place
+		}
+		mutable valueType = declarations.effectRoot(checker, start, collection.root) ?? return []
+		let first = collection.root
+		mutable owner: Owner? = if first is Root.Module {
+			Owner.Module { name = first.name }
+		} else {
+			none
+		}
+		for step in collection.path {
+			owner = if step is Step.Field {
+				Owner.Field { object = valueType, name = step.name }
+			} else {
+				none
+			}
+			valueType = declarations.stepType(checker, valueType, step) ?? return none
+		}
+		if owner is none or not valueType.isPool() { return [] }
+		mutable found: Array<EffectPath> = []
+		for side in relationsOf(checker, owner, valueType) {
+			found.push(linksPath(checker, collection, side.relation) ?? return none)
+		}
+		found
+	}
+}
+
+-- Whether the path is that of an element, or a parameter that can be one.
+function namesElement = (place: EffectPath): Boolean => {
+	use last = place.path.get(-1)
+	if last is none { place.root is Root.Parameter } else { last is Step.Item }
+}
+
+-- The path of the collection that holds an element.
+function collectionOf = (checker: Checker, start: Body, place: EffectPath): EffectPath? => {
+	use last = place.path.get(-1)
+	if last is Step.Item {
+		return EffectPath { root = copy place.root, path = [...place.path[..-1]] }
+	}
+	let first = place.root
+	if last is not none or first is not Root.Parameter { return none }
+	dependents.ownerOfArgument(checker, start.access.interface, first.position)
+}
+
+-- The path of the links of a relation, from that of one of its collections.
+function linksPath = (
+	checker: Checker
+	collection: EffectPath
+	relation: Relation
+): EffectPath? mutates checker.state => {
+	if relation.owner is none {
+		let name = links.moduleLinks(checker, relation) ?? return none
+		return EffectPath { root = Root.Module { name }, path = [] }
+	}
+	if collection.path.length == 0 { return none }
+	let owner = collection.path[..-1]
+	{
+		root = copy collection.root
+		path = [...owner, Step.Field { name = relation.links }]
+	}
+}

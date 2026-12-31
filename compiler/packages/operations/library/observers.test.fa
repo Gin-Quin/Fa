@@ -1,0 +1,478 @@
+use { Endless, Graph, Pull } = root.observers
+
+-- An engine whose programs are functions, and what they did.
+type World = {
+	graph: Graph = {}
+	log: Array<Integer> = []
+	codes: Map<Integer, Code> = []
+	-- The values of the sources and of the derived values.
+	states: Map<Integer, Integer> = []
+	caches: Map<Integer, Integer> = []
+
+	-- A `state` variable, by its source.
+	function state = (self): Integer mutates self => {
+		let source = self.graph.addSource()
+		self.graph.hold(source)
+		self.states[source] = 0
+		source
+	}
+
+	function read = (self, state: Integer): Integer mutates self => {
+		self.graph.read(state, [])
+		self.states.get(state) ?? 0
+	}
+
+	function write = (self, state: Integer, value: Integer): Void mutates self => {
+		self.graph.change(state, [])
+		self.states[state] = value
+	}
+
+	function run = (self, observer: Integer): Boolean mutates self => {
+		self.graph.begin(observer)
+		let code = self.codes.get(observer)
+		assert code is not none
+		let value = code(self)
+		let hasChanged = self.caches.get(observer) != value
+		self.caches[observer] = value
+		self.graph.finish(hasChanged)
+	}
+
+	function refresh = (self, observer: Integer): Void mutates self => {
+		mutable pulls = [Pull { observer }]
+		loop {
+			let stale = self.graph.next(pulls)
+			if stale is none {
+				return
+			}
+			self.run(stale)
+		}
+	}
+
+	function derive = (self, code: Code): Integer mutates self => {
+		let observer = self.graph.addObserver()
+		self.codes[observer] = code
+		self.graph.derive(observer)
+		observer
+	}
+
+	function value = (self, derived: Integer): Integer mutates self => {
+		self.refresh(derived)
+		self.graph.readDerived(derived)
+		self.caches.get(derived) ?? 0
+	}
+
+	function observe = (self, code: Code): Integer mutates self => {
+		let observer = self.graph.addObserver()
+		self.codes[observer] = code
+		self.run(observer)
+		observer
+	}
+
+	function flush = (self): Void throws Endless mutates self => {
+		loop {
+			let next = try self.graph.nextPending()
+			if next is none {
+				return
+			}
+			self.refresh(next)
+		}
+	}
+
+	-- What the program did since the last call.
+	function done = (self): Array<Integer> throws Endless mutates self => {
+		try self.flush()
+		let log = copy self.log
+		self.log = []
+		log
+	}
+}
+
+type Code = (world: World) => Integer mutates world
+
+test "a derived value runs when something reads it after a change" {
+	mutable world = World {}
+	let number = world.state()
+	let double = world.derive((world) => {
+		world.log.push(0)
+		world.read(number) * 2
+	})
+	assert (try world.done()) == []
+	assert world.value(double) == 0
+	assert world.value(double) == 0
+	assert (try world.done()) == [0]
+	world.write(number, 3)
+	world.write(number, 4)
+	assert (try world.done()) == []
+	assert world.value(double) == 8
+	assert world.value(double) == 8
+	assert (try world.done()) == [0]
+}
+
+test "only what the last run read counts" {
+	mutable world = World {}
+	let full = world.state()
+	let last = world.state()
+	world.write(full, 1)
+	world.observe((world) => {
+		let label = if world.read(full) == 1 { world.read(last) } else { -1 }
+		world.log.push(label)
+		0
+	})
+	world.write(last, 5)
+	assert (try world.done()) == [0, 5]
+	world.write(full, 0)
+	assert (try world.done()) == [-1]
+	world.write(last, 6)
+	assert (try world.done()) == []
+	world.write(full, 1)
+	assert (try world.done()) == [6]
+}
+
+test "a block runs once with values that agree" {
+	mutable world = World {}
+	let number = world.state()
+	let first = world.derive((world) => world.read(number) + 1)
+	let second = world.derive((world) => world.read(number) + 2)
+	world.observe((world) => {
+		let value = world.value(first) * 10 + world.value(second)
+		world.log.push(value)
+		0
+	})
+	assert (try world.done()) == [12]
+	world.write(number, 5)
+	assert (try world.done()) == [67]
+}
+
+test "a block that changes what it reads still follows the next changes" {
+	mutable world = World {}
+	let number = world.state()
+	let double = world.derive((world) => world.read(number) * 2)
+	let next = world.derive((world) => world.value(double) + 1)
+	world.observe((world) => {
+		let value = world.value(next)
+		world.log.push(value)
+		if value > 20 {
+			world.write(number, 0)
+		}
+		0
+	})
+	assert (try world.done()) == [1]
+	for _ in 0..2 {
+		world.write(number, 50)
+		assert (try world.done()) == [101]
+		world.write(number, 3)
+		world.write(number, 4)
+		assert (try world.done()) == [9]
+	}
+}
+
+test "an equal derived value stops there" {
+	mutable world = World {}
+	let number = world.state()
+	let isLarge = world.derive((world) => if world.read(number) > 10 { 1 } else { 0 })
+	world.observe((world) => {
+		let value = world.value(isLarge)
+		world.log.push(value)
+		0
+	})
+	assert (try world.done()) == [0]
+	world.write(number, 5)
+	assert (try world.done()) == []
+	world.write(number, 11)
+	assert (try world.done()) == [1]
+}
+
+-- A value guards the next one: a run that the change of the first makes useless never starts.
+test "dependencies are checked in the order of the reads" {
+	mutable world = World {}
+	let number = world.state()
+	let guard = world.derive((world) => if world.read(number) == 0 { 1 } else { 0 })
+	let guarded = world.derive((world) => {
+		let number = world.read(number)
+		assert number == 0
+		number
+	})
+	world.observe((world) => {
+		if world.value(guard) == 1 {
+			world.value(guarded)
+		}
+		world.log.push(0)
+		0
+	})
+	world.write(number, 1)
+	assert (try world.done()) == [0, 0]
+}
+
+-- The path of a read, that of a change, and whether the change is one for the reader.
+let changes: Array<Tuple<Array<String>, Array<String>, Boolean>> = [
+	([], [], true)
+	([], ["items", "0"], true)
+	(["items", "0"], [], true)
+	(["items", "0"], ["items", "0"], true)
+	(["items", "0"], ["items"], true)
+	(["items", "0", "name"], ["items"], true)
+	(["items", "0"], ["items", "1"], false)
+	(["items"], ["length"], false)
+	(["items", "0", "name"], ["items", "0", "age"], false)
+]
+
+test "a change reaches what contains it and what it contains" {
+	for (read, change, expected) in changes {
+		mutable world = World {}
+		let people = world.state()
+		let steps = copy read
+		world.observe((world) => {
+			world.graph.read(people, steps)
+			world.log.push(0)
+			0
+		})
+		world.log = []
+		world.graph.change(people, change)
+		assert (try world.done()).length == (if expected { 1 } else { 0 })
+	}
+}
+
+-- A function knows that it has one of two places, and not which one.
+test "a source among others stands for each of them" {
+	mutable world = World {}
+	let first = world.state()
+	let second = world.state()
+	let other = world.state()
+	let items = world.graph.part(first, "items")
+	let inner = world.graph.among([items, second])
+	let among = world.graph.among([inner, second])
+	assert world.graph.source(among).places.length == 2
+	let name = world.graph.part(among, "name")
+	world.observe((world) => {
+		world.graph.read(name, ["length"])
+		world.log.push(0)
+		0
+	})
+	world.observe((world) => {
+		world.graph.read(first, ["items", "0"])
+		world.log.push(1)
+		0
+	})
+	assert (try world.done()) == [0, 1]
+	world.graph.change(first, ["items"])
+	assert (try world.done()) == [0, 1]
+	world.graph.change(first, ["length"])
+	assert (try world.done()) == []
+	world.graph.change(among, ["length"])
+	assert (try world.done()) == [0, 1]
+	world.graph.change(other, ["items"])
+	assert (try world.done()) == []
+}
+
+test "a handle on a part belongs to its whole" {
+	mutable world = World {}
+	let people = world.state()
+	world.observe((world) => {
+		world.graph.read(people, [])
+		world.log.push(0)
+		0
+	})
+	let first = world.graph.part(people, "0")
+	world.graph.hold(first)
+	assert world.graph.part(people, "0") == first
+	world.graph.change(first, ["name"])
+	assert (try world.done()) == [0, 0]
+	world.graph.leave(first)
+	assert world.graph.source(people).parts.size == 0
+	assert world.graph.parts == 0
+}
+
+test "pending blocks run in the order of their declarations" {
+	mutable world = World {}
+	let first = world.state()
+	let second = world.state()
+	for block in 1..=3 {
+		world.observe((world) => {
+			world.log.push(block)
+			if block == 2 {
+				let next = world.read(first)
+				world.write(second, next)
+			} else {
+				world.read(second)
+			}
+			0
+		})
+	}
+	assert (try world.done()) == [1, 2, 3, 1]
+	world.write(first, 1)
+	assert (try world.done()) == [2, 3, 1]
+}
+
+function hasEnd = (last: Integer): Boolean => {
+	mutable world = World {}
+	let there = world.state()
+	let back = world.state()
+	for (from, to, added) in [(there, back, 0), (back, there, 1)] {
+		world.observe((world) => {
+			let next = world.read(from) + added
+			if next <= last {
+				world.write(to, next)
+			}
+			0
+		})
+	}
+	world.flush() catch _ => {
+		return false
+	}
+	true
+}
+
+test "blocks that never stop are an error" {
+	assert hasEnd(100)
+	assert not hasEnd(101)
+}
+
+test "a run takes over what a derived value of its own read" {
+	mutable world = World {}
+	let number = world.state()
+	let other = world.state()
+	world.observe((world) => {
+		let local = world.state()
+		let sum = world.derive((world) => world.read(number) + world.read(local))
+		world.value(sum)
+		world.read(other)
+		-- It exists only during the run, which the change cannot make useless.
+		world.write(local, 7)
+		let value = world.value(sum)
+		world.log.push(value)
+		assert world.graph.end(sum)
+		0
+	})
+	assert (try world.done()) == [7]
+	world.write(number, 1)
+	assert (try world.done()) == [8]
+	world.write(other, 1)
+	assert (try world.done()) == [8]
+}
+
+-- The guard comes first, although the block read it again after its own derived value.
+test "what a run takes over keeps the order of the reads" {
+	mutable world = World {}
+	let number = world.state()
+	let guard = world.derive((world) => if world.read(number) == 0 { 1 } else { 0 })
+	let guarded = world.derive((world) => {
+		assert world.read(number) == 0
+		1
+	})
+	world.observe((world) => {
+		let own = world.derive(
+			(world) => if world.value(guard) == 0 { 0 } else { world.value(guarded) }
+		)
+		world.value(own)
+		let value = world.value(guard)
+		world.log.push(value)
+		assert world.graph.end(own)
+		0
+	})
+	world.write(number, 1)
+	assert (try world.done()) == [1, 0]
+}
+
+test "an observer that ends leaves nothing" {
+	mutable world = World {}
+	let number = world.state()
+	let block = world.observe((world) => {
+		world.read(number)
+		world.log.push(0)
+		0
+	})
+	world.write(number, 1)
+	assert world.graph.end(block)
+	assert (try world.done()) == [0]
+	assert world.graph.source(number).readers.size == 0
+	assert world.graph.source(number).holders == 1
+}
+
+test "an observer can end during its run" {
+	mutable world = World {}
+	let number = world.state()
+	let mustEnd = world.state()
+	let block = world.observe((world) => {
+		world.read(number)
+		let itself = world.states.get(mustEnd) ?? 0
+		if itself > 0 {
+			assert not world.graph.end(itself)
+		}
+		world.read(number)
+	})
+	world.states[mustEnd] = block
+	world.graph.begin(none)
+	world.graph.finish(false)
+	assert world.run(block)
+	assert world.graph.source(number).readers.size == 0
+}
+
+-- The code of another task or of a cleanup can run in the middle of a run.
+test "code that no observer runs for neither reads nor spares it" {
+	mutable world = World {}
+	let number = world.state()
+	let other = world.state()
+	world.observe((world) => {
+		let value = world.read(number)
+		world.log.push(value)
+		world.graph.begin(none)
+		world.read(other)
+		if value == 0 {
+			world.write(number, 1)
+		}
+		world.graph.finish(false)
+		0
+	})
+	assert (try world.done()) == [0, 1]
+	world.write(other, 1)
+	assert (try world.done()) == []
+}
+
+-- The cleanup function belongs to the run that declared its observer, and to no other.
+test "a cleanup spares only the run that declared its observer" {
+	for isInner in [true, false] {
+		mutable world = World {}
+		let number = world.state()
+		let earlier = world.observe((_) => 0)
+		world.observe((world) => {
+			let value = world.read(number)
+			world.log.push(value)
+			if value == 0 {
+				let inner = world.observe((_) => 0)
+				world.graph.end(inner)
+				world.graph.beginCleanup(if isInner { inner } else { earlier })
+				world.write(number, 1)
+				world.graph.finish(false)
+			}
+			0
+		})
+		assert (try world.done()) == (if isInner { [0] } else { [0, 1] })
+	}
+}
+
+test "long chains do not use the stack" {
+	let length = 20_000
+	mutable world = World {}
+	let number = world.state()
+	mutable last = world.derive((world) => world.read(number))
+	mutable chain = [last]
+	for _ in 0..length {
+		let previous = last
+		last = world.derive((world) => world.value(previous) + 1)
+		chain.push(last)
+		world.value(last)
+	}
+	world.write(number, 5)
+	assert world.value(last) == length + 5
+	for observer in chain.reverse() {
+		assert world.graph.end(observer)
+	}
+	mutable part = world.graph.part(number, "next")
+	for _ in 0..length {
+		part = world.graph.part(part, "next")
+	}
+	world.graph.change(number, [])
+	world.graph.hold(part)
+	world.graph.leave(part)
+	assert world.graph.parts == 0
+}

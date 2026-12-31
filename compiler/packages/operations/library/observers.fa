@@ -1,0 +1,638 @@
+-- Who depends on what: `design/intermediate-representation.md`, section 3.6.
+--
+-- A change marks what depends on it, and computes nothing. An observer runs later, when a program
+-- reads its value or when the pending ones run. The graph never runs the code of an observer: it says
+-- which one must run, and the engine runs it between `graph.begin` and `graph.finish`.
+export namespace = {
+	-- A place that observers read, or a part of one. A program changes the part of a value under it.
+	type Source = {
+		-- The number of its handles, of its parts, of the observers that read it and of the sources that
+		-- stand for it among others.
+		holders: Integer = 0
+		-- The source that this one is a part of, and the step from there.
+		parent: Integer? = none
+		step: String = ""
+		parts: Map<String, Integer> = []
+		-- The places that this source stands for, when it is no place of its own.
+		places: Array<Integer> = []
+		-- The last run of each observer that reads it.
+		readers: Map<Integer, Integer> = []
+	}
+
+	-- A derived value or a `watch` block.
+	type Observer = {
+		-- The number of the last run that had begun when it was declared.
+		declared: Integer
+		isDerived: Boolean = false
+		freshness: Freshness = Freshness.fresh
+		-- The number of its last run.
+		run: Integer = 0
+		-- What the last run read, in this order.
+		dependencies: Array<Dependency> = []
+		-- The last run of each observer that reads the derived value.
+		readers: Map<Integer, Integer> = []
+		-- Whether the run of a reader put this derived value out of date, which tells nothing to this
+		-- reader: the next change does.
+		isSilent: Boolean = false
+		-- Whether it ended, maybe while it was running.
+		hasEnded: Boolean = false
+	}
+
+	type Freshness = Enum {
+		fresh
+		-- A derived value that it read may have changed.
+		doubtful
+		stale
+	}
+
+	type Dependency = Union {
+		Source = { source: Integer }
+		Derived = { observer: Integer }
+	}
+
+	-- What runs, and who it reads for.
+	type Activity = Union {
+		-- With what the run before this one read.
+		Run = { observer: Integer, previous: Array<Dependency> }
+		-- Code that reads for nobody. It belongs to the runs up to this number, which had begun when the
+		-- observer that it cleans was declared.
+		Unobserved = { declared: Integer }
+	}
+
+	-- An observer to bring up to date, for the one before it, with the number of its dependencies that
+	-- were checked.
+	type Pull = { observer: Integer, checked: Integer = 0 }
+
+	-- The pending `watch` blocks keep making each other pending.
+	type Endless = Errors { Rounds }
+
+	-- The sources and the observers have numbers in the order of their declarations.
+	type Graph = {
+		sources: Map<Integer, Source> = []
+		observers: Map<Integer, Observer> = []
+		lastSource: Integer = 0
+		lastObserver: Integer = 0
+		runs: Integer = 0
+		-- How many sources are parts of another one.
+		parts: Integer = 0
+		-- The innermost activity is the last.
+		running: Array<Activity> = []
+		-- The `watch` blocks to run, in order.
+		pending: Array<Integer> = []
+		-- The number of the last pending block that ran, and how many times the blocks started again.
+		position: Integer = 0
+		round: Integer = 0
+
+		function source = (self, number: Integer): Source in self.sources => {
+			use source = self.sources.get(number)
+			assert source is not none
+			source
+		}
+
+		function observer = (self, number: Integer): Observer in self.observers => {
+			use observer = self.observers.get(number)
+			assert observer is not none
+			observer
+		}
+
+		-- A source without a holder yet.
+		function addSource = (self): Integer mutates self.sources, self.lastSource => {
+			self.lastSource += 1
+			self.sources[self.lastSource] = {}
+			self.lastSource
+		}
+
+		-- What stands for a part of one of these places, when nothing says which part of which one. Who
+		-- reads it depends on all of them.
+		function among = (
+			self
+			sources: Array<Integer>
+		): Integer mutates self.sources, self.lastSource => {
+			mutable places: Set<Integer> = []
+			for source in sources {
+				if self.source(source).places.length == 0 {
+					places.add(source)
+				}
+				for place in self.source(source).places {
+					places.add(place)
+				}
+			}
+			let among = self.addSource()
+			for place in places {
+				self.hold(place)
+				self.source(among).places.push(place)
+			}
+			among
+		}
+
+		-- The source of a part, made when nobody has it.
+		function part = (
+			self
+			source: Integer
+			step: String
+		): Integer mutates self.sources, self.lastSource, self.parts => {
+			if self.source(source).places.length > 0 {
+				return source
+			}
+			let existing = self.source(source).parts.get(step)
+			if existing is not none {
+				return existing
+			}
+			let part = self.addSource()
+			self.parts += 1
+			use added = self.source(part)
+			added.parent = source
+			added.step = step
+			use whole = self.source(source)
+			whole.parts[step] = part
+			whole.holders += 1
+			part
+		}
+
+		function hold = (self, number: Integer): Void mutates self.sources => {
+			use source = self.source(number)
+			source.holders += 1
+		}
+
+		-- A source without a holder leaves the place it is a part of, which may be the last use of that
+		-- one.
+		function leave = (self, number: Integer): Void mutates self.sources, self.parts => {
+			mutable left: Array<Integer> = [number]
+			loop {
+				let next = left.pop()
+				if next is none {
+					return
+				}
+				use source = self.source(next)
+				source.holders -= 1
+				if source.holders > 0 {
+					continue
+				}
+				let unused = self.sources.take(next)
+				assert unused is not none
+				for place in unused.places {
+					left.push(place)
+				}
+				if unused.parent is not none {
+					self.source(unused.parent).parts.delete(unused.step)
+					self.parts -= 1
+					left.push(unused.parent)
+				}
+			}
+		}
+
+		function addObserver = (self): Integer mutates self.observers, self.lastObserver => {
+			self.lastObserver += 1
+			self.observers[self.lastObserver] = { declared = self.runs }
+			self.lastObserver
+		}
+
+		-- Makes the observer that of a derived value, which nothing computed yet.
+		function derive = (self, number: Integer): Void mutates self.observers => {
+			use observer = self.observer(number)
+			observer.isDerived = true
+			observer.freshness = Freshness.stale
+		}
+
+		-- The code that runs from now on reads for this observer, or for none.
+		function begin = (
+			self
+			number: Integer?
+		): Void mutates self.runs, self.observers, self.running => {
+			self.runs += 1
+			if number is none {
+				self.running.push(Activity.Unobserved { declared = 0 })
+				return
+			}
+			use observer = self.observer(number)
+			observer.run = self.runs
+			observer.freshness = Freshness.fresh
+			let previous = copy observer.dependencies
+			observer.dependencies = []
+			self.running.push(Activity.Run { observer = number, previous })
+		}
+
+		-- The code that runs from now on is the cleanup function of this observer, until `finish`. It
+		-- reads for nobody.
+		function beginCleanup = (self, number: Integer): Void mutates self.running =>
+			self.running.push(Activity.Unobserved { declared = self.observer(number).declared })
+
+		-- Ends the innermost run, which changed the derived value or not. The answer is whether the
+		-- observer ended meanwhile: nothing refers to it any more.
+		function finish = (self, hasChanged: Boolean): Boolean mutates self => {
+			let activity = self.running.pop()
+			if activity is not Activity.Run {
+				return false
+			}
+			let number = activity.observer
+			let run = self.observer(number).run
+			for dependency in activity.previous {
+				if (lastRead(self, dependency, number) ?? run) != run {
+					removeReader(self, dependency, number)
+				}
+				release(self, dependency)
+			}
+			if hasChanged {
+				mark(self, self.observer(number).readers.keys().toArray(), Freshness.stale)
+			}
+			let hasEnded = self.observer(number).hasEnded
+			if hasEnded {
+				detach(self, number)
+			}
+			hasEnded
+		}
+
+		-- The current observer.
+		function observing = (self): Integer? => {
+			use activity = self.running.get(-1)
+			if activity is Activity.Run { activity.observer } else { none }
+		}
+
+		-- The current observer depends on the part of the source at the end of the steps.
+		function read = (
+			self
+			source: Integer
+			steps: Array<String>
+		): Void mutates self.sources, self.observers, self.lastSource, self.parts => {
+			let observer = self.observing()
+			if observer is none {
+				return
+			}
+			let places = copy self.source(source).places
+			for place in places {
+				self.read(place, [])
+			}
+			if places.length > 0 {
+				return
+			}
+			let run = self.observer(observer).run
+			mutable part = source
+			mutable taken = 0
+			-- A run that read a whole source depends on its parts.
+			while self.source(part).readers.get(observer) != run {
+				let step = steps.get(taken)
+				if step is none {
+					record(self, observer, Dependency.Source { source = part })
+					return
+				}
+				taken += 1
+				part = self.part(part, step)
+			}
+		}
+
+		-- The current observer depends on a derived value, which is up to date.
+		function readDerived = (
+			self
+			derived: Integer
+		): Void mutates self.sources, self.observers => {
+			let observer = self.observing()
+			if observer is not none {
+				record(self, observer, Dependency.Derived { observer = derived })
+			}
+		}
+
+		-- Marks who read the part of the source at the end of the steps, something that contains it or
+		-- something in it.
+		function change = (
+			self
+			source: Integer
+			steps: Array<String>
+		): Void mutates self.observers, self.pending => {
+			let places = copy self.source(source).places
+			for place in places {
+				self.change(place, [])
+			}
+			if places.length > 0 {
+				return
+			}
+			mutable found: Array<Integer> = []
+			mutable above = self.source(source).parent
+			while above is not none {
+				addReaders(self, above, found)
+				above = self.source(above).parent
+			}
+			mutable changed: Integer? = source
+			mutable taken = 0
+			while changed is not none {
+				addReaders(self, changed, found)
+				let step = steps.get(taken)
+				if step is none {
+					addReadersInside(self, changed, found)
+					break
+				}
+				taken += 1
+				changed = self.source(changed).parts.get(step)
+			}
+			mark(self, found, Freshness.stale)
+		}
+
+		-- Brings observers up to date: gives what must run, one after the other.
+		function next = (self, pulls: Array<Pull>): Integer? mutates self.observers, pulls => {
+			loop {
+				use pull = pulls.get(-1)
+				if pull is none {
+					return none
+				}
+				let number = pull.observer
+				let freshness = self.observers.get(number)?.freshness ?? Freshness.fresh
+				when freshness is {
+					Freshness.fresh => {
+						pulls.pop()
+					}
+					Freshness.stale => {
+						pulls.pop()
+						return number
+					}
+					Freshness.doubtful => {
+						use observer = self.observer(number)
+						let dependency = observer.dependencies.get(pull.checked)
+						pull.checked += 1
+						if dependency is none {
+							observer.freshness = Freshness.fresh
+						} else if dependency is Dependency.Derived {
+							pulls.push({ observer = dependency.observer })
+						}
+					}
+				}
+			}
+		}
+
+		-- The next pending `watch` block, in the order of the declarations. It then runs, unless `next`
+		-- finds that nothing it read has changed.
+		function nextPending = (
+			self
+		): Integer? throws Endless mutates self.pending, self.position, self.round => {
+			mutable place = placeOf(self.pending, self.position + 1)
+			if self.pending.length == 0 {
+				self.position = 0
+				self.round = 0
+				return none
+			}
+			if place == self.pending.length {
+				place = 0
+				self.round += 1
+			}
+			if self.round == rounds {
+				throw Endless.Rounds
+			}
+			assert 0 <= place < self.pending.length
+			self.position = self.pending.take(place)
+			self.position
+		}
+
+		-- Ends an observer. The answer is whether nothing refers to it any more, so that the engine can
+		-- end its code. When it is running, `finish` says it instead.
+		function end = (self, number: Integer): Boolean mutates self => {
+			use observer = self.observer(number)
+			observer.hasEnded = true
+			let isRunning = self.running.some((activity) => runs(activity, number))
+			if not isRunning {
+				detach(self, number)
+			}
+			not isRunning
+		}
+
+		-- Nothing designates this observer any more, and it has ended or never ran.
+		function forget = (self, number: Integer): Void mutates self.observers => {
+			self.observers.delete(number)
+		}
+	}
+}
+
+use { Activity, Dependency, Freshness, Graph } = observers
+
+-- How many times in a row the pending `watch` blocks can run, from the first declared to the last.
+static rounds = 100
+
+function runs = (activity: Activity, observer: Integer): Boolean =>
+	activity is Activity.Run and activity.observer == observer
+
+-- The last run of the observer that read what the dependency designates.
+function lastRead = (graph: Graph, dependency: Dependency, observer: Integer): Integer? => {
+	when dependency is {
+		Dependency.Source as { source } => graph.sources.get(source)?.readers.get(observer)
+		Dependency.Derived as { observer as derived } =>
+			graph.observers.get(derived)?.readers.get(observer)
+	}
+}
+
+function removeReader = (
+	graph: Graph
+	dependency: Dependency
+	observer: Integer
+): Void mutates graph.sources, graph.observers => {
+	when dependency is {
+		Dependency.Source as { source } => {
+			graph.sources.get(source)?.readers.delete(observer)
+		}
+		Dependency.Derived as { observer as derived } => {
+			graph.observers.get(derived)?.readers.delete(observer)
+		}
+	}
+}
+
+-- An observer does not need what this dependency designates any more.
+function release = (
+	graph: Graph
+	dependency: Dependency
+): Void mutates graph.sources, graph.parts => {
+	if dependency is Dependency.Source {
+		graph.leave(dependency.source)
+	}
+}
+
+-- Adds a dependency to the current run of an observer, unless the run already has it.
+function record = (
+	graph: Graph
+	observer: Integer
+	dependency: Dependency
+): Void mutates graph.sources, graph.observers => {
+	let run = graph.observer(observer).run
+	if lastRead(graph, dependency, observer) == run {
+		return
+	}
+	when dependency is {
+		Dependency.Source as { source } => {
+			graph.hold(source)
+			use readers = graph.source(source).readers
+			readers[observer] = run
+		}
+		Dependency.Derived as { observer as derived } => {
+			use readers = graph.observer(derived).readers
+			readers[observer] = run
+		}
+	}
+	graph.observer(observer).dependencies.push(copy dependency)
+}
+
+function addReaders = (
+	graph: Graph
+	source: Integer
+	found: Array<Integer>
+): Void mutates found => {
+	for (reader, _) in graph.source(source).readers {
+		found.push(reader)
+	}
+}
+
+function addReadersInside = (
+	graph: Graph
+	source: Integer
+	found: Array<Integer>
+): Void mutates found => {
+	mutable inside = [source]
+	loop {
+		let above = inside.pop()
+		if above is none {
+			return
+		}
+		for (_, part) in graph.source(above).parts {
+			addReaders(graph, part, found)
+			inside.push(part)
+		}
+	}
+}
+
+-- Whether the code that runs now belongs to the run of this observer. An observer never reads what its
+-- own code changes, except a value that exists only during its run.
+function observes = (graph: Graph, observer: Integer): Boolean => {
+	let run = graph.observer(observer).run
+	mutable index = graph.running.length
+	while index > 0 {
+		index -= 1
+		use activity = graph.running[index]
+		when activity is {
+			Activity.Run as { observer as running } => {
+				if running == observer {
+					return true
+				}
+			}
+			Activity.Unobserved as { declared } => {
+				if declared < run {
+					return false
+				}
+			}
+		}
+	}
+	false
+}
+
+type Mark = { observer: Integer, freshness: Freshness }
+
+function mark = (
+	graph: Graph
+	observers: Array<Integer>
+	freshness: Freshness
+): Void mutates graph.observers, graph.pending => {
+	mutable marks = observers.map((observer) => Mark { observer, freshness })
+	mutable derived: Array<Integer> = []
+	mutable isSilent = false
+	loop {
+		let marked = marks.pop()
+		if marked is none {
+			break
+		}
+		if observes(graph, marked.observer) {
+			isSilent = true
+			continue
+		}
+		use observer = graph.observer(marked.observer)
+		let wasFresh = observer.freshness == Freshness.fresh
+		if wasFresh or marked.freshness == Freshness.stale {
+			observer.freshness = marked.freshness
+		}
+		let wasSilent = observer.isSilent
+		observer.isSilent = false
+		if not wasSilent and not wasFresh {
+			continue
+		}
+		if observer.isDerived {
+			for (reader, _) in observer.readers {
+				marks.push({ observer = reader, freshness = Freshness.doubtful })
+			}
+			derived.push(marked.observer)
+		} else {
+			addPending(graph.pending, marked.observer)
+		}
+	}
+	if isSilent {
+		for number in derived {
+			use observer = graph.observer(number)
+			observer.isSilent = true
+		}
+	}
+}
+
+-- The place of the first pending block with this number or a later one.
+function placeOf = (pending: Array<Integer>, number: Integer): Integer => {
+	mutable first = 0
+	mutable last = pending.length
+	while first < last {
+		let middle = (first + last) // 2
+		if (pending.get(middle) ?? number) < number { first = middle + 1 } else { last = middle }
+	}
+	first
+}
+
+function addPending = (pending: Array<Integer>, number: Integer): Void mutates pending => {
+	let place = placeOf(pending, number)
+	assert 0 <= place <= pending.length
+	if pending.get(place) != number {
+		pending.insert(place, number)
+	}
+}
+
+-- What still reads a derived value that ends then depends on what this one read.
+function detach = (graph: Graph, number: Integer): Void mutates graph => {
+	graph.pending.deleteWhere((pending) => pending == number)
+	let dependencies = copy graph.observer(number).dependencies
+	let readers = graph.observer(number).readers.keys().toArray()
+	graph.observer(number).dependencies.clear()
+	graph.observer(number).readers.clear()
+	for dependency in dependencies {
+		removeReader(graph, dependency, number)
+	}
+	for reader in readers {
+		replaceDependency(graph, reader, number, dependencies)
+	}
+	for dependency in dependencies {
+		release(graph, dependency)
+	}
+	if graph.observer(number).freshness != Freshness.fresh {
+		mark(graph, readers, Freshness.stale)
+	}
+}
+
+-- The reader depends on these dependencies in the place of the derived value.
+function replaceDependency = (
+	graph: Graph
+	reader: Integer
+	derived: Integer
+	dependencies: Array<Dependency>
+): Void mutates graph => {
+	-- The order says what to check first, so the later reads join again after the new ones.
+	mutable later: Array<Dependency> = []
+	let isThere = graph.observer(reader).dependencies.some((own) => designates(own, derived))
+	-- The run in progress did not read it.
+	if not isThere {
+		return
+	}
+	loop {
+		let own = graph.observer(reader).dependencies.pop()
+		if own is none or designates(own, derived) {
+			break
+		}
+		removeReader(graph, own, reader)
+		later.push(own)
+	}
+	for dependency in dependencies {
+		record(graph, reader, dependency)
+	}
+	for dependency in later.reverse() {
+		record(graph, reader, dependency)
+		release(graph, dependency)
+	}
+}
+
+function designates = (dependency: Dependency, derived: Integer): Boolean =>
+	dependency is Dependency.Derived and dependency.observer == derived

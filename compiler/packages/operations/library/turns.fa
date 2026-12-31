@@ -1,0 +1,226 @@
+export namespace = {
+	-- The tasks that wait for a turn, each by its number. A time is a number of units that the engine
+	-- chooses.
+	type Turns = {
+		-- By the order of the calls, as the other queues.
+		ready: Queue = {}
+		yielded: Queue = {}
+		-- By end time first. The tasks that left are only out of `sleepers`.
+		sleeps: Array<Sleep> = []
+		sleepers: Map<Integer, Integer> = []
+		-- By ticket: another task wakes them.
+		parked: Map<Integer, Integer> = []
+		calls: Integer = 0
+		tickets: Integer = 0
+		-- How many turns in a row went to ready tasks while one that yielded waited.
+		readyTurns: Integer = 0
+
+		-- The number of a wait to come, for the task that will end it.
+		function ticket = (self): Integer mutates self.tickets => {
+			self.tickets += 1
+			self.tickets
+		}
+
+		-- A new task, or one whose wait has ended.
+		function makeReady = (self, task: Integer): Waiting mutates self.ready => Waiting.Ready {
+			call = self.ready.push(task)
+		}
+
+		-- Lets the other tasks run first.
+		function giveTurn = (self, task: Integer): Waiting mutates self.yielded => Waiting.Yielded {
+			call = self.yielded.push(task)
+		}
+
+		function sleepUntil = (self, end: Integer, task: Integer): Waiting mutates self => {
+			self.calls += 1
+			let call = self.calls
+			self.sleepers[call] = task
+			addSleep(self.sleeps, { end, call })
+			Waiting.Sleeping { call }
+		}
+
+		-- Waits for a wake with this ticket.
+		function park = (self, ticket: Integer, task: Integer): Waiting mutates self.parked => {
+			self.parked[ticket] = task
+			Waiting.Parked { ticket }
+		}
+
+		-- The task that waits with this ticket, unless it left.
+		function takeParked = (self, ticket: Integer): Integer? mutates self.parked =>
+			self.parked.take(ticket)
+
+		-- Forgets a task that waits.
+		function remove = (self, waiting: Waiting): Void mutates self => {
+			when waiting is {
+				Waiting.Ready as { call } => self.ready.remove(call)
+				Waiting.Yielded as { call } => self.yielded.remove(call)
+				Waiting.Sleeping as { call } => {
+					self.sleepers.delete(call)
+				}
+				Waiting.Parked as { ticket } => {
+					self.parked.delete(ticket)
+				}
+			}
+		}
+
+		-- The next task whose sleep has ended. It becomes ready before the next turn.
+		function wake = (self, now: Integer): Integer? mutates self => {
+			let end = self.firstEnd()
+			if end is none or end > now {
+				return none
+			}
+			let sleep = takeSleep(self.sleeps)
+			if sleep is none { none } else { self.sleepers.take(sleep.call) }
+		}
+
+		-- The task that has the next turn, or none when the others all sleep.
+		function nextTurn = (self): Integer? mutates self => {
+			if self.yielded.count == 0 {
+				self.readyTurns = 0
+			} else if self.readyTurns < share and self.ready.count > 0 {
+				self.readyTurns += 1
+			} else {
+				self.readyTurns = 0
+				return self.yielded.pop()
+			}
+			self.ready.pop()
+		}
+
+		-- When the first sleep ends.
+		function firstEnd = (self): Integer? mutates self.sleeps => {
+			loop {
+				let first = self.sleeps.get(0)
+				if first is none {
+					return none
+				}
+				if first.call is in self.sleepers {
+					return first.end
+				}
+				takeSleep(self.sleeps)
+			}
+		}
+	}
+
+	-- Where a task waits for its turn.
+	type Waiting = Union {
+		Ready = { call: Integer }
+		Yielded = { call: Integer }
+		Sleeping = { call: Integer }
+		Parked = { ticket: Integer }
+	}
+
+	-- Tasks in the order of their calls.
+	type Queue = {
+		-- Those that left are none.
+		items: Array<Integer?> = []
+		-- The place of the first one in `items`, and the number of its call.
+		first: Integer = 0
+		firstCall: Integer = 0
+		count: Integer = 0
+
+		-- Gives the number of the call.
+		function push = (self, task: Integer): Integer mutates self => {
+			self.items.push(task)
+			self.count += 1
+			self.firstCall + self.items.length - 1 - self.first
+		}
+
+		function remove = (self, call: Integer): Void mutates self => {
+			let position = self.first + call - self.firstCall
+			if 0 <= position < self.items.length and self.items[position] is not none {
+				self.items[position] = none
+				self.count -= 1
+			}
+		}
+
+		function pop = (self): Integer? mutates self => {
+			while 0 <= self.first < self.items.length {
+				let task = self.items[self.first]
+				self.first += 1
+				self.firstCall += 1
+				if task is not none {
+					self.count -= 1
+					self.#forgetPast()
+					return task
+				}
+			}
+			none
+		}
+
+		-- Gives back the room of the tasks that left, once they are more than the others.
+		function #forgetPast = (self): Void mutates self.items, self.first => {
+			if 64 < self.first <= self.items.length < self.first * 2 {
+				self.items = self.items[self.first..]
+				self.first = 0
+			}
+		}
+	}
+
+	type Sleep = {
+		end: Integer
+		call: Integer
+
+		function precedes = (self, other: Sleep): Boolean =>
+			self.end < other.end or self.end == other.end and self.call < other.call
+	}
+}
+
+use { Sleep } = turns
+
+-- How many ready tasks in a row can run while a task that yielded waits.
+static share = 16
+
+-- The sleeps make a binary heap: each one precedes those at twice its position plus one and two.
+function addSleep = (sleeps: Array<Sleep>, sleep: Sleep): Void mutates sleeps => {
+	sleeps.push(copy sleep)
+	mutable position = sleeps.length - 1
+	while position > 0 {
+		let above = (position - 1) // 2
+		if not swapWhenLater(sleeps, above, position) {
+			return
+		}
+		position = above
+	}
+}
+
+function takeSleep = (sleeps: Array<Sleep>): Sleep? mutates sleeps => {
+	let last = sleeps.pop()
+	if last is none or sleeps.length == 0 {
+		return last
+	}
+	let first = copy sleeps[0]
+	sleeps[0] = last
+	mutable position = 0
+	loop {
+		let left = position * 2 + 1
+		let right = left + 1
+		let least = if comesLater(sleeps, left, right) { right } else { left }
+		if not swapWhenLater(sleeps, position, least) {
+			return first
+		}
+		position = least
+	}
+}
+
+-- Whether the sleep at the first position ends after the other one.
+function comesLater = (sleeps: Array<Sleep>, one: Integer, other: Integer): Boolean => {
+	use first = sleeps.get(one)
+	use second = sleeps.get(other)
+	first is not none and second is not none and second.precedes(first)
+}
+
+-- Exchanges two sleeps when the first one ends after the other one.
+function swapWhenLater = (
+	sleeps: Array<Sleep>
+	above: Integer
+	under: Integer
+): Boolean mutates sleeps => {
+	if not comesLater(sleeps, above, under) {
+		return false
+	}
+	assert 0 <= above < sleeps.length and 0 <= under < sleeps.length
+	let sleep = copy sleeps[above]
+	sleeps[above] = sleeps[under]
+	sleeps[under] = sleep
+	true
+}

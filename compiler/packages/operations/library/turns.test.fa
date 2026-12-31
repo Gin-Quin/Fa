@@ -1,0 +1,116 @@
+use { Turns } = root.turns
+
+function order = (turns: Turns): Array<Integer> mutates turns => {
+	mutable order: Array<Integer> = []
+	loop {
+		let task = turns.nextTurn()
+		if task is none {
+			return order
+		}
+		order.push(task)
+	}
+}
+
+function skip = (turns: Turns, count: Integer): Void mutates turns => {
+	for _ in 0..count {
+		turns.nextTurn()
+	}
+}
+
+test "ready tasks go first" {
+	mutable turns = Turns {}
+	turns.giveTurn(3)
+	turns.makeReady(1)
+	turns.makeReady(2)
+	turns.giveTurn(4)
+	assert order(turns) == [1, 2, 3, 4]
+}
+
+test "a yielded task waits for sixteen ready ones" {
+	mutable turns = Turns {}
+	turns.giveTurn(100)
+	turns.giveTurn(101)
+	for task in 0..40 {
+		turns.makeReady(task)
+	}
+	let order = order(turns)
+	assert order.indexOf(100) == 16
+	assert order.indexOf(101) == 33
+}
+
+test "the share belongs to the queue" {
+	mutable turns = Turns {}
+	for task in 0..60 {
+		turns.makeReady(task)
+	}
+	-- The turns before the first yield do not count.
+	skip(turns, 10)
+	let cancelled = turns.giveTurn(100)
+	skip(turns, 10)
+	-- The next task that yielded takes the place of a cancelled one.
+	turns.giveTurn(101)
+	turns.remove(cancelled)
+	assert order(turns).indexOf(101) == 6
+}
+
+test "a ticket wakes one task once" {
+	mutable turns = Turns {}
+	let first = turns.ticket()
+	let second = turns.ticket()
+	turns.park(first, 1)
+	let left = turns.park(second, 2)
+	assert turns.nextTurn() is none
+	turns.remove(left)
+	assert turns.takeParked(first) == 1
+	assert turns.takeParked(first) is none
+	assert turns.takeParked(second) is none
+}
+
+test "sleeps end by time then by call" {
+	mutable turns = Turns {}
+	turns.sleepUntil(20, 1)
+	turns.sleepUntil(10, 2)
+	turns.sleepUntil(20, 3)
+	let cancelled = turns.sleepUntil(5, 4)
+	turns.remove(cancelled)
+	assert turns.nextTurn() is none
+	assert turns.firstEnd() == 10
+	assert turns.wake(9) is none
+	assert turns.wake(10) == 2
+	assert turns.wake(10) is none
+	assert turns.wake(30) == 1
+	assert turns.wake(30) == 3
+	assert turns.firstEnd() is none
+}
+
+test "many sleeps end in order" {
+	mutable turns = Turns {}
+	for task in 0..500 {
+		turns.sleepUntil(task * 7919 %% 500, task)
+	}
+	for end in 0..500 {
+		assert turns.firstEnd() == end
+		let task = turns.wake(end)
+		assert task is not none
+		assert task * 7919 %% 500 == end
+	}
+}
+
+test "a long queue gives back the room of the tasks that left" {
+	mutable turns = Turns {}
+	mutable next = 0
+	for task in 0..1000 {
+		let place = turns.makeReady(task)
+		if task %% 5 == 1 {
+			turns.remove(place)
+			continue
+		}
+		if task %% 5 > 2 {
+			assert turns.nextTurn() == next
+			next += if next %% 5 == 0 { 2 } else { 1 }
+		}
+	}
+	assert turns.ready.count == 400
+	assert turns.ready.items.length < 1000
+	assert order(turns).length == 400
+}

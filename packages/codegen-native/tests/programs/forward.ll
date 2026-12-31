@@ -2,6 +2,15 @@
 @.1 = private unnamed_addr constant [1 x i8] c" "
 
 declare void @fa_environment_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_environment_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_environment_release(ptr %0)
+	ret void
+}
 declare void @fa_print_integer(i64) nounwind
 declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_text(ptr) nounwind
@@ -72,7 +81,7 @@ define linkonce_odr hidden void @"release Function<(): Void throws Int53>"(ptr %
 	%.1 = load ptr, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.3 = load ptr, ptr %.2
-	call void @fa_environment_release(ptr %.3)
+	call void @"short fa_environment_release"(ptr %.3)
 	ret void
 }
 

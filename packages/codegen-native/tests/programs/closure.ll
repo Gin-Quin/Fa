@@ -2,8 +2,26 @@
 @.1 = private unnamed_addr constant { i64, i64, i64, [1 x i8] } { i64 -1, i64 1, i64 1, [1 x i8] c"b" }
 
 declare ptr @fa_environment_copy(ptr) nounwind
+define linkonce_odr hidden ptr @"short fa_environment_copy"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret ptr %0
+call:
+	%result = call ptr @fa_environment_copy(ptr %0)
+	ret ptr %result
+}
 declare ptr @fa_environment_create(i64, ptr) nounwind
 declare void @fa_environment_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_environment_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_environment_release(ptr %0)
+	ret void
+}
 declare void @fa_print_integer(i64) nounwind
 declare ptr @fa_text_concatenate(ptr, ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
@@ -75,7 +93,7 @@ define linkonce_odr hidden void @"copy Function<(Int53): Int53> to Function<(Int
 	%.1 = load ptr, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.3 = load ptr, ptr %.2
-	%.4 = call ptr @fa_environment_copy(ptr %.3)
+	%.4 = call ptr @"short fa_environment_copy"(ptr %.3)
 	store ptr %.1, ptr %.second
 	%.5 = getelementptr inbounds i8, ptr %.second, i64 8
 	store ptr %.4, ptr %.5
@@ -86,7 +104,7 @@ define linkonce_odr hidden void @"release Function<(Int53): Int53>"(ptr %.first)
 	%.1 = load ptr, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.3 = load ptr, ptr %.2
-	call void @fa_environment_release(ptr %.3)
+	call void @"short fa_environment_release"(ptr %.3)
 	ret void
 }
 

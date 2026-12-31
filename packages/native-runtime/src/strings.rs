@@ -42,6 +42,16 @@ fn separate(bytes: &[u8]) -> Cow<'_, [u8]> {
 	}
 }
 
+/// The same for a string of the program. An ASCII one says so without a look at its bytes.
+///
+/// # Safety
+/// `text` is the string of a live slot, and it stays live for `'a`.
+unsafe fn separate_text<'a>(text: Text) -> Cow<'a, [u8]> {
+	// SAFETY: the caller lends the string.
+	let (bytes, ascii) = unsafe { (bytes(text), is_ascii(text)) };
+	if ascii { bytes.into() } else { separate(bytes) }
+}
+
 /// A new string of bytes in which the two halves of a character can stand apart.
 fn string(bytes: &[u8]) -> Text {
 	if bytes.contains(&0xed) {
@@ -116,11 +126,13 @@ fn with_cursor<R>(change: impl FnOnce(&Global<Cursor>) -> R) -> R {
 	return CURSOR.with(change);
 }
 
-/// Another string can take the address of a block that ends.
-pub(crate) fn forget_cursor(block: *mut u8) {
+/// Another string can take the address of one that ends. Stands apart from the releases, since most
+/// of them only count.
+#[inline(never)]
+pub(crate) fn forget_cursor(text: Text) {
 	with_cursor(|cursor| {
 		cursor.with_known(|cursor| {
-			if cursor.text.cast() == block {
+			if cursor.text == text {
 				cursor.text = null_mut();
 			}
 		});
@@ -225,7 +237,7 @@ fn characters(bytes: &[u8]) -> Vec<&[u8]> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_text_position(whole: Text, search: Text, last: bool) -> i64 {
 	// SAFETY: the caller lends both strings.
-	let [whole, search] = [whole, search].map(|text| separate(unsafe { bytes(text) }));
+	let [whole, search] = [whole, search].map(|text| unsafe { separate_text(text) });
 	let position = text::position(&whole, &search, last);
 	position.map_or(-1, |position| units(&whole[..position]) as i64)
 }
@@ -235,7 +247,7 @@ pub unsafe extern "C" fn fa_text_position(whole: Text, search: Text, last: bool)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_text_starts_with(whole: Text, search: Text) -> bool {
 	// SAFETY: the caller lends both strings.
-	let [whole, search] = [whole, search].map(|text| separate(unsafe { bytes(text) }));
+	let [whole, search] = [whole, search].map(|text| unsafe { separate_text(text) });
 	whole.starts_with(&search)
 }
 
@@ -244,7 +256,7 @@ pub unsafe extern "C" fn fa_text_starts_with(whole: Text, search: Text) -> bool 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_text_ends_with(whole: Text, search: Text) -> bool {
 	// SAFETY: the caller lends both strings.
-	let [whole, search] = [whole, search].map(|text| separate(unsafe { bytes(text) }));
+	let [whole, search] = [whole, search].map(|text| unsafe { separate_text(text) });
 	whole.ends_with(&search)
 }
 
@@ -324,7 +336,7 @@ pub unsafe extern "C" fn fa_text_replace(
 	all: bool,
 ) -> Text {
 	// SAFETY: the caller lends the strings.
-	let lend = |text| separate(unsafe { bytes(text) });
+	let lend = |text| unsafe { separate_text(text) };
 	let [whole, search, replacement] = [whole, search, replacement].map(lend);
 	string(&text::replace(&whole, &search, &replacement, all))
 }
@@ -390,7 +402,7 @@ pub unsafe extern "C" fn fa_text_split(
 	target: &mut MaybeUninit<Array>,
 ) {
 	// SAFETY: the caller lends both strings.
-	let [text, separator] = [text, separator].map(|text| separate(unsafe { bytes(text) }));
+	let [text, separator] = [text, separator].map(|text| unsafe { separate_text(text) });
 	target.write(strings(text::split(&text, &separator)));
 }
 

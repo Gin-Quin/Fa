@@ -45,7 +45,7 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | `Boolean` | `i1`, one byte in memory |
 | `None`, member without data | `{}`, no byte |
 | `String` | A pointer to a [text block](#text) |
-| `BigInt` | A pointer to a block of digits |
+| `BigInt` | A word that holds a small integer, or a pointer to a [block of digits](#big-integers) |
 | Record, tuple | A structure with the fields in declared order. One without data takes a byte, so that two of them never share an address. |
 | Member with data | Its data |
 | Union | `{ tag, payload }`. The tag is the position of the alternative in [kind order](intermediate-representation.md#23-types), in the narrowest unsigned integer. The payload has the size and alignment of the largest alternative. |
@@ -88,7 +88,9 @@ References are counted without atomic operations until [several threads run](#ro
 
 ### Big integers
 
-A `BigInt` points to an immutable block shared by its copies too: the number of references, the number of digits (negative for a negative integer), then the digits of 32 bits, the lowest first. The runtime computes with `num-bigint`, as the interpreter does.
+A `BigInt` from −2⁶² to 2⁶² − 1 stands in its word: twice its value plus one. A block has an even address, so the lowest bit tells the two apart, and zero stays the empty slot. Generated code writes such a constant and converts such an integer by itself. Copies, releases, comparisons and operations look at this bit first, and most programs never go further.
+
+Any other `BigInt` points to an immutable block shared by its copies: the number of references, the number of digits (negative for a negative integer), then the digits of 32 bits, the lowest first. An integer that fits a word never has a block, so each value has one form. The runtime computes with integers of 128 bits when both operands have three digits at most, else with `num-bigint`, as the interpreter does.
 
 ### Arrays
 
@@ -161,7 +163,7 @@ The loop still asks for the page and tests the slot of each item, so LLVM comput
 
 Each entry has a block of its own, which never moves: a [reference to a value](../documentation/collections/maps.md) survives the insertion and the removal of other keys. The table keeps the addresses of its entries in insertion order, as an array does, so a position finds an entry directly and a removal shifts addresses only. The hash and the equality of a key are type functions.
 
-The index belongs to the runtime. Its slots, at most half of them used, each hold a hash and the position of its entry. A hash takes the first free slot from the one that its low bits give, so a lookup compares few keys. A removal goes through the whole index to lower the positions after its own.
+The index belongs to the runtime. It keeps 32 bits of the hash of each entry. Up to eight entries, a lookup reads them one by one. Beyond, slots, at most half of them used, hold the positions of the entries. A hash takes the first free slot from the one that its low bits give, so a lookup compares few keys. The removal of the last entry only empties its slot. Any other one also goes through the slots to lower the positions after its own.
 
 ### Unions
 
@@ -359,6 +361,8 @@ Standard output goes through a buffer, emptied when it is full, before a write t
 
 `fa-native-runtime` is Rust without its standard library, over a few functions of the C library. It is built once with the compiler, as an archive that `fa-codegen-native` contains. The linker keeps the functions that a program calls.
 
+A program calls some functions all the time, and most often for nothing: a release of an empty slot, a copy of a small `BigInt`. The [generator](../packages/codegen-native/src/runtime.rs) writes a short function before each of them. It has the test that spares the call, and an optimized build copies it to its own calls. A new item at the end of an array with room for it goes the same way.
+
 It is the only crate that uses `unsafe`: it receives addresses from generated code. Each exported function turns them into slices or values at its first lines and calls safe code. The algorithms it shares with the interpreter, such as the shortest digits of a float and the order of the turns, live in `fa-operations` (`packages/operations`), so the two engines cannot disagree.
 
 In tests a second build of the runtime counts the live blocks and overwrites what it frees. It gives a new address to each block that changes size. A program that ends normally with a live block fails its test.
@@ -401,6 +405,8 @@ Decided by the lead on 2026-12-25, when the owner opened level 4 and confirmed L
 - **ThinLTO, not a single unit or units apart.** Decided on 2026-12-27. A single unit makes the [programs measured](journal.md#optimized-builds-on-every-core) at most 5 % faster, but one core compiles it. Between units optimized apart, LLVM sees no call, and a loop that calls small functions of another file runs up to 5 times slower. The cost is that an optimized build needs the `ld.lld` that comes with `rustc`: another linker cannot read the bitcode.
 - **The runtime in Rust, not in C.** It shares its algorithms with the interpreter. Without the standard library, a program that adds two integers takes 10 KB. The conversion of floats to text adds 45 KB to a program that prints one.
 - **The digits of `num-bigint` in blocks of the program.** The block of a Rust `BigInt` cannot be a constant of the program. Each operation reads its operands from their blocks and writes a new one. The library adds 65 KB to a program that uses a `BigInt` and nothing to the others.
+- **Small big integers without a block.** Decided on 2026-12-31. The compiler written in Fa keeps the ranges of its integers in `BigInt`s, and copied 10 million of them to check 49 lines. In their words, they spare 14 % of the instructions of this check.
+- **A short function before some calls, not the runtime in LLVM bitcode.** Decided on 2026-12-31. The linker can copy any small function of a runtime in bitcode, which spares 10 % of the instructions of the same check. But each unit optimizes what it copies, so the link of the compiler takes 40 % more processor time, and `fa` would hold a third archive of 11 MB. The short functions spare about 6 %, and the link takes the same time.
 - **Zero as the empty value.** The alternative is one liveness flag per local and per movable field. LLVM removes the writes of zeros it can prove useless.
 - **A status that is an address.** A Boolean says that a call failed but not whose failure crosses it. Unwinding through the C library would need tables for every function and a second path for cleanups.
 - **One width for float operations.** Each one computes in `double` and rounds once for a `Float32` destination, as the IR [defines it](intermediate-representation.md#25-values). LLVM takes the 32-bit instructions that give the same bits. A power goes through the runtime, because LLVM would replace a square by a product whose last bit can differ.

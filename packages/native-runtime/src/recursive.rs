@@ -46,6 +46,9 @@ fn walk<R>(change: impl FnOnce(&mut Walk) -> R) -> R {
 
 /// Runs an operation that needs its whole answer at once, even inside another one.
 pub(crate) fn apart<R>(operation: impl FnOnce() -> R) -> R {
+	if WALK.with(|walk| walk.is_none()) {
+		return operation();
+	}
 	let around = WALK.with(Option::take);
 	let answer = operation();
 	WALK.with(|walk| *walk = around);
@@ -59,12 +62,18 @@ impl Visit {
 	/// # Safety
 	/// The function accepts the addresses.
 	unsafe fn start(self) -> Option<Walk> {
-		if WALK.with(|walk| walk.is_some()) {
-			walk(|walk| walk.blocks.push(self));
-			return None;
-		}
-		WALK.with(|walk| *walk = Some(Walk::default()));
-		let mut next = Some(self);
+		let mut next = WALK.with(|walk| match walk {
+			Some(walk) => {
+				walk.blocks.push(self);
+				None
+			}
+			None => {
+				*walk = Some(Walk::default());
+				Some(self)
+			}
+		});
+		// Inside another operation.
+		next.as_ref()?;
 		while let Some(visit) = next {
 			// SAFETY: the caller promises it, for this block and for those that waited.
 			unsafe { visit.run() };

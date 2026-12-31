@@ -1,5 +1,14 @@
 declare ptr @fa_environment_create(i64, ptr) nounwind
 declare void @fa_environment_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_environment_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_environment_release(ptr %0)
+	ret void
+}
 declare void @fa_print_integer(i64) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
@@ -37,7 +46,7 @@ define linkonce_odr hidden void @"release Function<(Int53): Void>"(ptr %.first) 
 	%.1 = load ptr, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.3 = load ptr, ptr %.2
-	call void @fa_environment_release(ptr %.3)
+	call void @"short fa_environment_release"(ptr %.3)
 	ret void
 }
 

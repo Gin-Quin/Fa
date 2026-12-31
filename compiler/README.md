@@ -36,6 +36,8 @@ Without a seed, or when the sources use something that the seed doesn't know yet
 - the Rust compiler of the same revision, with `just bootstrap`;
 - a seed of an earlier revision: check it out in another folder, build its seed there with `just bootstrap`, then give this folder with `--seed`.
 
+A change of the runtime also needs the first way, once: a seed holds the runtime of its revision.
+
 A feature that the compiler wants to use for itself therefore lands in two steps: first the compiler that accepts it, whose stage 2 becomes the seed, then the sources that use it.
 
 ## Working on the compiler

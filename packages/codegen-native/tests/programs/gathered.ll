@@ -9,10 +9,28 @@
 @.8 = private unnamed_addr constant [1 x i8] c"]"
 
 declare ptr @fa_allocate_items(i64, i64) nounwind
+define linkonce_odr hidden ptr @"short fa_allocate_items"(i64 %0, i64 %1) alwaysinline nounwind {
+	%skips = icmp eq i64 %0, 0
+	br i1 %skips, label %end, label %call
+end:
+	ret ptr null
+call:
+	%result = call ptr @fa_allocate_items(i64 %0, i64 %1)
+	ret ptr %result
+}
 declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_quoted_text(ptr) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_release(ptr %0)
+	ret void
+}
 declare void @fa_text_append(ptr, ptr) nounwind
 declare ptr @fa_text_copy(ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
@@ -99,7 +117,7 @@ define linkonce_odr hidden void @"release Array<{ name: String }>"(ptr %.first) 
 	br label %.4
 .6:
 	%.12 = load ptr, ptr %.first
-	call void @fa_release(ptr %.12)
+	call void @"short fa_release"(ptr %.12)
 	ret void
 }
 
@@ -114,7 +132,7 @@ define hidden void @"fa.main"() #0 {
 	%".41" = alloca i64, align 8
 	store ptr @.1, ptr %"first"
 	store ptr @.2, ptr %"second"
-	%.1 = call ptr @fa_allocate_items(i64 1, i64 8)
+	%.1 = call ptr @"short fa_allocate_items"(i64 1, i64 8)
 	store ptr %.1, ptr %"more"
 	%.2 = getelementptr inbounds i8, ptr %"more", i64 8
 	store i64 1, ptr %.2
@@ -127,7 +145,7 @@ define hidden void @"fa.main"() #0 {
 	%.7 = getelementptr inbounds i8, ptr %"more", i64 8
 	%.8 = load i64, ptr %.7
 	%.9 = add i64 %.6, %.8
-	%.11 = call ptr @fa_allocate_items(i64 %.9, i64 8)
+	%.11 = call ptr @"short fa_allocate_items"(i64 %.9, i64 8)
 	store ptr %.11, ptr %".10"
 	%.12 = getelementptr inbounds i8, ptr %".10", i64 8
 	store i64 %.9, ptr %.12
@@ -191,7 +209,7 @@ define hidden void @"fa.main"() #0 {
 	br label %.42
 .44:
 	%.54 = load ptr, ptr %".10"
-	call void @fa_release(ptr %.54)
+	call void @"short fa_release"(ptr %.54)
 	%.55 = load ptr, ptr %"first"
 	call void @fa_print_text(ptr %.55)
 	call void @fa_print_literal(ptr @.3, i64 1)

@@ -229,8 +229,12 @@ impl<'a> Module<'a> {
 		))
 	}
 
-	/// A big integer of the program, in the form of the runtime.
+	/// A big integer of the program, in the form of the runtime: an odd word when it is small.
 	pub fn big_integer(&mut self, value: &BigInt) -> Word {
+		let small = i64::try_from(value).ok();
+		if let Some(double) = small.and_then(|value| value.checked_mul(2)) {
+			return Word::pointer(format_args!("inttoptr (i64 {} to ptr)", double + 1));
+		}
 		let digits: Vec<_> = (value.iter_u32_digits())
 			.map(|digit| Word::new(Machine::Integer(32), digit))
 			.collect();
@@ -381,13 +385,10 @@ impl<'module, 'a> Writer<'module, 'a> {
 }
 
 fn call_text(function: &runtime::Function, arguments: &[Word]) -> String {
-	let result = match function.result {
-		Some(machine) => format!("{}{machine}", extension(machine)),
-		None => "void".into(),
-	};
 	let arguments = arguments.iter().map(|word| {
 		let machine = word.machine;
 		format!("{machine} {}{}", extension(machine), word.name)
 	});
-	format!("call {result} @{}({})", function.name, list(arguments))
+	let (result, symbol) = (function.result_text(), function.symbol());
+	format!("call {result} {symbol}({})", list(arguments))
 }

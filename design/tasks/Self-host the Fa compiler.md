@@ -52,15 +52,16 @@ Write the compiler in Fa and use it to build the next version of itself. Keep [L
 
 See the [journal](../journal.md#a-compiler-written-in-fa) of 2026-12-31. The sources are in [`compiler/`](../../compiler/README.md).
 
-The compiler in Fa is right before it is fast. On its own sources, on a busy machine with 8 cores:
+The compiler in Fa is right before it is fast: it takes about 2.4 times as long as the Rust one. On its own sources, on a machine with 8 cores that did little else:
 
 | Compiler | Time | Peak of memory |
 | --- | --- | --- |
-| Rust, optimized | 87 s | 1.6 GB |
-| Fa, stage 1 | 549 s | 1.8 GB |
-| Fa, stage 2 | 556 s | 1.7 GB |
+| Rust, optimized | 83 to 86 s | 1.7 GB |
+| Fa, optimized (stages 1 and 2) | 202 to 207 s | 1.8 GB |
 
-Stages 2 and 3 of the sources of `c3a581f7f` are the same file (SHA-256 `dbca4fd54ef6…`). Stage 1 has the same size, and 6,193 bytes of its 8.2 MB of code differ.
+A busy machine widens the gap: the same build in Fa took 466 to 556 s beside a test suite.
+
+`scripts/bootstrap.sh --seed` ran from a clean checkout of `7554d87ac`, with a seed written in Fa and neither `cargo` nor `rustc` in its path: stages 2 and 3 are the same file (SHA-256 `be15af599036…`). When the Rust compiler builds stage 1, stage 1 has the size of stage 2, but a few thousand bytes of its 8.2 MB of code differ.
 
 What makes it slower:
 
@@ -72,7 +73,6 @@ What remains before it is the default for development:
 
 - Make it faster, first with the three points above.
 - Give the driver sessions and builds in parts, then compare incremental and clean builds.
-- Build a seed from a clean checkout without the Rust compiler, with `just bootstrap --seed <folder>`.
 - Let `std.process` tell which signal ended a program. `fa run` can't say yet that a program crashed.
 - Look for the few bytes that differ between stages 1 and 2.
 - Push the branch `ci/bootstrap`, which builds the compiler with itself on GitHub, and read its first run. A push that changes a workflow needs a token with the `workflow` scope. How to rebuild after a broken change is already [documented](../../compiler/README.md#building-the-compiler-with-itself).

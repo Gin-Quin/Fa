@@ -150,7 +150,7 @@ export namespace = {
 			}
 		}
 		let side = body.facts.newValue(bounds)
-		body.integerPayloads.set({ origin, range = bounds }, side)
+		body.integerPayloads[{ origin, range = bounds }] = side
 		side
 	}
 

@@ -27,8 +27,8 @@ use { Derivation } = root.observers.derived
 use { Change } = root.references.core
 use { MapTest } = root.tables
 use { Value, Wants, Way } = root.values
-use { Checker } = root.check.core
-use { small } = deps.foundation
+use { Checker } = root.check
+use { at, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { Ways } = scopes
@@ -407,7 +407,8 @@ export namespace = {
 			valueType: ValueType
 			local: LocalId
 		) mutates self.locals, self.scopes => {
-			self.local(local).isProvider = true
+			use state = self.local(local)
+			state.isProvider = true
 			self.innermost().providers.push({ valueType, local })
 		}
 
@@ -442,7 +443,8 @@ export namespace = {
 		) mutates self.scopes => {
 			assert self.scopes.length > 0
 			let position = if isHeld { 0 } else { self.scopes.length - 1 }
-			Write.includeRepeated(self.scopes[position].watched, writes)
+			use scope = at(self.scopes, position)
+			Write.includeRepeated(scope.watched, writes)
 		}
 
 		function watched = (self): Array<Write> => {
@@ -551,7 +553,8 @@ export namespace = {
 			collection: Value
 		): LocalId mutates self.locals, self.scopes, self.facts => {
 			let local = self.temporary(collection.span(), collection.valueType())
-			self.local(local).isReading = placeRoot(code, collection.expression) is not none
+			use state = self.local(local)
+			state.isReading = placeRoot(code, collection.expression) is not none
 			local
 		}
 
@@ -575,7 +578,8 @@ export namespace = {
 			valueType: ValueType
 		): LocalId mutates self.locals, self.scopes, self.facts => {
 			let local = self.temporary(span, valueType)
-			self.local(local).name = name
+			use state = self.local(local)
+			state.name = name
 			self.innermost().locals.pop()
 			local
 		}
@@ -748,7 +752,8 @@ export namespace = {
 			self
 			local: LocalId
 		) mutates self.locals, self.capturedFunctions => {
-			self.local(local).directFunction = false
+			use state = self.local(local)
+			state.directFunction = false
 			self.storeCaptures(local)
 		}
 
@@ -802,7 +807,8 @@ export namespace = {
 		}
 
 		function markRead = (self, local: LocalId) mutates self.locals => {
-			self.local(local).isRead = true
+			use state = self.local(local)
+			state.isRead = true
 		}
 
 		-- The locals never read, that their name does not mark as unused on purpose.

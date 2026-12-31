@@ -81,7 +81,7 @@ export namespace = {
 				if not (0 <= position.value < BigInt(items.positions.length)) {
 					return none
 				}
-				items.positions.get(Integer(position.value) catch _ => return none) ?? none
+				items.positions.get(Integer(position.value)) ?? none
 			}
 			else => none
 		}

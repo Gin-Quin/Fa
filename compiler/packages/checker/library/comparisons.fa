@@ -45,7 +45,7 @@ export namespace = {
 				or functionValues.lacksEquality(checker, second)) {
 			return false
 		}
-		let numbers = (first: ValueType, second: ValueType) =>
+		function numbers = (first: ValueType, second: ValueType): Boolean =>
 			first is ValueType.Integer and second is ValueType.Integer
 				or first is ValueType.Enumeration and second is ValueType.Enumeration
 		checker.state.types.acceptsWith(first, second, numbers)
@@ -497,10 +497,11 @@ function comparedOperands = (
 				}
 			}
 		}
-		let other = if previous is none {
+		let first = previous
+		let other = if first is none {
 			Wants.Value
 		} else {
-			Wants.Type { valueType = previous.valueType() }
+			Wants.Type { valueType = first.valueType() }
 		}
 		let wants = fields.keySetWants(checker, operand, other, Wants.NumericOperand {
 			base = none

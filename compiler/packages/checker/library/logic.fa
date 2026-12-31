@@ -252,13 +252,13 @@ export namespace = {
 		checker: Checker
 		body: Body
 		node: NodeId
-		context: ConditionOf
+		written: ConditionOf
 	): Tested mutates checker.state, body => {
 		let read = checker.state.compileTime.read
 		let condition = boolean(checker, body, node)
 		-- The same code can have another constant.
 		let isSame = checker.state.compileTime.read == read
-		let context = if isSame { context } else { ConditionOf.whenBranch }
+		let context = if isSame { written } else { ConditionOf.whenBranch }
 		outcomes(checker, body, condition, context)
 	}
 
@@ -303,8 +303,8 @@ function opposite = (checker: Checker, value: Value): ExpressionKind? => {
 	if kind is not ExpressionKind.Comparison or kind.rest.length != 1 {
 		return none
 	}
-	let { operator, right } = kind.rest[0]
-	let operator = comparisons.oppositeEquality(operator) ?? return none
+	let { operator as written, right } = kind.rest[0]
+	let operator = comparisons.oppositeEquality(written) ?? return none
 	ExpressionKind.Comparison { first = kind.first, rest = [{ operator, right }] }
 }
 

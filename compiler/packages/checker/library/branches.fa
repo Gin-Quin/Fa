@@ -39,9 +39,9 @@ export namespace = {
 		span: SourceSpan
 		wants: Wants
 	): Value? mutates checker.state, body => {
-		let block = statements.block(checker, body, block, wants) ?? return none
+		let checked = statements.block(checker, body, block, wants) ?? return none
 		let wantsValue = wants is not Wants.Discard | Wants.Any
-		if wantsValue and block.effects.completes and block.valueType is ValueType.Void {
+		if wantsValue and checked.effects.completes and checked.valueType is ValueType.Void {
 			checker.error(
 				codes.doWithoutValue
 				"This `do` block gives no value: end it with the expression that gives it"
@@ -49,7 +49,7 @@ export namespace = {
 			)
 			return none
 		}
-		intoScope(checker, block, span)
+		intoScope(checker, checked, span)
 	}
 
 	function empty = (checker: Checker): BlockValue mutates checker.state.code => BlockValue {
@@ -134,10 +134,17 @@ export namespace = {
 			checker.span(node)
 			links.length - 1
 			(checker) =>
-				ifChain(checker, body, links, end, wants, (checker, body, condition) => {
-					let tested = logic.condition(checker, body, condition, ConditionOf.ifBranch)
-					BranchTest { tested }
-				})
+				ifChain(
+					checker
+					body
+					links
+					end
+					wants
+					(checker, body, condition): BranchTest => {
+						let tested = logic.condition(checker, body, condition, ConditionOf.ifBranch)
+						BranchTest { tested }
+					}
+				)
 		)
 	}
 
@@ -147,10 +154,10 @@ export namespace = {
 		body: Body
 		links: Array<Link<Test>>
 		end: ChainEnd
-		wants: Wants
+		given: Wants
 		test: (checker: Checker, body: Body, test: Test) => BranchTest? mutates checker.state, body
 	): Value? mutates checker.state, body => {
-		let wants = wants.branch()
+		let wants = given.branch()
 		let needsElse = wants.value() is Wants.Value | Wants.Type
 		let dropsValues = end is ChainEnd.Open and not needsElse and wants is not Wants.Item
 		let branchWants = if dropsValues { Wants.Discard } else { wants }
@@ -282,7 +289,7 @@ function buildIf = <Test>(
 	} else if end is ChainEnd.Exhaustive {
 		elseNode = at(links, links.length - 1).body
 		let last = branches.pop() ?? return none
-		let { condition, block } = last ?? return none
+		let { condition, block } = last
 		mutable final = block
 		-- A bound in an alternative can have effects even when the test always holds.
 		if condition.effects.hasEffect {

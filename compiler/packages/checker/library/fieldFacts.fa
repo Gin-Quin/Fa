@@ -10,7 +10,7 @@ use {
 	ValueType
 	fieldNamed
 } = root.checked.core
-use { Checker } = root.check.core
+use { Checker } = root.check
 use expressions = root.expressions
 use { Facts, Side } = root.facts
 use { Interval } = root.intervals
@@ -82,31 +82,41 @@ export namespace = {
 	-- emitted for it. A join can forget a slot observed on only one arm.
 	function observe = (
 		body: Body
-		root: LocalId
+		owner: LocalId
 		fields: Array<String>
 		declared: ValueType
 		span: SourceSpan
 	): LocalId? mutates body => {
 		let range = Interval.tracked(declared) ?? return none
 		mutable existing: Integer? = none
-		for known, position in body.observations {
-			if known.root == root and known.declared == declared and known.fields == fields {
+		for observation, position in body.observations {
+			if observation.root == owner
+				and observation.declared == declared
+				and observation.fields == fields {
 				existing = position
 				break
 			}
 		}
-		let slot = if existing is none {
+		let known = existing
+		let slot = if known is none {
 			body.temporary(span, declared)
 		} else {
-			at(body.observations, existing).slot
+			at(body.observations, known).slot
 		}
 		if body.facts.read(slot) is none {
 			let initial = body.facts.newValue(range)
 			body.facts.declare(slot, range, initial, declared is ValueType.Union)
-			if existing is none {
-				body.observations.push({ root, fields = copy fields, declared, slot, initial })
+			if known is none {
+				body.observations.push({
+					root = owner
+					fields = copy fields
+					declared
+					slot
+					initial
+				})
 			} else {
-				at(body.observations, existing).initial = initial
+				use observation = at(body.observations, known)
+				observation.initial = initial
 			}
 		}
 		slot
@@ -147,7 +157,7 @@ export namespace = {
 		local: LocalId
 		fields: Array<String>
 	): ObservedPath => {
-		let { root, paths } = iteration.expandPaths(body, checker.state.types, local, [])
+		let { root as owner, paths } = iteration.expandPaths(body, checker.state.types, local, [])
 		if paths.length != 1 {
 			-- A choice of fields is stable under its own name only.
 			return ObservedPath { root = local, fields = copy fields }
@@ -159,21 +169,21 @@ export namespace = {
 		for field in fields {
 			prefix.push(field)
 		}
-		ObservedPath { root, fields = prefix }
+		ObservedPath { root = owner, fields = prefix }
 	}
 
 	-- Initial fields of a mutable record must take part in joins and writes.
 	function storeFields = (
 		checker: Checker
 		body: Body
-		root: LocalId
+		owner: LocalId
 		names: Array<String>
 		value: ExpressionId
 	) mutates body, names => {
 		use expression = checker.state.code.expression(value)
 		use object = expression.kind
-		let owner = expression.valueType
-		if owner is not ValueType.Object or object is not ExpressionKind.Object {
+		let record = expression.valueType
+		if record is not ValueType.Object or object is not ExpressionKind.Object {
 			return
 		}
 		if object.parts.some((part) => part is ObjectPart.Spread) {
@@ -181,13 +191,13 @@ export namespace = {
 		}
 		for part in object.parts {
 			if part is ObjectPart.Value {
-				use field = at(checker.state.types.fields(owner.id), part.field)
+				use field = at(checker.state.types.fields(record.id), part.field)
 				names.push(field.name)
-				storeFields(checker, body, root, names, part.value)
+				storeFields(checker, body, owner, names, part.value)
 				let range = literalRange(checker, part.value)
 				if field.valueType is not ValueType.Union and range is not none {
 					let span = checker.state.code.expression(part.value).span
-					let slot = observe(body, root, names, field.valueType, span)
+					let slot = observe(body, owner, names, field.valueType, span)
 					if slot is not none {
 						body.facts.assign(slot, Side.within(range))
 					}
@@ -296,16 +306,16 @@ export namespace = {
 		change: FieldChange
 		span: SourceSpan
 	) mutates body => {
-		let { root, paths } = iteration.expandPaths(body, checker.state.types, local, path)
+		let { root as owner, paths } = iteration.expandPaths(body, checker.state.types, local, path)
 		-- After `reuse` on a branch the write can affect any one of
 		-- the possible destinations. None is known to hold the new value.
 		let isCertain = paths.length == 1
 		for changed in paths {
 			let isNamed = fieldNames(checker, changed) is not none
 			let changedPlace = ChangedPlace {
-				owner = root
+				owner
 				changed = copy changed
-				root = if isNamed { root } else { local }
+				root = if isNamed { owner } else { local }
 				path = if isNamed { copy changed } else { copy path }
 			}
 			changePath(checker, body, changedPlace, change, isCertain, span)
@@ -403,15 +413,15 @@ function isAffected = (
 	change: FieldChange
 ): Boolean => {
 	let keeps = change is FieldChange.Payload and field.declared is ValueType.Union
-	let isBelow = (prefix: Array<String>) =>
+	function isBelow = (prefix: Array<String>): Boolean =>
 		startsWith(field.fields, prefix) and not (keeps and field.fields.length == prefix.length)
 	if field.root == place.root {
 		return names is not none and isBelow(names)
 	}
 	-- An indexed write can replace a loop item or a possible
 	-- target of a reference selected in a branch.
-	let { root, paths } = iteration.expandPaths(body, checker.state.types, field.root, [])
-	if root != place.owner {
+	let { root as owner, paths } = iteration.expandPaths(body, checker.state.types, field.root, [])
+	if owner != place.owner {
 		return false
 	}
 	paths.some((item) => {

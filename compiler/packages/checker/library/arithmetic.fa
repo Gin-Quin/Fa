@@ -1,7 +1,7 @@
 -- Arithmetic: negation and the binary operators, the type each result is checked against,
 -- the overflow verdict, and the operands that division and power must not get.
 use bigIntegers = root.bigIntegers
-use { Checker } = root.check.core
+use { Checker } = root.check
 use {
 	ArithmeticOperator
 	Code
@@ -54,7 +54,7 @@ export namespace = {
 	-- The computation type of an intermediate result. A wide destination
 	-- contributes its width even when every operand is a literal.
 	function intermediate = (operands: Array<IntegerBase>, hint: IntegerBase?): IntegerBase => {
-		let has = (base: IntegerBase) => operands.includes(base) or hint == base
+		function has = (base: IntegerBase): Boolean => operands.includes(base) or hint == base
 		if has(IntegerBase.uInt128) {
 			IntegerBase.uInt128
 		} else if has(IntegerBase.int128) or has(IntegerBase.uInt64) {
@@ -319,11 +319,11 @@ export namespace = {
 		body: Body
 		destination: IntegerType
 		operation: FloatFunction
-		input: Value
+		value: Value
 		name: String
 		span: SourceSpan
 	): Value? mutates checker.state, body => {
-		mutable input = copy input
+		mutable input = copy value
 		if not expressions.present(checker, input, name)
 			or not expressions.adapted(checker, input, ValueType.Float) {
 			return none
@@ -346,7 +346,7 @@ export namespace = {
 			body
 			input
 			span
-			(checker, body, local) =>
+			(checker, body, local): Value? =>
 				checkedRounding(checker, body, destination, operation, local, name, span)
 		)
 			?? return none
@@ -402,7 +402,7 @@ export namespace = {
 				body
 				value
 				span
-				(checker, body, local) =>
+				(checker, body, local): Value? =>
 					checkedConversion(checker, body, destination, source, local, name, span)
 			)
 				?? return none
@@ -457,7 +457,7 @@ export namespace = {
 			ValueType.BigInt
 		}
 		let name = expressions.typeName(checker, target)
-		let converted = (value: Value, number: ValueType?): String => {
+		function converted = (value: Value, number: ValueType?): String => {
 			let written = source(checker, value.span())
 			let isPercentage = number is not none and number is ValueType.Percentage
 			if number == target or symbol == "*" and isPercentage {
@@ -518,7 +518,7 @@ export namespace = {
 		mutable origin: Origin? = none
 		mutable interval: Interval? = none
 		mutable policy = Overflow.impossible
-		mutable result = leftType
+		mutable result: ValueType = leftType
 		if leftType is ValueType.Integer
 			and rightType is ValueType.Integer
 			and operator != ArithmeticOperator.divide {

@@ -1,6 +1,6 @@
 -- String lengths and indices count UTF-16 code units.
 use functionArguments = root.functions.arguments
-use { Checker } = root.check.core
+use { Checker } = root.check
 use {
 	ArrayId
 	ExpressionId
@@ -82,14 +82,14 @@ export namespace = {
 	function transformString = (
 		checker: Checker
 		body: Body
-		receiver: Value
+		written: Value
 		operation: StringOperation
 		name: String
 		arguments: Array<NodeId>
 		span: SourceSpan
 	): Value? mutates checker.state, body => {
 		let parameters = stringParameters(checker, operation, arguments.length == 1)
-		mutable receiver = copy receiver
+		mutable receiver = copy written
 		let array = receiver.valueType()
 		if operation == StringOperation.join and array is ValueType.Array {
 			let valueType = checker.state.types.arrayWithStorage(ValueType.String, array.storage)

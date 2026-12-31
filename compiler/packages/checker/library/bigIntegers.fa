@@ -1,6 +1,6 @@
 -- Big integers keep their exact literal. The fact engine needs only ordinary
 -- bounds, comparisons with zero and whether a narrowing conversion can fit.
-use { Checker } = root.check.core
+use { Checker } = root.check
 use { ArithmeticOperator, ExpressionKind, ValueType } = root.checked.core
 use codes = root.codes
 use expressions = root.expressions

@@ -17,8 +17,8 @@ use {
 	ValueType
 } = root.checked.core
 use indices = root.access.indices
-use { Checker } = root.check.core
-use check = root.check.core
+use { Checker } = root.check
+use check = root.check
 use expressions = root.expressions
 use { Side } = root.facts
 use { Interval } = root.intervals
@@ -135,13 +135,13 @@ export namespace = {
 		if writes is none or writes.length <= mark {
 			return false
 		}
-		let { root, paths } = expandPaths(body, types, local, path)
+		let { root as owner, paths } = expandPaths(body, types, local, path)
 		for write, position in writes {
 			-- `reuse` moves the binding without writing through it.
 			if position >= mark
-				and (write.local == local and local != root
-					or write.local == root
-						and paths.some((path) => write.invalidates(path, receiver))) {
+				and (write.local == local and local != owner
+					or write.local == owner
+						and paths.some((path) => isInvalidating(write, path, receiver))) {
 				return true
 			}
 		}
@@ -163,9 +163,9 @@ export namespace = {
 	function keeps = (body: Body, local: LocalId): Boolean => {
 		use state = body.local(local)
 		use references = body.facts.references
-		let root = state.itemOf ?? references.root(local)
-		if root is not none {
-			return not references.movable(local) and keeps(body, root)
+		let owner = state.itemOf ?? references.root(local)
+		if owner is not none {
+			return not references.movable(local) and keeps(body, owner)
 		}
 		not state.kind.isMutable() and state.kind is not LocalKind.Derived
 			or body.access.isReadOnly(local)
@@ -363,14 +363,42 @@ function stepsOverlap = (left: PathStep, right: PathStep): Boolean => {
 	right is PathStep.Within
 }
 
+-- Whether a write can change what `path` selects. A receiver is lost by every write that reaches it.
+function isInvalidating = (
+	write: LoggedWrite
+	path: Array<PathStep>
+	receiver: Boolean
+): Boolean => {
+	if not reaches(write.path, path) {
+		return false
+	}
+	receiver or when write.change is {
+		Change.RetainItems | Change.Capacity | Change.Cancel => false
+		Change.Assign | Change.Element => true
+		-- A new entry goes last. A removal can move the others.
+		Change.Table as { key, removed } => {
+			let step = path.get(write.path.length)
+			if not removed and step is PathStep.Index {
+				indices.sameEntry(key, step.index)
+			} else {
+				isDeeper(write.path, path)
+			}
+		}
+		else => isDeeper(write.path, path)
+	}
+}
+
+function isDeeper = (written: Array<PathStep>, path: Array<PathStep>): Boolean =>
+	written.length < path.length or unclear(written, path) is not none
+
 function samePlace = (
 	code: Code
 	value: ExpressionId
-	root: LocalId
+	owner: LocalId
 	path: Array<PathStep>
 ): Boolean => {
 	let named = place(code, value)
-	if named is none or named.root != root or named.path.length != path.length {
+	if named is none or named.root != owner or named.path.length != path.length {
 		return false
 	}
 	named.path.every((step, position) => {

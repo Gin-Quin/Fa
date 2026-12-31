@@ -249,42 +249,60 @@ function checkPackage = (
 		throw failure.Refused { message = error.message }
 	}
 	let all = [copy package, ...others]
-	mutable hasFailed = false
+	function read = (current: Package): CheckedTarget throws failure.Refused | failure.Internal =>
+		try checkTarget(current, file)
+	let checked = @if std.build.target is "native" {
+		try std.parallel.map(all, read)
+	} @else {
+		try all.map(read)
+	}
 	mutable said: Map<String, Array<String>> = []
-	for current in all {
-		let target = targetName(current.configuration.target)
-		let scripts = packages.forScripts(current) catch error => {
-			throw failure.Refused { message = error.message }
-		}
-		let entries = if file is none {
-			current.checkEntries() catch error => throw failure.Refused { message = error.message }
-		} else {
-			[file]
-		}
-		for path in entries {
-			let isScript = path.startsWith("scripts/") or isTestFile(path)
-			let runner = if isScript and scripts is not none { copy scripts } else { copy current }
-			mutable member = try projectOf(runner, path)
-			let checks = runner.configuration.overflowChecks ?? true
-			let compiled = project.compile(
-				member
-				runner.configuration.target
-				checks
-			) catch error => {
-				throw failure.Internal { message = internal(error) }
-			}
-			if compiled.hasErrors() { hasFailed = true }
-			for text in compiled.texts() {
-				use targets = said.getOrInsert(text, [])
-				if not targets.includes(target) { targets.push(target) }
-			}
+	for { target, texts } in checked {
+		for text in texts {
+			use targets = said.getOrInsert(text, [])
+			if not targets.includes(target) { targets.push(target) }
 		}
 	}
 	for (text, targets) in said {
 		written.onErrors(text)
 		if targets.length < all.length { console.error("  only for {targets.join(" and ")}") }
 	}
-	hasFailed
+	checked.some((target) => target.hasFailed)
+}
+
+-- What the compiler says of a package for one of its targets.
+type CheckedTarget = {
+	target: String
+	texts: Array<String>
+	hasFailed: Boolean
+}
+
+function checkTarget = (
+	package: Package
+	file: String?
+): CheckedTarget throws failure.Refused | failure.Internal => {
+	let scripts = packages.forScripts(package) catch error => {
+		throw failure.Refused { message = error.message }
+	}
+	let entries = if file is none {
+		package.checkEntries() catch error => throw failure.Refused { message = error.message }
+	} else {
+		[file]
+	}
+	mutable texts: Array<String> = []
+	mutable hasFailed = false
+	for path in entries {
+		let isScript = path.startsWith("scripts/") or isTestFile(path)
+		let runner = if isScript and scripts is not none { copy scripts } else { copy package }
+		mutable member = try projectOf(runner, path)
+		let checks = runner.configuration.overflowChecks ?? true
+		let compiled = project.compile(member, runner.configuration.target, checks) catch error => {
+			throw failure.Internal { message = internal(error) }
+		}
+		if compiled.hasErrors() { hasFailed = true }
+		for text in compiled.texts() { texts.push(text) }
+	}
+	{ target = targetName(package.configuration.target), texts, hasFailed }
 }
 
 -- The entry of a JavaScript build and a page have one name. An executable has that of its package.

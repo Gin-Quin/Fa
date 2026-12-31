@@ -12,7 +12,7 @@ export function = (path: String): Array<String> => {
 		let severity = diagnostic.severity
 		let code = diagnostic.code ?? "syntax"
 		let announced = missing.indexOf({ line, severity, code })
-		if announced is not none and announced < missing.length {
+		if announced is not none and 0 <= announced < missing.length {
 			missing.delete(announced)
 			continue
 		}

@@ -1,0 +1,557 @@
+-- Comparisons: chains of comparisons, and the conditions that they give the facts.
+use access = root.access.inputs
+use arithmetic = root.arithmetic
+use { Checker } = root.check
+use { ComparisonOperator, ExpressionId, ExpressionKind, UnionId, ValueType } = root.checked.core
+use codes = root.codes
+use enumerations = root.enumerations
+use expressions = root.expressions
+use { Condition, Side } = root.facts
+use fields = root.fields
+use functionValues = root.functions.values
+use integerUnions = root.integerUnions
+use { Interval } = root.intervals
+use iteration = root.iteration
+use logic = root.logic
+use membership = root.membership
+use recordStores = root.recordStores
+use references = root.references.core
+use { Body, Ways } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use { Effects, Value, Wants } = root.values
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { comparable, compared, oppositeEquality } = comparisons
+
+export namespace = {
+	-- `!=` for `==` and the reverse. An ordering has no opposite: with a float NaN, `a < b`
+	-- and `a >= b` are both false.
+	function oppositeEquality = (
+		operator: ComparisonOperator
+	): ComparisonOperator? => when operator is {
+		ComparisonOperator.equal => ComparisonOperator.notEqual
+		ComparisonOperator.notEqual => ComparisonOperator.equal
+		else => none
+	}
+
+	-- One type must accept the other. Integers of any ranges and
+	-- members of the same enumeration also compare.
+	function comparable = (checker: Checker, first: ValueType, second: ValueType): Boolean => {
+		if first is not ValueType.None
+			and second is not ValueType.None
+			and (functionValues.lacksEquality(checker, first)
+				or functionValues.lacksEquality(checker, second)) {
+			return false
+		}
+		let numbers = (first: ValueType, second: ValueType) =>
+			first is ValueType.Integer and second is ValueType.Integer
+				or first is ValueType.Enumeration and second is ValueType.Enumeration
+		checker.state.types.acceptsWith(first, second, numbers)
+			or checker.state.types.acceptsWith(second, first, numbers)
+	}
+
+	-- A chain of comparisons; `a == b` is a chain of one.
+	function comparison = (
+		checker: Checker
+		body: Body
+		operands: Array<NodeId>
+		operators: Array<ComparisonOperator>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let levels = if operands.length > 2 { operands.length - 2 } else { 0 }
+		checker.nested(
+			span
+			levels
+			(checker) => comparisonChain(checker, body, operands, operators, span)
+		)
+	}
+
+	-- The chain of comparisons of checked operands.
+	function compared = (
+		checker: Checker
+		operands: Array<Value>
+		operators: Array<ComparisonOperator>
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		-- a literal adapts to the other operands: an integer literal in a chain of floats,
+		-- optional or not, is a float, and a string literal beside literal types is one
+		mutable values = copy operands
+		let written = operands.map((value) => value.expression)
+		if not arithmetic.checkOperands(checker, written, Wants.Operand) {
+			return none
+		}
+		for value in values {
+			for other in operands {
+				if not expressions.adapted(checker, value, other.valueType()) {
+					return none
+				}
+			}
+		}
+		if operators.some(isOrdering) and not checkOrder(checker, values, operators, span) {
+			return none
+		}
+		if not checkComparable(checker, values, operators, span) {
+			return none
+		}
+		mutable effects = Effects.nothing()
+		mutable meaning: Condition? = none
+		mutable rest: Array<{ operator: ComparisonOperator, right: ExpressionId }> = []
+		for value, position in values {
+			effects = effects.followedBy(value.effects)
+			if position == 0 {
+				continue
+			}
+			let operator = at(operators, position - 1)
+			rest.push({ operator, right = value.expression })
+			let condition = comparisonCondition(checker, at(values, position - 1), operator, value)
+			if condition is not none {
+				meaning = if meaning is none {
+					condition
+				} else {
+					Condition.And { left = meaning, right = condition }
+				}
+			}
+		}
+		let kind = ExpressionKind.Comparison { first = at(values, 0).expression, rest }
+		mutable value = Value.new(checker.state.code, kind, ValueType.Boolean, span, none, effects)
+		value.meaning = meaning
+		value
+	}
+}
+
+function symbol = (operator: ComparisonOperator): String => when operator is {
+	ComparisonOperator.equal => "=="
+	ComparisonOperator.notEqual => "!="
+	ComparisonOperator.less => "<"
+	ComparisonOperator.lessOrEqual => "<="
+	ComparisonOperator.greater => ">"
+	ComparisonOperator.greaterOrEqual => ">="
+}
+
+function isOrdering = (operator: ComparisonOperator): Boolean =>
+	operator != ComparisonOperator.equal and operator != ComparisonOperator.notEqual
+
+-- Comparisons constrain values of integers and Booleans, and positions in unions.
+function comparisonCondition = (
+	checker: Checker
+	left: Value
+	operator: ComparisonOperator
+	right: Value
+): Condition? => when operator is {
+	ComparisonOperator.less => orderCondition(left, right, -1)
+	ComparisonOperator.lessOrEqual => orderCondition(left, right, 0)
+	ComparisonOperator.greater => orderCondition(right, left, -1)
+	ComparisonOperator.greaterOrEqual => orderCondition(right, left, 0)
+	ComparisonOperator.equal => equalityCondition(checker, left, right)
+	ComparisonOperator.notEqual => {
+		let equal = equalityCondition(checker, left, right)
+		if equal is none { none } else { Condition.Not { condition = equal } }
+	}
+}
+
+function orderCondition = (first: Value, second: Value, maximum: BigInt): Condition? => {
+	let left = first.valueType()
+	let right = second.valueType()
+	if left is ValueType.Integer and right is ValueType.Integer
+		or left is ValueType.BigInt and right is ValueType.BigInt {
+		Condition.atMost(first.side(), second.side(), maximum)
+	} else {
+		none
+	}
+}
+
+-- Equal values have the same alternative. Its position alone decides equality
+-- only when the alternative has a single value.
+function equalityCondition = (checker: Checker, left: Value, right: Value): Condition? => {
+	let leftType = left.valueType()
+	let rightType = right.valueType()
+	if leftType is ValueType.Union {
+		return if rightType is ValueType.Union {
+			none
+		} else {
+			unionEquality(checker, left, leftType, right)
+		}
+	}
+	if rightType is ValueType.Union {
+		return unionEquality(checker, right, rightType, left)
+	}
+	-- Equal lengths do not imply equal items.
+	if leftType is ValueType.Table and rightType is ValueType.Table
+		or leftType is ValueType.Array and rightType is ValueType.Array
+		or leftType is ValueType.String and rightType is ValueType.String
+		or Interval.ofType(leftType) is none
+		or Interval.ofType(rightType) is none {
+		return none
+	}
+	knownBoolean(left, right)
+		?? knownBoolean(right, left)
+		?? Condition.equal(left.side(), right.side())
+}
+
+-- A value of a union compared with one of its alternatives.
+function unionEquality = (
+	checker: Checker
+	value: Value
+	union: UnionId
+	member: Value
+): Condition? => {
+	let other = member.valueType()
+	if other is ValueType.Integer
+		and integerUnions.integerHull(checker.state.types, value.valueType()) is not none {
+		let equal = Condition.equal(integerUnions.numericSide(checker, value), member.side())
+		if member.constant() is not none {
+			return integerUnions.inIntegerRange(checker, value, member.side().interval, equal, none)
+		}
+		return Condition.And {
+			left = integerUnions.integerKind(checker, value, none)
+			right = equal
+		}
+	}
+	-- a `String` beside a union of literals is in no alternative of its own
+	let alternative = checker.state.types.alternativeFor(ValueType.Union(union), other)
+		?? return none
+	let position = value.holds(checker, union, alternative)
+	if checker.state.types.hasOneValue(alternative) {
+		return position
+	}
+	let payload = value.integerPayload
+	let test = if alternative is ValueType.Enumeration and payload is not none {
+		Condition.equal(payload, member.side())
+	} else {
+		Condition.holds(Side.within({ minimum = 0, maximum = 1 }))
+	}
+	Condition.And { left = position, right = test }
+}
+
+-- `known == other` for two Booleans when `known` is a constant, `true` or `false`: what
+-- `other` says, or its negation. The sides alone would lose what a test says.
+function knownBoolean = (known: Value, other: Value): Condition? => {
+	if other.valueType() is not ValueType.Boolean {
+		return none
+	}
+	let constant = known.constant() ?? return none
+	if constant == 0 { Condition.Not { condition = other.condition() } } else { other.condition() }
+}
+
+function comparisonChain = (
+	checker: Checker
+	body: Body
+	operands: Array<NodeId>
+	operators: Array<ComparisonOperator>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	mutable values = comparedOperands(checker, body, operands, operators) ?? return none
+	if values.length > 0 and not values[values.length - 1].effects.completes {
+		return stoppedChain(checker, values, operators, span)
+	}
+	-- Record alternatives and arrays of records compare in the same
+	-- representation, just as on a store into the wider operand.
+	if operators.every((operator) => not isOrdering(operator)) {
+		let target = commonTarget(checker, values)
+		if target is not none {
+			for value in values {
+				if not storeOperand(checker, body, value, target) {
+					return none
+				}
+			}
+			for value in values {
+				access.checkBorrowedInput(checker, body, value)
+			}
+		}
+	}
+	let isNegated = operators.length == 1 and operators[0] == ComparisonOperator.notEqual
+	let literal = if isNegated
+		or operators.length == 1 and operators[0] == ComparisonOperator.equal {
+		literalCondition(checker, body, values)
+	} else {
+		none
+	}
+	mutable result = compared(checker, values, operators, span) ?? return none
+	if literal is not none {
+		result.meaning = if isNegated { Condition.Not { condition = literal } } else { literal }
+	}
+	result
+}
+
+-- The last operand never completes: the chain runs the comparisons before it, then this operand.
+function stoppedChain = (
+	checker: Checker
+	values: Array<Value>
+	operators: Array<ComparisonOperator>
+	span: SourceSpan
+): Value? mutates checker.state => {
+	let last = values.length - 1
+	mutable stop = copy at(values, last)
+	if last > 1 {
+		let tested = values.filter((_value, position) => position < last)
+		let between = operators.filter((_operator, position) => position < last - 1)
+		let test = compared(checker, tested, between, span) ?? return none
+		return logic.leavingTest(checker, test, stop, true, span)
+	}
+	if last == 1 {
+		stop.after(checker.state.code, at(values, 0))
+	}
+	stop.at(checker.state.code, span)
+	stop
+}
+
+-- The type of the first operand that accepts those of all the others.
+function commonTarget = (checker: Checker, values: Array<Value>): ValueType? => {
+	for candidate in values {
+		let target = candidate.valueType()
+		if values.every((value) => checker.state.types.accepts(target, value.valueType())) {
+			return target
+		}
+	}
+	none
+}
+
+function storeOperand = (
+	checker: Checker
+	body: Body
+	value: Value
+	target: ValueType
+): Boolean mutates checker.state, body, value => {
+	if not recordStores.recordStore(checker, body, value, target) {
+		return false
+	}
+	-- The list `[]` becomes the pool that it is compared with.
+	if value.kind(checker.state.code) is ExpressionKind.Array
+		and checker.state.types.holdsData([target], (valueType) => valueType.isPool()) {
+		value.retype(checker.state.code, target)
+	}
+	true
+}
+
+-- What an equality with a literal says of the other operand.
+function literalCondition = (
+	checker: Checker
+	body: Body
+	values: Array<Value>
+): Condition? mutates checker.state, body => {
+	if values.length != 2 {
+		return none
+	}
+	equalLiteral(checker, body, at(values, 0), at(values, 1))
+		?? equalLiteral(checker, body, at(values, 1), at(values, 0))
+}
+
+function equalLiteral = (
+	checker: Checker
+	body: Body
+	value: Value
+	other: Value
+): Condition? mutates checker.state, body => {
+	let kind = other.kind(checker.state.code)
+	let literal = if kind is ExpressionKind.String {
+		checker.state.types.addLiteral(kind.value)
+	} else if kind is ExpressionKind.Boolean and value.valueType() is ValueType.Union {
+		ValueType.BooleanLiteral { value = kind.value }
+	} else if other.valueType() is ValueType.Float {
+		let number = other.knownFloat(checker.state.code, body) ?? return none
+		membership.floatLiteral(number)
+	} else {
+		return none
+	}
+	membership.literalTest(checker, body, value, [literal])
+}
+
+-- Whether an ordering compares these values, in one direction, after the check of each operand.
+function checkOrder = (
+	checker: Checker
+	values: Array<Value>
+	operators: Array<ComparisonOperator>
+	span: SourceSpan
+): Boolean mutates checker.state, values => {
+	let isAscending = operators.every(
+		(operator) =>
+			operator == ComparisonOperator.less or operator == ComparisonOperator.lessOrEqual
+	)
+	let isDescending = operators.every(
+		(operator) =>
+			operator == ComparisonOperator.greater or operator == ComparisonOperator.greaterOrEqual
+	)
+	if not isAscending and not isDescending {
+		checker.error(
+			codes.mixedChain
+			"A chain of comparisons goes in one direction: use `<` and `<=`, or `>` and `>=`"
+			span
+		)
+		return false
+	}
+	for value in values {
+		if not expressions.present(checker, value, symbol(at(operators, 0))) {
+			return false
+		}
+	}
+	for value in values {
+		let ty = value.valueType()
+		if ty.isNumber() or ty is ValueType.String {
+			continue
+		}
+		let name = expressions.describe(checker, ty)
+		if ty is ValueType.Enumeration {
+			checker.error(
+				codes.unorderedEnumeration
+				"{name} has no order: compare the integers with `Integer(value)`"
+				span
+			)
+		} else {
+			checker.error(
+				codes.notOrdered
+				"{name} has no order: only numbers and strings are compared with `<`"
+				span
+			)
+		}
+		return false
+	}
+	true
+}
+
+function checkComparable = (
+	checker: Checker
+	values: Array<Value>
+	operators: Array<ComparisonOperator>
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	let first = at(values, 0).valueType()
+	for value, position in values {
+		if position == 0 {
+			continue
+		}
+		use previous = at(values, position - 1)
+		-- An optional containing a function can be compared with none.
+		-- Comparing the first operand with itself would reject that test.
+		if comparable(checker, value.valueType(), first)
+			and first is not ValueType.Void
+			and (first is not ValueType.None
+				or comparable(checker, value.valueType(), previous.valueType())) {
+			continue
+		}
+		if isNumberOrNone(checker, first) and isNumberOrNone(checker, value.valueType()) {
+			arithmetic.mixedNumbers(checker, previous, symbol(at(operators, position - 1)), value)
+			return false
+		}
+		let name = expressions.describe(checker, first)
+		let message = if functionValues.lacksEquality(checker, first) {
+			"This compares {name}: a function, a task, a subscription and a shared value have no equality"
+		} else {
+			let other = expressions.describe(checker, value.valueType())
+			"This compares {name} with {other}: compare two values of the same type"
+		}
+		checker.error(codes.incompatibleComparison, message, span)
+		return false
+	}
+	true
+}
+
+function isNumberOrNone = (checker: Checker, valueType: ValueType): Boolean mutates checker.state =>
+	checker.withoutNone(valueType)?.isNumber() ?? false
+
+-- The operands of a chain of comparisons. One after the second runs only when the
+-- comparisons before it are true, so it is checked with their facts, and the facts after the
+-- chain join each way out.
+function comparedOperands = (
+	checker: Checker
+	body: Body
+	operands: Array<NodeId>
+	operators: Array<ComparisonOperator>
+): Array<Value>? mutates checker.state, body => {
+	-- A leading implicit member has no effects. Read its type from the other side.
+	if operands.length == 2 and not isOrdering(at(operators, 0)) {
+		let first = operands[0]
+		let second = operands[1]
+		if syntax.keySet(checker.tree, first) {
+			let { literal, value } = fields.keySetOperands(
+				checker
+				body
+				first
+				second
+				Wants.Operand
+			)
+				?? return none
+			return [literal, value]
+		}
+		if syntax.view(checker.tree, first) is View.ImplicitMember {
+			return memberOperands(checker, body, first, second, true)
+		}
+		if syntax.view(checker.tree, second) is View.ImplicitMember {
+			return memberOperands(checker, body, second, first, false)
+		}
+	}
+	mutable leaving: Ways = {}
+	mutable values: Array<Value?> = []
+	for operand, position in operands {
+		let previous = copy values.get(position - 1) ?? none
+		if position >= 2 {
+			let left = at(values, position - 2)
+			if left is not none and previous is not none {
+				let operator = at(operators, position - 2)
+				let condition = comparisonCondition(checker, left, operator, previous)
+				if condition is none {
+					leaving.add(body.facts)
+				} else {
+					body.split(condition, true, leaving)
+				}
+			}
+		}
+		let other = if previous is none {
+			Wants.Value
+		} else {
+			Wants.Type { valueType = previous.valueType() }
+		}
+		let wants = fields.keySetWants(checker, operand, other, Wants.NumericOperand {
+			base = none
+		})
+		let value = iteration.selecting(body, (body, mark): Value? => {
+			let next = expressions.value(checker, body, operand, wants) ?? return none
+			if previous is not none
+				and not references.checkHeld(
+					checker
+					body
+					previous.expression
+					mark
+					next.span()
+				) {
+				return none
+			}
+			next
+		})
+		let isStopped = value is not none and not value.effects.completes
+		values.push(value)
+		if isStopped {
+			break
+		}
+	}
+	body.rejoinTests(leaving)
+	mutable checked: Array<Value> = []
+	for value in values {
+		checked.push(copy value ?? return none)
+	}
+	checked
+}
+
+-- An implicit member and the operand that supplies its declaration, not a destination.
+function memberOperands = (
+	checker: Checker
+	body: Body
+	member: NodeId
+	other: NodeId
+	isFirst: Boolean
+): Array<Value>? mutates checker.state, body => {
+	let view = syntax.view(checker.tree, member)
+	if view is not View.ImplicitMember {
+		return none
+	}
+	let value = expressions.value(checker, body, other, Wants.Operand) ?? return none
+	if not value.effects.completes {
+		return [value]
+	}
+	let literal = enumerations.implicitMember(checker, view.name, checker.span(member), Wants.Type {
+		valueType = value.valueType()
+	})
+		?? return none
+	if isFirst { [literal, value] } else { [value, literal] }
+}

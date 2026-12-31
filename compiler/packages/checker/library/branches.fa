@@ -1,0 +1,402 @@
+-- Branches: `do` blocks and `if` chains, as statements or as values, and the join of the
+-- values of several ways.
+use { Checker } = root.check
+use { ExpressionId, ExpressionKind, Statement, UnionSource, ValueType } = root.checked.core
+use codes = root.codes
+use { Facts } = root.facts
+use integerUnions = root.integerUnions
+use { Interval } = root.intervals
+use logic = root.logic
+use recordStores = root.recordStores
+use { Body, OffsetRule, Ways } = root.scopes
+use statements = root.statements
+use syntax = root.syntax
+use { View } = root.syntax
+use { BlockValue, ConditionOf, Effects, Value, Wants, Way, known } = root.values
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use {
+	BranchTest
+	ChainEnd
+	Link
+	Tested
+	empty
+	ifChain
+	intoScope
+	intoValue
+	join
+	prepend
+} = branches
+
+export namespace = {
+	-- A `do` block, part of the body around it: its value is the value of its block, which
+	-- gets what the place of the `do` wants.
+	function doBlock = (
+		checker: Checker
+		body: Body
+		block: NodeId
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		let block = statements.block(checker, body, block, wants) ?? return none
+		let wantsValue = wants is not Wants.Discard | Wants.Any
+		if wantsValue and block.effects.completes and block.valueType is ValueType.Void {
+			checker.error(
+				codes.doWithoutValue
+				"This `do` block gives no value: end it with the expression that gives it"
+				span
+			)
+			return none
+		}
+		intoScope(checker, block, span)
+	}
+
+	function empty = (checker: Checker): BlockValue mutates checker.state.code => BlockValue {
+		block = checker.state.code.addBlock({})
+		valueType = ValueType.Void
+	}
+
+	function prepend = (
+		checker: Checker
+		block: BlockValue
+		statement: Statement
+		effects: Effects
+	) mutates checker.state.code, block => {
+		checker.state.code.block(block.block).statements.insert(0, copy statement)
+		block.effects = effects.followedBy(block.effects)
+	}
+
+	-- The value of the block, whose declarations live as long as the statement around it.
+	function intoValue = (
+		checker: Checker
+		block: BlockValue
+		span: SourceSpan
+	): Value mutates checker.state.code =>
+		finish(checker, block, ExpressionKind.Sequence { block = block.block }, span)
+
+	-- The same, where the end of the block ends what it declares.
+	function intoScope = (
+		checker: Checker
+		block: BlockValue
+		span: SourceSpan
+	): Value mutates checker.state.code =>
+		finish(checker, block, ExpressionKind.Do { block = block.block }, span)
+
+	-- What a test says: its value, unless it has an error, and the facts of its outcomes.
+	type Tested = {
+		condition: Value?
+		whenTrue: Facts
+		whenFalse: Facts
+	}
+
+	-- Both outcomes and the optional let in the matching block.
+	type BranchTest = {
+		tested: Tested
+		binding: statements.Binding? = none
+	}
+
+	type ChainEnd = Union {
+		Open
+		Else = { node: NodeId }
+		-- The final test holds on every path that reaches it.
+		Exhaustive
+	}
+
+	-- A link of an `if` chain: its expression, its test and its block.
+	type Link<Test> = {
+		node: NodeId
+		test: Test
+		body: NodeId
+	}
+
+	-- An `if`, as a statement or as a value: `wants` says which. An `else if` chain is
+	-- checked link by link, without recursion, but each link nests one level deeper.
+	function ifExpression = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		mutable links: Array<Link<NodeId>> = []
+		mutable end = ChainEnd.Open
+		mutable current = node
+		loop {
+			let view = syntax.view(checker.tree, current)
+			if view is not View.If {
+				end = ChainEnd.Else { node = current }
+				break
+			}
+			links.push({ node = current, test = view.condition, body = view.thenBody })
+			current = view.elseBody ?? break
+		}
+		checker.nested(
+			checker.span(node)
+			links.length - 1
+			(checker) =>
+				ifChain(checker, body, links, end, wants, (checker, body, condition) => {
+					let tested = logic.condition(checker, body, condition, ConditionOf.ifBranch)
+					BranchTest { tested }
+				})
+		)
+	}
+
+	-- The test supplies the facts of both paths, whether it is a written condition or a pattern.
+	function ifChain = <Test>(
+		checker: Checker
+		body: Body
+		links: Array<Link<Test>>
+		end: ChainEnd
+		wants: Wants
+		test: (checker: Checker, body: Body, test: Test) => BranchTest? mutates checker.state, body
+	): Value? mutates checker.state, body => {
+		let wants = wants.branch()
+		let needsElse = wants.value() is Wants.Value | Wants.Type
+		let dropsValues = end is ChainEnd.Open and not needsElse and wants is not Wants.Item
+		let branchWants = if dropsValues { Wants.Discard } else { wants }
+		mutable ends: Ways = {}
+		mutable branches: Array<Branch?> = []
+		for link in links {
+			let { tested, binding } = test(checker, body, link.test) ?? return none
+			let { condition, whenTrue, whenFalse } = tested
+			if condition is not none and not condition.effects.completes {
+				body.rejoin(ends)
+				let terminal = condition.intoBlock(checker.state.code)
+				let leaves = ChainEnd.Else { node = link.node }
+				return buildIf(checker, body, links, branches, terminal, leaves, wants)
+			}
+			body.facts = whenTrue
+			let branch = statements.branch(checker, body, link.body, branchWants, binding)
+			ends.add(body.facts)
+			body.facts = whenFalse
+			if condition is none or branch is none {
+				branches.push(none)
+			} else {
+				branches.push({ condition, block = branch })
+			}
+		}
+		let elseBranch = when end is {
+			ChainEnd.Else as { node } => statements.block(checker, body, node, branchWants)
+			ChainEnd.Exhaustive => {
+				body.facts.neverReached()
+				none
+			}
+			ChainEnd.Open => none
+		}
+		body.rejoin(ends)
+		if needsElse and end is ChainEnd.Open {
+			if links.length > 0 {
+				checker.error(
+					codes.ifWithoutElse
+					"An `if` used as a value needs an `else`, so that it always has a value"
+					checker.span(links[links.length - 1].node)
+				)
+			}
+			return none
+		}
+		buildIf(checker, body, links, branches, elseBranch, end, wants)
+	}
+
+	-- The type and the interval of the values of two ways, from those that complete: the
+	-- branches of an `if`, or the `break`s of a `loop` one after the other.
+	function join = (
+		checker: Checker
+		first: Way
+		second: Way
+		wants: Wants
+	): Way? mutates checker.state => {
+		let span = SourceSpan { start = first.span.start, end = second.span.end }
+		let isLiteral = first.isLiteral and second.isLiteral
+		let left = first.given
+		let right = second.given
+		if right is none {
+			let interval = if left is none { none } else { first.interval }
+			return Way { given = left, interval, isLiteral, span }
+		}
+		if left is none {
+			return Way { given = right, interval = second.interval, isLiteral, span }
+		}
+		let expected = wants.type()
+		if left is ValueType.Integer
+			and right is ValueType.Integer
+			and expected is not none
+			and integerUnions.multipleIntegers(checker.state.types, expected) {
+			-- Each arm was checked against the disjoint set. Its hull
+			-- alone might include values in one of the gaps.
+			return Way { given = expected, interval = none, isLiteral, span }
+		}
+		if left == right {
+			let interval = if first.interval is none or second.interval is none {
+				none
+			} else {
+				first.interval.hull(second.interval)
+			}
+			return Way { given = left, interval, isLiteral, span }
+		}
+		if left is ValueType.Void {
+			return wayWithoutValue(checker, first.span)
+		}
+		if right is ValueType.Void {
+			return wayWithoutValue(checker, second.span)
+		}
+		let joined = expected ?? inferredUnion(checker, first, second, span) ?? return none
+		let interval = if joined is ValueType.Integer {
+			integerRange(checker, first).hull(integerRange(checker, second))
+		} else {
+			none
+		}
+		Way { given = joined, interval, isLiteral, span }
+	}
+}
+
+-- A test and the block that runs when it holds, both without an error.
+type Branch = { condition: Value, block: BlockValue }
+
+function finish = (
+	checker: Checker
+	block: BlockValue
+	kind: ExpressionKind
+	span: SourceSpan
+): Value mutates checker.state.code => {
+	-- like an `if`, a `do` that drops its value is a statement, whose own code warns
+	let effects = Effects.effect(block.effects.breaks, block.effects.completes)
+	Value.new(checker.state.code, kind, block.valueType, span, block.interval, effects)
+}
+
+-- The `if` of a checked chain, built from its last link: the `if` of each link is the
+-- `else` block of the link before. A test that never completes leaves the links after it.
+function buildIf = <Test>(
+	checker: Checker
+	body: Body
+	links: Array<Link<Test>>
+	branches: Array<Branch?>
+	elseBranch: BlockValue?
+	end: ChainEnd
+	wants: Wants
+): Value? mutates checker.state, body, branches => {
+	mutable elseNode: NodeId? = none
+	mutable otherwise: BlockValue? = none
+	if end is ChainEnd.Else {
+		elseNode = end.node
+		otherwise = copy elseBranch ?? return none
+	} else if end is ChainEnd.Exhaustive {
+		elseNode = at(links, links.length - 1).body
+		let last = branches.pop() ?? return none
+		let { condition, block } = last ?? return none
+		mutable final = block
+		-- A bound in an alternative can have effects even when the test always holds.
+		if condition.effects.hasEffect {
+			let statement = Statement.Expression { value = condition.expression }
+			prepend(checker, final, statement, condition.effects)
+		}
+		otherwise = final
+	}
+	mutable position = branches.length - 1
+	if position < 0 {
+		if otherwise is none or elseNode is none {
+			return none
+		}
+		return intoValue(checker, otherwise, checker.span(elseNode))
+	}
+	mutable value: Value? = none
+	while 0 <= position < branches.length {
+		use link = at(links, position)
+		let { condition, block } = copy branches[position] ?? return none
+		if value is not none {
+			otherwise = value.intoBlock(checker.state.code)
+		}
+		mutable joined = ValueType.Void
+		mutable interval: Interval? = none
+		if otherwise is not none and elseNode is not none {
+			use code = checker.state.code
+			let thenWay = Way.ofBranch(code, block, checker.span(link.body))
+			let elseWay = Way.ofBranch(code, otherwise, checker.span(elseNode))
+			let way = join(checker, thenWay, elseWay, wants) ?? return none
+			joined = way.valueType()
+			interval = way.interval
+		}
+		if not recordStores.joinedBlock(checker, body, block.block, joined) {
+			return none
+		}
+		if otherwise is not none
+			and not recordStores.joinedBlock(checker, body, otherwise.block, joined) {
+			return none
+		}
+		let effects = block.effects.either(otherwise?.effects ?? Effects.nothing())
+		let kind = ExpressionKind.If {
+			condition = condition.expression
+			thenBlock = block.block
+			elseBlock = otherwise?.block
+		}
+		value = Value.new(
+			checker.state.code
+			kind
+			joined
+			checker.span(link.node)
+			interval
+			condition.effects.followedBy(effects)
+		)
+		elseNode = link.node
+		position -= 1
+	}
+	value
+}
+
+function integerRange = (checker: Checker, way: Way): Interval => {
+	let ty = way.valueType()
+	if ty is ValueType.Union {
+		let hull = integerUnions.integerHull(checker.state.types, ty)
+		if hull is not none {
+			return Interval.of(hull)
+		}
+	}
+	known(way.interval, ty)
+}
+
+-- An integer literal adapts to the integer alternative of the other way.
+function inferredUnion = (
+	checker: Checker
+	first: Way
+	second: Way
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	if adapts(checker, first, second) {
+		return adaptedType(checker, first, second)
+	}
+	if adapts(checker, second, first) {
+		return adaptedType(checker, second, first)
+	}
+	checker.union([first.valueType(), second.valueType()], UnionSource.join, span)
+}
+
+function adapts = (checker: Checker, literal: Way, other: Way): Boolean =>
+	literal.isLiteral
+		and literal.valueType() is ValueType.Integer
+		and integerUnions.integerHull(checker.state.types, other.valueType()) is not none
+
+function adaptedType = (
+	checker: Checker
+	literal: Way
+	other: Way
+): ValueType? mutates checker.state => {
+	let interval = known(literal.interval, literal.valueType())
+	let expected = other.valueType()
+	let fits = integerUnions.fits(
+		checker
+		literal.span
+		true
+		interval
+		expected
+		OffsetRule.checked
+	)
+	if fits { expected } else { none }
+}
+
+function wayWithoutValue = (checker: Checker, span: SourceSpan): Way? mutates checker.state => {
+	checker.error(
+		codes.branchWithoutValue
+		"This branch gives no value, but the other one does: end it with a value"
+		span
+	)
+	none
+}

@@ -1,0 +1,1044 @@
+-- Arithmetic: negation and the binary operators, the type each result is checked against,
+-- the overflow verdict, and the operands that division and power must not get.
+use bigIntegers = root.bigIntegers
+use { Checker } = root.check.core
+use {
+	ArithmeticOperator
+	Code
+	ComparisonOperator
+	ExpressionId
+	ExpressionKind
+	FloatFunction
+	IntegerBase
+	IntegerType
+	Kind
+	LocalId
+	Overflow
+	Target
+	TemplatePart
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use errors = root.errors
+use expressions = root.expressions
+use { Condition, Origin, Proof, Side } = root.facts
+use fields = root.fields
+use functions = root.functions.core
+use genericDeclarations = root.generics.declarations
+use integerUnions = root.integerUnions
+use intervals = root.intervals
+use { Interval, Verdict } = root.intervals
+use { Body, OffsetRule } = root.scopes
+use strings = root.strings
+use syntax = root.syntax
+use { Effects, Value, Wants, known } = root.values
+use whenExpressions = root.whenExpressions
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use {
+	binary
+	checkOperands
+	checkedOperand
+	destination
+	intermediate
+	mixedNumbers
+	numericOperand
+	overflow
+	source
+	subject
+} = arithmetic
+
+export namespace = {
+	-- The computation type of an intermediate result. A wide destination
+	-- contributes its width even when every operand is a literal.
+	function intermediate = (operands: Array<IntegerBase>, hint: IntegerBase?): IntegerBase => {
+		let has = (base: IntegerBase) => operands.includes(base) or hint == base
+		if has(IntegerBase.uInt128) {
+			IntegerBase.uInt128
+		} else if has(IntegerBase.int128) or has(IntegerBase.uInt64) {
+			IntegerBase.int128
+		} else if has(IntegerBase.int64) {
+			IntegerBase.int64
+		} else {
+			IntegerBase.integer
+		}
+	}
+
+	-- `a + b + c`, folded from the left: each operator after the first nests one level deeper.
+	-- Only the last operation gives the result that `wants` checks; the others are intermediate.
+	function arithmetic = (
+		checker: Checker
+		body: Body
+		operator: ArithmeticOperator
+		operands: Array<NodeId>
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body =>
+		checker.nested(span, operands.length - 2, (checker) => {
+			mutable value = arithmeticChain(checker, body, operator, operands, wants) ?? return none
+			value.at(checker.state.code, span)
+			value
+		})
+
+	-- Both the suffix and the constructor divide the operand by 100.
+	function percentage = (
+		checker: Checker
+		value: Value
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		if value.valueType() is not ValueType.Integer and not value.valueType().isFloat() {
+			let source = expressions.describe(checker, value.valueType())
+			checker.error(
+				codes.typeMismatch
+				"Cannot convert {source} to `Percentage`: expected an integer or a float"
+				value.span()
+			)
+			return none
+		}
+		use written = value.kind(checker.state.code)
+		let number = if written is ExpressionKind.Integer {
+			Float(written.value)
+		} else {
+			value.literalFloat(checker.state.code)
+		}
+		let kind = if number is none {
+			ExpressionKind.ToPercentage { operand = value.expression }
+		} else {
+			ExpressionKind.Float { value = number / 100.0 }
+		}
+		Value.new(checker.state.code, kind, ValueType.Percentage, span, none, value.effects)
+	}
+
+	function negate = (
+		checker: Checker
+		body: Body
+		operand: NodeId
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		let operandWants = numericOperand(checker, wants)
+		mutable value = expressions.value(checker, body, operand, operandWants) ?? return none
+		if not value.effects.completes {
+			value.at(checker.state.code, span)
+			return value
+		}
+		if not checkOperands(checker, [value.expression], wants)
+			or not expressions.present(checker, value, "-") {
+			return none
+		}
+		let ty = value.valueType()
+		mutable result = ty
+		mutable policy = Overflow.impossible
+		mutable interval: Interval? = none
+		if ty is ValueType.BigInt {
+			interval = value.side().interval.negated()
+		} else if ty is ValueType.Integer {
+			let exact = known(value.interval, ty)
+			let destination = resultDestination(
+				checker
+				wants
+				[value.expression]
+				exact.negated()
+				span
+			)
+				?? return none
+			let verdict = intervals.negate(exact, Interval.of(destination))
+			let checked = overflow(checker, verdict, destination, span) ?? return none
+			result = ValueType.Integer(destination)
+			policy = checked.overflow
+			interval = checked.interval
+		} else if not ty.isFloat() and ty is not ValueType.Percentage {
+			notANumber(checker, value, "-")
+			return none
+		}
+		let kind = ExpressionKind.Negate { operand = value.expression, overflow = policy }
+		Value.new(checker.state.code, kind, result, span, interval, value.effects)
+	}
+
+	function numericOperand = (checker: Checker, wants: Wants): Wants => {
+		let expected = expressions.wanted(checker, wants, Kind.Number)
+		if expected is Wants.Type and expected.valueType is ValueType.BigInt {
+			let written = wants.type()
+			if written is none or not checker.state.types.bothNumericKinds(written) {
+				return expected
+			}
+		}
+		Wants.NumericOperand { base = wideHint(checker, wants) }
+	}
+
+	-- A literal without a wide neighbour or destination must fit `Integer`.
+	function checkOperands = (
+		checker: Checker
+		operands: Array<ExpressionId>
+		wants: Wants
+	): Boolean mutates checker.state => {
+		if wideHint(checker, wants) is not none
+			or operands.some(
+				(operand) => isWide(checker, checker.state.code.expression(operand).valueType)
+			) {
+			return true
+		}
+		for operand in operands {
+			let { kind, span } = checker.state.code.expression(operand)
+			if kind is ExpressionKind.Integer
+				and expressions.defaultInteger(checker, kind.value, span) is none {
+				return false
+			}
+		}
+		true
+	}
+
+	function destination = (
+		checker: Checker
+		wants: Wants
+		operands: Array<ExpressionId>
+		span: SourceSpan
+	): IntegerType? mutates checker.state => {
+		let expected = expressions.wanted(checker, wants, Kind.Number)
+		if expected is Wants.Type and expected.valueType is ValueType.Integer {
+			return expected.valueType
+		}
+		mutable found = operandBases(checker.state.code, operands)
+		if wants is Wants.Operand | Wants.NumericOperand | Wants.Discard {
+			let base = intermediate(found, wideHint(checker, wants))
+			return base.whole(checker.target)
+		}
+		-- On native targets `Int64` and `Integer` have equal ranges. An explicit
+		-- Int64 wins so inference is the same on both targets.
+		if found.includes(IntegerBase.int64) {
+			found.deleteWhere((base) => base == IntegerBase.integer)
+		}
+		if found.length == 0 {
+			return expressions.integer(checker)
+		}
+		mutable hull = Interval.of(at(found, 0).whole(checker.target))
+		for base in found {
+			hull = hull.hull(Interval.of(base.whole(checker.target)))
+		}
+		for base in found {
+			let whole = base.whole(checker.target)
+			if Interval.of(whole) == hull {
+				return whole
+			}
+		}
+		checker.error(
+			codes.mixedIntegerTypes
+			"These integers have types of which none contains the others: write the type of the result"
+			span
+		)
+		none
+	}
+
+	-- How to handle the result of an operation, and what this result can be.
+	type CheckedResult = { overflow: Overflow, interval: Interval }
+
+	-- The verdict of an operation, or an error when it always overflows.
+	function overflow = (
+		checker: Checker
+		verdict: Verdict
+		destination: IntegerType
+		span: SourceSpan
+	): CheckedResult? mutates checker.state => when verdict is {
+		Verdict.Impossible as interval => CheckedResult { overflow = Overflow.impossible, interval }
+		Verdict.Possible => CheckedResult {
+			overflow = Overflow.possible
+			interval = Interval.of(destination)
+		}
+		Verdict.Certain as interval => {
+			certainOverflow(checker, interval, destination, span)
+			none
+		}
+	}
+
+	function subject = (checker: Checker, span: SourceSpan): String => {
+		let text = source(checker, span)
+		if text == "" or text.includes("\n") { "This value" } else { "`{text}`" }
+	}
+
+	-- The code there.
+	function source = (checker: Checker, span: SourceSpan): String =>
+		syntax.textAt(checker.tree, span)
+
+	-- A possible failure guards the right operand. The ordinary lowering of a
+	-- binary operation still evaluates the left first, even if the guard throws.
+	function checkedOperand = (
+		checker: Checker
+		body: Body
+		operator: ArithmeticOperator
+		right: Value
+	): Boolean mutates checker.state, body, right => {
+		let isPower = operator == ArithmeticOperator.power
+		let isDivision = operator == ArithmeticOperator.floorDivide
+			or operator == ArithmeticOperator.floorRemainder
+		if not isPower and not isDivision {
+			return true
+		}
+		let zero = Side.within(Interval.exact(0))
+		let condition = if isPower {
+			Condition.atMost(zero, right.side(), 0)
+		} else {
+			Condition.Not { condition = Condition.equal(right.side(), zero) }
+		}
+		let role = if isPower { "exponent" } else { "divisor" }
+		let invalid = if isPower { "negative" } else { "zero" }
+		let error = if isPower { "ArithmeticError" } else { "DivisionByZero" }
+		let span = right.span()
+		let proof = body.facts.proveCondition(condition)
+		if proof == Proof.always {
+			return true
+		}
+		if proof == Proof.never {
+			checker.error(
+				codes.invalidOperand
+				"This {role} is always {invalid}: the operation can never give a result"
+				span
+			)
+			return false
+		}
+		if body.cover is none {
+			let test = if isPower { ">= 0" } else { "!= 0" }
+			let subject = subject(checker, span)
+			let isLocal = right.kind(checker.state.code) is ExpressionKind.Local
+			let name = if isLocal { subject.replaceAll("`", "") } else { role }
+			checker.error(
+				codes.unhandledError
+				"{subject} can be {invalid}. Test it first with `if {name} {test}`, or handle `{error}` with `try` or `catch`."
+				span
+			)
+			return false
+		}
+		guardOperand(checker, body, operator, error, right)
+	}
+
+	-- A literal can be converted during checking. The dynamic path evaluates
+	-- the argument and its rounded value once each, before checking the range.
+	function roundedInteger = (
+		checker: Checker
+		body: Body
+		destination: IntegerType
+		operation: FloatFunction
+		input: Value
+		name: String
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable input = copy input
+		if not expressions.present(checker, input, name)
+			or not expressions.adapted(checker, input, ValueType.Float) {
+			return none
+		}
+		if not input.valueType().isFloat() {
+			let source = expressions.describe(checker, input.valueType())
+			checker.error(
+				codes.typeMismatch
+				"`{name}` expects a float, found {source}"
+				input.span()
+			)
+			return none
+		}
+		let number = input.knownFloat(checker.state.code, body)
+		if number is not none {
+			return roundedLiteral(checker, destination, rounded(operation, number), span)
+		}
+		let checked = whenExpressions.held(
+			checker
+			body
+			input
+			span
+			(checker, body, local) =>
+				checkedRounding(checker, body, destination, operation, local, name, span)
+		)
+			?? return none
+		Value.new(
+			checker.state.code
+			ExpressionKind.ToInteger { operand = checked.expression }
+			ValueType.Integer(destination)
+			span
+			Interval.of(destination)
+			checked.effects
+		)
+	}
+
+	-- An explicit integer conversion has a checked path when only some inputs fit.
+	function integerConversion = (
+		checker: Checker
+		body: Body
+		destination: IntegerType
+		input: Value
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let result = ValueType.Integer(destination)
+		let name = expressions.typeName(checker, result)
+		mutable value = copy input
+		if not expressions.present(checker, value, name) {
+			return none
+		}
+		if value.valueType() is not ValueType.Integer | ValueType.BigInt {
+			let advice = if value.valueType().isFloat() {
+				"choose how to round it with `round`, `floor`, `ceil` or `truncate`"
+			} else {
+				"expected an integer"
+			}
+			let given = expressions.describe(checker, value.valueType())
+			checker.error(
+				codes.conversionTooNarrow
+				"Cannot convert {given} to `{name}`: {advice}"
+				value.span()
+			)
+			return none
+		}
+		let source = value.side().interval
+		let range = Interval.of(destination)
+		let origin = value.origin
+		let verdict = intervals.verdict(source, range)
+		if verdict is Verdict.Certain {
+			checker.error(codes.certainOverflow, "This value never fits in `{name}`", span)
+			return none
+		}
+		let checked = if verdict is Verdict.Possible {
+			whenExpressions.held(
+				checker
+				body
+				value
+				span
+				(checker, body, local) =>
+					checkedConversion(checker, body, destination, source, local, name, span)
+			)
+				?? return none
+		} else {
+			value
+		}
+		mutable converted = Value.new(
+			checker.state.code
+			ExpressionKind.ToInteger { operand = checked.expression }
+			result
+			span
+			{
+				minimum = intervals.greatest(source.minimum, range.minimum)
+				maximum = intervals.least(source.maximum, range.maximum)
+			}
+			checked.effects
+		)
+		converted.origin = origin
+		converted
+	}
+
+	function mixedNumbers = (
+		checker: Checker
+		left: Value
+		symbol: String
+		right: Value
+	) mutates checker.state => {
+		let first = expressions.describe(checker, left.valueType())
+		let second = expressions.describe(checker, right.valueType())
+		let action = when symbol is {
+			"*" => "multiply {first} by {second}"
+			"/" => "divide {first} by {second}"
+			"+" => "add {first} and {second}"
+			"-" => "subtract {second} from {first}"
+			"//" | "%%" | "**" => "use `{symbol}` on {first} and {second}"
+			else => "compare {first} with {second}"
+		}
+		-- the conversion goes to the wider float of the two: `Float32(count)`, `Float(single)`
+		let leftNumber = checker.withoutNone(left.valueType())
+		let rightNumber = checker.withoutNone(right.valueType())
+		let isFloat = [leftNumber, rightNumber].some(
+			(number) => number is not none and number is ValueType.Float | ValueType.Percentage
+		)
+		let isSingle = [leftNumber, rightNumber].some(
+			(number) => number is not none and number is ValueType.Float32
+		)
+		let target = if isFloat {
+			ValueType.Float
+		} else if isSingle {
+			ValueType.Float32
+		} else {
+			ValueType.BigInt
+		}
+		let name = expressions.typeName(checker, target)
+		let converted = (value: Value, number: ValueType?): String => {
+			let written = source(checker, value.span())
+			let isPercentage = number is not none and number is ValueType.Percentage
+			if number == target or symbol == "*" and isPercentage {
+				written
+			} else {
+				"{name}({written})"
+			}
+		}
+		let example = "{converted(left, leftNumber)} {symbol} {converted(right, rightNumber)}"
+		checker.error(codes.mixedNumbers, "Cannot {action}: write `{example}`", {
+			start = left.span().start
+			end = right.span().end
+		})
+	}
+
+	-- `left operator right`, on two numbers or, for `+`, on two strings.
+	function binary = (
+		checker: Checker
+		body: Body
+		operator: ArithmeticOperator
+		leftOperand: Value
+		rightOperand: Value
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		mutable left = copy leftOperand
+		mutable right = copy rightOperand
+		if not right.effects.completes {
+			right.after(checker.state.code, left)
+			return right
+		}
+		let symbol = symbol(operator)
+		if not expressions.present(checker, left, symbol) {
+			return none
+		}
+		-- Preserving the union can prove nonzero even when the hull spans zero.
+		let excludesZero = isIntegerDivision(operator)
+			and right.valueType() is ValueType.Union
+			and integerUnions.onlyIntegers(checker.state.types, right.valueType())
+			and integerUnions
+				.integers(checker.state.types, right.valueType())
+				.every((integer) => integer.maximum < 0 or integer.minimum > 0)
+		if not expressions.present(checker, right, symbol)
+			or not checkOperands(checker, [left.expression, right.expression], wants)
+			or not expressions.adapted(checker, left, right.valueType())
+			or not expressions.adapted(checker, right, left.valueType()) {
+			return none
+		}
+		let leftType = left.valueType()
+		let rightType = right.valueType()
+		let span = SourceSpan { start = left.span().start, end = right.span().end }
+		if leftType is ValueType.Fields or rightType is ValueType.Fields {
+			return fields.flagArithmetic(checker, left, right, operator, span)
+		}
+		let isText = leftType is ValueType.String or rightType is ValueType.String
+		if operator == ArithmeticOperator.add and isText {
+			return concatenation(checker, left, right, span)
+		}
+		mutable origin: Origin? = none
+		mutable interval: Interval? = none
+		mutable policy = Overflow.impossible
+		mutable result = leftType
+		if leftType is ValueType.Integer
+			and rightType is ValueType.Integer
+			and operator != ArithmeticOperator.divide {
+			if not excludesZero and not checkedOperand(checker, body, operator, right) {
+				return none
+			}
+			let checked = integerArithmetic(checker, body, operator, left, right, wants, span)
+				?? return none
+			result = ValueType.Integer(checked.destination)
+			policy = checked.overflow
+			interval = checked.interval
+			origin = checked.origin
+		} else if leftType is ValueType.BigInt
+			and rightType is ValueType.BigInt
+			and operator != ArithmeticOperator.divide {
+			if not checkedOperand(checker, body, operator, right) {
+				return none
+			}
+			interval = bigIntegers.bigOperation(
+				operator
+				left.side().interval
+				right.side().interval
+			)
+		} else if operator == ArithmeticOperator.divide
+			and (leftType is ValueType.Integer and rightType is ValueType.Integer
+				or leftType is ValueType.BigInt and rightType is ValueType.BigInt) {
+			left.intoFloat(checker.state.code, ValueType.Float)
+			right.intoFloat(checker.state.code, ValueType.Float)
+			result = ValueType.Float
+		} else {
+			let float = floatResult(operator, leftType, rightType)
+			if float is none {
+				if leftType.isNumber() and rightType.isNumber() {
+					mixedNumbers(checker, left, symbol, right)
+				} else {
+					notANumber(checker, if leftType.isNumber() { right } else { left }, symbol)
+				}
+				return none
+			}
+			result = float
+		}
+		let kind = ExpressionKind.Arithmetic {
+			operator
+			left = left.expression
+			right = right.expression
+			overflow = policy
+		}
+		let effects = left.effects.followedBy(right.effects)
+		mutable value = Value.new(checker.state.code, kind, result, span, interval, effects)
+		value.origin = origin
+		value
+	}
+}
+
+-- Keep the bases that actually occur. A literal contributes its exact value
+-- but no base, whereas a constant such as `UInt64.maxValue` carries a base.
+function gatherBases = (code: Code, id: ExpressionId, found: Array<IntegerBase>) mutates found => {
+	use expression = code.expression(id)
+	use kind = expression.kind
+	if kind is ExpressionKind.Negate {
+		gatherBases(code, kind.operand, found)
+		return
+	}
+	if kind is ExpressionKind.Arithmetic
+		and (kind.overflow == Overflow.impossible or kind.overflow == Overflow.possible) {
+		gatherBases(code, kind.left, found)
+		gatherBases(code, kind.right, found)
+		return
+	}
+	let integer = expression.valueType
+	if integer is ValueType.Integer
+		and (kind is not ExpressionKind.Integer or integer.base.isWide())
+		and not found.includes(integer.base) {
+		found.push(integer.base)
+	}
+}
+
+function operandBases = (code: Code, operands: Array<ExpressionId>): Array<IntegerBase> => {
+	mutable found: Array<IntegerBase> = []
+	for operand in operands {
+		gatherBases(code, operand, found)
+	}
+	found
+}
+
+function symbol = (operator: ArithmeticOperator): String => when operator is {
+	ArithmeticOperator.add => "+"
+	ArithmeticOperator.subtract => "-"
+	ArithmeticOperator.multiply => "*"
+	ArithmeticOperator.divide => "/"
+	ArithmeticOperator.floorDivide => "//"
+	ArithmeticOperator.floorRemainder => "%%"
+	ArithmeticOperator.power => "**"
+}
+
+function isIntegerDivision = (operator: ArithmeticOperator): Boolean =>
+	operator == ArithmeticOperator.floorDivide or operator == ArithmeticOperator.floorRemainder
+
+function arithmeticChain = (
+	checker: Checker
+	body: Body
+	operator: ArithmeticOperator
+	operands: Array<NodeId>
+	wants: Wants
+): Value? mutates checker.state, body => {
+	-- A later operand may establish facts that cannot justify an earlier operation.
+	let intermediate = numericOperand(checker, wants)
+	let first = at(operands, 0)
+	let firstWants = fields.keySetWants(checker, first, wants, intermediate)
+	mutable start = 1
+	mutable value: Value? = none
+	if firstWants is not Wants.Type and syntax.keySet(checker.tree, first) {
+		let operands = fields.keySetOperands(checker, body, first, at(operands, 1), intermediate)
+			?? return none
+		value = binary(checker, body, operator, operands.literal, operands.value, wants)
+		start = 2
+	} else {
+		value = expressions.value(checker, body, first, firstWants)
+	}
+	for operand, position in operands {
+		if position < start {
+			continue
+		}
+		if value is not none and not value.effects.completes {
+			break
+		}
+		let other = if value is none {
+			wants
+		} else {
+			Wants.Type { valueType = value.valueType() }
+		}
+		let expected = fields.keySetWants(checker, operand, other, intermediate)
+		let held = if value is none { [] } else { [value.expression] }
+		let right = functions.afterArguments(
+			checker
+			body
+			held
+			(checker, body) => expressions.value(checker, body, operand, expected)
+		)
+		let isLast = position + 1 == operands.length
+		value = if value is none or right is none {
+			none
+		} else {
+			let destination = if isLast { wants } else { intermediate }
+			binary(checker, body, operator, value, right, destination)
+		}
+	}
+	value
+}
+
+function wideHint = (checker: Checker, wants: Wants): IntegerBase? => {
+	let wanted = wants.value()
+	if wanted is Wants.NumericOperand {
+		return wanted.base
+	}
+	if wanted is not Wants.Type {
+		return none
+	}
+	integerUnions.integerStorage(checker.state.types, wanted.valueType, true)?.base
+}
+
+function isWide = (checker: Checker, valueType: ValueType): Boolean => {
+	if integerUnions.integerStorage(checker.state.types, valueType, true) is not none {
+		return true
+	}
+	let number = checker.state.types.alternative(valueType, Kind.Number)
+	number is not none and number is ValueType.BigInt
+}
+
+-- A mixed destination offers two choices for the result check. Keep
+-- the operand representation if it suffices, and use the other kind
+-- if only that kind can hold the entire result interval.
+function resultDestination = (
+	checker: Checker
+	wants: Wants
+	operands: Array<ExpressionId>
+	range: Interval
+	span: SourceSpan
+): IntegerType? mutates checker.state => {
+	let expected = wants.type()
+	if expected is none or not integerUnions.bothIntegerKinds(checker.state.types, expected) {
+		return destination(checker, wants, operands, span)
+	}
+	let isWide = operandBases(checker.state.code, operands).some((base) => base.isWide())
+	let selected = integerUnions.integerDestination(checker.state.types, expected, range, isWide)
+		?? isWide
+	integerUnions.integerStorage(checker.state.types, expected, selected)
+}
+
+let smallestKnown = -57896044618658097711785492504343953926634992332820282019728792003956564819968n
+let largestKnown = 57896044618658097711785492504343953926634992332820282019728792003956564819967n
+
+function certainOverflow = (
+	checker: Checker
+	interval: Interval
+	destination: IntegerType
+	span: SourceSpan
+) mutates checker.state => {
+	-- outside the JavaScript bounds alone: past a bound of `Integer`, inside the native ones
+	let range = Interval.of(destination)
+	let bounds = Interval.bounds(checker.target)
+	let { minimum, maximum } = interval
+	let isJavascriptOnly = destination.base == IntegerBase.integer
+		and checker.target.isJavascript()
+		and not interval.isDisjoint(Interval.bounds(Target.native))
+		and (minimum > range.maximum and range.maximum == bounds.maximum
+			or maximum < range.minimum and range.minimum == bounds.minimum)
+	let code = if isJavascriptOnly {
+		codes.outsideJavascriptBounds
+	} else {
+		codes.certainOverflow
+	}
+	let note = if isJavascriptOnly { ", which holds ±(2^53 − 1) on JavaScript" } else { "" }
+	let name = expressions.describe(checker, ValueType.Integer(destination))
+	let message = if minimum == smallestKnown or maximum == largestKnown {
+		"This result is always outside {name}{note}"
+	} else if minimum == maximum {
+		"{minimum} doesn't fit in {name}{note}"
+	} else {
+		"This always overflows: its result is between {minimum} and {maximum}, outside {name}{note}"
+	}
+	checker.error(code, message, span)
+}
+
+function notANumber = (
+	checker: Checker
+	operand: Value
+	operator: String
+) mutates checker.state => {
+	if genericDeclarations.unconstrainedOperation(
+		checker
+		operand.valueType()
+		operator
+		operand.span()
+	) {
+		return
+	}
+	let given = expressions.describe(checker, operand.valueType())
+	checker.error(
+		codes.notNumber
+		"`{operator}` works on numbers, but this is {given}"
+		operand.span()
+	)
+}
+
+-- Tests the operand before the operation, which throws when it is invalid.
+function guardOperand = (
+	checker: Checker
+	body: Body
+	operator: ArithmeticOperator
+	error: String
+	right: Value
+): Boolean mutates checker.state, body, right => {
+	let isPower = operator == ArithmeticOperator.power
+	let span = right.span()
+	let { minimum, maximum } = right.side().interval
+	mutable reasons: Array<Value> = []
+	if isPower {
+		reasons.push(text(checker, "negative exponent", span))
+	}
+	let failure = errors.operationFailure(checker, body, symbol(operator), error, reasons, span)
+		?? return false
+	let comparison = if isPower {
+		ComparisonOperator.greaterOrEqual
+	} else {
+		ComparisonOperator.notEqual
+	}
+	mutable guarded = whenExpressions.held(
+		checker
+		body
+		right
+		span
+		(checker, body, local): Value? => {
+			let value = expressions.localValue(checker, body, local, span) ?? return none
+			let zero = Value.integerLiteral(
+				checker.state.code
+				0
+				ValueType.Integer(expressions.integer(checker))
+				span
+			)
+			let valid = comparisons.compared(checker, [value, zero], [comparison], span)
+				?? return none
+			errors.choice(checker, valid, value, failure, value.valueType(), span)
+		}
+	) ?? return false
+	guarded.interval = Interval { minimum = if isPower { 0 } else { minimum }, maximum }
+	right.become(guarded)
+	true
+}
+
+function text = (
+	checker: Checker
+	value: String
+	span: SourceSpan
+): Value mutates checker.state.code =>
+	Value.new(checker.state.code, ExpressionKind.String { value }, ValueType.String, span)
+
+-- The value, then a text that follows it.
+function described = (
+	checker: Checker
+	value: Value
+	suffix: String
+	span: SourceSpan
+): Value mutates checker.state.code => {
+	let parts = [
+		TemplatePart.Expression { value = value.expression }
+		TemplatePart.Text { text = suffix }
+	]
+	Value.new(checker.state.code, ExpressionKind.Template { parts }, ValueType.String, span)
+}
+
+function rounded = (operation: FloatFunction, number: Float): Float => when operation is {
+	FloatFunction.round => number.round()
+	FloatFunction.floor => number.floor()
+	FloatFunction.ceiling => number.ceil()
+	else => number.truncate()
+}
+
+-- The lower bound and *exclusive* end of each built-in integer
+-- interval are exact in binary64, even for UInt128.
+function floatBounds = (destination: IntegerType): { minimum: Float, end: Float } => {
+	{ minimum = Float(destination.minimum), end = Float(destination.maximum + 1) }
+}
+
+function roundedLiteral = (
+	checker: Checker
+	destination: IntegerType
+	number: Float
+	span: SourceSpan
+): Value? mutates checker.state => {
+	let { minimum, end } = floatBounds(destination)
+	let result = ValueType.Integer(destination)
+	if not (minimum <= number < end) {
+		let name = expressions.typeName(checker, result)
+		checker.error(codes.certainOverflow, "The rounded value never fits in `{name}`", span)
+		return none
+	}
+	let integer = if number < 0.0 {
+		BigInt(Int128.truncate(number) catch _ => 0)
+	} else {
+		BigInt(UInt128.truncate(number) catch _ => 0)
+	}
+	Value.integer(checker.state.code, integer, result, span)
+}
+
+function checkedRounding = (
+	checker: Checker
+	body: Body
+	destination: IntegerType
+	operation: FloatFunction
+	local: LocalId
+	name: String
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let original = expressions.localValue(checker, body, local, span) ?? return none
+	mutable result = copy original
+	result.intoFloat(checker.state.code, ValueType.Float)
+	result.floatMethod(checker.state.code, operation, span)
+	whenExpressions.held(checker, body, result, span, (checker, body, local): Value? => {
+		let rounded = expressions.localValue(checker, body, local, span) ?? return none
+		let { minimum, end } = floatBounds(destination)
+		let lower = Value.float(checker.state.code, minimum, ValueType.Float, span)
+		let upper = Value.float(checker.state.code, end, ValueType.Float, span)
+		let fits = comparisons.compared(
+			checker
+			[lower, rounded, upper]
+			[ComparisonOperator.lessOrEqual, ComparisonOperator.less]
+			span
+		)
+			?? return none
+		mutable isFinite = copy original
+		isFinite.floatMethod(checker.state.code, FloatFunction.isFinite, span)
+		let destinationName = expressions.typeName(checker, ValueType.Integer(destination))
+		let outside = described(checker, original, " doesn't fit in {destinationName}", span)
+		let infinite = described(checker, original, " is not a finite number", span)
+		let problem = errors.choice(checker, isFinite, outside, infinite, ValueType.String, span)
+		let failure = errors.operationFailure(
+			checker
+			body
+			name
+			"ArithmeticError"
+			[problem]
+			span
+		)
+			?? return none
+		errors.choice(checker, fits, rounded, failure, ValueType.Float, span)
+	})
+}
+
+function checkedConversion = (
+	checker: Checker
+	body: Body
+	destination: IntegerType
+	source: Interval
+	local: LocalId
+	name: String
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let value = expressions.localValue(checker, body, local, span) ?? return none
+	let result = ValueType.Integer(destination)
+	mutable values: Array<Value> = []
+	mutable operators: Array<ComparisonOperator> = []
+	if source.minimum < destination.minimum {
+		values.push(Value.integerLiteral(checker.state.code, destination.minimum, result, span))
+		operators.push(ComparisonOperator.lessOrEqual)
+	}
+	values.push(copy value)
+	if source.maximum > destination.maximum {
+		values.push(Value.integerLiteral(checker.state.code, destination.maximum, result, span))
+		operators.push(ComparisonOperator.lessOrEqual)
+	}
+	let fits = comparisons.compared(checker, values, operators, span) ?? return none
+	let message = described(checker, value, " doesn't fit in {name}", span)
+	let failure = errors.operationFailure(checker, body, name, "ArithmeticError", [message], span)
+		?? return none
+	errors.choice(checker, fits, value, failure, value.valueType(), span)
+}
+
+-- `+` with a string on one side at least.
+function concatenation = (
+	checker: Checker
+	left: Value
+	right: Value
+	span: SourceSpan
+): Value? mutates checker.state => {
+	if left.valueType() is ValueType.String and right.valueType() is ValueType.String {
+		return Value.new(
+			checker.state.code
+			ExpressionKind.Concatenate { left = left.expression, right = right.expression }
+			ValueType.String
+			span
+			strings.concatenated(left.side().interval, right.side().interval)
+			left.effects.followedBy(right.effects)
+		)
+	}
+	let isRight = left.valueType() is ValueType.String
+	let other = if isRight { right.valueType() } else { left.valueType() }
+	let given = expressions.describe(checker, other)
+	checker.error(
+		codes.concatenateNotString
+		"`+` joins two strings, but this is {given}: write it in a template, like \"text {{value}}\""
+		if isRight { right.span() } else { left.span() }
+	)
+	none
+}
+
+-- The type of an operation on floats and percentages, which never fails.
+function floatResult = (
+	operator: ArithmeticOperator
+	left: ValueType
+	right: ValueType
+): ValueType? => {
+	if left is ValueType.Percentage and right is ValueType.Percentage {
+		return when operator is {
+			ArithmeticOperator.add | ArithmeticOperator.subtract | ArithmeticOperator.multiply =>
+				ValueType.Percentage
+			ArithmeticOperator.divide => ValueType.Float
+			else => none
+		}
+	}
+	if operator == ArithmeticOperator.multiply {
+		if left.isFloat() and right is ValueType.Percentage {
+			return left
+		}
+		if left is ValueType.Percentage and right.isFloat() {
+			return right
+		}
+	}
+	if left.isFloat() and left == right { left } else { none }
+}
+
+type IntegerResult = {
+	destination: IntegerType
+	overflow: Overflow
+	interval: Interval
+	origin: Origin?
+}
+
+function integerArithmetic = (
+	checker: Checker
+	body: Body
+	operator: ArithmeticOperator
+	left: Value
+	right: Value
+	wants: Wants
+	span: SourceSpan
+): IntegerResult? mutates checker.state => {
+	let exact = intervals.arithmetic(operator, left.side().interval, right.side().interval)
+	let destination = resultDestination(
+		checker
+		wants
+		[left.expression, right.expression]
+		exact
+		span
+	)
+		?? return none
+	let verdict = intervals.verdict(exact, Interval.of(destination))
+	if body.offsets == OffsetRule.mustFit and verdict is not Verdict.Impossible {
+		checker.error(
+			codes.predicateOverflow
+			"This operation can overflow, and a predicate must be exact: narrow its operands with an earlier test, like `i < length and i + 1 < length`"
+			span
+		)
+		return none
+	}
+	let checked = if body.offsets == OffsetRule.exact {
+		{ overflow = Overflow.impossible, interval = exact }
+	} else {
+		overflow(checker, verdict, destination, span) ?? return none
+	}
+	-- an offset is a fact only when its operation has no check (section 6.6)
+	let origin = if checked.overflow != Overflow.impossible {
+		none
+	} else if operator == ArithmeticOperator.add {
+		left.offsetBy(right.constant()) ?? right.offsetBy(left.constant())
+	} else if operator == ArithmeticOperator.subtract {
+		let constant = right.constant()
+		left.offsetBy(if constant is none { none } else { -constant })
+	} else {
+		none
+	}
+	{ destination, overflow = checked.overflow, interval = checked.interval, origin }
+}

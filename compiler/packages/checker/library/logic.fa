@@ -1,0 +1,424 @@
+-- Booleans: `not`, `and`, `or` and `??`, which split the facts between their operands, and
+-- the condition of an `if`, a `while`, an `assert` or a clause, with the facts of its outcomes.
+use branches = root.branches
+use { Tested } = root.branches
+use { Checker } = root.check
+use { ComparisonOperator, ExpressionKind, ValueType } = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use errors = root.errors
+use expressions = root.expressions
+use { Condition } = root.facts
+use recordStores = root.recordStores
+use { Body, Ways } = root.scopes
+use { LogicOperator } = root.syntax
+use { ConditionOf, Value, Wants, Way } = root.values
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use {
+	boolean
+	fallbackStep
+	leavingTest
+	logicChain
+	negation
+	optionalOperand
+	outcomes
+} = logic
+
+export namespace = {
+	function notExpression = (
+		checker: Checker
+		body: Body
+		operand: NodeId
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable value = expressions.value(checker, body, operand, Wants.Value) ?? return none
+		if value.effects.completes {
+			if not expressions.present(checker, value, "not") or not checkBoolean(checker, value) {
+				return none
+			}
+			negation(checker, value)
+		}
+		value.at(checker.state.code, span)
+		value
+	}
+
+	-- The negation of a Boolean: `not (a == b)` is `a != b`, and `not (a != b)` is `a == b`.
+	function negation = (checker: Checker, value: Value) mutates checker.state.code, value => {
+		if not value.effects.completes {
+			return
+		}
+		let meaning = Condition.Not { condition = value.condition() }
+		let kind = opposite(checker, value) ?? ExpressionKind.Not { operand = value.expression }
+		value.wrap(checker.state.code, kind, ValueType.Boolean, value.span())
+		value.meaning = meaning
+	}
+
+	function logic = (
+		checker: Checker
+		body: Body
+		operator: LogicOperator
+		operands: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body =>
+		checker.nested(
+			span
+			operands.length - 2
+			(checker) => logicChain(checker, body, operator, operands, span, boolean)
+		)
+
+	-- Written operands or tests supplied by a pattern. A range can have
+	-- one bound or none, in which case every integer matches.
+	function logicChain = <Operand>(
+		checker: Checker
+		body: Body
+		operator: LogicOperator
+		operands: Array<Operand>
+		span: SourceSpan
+		read: (checker: Checker, body: Body, operand: Operand) => Value? mutates checker.state, body
+	): Value? mutates checker.state, body => {
+		if operands.length == 0 {
+			let holds = operator == LogicOperator.conjunction
+			return Value.boolean(checker.state.code, holds, span)
+		}
+		if operands.length == 1 {
+			return read(checker, body, operands[0])
+		}
+		mutable value = logicOperands(checker, body, operator, operands, read) ?? return none
+		value.at(checker.state.code, span)
+		value
+	}
+
+	-- The test completes only by skipping its right side. Keep that fact for
+	-- the value of the test as well as for the operands that follow.
+	function leavingTest = (
+		checker: Checker
+		left: Value
+		right: Value
+		goesOnWhen: Boolean
+		span: SourceSpan
+	): Value mutates checker.state.code => {
+		let constant = Value.boolean(checker.state.code, not goesOnWhen, span)
+		mutable result = if goesOnWhen {
+			errors.choice(checker, left, right, constant, ValueType.Boolean, span)
+		} else {
+			errors.choice(checker, left, constant, right, ValueType.Boolean, span)
+		}
+		result.interval = constant.interval
+		result
+	}
+
+	-- `a ?? b ?? c`, folded from the left: each `??` after the first nests one level deeper. The
+	-- type expected goes to the right sides, and its optional to the left ones.
+	function fallback = (
+		checker: Checker
+		body: Body
+		operands: Array<NodeId>
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		let expected = wants.type()
+		let rightWants = if expected is none {
+			Wants.Value
+		} else {
+			Wants.Type { valueType = expected }
+		}
+		let leftWants = if expected is none {
+			Wants.Value
+		} else {
+			Wants.Type { valueType = checker.optional(expected) }
+		}
+		checker.nested(span, operands.length - 2, (checker): Value? => {
+			mutable value = expressions.value(checker, body, at(operands, 0), leftWants)
+			for operand, position in operands {
+				if position == 0 {
+					continue
+				}
+				if value is not none and not value.effects.completes {
+					break
+				}
+				let isLast = position + 1 == operands.length
+				let wants = if isLast { rightWants } else { leftWants }
+				value = fallbackStep(checker, body, value, operand, wants)
+			}
+			if value is not none {
+				value.at(checker.state.code, span)
+			}
+			value
+		})
+	}
+
+	-- `left ?? right`: the right side runs only when the left side is `none`, so it is checked
+	-- with the left side absent, and the facts after join both ways, as for `or`. The value is
+	-- the type of two ways, the left side without `none` and the right side.
+	function fallbackStep = (
+		checker: Checker
+		body: Body
+		left: Value?
+		right: NodeId
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		let isOptional = left is not none
+			and optionalOperand(
+				checker
+				left
+				codes.fallbackNotOptional
+				"is never `none` here, so the value after `??` is never used: remove it"
+				"is always `none` here: write the value after `??` alone"
+			)
+		mutable leaving: Ways = {}
+		if left is not none and isOptional {
+			let union = left.valueType()
+			if union is ValueType.Union {
+				body.split(left.holds(checker, union, ValueType.None), true, leaving)
+			}
+		}
+		mutable otherwise = expressions.value(checker, body, right, wants)
+		body.rejoin(leaving)
+		if left is none or not isOptional or otherwise is none {
+			return none
+		}
+		let inner = checker.withoutNone(left.valueType()) ?? return none
+		if not expressions.adapted(checker, otherwise, inner) {
+			return none
+		}
+		let leftWay = Way {
+			given = inner
+			interval = none
+			isLiteral = false
+			span = left.span()
+		}
+		let rightWay = Way.ofValue(checker.state.code, otherwise)
+		let joined = branches.join(checker, leftWay, rightWay, wants) ?? return none
+		let result = joined.valueType()
+		let leftType = if recordStores.changesRecords(checker.state.types, inner, result) {
+			checker.optional(result)
+		} else {
+			left.valueType()
+		}
+		let kind = ExpressionKind.Fallback {
+			left = recordStores.joinedRecord(checker, body, left.expression, leftType)
+				?? return none
+			right = recordStores.joinedRecord(checker, body, otherwise.expression, result)
+				?? return none
+		}
+		Value.new(
+			checker.state.code
+			kind
+			result
+			{ start = left.span().start, end = otherwise.span().end }
+			joined.interval
+			left.effects.followedBy(otherwise.effects.optional())
+		)
+	}
+
+	-- The left side of `??` or of `?.`, which must be an optional, narrowing included. A value
+	-- that is never `none`, or always is, gets `code` with the reason of its case.
+	function optionalOperand = (
+		checker: Checker
+		left: Value
+		code: String
+		never: String
+		always: String
+	): Boolean mutates checker.state => {
+		if left.valueType().isOptional() {
+			return true
+		}
+		let reason = if left.valueType() is ValueType.None { always } else { never }
+		let subject = root.arithmetic.subject(checker, left.span())
+		checker.error(code, "{subject} {reason}", left.span())
+		false
+	}
+
+	-- An expression that must be a `Boolean`.
+	function boolean = (
+		checker: Checker
+		body: Body
+		node: NodeId
+	): Value? mutates checker.state, body => {
+		let value = expressions.value(checker, body, node, Wants.Value) ?? return none
+		if value.effects.completes and not checkBoolean(checker, value) {
+			return none
+		}
+		value
+	}
+
+	-- The condition of an `if`, `while`, `assert` or `where`, and the facts when it is true and
+	-- when it is false. A condition that the facts decide, a literal included, is a warning.
+	-- The code of the outcome that the facts exclude is still checked, as code that is never
+	-- reached.
+	function condition = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		context: ConditionOf
+	): Tested mutates checker.state, body => {
+		let read = checker.state.compileTime.read
+		let condition = boolean(checker, body, node)
+		-- The same code can have another constant.
+		let isSame = checker.state.compileTime.read == read
+		let context = if isSame { context } else { ConditionOf.whenBranch }
+		outcomes(checker, body, condition, context)
+	}
+
+	function outcomes = (
+		checker: Checker
+		body: Body
+		condition: Value?
+		context: ConditionOf
+	): Tested mutates checker.state => {
+		if condition is none or not condition.effects.completes {
+			return Tested {
+				condition = copy condition
+				whenTrue = copy body.facts
+				whenFalse = copy body.facts
+			}
+		}
+		let { whenTrue, whenFalse } = body.facts.outcomes(condition.condition())
+		-- The facts can come from the constants of this instance alone.
+		if context != ConditionOf.whenBranch
+			and body.facts.isReached()
+			and not (whenTrue.isReached() and whenFalse.isReached())
+			and not root.generics.constants.hasBoundConstants(checker) {
+			let holds = whenTrue.isReached()
+			let advice = if condition.effects.hasEffect {
+				"only its effects matter"
+			} else {
+				adviceFor(context, holds)
+			}
+			checker.warning(
+				codes.constantCondition
+				"This condition is always {holds}: {advice}"
+				condition.span()
+			)
+		}
+		Tested { condition = copy condition, whenTrue, whenFalse }
+	}
+}
+
+-- The comparison that is true when this one is false: an equality or its opposite, alone.
+function opposite = (checker: Checker, value: Value): ExpressionKind? => {
+	use kind = value.kind(checker.state.code)
+	if kind is not ExpressionKind.Comparison or kind.rest.length != 1 {
+		return none
+	}
+	let { operator, right } = kind.rest[0]
+	let operator = comparisons.oppositeEquality(operator) ?? return none
+	ExpressionKind.Comparison { first = kind.first, rest = [{ operator, right }] }
+}
+
+function logicOperands = <Operand>(
+	checker: Checker
+	body: Body
+	operator: LogicOperator
+	operands: Array<Operand>
+	read: (checker: Checker, body: Body, operand: Operand) => Value? mutates checker.state, body
+): Value? mutates checker.state, body => {
+	-- `and` checks each operand with the ones before true, `or` with them false; the facts
+	-- after the chain join each way out
+	let goesOnWhen = operator == LogicOperator.conjunction
+	mutable leaving: Ways = {}
+	mutable previous: Condition? = none
+	mutable values: Array<Value> = []
+	mutable isValid = true
+	for operand in operands {
+		if previous is not none {
+			body.split(previous, goesOnWhen, leaving)
+		}
+		let value = read(checker, body, operand)
+		previous = value?.condition()
+		if value is none {
+			isValid = false
+			continue
+		}
+		let stops = not value.effects.completes
+		values.push(value)
+		if stops {
+			break
+		}
+	}
+	body.rejoinTests(leaving)
+	if not isValid or values.length == 0 {
+		return none
+	}
+	mutable result = copy values[0]
+	for value, position in values {
+		if position > 0 {
+			result = combined(checker, operator, result, value)
+		}
+	}
+	result
+}
+
+-- One link of a chain of `and` or of `or`.
+function combined = (
+	checker: Checker
+	operator: LogicOperator
+	left: Value
+	right: Value
+): Value mutates checker.state.code => {
+	let span = SourceSpan { start = left.span().start, end = right.span().end }
+	if not right.effects.completes {
+		let goesOnWhen = operator == LogicOperator.conjunction
+		return leavingTest(checker, left, right, goesOnWhen, span)
+	}
+	let effects = left.effects.followedBy(right.effects)
+	let kind = when operator is {
+		LogicOperator.conjunction => ExpressionKind.And {
+			left = left.expression
+			right = right.expression
+		}
+		LogicOperator.disjunction => ExpressionKind.Or {
+			left = left.expression
+			right = right.expression
+		}
+	}
+	mutable value = Value.new(checker.state.code, kind, ValueType.Boolean, span, none, effects)
+	value.meaning = when operator is {
+		LogicOperator.conjunction => Condition.And {
+			left = left.condition()
+			right = right.condition()
+		}
+		LogicOperator.disjunction => Condition.Or {
+			left = left.condition()
+			right = right.condition()
+		}
+	}
+	value
+}
+
+function checkBoolean = (checker: Checker, value: Value): Boolean mutates checker.state => {
+	if value.valueType().scalarBase() is ValueType.Boolean {
+		return true
+	}
+	let advice = if value.valueType().mayBeNone() {
+		"test it instead, like `value is not none`"
+	} else {
+		"compare it instead, like `count > 0`"
+	}
+	let found = expressions.describe(checker, value.valueType())
+	checker.error(
+		codes.notBoolean
+		"Expected a `Boolean`, found {found}: nothing else is true or false, {advice}"
+		value.span()
+	)
+	false
+}
+
+function adviceFor = (context: ConditionOf, holds: Boolean): String => when context is {
+	ConditionOf.whileLoop => if holds { "use `loop` to repeat forever" } else { "remove the test" }
+	ConditionOf.assertion =>
+		if holds { "remove the `assert`" } else { "the program always stops here" }
+	ConditionOf.precondition => if holds {
+		"remove this `where` clause"
+	} else {
+		"no call can satisfy this `where` clause"
+	}
+	ConditionOf.postcondition => if holds {
+		"remove this `ensures` clause"
+	} else {
+		"no return can satisfy this `ensures` clause"
+	}
+	ConditionOf.ifBranch | ConditionOf.whenBranch => "remove the test"
+}

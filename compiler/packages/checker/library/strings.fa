@@ -1,0 +1,288 @@
+-- String lengths and indices count UTF-16 code units.
+use functionArguments = root.functions.arguments
+use { Checker } = root.check.core
+use {
+	ArrayId
+	ExpressionId
+	ExpressionKind
+	IntegerBase
+	StringOperation
+	StringRead
+	StringSearch
+	ValueType
+} = root.checked.core
+use expressions = root.expressions
+use indices = root.indices
+use intervals = root.intervals
+use { Interval } = root.intervals
+use { Body } = root.scopes
+use { Value, Wants } = root.values
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use {
+	StringParameter
+	literalLength
+	readString
+	stringParameters
+	stringTransformation
+	units
+} = strings
+
+export namespace = {
+	function operationNamed = (receiver: ValueType, name: String): StringOperation? => {
+		if receiver is ValueType.Array {
+			let isJoin = name == "join" and not receiver.isPool()
+			return if isJoin { StringOperation.join } else { none }
+		}
+		if receiver is not ValueType.String {
+			return none
+		}
+		when name is {
+			"toUpperCase" => StringOperation.upperCase
+			"toLowerCase" => StringOperation.lowerCase
+			"trim" => StringOperation.trim
+			"trimStart" => StringOperation.trimStart
+			"trimEnd" => StringOperation.trimEnd
+			"utf8Length" => StringOperation.utf8Length
+			"isWellFormed" => StringOperation.wellFormed
+			"codePoints" => StringOperation.codePoints
+			"characters" => StringOperation.characters
+			"split" => StringOperation.split
+			"replace" => StringOperation.replace
+			"replaceAll" => StringOperation.replaceAll
+			"repeat" => StringOperation.repeat
+			"padStart" => StringOperation.padStart
+			"padEnd" => StringOperation.padEnd
+			else => none
+		}
+	}
+
+	function searchNamed = (name: String): StringSearch? => when name is {
+		"includes" => StringSearch.includes
+		"startsWith" => StringSearch.startsWith
+		"endsWith" => StringSearch.endsWith
+		"indexOf" => StringSearch.indexOf
+		"lastIndexOf" => StringSearch.lastIndexOf
+		else => none
+	}
+
+	-- The exact length of a text.
+	function units = (text: String): Interval => Interval.exact(BigInt(text.length))
+
+	function concatenated = (left: Interval, right: Interval): Interval => {
+		let { maximum } = Interval.lengths()
+		{
+			minimum = intervals.least(left.minimum + right.minimum, maximum)
+			maximum = intervals.least(left.maximum + right.maximum, maximum)
+		}
+	}
+
+	type StringParameter = { name: String, valueType: ValueType }
+
+	function transformString = (
+		checker: Checker
+		body: Body
+		receiver: Value
+		operation: StringOperation
+		name: String
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let parameters = stringParameters(checker, operation, arguments.length == 1)
+		mutable receiver = copy receiver
+		let array = receiver.valueType()
+		if operation == StringOperation.join and array is ValueType.Array {
+			let valueType = checker.state.types.arrayWithStorage(ValueType.String, array.storage)
+			if not expressions.typed(checker, body, receiver, Wants.Type { valueType }, false) {
+				return none
+			}
+		}
+		functionArguments.builtinOperation(
+			checker
+			body
+			receiver
+			arguments
+			name
+			parameters
+			span
+			(checker, _body, receiver, values) =>
+				stringTransformation(checker, receiver, operation, values, span)
+		)
+	}
+
+	function stringParameters = (
+		checker: Checker
+		operation: StringOperation
+		omitsFiller: Boolean
+	): Array<StringParameter> => {
+		let text = ValueType.String
+		let integer = ValueType.Integer(expressions.integer(checker))
+		when operation is {
+			StringOperation.replace | StringOperation.replaceAll => [
+				{ name = "search", valueType = text }
+				{ name = "replacement", valueType = text }
+			]
+			StringOperation.join | StringOperation.split => [
+				{ name = "separator", valueType = text }
+			]
+			StringOperation.repeat => [{ name = "count", valueType = size(checker) }]
+			StringOperation.padStart | StringOperation.padEnd => if omitsFiller {
+				[{ name = "length", valueType = integer }]
+			} else {
+				[{ name = "length", valueType = integer }, { name = "filler", valueType = text }]
+			}
+			else => []
+		}
+	}
+
+	function stringTransformation = (
+		checker: Checker
+		receiver: Value
+		operation: StringOperation
+		values: Array<Value>
+		span: SourceSpan
+	): Value mutates checker.state => {
+		let isPadding = operation == StringOperation.padStart or operation == StringOperation.padEnd
+		mutable effects = receiver.effects
+		mutable operands: Array<ExpressionId> = [receiver.expression]
+		for value in values {
+			effects = effects.followedBy(value.effects)
+			operands.push(value.expression)
+		}
+		if isPadding and values.length == 1 {
+			let space = ExpressionKind.String { value = " " }
+			operands.push(checker.state.code.add(space, ValueType.String, span))
+		}
+		let interval = if operation == StringOperation.utf8Length {
+			root.bytes.utf8Length(checker, receiver)
+		} else {
+			none
+		}
+		let result = when operation is {
+			StringOperation.utf8Length => size(checker)
+			StringOperation.wellFormed => ValueType.Boolean
+			StringOperation.characters | StringOperation.split =>
+				checker.state.types.array(ValueType.String)
+			StringOperation.codePoints => {
+				let point = ValueType.Integer(IntegerBase.uInt32.whole(checker.target))
+				checker.state.types.array(point)
+			}
+			else => ValueType.String
+		}
+		let kind = ExpressionKind.Transform { operation, operands }
+		Value.new(checker.state.code, kind, result, span, interval, effects)
+	}
+
+	function searchString = (
+		checker: Checker
+		text: Value
+		search: Value
+		operation: StringSearch
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		if not search.effects.completes {
+			mutable stopped = copy search
+			stopped.after(checker.state.code, text)
+			stopped.at(checker.state.code, span)
+			return stopped
+		}
+		let result = when operation is {
+			StringSearch.indexOf | StringSearch.lastIndexOf =>
+				checker.optional(ValueType.Integer(expressions.integer(checker)))
+			else => ValueType.Boolean
+		}
+		Value.new(
+			checker.state.code
+			ExpressionKind.SearchString {
+				text = text.expression
+				search = search.expression
+				operation
+			}
+			result
+			span
+			none
+			text.effects.followedBy(search.effects)
+		)
+	}
+
+	-- The brackets and both methods use the same normalized position.
+	function stringItem = (
+		checker: Checker
+		body: Body
+		text: Value
+		index: Value
+		operation: String?
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let read = if operation == "codeUnitAt" { StringRead.codeUnit } else { StringRead.unit }
+		indices.readAt(
+			checker
+			body
+			text
+			index
+			operation
+			span
+			(checker, text, position, span) => readString(checker, text, position, read, span)
+		)
+	}
+
+	-- The printed length of a string is its own length. Leave other
+	-- conversions to the engines.
+	function printedLength = (checker: Checker, value: Value): Interval =>
+		if value.valueType() is ValueType.String {
+			value.side().interval
+		} else {
+			literalLength(checker, value.valueType()) ?? Interval.lengths()
+		}
+
+	-- When widening a literal union to String, its position in that union
+	-- gives way to the possible lengths of its alternatives.
+	function literalLength = (checker: Checker, valueType: ValueType): Interval? => {
+		mutable lengths: Interval? = none
+		for member in checker.state.types.members(valueType) {
+			if member is not ValueType.Literal {
+				return none
+			}
+			let length = units(checker.state.types.literal(member.id))
+			lengths = lengths?.hull(length) ?? length
+		}
+		lengths
+	}
+
+	function readString = (
+		checker: Checker
+		text: Value
+		index: Value
+		operation: StringRead
+		span: SourceSpan
+	): Value mutates checker.state.code => {
+		let result = if operation == StringRead.codeUnit {
+			ValueType.Integer(expressions.integer(checker))
+		} else {
+			ValueType.String
+		}
+		let interval = when operation is {
+			StringRead.unit => Interval.exact(1)
+			StringRead.codeUnit => Interval { minimum = 0, maximum = 65535 }
+			StringRead.codePoint => Interval { minimum = 1, maximum = 2 }
+		}
+		Value.new(
+			checker.state.code
+			ExpressionKind.ReadString {
+				text = text.expression
+				index = index.expression
+				operation
+			}
+			result
+			span
+			interval
+			text.effects.followedBy(index.effects)
+		)
+	}
+}
+
+-- An `Integer` that is not negative.
+function size = (checker: Checker): ValueType => {
+	let { base, maximum } = expressions.integer(checker)
+	ValueType.Integer({ base, minimum = 0, maximum })
+}

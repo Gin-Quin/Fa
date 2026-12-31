@@ -1,0 +1,363 @@
+-- Disjoint integer alternatives of each storage kind share an IR integer. The checker retains
+-- each range for coverage and tests, alongside the payload's numeric facts.
+use { Checker } = root.check
+use { ExpressionKind, IntegerBase, IntegerType, Target, Types, ValueType } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use { Condition, Facts, Side } = root.facts
+use { IntegerSet } = root.integerSet
+use { Interval, greatest, least } = root.intervals
+use { Body, OffsetRule } = root.scopes
+use { Value } = root.values
+use { at } = deps.foundation
+use { SourceSpan } = deps.parser.source
+use {
+	bothIntegerKinds
+	integerDestination
+	integerHull
+	integerStorage
+	integers
+	misfit
+	numericSide
+} = integerUnions
+
+export namespace = {
+	function integers = (types: Types, valueType: ValueType): Array<IntegerType> => {
+		if valueType is ValueType.Integer {
+			return [valueType]
+		}
+		mutable integers: Array<IntegerType> = []
+		if valueType is ValueType.Union {
+			for item in types.alternatives(valueType) {
+				if item is ValueType.Integer {
+					integers.push(item)
+				}
+			}
+		}
+		integers
+	}
+
+	function onlyIntegers = (types: Types, valueType: ValueType): Boolean =>
+		types.everyMember(valueType, (member) => member is ValueType.Integer)
+
+	function multipleIntegers = (types: Types, valueType: ValueType): Boolean =>
+		integers(types, valueType).length > 1
+
+	-- The one condition of the separate ranges of a union, like `Integer where self != 0`.
+	-- Literals and ranges of several base types keep their own names.
+	function integersName = (types: Types, valueType: ValueType, target: Target): String? => {
+		let integers = integers(types, valueType)
+		if integers.length < 2 {
+			return none
+		}
+		let base = integers[0].base
+		if integers.every((integer) => integer.minimum == integer.maximum)
+			or integers.some((integer) => integer.base != base) {
+			return none
+		}
+		let whole = Interval.of(base.whole(target))
+		let ranges = IntegerSet.fromIntervals(integers.map((integer) => Interval.of(integer)))
+		let gaps = ranges.complement(whole)
+		let namesGaps = gaps.parts.length < ranges.parts.length
+		let parts = if namesGaps { gaps.parts } else { ranges.parts }
+		let name = base.name()
+		if parts.length == 1 and at(parts, 0).isExact() {
+			return "{name} where self != {at(parts, 0).minimum}"
+		}
+		let isExact = parts.every((part) => part.isExact())
+		let written = parts.map((part) => {
+			let { minimum, maximum } = part
+			if minimum == maximum {
+				"{minimum}"
+			} else if minimum == whole.minimum {
+				"..={maximum}"
+			} else if maximum == whole.maximum {
+				"{minimum}.."
+			} else {
+				"{minimum}..={maximum}"
+			}
+		})
+		let negation = if namesGaps { " not" } else { "" }
+		let membership = if isExact { "" } else { " in" }
+		"{name} where self is{negation}{membership} {written.join(" | ")}"
+	}
+
+	-- A numeric operation can read either representation. A type test may
+	-- need to select one storage kind before comparing the payload.
+	function integerHull = (types: Types, valueType: ValueType): IntegerType? =>
+		integerStorage(types, valueType, none)
+
+	function bothIntegerKinds = (types: Types, valueType: ValueType): Boolean => {
+		let integers = integers(types, valueType)
+		integers.some((integer) => integer.base.isWide())
+			and integers.some((integer) => not integer.base.isWide())
+	}
+
+	-- A scalar store picks one storage kind. Prefer the operand's own
+	-- representation when both alternatives contain the entire interval.
+	function integerDestination = (
+		types: Types
+		expected: ValueType
+		range: Interval
+		prefersWide: Boolean
+	): Boolean? => {
+		let integers = integers(types, expected)
+		for isWide in [prefersWide, not prefersWide] {
+			mutable missing = IntegerSet.of(range)
+			for integer in integers {
+				if integer.base.isWide() == isWide {
+					missing.remove(Interval.of(integer))
+				}
+			}
+			if missing.isEmpty() {
+				return isWide
+			}
+		}
+		none
+	}
+
+	-- The integer that holds the alternatives of the kind wanted, or all of them.
+	function integerStorage = (
+		types: Types
+		valueType: ValueType
+		isWide: Boolean?
+	): IntegerType? => {
+		mutable storage: IntegerType? = none
+		for integer in integers(types, valueType) {
+			if isWide is none or integer.base.isWide() == isWide {
+				storage = if storage is none { integer } else { hull(storage, integer) }
+			}
+		}
+		storage
+	}
+
+	-- The union position can be known while its payload is still unknown.
+	-- A write or a join may give the position a new identity.
+	function integerSide = (
+		body: Body
+		position: Side
+		bounds: Interval
+	): Side mutates body.facts, body.integerPayloads => {
+		let origin = position.origin
+		if origin is none {
+			return Side.within(bounds)
+		}
+		let known = body.integerPayloads.get({ origin, range = bounds })
+		if known is not none {
+			let resolved = body.facts.resolve(known)
+			if resolved.origin is not none {
+				return resolved
+			}
+		}
+		let side = body.facts.newValue(bounds)
+		body.integerPayloads.set({ origin, range = bounds }, side)
+		side
+	}
+
+	function numericSide = (checker: Checker, value: Value): Side => {
+		let hull = integerHull(checker.state.types, value.valueType()) ?? return value.side()
+		let range = Interval.of(hull)
+		let side = value.integerPayload
+		if side is none {
+			return if value.valueType() is ValueType.Integer {
+				value.side()
+			} else {
+				Side.within(range)
+			}
+		}
+		if range.contains(side.interval) {
+			return side
+		}
+		Side.within(range.overlap(side.interval) ?? range)
+	}
+
+	-- The integer read after a kind test, or a union consisting only of integers.
+	function intoIntegerValue = (
+		checker: Checker
+		value: Value
+	) mutates checker.state.code, value => {
+		let integer = integerHull(checker.state.types, value.valueType()) ?? return
+		let side = numericSide(checker, value)
+		let isMixed = bothIntegerKinds(checker.state.types, value.valueType())
+		if isMixed and value.kind(checker.state.code) is not ExpressionKind.Local {
+			-- A field, item or block can still produce either representation.
+			-- Local reads already project to their checked type in lowering.
+			convert(checker, value, integer)
+		} else {
+			value.retype(checker.state.code, ValueType.Integer(integer))
+		}
+		value .= {
+			narrowedFrom = none
+			integerPayload = none
+			interval = side.interval
+			origin = side.origin
+		}
+	}
+
+	-- A bare IR constant no longer carries its Fa type. Materialize a
+	-- typed store when the representation matters at a union boundary.
+	function intoIntegerAlternative = (
+		checker: Checker
+		value: Value
+		expected: ValueType
+	): Boolean mutates checker.state.code, value => {
+		let source = value.valueType()
+		if source is not ValueType.Integer {
+			return true
+		}
+		let range = value.side().interval
+		let isWide = integerDestination(checker.state.types, expected, range, source.base.isWide())
+			?? return false
+		let isConstant = value.kind(checker.state.code) is ExpressionKind.Integer
+		let isWideByDefault = not Interval.bounds(Target.bun).contains(range)
+		if isWide != source.base.isWide() or isConstant and isWide != isWideByDefault {
+			let storage = integerStorage(checker.state.types, expected, isWide) ?? return false
+			convert(checker, value, storage)
+			value.isIntegerLiteral = false
+		}
+		true
+	}
+
+	function integerKind = (checker: Checker, value: Value, isWide: Boolean?): Condition => {
+		let union = value.valueType()
+		if union is not ValueType.Union {
+			return Condition.holds(Side.within(Interval.exact(1)))
+		}
+		mutable tests: Array<Condition> = []
+		for integer in integers(checker.state.types, union) {
+			if isWide is none or integer.base.isWide() == isWide {
+				tests.push(value.holds(checker, union, ValueType.Integer(integer)))
+			}
+		}
+		Condition.any(tests)
+	}
+
+	-- A range may cover every value of one alternative, some of another,
+	-- and none of a third. Tighten both branches by testing positions too.
+	function inIntegerRange = (
+		checker: Checker
+		value: Value
+		range: Interval
+		bounds: Condition
+		isWide: Boolean?
+	): Condition => {
+		let union = value.valueType()
+		if union is not ValueType.Union {
+			return copy bounds
+		}
+		mutable possible: Array<Condition> = []
+		mutable covered: Array<Condition> = []
+		for integer in integers(checker.state.types, union) {
+			let whole = Interval.of(integer)
+			if isWide is not none and integer.base.isWide() != isWide or range.isDisjoint(whole) {
+				continue
+			}
+			let member = value.holds(checker, union, ValueType.Integer(integer))
+			if range.contains(whole) {
+				covered.push(copy member)
+			}
+			possible.push(member)
+		}
+		let positions = Condition.any(possible)
+		if possible.length == covered.length {
+			return positions
+		}
+		Condition.And { left = positions, right = copy bounds }.covers(covered)
+	}
+
+	-- Whether each value that an integer can have is in one of the ranges expected. The type of
+	-- the integer and an earlier test can exclude the integers between two ranges.
+	function isInRanges = (
+		checker: Checker
+		facts: Facts
+		value: Value
+		expected: ValueType
+	): Boolean => {
+		use types = checker.state.types
+		let side = numericSide(checker, value)
+		let given = value.valueType()
+		if bothIntegerKinds(types, given) or bothIntegerKinds(types, expected) {
+			return integerDestination(types, expected, side.interval, false) is not none
+		}
+		mutable outside = ranges(types, expected).complement(side.interval)
+		if given is ValueType.Union {
+			outside = outside.intersection(ranges(types, given))
+		}
+		outside.parts.every((range) => not facts.mayBeIn(side, range))
+	}
+
+	-- Whether an interval goes where `expected` is.
+	function fits = (
+		checker: Checker
+		span: SourceSpan
+		isLiteral: Boolean
+		interval: Interval
+		expected: ValueType
+		rule: OffsetRule
+	): Boolean mutates checker.state => {
+		let fits = integerDestination(checker.state.types, expected, interval, false) is not none
+		if not fits {
+			misfit(checker, span, isLiteral, interval, expected, rule)
+		}
+		fits
+	}
+
+	-- Reports an integer that may be outside the type expected. A literal of one value is named
+	-- by that value. `rule` chooses the advice: a clause holds no test.
+	function misfit = (
+		checker: Checker
+		span: SourceSpan
+		isLiteral: Boolean
+		interval: Interval
+		expected: ValueType
+		rule: OffsetRule
+	) mutates checker.state => {
+		let name = expressions.describe(checker, expected)
+		let { minimum } = interval
+		if isLiteral and interval.isExact() {
+			let message = "{minimum} doesn't fit in {name}"
+			checker.error(codes.literalDoesNotFit, message, span)
+			return
+		}
+		let hull = integerHull(checker.state.types, expected)
+		let isNegative = minimum < 0 and hull is not none and hull.minimum == 0
+		let negative = if isNegative { "may be negative, so it " } else { "" }
+		let advice = when rule is {
+			OffsetRule.exact => "state its range in an earlier `where`"
+			OffsetRule.checked | OffsetRule.mustFit => "narrow it with a test first"
+		}
+		let subject = root.arithmetic.subject(checker, span)
+		checker.error(codes.mayNotFit, "{subject} {negative}may not fit in {name}: {advice}", span)
+	}
+}
+
+let largestInt128 = 170141183460469231731687303715884105727n
+
+function hull = (first: IntegerType, second: IntegerType): IntegerType => {
+	let maximum = greatest(first.maximum, second.maximum)
+	let base = if first.base == second.base {
+		first.base
+	} else if first.base.isWide() or second.base.isWide() {
+		if maximum > largestInt128 { IntegerBase.uInt128 } else { IntegerBase.int128 }
+	} else {
+		IntegerBase.integer
+	}
+	{ base, minimum = least(first.minimum, second.minimum), maximum }
+}
+
+function ranges = (types: Types, valueType: ValueType): IntegerSet =>
+	IntegerSet.fromIntervals(integers(types, valueType).map((integer) => Interval.of(integer)))
+
+-- Reads the integer that one of the two representations holds.
+function convert = (
+	checker: Checker
+	value: Value
+	integer: IntegerType
+) mutates checker.state.code, value => {
+	value.expression = checker.state.code.add(
+		ExpressionKind.ToInteger { operand = value.expression }
+		ValueType.Integer(integer)
+		value.span()
+	)
+	value.type = ValueType.Integer(integer)
+}

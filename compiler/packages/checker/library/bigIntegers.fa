@@ -1,0 +1,117 @@
+-- Big integers keep their exact literal. The fact engine needs only ordinary
+-- bounds, comparisons with zero and whether a narrowing conversion can fit.
+use { Checker } = root.check.core
+use { ArithmeticOperator, ExpressionKind, ValueType } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use intervals = root.intervals
+use { Interval } = root.intervals
+use { Value } = root.values
+use { SourceSpan } = deps.parser.source
+use { big, bigInteger, forBig } = bigIntegers
+
+export namespace = {
+	-- The outer intervals represent unbounded tails. Never fold two enormous
+	-- values to the same constant or propagate a finite bound from a tail.
+	function big = (): Interval => Interval { minimum = -end, maximum = end }
+
+	function forBig = (value: BigInt): Interval => if value < smallest {
+		{ minimum = -end, maximum = smallest - 1 }
+	} else if value > largest {
+		{ minimum = largest + 1, maximum = end }
+	} else {
+		Interval.exact(value)
+	}
+
+	function bigOperation = (
+		operator: ArithmeticOperator
+		left: Interval
+		right: Interval
+	): Interval => {
+		let known = Interval { minimum = smallest, maximum = largest }
+		if not known.contains(left) or not known.contains(right) {
+			return big()
+		}
+		let result = intervals.arithmetic(operator, left, right)
+		if known.contains(result) {
+			result
+		} else if result.maximum < smallest {
+			{ minimum = -end, maximum = smallest - 1 }
+		} else if result.minimum > largest {
+			{ minimum = largest + 1, maximum = end }
+		} else {
+			big()
+		}
+	}
+
+	-- The literal as written, with its sign, its radix and its suffix.
+	function bigLiteral = (
+		checker: Checker
+		text: String
+		span: SourceSpan
+	): Value? mutates checker.state.code => {
+		let isNegative = text.startsWith("-")
+		if not text.endsWith("n") {
+			return none
+		}
+		let unsigned = text.replace("-", "").replace("n", "")
+		let magnitude = BigInt.parse(unsigned) catch _ => return none
+		bigInteger(checker, if isNegative { -magnitude } else { magnitude }, span)
+	}
+
+	function bigInteger = (
+		checker: Checker
+		value: BigInt
+		span: SourceSpan
+	): Value mutates checker.state.code =>
+		Value.new(
+			checker.state.code
+			ExpressionKind.BigInt { value }
+			ValueType.BigInt
+			span
+			forBig(value)
+		)
+
+	function bigIntegerConversion = (
+		checker: Checker
+		input: Value
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		mutable value = copy input
+		if not expressions.present(checker, value, "BigInt") {
+			return none
+		}
+		if value.valueType() is ValueType.BigInt {
+			value.at(checker.state.code, span)
+			return value
+		}
+		if value.valueType() is not ValueType.Integer {
+			let given = expressions.describe(checker, value.valueType())
+			checker.error(
+				codes.conversionTooNarrow
+				"Cannot convert {given} to `BigInt`: expected an integer"
+				value.span()
+			)
+			return none
+		}
+		let kind = value.kind(checker.state.code)
+		if kind is ExpressionKind.Integer {
+			return bigInteger(checker, kind.value, span)
+		}
+		Value.new(
+			checker.state.code
+			ExpressionKind.ToBigInt { operand = value.expression }
+			ValueType.BigInt
+			span
+			value.side().interval
+			value.effects
+		)
+	}
+}
+
+-- 2^130.
+let end = 1361129467683753853853498429727072845824n
+
+-- From `Int128.minValue` to `UInt128.maxValue`.
+let smallest = -170141183460469231731687303715884105728n
+let largest = 340282366920938463463374607431768211455n

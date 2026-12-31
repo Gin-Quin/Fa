@@ -19,7 +19,7 @@ use {
 	ValueType
 } = root.checked.core
 use { Condition, Facts, Origin, Side } = root.facts
-use { Checker } = root.check
+use { Checker } = root.check.core
 use expressions = root.expressions
 use { Interval } = root.intervals
 use { Discriminant } = root.objectUnions
@@ -27,7 +27,7 @@ use ranges = root.ranges
 use { ManySide } = root.relations.links
 use { Body } = root.scopes
 use strings = root.strings
-use { Value, known } = values
+use { Checked, Value, known } = values
 use { SourceSpan } = deps.parser.source
 use { at } = deps.foundation
 
@@ -151,6 +151,26 @@ export namespace = {
 			float: ValueType
 			span: SourceSpan
 		): Self mutates code => Self.new(code, ExpressionKind.Float { value }, float, span)
+
+		-- Takes the place of this value.
+		function become = (self, other: Self) mutates self => {
+			self .= {
+				expression = other.expression
+				type = other.type
+				written = other.written
+				converted = copy other.converted
+				stored = other.stored
+				isIntegerLiteral = other.isIntegerLiteral
+				narrowedFrom = other.narrowedFrom
+				discriminant = copy other.discriminant
+				integerPayload = other.integerPayload
+				interval = other.interval
+				origin = other.origin
+				meaning = copy other.meaning
+				links = copy other.links
+				effects = other.effects
+			}
+		}
 
 		function kind = (self, code: Code): ExpressionKind in code.expressions =>
 			code.expression(self.expression).kind
@@ -514,6 +534,12 @@ export namespace = {
 			Self.stoppedOperands(code, operands, effects, span)
 		}
 
+		-- The expression alone, whose value is not used.
+		function intoStatement = (self): Checked => Checked {
+			statement = Statement.Expression { value = self.expression }
+			effects = self.effects
+		}
+
 		-- The block made of this expression alone.
 		function intoBlock = (self, code: Code): BlockValue mutates code => {
 			let hasValue = self.effects.completes and self.type is not ValueType.Void
@@ -533,6 +559,9 @@ export namespace = {
 			}
 		}
 	}
+
+	-- A checked statement, and what running it may do.
+	type Checked = { statement: Statement, effects: Effects }
 
 	-- A checked block: its value is its result, `Void` when it has none.
 	type BlockValue = {

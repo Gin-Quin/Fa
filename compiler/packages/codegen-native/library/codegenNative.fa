@@ -18,6 +18,7 @@ export namespace = {
 		types: Types
 		table: LayoutTable
 		hasThreads: Boolean
+		hasTasks: Boolean
 		wholeObjects: Set<TypeId>
 		present: Map<TypeId, TypeId>
 	}
@@ -35,6 +36,7 @@ export namespace = {
 			types
 			table
 			hasThreads = hasThreads(program)
+			hasTasks = program.functions.some((called) => called.isAsync)
 			wholeObjects = wholeObjects(program)
 			present
 		}
@@ -51,6 +53,7 @@ export namespace = {
 			types = copy overview.types
 			table = copy overview.table
 			hasThreads = overview.hasThreads
+			hasTasks = overview.hasTasks
 			wholeObjects = copy overview.wholeObjects
 			present = copy overview.present
 			files = copy files

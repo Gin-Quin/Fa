@@ -29,8 +29,7 @@ use crate::unsupported::Result;
 /// the function can write it, and does not know whether a task calls the function.
 pub fn write_discard(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 	let function = module.program.function(id);
-	let has_tasks = (module.program.functions.iter()).any(|function| function.is_async);
-	if !has_tasks || !owns_arguments(function) {
+	if !module.overview.has_tasks || !owns_arguments(function) {
 		return Ok(());
 	}
 	let statements = &function.body.statements;

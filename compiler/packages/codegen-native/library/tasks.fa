@@ -70,8 +70,7 @@ export namespace = {
 		id: FunctionId
 	): Void mutates module => {
 		use written = program.functionAt(id)
-		let hasTasks = program.functions.some((called) => called.isAsync)
-		if not hasTasks or not ownsArguments(written) {
+		if not module.hasTasks or not ownsArguments(written) {
 			return
 		}
 		mutable registrations = 0

@@ -102,6 +102,7 @@ fn units(program: &Program, optimize: bool) -> Vec<HashSet<&str>> {
 /// What each unit knows about the whole program.
 struct Overview<'a> {
 	has_threads: bool,
+	has_tasks: bool,
 	/// How to call each function.
 	conventions: Vec<Convention>,
 	whole_objects: HashSet<&'a Type>,
@@ -113,6 +114,7 @@ impl<'a> Overview<'a> {
 	fn of(program: &'a Program) -> Self {
 		Self {
 			has_threads: has_threads(program),
+			has_tasks: program.functions.iter().any(|function| function.is_async),
 			conventions: program
 				.functions
 				.iter()

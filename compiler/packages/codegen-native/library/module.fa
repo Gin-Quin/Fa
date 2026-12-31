@@ -29,8 +29,9 @@ export namespace = {
 		types: Types
 		table: LayoutTable
 
-		-- Whether several threads run a part of the program.
+		-- Whether several threads run a part of the program, and whether one of its functions waits.
 		hasThreads: Boolean
+		hasTasks: Boolean
 
 		-- The objects that no columnar takes apart.
 		wholeObjects: Set<TypeId>

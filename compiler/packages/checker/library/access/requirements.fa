@@ -322,10 +322,10 @@ function requirementShape = (checker: Checker, ty: ValueType): String => {
 	if ty is not ValueType.Object {
 		return "{identity.storageIdentity(types, ty)}"
 	}
-	mutable fields = types
+	let fields = types
 		.fields(ty.id)
 		.map((field) => "{field.name}:{identity.storageIdentity(types, field.valueType)}")
-	fields.sort(ordered)
+		.sort(ordered)
 	let owner = types.objectOwner(ty.id)
 	let name = if owner is none { none } else { generics.specializationName(checker, owner) }
 	"{name ?? ""}{{{fields.join(",")}}}"

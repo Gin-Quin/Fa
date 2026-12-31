@@ -1,0 +1,7 @@
+-- Why the system could not start a program.
+export type = Errors {
+	-- No program has this name, or the directory to start it in is missing.
+	NotFound = { command: String }
+	PermissionDenied = { command: String }
+	Other = { command: String, message: String }
+}

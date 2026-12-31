@@ -1,0 +1,2 @@
+-- How a program ended, and what it wrote on its standard output and its standard error.
+export type = { status: Integer, output: Bytes, errors: Bytes }

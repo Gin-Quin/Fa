@@ -1,0 +1,51 @@
+use { Process, ProcessError, ProcessResult } = std.process
+
+function show = ({ status, output, errors }: ProcessResult) =>
+	console.log(status, [String.fromUtf8Lossy(output), String.fromUtf8Lossy(errors)])
+
+function shell = (script: String, texts: Array<String> = []): ProcessResult throws ProcessError =>
+	try Process.capture("sh", ["-c", script, "sh", ...texts])
+
+-- Each argument arrives as it is: nothing splits it nor replaces what it contains.
+show(try shell("for text in \"$@\"; do echo \"[$text]\"; done", ["a b", "", "$HOME", "é \"*\" 😀"]))
+show(try shell("echo out; echo problem >&2; exit 3"))
+-- A program that a signal ended has the status that a shell gives it.
+show(try shell("kill -9 $$"))
+-- It has nothing to read.
+show(try shell("cat; echo end"))
+show(try Process.capture("pwd", directory = "/usr"))
+
+-- Both outputs are read at the same time, whatever their length.
+let long = try shell(
+	"i=0; while [ $i -lt 20000 ]; do echo 0123456789; echo 0123456789 >&2; i=$((i+1)); done"
+)
+console.log(long.status, long.output.length, long.errors.length)
+
+-- A closed pipe ends the first program of a pipeline, as in a shell.
+show(try shell("yes | head -n 1"))
+
+-- Without a capture, the program writes where this one does, in the order of the calls.
+console.log("before")
+console.log(try Process.run("sh", ["-c", "echo inside; exit 4"]))
+console.log(try Process.run("sh", ["-c", "test \"$(pwd)\" = /usr"], "/usr"))
+
+async function answer = (): Integer throws ProcessError =>
+	(try await Process.capture("true")).status
+console.log(try answer())
+
+console.log(Process.variable("PATH") is not none, Process.variable("FA_MISSING_VARIABLE"))
+console.log(Process.path().startsWith("/"))
+-- prints: 0 ["[a b]\n[]\n[$HOME]\n[é \"*\" 😀]\n", ""]
+-- prints: 3 ["out\n", "problem\n"]
+-- prints: 137 ["", ""]
+-- prints: 0 ["end\n", ""]
+-- prints: 0 ["/usr\n", ""]
+-- prints: 0 220000 220000
+-- prints: 0 ["y\n", ""]
+-- prints: before
+-- prints: inside
+-- prints: 4
+-- prints: 0
+-- prints: 0
+-- prints: true none
+-- prints: true

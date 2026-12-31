@@ -1,0 +1,51 @@
+use { ProcessError, ProcessResult } = std.process
+
+---
+What the platform answers: what stopped the start of the program, as `run` reads it, what the
+system says of it, and the result of the program.
+---
+type Answer = {
+	problem: Integer
+	message: String
+	status: Integer
+	output: Bytes
+	errors: Bytes
+}
+
+function runProgram: (
+	command: String
+	arguments: Array<String>
+	directory: String
+	isCaptured: Boolean
+) => Answer = @platform("runProgram")
+function readVariable: (name: String) => Array<String> = @platform("readVariable")
+function programPath: () => String = @platform("programPath")
+
+export namespace = {
+	function run = (
+		command: String
+		texts: Array<String>
+		directory: String?
+		isCaptured: Boolean
+	): ProcessResult throws ProcessError => {
+		if command == "" or directory == "" { throw ProcessError.NotFound { command } }
+		if "{command}{directory ?? ""}{texts.join("")}".includes("\0") {
+			throw ProcessError.Other {
+				command
+				message = "a command cannot contain a zero character"
+			}
+		}
+		let answer = runProgram(command, texts, directory ?? "", isCaptured)
+		when answer.problem is {
+			0 => {}
+			1 => throw ProcessError.NotFound { command }
+			2 => throw ProcessError.PermissionDenied { command }
+			else => throw ProcessError.Other { command, message = answer.message }
+		}
+		{ status = answer.status, output = answer.output, errors = answer.errors }
+	}
+
+	function variable = (name: String): String? => readVariable(name).get(0)
+
+	function path = (): String => programPath()
+}

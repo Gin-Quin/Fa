@@ -23,21 +23,18 @@ function run(value: Int53): Int53 {
 }
 
 file "second.fa"
-
 function run.1(value: Int53): Int53 {
 	local %0: Int53 = bit_xor(value, 2)
 	return %0
 }
 
 file "third.fa"
-
 function run.2(value: Int53): Int53 {
 	local %0: Int53 = bit_xor(value, 4)
 	return %0
 }
 
 file "main.fa"
-
 function main(): Void {
 	local value: Int53 = 1
 	loop @0 {

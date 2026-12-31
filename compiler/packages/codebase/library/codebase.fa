@@ -239,25 +239,33 @@ export namespace = {
 
 		-- Takes the names that no program can write out of the folder of the standard files.
 		function hideFiles = (self, standard: FolderId) mutates self => {
-			let prelude = self.member(standard, "prelude")
-			if prelude is Entry.Folder {
-				self.preludeFolder = prelude.id
-				at(self.folders, standard).entries.delete("prelude")
-			}
-			let derived = self.hide(standard, derivedFile)
+			let prelude = self.hide(standard, "prelude")
+			if prelude is Entry.Folder { self.preludeFolder = prelude.id }
+			let derived = self.hideFile(standard, derivedFile)
 			self.derivedPosition = derived
-			let relations = self.hide(standard, relationsFile)
+			let relations = self.hideFile(standard, relationsFile)
 			self.relationsPosition = relations
-			while let settings = self.hide(standard, settingsOf(self.settingsPositions.length)) {
+			while let settings = self.hideFile(
+				standard
+				settingsOf(self.settingsPositions.length)
+			) {
 				self.settingsPositions.push(settings)
 			}
 		}
 
-		function hide = (self, standard: FolderId, path: String): Integer? mutates self.folders => {
-			let name = withoutEnd(path, ".fa") ?? path
-			let entry = self.member(standard, name) ?? return none
-			at(self.folders, standard).entries.delete(name)
+		function hideFile = (
+			self
+			standard: FolderId
+			path: String
+		): Integer? mutates self.folders => {
+			let entry = self.hide(standard, withoutEnd(path, ".fa") ?? path)
 			if entry is Entry.File { entry.file } else { none }
+		}
+
+		function hide = (self, standard: FolderId, name: String): Entry? mutates self.folders => {
+			let entry = self.member(standard, name)
+			at(self.folders, standard).entries.delete(name)
+			entry
 		}
 
 		-- A name of the prelude that the library declares.

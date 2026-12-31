@@ -1,0 +1,102 @@
+use { Codebase, Entry, FolderId, Listed } = deps.codebase.codebase
+use { fromPackages, scanLibrary, scanPackage, scanStandalone } = deps.codebase.codebase
+use { discover, scanWorkspace } = deps.codebase.workspace
+use { ordered } = deps.foundation
+use { File, FileError } = std.fs
+
+-- The files, the name tables and the problems of what a path holds: a `package`, a `library`, a
+-- `standalone` file, a `workspace` or a `list`, a file whose lines are `file <package> <path>`,
+-- `alias <package> <name> <package>` and `standard <path>`.
+export function = (kind: String, path: String): String => {
+	let text = when kind is {
+		"package" => dump(scanPackage(path) catch _error => return "{kind} {path}\nunreadable")
+		"library" => dump(scanLibrary(path) catch _error => return "{kind} {path}\nunreadable")
+		"list" => dump(listed(path) catch _error => return "{kind} {path}\nunreadable")
+		"workspace" => workspaceText(path)
+		else => {
+			let found = scanStandalone(path) catch _error => return "{kind} {path}\nunreadable"
+			"\nentry {found.entry}" + dump(found.codebase)
+		}
+	}
+	"{kind} {path}{text}"
+}
+
+function workspaceText = (path: String): String => {
+	let around = discover(path)
+	let start = "\ndiscovered {around.packageDirectory}\nworkspace {around.workspace}"
+	let found = scanWorkspace(path) catch _error => return start + "\nunreadable"
+	let packages = found.packages.map((path) => "\npackage {path}")
+	let nested = found.nested.map((path) => "\nnested {path}")
+	start + packages.join("") + nested.join("")
+}
+
+function listed = (path: String): Codebase throws FileError => {
+	mutable files: Array<Listed> = []
+	mutable standard: Array<String> = []
+	mutable aliases: Array<Map<String, Integer>> = []
+	for line in (try File.readText(path)).split("\n") {
+		let words = line.split(" ")
+		let first = words.get(1) ?? continue
+		let second = words.get(2) ?? ""
+		when words.get(0) is {
+			"file" => files.push({ package = number(first), path = second })
+			"alias" => {
+				let package = number(first)
+				while aliases.length <= package { aliases.push([]) }
+				use names = deps.foundation.at(aliases, package)
+				names[second] = number(words.get(3) ?? "")
+			}
+			else => standard.push(first)
+		}
+	}
+	mutable codebase = fromPackages(files, aliases)
+	codebase.addStandard(standard)
+	codebase
+}
+
+function number = (text: String): Integer => Integer.parse(text) catch _error => 0
+
+function dump = (codebase: Codebase): String => {
+	mutable text = ""
+	for file, index in codebase.files {
+		let kind = "{file.kind} {file.root}".replace("FileKind.", "").toLowerCase()
+		text += "\nfile {index} {file.package} {file.path} {file.module} {file.name} {kind} {file.folder}"
+		for name in ["folder", "root", "library", "deps", "workspace"] {
+			let found = codebase.lookup(index, name)
+			if found is Entry.Folder { text += "\n\t{name} {found.id}" }
+		}
+		text += "\n\tsettings {codebase.settings(index)}\n\tstandard {codebase.isStandard(index)}"
+		for name in ["render", "format", "math", file.name] {
+			text += "\n\t{name} {codebase.suggestedPath(index, name)}"
+		}
+	}
+	for _named, index in codebase.folders { text += folderText(codebase, index) }
+	text += "\nderived {codebase.derived()}\nrelations {codebase.relations()}"
+	text += "\nprelude {shown(codebase.prelude("format"))}"
+	for problem in codebase.diagnostics {
+		text += "\n{problem.code} {problem.file} {problem.path} {problem.message}"
+		let conflict = problem.conflict
+		if conflict is not none { text += "\n\tconflict {conflict.folder} {conflict.file}" }
+	}
+	text
+}
+
+function folderText = (codebase: Codebase, id: Integer): String => {
+	use named = deps.foundation.at(codebase.folders, id)
+	mutable text = "\nfolder {id} {named.package} {named.path} {named.name}"
+	for name in named.entries.keys().toArray().sort(ordered) {
+		text += "\n\t{name} {shown(named.entries.get(name))}"
+		let renderer = codebase.rendererNamed(name)
+		if renderer is not none { text += "\n\trenderer {renderer.folder} {renderer.file}" }
+	}
+	for name in named.implementations.keys().toArray().sort(ordered) {
+		text += "\n\timplementation {name} {named.implementations.get(name)}"
+	}
+	text
+}
+
+function shown = (entry: Entry?): String => when entry is {
+	Entry.File as { file } => "file {file}"
+	Entry.Folder as { id } => "folder {id}"
+	none => "none"
+}

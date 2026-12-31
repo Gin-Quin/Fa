@@ -1,0 +1,210 @@
+use { Codebase, Entry, FileKind, Layout, Listed, Root } = root.codebase
+use { fromPackages, fromPaths, scanPackage, scanStandalone } = root.codebase
+use { discover, findWorkspace, scanWorkspace } = root.workspace
+use { Directory, File, FileError } = std.fs
+
+function package = (paths: Array<String>): Codebase => fromPaths(Layout.package, paths, none)
+
+function codes = (codebase: Codebase): Array<String> =>
+	codebase.diagnostics.map((problem) => "{problem.code} {problem.path}")
+
+-- The path of the file that `path`, written in the file `from`, designates.
+function target = (codebase: Codebase, from: String, path: String): String? => {
+	let file = codebase.fileByPath(from) ?? return none
+	let names = path.split(".")
+	mutable entry = codebase.lookup(file, names.get(0) ?? "") ?? return none
+	for name, index in names {
+		if index == 0 { continue }
+		if entry is not Entry.Folder { return none }
+		entry = codebase.member(entry.id, name) ?? return none
+	}
+	if entry is Entry.File { codebase.files.get(entry.file)?.path } else { "a folder" }
+}
+
+function kindOf = (codebase: Codebase, path: String): FileKind? =>
+	codebase.files.find((file) => file.path == path)?.kind
+
+test "a dependency is looked up in the package of the file that mentions it" {
+	let codebase = fromPackages(
+		[
+			{ package = 0, path = "application/main.fa" }
+			{ package = 0, path = "library/local.fa" }
+			{ package = 1, path = "library/nested/inner.fa" }
+			{ package = 1, path = "library/shared.fa" }
+			{ package = 2, path = "library/(utils)/other.fa" }
+		]
+		[[("shared", 1)], [("helpers", 2)], []]
+	)
+	assert codes(codebase) == []
+	assert target(codebase, "application/main.fa", "deps.shared.shared") == "library/shared.fa"
+	assert target(codebase, "library/nested/inner.fa", "root.shared") == "library/shared.fa"
+	assert target(codebase, "library/nested/inner.fa", "deps.helpers.other")
+		== "library/(utils)/other.fa"
+	assert target(codebase, "library/nested/inner.fa", "folder.shared") is none
+	assert target(codebase, "library/nested/inner.fa", "library") is none
+	assert target(codebase, "application/main.fa", "deps.helpers") is none
+	assert target(codebase, "application/main.fa", "shared") is none
+}
+
+test "the standard files are a package after the others" {
+	mutable codebase = fromPackages(
+		[
+			{ package = 0, path = "application/main.fa" }
+			{ package = 1, path = "library/local.fa" }
+		]
+		[[("shared", 1)], []]
+	)
+	codebase.addStandard(["html/escape.fa", "derived.fa", "package0.fa", "prelude/Range.fa"])
+	assert target(codebase, "html/escape.fa", "root.html.escape") == "html/escape.fa"
+	assert target(codebase, "html/escape.fa", "root.derived") is none
+	assert codebase.files.get(codebase.derived() ?? -1)?.path == "derived.fa"
+	assert codebase.files.get(codebase.settings(0) ?? -1)?.path == "package0.fa"
+	assert codebase.prelude("Range") is Entry.File
+	assert not codebase.isStandard(1)
+	assert codebase.isStandard(2)
+	assert target(codebase, "application/main.fa", "deps.shared.local") == "library/local.fa"
+}
+
+test "an empty dependency keeps its key and exposes no helpers" {
+	let codebase = fromPackages(
+		[
+			{ package = 0, path = "application/main.fa" }
+			{ package = 0, path = "helper.fa" }
+			{ package = 1, path = "other.fa" }
+		]
+		[[("empty", 1)], []]
+	)
+	assert target(codebase, "application/main.fa", "deps.empty") == "a folder"
+	assert target(codebase, "application/main.fa", "deps.empty.other") is none
+	assert target(codebase, "application/main.fa", "library") is none
+}
+
+test "namespaces depend on the source tree" {
+	let codebase = package([
+		"package.fa"
+		"settings.fa"
+		"workspace/tools.fa"
+		"library/math.fa"
+		"scripts/nested/run.fa"
+		"application/main.fa"
+		"application/library/sub.fa"
+	])
+	assert codes(codebase) == []
+	assert kindOf(codebase, "package.fa") is FileKind.Configuration
+	assert kindOf(codebase, "scripts/nested/run.fa") is FileKind.Program
+	assert target(codebase, "package.fa", "folder.settings") == "settings.fa"
+	assert target(codebase, "package.fa", "workspace.tools") == "workspace/tools.fa"
+	assert target(codebase, "package.fa", "folder.package") is none
+	assert target(codebase, "package.fa", "folder.library") is none
+	assert target(codebase, "package.fa", "root") is none
+	assert target(codebase, "application/main.fa", "root.library.sub")
+		== "application/library/sub.fa"
+	for from in ["application/main.fa", "scripts/nested/run.fa"] {
+		assert target(codebase, from, "library.math") == "library/math.fa"
+		assert target(codebase, from, "root.math") is none
+		assert target(codebase, from, "workspace") is none
+	}
+}
+
+test "a group merges into its parent" {
+	let codebase = package([
+		"library/(utils)/format.fa"
+		"library/reports/(charts)/bar.fa"
+		"library/reports/summary.fa"
+		"library/reports/format.fa"
+	])
+	assert codes(codebase) == []
+	let bar = "library/reports/(charts)/bar.fa"
+	assert target(codebase, "library/reports/summary.fa", "folder.bar") == bar
+	assert target(codebase, bar, "root.reports.summary") == "library/reports/summary.fa"
+	assert target(codebase, bar, "folder.format") == "library/reports/format.fa"
+	assert target(codebase, bar, "root.format") == "library/(utils)/format.fa"
+	assert target(codebase, bar, "root.summary") is none
+}
+
+test "collisions and invalid names" {
+	assert codes(package(["library/(a)/report/x.fa", "library/(b)/report/y.fa"]))
+		== ["MOD003 library/(a)/report", "MOD003 library/(b)/report"]
+	assert codes(package(["library/report.fa", "library/report/x.fa"]))
+		== ["MOD003 library/report.fa", "MOD003 library/report"]
+	assert codes(package(["library/User.fa", "library/user.fa"]))
+		== ["MOD002 library/User.fa", "MOD002 library/user.fa"]
+	let invalid = package(["library/my-file.fa", "library/2d/x.fa"])
+	assert codes(invalid) == ["MOD001 library/2d", "MOD001 library/my-file.fa"]
+	assert invalid.diagnostics.some((problem) => problem.message.endsWith("ex: `myFile`"))
+}
+
+test "the files of a renderer are not names" {
+	let codebase = package([
+		"library/views/Chart.fa"
+		"library/views/Chart.html.fa"
+		"library/views/Chart.dom.js"
+		"library/views/helper.js"
+		"library/views/Graph.html.fa"
+		"library/lines/render.fa"
+		"library/lines/Text.lines.fa"
+		"library/vendor/jquery.min.js"
+	])
+	assert codes(codebase) == ["MOD001 library/views/Graph.html.fa"]
+	assert kindOf(codebase, "library/views/Chart.html.fa") is FileKind.Implementation
+	assert kindOf(codebase, "library/views/Chart.dom.js") is FileKind.Platform
+	assert codebase.fileByPath("library/views/helper.js") is none
+	assert target(codebase, "library/views/Chart.fa", "root.vendor") is none
+	assert codebase.rendererNamed("lines") is not none
+	assert codebase.rendererNamed("views") is none
+	assert codes(package(["library/lines/render.fa", "library/lines/render.js"]))
+		== ["MOD003 library/lines/render.js"]
+}
+
+test "a standalone file sees its folder" {
+	let paths = ["hello.fa", "sibling.fa", "utils/format.fa", ".hidden/x.fa", "hello.test.fa"]
+	let codebase = fromPaths(Layout.standalone, paths, "hello.fa")
+	assert codebase.files.length == 4
+	assert kindOf(codebase, "hello.fa") is FileKind.Program
+	assert kindOf(codebase, "hello.test.fa") is FileKind.Test
+	assert target(codebase, "hello.fa", "folder.sibling") == "sibling.fa"
+	assert target(codebase, "utils/format.fa", "root.sibling") == "sibling.fa"
+	assert target(codebase, "utils/format.fa", "folder.sibling") is none
+}
+
+function writeFiles = (paths: Array<String>): String throws FileError => {
+	let directory = try Directory.createTemporary()
+	for path in paths {
+		let file = "{directory}/{path}"
+		try Directory.create(deps.foundation.paths.parent(file) ?? "")
+		try File.writeText(file, "")
+	}
+	directory
+}
+
+test "a scan reads the names of the files alone" {
+	let directory = try writeFiles([
+		"package.fa"
+		"library/math.fa"
+		"library/build/ignored.fa"
+		"application/main.fa"
+		"notes/x.fa"
+	])
+	let paths = (try scanPackage(directory)).files.map((file) => file.path)
+	assert paths == ["application/main.fa", "library/math.fa", "package.fa"]
+	let { codebase, entry } = try scanStandalone("{directory}/library/math.fa")
+	assert codebase.files.get(entry)?.path == "math.fa"
+}
+
+test "packages are found recursively but not inside a package" {
+	let directory = try writeFiles([
+		"workspace.fa"
+		"packages/shared/package.fa"
+		"packages/shared/build/copy/package.fa"
+		"packages/applications/web/package.fa"
+		"packages/applications/web/library/inner/package.fa"
+	])
+	let found = try scanWorkspace(directory)
+	assert found.packages
+		== ["{directory}/packages/applications/web", "{directory}/packages/shared"]
+	assert found.nested == ["{directory}/packages/applications/web/library/inner/package.fa"]
+	assert findWorkspace("{directory}/packages/shared") == directory
+	assert discover("{directory}/packages/shared/build").packageDirectory
+		== "{directory}/packages/shared"
+	assert discover("{directory}/packages").packageDirectory is none
+}

@@ -86,7 +86,7 @@ pub fn lower_after(
 	match lower(previous, program) {
 		Ok(assembly) if errors.is_empty() => {
 			let Placed { mut lowered, sites } = assembly.finish(program.declared);
-			ownership::check_loans(&lowered.program, &sites, source_map)?;
+			ownership::check_loans(&lowered.program, &lowered.limited, &sites, source_map)?;
 			reactivity::check(&lowered.program, &sites)?;
 			blocking::check(&lowered.program, &sites, program.target)?;
 			assembly::drain(&mut lowered.program);
@@ -129,13 +129,10 @@ fn assemble(
 	let mut sources = Vec::new();
 	for function in &program.functions {
 		let found = (function.is_reused).then(|| assembly::find(&previous, function.identity));
-		let (source, earlier) = found.clone().flatten().unzip();
-		pieces.push(Piece {
-			identity: function.identity,
-			source,
-			sites: None,
-		});
-		functions.push(earlier.or_else(|| found.map(|_| Arc::new(context.absent(function)))));
+		let is_absent = matches!(found, Some(None));
+		let (piece, earlier) = found.flatten().unzip();
+		pieces.push(piece.unwrap_or_else(|| Piece::new(function.identity)));
+		functions.push(earlier.or_else(|| is_absent.then(|| Arc::new(context.absent(function)))));
 		sources.push(Source {
 			name: function.name.clone(),
 			file: source_map.file_position(file, function.span.start).0,
@@ -153,11 +150,7 @@ fn assemble(
 		result.map_or(Type::Void, |expression| expression.value_type)
 	};
 	let mut root = |name: String, body| {
-		pieces.push(Piece {
-			identity: 0,
-			source: None,
-			sites: None,
-		});
+		pieces.push(Piece::new(0));
 		functions.push(None);
 		sources.push(Source {
 			name,

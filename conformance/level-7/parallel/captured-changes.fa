@@ -1,0 +1,17 @@
+-- target: native
+-- The closure of `visit` has the type that `call` runs, and changes what it captured. The type of
+-- `read` says that it changes nothing outside.
+type Reader = { read: () => Integer }
+function call = (reader: Reader): Integer => reader.read()
+function twice = (step: () => Integer): Integer => step() + step()
+function visit = (): Integer => {
+	mutable count = 0
+	twice(() => {
+		count += 1
+		count
+	})
+}
+mutable results = [1, 2, 3]
+for parallel number, index in results { number = call({ read = () => index * 2 }) }
+console.log(results, visit())
+-- prints: [0, 2, 4] 3

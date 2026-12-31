@@ -80,10 +80,7 @@ impl<'ir> Walk<'_, 'ir> {
 			Some(Callee::Function(id)) => self.run_function(id, &inputs, &mut found),
 			Some(Callee::Indirect(local)) => {
 				self.run_value(&local.into(), &inputs, &mut found);
-				if self
-					.sites
-					.is_some_and(|sites| sites[point].changes_arguments)
-				{
+				if self.limited.binary_search(&point).is_ok() {
 					(found.changes, found.changes_captured) = Default::default();
 				}
 				self.run_given(&inputs, &mut found);

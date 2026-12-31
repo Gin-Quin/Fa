@@ -23,7 +23,12 @@ pub struct Lowered {
 	modules: Vec<u64>,
 	/// The places of the functions whose code it holds.
 	places: HashMap<u64, usize>,
+	pub(super) limited: Vec<LimitedCalls>,
 }
+
+/// The calls of a function through a value whose type says that they only change their arguments,
+/// as places among its statements. The IR keeps no trace of it.
+pub(super) type LimitedCalls = Arc<[usize]>;
 
 impl Lowered {
 	/// Puts back the program before the reactivity pass. Gives the functions that the pass wrote.
@@ -60,11 +65,16 @@ impl Lowered {
 	}
 }
 
-/// The code of a function, with the program that holds it.
-pub(super) fn find(programs: &[Lowered], identity: u64) -> Option<(usize, Arc<Function>)> {
+/// The code of a function, with what tells where it comes from.
+pub(super) fn find(programs: &[Lowered], identity: u64) -> Option<(Piece, Arc<Function>)> {
 	programs.iter().enumerate().find_map(|(source, lowered)| {
 		let place = *lowered.places.get(&identity)?;
-		Some((source, lowered.program.functions[place].clone()))
+		let piece = Piece {
+			source: Some(source),
+			limited: lowered.limited[place].clone(),
+			..Piece::new(identity)
+		};
+		Some((piece, lowered.program.functions[place].clone()))
 	})
 }
 
@@ -83,6 +93,19 @@ pub(super) struct Piece {
 	pub source: Option<usize>,
 	/// Where the source writes its statements, when this build lowered it.
 	pub sites: Option<Vec<Site>>,
+	pub limited: LimitedCalls,
+}
+
+impl Piece {
+	/// A function that this build lowers.
+	pub fn new(identity: u64) -> Self {
+		Self {
+			identity,
+			source: None,
+			sites: None,
+			limited: LimitedCalls::default(),
+		}
+	}
 }
 
 pub(super) struct Module {
@@ -149,7 +172,9 @@ impl Assembly {
 	pub(super) fn part(self, is_held: impl Fn(usize) -> bool) -> Lowered {
 		let functions: Vec<_> = self.functions.iter().map(|piece| piece.identity).collect();
 		let places = functions.iter().copied().zip(0..);
+		let limited = self.functions.into_iter().map(|piece| piece.limited);
 		Lowered {
+			limited: limited.collect(),
 			places: places.filter(|&(_, place)| is_held(place)).collect(),
 			functions,
 			modules: self.modules.iter().map(|module| module.identity).collect(),
@@ -209,19 +234,15 @@ impl Assembly {
 				let identity = previous.functions[function.index()];
 				let place = *places.functions.entry(identity).or_insert_with(|| {
 					let found = find(&self.previous, identity);
-					let (source, mut needed) = found.expect("the code of a function");
+					let (piece, mut needed) = found.expect("the code of a function");
 					let entry = |program: &Program| program.function(program.entry).file.clone();
 					let file = entry(&self.program);
-					let previous = &self.previous[source].program;
+					let previous = &self.previous[piece.source.unwrap()].program;
 					if needed.file != file && needed.file == entry(previous) {
 						Arc::make_mut(&mut needed).file = file;
 					}
 					self.program.functions.push(needed);
-					self.functions.push(Piece {
-						identity,
-						source: Some(source),
-						sites: None,
-					});
+					self.functions.push(piece);
 					self.functions.len() - 1
 				});
 				Reference::Function(FunctionId(place as u32))
@@ -285,7 +306,9 @@ impl Assembly {
 		let identities: Vec<_> = order.iter().map(|&i| self.functions[i].identity).collect();
 		let sites = order.iter().map(|&i| self.functions[i].sites.take());
 		let sites = sites.collect();
+		let limited = order.iter().map(|&i| self.functions[i].limited.clone());
 		let lowered = Lowered {
+			limited: limited.collect(),
 			places: identities.iter().copied().zip(0..).collect(),
 			functions: identities,
 			modules: kept.iter().map(|&i| self.modules[i].identity).collect(),

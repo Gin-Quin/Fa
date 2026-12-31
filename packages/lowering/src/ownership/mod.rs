@@ -164,7 +164,11 @@ pub(super) fn analyze(
 		notes[checks].fill_with(|| None);
 		cleanup::insert(assembly, &mut notes, types);
 		for (piece, notes) in assembly.functions.iter_mut().zip(notes) {
-			piece.sites = notes.map(|notes| notes.statements);
+			let Some(notes) = notes else { continue };
+			let limited = notes.statements.iter().zip(0..);
+			let limited = limited.filter(|(site, _)| site.changes_arguments);
+			piece.limited = limited.map(|(_, point)| point).collect();
+			piece.sites = Some(notes.statements);
 		}
 		Ok(())
 	} else {

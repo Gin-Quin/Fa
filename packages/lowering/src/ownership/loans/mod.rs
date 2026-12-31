@@ -23,6 +23,7 @@ use fa_ir::{LocalId, Operand, Program, Reference, Statement, Value};
 use super::flow::Point;
 use super::notes::Site;
 use super::value;
+use crate::assembly::LimitedCalls;
 use callbacks::Values;
 pub(crate) use code::Root;
 use code::{Code, Contents, Spot};
@@ -126,6 +127,16 @@ impl Summary {
 			&& self.in_rounds == other.in_rounds
 			&& self.copies == other.copies
 			&& self.effects == other.effects
+			&& self.changed_parameters() == other.changed_parameters()
+	}
+
+	/// Its parameters that it changes. A closure receives there the places that it captured.
+	fn changed_parameters(&self) -> BTreeSet<LocalId> {
+		let changed = self.changes.iter().filter_map(|spot| match spot.root {
+			Root::Local(local) => Some(local),
+			Root::Module(_) => None,
+		});
+		changed.collect()
 	}
 
 	/// How it changes one of these parts.
@@ -196,6 +207,7 @@ struct Refusal {
 /// source of one is in a program that this build did not read.
 pub(crate) fn check(
 	program: &Program,
+	limited: &[LimitedCalls],
 	sites: &[Option<Vec<Site>>],
 	map: &SourceMap,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -283,7 +295,7 @@ pub(crate) fn check(
 				summaries: &summaries,
 				changed: &changes,
 			};
-			let (summary, found, asked) = Walk::run(known, sites[function].as_deref(), function);
+			let (summary, found, asked) = Walk::run(known, &limited[function], function);
 			refusals[function] = found;
 			for callee in asked.functions {
 				askers[callee.index()].insert(rank);

@@ -107,11 +107,7 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &mut [Option<Notes>], types
 			}
 		};
 		program.functions.push(Arc::new(function));
-		assembly.functions.push(Piece {
-			identity,
-			source: None,
-			sites: None,
-		});
+		assembly.functions.push(Piece::new(identity));
 		i += 1;
 	}
 }

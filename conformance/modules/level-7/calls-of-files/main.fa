@@ -1,0 +1,7 @@
+-- target: native
+-- The type of `read` says in another file that it changes nothing outside.
+use { call, visit } = folder.readers
+mutable results = [1, 2, 3]
+for parallel number, index in results { number = call({ read = () => index * 2 }) }
+console.log(results, visit())
+-- prints: [0, 2, 4] 3

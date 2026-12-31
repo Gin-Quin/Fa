@@ -6,12 +6,13 @@ use std::rc::Rc;
 
 use fa_ir::{FunctionId, LocalId, ModuleId, Operand, Place, Reference, Statement, Value};
 
-use super::super::{flow::Point, notes::Site, value};
+use super::super::{flow::Point, value};
 use super::callbacks::Values;
 use super::code::{Closure, Code, Root, Spot, handles};
 use super::derived::Derivations;
 use super::uses::Act;
 use super::{Access, Holder, Loan, Loans, Problem, Refusal, Summary};
+use crate::assembly::LimitedCalls;
 
 /// The loans of the handles that each owner can hold. The statements that change none share it, and
 /// the others share the loans of the owners that they leave alone.
@@ -27,8 +28,7 @@ pub(super) enum Destination {
 pub(super) struct Walk<'a, 'ir> {
 	pub code: &'a Code<'ir>,
 	pub known: Known<'a, 'ir>,
-	/// The source of each statement, when this build read it.
-	pub sites: Option<&'a [Site]>,
+	pub limited: &'a LimitedCalls,
 	pub summary: Summary,
 	pub refusals: Vec<Refusal>,
 	/// The places that the function changes, and where.
@@ -61,13 +61,13 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 	/// What the function does with handles, and its errors.
 	pub fn run(
 		known: Known<'a, 'ir>,
-		sites: Option<&'a [Site]>,
+		limited: &'a LimitedCalls,
 		function: usize,
 	) -> (Summary, Vec<Refusal>, Asked) {
 		let mut walk = Self {
 			code: &known.codes[function],
 			known,
-			sites,
+			limited,
 			summary: Summary::default(),
 			refusals: Vec::new(),
 			changes: Vec::new(),

@@ -8,7 +8,7 @@ use { Derivations } = root.ownership.loans.derived
 use { Access, compareHolders, compareLoans, Holder, Loan } = root.ownership.loans.lent
 use { Numbers } = root.ownership.loans.numbers
 use { insert, positionIn } = root.ownership.loans.sorted
-use { compareSpots, Spot } = root.ownership.loans.spots
+use { compareSpots, Root, Spot } = root.ownership.loans.spots
 
 -- What the pass knows about the functions of the program.
 export namespace = {
@@ -95,6 +95,16 @@ export namespace = {
 				and self.inRounds == other.inRounds
 				and self.copies == other.copies
 				and self.effects == other.effects
+				and self.changedParameters() == other.changedParameters()
+
+		-- Its parameters that it changes. A closure receives there the places that it captured.
+		function changedParameters = (self): Set<LocalId> => {
+			mutable changed: Set<LocalId> = []
+			for spot in self.changes {
+				if spot.root is Root.Local { changed.add(spot.root.local) }
+			}
+			changed
+		}
 
 		-- How it changes one of these parts.
 		function act = (self, changed: Spot): Act => {

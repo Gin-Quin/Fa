@@ -1,0 +1,15 @@
+type Reader = { read: () => Integer }
+
+export namespace = {
+	function call = (reader: Reader): Integer => reader.read()
+
+	function visit = (): Integer => {
+		mutable count = 0
+		twice(() => {
+			count += 1
+			count
+		})
+	}
+}
+
+function twice = (step: () => Integer): Integer => step() + step()

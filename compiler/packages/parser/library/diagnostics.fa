@@ -1,0 +1,49 @@
+use { SourceMap, SourceSpan } = root.source
+
+export namespace = {
+	type Severity = Enum { error, warning }
+
+	-- Another place that explains a problem, like where an unclosed bracket was opened.
+	type RelatedPlace = {
+		span: SourceSpan
+		message: String
+	}
+
+	-- A problem found while tokenizing or parsing. The message says what is wrong and how to fix
+	-- it; the span covers the code to fix (it can be empty, for something missing).
+	type Diagnostic = {
+		severity: Severity
+		message: String
+		span: SourceSpan
+		related: Array<RelatedPlace> = []
+
+		-- The code of the rule of the language that the code breaks, when the specification names
+		-- one (`E-STR-1`, `E-DST-9`); `none` for a plain syntax error. Tools show it and match on
+		-- it, never on the message.
+		code: String? = none
+
+		function isError = (self): Boolean => self.severity == Severity.error
+
+		-- The diagnostic with a 1-based line and column, like `3:14: error: ...`.
+		function display = (self, sourceMap: SourceMap): String => {
+			let position = sourceMap.position(self.span.start)
+			let severity = when self.severity is {
+				Severity.error => "error"
+				Severity.warning => "warning"
+			}
+			"{position.line + 1}:{position.column + 1}: {severity}: {self.message}"
+		}
+	}
+
+	function error = (
+		message: String
+		span: SourceSpan
+		code: String? = none
+	): Diagnostic => Diagnostic { severity = Severity.error, message, span, code }
+
+	function warning = (
+		message: String
+		span: SourceSpan
+		code: String? = none
+	): Diagnostic => Diagnostic { severity = Severity.warning, message, span, code }
+}

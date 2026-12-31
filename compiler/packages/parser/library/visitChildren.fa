@@ -1,0 +1,204 @@
+use { FunctionSignature, Node, NodeId, StringPart, WhenBranchPattern } = root.nodes
+
+-- Calls `visit` with the position of every child node, in source order (except for the signature of
+-- a lambda, visited before its body).
+export function = (
+	node: Node
+	signatures: Array<FunctionSignature>
+	visit: (child: NodeId) => Void
+) => when node is {
+	Node.Invalid | Node.Placeholder | Node.Identifier | Node.ImplicitMember => {}
+	Node.Integer | Node.Number | Node.BigInteger | Node.Boolean | Node.StringLiteral => {}
+	Node.None | Node.ErrorType | Node.Continue | Node.EmptyGroup => {}
+
+	Node.Module | Node.Block as { statements } => visitAll(statements, visit)
+	Node.StringTemplate as { parts } => {
+		for part in parts {
+			when part is {
+				StringPart.Expression as expression => visit(expression)
+				StringPart.Literal => {}
+			}
+		}
+	}
+	Node.List | Node.Tuple | Node.Members | Node.TuplePattern | Node.Parameters as { items } =>
+		visitAll(items, visit)
+	Node.Add | Node.Subtract | Node.Multiply | Node.Divide | Node.IntegerDivide | Node.Remainder | Node.Fallback | Node.Power | Node.Equal | Node.NotEqual | Node.Comparison | Node.And | Node.Or | Node.Union | Node.Compose | Node.Access | Node.OptionalAccess as {
+		operands
+	} => visitAll(operands, visit)
+
+	Node.Negate | Node.Spread | Node.Not | Node.Try | Node.Throw | Node.Await | Node.Copy | Node.Start | Node.Assert | Node.InRelation | Node.Readonly as {
+		right
+	} => visit(right)
+	Node.Percentage | Node.Optional as { value } => visit(value)
+	Node.ContractClause as { condition } => visit(condition)
+	Node.Refinement as { base, condition } => {
+		visit(base)
+		visit(condition)
+	}
+	Node.Group | Node.Predicate | Node.ExportNamespace | Node.Reuse | Node.Namespace as {
+		expression
+	} => visit(expression)
+	Node.Loop | Node.Do | Node.Watch | Node.Component | Node.Mount | Node.Render as { body } =>
+		visit(body)
+	Node.Property as { typeExpression, expression } => {
+		visit(typeExpression)
+		visitOptional(expression, visit)
+	}
+	Node.Return | Node.Break as { expression } => visitOptional(expression, visit)
+	Node.Catch as { expression, handler } => {
+		visit(expression)
+		visit(handler)
+	}
+	Node.Provide as { typeExpression, expression } => {
+		visit(typeExpression)
+		visit(expression)
+	}
+	Node.For as { pattern, iterable, parallelArguments, body } => {
+		if parallelArguments is not none { visitAll(parallelArguments, visit) }
+		visitOptional(pattern, visit)
+		visit(iterable)
+		visit(body)
+	}
+	Node.While as { expression, body } => {
+		visit(expression)
+		visit(body)
+	}
+	Node.WhileLet as { pattern, expression, body } => {
+		visit(pattern)
+		visit(expression)
+		visit(body)
+	}
+	Node.If as { condition, thenBody, elseBody } => {
+		visit(condition)
+		visit(thenBody)
+		visitOptional(elseBody, visit)
+	}
+	Node.When as { expression, branches } => {
+		visit(expression)
+		for branch in branches {
+			when branch.pattern is {
+				WhenBranchPattern.Expression as pattern => visit(pattern)
+				WhenBranchPattern.Else => {}
+			}
+			visitOptional(branch.binding, visit)
+			visit(branch.value)
+		}
+	}
+	Node.Is | Node.IsIn | Node.In | Node.Relation as { left, right } => {
+		visit(left)
+		visit(right)
+	}
+	Node.Range as { start, end } => {
+		visitOptional(start, visit)
+		visitOptional(end, visit)
+	}
+	Node.PartialApplication as { callee, arguments } => {
+		visit(callee)
+		visitAll(arguments, visit)
+	}
+	Node.Index as { target, index } => {
+		visit(target)
+		visit(index)
+	}
+	Node.MemberIndex as { target, members } => {
+		visit(target)
+		visitAll(members, visit)
+	}
+	Node.ObjectPattern as { fields, rest } => {
+		for field in fields {
+			visitOptional(field.nested, visit)
+			visitOptional(field.default, visit)
+		}
+		visitOptional(rest, visit)
+	}
+	Node.ArrayPattern as { items, rest } => {
+		visitAll(items, visit)
+		visitOptional(rest, visit)
+	}
+	Node.Destructuring as { pattern, expression } => {
+		visit(pattern)
+		visit(expression)
+	}
+	Node.Assignment as { name, typeExpression, expression } => {
+		visit(name)
+		visitOptional(typeExpression, visit)
+		visitOptional(expression, visit)
+	}
+	Node.Let | Node.Mutable | Node.State | Node.Derived as { typeExpression, expression } => {
+		visitOptional(typeExpression, visit)
+		visitOptional(expression, visit)
+	}
+	Node.Use | Node.Static | Node.ExportValue as { typeExpression, expression } => {
+		visitOptional(typeExpression, visit)
+		visit(expression)
+	}
+	Node.Test as { name, body } => {
+		visit(name)
+		visit(body)
+	}
+	Node.Type | Node.ExportType as { parameters, expression } => {
+		visitAll(parameters, visit)
+		visit(expression)
+	}
+	Node.Function | Node.ExportFunction as { parameters, typeExpression, expression } => {
+		visitAll(parameters, visit)
+		visitOptional(typeExpression, visit)
+		visit(expression)
+	}
+	Node.DestructuredParameter as { pattern, typeExpression } => {
+		visit(pattern)
+		visit(typeExpression)
+	}
+	Node.ArrowFunction as { signature, body } => {
+		visitSignature(deps.foundation.at(signatures, signature), body, visit)
+	}
+	Node.Throws as { signature, errors } => {
+		visit(signature)
+		visit(errors)
+	}
+	Node.Requires as { signature, requirements } => {
+		visit(signature)
+		visitAll(requirements, visit)
+	}
+	Node.Effect as { signature, paths } => {
+		visit(signature)
+		visitAll(paths, visit)
+	}
+	Node.CompoundAssignment as { target, expression } => {
+		visit(target)
+		visit(expression)
+	}
+	Node.FunctionCall as { callee, parameters } => {
+		visit(callee)
+		visitAll(parameters, visit)
+	}
+	Node.GenericApplication as { target, arguments } => {
+		visit(target)
+		visitAll(arguments, visit)
+	}
+}
+
+function visitSignature = (
+	signature: FunctionSignature
+	body: NodeId
+	visit: (child: NodeId) => Void
+) => {
+	visitAll(signature.generics, visit)
+	visitAll(signature.parameters, visit)
+	visitOptional(signature.returnTypeExpression, visit)
+	visitOptional(signature.errors, visit)
+	visitAll(signature.requirements, visit)
+	visitAll(signature.mutations, visit)
+	visitAll(signature.invalidations, visit)
+	if signature.isType { visit(body) }
+	visitAll(signature.clauses, visit)
+	if not signature.isType { visit(body) }
+}
+
+function visitAll = (nodes: Array<NodeId>, visit: (child: NodeId) => Void) => {
+	for node in nodes { visit(node) }
+}
+
+function visitOptional = (node: NodeId?, visit: (child: NodeId) => Void) => {
+	if node is not none { visit(node) }
+}

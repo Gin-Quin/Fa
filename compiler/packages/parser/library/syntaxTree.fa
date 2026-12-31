@@ -1,0 +1,166 @@
+use { Diagnostic } = root.diagnostics
+use { FunctionSignature, Node, NodeId, SignatureId } = root.nodes
+use { SourceMap, SourceSpan } = root.source
+
+export namespace = {
+	-- The result of parsing: the nodes, stored by position, with the span of each node in the source.
+	-- The parser always returns a tree, even for broken code: the parts that could not be parsed are
+	-- `Node.Invalid`, and `diagnostics` explains every problem.
+	type SyntaxTree = {
+		-- the parsed text, in UTF-8
+		source: Bytes
+
+		nodes: Array<Node> = []
+		spans: Array<SourceSpan> = []
+		signatures: Array<FunctionSignature> = []
+		root: NodeId = 0
+		sourceMap: SourceMap
+		diagnostics: Array<Diagnostic> = []
+
+		-- the spans of the comments, in source order (see `documentation`)
+		comments: Array<SourceSpan> = []
+
+		function node = (self, id: NodeId): Node in self.nodes => {
+			assert id < self.nodes.length
+			self.nodes[id]
+		}
+
+		function span = (self, id: NodeId): SourceSpan => {
+			assert id < self.spans.length
+			self.spans[id]
+		}
+
+		-- The signature of an `ArrowFunction` node.
+		function signature = (self, id: SignatureId): FunctionSignature in self.signatures => {
+			assert id < self.signatures.length
+			self.signatures[id]
+		}
+
+		-- Gives a span to the last node, which was just added to `nodes`, and returns its position.
+		function place = (self, start: UInt32, end: UInt32): NodeId mutates self.spans => {
+			self.spans.push({ start, end = if end < start { start } else { end } })
+			deps.foundation.small(self.nodes.length - 1)
+		}
+
+		-- Calls `visit` with the position of every child of a node, in source order (except for the
+		-- signature of a lambda, visited before its body).
+		function forEachChild = (self, id: NodeId, visit: (child: NodeId) => Void) => {
+			root.visitChildren(self.node(id), self.signatures, visit)
+		}
+
+		-- The children of a node, in the order of `forEachChild`.
+		function children = (self, id: NodeId): Array<NodeId> => {
+			mutable children: Array<NodeId> = []
+			self.forEachChild(id, (child) => children.push(child))
+			children
+		}
+
+		-- The source text of a node.
+		function text = (self, id: NodeId): String => {
+			let span = self.span(id)
+			self.textBetween(span.start, span.end)
+		}
+
+		-- The source text between two positions.
+		function textBetween = (self, start: Integer, end: Integer): String => {
+			if 0 <= start <= end and end <= self.source.length {
+				String.fromUtf8Lossy(self.source[start..end])
+			} else {
+				""
+			}
+		}
+
+		-- A pattern or one of its alternatives, without its parentheses. Before `=>` the parser reads
+		-- parentheses as a parameter list: a single item is grouped, and several items form a tuple.
+		function patternItem = (self, id: NodeId): NodeId => {
+			mutable item = id
+			loop {
+				use node = self.node(item)
+				if node is Node.Group {
+					item = node.expression
+				} else if node is Node.Parameters and node.items.length == 1 {
+					item = node.items[0]
+				} else {
+					return item
+				}
+			}
+		}
+
+		-- The alternatives of a pattern: `45` and `48..=57` in `(45 | 48..=57)`.
+		function alternatives = (self, pattern: NodeId): Array<NodeId> => {
+			let item = self.patternItem(pattern)
+			use node = self.node(item)
+			if node is Node.Union {
+				node.operands.map((operand) => self.patternItem(operand))
+			} else {
+				[item]
+			}
+		}
+
+		-- Whether an alternative of a pattern is a range written in place. The whole pattern is then
+		-- tested with `is in`, and any other pattern with `is`.
+		function hasRange = (self, pattern: NodeId): Boolean =>
+			self.alternatives(pattern).some((alternative) => self.node(alternative) is Node.Range)
+
+		-- The documentation of a declaration: the comments written right above it, without a blank line
+		-- in between, with their `--` or `---` markers removed.
+		function documentation = (self, id: NodeId): String? => {
+			let start = self.span(id).start
+			mutable expectedLine = self.sourceMap.position(start).line
+			let file = self.sourceMap.fileIndex(start)
+			mutable lines: Array<String> = []
+			mutable index = self.commentsBefore(start) - 1
+			while 0 <= index < self.comments.length {
+				let comment = self.comments[index]
+				if self.sourceMap.fileIndex(comment.start) != file { break }
+				let position = self.sourceMap.position(comment.start)
+				let endLine = self.sourceMap.position(comment.end).line
+				if endLine + 1 != expectedLine or not self.startsItsLine(comment.start) { break }
+				lines.push(withoutMarkers(self.textBetween(comment.start, comment.end)))
+				expectedLine = position.line
+				index -= 1
+			}
+			if lines.length == 0 { none } else { lines.reverse().join("\n") }
+		}
+
+		-- How many comments start before a position.
+		function commentsBefore = (self, position: UInt32): Integer => {
+			mutable low = 0
+			mutable high = self.comments.length
+			while low < high {
+				let middle = (low + high) // 2
+				if deps.foundation.at(self.comments, middle).start < position {
+					low = middle + 1
+				} else {
+					high = middle
+				}
+			}
+			low
+		}
+
+		-- True if only spaces precede a position on its line.
+		function startsItsLine = (self, position: Integer): Boolean => {
+			mutable index = position - 1
+			while 0 <= index < self.source.length {
+				let byte = self.source[index]
+				if byte == 10 { return true }
+				if byte != 32 and byte != 9 and byte != 13 { return false }
+				index -= 1
+			}
+			true
+		}
+
+		-- True if the tokenizer or the parser reported an error.
+		function hasErrors = (self): Boolean =>
+			self.diagnostics.some((diagnostic) => diagnostic.isError())
+	}
+}
+
+-- The text of a comment without the dashes around it.
+function withoutMarkers = (comment: String): String => {
+	mutable start = 0
+	mutable end = comment.length
+	while 0 <= start < comment.length and comment[start] == "-" { start += 1 }
+	while start < end <= comment.length and comment[end - 1] == "-" { end -= 1 }
+	comment[start..end].trim()
+}

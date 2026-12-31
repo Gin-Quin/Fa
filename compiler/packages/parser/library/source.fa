@@ -1,0 +1,129 @@
+export namespace = {
+	-- Two positions of a source, as UTF-8 offsets.
+	type SourceSpan = {
+		start: UInt32
+		end: UInt32
+	}
+
+	-- A file of a source that joins several ones.
+	type SourceFile = {
+		start: UInt32
+
+		-- Its first line in the shared text.
+		firstLine: UInt32
+
+		name: String
+	}
+
+	-- The line and the column of a position, both counted from 0. A column counts characters: a
+	-- letter with an accent is one column, whatever its number of bytes.
+	type Position = {
+		line: Integer
+		column: Integer
+	}
+
+	type SourceMap = {
+		lineStarts: Array<UInt32>
+
+		-- The offset of each byte that continues a character of several bytes, in order.
+		continuations: Array<UInt32>
+
+		files: Array<SourceFile>
+
+		function addFile = (self, start: UInt32, name: String) mutates self.files => {
+			let firstLine = deps.foundation.small(self.position(start).line)
+			self.files.push({ start, firstLine, name })
+		}
+
+		-- The name of a file, empty for a single source.
+		function fileName = (self, file: Integer): String => {
+			if 0 <= file < self.files.length { self.files[file].name } else { "" }
+		}
+
+		-- How many files the text holds.
+		function fileCount = (self): Integer =>
+			if self.files.length == 0 { 1 } else { self.files.length }
+
+		-- The file that contains an offset. A single source is always file zero.
+		function fileIndex = (self, offset: Integer): Integer => {
+			mutable low = 0
+			mutable high = self.files.length
+			while low < high {
+				let middle = (low + high) // 2
+				if deps.foundation.at(self.files, middle).start <= offset {
+					low = middle + 1
+				} else {
+					high = middle
+				}
+			}
+			if low == 0 { 0 } else { low - 1 }
+		}
+
+		-- The first offset of a file, and the first offset after it, which the last one lacks. A
+		-- single source is file zero.
+		function fileRange = (self, file: Integer): { start: Integer, end: Integer? } => {
+			let start = if 0 <= file < self.files.length { self.files[file].start } else { 0 }
+			let next = file + 1
+			let end = if 0 <= next < self.files.length { self.files[next].start } else { none }
+			{ start, end }
+		}
+
+		-- The file, and the line and the column within it.
+		function filePosition = (self, single: String, offset: Integer): FilePosition => {
+			let position = self.position(offset)
+			let file = self.fileIndex(offset)
+			if file >= self.files.length {
+				return FilePosition { name = single, ...position }
+			}
+			use source = deps.foundation.at(self.files, file)
+			FilePosition {
+				name = source.name
+				line = position.line - source.firstLine
+				column = position.column
+			}
+		}
+
+		-- The position of an offset, from the start of the text.
+		function position = (self, offset: Integer): Position => {
+			let line = countBefore(self.lineStarts, offset + 1) - 1
+			let lineStart = deps.foundation.at(self.lineStarts, line)
+			let continuations = countBefore(self.continuations, offset)
+			-countBefore(self.continuations, lineStart)
+			Position { line, column = offset - lineStart - continuations }
+		}
+	}
+
+	type FilePosition = {
+		name: String
+		line: Integer
+		column: Integer
+	}
+
+	function sourceMap = (text: Bytes): SourceMap => {
+		mutable lineStarts: Array<UInt32> = [0]
+		mutable continuations: Array<UInt32> = []
+		for byte, index in text {
+			if byte == 10 {
+				lineStarts.push(deps.foundation.small(index + 1))
+			} else if byte is in 128..192 {
+				continuations.push(deps.foundation.small(index))
+			}
+		}
+		SourceMap { lineStarts, continuations, files = [] }
+	}
+}
+
+-- How many offsets are before another one, in an ordered table.
+function countBefore = (offsets: Array<UInt32>, offset: Integer): Integer => {
+	mutable low = 0
+	mutable high = offsets.length
+	while low < high {
+		let middle = (low + high) // 2
+		if deps.foundation.at(offsets, middle) < offset {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	low
+}

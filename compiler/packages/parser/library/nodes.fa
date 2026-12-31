@@ -1,0 +1,559 @@
+use { SourceSpan } = root.source
+
+export namespace = {
+	-- The position of a node in its tree.
+	type NodeId = UInt32
+
+	-- The position of the signature of a function in its tree.
+	type SignatureId = UInt32
+
+	-- A name written in the source, like a declared name or a field name: its position in the
+	-- source and its text. Equal texts of a tree share one block.
+	type Name = {
+		start: UInt32
+		end: UInt32
+		text: String
+
+		function span = (self): SourceSpan => SourceSpan { start = self.start, end = self.end }
+
+		-- True for a name that is missing from the source (after an error).
+		function isEmpty = (self): Boolean => self.start == self.end
+	}
+
+	type WhenBranchPattern = Union {
+		Expression = NodeId
+		Else
+	}
+
+	type StringPart = Union {
+		Literal = String
+		Expression = NodeId
+	}
+
+	type EffectKind = Enum {
+		-- `mutates path`: the function modifies the content at this path
+		mutation
+
+		-- `invalidates path`: the function can move or remove elements, invalidating references
+		invalidation
+	}
+
+	type TestModifier = Enum { skip, only }
+
+	type DeclarationKind = Enum {
+		-- `let`
+		constant
+
+		-- `mutable`
+		variable
+
+		-- `use`
+		alias
+
+		-- `mutable use`
+		movableAlias
+	}
+
+	-- A field of an object pattern, ex: `a`, `a as b`, `a = 4`, `nested { c }`
+	type PatternField = {
+		name: Name
+		alias: Name?
+		nested: NodeId?
+		default: NodeId?
+	}
+
+	type CompoundOperator = Enum {
+		add
+		subtract
+		multiply
+		power
+		divide
+		integerDivide
+		remainder
+
+		-- `.=`: assigns each field of an object literal, ex: `settings .= { port = 8080 }`
+		update
+	}
+
+	-- An operator of a (chainable) comparison.
+	type ComparisonOperator = Enum { lessThan, lessThanOrEqual, greaterThan, greaterThanOrEqual }
+
+	-- The value of an integer literal, from `-2^127` (`Int128`) to `2^128 - 1` (`UInt128`). Whether
+	-- it fits its expected type is decided by the checker.
+	type IntegerLiteral = {
+		magnitude: BigInt
+		isNegative: Boolean
+
+		function value = (self): BigInt =>
+			if self.isNegative { -self.magnitude } else { self.magnitude }
+	}
+
+	type WhenBranch = {
+		pattern: WhenBranchPattern
+
+		-- the value bound with `as`, ex: `Shape.Circle as { radius }`
+		binding: NodeId?
+
+		-- a `Block` node, or an expression
+		value: NodeId
+	}
+
+	type ContractKind = Enum {
+		-- `where`
+		precondition
+
+		-- `ensures`
+		postcondition
+	}
+
+	-- The signature of a lambda or of a function type:
+	-- `async (a: Integer): Integer throws E requires r: R mutates a invalidates b`
+	type FunctionSignature = {
+		isAsync: Boolean = false
+
+		-- the generic parameters of the function, ex: `<Item>` in `<Item>(items: Array<Item>) => …`
+		generics: Array<NodeId> = []
+
+		parameters: Array<NodeId> = []
+		returnTypeExpression: NodeId? = none
+		errors: NodeId? = none
+		requirements: Array<NodeId> = []
+		mutations: Array<NodeId> = []
+		invalidations: Array<NodeId> = []
+
+		-- Contract clauses in source order. A function type writes them after the result.
+		clauses: Array<NodeId> = []
+
+		isType: Boolean = false
+	}
+
+	-- A node of the syntax tree. Its children are positions in `SyntaxTree.nodes` (see
+	-- `forEachChild`), and the signature of a lambda, long and rare, is in a table of its own
+	-- (`SyntaxTree.signature`). A block (`{ ... }` after `if`, `for`, `=>`...) is a `Block` node.
+	type Node = Union {
+		Module = { statements: Array<NodeId> }
+		-- the body of `if`, `for`, `while`, `loop`, `do`, `watch`, `test`, a function, a `when`
+		-- branch or a `catch` handler
+		Block = { statements: Array<NodeId> }
+		-- code that could not be parsed: a diagnostic always explains why
+		Invalid
+		-- `...` written alone, to leave out code in an example, ex: `type Config = { ... }`
+		Placeholder
+
+		Identifier = { name: Name }
+		-- a member of the expected type, written without the type, ex: `.red` in
+		-- `let favoriteColor: Color = .red`
+		ImplicitMember = { name: Name }
+		Integer = IntegerLiteral
+		Number = Float
+		-- the literal as written, ex: `-12_000n`
+		BigInteger = Name
+		StringLiteral = String
+		StringTemplate = { parts: Array<StringPart> }
+		None
+		-- the type `Error`
+		ErrorType
+		Boolean = Boolean
+
+		-- ex: `[a, b, c]`
+		List = { items: Array<NodeId> }
+		-- ex: `a, b, c`
+		Tuple = { items: Array<NodeId> }
+		-- an "object literal", i.e. member declarations inside brackets
+		-- ex: `{ a = 12, b: String = "Hello", #x, foo }`
+		Members = { items: Array<NodeId> }
+
+		Negate = { right: NodeId }
+		Spread = { right: NodeId }
+		Not = { right: NodeId }
+		Return = { expression: NodeId? }
+		-- ex: `try loadScore()`, `try scores[index] = 0`
+		Try = { right: NodeId }
+		-- ex: `throw ApiError.Timeout(duration = 30)`
+		Throw = { right: NodeId }
+		-- ex: `loadScore() catch error => 0`
+		Catch = {
+			expression: NodeId
+			errorName: Name
+			-- a `Block` node, or an expression
+			handler: NodeId
+		}
+		Await = { right: NodeId }
+		Copy = { right: NodeId }
+		Start = { right: NodeId }
+		Assert = { right: NodeId }
+		-- ex: `provide Database = PostgresDatabase(url)`
+		Provide = {
+			typeExpression: NodeId
+			expression: NodeId
+		}
+		Break = { expression: NodeId? }
+		Continue
+		-- ex: `for item, index in items { ... }`, `for parallel { x } in points { ... }`
+		For = {
+			pattern: NodeId?
+			index: Name?
+			iterable: NodeId
+			-- the arguments of a `parallel` loop, `none` for another one, ex: `parallel(threads = 2)`
+			parallelArguments: Array<NodeId>?
+			-- a `Block` node
+			body: NodeId
+			isCompileTime: Boolean
+		}
+		While = {
+			expression: NodeId
+			body: NodeId
+		}
+		-- ex: `while let value = stack.pop() { ... }`
+		WhileLet = {
+			pattern: NodeId
+			expression: NodeId
+			body: NodeId
+		}
+		Loop = { body: NodeId }
+		Do = { body: NodeId }
+		-- reactive block, ex: `watch { console.log(count) }`
+		Watch = { body: NodeId }
+		-- `@if` / `@else` when `isCompileTime` is true
+		If = {
+			isCompileTime: Boolean
+			condition: NodeId
+			-- a `Block` node
+			thenBody: NodeId
+			-- a `Block` node, or an `If` node for `else if`
+			elseBody: NodeId?
+		}
+		When = {
+			expression: NodeId
+			branches: Array<WhenBranch>
+		}
+		-- `+`, `-`, `*`, `/`, `//`, `%%`, `??`, `and`, `or`, `|` and `then` are associative or
+		-- left-associative: a chain of the same operator is stored flat, ex: `a + b + c` is
+		-- `Add { operands = [a, b, c] }`
+		Add = { operands: Array<NodeId> }
+		Subtract = { operands: Array<NodeId> }
+		Multiply = { operands: Array<NodeId> }
+		Divide = { operands: Array<NodeId> }
+		IntegerDivide = { operands: Array<NodeId> }
+		-- ex: `a %% b`
+		Remainder = { operands: Array<NodeId> }
+		-- ex: `user?.name ?? "anonymous"` (optionals only)
+		Fallback = { operands: Array<NodeId> }
+		-- always two operands: `**` is right-associative, `a ** b ** c` is `a ** (b ** c)`
+		Power = { operands: Array<NodeId> }
+		-- always two operands
+		Equal = { operands: Array<NodeId> }
+		-- always two operands
+		NotEqual = { operands: Array<NodeId> }
+		-- a comparison, or a chain of comparisons, ex: `0 <= index < length` has the operands
+		-- `[0, index, length]` and the operators `[<=, <]` (`operands.length == operators.length + 1`)
+		Comparison = {
+			operands: Array<NodeId>
+			operators: Array<ComparisonOperator>
+		}
+		And = { operands: Array<NodeId> }
+		Or = { operands: Array<NodeId> }
+		-- ex: `a is b`, `a is not b`
+		Is = {
+			left: NodeId
+			right: NodeId
+			negated: Boolean
+		}
+		-- ex: `a is in b`, `a is not in b`
+		IsIn = {
+			left: NodeId
+			right: NodeId
+			negated: Boolean
+		}
+		-- owned reference type, ex: `Person in persons`
+		In = {
+			left: NodeId
+			right: NodeId
+		}
+		-- many-to-many relation, ex: `in Self->bestFriends` in `Bag(in Self->bestFriends)`
+		InRelation = { right: NodeId }
+		-- ex: `a..b`, `a..=b`, `a..`, `..b`, `..`
+		Range = {
+			start: NodeId?
+			end: NodeId?
+			inclusive: Boolean
+		}
+		Union = { operands: Array<NodeId> }
+		-- ex: `a then b then c`
+		Compose = { operands: Array<NodeId> }
+		-- ex: `xyz with (y = 0)`
+		PartialApplication = {
+			callee: NodeId
+			arguments: Array<NodeId>
+		}
+		Percentage = { value: NodeId }
+		Optional = { value: NodeId }
+		-- ex: `items[0]`, `text[1..]`, `players[..]` (every element, in effect paths)
+		Index = {
+			target: NodeId
+			index: NodeId
+		}
+		-- an object literal of a named type, ex: `Point { x = 1, y = 2 }`, or a nested key set,
+		-- ex: `nested { bar }` in `{ foo, nested { bar } }`
+		MemberIndex = {
+			target: NodeId
+			members: Array<NodeId>
+		}
+		Relation = {
+			left: NodeId
+			right: NodeId
+		}
+		-- ex: `a.b.c`: the first operand is any expression, the next ones are field names
+		-- (`Identifier` nodes, or `Invalid` for a missing name, like in `user.`). A call or an
+		-- index applies to the whole access before it: `a.b(c).d` is
+		-- `Access [FunctionCall { Access [a, b], [c] }, d]`
+		Access = { operands: Array<NodeId> }
+		-- ex: `a?.b?.c`, with the same shape as `Access`
+		OptionalAccess = { operands: Array<NodeId> }
+
+		-- ex: `{ a, b as c, d = 4, nested { e }, ...rest }`
+		ObjectPattern = {
+			fields: Array<PatternField>
+			-- the `Identifier` of `...rest`, always last
+			rest: NodeId?
+		}
+		-- ex: `[first, second, ...others]`
+		ArrayPattern = {
+			items: Array<NodeId>
+			-- the `Identifier` of `...others`, always last
+			rest: NodeId?
+		}
+		-- ex: `(number, name)`
+		TuplePattern = { items: Array<NodeId> }
+		-- ex: `let { a, b } = object`
+		Destructuring = {
+			kind: DeclarationKind
+			pattern: NodeId
+			expression: NodeId
+		}
+
+		EmptyGroup
+		Group = { expression: NodeId }
+
+		Let = {
+			name: Name
+			typeExpression: NodeId?
+			expression: NodeId?
+		}
+		Mutable = {
+			name: Name
+			typeExpression: NodeId?
+			expression: NodeId?
+		}
+		-- `mutable use` declares a reference that can be moved with `reuse`
+		Use = {
+			name: Name
+			typeExpression: NodeId?
+			expression: NodeId
+			isMutable: Boolean
+		}
+		-- moves a `mutable use` reference, ex: `reuse best = player`
+		Reuse = {
+			name: Name
+			expression: NodeId
+		}
+		-- compile-time value, ex: `static version = @readFile("version.txt")`
+		Static = {
+			name: Name
+			typeExpression: NodeId?
+			expression: NodeId
+		}
+		-- ex: `test "adds numbers" { ... }`, `test skip "..." { }`, `@test "..." { }`
+		Test = {
+			name: NodeId
+			modifier: TestModifier?
+			-- a `Block` node
+			body: NodeId
+			isCompileTime: Boolean
+		}
+		-- ex: `type Point<NumberType> = { x: NumberType }`
+		Type = {
+			name: Name
+			parameters: Array<NodeId>
+			-- the generic parameters are written `<…>` (`false`: the parenthesized spelling of the
+			-- transition, `type Point(NumberType)`, or no parameters)
+			angleBrackets: Boolean
+			expression: NodeId
+		}
+		-- ex: `component Counter = { ... }`, `export component = { ... }`
+		-- An exported component gets its name from the file.
+		Component = {
+			name: Name?
+			-- a `Block` node
+			body: NodeId
+		}
+		-- ex: `property gap: Integer = 0`, `mutable property value: String` (in a component)
+		Property = {
+			isMutable: Boolean
+			name: Name
+			typeExpression: NodeId
+			expression: NodeId?
+		}
+		-- ex: `mount { ... }` (in a component)
+		Mount = { body: NodeId }
+		-- ex: `render { Text { value = "Hello" } }` (in a component)
+		Render = { body: NodeId }
+		State = {
+			name: Name
+			typeExpression: NodeId?
+			expression: NodeId?
+		}
+		Derived = {
+			name: Name
+			typeExpression: NodeId?
+			expression: NodeId?
+		}
+		Namespace = {
+			name: Name
+			expression: NodeId
+		}
+		-- ex: `async function name = (a: Integer): Integer => a + 1`,
+		-- `function ascending: Comparator = (a, b) => a - b`
+		-- the expression is any function: a lambda, an alias, a composition, ...
+		Function = {
+			name: Name
+			isAsync: Boolean
+			-- generic parameters, ex: `<Item>` in `function first<Item> = ...`
+			parameters: Array<NodeId>
+			-- the generic parameters are written `<…>` (see `Node.Type`)
+			angleBrackets: Boolean
+			-- the function type, ex: `Comparator` in `function ascending: Comparator = ...`
+			typeExpression: NodeId?
+			expression: NodeId
+		}
+		-- An exported predicate gets its name from the file.
+		Predicate = {
+			name: Name?
+			expression: NodeId
+		}
+		ContractClause = {
+			kind: ContractKind
+			condition: NodeId
+		}
+		-- a type limited to the values that meet a condition, where `self` is the value, ex:
+		-- `Integer where self is in 1..=12`
+		Refinement = {
+			base: NodeId
+			condition: NodeId
+		}
+		-- the parameters of a function, ex: `(a: Integer, self, { x, y }: Point)`
+		Parameters = { items: Array<NodeId> }
+		-- ex: `{ x, y }: Point`
+		DestructuredParameter = {
+			pattern: NodeId
+			typeExpression: NodeId
+		}
+		-- a lambda, ex: `(a: Integer): Integer throws E requires r: R => a + 1`, or a function
+		-- type, whose body is the return type, ex: `(a: Integer) => Integer`
+		ArrowFunction = {
+			signature: SignatureId
+			-- a `Block` node, or an expression
+			body: NodeId
+		}
+		-- ex: `User throws NotFound` (in a function type, or in a signature before `=>`)
+		Throws = {
+			signature: NodeId
+			errors: NodeId
+		}
+		-- ex: `User requires database: Database` (in a function type, or in a signature before `=>`)
+		Requires = {
+			signature: NodeId
+			requirements: Array<NodeId>
+		}
+		-- ex: `Void mutates self.balance` (in a function type, or in a signature before `=>`)
+		Effect = {
+			signature: NodeId
+			kind: EffectKind
+			paths: Array<NodeId>
+		}
+		-- ex: `readonly balance: Integer = 0` (in a type)
+		Readonly = { right: NodeId }
+		-- ex: `a += 1`
+		CompoundAssignment = {
+			operator: CompoundOperator
+			target: NodeId
+			expression: NodeId
+		}
+		-- `name = value`, `name: Type` or `name: Type = value`
+		Assignment = {
+			name: NodeId
+			typeExpression: NodeId?
+			expression: NodeId?
+		}
+		-- ex: `export = 42`, `export mutable: Pool(Person) = []`
+		ExportValue = {
+			isMutable: Boolean
+			typeExpression: NodeId?
+			expression: NodeId
+		}
+		-- ex: `export function = ...`, `export async function<Item> = ...`
+		ExportFunction = {
+			isAsync: Boolean
+			parameters: Array<NodeId>
+			-- the generic parameters are written `<…>` (see `Node.Type`)
+			angleBrackets: Boolean
+			typeExpression: NodeId?
+			expression: NodeId
+		}
+		-- ex: `export type = ...`, `export type<First, Second> = ...`
+		ExportType = {
+			parameters: Array<NodeId>
+			-- the generic parameters are written `<…>` (see `Node.Type`)
+			angleBrackets: Boolean
+			expression: NodeId
+		}
+		ExportNamespace = { expression: NodeId }
+
+		FunctionCall = {
+			callee: NodeId
+			parameters: Array<NodeId>
+		}
+		-- the arguments of a generic type or function, ex: `Map<String, Array<Integer>>`,
+		-- `Page<size = 10>`, `first<Integer>` in `first<Integer>(items)`. The parenthesized
+		-- spelling of the transition, `Array(Integer)`, is a `FunctionCall`
+		GenericApplication = {
+			target: NodeId
+			arguments: Array<NodeId>
+		}
+	}
+
+	function effectKeyword = (kind: EffectKind): String => when kind is {
+		EffectKind.mutation => "mutates"
+		EffectKind.invalidation => "invalidates"
+	}
+
+	function declarationKeyword = (kind: DeclarationKind): String => when kind is {
+		DeclarationKind.constant => "let"
+		DeclarationKind.variable => "mutable"
+		DeclarationKind.alias => "use"
+		DeclarationKind.movableAlias => "mutable use"
+	}
+
+	function contractKeyword = (kind: ContractKind): String => when kind is {
+		ContractKind.precondition => "where"
+		ContractKind.postcondition => "ensures"
+	}
+
+	function compoundSymbol = (operator: CompoundOperator): String => when operator is {
+		CompoundOperator.add => "+="
+		CompoundOperator.subtract => "-="
+		CompoundOperator.multiply => "*="
+		CompoundOperator.power => "**="
+		CompoundOperator.divide => "/="
+		CompoundOperator.integerDivide => "//="
+		CompoundOperator.remainder => "%%="
+		CompoundOperator.update => ".="
+	}
+
+	function comparisonSymbol = (operator: ComparisonOperator): String => when operator is {
+		ComparisonOperator.lessThan => "<"
+		ComparisonOperator.lessThanOrEqual => "<="
+		ComparisonOperator.greaterThan => ">"
+		ComparisonOperator.greaterThanOrEqual => ">="
+	}
+}

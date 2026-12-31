@@ -1,0 +1,133 @@
+use { LocalId } = deps.ir.program.core
+use {
+	BlockId
+	Expression
+	ExpressionId
+	Operator
+	readsLocal
+	Statement
+	StatementId
+	Tree
+} = root.tree
+use { changeCount, maximumExpressionDepth, Presenter, setCount } = root.presentation.presenter
+
+-- A local given its value on one path becomes one expression:
+--
+-- - `let x = a; if (x) { x = b; }` becomes `const x = a && b`: `b` runs only when `a` is true.
+-- - `let x = a; if (!x) { x = b; }` becomes `const x = a || b`: `b` runs only when `a` is false.
+-- - `let x; if (c) { x = a; } else { x = b; }` becomes `const x = c ? a : b`: one side runs.
+--
+-- Each side must be one expression that does not read `x`, which the new form has not yet
+-- declared.
+export namespace = {
+	-- The declaration that replaces `previous` and `branch`, when they have one of the shapes.
+	function merge = (
+		tree: Tree
+		presenter: Presenter
+		previous: StatementId
+		branch: StatementId
+	): StatementId? mutates tree, presenter => {
+		let declaration = copy tree.statement(previous)
+		let test = copy tree.statement(branch)
+		if declaration is not Statement.Declare or test is not Statement.If {
+			return none
+		}
+		let { local, value } = declaration
+		let merged = if value is none { choice(tree, presenter, local, test) } else {
+			if tree.block(test.elseBlock).length > 0 {
+				return none
+			}
+			logical(tree, presenter, local, value, test)
+		}
+		if merged is none {
+			return none
+		}
+		tree.addStatement(Statement.Declare { local, value = merged })
+	}
+}
+
+function logical = (
+	tree: Tree
+	presenter: Presenter
+	local: LocalId
+	first: ExpressionId
+	test: Statement.If
+): ExpressionId? mutates tree.expressions, presenter => {
+	let operator = logicalOperator(tree, test.condition, local)
+	let second = soleAssignment(tree, test.thenBlock, local)
+	if operator is none or second is none {
+		return none
+	}
+	let depth = Math.max(deps.foundation.at(presenter.depths, local), tree.depth(second))
+	if depth >= maximumExpressionDepth {
+		return none
+	}
+	setCount(presenter.depths, local, depth + 1)
+	changeCount(presenter.reads, local, -1)
+	changeCount(presenter.assignments, local, -1)
+	tree.binary(operator, first, second)
+}
+
+function choice = (
+	tree: Tree
+	presenter: Presenter
+	local: LocalId
+	test: Statement.If
+): ExpressionId? mutates tree.expressions, presenter => {
+	if tree.readsAnywhere(test.condition, local) {
+		return none
+	}
+	let thenValue = soleAssignment(tree, test.thenBlock, local)
+	let elseValue = soleAssignment(tree, test.elseBlock, local)
+	if thenValue is none or elseValue is none {
+		return none
+	}
+	let depth = Math.max(
+		tree.depth(test.condition)
+		Math.max(tree.depth(thenValue), tree.depth(elseValue))
+	)
+	if depth >= maximumExpressionDepth {
+		return none
+	}
+	setCount(presenter.depths, local, depth + 1)
+	changeCount(presenter.assignments, local, -2)
+	let first = booleanOf(tree, thenValue)
+	let second = booleanOf(tree, elseValue)
+	if first is not none and second is not none and first != second {
+		return if first { test.condition } else { tree.negated(test.condition) }
+	}
+	tree.conditional(test.condition, thenValue, elseValue)
+}
+
+function booleanOf = (tree: Tree, id: ExpressionId): Boolean? => {
+	use expression = tree.expression(id)
+	if expression is Expression.Boolean { expression.value } else { none }
+}
+
+-- `&&` when the test reads the local, `||` when it reads its negation.
+function logicalOperator = (tree: Tree, condition: ExpressionId, local: LocalId): Operator? => {
+	use expression = tree.expression(condition)
+	if readsLocal(expression, local) {
+		return Operator.conjunction
+	}
+	if expression is Expression.Not and readsLocal(tree.expression(expression.operand), local) {
+		return Operator.disjunction
+	}
+	none
+}
+
+-- The value of the only statement of the block, when it assigns `local` without reading it.
+function soleAssignment = (tree: Tree, block: BlockId, local: LocalId): ExpressionId? => {
+	use statements = tree.block(block)
+	if statements.length != 1 {
+		return none
+	}
+	use statement = tree.statement(statements[0])
+	if statement is not Statement.Assign
+		or statement.place.local != local
+		or statement.place.path.length > 0
+		or tree.readsAnywhere(statement.value, local) {
+		return none
+	}
+	statement.value
+}

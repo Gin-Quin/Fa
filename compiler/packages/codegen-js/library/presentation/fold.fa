@@ -1,0 +1,282 @@
+use { LocalId, PathStep, Place, Program } = deps.ir.program.core
+use {
+	Expression
+	ExpressionId
+	expressionOf
+	isCall
+	isChange
+	isSeenCall
+	operandsOf
+	Operator
+	placeOf
+	readsLocal
+	Statement
+	StatementId
+	Tree
+} = root.tree
+use { convertsFields } = root.translation.conversions
+use {
+	changeCount
+	isReadOnce
+	keeps
+	maximumExpressionDepth
+	Presenter
+	setCount
+} = root.presentation.presenter
+
+-- Folding a temporary: `const $0 = f(a); const $1 = $0 + b;` becomes `const $1 = f(a) + b;`.
+--
+-- The last declaration before a statement folds into it when its local is a temporary read
+-- once and never assigned, the read runs every time the statement runs, and no call and no
+-- check of the statement runs before the read. Declarations fold one at a time from the last
+-- one backwards, each judged on the statement as the previous folds left it. So the calls and
+-- the checks run in the order of the IR, whatever shape a merge gave the statement. A local
+-- read moves only across folded temporaries, never across an assignment, and no statement of
+-- level 0 changes a local of another function.
+export namespace = {
+	-- Fold one declaration into its reader. Only a constant can arrive here from farther back than
+	-- the previous statement.
+	function foldInto = (
+		program: Program
+		tree: Tree
+		presenter: Presenter
+		declaration: StatementId
+		reader: StatementId
+	): Boolean mutates tree, presenter => {
+		let declared = copy tree.statement(declaration)
+		if declared is not Statement.Declare or declared.value is none {
+			return false
+		}
+		let local = declared.local
+		let value = declared.value
+		-- A change must precede even the plain reads of the following statement.
+		if not isReadOnce(program, tree.types, presenter, local)
+			or tree.expression(value) is Expression.Caught
+			or tree.contains(value, isChange) {
+			return false
+		}
+		let expression = expressionOf(tree.statement(reader))
+		if expression is none {
+			return false
+		}
+		let query = Query { local, runs = tree.contains(value, isSeenCall) }
+		let found = search(program, tree, presenter, query, expression, 0, false)
+		if found is not Search.Found {
+			return false
+		}
+		let depth = found.depth + deps.foundation.at(presenter.depths, local)
+		if depth > maximumExpressionDepth
+			or not canTake(program, tree, presenter, found.read, local, value) {
+			return false
+		}
+		let replacement = tree.replacedBy(found.read, value)
+		tree.replace(found.read, replacement)
+		readOnce(tree, presenter, expression)
+		let receiver = copy tree.statement(reader)
+		if receiver is Statement.Declare {
+			let previous = deps.foundation.at(presenter.depths, receiver.local)
+			setCount(presenter.depths, receiver.local, Math.max(previous, depth))
+		}
+		true
+	}
+}
+
+-- The read of a temporary that a statement can take in.
+type Query = {
+	local: LocalId
+	-- The value of the temporary runs a call.
+	runs: Boolean
+}
+
+-- The read and its distance from the root, or why the search has not reached it.
+type Search = Union { Found = { read: ExpressionId, depth: Integer }, Blocked, NotYet }
+
+-- Whether a copy that reads the temporary gives the same value around what it holds.
+function canTake = (
+	program: Program
+	tree: Tree
+	presenter: Presenter
+	read: ExpressionId
+	local: LocalId
+	value: ExpressionId
+): Boolean => {
+	use copied = tree.expression(read)
+	if copied is not Expression.Copy {
+		return true
+	}
+	-- The copy needs the original field types to convert integers.
+	let source = program.functionAt(presenter.functionId).local(local).valueType
+	if convertsFields(tree.types, source, copied.target) {
+		return false
+	}
+	-- A function can return an object that it shares, with hidden fields.
+	if isCall(tree.expression(value)) {
+		return not copied.isExact
+	}
+	-- Copying a literal can drop or reorder effects. An optional read may still
+	-- share a record, so keep its name for the copy.
+	not tree.contains(value, (part) => isSeenCall(part) or part is Expression.Optional)
+}
+
+-- Follows the order of JavaScript: operands from left to right, arguments before their call.
+-- The operands that run on some paths only come after those that always run.
+-- A read under a `!` is found with its `!`, which the value it receives may absorb.
+-- A call must not move past the read of a place that it can change. An argument or a field is
+-- only given: its parts are read later.
+function search = (
+	program: Program
+	tree: Tree
+	presenter: Presenter
+	query: Query
+	id: ExpressionId
+	depth: Integer
+	isGiven: Boolean
+): Search => {
+	use expression = tree.expression(id)
+	-- Each call of the closure reads the place again.
+	if expression is Expression.Lent {
+		return Search.NotYet
+	}
+	if readsLocal(expression, query.local) {
+		return Search.Found { read = id, depth }
+	}
+	if expression is Expression.Not
+		and readsLocal(tree.expression(expression.operand), query.local) {
+		return Search.Found { read = id, depth = depth + 1 }
+	}
+	let place = placeOf(expression)
+	if query.runs
+		and place is not none
+		and not keeps(
+			program
+			tree.types
+			presenter
+			place
+			isGiven and expression is Expression.Place
+		) {
+		return Search.Blocked
+	}
+	let isSeen = isSeenCall(expression)
+	let gives = isSeen or expression is Expression.Object
+	for operand, index in operandsOf(expression) {
+		let decided = search(program, tree, presenter, query, operand, depth + 1, gives)
+		if decided is Search.Found and index > 0 and isShortCircuit(expression) {
+			return Search.Blocked
+		}
+		if decided is not Search.NotYet {
+			return decided
+		}
+	}
+	if isSeen { Search.Blocked } else { Search.NotYet }
+}
+
+function isShortCircuit = (expression: Expression): Boolean => {
+	when expression is {
+		Expression.Conditional => true
+		Expression.Binary as { operator } =>
+			operator is Operator.conjunction
+				or operator is Operator.disjunction
+				or operator is Operator.coalesce
+		else => false
+	}
+}
+
+-- Both `??` and `?.` read the tested place once instead of twice. The temporary
+-- that held it can then fold in turn.
+function readOnce = (
+	tree: Tree
+	presenter: Presenter
+	id: ExpressionId
+): Void mutates tree.expressions, presenter => {
+	let expression = copy tree.expression(id)
+	if expression is not Expression.Conditional {
+		return
+	}
+	let { condition, thenValue, elseValue } = expression
+	let test = copy tree.expression(condition)
+	if test is not Expression.Binary {
+		return
+	}
+	if test.operator is not Operator.equal and test.operator is not Operator.notEqual {
+		return
+	}
+	let isEqual = test.operator is Operator.equal
+	let given = if isEqual { elseValue } else { thenValue }
+	let other = if isEqual { thenValue } else { elseValue }
+	let tested = testedPlace(tree, test.left, test.right)
+	if tested is none {
+		return
+	}
+	let value = copy tree.expression(given)
+	if value is Expression.Place and value.place == tested {
+		let result = tree.binary(Operator.coalesce, given, other)
+		tree.replace(id, result)
+	} else {
+		if tree.expression(other) is not Expression.Undefined or not guard(tree, given, tested) {
+			return
+		}
+		tree.replace(id, given)
+	}
+	changeCount(presenter.reads, tested.local, -1)
+}
+
+-- The place that a comparison with `undefined` tests.
+function testedPlace = (tree: Tree, left: ExpressionId, right: ExpressionId): Place? => {
+	use first = tree.expression(left)
+	use second = tree.expression(right)
+	if first is Expression.Place and second is Expression.Undefined {
+		return copy first.place
+	}
+	if first is Expression.Undefined and second is Expression.Place {
+		return copy second.place
+	}
+	none
+}
+
+-- Guards with `?.` the parts of the tested place that the value reads.
+function guard = (
+	tree: Tree
+	given: ExpressionId
+	tested: Place
+): Boolean mutates tree.expressions => {
+	mutable base = given
+	loop {
+		use expression = tree.expression(base)
+		if expression is not Expression.Optional {
+			break
+		}
+		base = expression.base
+	}
+	let read = copy tree.expression(base)
+	if read is not Expression.Place or not startsWith(read.place, tested) {
+		return false
+	}
+	let start = tested.path.length
+	-- A view is a call around the place, which `?.` cannot guard.
+	if read.place.path.some((step, index) => index >= start and step is PathStep.View) {
+		return false
+	}
+	if read.place.path.length > start {
+		let owner = tree.place(tested)
+		assert base < tree.expressions.length
+		tree.expressions[base] = Expression.Optional {
+			base = owner
+			place = copy read.place
+			start
+		}
+	}
+	true
+}
+
+-- Whether a place is the other one or a part of it.
+function startsWith = (place: Place, other: Place): Boolean => {
+	if place.local != other.local or place.path.length < other.path.length {
+		return false
+	}
+	for step, index in other.path {
+		if deps.foundation.at(place.path, index) != step {
+			return false
+		}
+	}
+	true
+}

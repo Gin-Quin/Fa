@@ -1,0 +1,99 @@
+use {
+	BlockId
+	blocksOf
+	Callee
+	Expression
+	ExpressionId
+	expressionOf
+	operandsOf
+	Operator
+	pushText
+	TemplatePart
+	Tree
+} = root.tree
+
+-- `"fib(" + String(i) + ") = " + String(n)` becomes a template: `fib(${i}) = ${n}`. A template
+-- converts its values as `String` does, and it reads the same operands in the same order.
+export namespace = {
+	function rewriteBlock = (tree: Tree, block: BlockId): Void mutates tree => {
+		for id in copy tree.block(block) {
+			let expression = expressionOf(tree.statement(id))
+			if expression is not none {
+				rewrite(tree, expression)
+			}
+			for inner in blocksOf(tree.statement(id)) {
+				rewriteBlock(tree, inner)
+			}
+		}
+	}
+}
+
+-- A chain of concatenations becomes a template when it joins a text and a value.
+function rewrite = (tree: Tree, id: ExpressionId): Void mutates tree.expressions => {
+	let expression = copy tree.expression(id)
+	if expression is not Expression.Template and not joinsTextAndValue(tree, id) {
+		for operand in operandsOf(expression) {
+			rewrite(tree, operand)
+		}
+		return
+	}
+	mutable parts: Array<TemplatePart> = []
+	if expression is Expression.Template {
+		for part in expression.parts {
+			when part is {
+				TemplatePart.Text as { text } => pushText(parts, text)
+				TemplatePart.Value as { value } => pushRewritten(tree, value, parts)
+			}
+		}
+	} else { flatten(tree, id, parts) }
+	assert id < tree.expressions.length
+	tree.expressions[id] = Expression.Template { parts }
+}
+
+function joinsTextAndValue = (tree: Tree, id: ExpressionId): Boolean => {
+	mutable found = Joined {}
+	collectJoined(tree, id, found)
+	found.hasText and found.hasValue
+}
+
+-- What a chain of concatenations joins.
+type Joined = { hasText: Boolean = false, hasValue: Boolean = false }
+
+function collectJoined = (tree: Tree, id: ExpressionId, found: Joined): Void mutates found => {
+	use expression = tree.expression(id)
+	if expression is Expression.Binary and expression.operator is Operator.concatenate {
+		collectJoined(tree, expression.left, found)
+		collectJoined(tree, expression.right, found)
+	} else if expression is Expression.String { found.hasText = true } else {
+		found.hasValue = true
+	}
+}
+
+-- The parts of a concatenation, from left to right. Joining strings is associative, so the
+-- grouping of the chain does not matter.
+function flatten = (
+	tree: Tree
+	id: ExpressionId
+	parts: Array<TemplatePart>
+): Void mutates tree.expressions, parts => {
+	let expression = copy tree.expression(id)
+	if expression is Expression.Binary and expression.operator is Operator.concatenate {
+		flatten(tree, expression.left, parts)
+		flatten(tree, expression.right, parts)
+	} else if expression is Expression.Call and expression.callee is Callee.String {
+		for value in expression.arguments {
+			pushRewritten(tree, value, parts)
+		}
+	} else {
+		pushRewritten(tree, id, parts)
+	}
+}
+
+function pushRewritten = (
+	tree: Tree
+	value: ExpressionId
+	parts: Array<TemplatePart>
+): Void mutates tree.expressions, parts => {
+	rewrite(tree, value)
+	tree.pushValue(parts, value)
+}

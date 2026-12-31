@@ -1,0 +1,252 @@
+use { FunctionId, LocalId, Place, Program } = deps.ir.program.core
+use { noneType, TypeId, TypeKind, Types } = deps.ir.types
+use {
+	BlockId
+	blocksOf
+	Callee
+	Expression
+	ExpressionId
+	expressionOf
+	operandsOf
+	readIndices
+	Statement
+	StatementId
+	Tree
+} = root.tree
+
+export namespace = {
+	-- Keep both recursive tree walks and the resulting JavaScript well within stack limits.
+	let maximumExpressionDepth = 128
+
+	-- The presentation of one function, with the reads and the assignments of each local. Every
+	-- rewrite keeps the counts exact or above the truth, so a count can only forbid a rewrite.
+	type Presenter = {
+		functionId: FunctionId
+		-- Initializer depth of each pending declaration, updated on each fold or merge.
+		depths: Array<Integer>
+		reads: Array<Integer>
+		-- Position from the end of the block. The fold verifies the read is in that block.
+		reader: Array<Integer>
+		assignments: Array<Integer>
+		-- Whether a call can give the local another value, also through a reference to it, or the
+		-- local names another place.
+		replaced: Array<Boolean>
+	}
+
+	function presenterOf = (
+		program: Program
+		tree: Tree
+		functionId: FunctionId
+		body: BlockId
+	): Presenter => {
+		use owner = program.functionAt(functionId)
+		mutable presenter = empty(functionId, owner.locals.length)
+		-- The name of an import stands for the shared slot. Its value is a snapshot.
+		for { local } in owner.mutableModules() {
+			changeCount(presenter.assignments, local, 1)
+			replaces(presenter, local)
+		}
+		countBlock(tree, presenter, body)
+		presenter
+	}
+
+	function changeCount = (
+		counts: Array<Integer>
+		local: LocalId
+		change: Integer
+	): Void mutates counts => {
+		assert local < counts.length
+		counts[local] += change
+	}
+
+	function setCount = (
+		counts: Array<Integer>
+		local: LocalId
+		count: Integer
+	): Void mutates counts => {
+		assert local < counts.length
+		counts[local] = count
+	}
+
+	function isTemporary = (program: Program, presenter: Presenter, local: LocalId): Boolean =>
+		program.functionAt(presenter.functionId).local(local).isTemporary()
+
+	-- Whether no call can change what a read of this place gives: a variable that keeps its
+	-- value, when the parts of this value are private or read later.
+	function keeps = (
+		program: Program
+		types: Types
+		presenter: Presenter
+		place: Place
+		isGiven: Boolean
+	): Boolean => {
+		if place.path.length > 0 or deps.foundation.at(presenter.replaced, place.local) {
+			return false
+		}
+		use local = program.functionAt(presenter.functionId).local(place.local)
+		isGiven or local.isTemporary() or not hasParts(types, local.valueType)
+	}
+
+	-- Whether the local is a temporary that holds one value read in one place.
+	function isReadOnce = (
+		program: Program
+		types: Types
+		presenter: Presenter
+		local: LocalId
+	): Boolean =>
+		isTemporary(program, presenter, local)
+			and deps.foundation.at(presenter.reads, local) == 1
+			and deps.foundation.at(presenter.assignments, local) == 0
+			and canFold(types, program.functionAt(presenter.functionId).local(local).valueType)
+}
+
+use { changeCount, Presenter, setCount } = presenter
+
+function empty = (functionId: FunctionId, count: Integer): Presenter => {
+	mutable presenter = Presenter {
+		functionId
+		depths = []
+		reads = []
+		reader = []
+		assignments = []
+		replaced = []
+	}
+	for _ in 0..count {
+		presenter.depths.push(0)
+		presenter.reads.push(0)
+		presenter.reader.push(0)
+		presenter.assignments.push(0)
+		presenter.replaced.push(false)
+	}
+	presenter
+}
+
+function replaces = (presenter: Presenter, local: LocalId): Void mutates presenter.replaced => {
+	assert local < presenter.replaced.length
+	presenter.replaced[local] = true
+}
+
+-- Keep a plain None leaf visible to a later copy, even inside a record.
+function canFold = (types: Types, valueType: TypeId): Boolean =>
+	valueType != noneType
+		and not types.recursiveMember(valueType)
+		and types
+			.records(valueType)
+			.every((record) => {
+				for index in 0..types.slotCount(record, 1) {
+					if not canFold(types, types.slot(record, index).valueType) {
+						return false
+					}
+				}
+				true
+			})
+
+function hasParts = (types: Types, valueType: TypeId): Boolean =>
+	types
+		.alternatives(valueType)
+		.some((alternative) => {
+			when types.alternativeKind(alternative) is {
+				Kind.Object | Kind.Array | Kind.Set | Kind.Map | Kind.Tagged | Kind.Recursive =>
+					true
+				else => false
+			}
+		})
+
+function countBlock = (
+	tree: Tree
+	presenter: Presenter
+	block: BlockId
+): Void mutates presenter => {
+	use statements = tree.block(block)
+	for id, index in statements {
+		let position = statements.length - 1 - index
+		use statement = tree.statement(id)
+		mutable found: Array<LocalId> = []
+		countStatement(tree, presenter, statement, found)
+		let expression = expressionOf(statement)
+		if expression is not none {
+			tree.reads(expression, found)
+			findLoans(tree, presenter, expression)
+		}
+		for local in found {
+			changeCount(presenter.reads, local, 1)
+			setCount(presenter.reader, local, position)
+		}
+		for inner in blocksOf(statement) {
+			countBlock(tree, presenter, inner)
+		}
+	}
+}
+
+function countStatement = (
+	tree: Tree
+	presenter: Presenter
+	statement: Statement
+	found: Array<LocalId>
+): Void mutates presenter, found => {
+	when statement is {
+		Statement.Declare as { local, value } => {
+			if value is not none {
+				setCount(presenter.depths, local, tree.depth(value))
+			}
+		}
+		-- A borrow retains its owner. Neither binding can be folded into a later read, even when it
+		-- has a generated name.
+		Statement.Resolve as { local, owner, selection } => {
+			bind(presenter, local, owner.local)
+			tree.reads(selection, found)
+			readIndices(owner, found)
+		}
+		Statement.Borrow as { local, place, guard } => {
+			if guard is not none {
+				tree.reads(guard, found)
+			}
+			bind(presenter, local, place.local)
+			readIndices(place, found)
+		}
+		Statement.DeferChild as { place } => readWhole(place, found)
+		Statement.Finalize as { place } => readWhole(place, found)
+		Statement.Defer as { local } => changeCount(presenter.assignments, local, 1)
+		Statement.Drop as { local } => changeCount(presenter.assignments, local, 1)
+		Statement.Live as { local } => changeCount(presenter.assignments, local, 1)
+		Statement.Assign as { place } => {
+			changeCount(presenter.assignments, place.local, 1)
+			readIndices(place, found)
+		}
+		else => {}
+	}
+}
+
+function bind = (presenter: Presenter, local: LocalId, owner: LocalId): Void mutates presenter => {
+	changeCount(presenter.assignments, local, 1)
+	changeCount(presenter.assignments, owner, 1)
+	replaces(presenter, local)
+	replaces(presenter, owner)
+}
+
+function readWhole = (place: Place, found: Array<LocalId>): Void mutates found => {
+	found.push(place.local)
+	readIndices(place, found)
+}
+
+-- A call can replace the value that it borrows, and any code the value of a module.
+function findLoans = (
+	tree: Tree
+	presenter: Presenter
+	id: ExpressionId
+): Void mutates presenter.replaced => {
+	use expression = tree.expression(id)
+	when expression is {
+		Expression.Loan as { place } => replaces(presenter, place.local)
+		Expression.Forward as { place } => replaces(presenter, place.local)
+		Expression.Call as { callee } => {
+			if callee is Callee.Expose {
+				replaces(presenter, callee.local)
+			}
+		}
+		else => {}
+	}
+	for operand in operandsOf(expression) {
+		findLoans(tree, presenter, operand)
+	}
+}

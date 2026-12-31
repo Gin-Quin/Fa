@@ -1,0 +1,239 @@
+use { Label, Program } = deps.ir.program.core
+use {
+	BlockId
+	blocksOf
+	Body
+	Expression
+	expressionOf
+	isConstant
+	isSeenCall
+	runsCode
+	Statement
+	StatementId
+	Tree
+} = root.tree
+use { merge } = root.presentation.branches
+use { foldInto } = root.presentation.fold
+use {
+	isReadOnce
+	isTemporary
+	maximumExpressionDepth
+	Presenter
+	presenterOf
+} = root.presentation.presenter
+use { rewriteBlock } = root.presentation.templates
+
+-- The presentation of section 4 of `design/javascript-output.md`: rewrites of the tree that
+-- give the usual forms of JavaScript and keep the order in which calls and checks run.
+--
+-- A block is presented from the inside out, one statement at a time: its inner blocks first,
+-- then the statement joins the ones before it, where it can take in the temporaries they
+-- declare and merge with the last of them.
+export namespace = {
+	function present = (program: Program, tree: Tree, body: Body): Void mutates tree => {
+		mutable presenter = presenterOf(program, tree, body.functionId, body.block)
+		presentBlock(program, tree, presenter, body.block)
+		rewriteBlock(tree, body.block)
+	}
+}
+
+function presentBlock = (
+	program: Program
+	tree: Tree
+	presenter: Presenter
+	block: BlockId
+): Void mutates tree, presenter => {
+	let statements = copy tree.block(block)
+	mutable presented: Array<StatementId> = []
+	for statement, position in statements {
+		if foldsConstant(program, tree, presenter, statements, position) {
+			continue
+		}
+		for inner in blocksOf(tree.statement(statement)) {
+			presentBlock(program, tree, presenter, inner)
+		}
+		whileCondition(tree, statement)
+		join(program, tree, presenter, presented, statement)
+	}
+	assert block < tree.blocks.length
+	tree.blocks[block] = presented
+}
+
+-- A constant reads nothing and has no effects. Fold it straight into its reader.
+function foldsConstant = (
+	program: Program
+	tree: Tree
+	presenter: Presenter
+	statements: Array<StatementId>
+	position: Integer
+): Boolean mutates tree, presenter => {
+	let id = deps.foundation.at(statements, position)
+	let statement = copy tree.statement(id)
+	if statement is not Statement.Declare or statement.value is none {
+		return false
+	}
+	if not isConstant(tree.expression(statement.value)) {
+		return false
+	}
+	let reader = statements.length - 1 - deps.foundation.at(presenter.reader, statement.local)
+	reader > position
+		and foldInto(program, tree, presenter, id, deps.foundation.at(statements, reader))
+}
+
+function join = (
+	program: Program
+	tree: Tree
+	presenter: Presenter
+	presented: Array<StatementId>
+	statement: StatementId
+): Void mutates tree, presenter, presented => {
+	if tree.isObserved(statement) {
+		joinObserved(program, tree, presenter, presented, statement)
+		return
+	}
+	-- A loop reads its condition at every round.
+	if tree.statement(statement) is not Statement.While {
+		while presented.length > 0 {
+			let previous = presented[-1]
+			if not foldInto(program, tree, presenter, previous, statement) {
+				break
+			}
+			presented.pop()
+		}
+	}
+	if presented.length > 0 {
+		let previous = presented[-1]
+		let merged = merge(tree, presenter, previous, statement)
+		if merged is not none {
+			presented.pop()
+			join(program, tree, presenter, presented, merged)
+			return
+		}
+	}
+	let kept = withoutUnused(program, tree, presenter, statement)
+	if kept is not none {
+		presented.push(kept)
+	}
+}
+
+-- A read or a change of an observed place runs no code of the program, so it goes before the
+-- temporaries that it does not need. They still fold into the statement after it.
+function joinObserved = (
+	program: Program
+	tree: Tree
+	presenter: Presenter
+	presented: Array<StatementId>
+	statement: StatementId
+): Void mutates tree, presenter, presented => {
+	mutable later: Array<StatementId> = []
+	loop {
+		let previous = presented.pop()
+		if previous is none {
+			break
+		}
+		if foldInto(program, tree, presenter, previous, statement) {
+			continue
+		}
+		if not canFollow(program, tree, presenter, previous, statement) {
+			presented.push(previous)
+			break
+		}
+		later.push(previous)
+	}
+	presented.push(statement)
+	loop {
+		let next = later.pop()
+		if next is none {
+			break
+		}
+		presented.push(next)
+	}
+}
+
+-- Whether the declaration can go after the read or the change of an observed place.
+function canFollow = (
+	program: Program
+	tree: Tree
+	presenter: Presenter
+	declaration: StatementId
+	observed: StatementId
+): Boolean => {
+	use declared = tree.statement(declaration)
+	if declared is not Statement.Declare or declared.value is none {
+		return false
+	}
+	let call = expressionOf(tree.statement(observed))
+	let isNeeded = call is not none and tree.readsAnywhere(call, declared.local)
+	isReadOnce(program, tree.types, presenter, declared.local)
+		and not isNeeded
+		and not tree.contains(declared.value, runsCode)
+}
+
+-- Drop unread constants. A temporary with effects loses only its name.
+function withoutUnused = (
+	program: Program
+	tree: Tree
+	presenter: Presenter
+	id: StatementId
+): StatementId? mutates tree.statements => {
+	let statement = copy tree.statement(id)
+	if statement is not Statement.Declare or statement.value is none {
+		return id
+	}
+	let local = statement.local
+	let value = statement.value
+	if deps.foundation.at(presenter.reads, local) != 0
+		or deps.foundation.at(presenter.assignments, local) != 0 {
+		return id
+	}
+	if not tree.contains(value, isSeenCall) {
+		return none
+	}
+	if isTemporary(program, presenter, local) {
+		return tree.addStatement(Statement.Expression { value })
+	}
+	id
+}
+
+-- `while (true) { if (c) { break; } … }` becomes `while (!c) { … }`. Both forms test `c` at
+-- the start of each round, and a `continue` starts a round in both.
+function whileCondition = (tree: Tree, id: StatementId): Void mutates tree => {
+	let statement = copy tree.statement(id)
+	if statement is not Statement.While or not isTrue(tree.expression(statement.condition)) {
+		return
+	}
+	let statements = copy tree.block(statement.body)
+	if statements.length == 0 {
+		return
+	}
+	let first = copy tree.statement(statements[0])
+	if first is not Statement.If
+		or tree.block(first.elseBlock).length > 0
+		or not isBreak(tree, first.thenBlock, statement.label) {
+		return
+	}
+	if tree.expression(first.condition) is not Expression.Not
+		and tree.depth(first.condition) >= maximumExpressionDepth {
+		return
+	}
+	let condition = tree.negated(first.condition)
+	assert id < tree.statements.length and statement.body < tree.blocks.length
+	tree.statements[id] = Statement.While {
+		label = statement.label
+		condition
+		body = statement.body
+	}
+	tree.blocks[statement.body] = statements[1..]
+}
+
+function isTrue = (expression: Expression): Boolean =>
+	expression is Expression.Boolean and expression.value
+
+function isBreak = (tree: Tree, block: BlockId, label: Label): Boolean => {
+	use statements = tree.block(block)
+	if statements.length != 1 {
+		return false
+	}
+	use statement = tree.statement(statements[0])
+	statement is Statement.Break and statement.label == label
+}

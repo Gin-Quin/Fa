@@ -350,7 +350,7 @@ export namespace = {
 			if text != "" {
 				text += "\n"
 			}
-			for symbol in self.declarations.keys().toArray().sort(deps.foundation.ordered) {
+			for symbol in self.declarations.keys().toArray().sort() {
 				text += "{self.declarations.get(symbol) ?? ""}\n"
 			}
 			text += self.functions

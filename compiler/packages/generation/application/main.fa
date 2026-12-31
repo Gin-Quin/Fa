@@ -1,0 +1,36 @@
+use { codegenNative } = deps.codegenNative
+use { NativeError } = deps.codegenNative.codegenNative
+use { TextError } = deps.ir.text.core
+use { parser } = deps.ir.text
+use { File, FileError } = std.fs
+
+-- Writes what the generators give for programs in the text of the IR beside each of them, in
+-- `<file>.generated.<command>`, to compare it with what the other compiler gives: `llvm <file>...`
+-- for the LLVM IR of the whole program, `units <file>...` for that of each file.
+export function = (texts: Array<String>): Integer => {
+	let command = texts.get(0) ?? ""
+	for path, index in texts {
+		if index == 0 { continue }
+		generate(command, path) catch error => {
+			console.error("{path}: {error}")
+			return 1
+		}
+	}
+	0
+}
+
+function generate = (command: String, path: String): Void throws FileError | TextError => {
+	let source = try File.readText(path)
+	let program = try parser.parse(source)
+	let text = when command is {
+		"units" => {
+			let units = codegenNative.generateUnits(program) catch error => [refused(error)]
+			units.join("\n=== unit\n")
+		}
+		else => codegenNative.generate(program) catch error => refused(error)
+	}
+	try File.writeText("{path}.generated.{command}", text)
+}
+
+function refused = (error: NativeError): String =>
+	"refused: the native generator refused {error.construct}"

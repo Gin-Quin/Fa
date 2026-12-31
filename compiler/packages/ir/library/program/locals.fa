@@ -50,7 +50,7 @@ export namespace = {
 			locals.add(local)
 			local
 		})
-		Array.from(locals).sort((left, right) => left - right)
+		Array.from(locals).sort()
 	}
 
 	-- Replaces each local that the block names.

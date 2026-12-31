@@ -1,0 +1,4 @@
+export = {
+	ir = "../ir"
+	codegenNative = "../codegen-native"
+}

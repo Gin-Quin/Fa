@@ -1,0 +1,5 @@
+export = {
+	name = "generation"
+	version = "0.1.0"
+	entry = "application/main.fa"
+}

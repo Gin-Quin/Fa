@@ -212,7 +212,7 @@ define linkonce_odr hidden zeroext i1 @"same key Map<Rec<0>, Rec<0>?> and Map<Re
 	ret i1 false
 }
 
-define linkonce_odr hidden zeroext i1 @"same key { name: String, links: Map<Rec<0>, Rec<0>?> } and { name: String, links: Map<Rec<0>, Rec<0>?> }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"same key { name: String, links: Map<Rec<0>, Rec<0>..%7443154130486759617"(ptr %.first, ptr %.second) #0 {
 	%.2 = load ptr, ptr %.first
 	%.3 = load ptr, ptr %.second
 	%.4 = call zeroext i1 @fa_text_equal(ptr %.2, ptr %.3)
@@ -231,7 +231,7 @@ define linkonce_odr hidden zeroext i1 @"same key { name: String, links: Map<Rec<
 define linkonce_odr hidden zeroext i1 @"same key Rec<0> and Rec<0>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = load ptr, ptr %.second
-	%.3 = call zeroext i1 @fa_recursive_equal(ptr %.1, ptr %.2, ptr @"same key { name: String, links: Map<Rec<0>, Rec<0>?> } and { name: String, links: Map<Rec<0>, Rec<0>?> }")
+	%.3 = call zeroext i1 @fa_recursive_equal(ptr %.1, ptr %.2, ptr @"same key { name: String, links: Map<Rec<0>, Rec<0>..%7443154130486759617")
 	ret i1 %.3
 }
 
@@ -473,7 +473,7 @@ define linkonce_odr hidden zeroext i1 @"equal Map<Rec<0>, Rec<0>?> and Map<Rec<0
 	ret i1 false
 }
 
-define linkonce_odr hidden zeroext i1 @"equal { name: String, links: Map<Rec<0>, Rec<0>?> } and { name: String, links: Map<Rec<0>, Rec<0>?> }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal { name: String, links: Map<Rec<0>, Rec<0>?> ..%16086534444327051494"(ptr %.first, ptr %.second) #0 {
 	%.2 = load ptr, ptr %.first
 	%.3 = load ptr, ptr %.second
 	%.4 = call zeroext i1 @fa_text_equal(ptr %.2, ptr %.3)
@@ -492,7 +492,7 @@ define linkonce_odr hidden zeroext i1 @"equal { name: String, links: Map<Rec<0>,
 define linkonce_odr hidden zeroext i1 @"equal Rec<0> and Rec<0>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = load ptr, ptr %.second
-	%.3 = call zeroext i1 @fa_recursive_equal(ptr %.1, ptr %.2, ptr @"equal { name: String, links: Map<Rec<0>, Rec<0>?> } and { name: String, links: Map<Rec<0>, Rec<0>?> }")
+	%.3 = call zeroext i1 @fa_recursive_equal(ptr %.1, ptr %.2, ptr @"equal { name: String, links: Map<Rec<0>, Rec<0>?> ..%16086534444327051494")
 	ret i1 %.3
 }
 

@@ -298,6 +298,21 @@ pub fn quoted(scope: &str, name: &str) -> String {
 	format!("{scope}\"{}\"", escaped(name.as_bytes()))
 }
 
+/// The symbol of a name that can hold the texts of types, which have no limit. Every call of the
+/// function repeats it, so a digest of the whole name replaces the end of a long one.
+pub fn symbol(name: &str) -> String {
+	const LONGEST: usize = 100;
+	if name.len() <= LONGEST {
+		return quoted("@", name);
+	}
+	let start: String = name.chars().take(LONGEST / 2).collect();
+	// FNV-1a, for the same symbol in every unit and in every build.
+	let digest = name.bytes().fold(0xcbf29ce484222325_u64, |digest, byte| {
+		(digest ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+	});
+	quoted("@", &format!("{start}..%{digest}"))
+}
+
 /// The text between the quotes of a constant or a name.
 pub fn escaped(bytes: &[u8]) -> impl Display + '_ {
 	fmt::from_fn(move |output| {

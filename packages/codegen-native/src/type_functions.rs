@@ -15,7 +15,7 @@ use crate::integers::Bounded;
 use crate::layout::{
 	Layout, Number, VIEW_OFFSET, field_offset, integers, nullable, payload_offset, tag_type,
 };
-use crate::llvm::{BOOLEAN, Machine, Word, list, quoted};
+use crate::llvm::{BOOLEAN, Machine, Word, list, symbol};
 use crate::module::{Module, SHARED, Writer};
 use crate::printing::Context;
 use crate::runtime;
@@ -129,7 +129,7 @@ impl Display for TypeFunction {
 			Self::Compare(worker) => format!("compare {}", Type::Cell(worker.clone())),
 			Self::StopOverflow([left, right]) => format!("stop overflow {left} {right}"),
 		};
-		output.write_str(&quoted("@", &name))
+		output.write_str(&symbol(&name))
 	}
 }
 

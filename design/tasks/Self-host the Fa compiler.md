@@ -39,7 +39,7 @@ Write the compiler in Fa and use it to build the next version of itself. Keep [L
 - [x] Use the current Fa compiler written in Rust as stage 0 and record its revision. Pin the Fa sources, standard library, runtime archive, target, tool versions and build options for the comparison.
 - [x] Use stage 0 to build stage 1 from the Fa sources. Use stage 1 to build stage 2, then stage 2 to build stage 3 from the same sources, each with a fresh build directory.
 - [x] Compare the stage 2 and 3 executables byte for byte. If they differ, compare the Fa IR, LLVM IR and objects in order to locate the first difference.
-- [ ] Automate the bootstrap in CI. Document how to rebuild from the last working compiler when a change breaks the build.
+- [x] Automate the bootstrap in CI. Document how to rebuild from the last working compiler when a change breaks the build.
 
 ## 5. Switch everyday development to Fa
 
@@ -67,4 +67,4 @@ What remains before it is the default for development:
 
 - Give the driver sessions and builds in parts, then compare incremental and clean builds. Without them, each edit compiles the whole program again.
 - Let `std.process` tell which signal ended a program. `fa run` can't say yet that a program crashed.
-- Push the branch `ci/bootstrap`, which builds the compiler with itself on GitHub, and read its first run. A push that changes a workflow needs a token with the `workflow` scope. How to rebuild after a broken change is already [documented](../../compiler/README.md#building-the-compiler-with-itself).
+- Read the first run of the bootstrap on GitHub.

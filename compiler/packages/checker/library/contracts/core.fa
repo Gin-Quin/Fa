@@ -20,8 +20,9 @@ use { Body, OffsetRule } = root.scopes
 use syntax = root.syntax
 use { ConditionOf, Value } = root.values
 use { small } = deps.foundation
+use { isWordByte } = deps.parser.characters
 use { NodeId } = deps.parser.nodes
-use { SourceSpan } = deps.parser.source
+use { SourceSpan, textBetween } = deps.parser.source
 use { SyntaxTree } = deps.parser.syntaxTree
 use { Contract, Failure } = core
 
@@ -63,7 +64,7 @@ export namespace = {
 				none
 			}
 			Failure {
-				clause = syntax.onOneLine(tree, self.span)
+				clause = onOneLine(tree, self.span)
 				isFalse = proof == Proof.never
 				missing
 			}
@@ -90,9 +91,10 @@ export namespace = {
 		parameter: ValueType
 	): String? => {
 		if not code.isLocal(value.expression) { return none }
-		let name = syntax.textAt(tree, value.written) ?? return none
+		let { start, end } = value.written
+		let name = textBetween(tree.source, start, end)
 		-- A temporary for a default can have the span of the whole call.
-		if not syntax.isWord(name) { return none }
+		if not isWord(name) { return none }
 		if parameter is ValueType.Integer { return name }
 		let count = parameter.countName() ?? return none
 		"{name}.{count}"
@@ -221,6 +223,15 @@ export namespace = {
 		}
 	}
 }
+
+function onOneLine = (tree: SyntaxTree, span: SourceSpan): String =>
+	textBetween(tree.source, span.start, span.end)
+		.split("\n")
+		.map((line) => line.trim())
+		.join(" ")
+
+function isWord = (text: String): Boolean =>
+	text.codePoints().every((letter) => letter >= 128 or isWordByte(letter))
 
 function guaranteeFailures = (
 	checker: Checker

@@ -2,7 +2,7 @@
 -- caller and read the parameter constraint in the defining module.
 use { Attempt } = root.attempt
 use { Checker } = root.check
-use { IntegerBase, ValueType } = root.checked.core
+use { IntegerBase, IntegerType, ValueType } = root.checked.core
 use codes = root.codes
 use { Constant } = root.compileTime.constant
 use compileTime = root.compileTime.core
@@ -71,8 +71,7 @@ export namespace = {
 	}
 
 	-- Arithmetic inside a composite argument follows the same rules as
-	-- an integer argument. Its destination still checks the final range. An absence is a number
-	-- whose error is reported.
+	-- an integer argument. Its destination still checks the final range.
 	function constantNumber = (
 		checker: Checker
 		index: NodeId
@@ -80,16 +79,16 @@ export namespace = {
 	): Attempt<Value> mutates checker.state => {
 		let span = checker.span(index)
 		let wanted = wants.type() ?? ValueType.Void
-		let written = if wanted is ValueType.Integer { wanted } else {
+		let written: IntegerType = if wanted is ValueType.Integer { wanted } else {
 			expressions.integer(checker)
 		}
 		let known = values.constantExpression(checker, index, written.base) catch _error =>
-			return Attempt.Refused
+			return Attempt.Absent
 		let literal = if written.base.isWide() {
 			written
 		} else {
 			if expressions.defaultInteger(checker, known.value, span) is none {
-				return Attempt.Absent
+				return Attempt.Refused
 			}
 			expressions.integer(checker)
 		}

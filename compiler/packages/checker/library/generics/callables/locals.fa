@@ -425,9 +425,7 @@ function declareInstance = (
 	}
 	let valueType = checker.state.code.expression(value).valueType
 	let local = body.hidden(name.text, name.span(), valueType)
-	if not lambdas.bindFunction(checker.state.code, body, local, declaration, value) {
-		return none
-	}
+	lambdas.bindFunction(checker.state.code, body, local, declaration, value)
 	let { kind, valueType as held, span } = checker.state.code.expression(value)
 	let closure = Value.new(checker.state.code, kind, held, span)
 	statements.initialize(checker, body, local, closure, none)

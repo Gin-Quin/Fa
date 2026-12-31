@@ -44,7 +44,6 @@ use errors = root.errors
 use expressions = root.expressions
 use fieldFacts = root.fieldFacts
 use flagSets = root.fields
-use functions = root.functions.core
 use foreign = root.functions.foreign
 use methods = root.functions.methods
 use functionValues = root.functions.values
@@ -160,7 +159,7 @@ export namespace = {
 			use declaration = at(checker.state.declaredTypes, owner)
 			if declaration.state is Resolution.Pending {
 				let value = declaration.value
-				functions.declareMethods(checker, owner, value)
+				methods.declareMethods(checker, owner, value)
 				let view = syntax.view(checker.tree, value)
 				if view is View.Object {
 					for member in view.items {
@@ -1676,6 +1675,7 @@ function missingFields = (
 			let isGiven = missingProperty(checker, body, field, position, span, literal)
 				?? return none
 			if not isGiven { missing.push("`{field.name}`") }
+			if not literal.effects.completes { break }
 		} else if default is FieldDefault.Configuration {
 			let value = configuration.configurationDefault(
 				checker
@@ -1895,10 +1895,11 @@ function indexInput = (
 		none
 	}
 	IndexInput.Length as { local } => {
+		let place = checker.state.code.expression(array).span
 		let value = checker.state.code.add(
 			ExpressionKind.Length { collection = array, purpose = LengthUse.bound }
 			ValueType.Integer(expressions.integer(checker))
-			checker.state.code.expression(array).span
+			place
 		)
 		Statement.Declare { local, value }
 	}

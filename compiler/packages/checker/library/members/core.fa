@@ -410,7 +410,7 @@ function declaredCall = (
 	name: Name
 	call: MethodCall
 ): Attempt<Value> mutates checker.state, body => {
-	let { explicit, written, isRead, span } = call
+	let { explicit, written, span } = call
 	if not value.effects.completes {
 		mutable stopped = copy value
 		stopped.at(checker.state.code, span)

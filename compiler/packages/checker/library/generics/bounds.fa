@@ -152,7 +152,7 @@ function matchesMethod = (
 	use required = types.signature(expected.id)
 	use actual = types.signature(given.id)
 	actual.names.get(0)?.text == "self"
-		and actual.parameters[1..] == required.parameters
+		and actual.parameters.filter((_parameter, position) => position > 0) == required.parameters
 		and types.accepts(required.result, actual.result)
 		and types.accepts(required.errors, actual.errors)
 		and required.variadic == actual.variadic

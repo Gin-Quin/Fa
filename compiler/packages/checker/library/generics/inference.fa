@@ -243,7 +243,7 @@ function inferFromUnion = (
 	expected: ValueType?
 	inference: Inference
 	span: SourceSpan
-): Boolean mutates checker.state, inference => {
+): Boolean mutates inference => {
 	if expected is none { return true }
 	let owner = constructors.expectedInstance(checker, template, expected) ?? return true
 	let bindings = checker.state.generics.bindings.get(Instance.Type { id = owner }) ?? return true

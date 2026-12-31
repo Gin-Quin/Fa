@@ -1,0 +1,1437 @@
+use { IntegerRange, int53, nativeInteger, uint8, uint32 } = root.ranges
+
+export namespace = {
+	-- The position of a type in the table that holds each type once: two equal types have the same.
+	type TypeId = UInt32
+
+	-- How an engine keeps the items of an array, and so which changes leave them in their places.
+	type ArrayStorage = Union {
+		Dynamic
+		-- No item ever moves, and none leaves before the whole array.
+		Growing
+		-- Room for this many items at most. A new last item moves no other one.
+		Inline = { capacity: UInt32 }
+		-- No item ever moves. One that leaves makes its slot free, for the next one that is added.
+		Pool
+		-- A pool that can keep the values of each field together. No instruction depends on it.
+		Columnar
+	}
+
+	-- A borrowed parameter or place never transfers ownership of its contents.
+	type Ownership = Enum {
+		borrowed
+		-- A read-only local initialized with a projected value. Its visible
+		-- fields may borrow the source, which retains its cleanup obligations.
+		view
+		-- A non-owning argument whose contents can be changed on any exit.
+		mutated
+		owned
+	}
+
+	-- A named field, in the order of the record type.
+	type Field = {
+		name: String
+		valueType: TypeId
+		-- Declared with `state`: the reactivity pass follows it in every place that holds the record.
+		-- The records with and without it are the same type for `same`, so each one can stand for the
+		-- other.
+		isState: Boolean = false
+
+		-- A private slot is stored and copied, but omitted from equality and display.
+		function isPrivate = (self): Boolean => self.name.startsWith("#")
+	}
+
+	-- A named integer, in declaration order within its enumeration.
+	type Member = { name: String, value: BigInt }
+
+	-- The contract of one argument, independent of the callee's local table.
+	type Parameter = {
+		ownership: Ownership
+		valueType: TypeId
+		-- The same as `isFollowed` of a local.
+		isFollowed: Boolean = false
+	}
+
+	-- The signature after the captured parameters have been bound.
+	type FunctionType = {
+		parameters: Array<Parameter>
+		result: TypeId
+		errors: TypeId?
+		isAsync: Boolean = false
+	}
+
+	-- What the function run by a task gives.
+	type TaskType = { result: TypeId, errors: TypeId? }
+
+	-- A selection can only be resolved against an owner of the promised type.
+	type Selection = { owner: TypeId, item: TypeId, optional: Boolean }
+
+	-- A named union member. Its data occupies one field, when present.
+	type Tagged = {
+		tag: String
+		data: TypeId?
+		-- The tag still distinguishes this value in tests and equality. Printing
+		-- the value shows only its data, in the surrounding text context.
+		isTransparent: Boolean = false
+	}
+
+	-- What the handles of a cell share.
+	type Cell = {
+		contents: TypeId
+		-- The name of the type, when the contents belong to a worker: only its actions open them.
+		worker: String?
+	}
+
+	type TypeKind = Union {
+		-- A reference to the layout with this key.
+		Recursive = { key: UInt64 }
+		Integer = IntegerRange
+		BigInt
+		Enumeration = { members: Array<Member> }
+		-- Dotted leaf paths in bit order, bit zero first.
+		Fields = { paths: Array<String> }
+		-- The binary32 values, each held by engines as the binary64 value it is.
+		Float32
+		Float64
+		-- A fraction held as a binary64 value, printed out of 100.
+		Percentage
+		Boolean
+		String
+		Bytes
+		-- An object, or a tuple when the fields are named by their positions: see `isTuple`.
+		Record = { fields: Array<Field> }
+		-- A handle on contents that all its copies share.
+		Cell = Cell
+		Array = { item: TypeId, storage: ArrayStorage }
+		Set = { item: TypeId }
+		-- A map item is a pair of its key and its value.
+		Map = { item: TypeId }
+		Function = FunctionType
+		-- The only handle of a started call.
+		Task = TaskType
+		-- The only handle of a derived value or of a `watch` block.
+		Observer
+		-- Who depends on a place, or on a place below it.
+		Source
+		-- An address of the memory of C, which is never null.
+		Pointer
+		-- A relative projection, never the contents of the selected slot.
+		Selection = Selection
+		Tagged = Tagged
+		-- The type whose only value is `none`.
+		None
+		-- Alternatives in kind order, with at most one of each kind (including its tag).
+		Union = { alternatives: Array<TypeId> }
+		-- Only the result of a function that returns nothing.
+		Void
+		-- Only the result of a function that never returns: a call of it ends its path.
+		Never
+	}
+
+	-- What distinguishes an alternative of a union from the others. Explicit 64- and 128-bit integers
+	-- retain their storage kind alongside ordinary integers.
+	type Kind = Union {
+		Number
+		Wide
+		Boolean
+		String
+		Bytes
+		Tuple
+		Set
+		Map
+		Function
+		Task
+		Observer
+		Source
+		Pointer
+		Selection
+		Cell
+		Object
+		Tagged = { tag: String }
+		None
+	}
+
+	-- A record alternative and the start of its fields in a path. `types.fields(shape.valueType)` gives
+	-- the fields.
+	type Shape = { valueType: TypeId, offset: Integer = 0 }
+
+	-- A collection alternative with the type of its items.
+	type Sequence = { shape: Shape, item: TypeId }
+
+	-- A field of a record alternative.
+	type FieldPosition = { shape: Shape, index: Integer }
+
+	-- Two alternatives of the same kind, one of each type.
+	type SharedKind = { left: TypeId, right: TypeId }
+
+	-- A definition that recursive types name by its key.
+	type Layout = { key: UInt64, definition: TypeId }
+
+	-- The definitions in the order of their keys.
+	type Layouts = {
+		definitions: Array<Layout> = []
+
+		-- The place of a definition in the table.
+		function position = (self, key: UInt64): Integer? => {
+			mutable start = 0
+			mutable end = self.definitions.length
+			while start < end {
+				let middle = (start + end) // 2
+				assert 0 <= middle < self.definitions.length
+				let found = self.definitions[middle].key
+				if found == key {
+					return middle
+				}
+				if found < key {
+					start = middle + 1
+				} else {
+					end = middle
+				}
+			}
+			none
+		}
+
+		function definition = (self, key: UInt64): TypeId? => {
+			let position = self.position(key)
+			if position is none { none } else { self.definitions.get(position)?.definition }
+		}
+	}
+
+	-- What the table keeps about a type beside its description.
+	type TypeDetail = {
+		-- The fixed fields: those of a record, the data of a tagged member, the contents of a cell.
+		fields: Array<Field>
+		-- Those of a union, or the type itself.
+		alternatives: Array<TypeId>
+		-- The type whose fields are all without `state`.
+		canonical: TypeId
+		-- The type without `none`, for an optional one.
+		present: TypeId?
+		-- What reading a selection gives.
+		readType: TypeId?
+		-- None for a reference, whose definition gives the kind.
+		kind: Kind?
+	}
+
+	-- What two types have to agree on.
+	type Agreement = Enum {
+		store
+		-- The value is read or changed where it stands, so its arrays keep their storage.
+		loan
+		equality
+		-- The equality of two keys of a set or a map, which hold no pool.
+		key
+	}
+
+	-- These types have the same position in every table.
+	let noneType: TypeId = 0
+	let voidType: TypeId = 1
+	let neverType: TypeId = 2
+	let booleanType: TypeId = 3
+	let stringType: TypeId = 4
+	let bytesType: TypeId = 5
+	let float32Type: TypeId = 6
+	let float64Type: TypeId = 7
+	let percentageType: TypeId = 8
+	let bigIntType: TypeId = 9
+	let observerType: TypeId = 10
+	let sourceType: TypeId = 11
+	let pointerType: TypeId = 12
+	let uint8Type: TypeId = 13
+	let uint32Type: TypeId = 14
+	let int53Type: TypeId = 15
+	let nativeIntegerType: TypeId = 16
+	-- `Array<String>`.
+	let stringArrayType: TypeId = 17
+	-- `Array<UInt32>`.
+	let codePointArrayType: TypeId = 18
+	-- The number of bytes of a text in UTF-8.
+	let utf8LengthType: TypeId = 19
+
+	-- A table with the types that have a fixed position. Always start with this one.
+	function newTypes = (): Types => {
+		mutable types = Types {}
+		for kind in fixedKinds {
+			types.intern(kind)
+		}
+		assert types.kinds.length == fixedKinds.length
+		types
+	}
+
+	-- Every type of a program, once each. A type names its parts by their positions, so a copy of a
+	-- type is a number, and recursive types name an entry of the layouts.
+	type Types = {
+		kinds: Array<TypeKind> = []
+		details: Array<TypeDetail> = []
+		positions: Map<TypeKind, TypeId> = []
+		layouts: Layouts = {}
+
+		function kind = (self, id: TypeId): TypeKind in self.kinds => {
+			assert id < self.kinds.length
+			self.kinds[id]
+		}
+
+		function detail = (self, id: TypeId): TypeDetail in self.details => {
+			assert id < self.details.length
+			self.details[id]
+		}
+
+		-- The position of the type, which joins the table when it is new.
+		function intern = (self, kind: TypeKind): TypeId mutates self => {
+			let known = self.positions.get(kind)
+			if known is not none {
+				return known
+			}
+			let canonical = self.#canonicalOf(kind)
+			let present = self.#presentOf(kind)
+			let readType = self.#readTypeOf(kind)
+			let id = deps.foundation.small(self.kinds.length)
+			self.details.push({
+				fields = fixedFields(kind)
+				alternatives = if kind is TypeKind.Union { copy kind.alternatives } else { [id] }
+				canonical = canonical ?? id
+				present
+				readType
+				kind = kindOf(kind)
+			})
+			self.kinds.push(copy kind)
+			self.positions[copy kind] = id
+			id
+		}
+
+		-- The same type without `state`, when it has a field with it.
+		function #canonicalOf = (self, kind: TypeKind): TypeId? mutates self => {
+			mutable changed = false
+			mutable canonical = mapParts(kind, (part) => {
+				let canonical = self.canonical(part)
+				changed = changed or canonical != part
+				canonical
+			})
+			if canonical is TypeKind.Record {
+				for field in canonical.fields {
+					changed = changed or field.isState
+					field.isState = false
+				}
+			}
+			if changed { self.intern(canonical) } else { none }
+		}
+
+		function #presentOf = (self, kind: TypeKind): TypeId? mutates self => {
+			if kind is not TypeKind.Union or not kind.alternatives.includes(noneType) {
+				return none
+			}
+			let present = kind.alternatives.filter((alternative) => alternative != noneType)
+			if present.length == 0 {
+				none
+			} else if present.length == 1 {
+				present[0]
+			} else {
+				self.intern(TypeKind.Union { alternatives = present })
+			}
+		}
+
+		function #readTypeOf = (self, kind: TypeKind): TypeId? mutates self => {
+			if kind is not TypeKind.Selection {
+				none
+			} else if kind.optional and not self.hasNone(kind.item) {
+				self.union([kind.item, noneType])
+			} else {
+				kind.item
+			}
+		}
+
+		-- Flatten and order the alternatives. Leave repeated kinds for ValidUnion.
+		function union = (self, types: Array<TypeId>): TypeId mutates self => {
+			mutable alternatives: Array<TypeId> = []
+			for id in types {
+				for alternative in self.alternatives(id) {
+					alternatives.push(alternative)
+				}
+			}
+			if alternatives.length == 1 {
+				return alternatives[0]
+			}
+			self.#unionOf(alternatives)
+		}
+
+		function #unionOf = (self, unordered: Array<TypeId>): TypeId mutates self => {
+			let alternatives = unordered.sort(
+				(left, right) =>
+					compareKinds(self.alternativeKind(left), self.alternativeKind(right))
+			)
+			self.intern(TypeKind.Union { alternatives })
+		}
+
+		function array = (
+			self
+			item: TypeId
+			storage: ArrayStorage = ArrayStorage.Dynamic
+		): TypeId mutates self => self.intern(TypeKind.Array { item, storage })
+
+		function cell = (self, contents: TypeId, worker: String? = none): TypeId mutates self =>
+			self.intern(TypeKind.Cell { contents, worker })
+
+		function integer = (self, range: IntegerRange): TypeId mutates self =>
+			self.intern(TypeKind.Integer(range))
+
+		function reference = (self, key: UInt64): TypeId mutates self =>
+			self.intern(TypeKind.Recursive { key })
+
+		-- Whether both are the same type, whose fields can differ by `state`.
+		function same = (self, left: TypeId, right: TypeId): Boolean =>
+			left == right or self.detail(left).canonical == self.detail(right).canonical
+
+		function canonical = (self, id: TypeId): TypeId => self.detail(id).canonical
+
+		-- The definition of a reference, or the type itself.
+		function unfold = (self, id: TypeId): TypeId => {
+			use kind = self.kind(id)
+			if kind is not TypeKind.Recursive {
+				return id
+			}
+			let definition = self.layouts.definition(kind.key)
+			if definition is not none and isLayout(self.kind(definition)) { definition } else {
+				neverType
+			}
+		}
+
+		-- What the type is among the alternatives of a union. A union, `Void` and `Never` have no kind.
+		-- A reference written before its table has no definition yet: `setLayouts` orders the unions
+		-- again.
+		function alternativeKind = (self, id: TypeId): Kind? => {
+			use kind = self.kind(id)
+			if kind is not TypeKind.Recursive {
+				return self.detail(id).kind
+			}
+			let definition = self.layouts.definition(kind.key)
+			if definition is not none and isLayout(self.kind(definition)) {
+				self.detail(definition).kind
+			} else {
+				Kind.Object
+			}
+		}
+
+		-- Whether the fields of the record are named by their positions, `0`, `1`, … in order. The field of
+		-- an object is named by an identifier of the source, which never starts with a digit, so the names
+		-- alone tell a tuple from an object, and a record without fields is an object. Every form written
+		-- differently for a tuple asks here.
+		function isTuple = (self, id: TypeId): Boolean =>
+			self.kind(id) is TypeKind.Record and self.detail(id).kind is Kind.Tuple
+
+		-- Whether two values of the type are cheap to compare: scalars, or members of a named union
+		-- whose data is one. Two cells have no equality.
+		function isCompared = (self, id: TypeId): Boolean =>
+			self
+				.alternatives(id)
+				.every((alternative) => {
+					use kind = self.kind(alternative)
+					when kind is {
+						TypeKind.Tagged as { data } => data is none or self.isCompared(data)
+						TypeKind.Cell => false
+						else => self.isScalar(alternative)
+					}
+				})
+
+		-- The name of the worker that the value designates.
+		function worker = (self, id: TypeId): String? => {
+			use kind = self.kind(self.unfold(id))
+			if kind is TypeKind.Cell { kind.worker } else { none }
+		}
+
+		-- The fields that a worker shows to the others, with their positions in its contents.
+		function shown = (self, cell: Cell): Array<Integer> => {
+			mutable shown: Array<Integer> = []
+			use contents = self.kind(self.unfold(cell.contents))
+			if cell.worker is none or contents is not TypeKind.Record {
+				return shown
+			}
+			for field, index in contents.fields {
+				if field.isState and not field.isPrivate() and self.isCompared(field.valueType) {
+					shown.push(index)
+				}
+			}
+			shown
+		}
+
+		function isPool = (self, id: TypeId): Boolean => {
+			use kind = self.kind(self.unfold(id))
+			kind is TypeKind.Array and isPoolStorage(kind.storage)
+		}
+
+		-- The member named by an integer, if it belongs to this enumeration.
+		function member = (self, id: TypeId, value: BigInt): Member? => {
+			use kind = self.kind(id)
+			if kind is TypeKind.Enumeration {
+				kind.members.find((member) => member.value == value)
+			} else { none }
+		}
+
+		-- The alternatives of a union, or the type alone.
+		function alternatives = (self, id: TypeId): Array<TypeId> in self.details =>
+			self.detail(id).alternatives
+
+		-- Whether a local can have this type: every type but the results `Void` and `Never`.
+		function hasValues = (self, id: TypeId): Boolean => id != voidType and id != neverType
+
+		-- Whether `none` is a value of the type.
+		function hasNone = (self, id: TypeId): Boolean => self.alternatives(id).includes(noneType)
+
+		-- The two layouts differ only by a possible `none`.
+		function isOptionalOf = (self, id: TypeId, payload: TypeId): Boolean => {
+			let present = self.present(id)
+			present is not none and not self.hasNone(payload) and self.same(present, payload)
+		}
+
+		-- The type without `none`, for an optional one.
+		function present = (self, id: TypeId): TypeId? => self.detail(id).present
+
+		-- What reading a selection gives.
+		function readType = (self, selection: TypeId): TypeId => {
+			let readType = self.detail(selection).readType
+			assert readType is not none
+			readType
+		}
+
+		-- The alternative of this kind, or its definition.
+		function alternative = (self, id: TypeId, kind: Kind): TypeId? => {
+			for alternative in self.alternatives(id) {
+				if self.alternativeKind(alternative) == kind {
+					return self.unfold(alternative)
+				}
+			}
+			none
+		}
+
+		-- An integer can change representation on a store or an equality.
+		-- A mixed union prefers the member of the value's own storage kind.
+		function numeric = (self, id: TypeId): TypeId? =>
+			self.alternative(id, Kind.Number) ?? self.alternative(id, Kind.Wide)
+
+		-- A mixed numeric union can distinguish e.g. Float64 and BigInt
+		-- without a tag. Their representations have different meanings.
+		function bothNumericKinds = (self, id: TypeId): Boolean =>
+			self.alternative(id, Kind.Number) is not none
+				and self.alternative(id, Kind.Wide) is not none
+
+		function bothIntegerKinds = (self, id: TypeId): Boolean => {
+			let number = self.alternative(id, Kind.Number)
+			let wide = self.alternative(id, Kind.Wide)
+			number is not none
+				and self.isInteger(number)
+				and wide is not none
+				and self.isInteger(wide)
+		}
+
+		function isInteger = (self, id: TypeId): Boolean => self.kind(id) is TypeKind.Integer
+
+		-- The bounds for an arithmetic destination. With `or none` its type
+		-- is optional, but the same bounds decide whether a result fits.
+		function integerRange = (self, id: TypeId): IntegerRange? => {
+			let number = self.numeric(id)
+			if number is none {
+				return none
+			}
+			use kind = self.kind(number)
+			if kind is TypeKind.Integer { kind } else { none }
+		}
+
+		-- A path numbers tuple items, object fields and member data in alternative order.
+		function records = (self, id: TypeId): Array<Shape> => {
+			mutable records: Array<Shape> = []
+			mutable offset = 0
+			for alternative in self.alternatives(id) {
+				let valueType = self.unfold(alternative)
+				if self.isAggregate(valueType) {
+					records.push({ valueType, offset })
+					offset += self.detail(valueType).fields.length
+				}
+			}
+			records
+		}
+
+		-- Whether the type has fixed fields, or items.
+		function isAggregate = (self, id: TypeId): Boolean => {
+			use kind = self.kind(self.unfold(id))
+			when kind is {
+				TypeKind.Record | TypeKind.Array | TypeKind.Set | TypeKind.Map | TypeKind.Bytes | TypeKind.Tagged =>
+					true
+				else => false
+			}
+		}
+
+		-- The fixed fields of an aggregate, and the contents of a cell. A collection has only indexed
+		-- items.
+		function fields = (self, id: TypeId): Array<Field> in self.details => {
+			let unfolded = self.unfold(id)
+			self.detail(unfolded).fields
+		}
+
+		-- The bytes among the alternatives, with the type of one of them.
+		function bytes = (self, id: TypeId): Sequence? => {
+			for shape in self.records(id) {
+				if shape.valueType == bytesType {
+					return { shape, item = uint8Type }
+				}
+			}
+			none
+		}
+
+		-- The type of the items of an array, a set or a map.
+		function sequenceItem = (self, id: TypeId): TypeId? => {
+			use kind = self.kind(self.unfold(id))
+			when kind is {
+				TypeKind.Array as { item } => item
+				TypeKind.Set as { item } => item
+				TypeKind.Map as { item } => item
+				else => none
+			}
+		}
+
+		-- The only array, set or map among the alternatives.
+		function sequence = (self, id: TypeId): Sequence? => {
+			mutable found: Sequence? = none
+			for shape in self.records(id) {
+				let item = self.sequenceItem(shape.valueType)
+				if item is not none {
+					if found is not none {
+						return none
+					}
+					found = { shape, item }
+				}
+			}
+			found
+		}
+
+		-- The type of the keys of a set or a map.
+		function key = (self, id: TypeId): TypeId? => {
+			use kind = self.kind(id)
+			when kind is {
+				TypeKind.Set as { item } => item
+				TypeKind.Map as { item } => self.fields(item).get(0)?.valueType
+				else => none
+			}
+		}
+
+		function arrayPart = (self, id: TypeId): Sequence? => {
+			for shape in self.records(id) {
+				use kind = self.kind(shape.valueType)
+				if kind is TypeKind.Array {
+					return { shape, item = kind.item }
+				}
+			}
+			none
+		}
+
+		-- A record literal takes its shape from an unambiguous destination.
+		function record = (self, id: TypeId): Shape? => {
+			let records = self
+				.records(id)
+				.filter((shape) => self.kind(shape.valueType) is TypeKind.Record)
+			if records.length == 1 { records[0] } else { none }
+		}
+
+		-- The shape of a cell: one field for its contents.
+		function contents = (self, id: TypeId): Shape? => {
+			let cell = self.alternative(id, Kind.Cell)
+			if cell is none { none } else { { valueType = cell } }
+		}
+
+		-- The member of a named union with this tag.
+		function tagged = (self, id: TypeId, tag: String): Shape? =>
+			self
+				.records(id)
+				.find((shape) => self.alternativeKind(shape.valueType) == Kind.Tagged { tag })
+
+		-- The position of a named field in an object carried by a tag.
+		function taggedField = (self, id: TypeId, tag: String, name: String): FieldPosition? => {
+			let member = self.alternative(id, Kind.Tagged { tag })
+			if member is none {
+				return none
+			}
+			use kind = self.kind(member)
+			if kind is not TypeKind.Tagged or kind.data is none {
+				return none
+			}
+			if self.alternativeKind(kind.data) is not Kind.Object {
+				return none
+			}
+			let shape = self.record(kind.data)
+			if shape is none {
+				return none
+			}
+			for field, index in self.fields(shape.valueType) {
+				if field.name == name {
+					return { shape, index }
+				}
+			}
+			none
+		}
+
+		-- The field that a position of a path designates.
+		function fieldAt = (self, id: TypeId, position: Integer): FieldPosition? => {
+			for shape in self.records(id) {
+				let index = position - shape.offset
+				if 0 <= index < self.fields(shape.valueType).length {
+					return { shape, index }
+				}
+			}
+			none
+		}
+
+		-- The type of a field of a shape.
+		function fieldType = (self, valueType: TypeId, index: Integer): TypeId => {
+			use fields = self.fields(valueType)
+			assert 0 <= index < fields.length
+			fields[index].valueType
+		}
+
+		-- The number of destinations of a constructor: one per fixed field or array item.
+		function slotCount = (self, shape: Shape, count: Integer): Integer =>
+			if self.sequenceItem(shape.valueType) is none {
+				self.fields(shape.valueType).length
+			} else { count }
+
+		-- The destination of the operand at this position of a constructor. An array item is named `item`.
+		function slot = (self, shape: Shape, index: Integer): Field => {
+			let item = self.sequenceItem(shape.valueType)
+			if item is not none {
+				return { name = "item", valueType = item }
+			}
+			use fields = self.fields(shape.valueType)
+			assert 0 <= index < fields.length
+			fields[index]
+		}
+
+		-- The text of a step into the field `index` of a record, after the place it follows: `.x` into
+		-- an object, `[0]` into a tuple, `[Shape.Circle]` into a member. JavaScript quotes a private key
+		-- separately.
+		function step = (self, shape: Shape, index: Integer): String => {
+			let kind = self.alternativeKind(shape.valueType)
+			if kind is Kind.Tagged {
+				return "[{kind.tag}]"
+			}
+			use fields = self.fields(shape.valueType)
+			assert 0 <= index < fields.length
+			if kind is Kind.Tuple { "[{index}]" } else { ".{fields[index].name}" }
+		}
+
+		-- A Range uses the ordinary record layout. Its exact shape determines
+		-- the printed form, as with a tuple.
+		function isRange = (self, id: TypeId): Boolean => {
+			use fields = self.fields(id)
+			if fields.length != 3 or self.kind(id) is not TypeKind.Record {
+				return false
+			}
+			if fields[0].name != "start"
+				or fields[1].name != "end"
+				or fields[2].name != "includesEnd" {
+				return false
+			}
+			if fields[2].valueType != booleanType
+				or not self.same(fields[0].valueType, fields[1].valueType) {
+				return false
+			}
+			let present = self.present(fields[0].valueType)
+			present == int53Type or present == nativeIntegerType
+		}
+
+		-- Pair numeric alternatives even across representations. Agreement of
+		-- their underlying types is checked separately for stores and equality.
+		function shared = (self, id: TypeId, other: TypeId): Array<SharedKind> => {
+			mutable pairs: Array<SharedKind> = []
+			let isMixed = self.bothNumericKinds(id) or self.bothNumericKinds(other)
+			for left in self.alternatives(id) {
+				let kind = self.alternativeKind(left)
+				if kind is not none {
+					let right = self.#counterpart(left, kind, other, isMixed)
+					if right is not none {
+						pairs.push({ left, right })
+					}
+				}
+			}
+			pairs
+		}
+
+		function #counterpart = (
+			self
+			member: TypeId
+			kind: Kind
+			other: TypeId
+			isMixed: Boolean
+		): TypeId? => {
+			let alternatives = copy self.alternatives(other)
+			let same = alternatives.find((alternative) => self.alternativeKind(alternative) == kind)
+			if not isMixed {
+				return same
+					?? (if self.numeric(member) is none { none } else { self.numeric(other) })
+			}
+			-- Numeric kinds can mean different things in the same union.
+			-- Pair a fixed integer with the other fixed integer first.
+			if self.isInteger(member) {
+				if same is not none and self.isInteger(same) {
+					same
+				} else {
+					alternatives.find((alternative) => self.isInteger(alternative))
+				}
+			} else if same is not none and not self.isInteger(same) {
+				same
+			} else {
+				none
+			}
+		}
+
+		-- The record alternatives of the same kind in both types.
+		function sharedRecords = (self, id: TypeId, other: TypeId): Array<Tuple<Shape, Shape>> => {
+			let others = self.records(other)
+			mutable pairs: Array<Tuple<Shape, Shape>> = []
+			for record in self.records(id) {
+				let kind = self.alternativeKind(record.valueType)
+				let found = others.find(
+					(candidate) => self.alternativeKind(candidate.valueType) == kind
+				)
+				if found is not none {
+					pairs.push((record, found))
+				}
+			}
+			pairs
+		}
+
+		-- A number, a text, a Boolean, a member of an enumeration, a cell, `none` or a choice between
+		-- these: a copy of such a value stands for it everywhere.
+		function isScalar = (self, id: TypeId): Boolean =>
+			self
+				.alternatives(id)
+				.every((alternative) => {
+					use kind = self.kind(alternative)
+					when kind is {
+						TypeKind.BigInt | TypeKind.String | TypeKind.None | TypeKind.Cell => true
+						else => self.isImmediate(alternative)
+					}
+				})
+
+		-- Whether a call receives the value itself: a number of fixed size, a Boolean or an
+		-- enumeration. It is read before the call takes anything.
+		function isImmediate = (self, id: TypeId): Boolean => {
+			use kind = self.kind(id)
+			when kind is {
+				TypeKind.Float32 | TypeKind.Float64 | TypeKind.Integer | TypeKind.Percentage | TypeKind.Boolean | TypeKind.Enumeration | TypeKind.Fields | TypeKind.Pointer =>
+					true
+				else => false
+			}
+		}
+
+		-- The float type of the number alternative: the type a float operation computes in when this
+		-- type receives its result.
+		function float = (self, id: TypeId): TypeId? => {
+			let number = self.alternative(id, Kind.Number)
+			if number is not none and isFloat(number) { number } else { none }
+		}
+
+		-- A store can narrow to any compatible alternative on the checker's proof. A `Float32` goes
+		-- into a `Float64` as it is, as an integer goes into a wider range; equality never mixes them.
+		function accepts = (self, id: TypeId, source: TypeId): Boolean => {
+			mutable active: Array<Tuple<UInt64, UInt64>> = []
+			self.#acceptsPair(id, source, Agreement.store, active)
+		}
+
+		-- Whether a call can borrow a value of the given type as one of this type.
+		function acceptsLoan = (self, id: TypeId, source: TypeId): Boolean => {
+			mutable active: Array<Tuple<UInt64, UInt64>> = []
+			self.#acceptsPair(id, source, Agreement.loan, active)
+		}
+
+		-- A record comparison follows one direction through all of its fields.
+		function acceptsForEquality = (self, id: TypeId, other: TypeId): Boolean => {
+			mutable active: Array<Tuple<UInt64, UInt64>> = []
+			self.#acceptsPair(id, other, Agreement.equality, active)
+		}
+
+		-- Whether a set or a map can have keys of this type.
+		function canBeKey = (self, id: TypeId): Boolean => {
+			mutable active: Array<Tuple<UInt64, UInt64>> = []
+			self.#acceptsPair(id, id, Agreement.key, active)
+		}
+
+		-- Whether two values can be compared: each shared kind can choose its own accepting record.
+		function comparable = (self, id: TypeId, other: TypeId): Boolean => {
+			if id == noneType or other == noneType {
+				return true
+			}
+			let shared = self.shared(id, other)
+			shared.length > 0
+				and shared.every(
+					(pair) =>
+						self.acceptsForEquality(pair.left, pair.right)
+							or self.acceptsForEquality(pair.right, pair.left)
+				)
+		}
+
+		function #acceptsPair = (
+			self
+			target: TypeId
+			source: TypeId
+			agreement: Agreement
+			active: Array<Tuple<UInt64, UInt64>>
+		): Boolean mutates active => {
+			let equality = isEquality(agreement)
+			if not equality and self.same(target, source) {
+				return true
+			}
+			if equality and (target == noneType or source == noneType) {
+				return true
+			}
+			let pairs = self.shared(target, source)
+			if equality {
+				pairs.length > 0
+					and pairs.every((pair) => self.#acceptsAlternative(pair, agreement, active))
+			} else {
+				pairs.some((pair) => self.#acceptsAlternative(pair, agreement, active))
+			}
+		}
+
+		function #acceptsAlternative = (
+			self
+			pair: SharedKind
+			agreement: Agreement
+			active: Array<Tuple<UInt64, UInt64>>
+		): Boolean mutates active => {
+			let start = active.length
+			use left = self.kind(pair.left)
+			use right = self.kind(pair.right)
+			if left is TypeKind.Recursive and right is TypeKind.Recursive {
+				let keys = (left.key, right.key)
+				if active.includes(keys) {
+					return true
+				}
+				active.push(keys)
+			}
+			let fits = self.#acceptsUnfolded(
+				self.unfold(pair.left)
+				self.unfold(pair.right)
+				agreement
+				active
+			)
+			-- What a refused pair supposed says nothing about the others.
+			if not fits {
+				while active.length > start {
+					active.pop()
+				}
+			}
+			fits
+		}
+
+		function #acceptsUnfolded = (
+			self
+			target: TypeId
+			actual: TypeId
+			agreement: Agreement
+			active: Array<Tuple<UInt64, UInt64>>
+		): Boolean mutates active => {
+			let equality = isEquality(agreement)
+			use left = self.kind(target)
+			use right = self.kind(actual)
+			when left is {
+				TypeKind.Function | TypeKind.Task | TypeKind.Observer | TypeKind.Source | TypeKind.Cell | TypeKind.Selection =>
+					not equality and self.same(target, actual)
+				TypeKind.Map as { item } =>
+					self.#acceptsTable(item, target, actual, agreement, active)
+				TypeKind.Set as { item } =>
+					self.#acceptsTable(item, target, actual, agreement, active)
+				TypeKind.Array as { item, storage } => {
+					if right is not TypeKind.Array {
+						return false
+					}
+					takesItemsOf(storage, right.storage, agreement)
+						and self.#acceptsPair(item, right.item, agreement, active)
+				}
+				TypeKind.Float64 =>
+					right is TypeKind.Float64 or not equality and right is TypeKind.Float32
+				TypeKind.Integer => right is TypeKind.Integer or right is TypeKind.Enumeration
+				TypeKind.Enumeration => right is TypeKind.Integer or self.same(target, actual)
+				TypeKind.Tagged as { isTransparent } => {
+					if right is TypeKind.Tagged and isTransparent != right.isTransparent {
+						return false
+					}
+					self.#acceptsFields(target, actual, agreement, active)
+				}
+				TypeKind.Record | TypeKind.Bytes =>
+					self.#acceptsFields(target, actual, agreement, active)
+				else => self.same(target, actual)
+			}
+		}
+
+		function #acceptsTable = (
+			self
+			item: TypeId
+			target: TypeId
+			actual: TypeId
+			agreement: Agreement
+			active: Array<Tuple<UInt64, UInt64>>
+		): Boolean mutates active =>
+			self.same(target, actual)
+				and (not isEquality(agreement) or self.#acceptsPair(item, item, agreement, active))
+
+		-- Compare two aggregates of the same kind, by the fields that count.
+		function #acceptsFields = (
+			self
+			target: TypeId
+			actual: TypeId
+			agreement: Agreement
+			active: Array<Tuple<UInt64, UInt64>>
+		): Boolean mutates active => {
+			use kind = self.kind(actual)
+			when kind is {
+				TypeKind.Record | TypeKind.Bytes | TypeKind.Tagged => {}
+				else => {
+					return false
+				}
+			}
+			use expected = self.fields(target)
+			use given = self.fields(actual)
+			if self.detail(target).kind is not Kind.Object and expected.length != given.length {
+				return false
+			}
+			for field, index in expected {
+				if not isEquality(agreement) or not field.isPrivate() {
+					let position = fieldPosition(given, field.name, index)
+					if position is none {
+						return false
+					}
+					assert 0 <= position < given.length
+					if not self.#acceptsPair(
+						field.valueType
+						given[position].valueType
+						agreement
+						active
+					) {
+						return false
+					}
+				}
+			}
+			true
+		}
+
+		-- Whether an alternative is recursive, by itself or as the data of a tagged member.
+		function recursiveMember = (self, id: TypeId): Boolean =>
+			self
+				.alternatives(id)
+				.some((alternative) => {
+					use kind = self.kind(alternative)
+					when kind is {
+						TypeKind.Recursive => true
+						TypeKind.Tagged as { data } =>
+							data is not none and self.recursiveMember(data)
+						else => false
+					}
+				})
+
+		-- Whether a value of the type can hold a task or an observer, at any depth.
+		function holdsHandle = (self, id: TypeId): Boolean =>
+			self.holdsTask(id) or self.holdsObserver(id)
+
+		-- Whether a value of the type can hold a task, at any depth.
+		function holdsTask = (self, id: TypeId): Boolean =>
+			self.holds(id, (types, part) => types.kind(part) is TypeKind.Task)
+
+		-- Whether a value of the type can hold an observer, at any depth.
+		function holdsObserver = (self, id: TypeId): Boolean =>
+			self.holds(id, (_types, part) => part == observerType)
+
+		-- Whether a value of the type can hold a `state` field, at any depth.
+		function holdsState = (self, id: TypeId): Boolean =>
+			self.holds(id, (types, part) => {
+				use kind = types.kind(part)
+				kind is TypeKind.Record and kind.fields.some((field) => field.isState)
+			})
+
+		-- Whether the type, or one that a value of it can hold, is wanted.
+		function holds = (
+			self
+			id: TypeId
+			isWanted: (types: Types, part: TypeId) => Boolean
+		): Boolean => {
+			mutable open: Set<TypeId> = []
+			self.#holdsOne(id, isWanted, open)
+		}
+
+		function #holdsOne = (
+			self
+			id: TypeId
+			isWanted: (types: Types, part: TypeId) => Boolean
+			open: Set<TypeId>
+		): Boolean mutates open => {
+			if isWanted(self, id) {
+				return true
+			}
+			use kind = self.kind(id)
+			when kind is {
+				TypeKind.Function | TypeKind.Selection => false
+				TypeKind.Task as { result } => self.#holdsOne(result, isWanted, open)
+				TypeKind.Recursive => {
+					if open.includes(id) {
+						return false
+					}
+					open.add(id)
+					self.#holdsOne(self.unfold(id), isWanted, open)
+				}
+				else => self.parts(id).some((part) => self.#holdsOne(part, isWanted, open))
+			}
+		}
+
+		-- Whether both types say the same about which fields are `state` fields.
+		function hasStatesOf = (self, id: TypeId, other: TypeId): Boolean => {
+			if id == other {
+				return true
+			}
+			use left = self.kind(id)
+			use right = self.kind(other)
+			when left is {
+				TypeKind.Record as { fields } => {
+					if right is not TypeKind.Record or fields.length != right.fields.length {
+						return false
+					}
+					for field, index in fields {
+						use against = right.fields[index]
+						if field.isState != against.isState
+							or not self.hasStatesOf(field.valueType, against.valueType) {
+							return false
+						}
+					}
+					true
+				}
+				TypeKind.Union as { alternatives } => {
+					if right is not TypeKind.Union
+						or alternatives.length != right.alternatives.length {
+						return false
+					}
+					for alternative, index in alternatives {
+						if not self.hasStatesOf(alternative, right.alternatives[index]) {
+							return false
+						}
+					}
+					true
+				}
+				TypeKind.Tagged as { data } => {
+					if right is not TypeKind.Tagged {
+						return false
+					}
+					if data is none or right.data is none {
+						return data is none and right.data is none
+					}
+					self.hasStatesOf(data, right.data)
+				}
+				TypeKind.Array as { item } =>
+					right is TypeKind.Array and self.hasStatesOf(item, right.item)
+				TypeKind.Set as { item } =>
+					right is TypeKind.Set and self.hasStatesOf(item, right.item)
+				TypeKind.Map as { item } =>
+					right is TypeKind.Map and self.hasStatesOf(item, right.item)
+				else => self.same(id, other)
+			}
+		}
+
+		-- The types written directly inside this one. A reference has none.
+		function parts = (self, id: TypeId): Array<TypeId> => {
+			mutable parts: Array<TypeId> = []
+			use kind = self.kind(id)
+			when kind is {
+				TypeKind.Record as { fields } => {
+					for field in fields {
+						parts.push(field.valueType)
+					}
+				}
+				TypeKind.Union as { alternatives } => parts = copy alternatives
+				TypeKind.Tagged as { data } => {
+					if data is not none {
+						parts.push(data)
+					}
+				}
+				TypeKind.Array as { item } => parts.push(item)
+				TypeKind.Set as { item } => parts.push(item)
+				TypeKind.Map as { item } => parts.push(item)
+				TypeKind.Cell as { contents } => parts.push(contents)
+				TypeKind.Function as { parameters, result, errors } => {
+					for parameter in parameters {
+						parts.push(parameter.valueType)
+					}
+					parts.push(result)
+					if errors is not none {
+						parts.push(errors)
+					}
+				}
+				TypeKind.Task as { result, errors } => {
+					parts.push(result)
+					if errors is not none {
+						parts.push(errors)
+					}
+				}
+				TypeKind.Selection as { owner, item } => {
+					parts.push(owner)
+					parts.push(item)
+				}
+				else => {}
+			}
+			parts
+		}
+
+		-- Gives their definitions to the references. The types written before that have their unions in
+		-- another order: `attach` gives the ones to use from now on.
+		function setLayouts = (self, definitions: Array<Layout>): Void mutates self => {
+			self.layouts = {
+				definitions = definitions.sort(
+					(left, right) => if left.key < right.key { -1 } else { 1 }
+				)
+			}
+			mutable attached: Array<Layout> = []
+			let unordered = copy self.layouts.definitions
+			for layout in unordered {
+				attached.push({ key = layout.key, definition = self.attach(layout.definition) })
+			}
+			self.layouts = { definitions = attached }
+		}
+
+		-- The type with its unions in the order that the layouts give.
+		function attach = (self, id: TypeId): TypeId mutates self => {
+			if self.kind(id) is TypeKind.Recursive {
+				return id
+			}
+			let kind = copy self.kind(id)
+			let attached = mapParts(kind, (part) => self.attach(part))
+			if attached is TypeKind.Union {
+				self.#unionOf(attached.alternatives)
+			} else {
+				self.intern(attached)
+			}
+		}
+
+		-- All fields of a record must be constructible. A union only needs
+		-- one constructible alternative, and an empty collection is finite.
+		function hasValidLayouts = (self): Boolean => {
+			use definitions = self.layouts.definitions
+			if definitions.some((layout) => not isLayout(self.kind(layout.definition))) {
+				return false
+			}
+			mutable ready: Set<UInt64> = []
+			loop {
+				let before = ready.size
+				for layout in definitions {
+					if self.#isFinite(layout.definition, ready) {
+						ready.add(layout.key)
+					}
+				}
+				if ready.size == before {
+					return ready.size == definitions.length
+				}
+			}
+		}
+
+		-- Whether some value of the type is finite, given the references that are.
+		function #isFinite = (self, id: TypeId, ready: Set<UInt64>): Boolean => {
+			use kind = self.kind(id)
+			when kind is {
+				TypeKind.Recursive as { key } => ready.includes(key)
+				TypeKind.Record as { fields } =>
+					fields.every((field) => self.#isFinite(field.valueType, ready))
+				TypeKind.Cell as { contents } => self.#isFinite(contents, ready)
+				TypeKind.Tagged as { data } => data is none or self.#isFinite(data, ready)
+				TypeKind.Union as { alternatives } =>
+					alternatives.some((alternative) => self.#isFinite(alternative, ready))
+				else => true
+			}
+		}
+	}
+
+	function isFloat = (id: TypeId): Boolean => id == float32Type or id == float64Type
+
+	function isPoolStorage = (storage: ArrayStorage): Boolean =>
+		storage is ArrayStorage.Pool or storage is ArrayStorage.Columnar
+
+	-- The IR text and JavaScript lookup both omit the values when they are the positions.
+	function valuesArePositions = (members: Array<Member>): Boolean =>
+		members.every((member, index) => member.value == BigInt(index))
+
+	-- The position of a field with this name, trying the same position first.
+	function fieldPosition = (fields: Array<Field>, name: String, position: Integer): Integer? => {
+		if 0 <= position < fields.length and fields[position].name == name {
+			return position
+		}
+		for field, index in fields {
+			if field.name == name {
+				return index
+			}
+		}
+		none
+	}
+
+	-- Whether these names are `0`, `1`, … in order.
+	function arePositions = (fields: Array<Field>): Boolean =>
+		fields.length > 0 and fields.every((field, index) => field.name == "{index}")
+
+	-- The order of alternatives in a union.
+	function compareKinds = (left: Kind?, right: Kind?): Integer => {
+		let difference = rank(left) - rank(right)
+		if left is Kind.Tagged and right is Kind.Tagged {
+			deps.foundation.ordered(left.tag, right.tag)
+		} else {
+			difference
+		}
+	}
+
+	-- The type with other types inside it, in the order of `parts`.
+	function mapParts = (kind: TypeKind, replace: (part: TypeId) => TypeId): TypeKind => {
+		mutable replaced = copy kind
+		when replaced is {
+			TypeKind.Record => {
+				for field in replaced.fields {
+					field.valueType = replace(field.valueType)
+				}
+			}
+			TypeKind.Union => {
+				for alternative in replaced.alternatives {
+					alternative = replace(alternative)
+				}
+			}
+			TypeKind.Tagged => {
+				if replaced.data is not none {
+					replaced.data = replace(replaced.data)
+				}
+			}
+			TypeKind.Array | TypeKind.Set | TypeKind.Map => replaced.item = replace(replaced.item)
+			TypeKind.Cell => replaced.contents = replace(replaced.contents)
+			TypeKind.Function => {
+				for parameter in replaced.parameters {
+					parameter.valueType = replace(parameter.valueType)
+				}
+				replaced.result = replace(replaced.result)
+				if replaced.errors is not none {
+					replaced.errors = replace(replaced.errors)
+				}
+			}
+			TypeKind.Task => {
+				replaced.result = replace(replaced.result)
+				if replaced.errors is not none {
+					replaced.errors = replace(replaced.errors)
+				}
+			}
+			TypeKind.Selection => {
+				replaced.owner = replace(replaced.owner)
+				replaced.item = replace(replaced.item)
+			}
+			else => {}
+		}
+		replaced
+	}
+}
+
+use { Agreement, arePositions, ArrayStorage, Field, isPoolStorage, Kind, TypeKind } = types
+
+-- In the order of the constants of their positions.
+let fixedKinds: Array<TypeKind> = [
+	TypeKind.None
+	TypeKind.Void
+	TypeKind.Never
+	TypeKind.Boolean
+	TypeKind.String
+	TypeKind.Bytes
+	TypeKind.Float32
+	TypeKind.Float64
+	TypeKind.Percentage
+	TypeKind.BigInt
+	TypeKind.Observer
+	TypeKind.Source
+	TypeKind.Pointer
+	TypeKind.Integer(uint8)
+	TypeKind.Integer(uint32)
+	TypeKind.Integer(int53)
+	TypeKind.Integer(nativeInteger)
+	TypeKind.Array { item = 4, storage = ArrayStorage.Dynamic }
+	TypeKind.Array { item = 14, storage = ArrayStorage.Dynamic }
+	TypeKind.Integer({ minimum = 0n, maximum = 844424930131968n })
+]
+
+function rank = (kind: Kind?): Integer => {
+	if kind is none {
+		return -1
+	}
+	when kind is {
+		Kind.Number => 0
+		Kind.Wide => 1
+		Kind.Boolean => 2
+		Kind.String => 3
+		Kind.Bytes => 4
+		Kind.Tuple => 5
+		Kind.Set => 6
+		Kind.Map => 7
+		Kind.Function => 8
+		Kind.Task => 9
+		Kind.Observer => 10
+		Kind.Source => 11
+		Kind.Pointer => 12
+		Kind.Selection => 13
+		Kind.Cell => 14
+		Kind.Object => 15
+		Kind.Tagged => 16
+		Kind.None => 17
+	}
+}
+
+-- None for a reference, a union, `Void` and `Never`.
+function kindOf = (kind: TypeKind): Kind? => {
+	when kind is {
+		TypeKind.Integer as { wide } => if wide { Kind.Wide } else { Kind.Number }
+		TypeKind.BigInt => Kind.Wide
+		TypeKind.Fields as { paths } => if paths.length > 32 { Kind.Wide } else { Kind.Number }
+		TypeKind.Enumeration | TypeKind.Float32 | TypeKind.Float64 | TypeKind.Percentage =>
+			Kind.Number
+		TypeKind.Boolean => Kind.Boolean
+		TypeKind.String => Kind.String
+		TypeKind.Bytes => Kind.Bytes
+		TypeKind.Array => Kind.Tuple
+		TypeKind.Set => Kind.Set
+		TypeKind.Map => Kind.Map
+		TypeKind.Function => Kind.Function
+		TypeKind.Task => Kind.Task
+		TypeKind.Observer => Kind.Observer
+		TypeKind.Source => Kind.Source
+		TypeKind.Pointer => Kind.Pointer
+		TypeKind.Selection => Kind.Selection
+		TypeKind.Cell => Kind.Cell
+		TypeKind.Record as { fields } => if arePositions(fields) { Kind.Tuple } else { Kind.Object }
+		TypeKind.Tagged as { tag } => Kind.Tagged { tag }
+		TypeKind.None => Kind.None
+		TypeKind.Recursive | TypeKind.Union | TypeKind.Void | TypeKind.Never => none
+	}
+}
+
+function fixedFields = (kind: TypeKind): Array<Field> => {
+	when kind is {
+		TypeKind.Record as { fields } => copy fields
+		TypeKind.Cell as { contents } => [{ name = "contents", valueType = contents }]
+		TypeKind.Tagged as { data } =>
+			if data is none { [] } else { [{ name = "value", valueType = data }] }
+		else => []
+	}
+}
+
+-- Whether a layout can define this type.
+function isLayout = (kind: TypeKind): Boolean =>
+	kind is TypeKind.Record or kind is TypeKind.Tagged or kind is TypeKind.Array
+
+function isEquality = (agreement: Agreement): Boolean =>
+	agreement is Agreement.equality or agreement is Agreement.key
+
+-- The items of a pool have no order, and its free slots hold nothing. An array can give its
+-- items to a pool, but no value of a pool is one of an array or of the other kind of pool.
+function takesItemsOf = (
+	target: ArrayStorage
+	source: ArrayStorage
+	agreement: Agreement
+): Boolean => {
+	when agreement is {
+		Agreement.loan => target == source
+		Agreement.key => not isPoolStorage(target) and not isPoolStorage(source)
+		Agreement.store => not isPoolStorage(source) or target == source
+		Agreement.equality =>
+			if isPoolStorage(source) { target == source } else { not isPoolStorage(target) }
+	}
+}

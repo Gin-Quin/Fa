@@ -1,0 +1,80 @@
+export namespace = {
+	-- The integers from `minimum` to `maximum`, bounds included.
+	type IntegerRange = {
+		minimum: BigInt
+		maximum: BigInt
+		-- An explicit 64- or 128-bit type keeps its representation through refinement.
+		wide: Boolean = false
+
+		-- Bit operations use the full machine word of the destination. The JavaScript
+		-- bound on Integer applies after the signed 64-bit operation.
+		function bitWidth = (self): Integer? => {
+			if self == int8 or self == uint8 {
+				8
+			} else if self == int16 or self == uint16 {
+				16
+			} else if self == int32 or self == uint32 {
+				32
+			} else if self == int53 or self == nativeInteger or self == int64 or self == uint64 {
+				64
+			} else if self == int128 or self == uint128 {
+				128
+			} else {
+				none
+			}
+		}
+
+		function contains = (self, value: BigInt): Boolean => self.minimum <= value <= self.maximum
+
+		-- Whether every integer of `other` is in this range.
+		function includes = (self, other: IntegerRange): Boolean =>
+			self.minimum <= other.minimum and other.maximum <= self.maximum
+	}
+
+	let int8 = IntegerRange { minimum = -128n, maximum = 127n }
+	let int16 = IntegerRange { minimum = -32768n, maximum = 32767n }
+	let int32 = IntegerRange { minimum = -2147483648n, maximum = 2147483647n }
+	-- The integers a JavaScript number holds exactly: the `Integer` of the JavaScript targets.
+	let int53 = IntegerRange { minimum = -9007199254740991n, maximum = 9007199254740991n }
+	let nativeInteger = IntegerRange {
+		minimum = -9223372036854775808n
+		maximum = 9223372036854775807n
+	}
+	let int64 = IntegerRange {
+		minimum = -9223372036854775808n
+		maximum = 9223372036854775807n
+		wide = true
+	}
+	let int128 = IntegerRange {
+		minimum = -170141183460469231731687303715884105728n
+		maximum = 170141183460469231731687303715884105727n
+		wide = true
+	}
+	let uint8 = IntegerRange { minimum = 0n, maximum = 255n }
+	let uint16 = IntegerRange { minimum = 0n, maximum = 65535n }
+	let uint32 = IntegerRange { minimum = 0n, maximum = 4294967295n }
+	let uint64 = IntegerRange { minimum = 0n, maximum = 18446744073709551615n, wide = true }
+	let uint128 = IntegerRange {
+		minimum = 0n
+		maximum = 340282366920938463463374607431768211455n
+		wide = true
+	}
+
+	type NamedRange = { name: String, range: IntegerRange }
+
+	-- The ranges that have a name in the text form.
+	let named: Array<NamedRange> = [
+		{ name = "Int8", range = int8 }
+		{ name = "Int16", range = int16 }
+		{ name = "Int32", range = int32 }
+		{ name = "Int53", range = int53 }
+		{ name = "NativeInteger", range = nativeInteger }
+		{ name = "Int64", range = int64 }
+		{ name = "Int128", range = int128 }
+		{ name = "UInt8", range = uint8 }
+		{ name = "UInt16", range = uint16 }
+		{ name = "UInt32", range = uint32 }
+		{ name = "UInt64", range = uint64 }
+		{ name = "UInt128", range = uint128 }
+	]
+}

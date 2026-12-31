@@ -1,0 +1,154 @@
+-- An explicit arithmetic method uses the receiver's type, even in a context
+-- that would check the corresponding operator against a different range.
+use arithmetic = root.arithmetic
+use { Checker } = root.check
+use { ArithmeticOperator, ExpressionKind, IntegerBase, Overflow, ValueType } = root.checked.core
+use codes = root.codes
+use errors = root.errors
+use expressions = root.expressions
+use functions = root.functions.core
+use functionArguments = root.functions.arguments
+use { Body } = root.scopes
+use { Effects, Value } = root.values
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { IntegerMethod, integerOperation } = integerMethods
+
+export namespace = {
+	type IntegerMethod = {
+		name: String
+		operator: ArithmeticOperator
+		overflow: Overflow
+
+		function isPower = (self): Boolean => self.operator == ArithmeticOperator.power
+
+		function named = (name: String): Self? => {
+			let overflow = if name.startsWith("wrapping") {
+				Overflow.wrap
+			} else if name.startsWith("saturating") {
+				Overflow.saturate
+			} else if name.startsWith("checked") {
+				Overflow.missing
+			} else {
+				return none
+			}
+			let operator = when name is {
+				"wrappingAdd" | "saturatingAdd" | "checkedAdd" => ArithmeticOperator.add
+				"wrappingSub" | "saturatingSub" | "checkedSub" => ArithmeticOperator.subtract
+				"wrappingMul" | "saturatingMul" | "checkedMul" => ArithmeticOperator.multiply
+				"wrappingPow" | "saturatingPow" | "checkedPow" => ArithmeticOperator.power
+				else => return none
+			}
+			Self { name, operator, overflow }
+		}
+	}
+
+	function integerMethod = (
+		checker: Checker
+		body: Body
+		receiver: Value
+		method: IntegerMethod
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let isPower = method.isPower()
+		let name = if isPower { "exponent" } else { "other" }
+		let argument = functionArguments.singleArgument(checker, method.name, span, arguments, name)
+			?? return none
+		let parameters = if isPower { [] } else { [{ name, valueType = receiver.valueType() }] }
+		let { values } = functions.arguments(checker, body, [argument], parameters, none)
+		let other = values?.get(-1) ?? return none
+		integerOperation(checker, body, receiver, method, other, span)
+	}
+
+	function integerOperation = (
+		checker: Checker
+		body: Body
+		receiver: Value
+		method: IntegerMethod
+		argument: Value
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let { operator, overflow } = method
+		let valueType = receiver.valueType()
+		mutable other = copy argument
+		if not other.effects.completes {
+			other.after(checker.state.code, receiver)
+			other.at(checker.state.code, span)
+			return other
+		}
+		if method.isPower() {
+			if other.valueType() is not ValueType.Integer {
+				let given = expressions.describe(checker, other.valueType())
+				checker.error(
+					codes.typeMismatch
+					"`{method.name}` needs an integer exponent, but this is {given}"
+					other.span()
+				)
+				return none
+			}
+			if not arithmetic.checkedOperand(checker, body, operator, other) {
+				return none
+			}
+		}
+		let effects = receiver.effects.followedBy(other.effects)
+		let operation = ExpressionKind.Arithmetic {
+			operator
+			left = receiver.expression
+			right = other.expression
+			overflow
+		}
+		if overflow == Overflow.missing {
+			return checkedMethod(checker, body, method.name, operation, valueType, effects, span)
+		}
+		let integer = ValueType.Integer(expressions.integer(checker))
+		let result = if checker.target.isJavascript() and valueType == integer {
+			-- Wrapping and saturation operate at 64 bits. The final store into
+			-- Integer requires an unconditional check against the JS safe range.
+			let wide = ValueType.Integer(IntegerBase.int64.whole(checker.target))
+			let left = checker.state.code.add(operation, wide, span)
+			let right = Value.integer(checker.state.code, 0, wide, span).expression
+			ExpressionKind.Arithmetic {
+				operator = ArithmeticOperator.add
+				left
+				right
+				overflow = Overflow.stop
+			}
+		} else {
+			operation
+		}
+		Value.new(checker.state.code, result, valueType, span, none, effects)
+	}
+}
+
+-- The method always has its declared error, even with constant inputs.
+-- Only the failure path constructs its payload.
+function checkedMethod = (
+	checker: Checker
+	body: Body
+	name: String
+	operation: ExpressionKind
+	valueType: ValueType
+	effects: Effects
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let typeName = expressions.typeName(checker, valueType)
+	let value = "integer overflow: the result of {name} doesn't fit in {typeName}"
+	let message = Value.new(
+		checker.state.code
+		ExpressionKind.String { value }
+		ValueType.String
+		span
+	)
+	let failure = errors.operationFailure(checker, body, name, "ArithmeticError", [message], span)
+		?? return none
+	let left = checker.state.code.add(operation, checker.optional(valueType), span)
+	Value.new(
+		checker.state.code
+		ExpressionKind.Fallback { left, right = failure.expression }
+		valueType
+		span
+		none
+		effects.either(failure.effects)
+	)
+}

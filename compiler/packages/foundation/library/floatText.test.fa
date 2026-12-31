@@ -1,0 +1,19 @@
+use { floatText } = root
+
+test "a float is written with a point or an exponent" {
+	assert floatText(1.0) == "1.0"
+	assert floatText(-0.0) == "-0.0"
+	assert floatText(12345.678) == "12345.678"
+	assert floatText(9999999999999998.0) == "9999999999999998.0"
+	assert floatText(0.0001) == "0.0001"
+	assert floatText(0.00012) == "0.00012"
+}
+
+test "a very large or a very small float has an exponent" {
+	assert floatText(1e16) == "1e16"
+	assert floatText(123456789012345680.0) == "1.2345678901234568e17"
+	assert floatText(-1e21) == "-1e21"
+	assert floatText(0.00009) == "9e-5"
+	assert floatText(0.00001) == "1e-5"
+	assert floatText(5e-324) == "5e-324"
+}

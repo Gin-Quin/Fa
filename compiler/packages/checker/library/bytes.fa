@@ -1,0 +1,260 @@
+-- Conversions take a snapshot of the contents and preserve the length proof.
+-- A byte sequence has its own runtime kind but shares array indexing and iteration.
+use { Checker } = root.check
+use {
+	ArrayStorage
+	ExpressionId
+	ExpressionKind
+	IntegerBase
+	Statement
+	ValueType
+} = root.checked.core
+use errors = root.errors
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use intervals = root.intervals
+use { Interval } = root.intervals
+use { Body } = root.scopes
+use { Effects, Value, Wants } = root.values
+use whenExpressions = root.whenExpressions
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- Every UTF-16 unit contributes between one and three bytes, counting a
+	-- surrogate pair together. The encoded bytes have their own index space.
+	function utf8Length = (checker: Checker, text: Value): Interval => {
+		use kind = text.kind(checker.state.code)
+		if kind is ExpressionKind.String {
+			return Interval.exact(BigInt(kind.value.utf8Length()))
+		}
+		let { minimum, maximum } = text.side().interval
+		{ minimum, maximum = maximum * 3 }
+	}
+
+	function encodeUtf8 = (
+		checker: Checker
+		text: Value
+		span: SourceSpan
+	): Value mutates checker.state => {
+		let result = bytes(checker)
+		mutable length = utf8Length(checker, text)
+		length.maximum = intervals.least(length.maximum, Interval.lengths().maximum)
+		let kind = ExpressionKind.EncodeUtf8 { operand = text.expression }
+		Value.new(checker.state.code, kind, result, span, length, text.effects)
+	}
+
+	function decodeUtf8 = (
+		checker: Checker
+		body: Body
+		arguments: Array<NodeId>
+		lossy: Boolean
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let operation = if lossy { "String.fromUtf8Lossy" } else { "String.fromUtf8" }
+		let valueType = bytes(checker)
+		let parameters = [{ name = "bytes", valueType }]
+		let positions = functionArguments.positions(
+			checker
+			operation
+			span
+			arguments
+			parameters
+			(_position) => false
+		)
+			?? return none
+		let written = positions.get(0)?.argument ?? return none
+		mutable input = expressions.value(checker, body, written, Wants.Type { valueType })
+			?? return none
+		if not input.effects.completes {
+			input.at(checker.state.code, span)
+			return input
+		}
+		if lossy {
+			let kind = ExpressionKind.DecodeUtf8Lossy { operand = input.expression }
+			return Value.new(checker.state.code, kind, ValueType.String, span, none, input.effects)
+		}
+		-- Decode once. An integer result gives the byte offset for Utf8Error.
+		let integer = ValueType.Integer(expressions.integer(checker))
+		let result = checker.state.types.union([ValueType.String, integer])
+		let kind = ExpressionKind.DecodeUtf8 { operand = input.expression }
+		let decoded = Value.new(checker.state.code, kind, result, span, none, input.effects)
+		whenExpressions.held(checker, body, decoded, span, (checker, body, local): Value? => {
+			let valid = whenExpressions.alternativeTest(
+				checker
+				body
+				local
+				ValueType.String
+				span
+			)
+				?? return none
+			let read = ExpressionKind.Local { local }
+			let text = Value.new(checker.state.code, read, ValueType.String, span)
+			let position = Value.new(checker.state.code, read, integer, span)
+			let failure = errors.operationFailure(
+				checker
+				body
+				operation
+				"Utf8Error"
+				[position]
+				span
+			)
+				?? return none
+			errors.choice(checker, valid, text, failure, ValueType.String, span)
+		})
+	}
+
+	function bytes = (checker: Checker): ValueType mutates checker.state.types =>
+		checker.state.types.arrayWithStorage(byte(checker), ArrayStorage.Bytes)
+
+	function bytesFrom = (
+		checker: Checker
+		body: Body
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let array = checker.state.types.array(byte(checker))
+		let parameters = [{ name = "items", valueType = array }]
+		let positions = functionArguments.positions(
+			checker
+			"Bytes.from"
+			span
+			arguments
+			parameters
+			(_position) => false
+		)
+			?? return none
+		let written = positions.get(0)?.argument ?? return none
+		mutable source = expressions.value(checker, body, written, Wants.Type { valueType = array })
+			?? return none
+		if not source.effects.completes {
+			source.at(checker.state.code, span)
+			return source
+		}
+		let side = source.side()
+		let effects = source.effects
+		-- Even a narrower integer array reaches the IR as Array<UInt8>.
+		let operand = if source.valueType() == array {
+			source.expression
+		} else {
+			mutable statements: Array<Statement> = []
+			let local = functionArguments.bindArgument(checker, body, array, source, statements)
+				?? return none
+			let result = expressions.localValue(checker, body, local, span) ?? return none
+			let block = checker.state.code.addBlock({ statements, result = result.expression })
+			checker.state.code.add(ExpressionKind.Sequence { block }, array, span)
+		}
+		let kind = ExpressionKind.ToBytes { operand }
+		let valueType = bytes(checker)
+		mutable result = Value.new(
+			checker.state.code
+			kind
+			valueType
+			span
+			side.interval
+			effects
+		)
+		result.origin = side.origin
+		result
+	}
+
+	function bytesToArray = (
+		checker: Checker
+		source: Value
+		span: SourceSpan
+	): Value mutates checker.state => {
+		let side = source.side()
+		let kind = ExpressionKind.BytesToArray { operand = source.expression }
+		let array = checker.state.types.array(byte(checker))
+		mutable result = Value.new(
+			checker.state.code
+			kind
+			array
+			span
+			side.interval
+			source.effects
+		)
+		result.origin = side.origin
+		result
+	}
+
+	function filledBytes = (
+		checker: Checker
+		body: Body
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let { base, maximum } = expressions.integer(checker)
+		let size = ValueType.Integer({ base, minimum = 0, maximum })
+		let parameters = [
+			{ name = "length", valueType = size }
+			{ name = "value", valueType = byte(checker) }
+		]
+		let positions = functionArguments.positions(
+			checker
+			"Bytes.filled"
+			span
+			arguments
+			parameters
+			(position) => position == 1
+		)
+			?? return none
+		mutable statements: Array<Statement> = []
+		mutable effects = Effects.nothing()
+		mutable length: Value? = none
+		mutable filler: Value? = none
+		-- A named byte argument may occur before the length. Save the supplied
+		-- operands in written order before placing them in instruction order.
+		for { position, argument } in positions {
+			let valueType = if position == 0 { size } else { byte(checker) }
+			let value = expressions.value(checker, body, argument, Wants.Type { valueType })
+				?? return none
+			effects = effects.followedBy(value.effects)
+			if not effects.completes {
+				statements.push(Statement.Expression { value = value.expression })
+				return Value.stopped(checker.state.code, statements, effects, span)
+			}
+			let local = functionArguments.bindArgument(checker, body, valueType, value, statements)
+				?? return none
+			let supplied = expressions.localValue(checker, body, local, span) ?? return none
+			if position == 0 {
+				length = supplied
+			} else {
+				filler = supplied
+			}
+		}
+		if length is none {
+			return none
+		}
+		let item = filler ?? Value.integer(checker.state.code, 0, byte(checker), span)
+		filledSequence(checker, statements, length, item.expression, effects, span)
+	}
+}
+
+function byte = (checker: Checker): ValueType =>
+	ValueType.Integer(IntegerBase.uInt8.whole(checker.target))
+
+function filledSequence = (
+	checker: Checker
+	statements: Array<Statement>
+	length: Value
+	item: ExpressionId
+	effects: Effects
+	span: SourceSpan
+): Value mutates checker.state => {
+	let side = length.side()
+	let valueType = bytes.bytes(checker)
+	let kind = ExpressionKind.FilledBytes { length = length.expression, value = item }
+	let result = checker.state.code.add(kind, valueType, span)
+	let block = checker.state.code.addBlock({ statements = copy statements, result })
+	mutable filled = Value.new(
+		checker.state.code
+		ExpressionKind.Sequence { block }
+		valueType
+		span
+		side.interval
+		effects
+	)
+	filled.origin = side.origin
+	filled
+}

@@ -1,0 +1,41 @@
+-- A float always written with a point or an exponent: `1.0`, `0.0001`, `9e-5`, `1e16`.
+use { part } = root
+
+export function = (value: Float): String => {
+	let text = "{value}"
+	if not value.isFinite() {
+		return text
+	}
+	let isNegative = value < 0.0 or value == 0.0 and 1.0 / value < 0.0
+	let sign = if isNegative { "-" } else { "" }
+	let magnitude = text.replace("-", "")
+	let size = value.abs()
+	if size >= 10000000000000000.0 or size > 0.0 and size < 0.0001 {
+		return sign + scientific("{size}")
+	}
+	if magnitude.includes(".") { sign + magnitude } else { "{sign}{magnitude}.0" }
+}
+
+-- The digits of a positive float around an exponent, from its shortest text.
+function scientific = (text: String): String => {
+	let split = text.indexOf("e")
+	let mantissa = part(text, 0, split ?? text.length)
+	let written = if split is none {
+		0
+	} else {
+		Integer.parse(part(text, split + 1).replace("+", "")) catch _ => 0
+	}
+	let point = mantissa.indexOf(".") ?? mantissa.length
+	let all = mantissa.replace(".", "")
+	mutable first = 0
+	while all.get(first) == "0" {
+		first += 1
+	}
+	mutable end = all.length
+	while end > first + 1 and all.get(end - 1) == "0" {
+		end -= 1
+	}
+	let exponent = written + point - first - 1
+	let rest = if end > first + 1 { ".{part(all, first + 1, end)}" } else { "" }
+	"{part(all, first, first + 1)}{rest}e{exponent}"
+}

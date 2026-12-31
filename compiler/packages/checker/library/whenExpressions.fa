@@ -1,0 +1,1475 @@
+-- Patterns: the test of a pattern on a subject, which a branch of `when` and `is` both build,
+-- and the values that the patterns cover. A `when` supplies these tests to an `if` chain.
+use access = root.access.inputs
+use branches = root.branches
+use { BranchTest, ChainEnd, Link } = root.branches
+use { Checker, preludeLevel } = root.check
+use {
+	ComparisonOperator
+	ExpressionKind
+	IntegerType
+	Kind
+	LocalId
+	Statement
+	TaggedId
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use expressions = root.expressions
+use { Condition } = root.facts
+use fields = root.fields
+use { MemberInput } = root.generics.constructors
+use constructors = root.generics.constructors
+use integerUnions = root.integerUnions
+use { IntegerSet } = root.integerSet
+use intervals = root.intervals
+use { Interval } = root.intervals
+use iteration = root.iteration
+use logic = root.logic
+use membership = root.membership
+use paths = root.modules.paths
+use { Qualified, Reference } = root.modules.paths
+use namedUnions = root.namedUnions
+use objects = root.objects.core
+use ranges = root.ranges
+use references = root.references.core
+use { Body } = root.scopes
+use statements = root.statements
+use strings = root.strings
+use syntax = root.syntax
+use { Bound, LogicOperator, Pattern, View } = root.syntax
+use signatures = root.typeFunctions.signatures
+use { ConditionOf, Effects, Value, Wants } = root.values
+use { at, small } = deps.foundation
+use { NodeId, WhenBranch, WhenBranchPattern } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { alternativeTest, capture, patternExpression, rangeWithoutIn } = whenExpressions
+
+export namespace = {
+	function whenExpression = (
+		checker: Checker
+		body: Body
+		subject: NodeId
+		branches: Array<WhenBranch>
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		if checker.parserReported(span) {
+			return none
+		}
+		let isNamed = branches.some((branch) => branch.binding is not none)
+		let source = if isNamed { Wants.Reference } else { Wants.Value }
+		let value = subjectValue(checker, body, subject, source, "a `when`") ?? return none
+		let saves = isMutableSubject(checker, body, value)
+			and branches.some((branch) => {
+				let pattern = branch.pattern
+				pattern is WhenBranchPattern.Expression
+					and syntax.patternMayWrite(checker.tree, pattern)
+			})
+		let designates = not saves
+			and isNamed
+			and value.kind(checker.state.code) is not ExpressionKind.Local
+			and references.matchedInPlace(checker, value)
+		if designates {
+			-- The names of a match stand for parts of its subject, not of a copy.
+			return holdingPlace(
+				checker
+				body
+				value
+				span
+				(checker, body, local): Value? =>
+					whenChain(checker, body, local, branches, span, wants)
+			)
+		}
+		capture(
+			checker
+			body
+			value
+			span
+			saves
+			(checker, body, local): Value? => whenChain(checker, body, local, branches, span, wants)
+		)
+	}
+
+	-- `value is pattern`, and its negation `value is not pattern`. A pattern with a range needs
+	-- `in`: after the error, the test is checked as if the word was there.
+	function isExpression = (
+		checker: Checker
+		body: Body
+		value: NodeId
+		pattern: NodeId
+		negated: Boolean
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		if checker.tree.hasRange(pattern) {
+			rangeWithoutIn(checker, value, pattern, negated)
+		}
+		patternExpression(checker, body, value, pattern, negated, span)
+	}
+
+	function rangeWithoutIn = (
+		checker: Checker
+		value: NodeId
+		pattern: NodeId
+		negated: Boolean
+	) mutates checker.state => {
+		let operator = if negated { "is not in" } else { "is in" }
+		let subject = checker.tree.text(value)
+		let range = checker.tree.text(pattern)
+		let advice = if subject.includes("\n") or range.includes("\n") {
+			"add `in` before it"
+		} else {
+			"write `{subject} {operator} {range}`"
+		}
+		checker.error(
+			codes.rangeWithoutIn
+			"A range is tested with `{operator}`: {advice}"
+			checker.span(pattern)
+		)
+	}
+
+	-- The test of a pattern, with `is` or, when it has a range, with `is in`. A pattern that the
+	-- type of the value excludes, or that covers the type, decides the test: never true is an
+	-- error, always true a warning, and its value is then `true` once the value is evaluated.
+	function patternExpression = (
+		checker: Checker
+		body: Body
+		value: NodeId
+		pattern: NodeId
+		negated: Boolean
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let subject = subjectValue(checker, body, value, Wants.Value, "`is`") ?? return none
+		let saves = isMutableSubject(checker, body, subject)
+			and syntax.patternMayWrite(checker.tree, pattern)
+		capture(checker, body, subject, span, saves, (checker, body, local): Value? => {
+			let read = expressions.localValue(checker, body, local, span) ?? return none
+			mutable patterns = Patterns.new(checker, local, read.valueType())
+			mutable test = patternTest(checker, body, patterns, pattern)
+			let excluded = patterns.impossible.length
+			let isDecided = excluded == checker.tree.alternatives(pattern).length
+			if not isDecided and excluded > 0 {
+				for impossible in patterns.impossible {
+					impossiblePattern(checker, patterns.subjectType, codes.neverMatches, impossible)
+				}
+				return none
+			}
+			if isDecided or test is not none and patterns.isEmpty() {
+				let owner = root.arithmetic.subject(checker, checker.span(value))
+				let subjectType = patterns.subjectType
+				return decidedTest(
+					checker
+					owner
+					subjectType
+					not isDecided
+					negated
+					pattern
+					span
+				)
+			}
+			if test is none {
+				return none
+			}
+			test.at(checker.state.code, span)
+			if negated {
+				logic.negation(checker, test)
+			}
+			test
+		})
+	}
+
+	-- Checks `test` on a value evaluated once: a local is read under its own name, so the facts
+	-- of the test are about that local, and any other value is held in an unnamed local first.
+	function held = (
+		checker: Checker
+		body: Body
+		subject: Value
+		span: SourceSpan
+		test: Test
+	): Value? mutates checker.state, body => capture(checker, body, subject, span, false, test)
+
+	-- Hold an operand until its operation, which runs after the code of a later operand:
+	-- a compound value as the place that it is, any other value as it is now.
+	function heldOperand = (
+		checker: Checker
+		body: Body
+		operand: Value
+		span: SourceSpan
+		isLater: Boolean
+		operation: Test
+	): Value? mutates checker.state, body => {
+		let isPlace = checker.state.types.hasPlaces(operand.valueType())
+			and iteration.placeRoot(checker.state.code, operand.expression) is not none
+		if isLater
+			and isPlace
+			and operand.effects.completes
+			and operand.kind(checker.state.code) is not ExpressionKind.Local {
+			return holdingPlace(checker, body, operand, span, operation)
+		}
+		capture(checker, body, operand, span, isLater and not isPlace, operation)
+	}
+
+	-- Capture a value before a later operand that could reassign its place.
+	function capture = (
+		checker: Checker
+		body: Body
+		subject: Value
+		span: SourceSpan
+		isForced: Boolean
+		test: Test
+	): Value? mutates checker.state, body => {
+		if not subject.effects.completes {
+			mutable stopped = copy subject
+			stopped.at(checker.state.code, span)
+			return stopped
+		}
+		let kind = subject.kind(checker.state.code)
+		if not isForced and kind is ExpressionKind.Local {
+			return test(checker, body, kind.local)
+		}
+		holding(checker, body, span, test, (checker, body): Held? => {
+			let local = body.temporary(subject.span(), subject.valueType())
+			let isFresh = access.freshInput(checker, body, subject.expression)
+			use state = body.local(local)
+			state.isReading = not isFresh
+			mutable initial = copy subject
+			let { statement, effects } = statements.initialize(checker, body, local, initial, none)
+			Held { local, statement, effects }
+		})
+	}
+
+	function alternativeTest = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		alternative: ValueType
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let subject = expressions.localValue(checker, body, local, span) ?? return none
+		let given = subject.valueType()
+		if alternative is ValueType.Integer {
+			return integerTest(checker, body, local, subject, alternative, span)
+		}
+		if alternative is ValueType.Enumeration and alternative.minimum == alternative.maximum {
+			if not checker.state.types.accepts(given, alternative) {
+				return Value.boolean(checker.state.code, false, span)
+			}
+			let number = BigInt(alternative.minimum)
+			return equals(
+				checker
+				subject
+				Value.integer(checker.state.code, number, alternative, span)
+				span
+			)
+		}
+		let literal = patternLiteral(checker, alternative, span)
+		if literal is not none and checker.state.types.accepts(given, literal.valueType()) {
+			return equals(checker, subject, literal, span)
+		}
+		if given is not ValueType.Union {
+			return Value.boolean(checker.state.code, given == alternative, span)
+		}
+		if not checker.state.types.alternatives(given).includes(alternative) {
+			return Value.boolean(checker.state.code, false, span)
+		}
+		-- Compare constants directly. A member has its own tag even without data,
+		-- so testing it never needs to construct a tagged value.
+		let constant = constantOf(checker, alternative)
+		if constant is not none {
+			return equals(
+				checker
+				subject
+				Value.new(checker.state.code, constant, alternative, span)
+				span
+			)
+		}
+		mutable test = Value.new(
+			checker.state.code
+			ExpressionKind.Is { local, alternative }
+			ValueType.Boolean
+			span
+		)
+		test.meaning = subject.holds(checker, given, alternative)
+		test
+	}
+
+	-- The value to compare when a literal type names part of an open type.
+	function patternLiteral = (
+		checker: Checker
+		valueType: ValueType
+		span: SourceSpan
+	): Value? mutates checker.state.code => when valueType is {
+		ValueType.Literal as { id } => {
+			let value = checker.state.types.literal(id)
+			let kind = ExpressionKind.String { value }
+			Value.new(checker.state.code, kind, ValueType.String, span, strings.units(value))
+		}
+		ValueType.BooleanLiteral as { value } => Value.boolean(checker.state.code, value, span)
+		ValueType.FloatLiteral as { value } =>
+			Value.float(checker.state.code, value, ValueType.Float, span)
+		else => none
+	}
+}
+
+-- What runs on the local that holds a value.
+type Test = (checker: Checker, body: Body, local: LocalId) => Value? mutates checker.state, body
+
+type Held = { local: LocalId, statement: Statement, effects: Effects }
+
+-- A test of a pattern, and whether it adds values to what earlier tests cover.
+type Matched = { test: Value, adds: Boolean }
+
+-- Each pattern contributes its matched type and any known numeric bounds.
+type MatchedType = { valueType: ValueType, interval: Interval? }
+
+type Remaining = Union {
+	All
+	Integers = { values: IntegerSet }
+	BigIntegers = { values: Array<BigInt> }
+	Strings = { values: Array<String> }
+	Flags = { values: Array<BigInt>, width: Integer }
+	Floats = { values: Array<Float> }
+	Empty
+}
+
+type Alternative = {
+	valueType: ValueType
+	remaining: Remaining
+
+	function new = (checker: Checker, valueType: ValueType): Self => Self {
+		valueType
+		remaining = when valueType is {
+			ValueType.Integer | ValueType.Boolean | ValueType.BooleanLiteral => {
+				let range = Interval.ofType(valueType)
+				assert range is not none
+				Remaining.Integers { values = IntegerSet.of(range) }
+			}
+			ValueType.Enumeration as id => {
+				let members = checker.state.types.enumerationMembers(id)
+				let values = IntegerSet.fromValues(members.map((member) => member.value))
+				Remaining.Integers { values }
+			}
+			ValueType.Fields as { id } => {
+				let width = checker.state.types.flags(id).length
+				Remaining.Flags { values = [], width }
+			}
+			ValueType.BigInt => Remaining.BigIntegers { values = [] }
+			ValueType.String => Remaining.Strings { values = [] }
+			ValueType.Float | ValueType.Float32 | ValueType.Percentage => Remaining.Floats {
+				values = []
+			}
+			else => Remaining.All
+		}
+	}
+
+	function isEmpty = (self): Boolean => {
+		use remaining = self.remaining
+		when remaining is {
+			Remaining.Empty => true
+			Remaining.Integers as { values } => values.isEmpty()
+			Remaining.Flags as { values, width } => width < 64 and 2 ** width == values.length
+			else => false
+		}
+	}
+
+	-- A computed bound may match, but takes no values away. `none` when nothing matches.
+	function cover = (self, interval: Interval?): Boolean? mutates self.remaining => {
+		if interval is none {
+			return not self.isEmpty()
+		}
+		let range = Interval.ofType(self.valueType)
+		if interval.minimum > interval.maximum or range is none or interval.isDisjoint(range) {
+			return none
+		}
+		use remaining = self.remaining
+		if remaining is not Remaining.Integers {
+			return false
+		}
+		remaining.values.remove(interval)
+	}
+
+	function literal = (self, checker: Checker, value: Value): Boolean? mutates self.remaining => {
+		let kind = value.kind(checker.state.code)
+		if kind is ExpressionKind.Integer | ExpressionKind.Boolean {
+			return self.cover(value.interval)
+		}
+		use remaining = self.remaining
+		if remaining is Remaining.Flags and kind is ExpressionKind.Flags {
+			return insert(remaining.values, kind.value)
+		}
+		if remaining is Remaining.BigIntegers and kind is ExpressionKind.BigInt {
+			return insert(remaining.values, kind.value)
+		}
+		if remaining is Remaining.Strings and kind is ExpressionKind.String {
+			return insert(remaining.values, kind.value)
+		}
+		let number = value.literalFloat(checker.state.code)
+		if remaining is Remaining.Floats and number is not none {
+			return insert(remaining.values, number)
+		}
+		if self.valueType != value.valueType() {
+			return none
+		}
+		-- the literal of a literal type covers its one value
+		if remaining is Remaining.All {
+			self.remaining = Remaining.Empty
+			return true
+		}
+		if remaining is Remaining.Empty { false } else { none }
+	}
+
+	function missing = (self, checker: Checker, subject: Value): String? => {
+		if self.isEmpty() {
+			return none
+		}
+		if self.valueType is ValueType.None {
+			return unhandled("none")
+		}
+		use remaining = self.remaining
+		if remaining is not Remaining.Integers {
+			return unhandled(expressions.typeName(checker, self.valueType))
+		}
+		let range = Interval.ofType(self.valueType) ?? return none
+		let isUnion = subject.valueType() is ValueType.Union
+		let known = if isUnion { range } else { subject.side().interval }
+		let gap = remaining.values.firstIn(known) ?? return none
+		let enumeration = self.valueType
+		if enumeration is ValueType.Enumeration {
+			use declared = checker.state.types.enumeration(enumeration)
+			let member = declared.members.find((member) => member.value == gap.minimum)
+				?? return none
+			return unhandled("{declared.name}.{member.name}")
+		}
+		if isUnion and gap == range {
+			return unhandled(expressions.typeName(checker, self.valueType))
+		}
+		if self.valueType.scalarBase() is ValueType.Boolean {
+			return unhandled(if gap.minimum != 0 { "true" } else { "false" })
+		}
+		unhandled(gapText(checker, gap))
+	}
+}
+
+-- Warnings see the whole type. Only exhaustiveness restricts what remains
+-- to the interval known on entry.
+type Patterns = {
+	local: LocalId
+	subjectType: ValueType
+	alternatives: Array<Alternative>
+	-- Whether the last test of a pattern adds values to what earlier tests cover.
+	addsValues: Boolean = false
+	-- The member named by a single qualified pattern, for an optional binding.
+	member: TaggedId? = none
+	matched: Array<MatchedType> = []
+	-- The alternatives that the subject type excludes: each caller words its own diagnostic.
+	impossible: Array<SourceSpan> = []
+
+	function new = (checker: Checker, local: LocalId, subjectType: ValueType): Self => Self {
+		local
+		subjectType
+		alternatives = checker.state.types
+			.members(subjectType)
+			.map((member) => Alternative.new(checker, member))
+	}
+
+	function isEmpty = (self): Boolean => self.alternatives.every((item) => item.isEmpty())
+
+	function missing = (self, checker: Checker, subject: Value): String? => {
+		for item in self.alternatives {
+			let message = item.missing(checker, subject)
+			if message is not none {
+				return message
+			}
+		}
+		none
+	}
+}
+
+-- A test of the integer alternative of a subject, or of one bound of a range.
+type RangeTest = Union {
+	Alternative
+	Limit = { bound: Bound }
+}
+
+-- What the literal bounds of a range pattern cover, `none` once a bound is computed.
+type Covered = { range: Interval? }
+
+function gapText = (checker: Checker, gap: Interval): String => {
+	let bounds = checker.target.integerBounds()
+	let { minimum, maximum } = gap
+	if minimum == maximum {
+		"{minimum}"
+	} else if maximum == bounds.maximum {
+		"{minimum}.."
+	} else if minimum == bounds.minimum {
+		"..={maximum}"
+	} else {
+		"{minimum}..={maximum}"
+	}
+}
+
+function unhandled = (missing: String): String =>
+	"`{missing}` is not handled: add a branch for it or an `else`"
+
+function insert = <Item>(values: Array<Item>, value: Item): Boolean mutates values => {
+	if values.includes(value) {
+		return false
+	}
+	values.push(copy value)
+	true
+}
+
+function isMutableSubject = (checker: Checker, body: Body, subject: Value): Boolean => {
+	let kind = subject.kind(checker.state.code)
+	kind is ExpressionKind.Local and body.local(kind.local).kind.isMutable()
+}
+
+-- A test that the type of its subject decides. The value has no interval, so that an `if`
+-- on it reports this diagnostic alone.
+function decidedTest = (
+	checker: Checker
+	subject: String
+	subjectType: ValueType
+	matches: Boolean
+	negated: Boolean
+	pattern: NodeId
+	span: SourceSpan
+): Value? mutates checker.state => {
+	let given = expressions.describe(checker, subjectType)
+	let frequency = if matches { "always" } else { "never" }
+	let message = "{subject} is {given}, which {frequency} matches this pattern"
+	if matches == negated {
+		checker.error(codes.neverMatches, "{message}, so this test is never true", span)
+		return none
+	}
+	let isErrorTest = matches and syntax.view(checker.tree, pattern) is View.ErrorType
+	let warning = if isErrorTest { codes.alwaysError } else { codes.alwaysMatches }
+	checker.warning(warning, "{message}, so this test is always true: remove it", span)
+	Value.new(checker.state.code, ExpressionKind.Boolean { value = true }, ValueType.Boolean, span)
+}
+
+-- The subject of a `when` or of `is`, which must give a value.
+function subjectValue = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	wants: Wants
+	construct: String
+): Value? mutates checker.state, body => {
+	let subject = expressions.value(checker, body, node, wants) ?? return none
+	access.checkBorrowedInput(checker, body, subject)
+	if subject.valueType() is ValueType.Void {
+		checker.error(
+			codes.voidValue
+			"The subject of {construct} must give a value"
+			subject.span()
+		)
+		return none
+	}
+	subject
+}
+
+function holdingPlace = (
+	checker: Checker
+	body: Body
+	place: Value
+	span: SourceSpan
+	test: Test
+): Value? mutates checker.state, body =>
+	holding(checker, body, span, test, (checker, body): Held? => {
+		let { statement, effects } = references.borrowPlace(checker, body, none, none, place, false)
+			?? return none
+		assert statement is Statement.Borrow
+		Held { local = statement.local, statement, effects }
+	})
+
+-- Keep the subject in an unnamed local while its test and branches run.
+function holding = (
+	checker: Checker
+	body: Body
+	span: SourceSpan
+	test: Test
+	hold: (checker: Checker, body: Body) => Held? mutates checker.state, body
+): Value? mutates checker.state, body => {
+	body.openScope()
+	let result = checker.nested(span, 1, (checker): Value? => {
+		let { local, statement, effects } = hold(checker, body) ?? return none
+		mutable tested = test(checker, body, local) ?? return none
+		let meaning = copy tested.meaning
+		mutable block = tested.intoBlock(checker.state.code)
+		branches.prepend(checker, block, statement, effects)
+		mutable value = branches.intoValue(checker, block, span)
+		value.meaning = meaning
+		value
+	})
+	body.closeScope()
+	result
+}
+
+-- A pattern of a `when`, with the names that its branch binds.
+type BranchPattern = { pattern: NodeId, binding: NodeId? }
+
+function whenChain = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	branches: Array<WhenBranch>
+	span: SourceSpan
+	wants: Wants
+): Value? mutates checker.state, body => {
+	mutable links: Array<Link<BranchPattern>> = []
+	mutable end = ChainEnd.Exhaustive
+	for branch, position in branches {
+		let pattern = branch.pattern
+		if pattern is WhenBranchPattern.Expression {
+			let test = BranchPattern { pattern, binding = branch.binding }
+			links.push({ node = pattern, test, body = branch.value })
+		} else if position + 1 == branches.length {
+			end = ChainEnd.Else { node = branch.value }
+		} else {
+			checker.error(
+				codes.misplacedElse
+				"The `else` branch must come last"
+				checker.span(branch.value)
+			)
+			return none
+		}
+	}
+	let subject = expressions.localValue(checker, body, local, span) ?? return none
+	mutable patterns = Patterns.new(checker, local, subject.valueType())
+	let excluded = excludedMembers(checker, body, subject)
+	let levels = if links.length == 0 { 0 } else { links.length - 1 }
+	mutable value = checker.nested(
+		span
+		levels
+		(checker): Value? =>
+			root.branches.ifChain(
+				checker
+				body
+				links
+				end
+				wants
+				(checker, body, branch): BranchTest? => {
+					let test = patternTest(checker, body, patterns, branch.pattern)
+					branchOutcomes(checker, body, patterns, test, branch.binding)
+				}
+			)
+	)
+	if value is none and branches.length > 0 {
+		return none
+	}
+	if not checkCoverage(checker, patterns, subject, end, excluded, span) or value is none {
+		return none
+	}
+	value.at(checker.state.code, span)
+	value
+}
+
+-- Exhaustiveness sees the exclusions proved on entry. The warnings
+-- about earlier branches still compare patterns on the whole type.
+function excludedMembers = (checker: Checker, body: Body, subject: Value): Array<BigInt> => {
+	let given = subject.valueType()
+	if given is ValueType.Enumeration {
+		let side = subject.side()
+		mutable excluded: Array<BigInt> = []
+		for member in checker.state.types.enumerationMembers(given) {
+			if not side.mayEqual(body.facts, member.value) {
+				excluded.push(member.value)
+			}
+		}
+		return excluded
+	}
+	let payload = subject.integerPayload
+	if given is ValueType.Union and payload is not none {
+		let number = checker.state.types.alternative(given, Kind.Number)
+		if number is not none and number is ValueType.Enumeration {
+			return body.facts.excludedMembers(subject.holds(checker, given, number), payload)
+		}
+	}
+	[]
+}
+
+-- An `else` must handle a value that no branch handles, and the branches without one must handle
+-- every value.
+function checkCoverage = (
+	checker: Checker
+	patterns: Patterns
+	subject: Value
+	end: ChainEnd
+	excluded: Array<BigInt>
+	span: SourceSpan
+): Boolean mutates checker.state, patterns => {
+	if end is ChainEnd.Else {
+		if patterns.isEmpty() {
+			checker.warning(
+				codes.redundantElse
+				"Earlier branches cover every value: remove the `else`"
+				checker.span(end.node)
+			)
+		}
+		return true
+	}
+	use members = patterns.alternatives.find((item) => item.valueType is ValueType.Enumeration)
+	if members is not none {
+		for number in excluded {
+			members.cover(Interval.exact(number))
+		}
+	}
+	let message = patterns.missing(checker, subject)
+	if message is not none {
+		checker.error(codes.incompleteWhen, message, span)
+		return false
+	}
+	true
+}
+
+-- The outcomes of the test of a branch, whose pattern must add values to what earlier
+-- branches cover.
+function branchOutcomes = (
+	checker: Checker
+	body: Body
+	patterns: Patterns
+	test: Value?
+	pattern: NodeId?
+): BranchTest? mutates checker.state, patterns => {
+	for span in patterns.impossible {
+		impossiblePattern(checker, patterns.subjectType, codes.impossiblePattern, span)
+	}
+	patterns.impossible = []
+	mutable binding: statements.Binding? = none
+	if pattern is not none {
+		if test is none {
+			return none
+		}
+		binding = {
+			pattern
+			subject = patterns.local
+			member = patterns.member
+			matched = copy patterns.matched
+		}
+		patterns.matched = []
+	}
+	if test is not none and not patterns.addsValues {
+		checker.warning(
+			codes.coveredBranch
+			"Earlier branches already handle every pattern of this branch"
+			test.span()
+		)
+	}
+	{ tested = logic.outcomes(checker, body, test, ConditionOf.whenBranch), binding }
+}
+
+-- The one test of a pattern on the subject: its alternatives joined with `or`. It says in
+-- `patterns` whether they add values to what earlier tests cover, and leaves there the
+-- alternatives that the subject type excludes, without a diagnostic.
+function patternTest = (
+	checker: Checker
+	body: Body
+	patterns: Patterns
+	node: NodeId
+): Value? mutates checker.state, body, patterns => {
+	let alternatives = checker.tree.alternatives(node)
+	let span = checker.span(node)
+	patterns.addsValues = false
+	patterns.member = none
+	patterns.matched = []
+	-- One comparison under a chain of n - 1 alternatives.
+	mutable test = checker.nested(
+		span
+		alternatives.length
+		(checker): Value? =>
+			logic.logicChain(
+				checker
+				body
+				LogicOperator.disjunction
+				alternatives
+				span
+				(checker, body, alternative): Value? => {
+					let matched = matchedPattern(checker, body, patterns, alternative)
+						?? return none
+					if matched.adds {
+						patterns.addsValues = true
+					}
+					matched.test
+				}
+			)
+	)
+		?? return none
+	if alternatives.length != 1 {
+		patterns.member = none
+	}
+	let hasLiteral = patterns.matched.some(
+		(matched) =>
+			matched.valueType
+				is ValueType.Literal | ValueType.FloatLiteral | ValueType.BooleanLiteral
+	)
+	if hasLiteral {
+		let subject = expressions.localValue(checker, body, patterns.local, span)
+		if subject is not none {
+			let literals = patterns.matched.map((matched) => matched.valueType)
+			let condition = membership.literalTest(checker, body, subject, literals)
+			if condition is not none {
+				test.meaning = condition
+			}
+		}
+	}
+	coveredPositions(checker, body, patterns, test)
+	test.at(checker.state.code, span)
+	test
+}
+
+-- Several literals or ranges together can finish an alternative. In that case the
+-- remaining values at this position all match, even though no one comparison says so.
+function coveredPositions = (
+	checker: Checker
+	body: Body
+	patterns: Patterns
+	test: Value
+) mutates patterns, test => {
+	let union = body.local(patterns.local).valueType
+	let side = body.facts.read(patterns.local)
+	if union is none or union is not ValueType.Union or side is none {
+		return
+	}
+	mutable covered: Array<Condition> = []
+	for item in patterns.alternatives {
+		use remaining = item.remaining
+		if remaining is Remaining.Integers and remaining.values.isEmpty() {
+			item.remaining = Remaining.Empty
+			covered.push(side.atPosition(expressions.position(checker, union, item.valueType)))
+		}
+	}
+	if covered.length > 0 {
+		test.meaning = test.condition().covers(covered)
+	}
+}
+
+function impossiblePattern = (
+	checker: Checker
+	subjectType: ValueType
+	code: String
+	span: SourceSpan
+) mutates checker.state => {
+	let given = expressions.describe(checker, subjectType)
+	checker.error(code, "This pattern cannot match {given}", span)
+}
+
+function matchedPattern = (
+	checker: Checker
+	body: Body
+	patterns: Patterns
+	node: NodeId
+): Matched? mutates checker.state, body, patterns => {
+	let span = checker.span(node)
+	let flags = fields.flagPattern(checker, body, node, patterns.subjectType)
+	if flags is not none {
+		let wants = Wants.Type { valueType = flags }
+		let literal = expressions.value(checker, body, node, wants) ?? return none
+		return matchLiteral(checker, body, patterns, literal, span)
+	}
+	when syntax.pattern(checker.tree, node) is {
+		Pattern.Type => namedPattern(checker, body, patterns, node, span)
+		Pattern.ImplicitMember as { name } => {
+			let owner = checker.state.types.alternative(patterns.subjectType, Kind.Number)
+				?? patterns.subjectType
+			let typeName = expressions.typeName(checker, owner)
+			checker.error(
+				codes.invalidMember
+				"Qualify a member pattern: write `{typeName}.{checker.text(name)}`"
+				span
+			)
+			none
+		}
+		Pattern.Member as { owner } => memberPattern(checker, body, patterns, node, owner, span)
+		Pattern.None | Pattern.Literal => literalPattern(checker, body, patterns, node)
+		Pattern.Range as { bounds } => rangePattern(checker, body, patterns, bounds, span)
+		Pattern.Tuple => {
+			checker.error(
+				codes.tuplePattern
+				"A pattern is never a tuple: test the parts separately"
+				span
+			)
+			none
+		}
+		Pattern.Invalid => {
+			checker.error(
+				codes.impossiblePattern
+				"Use a literal, a type, a qualified member or a range as the pattern"
+				span
+			)
+			none
+		}
+	}
+}
+
+-- A pattern that a type names.
+function namedPattern = (
+	checker: Checker
+	body: Body
+	patterns: Patterns
+	node: NodeId
+	span: SourceSpan
+): Matched? mutates checker.state, body, patterns => {
+	let view = syntax.view(checker.tree, node)
+	if view is View.Name {
+		let text = checker.text(view.name)
+		if root.names.declaredType(checker, text) is none
+			and preludeLevel(text) is none
+			and namedUnions.findMember(checker, patterns.subjectType, text) is not none {
+			patterns.impossible.push(span)
+			return none
+		}
+		let local = body.lookup(text)
+		if local is not none {
+			let valueType = body.local(local).valueType
+			if valueType is not none and ranges.isRange(checker, valueType) {
+				checker.error(
+					codes.rangeWithoutIn
+					"A stored range is a value: test it alone with `is in`"
+					span
+				)
+				return none
+			}
+		}
+	}
+	let expected = signatures.writtenIn(checker, body, node, false) ?? return none
+	if expected is ValueType.Tagged
+		and checker.state.types.tagged(expected.id).unionName.length == 0 {
+		patterns.member = expected.id
+	}
+	typePattern(checker, body, patterns, expected, span)
+}
+
+-- A pattern like `Color.red`.
+function memberPattern = (
+	checker: Checker
+	body: Body
+	patterns: Patterns
+	node: NodeId
+	first: NodeId
+	span: SourceSpan
+): Matched? mutates checker.state, body, patterns => {
+	let wants = Wants.Type { valueType = patterns.subjectType }
+	let inferred = constructors.inferredMember(checker, body, node, MemberInput.Bare, wants)
+		?? return none
+	let id = inferred.member
+	if id is not none {
+		patterns.member = id
+		return typePattern(checker, body, patterns, ValueType.Tagged { id }, span)
+	}
+	let view = syntax.view(checker.tree, node)
+	if view is not View.Access {
+		return none
+	}
+	let named = paths.qualified(checker, body, view.items)
+	if named is Qualified.Refused {
+		return none
+	}
+	mutable qualifier: ValueType? = none
+	if named is Qualified.Found and named.reference is Reference.Type {
+		qualifier = objects.resolved(checker, named.reference.id, span)
+		if named.length == view.items.length {
+			return typePattern(checker, body, patterns, qualifier ?? return none, span)
+		}
+	} else {
+		qualifier = objects.typeQualifier(checker, body, first)
+	}
+	if qualifier is none {
+		let owner = syntax.view(checker.tree, first)
+		if owner is View.Name and body.lookup(checker.text(owner.name)) is none {
+			let _reported = signatures.writtenIn(checker, body, first, false) ?? return none
+		}
+		checker.error(
+			codes.invalidMember
+			"A member pattern needs the name of its type, as in `Color.red`"
+			span
+		)
+		return none
+	}
+	if qualifier is ValueType.Enumeration {
+		return literalPattern(checker, body, patterns, node)
+	}
+	let expected = signatures.writtenIn(checker, body, node, false) ?? return none
+	if expected is ValueType.Tagged {
+		patterns.member = expected.id
+	}
+	typePattern(checker, body, patterns, expected, span)
+}
+
+function typePattern = (
+	checker: Checker
+	body: Body
+	patterns: Patterns
+	expected: ValueType
+	span: SourceSpan
+): Matched? mutates checker.state, body, patterns => {
+	mutable matching: Array<ValueType> = []
+	mutable adds = false
+	let declared = body.local(patterns.local).valueType ?? return none
+	let isMixed = integerUnions.bothIntegerKinds(checker.state.types, declared)
+	for item in patterns.alternatives {
+		let actual = item.valueType
+		if actual is ValueType.Integer {
+			for integer in integerUnions.integers(checker.state.types, expected) {
+				if isMixed and actual.base.isWide() != integer.base.isWide() {
+					continue
+				}
+				let interval = Interval.of(integer)
+				let added = item.cover(interval)
+				if added is not none {
+					let valueType = ValueType.Integer(integer)
+					if not matching.includes(valueType) {
+						matching.push(valueType)
+						patterns.matched.push({ valueType, interval })
+					}
+					adds = adds or added
+				}
+			}
+		} else if matchesAlternative(checker, declared, expected, actual) {
+			matching.push(actual)
+			patterns.matched.push({ valueType = actual, interval = Interval.ofType(actual) })
+			adds = adds or not item.isEmpty()
+			item.remaining = Remaining.Empty
+		} else if actual is ValueType.String | ValueType.Float | ValueType.Boolean {
+			for valueType in checker.state.types.members(expected) {
+				let literal = patternLiteral(checker, valueType, span)
+				if literal is none or literal.valueType() != actual {
+					continue
+				}
+				if not item.isEmpty() {
+					let added = item.literal(checker, literal) ?? return none
+					adds = adds or added
+				}
+				matching.push(valueType)
+				patterns.matched.push({ valueType, interval = literal.interval })
+			}
+		} else if actual is ValueType.Enumeration {
+			let wanted = checker.state.types.enumerationId(expected)
+			if wanted is none or not wanted.sameDeclaration(actual) {
+				continue
+			}
+			for member in checker.state.types.enumerationMembers(wanted) {
+				let number = member.value
+				if not checker.state.types.includesMember(actual, number) {
+					continue
+				}
+				let subset = checker.state.types.enumerationSubset(actual, [number])
+				let valueType = ValueType.Enumeration(subset)
+				let interval = Interval.exact(number)
+				matching.push(valueType)
+				patterns.matched.push({ valueType, interval })
+				let added = item.cover(interval) ?? return none
+				adds = adds or added
+			}
+		}
+	}
+	if matching.length == 0 {
+		patterns.impossible.push(span)
+		return none
+	}
+	let local = patterns.local
+	let test = checker.nested(
+		span
+		matching.length - 1
+		(checker): Value? =>
+			logic.logicChain(
+				checker
+				body
+				LogicOperator.disjunction
+				matching
+				span
+				(checker, body, item): Value? => alternativeTest(checker, body, local, item, span)
+			)
+	)
+		?? return none
+	{ test, adds }
+}
+
+-- A written object alternative in the subject names its own runtime tag.
+-- A pattern for a different shape can still match several alternatives.
+function matchesAlternative = (
+	checker: Checker
+	declared: ValueType
+	expected: ValueType
+	actual: ValueType
+): Boolean => {
+	use types = checker.state.types
+	if actual is not ValueType.Object {
+		return types.accepts(expected, actual)
+	}
+	types
+		.members(expected)
+		.some((item) => {
+			if item is ValueType.Object
+				and types.members(declared).includes(item)
+				and root.objectUnions.distinctOrigins(types, actual.id, item.id) {
+				return false
+			}
+			types.accepts(item, actual)
+		})
+}
+
+function constantOf = (
+	checker: Checker
+	valueType: ValueType
+): ExpressionKind? => when valueType is {
+	ValueType.BooleanLiteral as { value } => ExpressionKind.Boolean { value }
+	ValueType.FloatLiteral as { value } => ExpressionKind.Float { value }
+	ValueType.None => ExpressionKind.None
+	ValueType.Literal as { id } => ExpressionKind.String { value = checker.state.types.literal(id) }
+	else => none
+}
+
+function equals = (
+	checker: Checker
+	subject: Value
+	other: Value
+	span: SourceSpan
+): Value? mutates checker.state =>
+	comparisons.compared(checker, [copy subject, copy other], [ComparisonOperator.equal], span)
+
+-- An IR kind test only selects the integer payload. Its bounds, when
+-- needed, are compared by the ordinary integer operations.
+function integerTest = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	subject: Value
+	expected: IntegerType
+	span: SourceSpan
+): Value? mutates checker.state => {
+	let declared = body.local(local).valueType ?? return none
+	let given = subject.valueType()
+	let isWide = if integerUnions.bothIntegerKinds(checker.state.types, declared) {
+		expected.base.isWide()
+	} else {
+		none
+	}
+	let hull = integerUnions.integerStorage(checker.state.types, given, isWide)
+	if hull is none {
+		return Value.boolean(checker.state.code, false, span)
+	}
+	let range = Interval.of(expected)
+	mutable guard: Value? = none
+	if integerUnions.bothIntegerKinds(checker.state.types, given)
+		or not integerUnions.onlyIntegers(checker.state.types, given) {
+		let original = integerUnions.integerStorage(
+			checker.state.types
+			declared
+			hull.base.isWide()
+		)
+			?? return none
+		mutable test = Value.new(
+			checker.state.code
+			ExpressionKind.Is { local, alternative = ValueType.Integer(original) }
+			ValueType.Boolean
+			span
+		)
+		test.meaning = integerUnions.integerKind(checker, subject, isWide)
+		guard = test
+	}
+	if range.contains(Interval.of(hull)) {
+		return guard ?? Value.boolean(checker.state.code, true, span)
+	}
+	if range.isDisjoint(Interval.of(hull)) {
+		return Value.boolean(checker.state.code, false, span)
+	}
+	mutable values: Array<Value> = []
+	let valueType = ValueType.Integer(expected)
+	if expected.minimum > hull.minimum {
+		values.push(Value.integer(checker.state.code, expected.minimum, valueType, span))
+	}
+	mutable number = copy subject
+	integerUnions.intoIntegerValue(checker, number)
+	values.push(number)
+	if expected.maximum < hull.maximum {
+		values.push(Value.integer(checker.state.code, expected.maximum, valueType, span))
+	}
+	mutable operators: Array<ComparisonOperator> = []
+	for _value, position in values {
+		if position > 0 {
+			operators.push(ComparisonOperator.lessOrEqual)
+		}
+	}
+	mutable test = comparisons.compared(checker, values, operators, span) ?? return none
+	test.meaning = integerUnions.inIntegerRange(checker, subject, range, test.condition(), isWide)
+	if guard is not none {
+		let kind = ExpressionKind.And { left = guard.expression, right = test.expression }
+		test.expression = checker.state.code.add(kind, test.valueType(), test.span())
+	}
+	test
+}
+
+-- A literal tests equality directly. Equality already tests the kind and narrows
+-- the subject on success.
+function literalPattern = (
+	checker: Checker
+	body: Body
+	patterns: Patterns
+	node: NodeId
+): Matched? mutates checker.state, body, patterns => {
+	let span = checker.span(node)
+	mutable literal = expressions.value(checker, body, node, Wants.NumericOperand { base = none })
+		?? return none
+	if not expressions.adapted(checker, literal, patterns.subjectType) {
+		return none
+	}
+	let valueType = literal.valueType()
+	if valueType is ValueType.Tagged {
+		patterns.member = valueType.id
+		return typePattern(checker, body, patterns, valueType, span)
+	}
+	matchLiteral(checker, body, patterns, literal, span)
+}
+
+function matchLiteral = (
+	checker: Checker
+	body: Body
+	patterns: Patterns
+	literal: Value
+	span: SourceSpan
+): Matched? mutates checker.state, body, patterns => {
+	let subject = expressions.localValue(checker, body, patterns.local, span) ?? return none
+	mutable adds: Boolean? = none
+	mutable isPossible = false
+	for item in patterns.alternatives {
+		let wanted = item.valueType
+		if not acceptsLiteral(checker, wanted, literal)
+			or not comparisons.comparable(checker, wanted, literal.valueType()) {
+			continue
+		}
+		let added = item.literal(checker, literal)
+		if added is none {
+			continue
+		}
+		let valueType = matchedLiteral(checker, wanted, literal)
+		patterns.matched.push({ valueType, interval = literal.interval })
+		adds = added or (adds ?? false)
+		isPossible = isPossible or checker.state.types.members(subject.valueType()).includes(wanted)
+	}
+	if adds is none {
+		patterns.impossible.push(span)
+		return none
+	}
+	if not isPossible {
+		return Matched { test = Value.boolean(checker.state.code, false, span), adds }
+	}
+	let test = equals(checker, subject, literal, span) ?? return none
+	{ test, adds }
+}
+
+function acceptsLiteral = (checker: Checker, wanted: ValueType, literal: Value): Boolean => {
+	let given = literal.valueType()
+	if wanted is ValueType.Integer and given is ValueType.Integer {
+		return Interval.of(wanted).contains(literal.side().interval)
+	}
+	if wanted is ValueType.Enumeration and given is ValueType.Enumeration {
+		return checker.state.types.accepts(wanted, given)
+	}
+	checker.state.types.holds(wanted, given)
+}
+
+-- The type of the only value that a literal matches in this alternative.
+function matchedLiteral = (
+	checker: Checker
+	alternative: ValueType
+	literal: Value
+): ValueType mutates checker.state.types => {
+	let kind = literal.kind(checker.state.code)
+	if kind is ExpressionKind.String {
+		return ValueType.Literal { id = checker.state.types.addLiteral(kind.value) }
+	}
+	if kind is ExpressionKind.Boolean {
+		return ValueType.BooleanLiteral { value = kind.value }
+	}
+	let number = literal.literalFloat(checker.state.code)
+	if alternative is ValueType.Float and number is not none {
+		return membership.floatLiteral(number)
+	}
+	if literal.valueType() is ValueType.Enumeration { literal.valueType() } else { alternative }
+}
+
+-- Test the integer alternative before evaluating any bounds.
+function rangePattern = (
+	checker: Checker
+	body: Body
+	patterns: Patterns
+	bounds: Array<Bound>
+	span: SourceSpan
+): Matched? mutates checker.state, body, patterns => {
+	let subjectType = patterns.subjectType
+	let integer = integerUnions.integerHull(checker.state.types, subjectType)
+	if integer is none {
+		patterns.impossible.push(span)
+		return none
+	}
+	let local = patterns.local
+	let valueType = ValueType.Integer(integer)
+	let subject = expressions.localValue(checker, body, local, span) ?? return none
+	mutable tests: Array<RangeTest> = []
+	if not integerUnions.onlyIntegers(checker.state.types, subject.valueType()) {
+		tests.push(RangeTest.Alternative)
+	}
+	for bound in bounds {
+		tests.push(RangeTest.Limit { bound })
+	}
+	mutable covered = Covered { range = Interval.of(integer) }
+	let levels = if tests.length == 0 { 0 } else { tests.length - 1 }
+	mutable test = checker.nested(
+		span
+		levels
+		(checker): Value? =>
+			logic.logicChain(
+				checker
+				body
+				LogicOperator.conjunction
+				tests
+				span
+				(checker, body, test): Value? => {
+					if test is not RangeTest.Limit {
+						return integerAlternative(
+							checker
+							body
+							local
+							subjectType
+							valueType
+							span
+						)
+					}
+					let bound = test.bound
+					when bound is {
+						Bound.Start as { node } =>
+							lowerBound(checker, body, local, valueType, node, covered)
+						Bound.End as { node, inclusive } =>
+							upperBound(checker, body, local, valueType, node, inclusive, covered)
+					}
+				}
+			)
+	)
+		?? return none
+	let range = covered.range
+	mutable adds: Boolean? = none
+	for item in patterns.alternatives {
+		if item.valueType is ValueType.Integer {
+			let added = item.cover(range)
+			if added is not none {
+				adds = added or (adds ?? false)
+			}
+		}
+	}
+	if adds is none {
+		patterns.impossible.push(span)
+		return none
+	}
+	patterns.matched.push({ valueType, interval = range ?? Interval.ofType(valueType) })
+	if range is none {
+		test.effects = { ...test.effects, hasEffect = true }
+	} else {
+		test.meaning = integerUnions.inIntegerRange(checker, subject, range, test.condition(), none)
+	}
+	{ test, adds }
+}
+
+-- Tests that the subject holds an integer, of either storage.
+function integerAlternative = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	subjectType: ValueType
+	valueType: ValueType
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	if not integerUnions.bothIntegerKinds(checker.state.types, subjectType) {
+		return alternativeTest(checker, body, local, valueType, span)
+	}
+	logic.logicChain(
+		checker
+		body
+		LogicOperator.disjunction
+		[false, true]
+		span
+		(checker, body, isWide): Value? => {
+			let integer = integerUnions.integerStorage(checker.state.types, subjectType, isWide)
+				?? return none
+			alternativeTest(checker, body, local, ValueType.Integer(integer), span)
+		}
+	)
+}
+
+-- Even an unreachable operand of a covered pattern checks against its alternative.
+function patternValue = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	valueType: ValueType
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	mutable subject = expressions.localValue(checker, body, local, span) ?? return none
+	if not body.facts.isReached() and subject.valueType() != valueType {
+		return Value.new(checker.state.code, ExpressionKind.Local { local }, valueType, span)
+	}
+	integerUnions.intoIntegerValue(checker, subject)
+	subject
+}
+
+-- Only literal bounds contribute to coverage. Every bound contributes
+-- its ordinary comparison and the facts that follow from it.
+function lowerBound = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	valueType: ValueType
+	node: NodeId
+	covered: Covered
+): Value? mutates checker.state, body, covered => {
+	let span = checker.span(node)
+	let wants = Wants.NumericOperand { base = none }
+	let lower = expressions.value(checker, body, node, wants) ?? return none
+	if not lower.effects.completes {
+		covered.range = none
+		return lower
+	}
+	let subject = patternValue(checker, body, local, valueType, span) ?? return none
+	let minimum = integerLiteral(checker, lower)
+	let range = covered.range
+	covered.range = if range is none or minimum is none {
+		none
+	} else {
+		{ minimum, maximum = range.maximum }
+	}
+	comparisons.compared(checker, [lower, subject], [ComparisonOperator.lessOrEqual], span)
+}
+
+function upperBound = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	valueType: ValueType
+	node: NodeId
+	inclusive: Boolean
+	covered: Covered
+): Value? mutates checker.state, body, covered => {
+	let span = checker.span(node)
+	let subject = patternValue(checker, body, local, valueType, span) ?? return none
+	let wants = Wants.NumericOperand { base = none }
+	let upper = expressions.value(checker, body, node, wants) ?? return none
+	if not upper.effects.completes {
+		covered.range = none
+		return upper
+	}
+	let end = integerLiteral(checker, upper)
+	let range = covered.range
+	covered.range = if range is none or end is none {
+		none
+	} else {
+		{ minimum = range.minimum, maximum = if inclusive { end } else { end - 1 } }
+	}
+	let operator = if inclusive { ComparisonOperator.lessOrEqual } else { ComparisonOperator.less }
+	comparisons.compared(checker, [subject, upper], [operator], span)
+}
+
+function integerLiteral = (checker: Checker, value: Value): BigInt? => {
+	let kind = value.kind(checker.state.code)
+	if kind is ExpressionKind.Integer { kind.value } else { none }
+}

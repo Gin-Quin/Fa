@@ -1,0 +1,184 @@
+-- Integer methods work on the entire word, even if a range refines the receiver.
+use { Checker } = root.check
+use {
+	BitOperator
+	ComparisonOperator
+	ExpressionId
+	ExpressionKind
+	IntegerBase
+	TemplatePart
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use errors = root.errors
+use expressions = root.expressions
+use { Condition, Proof, Side } = root.facts
+use functions = root.functions.core
+use functionArguments = root.functions.arguments
+use { Interval } = root.intervals
+use { Body } = root.scopes
+use { Value } = root.values
+use whenExpressions = root.whenExpressions
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { bitOperation } = bits
+
+export namespace = {
+	function operatorNamed = (name: String): BitOperator? => when name is {
+		"bitAnd" => BitOperator.bitAnd
+		"bitOr" => BitOperator.bitOr
+		"bitXor" => BitOperator.bitXor
+		"bitNot" => BitOperator.bitNot
+		"shiftLeft" => BitOperator.shiftLeft
+		"shiftRight" => BitOperator.shiftRight
+		else => none
+	}
+
+	function bits = (
+		checker: Checker
+		body: Body
+		receiver: Value
+		operator: BitOperator
+		name: String
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let integer = receiver.valueType()
+		if integer is not ValueType.Integer {
+			return none
+		}
+		if operator == BitOperator.bitNot {
+			if not functionArguments.argumentCount(checker, name, span, arguments, []) {
+				return none
+			}
+			return bitOperation(checker, body, receiver, operator, name, none, span)
+		}
+		let parameter = if isShift(operator) {
+			{ name = "amount", valueType = ValueType.Integer(expressions.integer(checker)) }
+		} else {
+			{ name = "other", valueType = ValueType.Integer(integer.base.whole(checker.target)) }
+		}
+		let argument = functionArguments.singleArgument(
+			checker
+			name
+			span
+			arguments
+			parameter.name
+		)
+			?? return none
+		let { values } = functions.arguments(checker, body, [argument], [parameter], none)
+		if values is none {
+			return none
+		}
+		bitOperation(checker, body, receiver, operator, name, values.get(-1), span)
+	}
+
+	function bitOperation = (
+		checker: Checker
+		body: Body
+		receiver: Value
+		operator: BitOperator
+		name: String
+		argument: Value?
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let integer = receiver.valueType()
+		if integer is not ValueType.Integer {
+			return none
+		}
+		let result = ValueType.Integer(integer.base.whole(checker.target))
+		mutable effects = receiver.effects
+		mutable operand: ExpressionId? = none
+		if argument is not none {
+			if not argument.effects.completes {
+				mutable stopped = copy argument
+				stopped.after(checker.state.code, receiver)
+				return stopped
+			}
+			let value = if isShift(operator) {
+				shiftAmount(checker, body, argument, integer.base, name) ?? return none
+			} else {
+				copy argument
+			}
+			effects = effects.followedBy(value.effects)
+			operand = value.expression
+		}
+		let kind = ExpressionKind.Bits {
+			operator
+			receiver = receiver.expression
+			argument = operand
+		}
+		Value.new(checker.state.code, kind, result, span, none, effects)
+	}
+}
+
+function isShift = (operator: BitOperator): Boolean =>
+	operator == BitOperator.shiftLeft or operator == BitOperator.shiftRight
+
+function bitWidth = (base: IntegerBase): Integer => when base is {
+	IntegerBase.int8 | IntegerBase.uInt8 => 8
+	IntegerBase.int16 | IntegerBase.uInt16 => 16
+	IntegerBase.int32 | IntegerBase.uInt32 => 32
+	IntegerBase.integer | IntegerBase.int64 | IntegerBase.uInt64 => 64
+	IntegerBase.int128 | IntegerBase.uInt128 => 128
+}
+
+function shiftAmount = (
+	checker: Checker
+	body: Body
+	amount: Value
+	base: IntegerBase
+	name: String
+): Value? mutates checker.state, body => {
+	let width = bitWidth(base)
+	let span = amount.span()
+	let zero = Side.within(Interval.exact(0))
+	let valid = Condition.And {
+		left = Condition.atMost(zero, amount.side(), 0)
+		right = Condition.atMost(amount.side(), zero, BigInt(width - 1))
+	}
+	when body.facts.proveCondition(valid) is {
+		Proof.always => return copy amount
+		Proof.never => {
+			let message = "The shift amount is outside 0..{width} for {base.name()}"
+			checker.error(codes.invalidShift, message, span)
+			return none
+		}
+		Proof.unknown => {}
+	}
+	whenExpressions.held(checker, body, amount, span, (checker, body, local): Value? => {
+		let value = expressions.localValue(checker, body, local, span) ?? return none
+		let integer = ValueType.Integer(expressions.integer(checker))
+		let first = Value.integerLiteral(checker.state.code, 0, integer, span)
+		let end = Value.integerLiteral(checker.state.code, BigInt(width), integer, span)
+		let inRange = comparisons.compared(
+			checker
+			[first, copy value, end]
+			[ComparisonOperator.lessOrEqual, ComparisonOperator.less]
+			span
+		)
+			?? return none
+		let parts = [
+			TemplatePart.Text { text = "shift amount " }
+			TemplatePart.Expression { value = value.expression }
+			TemplatePart.Text { text = " is outside 0..{width}" }
+		]
+		let message = Value.new(
+			checker.state.code
+			ExpressionKind.Template { parts }
+			ValueType.String
+			span
+		)
+		let failure = errors.operationFailure(
+			checker
+			body
+			name
+			"ArithmeticError"
+			[message]
+			span
+		)
+			?? return none
+		errors.choice(checker, inRange, value, failure, value.valueType(), span)
+	})
+}

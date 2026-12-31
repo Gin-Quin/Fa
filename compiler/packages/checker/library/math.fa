@@ -1,0 +1,304 @@
+-- Numeric bounds and extrema. Integers select a value by comparison.
+-- Floating-point extrema also have to distinguish both zero signs and propagate NaN.
+use arithmetic = root.arithmetic
+use bigIntegers = root.bigIntegers
+use { Checker } = root.check
+use { ComparisonOperator, ExpressionKind, Overflow, ValueType } = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use errors = root.errors
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use intervals = root.intervals
+use { Interval } = root.intervals
+use { Body } = root.scopes
+use { Value, Wants } = root.values
+use whenExpressions = root.whenExpressions
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { clamped } = math
+
+export namespace = {
+	function math = (
+		checker: Checker
+		body: Body
+		name: String
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let extremum = when name is {
+			"min" => Extremum.minimum
+			"max" => Extremum.maximum
+			else => {
+				checker.error(codes.unknownMember, "`Math` has no member `{name}`", span)
+				return none
+			}
+		}
+		let operation = "Math.{name}"
+		-- Both extrema are symmetric. Keep the written evaluation order.
+		let positions = functionArguments.builtinArguments(checker, operation, span, arguments, [
+			"a"
+			"b"
+		])
+			?? return none
+		let first = positions.get(0)?.argument ?? return none
+		let second = positions.get(1)?.argument ?? return none
+		let wants = Wants.NumericOperand { base = none }
+		mutable left = expressions.value(checker, body, first, wants) ?? return none
+		if not left.effects.completes {
+			left.at(checker.state.code, span)
+			return left
+		}
+		mutable right = expressions.value(checker, body, second, wants) ?? return none
+		let operands = [left.expression, right.expression]
+		if not arithmetic.checkOperands(checker, operands, Wants.Operand) {
+			return none
+		}
+		if not right.effects.completes {
+			right.after(checker.state.code, left)
+			right.at(checker.state.code, span)
+			return right
+		}
+		if not expressions.present(checker, left, operation)
+			or not expressions.present(checker, right, operation)
+			or not mathOperand(checker, left, right.valueType())
+			or not mathOperand(checker, right, left.valueType()) {
+			return none
+		}
+		let valueType = commonType(checker, extremum, operation, left, right, span) ?? return none
+		select(checker, body, extremum, left, right, valueType, span)
+	}
+
+	function clamp = (
+		checker: Checker
+		body: Body
+		receiver: Value
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let valueType = receiver.valueType()
+		let parameters = [{ name = "min", valueType }, { name = "max", valueType }]
+		functionArguments.builtinOperation(
+			checker
+			body
+			receiver
+			arguments
+			"clamp"
+			parameters
+			span
+			(checker, body, receiver, values): Value? => {
+				let lower = values.get(0) ?? return none
+				let upper = values.get(1) ?? return none
+				clamped(checker, body, receiver, lower, upper, span)
+			}
+		)
+	}
+
+	function clamped = (
+		checker: Checker
+		body: Body
+		receiver: Value
+		lower: Value
+		upper: Value
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let valueType = receiver.valueType()
+		let atLeast = select(checker, body, Extremum.maximum, receiver, lower, valueType, span)
+			?? return none
+		select(checker, body, Extremum.minimum, atLeast, upper, valueType, span)
+	}
+
+	function integerAbsolute = (
+		checker: Checker
+		body: Body
+		value: Value
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let source = value.side().interval
+		if source.minimum >= 0 {
+			mutable same = copy value
+			same.at(checker.state.code, span)
+			return same
+		}
+		let given = value.valueType()
+		mutable overflow = Overflow.impossible
+		mutable interval = Interval { minimum = 0, maximum = bigIntegers.big().maximum }
+		mutable valueType = given
+		if given is ValueType.Integer {
+			let base = given.base.whole(checker.target)
+			let exact = Interval {
+				minimum = intervals.greatest(-source.maximum, 0)
+				maximum = intervals.greatest(source.maximum, -source.minimum)
+			}
+			let verdict = intervals.verdict(exact, Interval.of(base))
+			let checked = arithmetic.overflow(checker, verdict, base, span) ?? return none
+			overflow = checked.overflow
+			interval = checked.interval
+			valueType = ValueType.Integer(base)
+		} else {
+			assert given is ValueType.BigInt
+		}
+		let zero = if given is ValueType.BigInt {
+			bigIntegers.bigInteger(checker, 0, span)
+		} else {
+			Value.integer(checker.state.code, 0, valueType, span)
+		}
+		mutable result = whenExpressions.held(
+			checker
+			body
+			value
+			span
+			(checker, body, local): Value? => {
+				let held = expressions.localValue(checker, body, local, span) ?? return none
+				let isNegative = comparisons.compared(
+					checker
+					[copy held, zero]
+					[ComparisonOperator.less]
+					span
+				)
+					?? return none
+				let kind = ExpressionKind.Negate { operand = held.expression, overflow }
+				let opposite = Value.new(checker.state.code, kind, valueType, span)
+				errors.choice(checker, isNegative, opposite, held, valueType, span)
+			}
+		)
+			?? return none
+		result.interval = interval
+		result
+	}
+}
+
+type Extremum = Enum {
+	minimum
+	maximum
+
+	function of = (self, left: Interval, right: Interval): Interval => when self is {
+		Self.minimum => Interval {
+			minimum = intervals.least(left.minimum, right.minimum)
+			maximum = intervals.least(left.maximum, right.maximum)
+		}
+		Self.maximum => Interval {
+			minimum = intervals.greatest(left.minimum, right.minimum)
+			maximum = intervals.greatest(left.maximum, right.maximum)
+		}
+	}
+}
+
+-- The type of the extremum of two numbers.
+function commonType = (
+	checker: Checker
+	extremum: Extremum
+	operation: String
+	left: Value
+	right: Value
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	let first = left.valueType()
+	let second = right.valueType()
+	if first is ValueType.Integer and second is ValueType.Integer {
+		let operands = [left.expression, right.expression]
+		let destination = arithmetic.destination(checker, Wants.Value, operands, span)
+			?? return none
+		let range = extremum.of(left.side().interval, right.side().interval)
+		let integer = expressions.integer(checker)
+		-- A literal can extend the usual destination beyond a sized operand.
+		if Interval.of(destination).contains(range) {
+			return ValueType.Integer(destination)
+		}
+		if Interval.of(integer).contains(range) {
+			return ValueType.Integer(integer)
+		}
+		checker.error(codes.mixedIntegerTypes, "Give the two arguments a common integer type", span)
+		return none
+	}
+	if first.isNumber() and second.isNumber() {
+		if first == second {
+			return first
+		}
+		arithmetic.mixedNumbers(checker, left, operation, right)
+		return none
+	}
+	checker.error(codes.typeMismatch, "`{operation}` takes two numbers of the same kind", span)
+	none
+}
+
+-- A literal may need the width of its neighbour before the selection
+-- captures it in a temporary. It cannot be stored in a narrower Integer.
+function mathOperand = (
+	checker: Checker
+	value: Value
+	other: ValueType
+): Boolean mutates checker.state, value => {
+	if not expressions.adapted(checker, value, other) {
+		return false
+	}
+	let interval = value.side().interval
+	if not value.isIntegerLiteral
+		or other is not ValueType.Integer
+		or not other.base.isWide()
+		or Interval.of(expressions.integer(checker)).contains(interval) {
+		return true
+	}
+	let wide = other.base.whole(checker.target)
+	if not Interval.of(wide).contains(interval) {
+		checker.error(
+			codes.mixedIntegerTypes
+			"Give the two arguments a common integer type"
+			value.span()
+		)
+		return false
+	}
+	value.retype(checker.state.code, ValueType.Integer(wide))
+	true
+}
+
+function select = (
+	checker: Checker
+	body: Body
+	extremum: Extremum
+	left: Value
+	right: Value
+	valueType: ValueType
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let isMaximum = extremum == Extremum.maximum
+	if valueType.isFloat() or valueType is ValueType.Percentage {
+		let kind = ExpressionKind.FloatExtremum {
+			maximum = isMaximum
+			left = left.expression
+			right = right.expression
+		}
+		let effects = left.effects.followedBy(right.effects)
+		return Value.new(checker.state.code, kind, valueType, span, none, effects)
+	}
+	let interval = extremum.of(left.side().interval, right.side().interval)
+	mutable result = whenExpressions.capture(
+		checker
+		body
+		left
+		span
+		right.effects.hasEffect
+		(checker, body, first): Value? => {
+			let kept = expressions.localValue(checker, body, first, span) ?? return none
+			whenExpressions.held(checker, body, right, span, (checker, body, second): Value? => {
+				let other = expressions.localValue(checker, body, second, span) ?? return none
+				let operator = if isMaximum {
+					ComparisonOperator.greater
+				} else {
+					ComparisonOperator.less
+				}
+				let condition = comparisons.compared(
+					checker
+					[copy kept, copy other]
+					[operator]
+					span
+				)
+					?? return none
+				errors.choice(checker, condition, kept, other, valueType, span)
+			})
+		}
+	)
+		?? return none
+	result.interval = interval
+	result
+}

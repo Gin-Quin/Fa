@@ -54,6 +54,8 @@ struct Scope<'a> {
 	/// What each exit does, in the order of the declarations.
 	endings: Vec<Ending<'a>>,
 	target: Option<Target>,
+	/// What the locals hold after a `break` out of the loop, or after a failure of the block.
+	arrived: Option<Holdings>,
 }
 
 /// Where a statement inside a block can jump.
@@ -62,14 +64,9 @@ enum Target {
 		label: LoopLabel,
 		next_round: Label,
 		end: Label,
-		at_breaks: Option<Holdings>,
 	},
 	/// The block that receives the errors of this one.
-	Handler {
-		error: LocalId,
-		start: Label,
-		at_failures: Option<Holdings>,
-	},
+	Handler { error: LocalId, start: Label },
 }
 
 /// Writes a function of the program.
@@ -514,17 +511,12 @@ impl<'a> Body<'_, 'a> {
 			label,
 			next_round: next_round.clone(),
 			end: end.clone(),
-			at_breaks: None,
 		};
 		self.holdings.enter_loop(body);
 		let around = self.block(body, Scope::around(target))?;
 		self.writer.jump(&next_round);
 		self.writer.place(&end);
-		if let Some(Target::Loop {
-			at_breaks: Some(holdings),
-			..
-		}) = around.target
-		{
+		if let Some(holdings) = around.arrived {
 			self.holdings = holdings;
 		}
 		Ok(())
@@ -538,7 +530,6 @@ impl<'a> Body<'_, 'a> {
 					label: around,
 					next_round,
 					end,
-					..
 				} if *around == label => Some((depth, [next_round.clone(), end.clone()])),
 				_ => None,
 			})
@@ -554,17 +545,9 @@ impl<'a> Body<'_, 'a> {
 
 	/// Adds the current path to the breaks of the loop at `depth`, or to the failures of its block.
 	fn arrive(&mut self, depth: usize) {
-		if self.writer.is_closed() {
-			return;
+		if !self.writer.is_closed() {
+			arrive(&mut self.scopes[depth].arrived, &self.holdings);
 		}
-		let target = self.scopes[depth].target.as_mut().expect("a target");
-		let (Target::Loop {
-			at_breaks: point, ..
-		}
-		| Target::Handler {
-			at_failures: point, ..
-		}) = target;
-		arrive(point, &self.holdings);
 	}
 
 	/// Leaves the blocks from `depth`.
@@ -619,18 +602,13 @@ impl<'a> Body<'_, 'a> {
 		let target = Target::Handler {
 			error,
 			start: start.clone(),
-			at_failures: None,
 		};
 		let around = self.block(body, Scope::around(target))?;
 		let mut after = None;
 		self.meet(&mut after);
 		self.writer.jump(&end);
 		self.writer.place(&start);
-		if let Some(Target::Handler {
-			at_failures: Some(holdings),
-			..
-		}) = around.target
-		{
+		if let Some(holdings) = around.arrived {
 			self.holdings = holdings;
 		}
 		self.filled(&error.into());

@@ -9,7 +9,7 @@ use std::mem::replace;
 
 use fa_ir::{
 	Builtin, Callee, Function, Label, LocalId, Operand, Ownership, PathStep, Place, Program,
-	Statement, Value,
+	Statement, Type, Value,
 };
 
 use crate::layout::Layout;
@@ -29,6 +29,8 @@ struct Local {
 	is_fixed: bool,
 	/// Nothing reads the value after the last statement that names the local.
 	is_movable: bool,
+	/// Another value can keep a copy of this one, which is a function.
+	is_copied: bool,
 	/// The local only names a place, whose value stays the same as long as the local exists.
 	is_name: bool,
 	/// The local that holds the place that this one designates.
@@ -43,6 +45,10 @@ impl Local {
 	/// A closure, a task or an observer can read the value after the last statement that names it.
 	fn outlast(&mut self) {
 		self.is_movable = false;
+	}
+
+	fn copy(&mut self) {
+		self.is_copied = true;
 	}
 
 	fn expose(&mut self) {
@@ -62,6 +68,7 @@ impl Copies {
 				is_followed: is_owned,
 				is_fixed: is_owned || local.ownership == Ownership::Borrowed && !is_lent,
 				is_movable: is_owned && !local.is_static && Layout::of(&local.value_type).managed,
+				is_copied: false,
 				is_name: false,
 				owner: None,
 			}
@@ -99,7 +106,7 @@ impl Copies {
 	/// Whether calls only borrow the value of a local.
 	pub fn is_lent(&self, local: LocalId) -> bool {
 		let local = &self.locals[local.index()];
-		local.is_fixed && local.is_movable
+		local.is_fixed && local.is_movable && !local.is_copied
 	}
 
 	/// The locals that the next statement reads for the last time. The generator writes the
@@ -193,6 +200,9 @@ impl Copies {
 				vec![(Ownership::Mutable, !changes); changed]
 			}
 		};
+		// What happens to the new local tells whether something keeps its value.
+		let is_local =
+			statement.declared().is_some() && matches!(value(statement), Some(Value::Use(_)));
 		let others = repeat((Ownership::Owned, false));
 		let parameters = parameters.into_iter().chain(others);
 		for (input, (ownership, is_followed)) in statement.inputs().iter().zip(parameters) {
@@ -200,6 +210,12 @@ impl Copies {
 			let is_lent = matches!(input, Operand::Borrow(_));
 			let is_taken = matches!(input, Operand::Move(_) | Operand::Forward(_));
 			for place in places(input) {
+				if !is_local
+					&& is_function(function, place)
+					&& (is_later || callee.is_none_or(|callee| keeps(program, function, callee)))
+				{
+					self.mark(place, Local::copy);
+				}
 				if is_changed || is_taken {
 					self.mark(place, Local::change);
 				}
@@ -393,6 +409,13 @@ impl Reads<'_> {
 			}
 			_ => {}
 		}
+		if let (Some(local), Some(Value::Use(operand))) = (statement.declared(), value(statement))
+			&& self.copies.locals[local.index()].is_copied
+		{
+			for place in places(operand) {
+				self.copies.mark(place, Local::copy);
+			}
+		}
 		let read = self.copies.read(statement);
 		let mut last = Vec::new();
 		for input in statement.inputs() {
@@ -428,6 +451,37 @@ fn add(later: &mut [bool], other: &[bool]) {
 	for (later, other) in later.iter_mut().zip(other) {
 		*later |= other;
 	}
+}
+
+/// Whether the callee can keep a function that it borrows: in what it gives, or in another value that
+/// it receives.
+fn keeps(program: &Program, caller: &Function, callee: Callee) -> bool {
+	let (count, errors) = match callee {
+		Callee::Function(id) => {
+			let called = program.function(id);
+			(called.parameter_count, &called.errors)
+		}
+		Callee::Indirect(local) => {
+			let signature = caller.signature(local);
+			(signature.parameters.len(), &signature.errors)
+		}
+		Callee::Builtin(_) => return true,
+	};
+	(0..count)
+		.filter_map(|position| callee.parameter(program, caller, position))
+		.filter(|(ownership, value_type)| {
+			*ownership == Ownership::Mutable || !matches!(value_type, Type::Function(_))
+		})
+		.map(|(_, value_type)| value_type)
+		.chain([callee.result(program, caller)])
+		.chain(errors)
+		.any(Type::holds_function)
+}
+
+fn is_function(owner: &Function, place: &Place) -> bool {
+	place.value_type(owner).is_some_and(|value_type| {
+		(value_type.alternatives().iter()).any(|part| matches!(part, Type::Function(_)))
+	})
 }
 
 fn places(operand: &Operand) -> Vec<&Place> {

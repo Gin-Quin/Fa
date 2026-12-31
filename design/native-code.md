@@ -194,7 +194,7 @@ So a function returns a status when it declares an error type or when one of its
 
 ### Closures
 
-An environment is a block with a number of references, the function that releases it and the captured operands. That of a closure which borrows a place and only serves the calls of its block stands in the frame instead, with a number that no copy counts. A capture by `borrow` holds the address of the place, after the captured values. Each function used as a value gets a small entry that reads the environment, then calls the function directly.
+An environment is a block with a number of references, the function that releases it and the captured operands. That of a closure which borrows a place and [only serves the calls of its block](#copies-and-releases-left-out) stands in the frame instead, with a number that no copy counts. A capture by `borrow` holds the address of the place, after the captured values. Each function used as a value gets a small entry that reads the environment, then calls the function directly.
 
 The entry lends a borrowed place as the caller lends an argument, at each call. It reads a scalar when the call starts. This is enough to [see every change](../conformance/ir/level-3/live-read.ir): the checker asks for a `mut` parameter when the place can change during the call, and refuses another argument that reaches a place the call changes (`REF013`). For the same reason a string lent to a call needs no reference of its own. A [`followed`](intermediate-representation.md#22-function) number is given by its address, which an observer reads after the call.
 
@@ -307,9 +307,9 @@ The IR says what each value is, not what it costs: an ordinary value is a copy f
 
 - **The last read moves.** A copy of a whole local that no later statement names takes its value. Each path has its own last read. A round of a loop keeps what the next one reads, and a `do` block what its handler reads. A reference to a part of a local counts as this local.
 - **A name instead of a copy.** `let origin = side.origin` designates the place when nothing changes `side` nor `origin` as long as `origin` exists. A lent parameter never changes, because the checker refuses an argument that the call changes (`REF013`). A part of a text or of an array, and the contents of a cell, are copied as before. So is everything that an async function receives.
-- **An environment in the frame.** A closure that borrows a place and that the block only lends to calls [has its environment in the frame](#closures).
+- **An environment in the frame.** A closure that borrows a place and that the block only lends to calls [has its environment in the frame](#closures). The types say whether a callee can keep it: in its result, or in another value that it receives. An element of the interface [does](../conformance/ir/level-6/returned-closure.ir), and it can outlive the function that creates the closure.
 
-A local that a closure, a task or an observer can reach later than the text shows keeps the plain rules. On 2026-12-31, these rules took away a third of the instructions of the compiler written in Fa when it checks a file, and two thirds of its copies and releases of big integers.
+A local that a closure, a task or an observer can reach later than the text shows keeps the plain rules. On 2026-12-31, these rules took away, when the compiler written in Fa checks a file, a third of its instructions, more than half of its copies and releases of big integers, and six releases of arrays out of seven.
 
 ### Destructors
 

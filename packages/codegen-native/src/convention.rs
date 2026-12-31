@@ -42,7 +42,7 @@ pub enum Return {
 impl Convention {
 	pub fn of(function: &Function) -> Self {
 		let parameters = function.parameters().iter();
-		let is_crossed = (parameters.clone()).any(|local| holds_function(&local.value_type));
+		let is_crossed = (parameters.clone()).any(|local| local.value_type.holds_function());
 		let fails = is_crossed || function.errors.is_some() || function.is_async;
 		Self {
 			symbol: quoted("@", &format!("fa.{}", function.name)),
@@ -212,26 +212,6 @@ fn parameter(ownership: Ownership, value_type: &Type) -> Machine {
 		Ownership::Mutable => Machine::Pointer,
 		_ => Layout::of(value_type).scalar.unwrap_or(Machine::Pointer),
 	}
-}
-
-/// Whether a value can hold a function, in the parts that it owns.
-fn holds_function(value_type: &Type) -> bool {
-	fn search(value_type: &Type, entered: &mut Vec<u64>) -> bool {
-		match value_type {
-			Type::Function(_) => true,
-			Type::Recursive(entry) if entered.contains(&entry.key()) => false,
-			Type::Recursive(entry) => {
-				entered.push(entry.key());
-				search(value_type.unfold(), entered)
-			}
-			Type::Record(fields) => (fields.iter()).any(|field| search(&field.value_type, entered)),
-			Type::Tagged(member) => member.data().is_some_and(|data| search(data, entered)),
-			Type::Union(parts) => parts.iter().any(|part| search(part, entered)),
-			Type::Array(item, _) | Type::Set(item) | Type::Map(item) => search(item, entered),
-			_ => false,
-		}
-	}
-	search(value_type, &mut Vec::new())
 }
 
 /// The function as its definition starts, after its linkage.

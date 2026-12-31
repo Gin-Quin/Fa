@@ -154,7 +154,7 @@ impl<'a> Body<'_, 'a> {
 		}
 		let function = self.writer.module.program.function(id);
 		let layout = Environment::of(function, captures);
-		// The places that it borrows last as long as the block: so does the function value.
+		// A function value that borrows a place never reaches the values of the modules.
 		let is_borrowing = places.iter().any(Option::is_some);
 		let environment = if is_lent && is_borrowing && !Layout::of(&layout.values).managed {
 			self.writer.frame_environment(layout.size)

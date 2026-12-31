@@ -176,6 +176,11 @@ impl Type {
 		self.holds(|ty| matches!(ty, Type::Observer))
 	}
 
+	/// Whether a value of the type can hold a function, at any depth.
+	pub fn holds_function(&self) -> bool {
+		self.holds(|ty| matches!(ty, Type::Function(_)))
+	}
+
 	/// Whether a value of the type can hold a `state` field, at any depth.
 	pub fn holds_state(&self) -> bool {
 		self.holds(|ty| matches!(ty, Type::Record(fields) if fields.iter().any(|f| f.is_state)))

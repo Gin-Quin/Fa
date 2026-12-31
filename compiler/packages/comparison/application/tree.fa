@@ -1,0 +1,39 @@
+use { parser, tokenize } = deps.parser
+use { Node, NodeId } = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+
+-- The tokens, the comments, the problems and the nodes of a file.
+export function = (path: String, source: Bytes): String => {
+	mutable text = "file {path}"
+	for token in tokenize.tokenize(source).tokens {
+		text += "\ntoken {token.kind} {token.start}..{token.end}"
+	}
+	let tree = parser.parse(source)
+	for comment in tree.comments { text += "\ncomment {comment.start}..{comment.end}" }
+	for problem in tree.diagnostics {
+		text += "\nproblem {problem.code} {problem.span.start}..{problem.span.end}"
+		text += "\n{problem.display(tree.sourceMap)}"
+		for place in problem.related {
+			text += "\nrelated {place.span.start}..{place.span.end} {place.message}"
+		}
+	}
+	text += "\nroot {tree.root}"
+	for _node, index in tree.nodes { text += nodeText(tree, deps.foundation.small(index)) }
+	text
+}
+
+function nodeText = (tree: SyntaxTree, id: NodeId): String => {
+	let span = tree.span(id)
+	mutable text = "\n{id} {span.start}..{span.end} "
+	use node = tree.node(id)
+	when node is {
+		Node.ArrowFunction as { signature, body } => {
+			text += "{tree.signature(signature)} => {body}"
+		}
+		else => text += "{node}"
+	}
+	text += "\n\tchildren {tree.children(id)}"
+	let documentation = tree.documentation(id)
+	if documentation is not none { text += "\n\tdocumentation {documentation}" }
+	text
+}

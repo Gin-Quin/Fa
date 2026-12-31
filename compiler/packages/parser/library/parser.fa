@@ -6,7 +6,7 @@ use { SyntaxTree } = root.syntaxTree
 use { TokenKind } = root.tokens
 use { Priority } = root.priority
 
-use { SourceText } = parse
+use { SourceText } = parser
 
 export namespace = {
 	-- Parses a file. The root of the tree is a `Node.Module`. Never stops: the problems found are in
@@ -43,7 +43,7 @@ export namespace = {
 
 	type SourceText = {
 		name: String
-		text: Bytes
+		source: Bytes
 	}
 
 	-- Independent module roots in one table of nodes. Each token stream ends at the end of its own
@@ -65,7 +65,7 @@ export namespace = {
 		mutable roots: Array<NodeId> = []
 		mutable start = 0
 		for file in files {
-			let end = start + file.text.length
+			let end = start + file.source.length
 			context.tree.sourceMap.addFile(deps.foundation.small(start), file.name)
 			-- A file for the platform is no Fa code: its module is empty, and its text stays.
 			context.openFile(start, if file.name.endsWith(".js") { start } else { end })
@@ -81,12 +81,12 @@ export namespace = {
 -- The texts one after the other. A separate byte for each end-of-file keeps even empty files
 -- distinct.
 function join = (files: Array<SourceText>): Bytes => {
-	let length = files.reduce((length, file) => length + file.text.length + 1, 0)
+	let length = files.reduce((length, file) => length + file.source.length + 1, 0)
 	assert length >= 0
 	mutable text = Bytes.filled(length, 10)
 	mutable position = 0
 	for file in files {
-		for byte in file.text {
+		for byte in file.source {
 			assert 0 <= position < text.length
 			text[position] = byte
 			position += 1

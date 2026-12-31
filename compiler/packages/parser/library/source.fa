@@ -87,8 +87,8 @@ export namespace = {
 		function position = (self, offset: Integer): Position => {
 			let line = countBefore(self.lineStarts, offset + 1) - 1
 			let lineStart = deps.foundation.at(self.lineStarts, line)
-			let continuations = countBefore(self.continuations, offset)
-			-countBefore(self.continuations, lineStart)
+			let before = countBefore(self.continuations, lineStart)
+			let continuations = countBefore(self.continuations, offset) - before
 			Position { line, column = offset - lineStart - continuations }
 		}
 	}

@@ -1,0 +1,15 @@
+use { tree } = root
+use { File } = std.fs
+
+-- Prints what the compiler reads in files, in the text that the tools of the other compiler print
+-- too: the two agree when the outputs are equal.
+export function = (texts: Array<String>): Integer => {
+	for path in texts {
+		let source = File.read(path) catch error => {
+			console.error("{path}: {error}")
+			return 1
+		}
+		console.log(tree(path, source))
+	}
+	0
+}

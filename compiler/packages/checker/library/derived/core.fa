@@ -1,6 +1,31 @@
--- The functions that the compiler writes in Fa from a type: how to read it from a text, and how
--- to write it.
-use { ValueType } = root.checked.core
+-- The functions that the compiler writes in Fa, one for each type that needs it. The library
+-- calls them with `@derivedRead<Value>(…)` and `@derivedWrite<Value>(…)`.
+--
+-- The text of a function depends on the shape of its type, and its generic parameters receive the
+-- types inside it. The check gives the texts that it misses to the driver, which adds them to a
+-- file of the library, and starts again: see `design/derived-code.md`.
+use { Attempt, attempted } = root.attempt
+use cells = root.cells
+use { Checker } = root.check
+use { EnumerationId, fieldNamed, ValueType } = root.checked.core
+use codes = root.codes
+use reading = root.derived.reading
+use writing = root.derived.writing
+use expressions = root.expressions
+use methods = root.functions.methods
+use generics = root.generics.core
+use { Argument } = root.generics.core
+use declarations = root.generics.declarations
+use { Hasher } = root.identity
+use { Home } = root.names
+use objects = root.objects.core
+use { Body } = root.scopes
+use syntax = root.syntax
+use { Value } = root.values
+use { append, characterOf, hexadecimal } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { Answer, libraryCall, MissingFunction, Purpose, WrittenCode, WrittenFunction } = core
 
 export namespace = {
 	-- What the function does with a value of its type.
@@ -12,6 +37,24 @@ export namespace = {
 		parts: Array<ValueType> = []
 		-- The types whose functions the text calls.
 		called: Array<ValueType> = []
+
+		-- The name of this type in the text.
+		function part = (self, valueType: ValueType): String mutates self.parts => {
+			let known = self.parts.indexOf(valueType)
+			if known is not none { return "P{known}" }
+			self.parts.push(valueType)
+			"P{self.parts.length - 1}"
+		}
+
+		-- The name of this type in a call of its function.
+		function calledPart = (self, valueType: ValueType): String mutates self => {
+			self.called.push(valueType)
+			self.part(valueType)
+		}
+
+		function line = (self, line: String) mutates self.text => {
+			self.text += "{line}\n"
+		}
 	}
 
 	-- The name of a function, and the types that its generic parameters receive.
@@ -36,4 +79,203 @@ export namespace = {
 		-- Those to add to the program: their names and texts.
 		missing: Array<MissingFunction> = []
 	}
+
+	-- The value of a call of a derived function, or nothing when the code calls something else.
+	function derivedCall = (
+		checker: Checker
+		body: Body
+		node: NodeId
+	): Attempt<Value> mutates checker.state, body => {
+		let call = syntax.derivedCall(checker.tree, node)
+		if call is none { return Attempt.Absent }
+		let { name, typeExpression, items } = call
+		let span = checker.span(node)
+		if not cells.libraryMark(checker, name, span) { return Attempt.Refused }
+		checker.state.compileTime.isUsed = true
+		let valueType = checker.writtenType(typeExpression, false) ?? return Attempt.Refused
+		attempted(when name is {
+			"@derivedDefault" => fieldDefault(checker, body, valueType, items, span)
+			"@derivedRead" => callDerived(checker, body, Purpose.read, valueType, items, span)
+			else => callDerived(checker, body, Purpose.write, valueType, items, span)
+		})
+	}
+
+	-- The call of a generic function of the file that holds those of the compiler. The driver
+	-- loads this file once the check misses it.
+	function libraryCall = (
+		checker: Checker
+		body: Body
+		name: String
+		items: Array<Argument>
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let scope = checker.state.modules.derivedScope()
+		if scope is none {
+			checker.state.derived.missing.push({ name = "", text = "" })
+			return none
+		}
+		let template = checker.state.names.template(Home.Scope { id = scope }, name) ?? return none
+		let function_ = generics.libraryInstance(checker, template, items, span) ?? return none
+		methods.userCall(checker, body, function_, none, arguments, span)
+	}
+
+	-- Why the keys of a map can't be the names of the fields of an object.
+	function checkKey = (checker: Checker, key: ValueType): String? => {
+		let keys = checker.state.types.members(key)
+		let areTexts = keys.every(
+			(item) => item is ValueType.String | ValueType.Literal | ValueType.Enumeration
+		)
+		if areTexts or keys.every((item) => item is ValueType.Integer | ValueType.BigInt) {
+			return none
+		}
+		let found = expressions.describe(checker, key)
+		"the keys of a JSON object are texts or integers, and those of this map are {found}"
+	}
+
+	function enumerationNames = (checker: Checker, id: EnumerationId): Array<String> =>
+		checker.state.types.enumerationMembers(id).map((member) => member.name)
+
+	-- The literal of a text in Fa.
+	function quoted = (text: String): String => {
+		mutable literal = "\""
+		for codePoint in text.codePoints() {
+			let character = characterOf(codePoint)
+			literal += when character is {
+				"\"" | "\\" => "\\{character}"
+				"{{" | "}}" => "{character}{character}"
+				else => if codePoint < 0x20 or codePoint is in 0x7F..0xA0 {
+					"\\u{{{hexadecimal(codePoint, 1).toLowerCase()}}}"
+				} else {
+					character
+				}
+			}
+		}
+		"{literal}\""
+	}
+
+	-- `a`, `a or b`, `a, b or c`.
+	function listed = (items: Array<String>): String => {
+		mutable first = copy items
+		let last = first.pop() ?? return ""
+		if first.length == 0 { last } else { "{first.join(", ")} or {last}" }
+	}
+}
+
+-- The value that an object receives for a field that its literal leaves out.
+function fieldDefault = (
+	checker: Checker
+	body: Body
+	valueType: ValueType
+	arguments: Array<NodeId>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let written = arguments.get(0) ?? return none
+	let name = syntax.identifier(checker.tree, written) ?? return none
+	if valueType is not ValueType.Object { return none }
+	let fields = checker.state.types.fields(valueType.id)
+	let position = fieldNamed(fields, name.text) ?? return none
+	let field = fields.get(position) ?? return none
+	let default = field.default
+	if default is none { return none }
+	objects.initialValue(checker, body, default, field.valueType, span)
+}
+
+-- The file of the library has the function once the driver added its text.
+function callDerived = (
+	checker: Checker
+	body: Body
+	purpose: Purpose
+	valueType: ValueType
+	arguments: Array<NodeId>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let isAbstract = checker.state.types.containsType(
+		[valueType]
+		(held) => declarations.abstractParameter(checker, held) is not none
+	)
+	if isAbstract { return none }
+	let written = derivedFunction(checker, purpose, valueType, valueType, span) ?? return none
+	mutable items = [Argument.Type { valueType }]
+	for part in written.types { items.push(Argument.Type { valueType = part }) }
+	libraryCall(checker, body, written.name, items, arguments, span)
+}
+
+-- The function of this type, which is `whole` or a part of it. The first call asks for its text
+-- and for those that it calls.
+function derivedFunction = (
+	checker: Checker
+	purpose: Purpose
+	valueType: ValueType
+	whole: ValueType
+	span: SourceSpan
+): WrittenFunction? mutates checker.state => {
+	let known = checker.state.derived.known.get({ purpose, valueType })
+	if known is Answer.Function { return { name = known.name, types = copy known.types } }
+	if known is Answer.Refused {
+		refuse(checker, purpose, valueType, whole, known.reason, span)
+		return none
+	}
+	mutable code: WrittenCode = {}
+	let reason = if checker.state.types.destructor(valueType) is not none {
+		"{expressions.describe(checker, valueType)} is a resource, not data"
+	} else {
+		when purpose is {
+			Purpose.read => reading.reading(checker, code, valueType)
+			Purpose.write => writing.writing(checker, code, valueType)
+		}
+	}
+	if reason is not none {
+		refuse(checker, purpose, valueType, whole, reason, span)
+		checker.state.derived.known[{ purpose, valueType }] = Answer.Refused { reason }
+		return none
+	}
+	let { name, text } = functionText(code, purpose)
+	let written = WrittenFunction { name, types = code.parts }
+	checker.state.derived.known[{ purpose, valueType }] = Answer.Function(copy written)
+	let scope = checker.state.modules.derivedScope()
+	if scope is none or checker.state.names.template(Home.Scope { id = scope }, name) is none {
+		checker.state.derived.missing.push({ name, text })
+	}
+	for called in code.called { derivedFunction(checker, purpose, called, whole, span) }
+	written
+}
+
+-- The function and its name, which the text gives.
+function functionText = (code: WrittenCode, purpose: Purpose): MissingFunction => {
+	let parts = code.parts.map((_part, position) => ", P{position}").join("")
+	let signature = when purpose is {
+		Purpose.read => "<Value{parts}>(reader: Reader): Value throws JsonProblem mutates reader"
+		Purpose.write => "<Value{parts}>(writer: Writer, value: Value) mutates writer"
+	}
+	mutable hasher: Hasher = {}
+	hasher.text(signature)
+	hasher.text(code.text)
+	let name = "derived{hexadecimal(hasher.finish(), 1).toLowerCase()}"
+	{ name, text = "\nfunction {name} = {signature} => {{\n{code.text}}}\n" }
+}
+
+function refuse = (
+	checker: Checker
+	purpose: Purpose
+	valueType: ValueType
+	whole: ValueType
+	reason: String
+	span: SourceSpan
+) mutates checker.state => {
+	-- The call of the program reported it for the whole type.
+	if checker.state.modules.derivedScope() == checker.state.modules.current { return }
+	let what = when purpose is {
+		Purpose.read => "read"
+		Purpose.write => "written"
+	}
+	let place = if valueType == whole { "" } else {
+		", inside {expressions.describe(checker, whole)}"
+	}
+	-- The program chose the type, in a call of the library.
+	checker.error(
+		codes.notJson
+		"This type can't be {what} as JSON: {reason}{place}"
+		generics.askedAt(checker, span)
+	)
 }

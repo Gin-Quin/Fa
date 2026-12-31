@@ -243,9 +243,10 @@ function declareEffect = (
 		)
 		return false
 	}
+	-- C changes the value behind a pointer.
 	if not isReference
 		and place is Root.Parameter | Root.Requirement
-		and not checker.state.types.hasPlaces(valueType) -- C changes the value behind the pointer.
+		and not checker.state.types.hasPlaces(valueType)
 		and valueType is not ValueType.Pointer {
 		checker.error(
 			codes.flatParameter

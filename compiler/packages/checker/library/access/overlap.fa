@@ -241,7 +241,7 @@ export namespace = {
 			}
 		}
 		for effect in access.changes {
-			let position = changedPosition(access, effect.root, values.length)
+			let position = changedPosition(access, effect.root, values.length) ?? continue
 			use value = values.get(position)
 			if value is none {
 				continue
@@ -378,12 +378,16 @@ function lendsApart = (
 	separate
 }
 
--- The position of the argument whose place an effect changes, or -1.
-function changedPosition = (access: Access, place: Root, count: Integer): Integer => when place is {
+-- The position of the argument whose place an effect changes.
+function changedPosition = (
+	access: Access
+	place: Root
+	count: Integer
+): Integer? => when place is {
 	Root.Parameter as { position } => position
-	Root.Module | Root.Events => -1
+	Root.Module | Root.Events => none
 	Root.Requirement as { valueType } => {
-		let position = access.requirements.indexOf(valueType) ?? return -1
+		let position = access.requirements.indexOf(valueType) ?? return none
 		count - access.requirements.length + position
 	}
 }

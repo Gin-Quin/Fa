@@ -340,8 +340,9 @@ export namespace = {
 		let empty = copy checker.state.globals.emptyPatterns
 		for node in empty.keys().toArray().sort() {
 			let scope = empty.get(node) ?? continue
-			modules.inScope(checker, scope, (checker) => {
+			modules.inScope(checker, scope, (checker): Boolean => {
 				readInitializers(checker, node, [])
+				true
 			})
 		}
 		let names = copy checker.state.globals.names

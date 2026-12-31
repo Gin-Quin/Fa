@@ -1,0 +1,243 @@
+-- The functions whose signature has no word for all that they change: a private value of another
+-- file, or what the event handlers of a component change. A caller needs their body, and must know
+-- it before any body is checked. The names in the syntax give more functions than needed, which
+-- costs a check in another order. A body that finds such a change without being among them is
+-- refused.
+use { small } = deps.foundation
+use { Name, Node, NodeId } = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+use { Checker } = root.check
+use syntax = root.syntax
+use { View } = root.syntax
+
+export namespace = {
+	-- Whether the function of this declaration can change what its signature can't name.
+	function changesUnwritten = (
+		checker: Checker
+		name: Name
+	): Boolean mutates checker.state.changingUnwritten => {
+		let known = checker.state.changingUnwritten
+		if known is not none {
+			return known.includes(name)
+		}
+		let found = functionsThatChange(checker.tree)
+		let isChanging = found.includes(name)
+		checker.state.changingUnwritten = found
+		isChanging
+	}
+}
+
+-- What the files declare that a signature can't name.
+type Unwritten = {
+	-- The values that only their file can name.
+	private: Set<String> = []
+	components: Set<String> = []
+
+	-- What runs event handlers: `@render` and its like, and the properties that hold a function.
+	handlers: Set<String> = []
+
+	-- The names of the types and of the module values that hold a function. A renderer keeps there
+	-- the handlers that it receives.
+	functions: Set<String> = []
+
+	-- The names of the types and of the module values that hold a task. Its end can be that of a
+	-- display, which runs the cleanup functions of the components.
+	tasks: Set<String> = []
+
+	function read = (tree: SyntaxTree): Self => {
+		mutable found = Self { functions = namesOf(tree, syntax.holdsFunctionType) }
+		for renderer in syntax.renderers {
+			found.handlers.add(renderer)
+		}
+		for position in 0..tree.nodes.length {
+			for id in syntax.module(tree, small(position)) {
+				found.readStatement(tree, id)
+			}
+		}
+		if found.components.size > 0 {
+			found.tasks = namesOf(tree, holdsTask)
+			found.tasks.add("Task")
+		}
+		found
+	}
+
+	function readStatement = (self, tree: SyntaxTree, id: NodeId) mutates self => {
+		use node = tree.node(id)
+		when node is {
+			Node.Mutable as { name } => {
+				self.private.add(name.text)
+			}
+			Node.State as { name } => {
+				self.private.add(name.text)
+			}
+			Node.Component as { name } => {
+				let given = name ?? syntax.exportName(tree, id)
+				if given is not none {
+					self.components.add(given.text)
+				}
+			}
+			else => {}
+		}
+		for statement in syntax.componentStatements(tree, id) ?? [] {
+			let view = syntax.view(tree, statement)
+			if view is View.Property and self.isFunctionType(tree, view.typeExpression) {
+				self.handlers.add(view.name.text)
+			}
+		}
+	}
+
+	-- Whether a function is a part of this type, or of this parameter.
+	function isFunctionType = (self, tree: SyntaxTree, id: NodeId): Boolean =>
+		syntax.holdsFunctionType(tree, id)
+			or syntax.everyName(tree, id).some((name) => self.functions.includes(name.text))
+
+	-- Whether the function creates an instance, calls a handler that it received, or can end a task.
+	function runsHandlers = (
+		self
+		tree: SyntaxTree
+		declaration: NodeId
+		names: Array<Name>
+	): Boolean => {
+		let isRun = names.some(
+			(name) =>
+				self.handlers.includes(name.text)
+					or self.functions.includes(name.text)
+					or self.tasks.includes(name.text)
+		)
+		isRun
+			or self.tasks.size > 0 and syntax.startsTask(tree, declaration)
+			or self.receivesHandlers(tree, declaration)
+	}
+
+	-- Whether the function receives a function and gives elements of a component.
+	function receivesHandlers = (self, tree: SyntaxTree, declaration: NodeId): Boolean => {
+		let signature = syntax.specializedSignature(tree, declaration) ?? return false
+		let result = signature.resultType ?? return false
+		syntax.everyName(tree, result).some((name) => self.components.includes(name.text))
+			and signature.parameters.some((parameter) => self.isFunctionType(tree, parameter))
+	}
+}
+
+-- The functions that make such a change, or that name one of them through any number of others.
+-- A file can write the changes of its own private values, unlike those that call its functions.
+function functionsThatChange = (tree: SyntaxTree): Set<Name> => {
+	let unwritten = Unwritten.read(tree)
+	mutable found: Set<Name> = []
+	if unwritten.private.size == 0 and unwritten.components.size == 0 {
+		return found
+	}
+	mutable changing: Array<String> = []
+	mutable users: Map<String, Array<Name>> = []
+	for position in 0..tree.nodes.length {
+		let id: NodeId = small(position)
+		for bound in syntax.aliases(tree, id) {
+			for source in bound.source {
+				users.getOrInsert(source.text, []).push(bound.name)
+			}
+		}
+		let name = functionName(tree, id) ?? continue
+		let names = syntax.everyName(tree, id)
+		if unwritten.runsHandlers(tree, id, names) {
+			found.add(name)
+			changing.push(name.text)
+		} else if names.some((used) => unwritten.private.includes(used.text))
+			and canChange(tree, id) {
+			changing.push(name.text)
+		}
+		for used in names {
+			users.getOrInsert(used.text, []).push(name)
+		}
+	}
+	loop {
+		let name = changing.pop() ?? break
+		for user in users.get(name) ?? [] {
+			if not found.includes(user) {
+				found.add(user)
+				changing.push(user.text)
+			}
+		}
+	}
+	found
+}
+
+function functionName = (tree: SyntaxTree, id: NodeId): Name? => {
+	use node = tree.node(id)
+	when node is {
+		Node.Function as { name } => name
+		Node.ExportFunction => syntax.exportName(tree, id)
+		else => none
+	}
+}
+
+function holdsTask = (tree: SyntaxTree, id: NodeId): Boolean =>
+	syntax.startsTask(tree, id) or syntax.everyName(tree, id).some((name) => name.text == "Task")
+
+-- A name, and all the names that it is made of.
+type Composed = { name: String, parts: Array<Name> }
+
+-- The names of the types and of the module values that hold something, through any number of others.
+function namesOf = (
+	tree: SyntaxTree
+	holds: (tree: SyntaxTree, id: NodeId) => Boolean
+): Set<String> => {
+	mutable found: Set<String> = []
+	mutable unknown: Array<Composed> = []
+	for position in 0..tree.nodes.length {
+		let id: NodeId = small(position)
+		let declared = heldValue(tree, id)
+		if declared is not none {
+			if holds(tree, declared.value) {
+				found.add(declared.name)
+			}
+			let parts = syntax.everyName(tree, declared.value)
+			unknown.push({ name = declared.name, parts })
+		}
+		for bound in syntax.aliases(tree, id) {
+			unknown.push({ name = bound.name.text, parts = copy bound.source })
+		}
+	}
+	loop {
+		let known = found.size
+		mutable others: Array<Composed> = []
+		for composed in unknown {
+			if composed.parts.some((part) => found.includes(part.text)) {
+				found.add(composed.name)
+			} else {
+				others.push(copy composed)
+			}
+		}
+		unknown = others
+		if found.size == known {
+			break
+		}
+	}
+	found
+}
+
+type HeldValue = { name: String, value: NodeId }
+
+-- What a declaration of a type or of a module value gives to its name.
+function heldValue = (tree: SyntaxTree, id: NodeId): HeldValue? => {
+	use node = tree.node(id)
+	when node is {
+		Node.Type as { expression } => {
+			let name = syntax.blockDeclaration(tree, id) ?? return none
+			HeldValue { name = name.text, value = expression }
+		}
+		Node.ExportType as { expression } => {
+			let name = syntax.exportName(tree, id) ?? return none
+			HeldValue { name = name.text, value = expression }
+		}
+		Node.Mutable as { name } => HeldValue { name = name.text, value = id }
+		Node.State as { name } => HeldValue { name = name.text, value = id }
+		else => none
+	}
+}
+
+-- Whether the signature says that the function changes something, or leaves it to the body.
+function canChange = (tree: SyntaxTree, declaration: NodeId): Boolean => {
+	let signature = syntax.specializedSignature(tree, declaration) ?? return false
+	signature.mutations.length > 0
+		or signature.invalidations.length > 0
+		or syntax.view(tree, signature.body) is not View.Block
+}

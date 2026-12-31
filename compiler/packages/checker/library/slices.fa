@@ -340,7 +340,8 @@ function orderedSlice = (
 		return result
 	}
 	let block = result.intoBlock(checker.state.code)
-	checker.state.code.block(block.block).statements = copy saved.prefix
+	use written = checker.state.code.block(block.block)
+	written.statements = copy saved.prefix
 	branches.intoValue(checker, block, span)
 }
 

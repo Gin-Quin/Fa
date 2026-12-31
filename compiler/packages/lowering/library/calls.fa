@@ -78,7 +78,7 @@ export namespace = {
 		Call { callee = Callee.Indirect { local = place.local }, arguments = given, blocks }
 	}
 
-	-- The operands that a function without captures receives.
+	-- The operands that a function receives after its captures.
 	function functionArguments = (
 		program: checked.Program
 		builder: Builder
@@ -86,8 +86,8 @@ export namespace = {
 		arguments: Array<ExpressionId>
 	): Array<Operand> mutates builder => {
 		use called = at(program.functions, functionId)
-		let expected = called
-			.inputs()
+		let expected = called.body
+			.parameters(called.parameterCount)
 			.map((input) => {
 				use local = called.body.local(input)
 				Expected {

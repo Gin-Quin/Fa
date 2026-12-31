@@ -79,7 +79,7 @@ test "a configuration exports a value after its initialization" {
 
 test "the check of a library does not call its export" {
 	let program = programOf(module("export function = (name: String) => \"Hello {{name}}\""))
-	let block = program.code.block(program.entry.block)
+	let block = copy program.code.block(program.entry.block)
 	assert block.statements.length == 0 and block.result is none
 }
 

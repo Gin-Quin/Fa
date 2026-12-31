@@ -325,7 +325,7 @@ function namedPlace = (
 			none
 		}
 	}
-	let global = root.modules.core.globalNamed(checker, start, name) ?? return none
+	let global = startup.globalNamed(checker, start, name) ?? return none
 	if changing and not checker.state.modules.canWrite(global) {
 		return none
 	}

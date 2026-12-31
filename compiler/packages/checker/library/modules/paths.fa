@@ -1,0 +1,714 @@
+-- A path crosses the namespaces of folders and explicit ones until the first declaration with a
+-- type. Any remaining steps are ordinary access to fields or methods.
+use { at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { Attempt } = root.attempt
+use { Checker, preludeLevel } = root.check
+use { FunctionId, Target } = root.checked.core
+use codes = root.codes
+use compileTime = root.compileTime.core
+use { Role } = root.entry
+use functions = root.functions.core
+use instances = root.functions.instances
+use generics = root.generics.core
+use constants = root.generics.constants
+use genericMethods = root.generics.methods
+use identity = root.identity
+use modules = root.modules.core
+use { BlockKey, SeenLocal, Symbol, WaitingAlias } = root.modules.core
+use { Home } = root.names
+use objects = root.objects.core
+use { Body } = root.scopes
+use syntax = root.syntax
+use { Alias, BindingPattern, View } = root.syntax
+use signatures = root.typeFunctions.signatures
+use {
+	isAlias
+	nestedPath
+	Qualified
+	Reference
+	referencedDeclaration
+	referencedPath
+	unknownAliasSource
+} = paths
+
+export namespace = {
+	-- The declaration that a path starts with.
+	type Reference = Union {
+		Value = { name: Name }
+		Function = { id: FunctionId }
+		Type = { id: Integer }
+		-- The function `std.time.sleep`.
+		Sleep
+	}
+
+	type Qualified = {
+		reference: Reference
+
+		-- How many names of the path it takes.
+		length: Integer
+	}
+
+	function suggestTypePath = (checker: Checker, node: NodeId): Boolean mutates checker.state => {
+		let name = unboundRoot(checker, none, node) ?? return false
+		checker.suggestModule(name.text, name.span())
+	}
+
+	function unknownAliasSource = (
+		checker: Checker
+		body: Body?
+		node: NodeId
+	): Boolean mutates checker.state => {
+		let name = unboundRoot(checker, body, node) ?? return false
+		if not checker.suggestModule(name.text, name.span()) {
+			checker.error(codes.undeclared, "`{name.text}` is not declared", name.span())
+		}
+		true
+	}
+
+	-- The declaration that these names lead to. It is absent for an ordinary access to a local.
+	function qualified = (
+		checker: Checker
+		body: Body?
+		operands: Array<NodeId>
+	): Attempt<Qualified> mutates checker.state => {
+		let first = operands.get(0) ?? return Attempt.Absent
+		let applied = genericMethods.appliedOwner(checker, body, first)
+		if applied is not none { return typeOn(checker, applied, operands, 1, false) }
+		let text = syntax.identifier(checker.tree, first)?.text ?? return Attempt.Absent
+		if body?.lookup(text) is not none { return Attempt.Absent }
+		if checker.state.modules.refused(text) { return Attempt.Refused }
+		if not checker.state.modules.namesNamespace(text) {
+			let owner = objects.declaredType(checker, text) ?? return Attempt.Absent
+			let nested = nestedPath(checker, owner, operands, 1, text == "Self")
+			if nested.length == 1 { return Attempt.Absent }
+			return typeOn(checker, nested.id, operands, nested.length, false)
+		}
+		when walk(checker, body, operands) is {
+			Walk.Ordinary => Attempt.Absent
+			Walk.Missing as { name } => {
+				missingMember(checker, name)
+				Attempt.Refused
+			}
+			Walk.Found as { symbol, length } => designated(checker, operands, symbol, length)
+		}
+	}
+
+	-- Consumes the nested types after the name of a module or of a type. A remaining suffix can be a
+	-- member of an enumeration, a function, or an ordinary field.
+	function nestedPath = (
+		checker: Checker
+		first: Integer
+		operands: Array<NodeId>
+		start: Integer
+		isLexical: Boolean
+	): { id: Integer, length: Integer } => {
+		mutable id = first
+		mutable length = start
+		mutable seesAround = isLexical
+		loop {
+			let operand = operands.get(length) ?? break
+			let text = syntax.identifier(checker.tree, operand)?.text ?? break
+			let nested = objects.nestedType(checker, id, text)
+			let around = if nested is none and seesAround { typeAround(checker, text) } else {
+				none
+			}
+			id = nested ?? around ?? break
+			length += 1
+			seesAround = false
+		}
+		{ id, length }
+	}
+
+	-- The declaration that a path starts with, and how many names it takes.
+	function staticPath = (
+		checker: Checker
+		body: Body?
+		operands: Array<NodeId>
+	): { name: Name, length: Integer }? => {
+		let path = walk(checker, body, operands)
+		if path is not Walk.Found { return none }
+		let symbol = path.symbol
+		if symbol is Symbol.Declaration { { name = symbol.name, length = path.length } } else {
+			none
+		}
+	}
+
+	function referencedDeclaration = (checker: Checker, body: Body?, node: NodeId): Name? => {
+		let path = referencedPath(checker, body, pathOperands(checker, node) ?? return none)
+		if path is Attempt.Found { path.value } else { none }
+	}
+
+	-- A declaration names a candidate directly. A longer path can name a nested type. A folder or an
+	-- invalid path cannot name either.
+	function referencedPath = (
+		checker: Checker
+		body: Body?
+		operands: Array<NodeId>
+	): Attempt<Name> => {
+		let path = walk(checker, body, operands)
+		if path is Walk.Missing { return Attempt.Refused }
+		if path is not Walk.Found { return Attempt.Absent }
+		when path.symbol is {
+			Symbol.Folder | Symbol.Standard | Symbol.Time | Symbol.Sleep | Symbol.Missing =>
+				Attempt.Refused
+			Symbol.Declaration as { name } => {
+				if path.length == operands.length { Attempt.Found { value = name } } else {
+					Attempt.Absent
+				}
+			}
+			else => Attempt.Absent
+		}
+	}
+
+	function referencedFunction = (checker: Checker, body: Body, node: NodeId): FunctionId? => {
+		let name = referencedDeclaration(checker, body, node) ?? return none
+		let reference = referenceTo(checker, name)
+		if reference is Reference.Function { reference.id } else { none }
+	}
+
+	function isAlias = (checker: Checker, node: NodeId): Boolean =>
+		checker.state.modules.resolvedAliases.includes(node)
+
+	-- Declares the aliases only after the exports of the files and the tables of the namespaces
+	-- exist. The right-hand side can refer to an outer name with the same spelling.
+	function resolveAliases = (checker: Checker) mutates checker.state => {
+		let waiting = copy checker.state.modules.aliases
+		checker.state.modules.aliases.clear()
+		aliasesIn(checker, waiting, none)
+	}
+
+	-- Types, predicates and aliases in a block have lexical scope and do not allocate locals.
+	function withDeclarations = <Result>(
+		checker: Checker
+		body: Body
+		statements: Array<NodeId>
+		check: (checker: Checker, body: Body) => Result mutates checker.state, body
+	): Result mutates checker.state, body => {
+		let first = statements.find((node) => declares(checker, node))
+		if first is none { return check(checker, body) }
+		let around = checker.state.modules.current
+		enterDeclarations(checker, body, statements, first)
+		body.hideOuter(checker.state.modules.namesOf(checker.state.modules.current))
+		let result = check(checker, body)
+		reportHidden(checker, body, statements)
+		checker.state.modules.current = around
+		result
+	}
+}
+
+-- A forward alias can hide a name of the prelude. Exhaust local declarations and explicit paths
+-- before using the prelude or reporting missing declarations.
+type AliasPass = Enum { declarations, prelude, report }
+
+-- Where a path leads.
+type Walk = Union {
+	Ordinary
+	-- A namespace of the path does not have this member.
+	Missing = { name: Name }
+	Found = { symbol: Symbol, length: Integer }
+}
+
+type AliasBinding = {
+	name: Name
+	symbol: Symbol
+}
+
+function referenceTo = (checker: Checker, name: Name): Reference => {
+	let home = Home.Scope { id = checker.state.modules.scopeOf(name) }
+	let position = checker.state.names.functionAt(home, name.text)
+	if position is not none and at(checker.state.functions, position).declaration == name {
+		return Reference.Function { id = deps.foundation.small(position) }
+	}
+	let declared = checker.state.names.declaredType(home, name.text)
+	if declared is not none and at(checker.state.declaredTypes, declared).name == name {
+		return Reference.Type { id = declared }
+	}
+	Reference.Value { name }
+}
+
+function walk = (
+	checker: Checker
+	body: Body?
+	operands: Array<NodeId>
+	alias: NodeId? = none
+): Walk => {
+	let first = operands.get(0) ?? return Walk.Ordinary
+	let text = syntax.identifier(checker.tree, first)?.text ?? return Walk.Ordinary
+	if body?.lookup(text) is not none { return Walk.Ordinary }
+	mutable symbol = checker.state.modules.pathRoot(text, alias) ?? return Walk.Ordinary
+	if symbol is Symbol.Local { return Walk.Ordinary }
+	for operand, length in operands {
+		if length == 0 { continue }
+		if not checker.state.modules.isNamespace(symbol) { return Walk.Found { symbol, length } }
+		let name = syntax.identifier(checker.tree, operand) ?? return Walk.Ordinary
+		symbol = checker.state.modules.member(symbol, name.text) ?? return Walk.Missing { name }
+	}
+	Walk.Found { symbol, length = operands.length }
+}
+
+-- The names of a path, for an access or a name alone.
+function pathOperands = (checker: Checker, node: NodeId): Array<NodeId>? => when syntax.view(
+	checker.tree
+	node
+) is {
+	View.Access as { items } => items
+	View.Name => [syntax.ungrouped(checker.tree, node)]
+	else => none
+}
+
+function missingMember = (checker: Checker, name: Name) mutates checker.state => {
+	if name.text.startsWith("#") {
+		let message = "The member `{name.text}` is private to its namespace"
+		checker.error(codes.privateNamespaceMember, message, name.span())
+	} else {
+		let message = "This namespace has no member named `{name.text}`"
+		checker.error(codes.undeclared, message, name.span())
+	}
+}
+
+-- A missing first component can suggest a path, but must never cause a module to be loaded. A
+-- preceding local may still supply the alias of a block.
+function unboundRoot = (checker: Checker, body: Body?, node: NodeId): Name? => {
+	let first = pathOperands(checker, node)?.get(0) ?? return none
+	let name = syntax.identifier(checker.tree, first) ?? return none
+	let isBound = body?.lookup(name.text) is not none
+		or checker.state.modules.hasBinding(name.text)
+		or preludeLevel(name.text) is not none
+		or generics.boundType(checker, name.text) is not none
+	if isBound { none } else { name }
+}
+
+function unavailable = (
+	checker: Checker
+	file: Integer
+	span: SourceSpan
+) mutates checker.state => {
+	let path = at(checker.state.modules.codebase.files, file).module
+	let module = path.split("/").join(".")
+	let message = if checker.target == Target.web {
+		"A page has no `std.{module}`: use another target"
+	} else {
+		"A JavaScript program has no `std.{module}`: use the native target"
+	}
+	checker.error(codes.missingOnTarget, message, span)
+}
+
+function refusePath = (
+	checker: Checker
+	file: Integer
+	operands: Array<NodeId>
+	length: Integer
+) mutates checker.state => {
+	let start = checker.span(at(operands, 0)).start
+	let end = checker.span(at(operands, length - 1)).end
+	unavailable(checker, file, { start, end })
+}
+
+function typeOn = (
+	checker: Checker
+	owner: Integer
+	operands: Array<NodeId>
+	start: Integer
+	isLexical: Boolean
+): Attempt<Qualified> => {
+	let { id, length } = nestedPath(checker, owner, operands, start, isLexical)
+	Attempt.Found { value = Qualified { reference = Reference.Type { id }, length } }
+}
+
+-- What the end of a path stands for, once its namespaces are crossed.
+function designated = (
+	checker: Checker
+	operands: Array<NodeId>
+	symbol: Symbol
+	length: Integer
+): Attempt<Qualified> mutates checker.state => {
+	when symbol is {
+		Symbol.Missing as { file } => {
+			refusePath(checker, file, operands, length)
+			return Attempt.Refused
+		}
+		Symbol.Refused => return Attempt.Refused
+		Symbol.Sleep => {
+			return Attempt.Found { value = Qualified { reference = Reference.Sleep, length } }
+		}
+		Symbol.Declaration as { name } => {
+			if not checker.state.modules.isNamespace(symbol) {
+				let reference = referenceTo(checker, name)
+				if reference is Reference.Type {
+					return typeOn(checker, reference.id, operands, length, false)
+				}
+				return Attempt.Found { value = Qualified { reference, length } }
+			}
+		}
+		else => {}
+	}
+	let message = "A namespace has no value. Select one of its members"
+	checker.error(codes.typeValueContext, message, checker.span(at(operands, length - 1)))
+	Attempt.Refused
+}
+
+-- A type declared in another one, seen from the code of a type.
+function typeAround = (checker: Checker, text: String): Integer? => {
+	let id = objects.declaredType(checker, text) ?? return none
+	if at(checker.state.declaredTypes, id).parent is none { none } else { id }
+}
+
+function aliasesIn = (
+	checker: Checker
+	waiting: Array<WaitingAlias>
+	body: Body?
+) mutates checker.state => {
+	for { scope, node } in waiting {
+		for name in namesOfAlias(checker, node) {
+			at(checker.state.modules.scopes, scope).aliasNames[name.text] = node
+		}
+	}
+	mutable left = copy waiting
+	for pass in [AliasPass.declarations, AliasPass.prelude] {
+		while left.length > 0 {
+			let before = left.length
+			left = unbound(checker, left, body, pass)
+			if left.length == before { break }
+		}
+	}
+	-- Once the aliases of namespaces have settled, a suffix below a value designates storage.
+	-- Register it before reporting missing members so another alias can select it, even in a
+	-- different file.
+	if body is none {
+		left = withoutStorage(checker, left)
+		-- An `@if` or an `@for` that waits can still declare what these name.
+		if checker.state.modules.pending.length > 0 {
+			checker.state.modules.aliases = left
+			return
+		}
+	}
+	for { scope, node } in left {
+		checker.state.modules.current = scope
+		if not bindAlias(checker, node, body, AliasPass.report) and body is none {
+			registerAlias(checker, scope, node)
+		}
+	}
+}
+
+-- The aliases that this pass does not bind.
+function unbound = (
+	checker: Checker
+	waiting: Array<WaitingAlias>
+	body: Body?
+	pass: AliasPass
+): Array<WaitingAlias> mutates checker.state => {
+	mutable left: Array<WaitingAlias> = []
+	for alias in waiting {
+		checker.state.modules.current = alias.scope
+		if not bindAlias(checker, alias.node, body, pass) { left.push(alias) }
+	}
+	left
+}
+
+-- Registers the aliases that name a place in a value of a module, and gives the others.
+function withoutStorage = (
+	checker: Checker
+	waiting: Array<WaitingAlias>
+): Array<WaitingAlias> mutates checker.state => {
+	mutable left: Array<WaitingAlias> = []
+	for alias in waiting {
+		checker.state.modules.current = alias.scope
+		if namesStorage(checker, alias.node) {
+			registerAlias(checker, alias.scope, alias.node)
+		} else {
+			left.push(alias)
+		}
+	}
+	left
+}
+
+-- Whether an alias gives a name to a value or to a part of one, and not to a declaration.
+function namesStorage = (checker: Checker, node: NodeId): Boolean => {
+	let source = syntax.alias(checker.tree, node)?.source ?? return false
+	let operands = pathOperands(checker, source) ?? return true
+	let path = walk(checker, none, operands, node)
+	if path is not Walk.Found { return false }
+	let symbol = path.symbol
+	symbol is Symbol.Declaration
+		and not checker.state.modules.isNamespace(symbol)
+		and referenceTo(checker, symbol.name) is Reference.Value
+}
+
+function registerAlias = (checker: Checker, scope: Integer, node: NodeId) mutates checker.state => {
+	let isRequired = at(checker.state.modules.scopes, scope).parent is not none
+		or checker.state.modules.role() != Role.standalone
+	modules.registerReference(checker, node, namesOfAlias(checker, node), isRequired)
+}
+
+-- Gives its meaning to an alias. Gives `false` when this pass can't.
+function bindAlias = (
+	checker: Checker
+	node: NodeId
+	body: Body?
+	pass: AliasPass
+): Boolean mutates checker.state => {
+	let alias = syntax.alias(checker.tree, node) ?? return false
+	let operands = pathOperands(checker, alias.source) ?? return false
+	let isReport = pass == AliasPass.report
+	let path = walk(checker, body, operands, node)
+	mutable isRefused = false
+	when path is {
+		Walk.Ordinary => {
+			-- The locals of a block are available only when we reach the statement.
+			if not isReport or body is not none or startsWithAlias(checker, operands) {
+				return false
+			}
+			if not unknownAliasSource(checker, none, alias.source) { return false }
+			isRefused = true
+		}
+		Walk.Missing as { name } => {
+			if not isReport { return false }
+			missingMember(checker, name)
+			isRefused = true
+		}
+		Walk.Found as { symbol, length } => {
+			if pass == AliasPass.declarations and isOfLibrary(symbol) { return false }
+			if symbol is Symbol.Missing {
+				refusePath(checker, symbol.file, operands, length)
+				isRefused = true
+			} else if symbol is Symbol.Refused {
+				isRefused = true
+			} else if length != operands.length or isOwnValue(checker, symbol) {
+				return false
+			} else if not nameSymbol(checker, alias, symbol, isReport) {
+				return false
+			}
+		}
+	}
+	if isRefused { refuseAlias(checker, alias) }
+	checker.state.modules.resolvedAliases.add(node)
+	true
+}
+
+-- What a name can also stand for once every declaration is known.
+function isOfLibrary = (symbol: Symbol): Boolean =>
+	symbol is Symbol.Standard | Symbol.Time | Symbol.Sleep | Symbol.Missing
+
+function startsWithAlias = (checker: Checker, operands: Array<NodeId>): Boolean => {
+	let name = syntax.identifier(checker.tree, at(operands, 0)) ?? return false
+	use scope = at(checker.state.modules.scopes, checker.state.modules.current)
+	scope.aliasNames.includes(name.text)
+}
+
+-- Whether this is a value of the file that no other one can name. Its alias is a reference.
+function isOwnValue = (checker: Checker, symbol: Symbol): Boolean => {
+	if symbol is not Symbol.Declaration { return false }
+	let name = symbol.name
+	not checker.state.modules.isNamespace(symbol)
+		and not generics.genericDeclaration(checker, name)
+		and referenceTo(checker, name) is Reference.Value
+		and not checker.state.modules.isMember(name)
+		and checker.tree.sourceMap.fileIndex(name.start) == checker.state.modules.file()
+		and checker.state.modules.exported() != name
+}
+
+function nameSymbol = (
+	checker: Checker
+	alias: Alias
+	symbol: Symbol
+	isReport: Boolean
+): Boolean mutates checker.state => {
+	when alias is {
+		Alias.Name as { name } => {
+			bindSymbol(checker, name, symbol)
+			true
+		}
+		Alias.Pattern as { pattern } => {
+			if not checker.state.modules.isNamespace(symbol) { return false }
+			mutable bindings: Array<AliasBinding> = []
+			if not aliasMembers(checker, pattern, symbol, isReport, bindings) { return false }
+			for binding in bindings { bindSymbol(checker, binding.name, binding.symbol) }
+			true
+		}
+	}
+}
+
+function namesOfAlias = (checker: Checker, node: NodeId): Array<Name> => {
+	let alias = syntax.alias(checker.tree, node) ?? return []
+	aliasNames(checker, alias)
+}
+
+function aliasNames = (checker: Checker, alias: Alias): Array<Name> => when alias is {
+	Alias.Name as { name } => [name]
+	Alias.Pattern as { pattern } => syntax.bindingNames(checker.tree, pattern)
+}
+
+-- Uses of a refused alias should not give further errors about missing names.
+function refuseAlias = (checker: Checker, alias: Alias) mutates checker.state => {
+	for name in aliasNames(checker, alias) { bindSymbol(checker, name, Symbol.Refused) }
+}
+
+function bindSymbol = (checker: Checker, name: Name, symbol: Symbol) mutates checker.state => {
+	-- The alias has its own visibility. The symbol it names keeps the declaration scope used to
+	-- check its definition.
+	let owner = checker.state.modules.current
+	if not checker.state.modules.isBlock(owner) {
+		checker.state.modules.owners[name.start] = owner
+	}
+	checker.validName(name)
+	checker.checkBinding(name)
+	use names = at(checker.state.modules.scopes, owner).names
+	let isTwice = names.includes(name.text)
+	names[name.text] = symbol
+	if isTwice {
+		let message = "`{name.text}` is already declared in this scope"
+		checker.error(codes.declaredTwice, message, name.span())
+	}
+}
+
+-- Resolves a whole pattern before binding any name. A later alias can supply a missing member,
+-- including one in a nested pattern.
+function aliasMembers = (
+	checker: Checker
+	pattern: NodeId
+	symbol: Symbol
+	isReport: Boolean
+	bindings: Array<AliasBinding>
+): Boolean mutates checker.state, bindings => {
+	let written = syntax.bindingPattern(checker.tree, pattern)
+	let span = checker.span(pattern)
+	if written is not BindingPattern.Object or written.rest is not none {
+		if isReport { checker.error(codes.typeMismatch, "Select namespace members by name", span) }
+		return isReport
+	}
+	for field in written.fields {
+		let found = checker.state.modules.member(symbol, field.name.text)
+		if not isReport {
+			if found is none or found is Symbol.Missing | Symbol.Refused { return false }
+			if field.default is not none { return false }
+		}
+		if found is none { missingMember(checker, field.name) }
+		let member = found ?? Symbol.Refused
+		if member is Symbol.Missing { unavailable(checker, member.file, field.name.span()) }
+		if member is Symbol.Missing | Symbol.Refused {
+			let names = if field.nested is none {
+				[field.alias ?? field.name]
+			} else {
+				syntax.bindingNames(checker.tree, field.nested)
+			}
+			for name in names { bindSymbol(checker, name, Symbol.Refused) }
+		} else if field.default is not none {
+			let place = checker.span(field.default)
+			checker.error(codes.typeMismatch, "An alias needs no default", place)
+		} else if field.nested is none {
+			bindings.push({ name = field.alias ?? field.name, symbol = member })
+		} else if checker.enter(1, span) {
+			let isWhole = aliasMembers(checker, field.nested, member, isReport, bindings)
+			checker.leave(1)
+			if not isWhole { return false }
+		}
+	}
+	true
+}
+
+-- Whether a statement of a block declares a name for the checker only.
+function declares = (checker: Checker, node: NodeId): Boolean =>
+	syntax.alias(checker.tree, node) is not none
+		or syntax.blockDeclaration(checker.tree, node) is not none
+
+-- Enters the scope of the declarations of a block, `first` being the first one. The scope is new
+-- for each specialization of the code.
+function enterDeclarations = (
+	checker: Checker
+	body: Body
+	statements: Array<NodeId>
+	first: NodeId
+) mutates checker.state, body => {
+	let declarations = statements.filter(
+		(node) => syntax.blockDeclaration(checker.tree, node) is not none
+	)
+	mutable locals: Array<SeenLocal> = []
+	mutable types: Array<UInt64> = []
+	for node in declarations {
+		for read in signatures.readReflected(checker, body, node) { types.push(read) }
+		for local in signatures.localsAround(checker, body, node) { locals.push(local) }
+	}
+	let context = constants.contextIdentity(checker)
+	let turn = identity.pair(context, identity.ofList(types))
+	let key = BlockKey { caller = checker.state.caller, node = first, turn }
+	let known = checker.state.modules.blocks.get(key)
+	if known is not none {
+		checker.state.modules.current = known
+		return
+	}
+	let start = checker.span(at(statements, 0)).start
+	let end = checker.span(at(statements, statements.length - 1)).end
+	let generated = identity.generatedIdentity(checker)
+	let bindings = copy checker.state.generics.active
+	let scope = checker.state.modules.addBlock({ start, end }, generated, bindings)
+	checker.state.modules.blocks[key] = scope
+	checker.state.modules.current = scope
+	checker.once(none, (checker) => {
+		declareInBlock(checker, body, statements, declarations, locals)
+	})
+}
+
+function declareInBlock = (
+	checker: Checker
+	body: Body
+	statements: Array<NodeId>
+	declarations: Array<NodeId>
+	locals: Array<SeenLocal>
+) mutates checker.state => {
+	let scope = checker.state.modules.current
+	let firstType = checker.state.declaredTypes.length
+	let firstFunction = checker.state.functions.length
+	for node in declarations {
+		let name = syntax.blockDeclaration(checker.tree, node) ?? continue
+		modules.bindDeclaration(checker, name)
+		functions.declareFunctions(checker, [node])
+		if syntax.view(checker.tree, node) is View.Static {
+			compileTime.declareStatic(checker, scope, name, node)
+		}
+	}
+	mutable aliases: Array<WaitingAlias> = []
+	for node in statements {
+		if syntax.alias(checker.tree, node) is not none { aliases.push({ scope, node }) }
+	}
+	aliasesIn(checker, aliases, body)
+	checker.state.modules.seeLocals(locals)
+	-- These statements declare some of their names later.
+	for name in instances.declaredNames(checker, statements) {
+		checker.state.modules.seeLocals([{ name, valueType = none }])
+	}
+	functions.checkDeclarations(checker, firstType, firstFunction)
+	functions.checkBodies(checker, firstFunction)
+	let isWaiting = declarations.some(
+		(node) =>
+			signatures
+				.inspected(checker, node)
+				.some((name) => checker.state.modules.waitsFor(name))
+	)
+	if not isWaiting { compileTime.checkStatics(checker, (checker, declared) => declared == scope) }
+}
+
+-- Refuses the locals of a block that have the name of one of its declarations.
+function reportHidden = (
+	checker: Checker
+	body: Body
+	statements: Array<NodeId>
+) mutates checker.state, body => {
+	for node in statements {
+		let declared = syntax.blockDeclaration(checker.tree, node)
+		let names = if declared is not none {
+			[declared]
+		} else if isAlias(checker, node) {
+			namesOfAlias(checker, node)
+		} else {
+			continue
+		}
+		for name in names {
+			let local = body.inInnermostScope(name.text) ?? continue
+			body.markRead(local)
+			let message = "`{name.text}` is already declared in this scope"
+			checker.error(codes.declaredTwice, message, name.span())
+		}
+	}
+}

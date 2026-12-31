@@ -686,8 +686,8 @@ function stringCall = (
 		?? return Attempt.Refused
 	let wants = Wants.Type { valueType = ValueType.Integer(expressions.integer(checker)) }
 	let index = expressions.value(checker, body, argument, wants) ?? return Attempt.Refused
-	let operation = if name == "get" { none } else { name }
-	attempted(strings.stringItem(checker, body, value, index, operation, span))
+	let failing = if name == "get" { none } else { name }
+	attempted(strings.stringItem(checker, body, value, index, failing, span))
 }
 
 function arrayCall = (

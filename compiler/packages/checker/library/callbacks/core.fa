@@ -1,9 +1,55 @@
--- The methods of the collections that call a function for each element.
-use { ValueType } = root.checked.core
-use { Value } = root.values
+-- Collection methods with callbacks. The receiver and the function are
+-- evaluated once, before the initial accumulator and the first iteration.
+use { append, at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use calls = root.access.calls
+use captures = root.access.captures
+use { Access } = root.access.core
+use overlap = root.access.overlap
+use requirements = root.access.requirements
+use arrayMethods = root.arrayMethods.core
+use { ArrayChange } = root.arrayMethods.core
+use arrays = root.arrays
+use { Checker } = root.check
+use {
+	Block
+	Code
+	ExpressionKind
+	Field
+	FunctionType
+	LocalId
+	Statement
+	TableKind
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use { Contract } = root.contracts.core
+use errors = root.errors
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use lambdas = root.functions.lambdas
+use localFunctions = root.functions.local
+use functionValues = root.functions.values
+use callables = root.generics.callables.core
+use generics = root.generics.core
+use { Usage } = root.generics.inference
+use identity = root.identity
+use iterators = root.iterators
+use { Chain, Items, Stages } = root.iterators
+use elements = root.relations.elements
+use { Body } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use tableMethods = root.tableMethods
+use tables = root.tables
+use { Effects, Value, Wants } = root.values
+use whens = root.whenExpressions
+use { callback, CallbackUse, Inputs, invokeCallback, runCallback, Traversal } = core
 
 export namespace = {
-	-- How the receiver of a function calls it.
+	-- How the receiver of a function calls it. Without more, the function borrows its arguments
+	-- and never waits.
 	type CallbackUse = {
 		parameters: Array<ValueType>
 		-- The type of the function chooses the result when nothing does.
@@ -15,7 +61,48 @@ export namespace = {
 		elements: { collection: Value, parameter: Integer }? = none
 		-- Whether the caller only asks for the type of the result.
 		isProbe: Boolean = false
-		needsValue: Boolean = false
+		needsValue: Boolean = true
+	}
+
+	-- An entry is one value in storage, but map callbacks see two parameters.
+	type Inputs = Union {
+		Array = { item: ValueType, index: ValueType }
+		Set = { item: ValueType }
+		Map = { key: ValueType, value: ValueType }
+
+		function of = (checker: Checker, source: ValueType): Self => {
+			if source is ValueType.Array {
+				let item = checker.state.types.itemType(source)
+				if source.isPool() { return Self.Set { item } }
+				mutable index = expressions.integer(checker)
+				index.minimum = 0n
+				return Self.Array { item, index = ValueType.Integer(index) }
+			}
+			assert source is ValueType.Table
+			let pair = checker.state.types.mapPair(source)
+			if pair is none { return Self.Set { item = checker.state.types.tableItem(source) } }
+			Self.Map { key = pair.key, value = pair.value }
+		}
+
+		function parameters = (self): Array<ValueType> => when self is {
+			Self.Array as { item, index } => [item, index]
+			Self.Set as { item } => [item]
+			Self.Map as { key, value } => [key, value]
+		}
+
+		function arguments = (
+			self
+			checker: Checker
+			item: Value
+			index: Value
+		): Array<Value> mutates checker.state.code => when self is {
+			Self.Array => [copy item, copy index]
+			Self.Set => [copy item]
+			Self.Map as { key, value } => [
+				entryField(checker, item, 0, key)
+				entryField(checker, item, 1, value)
+			]
+		}
 	}
 
 	type Traversal = Enum {
@@ -27,5 +114,605 @@ export namespace = {
 		some
 		every
 		keyedBy
+
+		function named = (receiver: ValueType, name: String): Self? => when name is {
+			"keyedBy" => if receiver is ValueType.Array { Self.keyedBy } else { none }
+			"map" => Self.map
+			"filter" => Self.filter
+			"reduce" => Self.reduce
+			"find" => Self.find
+			"some" => Self.some
+			"every" => Self.every
+			else => none
+		}
 	}
+
+	function traverseCollection = (
+		checker: Checker
+		body: Body
+		given: Chain
+		method: Traversal
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable chain = copy given
+		let source = arrays.inferredType(checker, chain.collectionType, chain.source.span())
+			?? return none
+		let written = writtenArguments(checker, method, arguments, span) ?? return none
+		let isEntries = chain.items is Items.Entries
+		if method == Traversal.map and source is ValueType.Table {
+			let pair = checker.state.types.mapPair(source)
+			if pair is not none { chain.source.givingItems(checker, pair.key) }
+		}
+		let isKept = when method is {
+			Traversal.filter | Traversal.keyedBy => true
+			Traversal.find => not isEntries
+			else => false
+		}
+		let isLater = method != Traversal.findIndex
+		mutable receiver = copy chain.source
+		mutable result = iterators.readingChain(
+			checker
+			body
+			chain
+			isKept
+			isLater
+			span
+			(checker, body, collection, stages): Value? => {
+				let inputs = if isEntries {
+					Inputs.of(checker, source)
+				} else {
+					Inputs.Set { item = stages.item }
+				}
+				let traversed = Traversed {
+					method
+					source
+					inputs
+					isEntries
+					receiver = copy receiver
+					callback = written.callback
+					collection = copy collection
+					stages = copy stages
+					span
+				}
+				let seed = written.seed
+				if seed is none { return traverse(checker, body, traversed, none, none) }
+				if not written.isSeedFirst {
+					return traverse(checker, body, traversed, seed, none)
+				}
+				let value = seedValue(checker, body, seed) ?? return none
+				whens.capture(checker, body, value, span, true, (checker, body, local): Value? => {
+					let first = expressions.localValue(checker, body, local, span) ?? return none
+					traverse(checker, body, traversed, none, first)
+				})
+			}
+		)
+			?? return none
+		if method == Traversal.map {
+			arrays.measure(checker, body, receiver)
+			let { interval, origin } = receiver.side()
+			result.interval = interval
+			result.origin = origin
+		}
+		result
+	}
+
+	-- A callback may ignore trailing arguments. Its inputs still have to establish every
+	-- precondition of its visible function type.
+	function callback = (
+		checker: Checker
+		body: Body
+		receiver: Value?
+		node: NodeId
+		asked: CallbackUse
+	): Value? mutates checker.state, body => {
+		let span = checker.span(node)
+		mutable usage = copy asked
+		let given = usage.elements
+		if given is not none {
+			let slot = elements.lendsElements(
+				checker
+				body
+				node
+				given.collection
+				given.parameter
+			)
+			if slot is not none {
+				usage.parameters = [
+					for parameter, position in asked.parameters {
+						if position == given.parameter { slot } else { parameter }
+					}
+				]
+			}
+		}
+		let value = callbackValue(checker, body, node, usage, span) ?? return none
+		adaptCallback(checker, body, receiver, value, usage)
+	}
+
+	-- The effects of a callback on the code around the call that runs it. The call holds its
+	-- receiver while the callback runs.
+	function runCallback = (
+		checker: Checker
+		body: Body
+		receiver: Value?
+		callback: Value
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		let valueType = callback.valueType()
+		assert valueType is ValueType.Function
+		let { result, contract } = copy checker.state.types.signature(valueType.id)
+		let access = contract.access
+		let values = if receiver is none { [callback] } else { [receiver, callback] }
+		let isRun = captures.leavesBlocks(checker, body, result, (checker, body): Boolean? => {
+			if not calls.applyAccess(checker, body, access, values, span) { return none }
+			if overlap.checkRepeated(checker, body, callback, span) { true } else { none }
+		})
+		isRun is not none
+	}
+
+	function invokeCallback = (
+		code: Code
+		function_: Value
+		arguments: Array<Value>
+		count: Integer
+		result: ValueType
+		span: SourceSpan
+	): Value mutates code => {
+		let kind = ExpressionKind.IndirectCall { callee = function_.expression, arguments = [
+			for argument, position in arguments {
+				if position < count { argument.expression }
+			}
+		] }
+		Value.new(code, kind, result, span, effects = Effects.effect(false, true))
+	}
+}
+
+-- What a method that goes over a collection knows before it checks its function.
+type Traversed = {
+	method: Traversal
+	-- The type of the collection.
+	source: ValueType
+	inputs: Inputs
+	isEntries: Boolean
+	receiver: Value
+	callback: NodeId
+	collection: Value
+	stages: Stages
+	span: SourceSpan
+}
+
+type WrittenArguments = {
+	callback: NodeId
+	seed: NodeId? = none
+	isSeedFirst: Boolean = false
+}
+
+function writtenArguments = (
+	checker: Checker
+	method: Traversal
+	arguments: Array<NodeId>
+	span: SourceSpan
+): WrittenArguments? mutates checker.state => {
+	if method != Traversal.reduce {
+		let callback = functionArguments.singleArgument(
+			checker
+			"collection method"
+			span
+			arguments
+			"callback"
+		)
+			?? return none
+		return WrittenArguments { callback }
+	}
+	let names = ["callback", "initial"]
+	let ordered = functionArguments.builtinArguments(checker, "reduce", span, arguments, names)
+		?? return none
+	let isSeedFirst = at(ordered, 0).position == 1
+	WrittenArguments {
+		callback = at(ordered, if isSeedFirst { 1 } else { 0 }).argument
+		seed = at(ordered, if isSeedFirst { 0 } else { 1 }).argument
+		isSeedFirst
+	}
+}
+
+function seedValue = (
+	checker: Checker
+	body: Body
+	seed: NodeId
+): Value? mutates checker.state, body => {
+	let value = expressions.value(checker, body, seed, Wants.Value) ?? return none
+	arrays.inferredType(checker, value.valueType(), value.span()) ?? return none
+	value
+}
+
+-- Checks the function, and goes over the collection. `seed` is an argument that runs after the
+-- function, and `first` is the value of one that ran before.
+function traverse = (
+	checker: Checker
+	body: Body
+	traversed: Traversed
+	seed: NodeId?
+	first: Value?
+): Value? mutates checker.state, body => {
+	let { method, stages, span } = traversed
+	let node = traversed.callback
+	-- A lambda can be checked once the seed type is known. Other
+	-- expressions are evaluated in the order written.
+	mutable supplied: Value? = none
+	if not isCheckedLater(checker, body, node) {
+		mutable value = callbackExpression(checker, body, node) ?? return none
+		if not value.effects.completes {
+			value.at(checker.state.code, span)
+			return value
+		}
+		supplied = value
+	}
+	mutable initial = copy first
+	if seed is not none { initial = seedValue(checker, body, seed) ?? return none }
+	mutable parameters: Array<ValueType> = []
+	mutable expected: ValueType? = when method is {
+		Traversal.map | Traversal.keyedBy | Traversal.reduce => none
+		else => ValueType.Boolean
+	}
+	if initial is not none {
+		let isKnown = initial.effects.completes
+		parameters.push(if isKnown { initial.valueType() } else { stages.item })
+		if isKnown and method == Traversal.reduce { expected = initial.valueType() }
+	}
+	append(parameters, traversed.inputs.parameters())
+	let isReduce = method == Traversal.reduce
+	-- Each call takes the accumulator and gives the next one.
+	let isOwned = isReduce and checker.state.types.takes(at(parameters, 0))
+	let usage = CallbackUse {
+		parameters
+		result = expected
+		owned = if isOwned { [0] } else { [] }
+		elements = if stages.isMade { none } else {
+			{ collection = copy stages.elements, parameter = if isReduce { 1 } else { 0 } }
+		}
+	}
+	let receiver = traversed.receiver
+	let function_ = if supplied is none {
+		callback(checker, body, receiver, node, usage)
+	} else {
+		adaptCallback(checker, body, receiver, supplied, usage)
+	}
+		?? return none
+	whens.capture(checker, body, function_, span, true, (checker, body, local): Value? => {
+		let function_ = expressions.localValue(checker, body, local, span) ?? return none
+		foldCallback(checker, body, traversed, function_, initial)
+	})
+}
+
+-- Runs the function on each item, from the given value or the one of the method.
+function foldCallback = (
+	checker: Checker
+	body: Body
+	traversed: Traversed
+	function_: Value
+	seed: Value?
+): Value? mutates checker.state, body => {
+	let { method, stages, inputs, collection, span } = traversed
+	let valueType = function_.valueType()
+	if valueType is not ValueType.Function { return none }
+	let signature = copy checker.state.types.signature(valueType.id)
+	let count = signature.parameters.length
+	let output = signature.result
+	let given = seed
+		?? initialValue(checker, method, traversed.source, stages.item, output, span)
+		?? return none
+	if not given.effects.completes {
+		mutable stopped = copy given
+		stopped.at(checker.state.code, span)
+		return stopped
+	}
+	let initial = given
+	let result = initial.valueType()
+	if result is ValueType.Table {
+		let item = checker.state.types.tableItem(result)
+		tables.checkedTable(checker, item, result.kind, span) ?? return none
+	}
+	if signature.errors is not ValueType.Never
+		and not errors.fails(checker, body, signature.errors, "callback", span) {
+		return none
+	}
+	let effects = initial.effects.followedBy(Effects.effect(false, true))
+	if not iterators.runStages(checker, body, collection, stages, span) { return none }
+	if not traversed.isEntries and not overlap.checkRepeated(checker, body, function_, span) {
+		return none
+	}
+	mutable folded = arrayMethods.foldCollection(
+		checker
+		body
+		collection
+		initial
+		(checker, body, local, current, given, position): Block? => {
+			let round = iterators.staged(checker, body, stages, given) ?? return none
+			let item = round.item
+			mutable arguments: Array<Value> = []
+			if method == Traversal.reduce { arguments.push(copy current) }
+			let matched = when method is {
+				Traversal.findIndex => {
+					let slot = if stages.isLinked {
+						elements.selectedSlot(checker, item)
+					} else {
+						none
+					}
+					slot ?? position
+				}
+				Traversal.find => stages.kept(checker, item)
+				else => item
+			}
+			append(arguments, inputs.arguments(checker, item, position))
+			let given = elements.withSlots(checker, function_, arguments)
+			let called = invokeCallback(checker.state.code, function_, given, count, output, span)
+			mutable statements = copy round.statements
+			append(statements, step(checker, method, local, current, matched, called, span))
+			{ statements, result = none }
+		}
+	)
+		?? return none
+	folded.effects = effects
+	folded
+}
+
+function initialValue = (
+	checker: Checker
+	method: Traversal
+	receiver: ValueType
+	item: ValueType
+	mapped: ValueType
+	span: SourceSpan
+): Value? mutates checker.state => when method is {
+	Traversal.map | Traversal.filter => {
+		let valueType = if receiver is not ValueType.Table {
+			checker.state.types.array(if method == Traversal.map { mapped } else { item })
+		} else if method == Traversal.filter {
+			let kind = if receiver.isMap() { TableKind.map } else { TableKind.set }
+			checker.state.types.table(item, kind)
+		} else {
+			let pair = checker.state.types.mapPair(receiver)
+			if pair is none { checker.state.types.array(mapped) } else {
+				mapOf(checker, pair.key, mapped)
+			}
+		}
+		emptyCollection(checker, valueType, span)
+	}
+	Traversal.keyedBy => emptyCollection(checker, mapOf(checker, mapped, item), span)
+	Traversal.find =>
+		Value.new(checker.state.code, ExpressionKind.None, checker.optional(item), span)
+	Traversal.findIndex => {
+		let integer = ValueType.Integer(expressions.integer(checker))
+		Value.integer(checker.state.code, -1n, integer, span)
+	}
+	Traversal.some | Traversal.every =>
+		Value.boolean(checker.state.code, method == Traversal.every, span)
+	-- `reduce` has an initial value.
+	Traversal.reduce => none
+}
+
+function mapOf = (
+	checker: Checker
+	key: ValueType
+	value: ValueType
+): ValueType mutates checker.state.types => {
+	let fields = [Field { name = "0", valueType = key }, Field { name = "1", valueType = value }]
+	let pair = ValueType.Object { id = checker.state.types.addObject(fields) }
+	checker.state.types.table(pair, TableKind.map)
+}
+
+function emptyCollection = (
+	checker: Checker
+	valueType: ValueType
+	span: SourceSpan
+): Value mutates checker.state.code =>
+	Value.new(checker.state.code, ExpressionKind.Array { items = [] }, valueType, span)
+
+-- What a round does with the item and the call of the function.
+function step = (
+	checker: Checker
+	method: Traversal
+	local: LocalId
+	current: Value
+	item: Value
+	call: Value
+	span: SourceSpan
+): Array<Statement> mutates checker.state => when method is {
+	Traversal.keyedBy => {
+		mutable stored = copy item
+		stored.storedItem(checker)
+		let isNew = tableMethods.mapPut(checker, current, call, stored, span)
+		let text = "`keyedBy` gives a different key to each item"
+		[Statement.Assert { condition = isNew.expression, text, span }]
+	}
+	Traversal.map => [pushed(checker, method, current, item, call, span)]
+	Traversal.reduce => [assigned(local, call)]
+	else => {
+		mutable matched: Array<Statement> = []
+		if method == Traversal.filter {
+			mutable stored = copy item
+			stored.storedItem(checker)
+			matched.push(pushed(checker, method, current, item, stored, span))
+		} else {
+			let isFound = method == Traversal.find or method == Traversal.findIndex
+			let found = if isFound { copy item } else {
+				Value.boolean(checker.state.code, method == Traversal.some, span)
+			}
+			matched.push(assigned(local, found))
+			matched.push(Statement.Break { value = none })
+		}
+		let condition = if method == Traversal.every {
+			let kind = ExpressionKind.Not { operand = call.expression }
+			checker.state.code.add(kind, ValueType.Boolean, span)
+		} else {
+			call.expression
+		}
+		let kind = ExpressionKind.If {
+			condition
+			thenBlock = checker.state.code.addBlock({ statements = matched })
+			elseBlock = none
+		}
+		[Statement.Expression { value = checker.state.code.add(kind, ValueType.Void, span) }]
+	}
+}
+
+function assigned = (local: LocalId, value: Value): Statement => Statement.Assign {
+	local
+	path = []
+	value = value.expression
+}
+
+-- Puts one more value in the result.
+function pushed = (
+	checker: Checker
+	method: Traversal
+	current: Value
+	item: Value
+	value: Value
+	span: SourceSpan
+): Statement mutates checker.state => {
+	let result = current.valueType()
+	let insert = if result is not ValueType.Table {
+		arrayMethods.changeCall(
+			checker.state.code
+			ArrayChange.push
+			[copy current, copy value]
+			ValueType.Void
+			span
+		)
+	} else if method == Traversal.map {
+		mutable key = entryField(checker, item, 0, checker.state.types.tableKey(result))
+		key.storedItem(checker)
+		tableMethods.mapPut(checker, current, key, value, span)
+	} else {
+		tableMethods.tablePut(checker, current, value, span)
+	}
+	insert.intoStatement().statement
+}
+
+-- The key or the value of an entry.
+function entryField = (
+	checker: Checker
+	entry: Value
+	field: Integer
+	valueType: ValueType
+): Value mutates checker.state.code => {
+	let kind = ExpressionKind.Field { object = entry.expression, field }
+	Value.new(checker.state.code, kind, valueType, entry.span(), effects = entry.effects)
+}
+
+-- Whether the function takes its types from the collection.
+function isCheckedLater = (
+	checker: Checker
+	body: Body
+	node: NodeId
+): Boolean mutates checker.state => {
+	if syntax.lambda(checker.tree, node) { return true }
+	if callables.callbackAt(checker, body, node) is not none { return true }
+	let generic = generics.genericAt(checker, body, node)
+	generic is not none and generic.template.isFunction()
+}
+
+-- Collection methods never store their callback. A directly supplied
+-- local function can read its captures at the call site.
+function callbackExpression = (
+	checker: Checker
+	body: Body
+	node: NodeId
+): Value? mutates checker.state, body => {
+	let written = syntax.view(checker.tree, node)
+	if written is View.Name {
+		let local = body.lookup(checker.text(written.name))
+		if local is not none {
+			return localFunctions.localReference(checker, body, local, checker.span(node))
+		}
+	}
+	expressions.value(checker, body, node, Wants.Value)
+}
+
+function callbackValue = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	usage: CallbackUse
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let { parameters, result } = usage
+	if callables.callbackAt(checker, body, node) is not none {
+		let given = Usage.Callback { parameters = copy parameters, result }
+		return callables.callbackInstance(checker, body, node, given)
+	}
+	let generic = generics.genericAt(checker, body, node)
+	if generic is not none and generic.template.isFunction() {
+		let given = Usage.Callback { parameters = copy parameters, result }
+		let explicit = generic.explicit ?? []
+		let instance = generics.appliedFunction(
+			checker
+			generic.template
+			explicit
+			span
+			none
+			given
+		)
+			?? return none
+		return functionValues.functionValue(checker, instance, span)
+	}
+	if not syntax.lambda(checker.tree, node) { return callbackExpression(checker, body, node) }
+	let expected = FunctionType {
+		isAsync = usage.isAsync
+		parameters = copy parameters
+		result = result ?? ValueType.Never
+		contract = Contract { access = Access.taking(usage.owned) }
+	}
+	localFunctions.lending(
+		checker
+		body
+		node
+		(checker, body): Value? =>
+			checker.nested(
+				span
+				1
+				(checker): Value? => lambdas.lambda(checker, body, node, expected, result is none)
+			)
+	)
+}
+
+function adaptCallback = (
+	checker: Checker
+	body: Body
+	receiver: Value?
+	given: Value
+	usage: CallbackUse
+): Value? mutates checker.state, body => {
+	mutable value = copy given
+	let span = value.span()
+	if not value.effects.completes { return value }
+	if value.valueType() is not ValueType.Function {
+		checker.error(codes.typeMismatch, "A collection callback must be a function", span)
+		return none
+	}
+	if not requirements.bindCallbackRequirements(checker, body, value) { return none }
+	let valueType = value.valueType()
+	if valueType is not ValueType.Function { return none }
+	let source = copy checker.state.types.signature(valueType.id)
+	let result = usage.result ?? source.result
+	if usage.needsValue and not result.hasValues() {
+		checker.error(codes.typeMismatch, "This callback must return a value", span)
+		return none
+	}
+	if usage.isProbe { return value }
+	mutable access = copy source.contract.access
+	access.keepModules(usage.owned)
+	let count = source.parameters.length
+	let target = identity.addSignature(checker, FunctionType {
+		isAsync = usage.isAsync
+		parameters = usage.parameters.filter((_parameter, position) => position < count)
+		result
+		errors = source.errors
+		contract = Contract { access }
+	})
+	let wants = Wants.Type { valueType = target }
+	if not expressions.typed(checker, body, value, wants, false) { return none }
+	if not runCallback(checker, body, receiver, value, span) { return none }
+	value
 }

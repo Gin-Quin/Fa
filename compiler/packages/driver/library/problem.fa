@@ -1,0 +1,13 @@
+use { FileError } = std.fs
+
+-- What stopped the use of a file, in the words of the system.
+export function = (error: FileError): String => when error is {
+	FileError.NotFound => "No such file or directory (os error 2)"
+	FileError.PermissionDenied => "Permission denied (os error 13)"
+	FileError.AlreadyExists => "File exists (os error 17)"
+	FileError.IsDirectory => "Is a directory (os error 21)"
+	FileError.NotDirectory => "Not a directory (os error 20)"
+	FileError.NotEmpty => "Directory not empty (os error 39)"
+	FileError.InvalidText => "stream did not contain valid UTF-8"
+	FileError.Other as { message } => message
+}

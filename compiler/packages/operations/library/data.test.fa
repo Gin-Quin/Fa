@@ -1,0 +1,10 @@
+use { Data } = root.data
+
+test "data holds other data" {
+	let name = Data.Text { text = "Ana" }
+	let person = Data.Fields { fields = [{ name = "name", data = name }] }
+	let member = Data.Member { tag = "Some", data = copy person }
+	assert member == Data.Member { tag = "Some", data = person }
+	assert Data.Member { tag = "None", data = none } != member
+	assert root.data.tooLarge(false) == "a constant of more than 250000 values"
+}

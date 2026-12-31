@@ -1,0 +1,23 @@
+use { File } = std.fs
+use { Process } = std.process
+use { paths } = deps.foundation
+
+---
+Where the compiler finds what comes with it. Its executable is in `bin/`, beside `library/` that
+holds the files of the standard library and of the native runtime, and `libexec/` that holds the
+tools of LLVM.
+---
+export namespace = {
+	function home = (): String => {
+		let executable = Process.path()
+		let resolved = File.resolve(executable) catch _error => executable
+		let directory = paths.parent(resolved) ?? ""
+		paths.parent(directory) ?? directory
+	}
+
+	function standard = (): String => paths.join(home(), "library/std")
+
+	function native = (): String => paths.join(home(), "library/native")
+
+	function tools = (): String => paths.join(home(), "libexec")
+}

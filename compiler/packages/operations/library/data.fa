@@ -1,0 +1,43 @@
+---
+What a run of the compiler gives: the value of a constant, or that of a configuration. The
+interpreter writes it, the checker keeps it in the program and the driver reads the settings of a
+package in it.
+---
+export namespace = {
+	type Data = Union {
+		None
+		Boolean = { value: Boolean }
+		-- Also the value of a member of an enumeration.
+		Integer = { value: BigInt }
+		BigInteger = { value: BigInt }
+		-- The bits of a binary64 value.
+		Float = { bits: UInt64 }
+		Text = { text: String }
+		Flags = { bits: BigInt }
+		Items = { items: Array<Data> }
+		Bytes = { bytes: Bytes }
+		Set = { items: Array<Data> }
+		-- The entries of a map.
+		Map = { items: Array<Data> }
+		-- An object or a tuple, by the names of its fields.
+		Fields = { fields: Array<DataField> }
+		-- A member of a named union, or an object among those of a union, by its tag in the IR.
+		Member = { tag: String, data: Data? }
+	}
+
+	type DataField = { name: String, data: Data }
+
+	-- How many times the parts of a constant nest: the later stages walk them with plain recursion.
+	static maximumNesting = 200
+
+	-- How many values a constant holds: each one is code of the program.
+	static maximumValues = 250_000
+
+	-- Why a constant is refused: its parts nest too deep, or there are too many of them.
+	function tooLarge = (isNested: Boolean): String =>
+		if isNested {
+			"a constant whose parts nest more than {maximumNesting} times"
+		} else {
+			"a constant of more than {maximumValues} values"
+		}
+}

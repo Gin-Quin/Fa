@@ -114,9 +114,10 @@ function formatAll = (files: Array<String>, isCheck: Boolean): Integer throws fa
 }
 
 function format = (file: String, isCheck: Boolean) throws failure.Refused | failure.Reported => {
-	let source = File.read(file) catch error => {
+	let original = File.readText(file) catch error => {
 		throw failure.Refused { message = "cannot read {file}: {problem(error)}" }
 	}
+	let source = original.toUtf8()
 	let { text, diagnostics } = deps.formatter.formatter.format(source)
 	if text is none {
 		for diagnostic in diagnostics {
@@ -126,7 +127,7 @@ function format = (file: String, isCheck: Boolean) throws failure.Refused | fail
 		}
 		throw failure.Reported
 	}
-	if text.toUtf8() == source { return }
+	if text == original { return }
 	if isCheck {
 		console.log(file)
 		throw failure.Reported

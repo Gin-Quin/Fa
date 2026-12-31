@@ -365,17 +365,7 @@ export namespace = {
 					offset = 0n
 				}
 				ExpressionKind.Integer as { value } => Self { base = Base.Zero, offset = value }
-				ExpressionKind.Local as { local } => {
-					if body.isParameter(local) {
-						return Self { base = Base.Parameter { position = local }, offset = 0n }
-					}
-					let saved = body.access.saved.get(local)
-					if saved is not none {
-						return saved
-					}
-					let side = body.facts.read(local) ?? return none
-					changes.symbolic(body, side)
-				}
+				ExpressionKind.Local as { local } => Self.ofLocal(body, local)
 				ExpressionKind.Arithmetic as { operator, left, right } => {
 					let isAddition = operator == ArithmeticOperator.add
 					if not isAddition and operator != ArithmeticOperator.subtract {
@@ -392,6 +382,21 @@ export namespace = {
 				else => none
 			}
 		}
+
+		function ofLocal = (body: Body, local: LocalId): Self? => {
+			if body.isParameter(local) {
+				return Self { base = Base.Parameter { position = local }, offset = 0n }
+			}
+			let saved = copy body.access.saved.get(local)
+			if saved is not none {
+				return saved
+			}
+			let side = body.facts.read(local) ?? return none
+			changes.symbolic(body, side)
+		}
+
+		-- A term that is this number.
+		function fixed = (value: BigInt): Self => Self { base = Base.Zero, offset = value }
 
 		function instantiate = (
 			self

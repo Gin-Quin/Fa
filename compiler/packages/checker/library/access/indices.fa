@@ -1,0 +1,492 @@
+-- The declared effect uses the written index. Alias checks use its
+-- position after counting negative indices from the end. Keep the two
+-- identities together, independent of the temporary holding the operand.
+use { Base, Selection, Term } = root.access.core
+use changes = root.access.changes
+use {
+	Code
+	ExpressionId
+	ExpressionKind
+	Index
+	LocalId
+	ObjectPart
+	PathStep
+	ValueType
+	VariadicItem
+} = root.checked.core
+use { Side } = root.facts
+use { Interval } = root.intervals
+use { Body } = root.scopes
+use { Value } = root.values
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- What an index says of its operand, for the comparison of two paths.
+	type Operand = Union {
+		Integer = { value: BigInt }
+		-- Any other literal. Two literals are the same when their texts are.
+		Literal = { text: String }
+		Local = { local: LocalId }
+		Other
+
+		function isLiteral = (self): Boolean => self is Self.Integer | Self.Literal
+
+		-- Two literals that differ.
+		function differs = (self, other: Self): Boolean =>
+			self.isLiteral() and other.isLiteral() and self != other
+	}
+
+	-- The operand of an index, as a path names it. A path can name another operand than the one
+	-- that its index executes: `executed` gives the expression to run.
+	type OperandName = {
+		operand: Operand
+		span: SourceSpan
+		isRenamed: Boolean = false
+	}
+
+	-- The first position that a slice shows, and the one after the last.
+	type ViewExtent = {
+		start: BigInt
+		end: BigInt
+	}
+
+	type IndexFacts = {
+		written: Selection? = none
+		key: Operand? = none
+		first: Side? = none
+		last: Side? = none
+
+		-- The same index in the next iteration can have a new symbolic value.
+		-- Its range settles with the facts of the loop that it comes from.
+		function widen = (self, other: Self) mutates self => {
+			self.first = joined(self.first, other.first)
+			self.last = joined(self.last, other.last)
+			if self.written != other.written {
+				self.written = Selection.every()
+			}
+		}
+
+		-- Origins only identify values within the body that created them.
+		function forgetOrigins = (self) mutates self => {
+			let first = self.first
+			if first is not none {
+				self.first = Side.within(first.interval)
+			}
+			let last = self.last
+			if last is not none {
+				self.last = Side.within(last.interval)
+			}
+		}
+	}
+
+	function before = (first: Side, second: Side): Boolean => {
+		if first.interval.maximum < second.interval.minimum {
+			return true
+		}
+		let left = first.origin
+		let right = second.origin
+		left is not none
+			and right is not none
+			and left.value == right.value
+			and left.offset < right.offset
+	}
+
+	-- An index of which nothing is known but its operand.
+	function plain = (code: Code, operand: ExpressionId): Index =>
+		withFacts(code, operand, IndexFacts {})
+
+	-- An index with these facts.
+	function withFacts = (code: Code, operand: ExpressionId, facts: IndexFacts): Index => {
+		let span = code.expression(operand).span
+		Index {
+			operand
+			name = OperandName { operand = operandOf(code, operand), span }
+			facts = copy facts
+		}
+	}
+
+	-- The executable operand of a map write is a slot number. Its
+	-- effect is expressed in terms of the key supplied by the caller.
+	function mapKey = (body: Body, code: Code, key: Index): IndexFacts => IndexFacts {
+		written = written(body, code, key)
+		key = key.name.operand
+		first = key.facts.first
+		last = key.facts.last
+	}
+
+	-- The element that a pool received between two moments. A signature has no name for it.
+	function added = (first: BigInt, last: BigInt): IndexFacts => {
+		let moment = Side.within(Interval { minimum = first, maximum = last })
+		IndexFacts { written = Selection.every(), first = moment, last = moment }
+	}
+
+	-- What is known of an element of a pool that nothing tells from the others.
+	function any = (): IndexFacts => IndexFacts { written = Selection.every() }
+
+	function at = (position: Side): IndexFacts => IndexFacts { first = position, last = position }
+
+	function selected = (body: Body, code: Code, index: Value, length: Side): IndexFacts => {
+		let position = normalize(index.side(), length)
+		IndexFacts {
+			written = writtenBy(Term.of(body, code, index.expression))
+			first = position
+			last = position
+		}
+	}
+
+	-- The key that selects an entry of a table.
+	function keyed = (code: Code, key: Value): Index => {
+		let isInteger = key.valueType(code).integer() is not none
+		withFacts(code, key.expression, if isInteger { at(key.side()) } else { IndexFacts {} })
+	}
+
+	function written = (body: Body, code: Code, index: Index): Selection => {
+		let written = copy index.facts.written
+		written ?? writtenBy(operandTerm(body, code, index))
+	}
+
+	-- The expression that gives the operand of an index, as its path names it.
+	function executed = (code: Code, index: Index): ExpressionId mutates code => {
+		if not index.name.isRenamed {
+			return index.operand
+		}
+		let kind = when index.name.operand is {
+			Operand.Integer as { value } => ExpressionKind.Integer { value }
+			Operand.Local as { local } => ExpressionKind.Local { local }
+			else => return index.operand
+		}
+		let valueType = code.expression(index.operand).valueType
+		code.add(kind, valueType, index.name.span)
+	}
+
+	-- The path now names its operand by this one.
+	function rename = (index: Index, operand: Operand) mutates index => {
+		index.name.operand = operand
+		index.name.isRenamed = true
+	}
+
+	-- What selects the entry of a table.
+	function key = (index: Index): Operand => index.facts.key ?? index.name.operand
+
+	function sameEntry = (first: Index, second: Index): Boolean =>
+		not key(first).differs(key(second)) and overlaps(first, second)
+
+	-- The same index for another `body`, which numbers its locals otherwise: `names` gives those
+	-- it finds.
+	function detach = (
+		index: Index
+		body: Body
+		alias: LocalId
+		names: (local: LocalId) => LocalId?
+	) mutates index => {
+		let selected = key(index)
+		if selected.isLiteral() {
+			return
+		}
+		let name = if selected is Operand.Local { names(selected.local) } else { none }
+		rename(index, Operand.Local { local = name ?? alias })
+		index.facts.key = none
+		let named = if name is none { none } else { Term.ofLocal(body, name) }
+		let side = position(index)
+		index.facts.written = writtenBy(
+			if named is not none {
+				named
+			} else if side is not none {
+				changes.symbolic(body, side)
+			} else {
+				none
+			}
+		)
+	}
+
+	-- Any index that this expression can compute.
+	function repeat = (index: Index) mutates index => {
+		if not key(index).isLiteral() {
+			index.facts = any()
+		}
+	}
+
+	function position = (index: Index): Side? => {
+		let { first, last } = index.facts
+		if first is not none and first == last {
+			return first
+		}
+		let operand = index.name.operand
+		if operand is Operand.Integer and operand.value >= 0n {
+			return Side.within(Interval.exact(operand.value))
+		}
+		none
+	}
+
+	function overlaps = (first: Index, second: Index): Boolean =>
+		not isEarlier(first, second) and not isEarlier(second, first)
+
+	function shift = (index: Index, offset: BigInt?) mutates index => {
+		let side = position(index)
+		index.facts = if side is not none and offset is not none {
+			at(side.plus(offset))
+		} else {
+			IndexFacts {}
+		}
+	}
+
+	-- Whether two indexes have the same operand and select the same places. The number of the
+	-- expression that each one executes says nothing.
+	function isSame = (first: Index, second: Index): Boolean =>
+		first.name == second.name and first.facts == second.facts
+
+	-- The step of a path that shows a part of a sequence.
+	function view = (
+		code: Code
+		sequence: ValueType
+		bounds: ExpressionId
+	): PathStep => PathStep.View {
+		sequence
+		bounds
+		span = code.expression(bounds).span
+		extent = viewExtent(code, bounds)
+	}
+
+	-- Whether two steps are the same, whatever the expressions that they execute.
+	function sameStep = (first: PathStep, second: PathStep): Boolean => {
+		if first is PathStep.Index and second is PathStep.Index {
+			return first.collection == second.collection and isSame(first.index, second.index)
+		}
+		if first is PathStep.View and second is PathStep.View {
+			return first.sequence == second.sequence
+				and first.span == second.span
+				and first.extent == second.extent
+		}
+		first == second
+	}
+
+	function samePath = (first: Array<PathStep>, second: Array<PathStep>): Boolean =>
+		first.length == second.length and startsWith(first, second)
+
+	function startsWith = (path: Array<PathStep>, prefix: Array<PathStep>): Boolean =>
+		path.length >= prefix.length
+			and prefix.every((step, position) => sameStep(deps.foundation.at(path, position), step))
+
+	-- Translate an index in the gathered array to the input that
+	-- supplied it. The lengths and the written index can both be ranges.
+	-- Never use a negative offset here, as it would count from the end
+	-- of the individual spread a second time.
+	function onInput = (
+		selection: Selection
+		body: Body
+		code: Code
+		values: Array<Value>
+		length: Side
+		input: VariadicItem
+	): Selection? => {
+		let facts = atCall(selection, body, code, values, length)
+		let first = facts.first?.interval.minimum
+		let last = facts.last?.interval.maximum
+		if first is not none and first >= input.end.maximum
+			or last is not none and last < input.start.minimum {
+			return none
+		}
+		if not input.spread
+			or selection == Selection.every()
+			or input.start == Interval.exact(0n) and input.end == length.interval {
+			return copy selection
+		}
+		let start = if first is none {
+			none
+		} else {
+			Term.fixed(largest(first - input.start.maximum, 0n))
+		}
+		let end = if last is none { none } else { Term.fixed(last - input.start.minimum) }
+		if start is not none and start == end {
+			return Selection.One { term = start }
+		}
+		Selection.Range { start, end, inclusive = true }
+	}
+
+	function writtenStart = (
+		selection: Selection
+		values: Array<Value>
+	): Side? => when selection is {
+		Selection.One as { term } => bound(term, values)
+		Selection.Range as { start } => if start is none { none } else { bound(start, values) }
+	}
+
+	function atCall = (
+		selection: Selection
+		body: Body
+		code: Code
+		values: Array<Value>
+		length: Side?
+	): IndexFacts => when selection is {
+		Selection.One as { term } => {
+			let position = positionOf(term, values, length)
+			IndexFacts {
+				written = writtenBy(inCaller(term, body, code, values))
+				first = position
+				last = position
+			}
+		}
+		Selection.Range as { start, end, inclusive } => {
+			let last = if end is none { none } else { positionOf(end, values, length) }
+			IndexFacts {
+				written = Selection.Range {
+					start = if start is none { none } else { inCaller(start, body, code, values) }
+					end = if end is none { none } else { inCaller(end, body, code, values) }
+					inclusive
+				}
+				first = if start is none { none } else { positionOf(start, values, length) }
+				last = if inclusive { last } else { last?.plus(-1n) }
+			}
+		}
+	}
+
+	function operandOf = (code: Code, id: ExpressionId): Operand => {
+		use kind = code.expression(id).kind
+		if kind is ExpressionKind.Integer {
+			return Operand.Integer { value = kind.value }
+		}
+		if kind is ExpressionKind.Local {
+			return Operand.Local { local = kind.local }
+		}
+		let text = literalText(code, id) ?? return Operand.Other
+		Operand.Literal { text }
+	}
+
+	-- A text that only the same literals share.
+	function literalText = (code: Code, id: ExpressionId): String? => when code.expression(
+		id
+	).kind is {
+		ExpressionKind.Integer as { value } => "integer {value}"
+		ExpressionKind.BigInt as { value } => "big {value}"
+		ExpressionKind.String as { value } => "string {value.length} {value}"
+		ExpressionKind.Boolean as { value } => "boolean {value}"
+		ExpressionKind.Float as { value } => "float {if value == 0.0 { 0.0 } else { value }}"
+		ExpressionKind.None => "none"
+		ExpressionKind.Object as { parts } => objectText(code, parts)
+		else => none
+	}
+}
+
+use { Operand, ViewExtent } = indices
+
+function viewExtent = (code: Code, bounds: ExpressionId): ViewExtent? => {
+	use kind = code.expression(bounds).kind
+	if kind is ExpressionKind.Sequence {
+		return viewExtent(code, code.block(kind.block).result ?? return none)
+	}
+	if kind is not ExpressionKind.Slice {
+		return none
+	}
+	use start = code.expression(kind.start).kind
+	use end = code.expression(kind.end).kind
+	if start is ExpressionKind.Integer and end is ExpressionKind.Integer {
+		return ViewExtent { start = start.value, end = end.value }
+	}
+	none
+}
+
+function objectText = (code: Code, parts: Array<ObjectPart>): String? => {
+	mutable fields: Array<{ field: Integer, text: String }> = []
+	for part in parts {
+		if part is not ObjectPart.Value {
+			return none
+		}
+		let text = indices.literalText(code, part.value) ?? return none
+		fields.push({ field = part.field, text })
+	}
+	mutable text = "object"
+	for { field, text as value } in fields.sort((a, b) => a.field - b.field) {
+		text += " {field} ({value})"
+	}
+	text
+}
+
+function joined = (first: Side?, second: Side?): Side? => {
+	if first is none or second is none {
+		return none
+	}
+	Side {
+		interval = first.interval.hull(second.interval)
+		origin = if first.origin == second.origin { first.origin } else { none }
+	}
+}
+
+function isEarlier = (first: Index, second: Index): Boolean => {
+	let last = first.facts.last ?? indices.position(first) ?? return false
+	let start = second.facts.first ?? indices.position(second) ?? return false
+	indices.before(last, start)
+}
+
+function writtenBy = (term: Term?): Selection =>
+	if term is none { Selection.every() } else { Selection.One { term = copy term } }
+
+function operandTerm = (body: Body, code: Code, index: Index): Term? => {
+	if not index.name.isRenamed {
+		return Term.of(body, code, index.operand)
+	}
+	when index.name.operand is {
+		Operand.Integer as { value } => Term.fixed(value)
+		Operand.Local as { local } => Term.ofLocal(body, local)
+		else => none
+	}
+}
+
+function normalize = (value: Side, length: Side?): Side? => {
+	let { minimum, maximum } = value.interval
+	if minimum >= 0n {
+		return value
+	}
+	if length is none or maximum >= 0n {
+		return none
+	}
+	if minimum == maximum {
+		return length.plus(minimum)
+	}
+	if length.interval.minimum == length.interval.maximum {
+		return value.plus(length.interval.minimum)
+	}
+	Side.within(Interval {
+		minimum = length.interval.minimum + minimum
+		maximum = length.interval.maximum + maximum
+	})
+}
+
+function bound = (term: Term, values: Array<Value>): Side? => {
+	let value = when term.base is {
+		Base.Zero => Side.within(Interval.exact(0n))
+		Base.Parameter as { position } => values.get(position)?.side() ?? return none
+		Base.Count as { position } => values.get(position)?.side() ?? return none
+		Base.Key => return none
+	}
+	value.plus(term.offset)
+}
+
+function inCaller = (
+	term: Term
+	body: Body
+	code: Code
+	values: Array<Value>
+): Term? => when term.base is {
+	Base.Zero | Base.Key => copy term
+	Base.Parameter as { position } => {
+		use value = values.get(position)
+		if value is none {
+			return none
+		}
+		let known = Term.of(body, code, value.expression)
+		let named = known ?? changes.symbolic(body, value.side()) ?? return none
+		Term { base = copy named.base, offset = named.offset + term.offset }
+	}
+	Base.Count => {
+		let side = bound(term, values) ?? return none
+		changes.symbolic(body, side)
+	}
+}
+
+function positionOf = (term: Term, values: Array<Value>, length: Side?): Side? => {
+	let side = bound(term, values) ?? return none
+	if term.base is Base.Count { side } else { normalize(side, length) }
+}
+
+function largest = (first: BigInt, second: BigInt): BigInt =>
+	if first > second { first } else { second }

@@ -1,0 +1,104 @@
+-- A mutable reference can select different fields, keys or slices on
+-- different paths. Keep each choice intact, including after a new alias
+-- freezes the result of a branch.
+use indices = root.access.indices
+use { Operand } = root.access.indices
+use { FieldPath, LocalId, PathStep } = root.checked.core
+use { at } = deps.foundation
+
+export namespace = {
+	type Target = {
+		path: FieldPath
+
+		-- The deepest edge whose storage a replacement may destroy.
+		owningEdge: Integer?
+
+		-- A loop following recursive children can reach any descendant.
+		descendants: Boolean = false
+
+		function extend = (self, local: LocalId, path: Array<PathStep>): FieldPath => {
+			mutable full = copy self.path
+			if self.descendants {
+				return full
+			}
+			-- An item of a view is an item of the same collection. The view
+			-- does not add another owning edge. Translate into owner coordinates.
+			use first = path.get(0)
+			if first is PathStep.Index and self.path.get(-1) is PathStep.View {
+				mutable index = copy first.index
+				while let step = full.pop() {
+					if step is not PathStep.View {
+						full.push(step)
+						break
+					}
+					let start = step.extent?.start
+					indices.shift(index, start)
+					let operand = index.name.operand
+					indices.rename(
+						index
+						if start is not none and operand is Operand.Integer {
+							Operand.Integer { value = start + operand.value }
+						} else {
+							Operand.Local { local }
+						}
+					)
+				}
+				full.push(PathStep.Index { collection = first.collection, index })
+				for step, position in path {
+					if position > 0 {
+						full.push(copy step)
+					}
+				}
+				return full
+			}
+			for step in path {
+				full.push(copy step)
+			}
+			full
+		}
+
+		function isSameSite = (self, other: Self): Boolean =>
+			self.owningEdge == other.owningEdge
+				and self.path.length == other.path.length
+				and self.path.every(
+					(step, position) => isSameStepSite(step, at(other.path, position))
+				)
+
+		function widen = (self, other: Self): Boolean mutates self => {
+			mutable changed = not self.descendants and other.descendants
+			if other.descendants {
+				self.descendants = true
+			}
+			for step, position in self.path {
+				use source = other.path.get(position)
+				if step is PathStep.Index and source is PathStep.Index {
+					let before = copy step.index.facts
+					step.index.facts.widen(source.index.facts)
+					if before != step.index.facts {
+						changed = true
+					}
+				}
+			}
+			changed
+		}
+
+		-- Whether an element of a pool is on the way.
+		function hasMoment = (self): Boolean =>
+			self.path.some((step) => step is PathStep.Index and step.collection.isPool())
+
+		function includes = (self, other: Self): Boolean =>
+			self.owningEdge == other.owningEdge
+				and self.descendants == other.descendants
+				and indices.samePath(self.path, other.path)
+				or self.descendants and indices.startsWith(other.path, self.path)
+	}
+}
+
+function isSameStepSite = (first: PathStep, second: PathStep): Boolean => {
+	if first is PathStep.Index and second is PathStep.Index {
+		return first.collection == second.collection
+			and first.index.name.span == second.index.name.span
+			and not indices.key(first.index).differs(indices.key(second.index))
+	}
+	indices.sameStep(first, second)
+}

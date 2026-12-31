@@ -1,0 +1,7 @@
+use { escaped } = root.text
+
+test "six characters have an escape in a quoted text" {
+	assert escaped("a \"b\" \\n") == "a \\\"b\\\" \\\\n"
+	assert escaped("\n\r\t\0") == "\\n\\r\\t\\0"
+	assert escaped("é \u{1}") == "é \u{1}"
+}

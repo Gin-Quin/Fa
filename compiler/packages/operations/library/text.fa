@@ -13,4 +13,19 @@ export namespace = {
 			else => none
 		}
 	}
+
+	-- The text between the quotes of a composite value.
+	function escaped = (text: String): String => {
+		-- A long text most often has none of them.
+		if not ["\\", "\"", "\n", "\r", "\t", "\0"].some((character) => text.includes(character)) {
+			return text
+		}
+		mutable escaped = ""
+		for character in text {
+			escaped += escape(character) ?? character
+		}
+		escaped
+	}
 }
+
+use { escape } = text

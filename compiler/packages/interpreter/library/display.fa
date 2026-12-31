@@ -2,7 +2,7 @@ use { tagLabel } = deps.ir.ir
 use { int53 } = deps.ir.ranges
 use { Kind, TypeId, TypeKind, Types } = deps.ir.types
 use { describe, selected } = deps.operations.fields
-use { escape } = deps.operations.text
+use { escaped } = deps.operations.text
 use { Datum, FloatFormat, Halt, Heap, maximumMemory, outOfMemory, stop } = root.heap
 
 export namespace = {
@@ -145,11 +145,7 @@ function printQuoted = (
 		try print(heap, types, value, output)
 		return
 	}
-	mutable text = "\""
-	for character in heap.text(value.id) {
-		text += escape(character) ?? character
-	}
-	try output.write("{text}\"")
+	try output.write("\"{escaped(heap.text(value.id))}\"")
 }
 
 function printRecord = (

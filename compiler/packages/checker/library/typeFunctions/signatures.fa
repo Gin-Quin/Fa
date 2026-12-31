@@ -1,0 +1,171 @@
+-- Type<value> inspects an expression without scheduling its evaluation.
+-- Its local inputs have their declared type, even inside a narrowed branch.
+use arrays = root.arrays
+use { Checker } = root.check
+use { Field, ValueType } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use identity = root.identity
+use { SeenLocal } = root.modules.core
+use objects = root.objects.core
+use { Body, LocalKind, ReturnRule } = root.scopes
+use syntax = root.syntax
+use { Wants } = root.values
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- Expose only the names used at the written Type<value> sites. Resolving
+	-- other declarations on demand cannot pick up locals of the caller.
+	function writtenIn = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		isResult: Boolean
+	): ValueType? mutates checker.state, body => {
+		readReflected(checker, body, node)
+		reflecting(
+			checker
+			body
+			[node]
+			(checker): ValueType? => checker.writtenType(node, isResult)
+		)
+	}
+
+	-- Notes the use of the locals that `Type<value>` inspects, and gives their types.
+	function readReflected = (
+		checker: Checker
+		body: Body
+		node: NodeId
+	): Array<UInt64> mutates body => {
+		mutable types: Array<UInt64> = []
+		for name in inspected(checker, node) {
+			let local = body.lookup(name) ?? continue
+			body.markRead(local)
+			let valueType = body.local(local).valueType
+			if valueType is not none {
+				types.push(identity.identity(checker.state.types, valueType))
+			}
+		}
+		types
+	}
+
+	-- The names in each `Type<value>` of this code.
+	function inspected = (checker: Checker, node: NodeId): Array<String> => {
+		mutable names: Array<String> = []
+		for operand in syntax.typeOperands(checker.tree, node) {
+			for name in syntax.identifiers(checker.tree, operand) { names.push(name.text) }
+		}
+		names
+	}
+
+	-- The names of this code that the body around it declares. They hide neither a type nor the
+	-- value of the module that they are.
+	function localsAround = (checker: Checker, body: Body, node: NodeId): Array<SeenLocal> => {
+		mutable found: Array<SeenLocal> = []
+		for { text } in syntax.identifiers(checker.tree, node) {
+			use local = body.local(body.lookup(text) ?? continue)
+			let declared = checker.state.modules.lookup(text)
+			if declared is none
+				or declared.span() != local.nameSpan
+					and objects.typeNamed(checker, declared) is none {
+				found.push({ name = text, valueType = local.valueType })
+			}
+		}
+		found
+	}
+
+	-- Reads types or constants. The locals of the body around it have a type there, and no
+	-- value.
+	function reflecting = <Result>(
+		checker: Checker
+		body: Body?
+		code: Array<NodeId>
+		work: (checker: Checker) => Result mutates checker.state
+	): Result mutates checker.state => {
+		let saved = checker.state.modules.current
+		let first = code.get(0)
+		if body is not none and first is not none {
+			seeAround(checker, body, code, checker.span(first))
+		}
+		let result = work(checker)
+		checker.state.modules.current = saved
+		result
+	}
+
+	-- Enters a scope where the names of this code are locals of the body around it.
+	function seeAround = (
+		checker: Checker
+		body: Body
+		code: Array<NodeId>
+		bounds: SourceSpan
+	) mutates checker.state => {
+		mutable locals: Array<SeenLocal> = []
+		for node in code {
+			for local in localsAround(checker, body, node) { locals.push(local) }
+		}
+		if locals.length > 0 {
+			let bindings = copy checker.state.generics.active
+			checker.state.modules.see(bounds, bindings, locals)
+		}
+	}
+
+	function signatureType = (
+		checker: Checker
+		name: String
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		if arguments.length != 1 {
+			checker.error(codes.unknownType, "{name} expects one argument", span)
+			return none
+		}
+		let argument = at(arguments, 0)
+		if name == "Type" { return valueTypeOf(checker, argument) }
+		let subject = checker.writtenType(argument, false) ?? return none
+		if subject is not ValueType.Function {
+			let found = expressions.describe(checker, subject)
+			checker.error(
+				codes.typeFunctionSubject
+				"{name} expects a function type, found {found}"
+				span
+			)
+			return none
+		}
+		let signature = copy checker.state.types.signature(subject.id)
+		if name == "Return" { return signature.result }
+		mutable fields: Array<Field> = []
+		for valueType, position in signature.parameters {
+			let parameter = signature.names.get(position)?.text ?? ""
+			if parameter == "" {
+				checker.error(
+					codes.unnamedParameter
+					"Parameters requires named parameters. Give parameter {position + 1} a name"
+					span
+				)
+				return none
+			}
+			fields.push({ name = parameter, valueType })
+		}
+		ValueType.Object { id = checker.state.types.addObject(fields) }
+	}
+}
+
+function valueTypeOf = (checker: Checker, node: NodeId): ValueType? mutates checker.state => {
+	mutable scope = Body.new(ReturnRule.NotWritten)
+	for name in syntax.identifiers(checker.tree, node) {
+		if scope.lookup(name.text) is not none { continue }
+		let valueType = checker.state.modules.localType(name.text)
+		if valueType is not none {
+			scope.declare(name.text, name.span(), LocalKind.Parameter, valueType)
+		}
+	}
+	-- The value never runs. Each rehearsal of a loop asks for it again.
+	let caller = checker.state.caller
+	checker.state.caller = none
+	let value = expressions.value(checker, scope, node, Wants.Value)
+	checker.state.caller = caller
+	if value is none { return none }
+	arrays.inferredType(checker, value.valueType(), value.span())
+}

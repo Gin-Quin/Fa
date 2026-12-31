@@ -14,10 +14,9 @@ use expressions = root.expressions
 use { Facts } = root.facts
 use identity = root.identity
 use { Interval } = root.intervals
-use parsing = root.parsing
+use memberReferences = root.members.references
 use syntax = root.syntax
 use { View } = root.syntax
-use values = root.values
 use { Value, Wants } = root.values
 use { IntegerLiteral, Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
@@ -83,7 +82,7 @@ export namespace = {
 			}
 			isPinned = literal is not none
 			let value = if literal is none { BigInt(members.length) } else {
-				expressions.integerLiteral(checker, literal, span) ?? return none
+				expressions.defaultInteger(checker, literal.value(), span) ?? return none
 			}
 			if values.includes(value) {
 				checker.error(
@@ -142,7 +141,7 @@ export namespace = {
 		if not members.some((member) => member.name == text) {
 			if text == "members" { return enumerationMembers(checker, id, span) }
 			if text == "parse" {
-				return parsing.parseReference(checker, ValueType.Enumeration(id), span)
+				return memberReferences.parseReference(checker, ValueType.Enumeration(id), span)
 			}
 		}
 		enumerationMember(checker, id, name, span)
@@ -274,7 +273,7 @@ function memberInterval = (
 	let side = value.side()
 	mutable hull: Interval? = none
 	for member in checker.state.types.enumerationMembers(id) {
-		if not values.mayEqual(side, facts, member.value) { continue }
+		if not side.mayEqual(facts, member.value) { continue }
 		let exact = Interval.exact(member.value)
 		hull = hull?.hull(exact) ?? exact
 	}

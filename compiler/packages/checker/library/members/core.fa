@@ -1,7 +1,81 @@
--- What a name after a dot gives: a field, a member of a built-in type, a method.
-use { ValueType } = root.checked.core
-use { Value } = root.values
-use { NodeId } = deps.parser.nodes
+-- The members of the built-in types, found in one table by the type of the receiver and the
+-- name: a property read without parentheses, a method called with its arguments, a constant read
+-- from the name of a type (design/checker.md, section 5.26).
+use inputs = root.access.inputs
+use arithmetic = root.arithmetic
+use arrayMethods = root.arrayMethods.core
+use { ArrayChange } = root.arrayMethods.core
+use order = root.arrayMethods.order
+use arrays = root.arrays
+use { Attempt, attempted } = root.attempt
+use bits = root.bits
+use bytes = root.bytes
+use callbacks = root.callbacks.core
+use { Traversal } = root.callbacks.core
+use deletions = root.callbacks.delete
+use cells = root.cells
+use { Checker, conversionType } = root.check
+use {
+	ArrayId
+	ComparisonOperator
+	ExpressionId
+	ExpressionKind
+	fieldNamed
+	FloatFunction
+	IntegerBase
+	TableId
+	TemplatePart
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use components = root.components.core
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use functions = root.functions.core
+use foreign = root.functions.foreign
+use methods = root.functions.methods
+use { MethodCall } = root.functions.methods
+use functionValues = root.functions.values
+use declarations = root.generics.declarations
+use integerMethods = root.integerMethods
+use { IntegerMethod } = root.integerMethods
+use { Interval } = root.intervals
+use iteration = root.iteration
+use iterators = root.iterators
+use { Chain, Items } = root.iterators
+use math = root.math
+use memberReferences = root.members.references
+use { MemberReference } = root.members.references
+use membership = root.membership
+use namedUnions = root.namedUnions
+use objects = root.objects.core
+use observers = root.observers.core
+use parsing = root.parsing
+use pools = root.pools
+use references = root.references.core
+use sides = root.relations.links
+use { Body } = root.scopes
+use strings = root.strings
+use syntax = root.syntax
+use { View } = root.syntax
+use tableMethods = root.tableMethods
+use tables = root.tables
+use actions = root.tasks.actions
+use tasks = root.tasks.builtins
+use { Value, Wants } = root.values
+use { at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use {
+	builtinMember
+	BuiltinMember
+	builtinType
+	comparedToZero
+	memberOf
+	noGenericArguments
+	Receiver
+} = core
 
 export namespace = {
 	-- What a member reads: a value, or the type that a name of the prelude writes.
@@ -15,4 +89,1003 @@ export namespace = {
 		Path = { path: Array<NodeId> }
 		Value = { value: Value, name: NodeId }
 	}
+
+	-- A member that a built-in type has.
+	type BuiltinMember = Union {
+		FlagNames
+		Parse
+		-- `items.length` or the storage observation `items.capacity`
+		Length
+		-- `ratio.round()`: a method without argument.
+		Method = { operation: FloatFunction }
+		-- `Integer.round(value)` and the other rounding conversions.
+		Rounded = { operation: FloatFunction }
+		-- `Int8.maxValue`, `Float.nan`: a constant of the receiver's type.
+		Integer = { value: BigInt }
+		Float = { value: Float }
+		-- A method whose direct call takes a specialised path.
+		Operation
+	}
+
+	-- The number type that a name of the prelude writes, as in `Float.nan`, unless a local hides
+	-- it.
+	function builtinType = (checker: Checker, body: Body, node: NodeId): ValueType? => {
+		let name = preludeName(checker, body, node) ?? return none
+		when name is {
+			"String" => ValueType.String
+			"Boolean" => ValueType.Boolean
+			else => conversionType(name, checker.target)
+		}
+	}
+
+	-- A constant expression can read only a named property of a prelude type.
+	function integerProperty = (
+		checker: Checker
+		receiver: NodeId
+		field: NodeId
+	): { base: IntegerBase, value: BigInt }? => {
+		let owner = syntax.view(checker.tree, receiver)
+		let property = syntax.view(checker.tree, field)
+		if owner is not View.Name or property is not View.Name { return none }
+		if checker.state.modules.hasBinding(owner.name.text) { return none }
+		let valueType = conversionType(owner.name.text, checker.target)
+		if valueType is not ValueType.Integer { return none }
+		let member = memberOf(valueType, true, property.name.text)
+		if member is BuiltinMember.Integer {
+			{ base = valueType.base, value = member.value }
+		} else { none }
+	}
+
+	-- Whether a collection or a text has no item.
+	function comparedToZero = (
+		checker: Checker
+		value: Value
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		let length = arrays.length(checker, value, span)
+		let integer = ValueType.Integer(expressions.integer(checker))
+		let zero = Value.integer(checker.state.code, 0, integer, span)
+		comparisons.compared(checker, [length, zero], [ComparisonOperator.equal], span)
+	}
+
+	-- A contract can use the same integer constants as executable code.
+	function integerConstant = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		name: String
+	): Boolean => {
+		let receiver = builtinType(checker, body, node) ?? return false
+		memberOf(receiver, true, name) is BuiltinMember.Integer
+	}
+
+	-- The receiver and the name of a callee `receiver.name` other than `console.log`.
+	function method = (checker: Checker, body: Body, callee: NodeId): Array<NodeId>? => {
+		let view = syntax.view(checker.tree, callee)
+		if view is not View.Access { return none }
+		if preludeName(checker, body, at(view.items, 0)) == "console" { none } else { view.items }
+	}
+
+	-- Select the method on the declared receiver before accessing a union member's data.
+	function methodCall = (
+		checker: Checker
+		body: Body
+		target: MethodTarget
+		explicit: Array<NodeId>
+		written: Array<NodeId>
+		wants: Wants
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable call = MethodCall {
+			explicit = copy explicit
+			written = copy written
+			isRead = false
+			wants
+			span
+		}
+		when target is {
+			MethodTarget.Path as { path } => pathCall(checker, body, path, call)
+			MethodTarget.Value as { value, name } => {
+				call.isRead = takesChain(checker, span)
+				heldCall(checker, body, Receiver.Value { value = copy value }, name, call)
+			}
+		}
+	}
+
+	function noGenericArguments = (
+		checker: Checker
+		explicit: Array<NodeId>
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		if explicit.length == 0 { return true }
+		checker.error(codes.genericArity, "This method takes no generic arguments", span)
+		false
+	}
+
+	-- The member `name` of the receiver, read without parentheses when `written` is `none`.
+	function builtinMember = (
+		checker: Checker
+		receiver: Receiver
+		name: Name
+		written: Array<NodeId>?
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		let text = name.text
+		let ofType = receiver is Receiver.Type
+		let valueType = when receiver is {
+			Receiver.Value as { value } => value.valueType()
+			Receiver.Type as { valueType } => valueType
+		}
+		if ofType and written is none {
+			let reference = memberReferences.referenceNamed(valueType, text)
+			if reference is not none {
+				return memberReferences.methodReference(checker, valueType, reference, text, span)
+			}
+		}
+		let member = memberOf(valueType, ofType, text)
+		if member is none {
+			if receiver is Receiver.Value and written is none {
+				let field = actions.shownField(checker, valueType, text)
+				if field is not none { return actions.shown(checker, receiver.value, field, span) }
+			}
+			reportUnknownMember(checker, valueType, ofType, name)
+			return none
+		}
+		if written is not none {
+			if receiver is not Receiver.Value {
+				refuseCall(checker, valueType, member, name, span)
+				return none
+			}
+			return calledMember(checker, receiver.value, member, name, written, span)
+		}
+		when member is {
+			BuiltinMember.Length => {
+				if receiver is not Receiver.Value { return none }
+				if text == "capacity" {
+					capacity(checker, receiver.value, span)
+				} else {
+					arrays.length(checker, receiver.value, span)
+				}
+			}
+			BuiltinMember.Integer as { value } =>
+				Value.integer(checker.state.code, value, valueType, span)
+			BuiltinMember.Float as { value } =>
+				Value.float(checker.state.code, value, valueType, span)
+			else => {
+				checker.error(
+					codes.unknownMember
+					"Call `{text}` on the instance or wrap the call in a lambda"
+					span
+				)
+				none
+			}
+		}
+	}
+
+	-- The table of the built-in members: the member `name` of a value of the type `receiver`, or of
+	-- that type itself when `ofType`; `none` when the type does not have it.
+	function memberOf = (receiver: ValueType, ofType: Boolean, name: String): BuiltinMember? =>
+		if ofType { memberOfType(receiver, name) } else { memberOfValue(receiver, name) }
+}
+
+-- The name of the prelude that this expression reads, unless a local hides it.
+function preludeName = (checker: Checker, body: Body, node: NodeId): String? => {
+	let view = syntax.view(checker.tree, node)
+	if view is View.Name and checker.seesPrelude(body, view.name.text) { view.name.text } else {
+		none
+	}
+}
+
+-- Whether the code around this call reads an iterator from it.
+function takesChain = (checker: Checker, span: SourceSpan): Boolean mutates checker.state => {
+	let isRead = checker.state.readsChain == span
+	checker.state.readsChain = none
+	isRead
+}
+
+function pathCall = (
+	checker: Checker
+	body: Body
+	path: Array<NodeId>
+	given: MethodCall
+): Value? mutates checker.state, body => {
+	mutable call = copy given
+	let { explicit, written, span } = given
+	mutable operands = copy path
+	let member = operands.pop() ?? return none
+	let first = operands.get(0) ?? return none
+	if operands.length > 1 {
+		call.isRead = takesChain(checker, span)
+		return heldCall(checker, body, readReceiver(checker, body, operands, span), member, call)
+	}
+	let name = syntax.view(checker.tree, member)
+	if name is View.Name {
+		let owner = preludeName(checker, body, first)
+		if owner == "Math" { return math.math(checker, body, name.name.text, written, span) }
+		if owner == "Task" { return tasks.taskFunction(checker, body, name.name, written, span) }
+	}
+	let isRead = takesChain(checker, span)
+	call.isRead = isRead
+	let { chain, value } = iterators.chainOr(
+		checker
+		first
+		(checker): Receiver? => readReceiver(checker, body, operands, span)
+	)
+	if chain is not none {
+		return iterators.chainMethod(checker, body, chain, member, explicit, written, isRead, span)
+	}
+	heldCall(checker, body, value, member, call)
+}
+
+-- The receiver keeps its place while the arguments run.
+function heldCall = (
+	checker: Checker
+	body: Body
+	receiver: Receiver?
+	member: NodeId
+	call: MethodCall
+): Value? mutates checker.state, body => {
+	let held: Array<ExpressionId> = if receiver is Receiver.Value and receiver.value.links is none {
+		[receiver.value.expression]
+	} else {
+		[]
+	}
+	functions.afterArguments(
+		checker
+		body
+		held
+		(checker, body): Value? =>
+			iteration.selecting(
+				body
+				(body, _mark): Value? => receiverCall(checker, body, receiver, member, call)
+			)
+	)
+}
+
+function receiverCall = (
+	checker: Checker
+	body: Body
+	receiver: Receiver?
+	member: NodeId
+	call: MethodCall
+): Value? mutates checker.state, body => {
+	let view = syntax.view(checker.tree, member)
+	let name = if view is View.Name { view.name } else { none }
+	mutable opened = copy receiver
+	if receiver is Receiver.Value {
+		if name is not none {
+			let result = declaredCall(checker, body, receiver.value, name, call)
+			if result is Attempt.Found { return result.value }
+			if result is Attempt.Refused { return none }
+		}
+		mutable value = copy receiver.value
+		if expressions.present(checker, value, ".") {
+			namedUnions.objectData(checker, value)
+			opened = Receiver.Value { value }
+		} else {
+			opened = none
+		}
+	}
+	if opened is not none and name is not none {
+		let result = when opened is {
+			Receiver.Type as { valueType } => typeCall(checker, body, valueType, name, call)
+			Receiver.Value as { value } => valueCall(checker, body, value, name, call)
+		}
+		if result is Attempt.Found { return result.value }
+		if result is Attempt.Refused { return none }
+	}
+	-- The arguments are checked for their own errors, even when the method is refused.
+	functions.arguments(checker, body, call.written, [], none)
+	if opened is none { return none }
+	if name is none {
+		checker.error(codes.unknownMember, "Expected the name of a method", call.span)
+		return none
+	}
+	builtinMember(checker, opened, name, call.written, call.span)
+}
+
+-- The receiver of a method, evaluated once before any written argument.
+function readReceiver = (
+	checker: Checker
+	body: Body
+	operands: Array<NodeId>
+	span: SourceSpan
+): Receiver? mutates checker.state, body => {
+	let first = operands.get(0) ?? return none
+	if operands.length == 1 {
+		let valueType = builtinType(checker, body, first)
+		if valueType is not none { return Receiver.Type { valueType } }
+		checker.state.readsSide = checker.span(first)
+	}
+	let end = checker.span(at(operands, operands.length - 1)).end
+	let place = SourceSpan { start = span.start, end }
+	Receiver.Value { value = objects.access(checker, body, operands, place) ?? return none }
+}
+
+-- A method that the program declares, and what reads the value before it is opened.
+function declaredCall = (
+	checker: Checker
+	body: Body
+	value: Value
+	name: Name
+	call: MethodCall
+): Attempt<Value> mutates checker.state, body => {
+	let { explicit, written, isRead, span } = call
+	if not value.effects.completes {
+		mutable stopped = copy value
+		stopped.at(checker.state.code, span)
+		return Attempt.Found { value = stopped }
+	}
+	inputs.checkBorrowedInput(checker, body, value)
+	if value.links is not none {
+		return attempted(linkedCall(checker, body, value, name, call))
+	}
+	let valueType = value.valueType()
+	let text = name.text
+	let declared = methods.valueMethod(checker, valueType, text)
+	if declared is not none {
+		return attempted(
+			if checker.state.types.isWorker(valueType) {
+				actions.actionCall(checker, body, value, name, call)
+			} else {
+				let function_ = declared.function_(checker, body, call) ?? return Attempt.Refused
+				let receiver = declared.receiver(checker, value)
+				methods.userCall(checker, body, function_, receiver, written, span)
+			}
+		)
+	}
+	let pointerMethod = foreign.pointerMethod(checker, valueType, text)
+	if pointerMethod is not none {
+		if not noGenericArguments(checker, explicit, span) { return Attempt.Refused }
+		return attempted(methods.userCall(checker, body, pointerMethod, value, written, span))
+	}
+	if hasCommonMethod(checker, valueType, text) {
+		let count = checker.state.types.members(valueType).length
+		let result = checker.nested(
+			span
+			count
+			(checker): Value? => methods.commonCall(checker, body, value, name, call)
+		)
+		return attempted(result)
+	}
+	if not noGenericArguments(checker, explicit, span)
+		or not checkOptionalReceiver(checker, body, value, text) { return Attempt.Refused }
+	if text != "toString" { return Attempt.Absent }
+	attempted(printedValue(checker, body, value, written, span))
+}
+
+-- A method of the elements that the side of a relation gives.
+function linkedCall = (
+	checker: Checker
+	body: Body
+	value: Value
+	name: Name
+	call: MethodCall
+): Value? mutates checker.state, body => {
+	let { explicit, written, isRead, span } = call
+	if not noGenericArguments(checker, explicit, span) { return none }
+	if name.text != "values" {
+		return sides.sideMethod(checker, body, value, name, written, span)
+	}
+	if functionArguments.argumentCount(checker, "values", span, written, []) {
+		iterators.giveChain(checker, Chain.linked(value), isRead, span)
+	}
+	none
+}
+
+-- Whether an alternative of this union declares the method.
+function hasCommonMethod = (checker: Checker, valueType: ValueType, name: String): Boolean =>
+	valueType is ValueType.Union
+		and not valueType.mayBeNone()
+		and checker.state.types
+			.members(valueType)
+			.some((member) => methods.valueMethod(checker, member, name) is not none)
+
+-- A change needs a reference that still designates its place.
+function checkOptionalReceiver = (
+	checker: Checker
+	body: Body
+	value: Value
+	name: String
+): Boolean mutates checker.state, body => {
+	let isChange = name is "deleteWhere" | "add" | "getOrInsert"
+		or ArrayChange.named(name) is not none
+	if not isChange or not value.valueType().mayBeNone() { return true }
+	let local = iteration.placeRoot(checker.state.code, value.expression)
+	local is none or references.checkDesignation(checker, body, local, value.span())
+}
+
+function printedValue = (
+	checker: Checker
+	body: Body
+	value: Value
+	written: Array<NodeId>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	functions.arguments(checker, body, written, [], none)
+	if not functionArguments.argumentCount(checker, "toString", span, written, [])
+		or not functionValues.printable(checker, value) { return none }
+	if value.valueType() is ValueType.Void {
+		checker.error(
+			codes.interpolateVoid
+			"This expression gives no value to print"
+			value.span()
+		)
+		return none
+	}
+	let length = strings.printedLength(checker, value)
+	let parts = [TemplatePart.Expression { value = value.expression }]
+	let kind = ExpressionKind.Template { parts }
+	Value.new(checker.state.code, kind, ValueType.String, span, length, value.effects)
+}
+
+-- `Integer.parse(text)`, `Integer.round(value)` and the methods read from the name of a type.
+function typeCall = (
+	checker: Checker
+	body: Body
+	valueType: ValueType
+	name: Name
+	call: MethodCall
+): Attempt<Value> mutates checker.state, body => {
+	let { written, span } = call
+	let text = name.text
+	let member = memberOf(valueType, true, text)
+	if member is BuiltinMember.Parse {
+		return attempted(parsing.parseText(checker, body, valueType, written, span))
+	}
+	if member is BuiltinMember.Rounded and valueType is ValueType.Integer {
+		let operation = "{checker.typeName(valueType)}.{text}"
+		let argument = functionArguments.singleArgument(checker, operation, span, written, "value")
+			?? return Attempt.Refused
+		mutable value = expressions.value(checker, body, argument, Wants.Operand)
+			?? return Attempt.Refused
+		if not value.effects.completes {
+			value.at(checker.state.code, span)
+			return Attempt.Found { value }
+		}
+		return attempted(
+			arithmetic.roundedInteger(
+				checker
+				body
+				valueType
+				member.operation
+				value
+				operation
+				span
+			)
+		)
+	}
+	let reference = memberReferences.referenceNamed(valueType, text) ?? return Attempt.Absent
+	let function_ = memberReferences.methodReference(checker, valueType, reference, text, span)
+		?? return Attempt.Refused
+	attempted(functionValues.indirectCall(checker, body, function_, written, span))
+}
+
+-- The methods of the built-in types.
+function valueCall = (
+	checker: Checker
+	body: Body
+	value: Value
+	name: Name
+	call: MethodCall
+): Attempt<Value> mutates checker.state, body => {
+	let { written, span } = call
+	let text = name.text
+	let valueType = value.valueType()
+	when valueType is {
+		ValueType.Task => attempted(tasks.taskMethod(checker, body, value, name, written, span))
+		ValueType.Subscription =>
+			attempted(observers.subscriptionMethod(checker, body, value, name, written, span))
+		ValueType.Object as { id } => {
+			let position = fieldNamed(checker.state.types.fields(id), text) ?? return Attempt.Absent
+			if not objects.fieldAccess(checker, valueType, name) { return Attempt.Refused }
+			let place = SourceSpan { start = value.span().start, end = name.end }
+			let field = objects.fieldAt(checker, value, id, position, place)
+			let function_ = components.readProperty(checker, body, field) ?? return Attempt.Refused
+			attempted(functionValues.indirectCall(checker, body, function_, written, span))
+		}
+		ValueType.Integer => integerCall(checker, body, value, text, written, span)
+		ValueType.BigInt => if text == "abs" {
+			attempted(absolute(checker, body, value, written, span))
+		} else {
+			Attempt.Absent
+		}
+		ValueType.String => stringCall(checker, body, value, text, written, span)
+		ValueType.Array as id => arrayCall(checker, body, value, id, text, call)
+		ValueType.Table as id => tableCall(checker, body, value, id, text, call)
+		else => if text == "clamp" and valueType.isFloat() {
+			attempted(math.clamp(checker, body, value, written, span))
+		} else {
+			Attempt.Absent
+		}
+	}
+}
+
+function absolute = (
+	checker: Checker
+	body: Body
+	value: Value
+	written: Array<NodeId>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	if not functionArguments.argumentCount(checker, "abs", span, written, []) { return none }
+	math.integerAbsolute(checker, body, value, span)
+}
+
+function integerCall = (
+	checker: Checker
+	body: Body
+	value: Value
+	name: String
+	written: Array<NodeId>
+	span: SourceSpan
+): Attempt<Value> mutates checker.state, body => {
+	if name == "clamp" {
+		return attempted(math.clamp(checker, body, value, written, span))
+	}
+	let method = IntegerMethod.named(name)
+	if method is not none {
+		return attempted(integerMethods.integerMethod(checker, body, value, method, written, span))
+	}
+	let operator = bits.operatorNamed(name)
+	if operator is not none {
+		return attempted(bits.bits(checker, body, value, operator, name, written, span))
+	}
+	if name == "abs" { attempted(absolute(checker, body, value, written, span)) } else {
+		Attempt.Absent
+	}
+}
+
+function isEmpty = (
+	checker: Checker
+	value: Value
+	written: Array<NodeId>
+	span: SourceSpan
+): Value? mutates checker.state => {
+	if not functionArguments.argumentCount(checker, "isEmpty", span, written, []) { return none }
+	comparedToZero(checker, value, span)
+}
+
+function stringCall = (
+	checker: Checker
+	body: Body
+	value: Value
+	name: String
+	written: Array<NodeId>
+	span: SourceSpan
+): Attempt<Value> mutates checker.state, body => {
+	if name == "isEmpty" { return attempted(isEmpty(checker, value, written, span)) }
+	if name == "toUtf8" {
+		if not functionArguments.argumentCount(checker, "toUtf8", span, written, []) {
+			return Attempt.Refused
+		}
+		return Attempt.Found { value = bytes.encodeUtf8(checker, value, span) }
+	}
+	if name == "reserve" {
+		let change = ArrayChange.reserve
+		return attempted(
+			arrayMethods.changeArray(checker, body, value, change, name, written, span)
+		)
+	}
+	let operation = strings.operationNamed(ValueType.String, name)
+	if operation is not none {
+		return attempted(
+			strings.transformString(checker, body, value, operation, name, written, span)
+		)
+	}
+	let search = strings.searchNamed(name)
+	if search is not none {
+		let argument = functionArguments.singleArgument(checker, name, span, written, "search")
+			?? return Attempt.Refused
+		let wants = Wants.Type { valueType = ValueType.String }
+		let searched = expressions.value(checker, body, argument, wants) ?? return Attempt.Refused
+		return attempted(strings.searchString(checker, value, searched, search, span))
+	}
+	if name is not "get" | "codeUnitAt" { return Attempt.Absent }
+	let argument = functionArguments.singleArgument(checker, name, span, written, "index")
+		?? return Attempt.Refused
+	let wants = Wants.Type { valueType = ValueType.Integer(expressions.integer(checker)) }
+	let index = expressions.value(checker, body, argument, wants) ?? return Attempt.Refused
+	let operation = if name == "get" { none } else { name }
+	attempted(strings.stringItem(checker, body, value, index, operation, span))
+}
+
+function arrayCall = (
+	checker: Checker
+	body: Body
+	value: Value
+	id: ArrayId
+	name: String
+	call: MethodCall
+): Attempt<Value> mutates checker.state, body => {
+	let { written, wants, span } = call
+	if id.isPool() {
+		if not isPoolMethod(name) { return Attempt.Absent }
+		if name == "add" {
+			return attempted(pools.poolAdd(checker, body, value, written, span, wants))
+		}
+	}
+	if name == "isEmpty" { return attempted(isEmpty(checker, value, written, span)) }
+	if name == "toArray" and id.isBytes() {
+		if not functionArguments.argumentCount(checker, "toArray", span, written, []) {
+			return Attempt.Refused
+		}
+		return Attempt.Found { value = bytes.bytesToArray(checker, value, span) }
+	}
+	let item = checker.state.types.itemType(id)
+	let givesPlace = wants is Wants.Reference or not references.isLoaded(checker, item)
+	if name == "find" and givesPlace {
+		return attempted(arrays.findItem(checker, body, value, written, span))
+	}
+	if name == "get" {
+		return attempted(
+			if givesPlace {
+				arrays.arrayLookup(checker, body, value, id, written, span)
+			} else {
+				arrays.arrayGet(checker, body, value, id, written, span)
+			}
+		)
+	}
+	if id.isBytes() { return Attempt.Absent }
+	if id.onlyGrows() and removesOrMoves(name) {
+		let owner = id.storage.name().replace("Growing", "")
+		checker.error(
+			codes.growingChange
+			"A growing collection cannot remove or move items: only `{owner}` has `{name}`"
+			span
+		)
+		return Attempt.Refused
+	}
+	if id.isPool() and name is "delete" | "take" {
+		return attempted(pools.poolRemove(checker, body, value, name, written, span))
+	}
+	let traversed = traversalCall(checker, body, value, name, call)
+	if traversed is not Attempt.Absent { return traversed }
+	if name is "sort" | "reverse" {
+		return attempted(orderedCopy(checker, body, value, id, name, written, span))
+	}
+	if name == "sum" { return attempted(sum(checker, body, value, written, span)) }
+	if name is "includes" | "indexOf" {
+		let argument = functionArguments.singleArgument(checker, name, span, written, "item")
+			?? return Attempt.Refused
+		return attempted(membership.searchArray(checker, body, value, id, argument, name, span))
+	}
+	let change = ArrayChange.named(name)
+	if change is not none {
+		return attempted(
+			arrayMethods.changeArray(checker, body, value, change, name, written, span)
+		)
+	}
+	let operation = strings.operationNamed(value.valueType(), name) ?? return Attempt.Absent
+	attempted(strings.transformString(checker, body, value, operation, name, written, span))
+}
+
+function removesOrMoves = (name: String): Boolean =>
+	name
+		is "insert" | "pop" | "take" | "delete" | "clear" | "deleteWhere" | "sortInPlace" | "reverseInPlace"
+
+function orderedCopy = (
+	checker: Checker
+	body: Body
+	value: Value
+	id: ArrayId
+	name: String
+	written: Array<NodeId>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	if name == "sort" and written.length > 0 {
+		let compare = functionArguments.singleArgument(checker, name, span, written, "order")
+			?? return none
+		return order.sortedBy(checker, body, value, compare, span)
+	}
+	if not functionArguments.argumentCount(checker, name, span, written, []) { return none }
+	let method = if name == "sort" { ArrayChange.sort } else { ArrayChange.reverse }
+	arrayMethods.orderedCopy(checker, body, value, id, method, span)
+}
+
+function sum = (
+	checker: Checker
+	body: Body
+	value: Value
+	written: Array<NodeId>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	if not functionArguments.argumentCount(checker, "sum", span, written, []) { return none }
+	arrayMethods.collectionSum(checker, body, value, span)
+}
+
+-- The iterators of a collection, and the methods that call a function for each element.
+function traversalCall = (
+	checker: Checker
+	body: Body
+	value: Value
+	name: String
+	call: MethodCall
+): Attempt<Value> mutates checker.state, body => {
+	let { written, isRead, span } = call
+	let items = Items.named(value.valueType(), name)
+	if items is not none {
+		if functionArguments.argumentCount(checker, name, span, written, []) {
+			iterators.giveChain(checker, Chain.over(value, items), isRead, span)
+		}
+		return Attempt.Refused
+	}
+	if name == "deleteWhere" {
+		return attempted(deletions.deleteWhere(checker, body, value, written, span))
+	}
+	let method = Traversal.named(value.valueType(), name) ?? return Attempt.Absent
+	let chain = Chain.entries(value)
+	attempted(callbacks.traverseCollection(checker, body, chain, method, written, span))
+}
+
+function tableCall = (
+	checker: Checker
+	body: Body
+	value: Value
+	id: TableId
+	name: String
+	call: MethodCall
+): Attempt<Value> mutates checker.state, body => {
+	let { written, wants, span } = call
+	let isMap = id.isMap()
+	if name == "isEmpty" { return attempted(isEmpty(checker, value, written, span)) }
+	if name == "find" and not isMap {
+		let item = checker.state.types.tableItem(id)
+		if wants is Wants.Reference or not references.isLoaded(checker, item) {
+			return attempted(arrays.findItem(checker, body, value, written, span))
+		}
+	}
+	let isTableMethod = when name is {
+		"reserve" | "delete" | "take" | "clear" => true
+		"get" | "getOrInsert" => isMap
+		"add" => not isMap
+		else => false
+	}
+	if isTableMethod {
+		let givesPlace = wants is Wants.Reference or givesMapPlace(checker, value, id, name)
+		return attempted(
+			tableMethods.tableMethod(checker, body, value, name, givesPlace, written, span)
+		)
+	}
+	if name == "includes" {
+		let argument = functionArguments.singleArgument(checker, "includes", span, written, "key")
+			?? return Attempt.Refused
+		let wants = Wants.Type { valueType = checker.state.types.tableKey(id) }
+		let key = expressions.value(checker, body, argument, wants) ?? return Attempt.Refused
+		return attempted(tables.tableMembership(checker, body, value, key, false, span))
+	}
+	let traversed = traversalCall(checker, body, value, name, call)
+	if traversed is not Attempt.Absent or isMap { return traversed }
+	if name is "union" | "intersection" | "difference" | "isSubsetOf" {
+		let argument = functionArguments.singleArgument(checker, name, span, written, "other")
+			?? return Attempt.Refused
+		return attempted(tableMethods.setOperation(checker, body, value, name, argument, span))
+	}
+	if name == "sum" { attempted(sum(checker, body, value, written, span)) } else { Attempt.Absent }
+}
+
+-- Whether a method of a map gives the place of an item rather than its value.
+function givesMapPlace = (checker: Checker, value: Value, id: TableId, name: String): Boolean => {
+	if name != "get" and iteration.placeRoot(checker.state.code, value.expression) is none {
+		return false
+	}
+	let pair = checker.state.types.mapPair(id)
+	pair is not none and not references.isLoaded(checker, pair.value)
+}
+
+function reportUnknownMember = (
+	checker: Checker
+	valueType: ValueType
+	ofType: Boolean
+	name: Name
+) mutates checker.state => {
+	let text = name.text
+	if declarations.unconstrainedOperation(checker, valueType, text, name.span()) { return }
+	let message = if valueType is ValueType.Cell
+		and fieldNamed(checker.state.types.fields(valueType.id), text) is not none {
+		cells.closedContents(checker, valueType)
+	} else {
+		let owner = if ofType {
+			"`{checker.typeName(valueType)}`"
+		} else {
+			expressions.describe(checker, valueType)
+		}
+		"{owner} has no member `{text}`"
+	}
+	checker.error(codes.unknownMember, message, name.span())
+}
+
+-- Refuses the call of a member that takes a value as receiver, or that no call reads.
+function refuseCall = (
+	checker: Checker
+	valueType: ValueType
+	member: BuiltinMember
+	name: Name
+	span: SourceSpan
+) mutates checker.state => {
+	if member is BuiltinMember.Operation {
+		let owner = expressions.describe(checker, valueType)
+		checker.error(codes.unknownMember, "{owner} has no method named {name.text}", name.span())
+		return
+	}
+	checker.error(
+		codes.notCallable
+		"`{name.text}` is not a method: write it without parentheses"
+		span
+	)
+}
+
+function calledMember = (
+	checker: Checker
+	value: Value
+	member: BuiltinMember
+	name: Name
+	written: Array<NodeId>
+	span: SourceSpan
+): Value? mutates checker.state => {
+	if member is not BuiltinMember.FlagNames | BuiltinMember.Method {
+		refuseCall(checker, value.valueType(), member, name, span)
+		return none
+	}
+	if not functionArguments.argumentCount(checker, name.text, span, written, []) { return none }
+	mutable result = copy value
+	if member is BuiltinMember.Method {
+		result.floatMethod(checker.state.code, member.operation, span)
+	} else {
+		let kind = ExpressionKind.FlagNames { operand = value.expression }
+		let names = checker.state.types.array(ValueType.String)
+		result.wrap(checker.state.code, kind, names, span)
+	}
+	result
+}
+
+function capacity = (
+	checker: Checker
+	value: Value
+	span: SourceSpan
+): Value mutates checker.state => {
+	let valueType = value.valueType()
+	mutable size = expressions.integer(checker)
+	let limit = if valueType is ValueType.Array { valueType.capacity() } else { none }
+	if limit is not none {
+		return Value.new(
+			checker.state.code
+			ExpressionKind.Capacity { collection = value.expression, limit }
+			ValueType.Integer(size)
+			span
+			Interval.exact(BigInt(limit))
+			value.effects
+		)
+	}
+	-- Both engines observe the length. Portable facts only guarantee
+	-- nonnegative capacity and room for the initialized items.
+	size.minimum = 0
+	mutable result = arrays.length(checker, value, span)
+	result.retype(checker.state.code, ValueType.Integer(size))
+	result.origin = none
+	let interval = result.interval
+	if interval is not none {
+		result.interval = Interval { minimum = interval.minimum, maximum = size.maximum }
+	}
+	result
+}
+
+-- Direct calls take the specialised paths above. Without parentheses, recognise
+-- a method before diagnosing an unknown field.
+function isMethodName = (receiver: ValueType, name: String): Boolean => {
+	if strings.operationNamed(receiver, name) is not none { return true }
+	when receiver is {
+		ValueType.String =>
+			strings.searchNamed(name) is not none
+				or name is "get" | "isEmpty" | "reserve" | "codeUnitAt" | "toUtf8"
+		ValueType.Array as id => if id.isPool() { isPoolMethod(name) } else {
+			Traversal.named(receiver, name) is not none
+				or ArrayChange.named(name) is not none
+				or name is "get" | "includes" | "indexOf" | "isEmpty" | "sort" | "reverse" | "sum"
+		}
+		ValueType.Integer =>
+			IntegerMethod.named(name) is not none or bits.operatorNamed(name) is not none
+		ValueType.BigInt => name == "abs"
+		else => false
+	}
+}
+
+-- The elements of a pool have no positions: it lacks the methods that take or give one.
+function isPoolMethod = (name: String): Boolean => when name is {
+	"add" | "delete" | "take" | "deleteWhere" | "clear" | "reserve" => true
+	"find" | "includes" | "isEmpty" | "map" | "filter" | "reduce" => true
+	"some" | "every" | "sum" | "keyedBy" | "values" => true
+	else => false
+}
+
+function memberOfValue = (receiver: ValueType, name: String): BuiltinMember? => {
+	if name == "toString" { return BuiltinMember.Operation }
+	let isBytes = receiver is ValueType.Array and receiver.isBytes()
+	if isBytes {
+		return when name is {
+			"length" => BuiltinMember.Length
+			"get" | "isEmpty" | "toArray" => BuiltinMember.Operation
+			else => none
+		}
+	}
+	when receiver is {
+		ValueType.Array | ValueType.Table => {
+			if name == "capacity" or receiver.hasCount(name) { return BuiltinMember.Length }
+		}
+		ValueType.String => {
+			if name is "length" | "capacity" { return BuiltinMember.Length }
+		}
+		ValueType.Fields =>
+			return if name == "toStringArray" { BuiltinMember.FlagNames } else { none }
+		ValueType.Percentage => return if name == "abs" {
+			BuiltinMember.Method { operation = FloatFunction.absolute }
+		} else {
+			none
+		}
+		ValueType.Integer => {
+			if name is "abs" | "clamp" { return BuiltinMember.Operation }
+		}
+		ValueType.Object | ValueType.Tagged | ValueType.Enumeration => return none
+		else => {
+			if receiver.isFloat() {
+				if name == "clamp" { return BuiltinMember.Operation }
+				return BuiltinMember.Method { operation = floatMethod(name) ?? return none }
+			}
+		}
+	}
+	if isMethodName(receiver, name) { BuiltinMember.Operation } else { none }
+}
+
+function memberOfType = (receiver: ValueType, name: String): BuiltinMember? => {
+	let isParsed = receiver
+		is ValueType.BigInt | ValueType.Integer | ValueType.Float | ValueType.Float32
+	if isParsed and name == "parse" { return BuiltinMember.Parse }
+	when receiver is {
+		ValueType.Float => BuiltinMember.Float { value = floatConstant(name) ?? return none }
+		ValueType.Float32 => BuiltinMember.Float { value = singleConstant(name) ?? return none }
+		ValueType.Integer as { base, minimum, maximum } => when name is {
+			"minValue" => BuiltinMember.Integer { value = minimum }
+			"maxValue" => BuiltinMember.Integer { value = maximum }
+			"jsMaxSafeInteger" => if base == IntegerBase.integer {
+				BuiltinMember.Integer { value = 9007199254740991n }
+			} else {
+				none
+			}
+			"round" => BuiltinMember.Rounded { operation = FloatFunction.round }
+			"floor" => BuiltinMember.Rounded { operation = FloatFunction.floor }
+			"ceil" => BuiltinMember.Rounded { operation = FloatFunction.ceiling }
+			"truncate" => BuiltinMember.Rounded { operation = FloatFunction.truncate }
+			else => none
+		}
+		else => none
+	}
+}
+
+function floatMethod = (name: String): FloatFunction? => when name is {
+	"floor" => FloatFunction.floor
+	"ceil" => FloatFunction.ceiling
+	"truncate" => FloatFunction.truncate
+	"round" => FloatFunction.round
+	"sqrt" => FloatFunction.squareRoot
+	"abs" => FloatFunction.absolute
+	"isNaN" => FloatFunction.isNan
+	"isFinite" => FloatFunction.isFinite
+	else => none
+}
+
+-- The constants of `Float`. `epsilon` is the gap between 1 and the next value.
+function floatConstant = (name: String): Float? => when name is {
+	"maxValue" => Float.maxValue
+	"infinity" => Float.infinity
+	"nan" => Float.nan
+	"epsilon" => Float.epsilon
+	else => none
+}
+
+function singleConstant = (name: String): Float? => when name is {
+	"maxValue" => Float(Float32.maxValue)
+	"infinity" => Float.infinity
+	"nan" => Float.nan
+	"epsilon" => Float(Float32.epsilon)
+	else => none
 }

@@ -1,0 +1,273 @@
+-- Type-producing control flow selects one branch for the whole argument.
+-- Conditions use only literals and closed expressions over generic bindings.
+use { Checker } = root.check
+use { ComparisonOperator, IntegerBase, ValueType } = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use constant = root.compileTime.constant
+use compileTime = root.compileTime.core
+use { Known } = root.compileTime.core
+use constants = root.constants
+use { ConstantError } = root.constants
+use generics = root.generics.core
+use objects = root.objects.core
+use { LocalKind } = root.scopes
+use syntax = root.syntax
+use { LogicOperator, View } = root.syntax
+use { Wants } = root.values
+use { at } = deps.foundation
+use { Data } = deps.operations.data
+use { NodeId, WhenBranch, WhenBranchPattern } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { typeCondition } = logic
+
+export namespace = {
+	function typeFunctionResult = (
+		checker: Checker
+		position: Integer
+		value: NodeId
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		if checker.state.generics.typeCalls.includes(position) {
+			checker.error(
+				codes.typeFunctionDepth
+				"This type function applies itself without changing its arguments"
+				span
+			)
+			return none
+		}
+		let start = checker.state.diagnostics.length
+		checker.state.generics.typeCalls.push(position)
+		let result = objects.resolved(checker, position, span)
+		checker.state.generics.typeCalls.pop()
+		reportAtCall(checker, start, checker.span(value), span)
+		result
+	}
+
+	function typeLogic = (
+		checker: Checker
+		node: NodeId
+		isResult: Boolean
+	): ValueType? mutates checker.state => {
+		let outer = copy checker.state.generics.active
+		let result = branchType(checker, node, isResult)
+		checker.state.generics.active = outer
+		result
+	}
+
+	function typeCondition = (checker: Checker, node: NodeId): Boolean? mutates checker.state =>
+		checker.nested(checker.span(node), 1, (checker): Boolean? => conditionHolds(checker, node))
+}
+
+-- The errors of the code of a type function are those of its call.
+function reportAtCall = (
+	checker: Checker
+	start: Integer
+	source: SourceSpan
+	span: SourceSpan
+) mutates checker.state => {
+	let isInside = checker.state.generics.typeCalls.length > 0
+	for problem, position in checker.state.diagnostics {
+		if position < start
+			or not problem.isError()
+			or problem.span.start < source.start
+			or problem.span.end > source.end { continue }
+		if problem.code == codes.depthLimit and isInside {
+			problem.code = codes.typeFunctionDepth
+			problem.message = "This type function reaches the type nesting limit"
+		}
+		if problem.related.length == 0 {
+			problem.related.push({ span = problem.span, message = "In this type function" })
+		}
+		problem.span = span
+	}
+}
+
+function branchType = (
+	checker: Checker
+	written: NodeId
+	isResult: Boolean
+): ValueType? mutates checker.state => {
+	mutable node = written
+	loop {
+		let view = syntax.view(checker.tree, node)
+		when view is {
+			View.If as { condition, thenBody, elseBody } => {
+				let holds = typeCondition(checker, condition) ?? return none
+				node = if holds { thenBody } else { elseBody ?? return ValueType.None }
+			}
+			View.When as { subject, branches } => {
+				let given = checker.writtenType(subject, false) ?? return none
+				node = selectedBranch(checker, given, branches, checker.span(node)) ?? return none
+			}
+			View.Do as { operand } => {
+				node = operand
+			}
+			View.Block as { items } => {
+				node = items.get(items.length - 1) ?? return ValueType.None
+				if not bindConstants(checker, items) { return none }
+			}
+			else => return checker.writtenType(node, isResult)
+		}
+	}
+}
+
+-- The first branch that accepts the type.
+function selectedBranch = (
+	checker: Checker
+	subject: ValueType
+	branches: Array<WhenBranch>
+	span: SourceSpan
+): NodeId? mutates checker.state => {
+	for { pattern, value } in branches {
+		let node = when pattern is {
+			WhenBranchPattern.Expression as node => node
+			WhenBranchPattern.Else => return value
+		}
+		let wanted = checker.writtenType(node, false) ?? return none
+		if checker.state.types.accepts(wanted, subject) { return value }
+	}
+	let name = checker.typeName(subject)
+	checker.error(codes.typeFunctionBranch, "No branch accepts the type `{name}`", span)
+	none
+}
+
+-- Binds the constants before the result of a block.
+function bindConstants = (
+	checker: Checker
+	items: Array<NodeId>
+): Boolean mutates checker.state => {
+	for item, position in items {
+		if position == items.length - 1 { break }
+		let view = syntax.view(checker.tree, item)
+		let value = if view is View.Declaration and view.kind is LocalKind.Let {
+			view.value
+		} else {
+			none
+		}
+		if view is not View.Declaration or value is none {
+			checker.error(
+				codes.genericConstant
+				"A type block can only bind constants before its result"
+				checker.span(item)
+			)
+			return false
+		}
+		if not generics.bindConstant(checker, view.name, value, view.typeExpression) {
+			return false
+		}
+	}
+	true
+}
+
+function conditionHolds = (checker: Checker, node: NodeId): Boolean? mutates checker.state => {
+	let span = checker.span(node)
+	let view = syntax.view(checker.tree, node)
+	if view is View.Not {
+		let holds = typeCondition(checker, view.operand) ?? return none
+		return not holds
+	}
+	if view is View.Logic {
+		let stop = view.operator == LogicOperator.disjunction
+		for operand in view.operands {
+			let holds = typeCondition(checker, operand) ?? return none
+			if holds == stop { return stop }
+		}
+		return not stop
+	}
+	if view is View.Is and not isOnlyValue(checker, view.value) {
+		let subject = checker.writtenType(view.value, false) ?? return none
+		let wanted = checker.writtenType(view.pattern, false) ?? return none
+		return checker.state.types.accepts(wanted, subject) != view.negated
+	}
+	if view is View.Comparison {
+		return comparisonHolds(checker, view.operands, view.operators, span)
+	}
+	let known = constantOperand(checker, node) ?? return none
+	if known is Data.Boolean { return known.value }
+	checker.error(codes.typeMismatch, "A type condition must be Boolean", span)
+	none
+}
+
+function comparisonHolds = (
+	checker: Checker
+	operands: Array<NodeId>
+	operators: Array<ComparisonOperator>
+	span: SourceSpan
+): Boolean? mutates checker.state => {
+	mutable previous = constantOperand(checker, at(operands, 0)) ?? return none
+	for operator, position in operators {
+		let next = constantOperand(checker, at(operands, position + 1)) ?? return none
+		let order = compare(previous, next)
+		if order is none {
+			checker.error(
+				codes.typeMismatch
+				"A type condition must compare constants of the same type"
+				span
+			)
+			return none
+		}
+		if previous is Data.Boolean and comparisons.oppositeEquality(operator) is none {
+			checker.error(codes.notOrdered, "Boolean values have no ordering", span)
+			return none
+		}
+		let holds = when operator is {
+			ComparisonOperator.equal => order == 0
+			ComparisonOperator.notEqual => order != 0
+			ComparisonOperator.less => order < 0
+			ComparisonOperator.lessOrEqual => order <= 0
+			ComparisonOperator.greater => order > 0
+			ComparisonOperator.greaterOrEqual => order >= 0
+		}
+		if not holds { return false }
+		previous = next
+	}
+	true
+}
+
+-- Whether an expression names a constant that no type can stand for, like a schema.
+function isOnlyValue = (checker: Checker, node: NodeId): Boolean mutates checker.state => {
+	let known = compileTime.constantPath(checker, none, node)
+	known is Known.Value and constant.exactType(checker, known.constant) is none
+}
+
+function constantOperand = (checker: Checker, node: NodeId): Data? mutates checker.state => {
+	let view = syntax.view(checker.tree, node)
+	if view is View.Boolean { return Data.Boolean { value = view.value } }
+	if view is View.String { return Data.Text { text = view.value } }
+	let number = constants.constantExpression(checker, node, IntegerBase.integer) catch _error =>
+		none
+	if number is not none { return Data.Integer { value = number.value } }
+	let found = compileTime.constantAt(checker, node, Wants.Value) catch error => {
+		if error is ConstantError.Reported { return none }
+		none
+	}
+	if found is not none and found.data is Data.Boolean | Data.Integer | Data.Text {
+		return found.data
+	}
+	checker.error(
+		codes.genericConstant
+		"A type condition must be known at compile time"
+		checker.span(node)
+	)
+	none
+}
+
+-- The order of two numbers, Booleans or texts: negative, zero or positive.
+function compare = (first: Data, second: Data): Integer? => when first is {
+	Data.Integer as { value } =>
+		if second is Data.Integer { direction(value < second.value, value > second.value) } else {
+			none
+		}
+	Data.Boolean as { value } => if second is Data.Boolean {
+		direction(not value and second.value, value and not second.value)
+	} else {
+		none
+	}
+	Data.Text as { text } =>
+		if second is Data.Text { direction(text < second.text, text > second.text) } else { none }
+	else => none
+}
+
+function direction = (isBefore: Boolean, isAfter: Boolean): Integer =>
+	if isBefore { -1 } else if isAfter { 1 } else { 0 }

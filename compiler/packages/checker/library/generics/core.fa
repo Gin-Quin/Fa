@@ -174,7 +174,7 @@ export namespace = {
 		bindings: Map<Instance, Bindings> = []
 		active: Bindings = {}
 		effectInstances: Map<EffectKey, FunctionId> = []
-		typeCalls: Array<NodeId> = []
+		typeCalls: Array<Integer> = []
 		callbacks: Map<ObjectId, Callback> = []
 		probing: Boolean = false
 		-- The first error of the last argument whose type a probe could not find.

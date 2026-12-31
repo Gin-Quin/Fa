@@ -7,7 +7,6 @@ use { Access } = root.access.core
 use { Checker } = root.check
 use { Code, ValueType } = root.checked.core
 use codes = root.codes
-use compileTime = root.compileTime.core
 use fields = root.contracts.fields
 use { FieldInput } = root.contracts.fields
 use moments = root.contracts.moments
@@ -16,6 +15,7 @@ use functions = root.functions.core
 use generics = root.generics.core
 use logic = root.logic
 use paths = root.modules.paths
+use members = root.members.core
 use { Body, OffsetRule } = root.scopes
 use syntax = root.syntax
 use { ConditionOf, Value } = root.values
@@ -109,7 +109,7 @@ export namespace = {
 			checker.tree
 			body
 			index
-			(base, field) => compileTime.integerConstant(checker, body, base, field) is not none
+			(base, field) => members.integerConstant(checker, body, base, field)
 			(node) => constants.includes(node)
 			(path) => fields.contractField(checker, body, path)
 			(node) => {
@@ -177,7 +177,7 @@ export namespace = {
 				returned
 			)
 		} else {
-			use visible = functions.guarantees(checker)
+			let visible = functions.guarantees(checker)
 			if visible is none { return }
 			name = visible.name
 			failures = guaranteeFailures(

@@ -1,0 +1,375 @@
+-- Type functions for collections, object fields and string literals.
+use { Checker } = root.check
+use { ExpressionKind, Field, fieldNamed, ObjectId, ObjectPart, ValueType } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use constants = root.generics.constants
+use objects = root.objects.core
+use ranges = root.ranges
+use { Body } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use { Value, Wants } = root.values
+use whens = root.whenExpressions
+use { at, characterOf, part } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	function collectionTypeFunction = (
+		checker: Checker
+		name: String
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		if name is "Pick" | "Omit" | "Record" { return keySetType(checker, name, arguments, span) }
+		if arguments.length != 1 {
+			checker.error(codes.unknownType, "`{name}` takes one type parameter", span)
+			return none
+		}
+		let subject = checker.writtenType(at(arguments, 0), false) ?? return none
+		let expected = when name is {
+			"Uppercase" | "Lowercase" | "Capitalize" =>
+				return stringType(checker, name, subject, span)
+			"KeyType" => {
+				if subject is ValueType.Table and subject.isMap() {
+					return checker.state.types.tableKey(subject)
+				}
+				"a map"
+			}
+			"Values" => {
+				if subject is ValueType.Table and subject.isMap() {
+					return checker.state.types.mapPair(subject)?.value
+				}
+				let item = checker.state.types.collectionItem(subject)
+				if item is not none { return item }
+				"a collection"
+			}
+			else => {
+				if subject is ValueType.Object
+					and not checker.state.types.isTuple(subject.id)
+					and not ranges.isRange(checker, subject) {
+					return objectFunction(checker, name, subject.id, span)
+				}
+				"an object"
+			}
+		}
+		let found = expressions.describe(checker, subject)
+		checker.error(codes.typeFunctionSubject, "`{name}` expects {expected}, found {found}", span)
+		none
+	}
+
+	-- `pick(object, { … })` and `omit(object, { … })`.
+	function selectFields = (
+		checker: Checker
+		body: Body
+		name: String
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let inputs = functionArguments.builtinArguments(checker, name, span, arguments, [
+			"object"
+			"keys"
+		])
+			?? return none
+		-- The keys are compile-time constants and only the source is evaluated.
+		let object = inputs.find((input) => input.position == 0)?.argument ?? return none
+		let written = inputs.find((input) => input.position == 1)?.argument ?? return none
+		mutable source = expressions.value(checker, body, object, Wants.Value) ?? return none
+		if not source.effects.completes {
+			source.at(checker.state.code, span)
+			return source
+		}
+		let keys = selectedKeys(checker, written) ?? return none
+		let from = source.valueType()
+		let target = selectedType(checker, from, keys, name == "pick", span) ?? return none
+		whens.held(checker, body, source, span, (checker, _body, local): Value? => {
+			let kind = ExpressionKind.Local { local }
+			selectedValue(checker, Value.new(checker.state.code, kind, from, span), target)
+		})
+	}
+}
+
+-- `Partial`, `Required`, `Keys` and `DeepKeys`.
+function objectFunction = (
+	checker: Checker
+	name: String
+	id: ObjectId
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	if name is not "Partial" | "Required" {
+		mutable paths: Array<String> = []
+		if not objectKeys(checker, id, name == "DeepKeys", "", paths, span) { return none }
+		return checker.state.types.addFlags(paths)
+	}
+	mutable fields: Array<Field> = []
+	for given in publicFields(checker, id) {
+		mutable field = copy given
+		if name == "Partial" {
+			field.valueType = checker.optional(field.valueType)
+		} else {
+			let required = checker.withoutNone(field.valueType)
+			if required is none {
+				checker.error(
+					codes.requiredNone
+					"Field `{field.name}` has type `None` and cannot be required"
+					span
+				)
+				return none
+			}
+			field.valueType = required
+		}
+		fields.push(field)
+	}
+	ValueType.Object { id = checker.state.types.addObject(fields) }
+}
+
+function publicFields = (checker: Checker, id: ObjectId): Array<Field> =>
+	checker.state.types.fields(id).filter((field) => not field.name.startsWith("#"))
+
+function stringType = (
+	checker: Checker
+	name: String
+	subject: ValueType
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	mutable results: Array<ValueType> = []
+	for member in checker.state.types.members(subject) {
+		if member is ValueType.String {
+			results.push(member)
+			continue
+		}
+		if member is not ValueType.Literal {
+			let found = expressions.describe(checker, member)
+			checker.error(
+				codes.stringTypeSubject
+				"`{name}` expects a string type, found {found}"
+				span
+			)
+			return none
+		}
+		let text = checker.state.types.literal(member.id)
+		let result = when name is {
+			"Uppercase" => text.toUpperCase()
+			"Lowercase" => text.toLowerCase()
+			else => capitalized(text)
+		}
+		results.push(checker.state.types.addLiteral(result))
+	}
+	checker.state.types.union(results)
+}
+
+-- The text with an upper case first letter.
+function capitalized = (text: String): String => {
+	let first = text.codePoints().get(0) ?? return text
+	let letter = characterOf(first)
+	"{letter.toUpperCase()}{part(text, letter.length, text.length)}"
+}
+
+-- Adds the path of each field, or of each leaf when `isDeep`.
+function objectKeys = (
+	checker: Checker
+	id: ObjectId
+	isDeep: Boolean
+	prefix: String
+	paths: Array<String>
+	span: SourceSpan
+): Boolean mutates checker.state, paths => {
+	for field in publicFields(checker, id) {
+		let path = "{prefix}{field.name}"
+		let child = field.valueType
+		if isDeep and child is ValueType.Object and isGroup(checker, child, child.id) {
+			checker.nested(
+				span
+				1
+				(checker): Boolean? =>
+					if objectKeys(checker, child.id, true, "{path}.", paths, span) {
+						true
+					} else {
+						none
+					}
+			)
+				?? return false
+			continue
+		}
+		if paths.length >= 128 {
+			checker.error(
+				codes.tooManyFlags
+				"A Fields type can have at most 128 flags, including those in groups"
+				span
+			)
+			return false
+		}
+		paths.push(path)
+	}
+	true
+}
+
+function isGroup = (checker: Checker, valueType: ValueType, id: ObjectId): Boolean =>
+	not checker.state.types.isTuple(id)
+		and checker.state.types.fields(id).length > 0
+		and not ranges.isRange(checker, valueType)
+
+function keySetType = (
+	checker: Checker
+	name: String
+	arguments: Array<NodeId>
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	if arguments.length != 2 {
+		checker.error(codes.unknownType, "`{name}` takes two parameters", span)
+		return none
+	}
+	let first = at(arguments, 0)
+	let second = at(arguments, 1)
+	if name == "Record" {
+		let keys = selectedKeys(checker, first) ?? return none
+		let item = checker.writtenType(second, false) ?? return none
+		return recordKeys(checker, keys, item)
+	}
+	let subject = checker.writtenType(first, false) ?? return none
+	let selected = selectedKeys(checker, second) ?? return none
+	selectedType(checker, subject, selected, name == "Pick", span)
+}
+
+function selectedKeys = (checker: Checker, node: NodeId): Array<NodeId>? mutates checker.state => {
+	let written = constants.boundKeys(checker, node) ?? node
+	let view = syntax.view(checker.tree, written)
+	if view is View.Object { return view.items }
+	checker.error(codes.invalidKeySet, "Write a key set in braces", checker.span(written))
+	none
+}
+
+function selectedKey = (
+	checker: Checker
+	node: NodeId
+): { name: String, members: Array<NodeId>? }? mutates checker.state => {
+	let flag = syntax.flag(checker.tree, node)
+	if flag is none {
+		checker.error(
+			codes.invalidKeySet
+			"Expected a field name or a group of fields"
+			checker.span(node)
+		)
+		return none
+	}
+	let name = flag.name.text
+	if not checker.publicKey(name, flag.name.span()) { return none }
+	{ name, members = flag.members }
+}
+
+function recordKeys = (
+	checker: Checker
+	keys: Array<NodeId>
+	item: ValueType
+): ValueType? mutates checker.state => {
+	mutable fields: Array<Field> = []
+	for node in keys {
+		let { name, members } = selectedKey(checker, node) ?? return none
+		let span = checker.span(node)
+		if fieldNamed(fields, name) is not none {
+			checker.error(codes.invalidKeySet, "Repeated key `{name}`", span)
+			return none
+		}
+		let valueType = if members is none { item } else {
+			checker.nested(span, 1, (checker): ValueType? => recordKeys(checker, members, item))
+				?? return none
+		}
+		fields.push({ name, valueType })
+	}
+	ValueType.Object { id = checker.state.types.addObject(fields) }
+}
+
+type SelectedField = {
+	members: Array<NodeId>?
+	span: SourceSpan
+}
+
+-- Iterate fields in declaration order. A nested omission of every
+-- member removes the enclosing group as well.
+function selectedType = (
+	checker: Checker
+	subject: ValueType
+	keys: Array<NodeId>
+	isPick: Boolean
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	if subject is not ValueType.Object {
+		checker.error(codes.invalidKeySet, "Only an object has named fields", span)
+		return none
+	}
+	if checker.state.types.isTuple(subject.id) or ranges.isRange(checker, subject) {
+		checker.error(codes.invalidKeySet, "Select the fields of an object", span)
+		return none
+	}
+	let source = publicFields(checker, subject.id)
+	let selected = selections(checker, source, keys) ?? return none
+	mutable fields: Array<Field> = []
+	for given in source {
+		mutable field = copy given
+		let selection = selected.get(field.name)
+		if selection is none or selection.members is none {
+			if (selection is not none) == isPick { fields.push(field) }
+			continue
+		}
+		let { members, span as place } = selection
+		let group = checker.nested(
+			place
+			1
+			(checker): ValueType? =>
+				selectedType(checker, given.valueType, members ?? [], isPick, place)
+		)
+			?? return none
+		field.valueType = group
+		if group is ValueType.Object and checker.state.types.fields(group.id).length == 0 {
+			continue
+		}
+		fields.push(field)
+	}
+	ValueType.Object { id = checker.state.types.addObject(fields) }
+}
+
+-- What the keys select, by the names of the fields.
+function selections = (
+	checker: Checker
+	source: Array<Field>
+	keys: Array<NodeId>
+): Map<String, SelectedField>? mutates checker.state => {
+	mutable selected: Map<String, SelectedField> = []
+	for node in keys {
+		let { name, members } = selectedKey(checker, node) ?? return none
+		let span = checker.span(node)
+		if fieldNamed(source, name) is none {
+			checker.error(codes.invalidKeySet, "Unknown field `{name}`", span)
+			return none
+		}
+		if selected.includes(name) {
+			checker.error(codes.invalidKeySet, "Repeated key `{name}`", span)
+			return none
+		}
+		selected[name] = { members, span }
+	}
+	selected
+}
+
+function selectedValue = (
+	checker: Checker
+	source: Value
+	target: ValueType
+): Value mutates checker.state.code => {
+	let from = source.valueType()
+	if from == target { return copy source }
+	-- only nested objects are projected
+	assert from is ValueType.Object and target is ValueType.Object
+	let span = source.span()
+	mutable parts: Array<ObjectPart> = []
+	for field, position in copy checker.state.types.fields(target.id) {
+		let index = fieldNamed(checker.state.types.fields(from.id), field.name)
+		assert index is not none
+		let item = objects.fieldAt(checker, source, from.id, index, span)
+		let value = selectedValue(checker, item, field.valueType)
+		parts.push(ObjectPart.Value { field = position, value = value.expression })
+	}
+	Value.new(checker.state.code, ExpressionKind.Object { parts }, target, span)
+}

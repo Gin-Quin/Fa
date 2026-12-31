@@ -1,0 +1,224 @@
+-- Built-in function references use the same checked operations as direct
+-- calls. A method on a type receives the instance as its first argument.
+use arithmetic = root.arithmetic
+use bits = root.bits
+use bytes = root.bytes
+use { Checker, checkedBody } = root.check
+use {
+	BitOperator
+	ExpressionKind
+	FloatFunction
+	StringOperation
+	StringSearch
+	TemplatePart
+	ValueType
+} = root.checked.core
+use errors = root.errors
+use expressions = root.expressions
+use functionValues = root.functions.values
+use identity = root.identity
+use integerMethods = root.integerMethods
+use { IntegerMethod } = root.integerMethods
+use math = root.math
+use members = root.members.core
+use { BuiltinMember } = root.members.core
+use parsing = root.parsing
+use { Body, LocalKind, ReturnRule } = root.scopes
+use strings = root.strings
+use { Value } = root.values
+use { append } = deps.foundation
+use { SourceSpan } = deps.parser.source
+use { MemberReference } = references
+
+export namespace = {
+	type MemberReference = Union {
+		Arithmetic = { method: IntegerMethod }
+		Bits = { operator: BitOperator }
+		Parse
+		Round = { operation: FloatFunction }
+		Float = { operation: FloatFunction }
+		Absolute
+		Transform = { operation: StringOperation }
+		Search = { operation: StringSearch }
+		Item
+		Clamp
+		IsEmpty
+		Encode
+		ToString
+	}
+
+	function referenceNamed = (valueType: ValueType, name: String): MemberReference? => {
+		let ofType = members.memberOf(valueType, true, name)
+		if ofType is not none {
+			return when ofType is {
+				BuiltinMember.Parse => MemberReference.Parse
+				BuiltinMember.Rounded as { operation } => MemberReference.Round { operation }
+				else => none
+			}
+		}
+		let ofValue = members.memberOf(valueType, false, name)
+		if ofValue is BuiltinMember.Method {
+			return MemberReference.Float { operation = ofValue.operation }
+		}
+		if name == "toString" { return MemberReference.ToString }
+		when valueType is {
+			ValueType.String => stringReference(name)
+			ValueType.Integer => integerReference(name)
+			ValueType.BigInt => if name == "abs" { MemberReference.Absolute } else { none }
+			else =>
+				if name == "clamp" and valueType.isFloat() { MemberReference.Clamp } else { none }
+		}
+	}
+
+	function parseReference = (
+		checker: Checker
+		target: ValueType
+		span: SourceSpan
+	): Value? mutates checker.state =>
+		methodReference(checker, target, MemberReference.Parse, "parse", span)
+
+	function methodReference = (
+		checker: Checker
+		target: ValueType
+		method: MemberReference
+		name: String
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		mutable parameters: Array<ValueType> = when method is {
+			MemberReference.Parse => [ValueType.String]
+			MemberReference.Round => [ValueType.Float]
+			else => [target]
+		}
+		append(parameters, otherParameters(checker, target, method))
+		mutable body = Body.new(ReturnRule.NotWritten)
+		mutable inputs: Array<Value> = []
+		for parameter in parameters {
+			let { local } = body.declare("", span, LocalKind.Parameter, parameter)
+			inputs.push(expressions.localValue(checker, body, local, span) ?? return none)
+		}
+		let output = errors.wrapperOperation(
+			checker
+			body
+			(checker, body): Value? => operation(checker, body, target, method, name, inputs, span)
+		)
+			?? return none
+		let result = output.valueType()
+		let block = output.intoBlock(checker.state.code).block
+		let checked = checkedBody(body, block) ?? return none
+		let count = parameters.length
+		let functionId = functionValues.generatedFunction(
+			checker
+			"method"
+			span
+			count
+			result
+			checked
+		)
+		let valueType = identity.addSignature(checker, { parameters, result, errors = body.errors })
+		let kind = ExpressionKind.Closure { functionId, captures = [] }
+		Value.new(checker.state.code, kind, valueType, span)
+	}
+}
+
+function stringReference = (name: String): MemberReference? => {
+	when name is {
+		"isEmpty" => return MemberReference.IsEmpty
+		"toUtf8" => return MemberReference.Encode
+		"get" | "codeUnitAt" => return MemberReference.Item
+		else => {}
+	}
+	let transform = strings.operationNamed(ValueType.String, name)
+	if transform is not none { return MemberReference.Transform { operation = transform } }
+	MemberReference.Search { operation = strings.searchNamed(name) ?? return none }
+}
+
+function integerReference = (name: String): MemberReference? => {
+	if name == "abs" { return MemberReference.Absolute }
+	if name == "clamp" { return MemberReference.Clamp }
+	let method = IntegerMethod.named(name)
+	if method is not none { return MemberReference.Arithmetic { method } }
+	MemberReference.Bits { operator = bits.operatorNamed(name) ?? return none }
+}
+
+-- The types of the parameters after the instance.
+function otherParameters = (
+	checker: Checker
+	target: ValueType
+	method: MemberReference
+): Array<ValueType> => {
+	let integer = ValueType.Integer(expressions.integer(checker))
+	when method is {
+		MemberReference.Transform as { operation } => strings
+			.stringParameters(checker, operation, false)
+			.map((parameter) => parameter.valueType)
+		MemberReference.Arithmetic as { method } =>
+			if method.isPower() { [integer] } else { [target] }
+		MemberReference.Bits as { operator } => when operator is {
+			BitOperator.bitNot => []
+			BitOperator.shiftLeft | BitOperator.shiftRight => [integer]
+			else => [target]
+		}
+		MemberReference.Search => [ValueType.String]
+		MemberReference.Item => [integer]
+		MemberReference.Clamp => [target, target]
+		else => []
+	}
+}
+
+function operation = (
+	checker: Checker
+	body: Body
+	target: ValueType
+	method: MemberReference
+	name: String
+	inputs: Array<Value>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let input = inputs.get(0) ?? return none
+	let argument = inputs.get(1)
+	when method is {
+		MemberReference.Parse => parsing.parseInput(checker, body, target, input, span)
+		MemberReference.Arithmetic as { method } => {
+			if argument is none { return none }
+			integerMethods.integerOperation(checker, body, input, method, argument, span)
+		}
+		MemberReference.Bits as { operator } =>
+			bits.bitOperation(checker, body, input, operator, name, argument, span)
+		MemberReference.Round as { operation } => {
+			if target is not ValueType.Integer { return none }
+			let label = "{checker.typeName(target)}.{name}"
+			arithmetic.roundedInteger(checker, body, target, operation, input, label, span)
+		}
+		MemberReference.Float as { operation } => {
+			mutable result = copy input
+			result.floatMethod(checker.state.code, operation, span)
+			result
+		}
+		MemberReference.Absolute => math.integerAbsolute(checker, body, input, span)
+		MemberReference.Transform as { operation } => {
+			let others = inputs.filter((_input, position) => position > 0)
+			strings.stringTransformation(checker, input, operation, others, span)
+		}
+		MemberReference.Search as { operation } => {
+			if argument is none { return none }
+			strings.searchString(checker, input, argument, operation, span)
+		}
+		MemberReference.Item => {
+			if argument is none { return none }
+			let read = if name == "get" { none } else { name }
+			strings.stringItem(checker, body, input, argument, read, span)
+		}
+		MemberReference.Clamp => {
+			let upper = inputs.get(2)
+			if argument is none or upper is none { return none }
+			math.clamped(checker, body, input, argument, upper, span)
+		}
+		MemberReference.Encode => bytes.encodeUtf8(checker, input, span)
+		MemberReference.IsEmpty => members.comparedToZero(checker, input, span)
+		MemberReference.ToString => {
+			let parts = [TemplatePart.Expression { value = input.expression }]
+			let kind = ExpressionKind.Template { parts }
+			Value.new(checker.state.code, kind, ValueType.String, span)
+		}
+	}
+}

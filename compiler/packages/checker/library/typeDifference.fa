@@ -1,0 +1,164 @@
+-- Type subtraction resolves to existing union alternatives, ranges and enumeration subsets.
+-- Nothing needs to test for an excluded member at run time.
+use { Checker } = root.check
+use { IntegerType, ValueType } = root.checked.core
+use codes = root.codes
+use errors = root.errors
+use expressions = root.expressions
+use { IntegerSet } = root.integerSet
+use { Interval } = root.intervals
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	function typeDifference = (
+		checker: Checker
+		operands: Array<NodeId>
+	): ValueType? mutates checker.state => {
+		let first = operands.get(0) ?? return none
+		mutable left = checker.writtenType(first, false) ?? return none
+		for index in operands[1..] {
+			let right = checker.writtenType(index, false) ?? return none
+			if right != ValueType.Never {
+				left = exclude(checker, left, right, checker.span(index)) ?? return none
+			}
+		}
+		left
+	}
+}
+
+-- What one excluded type does to an alternative.
+type Cut = Union {
+	Missed
+	Removed
+	Replaced = { valueType: ValueType }
+}
+
+function exclude = (
+	checker: Checker
+	left: ValueType
+	right: ValueType
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	let removed = checker.state.types.members(right)
+	mutable matched = removed.map((_cut) => false)
+	mutable kept: Array<ValueType> = []
+	let mixed = checker.state.types.bothIntegerKinds(left)
+	for item in checker.state.types.members(left) {
+		if item == ValueType.Never { continue }
+		if item is ValueType.Integer {
+			keepRanges(item, mixed, removed, matched, kept)
+			continue
+		}
+		mutable remainder: ValueType? = item
+		for cut, position in removed {
+			let result = cutAlternative(checker, item, cut, left, span) ?? return none
+			when result is {
+				Cut.Missed => continue
+				Cut.Removed => { remainder = none }
+				Cut.Replaced as { valueType } => { remainder = valueType }
+			}
+			markMatched(matched, position)
+		}
+		if remainder is not none { kept.push(remainder) }
+	}
+	for found, position in matched {
+		if not found {
+			let name = expressions.typeName(checker, at(removed, position))
+			reportMissing(checker, name, left, span)
+			return none
+		}
+	}
+	let remaining = checker.state.types.union(kept)
+	errors.recordErrorDifference(checker, left, right, remaining)
+	remaining
+}
+
+function markMatched = (matched: Array<Boolean>, position: Integer) mutates matched => {
+	assert 0 <= position < matched.length
+	matched[position] = true
+}
+
+function cutAlternative = (
+	checker: Checker
+	item: ValueType
+	cut: ValueType
+	left: ValueType
+	span: SourceSpan
+): Cut? mutates checker.state => {
+	if item is ValueType.Enumeration
+		and cut is ValueType.Enumeration
+		and item.sameDeclaration(cut) {
+		-- A subset occupies one union position. Each excluded member must exist.
+		for member in checker.state.types.enumerationMembers(cut) {
+			if not checker.state.types.includesMember(item, member.value) {
+				let name = "{checker.state.types.enumeration(item).name}.{member.name}"
+				reportMissing(checker, name, left, span)
+				return none
+			}
+		}
+		let values = checker.state.types
+			.enumerationMembers(item)
+			.map((member) => member.value)
+			.filter((value) => not checker.state.types.includesMember(cut, value))
+		if values.length == 0 { return Cut.Removed }
+		return Cut.Replaced {
+			valueType = ValueType.Enumeration(checker.state.types.enumerationSubset(item, values))
+		}
+	}
+	if item is ValueType.Boolean and cut is ValueType.BooleanLiteral {
+		return Cut.Replaced { valueType = ValueType.BooleanLiteral { value = not cut.value } }
+	}
+	if checker.state.types.accepts(cut, item) { return Cut.Removed }
+	if checker.state.types.accepts(item, cut) {
+		let whole = expressions.typeName(checker, item)
+		let part = expressions.typeName(checker, cut)
+		checker.error(
+			codes.unsplittableType
+			"Cannot split `{whole}` to exclude `{part}`. List the alternatives to keep"
+			span
+		)
+		return none
+	}
+	Cut.Missed
+}
+
+function reportMissing = (
+	checker: Checker
+	member: String
+	left: ValueType
+	span: SourceSpan
+) mutates checker.state => {
+	let whole = expressions.typeName(checker, left)
+	checker.error(codes.missingAlternative, "`{member}` removes no member of `{whole}`", span)
+}
+
+-- One cut may cross several ranges and a range may be cut into several pieces.
+-- As in a type test, a union with both integer representations distinguishes them.
+function keepRanges = (
+	integer: IntegerType
+	mixed: Boolean
+	removed: Array<ValueType>
+	matched: Array<Boolean>
+	kept: Array<ValueType>
+) mutates matched, kept => {
+	let whole = Interval.of(integer)
+	mutable remaining = IntegerSet.new(whole)
+	for cut, position in removed {
+		if cut is ValueType.Integer and (not mixed or cut.base.isWide() == integer.base.isWide()) {
+			let interval = Interval.of(cut)
+			if not whole.isDisjoint(interval) { markMatched(matched, position) }
+			remaining.remove(interval)
+		}
+	}
+	for range in remaining.intervals() {
+		kept.push(
+			ValueType.Integer({
+				base = integer.base
+				minimum = range.minimum
+				maximum = range.maximum
+			})
+		)
+	}
+}

@@ -1,6 +1,27 @@
 -- A contract observes public fields by parameter position and name. The
 -- identities of those fields in a body are local to that body.
-use { ValueType } = root.checked.core
+use { Checker } = root.check
+use {
+	Code
+	ExpressionId
+	ExpressionKind
+	LocalId
+	ObjectPart
+	ValueType
+	fieldNamed
+} = root.checked.core
+use { Contract } = root.contracts.core
+use { Condition, Origin, Side } = root.facts
+use fieldFacts = root.fieldFacts
+use { Interval } = root.intervals
+use iteration = root.iteration
+use { Body, LocalKind } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use compileTime = root.compileTime.core
+use { Value } = root.values
+use { at, small } = deps.foundation
+use { NodeId } = deps.parser.nodes
 
 export namespace = {
 	type FieldInput = {
@@ -8,5 +29,266 @@ export namespace = {
 		parameter: Integer
 		path: Array<String>
 		valueType: ValueType
+
+		function range = (self): Interval => {
+			let range = Interval.tracked(self.valueType)
+			assert range is not none
+			range
+		}
+
+		function atReturn = (self, body: Body): Side => {
+			let root = small(self.parameter)
+			if self.path.length == 0 {
+				return parameterSide(body, root) ?? Side.within(self.range())
+			}
+			for field in body.observations {
+				if field.root == root
+					and field.fields == self.path
+					and field.declared == self.valueType {
+					return if self.exit {
+						body.facts.read(field.slot) ?? Side.within(self.range())
+					} else {
+						body.facts.resolve(field.initial)
+					}
+				}
+			}
+			Side.within(self.range())
+		}
+
+		function input = (self, body: Body, start: Integer): Side? mutates body => {
+			let root = small(start + self.parameter)
+			let span = body.local(root)?.nameSpan ?? return none
+			let slot = if self.path.length == 0 {
+				root
+			} else {
+				fieldFacts.observe(body, root, self.path, self.valueType, span) ?? return none
+			}
+			body.facts.read(slot)
+		}
+
+		function argument = (self, checker: Checker, body: Body, value: Value): Side mutates body =>
+			readField(self, checker, body, value) ?? Side.within(self.range())
 	}
+
+	function parameterSide = (body: Body, local: LocalId): Side? => {
+		let valueType = body.local(local)?.valueType ?? return none
+		let range = Interval.tracked(valueType) ?? return none
+		body.facts.read(local) ?? Side.within(range)
+	}
+
+	-- The names and the paths of a condition that give a constant which a clause can compare.
+	function constantsIn = (
+		checker: Checker
+		body: Body
+		index: NodeId
+	): Array<NodeId> mutates checker.state => {
+		mutable found: Array<NodeId> = []
+		mutable pending = [index]
+		while let node = pending.pop() {
+			let view = syntax.view(checker.tree, node)
+			if view is View.Access or view is View.Name {
+				let known = compileTime.constantPath(checker, body, node)
+				if known is not none and known.constant?.isScalar() ?? false {
+					found.push(node)
+				}
+			} else {
+				pending.push(...syntax.scopedChildren(checker.tree, node))
+			}
+		}
+		found
+	}
+
+	function contractField = (checker: Checker, body: Body, path: Array<NodeId>): Boolean => {
+		let first = path.get(0) ?? return false
+		let name = syntax.identifier(checker.tree, first) ?? return false
+		let id = body.lookup(name.text) ?? return false
+		use local = body.local(id)
+		if local is none { return false }
+		let isPlace = when local.kind is {
+			LocalKind.Parameter | LocalKind.Mutable | LocalKind.State => true
+			else => false
+		}
+		if not isPlace or local.name == "result" { return false }
+		mutable valueType = local.valueType ?? return false
+		if valueType is not ValueType.Object { return false }
+		for node, position in path[1..] {
+			let text = syntax.identifier(checker.tree, node)?.text ?? return false
+			if valueType is not ValueType.Object {
+				return position + 2 == path.length and valueType.hasCount(text)
+			}
+			use fields = checker.state.types.fields(valueType.id)
+			let place = fieldNamed(fields, text) ?? return false
+			use field = at(fields, place)
+			if text.startsWith("#") or field.requiredMethod { return false }
+			valueType = field.valueType
+		}
+		valueType is ValueType.Integer or valueType == ValueType.Boolean
+	}
+
+	-- Clause checking may allocate temporaries and saved tests. Publish
+	-- only the tracked parameters, their observed fields and then result. The names of the
+	-- published slots serve the condition of a predicate too.
+	function publish = (
+		contract: Contract
+		body: Body
+		parameters: Integer
+		result: Side?
+	): PublishedNames? mutates contract => {
+		mutable names = PublishedNames {}
+		for parameter in 0..parameters {
+			let side = parameterSide(body, small(parameter))
+			if side is not none { names.bind(side) }
+		}
+		for field in body.observations {
+			let parameter = field.root
+			if parameter < parameters and field.fields.length > 0 {
+				contract.fields.push({
+					exit = false
+					parameter
+					path = copy field.fields
+					valueType = field.declared
+				})
+				names.bind(field.initial)
+			}
+		}
+		for exit in body.access.observations.exits {
+			contract.fields.push(copy exit.field)
+			names.bind(exit.side)
+		}
+		if result is not none { names.bind(result) }
+		for clause in contract.preconditions {
+			if not names.publish(clause.condition) { return none }
+		}
+		for clause in contract.guarantees {
+			if not names.publish(clause.condition) { return none }
+		}
+		names
+	}
+
+	-- The position in a signature of each value that its clauses can name.
+	type PublishedNames = {
+		slots: Map<Integer, Integer> = []
+		count: Integer = 0
+
+		function bind = (self, side: Side) mutates self => {
+			let origin = side.origin
+			if origin is not none { self.slots[origin.value] = self.count }
+			self.count += 1
+		}
+
+		-- Whether every value that the condition names is published.
+		function publish = (self, condition: Condition): Boolean mutates condition => {
+			if condition is Condition.Bound {
+				self.publishSide(condition.bound.left) and self.publishSide(condition.bound.right)
+			} else if condition is Condition.Not {
+				self.publish(condition.condition)
+			} else if condition is Condition.And or condition is Condition.Or {
+				self.publish(condition.left) and self.publish(condition.right)
+			} else if condition is Condition.Covers {
+				self.publish(condition.test) and self.publish(condition.positions)
+			} else {
+				true
+			}
+		}
+
+		function publishSide = (self, side: Side): Boolean mutates side => {
+			let origin = side.origin ?? return true
+			let slot = self.slots.get(origin.value)
+			if slot is not none {
+				side.origin = Origin.parameterAt(slot).plus(origin.offset)
+				return true
+			}
+			-- A named argument or an omitted default can bind a
+			-- constant to a temporary inside a predicate call.
+			side.origin = none
+			side.interval.minimum == side.interval.maximum
+		}
+	}
+
+	function appendFields = (
+		contract: Contract
+		checker: Checker
+		body: Body
+		values: Array<Value>
+		sides: Array<Side>
+	): Boolean mutates body, sides => {
+		for field in contract.fields {
+			use value = values.get(field.parameter)
+			if value is none { return false }
+			sides.push(field.argument(checker, body, value))
+		}
+		true
+	}
+}
+
+-- Read the identity when the call runs. A narrower record may
+-- present the fields in a different order from the written type.
+function readField = (
+	field: FieldInput
+	checker: Checker
+	body: Body
+	value: Value
+): Side? mutates body => {
+	for known in value.converted {
+		if known.fields == field.path and known.valueType == field.valueType {
+			return known.side
+		}
+	}
+	let place = iteration.place(checker.state.code, value.expression)
+	if place is none {
+		return literalField(field, checker.state.code, checker, value.expression)
+	}
+	let names = fieldFacts.fieldNames(checker, place.path) ?? return none
+	mutable observed = fieldFacts.observationPath(checker, body, place.root, names)
+	observed.fields.push(...field.path)
+	if observed.fields.length == 0 {
+		return parameterSide(body, observed.root)
+	}
+	mutable valueType = body.local(observed.root)?.valueType ?? return none
+	mutable positions: Array<Integer> = []
+	for name in observed.fields {
+		if valueType is not ValueType.Object { return none }
+		let id = valueType.id
+		let position = fieldNamed(checker.state.types.fields(id), name) ?? return none
+		positions.push(position)
+		valueType = at(checker.state.types.fields(id), position).valueType
+	}
+	let interval = body.literalParts.fieldInterval(observed.root, positions, valueType)
+	if interval is not none {
+		return Side.within(interval)
+	}
+	let slot = fieldFacts.observe(body, observed.root, observed.fields, valueType, value.written)
+		?? return none
+	body.facts.read(slot)
+}
+
+-- Literal operands already evaluated as part of this expression
+-- need no new read. Never inspect a local at a later point here.
+function literalField = (
+	field: FieldInput
+	code: Code
+	checker: Checker
+	value: ExpressionId
+): Side? => {
+	mutable current = value
+	for name in field.path {
+		let valueType = code.expression(current).valueType
+		if valueType is not ValueType.Object { return none }
+		let id = valueType.id
+		let position = fieldNamed(checker.state.types.fields(id), name) ?? return none
+		current = literalPart(code, current, position) ?? return none
+	}
+	let range = fieldFacts.literalRange(code, current) ?? return none
+	Side.within(range)
+}
+
+-- The value that an object literal without a spread gives to a field.
+function literalPart = (code: Code, literal: ExpressionId, position: Integer): ExpressionId? => {
+	use kind = code.expression(literal).kind
+	if kind is not ExpressionKind.Object { return none }
+	if kind.parts.some((part) => part is ObjectPart.Spread) { return none }
+	for part in kind.parts {
+		if part is ObjectPart.Value and part.field == position { return part.value }
+	}
+	none
 }

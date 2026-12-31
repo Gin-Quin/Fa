@@ -30,9 +30,9 @@ export namespace = {
 	}
 
 	type Argument = Union {
-		Type = ValueType
-		Constant = Constant
-		Supplied = NodeId
+		Type = { valueType: ValueType }
+		Constant = { constant: Constant }
+		Supplied = { node: NodeId }
 	}
 
 	type Binding = {
@@ -45,8 +45,8 @@ export namespace = {
 	}
 
 	type Instance = Union {
-		Type = Integer
-		Function = Integer
+		Type = { id: Integer }
+		Function = { id: Integer }
 	}
 
 	-- A syntax node supplied by a caller keeps its own module and bindings.

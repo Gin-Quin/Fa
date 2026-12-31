@@ -1,7 +1,7 @@
 -- Generic callbacks are compile-time parameters. Their runtime argument
 -- is an ordinary record of closures, one for each concrete signature used
 -- by this receiver. Forwarding to a new receiver can widen its signature.
-use { Write } = root.access.changes
+use { Write } = root.access.captures
 use { ExpressionId, FunctionId, LocalId, ObjectId, ValueType } = root.checked.core
 use { LocalFunction } = root.functions.local
 use { Argument, Context, Template } = root.generics.core
@@ -71,8 +71,8 @@ export namespace = {
 	type Source = Union {
 		-- Only for checking declarations after detaching the runtime program.
 		Abstract
-		Named = Template
-		Local = Body
+		Named = { template: Template }
+		Local = { body: Body }
 		Lambda = { index: NodeId, body: Body }
 		Forward = { local: LocalId, table: ObjectId }
 	}

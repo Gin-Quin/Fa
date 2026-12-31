@@ -6,8 +6,8 @@ use { NodeId } = deps.parser.nodes
 export namespace = {
 	-- What a member reads: a value, or the type that a name of the prelude writes.
 	type Receiver = Union {
-		Value = Value
-		Type = ValueType
+		Value = { value: Value }
+		Type = { valueType: ValueType }
 	}
 
 	-- A safe call supplies its receiver from the branch where the value is present.

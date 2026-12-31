@@ -1,8 +1,22 @@
 -- The entry and exit of a call are separate observations. These slots
 -- exist only in the proof, never in the executable body.
-use { LocalId } = root.checked.core
+use arrays = root.arrays
+use { Checker } = root.check
+use { LocalId, ValueType, fieldNamed } = root.checked.core
+use codes = root.codes
+use { Clause, Contract } = root.contracts.core
+use fields = root.contracts.fields
 use { FieldInput } = root.contracts.fields
-use { Side } = root.facts
+use expressions = root.expressions
+use { Condition, Origin, Side } = root.facts
+use fieldFacts = root.fieldFacts
+use { Body } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use { Value } = root.values
+use { at, small } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
 
 export namespace = {
 	-- What an `ensures` reads of the end of the call.
@@ -17,4 +31,196 @@ export namespace = {
 		exits: Array<Exit> = []
 		entry: Array<Side?> = []
 	}
+
+	function entrySide = (body: Body, local: LocalId): Side? => {
+		let known = body.access.observations.entry.get(local) ?? none
+		if known is none { fields.parameterSide(body, local) } else { body.facts.resolve(known) }
+	}
+
+	-- A default is checked once, in declaration scope. Its result and the
+	-- effects visible to later defaults or clauses cross that boundary.
+	function defaultArgument = (
+		start: Body
+		body: Body
+		result: Side?
+		span: SourceSpan
+	): { contract: Contract, result: Side? } => {
+		mutable summary = Contract { access = copy body.access.interface }
+		mutable inputs: Array<Side> = []
+		mutable outputs: Array<FieldInput> = []
+		for local, parameter in start.locals {
+			let side = fields.parameterSide(start, small(parameter))
+			if side is not none {
+				inputs.push(side)
+				let valueType = local.valueType
+				if summary.access.mutatesParameter(parameter) and valueType is not none {
+					outputs.push({ parameter, path = [], valueType, exit = true })
+				}
+			}
+		}
+		for field in body.observations {
+			let parameter: Integer = field.root
+			if parameter >= start.locals.length or field.fields.length == 0 { continue }
+			inputs.push(field.initial)
+			if summary.access.mutatesParameter(parameter) {
+				outputs.push({
+					parameter
+					path = copy field.fields
+					valueType = field.declared
+					exit = true
+				})
+			}
+			summary.fields.push({
+				parameter
+				path = copy field.fields
+				valueType = field.declared
+				exit = false
+			})
+		}
+		for field, position in outputs {
+			let after = body.facts.relativeTo(field.atReturn(body), inputs)
+			let exit = Side {
+				origin = Origin.parameterAt(inputs.length + position)
+				interval = field.range()
+			}
+			summary.fields.push(copy field)
+			summary.guarantees.push({ span, condition = Condition.equal(exit, after) })
+		}
+		let shown = if result is none { none } else { body.facts.relativeTo(result, inputs) }
+		{ contract = summary, result = shown }
+	}
+
+	-- `false` when the facts can't follow what a guarantee reads.
+	function recordEntry = (contract: Contract, body: Body): Boolean mutates body => {
+		if contract.guarantees.length == 0 { return true }
+		mutable entry: Array<Side?> = []
+		for parameter in 0..body.access.parameters {
+			entry.push(fields.parameterSide(body, small(parameter)))
+		}
+		body.access.observations.entry = entry
+		for field in contract.fields {
+			if field.path.length > 0 and field.input(body, 0) is none { return false }
+		}
+		true
+	}
+
+	function checkMarkers = (
+		checker: Checker
+		body: Body
+		index: NodeId
+	): Boolean mutates checker.state => {
+		mutable pending = [index]
+		while let node = pending.pop() {
+			let view = syntax.view(checker.tree, node)
+			if view is View.Access or view is View.Name {
+				if observation(checker, body, node) is not none {
+					checker.error(
+						codes.invalidClause
+						"This path may change. Use `old(path)` on entry or `new(path)` on successful return"
+						checker.span(node)
+					)
+					return false
+				}
+			} else if not (view is View.Call) or not isMarker(checker, view.callee) {
+				pending.push(...syntax.children(checker.tree, node))
+			}
+		}
+		true
+	}
+
+	function contractMoment = (
+		checker: Checker
+		body: Body
+		argument: NodeId
+		exit: Boolean
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable field = observation(checker, body, argument)
+		if field is none {
+			checker.error(
+				codes.invalidClause
+				"Name a single observation the declared effects can change, such as a field or a collection length"
+				span
+			)
+			return none
+		}
+		field.exit = exit
+		body.markRead(small(field.parameter))
+		let slot = if exit {
+			exitSlot(body, field, span) ?? return none
+		} else if field.path.length == 0 {
+			small(field.parameter)
+		} else {
+			fieldFacts.observe(body, small(field.parameter), field.path, field.valueType, span)
+				?? return none
+		}
+		let value = expressions.localValue(checker, body, slot, span) ?? return none
+		when field.valueType is {
+			ValueType.Array | ValueType.Table | ValueType.String =>
+				arrays.length(checker, value, span)
+			else => value
+		}
+	}
+}
+
+function isMarker = (checker: Checker, callee: NodeId): Boolean => {
+	let name = syntax.identifier(checker.tree, callee)?.text ?? return false
+	name == "old" or name == "new"
+}
+
+-- The slot that holds what a path is when the call returns.
+function exitSlot = (body: Body, field: FieldInput, span: SourceSpan): LocalId? mutates body => {
+	for exit in body.access.observations.exits {
+		if exit.field == field { return exit.local }
+	}
+	let local = body.temporary(span, field.valueType) ?? return none
+	let range = field.range()
+	let side = body.facts.newValue(range)
+	body.facts.declare(local, range, side, field.valueType is ValueType.Union)
+	body.access.observations.exits.push({ field = copy field, local, side })
+	local
+}
+
+function observation = (checker: Checker, body: Body, index: NodeId): FieldInput? => {
+	mutable path: Array<NodeId> = [index]
+	let view = syntax.view(checker.tree, index)
+	if view is View.Access {
+		path = copy view.path
+	} else if not (view is View.Name) {
+		return none
+	}
+	let first = path.get(0) ?? return none
+	let root = if view is View.Name { view.name } else {
+		syntax.identifier(checker.tree, first) ?? return none
+	}
+	let local = body.lookup(root.text) ?? return none
+	let parameter: Integer = local
+	if parameter >= body.access.parameters { return none }
+	mutable valueType = body.local(local)?.valueType ?? return none
+	mutable names: Array<String> = []
+	mutable count = false
+	for node in path[1..] {
+		if count { return none }
+		let name = syntax.identifier(checker.tree, node)?.text ?? return none
+		if valueType.hasCount(name) {
+			count = true
+			continue
+		}
+		if valueType is not ValueType.Object { return none }
+		let id = valueType.id
+		if name.startsWith("#") { return none }
+		use members = checker.state.types.fields(id)
+		let place = fieldNamed(members, name) ?? return none
+		use field = at(members, place)
+		if field.requiredMethod { return none }
+		valueType = field.valueType
+		names.push(name)
+	}
+	let isScalar = when valueType is {
+		ValueType.Integer | ValueType.Boolean | ValueType.Union => true
+		else => false
+	}
+	if not count and not isScalar { return none }
+	if not body.access.interface.changesObservation(parameter, names, count) { return none }
+	FieldInput { parameter, path = names, valueType, exit = false }
 }

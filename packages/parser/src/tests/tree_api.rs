@@ -119,6 +119,17 @@ fn blank_line_detaches_the_documentation() {
 }
 
 #[test]
+fn a_comment_after_code_documents_nothing() {
+	for text in ["note", "💻", "日本語日本語"] {
+		let tree = parse(&format!("let a = \"{text}\" -- note\nlet answer = 42"));
+		let Node::Module { statements } = tree.at(tree.root) else {
+			panic!("expected a module");
+		};
+		assert_eq!(tree.documentation(statements[1]), None);
+	}
+}
+
+#[test]
 fn diagnostics_have_line_and_column() {
 	let tree = parse("let a = 1\nlet = 2");
 	let text = tree.diagnostics[0].display(&tree.source_map).to_string();

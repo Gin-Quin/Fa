@@ -114,9 +114,9 @@ impl TypedSyntaxTree {
 				break;
 			}
 			let (end_line, _) = self.source_map.line_col(comment.end)?;
-			let (start_line, column) = self.source_map.line_col(comment.start)?;
-			let line_start = comment.start - column;
-			let alone_on_its_line = self.source[line_start..comment.start].trim().is_empty();
+			let (start_line, _) = self.source_map.line_col(comment.start)?;
+			let before = self.source[..comment.start].rsplit('\n').next();
+			let alone_on_its_line = before.is_none_or(|before| before.trim().is_empty());
 			if end_line + 1 != expected_line || !alone_on_its_line {
 				break;
 			}

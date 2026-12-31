@@ -24,7 +24,7 @@ use { functionsOf } = root.ownership.loans.callbacks
 use { Closure, Code, handles } = root.ownership.loans.code
 use { byNumber, insert } = root.ownership.loans.sorted
 use { Root } = root.ownership.loans.spots
-use { Act, Effects, Known } = root.ownership.loans.summary
+use { Act, Asked, Effects, Known } = root.ownership.loans.summary
 use { accesses, addPlaces } = root.ownership.loans.uses
 use { placeHandles } = root.ownership.loans.walk
 use places = root.ownership.places
@@ -40,11 +40,12 @@ export namespace = {
 		program: Program
 		known: Known
 		code: Code
+		asked: Asked
 		point: Point
 		statement: Statement
-	): Effects => {
-		mutable found = effectsOfCalls(program, known, code, point, statement)
-		for { spot, act } in accesses(program, known, code, statement) {
+	): Effects mutates asked => {
+		mutable found = effectsOfCalls(program, known, code, asked, point, statement)
+		for { spot, act } in accesses(program, known, code, asked, statement) {
 			let module = code.module(spot.root)
 			if module is none { continue }
 			if act == Act.read { insert(found.reads, module, byNumber) } else {
@@ -62,9 +63,10 @@ export namespace = {
 		program: Program
 		known: Known
 		code: Code
+		asked: Asked
 		point: Point
 		statement: Statement
-	): Effects => {
+	): Effects mutates asked => {
 		mutable found: Effects = {}
 		let destructor = when statement is {
 			Statement.Defer as { destructor } => destructor
@@ -73,7 +75,9 @@ export namespace = {
 			Statement.Drop as { destructor } => destructor
 			else => none
 		}
-		if destructor is not none { runFunction(program, known, code, destructor, [], found) }
+		if destructor is not none {
+			runFunction(program, known, code, asked, destructor, [], found)
+		}
 		-- Nobody waits for the end of this task.
 		if statement is Statement.Start { found.isTied = true }
 		let inputs = statementInputs(statement)
@@ -81,15 +85,15 @@ export namespace = {
 		if callee is none { return found }
 		when callee is {
 			Callee.Function as { functionId } =>
-				runFunction(program, known, code, functionId, inputs, found)
+				runFunction(program, known, code, asked, functionId, inputs, found)
 			Callee.Indirect as { local } => {
-				runValue(program, known, code, placeOf(local), inputs, found)
+				runValue(program, known, code, asked, placeOf(local), inputs, found)
 				use sites = at(known.sites, code.functionId)
 				if sites is not none and at(sites, point).changesArguments {
 					found.changes = []
 					found.changesCaptured = false
 				}
-				runGiven(program, known, code, inputs, found)
+				runGiven(program, known, code, asked, inputs, found)
 			}
 			Callee.Builtin as { builtin } => {
 				-- The end of an observer comes with its declaration.
@@ -97,7 +101,7 @@ export namespace = {
 					or builtin == Builtin.workerRead {
 					found.isTied = true
 				}
-				runGiven(program, known, code, inputs, found)
+				runGiven(program, known, code, asked, inputs, found)
 			}
 		}
 		if statementStart(statement) is not none { found.starts = true }
@@ -135,14 +139,15 @@ export namespace = {
 		program: Program
 		known: Known
 		code: Code
+		asked: Asked
 		place: Place
 		arguments: Array<Operand>
 		found: Effects
-	): Void mutates found => {
-		let lasting = lastingClosure(program, known, code, place)
+	): Void mutates asked, found => {
+		let lasting = lastingClosure(program, known, code, asked, place)
 		if lasting is not none {
 			let given = [...lasting.captures, ...(copy arguments)]
-			runFunction(program, known, code, lasting.functionId, given, found)
+			runFunction(program, known, code, asked, lasting.functionId, given, found)
 			return
 		}
 		let parameter = givenFunction(program, code, place)
@@ -151,7 +156,7 @@ export namespace = {
 			return
 		}
 		let valueType = place.valueType(program.types, program.functionAt(code.functionId))
-		if valueType is not none { runAny(program, known, valueType, found) }
+		if valueType is not none { runAny(program, known, asked, valueType, found) }
 	}
 
 	-- The closure that the place holds all along.
@@ -159,10 +164,11 @@ export namespace = {
 		program: Program
 		known: Known
 		code: Code
+		asked: Asked
 		place: Place
-	): Closure? => {
+	): Closure? mutates asked => {
 		let named = code.closure(program, place)
-		if named is none or canBeReplaced(known, code, named.local) { none } else {
+		if named is none or canBeReplaced(known, code, asked, named.local) { none } else {
 			copy named.closure
 		}
 	}
@@ -171,11 +177,16 @@ export namespace = {
 use { runValue } = effects
 
 -- Whether another function gives another value to this one of a module.
-function canBeReplaced = (known: Known, code: Code, local: LocalId): Boolean => {
+function canBeReplaced = (
+	known: Known
+	code: Code
+	asked: Asked
+	local: LocalId
+): Boolean mutates asked.changes => {
 	let module = code.module(Root.Local { local })
 	if module is none { return false }
-	let owner = Root.Module { module }
-	known.summaries.some((summary) => summary.changes.some((spot) => spot.root == owner))
+	asked.changes = true
+	known.changed.includes(module)
 }
 
 -- Whether the statement keeps the thread until a function that waits has ended.
@@ -194,18 +205,19 @@ function runFunction = (
 	program: Program
 	known: Known
 	code: Code
+	asked: Asked
 	functionId: FunctionId
 	arguments: Array<Operand>
 	found: Effects
-): Void mutates found => {
+): Void mutates asked, found => {
 	use effects = known.summary(functionId).effects
 	found.add(effects)
 	for parameter in effects.runs {
 		use argument = arguments.get(parameter)
 		let place = if argument is none { none } else { operandPlace(argument) }
-		if place is not none { runValue(program, known, code, place, [], found) } else {
+		if place is not none { runValue(program, known, code, asked, place, [], found) } else {
 			let valueType = program.functionAt(functionId).local(parameter).valueType
-			runAny(program, known, valueType, found)
+			runAny(program, known, asked, valueType, found)
 		}
 	}
 }
@@ -215,15 +227,16 @@ function runGiven = (
 	program: Program
 	known: Known
 	code: Code
+	asked: Asked
 	arguments: Array<Operand>
 	found: Effects
-) mutates found => {
+) mutates asked, found => {
 	for argument in arguments {
 		let place = operandPlace(argument)
 		if place is none { continue }
 		let valueType = place.valueType(program.types, program.functionAt(code.functionId))
 		if valueType is not none and program.types.kind(valueType) is TypeKind.Function {
-			runValue(program, known, code, place, [], found)
+			runValue(program, known, code, asked, place, [], found)
 		}
 	}
 }
@@ -242,9 +255,10 @@ function givenFunction = (program: Program, code: Code, place: Place): LocalId? 
 function runAny = (
 	program: Program
 	known: Known
+	asked: Asked
 	valueType: TypeId
 	found: Effects
-): Void mutates found => {
+): Void mutates asked, found => {
 	mutable pending = [valueType]
 	mutable done: Array<TypeId> = []
 	while let next = pending.pop() {
@@ -252,7 +266,7 @@ function runAny = (
 		if kind is not TypeKind.Function { continue }
 		if done.some((known) => program.types.same(known, next)) { continue }
 		done.push(next)
-		for { captured, functionId } in functionsOf(program, known, kind) {
+		for { captured, functionId } in functionsOf(program, known, asked, kind) {
 			use summary = known.summary(functionId)
 			use code = known.code(functionId)
 			use owner = program.functionAt(functionId)

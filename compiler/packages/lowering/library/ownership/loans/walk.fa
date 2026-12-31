@@ -31,7 +31,7 @@ use {
 use { checkRounds } = root.ownership.loans.rounds
 use { byNumber, insert, insertAll, positionIn } = root.ownership.loans.sorted
 use { compareSpots, Root, Spot } = root.ownership.loans.spots
-use { Act, Known, Problem, Refusal, Summary } = root.ownership.loans.summary
+use { Act, Asked, Known, Problem, Refusal, Summary } = root.ownership.loans.summary
 use { accesses, conflicts, handled, handlers, uses } = root.ownership.loans.uses
 
 -- Follows the tasks and the observers of a function through its statements.
@@ -56,6 +56,9 @@ export namespace = {
 		summary: Summary = {}
 		refusals: Array<Refusal> = []
 		changes: Array<Changed> = []
+
+		-- What the walk asked about other functions than its callees.
+		asked: Asked = {}
 
 		-- The loans that the states name. No set changes once a state has it.
 		sets: Array<Loans> = []
@@ -98,7 +101,7 @@ export namespace = {
 		}
 	}
 
-	type Found = { summary: Summary, refusals: Array<Refusal> }
+	type Found = { summary: Summary, refusals: Array<Refusal>, asked: Asked }
 
 	-- What the function does with handles, and its errors.
 	function walkFunction = (program: Program, known: Known, functionId: FunctionId): Found => {
@@ -117,7 +120,7 @@ export namespace = {
 			}
 			removedPlaces(code, walk)
 		}
-		{ summary = walk.summary, refusals = walk.refusals }
+		{ summary = walk.summary, refusals = walk.refusals, asked = walk.asked }
 	}
 
 	function placeHandles = (program: Program, code: Code, place: Place): Integer => {
@@ -230,7 +233,7 @@ function forget = (walk: Walk, state: State, loan: Loan) mutates walk.sets, stat
 function findChanges = (program: Program, known: Known, code: Code, walk: Walk) mutates walk => {
 	for statement, point in code.flow.steps {
 		if statement is Statement.Start { continue }
-		for { spot, act, input } in accesses(program, known, code, statement) {
+		for { spot, act, input } in accesses(program, known, code, walk.asked, statement) {
 			if act == Act.read { continue }
 			let isModule = code.module(spot.root) is not none
 			-- A function that names the value itself reports its own calls.

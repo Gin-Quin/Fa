@@ -33,7 +33,7 @@ use {
 use { Access } = root.ownership.loans.lent
 use { byNumber, insert, insertAll } = root.ownership.loans.sorted
 use { compareSpots, Root, Spot, Step, whole } = root.ownership.loans.spots
-use { Act, Effects, Known, Problem, Refusal } = root.ownership.loans.summary
+use { Act, Asked, Effects, Known, Problem, Refusal } = root.ownership.loans.summary
 use { accesses, captured, lentParts, Use } = root.ownership.loans.uses
 use { Walk } = root.ownership.loans.walk
 
@@ -52,10 +52,10 @@ export namespace = {
 	) mutates walk => {
 		if not code.hasRounds { return }
 		for statement, point in code.flow.steps {
-			let effects = effectsOf(program, known, code, point, statement)
+			let effects = effectsOf(program, known, code, walk.asked, point, statement)
 			walk.summary.effects.add(effects)
 			insertAll(walk.summary.effects.runs, effects.runs, byNumber)
-			for { spot, isOwn } in changedInRounds(program, known, code, statement) {
+			for { spot, isOwn } in changedInRounds(program, known, code, walk.asked, statement) {
 				-- The callee has the error.
 				if isOwn { checkFollowed(program, known, code, walk, spot, point) } else {
 					insert(walk.summary.inRounds, spot, compareSpots)
@@ -128,11 +128,11 @@ function checkBody = (
 	mutable unknown: Array<Shared> = []
 	for point in rounds.start..rounds.end {
 		use statement = code.flow.step(point)
-		let effects = effectsOfCalls(program, known, code, point, statement)
+		let effects = effectsOfCalls(program, known, code, walk.asked, point, statement)
 		checkThread(program, code, walk, rounds, point, statement, effects)
 		let place = counted(statement)
 		let countedSpot = if place is none { none } else { code.spot(program, place) }
-		for used in accesses(program, known, code, statement) {
+		for used in accesses(program, known, code, walk.asked, statement) {
 			mutable spot = copy used.spot
 			spot.root = code.rootOf(used.spot.root)
 			let counts = countedSpot is not none and countedSpot == used.spot
@@ -233,8 +233,9 @@ function changedInRounds = (
 	program: Program
 	known: Known
 	code: Code
+	asked: Asked
 	statement: Statement
-): Array<ChangedInRounds> => {
+): Array<ChangedInRounds> mutates asked => {
 	mutable changed: Array<ChangedInRounds> = []
 	let call = knownCall(statement)
 	if call is not none {
@@ -243,14 +244,14 @@ function changedInRounds = (
 	let inputs = statementInputs(statement)
 	let callee = statementCallee(statement)
 	if callee is Callee.Indirect {
-		let lasting = lastingClosure(program, known, code, placeOf(callee.local))
+		let lasting = lastingClosure(program, known, code, asked, placeOf(callee.local))
 		if lasting is not none {
 			let operands = [...lasting.captures, ...(copy inputs)]
 			addChanged(program, known, code, lasting.functionId, 0, operands, changed)
 		} else {
 			use owner = program.functionAt(code.functionId)
 			use held = signature(program.types, owner, callee.local)
-			for { captured as count, functionId } in functionsOf(program, known, held) {
+			for { captured as count, functionId } in functionsOf(program, known, asked, held) {
 				addChanged(program, known, code, functionId, count, inputs, changed)
 			}
 		}
@@ -320,16 +321,17 @@ function checkFunctions = (
 		program
 		known
 		code
+		walk.asked
 		statement
 		(summary, parameter) => summary.shared.includes(parameter)
 	)
 	if given.length == 0 { return }
-	let shared = changedInRounds(program, known, code, statement)
+	let shared = changedInRounds(program, known, code, walk.asked, statement)
 	for { input, operand } in given {
 		let place = operandPlace(operand)
 		if place is none { continue }
 		mutable effects: Effects = {}
-		runValue(program, known, code, place, [], effects)
+		runValue(program, known, code, walk.asked, place, [], effects)
 		mutable uses: Array<Use> = []
 		captured(program, known, code, place, none, uses)
 		let changed = firstChange(code, uses, effects)

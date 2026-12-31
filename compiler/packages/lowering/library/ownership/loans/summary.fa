@@ -178,6 +178,15 @@ export namespace = {
 		began: Point
 	}
 
+	-- What a walk asked about the program. A change of these answers walks the function again.
+	type Asked = {
+		-- The functions that a call through a value could run.
+		functions: Set<FunctionId> = []
+
+		-- Whether some function changes the value of a module.
+		changes: Boolean = false
+	}
+
 	-- What the pass knows about every function.
 	type Known = {
 		codes: Array<Code>
@@ -189,6 +198,9 @@ export namespace = {
 
 		-- The functions that the program uses as values.
 		values: Array<FunctionId> = []
+
+		-- The values of the modules that some function changes.
+		changed: Set<ModuleId> = []
 
 		function code = (self, functionId: FunctionId): Code in self.codes =>
 			at(self.codes, functionId)

@@ -19,7 +19,7 @@ use { givenOperands } = root.ownership.loans.derived
 use { Access } = root.ownership.loans.lent
 use { byNumber, insertAll } = root.ownership.loans.sorted
 use { Root } = root.ownership.loans.spots
-use { Known, Problem, Refusal, Summary } = root.ownership.loans.summary
+use { Asked, Known, Problem, Refusal, Summary } = root.ownership.loans.summary
 use { Walk } = root.ownership.loans.walk
 
 -- What the functions used as values do for the code that calls them.
@@ -43,6 +43,7 @@ export namespace = {
 					program
 					known
 					code
+					walk.asked
 					statement
 					(summary, parameter) => summary.started.includes(parameter)
 				)
@@ -67,9 +68,10 @@ export namespace = {
 		program: Program
 		known: Known
 		code: Code
+		asked: Asked
 		statement: Statement
 		has: (summary: Summary, parameter: LocalId) => Boolean
-	): Array<Given> => {
+	): Array<Given> mutates asked => {
 		mutable given: Array<Given> = []
 		let call = givenOperands(statement)
 		let callee = statementCallee(statement)
@@ -78,7 +80,7 @@ export namespace = {
 			let receivers = if call is not none {
 				[Receiver { functionId = call.functionId, parameter = small(input) }]
 			} else {
-				receiversOf(program, known, code, callee, input)
+				receiversOf(program, known, code, asked, callee, input)
 			}
 			let isGiven = receivers.some(
 				(receiver) => has(known.summary(receiver.functionId), receiver.parameter)
@@ -93,12 +95,15 @@ export namespace = {
 		program: Program
 		known: Known
 		code: Code
+		asked: Asked
 		callee: Callee
 		input: Integer
-	): Boolean => receiversOf(program, known, code, callee, input).some((receiver) => {
-		let parameter = Root.Local { local = receiver.parameter }
-		known.summary(receiver.functionId).copies.some((spot) => spot.root == parameter)
-	})
+	): Boolean mutates asked => receiversOf(program, known, code, asked, callee, input).some(
+		(receiver) => {
+			let parameter = Root.Local { local = receiver.parameter }
+			known.summary(receiver.functionId).copies.some((spot) => spot.root == parameter)
+		}
+	)
 
 	-- A function after the number of its captures.
 	type Candidate = { captured: Integer, functionId: FunctionId }
@@ -107,8 +112,9 @@ export namespace = {
 	function functionsOf = (
 		program: Program
 		known: Known
+		asked: Asked
 		held: FunctionType
-	): Array<Candidate> => {
+	): Array<Candidate> mutates asked => {
 		mutable found: Array<Candidate> = []
 		for functionId in known.values {
 			use owner = program.functionAt(functionId)
@@ -121,7 +127,9 @@ export namespace = {
 						parameter.valueType
 					)
 			)
-			if hasType { found.push({ captured, functionId }) }
+			if not hasType { continue }
+			asked.functions.add(functionId)
+			found.push({ captured, functionId })
 		}
 		found
 	}
@@ -138,9 +146,10 @@ function receiversOf = (
 	program: Program
 	known: Known
 	code: Code
+	asked: Asked
 	callee: Callee?
 	input: Integer
-): Array<Receiver> => {
+): Array<Receiver> mutates asked => {
 	if callee is not Callee.Indirect { return [] }
 	let named = code.closure(program, placeOf(callee.local))
 	if named is not none {
@@ -148,7 +157,7 @@ function receiversOf = (
 		return [{ functionId, parameter = small(captures.length + input) }]
 	}
 	use held = signature(program.types, program.functionAt(code.functionId), callee.local)
-	functionsOf(program, known, held)
+	functionsOf(program, known, asked, held)
 		.map(
 			(candidate) => Receiver {
 				functionId = candidate.functionId

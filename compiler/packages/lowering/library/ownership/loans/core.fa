@@ -41,8 +41,8 @@ export namespace = {
 			}
 			called
 		})
-		mutable callers = calls.map((_called): Array<Integer> => [])
-		for called, caller in calls { for callee in called { at(callers, callee).push(caller) } }
+		mutable callers = calls.map((_called): Set<Integer> => [])
+		for called, caller in calls { for callee in called { at(callers, callee).add(caller) } }
 		let cycles = graph.cycles(calls)
 		mutable codes = program.functions.map(
 			(_owner, index) => newCode(program, small(index), copy at(cycles.members, index))
@@ -56,7 +56,7 @@ export namespace = {
 			for name in functionReferences(owner) {
 				if name is not Reference.Module { continue }
 				let compute = derivations.get(name.module)
-				if compute is not none { at(callers, compute).push(caller) }
+				if compute is not none { at(callers, compute).add(caller) }
 			}
 		}
 		mutable values: Array<FunctionId> = []
@@ -100,9 +100,9 @@ function noteValues = (program: Program, codes: Array<Code>) mutates codes => {
 function settle = (
 	program: Program
 	known: Known
-	callers: Array<Array<Integer>>
+	callers: Array<Set<Integer>>
 	order: Array<Integer>
-): Array<Array<Refusal>> mutates known.summaries => {
+): Array<Array<Refusal>> mutates known.summaries, known.changed, callers => {
 	mutable refusals = order.map((_functionId): Array<Refusal> => [])
 	mutable ranks = order.map((_functionId) => 0)
 	for functionId, rank in order {
@@ -111,6 +111,8 @@ function settle = (
 	}
 	mutable isWaiting = order.map((_functionId) => true)
 	mutable isSettled = false
+	-- The functions that depend on the values of the modules that some function changes.
+	mutable wantsChanges: Set<Integer> = []
 	-- A function waits for the next round only when it comes before the one that changes.
 	while not isSettled {
 		isSettled = true
@@ -120,19 +122,18 @@ function settle = (
 			let found = walkFunction(program, known, small(functionId))
 			assert 0 <= functionId < refusals.length
 			refusals[functionId] = found.refusals
-			mutable changed: Array<Integer> = []
-			use before = at(known.summaries, functionId)
-			let isSame = found.summary == before
-			let isSameValue = isSame or hasSameEffects(found.summary, before)
-			if at(known.codes, functionId).isValue and not isSameValue {
-				-- Nothing lists the callers of a function that is called through a value.
-				for _functionId, other in order { changed.push(other) }
+			for callee in found.asked.functions { at(callers, callee).add(functionId) }
+			if found.asked.changes { wantsChanges.add(rank) }
+			if found.summary == at(known.summaries, functionId) { continue }
+			mutable changed: Set<Integer> = []
+			let count = known.changed.size
+			for spot in found.summary.changes {
+				if spot.root is Root.Module { known.changed.add(spot.root.module) }
 			}
-			if not isSame {
-				assert functionId < known.summaries.length
-				known.summaries[functionId] = found.summary
-				for caller in at(callers, functionId) { changed.push(at(ranks, caller)) }
-			}
+			if known.changed.size > count { for other in wantsChanges { changed.add(other) } }
+			for caller in at(callers, functionId) { changed.add(at(ranks, caller)) }
+			assert functionId < known.summaries.length
+			known.summaries[functionId] = found.summary
 			for other in changed {
 				assert 0 <= other < isWaiting.length
 				isWaiting[other] = true
@@ -142,14 +143,6 @@ function settle = (
 	}
 	refusals
 }
-
--- Whether both say the same about a function called through a value.
-function hasSameEffects = (first: Summary, second: Summary): Boolean =>
-	first.started == second.started
-		and first.shared == second.shared
-		and first.inRounds == second.inRounds
-		and first.copies == second.copies
-		and first.effects == second.effects
 
 -- Finds the place that each name stands for, and those that name a slice given by a function.
 function namePlaces = (

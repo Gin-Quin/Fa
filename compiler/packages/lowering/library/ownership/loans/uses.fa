@@ -22,7 +22,7 @@ use { changesCopy } = root.ownership.loans.callbacks
 use { Closure, Code, Input } = root.ownership.loans.code
 use { Access, accessOf, given, Loan } = root.ownership.loans.lent
 use { Root, Spot, whole } = root.ownership.loans.spots
-use { Act, Known, Problem } = root.ownership.loans.summary
+use { Act, Asked, Known, Problem } = root.ownership.loans.summary
 use { State, Walk } = root.ownership.loans.walk
 use places = root.ownership.places
 
@@ -110,9 +110,9 @@ export namespace = {
 		here: Point
 		statement: Statement
 		state: State
-	) mutates walk.refusals => {
+	) mutates walk.refusals, walk.asked => {
 		if state.length == 0 { return }
-		mutable found = accesses(program, known, code, statement)
+		mutable found = accesses(program, known, code, walk.asked, statement)
 		if found.length == 0 { return }
 		-- Who has a derived value with its observer can compute it again.
 		mutable read: Array<Use> = []
@@ -201,8 +201,9 @@ export namespace = {
 		program: Program
 		known: Known
 		code: Code
+		asked: Asked
 		statement: Statement
-	): Array<Use> => {
+	): Array<Use> mutates asked => {
 		mutable found: Array<Use> = []
 		let renamed = when statement is {
 			Statement.Reborrow as { local } => local
@@ -246,7 +247,8 @@ export namespace = {
 			}
 			let isInCopy = isWaiting
 				and (code.isConverted(program, input)
-					or callee is not none and changesCopy(program, known, code, callee, position))
+					or callee is not none
+						and changesCopy(program, known, code, asked, callee, position))
 			for place in lent {
 				addUse(program, code, found, place, Act.read, position)
 				for change in changed(program, known, code, place, parts) {

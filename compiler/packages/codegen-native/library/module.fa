@@ -3,6 +3,7 @@ use { IntegerRange } = deps.ir.ranges
 use { Cell, noneType, TypeId, TypeKind, Types } = deps.ir.types
 use { LayoutTable, nullable, scalar, stored, tagMachine } = folder.layout
 use { Code, escaped, list, Machine, name as machineName, pointer, quoted, Word, word } = folder.llvm
+use { smallLimit } = folder.numbers
 use { extension, RuntimeFunction } = folder.runtime
 use { TypeFunction } = folder.typeFunctions
 
@@ -247,8 +248,11 @@ export namespace = {
 			)
 		}
 
-		-- A big integer of the program, in the form of the runtime.
+		-- A big integer of the program, in the form of the runtime: an odd word when it is small.
 		function bigInteger = (self, value: BigInt): Word mutates self.constants, self.globals => {
+			if -smallLimit <= value < smallLimit {
+				return pointer("inttoptr (i64 {value * 2n + 1n} to ptr)")
+			}
 			mutable rest = if value < 0n { -value } else { value }
 			mutable digits: Array<Word> = []
 			while rest > 0n {

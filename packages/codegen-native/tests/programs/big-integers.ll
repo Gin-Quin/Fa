@@ -1,18 +1,15 @@
 @.0 = private unnamed_addr constant { i64, i64, [3 x i32] } { i64 -1, i64 -3, [3 x i32] [i32 0, i32 0, i32 1] }
-@.1 = private unnamed_addr constant { i64, i64, [0 x i32] } { i64 -1, i64 0, [0 x i32] [] }
-@.2 = private unnamed_addr constant [1 x i8] c" "
-@.3 = private unnamed_addr constant [1 x i8] c"["
-@.4 = private unnamed_addr constant [2 x i8] c", "
-@.5 = private unnamed_addr constant [1 x i8] c"]"
-@.6 = private unnamed_addr constant { i64, i64, i64, [4 x i8] } { i64 -1, i64 4, i64 4, [4 x i8] c"true" }
-@.7 = private unnamed_addr constant { i64, i64, i64, [5 x i8] } { i64 -1, i64 5, i64 5, [5 x i8] c"false" }
-@.8 = private unnamed_addr constant [4 x i8] c"none"
-@.9 = private unnamed_addr constant { i64, i64, [1 x i32] } { i64 -1, i64 1, [1 x i32] [i32 7] }
+@.1 = private unnamed_addr constant [1 x i8] c" "
+@.2 = private unnamed_addr constant [1 x i8] c"["
+@.3 = private unnamed_addr constant [2 x i8] c", "
+@.4 = private unnamed_addr constant [1 x i8] c"]"
+@.5 = private unnamed_addr constant { i64, i64, i64, [4 x i8] } { i64 -1, i64 4, i64 4, [4 x i8] c"true" }
+@.6 = private unnamed_addr constant { i64, i64, i64, [5 x i8] } { i64 -1, i64 5, i64 5, [5 x i8] c"false" }
+@.7 = private unnamed_addr constant [4 x i8] c"none"
 
 declare ptr @fa_allocate_items(i64, i64) nounwind
 declare ptr @fa_big_compute(i32, ptr, ptr) nounwind
 declare ptr @fa_big_copy(ptr) nounwind
-declare ptr @fa_big_from_integer(ptr) nounwind
 declare i32 @fa_big_order(ptr, ptr) nounwind
 declare void @fa_big_release(ptr) nounwind
 declare void @fa_print_big(ptr) nounwind
@@ -23,7 +20,7 @@ declare void @fa_write_line(i1 zeroext) nounwind
 
 define linkonce_odr hidden void @"print Array<BigInt>"(ptr %.first) #0 {
 	%".3" = alloca i64, align 8
-	call void @fa_print_literal(ptr @.3, i64 1)
+	call void @fa_print_literal(ptr @.2, i64 1)
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
 	store i64 0, ptr %".3"
@@ -40,7 +37,7 @@ define linkonce_odr hidden void @"print Array<BigInt>"(ptr %.first) #0 {
 .12:
 	br label %.14
 .13:
-	call void @fa_print_literal(ptr @.4, i64 2)
+	call void @fa_print_literal(ptr @.3, i64 2)
 	br label %.14
 .14:
 	%.15 = load ptr, ptr %.10
@@ -49,12 +46,12 @@ define linkonce_odr hidden void @"print Array<BigInt>"(ptr %.first) #0 {
 	store i64 %.16, ptr %".3"
 	br label %.4
 .6:
-	call void @fa_print_literal(ptr @.5, i64 1)
+	call void @fa_print_literal(ptr @.4, i64 1)
 	ret void
 }
 
 define linkonce_odr hidden void @"print None"(ptr %.first) #0 {
-	call void @fa_print_literal(ptr @.8, i64 4)
+	call void @fa_print_literal(ptr @.7, i64 4)
 	ret void
 }
 
@@ -124,7 +121,6 @@ define hidden void @"fa.compute"(ptr %.argument0, i64 %.argument1) #0 {
 	%"items" = alloca { ptr, i64, i64 }, align 8
 	%"before" = alloca i1, align 1
 	%"opposite" = alloca ptr, align 8
-	%".18" = alloca i256, align 16
 	store ptr %.argument0, ptr %"value"
 	store i64 %.argument1, ptr %"small"
 	%.1 = load ptr, ptr %"value"
@@ -138,7 +134,7 @@ define hidden void @"fa.compute"(ptr %.argument0, i64 %.argument1) #0 {
 	store i64 2, ptr %.5
 	%.6 = load ptr, ptr %"items"
 	%.7 = getelementptr inbounds ptr, ptr %.6, i64 0
-	store ptr @.1, ptr %.7
+	store ptr inttoptr (i64 1 to ptr), ptr %.7
 	%.8 = load ptr, ptr %"items"
 	%.9 = getelementptr inbounds ptr, ptr %.8, i64 1
 	%.10 = load ptr, ptr %"value"
@@ -150,19 +146,19 @@ define hidden void @"fa.compute"(ptr %.argument0, i64 %.argument1) #0 {
 	%.15 = icmp slt i32 %.14, 0
 	store i1 %.15, ptr %"before"
 	%.16 = load i64, ptr %"small"
-	%.17 = sext i64 %.16 to i256
-	store i256 %.17, ptr %".18"
-	%.19 = call ptr @fa_big_from_integer(ptr %".18")
+	%.17 = shl i64 %.16, 1
+	%.18 = or i64 %.17, 1
+	%.19 = inttoptr i64 %.18 to ptr
 	store ptr %.19, ptr %"opposite"
 	%.20 = load ptr, ptr %"difference"
 	call void @fa_print_big(ptr %.20)
-	call void @fa_print_literal(ptr @.2, i64 1)
+	call void @fa_print_literal(ptr @.1, i64 1)
 	call void @"print Array<BigInt>"(ptr %"items")
-	call void @fa_print_literal(ptr @.2, i64 1)
+	call void @fa_print_literal(ptr @.1, i64 1)
 	%.21 = load i1, ptr %"before"
-	%.22 = select i1 %.21, ptr @.6, ptr @.7
+	%.22 = select i1 %.21, ptr @.5, ptr @.6
 	call void @fa_print_text(ptr %.22)
-	call void @fa_print_literal(ptr @.2, i64 1)
+	call void @fa_print_literal(ptr @.1, i64 1)
 	call void @"print BigInt?"(ptr %"opposite")
 	call void @fa_write_line(i1 zeroext false)
 	call void @"release BigInt?"(ptr %"opposite")
@@ -173,7 +169,7 @@ define hidden void @"fa.compute"(ptr %.argument0, i64 %.argument1) #0 {
 }
 
 define hidden void @"fa.main"() #0 {
-	call void @"fa.compute"(ptr @.9, i64 7)
+	call void @"fa.compute"(ptr inttoptr (i64 15 to ptr), i64 7)
 	ret void
 }
 

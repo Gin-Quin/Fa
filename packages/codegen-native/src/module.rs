@@ -229,8 +229,12 @@ impl<'a> Module<'a> {
 		))
 	}
 
-	/// A big integer of the program, in the form of the runtime.
+	/// A big integer of the program, in the form of the runtime: an odd word when it is small.
 	pub fn big_integer(&mut self, value: &BigInt) -> Word {
+		let small = i64::try_from(value).ok();
+		if let Some(double) = small.and_then(|value| value.checked_mul(2)) {
+			return Word::pointer(format_args!("inttoptr (i64 {} to ptr)", double + 1));
+		}
 		let digits: Vec<_> = (value.iter_u32_digits())
 			.map(|digit| Word::new(Machine::Integer(32), digit))
 			.collect();

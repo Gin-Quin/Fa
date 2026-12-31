@@ -45,7 +45,7 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | `Boolean` | `i1`, one byte in memory |
 | `None`, member without data | `{}`, no byte |
 | `String` | A pointer to a [text block](#text) |
-| `BigInt` | A pointer to a block of digits |
+| `BigInt` | A word that holds a small integer, or a pointer to a [block of digits](#big-integers) |
 | Record, tuple | A structure with the fields in declared order. One without data takes a byte, so that two of them never share an address. |
 | Member with data | Its data |
 | Union | `{ tag, payload }`. The tag is the position of the alternative in [kind order](intermediate-representation.md#23-types), in the narrowest unsigned integer. The payload has the size and alignment of the largest alternative. |
@@ -88,7 +88,9 @@ References are counted without atomic operations until [several threads run](#ro
 
 ### Big integers
 
-A `BigInt` points to an immutable block shared by its copies too: the number of references, the number of digits (negative for a negative integer), then the digits of 32 bits, the lowest first. The runtime computes with `num-bigint`, as the interpreter does.
+A `BigInt` from −2⁶² to 2⁶² − 1 stands in its word: twice its value plus one. A block has an even address, so the lowest bit tells the two apart, and zero stays the empty slot. Generated code writes such a constant and converts such an integer by itself. Copies, releases, comparisons and operations look at this bit first, and most programs never go further.
+
+Any other `BigInt` points to an immutable block shared by its copies: the number of references, the number of digits (negative for a negative integer), then the digits of 32 bits, the lowest first. An integer that fits a word never has a block, so each value has one form. The runtime computes with integers of 128 bits when both operands have three digits at most, else with `num-bigint`, as the interpreter does.
 
 ### Arrays
 
@@ -401,6 +403,7 @@ Decided by the lead on 2026-12-25, when the owner opened level 4 and confirmed L
 - **ThinLTO, not a single unit or units apart.** Decided on 2026-12-27. A single unit makes the [programs measured](journal.md#optimized-builds-on-every-core) at most 5 % faster, but one core compiles it. Between units optimized apart, LLVM sees no call, and a loop that calls small functions of another file runs up to 5 times slower. The cost is that an optimized build needs the `ld.lld` that comes with `rustc`: another linker cannot read the bitcode.
 - **The runtime in Rust, not in C.** It shares its algorithms with the interpreter. Without the standard library, a program that adds two integers takes 10 KB. The conversion of floats to text adds 45 KB to a program that prints one.
 - **The digits of `num-bigint` in blocks of the program.** The block of a Rust `BigInt` cannot be a constant of the program. Each operation reads its operands from their blocks and writes a new one. The library adds 65 KB to a program that uses a `BigInt` and nothing to the others.
+- **Small big integers without a block.** Decided on 2026-12-31. The compiler written in Fa keeps the ranges of its integers in `BigInt`s, and copied 10 million of them to check 49 lines. In their words, they spare 14 % of the instructions of this check.
 - **Zero as the empty value.** The alternative is one liveness flag per local and per movable field. LLVM removes the writes of zeros it can prove useless.
 - **A status that is an address.** A Boolean says that a call failed but not whose failure crosses it. Unwinding through the C library would need tables for every function and a second path for cleanups.
 - **One width for float operations.** Each one computes in `double` and rounds once for a `Float32` destination, as the IR [defines it](intermediate-representation.md#25-values). LLVM takes the 32-bit instructions that give the same bits. A power goes through the runtime, because LLVM would replace a square by a product whose last bit can differ.

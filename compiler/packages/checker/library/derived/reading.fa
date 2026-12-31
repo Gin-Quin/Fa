@@ -1,0 +1,690 @@
+-- The code that reads a type from JSON, with the methods of `std.json.Reader`.
+use { at } = deps.foundation
+use { Checker } = root.check
+use {
+	ArrayId
+	Field
+	fieldNamed
+	IntegerBase
+	IntegerType
+	ObjectId
+	TableId
+	Tagged
+	TaggedId
+	ValueType
+} = root.checked.core
+use { checkKey, enumerationNames, listed, quoted, WrittenCode } = root.derived.core
+use expressions = root.expressions
+use { isBesideTag, taggedName } = reading
+
+export namespace = {
+	-- The body of the function that reads this type. Gives the reason when none can.
+	function reading = (
+		checker: Checker
+		code: WrittenCode
+		valueType: ValueType
+	): String? mutates code => {
+		let simple = simpleRead(checker, valueType)
+		if simple is not none {
+			code.line(simple)
+			return none
+		}
+		when valueType is {
+			ValueType.Integer => readInteger(checker, code, valueType)
+			ValueType.Enumeration | ValueType.Literal | ValueType.BooleanLiteral | ValueType.FloatLiteral | ValueType.None | ValueType.Tagged =>
+				return readUnion(checker, code, [valueType])
+			ValueType.Fields as { id } => readFlags(code, checker.state.types.flags(id))
+			ValueType.Union as { id } =>
+				return readUnion(checker, code, checker.state.types.alternatives(id))
+			ValueType.Object as { id } => {
+				if not checker.state.types.isTuple(id) { return readObject(checker, code, id) }
+				readTuple(checker, code, checker.state.types.fields(id))
+			}
+			ValueType.Array as { id } => readArray(checker, code, id)
+			ValueType.Table as { id } => return readTable(checker, code, id)
+			else => return "JSON has no form for {expressions.describe(checker, valueType)}"
+		}
+		none
+	}
+
+	-- Whether the data of a member can stand beside the field `type` which names the member.
+	function isBesideTag = (checker: Checker, data: ValueType): Boolean =>
+		data is ValueType.Object
+			and not checker.state.types.isTuple(data.id)
+			and checker.state.types.fields(data.id).every((field) => field.name != "type")
+
+	-- The member in the text, by the name of its union.
+	function taggedName = (
+		checker: Checker
+		code: WrittenCode
+		id: TaggedId
+	): String mutates code => {
+		let member = checker.state.types.tagged(id)
+		"{code.part(member.union)}.{member.name}"
+	}
+}
+
+-- How many arms a `when` has at most: each one nests in the code of those before it.
+let maximumArms = 100
+
+-- The literals of a type that accepts nothing else, as Fa writes them.
+type Literals = {
+	texts: Array<String> = []
+	numbers: Array<String> = []
+}
+
+-- The expression that reads a value of this type.
+function readPart = (
+	checker: Checker
+	code: WrittenCode
+	valueType: ValueType
+): String mutates code =>
+	simpleRead(checker, valueType) ?? "try @derivedRead<{code.calledPart(valueType)}>(reader)"
+
+-- The same for a type whose code is a call of the reader.
+function simpleRead = (checker: Checker, valueType: ValueType): String? => when valueType is {
+	ValueType.String => "try reader.string()"
+	ValueType.Boolean => "try reader.boolean()"
+	ValueType.Float => "try reader.float()"
+	ValueType.Float32 => "Float32(try reader.float())"
+	ValueType.BigInt => "try reader.bigInteger()"
+	ValueType.Integer as range =>
+		if range == IntegerBase.integer.whole(checker.target) { "try reader.integer()" } else {
+			none
+		}
+	else => none
+}
+
+function readFlags = (code: WrittenCode, flags: Array<String>) mutates code => {
+	-- A group names all its flags.
+	mutable names: Array<String> = []
+	for flag in flags {
+		mutable name = ""
+		for part in flag.split(".") {
+			name = if name == "" { part } else { "{name}.{part}" }
+			if not names.includes(name) { names.push(name) }
+		}
+	}
+	code.line("mutable flags: Value = {{}}")
+	code.line("try reader.open(91, \"an array\")")
+	code.line("while try reader.goesOn(93) {{")
+	code.line("let start = reader.start()")
+	code.line("when try reader.string() is {{")
+	for name in names { code.line("{quoted(name)} => {{ flags += Value.{name} }}") }
+	code.line("else => {refusal(names.map((name) => quoted(name)))}")
+	code.line("}}\n}}\nflags")
+}
+
+function readTuple = (checker: Checker, code: WrittenCode, fields: Array<Field>) mutates code => {
+	let count = fields.length
+	code.line("try reader.open(91, \"an array\")")
+	for field, position in fields {
+		code.line("try reader.item({count})")
+		code.line("let f{position} = {readPart(checker, code, field.valueType)}")
+	}
+	code.line("try reader.close({count})")
+	let names = fields.map((_field, position) => "f{position}")
+	let end = if count == 1 { "," } else { "" }
+	code.line("({names.join(", ")}{end})")
+}
+
+function readArray = (checker: Checker, code: WrittenCode, id: ArrayId) mutates code => {
+	if id.isBytes() {
+		let items = ValueType.Array { id = id.dynamic() }
+		code.line("Bytes.from({readPart(checker, code, items)})")
+		return
+	}
+	let capacity = id.capacity()
+	code.line("try reader.open(91, \"an array\")")
+	if capacity == 0 {
+		code.line("try reader.close(0)\n[]")
+		return
+	}
+	code.line("mutable items: Value = []")
+	code.line("while try reader.goesOn(93) {{")
+	let read = readPart(checker, code, checker.state.types.itemType(id))
+	if capacity is none {
+		let method = if id.isPool() { "add" } else { "push" }
+		code.line("items.{method}({read})")
+	} else {
+		let refuse = "try reader.fail(\"expected at most {capacity} items\")"
+		code.line("let item = {read}")
+		code.line("items.push(item) catch _ => {refuse}")
+	}
+	code.line("}}\nitems")
+}
+
+function readInteger = (checker: Checker, code: WrittenCode, range: IntegerType) mutates code => {
+	let { minimum, maximum } = range
+	let whole = IntegerBase.integer.whole(checker.target)
+	code.line("let start = reader.start()")
+	let isWide = minimum < whole.minimum or maximum > whole.maximum
+	let hasMinimum = isWide or minimum > whole.minimum
+	let hasMaximum = isWide or maximum < whole.maximum
+	let method = if isWide { "bigInteger" } else { "integer" }
+	code.line("let number = try reader.{method}()")
+	let expected = if minimum == maximum {
+		"{minimum}"
+	} else if not hasMinimum {
+		"an integer up to {maximum}"
+	} else if hasMaximum {
+		"an integer from {minimum} to {maximum}"
+	} else {
+		"an integer from {minimum}"
+	}
+	mutable tests: Array<String> = []
+	if hasMinimum { tests.push("number < {minimum}") }
+	if hasMaximum { tests.push("number > {maximum}") }
+	if tests.length > 0 {
+		let refuse = "try reader.outside(start, \"{expected}\")"
+		code.line("if {tests.join(" or ")} {{ {refuse} }}")
+	}
+	code.line(if isWide { "{range.base.name()}(number)" } else { "number" })
+}
+
+function readTable = (checker: Checker, code: WrittenCode, id: TableId): String? mutates code => {
+	code.line("mutable items: Value = []")
+	let pair = checker.state.types.mapPair(id)
+	if pair is none {
+		code.line("try reader.open(91, \"an array\")")
+		code.line("while try reader.goesOn(93) {{")
+		let read = readPart(checker, code, checker.state.types.tableKey(id))
+		code.line("items.add({read})\n}}\nitems")
+		return none
+	}
+	let { key, value } = pair
+	let reason = checkKey(checker, key)
+	if reason is not none { return reason }
+	code.line("try reader.open(123, \"an object\")")
+	code.line("while try reader.goesOn(125) {{")
+	let readKey = readPart(checker, code, key)
+	let readValue = readPart(checker, code, value)
+	if startsOf(checker, key).startsWith("n") {
+		code.line("try reader.numberKey()\nlet key = {readKey}\ntry reader.sign(34, \"`\\\"`\")")
+	} else {
+		code.line("let key = {readKey}")
+	}
+	code.line("try reader.sign(58, \"`:`\")\nitems[key] = {readValue}\n}}\nitems")
+	none
+}
+
+function readObject = (checker: Checker, code: WrittenCode, id: ObjectId): String? mutates code => {
+	mutable fields: Array<Field> = []
+	for field in checker.state.types.fields(id) {
+		if not field.name.startsWith("#") {
+			fields.push(copy field)
+		} else if isMissing(field) {
+			return "its private field `{field.name}` has no default"
+		}
+	}
+	if fields.some((field) => isMissing(field)) { code.line("let start = reader.start()") }
+	for field, position in fields {
+		let part = code.part(field.valueType)
+		let mark = if field.valueType.mayBeNone() { "" } else { "?" }
+		code.line("mutable f{position}: {part}{mark} = none")
+		if isMarked(field) { code.line("mutable isGiven{position} = false") }
+	}
+	code.line("try reader.open(123, \"an object\")")
+	code.line("while try reader.goesOn(125) {{")
+	code.line("let key = try reader.key()")
+	readKeys(checker, code, fields)
+	code.line("Value {{")
+	for field, position in fields {
+		code.line("{field.name} = {fieldValue(field, position)}")
+	}
+	code.line("}}")
+	none
+}
+
+-- The arms that read the value of each field.
+function readKeys = (checker: Checker, code: WrittenCode, fields: Array<Field>) mutates code => {
+	let count = fields.length
+	if count == 0 {
+		code.line("try reader.skip()\n}}")
+		return
+	}
+	for field, position in fields {
+		if position %% maximumArms == 0 { code.line("when key is {{") }
+		let read = readPart(checker, code, field.valueType)
+		let given = if isMarked(field) { "\nisGiven{position} = true" } else { "" }
+		let isLast = position // maximumArms == (count - 1) // maximumArms
+		let end = if isLast { "" } else { "\ncontinue" }
+		code.line("{quoted(field.name)} => {{\nf{position} = {read}{given}{end}\n}}")
+		if not isLast and (position + 1) %% maximumArms == 0 { code.line("else => {{}}\n}}") }
+	}
+	code.line("else => {{ try reader.skip() }}\n}}\n}}")
+}
+
+function fieldValue = (field: Field, position: Integer): String => {
+	let read = "f{position}"
+	let mayBeNone = field.valueType.mayBeNone()
+	if field.default is none {
+		if mayBeNone { return read }
+		return "{read} ?? try reader.missing(start, {quoted(field.name)})"
+	}
+	let default = "@derivedDefault<Value>({field.name})"
+	if not mayBeNone { return "{read} ?? {default}" }
+	"if isGiven{position} {{ {read} }} else {{ {default} }}"
+}
+
+function isMissing = (field: Field): Boolean =>
+	field.default is none and not field.valueType.mayBeNone()
+
+-- Whether `none` doesn't tell that the text left the field out.
+function isMarked = (field: Field): Boolean =>
+	field.default is not none and field.valueType.mayBeNone()
+
+-- How the values of this member of a union start: `s` for a string, `n` for a number, `t` and
+-- `f` for a boolean, `a` for an array, `o` for an object, `0` for `null`.
+function startOf = (checker: Checker, member: ValueType): String => when member is {
+	ValueType.None => "0"
+	ValueType.Boolean => "tf"
+	ValueType.BooleanLiteral as { value } => if value { "t" } else { "f" }
+	ValueType.String | ValueType.Literal | ValueType.Enumeration => "s"
+	ValueType.Array | ValueType.Fields => "a"
+	ValueType.Table as { id } => if id.isMap() { "o" } else { "a" }
+	ValueType.Object as { id } => if checker.state.types.isTuple(id) { "a" } else { "o" }
+	ValueType.Tagged as { id } => {
+		let literal = literalOf(checker.state.types.tagged(id))
+		if literal is none { "o" } else { startOf(checker, literal) }
+	}
+	else => "n"
+}
+
+function startsOf = (checker: Checker, valueType: ValueType): String =>
+	checker.state.types.members(valueType).map((member) => startOf(checker, member)).join("")
+
+-- The type of the literal that stands for this member.
+function literalOf = (member: Tagged): ValueType? =>
+	if member.literal() is none { none } else { member.data() }
+
+-- What the text of a value starts with.
+type Start = {
+	kinds: String
+	bytes: String
+	name: String
+}
+
+let starts: Array<Start> = [
+	{ kinds = "s", bytes = "34", name = "a string" }
+	{ kinds = "n", bytes = "45 | 48..=57", name = "a number" }
+	{ kinds = "tf", bytes = "102 | 116", name = "a boolean" }
+	{ kinds = "a", bytes = "91", name = "an array" }
+	{ kinds = "o", bytes = "123", name = "an object" }
+	{ kinds = "0", bytes = "110", name = "null" }
+]
+
+-- The first byte tells the members apart, then their literals, their tags or their fields.
+function readUnion = (
+	checker: Checker
+	code: WrittenCode
+	members: Array<ValueType>
+): String? mutates code => {
+	mutable expected: Array<String> = []
+	code.line("when reader.next() is {{")
+	for start in starts {
+		let found = members.filter((member) => start.kinds.includes(startOf(checker, member)))
+		if found.length == 0 { continue }
+		expected.push(start.name)
+		code.line("{start.bytes} => {{")
+		let reason = readStart(checker, code, start, found)
+		if reason is not none { return reason }
+		code.line("}}")
+	}
+	code.line("else => try reader.refuse(\"{listed(expected)}\")\n}}")
+	none
+}
+
+-- The members whose texts start in the same way.
+function readStart = (
+	checker: Checker
+	code: WrittenCode
+	start: Start
+	members: Array<ValueType>
+): String? mutates code => {
+	let first = at(members, 0)
+	if first is ValueType.None {
+		code.line("try reader.word(\"null\")\nnone")
+		return none
+	}
+	if start.kinds == "o" { return readForms(checker, code, members) }
+	if members.length == 1
+		and first is not ValueType.Tagged
+		and literalsOf(checker, first) is none {
+		code.line(readPart(checker, code, first))
+		return none
+	}
+	let isRead = when start.kinds is {
+		"n" => readNumbers(checker, code, members)
+		"a" => false
+		else => readLiterals(checker, code, start.kinds == "s", members)
+	}
+	if isRead { return none }
+	"JSON writes several members of this union as {start.name}, and can't tell them apart"
+}
+
+-- The text of a literal, and the value that it stands for.
+type Arm = {
+	literal: String
+	value: String
+}
+
+-- The strings or the booleans that these members name. Gives `false` when one string can be the
+-- value of several members.
+function readLiterals = (
+	checker: Checker
+	code: WrittenCode
+	areStrings: Boolean
+	members: Array<ValueType>
+): Boolean mutates code => {
+	mutable arms: Array<Arm> = []
+	for member in members {
+		let literals = literalsOf(checker, member) ?? return false
+		for literal in literals.texts {
+			let value = when member is {
+				ValueType.Tagged as { id } => taggedName(checker, code, id)
+				ValueType.Enumeration => "{code.part(member)}.{literal.replace("\"", "")}"
+				else => literal
+			}
+			if arms.some((arm) => arm.literal == literal) { return false }
+			arms.push({ literal, value })
+		}
+	}
+	let read = if areStrings { "string" } else { "boolean" }
+	code.line("let start = reader.start()")
+	code.line("let found = try reader.{read}()")
+	for { literal, value }, position in arms {
+		if not areStrings {
+			code.line("if found == {literal} {{ return {value} }}")
+			continue
+		}
+		if position %% maximumArms == 0 { code.line("when found is {{") }
+		code.line("{literal} => return {value}")
+		if (position + 1) %% maximumArms == 0 or position + 1 == arms.length {
+			code.line("else => {{}}\n}}")
+		}
+	}
+	code.line(refusal(arms.map((arm) => arm.literal)))
+	true
+}
+
+-- The numbers that a member accepts, and how the text writes the test and the value.
+type NumberArm = {
+	minimum: Float
+	maximum: Float
+	test: String
+	name: String
+	number: String
+	isFloat: Boolean
+}
+
+-- The integer ranges or the literals that these members accept. Gives `false` when one number can
+-- be the value of several members.
+function readNumbers = (
+	checker: Checker
+	code: WrittenCode
+	members: Array<ValueType>
+): Boolean mutates code => {
+	mutable arms: Array<NumberArm> = []
+	mutable tests: Array<String> = []
+	for member in members {
+		mutable accepted = copy member
+		mutable name: String? = none
+		if member is ValueType.Tagged {
+			accepted = literalOf(checker.state.types.tagged(member.id)) ?? return false
+			name = taggedName(checker, code, member.id)
+		}
+		let arm = numberArm(accepted) ?? return false
+		if arms.some((other) => arm.maximum >= other.minimum and other.maximum >= arm.minimum) {
+			return false
+		}
+		tests.push("if {arm.test} {{ return {name ?? arm.number} }}")
+		arms.push(arm)
+	}
+	let hasFloat = arms.some((arm) => arm.isFloat)
+	if hasFloat and arms.some((arm) => arm.minimum != arm.maximum) { return false }
+	let read = if hasFloat { "float" } else { "integer" }
+	code.line("let start = reader.start()")
+	code.line("let number = try reader.{read}()")
+	code.line(tests.join("\n"))
+	code.line(refusal(arms.map((arm) => arm.name)))
+	true
+}
+
+function numberArm = (accepted: ValueType): NumberArm? => {
+	if accepted is ValueType.FloatLiteral {
+		let { value } = accepted
+		return oneNumber(value, "{value}", true)
+	}
+	if accepted is not ValueType.Integer or accepted.base.isWide() { return none }
+	let { minimum, maximum } = accepted
+	if minimum == maximum { return oneNumber(Float(minimum), "{minimum}", false) }
+	{
+		minimum = Float(minimum)
+		maximum = Float(maximum)
+		test = "number >= {minimum} and number <= {maximum}"
+		name = "an integer from {minimum} to {maximum}"
+		number = "number"
+		isFloat = false
+	}
+}
+
+function oneNumber = (value: Float, text: String, isFloat: Boolean): NumberArm => NumberArm {
+	minimum = value
+	maximum = value
+	test = "number == {text}"
+	name = text
+	number = text
+	isFloat
+}
+
+-- An object, a map, or the members of named unions, which their tag tells apart.
+function readForms = (
+	checker: Checker
+	code: WrittenCode
+	members: Array<ValueType>
+): String? mutates code => {
+	mutable tagged: Array<TaggedId> = []
+	mutable objects: Array<ObjectId> = []
+	for member in members {
+		if member is ValueType.Tagged { tagged.push(member.id) }
+		if member is ValueType.Object { objects.push(member.id) }
+	}
+	if members.length == 1 and tagged.length == 0 {
+		code.line(readPart(checker, code, at(members, 0)))
+		return none
+	}
+	if tagged.length + objects.length < members.length {
+		return "JSON writes a map as an object: it can't tell it apart from another member of this union"
+	}
+	if tagged.length > 0 {
+		let names = tagged.map((id) => quoted(checker.state.types.tagged(id).name))
+		for id in objects {
+			if hidesTag(checker, id, names) {
+				let object = expressions.describe(checker, ValueType.Object { id })
+				return "the field `type` of {object} can hold the name of another member of this union"
+			}
+		}
+		let reason = readTagged(checker, code, tagged, objects.length == 0)
+		if reason is not none { return reason }
+	}
+	if objects.length == 0 { return none }
+	readObjects(checker, code, objects)
+}
+
+-- Whether the field `type` of the object can hold one of these names of members.
+function hidesTag = (checker: Checker, id: ObjectId, names: Array<String>): Boolean => {
+	let fields = checker.state.types.fields(id)
+	let position = fieldNamed(fields, "type") ?? return false
+	let { valueType } = at(fields, position)
+	let literals = literalsOf(checker, valueType)
+	if literals is none { return startsOf(checker, valueType).includes("s") }
+	literals.texts.some((text) => names.includes(text))
+}
+
+function readTagged = (
+	checker: Checker
+	code: WrittenCode
+	members: Array<TaggedId>
+	isLast: Boolean
+): String? mutates code => {
+	code.line("when try reader.tag() is {{")
+	mutable names: Array<String> = []
+	for id in members {
+		let tagged = checker.state.types.tagged(id)
+		let name = quoted(tagged.name)
+		if names.includes(name) {
+			return "two members of this union have the same name, which is all that JSON keeps of them"
+		}
+		code.line("{name} => {{")
+		names.push(name)
+		let data = tagged.data()
+		code.line(
+			if data is none {
+				"try reader.skip()"
+			} else if isBesideTag(checker, data) {
+				"let data = {readPart(checker, code, data)}"
+			} else {
+				"let data = (try @derivedRead<Wrapped<{code.part(data)}>>(reader)).value"
+			}
+		)
+		let member = taggedName(checker, code, id)
+		let value = if data is none {
+			member
+		} else if checker.state.types.objectPayload(id) is none {
+			"{member}(data)"
+		} else {
+			"{member} {{ ...data }}"
+		}
+		let end = if isLast { "" } else { "return " }
+		code.line("{end}{value}\n}}")
+	}
+	let rest = if isLast { "try reader.refuseTag({quoted(listed(names))})" } else { "{{}}" }
+	code.line("else => {rest}\n}}")
+	none
+}
+
+-- The first object whose fields without a default are there, with the literals and the kinds
+-- that it expects.
+function readObjects = (
+	checker: Checker
+	code: WrittenCode
+	objects: Array<ObjectId>
+): String? mutates code => {
+	mutable forms = objects.map((id): Form => { id, needed = neededFields(checker, id, objects) })
+	forms.sort((first, second) => second.needed.length - first.needed.length)
+	for first, position in forms {
+		for second, other in forms {
+			if other > position and not isToldApart(checker, first, second.id) {
+				let one = expressions.describe(checker, ValueType.Object { id = first.id })
+				let another = expressions.describe(checker, ValueType.Object { id = second.id })
+				return "JSON can't tell {one} apart from {another}"
+			}
+		}
+	}
+	code.line("let fields = try reader.fields()")
+	for { id, needed } in forms {
+		let tests = needed.map((field) => fieldTest(checker, field))
+		let read = readPart(checker, code, ValueType.Object { id })
+		code.line(
+			if tests.length == 0 { "return {read}" } else {
+				"if {tests.join(" and ")} {{ return {read} }}"
+			}
+		)
+	}
+	code.line("try reader.fail(\"no member of the union has the fields of this object\")")
+	none
+}
+
+-- An object of a union, with the fields that have to be there.
+type Form = {
+	id: ObjectId
+	needed: Array<Field>
+}
+
+-- A field that tells two members apart has to be there, even with a default.
+function neededFields = (checker: Checker, id: ObjectId, objects: Array<ObjectId>): Array<Field> =>
+	checker.state.types
+		.fields(id)
+		.filter((field) => {
+			if field.valueType.mayBeNone() { return false }
+			field.default is none
+				or literalsOf(checker, field.valueType) is not none
+					and objects.some((other) => tellsApart(checker, field, other))
+		})
+
+-- Whether the other object has a field with this name, which no text fits too.
+function tellsApart = (checker: Checker, field: Field, other: ObjectId): Boolean =>
+	checker.state.types
+		.fields(other)
+		.some(
+			(same) => same.name == field.name and areApart(checker, field.valueType, same.valueType)
+		)
+
+function isToldApart = (checker: Checker, form: Form, other: ObjectId): Boolean =>
+	form.needed.some(
+		(field) =>
+			tellsApart(checker, field, other)
+				or fieldNamed(checker.state.types.fields(other), field.name) is none
+	)
+
+-- The test that the object has a field which fits this type.
+function fieldTest = (checker: Checker, field: Field): String => {
+	let name = quoted(field.name)
+	let { texts, numbers } = literalsOf(checker, field.valueType) ?? Literals {}
+	let kinds = startsOf(checker, field.valueType)
+	if texts.length > 0 and numbers.length == 0 and kinds.includes("s") {
+		return "try reader.isText(fields, {name}, [{texts.join(", ")}])"
+	}
+	if numbers.length > 0 and texts.length == 0 {
+		return "try reader.isNumber(fields, {name}, [{numbers.join(", ")}])"
+	}
+	"reader.starts(fields, {name}, \"{kinds}\")"
+}
+
+-- The literals of a type that accepts nothing else.
+function literalsOf = (checker: Checker, valueType: ValueType): Literals? => {
+	mutable literals: Literals = {}
+	for member in checker.state.types.members(valueType) {
+		let accepted = if member is ValueType.Tagged {
+			literalOf(checker.state.types.tagged(member.id)) ?? return none
+		} else {
+			member
+		}
+		when accepted is {
+			ValueType.Literal as { id } =>
+				literals.texts.push(quoted(checker.state.types.literal(id)))
+			ValueType.BooleanLiteral as { value } => literals.texts.push("{value}")
+			ValueType.Enumeration as id => {
+				for name in enumerationNames(checker, id) { literals.texts.push(quoted(name)) }
+			}
+			ValueType.Integer as { base, minimum, maximum } => {
+				if minimum != maximum or base.isWide() { return none }
+				literals.numbers.push("{minimum}")
+			}
+			ValueType.FloatLiteral as { value } => literals.numbers.push("{value}")
+			else => return none
+		}
+	}
+	literals
+}
+
+-- Whether no text fits both types, at first sight.
+function areApart = (checker: Checker, first: ValueType, second: ValueType): Boolean => {
+	let one = literalsOf(checker, first)
+	let other = literalsOf(checker, second)
+	if one is not none and other is not none {
+		return not one.texts.some((text) => other.texts.includes(text))
+			and not one.numbers.some((number) => other.numbers.includes(number))
+	}
+	let kinds = startsOf(checker, second)
+	not checker.state.types
+		.members(first)
+		.some((member) => {
+			let start = startOf(checker, member)
+			kinds.includes(start) or start == "tf" and (kinds.includes("t") or kinds.includes("f"))
+		})
+}
+
+function refusal = (expected: Array<String>): String =>
+	"try reader.outside(start, {quoted(listed(expected))})"

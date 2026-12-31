@@ -1,0 +1,165 @@
+-- The code that writes a type as JSON, with the methods of `std.json.Writer`.
+use { Checker } = root.check
+use { TaggedId, ValueType } = root.checked.core
+use { checkKey, quoted, WrittenCode } = root.derived.core
+use { isBesideTag, taggedName } = root.derived.reading
+use expressions = root.expressions
+
+export namespace = {
+	-- The body of the function that writes this type. Gives the reason when none can.
+	function writing = (
+		checker: Checker
+		code: WrittenCode
+		valueType: ValueType
+	): String? mutates code => {
+		let simple = simpleWrite(valueType, "value")
+		if simple is not none {
+			code.line(simple)
+			return none
+		}
+		when valueType is {
+			ValueType.Union as { id } => {
+				let members = copy checker.state.types.alternatives(id)
+				code.line("when value is {{")
+				for member, position in members {
+					let { pattern, write } = writeMember(checker, code, member)
+					let isRest = position + 1 == members.length and not pattern.includes(" as ")
+					let written = if isRest { "else" } else { pattern }
+					code.line("{written} => {{\n{write}\n}}")
+				}
+				code.line("}}")
+			}
+			ValueType.Tagged => {
+				let { pattern, write } = writeMember(checker, code, valueType)
+				code.line("when value is {{\n{pattern} => {{\n{write}\n}}\n}}")
+			}
+			ValueType.Fields => {
+				code.line("writer.open(\"[\")")
+				code.line(
+					"for name in value.toStringArray() {{\nwriter.item()\nwriter.string(name)\n}}"
+				)
+				code.line("writer.close(\"]\")")
+			}
+			ValueType.Object as { id } => if checker.state.types.isTuple(id) {
+				code.line("writer.open(\"[\")")
+				for field, position in checker.state.types.fields(id) {
+					let write = writePart(code, field.valueType, "value[{position}]")
+					code.line("writer.item()\n{write}")
+				}
+				code.line("writer.close(\"]\")")
+			} else {
+				code.line("writer.open(\"{{{{\")")
+				for field in checker.state.types.fields(id) {
+					let name = field.name
+					-- Private fields have no name outside their type, and a missing field is `none`.
+					if name.startsWith("#") or field.valueType is ValueType.None { continue }
+					let named = "writer.named(\"\\\"{name}\\\":\")"
+					if field.valueType.mayBeNone() {
+						let part = code.calledPart(field.valueType)
+						let write = "@derivedWrite<{part}>(writer, value.{name})"
+						code.line("if value.{name} is not none {{\n{named}\n{write}\n}}")
+					} else {
+						code.line("{named}\n{writePart(code, field.valueType, "value.{name}")}")
+					}
+				}
+				code.line("writer.close(\"}}}}\")")
+			}
+			ValueType.Array as { id } => {
+				let write = if id.isBytes() { "writer.text += item.toString()" } else {
+					writePart(code, checker.state.types.itemType(id), "item")
+				}
+				writeItems(code, write)
+			}
+			ValueType.Table as { id } => {
+				let pair = checker.state.types.mapPair(id)
+				if pair is none {
+					writeItems(code, writePart(code, checker.state.types.tableKey(id), "item"))
+					return none
+				}
+				let reason = checkKey(checker, pair.key)
+				if reason is not none { return reason }
+				let write = writePart(code, pair.value, "item")
+				code.line("writer.open(\"{{{{\")")
+				code.line("for (key, item) in value {{\nwriter.field(\"{{key}}\")\n{write}\n}}")
+				code.line("writer.close(\"}}}}\")")
+			}
+			else => return "JSON has no form for {expressions.describe(checker, valueType)}"
+		}
+		none
+	}
+}
+
+-- The statement that writes this value.
+function writePart = (
+	code: WrittenCode
+	valueType: ValueType
+	value: String
+): String mutates code =>
+	simpleWrite(valueType, value) ?? "@derivedWrite<{code.calledPart(valueType)}>(writer, {value})"
+
+-- The same for a type whose code is a call of the writer.
+function simpleWrite = (valueType: ValueType, value: String): String? => when valueType is {
+	ValueType.None => "writer.text += \"null\""
+	ValueType.Integer | ValueType.BigInt | ValueType.Boolean | ValueType.BooleanLiteral =>
+		"writer.text += {value}.toString()"
+	ValueType.Float | ValueType.FloatLiteral => "writer.number({value})"
+	ValueType.Float32 => "writer.single({value})"
+	ValueType.String | ValueType.Literal => "writer.string({value})"
+	ValueType.Enumeration => "writer.string({value}.toString())"
+	else => none
+}
+
+function writeItems = (code: WrittenCode, write: String) mutates code => {
+	code.line("writer.open(\"[\")")
+	code.line("for item in value {{\nwriter.item()\n{write}\n}}")
+	code.line("writer.close(\"]\")")
+}
+
+-- The pattern of a member of a union, and the statement of its branch.
+type WrittenMember = {
+	pattern: String
+	write: String
+}
+
+function writeMember = (
+	checker: Checker
+	code: WrittenCode
+	member: ValueType
+): WrittenMember mutates code => {
+	if member is ValueType.Tagged { return writeTagged(checker, code, member.id) }
+	let write = writePart(code, member, "value")
+	{ pattern = code.part(member), write }
+}
+
+function writeTagged = (
+	checker: Checker
+	code: WrittenCode
+	id: TaggedId
+): WrittenMember mutates code => {
+	let name = taggedName(checker, code, id)
+	let tagged = checker.state.types.tagged(id)
+	let data = tagged.data()
+	if tagged.literal() is not none {
+		let write = if data is ValueType.Literal {
+			"writer.string({quoted(checker.state.types.literal(data.id))})"
+		} else {
+			"writer.text += {name}.toString()"
+		}
+		return { pattern = name, write }
+	}
+	let tag = "writer.tag = {quoted(tagged.name)}"
+	if data is none {
+		return {
+			pattern = name
+			write = "{tag}\nwriter.open(\"{{{{\")\nwriter.close(\"}}}}\")"
+		}
+	}
+	let write = writePart(code, data, "data")
+	let open = "writer.open(\"{{{{\")\nwriter.field(\"value\")"
+	{
+		pattern = "{name} as data"
+		write = if isBesideTag(checker, data) { "{tag}\n{write}" } else {
+			"{tag}\n{open}\n{write}\nwriter.close(\"}}}}\")"
+		}
+	}
+}

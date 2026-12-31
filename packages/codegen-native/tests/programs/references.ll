@@ -37,14 +37,9 @@ define hidden i64 @"fa.last"(ptr %.argument0, i64 %.argument1) #0 {
 	%.2 = load ptr, ptr %.argument0
 	%.3 = getelementptr inbounds i64, ptr %.2, i64 %.1
 	%.4 = ptrtoint ptr %.3 to i64
-	%.5 = ptrtoint ptr %.argument0 to i64
-	%.6 = sub i64 %.4, %.5
-	%.7 = icmp ult i64 %.6, 24
-	%.8 = xor i64 %.6, -1
-	%.9 = select i1 %.7, i64 %.8, i64 %.4
-	store i64 %.9, ptr %"selected"
-	%.10 = load i64, ptr %"selected"
-	ret i64 %.10
+	store i64 %.4, ptr %"selected"
+	%.5 = load i64, ptr %"selected"
+	ret i64 %.5
 }
 
 define linkonce_odr hidden void @"print None"(ptr %.first) #0 {
@@ -113,8 +108,8 @@ define hidden void @"fa.main"() #0 {
 	%"missing" = alloca ptr, align 8
 	%"selected" = alloca i64, align 8
 	%"item" = alloca ptr, align 8
-	%".24" = alloca { i8, [1 x i64] }, align 8
-	%".33" = alloca i64, align 8
+	%".18" = alloca { i8, [1 x i64] }, align 8
+	%".27" = alloca i64, align 8
 	%.1 = call ptr @"short fa_allocate_items"(i64 2, i64 8)
 	store ptr %.1, ptr %"items"
 	%.2 = getelementptr inbounds i8, ptr %"items", i64 8
@@ -142,36 +137,30 @@ define hidden void @"fa.main"() #0 {
 	%.14 = call i64 @"fa.last"(ptr %"items", i64 1)
 	store i64 %.14, ptr %"selected"
 	%.15 = load i64, ptr %"selected"
-	%.16 = xor i64 %.15, -1
-	%.17 = getelementptr i8, ptr %"items", i64 %.16
-	%.18 = inttoptr i64 %.15 to ptr
-	%.19 = icmp slt i64 %.15, 0
-	%.20 = select i1 %.19, ptr %.17, ptr %.18
-	%.21 = icmp eq i64 %.15, 0
-	%.22 = select i1 %.21, ptr null, ptr %.20
-	store ptr %.22, ptr %"item"
-	%.23 = load ptr, ptr %"missing"
-	%.25 = icmp ne ptr %.23, null
-	br i1 %.25, label %.26, label %.27
-.26:
-	%.29 = load i64, ptr %.23
-	store i8 0, ptr %".24"
-	%.30 = getelementptr inbounds i8, ptr %".24", i64 8
-	store i64 %.29, ptr %.30
-	br label %.28
-.27:
-	store i8 1, ptr %".24"
-	br label %.28
-.28:
-	call void @"print Int53?"(ptr %".24")
+	%.16 = inttoptr i64 %.15 to ptr
+	store ptr %.16, ptr %"item"
+	%.17 = load ptr, ptr %"missing"
+	%.19 = icmp ne ptr %.17, null
+	br i1 %.19, label %.20, label %.21
+.20:
+	%.23 = load i64, ptr %.17
+	store i8 0, ptr %".18"
+	%.24 = getelementptr inbounds i8, ptr %".18", i64 8
+	store i64 %.23, ptr %.24
+	br label %.22
+.21:
+	store i8 1, ptr %".18"
+	br label %.22
+.22:
+	call void @"print Int53?"(ptr %".18")
 	call void @fa_print_literal(ptr @.1, i64 1)
-	%.31 = load ptr, ptr %"item"
-	%.32 = load i64, ptr %.31
-	call void @fa_print_integer(i64 %.32)
+	%.25 = load ptr, ptr %"item"
+	%.26 = load i64, ptr %.25
+	call void @fa_print_integer(i64 %.26)
 	call void @fa_write_line(i1 zeroext false)
-	store i64 5, ptr %".33"
-	%.34 = load ptr, ptr %"item"
-	call void @llvm.memcpy.p0.p0.i64(ptr %.34, ptr %".33", i64 8, i1 false)
+	store i64 5, ptr %".27"
+	%.28 = load ptr, ptr %"item"
+	call void @llvm.memcpy.p0.p0.i64(ptr %.28, ptr %".27", i64 8, i1 false)
 	call void @"print Array<Int53>"(ptr %"items")
 	call void @fa_write_line(i1 zeroext false)
 	call void @"release Array<Int53>"(ptr %"items")

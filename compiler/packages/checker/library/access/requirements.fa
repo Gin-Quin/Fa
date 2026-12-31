@@ -1,0 +1,400 @@
+-- A provider is a lexical binding. Only the type and the permission to
+-- write it cross function boundaries, as trailing borrowed parameters.
+use calls = root.access.calls
+use captures = root.access.captures
+use { Access } = root.access.core
+use inputs = root.access.inputs
+use overlap = root.access.overlap
+use { RunningCode } = root.access.overlap
+use returns = root.access.returns
+use { Checker } = root.check
+use check = root.check
+use { ExpressionId, ExpressionKind, IndexInput, LocalId, Statement, ValueType } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use { Side } = root.facts
+use functionValues = root.functions.values
+use generics = root.generics.core
+use identity = root.identity
+use iteration = root.iteration
+use ranges = root.ranges
+use references = root.references.core
+use { Body, LocalKind, ReturnRule } = root.scopes
+use statements = root.statements
+use syntax = root.syntax
+use { Parameter } = root.syntax
+use signatures = root.typeFunctions.signatures
+use { Checked, Effects, Value, Wants } = root.values
+use { append, at, ordered } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	function sameRequirement = (checker: Checker, a: ValueType, b: ValueType): Boolean => {
+		if a == b {
+			return true
+		}
+		-- A generic argument need not appear in a stored field. Its
+		-- specialization still distinguishes two requirements.
+		if isSpecialized(checker, a) or isSpecialized(checker, b) {
+			return false
+		}
+		checker.state.types.accepts(a, b) and checker.state.types.accepts(b, a)
+	}
+
+	-- The order of the trailing arguments of two requirements.
+	function compare = (checker: Checker, a: ValueType, b: ValueType): Integer =>
+		compareOrders(requirementOrder(checker, a), requirementOrder(checker, b))
+
+	function declareRequirements = (
+		checker: Checker
+		body: Body
+		items: Array<NodeId>
+	): Boolean mutates checker.state, body => {
+		for index in items {
+			let parameter = syntax.parameter(checker.tree, index)
+			if parameter is not Parameter.Typed {
+				checker.error(
+					codes.missingRequirement
+					"A requirement needs a name and a type"
+					checker.span(index)
+				)
+				return false
+			}
+			let ty = signatures.writtenIn(checker, body, parameter.typeExpression, false)
+				?? return false
+			if body.access.requirements.some(
+				(requirement) => sameRequirement(checker, ty, requirement.valueType)
+			) {
+				checker.error(
+					codes.declaredTwice
+					"This type is already required. Give it a single name"
+					checker.span(index)
+				)
+				return false
+			}
+			let local = checker.declare(body, parameter.name, LocalKind.Mutable, ty) ?? return false
+			installRequirement(checker, body, ty, local)
+		}
+		true
+	}
+
+	function wrapperRequirements = (
+		checker: Checker
+		body: Body
+		access: Access
+		span: SourceSpan
+	) mutates body => {
+		for ty in access.requirements {
+			addRequirement(checker, body, ty, span)
+		}
+	}
+
+	function declareProvider = (
+		checker: Checker
+		body: Body
+		written: NodeId
+		index: NodeId
+	): Checked? mutates checker.state, body => {
+		let ty = signatures.writtenIn(checker, body, written, false) ?? return none
+		let value = expressions.value(checker, body, index, Wants.Type { valueType = ty })
+			?? return none
+		if not value.effects.completes {
+			return value.intoStatement()
+		}
+		if selectsTemporary(checker, value.expression) {
+			let local = body.temporary(value.span(), value.valueType())
+			body.addProvider(ty, local)
+			return Checked {
+				statement = Statement.Borrow { local, value = value.expression }
+				effects = value.effects
+			}
+		}
+		if iteration.placeRoot(checker.state.code, value.expression) is not none {
+			let binding = references.borrowPlace(checker, body, none, none, value, false)
+				?? return none
+			let statement = binding.statement
+			assert statement is Statement.Borrow
+			body.addProvider(ty, statement.local)
+			return binding
+		}
+		inputs.checkBorrowedInput(checker, body, value)
+		-- A structural view borrows the complete object for the block,
+		-- including fields that the requirement cannot see.
+		let storage = value.valueType()
+		let local = body.temporary(value.span(), storage)
+		body.addProvider(ty, local)
+		statements.initialize(checker, body, local, value, storage)
+	}
+
+	-- A nonescaping callback runs within the caller's provider scope. Bind
+	-- the extra requirements here. Stored values always use the declared
+	-- function type and receive their arguments at invocation.
+	function bindCallbackRequirements = (
+		checker: Checker
+		body: Body
+		function_: Value
+	): Boolean mutates checker.state, body, function_ => {
+		let functionType = function_.valueType()
+		if functionType is not ValueType.Function {
+			return true
+		}
+		mutable signature = copy checker.state.types.signature(functionType.id)
+		if signature.contract.access.requirements.length == 0 {
+			return true
+		}
+		let span = function_.span()
+		mutable providers: Array<Value> = []
+		mutable hidden = copy signature.contract.access
+		hidden.forgetParameters()
+		if not supplyRequirements(checker, body, hidden, providers, span) {
+			return false
+		}
+		-- The callback can reach a provider by another name, like the callee of a call here.
+		mutable call = copy body
+		if not captures.captureEffects(checker, call, function_, providers, true, span)
+			or not calls.applyAccess(checker, call, hidden, providers, span) {
+			return false
+		}
+		let running = RunningCode.of(
+			body
+			checker.state.types
+			checker.state.code
+			function_.expression
+		)
+		overlap.exclusiveCall(checker, body, hidden, providers, running, span)
+		let writes = captures.providedWrites(checker, body, function_, hidden, providers, span)
+			?? return false
+
+		signature.contract.access.forgetRequirements()
+		mutable wrapper = Body.new(ReturnRule.Written { valueType = signature.result })
+		wrapper.errors = signature.errors
+		wrapper.access.interface = copy signature.contract.access
+		let count = signature.parameters.length
+		mutable given: Array<ExpressionId> = []
+		for ty in signature.parameters {
+			let { local, isDuplicate } = wrapper.declare("", span, LocalKind.Parameter, ty)
+			if isDuplicate {
+				return false
+			}
+			given.push(checker.state.code.add(ExpressionKind.Local { local }, ty, span))
+		}
+		let callee = wrapper.temporary(span, functionType)
+		mutable captured = [function_.expression]
+		for value, position in providers {
+			let ty = at(hidden.requirements, position)
+			let local = wrapper.temporary(span, ty)
+			given.push(checker.state.code.add(ExpressionKind.Local { local }, ty, span))
+			captured.push(value.expression)
+		}
+		if not returns.wrapperResult(checker, wrapper, span) {
+			return false
+		}
+		let target = checker.state.code.add(
+			ExpressionKind.Local { local = callee }
+			functionType
+			span
+		)
+		let invoked = Value.new(
+			checker.state.code
+			ExpressionKind.IndirectCall { callee = target, arguments = given }
+			signature.result
+			span
+			effects = Effects.effect(false, true)
+		)
+		let result = returns.returnedCall(checker, wrapper, signature.contract.access, invoked)
+			?? return false
+		let block = result.intoBlock(checker.state.code).block
+		mutable checked = check.checkedBody(wrapper, block) ?? return false
+		for local, position in checked.locals {
+			if position == count {
+				local.isCapture = true
+			} else if count < position <= count + hidden.requirements.length {
+				local.isCapture = true
+				local.writesThrough = hidden.writesRequirement(
+					at(hidden.requirements, position - count - 1)
+				)
+			}
+		}
+		let functionId = functionValues.generatedFunction(
+			checker
+			"provided"
+			span
+			count
+			signature.result
+			checked
+		)
+		body.access.captures.register(functionId, writes)
+		let ty = identity.addSignature(checker, signature)
+		function_.become(
+			Value.new(
+				checker.state.code
+				ExpressionKind.Closure { functionId, captures = captured }
+				ty
+				span
+				effects = function_.effects
+			)
+		)
+		true
+	}
+
+	function requirementLocal = (
+		checker: Checker
+		body: Body
+		ty: ValueType
+		span: SourceSpan
+	): LocalId? mutates checker.state, body => {
+		for provider in body.providers() {
+			if sameRequirement(checker, provider.valueType, ty) {
+				return provider.local
+			}
+		}
+		for requirement in body.access.requirements {
+			if sameRequirement(checker, requirement.valueType, ty) {
+				return requirement.local
+			}
+		}
+		let isComponent = body.returnRule is ReturnRule.Component
+		if (body.access.infer or body.access.inferRequirements) and not isComponent {
+			return addRequirement(checker, body, ty, span)
+		}
+		let name = checker.typeName(ty)
+		let advice = if isComponent {
+			"Nothing provides it to a component: receive it as a property"
+		} else {
+			"Supply it with `provide` in this block or declare it with `requires`"
+		}
+		checker.error(codes.missingRequirement, "This call requires `{name}`. {advice}", span)
+		none
+	}
+
+	function supplyRequirements = (
+		checker: Checker
+		body: Body
+		access: Access
+		values: Array<Value>
+		span: SourceSpan
+	): Boolean mutates checker.state, body, values => {
+		for ty in access.requirements {
+			let local = requirementLocal(checker, body, ty, span) ?? return false
+			if access.writesRequirement(ty) and not body.local(local).kind.isMutable() {
+				let name = checker.typeName(ty)
+				checker.error(
+					codes.immutableProvider
+					"This call modifies the provided `{name}`. Provide a mutable place"
+					span
+				)
+				return false
+			}
+			values.push(expressions.localValue(checker, body, local, span) ?? return false)
+		}
+		true
+	}
+}
+
+function isSpecialized = (checker: Checker, ty: ValueType): Boolean => {
+	if ty is not ValueType.Object {
+		return false
+	}
+	let owner = checker.state.types.objectOwner(ty.id)
+	owner is not none and generics.isSpecialization(checker, owner)
+}
+
+type Order = {
+	hash: UInt64
+	shape: String
+}
+
+-- Sort trailing arguments independently of their names, declaration
+-- order and arena ids. FNV-1a orders the shape bytes. The shape itself
+-- breaks ties, and matching always compares types.
+function requirementOrder = (checker: Checker, ty: ValueType): Order => {
+	let shape = requirementShape(checker, ty)
+	mutable hash: UInt64 = 0xcbf29ce484222325
+	for byte in shape.toUtf8() {
+		hash = hash.bitXor(byte).wrappingMul(0x100000001b3)
+	}
+	Order { hash, shape }
+}
+
+function requirementShape = (checker: Checker, ty: ValueType): String => {
+	use types = checker.state.types
+	if ty is not ValueType.Object {
+		return "{identity.storageIdentity(types, ty)}"
+	}
+	mutable fields = types
+		.fields(ty.id)
+		.map((field) => "{field.name}:{identity.storageIdentity(types, field.valueType)}")
+	fields.sort(ordered)
+	let owner = types.objectOwner(ty.id)
+	let name = if owner is none { none } else { generics.specializationName(checker, owner) }
+	"{name ?? ""}{{{fields.join(",")}}}"
+}
+
+function compareOrders = (first: Order, second: Order): Integer => {
+	if first.hash != second.hash {
+		return if first.hash < second.hash { -1 } else { 1 }
+	}
+	ordered(first.shape, second.shape)
+}
+
+function installRequirement = (
+	checker: Checker
+	body: Body
+	ty: ValueType
+	local: LocalId
+) mutates body => {
+	let range = ranges.factRange(checker, ty)
+	if range is not none {
+		body.facts.declare(local, range, Side.within(range), ty is ValueType.Union)
+	}
+	let order = requirementOrder(checker, ty)
+	mutable position = body.access.requirements.length
+	for requirement, index in body.access.requirements {
+		if compareOrders(order, requirementOrder(checker, requirement.valueType)) < 0 {
+			position = index
+			break
+		}
+	}
+	body.access.requirements.insert(position, { valueType = ty, local })
+	body.access.interface.requirements = body.access.requirements.map(
+		(requirement) => requirement.valueType
+	)
+}
+
+function addRequirement = (
+	checker: Checker
+	body: Body
+	ty: ValueType
+	span: SourceSpan
+): LocalId mutates body => {
+	let local = body.temporary(span, ty)
+	use state = body.local(local)
+	state.kind = LocalKind.Mutable
+	installRequirement(checker, body, ty, local)
+	local
+}
+
+-- The provider extends the lifetime of a temporary array through
+-- the entire block. Its selected item is never removed.
+function selectsTemporary = (checker: Checker, expression: ExpressionId): Boolean => {
+	use code = checker.state.code
+	mutable source = expression
+	loop {
+		use kind = code.expression(source).kind
+		source = if kind is ExpressionKind.Field {
+			kind.object
+		} else if kind is ExpressionKind.SharedField {
+			kind.object
+		} else if kind is ExpressionKind.Index {
+			let input = kind.input
+			if input is IndexInput.Returned and input.temporary
+				or iteration.placeRoot(code, kind.array) is none {
+				return true
+			}
+			kind.array
+		} else {
+			return false
+		}
+	}
+}

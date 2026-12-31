@@ -1,0 +1,275 @@
+use inputs = root.access.inputs
+use arrays = root.arrays
+use { Checker } = root.check
+use {
+	Category
+	ExpressionId
+	ExpressionKind
+	Statement
+	ValueType
+	VariadicItem
+} = root.checked.core
+use codes = root.codes
+use construction = root.construction
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use functions = root.functions.core
+use { Interval } = root.intervals
+use iteration = root.iteration
+use { ListItems } = root.listItems
+use recordStores = root.recordStores
+use { Body } = root.scopes
+use syntax = root.syntax
+use { Parameter, View } = root.syntax
+use { Effects, Value, Wants } = root.values
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- Whether the last parameter is variadic, or `none` after an error.
+	function checkVariadic = (
+		checker: Checker
+		parameters: Array<NodeId>
+	): Boolean? mutates checker.state => {
+		for index, position in parameters {
+			if not syntax.variadic(checker.tree, index) {
+				continue
+			}
+			let parameter = syntax.parameter(checker.tree, index)
+			if position + 1 != parameters.length
+				or parameter is Parameter.Typed and parameter.default is not none {
+				checker.error(
+					codes.variadicPosition
+					"A variadic parameter comes last and has no default"
+					checker.span(index)
+				)
+				return none
+			}
+			return true
+		}
+		false
+	}
+
+	function formalType = (
+		checker: Checker
+		index: NodeId
+		ty: ValueType
+	): ValueType mutates checker.state =>
+		if syntax.variadic(checker.tree, index) { checker.state.types.array(ty) } else { ty }
+
+	type VariadicArguments = {
+		prefix: Array<NodeId>
+		tail: Array<NodeId>
+	}
+
+	-- The arguments of the fixed parameters, then those that the variadic one gathers.
+	function variadicArguments = (
+		checker: Checker
+		given: Array<NodeId>
+		fixed: Integer
+		variadic: String
+	): VariadicArguments? mutates checker.state => {
+		mutable named = false
+		for index, position in given {
+			let supplied = syntax.suppliedArgument(checker.tree, index)
+			if supplied is not none {
+				if checker.text(supplied.name) == variadic {
+					checker.error(
+						codes.namedVariadic
+						"Pass variadic arguments by position"
+						supplied.name.span()
+					)
+					return none
+				}
+				named = true
+			} else if position < fixed and syntax.spread(checker.tree, index) is not none {
+				checker.error(
+					codes.invalidSpread
+					"Spread a collection only after all fixed arguments"
+					checker.span(index)
+				)
+				return none
+			}
+		}
+		let count = if named { given.length } else { fixed }
+		VariadicArguments {
+			prefix = [for index, position in given { if position < count { index } }]
+			tail = [for index, position in given { if position >= count { index } }]
+		}
+	}
+
+	function variadicWrite = (checker: Checker, span: SourceSpan) mutates checker.state => {
+		checker.error(
+			codes.variadicWrite
+			"A variadic parameter lends its items. Change a field or pass the collection as an array parameter"
+			span
+		)
+	}
+
+	-- With `isBound`, the call binds its arguments to temporaries, whose declarations go to
+	-- `statements`.
+	function variadicValue = (
+		checker: Checker
+		body: Body
+		tail: Array<NodeId>
+		span: SourceSpan
+		array: ValueType
+		isMutable: Boolean
+		isBound: Boolean
+		statements: Array<Statement>
+	): Value? mutates checker.state, body, statements => {
+		let item = checker.state.types.arrayItem(array) ?? return none
+		let isUnique = checker.state.types.ownership(item) == Category.unique
+		if not isMutable and not isUnique and not checker.state.types.mayHavePlaces(item) {
+			let items = ListItems.Arguments { items = copy tail }
+			return arrays.arrayLiteral(checker, body, items, span, Wants.Type { valueType = array })
+		}
+		mutable values: Array<VariadicItem> = []
+		mutable sources: Array<Value> = []
+		mutable effects = Effects.nothing()
+		for index in tail {
+			let spread = syntax.spread(checker.tree, index)
+			mutable value = tailValue(
+				checker
+				body
+				sources.map((source) => source.expression)
+				index
+				if spread is none { item } else { array }
+			)
+				?? return none
+			inputs.checkBorrowedInput(checker, body, value)
+			effects = effects.followedBy(value.effects)
+			if not effects.completes {
+				let prefix: Array<ExpressionId> = [
+					for known in values { known.value }
+					value.expression
+				]
+				return Value.stoppedOperands(checker.state.code, prefix, effects, span)
+			}
+			if spread is not none
+				and not spreadCollection(checker, body, value, array, item, isUnique, isMutable) {
+				return none
+			}
+			if isMutable
+				and iteration.placeRoot(checker.state.code, value.expression) is none
+				and not inputs.freshInput(checker, body, value.expression) {
+				checker.error(
+					codes.mutableReceiver
+					"Each argument must be a mutable place"
+					value.span()
+				)
+				return none
+			}
+			let expression = if isBound {
+				boundItem(checker, body, value, isMutable, statements) ?? return none
+			} else {
+				value.expression
+			}
+			values.push({
+				value = expression
+				spread = spread is not none
+				start = Interval.exact(0n)
+				end = Interval.exact(0n)
+			})
+			sources.push(value)
+		}
+		-- The call reads each collection after the last argument has run.
+		mutable length = Interval.exact(0n)
+		for part, position in values {
+			part.start = copy length
+			if part.spread {
+				mutable source = copy at(sources, position)
+				arrays.measure(checker, body, source)
+				let range = source.side().interval
+				length.minimum += range.minimum
+				length.maximum += range.maximum
+			} else {
+				length = length.plus(1n)
+			}
+			part.end = copy length
+		}
+		Value.new(
+			checker.state.code
+			ExpressionKind.Gather { items = values }
+			array
+			span
+			interval = length
+			effects = effects
+		)
+	}
+}
+
+function tailValue = (
+	checker: Checker
+	body: Body
+	held: Array<ExpressionId>
+	index: NodeId
+	expected: ValueType
+): Value? mutates checker.state, body => {
+	let spread = syntax.spread(checker.tree, index)
+	let isRead = spread is not none and not (syntax.view(checker.tree, spread) is View.List)
+	let wants = if isRead { Wants.Value } else { Wants.Type { valueType = expected } }
+	functions.afterArguments(
+		checker
+		body
+		held
+		(checker, body) => expressions.value(checker, body, spread ?? index, wants)
+	)
+}
+
+-- Checks a collection given to a variadic parameter, and gives it the items that this one expects.
+function spreadCollection = (
+	checker: Checker
+	body: Body
+	value: Value
+	array: ValueType
+	item: ValueType
+	isUnique: Boolean
+	isMutable: Boolean
+): Boolean mutates checker.state, body, value => {
+	let element = arrays.spreadType(checker, value) ?? return false
+	if not checker.state.types.accepts(item, element) {
+		checker.error(
+			codes.typeMismatch
+			"Spread a collection with compatible elements"
+			value.span()
+		)
+		return false
+	}
+	if not isMutable and isUnique {
+		checker.error(
+			codes.uniqueCopy
+			"Spreading this collection would copy a resource"
+			value.span()
+		)
+		return false
+	}
+	if recordStores.changesRecords(checker.state.types, element, item) {
+		value.become(construction.collectItems(checker, body, value, array) ?? return false)
+	}
+	true
+}
+
+function boundItem = (
+	checker: Checker
+	body: Body
+	value: Value
+	isMutable: Boolean
+	statements: Array<Statement>
+): ExpressionId? mutates checker.state, body, statements => {
+	let ty = value.valueType()
+	let isLent = isMutable or iteration.placeRoot(checker.state.code, value.expression) is not none
+	let local = if isLent {
+		functionArguments.borrowArgument(checker, body, value, statements)
+	} else {
+		functionArguments.bindArgument(checker, body, ty, value, statements)
+	}
+	functionArguments.wholeArgument(
+		checker
+		body
+		local ?? return none
+		ty
+		value.span()
+	)?.expression
+}

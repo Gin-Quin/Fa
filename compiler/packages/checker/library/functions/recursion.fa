@@ -1,0 +1,106 @@
+-- Only the end of a body tells all that the function changes, but a recursive call needs it
+-- before. Rehearse the body until a pass finds no more than its recursive calls assumed.
+use { Write } = root.access.captures
+use { Checker } = root.check
+use { FunctionType, ValueType } = root.checked.core
+use lambdas = root.functions.lambdas
+use { LocalDeclaration } = root.functions.local
+use identity = root.identity
+use { Body, Rehearsal } = root.scopes
+use syntax = root.syntax
+use { append } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+
+use { exactPasses, names, rehearse } = root.functions.recursion
+
+export namespace = {
+	-- The passes that can each find longer paths, before one stands for the others.
+	let exactPasses = 3
+
+	-- Leave in `declaration` what the calls of the function by its own name assume.
+	function rehearseLocal = (
+		checker: Checker
+		outer: Body
+		index: NodeId
+		expected: FunctionType?
+		declaration: LocalDeclaration
+	) mutates checker.state, declaration => {
+		mutable pass = 0
+		mutable isStable = false
+		while not isStable {
+			mutable around = copy outer
+			isStable = rehearsePass(checker, around, index, expected, declaration, pass)
+			pass += 1
+		}
+	}
+
+	-- Only what the pass returns or finds remains, as for a loop.
+	function rehearse = <Result>(
+		checker: Checker
+		pass: (checker: Checker) => Result mutates checker.state
+	): Result mutates checker.state => {
+		let rehearsing = checker.state.loops.rehearsing
+		checker.state.loops.rehearsing = Rehearsal.repetition
+		let result = pass(checker)
+		checker.state.loops.rehearsing = rehearsing
+		result
+	}
+
+	-- Any use of the name can be a call, also as a member.
+	function mentions = (checker: Checker, index: NodeId, name: String): Boolean =>
+		names(checker, index).some((found) => found.text == name)
+
+	-- The names that some code writes, whatever they designate.
+	function names = (checker: Checker, index: NodeId): Array<Name> => {
+		mutable names: Array<Name> = []
+		mutable pending = [index]
+		while let node = pending.pop() {
+			let name = syntax.identifier(checker.tree, node)
+			if name is not none {
+				names.push(name)
+			}
+			append(pending, syntax.children(checker.tree, node))
+		}
+		names
+	}
+}
+
+-- Whether the pass finds no more than the calls assumed, or can't tell more.
+function rehearsePass = (
+	checker: Checker
+	outer: Body
+	index: NodeId
+	expected: FunctionType?
+	declaration: LocalDeclaration
+	pass: Integer
+): Boolean mutates checker.state, outer, declaration => {
+	mutable known = copy declaration.function_
+	rehearse(checker, (checker) => {
+		lambdas.lambdaBody(checker, outer, index, expected, false, declaration)
+	})
+	use found = declaration.function_
+	if found is none {
+		declaration.function_ = known
+		return true
+	}
+	if known is none {
+		return false
+	}
+	let count = known.writes.length
+	Write.includeRepeated(known.writes, found.writes)
+	let foundType = found.public
+	let knownType = known.public
+	if foundType is not ValueType.Function or knownType is not ValueType.Function {
+		return true
+	}
+	mutable signature = copy checker.state.types.signature(foundType.id)
+	use assumed = checker.state.types.signature(knownType.id).contract.access
+	let access = signature.contract.access.repeated(assumed, pass < exactPasses)
+	let isStable = access == assumed
+		and known.borrowed == found.borrowed
+		and known.writes.length == count
+	signature.contract.access = access
+	found.public = identity.addSignature(checker, signature)
+	found.writes = known.writes
+	isStable
+}

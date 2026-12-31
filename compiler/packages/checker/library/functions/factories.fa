@@ -1,0 +1,139 @@
+-- A factory that only builds a closure has no instructions to execute.
+-- Resolve its checked arguments, local aliases and captures to constants.
+-- More general compile-time execution belongs to the IR interpreter.
+use { Checker } = root.check
+use {
+	BlockId
+	Callee
+	Code
+	ExpressionId
+	ExpressionKind
+	LocalId
+	Statement
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use functions = root.functions.core
+use { Body } = root.scopes
+use { Value, Wants } = root.values
+use { at, small } = deps.foundation
+use { NodeId } = deps.parser.nodes
+
+type Constants = Map<LocalId, ExpressionId>
+
+export namespace = {
+	function factoryValue = (
+		checker: Checker
+		scope: Body
+		expression: NodeId
+	): Value? mutates checker.state, scope => {
+		let value = expressions.value(checker, scope, expression, Wants.Value) ?? return none
+		let span = checker.span(expression)
+		if value.valueType() is not ValueType.Function {
+			checker.error(codes.typeMismatch, "This factory must return a function", span)
+			return none
+		}
+		let closure = factoryClosure(checker, value.expression)
+		if closure is none {
+			checker.error(
+				codes.dynamicFunction
+				"This factory needs runtime evaluation. Store its result with `let`"
+				span
+			)
+			return none
+		}
+		let kind = copy checker.state.code.expression(closure).kind
+		Value.new(checker.state.code, kind, value.valueType(), span)
+	}
+}
+
+function factoryClosure = (
+	checker: Checker
+	call: ExpressionId
+): ExpressionId? mutates checker.state => {
+	mutable locals: Constants = []
+	let outer = checker.state.code.expression(call).kind
+	let invocation = if outer is ExpressionKind.Do | ExpressionKind.Sequence {
+		returned(checker.state.code, outer.block, locals) ?? return none
+	} else {
+		call
+	}
+	let kind = checker.state.code.expression(invocation).kind
+	if kind is not ExpressionKind.Call {
+		return none
+	}
+	let callee = kind.callee
+	if callee is not Callee.Function {
+		return none
+	}
+	mutable inputs: Constants = []
+	for argument, position in kind.arguments {
+		inputs[small(position)] = resolve(checker.state.code, argument, locals) ?? return none
+	}
+	let id = callee.functionId
+	let span = checker.state.code.expression(call).span
+	if not checker.enter(1, span) {
+		return none
+	}
+	functions.readBody(checker, id)
+	checker.leave(1)
+	use factory = at(checker.state.functions, id).checked
+	if factory is none
+		or factory.body.errors is not ValueType.Never
+		or factory.body.modules.length > 0 {
+		return none
+	}
+	let block = factory.body.block
+	let result = returned(checker.state.code, block, inputs) ?? return none
+	let closure = resolve(checker.state.code, result, inputs) ?? return none
+	if checker.state.code.expression(closure).kind is ExpressionKind.Closure {
+		closure
+	} else {
+		none
+	}
+}
+
+function returned = (
+	code: Code
+	id: BlockId
+	locals: Constants
+): ExpressionId? mutates code, locals => {
+	let block = copy code.block(id)
+	for statement in block.statements {
+		when statement is {
+			Statement.Declare as { local, value } => {
+				locals[local] = resolve(code, value, locals) ?? return none
+			}
+			Statement.Return as { value } => {
+				return value
+			}
+			else => {
+				return none
+			}
+		}
+	}
+	block.result
+}
+
+-- The constant that an expression gives, with the values of the locals that it reads.
+function resolve = (
+	code: Code
+	value: ExpressionId
+	locals: Constants
+): ExpressionId? mutates code => {
+	let { kind, valueType, span } = copy code.expression(value)
+	when kind is {
+		ExpressionKind.Local as { local } => locals.get(local)
+		ExpressionKind.Closure as { functionId, captures as inputs } => {
+			mutable captures: Array<ExpressionId> = []
+			for input in inputs {
+				captures.push(resolve(code, input, locals) ?? return none)
+			}
+			code.add(ExpressionKind.Closure { functionId, captures }, valueType, span)
+		}
+		ExpressionKind.None | ExpressionKind.Boolean | ExpressionKind.Integer | ExpressionKind.BigInt | ExpressionKind.Float | ExpressionKind.Flags | ExpressionKind.String =>
+			value
+		else => none
+	}
+}

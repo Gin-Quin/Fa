@@ -1,9 +1,31 @@
 -- An annotated declaration gets its public names and contract from the written
 -- type. An alias without an annotation preserves the original defaults too.
-use { ValueType } = root.checked.core
+use requirements = root.access.requirements
+use returns = root.access.returns
+use callbacks = root.callbacks.core
+use { Checker } = root.check
+use check = root.check
+use { ExpressionKind, Function, FunctionId, FunctionTypeId, ValueType } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use { DefaultArgument } = root.functions.arguments
+use compositions = root.functions.composition
 use { KnownStep } = root.functions.composition
-use { Value } = root.values
-use { Name } = deps.parser.nodes
+use { FunctionSignature, ResultState } = root.functions.core
+use declarations = root.functions.declarations
+use { Forward } = root.functions.declarations
+use factories = root.functions.factories
+use foreign = root.functions.foreign
+use partials = root.functions.partial
+use modules = root.modules.core
+use { Body, LocalKind, ReturnRule } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use tasks = root.tasks.core
+use { Value, Wants } = root.values
+use { at, small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
 
 export namespace = {
 	type Forward = {
@@ -12,4 +34,301 @@ export namespace = {
 		steps: Array<KnownStep> = []
 		bound: Array<Name> = []
 	}
+
+	function expressionSignature = (
+		checker: Checker
+		annotation: NodeId?
+		expression: NodeId
+		first: FunctionId?
+	): FunctionSignature? mutates checker.state => {
+		let symbol = syntax.outsideName(checker.tree, expression, syntax.extern)
+		if symbol is not none {
+			return foreign.foreignSignature(checker, annotation, symbol, expression)
+		}
+		let platform = syntax.outsideName(checker.tree, expression, syntax.platform)
+		if platform is not none {
+			return foreign.platformSignature(checker, annotation, platform, expression)
+		}
+		let written = if annotation is none {
+			none
+		} else {
+			checker.writtenType(annotation, false) ?? return none
+		}
+		let computed = if written is not none and syntax.lambda(checker.tree, expression) {
+			ComputedFunction { forward = Forward { valueType = written }, defaults = none }
+		} else {
+			computedFunction(checker, expression, written, first) ?? return none
+		}
+		let ty = computed.forward.valueType
+		if ty is not ValueType.Function {
+			checker.error(
+				codes.typeMismatch
+				"A function declaration requires a function type"
+				checker.span(expression)
+			)
+			return none
+		}
+		mutable declared = declarations.interfaceSignature(
+			checker
+			ty.id
+			computed.defaults
+			expression
+		)
+			?? return none
+		declared.signature.forward = computed.forward
+		declared
+	}
+
+	-- The signature that a function type writes.
+	function interfaceSignature = (
+		checker: Checker
+		id: FunctionTypeId
+		defaults: Array<DefaultArgument?>?
+		body: NodeId
+	): FunctionSignature? => {
+		use interface = checker.state.types.signature(id)
+		mutable start = Body.new(ReturnRule.Written { valueType = interface.result })
+		start.isAsync = interface.isAsync
+		start.declaredErrors = interface.errors
+		start.access.interface = copy interface.contract.access
+		start.access.parameters = interface.parameters.length
+		for parameter, position in interface.parameters {
+			let name = interface.names.get(position)
+			let text = if name is none or name.isEmpty() { "" } else { checker.text(name) }
+			let span = name?.span() ?? SourceSpan { start = 0, end = 0 }
+			let { isDuplicate } = start.declare(text, span, LocalKind.Parameter, parameter)
+			if isDuplicate {
+				return none
+			}
+		}
+		FunctionSignature {
+			signature = {
+				start
+				defaults = if defaults is none {
+					[for _parameter in interface.parameters { none }]
+				} else {
+					copy defaults
+				}
+				contract = copy interface.contract
+				variadic = interface.variadic
+				body
+			}
+			result = ResultState.Known { valueType = interface.result }
+		}
+	}
+
+	function forwarder = (
+		checker: Checker
+		position: Integer
+		ty: ValueType
+		ready: Value?
+		expression: NodeId
+		span: SourceSpan
+	): Function? mutates checker.state => {
+		-- A typed lambda is checked after publishing its interface,
+		-- so its body may call the declaration recursively.
+		mutable scope = Body.new(ReturnRule.FieldDefault)
+		let target = if ready is none {
+			expressions.value(checker, scope, expression, Wants.Type { valueType = ty })
+				?? return none
+		} else {
+			copy ready
+		}
+		if ty is not ValueType.Function {
+			return none
+		}
+		let interface = copy checker.state.types.signature(ty.id)
+		use signature = at(checker.state.functions, position).signature
+		if signature is none {
+			return none
+		}
+		mutable body = copy signature.start
+		mutable values: Array<Value> = [
+			for parameter, index in interface.parameters {
+				Value.new(
+					checker.state.code
+					ExpressionKind.Local { local = small(index) }
+					parameter
+					span
+				)
+			}
+		]
+		use access = interface.contract.access
+		requirements.wrapperRequirements(checker, body, access, span)
+		if not requirements.supplyRequirements(checker, body, access, values, span) {
+			return none
+		}
+		mutable call = callbacks.invokeCallback(
+			checker.state.code
+			target
+			values
+			interface.parameters.length + access.requirements.length
+			interface.result
+			span
+		)
+		tasks.awaited(checker, call)
+		body.errors = interface.errors
+		if not returns.wrapperResult(checker, body, span) {
+			return none
+		}
+		let returned = returns.returnedCall(checker, body, access, call) ?? return none
+		let block = returned.intoBlock(checker.state.code).block
+		Function {
+			name = modules.functionLabel(checker, position)
+			identity = at(checker.state.functions, position).identity
+			span
+			parameterCount = interface.parameters.length
+			result = interface.result
+			body = check.checkedBody(body, block) ?? return none
+			outside = none
+			askedAt = none
+		}
+	}
+}
+
+-- What an expression gives to the declaration that it computes.
+type ComputedFunction = {
+	forward: Forward
+	defaults: Array<DefaultArgument?>?
+}
+
+-- The function that an expression chooses, with the defaults that it inherits.
+type ChosenFunction = {
+	value: Value
+	steps: Array<KnownStep> = []
+	bound: Array<Name> = []
+	defaults: Array<DefaultArgument?>? = none
+}
+
+function computedFunction = (
+	checker: Checker
+	expression: NodeId
+	written: ValueType?
+	first: FunctionId?
+): ComputedFunction? mutates checker.state => {
+	let span = checker.span(expression)
+	mutable scope = Body.new(ReturnRule.FieldDefault)
+	mutable chosen = chosenFunction(checker, scope, expression, written, first) ?? return none
+	if chosen.steps.length == 0
+		and chosen.defaults is none
+		and chosen.value.valueType() is ValueType.Function {
+		checker.error(
+			codes.dynamicFunction
+			"This function is known only at runtime. Store it with `let`"
+			span
+		)
+		return none
+	}
+	if not inheritDefaults(checker, chosen, written, span) {
+		return none
+	}
+	if written is not none {
+		chosen.defaults = none
+		chosen.steps = []
+		let wants = Wants.Type { valueType = written }
+		if not expressions.typed(checker, scope, chosen.value, wants, false) {
+			return none
+		}
+	}
+	ComputedFunction {
+		forward = Forward {
+			valueType = chosen.value.valueType()
+			value = chosen.value
+			steps = chosen.steps
+			bound = chosen.bound
+		}
+		defaults = chosen.defaults
+	}
+}
+
+function chosenFunction = (
+	checker: Checker
+	scope: Body
+	expression: NodeId
+	written: ValueType?
+	first: FunctionId?
+): ChosenFunction? mutates checker.state, scope => {
+	let span = checker.span(expression)
+	let wants = if written is none { Wants.Value } else { Wants.Type { valueType = written } }
+	let view = syntax.view(checker.tree, expression)
+	when view is {
+		View.Call => {
+			let value = factories.factoryValue(checker, scope, expression) ?? return none
+			let ty = value.valueType()
+			if ty is not ValueType.Function {
+				return none
+			}
+			let defaults: Array<DefaultArgument?> = [
+				for _parameter in checker.state.types.signature(ty.id).parameters { none }
+			]
+			ChosenFunction { value, defaults }
+		}
+		View.Partial => {
+			let { value, defaults, bound } = partials.partial(
+				checker
+				scope
+				expression
+				true
+				first
+				wants
+			)
+				?? return none
+			ChosenFunction { value, defaults, bound }
+		}
+		View.Compose as { items } => {
+			let { value, steps } = compositions.composition(
+				checker
+				scope
+				items
+				span
+				first
+				wants
+			)
+				?? return none
+			ChosenFunction { value, steps }
+		}
+		View.Index as { target, index } => {
+			let owner = expressions.value(checker, scope, target, Wants.Value) ?? return none
+			let { value, steps } = compositions.compositionSlice(checker, owner, index, span)
+				?? return none
+			ChosenFunction { value, steps }
+		}
+		View.Name | View.Access => {
+			let value = expressions.value(checker, scope, expression, Wants.Value) ?? return none
+			ChosenFunction { steps = compositions.knownSteps(checker, value), value }
+		}
+		else => {
+			checker.error(
+				codes.dynamicFunction
+				"Use `let` to store the function chosen by this expression"
+				span
+			)
+			none
+		}
+	}
+}
+
+-- A known function gives the defaults of its first step.
+function inheritDefaults = (
+	checker: Checker
+	chosen: ChosenFunction
+	written: ValueType?
+	span: SourceSpan
+): Boolean mutates checker.state, chosen => {
+	let first = chosen.steps.get(0) ?? return true
+	use entry = checker.state.functions.get(first.functionId)
+	if entry is none or entry.signature is none {
+		return true
+	}
+	mutable defaults = copy entry.signature.defaults
+	if entry.signature.forward is not none {
+		chosen.bound = copy entry.signature.forward.bound
+	}
+	if chosen.steps.length > 1
+		and written is none
+		and not compositions.compositionEntry(checker, chosen.steps, defaults, span) {
+		return false
+	}
+	chosen.defaults = defaults
+	true
 }

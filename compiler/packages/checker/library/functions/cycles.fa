@@ -1,6 +1,14 @@
 -- The inferred effects of functions that call each other. One of them repeats its passes until
 -- none finds more. The others take part in them and are checked again afterwards.
 use { Access } = root.access.core
+use { Checker } = root.check
+use { FunctionId } = root.checked.core
+use functions = root.functions.core
+use { ResultState } = root.functions.core
+use recursion = root.functions.recursion
+use graph = root.graph
+use { Rehearsal } = root.scopes
+use { at } = deps.foundation
 use { Name } = deps.parser.nodes
 
 export namespace = {
@@ -25,4 +33,167 @@ export namespace = {
 		caller: Integer
 		access: Access
 	}
+
+	function checkRecursive = (checker: Checker, position: Integer) mutates checker.state => {
+		let group = groupOf(checker, position)
+		if not infersRecursively(checker, position, group) {
+			functions.checkBody(checker, position)
+			return
+		}
+		let active = activeCycle(checker, group)
+		if active is not none {
+			let pass = at(checker.state.callbacks.cycles.active, active).pass
+			let stable = recursion.rehearse(
+				checker
+				(checker) => functionPass(checker, position, pass)
+			)
+			use cycle = at(checker.state.callbacks.cycles.active, active)
+			cycle.stable = cycle.stable and stable
+			cycle.members.push(position)
+			return
+		}
+		let index = checker.state.callbacks.cycles.active.length
+		checker.state.callbacks.cycles.active.push({ group })
+		mutable isStable = false
+		while not isStable {
+			use cycle = at(checker.state.callbacks.cycles.active, index)
+			cycle.stable = true
+			let pass = cycle.pass
+			let stable = recursion.rehearse(
+				checker
+				(checker) => functionPass(checker, position, pass)
+			)
+			releaseMembers(checker, index)
+			use repeated = at(checker.state.callbacks.cycles.active, index)
+			isStable = repeated.stable and stable
+			repeated.stable = isStable
+			repeated.pass += 1
+		}
+		functions.checkBody(checker, position)
+		releaseMembers(checker, index)
+		checker.state.callbacks.cycles.active.pop()
+	}
+
+	function assumeAccess = (checker: Checker, id: FunctionId) mutates checker.state.callbacks => {
+		let caller = checker.state.caller
+		use entry = at(checker.state.functions, id)
+		if caller is none
+			or not entry.isChecked
+			or entry.checked is not none
+			or checker.state.loops.rehearsing is not none
+			or entry.signature is none {
+			return
+		}
+		if entry.signature.start.access.infersChanges() {
+			checker.state.callbacks.cycles.assumed.push({
+				function_ = id
+				caller
+				access = copy entry.signature.contract.access
+			})
+		}
+	}
+
+	-- Whether a call missed effects of a cycle, so the program must be checked again.
+	function resolveCycles = (checker: Checker): Boolean mutates checker.state => {
+		mutable changed = false
+		let assumed = copy checker.state.callbacks.cycles.assumed
+		checker.state.callbacks.cycles.assumed.clear()
+		for call in assumed {
+			use entry = at(checker.state.functions, call.function_)
+			if entry.signature is none or call.access.includes(entry.signature.contract.access) {
+				continue
+			}
+			let group = entry.declaration
+			let members: Array<Name> = [
+				for other, position in checker.state.functions {
+					if position == call.caller
+						or graph.shareCycle(checker, call.function_, position) {
+						copy other.declaration
+					}
+				}
+			]
+			changed = true
+			use groups = checker.state.callbacks.cycles.groups
+			for member in members {
+				let other = groups.get(member)
+				groups[member] = group
+				if other is not none {
+					joinGroups(groups, other, group)
+				}
+			}
+		}
+		changed
+	}
+}
+
+function groupOf = (checker: Checker, position: Integer): Name? =>
+	copy checker.state.callbacks.cycles.groups.get(
+		at(checker.state.functions, position).declaration
+	)
+
+function activeCycle = (checker: Checker, group: Name?): Integer? => {
+	if group is none {
+		return none
+	}
+	for cycle, index in checker.state.callbacks.cycles.active {
+		if cycle.group == group {
+			return index
+		}
+	}
+	none
+}
+
+function joinGroups = (groups: Map<Name, Name>, other: Name, group: Name) mutates groups => {
+	let members: Array<Name> = [
+		for (member, known) in groups {
+			if known == other { copy member }
+		}
+	]
+	for member in members {
+		groups[member] = group
+	}
+}
+
+function infersRecursively = (checker: Checker, position: Integer, group: Name?): Boolean => {
+	use entry = at(checker.state.functions, position)
+	if not (entry.result is ResultState.Known) or entry.signature is none {
+		return false
+	}
+	entry.signature.start.access.infersChanges()
+		and (group is not none or recursion.mentions(checker, entry.signature.body, entry.name))
+}
+
+function releaseMembers = (checker: Checker, index: Integer) mutates checker.state => {
+	use cycle = at(checker.state.callbacks.cycles.active, index)
+	let members = copy cycle.members
+	cycle.members.clear()
+	for member in members {
+		use entry = at(checker.state.functions, member)
+		entry.isChecked = false
+	}
+}
+
+-- Whether the pass finds no more than its recursive calls assumed.
+function functionPass = (
+	checker: Checker
+	position: Integer
+	pass: Integer
+): Boolean mutates checker.state => {
+	use entry = at(checker.state.functions, position)
+	let errors = entry.errors
+	if entry.signature is none {
+		return true
+	}
+	let assumed = copy entry.signature.contract.access
+	functions.checkBody(checker, position)
+	use found = at(checker.state.functions, position)
+	found.checked = none
+	found.errors = errors
+	if found.signature is none {
+		return true
+	}
+	let access = found.signature.contract.access.repeated(assumed, pass < recursion.exactPasses)
+	let isStable = access == assumed
+	found.signature.contract.access = access
+	isStable
 }

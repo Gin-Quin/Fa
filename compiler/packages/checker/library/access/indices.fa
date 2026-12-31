@@ -1,6 +1,7 @@
 -- The declared effect uses the written index. Alias checks use its
 -- position after counting negative indices from the end. Keep the two
 -- identities together, independent of the temporary holding the operand.
+use { ascending } = deps.foundation
 use { Base, Selection, Term } = root.access.core
 use changes = root.access.changes
 use {
@@ -407,7 +408,7 @@ function objectText = (code: Code, parts: Array<ObjectPart>): String? => {
 		fields.push({ field = part.field, text })
 	}
 	mutable text = "object"
-	for { field, text as value } in fields.sort((a, b) => a.field - b.field) {
+	for { field, text as value } in fields.sort((a, b) => ascending(a.field, b.field)) {
 		text += " {field} ({value})"
 	}
 	text

@@ -1,0 +1,297 @@
+-- A closure reads names of the enclosing body through captures. While it
+-- cannot escape, these captures still designate the places of that body.
+use captures = root.access.captures
+use { Write } = root.access.captures
+use overlap = root.access.overlap
+use { Checker } = root.check
+use { LocalId } = root.checked.core
+use { Side } = root.facts
+use fieldFacts = root.fieldFacts
+use captured = root.functions.environment
+use recursion = root.functions.recursion
+use generics = root.generics.core
+use { Interval } = root.intervals
+use iteration = root.iteration
+use observers = root.observers.core
+use computed = root.observers.derived
+use ages = root.references.ages
+use shared = root.references.shared
+use { Body, LocalKind, LocalState } = root.scopes
+use startup = root.startup.core
+use syntax = root.syntax
+use owned = root.tasks.owned
+use { at, small } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan, textBetween } = deps.parser.source
+
+export namespace = {
+	-- Resolve candidates in the enclosing lexical scope. Only reads in
+	-- the checked body become captures, so shadowing does not copy a value.
+	-- An observer copies the values that it does not follow.
+	function enclose = (
+		checker: Checker
+		body: Body
+		outer: Body
+		node: NodeId
+		escapes: Boolean
+	) mutates checker.state, body => {
+		for name in recursion.names(checker, node) {
+			let text = checker.text(name)
+			if body.lookup(text) is not none {
+				continue
+			}
+			-- The body reads a shared value itself, even when it is stored.
+			let local = outer.lookup(text)
+			if local is not none
+				and not outer.isModule(local)
+				and not generics.isBoundInside(checker, outer, local, text) {
+				let isSnapshot = if body.isLent {
+					not outer.isLasting(local)
+				} else {
+					escapes
+						or body.returnRule.observes()
+							and not observers.follows(checker, outer, local)
+				}
+				capture(body, outer, local, text, name.span(), isSnapshot)
+				continue
+			}
+			let connected = startup.connectedModule(checker, outer, text) ?? continue
+			if iteration.keeps(outer, connected) {
+				let inner = captured.environment(checker, body, outer, connected) ?? continue
+				adopt(body, outer, inner, connected)
+			}
+		}
+	}
+
+	-- The tasks that this code of a component starts belong to the instance.
+	function encloseInstance = (
+		checker: Checker
+		body: Body
+		outer: Body
+		node: NodeId
+		escapes: Boolean
+	) mutates body => {
+		let instance = outer.lookup(owned.instance) ?? return
+		if syntax.startsTask(checker.tree, node) {
+			let isSnapshot = not body.isLent and (escapes or body.returnRule.observes())
+			capture(body, outer, instance, owned.instance, checker.span(node), isSnapshot)
+		}
+	}
+
+	-- A cleanup function sees the reactive values of the run that it ends, those of the top of a
+	-- file too.
+	function keepReactiveValues = (
+		checker: Checker
+		body: Body
+		outer: Body
+		node: NodeId
+	): Boolean mutates checker.state, body, outer => {
+		for name in recursion.names(checker, node) {
+			let text = checker.text(name)
+			let known = outer.lookup(text)
+			if body.lookup(text) is not none or known is not none and not outer.isModule(known) {
+				continue
+			}
+			let module = startup.reactiveNamed(checker, outer, text) ?? continue
+			let local = startup.moduleLocal(checker, outer, module) ?? return false
+			capture(body, outer, local, text, name.span(), true)
+		}
+		true
+	}
+
+	-- Two captures can name one place, and a captured function can change
+	-- another capture. Give the body the same knowledge as its environment
+	-- about its locals from `first`.
+	function shareEnvironment = (
+		checker: Checker
+		body: Body
+		outer: Body
+		first: Integer
+	): Boolean mutates checker.state, body => {
+		ages.open(body.facts.references, outer.facts.references)
+		mutable position = first
+		while position < body.locals.length {
+			let local = small(position)
+			position += 1
+			let source = body.local(local).captureFrom ?? continue
+			if body.local(local).isSnapshot {
+				continue
+			}
+			if not shareReference(checker, body, outer, local, source) {
+				return false
+			}
+			let writes = outer.access.captures.changes(source)
+			if not shareWrites(checker, body, outer, local, writes) {
+				return false
+			}
+			mutable given: Array<LocalId> = []
+			for place in outer.access.captures.givenBy(source) {
+				let inner = captured.environment(checker, body, outer, place) ?? return false
+				captures.givePlace(body, checker.state.types, inner)
+				given.push(inner)
+			}
+			body.access.captures.give(local, given)
+			let borrowed: Map<LocalId, Boolean> = copy outer.borrowedCaptures.get(source) ?? []
+			for (place, isFollowed) in borrowed {
+				let inner = captured.environment(checker, body, outer, place) ?? return false
+				body.borrowCapture(local, inner, isFollowed)
+			}
+			if not overlap.shareCode(checker, body, outer, local, source)
+				or not computed.shareDerivation(checker, body, outer, local, source) {
+				return false
+			}
+		}
+		true
+	}
+
+	-- A recursive call uses again all that the body captures.
+	function shareRecursion = (
+		checker: Checker
+		body: Body
+		outer: Body
+		own: LocalId
+	): Boolean mutates checker.state, body => {
+		let sources: Array<LocalId> = [
+			for state, position in body.locals {
+				if state.captureFrom is not none { small(position) }
+			}
+		]
+		for source in sources {
+			body.borrowNested(own, source)
+		}
+		overlap.recurses(body, own, sources)
+		use known = body.local(own).localFunction
+		if known is none {
+			return true
+		}
+		let writes = copy known.writes
+		let followed = copy known.followed
+		for source in followed {
+			let inner = captured.environment(checker, body, outer, source) ?? return false
+			body.borrowCapture(own, inner, true)
+		}
+		shareWrites(checker, body, outer, own, writes)
+	}
+
+	-- The name of an outer place in this body. One the source does not
+	-- mention stays unread, so it adds no capture at run time.
+	function environment = (
+		checker: Checker
+		body: Body
+		outer: Body
+		source: LocalId
+	): LocalId? mutates checker.state, body => {
+		for slot in outer.modules {
+			if slot.local == source {
+				return startup.moduleAt(checker, body, slot.module)
+			}
+		}
+		for state, position in body.locals {
+			if state.captureFrom == source and (not state.isSnapshot or state.isInstance) {
+				return small(position)
+			}
+		}
+		capture(body, outer, source, "", outer.local(source).nameSpan, false)
+	}
+
+	-- The name in the source, also of a place that this code only gives to another function.
+	function writtenName = (checker: Checker, state: LocalState): String =>
+		textBetween(checker.tree.source, state.nameSpan.start, state.nameSpan.end)
+}
+
+function shareReference = (
+	checker: Checker
+	body: Body
+	outer: Body
+	local: LocalId
+	source: LocalId
+): Boolean mutates checker.state, body => {
+	let reference = shared.sharedReference(checker, outer, source) ?? return true
+	let origin = captured.environment(checker, body, outer, reference.root) ?? return false
+	let valueType = outer.local(source).valueType
+	if valueType is not none and reference.staysPresent(outer, source) {
+		let range = Interval.tracked(valueType)
+		if range is not none {
+			-- The alternatives after `none`, which comes first.
+			let present = Interval { minimum = 1n, maximum = range.maximum }
+			body.facts.assign(local, Side.within(present))
+		}
+	}
+	shared.share(reference, body, local, origin)
+	let view = copy outer.access.views.get(source)
+	if view is not none {
+		body.access.views[local] = view
+	}
+	true
+}
+
+function shareWrites = (
+	checker: Checker
+	body: Body
+	outer: Body
+	local: LocalId
+	writes: Array<Write>
+): Boolean mutates checker.state, body => {
+	mutable inner: Array<Write> = []
+	for outerWrite in writes {
+		mutable write = copy outerWrite
+		write.source = captured.environment(checker, body, outer, write.source) ?? return false
+		write.detach(body, body, (local) => captures.captureOf(body, local))
+		inner.push(write)
+	}
+	body.access.captures.share(local, inner)
+	true
+}
+
+function capture = (
+	body: Body
+	outer: Body
+	source: LocalId
+	name: String
+	span: SourceSpan
+	copies: Boolean
+): LocalId? mutates body => {
+	use state = outer.local(source)
+	let isSnapshot = copies or state.isInstance
+	let { local, isDuplicate } = body.declare(name, span, LocalKind.Parameter, state.valueType)
+	if isDuplicate {
+		return none
+	}
+	let isAsync = body.isAsync
+	use inner = body.local(local)
+	inner.captureFrom = source
+	inner.isSnapshot = isSnapshot
+	inner.fromField = state.fromField
+	inner.holdsSnapshot = isSnapshot or state.holdsSnapshot
+	inner.isInstance = state.isInstance
+	inner.isGiven = not isSnapshot and outer.isGiven(source)
+	inner.inComponent = not isSnapshot and outer.isLasting(source)
+	-- The code reads the place again after each wait.
+	inner.isFollowed = isAsync and inner.inComponent
+	if state.kind.isReactive() and not isSnapshot {
+		inner.kind = copy state.kind
+	} else if state.kind.isMutable() {
+		inner.kind = LocalKind.Mutable
+	}
+	inner.directFunction = state.directFunction
+	inner.localFunction = copy state.localFunction
+	if isSnapshot or iteration.keeps(outer, source) {
+		adopt(body, outer, local, source)
+	}
+	local
+}
+
+-- The value of the capture cannot change before a call of the closure. All
+-- that is known when the closure is created still holds in its body.
+function adopt = (body: Body, outer: Body, capture: LocalId, source: LocalId) mutates body => {
+	body.access.captures.keep(capture)
+	body.facts.adopt(capture, outer.facts, source)
+	for known in outer.observations {
+		if known.root != source {
+			continue
+		}
+		let span = body.local(capture).nameSpan
+		let slot = fieldFacts.observe(body, capture, known.fields, known.declared, span) ?? continue
+		body.facts.adopt(slot, outer.facts, known.slot)
+	}
+}

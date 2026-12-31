@@ -3,8 +3,24 @@
 -- checks the uses *inside* the receiver as well as exporting the effects
 -- to callers, including through forwarding. The original declaration is
 -- always checked independently. Its callers need no access to its body.
-use { FunctionId } = root.checked.core
+use { Checker } = root.check
+use { FunctionId, ValueType } = root.checked.core
+use codes = root.codes
+use functionArguments = root.functions.arguments
+use functions = root.functions.core
+use { FunctionEntry } = root.functions.core
+use cycles = root.functions.cycles
 use { Cycles } = root.functions.cycles
+use functionValues = root.functions.values
+use effects = root.functions.effects
+use generics = root.generics.core
+use { EffectKey } = root.generics.core
+use graph = root.graph
+use identity = root.identity
+use { Hasher } = root.identity
+use { CallbackCall } = effects
+use { Value } = root.values
+use { at } = deps.foundation
 use { Name } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 
@@ -37,4 +53,241 @@ export namespace = {
 		positions: Array<Integer>
 		span: SourceSpan
 	}
+
+	-- The type of the argument at a position.
+	type BoundType = {
+		parameter: Integer
+		valueType: ValueType
+	}
+
+	-- Whether the check missed an effect, so the program must be checked again.
+	function resolveCallbacks = (checker: Checker): Boolean mutates checker.state => {
+		mutable changed = cycles.resolveCycles(checker)
+		let pending = copy checker.state.callbacks.pending
+		checker.state.callbacks.pending.clear()
+		for { functionId, position } in pending {
+			use entry = at(checker.state.functions, functionId)
+			if entry.checked is not none
+				and not at(entry.checked.body.locals, position).directFunction {
+				let stored = StoredParameter { declaration = entry.declaration, position }
+				if not checker.state.callbacks.stored.includes(stored) {
+					checker.state.callbacks.stored.add(stored)
+					changed = true
+				}
+			}
+		}
+		-- The module loan can be made after a recursive call, or in a
+		-- different member of the group. Consult the complete summaries.
+		let isStorageChanged = changed
+		let calls = copy checker.state.callbacks.calls
+		checker.state.callbacks.calls.clear()
+		if isStorageChanged {
+			return true
+		}
+		for call in calls {
+			if not lendsModules(checker, call) {
+				continue
+			}
+			-- The caller names the specialized function: this is no cycle of the graph.
+			if (call.receiver == call.caller or graph.reaches(checker, call.receiver, call.caller))
+				and not checker.state.callbacks.rejected.includes(call.span) {
+				checker.state.callbacks.rejected.add(call.span)
+				changed = true
+			}
+		}
+		changed
+	}
+
+	function borrowsArgument = (
+		checker: Checker
+		id: FunctionId
+		position: Integer
+	): Boolean mutates checker.state.callbacks => {
+		use entry = at(checker.state.functions, id)
+		if entry.signature is none or entry.signature.forward is not none {
+			return false
+		}
+		if entry.checked is not none {
+			return entry.checked.body.locals.get(position)?.directFunction ?? false
+		}
+		let isDirect = position < entry.parameterCount()
+			and (entry.signature.start.locals.get(position)?.directFunction ?? false)
+		let stored = StoredParameter { declaration = entry.declaration, position }
+		if entry.isChecked and isDirect and not checker.state.callbacks.stored.includes(stored) {
+			checker.state.callbacks.pending.push({ functionId = id, position })
+			return true
+		}
+		false
+	}
+
+	function withCallbackEffects = (
+		checker: Checker
+		id: FunctionId
+		values: Array<Value>
+		span: SourceSpan
+	): FunctionId? mutates checker.state => {
+		let types: Array<BoundType> = [
+			for value, position in values {
+				{ parameter = position, valueType = value.valueType() }
+			}
+		]
+		withCallbackTypes(checker, id, types, span)
+	}
+
+	function withCallbackTypes = (
+		checker: Checker
+		id: FunctionId
+		types: Array<BoundType>
+		span: SourceSpan
+	): FunctionId? mutates checker.state => {
+		mutable changes: Array<BoundType> = []
+		for { parameter, valueType } in types {
+			let changed = changedCallback(checker, id, parameter, valueType) ?? continue
+			changes.push({ parameter, valueType = changed })
+		}
+		if changes.length == 0 {
+			return id
+		}
+		if checker.state.callbacks.rejected.includes(span) {
+			checker.error(
+				codes.recursiveCallback
+				"This recursive call can give a mutable module value to the callback. Declare its changes in the callback parameter type"
+				span
+			)
+			return none
+		}
+		let positions = changes.map((change) => change.parameter)
+		let key = EffectKey { functionId = id, types = changes }
+		let known = checker.state.generics.effectInstances.get(key)
+		let target = known
+			?? checker.nested(span, 1, (checker) => effectInstance(checker, key, span))
+			?? return none
+		if functions.recordCall(checker, target, span) is none {
+			return none
+		}
+		let caller = checker.state.caller
+		if caller is not none and checker.state.loops.rehearsing is none {
+			checker.state.callbacks.calls.push({
+				caller
+				receiver = id
+				specialized = target
+				positions
+				span
+			})
+		}
+		target
+	}
+}
+
+function lendsModules = (checker: Checker, call: CallbackCall): Boolean => {
+	use signature = at(checker.state.functions, call.specialized).signature
+	signature is not none
+		and call.positions.some((position) => signature.contract.access.lendsModule(position))
+}
+
+-- The type of a parameter with the effects of its argument, when it has more of them.
+function changedCallback = (
+	checker: Checker
+	id: FunctionId
+	position: Integer
+	given: ValueType
+): ValueType? mutates checker.state => {
+	if given is not ValueType.Function or not effects.borrowsArgument(checker, id, position) {
+		return none
+	}
+	use entry = at(checker.state.functions, id)
+	if entry.signature is none or position >= entry.parameterCount() {
+		return none
+	}
+	let expected = entry.signature.start.locals.get(position)?.valueType
+	if expected is not ValueType.Function or given == expected {
+		return none
+	}
+	mutable signature = copy checker.state.types.signature(expected.id)
+	use actual = checker.state.types.signature(given.id).contract.access
+	if not signature.contract.access.includeChanges(actual) {
+		return none
+	}
+	-- Keep the receiver's error type. Extra errors pass through it.
+	identity.addSignature(checker, signature)
+}
+
+function effectInstance = (
+	checker: Checker
+	key: EffectKey
+	span: SourceSpan
+): FunctionId? mutates checker.state => {
+	mutable entry = copyEntry(checker, key, span) ?? return none
+	use signature = entry.signature
+	if signature is none {
+		return none
+	}
+	signature.start.access.infer = true
+	for { parameter, valueType } in key.types {
+		use local = at(signature.start.locals, parameter)
+		local.valueType = valueType
+	}
+	let implementation = functionArguments.implementation(signature.defaults)
+	if implementation is not none {
+		let original = copy at(checker.state.functions, implementation).checked
+		if original is none {
+			return none
+		}
+		let helper = identity.producing(
+			checker
+			entry.identity
+			(checker) =>
+				functionValues.generatedFunction(
+					checker
+					"pattern"
+					original.span
+					original.parameterCount
+					original.result
+					original.body
+				)
+		)
+		functionArguments.redirect(signature.defaults, helper)
+	}
+	let position = checker.state.functions.length
+	let instance = deps.foundation.small(position)
+	checker.state.generics.effectInstances[key] = instance
+	generics.inheritBindings(checker, key.functionId, position)
+	checker.state.functions.push(entry)
+	functions.checkFunction(checker, position)
+	instance
+}
+
+-- The declaration of the function again, which nothing has checked.
+function copyEntry = (checker: Checker, key: EffectKey, span: SourceSpan): FunctionEntry? => {
+	mutable entry = copy at(checker.state.functions, key.functionId)
+	if entry.signature is none {
+		return none
+	}
+	entry.signature.forward = none
+	entry.signature.outside = none
+	entry.signature.condition = none
+	entry.identity = instanceIdentity(checker, key, entry.identity)
+	entry.isInferred = false
+	entry.isChecked = false
+	entry.callees = []
+	entry.checked = none
+	entry.file = none
+	let file = checker.state.modules.fileOf(entry.scope)
+	entry.askedAt = if checker.state.modules.isLibrary(file) {
+		generics.askedAt(checker, span)
+	} else {
+		none
+	}
+	entry
+}
+
+function instanceIdentity = (checker: Checker, key: EffectKey, original: UInt64): UInt64 => {
+	mutable hasher: Hasher = {}
+	hasher.number(original)
+	hasher.count(key.types.length)
+	for { parameter, valueType } in key.types {
+		hasher.count(parameter)
+		hasher.number(identity.identity(checker.state.types, valueType))
+	}
+	hasher.finish()
 }

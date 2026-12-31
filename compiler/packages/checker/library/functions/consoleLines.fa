@@ -1,0 +1,211 @@
+-- A stored console function is a sink for one line. Each use supplies
+-- the text of its own argument list, using ordinary template formatting.
+use { ArrayChange } = root.arrayMethods.core
+use arrayMethods = root.arrayMethods.core
+use arrays = root.arrays
+use { Checker } = root.check
+use check = root.check
+use {
+	Block
+	Callee
+	ExpressionKind
+	FunctionType
+	Statement
+	StringOperation
+	TemplatePart
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use functions = root.functions.core
+use { GivenValues } = root.functions.core
+use functionValues = root.functions.values
+use identity = root.identity
+use listItems = root.listItems
+use { Body, LocalKind, ReturnRule } = root.scopes
+use strings = root.strings
+use syntax = root.syntax
+use { CallFact, Effects, Value } = root.values
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- An operand of a console function, or a collection of them.
+	type PrintedPart = {
+		isSpread: Boolean
+		value: Value
+	}
+
+	function consoleReference = (
+		checker: Checker
+		body: Body
+		operands: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		let callee = functions.builtin(checker, body, operands, span) ?? return none
+		mutable wrapper = Body.new(ReturnRule.Written { valueType = ValueType.Void })
+		let { local } = wrapper.declare("", span, LocalKind.Parameter, ValueType.String)
+		let line = expressions.localValue(checker, wrapper, local, span) ?? return none
+		mutable value = Value.new(
+			checker.state.code
+			ExpressionKind.Call { callee, arguments = [line.expression] }
+			ValueType.Void
+			span
+		)
+		value.called(CallFact.Result { side = none }, Effects.nothing())
+		let block = value.intoBlock(checker.state.code).block
+		let checked = check.checkedBody(wrapper, block) ?? return none
+		let functionId = functionValues.generatedFunction(
+			checker
+			"console"
+			span
+			1
+			ValueType.Void
+			checked
+		)
+		let ty = identity.addSignature(checker, FunctionType {
+			printsArguments = true
+			parameters = [ValueType.String]
+			result = ValueType.Void
+		})
+		Value.new(
+			checker.state.code
+			ExpressionKind.Closure { functionId, captures = [] }
+			ty
+			span
+		)
+	}
+
+	function consoleArguments = (
+		checker: Checker
+		body: Body
+		given: Array<NodeId>
+		callee: Callee?
+		span: SourceSpan
+	): GivenValues mutates checker.state, body => {
+		let spreads = given.map((index) => syntax.spread(checker.tree, index))
+		if spreads.every((spread) => spread is none) {
+			return functions.arguments(checker, body, given, [], callee)
+		}
+		let operands: Array<NodeId> = [
+			for index, position in given { spreads.get(position) ?? index }
+		]
+		let { values, effects } = functions.arguments(checker, body, operands, [], none)
+		if values is none {
+			return GivenValues { values = none, effects }
+		}
+		-- Still check and evaluate earlier arguments if a later one never returns.
+		mutable printed: Array<PrintedPart> = []
+		mutable line: Array<Value> = []
+		for value, position in values {
+			if effects.completes or position + 1 < values.length {
+				printed.push({
+					isSpread = spreads.get(position) is not none
+					value = copy value
+				})
+			}
+		}
+		let first = spreadLine(checker, body, printed, span)
+		if first is none {
+			return GivenValues { values = none, effects }
+		}
+		line.push(first)
+		let last = values.get(-1)
+		if not effects.completes and last is not none {
+			line.push(last)
+		}
+		GivenValues { values = line, effects }
+	}
+
+	-- A spread can contribute zero items or many. Format one string per
+	-- actual item, so an empty collection never adds a separator.
+	function spreadLine = (
+		checker: Checker
+		body: Body
+		parts: Array<PrintedPart>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable items: Array<PrintedPart> = []
+		for { isSpread, value } in parts {
+			if isSpread {
+				if arrays.spreadType(checker, value) is none {
+					return none
+				}
+				items.push({ isSpread, value = copy value })
+			} else {
+				let line = consoleLine(checker, [copy value], value.span()) ?? return none
+				items.push({ isSpread, value = line })
+			}
+		}
+		let array = checker.state.types.array(ValueType.String)
+		let kind = listItems.spreadItems(checker, body, items, array, span, appendPrinted)
+			?? return none
+		let list = Value.new(checker.state.code, kind, array, span)
+		let space = Value.new(
+			checker.state.code
+			ExpressionKind.String { value = " " }
+			ValueType.String
+			span
+		)
+		strings.stringTransformation(checker, list, StringOperation.join, [space], span)
+	}
+
+	function consoleItem = (checker: Checker, value: Value): Boolean mutates checker.state => {
+		if not functionValues.printable(checker, value) {
+			return false
+		}
+		if value.valueType() is ValueType.Void {
+			checker.error(
+				codes.printVoid
+				"This expression gives no value: there is nothing to print"
+				value.span()
+			)
+			return false
+		}
+		true
+	}
+
+	function consoleLine = (
+		checker: Checker
+		values: Array<Value>
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		mutable parts: Array<TemplatePart> = []
+		for value in values {
+			if not consoleItem(checker, value) {
+				return none
+			}
+			if parts.length > 0 {
+				parts.push(TemplatePart.Text { text = " " })
+			}
+			parts.push(TemplatePart.Expression { value = value.expression })
+		}
+		Value.new(checker.state.code, ExpressionKind.Template { parts }, ValueType.String, span)
+	}
+}
+
+function appendPrinted = (
+	checker: Checker
+	body: Body
+	source: Value
+	initial: Value
+): Value? mutates checker.state, body => {
+	let span = source.span()
+	arrayMethods.foldCollection(
+		checker
+		body
+		source
+		initial
+		(checker, _body, _local, result, item, _position): Block? => {
+			let text = consoleLine(checker, [copy item], span) ?? return none
+			let push = arrayMethods.changeCall(
+				checker.state.code
+				ArrayChange.push
+				[copy result, text]
+				ValueType.Void
+				span
+			)
+			{ statements = [Statement.Expression { value = push.expression }], result = none }
+		}
+	)
+}

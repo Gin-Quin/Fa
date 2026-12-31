@@ -501,7 +501,7 @@ impl Side {
 	}
 
 	pub fn may_equal(self, facts: &Facts, number: Integer) -> bool {
-		self.interval.contains(Interval::exact(number)) && facts.may_hold(&self.at_position(number))
+		self.interval.contains(Interval::exact(number)) && facts.may_equal(self, number)
 	}
 
 	/// A remembered test can exclude a position inside the interval.

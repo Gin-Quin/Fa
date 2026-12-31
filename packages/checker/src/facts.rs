@@ -1079,6 +1079,24 @@ impl Facts {
 		self.when_true(condition).is_reached
 	}
 
+	/// Whether the value can be this number: a union asks this for each of its alternatives at each
+	/// read. The bounds between the values already narrow each interval as far as they can, so only
+	/// a test says more: one that remembers this question, or one of which the value is the answer.
+	pub fn may_equal(&self, side: Side, number: Integer) -> bool {
+		let question = side.at_position(number);
+		let side = self.resolve(side);
+		let answers_test = |origin: Origin| self.tests.by_value.contains_key(&origin.value);
+		if !self.is_reached
+			|| side.origin.is_some_and(answers_test)
+			|| self.decision(&question).is_some()
+		{
+			return self.may_hold(&question);
+		}
+		let is_inside = side.interval.contains(Interval::exact(number));
+		debug_assert_eq!(is_inside, self.may_hold(&question));
+		is_inside
+	}
+
 	/// Whether the value can be in the range. An earlier test can leave a hole between the two
 	/// ends that the facts know, like `n < 0 or n > 9`: supposing the value in this hole
 	/// contradicts the answer of that test. Several tests can each leave out a part of the range,

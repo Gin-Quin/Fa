@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::hash::Hash;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub use ethnum::I256 as Integer;
 use fa_parser::{Name, SourceSpan};
@@ -933,7 +933,61 @@ pub struct Types {
 	/// Each signature with its identity.
 	functions: Vec<(u64, FunctionType)>,
 	signatures: HashMap<(u64, Option<fa_parser::Name>), Vec<u32>>,
+	known: Known,
 }
+
+/// What walks through the data of the types have found. Each call asks it of the type of each
+/// argument, which can reach all the others. A type that receives its data later makes it forget.
+#[derive(Debug, Default)]
+struct Known(Mutex<HashMap<(Held, Type), bool>>);
+
+/// What a type can hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Held {
+	Function,
+	State,
+	Subscription,
+	Lent,
+	Recursion,
+}
+
+impl Known {
+	fn answer(&self, held: Held, ty: Type, find: impl FnOnce() -> bool) -> bool {
+		let known = |known: &Self| {
+			known
+				.0
+				.lock()
+				.expect("no walk panics")
+				.get(&(held, ty))
+				.copied()
+		};
+		known(self).unwrap_or_else(|| {
+			let found = find();
+			let mut answers = self.0.lock().expect("no walk panics");
+			answers.insert((held, ty), found);
+			found
+		})
+	}
+
+	fn forget(&mut self) {
+		self.0.get_mut().expect("no walk panics").clear();
+	}
+}
+
+/// A copy of the types finds the answers again, which say nothing more than the types.
+impl Clone for Known {
+	fn clone(&self) -> Self {
+		Self::default()
+	}
+}
+
+impl PartialEq for Known {
+	fn eq(&self, _: &Self) -> bool {
+		true
+	}
+}
+
+impl Eq for Known {}
 
 /// A list that finds the position of an item it already holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1392,6 +1446,7 @@ impl Types {
 
 	/// All uses of a recursive edge already name the reserved id.
 	pub(crate) fn complete(&mut self, reserved: Type, actual: Type) {
+		self.known.forget();
 		match (reserved, actual) {
 			(Type::Object(id), Type::Object(other)) | (Type::Cell(id), Type::Cell(other)) => {
 				let object = (self.object_origin(id), self.fields(other).to_vec());
@@ -1416,6 +1471,7 @@ impl Types {
 	}
 
 	pub(crate) fn mark_recursive(&mut self, ty: Type, name: String) {
+		self.known.forget();
 		for member in self.members(&ty).to_vec() {
 			// A handle is never a structure: its contents are the recursive type.
 			let member = match member {
@@ -1439,7 +1495,10 @@ impl Types {
 	}
 
 	pub fn contains_recursion(&self, ty: Type) -> bool {
-		!self.recursive.is_empty() && self.contains_type([ty], |t| self.is_recursive(t))
+		!self.recursive.is_empty()
+			&& (self.known).answer(Held::Recursion, ty, || {
+				self.contains_type([ty], |held| self.is_recursive(held))
+			})
 	}
 
 	pub fn recursive(&self) -> impl Iterator<Item = Type> + '_ {
@@ -1486,6 +1545,7 @@ impl Types {
 		union: Type,
 		members: Vec<(String, Option<Payload>)>,
 	) -> bool {
+		self.known.forget();
 		let tags = self.members(&union).to_vec();
 		for (tag, (name, payload)) in tags.into_iter().zip(members) {
 			let Type::Tagged(id) = tag else {
@@ -1599,12 +1659,14 @@ impl Types {
 
 	/// Whether observers follow a part of this value, wherever it is.
 	pub(crate) fn holds_state(&self, ty: Type) -> bool {
-		self.contains_type([ty], |held| {
-			let Type::Object(id) = held else {
-				return false;
-			};
-			let mut fields = self.fields(id).iter();
-			fields.any(|field| field.mode == FieldMode::State)
+		(self.known).answer(Held::State, ty, || {
+			self.contains_type([ty], |held| {
+				let Type::Object(id) = held else {
+					return false;
+				};
+				let mut fields = self.fields(id).iter();
+				fields.any(|field| field.mode == FieldMode::State)
+			})
 		})
 	}
 
@@ -1625,12 +1687,16 @@ impl Types {
 
 	/// Whether the value can hold the subscription of a `watch` block.
 	pub(crate) fn holds_subscription(&self, ty: Type) -> bool {
-		self.contains_type([ty], |held| held == Type::Subscription)
+		(self.known).answer(Held::Subscription, ty, || {
+			self.contains_type([ty], |held| held == Type::Subscription)
+		})
 	}
 
 	/// Whether a function can be read from this value.
 	pub fn holds_function(&self, ty: Type) -> bool {
-		self.contains_type([ty], |held| matches!(held, Type::Function(_)))
+		(self.known).answer(Held::Function, ty, || {
+			self.contains_type([ty], |held| matches!(held, Type::Function(_)))
+		})
 	}
 
 	/// What the end of a value can run: the destructors of what it holds, and whether it can hold a
@@ -2169,6 +2235,7 @@ impl Types {
 	}
 
 	pub(crate) fn callback_slot(&mut self, id: ObjectId, ty: Type) -> usize {
+		self.known.forget();
 		let fields = &mut self.objects.items[id.0 as usize].1;
 		let slot = fields.len();
 		fields.push(Field::new(format!("instance{slot}"), ty));
@@ -2229,11 +2296,13 @@ impl Types {
 	/// the places of a component, so it stays in the trees and in the code that this one runs.
 	/// What a function gives is not a part of it.
 	pub(crate) fn holds_lent(&self, ty: Type) -> bool {
-		self.has_components
-			&& self.holds_data([ty], |held| match held {
+		let holds = || {
+			self.holds_data([ty], |held| match held {
 				Type::Function(id) => self.function(id).is_lent,
 				_ => self.is_element(held),
 			})
+		};
+		self.has_components && self.known.answer(Held::Lent, ty, holds)
 	}
 
 	pub(crate) fn object_origin(&self, id: ObjectId) -> ObjectOrigin {

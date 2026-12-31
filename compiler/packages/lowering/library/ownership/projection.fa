@@ -1,0 +1,211 @@
+use checked = deps.checker.checked.core
+use { Category, ValueType } = deps.checker.checked.core
+use { Cleanup, cleanupProjection } = deps.checker.checked.cleanup
+use {
+	Callee
+	Operand
+	PathStep
+	Place
+	Program
+	Resolved
+	Statement
+	Value
+	statementCall
+	statementCallee
+} = deps.ir.program.core
+use { Kind, Types } = deps.ir.types
+use { at } = deps.foundation
+use { Analysis } = root.ownership.analysis
+use { Point, valueOf } = root.ownership.flow
+use { Source } = root.ownership.notes
+
+-- Which parts of a value does the destination actually receive? A structural conversion can drop
+-- fields at any depth. Its IR layout alone cannot say whether a particular field is a resource.
+export namespace = {
+	type Slot = {
+		valueType: ValueType?
+
+		-- A destructor needs every part of a value that contains the place.
+		isProtected: Boolean
+	}
+
+	-- Recover source ownership along a projection. The offset in a union counts every earlier
+	-- alternative's fields.
+	function slotOf = (
+		types: checked.Types
+		program: Program
+		analysis: Analysis
+		place: Place
+	): Slot => {
+		mutable valueType: ValueType? = analysis.notes.valueType(place.local)
+		mutable isProtected = false
+		if place.path.length == 0 { return { valueType, isProtected } }
+		use owner = program.functionAt(analysis.functionId)
+		let steps = place.resolve(program.types, owner) ?? []
+		for resolved, position in steps {
+			if valueType is none { break }
+			let kind = program.types.alternativeKind(resolved.shape.valueType)
+			let member = types.findMember(valueType, (given) => isMember(types, kind, given))
+			valueType = none
+			if member is none { break }
+			let isTagged = kind is Kind.Tagged
+			if not isTagged and types.destructor(member) is not none { isProtected = true }
+			valueType = partOf(types, resolved, isTagged, member, at(place.path, position))
+		}
+		{ valueType, isProtected }
+	}
+
+	-- The type of the value that leaves the place.
+	function sourceType = (
+		types: checked.Types
+		program: Program
+		analysis: Analysis
+		place: Place
+		source: Source?
+	): ValueType? => {
+		let stored = slotOf(types, program, analysis, place).valueType
+		if stored is none { return source?.valueType }
+		-- Narrowing at the use can exclude unique alternatives.
+		if stored is ValueType.Union and source is not none {
+			let alternatives = copy types.alternatives(stored)
+			let isPart = types.everyMember(
+				source.valueType
+				(member) => alternatives.includes(member)
+			)
+			if isPart { return source.valueType }
+		}
+		stored
+	}
+
+	-- The type of the place that receives the input, when the statement keeps it.
+	function destinationType = (
+		types: checked.Types
+		program: Program
+		analysis: Analysis
+		point: Point
+		index: Integer
+	): ValueType? => {
+		use statement = analysis.step(point)
+		let change = statementCall(statement)?.arrayChange()
+		if change is not none {
+			let receiver = slotOf(types, program, analysis, change.place).valueType
+			return if receiver is none { none } else { types.collectionItem(receiver) }
+		}
+		when statementCallee(statement) is {
+			Callee.Function as { functionId } => {
+				return analysis.contracts.owned(functionId, index)
+			}
+			Callee.Indirect as { local } => {
+				let held = analysis.notes.valueType(local)
+				use owner = program.functionAt(analysis.functionId)
+				if held is not ValueType.Function
+					or not analysis.contracts.takes(program, owner, statement, index) {
+					return none
+				}
+				return types.signature(held.id).parameter(index)
+			}
+			else => {}
+		}
+		let target = when statement is {
+			Statement.Return => { return analysis.notes.result }
+			Statement.Declare as { local } => analysis.notes.valueType(local)
+			Statement.Assign as { place } =>
+				at(analysis.notes.statements, point).replaced
+					?? slotOf(types, program, analysis, place).valueType
+			else => none
+		}
+		if target is none { return none }
+		when valueOf(statement) is {
+			Value.Use => target
+			Value.Record => if target is ValueType.Object {
+				types.fields(target.id).get(index)?.valueType
+			} else {
+				none
+			}
+			Value.Array => types.collectionItem(target)
+			Value.Tag => if target is ValueType.Tagged { types.tagged(target.id).data() } else {
+				none
+			}
+			else => none
+		}
+	}
+
+	-- What a store of the source in the target does to it.
+	type Stored = {
+		category: Category
+
+		-- The store is impossible.
+		isRefused: Boolean = false
+
+		-- The target takes only some of the resources.
+		omits: Boolean = false
+
+		target: ValueType
+	}
+
+	function projected = (
+		types: checked.Types
+		source: ValueType
+		target: ValueType
+		operand: Operand
+	): Stored => {
+		let accepted = types.alternativeFor(target, source) ?? target
+		let from = types.ownership(source)
+		let to = types.ownership(accepted)
+		if source == accepted { return { category = from, target = accepted } }
+		if to == Category.ordinary or operand is Operand.Copy {
+			return { category = to, target = accepted }
+		}
+		if from != Category.unique and to != Category.unique {
+			return { category = from, target = accepted }
+		}
+		when cleanupProjection(types, source, accepted) is {
+			Cleanup.same => { category = from, target = accepted }
+			Cleanup.partial => { category = from, omits = true, target = accepted }
+			Cleanup.incompatible => { category = to, isRefused = true, target = accepted }
+		}
+	}
+}
+
+function isMember = (types: checked.Types, kind: Kind?, member: ValueType): Boolean => {
+	if kind is Kind.Tagged {
+		let tag = when member is {
+			ValueType.Object as { id } => types.objectTag(id)
+			ValueType.Tagged as { id } => types.tagged(id).irTag()
+			else => none
+		}
+		return tag == kind.tag
+	}
+	when member is {
+		ValueType.Object as { id } =>
+			kind is Kind.Object and not types.isTuple(id)
+				or kind is Kind.Tuple and types.isTuple(id)
+		ValueType.Array => kind is Kind.Tuple | Kind.Bytes
+		ValueType.Table as id =>
+			kind is Kind.Map and id.isMap() or kind is Kind.Set and not id.isMap()
+		else => false
+	}
+}
+
+function partOf = (
+	types: checked.Types
+	resolved: Resolved
+	isTagged: Boolean
+	member: ValueType
+	step: PathStep
+): ValueType? => when step is {
+	PathStep.Position as { position } => when member is {
+		ValueType.Object as { id } => if isTagged { member } else {
+			types.fields(id).get(position - resolved.shape.offset)?.valueType
+		}
+		ValueType.Tagged as { id } => types.tagged(id).data()
+		else => member
+	}
+	PathStep.Shared as { name } => {
+		let data = if member is ValueType.Tagged { types.tagged(member.id).data() } else { member }
+		if data is not ValueType.Object { return none }
+		types.fields(data.id).find((field) => field.name == name)?.valueType
+	}
+	PathStep.Index | PathStep.Byte => types.collectionItem(member)
+	else => member
+}

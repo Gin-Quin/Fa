@@ -151,6 +151,12 @@ export namespace = {
 			self.current.push(site)
 		}
 
+		-- The same, for the code of an observer.
+		function enterSource = (self, source: Source) mutates self.current =>
+			self.current.push({
+				source = { span = self.askedAt ?? source.span, valueType = source.valueType }
+			})
+
 		-- A closure stands for its captures.
 		function enterCaptures = (self, types: Array<ValueType>) mutates self.current => {
 			mutable site = copy self.top()
@@ -380,7 +386,9 @@ function objectInputs = (
 			}
 		}
 	}
-	values.sort((first, second) => ascending(first.field, second.field)).map((value) => value.source)
+	values
+		.sort((first, second) => ascending(first.field, second.field))
+		.map((value) => value.source)
 }
 
 function changesArguments = (program: checked.Program, value: ExpressionId): Boolean => {

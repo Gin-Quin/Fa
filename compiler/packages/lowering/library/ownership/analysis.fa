@@ -1,0 +1,131 @@
+use { ValueType } = deps.checker.checked.core
+use {
+	Function
+	FunctionId
+	LocalId
+	Place
+	Program
+	Statement
+} = deps.ir.program.core
+use { SourceMap } = deps.parser.source
+use { at } = deps.foundation
+use { Contracts } = root.ownership.contracts
+use { Flow, Point } = root.ownership.flow
+use { Notes, Omitted } = root.ownership.notes
+use { Access, contains, overlap, Places } = root.ownership.places
+
+-- What the ownership pass knows of the function that it reads.
+export namespace = {
+	-- Tells most of the points without a next use at once, so that a long function takes a time in
+	-- proportion to its length.
+	type Uses = {
+		-- The last point that reads or changes each local.
+		last: Array<Point> = []
+
+		-- Whether each point can be followed by one that is not after it.
+		returns: Array<Boolean> = []
+
+		function mayFollow = (self, here: Point, place: Place): Boolean =>
+			at(self.returns, here) or at(self.last, place.local) > here
+	}
+
+	type Analysis = {
+		sourceMap: SourceMap
+		contracts: Contracts
+
+		-- The function being read, and what follows is about it.
+		functionId: FunctionId = 0
+
+		notes: Notes = {}
+		escaping: Array<Boolean> = []
+		flow: Flow = {}
+		places: Places = {}
+		accesses: Array<Access> = []
+		uses: Uses = {}
+
+		function step = (self, point: Point): Statement in self.flow.steps => {
+			assert 0 <= point < self.flow.steps.length
+			self.flow.steps[point]
+		}
+	}
+
+	-- What happens to each input of a statement, by its position.
+	type Decisions = {
+		moves: Array<Integer> = []
+		copies: Array<Integer> = []
+		borrows: Array<Integer> = []
+		omitted: Array<Omitted> = []
+	}
+
+	type NextUse = {
+		point: Point
+		place: Place
+
+		-- The name that reads the place, when it is not its own.
+		alias: LocalId?
+	}
+
+	function newUses = (owner: Function, flow: Flow, accesses: Array<Access>): Uses => {
+		mutable last = owner.locals.map((_local) => 0)
+		for access, point in accesses {
+			for read in access.reads { setLast(last, read.place.local, point) }
+			if access.writes is not none { setLast(last, access.writes.local, point) }
+		}
+		mutable returns = accesses.map((_access) => false)
+		-- An edge back to an earlier point surrounds all those between.
+		mutable start = accesses.length
+		mutable point = flow.edges.length
+		while point > 0 {
+			point -= 1
+			let { success, other } = at(flow.edges, point)
+			if success is not none and success < start { start = success }
+			if other is not none and other < start { start = other }
+			assert point < returns.length
+			returns[point] = start <= point
+		}
+		Uses { last, returns }
+	}
+
+	-- A source is live if a path reaches an overlapping read before a covering write. Follow a
+	-- failed call with the original destination. Loop heads can be visited from both the entry and
+	-- the back edge.
+	function nextUse = (analysis: Analysis, here: Point, place: Place): NextUse? => {
+		if not analysis.uses.mayFollow(here, place) { return none }
+		mutable pending = following(analysis, here, place)
+		mutable visited: Set<Point> = []
+		while let point = pending.pop() {
+			if not visited.add(point) { continue }
+			use access = at(analysis.accesses, point)
+			for read in access.reads {
+				if overlap(read.place, place) {
+					return NextUse { point, place = copy read.place, alias = read.alias }
+				}
+			}
+			let written = copy access.writes
+			if written is not none and written != place and contains(place, written) {
+				-- Replacing a descendant needs its ancestor's storage.
+				return NextUse { point, place = written, alias = none }
+			}
+			for next in following(analysis, point, place) { pending.push(next) }
+		}
+		none
+	}
+}
+
+use { Analysis } = analysis
+
+function setLast = (last: Array<Point>, local: LocalId, point: Point) mutates last[..] => {
+	assert local < last.length
+	last[local] = point
+}
+
+function following = (analysis: Analysis, point: Point, place: Place): Array<Point> => {
+	let { success, other } = at(analysis.flow.edges, point)
+	mutable next: Array<Point> = []
+	if other is not none { next.push(other) }
+	use writes = at(analysis.accesses, point).writes
+	if success is not none and (writes is none or not contains(writes, place)) {
+		next.push(success)
+	}
+	next
+}

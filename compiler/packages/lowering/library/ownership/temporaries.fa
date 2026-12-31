@@ -1,0 +1,327 @@
+use checked = deps.checker.checked.core
+use { Category } = deps.checker.checked.core
+use {
+	Block
+	Constant
+	Function
+	Local
+	LocalId
+	Operand
+	PathStep
+	Place
+	Program
+	Statement
+	Value
+	changeInputs
+	operandPlace
+	placeOf
+	statementCall
+	statementCallee
+	statementInputs
+} = deps.ir.program.core
+use { Ownership, TypeId, TypeKind, Types } = deps.ir.types
+use { at } = deps.foundation
+use { Contracts } = root.ownership.contracts
+use { Flow, newFlow, valueOf } = root.ownership.flow
+use { Notes } = root.ownership.notes
+
+-- A compiler-introduced name can stand for a receiver or a narrowed operand. Observing that name is
+-- not an owned store.
+export namespace = {
+	-- Whether the type holds something: fields, items, or a handle.
+	function hasData = (types: Types, valueType: TypeId): Boolean =>
+		types
+			.alternatives(valueType)
+			.some((alternative) => {
+				let kind = types.kind(alternative)
+				kind is TypeKind.Task | TypeKind.Observer or types.isAggregate(alternative)
+			})
+
+	function classify = (
+		types: checked.Types
+		program: Program
+		index: Integer
+		notes: Notes
+		contracts: Contracts
+	) mutates program.functions[..], notes => {
+		use owner = at(program.functions, index)
+		mutable uses: Array<Use> = []
+		for valueType, position in notes.locals {
+			let isPlain = types.ownership(valueType) == Category.ordinary
+			let eligible = at(notes.temporary, position) and not isPlain
+			uses.push({ eligible, isPlain })
+		}
+		for source in notes.itemSources { setStored(uses, source) }
+		if not uses.some((used) => used.eligible) { return }
+		let flow = newFlow(program, owner)
+		collect(program, owner, contracts, flow, uses)
+		-- A copy of a resource only takes the fields of a narrower type.
+		for used, position in uses {
+			if types.ownership(at(notes.locals, position)) == Category.unique {
+				used.isCopied = false
+			}
+		}
+		for alias in notes.lookups {
+			use used = at(uses, alias)
+			used.isLookup = used.isStored and used.eligible
+		}
+		mutable positions: Set<Integer> = []
+		for statement, position in flow.steps {
+			if statement is Statement.Borrow and at(uses, statement.local).isLookup {
+				positions.add(position)
+			}
+		}
+		mutable locals = copy owner.locals
+		mutable body = copy owner.body
+		mutable sources = locals.map((_local): Place? => none)
+		prepare(program.types, body, locals, uses, sources)
+		assert index < program.functions.length
+		program.functions[index].locals = locals
+		program.functions[index].body = body
+		if positions.size > 0 { notes.expandLookups(positions) }
+	}
+}
+
+use { hasData } = temporaries
+
+type Use = {
+	eligible: Boolean
+
+	-- Its type owns nothing: a store in it only takes the fields that it shows.
+	isPlain: Boolean
+
+	isStored: Boolean = false
+	isCopied: Boolean = false
+	isLookup: Boolean = false
+}
+
+type Renamed = {
+	source: LocalId
+	name: LocalId
+}
+
+function setStored = (uses: Array<Use>, local: LocalId) mutates uses[..] => {
+	use used = at(uses, local)
+	used.isStored = true
+}
+
+-- The local that a statement gives its whole value.
+function targetOf = (statement: Statement): LocalId? => when statement is {
+	Statement.Declare as { local } => local
+	Statement.Assign as { place } => if place.path.length == 0 { place.local } else { none }
+	else => none
+}
+
+function collect = (
+	program: Program
+	owner: Function
+	contracts: Contracts
+	flow: Flow
+	uses: Array<Use>
+) mutates uses[..] => {
+	mutable renamed: Array<Renamed> = []
+	for statement in flow.steps {
+		if statement is Statement.Assign { setStored(uses, statement.place.local) }
+		if statementCallee(statement) is not none {
+			collectCall(program, owner, contracts, statement, uses)
+			continue
+		}
+		let target = targetOf(statement)
+		for input in statementInputs(statement) {
+			let place = operandPlace(input)
+			if place is none or place.path.length > 0 { continue }
+			if input is Operand.Copy {
+				use used = at(uses, place.local)
+				used.isCopied = true
+			} else if target is not none and at(uses, target).isPlain {
+				continue
+			} else if target is not none and isRenaming(statement) and at(uses, target).eligible {
+				renamed.push({ source = place.local, name = target })
+			} else {
+				setStored(uses, place.local)
+			}
+		}
+	}
+	-- A second temporary only observes the first one, unless it is stored.
+	for { source, name } in renamed.reverse() {
+		if at(uses, name).isStored { setStored(uses, source) }
+	}
+}
+
+function isRenaming = (statement: Statement): Boolean => {
+	if statement is not Statement.Declare { return false }
+	statement.value is Value.Use
+}
+
+function collectCall = (
+	program: Program
+	owner: Function
+	contracts: Contracts
+	statement: Statement
+	uses: Array<Use>
+) mutates uses[..] => {
+	for input, position in statementInputs(statement) {
+		let place = operandPlace(input)
+		if place is not none
+			and place.path.length == 0
+			and contracts.takes(program, owner, statement, position) {
+			setStored(uses, place.local)
+		}
+	}
+	let change = statementCall(statement)?.arrayChange()
+	if change is none { return }
+	setStored(uses, change.place.local)
+	if change.value is none { return }
+	let item = operandPlace(change.value)
+	if item is not none and item.path.length == 0 { setStored(uses, item.local) }
+}
+
+function prepare = (
+	types: Types
+	block: Block
+	locals: Array<Local>
+	uses: Array<Use>
+	sources: Array<Place?>
+) mutates block, locals[..], sources => {
+	mutable expands = false
+	for statement in block.statements {
+		when statement is {
+			Statement.If => {
+				prepare(types, statement.thenBlock, locals, uses, sources)
+				prepare(types, statement.elseBlock, locals, uses, sources)
+			}
+			Statement.Catch => {
+				prepare(types, statement.body, locals, uses, sources)
+				prepare(types, statement.handler, locals, uses, sources)
+			}
+			Statement.Loop => prepare(types, statement.body, locals, uses, sources)
+			Statement.Borrow => { if at(uses, statement.local).isLookup { expands = true } }
+			else => {}
+		}
+		recoverFields(types, statement, locals, sources)
+		let target = targetOf(statement)
+		if target is none { continue }
+		let used = at(uses, target)
+		if not used.eligible or not hasData(types, at(locals, target).valueType) { continue }
+		if used.isCopied
+			and valueOf(statement) is Value.Record | Value.Tag | Value.Array | Value.Use {
+			-- A copy around an aggregate or conditional covers its inputs.
+			changeInputs(statement, (operand) => {
+				if operand is Operand.Place {
+					operand = Operand.Copy { place = copy operand.place }
+				}
+			})
+		}
+		if not used.isStored { observe(types, statement, target, locals, sources) }
+	}
+	if expands { expandLookups(block, locals, uses) }
+}
+
+-- Destructuring saves its input once before selecting fields. Recover an unchanged place so a field
+-- can move independently of its siblings. Explicit references never enter this table.
+function recoverFields = (
+	types: Types
+	statement: Statement
+	locals: Array<Local>
+	sources: Array<Place?>
+) mutates statement => {
+	changeInputs(statement, (operand) => {
+		if operand is not Operand.Place or operand.place.path.length == 0 { return }
+		let place = copy operand.place
+		let source = copy at(sources, place.local)
+		if source is none { return }
+		let selected = place.typeFrom(types, at(locals, place.local).valueType)
+		if selected is none or not hasData(types, selected) { return }
+		operand = Operand.Place { place = below(source, place.path) }
+	})
+}
+
+-- The place that a path selects in another one.
+function below = (owner: Place, path: Array<PathStep>): Place => Place {
+	local = owner.local
+	path = [...(copy owner.path), ...(copy path)]
+}
+
+-- A name that is only read needs no storage of its own. Choose between a borrow and a read-only view
+-- of fewer fields.
+function observe = (
+	types: Types
+	statement: Statement
+	target: LocalId
+	locals: Array<Local>
+	sources: Array<Place?>
+) mutates statement, locals[..], sources => {
+	if statement is not Statement.Declare { return }
+	let value = copy statement.value
+	if value is not Value.Use or value.operand is not Operand.Place { return }
+	let place = value.operand.place
+	let observed = at(locals, target).valueType
+	let source = place.typeFrom(types, at(locals, place.local).valueType)
+	if source is none { return }
+	let isSame = types.same(source, observed)
+	if not isSame and types.kind(observed) is TypeKind.Tagged {
+		-- The view would lose the tag.
+		statement.value = Value.Use { operand = Operand.Copy { place } }
+		return
+	}
+	let hasSameLayout = types
+		.alternatives(observed)
+		.every((member) => types.alternatives(source).some((stored) => types.same(stored, member)))
+	use local = at(locals, target)
+	if not hasSameLayout {
+		-- The owner, including its hidden fields, stays in place.
+		local.ownership = Ownership.view
+		return
+	}
+	if isSame and not hasIndex(place) {
+		assert target < sources.length
+		sources[target] = copy place
+	}
+	local.ownership = Ownership.borrowed
+	statement = Statement.Borrow { local = target, place, guard = none }
+}
+
+function hasIndex = (place: Place): Boolean => {
+	mutable found = false
+	place.eachIndex((_index) => { found = true })
+	found
+}
+
+-- A stored lookup transfers from the actual owner on the success edge. On a miss, the result stays
+-- `none`. The usual move analysis checks both paths, including further uses of the same collection.
+function expandLookups = (
+	block: Block
+	locals: Array<Local>
+	uses: Array<Use>
+) mutates block, locals[..] => {
+	mutable aliases: Map<LocalId, Place> = []
+	mutable expanded: Array<Statement> = []
+	for statement in block.statements {
+		if statement is not Statement.Borrow or statement.guard is none {
+			expanded.push(copy statement)
+			continue
+		}
+		let local = statement.local
+		-- Each `?.` of a chain names its receiver. Only its owner can give a part.
+		let owner = copy aliases.get(statement.place.local)
+		let place = if owner is none { copy statement.place } else {
+			below(owner, statement.place.path)
+		}
+		aliases[local] = copy place
+		if not at(uses, local).isLookup {
+			expanded.push(Statement.Borrow { local, place, guard = copy statement.guard })
+			continue
+		}
+		use taken = at(locals, local)
+		taken.ownership = Ownership.owned
+		let missing = Value.Use { operand = Operand.Constant(Constant.None) }
+		expanded.push(Statement.Declare { local, value = missing })
+		let value = Value.Use { operand = Operand.Place { place } }
+		expanded.push(Statement.If {
+			condition = copy statement.guard
+			thenBlock = { statements = [Statement.Assign { place = placeOf(local), value }] }
+			elseBlock = {}
+		})
+	}
+	block.statements = expanded
+}

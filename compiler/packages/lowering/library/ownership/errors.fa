@@ -1,0 +1,138 @@
+use { Category } = deps.checker.checked.core
+use codes = deps.checker.codes
+use { LocalId, Place, Program, Value } = deps.ir.program.core
+use { Diagnostic, error } = deps.parser.diagnostics
+use { SourceSpan } = deps.parser.source
+use { at } = deps.foundation
+use { Analysis } = root.ownership.analysis
+use { Point, valueOf } = root.ownership.flow
+use places = root.ownership.places
+
+-- The errors of a value that cannot leave its place.
+export namespace = {
+	function takenWith = (
+		program: Program
+		analysis: Analysis
+		owner: Place
+		lent: Place
+		isUnique: Boolean
+		span: SourceSpan
+	): Diagnostic => {
+		let taken = nameOf(program, analysis, owner)
+		let read = nameOf(program, analysis, lent)
+		let advice = if isUnique { "Read what it needs before the call" } else {
+			"Give it a copy (`copy {read}`)"
+		}
+		error(
+			"The call takes `{taken}`, so it can't use `{read}` too. {advice}"
+			span
+			codes.argumentAlias
+		)
+	}
+
+	-- Report at the later use, with the move beside it. The next round of a loop has no source.
+	function usedAfterMove = (
+		program: Program
+		analysis: Analysis
+		place: Place
+		moved: SourceSpan
+		isUnique: Boolean
+		reader: Point
+		alias: LocalId?
+	): Diagnostic => {
+		let used = at(analysis.notes.statements, reader).span()
+		if used.end == 0 {
+			return cannotTake(program, analysis, none, place, moved, isUnique)
+		}
+		let name = nameOf(program, analysis, place)
+		let line = analysis.sourceMap.filePosition("", moved.start).line + 1
+		let reference = if alias is none { "%" } else {
+			places.writtenName(program.functionAt(analysis.functionId).local(alias))
+		}
+		let fix = if isUnique { "Use its new owner or replace the moved value" } else {
+			"Copy the field at the move or assign it again before this use"
+		}
+		mutable found = if reference.startsWith("%") {
+			error("`{name}` may have moved on line {line}. {fix}", used, codes.movedValue)
+		} else {
+			error(
+				"`{reference}` refers to `{name}` moved on line {line}. Use the reference before the move"
+				used
+				codes.invalidatedReference
+			)
+		}
+		found.related.push({ span = moved, message = "`{name}` moves here" })
+		found
+	}
+
+	function cannotTake = (
+		program: Program
+		analysis: Analysis
+		here: Point?
+		place: Place
+		span: SourceSpan
+		isUnique: Boolean
+	): Diagnostic => {
+		let name = nameOf(program, analysis, place)
+		let isUnnamed = name.startsWith("this value")
+		if isUnique {
+			let message = if isUnnamed {
+				"This resource already has an owner. Borrow it with `use` or remove the item with `take`"
+			} else {
+				"`{name}` must have a single owner. Transfer an owned value or remove the item with `take`"
+			}
+			return error(message, span, codes.movedValue)
+		}
+		let isCaptured = here is not none and valueOf(analysis.step(here)) is Value.Closure
+		let message = if isUnnamed {
+			"This store needs an independent structure. Write `copy` before the value that it takes, as in `(copy rows).filter(…)`"
+		} else if isCaptured {
+			"This function keeps a value of its own for `{name}`. Copy it in a variable before the function, `let kept = copy {name}`, and use this variable inside"
+		} else {
+			let given = program.functionAt(analysis.functionId).local(place.local).valueType
+			let borrow = if places.isDerived(program.types, given) { "" } else {
+				" or borrow the original with `use`"
+			}
+			"This store needs an independent structure. Write `copy {name}`{borrow}"
+		}
+		error(message, span, codes.requiredCopy)
+	}
+
+	function lentToDetached = (
+		program: Program
+		analysis: Analysis
+		place: Place
+		span: SourceSpan
+	): Diagnostic => {
+		let name = nameOf(program, analysis, place)
+		error(
+			"A task that nothing keeps can't use `{name}`. Keep the task and await it, or give it a value that it owns"
+			span
+			codes.detachedLoan
+		)
+	}
+
+	function uniqueCopy = (
+		program: Program
+		analysis: Analysis
+		place: Place
+		span: SourceSpan
+	): Diagnostic => {
+		let name = nameOf(program, analysis, place)
+		error(
+			"`{name}` owns a unique value. Transfer its owner instead of copying it"
+			span
+			codes.uniqueCopy
+		)
+	}
+}
+
+use { cannotTake } = errors
+
+-- The program doesn't write the names of the library.
+function nameOf = (program: Program, analysis: Analysis, place: Place): String =>
+	if analysis.notes.askedAt is none {
+		places.name(program.types, program.functionAt(analysis.functionId), place)
+	} else {
+		places.unnamed
+	}

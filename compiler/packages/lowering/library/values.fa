@@ -363,6 +363,6 @@ function record = (
 			}
 		}
 	}
-	given.sort((left, right) => left.position - right.position)
-	Value.Record { fields = given.map((part) => copy part.field) }
+	let ordered = given.sort((left, right) => left.position - right.position)
+	Value.Record { fields = ordered.map((part) => copy part.field) }
 }

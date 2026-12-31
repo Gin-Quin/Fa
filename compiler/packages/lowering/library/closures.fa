@@ -32,6 +32,7 @@ use {
 use { operand } = root.expressions
 use { missing } = root.operands
 use { Root } = root.ownership.loans.code
+use { Source } = root.ownership.notes
 use { borrowAt } = root.statements
 
 -- Closures: what a function takes from the code around it. A function that uses a local function
@@ -193,23 +194,38 @@ export namespace = {
 		}
 	}
 
+	-- The function that the checker gives to an observer.
+	type ObserverCode = {
+		functionId: FunctionId
+		captures: Array<ExpressionId>
+		source: Source
+	}
+
+	function codeOf = (program: checked.Program, id: ExpressionId): ObserverCode => {
+		use expression = program.code.expression(id)
+		use kind = expression.kind
+		assert kind is ExpressionKind.Closure
+		ObserverCode {
+			functionId = kind.functionId
+			captures = copy kind.captures
+			source = { span = expression.span, valueType = expression.valueType }
+		}
+	}
+
 	-- The code of an observer. That of a derived value also receives the place that keeps it.
 	function observerCode = (
 		program: checked.Program
 		builder: Builder
-		code: ExpressionId
+		code: ObserverCode
 		kept: Place?
 	): Operand mutates builder => {
-		use expression = program.code.expression(code)
-		use kind = expression.kind
-		-- The checker gives an observer its own function.
-		assert kind is ExpressionKind.Closure
-		mutable values = firstValues(program, builder, kind.functionId, kind.captures, true)
+		let { functionId, captures, source } = copy code
+		mutable values = firstValues(program, builder, functionId, captures, true)
 		if kept is not none {
 			let given = Operand.Borrow { place = copy kept }
-			values.push(Lent.Value({ given, valueType = expression.valueType }))
+			values.push(Lent.Value({ given, valueType = source.valueType }))
 		}
-		let closure = closureOf(program, builder, kind.functionId, values, expression.valueType)
+		let closure = closureOf(program, builder, functionId, values, source.valueType)
 		build(program, builder, Lent.Closure(closure), Destination.Temporary)
 	}
 

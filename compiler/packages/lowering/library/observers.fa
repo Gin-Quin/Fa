@@ -2,7 +2,7 @@ use checked = deps.checker.checked.core
 use { ExpressionId, ValueType } = deps.checker.checked.core
 use { Builtin, Call, Callee, Operand, Place, Statement, Value, operandPlace } = deps.ir.program.core
 use { Builder, Destination, emit, nameOf, write } = root.builder
-use { observerCode } = root.closures
+use { codeOf, observerCode, ObserverCode } = root.closures
 use { fieldOf, missing } = root.operands
 
 -- Observers: the code of a `watch` block and that of a `derived` value run again. This code keeps
@@ -38,7 +38,7 @@ export namespace = {
 			and builder.declared(destination.local).valueType == valueType
 		let own = if isOwn { copy destination } else { Destination.Temporary }
 		let observer = write(program, builder, own, valueType, Value.Observer)
-		observe(program, builder, Builtin.observerWatch, observer, block, none)
+		observe(program, builder, Builtin.observerWatch, observer, codeOf(program, block), none)
 		let rest = if isOwn or destination is Destination.Operand | Destination.Temporary {
 			Destination.Operand
 		} else {
@@ -52,7 +52,7 @@ export namespace = {
 		program: checked.Program
 		builder: Builder
 		local: checked.LocalId
-		compute: ExpressionId
+		compute: ObserverCode
 	) mutates builder => {
 		let observer = write(
 			program
@@ -93,10 +93,10 @@ function observe = (
 	builder: Builder
 	operation: Builtin
 	observer: Operand
-	code: ExpressionId
+	code: ObserverCode
 	kept: Place?
 ) mutates builder => {
-	builder.notes.enter(program, code)
+	builder.notes.enterSource(code.source)
 	let place = operandPlace(observerCode(program, builder, code, kept))
 	assert place is not none
 	emit(

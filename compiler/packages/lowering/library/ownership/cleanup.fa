@@ -1,0 +1,598 @@
+use checked = deps.checker.checked.core
+use { Category, ObjectId, ValueType } = deps.checker.checked.core
+use { Cleanup, cleanupProjection } = deps.checker.checked.cleanup
+use {
+	BinaryOperator
+	Block
+	Builtin
+	Call
+	Callee
+	Function
+	FunctionId
+	Local
+	LocalId
+	Operand
+	Place
+	PathStep
+	Program
+	Statement
+	Value
+	operandPlace
+	placeOf
+	read
+} = deps.ir.program.core
+use { booleanType, int53Type, Ownership, TypeId, Types, voidType } = deps.ir.types
+use { append, at, small } = deps.foundation
+use { Assembly, rootsOf } = root.assembly
+use { boolean, fieldOf, integer } = root.operands
+use { binary, lengthOf, unary } = root.operators
+use { Notes, Site } = root.ownership.notes
+use { Known, storageType } = root.types
+
+-- Insert destruction only after ownership transfers have been decided. A registration is reached
+-- after a successful declaration. It also covers exceptional exits, including a failure in a later
+-- initializer. Explicit conditional drops mark the earlier ends of flattened scopes.
+export namespace = {
+	function insert = (
+		types: checked.Types
+		assembly: Assembly
+		notes: Array<Notes?>
+	) mutates assembly, notes => {
+		if not types.hasDestructors() { return }
+		mutable plans: Plans = { base = assembly.program.functions.length }
+		let roots = rootsOf(assembly.program)
+		for given, index in notes {
+			if given is none { continue }
+			let destructors = destructorsOf(
+				types
+				plans
+				at(assembly.program.functions, index)
+				given
+			)
+			if destructors is none { continue }
+			let isRoot = roots.some((functionId) => functionId == index)
+			mutable ending = Ending {
+				destructors
+				lent = copy given.lent
+				isRoot
+				sites = copy given.statements
+			}
+			assert index < assembly.program.functions.length
+			closeFunction(types, plans, ending, assembly.program.functions[index])
+			given.statements = copy plans.sites
+		}
+		let file = assembly.program.functionAt(assembly.program.entry).file
+		-- Reserve before expanding. A recursive field can therefore reuse the helper currently
+		-- being built.
+		mutable next = 0
+		while next < plans.pending.length {
+			let helper = copy plans.pending[next]
+			assembly.program.functions.push(when helper is {
+				Helper.Destroy as { valueType, kept } =>
+					destroyer(types, assembly.program.types, plans, valueType, kept, file)
+				Helper.Put as { table } =>
+					insertion(types, assembly.program.types, plans, table, file)
+			})
+			next += 1
+		}
+	}
+}
+
+type Helper = Union {
+	Destroy = {
+		valueType: ValueType
+		kept: ValueType?
+	}
+	Put = { table: ValueType }
+}
+
+-- What a cleanup destroys, without the part that the destination takes.
+type Remainder = {
+	valueType: ValueType
+	kept: ValueType?
+}
+
+-- The source type, including its written owner, is the key. Two records with identical IR fields
+-- can have completely different finalizers.
+type Plans = {
+	base: Integer
+	ids: Map<Remainder, FunctionId?> = []
+	puts: Map<ValueType, FunctionId> = []
+	pending: Array<Helper> = []
+	known: Known = {}
+
+	-- The source of each statement of the current function, added ones included.
+	sites: Array<Site> = []
+
+	function reserve = (self, helper: Helper): FunctionId mutates self.pending => {
+		let functionId = small(self.base + self.pending.length)
+		self.pending.push(copy helper)
+		functionId
+	}
+}
+
+-- What the end of each local needs, and the sources that are left to read.
+type Ending = {
+	destructors: Array<FunctionId?>
+	lent: Array<Boolean>
+
+	-- The pending `watch` blocks run at the end of the outer scope of an entry or a test, so the
+	-- end of a scope inside it stays written.
+	isRoot: Boolean
+
+	sites: Array<Site>
+	next: Integer = 0
+
+	function has = (self, local: LocalId): Boolean =>
+		at(self.destructors, local) is not none or at(self.lent, local)
+}
+
+-- None when the function has nothing to destroy.
+function destructorsOf = (
+	types: checked.Types
+	plans: Plans
+	owner: Function
+	notes: Notes
+): Array<FunctionId?>? mutates plans => {
+	mutable destructors: Array<FunctionId?> = []
+	for valueType, position in notes.locals {
+		destructors.push(
+			if at(notes.transferred, position) { none } else {
+				destructorOf(types, plans, valueType)
+			}
+		)
+	}
+	-- A narrower type can take the last owner and still leave its resources behind.
+	if destructors.every((destructor) => destructor is none)
+		and not notes.lent.includes(true)
+		and notes.statements
+			.every((site) => site.omitted.length == 0 and site.started(types) is none) {
+		return none
+	}
+	for local, position in owner.locals {
+		assert position < destructors.length
+		if local.ownership != Ownership.owned { destructors[position] = none }
+	}
+	for statement in owner.body.statements {
+		if statement is Statement.Declare and statement.value is Value.Module {
+			-- Only the entry owns a module binding.
+			assert statement.local < destructors.length
+			destructors[statement.local] = none
+		}
+	}
+	destructors
+}
+
+function closeFunction = (
+	types: checked.Types
+	plans: Plans
+	ending: Ending
+	owner: Function
+) mutates plans, ending, owner => {
+	mutable taken: Array<Statement> = []
+	for position in 0..owner.parameterCount {
+		let destructor = at(ending.destructors, position)
+		if destructor is not none {
+			taken.push(Statement.Defer { local = small(position), destructor })
+		}
+	}
+	plans.sites = taken.map((_statement) => Site {})
+	closeBlock(types, plans, ending, owner.body)
+	append(taken, owner.body.statements)
+	owner.body.statements = taken
+}
+
+function destructorOf = (
+	types: checked.Types
+	plans: Plans
+	valueType: ValueType
+): FunctionId? mutates plans => remainderOf(types, plans, valueType, none)
+
+-- A projection releases just the resources that the destination omits. Keep the two types in the
+-- key, including for recursive calls, so each pair generates at most one helper.
+function remainderOf = (
+	types: checked.Types
+	plans: Plans
+	valueType: ValueType
+	given: ValueType?
+): FunctionId? mutates plans => {
+	mutable kept: ValueType? = none
+	if given is not none {
+		let target = types.alternativeFor(given, valueType) ?? given
+		if types.ownership(target) != Category.ordinary { kept = target }
+	}
+	let key = Remainder { valueType, kept }
+	if plans.ids.includes(key) { return plans.ids.get(key) ?? none }
+	let isEmpty = types.ownership(valueType) != Category.unique
+		or kept is not none and cleanupProjection(types, valueType, kept) == Cleanup.same
+	let functionId = if isEmpty { none } else {
+		wholeDestructor(types, valueType) ?? plans.reserve(Helper.Destroy { valueType, kept })
+	}
+	plans.ids[key] = functionId
+	functionId
+}
+
+-- The destructor of the program, when it leaves nothing else to destroy.
+function wholeDestructor = (types: checked.Types, valueType: ValueType): FunctionId? => {
+	if valueType is not ValueType.Object { return none }
+	let destroy = types.destructor(valueType)
+	if destroy is none { return none }
+	let isWhole = types
+		.fields(valueType.id)
+		.every((field) => types.ownership(field.valueType) != Category.unique)
+	if isWhole { destroy } else { none }
+}
+
+function closeBlock = (
+	types: checked.Types
+	plans: Plans
+	ending: Ending
+	block: Block
+) mutates plans, ending, block => {
+	mutable out: Array<Statement> = []
+	-- The locals of this block that its end drops, in the order of their declarations.
+	mutable kept: Array<LocalId> = []
+	let count = block.statements.length
+	for given, position in block.statements {
+		mutable statement = copy given
+		when statement is {
+			Statement.If => {
+				closeBlock(types, plans, ending, statement.thenBlock)
+				closeBlock(types, plans, ending, statement.elseBlock)
+			}
+			Statement.Catch => {
+				closeBlock(types, plans, ending, statement.body)
+				closeBlock(types, plans, ending, statement.handler)
+			}
+			Statement.Loop => closeBlock(types, plans, ending, statement.body)
+			else => {}
+		}
+		let site = copy at(ending.sites, ending.next)
+		ending.next += 1
+		let before = out.length
+		for { place, source, target } in site.omitted {
+			let destructor = remainderOf(types, plans, source, target)
+			if destructor is not none { out.push(invoke(place, destructor)) }
+		}
+		insertInTable(types, plans, statement, site)
+		let result = site.started(types)
+		if result is not none { startWith(statement, destructorOf(types, plans, result)) }
+		if statement is Statement.Assign and site.replaced is not none {
+			let destructor = destructorOf(types, plans, site.replaced)
+			if destructor is not none {
+				-- Finalize the previous contents without ending the lifetime of the destination. A
+				-- borrow of the slot survives the store.
+				out.push(Statement.Finalize { place = copy statement.place, destructor })
+			}
+		}
+		for _added in before..out.length { plans.sites.push(site.beside()) }
+		let declared = if statement is Statement.Declare { statement.local } else { none }
+		out.push(statement)
+		plans.sites.push(copy site)
+		let after = out.length
+		if declared is not none {
+			let destructor = at(ending.destructors, declared)
+			if destructor is not none { out.push(Statement.Defer { local = declared, destructor }) }
+			if ending.has(declared) { kept.push(declared) }
+		}
+		if ending.isRoot or position + 1 < count or endsBefore(kept, site.ends) {
+			for local in site.ends {
+				if ending.has(local) {
+					let destructor = at(ending.destructors, local)
+					out.push(Statement.Drop { local, destructor, conditional = true })
+				}
+			}
+			kept = kept.filter((local) => not site.ends.includes(local))
+		}
+		for _added in after..out.length { plans.sites.push(site.beside()) }
+	}
+	block.statements = out
+}
+
+-- The end of the block drops the last registration first. Whether one of these locals ends before
+-- another one that was registered after it.
+function endsBefore = (kept: Array<LocalId>, ends: Array<LocalId>): Boolean => {
+	mutable isLast = true
+	for local in kept.reverse() {
+		let isEnded = ends.includes(local)
+		if isEnded and not isLast { return true }
+		if not isEnded { isLast = false }
+	}
+	false
+}
+
+function startWith = (statement: Statement, destructor: FunctionId?) mutates statement => {
+	when statement is {
+		Statement.Start => statement.destructor = destructor
+		Statement.Declare | Statement.Assign => {
+			if statement.value is Value.Start { statement.value.destructor = destructor }
+		}
+		else => {}
+	}
+}
+
+-- An insertion in a table of resources also destroys the row that does not stay. A helper holds
+-- both steps.
+function insertInTable = (
+	types: checked.Types
+	plans: Plans
+	statement: Statement
+	site: Site
+) mutates plans, statement => {
+	if statement is not Statement.Declare | Statement.Assign { return }
+	let given = copy statement.value
+	if given is not Value.Call
+		or given.callee is not Callee.Builtin
+		or given.callee.builtin != Builtin.tablePut { return }
+	let table = site.put ?? site.input(0)?.valueType
+	if table is not ValueType.Table or types.ownership(table) != Category.unique { return }
+	let helper = plans.puts.get(table) ?? plans.reserve(Helper.Put { table })
+	plans.puts[table] = helper
+	let receiver = operandPlace(at(given.arguments, 0))
+	assert receiver is not none
+	mutable arguments = copy given.arguments
+	assert arguments.length > 0
+	arguments[0] = Operand.Borrow { place = receiver }
+	statement.value = Value.Call({
+		callee = Callee.Function { functionId = helper }
+		arguments
+		blocks = given.blocks
+	})
+}
+
+function addLocal = (locals: Array<Local>, valueType: TypeId): LocalId mutates locals => {
+	let local = small(locals.length)
+	locals.push({ name = "%{local}", ownership = Ownership.owned, valueType })
+	local
+}
+
+function declare = (local: LocalId, value: Value): Statement => Statement.Declare {
+	local
+	value = copy value
+}
+
+function when_ = (condition: LocalId, statement: Statement): Statement => Statement.If {
+	condition = read(condition)
+	thenBlock = { statements = [copy statement] }
+	elseBlock = {}
+}
+
+-- A map replaces the old row, a set retains the existing one. In either case the insert consumes
+-- the new row in the caller.
+function insertion = (
+	types: checked.Types
+	table: Types
+	plans: Plans
+	valueType: ValueType
+	file: String
+): Function mutates table, plans => {
+	assert valueType is ValueType.Table
+	let item = types.tableItem(valueType)
+	let destructor = destructorOf(types, plans, item)
+	assert destructor is not none
+	mutable locals: Array<Local> = [
+		{
+			name = "table"
+			ownership = Ownership.mutated
+			valueType = storageType(types, table, plans.known, valueType)
+		}
+		{
+			name = "entry"
+			ownership = Ownership.owned
+			valueType = storageType(types, table, plans.known, item)
+		}
+	]
+	let rows: LocalId = 0
+	let entry: LocalId = 1
+	let position = addLocal(locals, int53Type)
+	let found = addLocal(locals, booleanType)
+	let inserted = addLocal(locals, booleanType)
+	let key = if valueType.isMap() { fieldOf(placeOf(entry), 0) } else { placeOf(entry) }
+	let duplicate = if valueType.isMap() {
+		let row = Place { local = rows, path = [PathStep.Index { index = read(position) }] }
+		Statement.Finalize { place = row, destructor }
+	} else {
+		Statement.Return { operand = boolean(false) }
+	}
+	let search = binary(BinaryOperator.keyIndex, read(rows), Operand.Place { place = key })
+	let call = Value.Call({
+		callee = Callee.Builtin { builtin = Builtin.tablePut }
+		arguments = [read(rows), Operand.Move { place = placeOf(entry) }]
+	})
+	Function {
+		name = "%put"
+		file
+		parameterCount = 2
+		result = booleanType
+		errors = none
+		locals
+		body = {
+			statements = [
+				Statement.Defer { local = entry, destructor }
+				declare(position, search)
+				declare(found, binary(BinaryOperator.greaterOrEqual, read(position), integer(0n)))
+				when_(found, duplicate)
+				declare(inserted, call)
+				Statement.Return { operand = read(inserted) }
+			]
+		}
+	}
+}
+
+function destroyer = (
+	types: checked.Types
+	table: Types
+	plans: Plans
+	valueType: ValueType
+	kept: ValueType?
+	file: String
+): Function mutates table, plans => {
+	let shape = storageType(types, table, plans.known, valueType)
+	mutable owner = Function {
+		name = "%cleanup"
+		file
+		parameterCount = 1
+		result = voidType
+		errors = none
+		locals = [{ name = "value", ownership = Ownership.borrowed, valueType = shape }]
+		body = {}
+	}
+	let isRecursive = types.containsRecursion(valueType)
+	let whole = placeOf(0)
+	let written = types.destructor(valueType)
+	if kept is none and written is not none { owner.body.statements.push(invoke(whole, written)) }
+	when valueType is {
+		ValueType.Object as { id } => {
+			-- The last field goes first, like locals. A recursive type already runs its deferred
+			-- children from the last one.
+			let drops = fieldDrops(types, plans, id, kept, isRecursive)
+			append(owner.body.statements, if isRecursive { drops } else { drops.reverse() })
+		}
+		ValueType.Tagged as { id } => {
+			let data = types.tagged(id).data()
+			assert data is not none
+			let retained = if kept is ValueType.Tagged { types.tagged(kept.id).data() } else {
+				none
+			}
+			let destructor = remainderOf(types, plans, data, retained)
+			if destructor is not none {
+				owner.body.statements.push(fieldDrop(0, destructor, isRecursive))
+			}
+		}
+		ValueType.Union as id => {
+			for member in types.alternatives(id) {
+				let retained = if kept is none { none } else { types.alternativeFor(kept, member) }
+				let destructor = remainderOf(types, plans, member, retained)
+				if destructor is not none {
+					dropMember(types, table, plans, owner, member, destructor, isRecursive)
+				}
+			}
+		}
+		ValueType.Table | ValueType.Array => {
+			let item = types.collectionItem(valueType)
+			assert item is not none
+			let retained = if kept is none { none } else { types.collectionItem(kept) }
+			let destructor = remainderOf(types, plans, item, retained)
+			if destructor is not none { dropItems(table, owner, destructor, isRecursive) }
+		}
+		else => {
+			-- Only records, members, collections and handles own resources.
+			assert valueType is ValueType.Task | ValueType.Subscription
+			let builtin = if valueType is ValueType.Task { Builtin.taskCancel } else {
+				Builtin.observerEnd
+			}
+			owner.body.statements
+				.push(
+					Statement.Call({ callee = Callee.Builtin { builtin }, arguments = [read(0)] })
+				)
+		}
+	}
+	owner
+}
+
+function fieldDrops = (
+	types: checked.Types
+	plans: Plans
+	object: ObjectId
+	kept: ValueType?
+	isRecursive: Boolean
+): Array<Statement> mutates plans => {
+	mutable drops: Array<Statement> = []
+	for field, index in types.fields(object) {
+		let retained = if kept is ValueType.Object {
+			types.fields(kept.id).find((other) => other.name == field.name)?.valueType
+		} else {
+			none
+		}
+		let destructor = remainderOf(types, plans, field.valueType, retained)
+		if destructor is not none { drops.push(fieldDrop(index, destructor, isRecursive)) }
+	}
+	drops
+}
+
+-- Test the member first. A tagged one keeps its data in a field.
+function dropMember = (
+	types: checked.Types
+	table: Types
+	plans: Plans
+	owner: Function
+	member: ValueType
+	destructor: FunctionId
+	isRecursive: Boolean
+) mutates table, plans, owner => {
+	let whole = placeOf(0)
+	let shape = if member is ValueType.Object {
+		table.tagged(owner.local(0).valueType, types.objectTag(member.id))
+	} else {
+		none
+	}
+	let test = if shape is none { storageType(types, table, plans.known, member) } else {
+		shape.valueType
+	}
+	let action = if shape is not none {
+		fieldDrop(shape.offset, destructor, isRecursive)
+	} else if isRecursive {
+		Statement.DeferChild { place = whole, destructor }
+	} else {
+		invoke(whole, destructor)
+	}
+	let isMember = addLocal(owner.locals, booleanType)
+	owner.body.statements.push(declare(isMember, Value.Is { operand = read(0), member = test }))
+	owner.body.statements.push(when_(isMember, action))
+}
+
+function invoke = (place: Place, destructor: FunctionId): Statement => Statement.Call({
+	callee = Callee.Function { functionId = destructor }
+	arguments = [Operand.Borrow { place = copy place }]
+})
+
+function drop = (place: Place, destructor: FunctionId, isRecursive: Boolean): Statement =>
+	if isRecursive { Statement.DeferChild { place = copy place, destructor } } else {
+		Statement.Finalize { place = copy place, destructor }
+	}
+
+function fieldDrop = (position: Integer, destructor: FunctionId, isRecursive: Boolean): Statement =>
+	drop(fieldOf(placeOf(0), position), destructor, isRecursive)
+
+-- Collection order is fixed here, just like field order. The engines execute an ordinary loop and
+-- call the same item destructor.
+function dropItems = (
+	table: Types
+	owner: Function
+	destructor: FunctionId
+	isRecursive: Boolean
+) mutates owner => {
+	let isPool = table.isPool(owner.local(0).valueType)
+	let index = addLocal(owner.locals, int53Type)
+	let limit = addLocal(owner.locals, int53Type)
+	let end = addLocal(owner.locals, booleanType)
+	let live = if isPool { addLocal(owner.locals, booleanType) } else { none }
+	let length = unary(lengthOf(checked.LengthUse.walk), read(0))
+	let zero = Value.Use { operand = integer(0n) }
+	owner.body.statements.push(declare(index, if isRecursive { length } else { zero }))
+	owner.body.statements.push(declare(limit, if isRecursive { zero } else { length }))
+	mutable body: Array<Statement> = [
+		declare(end, binary(BinaryOperator.equal, read(index), read(limit)))
+		when_(end, Statement.Break { label = 0 })
+	]
+	let operator = if isRecursive { BinaryOperator.subtract } else { BinaryOperator.add }
+	let step = Statement.Assign {
+		place = placeOf(index)
+		value = binary(operator, read(index), integer(1n))
+	}
+	let item = Place { local = 0, path = [PathStep.Index { index = read(index) }] }
+	if isRecursive { body.push(copy step) }
+	append(body, dropItem(drop(item, destructor, isRecursive), index, live))
+	if not isRecursive { body.push(step) }
+	owner.body.statements
+		.push(Statement.Loop { label = 0, parallelism = none, body = { statements = body } })
+}
+
+-- Destroys the item at an index, unless the slot of a pool is free.
+function dropItem = (dropped: Statement, index: LocalId, live: LocalId?): Array<Statement> => {
+	if live is none { return [copy dropped] }
+	[
+		declare(live, binary(BinaryOperator.isLive, read(0), read(index)))
+		when_(live, dropped)
+	]
+}

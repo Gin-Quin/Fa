@@ -1,0 +1,520 @@
+use checked = deps.checker.checked.core
+use { Category } = deps.checker.checked.core
+use {
+	Block
+	Builtin
+	Callee
+	Function
+	FunctionId
+	LocalId
+	Operand
+	Place
+	Program
+	Statement
+	Value
+	changeInputs
+	operandPlace
+	statementCall
+	statementCallee
+	statementInputs
+	statementStart
+	waits
+} = deps.ir.program.core
+use { Ownership, TypeId, TypeKind, Types } = deps.ir.types
+use { Diagnostic } = deps.parser.diagnostics
+use { SourceMap, SourceSpan } = deps.parser.source
+use { append, at, small } = deps.foundation
+use { Assembly } = root.assembly
+use { Analysis, Decisions, newUses, nextUse } = root.ownership.analysis
+use { delayedReads, escaping } = root.ownership.captures
+use cleanup = root.ownership.cleanup
+use { Contracts } = root.ownership.contracts
+use {
+	cannotTake
+	lentToDetached
+	takenWith
+	uniqueCopy
+	usedAfterMove
+} = root.ownership.errors
+use { newFlow, Point, valueOf } = root.ownership.flow
+use { lifetimes, Notes, Site, Source } = root.ownership.notes
+use { contains, newPlaces, overlap, wholeCollection } = root.ownership.places
+use { destinationType, projected, slotOf, sourceType } = root.ownership.projection
+use { classify, hasData } = root.ownership.temporaries
+
+-- Ownership runs after expression order and the control flow of calls, matches, loops and handlers
+-- are explicit. Each store considers the liveness of its source up to the next definite
+-- replacement.
+export namespace = {
+	-- Decides the ownership of each function, then writes where each value ends. Gives the errors.
+	function analyze = (
+		program: checked.Program
+		assembly: Assembly
+		notes: Array<Notes?>
+		contracts: Contracts
+		sourceMap: SourceMap
+	): Array<Diagnostic> mutates assembly, notes => {
+		mutable diagnostics: Array<Diagnostic> = []
+		mutable analysis = Analysis {
+			sourceMap = copy sourceMap
+			contracts = copy contracts
+		}
+		mutable decided: Array<Notes?> = []
+		for given, index in notes {
+			if given is none {
+				decided.push(none)
+				continue
+			}
+			let functionId: FunctionId = small(index)
+			read(program.types, assembly.program, functionId, given, analysis)
+			let decisions = decide(program.types, assembly.program, analysis, diagnostics)
+			record(assembly.program, decisions, analysis)
+			decided.push(copy analysis.notes)
+		}
+		if diagnostics.length > 0 { return diagnostics }
+		-- Nothing runs the functions that only validate a declaration.
+		for index in program.executable..program.functions.length {
+			assert 0 <= index < decided.length
+			decided[index] = none
+		}
+		cleanup.insert(program.types, assembly, decided)
+		assembly.sites = decided.map(
+			(found) => if found is none { none } else {
+				copy found.statements
+			}
+		)
+		while assembly.sites.length < assembly.program.functions.length {
+			assembly.sites.push(none)
+		}
+		diagnostics
+	}
+}
+
+-- Reads the function, whose temporaries that own nothing become borrows first.
+function read = (
+	types: checked.Types
+	program: Program
+	functionId: FunctionId
+	given: Notes
+	analysis: Analysis
+) mutates program.functions[..], analysis => {
+	mutable notes = copy given
+	classify(types, program, functionId, notes, analysis.contracts)
+	use owner = program.functionAt(functionId)
+	let flow = newFlow(program, owner)
+	assert flow.steps.length == notes.statements.length
+	let places = newPlaces(owner, flow)
+	lifetimes(notes, types, program.types, owner, flow, places)
+	mutable accesses = flow.steps.map((step) => places.access(step))
+	let escapes = escaping(types, flow, notes, analysis.contracts)
+	delayedReads(program, flow, places, escapes, accesses)
+	let uses = newUses(owner, flow, accesses)
+	analysis .= { functionId, notes, escaping = escapes, flow, places, accesses, uses }
+}
+
+-- Writes the decisions in the function and beside it.
+function record = (
+	program: Program
+	decisions: Array<Decisions>
+	analysis: Analysis
+) mutates program.functions[..], analysis => {
+	let moved = transferred(program, analysis, decisions)
+	analysis.notes.transferred = moved
+	for decision, position in decisions {
+		use site = at(analysis.notes.statements, position)
+		site.omitted = copy decision.omitted
+	}
+	mutable cursor: Cursor = {}
+	use owner = at(program.functions, analysis.functionId)
+	apply(owner.body, decisions, cursor)
+}
+
+type Cursor = { next: Integer = 0 }
+
+-- Follow the same postorder as the builder. Both engines consume these exact decisions, including
+-- moves from a nested record field.
+function apply = (
+	block: Block
+	decisions: Array<Decisions>
+	cursor: Cursor
+) mutates block, cursor => {
+	for statement in block.statements {
+		when statement is {
+			Statement.If => {
+				apply(statement.thenBlock, decisions, cursor)
+				apply(statement.elseBlock, decisions, cursor)
+			}
+			Statement.Catch => {
+				apply(statement.body, decisions, cursor)
+				apply(statement.handler, decisions, cursor)
+			}
+			Statement.Loop => apply(statement.body, decisions, cursor)
+			else => {}
+		}
+		use decision = at(decisions, cursor.next)
+		cursor.next += 1
+		if decision.moves.length + decision.copies.length + decision.borrows.length == 0 {
+			continue
+		}
+		mutable index = -1
+		changeInputs(statement, (input) => {
+			index += 1
+			let place = operandPlace(input)
+			if place is none { return }
+			if decision.moves.includes(index) {
+				input = Operand.Move { place }
+			} else if decision.copies.includes(index) {
+				input = Operand.Copy { place }
+			} else if decision.borrows.includes(index) {
+				input = Operand.Borrow { place }
+			}
+		})
+	}
+}
+
+-- Whether the function can end during the call: it fails, or its task is cancelled while it waits.
+function canEnd = (callee: Callee): Boolean => when callee is {
+	Callee.Function | Callee.Indirect => true
+	Callee.Builtin as { builtin } => waits(builtin)
+}
+
+-- A declaration followed unconditionally by its whole transfer has no exit where cleanup runs.
+-- Split at joins, branches and calls that could interrupt a sequence, by a failure or a
+-- cancellation.
+function transferred = (
+	program: Program
+	analysis: Analysis
+	decisions: Array<Decisions>
+): Array<Boolean> => {
+	use locals = program.functionAt(analysis.functionId).locals
+	mutable assigned: Set<LocalId> = []
+	mutable declared: Map<LocalId, Point> = []
+	mutable moved: Set<LocalId> = []
+	mutable start = 0
+	for step, here in analysis.flow.steps {
+		if step is Statement.Assign { assigned.add(step.place.local) }
+		let inputs = statementInputs(step)
+		for index in at(decisions, here).moves {
+			let place = operandPlace(at(inputs, index))
+			if place is not none and place.path.length == 0 and declared.get(place.local) == start {
+				moved.add(place.local)
+			}
+		}
+		let { success, other } = at(analysis.flow.edges, here)
+		let call = statementCall(step)
+		if success != here + 1 or other is not none or call is not none and canEnd(call.callee) {
+			start = here + 1
+		}
+		if step is Statement.Declare and step.value is not none and success == here + 1 {
+			declared[step.local] = start
+		}
+	}
+	locals.map((_local, position) => {
+		let local: LocalId = small(position)
+		moved.includes(local) and not assigned.includes(local)
+	})
+}
+
+function decide = (
+	types: checked.Types
+	program: Program
+	analysis: Analysis
+	diagnostics: Array<Diagnostic>
+): Array<Decisions> mutates diagnostics => {
+	use owner = program.functionAt(analysis.functionId)
+	mutable decisions: Array<Decisions> = []
+	for step, here in analysis.flow.steps {
+		mutable decision: Decisions = {}
+		let isCall = statementCallee(step) is not none
+		let isClosure = valueOf(step) is Value.Closure
+		for input, index in statementInputs(step) {
+			let place = operandPlace(input)
+			if place is none { continue }
+			if stores(program, analysis, step, index) {
+				let refused = store(types, program, analysis, here, index, input, place, decision)
+				if refused is not none { diagnostics.push(refused) }
+				if isCall
+					and input is Operand.Place
+					and decision.moves.get(decision.moves.length - 1) != index
+					and analysis.contracts.takes(program, owner, step, index) {
+					decision.copies.push(index)
+				}
+			} else if isClosure and input is Operand.Place and place.path.length == 0 {
+				decision.borrows.push(index)
+			}
+		}
+		let refused = outcome(types, program, analysis, here)
+		if refused is not none { diagnostics.push(refused) }
+		decisions.push(decision)
+	}
+	decisions
+}
+
+-- An `await` consumes the task of a place, whose handle stays there: its owner has no use left for
+-- it.
+function outcome = (
+	types: checked.Types
+	program: Program
+	analysis: Analysis
+	here: Point
+): Diagnostic? => {
+	let call = statementCall(analysis.step(here))
+	if call is none
+		or call.callee is not Callee.Builtin
+		or call.callee.builtin != Builtin.taskResult { return none }
+	let handle = operandPlace(at(call.arguments, 0))
+	if handle is none { return none }
+	let place = analysis.places.source(handle.local)
+	if place is none { return none }
+	let span = at(analysis.notes.statements, here).span()
+	use owner = program.functionAt(analysis.functionId).local(place.local)
+	if owner.ownership != Ownership.owned or analysis.places.isReceived(place.local) {
+		return cannotTake(program, analysis, here, place, span, true)
+	}
+	let next = nextUse(analysis, here, place)
+	if next is none { return none }
+	usedAfterMove(program, analysis, place, span, true, next.point, next.alias)
+}
+
+-- The category that arrives decides: an ordinary value is read, any other one moves unless the
+-- source asks for a copy. Gives the error of a store that is impossible.
+function store = (
+	types: checked.Types
+	program: Program
+	analysis: Analysis
+	here: Point
+	index: Integer
+	input: Operand
+	place: Place
+	decision: Decisions
+): Diagnostic? mutates decision => {
+	-- A static function stays in its place, where an observer can look at it.
+	if program.functionAt(analysis.functionId).local(place.local).isStatic { return none }
+	use site = at(analysis.notes.statements, here)
+	let source = site.input(index)
+	let span = source?.span ?? site.span()
+	mutable category = categoryOf(types, program, analysis, place, source)
+	let from = sourceType(types, program, analysis, place, source)
+	let to = destinationType(types, program, analysis, here, index)
+	if from is not none and to is not none {
+		let stored = projected(types, from, to, input)
+		if stored.isRefused {
+			return if stored.category == Category.unique {
+				uniqueCopy(program, analysis, place, span)
+			} else {
+				cannotTake(program, analysis, here, place, span, false)
+			}
+		}
+		if stored.omits {
+			decision.omitted.push({ place = copy place, source = from, target = stored.target })
+		}
+		category = stored.category
+	}
+	if input is Operand.Copy and category == Category.unique {
+		return uniqueCopy(program, analysis, place, span)
+	}
+	if input is not Operand.Place or category == Category.ordinary { return none }
+	if analysis.notes.constants.includes(place.local) {
+		decision.copies.push(index)
+		return none
+	}
+	let refused = transfer(types, program, analysis, here, index, place, span, category)
+	if refused is none { decision.moves.push(index) }
+	refused
+}
+
+function categoryOf = (
+	types: checked.Types
+	program: Program
+	analysis: Analysis
+	place: Place
+	source: Source?
+): Category => {
+	let valueType = place.valueType(program.types, program.functionAt(analysis.functionId))
+	if valueType is none or not hasData(program.types, valueType) { return Category.ordinary }
+	if place.path.length == 0 {
+		let declared = analysis.notes.valueType(place.local)
+		let category = types.ownership(declared)
+		if category == Category.ordinary or source is none or source.valueType == declared {
+			return category
+		}
+	}
+	if source is not none { return types.ownership(source.valueType) }
+	if isStructure(program.types, valueType) { Category.structure } else { Category.ordinary }
+}
+
+function isStructure = (types: Types, valueType: TypeId): Boolean =>
+	types
+		.alternatives(valueType)
+		.some((alternative) => {
+			let kind = types.kind(alternative)
+			when kind is {
+				TypeKind.Array | TypeKind.Set | TypeKind.Map | TypeKind.Bytes | TypeKind.Reference =>
+					true
+				else =>
+					types.fields(alternative).some((field) => isStructure(types, field.valueType))
+			}
+		})
+
+-- Whether the statement keeps the input.
+function stores = (
+	program: Program
+	analysis: Analysis
+	step: Statement
+	index: Integer
+): Boolean => {
+	use owner = program.functionAt(analysis.functionId)
+	if step is Statement.Declare and owner.local(step.local).ownership == Ownership.view {
+		return false
+	}
+	if statementCallee(step) is not none {
+		-- Ordinary and mutable parameters both borrow. An insertion stores its final argument in
+		-- the receiver.
+		let call = statementCall(step)
+		let change = call?.arrayChange()
+		return change is not none
+			and change.value is not none
+			and call is not none
+			and index + 1 == call.arguments.length
+			or analysis.contracts.takes(program, owner, step, index)
+	}
+	if step is Statement.Declare {
+		return step.value is not Value.Closure or at(analysis.escaping, step.local)
+	}
+	true
+}
+
+function transfer = (
+	types: checked.Types
+	program: Program
+	analysis: Analysis
+	here: Point
+	index: Integer
+	place: Place
+	span: SourceSpan
+	category: Category
+): Diagnostic? => {
+	use step = analysis.step(here)
+	let isUnique = category == Category.unique
+	if isUnique and valueOf(step) is Value.Closure {
+		return uniqueCopy(program, analysis, place, span)
+	}
+	let isOwned = program.functionAt(analysis.functionId).local(place.local).ownership
+		== Ownership.owned
+	mutable unit = copy place
+	wholeCollection(unit)
+	if step is Statement.Start and not isOwned {
+		return lentToDetached(program, analysis, place, span)
+	}
+	if not isOwned
+		or analysis.places.isModule(place.local)
+		or slotOf(types, program, analysis, place).isProtected {
+		return cannotTake(program, analysis, here, place, span, isUnique)
+	}
+	for capture in at(analysis.accesses, here).captured {
+		if overlap(capture.place, unit) {
+			return usedAfterMove(program, analysis, place, span, isUnique, capture.point, none)
+		}
+	}
+	let lent = lentWith(program, analysis, step, unit)
+	if lent is not none {
+		let isResource = categoryOf(types, program, analysis, lent, none) == Category.unique
+		return takenWith(program, analysis, place, lent, isResource, span)
+	}
+	let receiving = statementCall(step)?.arrayChange()
+	if receiving is not none and overlap(receiving.place, unit)
+		or isStoredAgain(types, program, analysis, here, index, unit)
+		or entersItself(analysis, here, unit)
+		or mayBeShown(analysis, here, unit) {
+		return cannotTake(program, analysis, here, place, span, isUnique)
+	}
+	let next = nextUse(analysis, here, unit)
+	if next is none { return none }
+	let isWhole = unit.path.length > next.place.path.length and contains(next.place, unit)
+	if isUnique or isWhole {
+		return usedAfterMove(program, analysis, place, span, isUnique, next.point, next.alias)
+	}
+	cannotTake(program, analysis, here, place, span, false)
+}
+
+-- Reads of a sibling operand take place before the transfer. Two transfers in a single aggregate
+-- still need distinct owners.
+function isStoredAgain = (
+	types: checked.Types
+	program: Program
+	analysis: Analysis
+	here: Point
+	index: Integer
+	unit: Place
+): Boolean => {
+	use step = analysis.step(here)
+	let inputs = statementInputs(step)
+	for later in index + 1..inputs.length {
+		let input = at(inputs, later)
+		if input is not Operand.Place
+			or not overlap(unit, input.place)
+			or not stores(program, analysis, step, later) { continue }
+		let source = at(analysis.notes.statements, here).input(later)
+		let category = categoryOf(types, program, analysis, input.place, source)
+		if category != Category.ordinary { return true }
+	}
+	false
+}
+
+-- An owner cannot move into one of its own parts.
+function entersItself = (analysis: Analysis, here: Point, owner: Place): Boolean => {
+	use step = analysis.step(here)
+	if step is not Statement.Assign { return false }
+	use written = at(analysis.accesses, here).writes
+	if written is none { return contains(owner, analysis.places.resolve(step.place)) }
+	written != owner and contains(owner, written)
+}
+
+-- Whether a function written before this point uses a place of a component. It can have given this
+-- place to an element, which reads it at any time.
+function mayBeShown = (analysis: Analysis, here: Point, owner: Place): Boolean => {
+	if not analysis.notes.lasting.includes(owner.local) { return false }
+	for point in 0..here {
+		use step = analysis.step(point)
+		let inputs = statementInputs(step)
+		let callee = statementCallee(step)
+		let captured = if valueOf(step) is Value.Closure { inputs.length } else if callee
+			is Callee.Function {
+			at(analysis.contracts.functions, callee.functionId).captured
+		} else {
+			0
+		}
+		for input, position in inputs {
+			if position >= captured { break }
+			let place = operandPlace(input)
+			if place is not none and overlap(owner, analysis.places.resolve(place)) { return true }
+		}
+	}
+	false
+}
+
+-- The part of the owner that a call reads while it takes the owner.
+function lentWith = (
+	program: Program
+	analysis: Analysis
+	step: Statement
+	owner: Place
+): Place? => {
+	if statementCallee(step) is none { return none }
+	use caller = program.functionAt(analysis.functionId)
+	for input, index in statementInputs(step) {
+		if stores(program, analysis, step, index) { continue }
+		mutable lent: Array<Place> = []
+		if input is Operand.Gather { for part in input.items { lent.push(copy part.place) } } else {
+			let place = operandPlace(input)
+			if place is not none { lent.push(place) }
+		}
+		for place in lent {
+			let valueType = place.valueType(program.types, caller)
+			let isReadFirst = valueType is not none and program.types.isImmediate(valueType)
+			let resolved = analysis.places.resolve(place)
+			if not isReadFirst and overlap(owner, resolved) { return resolved }
+		}
+	}
+	none
+}

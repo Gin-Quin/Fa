@@ -42,7 +42,7 @@ use {
 	typeOf
 	write
 } = root.builder
-use { lend } = root.closures
+use { codeOf, lend } = root.closures
 use { assertion } = root.comparisons
 use { evaluate, expression, operand } = root.expressions
 use { binding, derive } = root.observers
@@ -414,7 +414,8 @@ function writeStatement = (
 		}
 		checked.Statement.Borrow as { local, value } => borrow(program, builder, local, value)
 		checked.Statement.Declare as { local, value } => declare(program, builder, local, value)
-		checked.Statement.Derive as { local, compute } => derive(program, builder, local, compute)
+		checked.Statement.Derive as { local, compute } =>
+			derive(program, builder, local, codeOf(program, compute))
 		checked.Statement.Assign as { local, path, value } =>
 			assign(program, builder, local, path, value)
 		checked.Statement.Expression as { value } => { evaluate(program, builder, value) }

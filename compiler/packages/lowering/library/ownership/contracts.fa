@@ -1,0 +1,88 @@
+use checked = deps.checker.checked.core
+use { ValueType } = deps.checker.checked.core
+use {
+	Callee
+	Function
+	FunctionId
+	Program
+	Statement
+	signature
+	statementCallee
+} = deps.ir.program.core
+use { Ownership } = deps.ir.types
+use { at } = deps.foundation
+
+-- What each function does with its inputs.
+export namespace = {
+	type Input = {
+		-- The function only calls or lends this callback.
+		isLent: Boolean
+
+		-- The type of the value that it owns.
+		taken: ValueType?
+	}
+
+	type Contract = {
+		-- What the function takes from the code around it, which only lends it.
+		captured: Integer
+
+		inputs: Array<Input>
+	}
+
+	type Contracts = {
+		functions: Array<Contract>
+
+		-- Gives nothing for a capture.
+		function input = (self, functionId: FunctionId, index: Integer): Input? => {
+			use contract = at(self.functions, functionId)
+			if index < contract.captured { return none }
+			contract.inputs.get(index - contract.captured)
+		}
+
+		function lends = (self, callee: Callee, index: Integer): Boolean => {
+			if callee is not Callee.Function { return false }
+			let input = self.input(callee.functionId, index)
+			input is none or input.isLent
+		}
+
+		-- The type of the argument when the function owns it.
+		function owned = (self, functionId: FunctionId, index: Integer): ValueType? =>
+			self.input(functionId, index)?.taken
+
+		-- Whether the code that this statement runs owns the argument.
+		function takes = (
+			self
+			program: Program
+			caller: Function
+			statement: Statement
+			index: Integer
+		): Boolean => when statementCallee(statement) is {
+			Callee.Function as { functionId } => self.owned(functionId, index) is not none
+			Callee.Indirect as { local } => {
+				use held = signature(program.types, caller, local)
+				held.parameters.get(index)?.ownership == Ownership.owned
+			}
+			else => false
+		}
+	}
+
+	function newContracts = (
+		functions: Array<checked.Function>
+		lowered: Array<Function>
+	): Contracts => Contracts {
+		functions = functions.map((source, position) => {
+			let inputs = source.body
+				.parameters(source.parameterCount)
+				.map((id) => {
+					use local = source.body.local(id)
+					Input {
+						isLent = local.directFunction
+						taken = if local.isTaken { local.valueType } else { none }
+					}
+				})
+			let received = at(lowered, position).parameterCount
+			let captured = if received < inputs.length { 0 } else { received - inputs.length }
+			Contract { captured, inputs }
+		})
+	}
+}

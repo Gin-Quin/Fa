@@ -1,0 +1,179 @@
+use checked = deps.checker.checked.core
+use {
+	Callee
+	FunctionId
+	LocalId
+	Operand
+	Place
+	Program
+	Statement
+	Value
+	operandPlace
+	statementCall
+	statementCallee
+	statementInputs
+	valueInputs
+} = deps.ir.program.core
+use { append, at } = deps.foundation
+use { Contracts } = root.ownership.contracts
+use { Flow, newFlow, valueOf } = root.ownership.flow
+use { Notes } = root.ownership.notes
+use { Access, Capture, newPlaces, PlaceRead, Places } = root.ownership.places
+
+-- Only direct invocations and calls to non-storing parameters borrow a closure. Follow generated
+-- names (including loop callback bindings) and dependencies between closures back to their capture
+-- sites.
+export namespace = {
+	-- Whether each local holds a closure that outlives the statements that read it.
+	function escaping = (
+		types: checked.Types
+		flow: Flow
+		notes: Notes
+		contracts: Contracts
+	): Array<Boolean> => {
+		mutable escapes = notes.locals.map((_local) => false)
+		if not flow.steps.some((step) => valueOf(step) is Value.Closure) { return escapes }
+		mutable sources = notes.locals.map((_local): Array<LocalId> => [])
+		mutable pending: Array<LocalId> = []
+		for step in flow.steps {
+			let target = targetOf(step)
+			let value = valueOf(step)
+			if target is not none and not at(notes.temporary, target) and value is Value.Closure {
+				pending.push(target)
+			}
+			let callee = statementCallee(step)
+			for operand, position in statementInputs(step) {
+				let place = operandPlace(operand)
+				if place is none
+					or place.path.length > 0
+					or not types.isCallback(notes.valueType(place.local)) { continue }
+				if callee is not none {
+					if notes.direct.includes(place.local) or contracts.lends(callee, position) {
+						continue
+					}
+				} else if target is not none
+					and at(notes.temporary, target)
+					and (value is Value.Use | Value.Closure
+						or types.isCallback(notes.valueType(target))) {
+					use given = at(sources, target)
+					given.push(place.local)
+					continue
+				}
+				pending.push(place.local)
+			}
+		}
+		while let local = pending.pop() {
+			if at(escapes, local) { continue }
+			assert local < escapes.length
+			escapes[local] = true
+			append(pending, at(sources, local))
+		}
+		escapes
+	}
+
+	-- A borrowed capture is read again when the closure runs. A later argument can consume a value
+	-- between these two points. Record only the paths the body uses so it can still read a sibling
+	-- of a move.
+	function delayedReads = (
+		program: Program
+		flow: Flow
+		places: Places
+		escaping: Array<Boolean>
+		accesses: Array<Access>
+	) mutates accesses[..] => {
+		mutable bodies: Map<FunctionId, Array<Place>> = []
+		mutable captures: Map<LocalId, Array<Capture>> = []
+		for step, here in flow.steps {
+			if step is not Statement.Declare or at(escaping, step.local) { continue }
+			let value = copy step.value
+			if value is none { continue }
+			let paths = when value is {
+				Value.Closure as { functionId, captures = given } => {
+					if given.length == 0 { continue }
+					if not bodies.includes(functionId) {
+						bodies[functionId] = parameterReads(program, functionId)
+					}
+					let reads = copy bodies.get(functionId) ?? []
+					let paths = closurePaths(places, captures, reads, given, here)
+					use access = at(accesses, here)
+					-- The closure needs no other part of the values that it borrows.
+					access.reads = paths.map((path) => PlaceRead { place = copy path.place })
+					paths
+				}
+				-- The closures of a generic callback are lent together.
+				Value.Use | Value.Record => heldPaths(captures, value)
+				else => { continue }
+			}
+			if paths.length > 0 { captures[step.local] = paths }
+		}
+		if captures.size == 0 { return }
+		for step, here in flow.steps {
+			let call = statementCall(step)
+			if call is none { continue }
+			mutable captured: Array<Capture> = []
+			if call.callee is Callee.Indirect {
+				append(captured, captures.get(call.callee.local) ?? [])
+			}
+			for argument in call.arguments {
+				let place = operandPlace(argument)
+				if place is not none { append(captured, captures.get(place.local) ?? []) }
+			}
+			use access = at(accesses, here)
+			append(access.captured, captured)
+			for { place } in access.captured { access.reads.push({ place = copy place }) }
+		}
+	}
+}
+
+function targetOf = (statement: Statement): LocalId? => when statement is {
+	Statement.Declare as { local } => local
+	Statement.Assign as { place } => if place.path.length == 0 { place.local } else { none }
+	else => none
+}
+
+-- What the body of a closure reads of the places that it borrows.
+function closurePaths = (
+	places: Places
+	captures: Map<LocalId, Array<Capture>>
+	reads: Array<Place>
+	given: Array<Operand>
+	here: Integer
+): Array<Capture> => {
+	mutable paths: Array<Capture> = []
+	for read in reads {
+		let input = copy given.get(read.local)
+		if input is not Operand.Place { continue }
+		mutable path = input.place
+		append(path.path, read.path)
+		paths.push({ place = places.resolve(path), point = here })
+		append(paths, captures.get(input.place.local) ?? [])
+	}
+	paths
+}
+
+function heldPaths = (captures: Map<LocalId, Array<Capture>>, value: Value): Array<Capture> => {
+	mutable paths: Array<Capture> = []
+	for operand in valueInputs(value) {
+		let place = operandPlace(operand)
+		if place is not none { append(paths, captures.get(place.local) ?? []) }
+	}
+	paths
+}
+
+function parameterReads = (program: Program, functionId: FunctionId): Array<Place> => {
+	use owner = program.functionAt(functionId)
+	let flow = newFlow(program, owner)
+	let places = newPlaces(owner, flow)
+	mutable paths: Array<Place> = []
+	for step in flow.steps {
+		let access = places.access(step)
+		mutable used = access.reads.map((read) => copy read.place)
+		if access.writes is not none { used.push(access.writes) }
+		for place in used {
+			if place.local < owner.parameterCount and not paths.includes(place) {
+				paths.push(copy place)
+			}
+		}
+	}
+	paths
+}

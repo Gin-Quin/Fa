@@ -1,0 +1,396 @@
+use checked = deps.checker.checked.core
+use { Body, Category, ValueType } = deps.checker.checked.core
+use {
+	Block
+	Callee
+	Foreign
+	ForeignCode
+	Function
+	FunctionId
+	Outside
+	Passing
+	Platform
+	Program
+	Statement
+	Test
+	TestMode
+	Value
+	placeOf
+	read
+} = deps.ir.program.core
+use { Ownership } = deps.ir.types
+use { Diagnostic } = deps.parser.diagnostics
+use { SourceMap, SourceSpan } = deps.parser.source
+use { ascending, at, small } = deps.foundation
+use { Assembly, drain, place } = root.assembly
+use blocking = root.blocking
+use {
+	addLocal
+	addParameter
+	Builder
+	emit
+	lendFrom
+	locationIn
+	nameOf
+	selectionOf
+	storageOf
+	typeOf
+} = root.builder
+use { Environment, enter, unknownEnvironment } = root.closures
+use { derive } = root.observers
+use { newContracts } = root.ownership.contracts
+use { analyze } = root.ownership.core
+use loans = root.ownership.loans.core
+use { Notes } = root.ownership.notes
+use conflicts = root.reactivity.conflicts
+use { observe } = root.reactivity.core
+use { resolveParameters, selectionLocal } = root.selections
+use { expose, writeBlock } = root.statements
+use { moduleType, newTable } = root.types
+
+-- The lowering of Fa: from the checked program to the intermediate representation.
+-- `design/lowering.md` specifies it.
+export namespace = {
+	type Lowered = {
+		-- None when the program has an error.
+		program: Program?
+
+		diagnostics: Array<Diagnostic> = []
+	}
+
+	-- Lowers a checked program. `file` is the name written in the IR and in the messages of the
+	-- runtime checks; `sourceMap` gives the line and the column of a span. `overflowChecks` chooses
+	-- how to execute arithmetic whose result may leave its destination.
+	function lower = (
+		program: checked.Program
+		file: String
+		sourceMap: SourceMap
+		overflowChecks: Boolean
+	): Lowered => {
+		mutable builder: Builder = {
+			sourceMap = copy sourceMap
+			target = program.target
+			overflowChecks
+			table = newTable(program.types)
+		}
+		mutable notes: Array<Notes?> = []
+		let functions = writeFunctions(program, builder, file, notes)
+		let contracts = newContracts(program.functions, functions)
+		let modules = program.modules.map(
+			(module) => moduleType(program.types, builder.table, builder.known, module)
+		)
+		let tests = testsOf(program, builder, file)
+		mutable assembly: Assembly = {
+			program = {
+				types = builder.table
+				modules
+				functions
+				entry = small(program.functions.length + tests.length)
+				tests
+			}
+			sites = []
+		}
+		let refused = analyze(program, assembly, notes, contracts, builder.sourceMap)
+		if refused.length > 0 { return { program = none, diagnostics = onePerPlace(refused) } }
+		place(assembly, program.declared, program.modules.map((module) => module.start))
+		let { program = lowered, sites } = assembly
+		mutable errors = loans.check(lowered, sites, sourceMap)
+		if errors.length == 0 { errors = conflicts.check(lowered, sites) }
+		if errors.length == 0 { errors = blocking.check(lowered, sites, program.target) }
+		if errors.length > 0 { return { program = none, diagnostics = errors } }
+		mutable drained = lowered
+		drain(drained)
+		{ program = observe(drained) ?? drained }
+	}
+}
+
+-- The errors in the order of the source, once each.
+function onePerPlace = (errors: Array<Diagnostic>): Array<Diagnostic> => {
+	mutable seen: Set<String> = []
+	errors
+		.filter((error) => {
+			let { start, end } = error.span
+			seen.add("{start} {end} {error.code ?? ""}")
+		})
+		.sort((first, second) => ascending(first.span.start, second.span.start))
+}
+
+function testsOf = (program: checked.Program, builder: Builder, file: String): Array<Test> =>
+	program.tests.map(
+		(test, index) => Test {
+			name = test.name
+			mode = when test.mode is {
+				checked.TestMode.run => TestMode.run
+				checked.TestMode.skip => TestMode.skip
+				checked.TestMode.only => TestMode.only
+			}
+			functionId = small(program.functions.length + index)
+			location = locationIn(builder.sourceMap, file, test.span)
+		}
+	)
+
+-- What a function, a test or the entry is, beside its body.
+type Header = {
+	name: String
+	file: String
+	parameterCount: Integer = 0
+	result: ValueType
+	outside: checked.Outside? = none
+	askedAt: SourceSpan? = none
+
+	-- The code of a test or of the entry.
+	isRoot: Boolean = false
+}
+
+-- Lowers every function, then the tests and the entry. A function that captures something comes
+-- after the code that creates it, which knows what it receives.
+function writeFunctions = (
+	program: checked.Program
+	builder: Builder
+	file: String
+	notes: Array<Notes?>
+): Array<Function> mutates builder, notes => {
+	let count = program.functions.length + program.tests.length + 1
+	mutable functions: Array<Function?> = []
+	mutable free: Array<Integer> = []
+	for index in 0..count {
+		functions.push(none)
+		notes.push(none)
+		let environment = unknownOf(program, index)
+		if environment.isEmpty() { free.push(index) } else {
+			builder.pending.push({ functionId = small(index), environment })
+		}
+	}
+	for index in free { builder.pending.push({ functionId = small(index), environment = {} }) }
+	while let next = builder.pending.pop() {
+		let { functionId, environment } = next
+		let index: Integer = functionId
+		assert index < functions.length and index < notes.length
+		if functions[index] is not none { continue }
+		builder.functionId = functionId
+		functions[index] = writeAt(program, builder, file, index, environment)
+		notes[index] = copy builder.notes
+	}
+	mutable written: Array<Function> = []
+	for lowered in functions { if lowered is not none { written.push(copy lowered) } }
+	written
+}
+
+function unknownOf = (program: checked.Program, index: Integer): Environment => {
+	if index < program.functions.length {
+		return unknownEnvironment(at(program.functions, index).body)
+	}
+	let test = index - program.functions.length
+	if test < program.tests.length { return unknownEnvironment(at(program.tests, test).body) }
+	unknownEnvironment(program.entry)
+}
+
+function writeAt = (
+	program: checked.Program
+	builder: Builder
+	file: String
+	index: Integer
+	environment: Environment
+): Function mutates builder => {
+	if index < program.functions.length {
+		use source = at(program.functions, index)
+		let header = Header {
+			name = source.name
+			file = builder.sourceMap.filePosition(file, source.span.start).name
+			parameterCount = source.parameterCount
+			result = source.result
+			outside = copy source.outside
+			askedAt = source.askedAt
+		}
+		return writeFunction(program, builder, header, source.body, environment)
+	}
+	let test = index - program.functions.length
+	if test < program.tests.length {
+		use body = at(program.tests, test).body
+		return writeFunction(
+			program
+			builder
+			rootHeader(program, "%test{test}", file, body)
+			body
+			environment
+		)
+	}
+	let header = rootHeader(program, "%entry", file, program.entry)
+	writeFunction(program, builder, header, program.entry, environment)
+}
+
+-- The compiler reads the value of a test that it runs.
+function rootHeader = (
+	program: checked.Program
+	name: String
+	file: String
+	body: Body
+): Header => {
+	let given = program.code.block(body.block).result
+	let result = if given is none { ValueType.Void } else {
+		program.code.expression(given).valueType
+	}
+	Header { name, file, result, isRoot = true }
+}
+
+function writeFunction = (
+	program: checked.Program
+	builder: Builder
+	header: Header
+	body: Body
+	environment: Environment
+): Function mutates builder => {
+	begin(builder, header, body)
+	enter(program, builder, environment)
+	for input in body.parameters(header.parameterCount) { addParameter(program, builder, input) }
+	let parameterCount = builder.locals.length
+	bindModules(program, builder, body, header.isRoot)
+	resolveParameters(program, builder, header.parameterCount)
+	writeBlock(program, builder, body.block, none)
+	let returned = builder.returned
+	let result = if returned is none { typeOf(program, builder, header.result) } else {
+		selectionOf(program, builder, returned.selection)
+	}
+	let errors = if body.errors.hasValues() { typeOf(program, builder, body.errors) } else { none }
+	let outside = if header.outside is none { none } else {
+		outsideOf(program, builder, header.outside)
+	}
+	Function {
+		name = header.name
+		file = header.file
+		parameterCount
+		result
+		errors
+		isAsync = body.isAsync
+		locals = copy builder.locals
+		body = builder.close()
+		outside
+	}
+}
+
+-- Leaves nothing of the function before.
+function begin = (builder: Builder, header: Header, body: Body) mutates builder => {
+	builder .= {
+		-- A returned selection carries its path, without transferring its payload.
+		notes = {
+			result = if body.returned is none { header.result } else { none }
+			askedAt = header.askedAt
+		}
+		file = header.file
+		source = copy body.locals
+		parameterCount = header.parameterCount
+		modules = copy body.modules
+		returned = copy body.returned
+		names = []
+		locals = []
+		bindings = []
+		lent = []
+		received = []
+		owners = []
+		temporaryCount = 0
+		labelCount = 0
+		enclosing = {}
+		reserved = []
+		blocks = [{}]
+		isAsync = body.isAsync
+		awaits = false
+	}
+}
+
+-- A name for a part of a module value.
+type ModuleAlias = {
+	alias: checked.LocalId
+	owner: checked.LocalId
+	key: deps.ir.program.core.LocalId
+}
+
+-- In a function the first read can be the alias rather than its owner. Import all module slots
+-- before resolving any selection.
+function bindModules = (
+	program: checked.Program
+	builder: Builder
+	body: Body
+	isRoot: Boolean
+) mutates builder => {
+	mutable aliases: Array<ModuleAlias> = []
+	for slot in body.modules {
+		let { initializer, selection, isConstant } = copy at(program.modules, slot.module)
+		let declared = copy body.local(slot.local)
+		if isRoot and declared.isDerived and initializer is not none {
+			let span = at(program.functions, initializer).span
+			let source = { span, valueType = program.types.computation() }
+			let compute = { functionId = initializer, captures = [], source }
+			derive(program, builder, slot.local, compute)
+			expose(builder, slot.local, none)
+			continue
+		}
+		-- The entry exposes this value once it has declared it.
+		if isRoot and initializer is none { continue }
+		let value = if isRoot and initializer is not none {
+			Value.Call({ callee = Callee.Function { functionId = initializer }, arguments = [] })
+		} else {
+			Value.Module { module = slot.module }
+		}
+		let local = if selection is none {
+			let name = nameOf(builder, slot.local)
+			let local = addLocal(program, builder, name, declared.valueType)
+			if not isRoot { lendFrom(builder, local, Ownership.mutated) }
+			if isConstant { builder.notes.constants.add(local) }
+			emit(builder, Statement.Declare { local, value })
+			local
+		} else {
+			let key = selectionLocal(program, builder, selection, value)
+			if declared.itemOf is not none {
+				aliases.push({ alias = slot.local, owner = declared.itemOf, key })
+			}
+			key
+		}
+		if isRoot { emit(builder, Statement.Expose { local, module = slot.module }) }
+	}
+	for { alias, owner, key } in aliases {
+		let name = nameOf(builder, alias)
+		let local = addLocal(program, builder, name, body.local(alias).valueType)
+		use reference = builder.local(local)
+		reference.ownership = Ownership.borrowed
+		let place = builder.named(owner)
+		emit(builder, Statement.Resolve {
+			local
+			owner = place
+			selection = read(key)
+			rebind = false
+		})
+	}
+}
+
+function outsideOf = (
+	program: checked.Program
+	builder: Builder
+	outside: checked.Outside
+): Outside mutates builder.table, builder.known => when outside is {
+	checked.Outside.Element as { file, name } =>
+		Outside.Element({ file = { ...(copy file) }, name })
+	checked.Outside.Platform as { file, name } =>
+		Outside.Platform({ file = { ...(copy file) }, name })
+	checked.Outside.Foreign as { code, arguments } => {
+		let written = when code is {
+			checked.ForeignCode.Symbol as { name } => ForeignCode.Symbol { name }
+			checked.ForeignCode.Read => ForeignCode.Read
+			checked.ForeignCode.Write => ForeignCode.Write
+			checked.ForeignCode.Offset as { valueType } => ForeignCode.Offset {
+				item = storageOf(program, builder, valueType)
+			}
+			checked.ForeignCode.Copy => ForeignCode.Copy
+			checked.ForeignCode.Text => ForeignCode.Text
+		}
+		Outside.Foreign({ code = written, arguments = arguments.map((given) => passingOf(given)) })
+	}
+}
+
+-- How an argument of C crosses the boundary.
+function passingOf = (passing: checked.Passing): Passing => when passing is {
+	checked.Passing.Value => Passing.Value
+	checked.Passing.Address => Passing.Address
+	checked.Passing.Items => Passing.Items
+	checked.Passing.Text => Passing.Text
+	checked.Passing.Code as { functionId } => Passing.Code { functionId }
+}

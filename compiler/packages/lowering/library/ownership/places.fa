@@ -29,8 +29,8 @@ export namespace = {
 	}
 
 	type Places = {
-		aliases: Array<Place?>
-		modules: Array<Boolean>
+		aliases: Array<Place?> = []
+		modules: Array<Boolean> = []
 
 		-- The values of modules that another code declares.
 		received: Set<LocalId> = []

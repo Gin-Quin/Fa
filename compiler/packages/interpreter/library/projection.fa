@@ -30,7 +30,8 @@ export namespace = {
 			}
 			Datum.Wide => try projectInteger(machine, program, value, expected)
 			Datum.Record as { id, shape } => {
-				if shape == expected and not machine.heap.records.at(id).isGathered {
+				if program.types.same(shape, expected)
+					and not machine.heap.records.at(id).isGathered {
 					return copy value
 				}
 				try projectRecord(machine, program, value, expected)
@@ -172,7 +173,7 @@ function projectOther = (
 			false
 		}
 		Datum.Flags as { shape } => types.kind(shape) == target
-		Datum.Cell as { shape } => shape == member
+		Datum.Cell as { shape } => types.same(shape, member)
 		else => true
 	}
 	if not fits {
@@ -196,7 +197,7 @@ function projectRecord = (
 		try outside(machine, program, value, expected)
 	}
 	let isGathered = machine.heap.records.at(value.id).isGathered
-	if shape == source and not isGathered {
+	if types.same(shape, source) and not isGathered {
 		return copy value
 	}
 	let count = machine.heap.values(value.id).length

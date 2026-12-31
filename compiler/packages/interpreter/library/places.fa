@@ -593,7 +593,7 @@ function enterField = (
 ): Void throws Halt mutates found, route => {
 	let record = try aggregate(machine, program, found.value, shape)
 	mutable position = index
-	if record.shape != shape {
+	if not program.types.same(record.shape, shape) {
 		use fields = program.types.fields(shape)
 		assert 0 <= index < fields.length
 		let actual = fieldPosition(program.types.fields(record.shape), fields[index].name, index)

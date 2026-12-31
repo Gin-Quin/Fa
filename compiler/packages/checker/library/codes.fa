@@ -1,0 +1,598 @@
+-- The diagnostic codes. `design/checker.md` lists where each one comes from.
+export namespace = {
+	-- A construct of a later level of the language.
+	let laterLevel = "E-LEVEL-1"
+	-- `await` in code that cannot wait.
+	let awaitContext = "CONC014"
+	-- `await` of what never waits.
+	let awaitOperand = "CONC015"
+	-- An error of a task that nothing waits for.
+	let detachedErrors = "CONC016"
+	-- A task that nothing keeps would use a place of the code that starts it.
+	let detachedLoan = "CONC017"
+	-- A task could last longer than a place that it uses.
+	let taskEscape = "CONC018"
+	-- A call without `await` that can wait, where the thread of the program cannot.
+	let blockingWait = "CONC020"
+	-- A shared value would hold a value that has one owner.
+	let sharedResource = "CONC021"
+	-- A parallel loop on a target without threads.
+	let nativeOnly = "CONC010"
+	-- A round of a parallel loop would leave the loop or start a task.
+	let parallelRound = "CONC022"
+	-- Two rounds of a parallel loop would use the same place, and one of them changes it.
+	let parallelChange = "CONC023"
+	-- A value that can't go to a worker, or from it.
+	let workerBoundary = "CONC024"
+	-- An action that uses a module value that can change.
+	let workerState = "CONC025"
+	-- Workers that can wait for each other without an end.
+	let workerCycle = "CONC026"
+	-- An async function where a call must not wait.
+	let asyncFunction = "FN063"
+	-- Code that nests deeper than `checked.maximumDepth`.
+	let depthLimit = "E-LIMIT-1"
+
+	-- Owned data, resources and their finalizers.
+	let foreignDestructor = "FFI003"
+	-- A function of C outside a foreign file.
+	let foreignDeclaration = "FFI001"
+	-- A type of C, or a value that shows one, outside a foreign file.
+	let foreignType = "FFI002"
+	-- The type of a function that C can't have.
+	let foreignSignature = "FFI005"
+	-- A function that C can't call.
+	let foreignCallback = "FFI006"
+	-- A function of C in a program for a page.
+	let foreignTarget = "FFI008"
+	-- A type that C can't hold, or that it receives in another way.
+	let foreignLayout = "FFI009"
+	-- A resource inside the memory of C.
+	let structureDestructor = "FFI015"
+	let destructorSignature = "FFI011"
+	let infiniteType = "MEM001"
+	let movedValue = "MEM002"
+	let uniqueCopy = "MEM003"
+	let requiredCopy = "MEM004"
+	let uniqueError = "MEM005"
+
+	-- A local reference and the place it designates.
+	let invalidatedReference = "REF001"
+	let possiblyInvalidatedReference = "REF002"
+	let repeatedReference = "REF003"
+	let returnOwner = "REF008"
+	let wrongOwner = "REF009"
+	let variadicWrite = "EFF016"
+	let storedReference = "REF010"
+	let dependentArgument = "REF020"
+	let expectedPlace = "REF004"
+	let fixedReference = "REF005"
+	let referenceType = "REF006"
+	let repeatedMutableReference = "REF007"
+	let capturedMutableReference = "REF011"
+	let readOnlyElement = "REF014"
+	let viewWrite = "REF016"
+	let readOnlyAlias = "REF015"
+	let moduleReference = "REF023"
+	let absentReference = "REF022"
+
+	-- Invalid generic declarations or applications.
+	let genericKind = "GN006"
+	let genericArity = "GN007"
+	let genericConstant = "GN008"
+	let genericBound = "GN010"
+	let genericAmbiguous = "GN011"
+	let genericMethod = "GN013"
+	let genericConflict = "GN014"
+	let genericMissing = "GN015"
+	let genericOperation = "GN016"
+	let genericConstraintValue = "GN019"
+	let genericStorage = "GN030"
+	let genericConstraint = "E-GEN-1"
+	let genericRequired = "E-GEN-2"
+
+	-- A type function recursively applies itself without reaching a result.
+	let typeFunctionDepth = "TF001"
+	-- No type pattern accepts the argument of a type function.
+	let typeFunctionBranch = "TF007"
+
+	-- A returned copy must still satisfy the actual argument's narrower fields.
+	let narrowerWrite = "EF004"
+
+	-- A receiver belongs at the start of a method signature.
+	let misplacedSelf = "FN040"
+	-- A receiver always has its enclosing type.
+	let typedSelf = "FN041"
+	-- Only a type declaration can introduce a method.
+	let anonymousMethod = "FN042"
+	-- Calls within a type also require a receiver.
+	let unqualifiedMethod = "FN043"
+
+	-- The file name already designates its export.
+	let fileNameConflict = "MOD004"
+	-- A page has no files, and cannot be a server. Only a native program shares its memory between
+	-- threads.
+	let missingOnTarget = "MOD020"
+	-- A binding would hide the starting point of a module path.
+	let reservedNamespace = "MOD019"
+	-- An inner declaration takes priority over a prelude name.
+	let shadowedPrelude = "W-DECL-1"
+	-- A namespace only exposes public members.
+	let privateNamespaceMember = "MOD009"
+	-- A value used as a type, or a type or namespace used as a value.
+	let typeValueContext = "TY008"
+	-- A mutable namespace member can be written only from its file.
+	let privateWrite = "EFF013"
+	-- The program cannot invoke its exported function.
+	let entrySignature = "MOD015"
+	-- Initializers form a dependency cycle.
+	let initializerCycle = "MOD007"
+	-- A value initializer can fail without handling its error.
+	let initializerError = "MOD008"
+	-- A module lacks an export or declares several.
+	let exportCount = "MOD005"
+	-- A module contains an executable statement.
+	let moduleStatement = "MOD006"
+
+	-- A key set refers to a missing field or has the wrong shape.
+	let invalidKeySet = "TF010"
+	-- A type function received an incompatible subject.
+	let typeFunctionSubject = "TF021"
+	-- A required field must admit a value other than none.
+	let requiredNone = "TF024"
+	-- A string type function received a non-string member.
+	let stringTypeSubject = "TF028"
+	-- A reference of a schema names no schema around it.
+	let unknownSchemaReference = "TF040"
+	-- Two members of a schema have the same name.
+	let duplicateSchemaMember = "TF041"
+	-- A schema describes no type.
+	let invalidSchema = "TF042"
+	-- A schema describes a collection that does not exist.
+	let unknownSchemaCollection = "TF043"
+	-- A type has no schema.
+	let noSchema = "TF044"
+	-- A Parameters field requires a named parameter.
+	let unnamedParameter = "TF026"
+	-- A map literal gives two values for the same literal key.
+	let duplicateKey = "CL006"
+	-- A table key cannot be projected to a narrower shape.
+	let inexactKey = "CL010"
+	-- Every key must support structural equality.
+	let incomparableKey = "CL020"
+	-- A columnar stores objects only.
+	let itemWithoutFields = "CL021"
+	-- An empty list literal without an expected array type.
+	let emptyArray = "CL001"
+	-- A list literal already has the type of the array expected here.
+	let needlessFrom = "WCL001"
+	-- An iterator is read where it is written.
+	let keptIterator = "CL030"
+	-- A sum requires numeric items.
+	let nonNumericSum = "CL024"
+	-- Sorting without a comparator requires ordered items.
+	let unorderedItems = "CL025"
+	-- A literal could create a map or a set, and no array is expected.
+	let ambiguousCollection = "CL026"
+	-- An operation removes or reorders the items of a growing collection.
+	let growingChange = "CL040"
+	-- An index proven outside its array.
+	let arrayIndexOutside = "CL060"
+	-- An inline array needs a constant capacity in the range of UInt32.
+	let inlineCapacity = "CL061"
+	-- A literal or a push certainly exceeds its inline array's capacity.
+	let inlineFull = "CL062"
+
+	-- A condition, or an operand of `not`, `and` or `or`, that is not a `Boolean`.
+	let notBoolean = "E-BOOL-1"
+	-- `==`, `!=` or an ordering between values of different types.
+	let incompatibleComparison = "E-CMP-1"
+	-- An ordering on a type that has no order.
+	let notOrdered = "E-CMP-2"
+	-- A chain of comparisons that mixes directions.
+	let mixedChain = "E-CMP-3"
+	-- A range tested without `is in`, whether it is written in place or stored.
+	let rangeWithoutIn = "E-CMP-5"
+	-- The right operand of `is in` cannot be searched.
+	let notACollection = "E-CMP-6"
+	-- A test that is never true, like `is none` on a value that is never `none`.
+	let neverMatches = "E-CMP-7"
+
+	-- A call that does not prove a precondition.
+	let unprovedPrecondition = "E-CONTRACT-1"
+	-- A construct outside the condition language of a contract.
+	let invalidClause = "E-CONTRACT-2"
+	-- A return that does not prove a guarantee.
+	let unprovedGuarantee = "E-CONTRACT-3"
+	-- An operation in a predicate that may overflow.
+	let predicateOverflow = "E-CONTRACT-4"
+	-- A predicate that calls itself directly or through another predicate.
+	let recursivePredicate = "E-CONTRACT-5"
+
+	-- A name that is not declared.
+	let undeclared = "E-DECL-1"
+	-- A name declared twice in one scope.
+	let declaredTwice = "E-DECL-2"
+	-- An assignment to a value that is not `mutable`.
+	let notMutable = "E-DECL-3"
+	-- An assignment to a field of a value that is not `mutable`: immutability is deep.
+	let immutableField = "E-DECL-4"
+	-- A value of type `Void` given a name, or a value annotated `Void`.
+	let voidValue = "E-DECL-9"
+	-- A declaration without a value.
+	let noInitializer = "E-DECL-10"
+	-- A declaration without a written type whose value gives no type, like `none`.
+	let noType = "E-DECL-11"
+	-- A `try` before an assignment whose target and operation cannot fail.
+	let tryOnStore = "E-DECL-15"
+
+	-- A binding pattern used on the wrong kind of value.
+	let patternMismatch = "E-DST-2"
+	-- A field absent from the source of a binding.
+	let missingPatternField = "E-DST-3"
+	-- A pattern in a context that cannot supply a default.
+	let patternDefault = "E-DST-4"
+	-- A tuple pattern must name every item.
+	let patternArity = "E-DST-5"
+	-- Two bindings with the same name within one pattern.
+	let duplicateBinding = "E-DST-7"
+
+	-- A `do` block without a value where a value is wanted.
+	let doWithoutValue = "E-DO-1"
+	-- `return` outside a function.
+	let returnOutsideFunction = "E-DO-2"
+
+	-- `throw` of a value that is not an error.
+	let notAnError = "E-ERR-1"
+	-- `throw` of an error that the function does not declare.
+	let undeclaredThrow = "E-ERR-2"
+	-- An operation or a call that may fail with an error that nothing covers.
+	let unhandledError = "E-ERR-3"
+	-- `try` that propagates an error that the function does not declare.
+	let undeclaredPropagation = "E-ERR-4"
+	-- A `try` whose errors would be caught in the same function.
+	let tryInsideCatch = "E-ERR-6"
+	-- An error is a direct alternative of a written or inferred result.
+	let errorInResult = "E-ERR-7"
+	-- A declared error that never leaves the body.
+	let errorNeverLeaves = "E-ERR-10"
+	-- A type after `throws` that is not an error.
+	let notAnErrorType = "EF020"
+	-- `try` on an expression that cannot fail.
+	let needlessTry = "W-ERR-1"
+	-- `catch` on an expression that cannot fail.
+	let needlessCatch = "W-ERR-2"
+	-- A value that can only be an error tested with `is Error`.
+	let alwaysError = "W-ERR-4"
+
+	-- An `if` used as a value without `else`.
+	let ifWithoutElse = "E-IF-1"
+	-- A branch without a value where the `if` gives one.
+	let branchWithoutValue = "E-IF-3"
+
+	-- A `for` source without elements.
+	let notIterable = "E-LOOP-1"
+	-- An array pattern in a loop could fail.
+	let arrayLoopPattern = "E-LOOP-2"
+	-- A second binding on a range or unordered collection.
+	let rangeIndex = "E-LOOP-3"
+	-- A write that can invalidate iteration.
+	let iterationWrite = "E-LOOP-4"
+	-- A loop waits over a collection that other tasks can change.
+	let iterationWait = "REF012"
+	-- A noninteger bound on a range value.
+	let rangeBound = "E-RNG-2"
+	-- A range without a starting value in a `for`.
+	let missingStart = "E-RNG-3"
+	-- A `for` or a `while` used as a value.
+	let loopWithoutValue = "E-LOOP-6"
+	-- `break` with a value in a `for` or a `while`.
+	let breakValueOutsideLoopValue = "E-LOOP-7"
+	-- A `while let` source that is not optional.
+	let whileNotOptional = "E-LOOP-10"
+	-- `break` without a value in a `loop` used as a value.
+	let breakWithoutValue = "E-LOOP-11"
+	-- `break` or `continue` outside a loop.
+	let outsideLoop = "E-LOOP-12"
+	-- `break` followed by a label.
+	let labeledBreak = "E-LOOP-14"
+
+	-- An integer literal that does not fit the type expected.
+	let literalDoesNotFit = "E-NUM-6"
+	-- An integer literal outside the bounds of `Integer`.
+	let literalTooLarge = "E-NUM-7"
+	-- A float literal that overflows, or an integer literal that loses precision.
+	let floatLiteralDoesNotFit = "E-NUM-8"
+	-- A plain literal where a percentage is expected.
+	let missingPercent = "E-NUM-9"
+	-- An arithmetic result that is always outside the range of its type.
+	let certainOverflow = "E-NUM-10"
+	-- An operation or comparison between numbers of different kinds.
+	let mixedNumbers = "E-NUM-11"
+	-- A divisor known to be zero or an exponent known to be negative.
+	let invalidOperand = "E-NUM-12"
+	-- A ranged integer type whose bounds are wrong.
+	let invalidRange = "E-NUM-13"
+	-- A value that is not arithmetic, not proven to fit the integer type expected.
+	let mayNotFit = "E-NUM-14"
+	-- Arithmetic without an expected type on integer types of which none contains the others.
+	let mixedIntegerTypes = "E-NUM-15"
+	-- An arithmetic operator on a value that is not a number.
+	let notNumber = "E-NUM-18"
+	-- On JavaScript, an integer that is always outside ±(2^53 − 1).
+	let outsideJavascriptBounds = "E-NUM-19"
+	-- A shift amount proven outside the width of the receiver.
+	let invalidShift = "E-NUM-20"
+
+	-- `+` between a string and a value that is not a string.
+	let concatenateNotString = "E-STR-7"
+	-- An interpolated expression without a value.
+	let interpolateVoid = "E-STR-11"
+	-- A printed expression without a value.
+	let printVoid = "E-STR-12"
+
+	-- A value that may be `none` where `none` is not accepted, or that an operation reads.
+	let mayBeNone = "E-OPT-1"
+	-- The literal `none` where `none` is not accepted.
+	let noneNotAccepted = "E-OPT-2"
+	-- `?.` after a value that is not an optional, `None` included.
+	let safeAccessNotOptional = "E-OPT-3"
+	-- `??` after a value that is not an optional, `None` included.
+	let fallbackNotOptional = "E-OPT-6"
+	-- `Void?` or `Never?`: an optional of a type without values.
+	let optionalWithoutValues = "E-OPT-9"
+
+	-- An empty group `()` used as a value, or a tuple type of fewer than two items: no tuple is
+	-- empty or holds one item.
+	let tooFewItems = "E-TUP-1"
+	-- An index of a tuple that is not a constant integer.
+	let computedIndex = "E-TUP-2"
+	-- An index of a tuple that is negative or past its last item.
+	let indexOutside = "E-TUP-3"
+	-- Values separated by commas outside parentheses: `let pair = 1, 2`.
+	let tupleWithoutParentheses = "E-TUP-5"
+	-- A value whose type is not the expected one.
+	let typeMismatch = "E-TYPE-1"
+
+	-- A function that calls itself without a declared result type.
+	let recursiveCallback = "EFF021"
+	let recursionWithoutType = "EFF020"
+	-- A function with a result type that can end without a value.
+	let missingResult = "FN011"
+	-- A function of type `Never` whose end, or a `return`, completes.
+	let neverCompletes = "FN012"
+	-- `return` with a value in a function without a result type.
+	let returnWithoutType = "FN013"
+	-- A default reads its own parameter or a later one.
+	let laterParameter = "FN020"
+	-- A positional argument follows a named one.
+	let positionalAfterNamed = "FN021"
+	-- A call supplies the same parameter twice.
+	let argumentGivenTwice = "FN022"
+	-- A named argument has no corresponding parameter.
+	let unknownArgument = "FN023"
+	-- A call that leaves out an argument.
+	let missingArgument = "FN024"
+	-- A call with more arguments than parameters.
+	let tooManyArguments = "FN025"
+	-- A parameter without a type.
+	let untypedParameter = "FN061"
+	-- A call of something that is not a function.
+	let notCallable = "FN064"
+	-- A field that the type of an object literal does not have.
+	let unknownFieldGiven = "E-OBJ-1"
+	-- An object literal without a field of its type.
+	let missingField = "E-OBJ-2"
+	-- Only an object type can contribute fields to a type spread.
+	let typeSpread = "TY100"
+	-- A type spread would override a field with a different type.
+	let typeSpreadConflict = "TY101"
+	let unsplittableType = "TY110"
+	let missingAlternative = "TY111"
+	-- A private member can only be used by functions of its declaring type.
+	let privateMember = "E-OBJ-4"
+	-- A field given twice in an object literal.
+	let fieldGivenTwice = "E-OBJ-3"
+	-- A field that an object does not have, a member that `console` does not have, or a member that
+	-- a built-in type does not have.
+	let unknownMember = "E-OBJ-5"
+	-- An object type called like a function: `Point(3, 4)`.
+	let constructorCall = "E-OBJ-6"
+	-- A field written before a spread that gives it again.
+	let writtenBeforeSpread = "E-OBJ-8"
+	-- An assignment to or through a readonly field.
+	let readonlyField = "E-OBJ-10"
+	-- A method or computed property cannot be replaced on an instance.
+	let computedProperty = "E-OBJ-11"
+	-- A mutating method needs a mutable receiver.
+	let mutableReceiver = "EFF007"
+	-- An argument is a place inside the collection that the call changes.
+	let aliasedArgument = "EF030"
+	-- A later argument invalidates the receiver during a call.
+	let invalidationNotCovered = "EFF002"
+	let mutationNotDeclared = "EFF003"
+	let mutationNotCovered = "EFF004"
+	let flatParameter = "EFF005"
+	let parameterAssignment = "EFF006"
+	let effectPath = "EFF008"
+	let invalidateOwner = "EFF009"
+	let unusedEffect = "EFF011"
+	let missingRequirement = "REQ001"
+	let entryRequirement = "REQ002"
+	let immutableProvider = "REQ004"
+	let storedRequirement = "REQ007"
+	let argumentAlias = "REF013"
+	let conflictingChange = "EFF001"
+
+	-- Observers: `watch` blocks and `derived` values.
+	let derivedCycle = "REA001"
+	let impureDerived = "REA002"
+	let changedDependency = "REA003"
+	let observerError = "REA004"
+	let sharedState = "REA005"
+	-- An observer could last longer than a place that it reads.
+	let observerEscape = "REA006"
+
+	-- What the body of a component can't hold.
+	let componentStatement = "CMP001"
+	-- A value that can hold the places of a component is kept outside its code and its trees.
+	let lentValueKept = "CMP002"
+	-- The code of a property, or of a function that gives a value to a component, does more than
+	-- computing it.
+	let impureProperty = "CMP003"
+	-- A primitive without a file for a renderer of the program.
+	let missingPrimitiveFile = "CMP004"
+	-- The files of a renderer don't have the expected shape.
+	let rendererShape = "CMP005"
+	-- A property that a primitive can't have.
+	let primitiveProperty = "CMP006"
+	-- An application starts with a component that nothing displays.
+	let rootRenderer = "CMP007"
+
+	-- A right side of `.=` that is not an object literal written in place: a spread.
+	let updateNotInPlace = "E-OBJ-13"
+	-- An object where a block is needed, or statements where fields are expected.
+	let blockOfFields = "E-OBJ-14"
+	-- A type name that does not exist.
+	let unknownType = "TY007"
+
+	-- A condition that is a literal `true` or `false`.
+	let constantCondition = "W-BOOL-1"
+	-- A test that is always true, like `is not none` on a value that is never `none`.
+	let alwaysMatches = "W-CMP-1"
+	-- A local value or a parameter that is never read.
+	let unusedValue = "W-DECL-2"
+	-- An object literal that writes its type where the type is already expected.
+	let typeWrittenTwice = "W-OBJ-1"
+	-- A value computed without effect, then dropped.
+	let droppedValue = "W-DO-1"
+	-- Code after a statement that never completes.
+	let neverRuns = "W-DO-2"
+	-- `break` with a value in a `loop` used as a statement: the value is dropped.
+	let droppedBreakValue = "W-LOOP-1"
+
+	-- A `when` that leaves some values unhandled.
+	let incompleteWhen = "E-WHEN-1"
+	-- A pattern that cannot match any value of the subject type.
+	let impossiblePattern = "E-WHEN-3"
+	-- A tuple used as a pattern.
+	let tuplePattern = "E-WHEN-5"
+	-- A branch after the `else` of a `when`.
+	let misplacedElse = "E-WHEN-8"
+	-- All the alternatives of a branch were handled earlier.
+	let coveredBranch = "W-WHEN-1"
+	-- Earlier branches cover the whole type.
+	let redundantElse = "W-WHEN-2"
+	-- An operation needs a single alternative.
+	let needsNarrowing = "E-NAR-1"
+	-- Two alternatives cannot be distinguished at run time.
+	let indistinguishable = "TY040"
+	let ambiguousObject = "TY041"
+	-- Two members of a named union accept the same literal.
+	let duplicateLiteral = "TY051"
+	-- A named union member constructed in the wrong form.
+	let needsBraces = "TY052"
+	let needsArgument = "TY053"
+	let takesNoData = "TY054"
+
+	-- Only some members have explicit values.
+	let partlyPinned = "TY081"
+	-- Two members have the same value.
+	let duplicateMemberValue = "TY082"
+	-- A pinned value must be a non-negative integer literal.
+	let invalidMemberValue = "TY083"
+	-- A member cannot be resolved, or a pattern omits its qualifier.
+	let invalidMember = "TY084"
+	-- An enumeration has no order.
+	let unorderedEnumeration = "TY085"
+	-- A possible member does not fit the requested integer type.
+	let conversionTooNarrow = "E-NUM-16"
+
+	-- Only a test file or a namespace of one can declare a test.
+	let misplacedTest = "MOD014"
+	-- A test name must be literal.
+	let invalidTestName = "TEST001"
+	-- A test that the compiler runs fails.
+	let compiledTest = "TEST003"
+	-- Two tests have the same name in one namespace.
+	let duplicateTest = "TEST002"
+	-- A test file can only declare helpers and tests.
+	let testFileStatement = "E-TEST-1"
+
+	-- Malformed flag declaration or key set.
+	let invalidFlag = "TY090"
+	-- A set has at most 128 flags, counting the leaves of each group.
+	let tooManyFlags = "TY091"
+	-- Unknown flag or group in a field set.
+	let unknownFlag = "TY092"
+
+	-- Only a declaration gives names and defaults to arguments.
+	let namedIndirectArgument = "FN027"
+	let functionTypeDefault = "FN030"
+	-- Inline fields can declare their types directly on the parameter.
+	let inlinePatternType = "WFN002"
+	-- A declaration must use the function keyword to name a lambda.
+	let lambdaDeclaration = "FN001"
+	let extraLambdaParameter = "FN062"
+	let captureWrite = "REF021"
+
+	let compositionArity = "FN090"
+	let compositionType = "FN091"
+	let compositionChange = "FN092"
+	let compositionIndex = "FN093"
+	let unknownChain = "FN095"
+	let dynamicFunction = "FN110"
+	let partialName = "FN100"
+	let boundArgument = "FN102"
+	let namedVariadic = "FN026"
+	let variadicPosition = "FN028"
+	let invalidSpread = "FN029"
+
+	-- The value of a name is not known while compiling.
+	let unknownValue = "META001"
+	-- The compiler only runs pure code.
+	let impure = "META002"
+	-- An evaluation takes too many steps, or too much memory.
+	let evaluationLimit = "META003"
+	-- The code that the compiler runs threw an error.
+	let evaluationError = "META005"
+	-- The condition of an `@if` is not a Boolean.
+	let staticCondition = "META006"
+	-- An `@for` needs items known while compiling.
+	let staticItems = "META007"
+	-- `@` only marks the operations of the compiler.
+	let misplacedMark = "META012"
+	-- The code that the compiler runs stopped.
+	let evaluationStop = "META013"
+	-- A value needs itself.
+	let compileTimeCycle = "META014"
+	-- The compiler only keeps data.
+	let notData = "META015"
+	-- The compiler only runs the calls written with `@`.
+	let unmarkedCall = "META016"
+	-- Each item would declare the same name.
+	let repeatedDeclaration = "MOD018"
+	-- The direct side of a relation has no reverse side.
+	let noReverse = "REL001"
+	-- Without a target, the direct side of a relation needs an absent value.
+	let requiredSide = "REL002"
+	-- A relation links the elements of a pool, which never move.
+	let movingElements = "REL003"
+	let secondReverse = "REL006"
+	-- The two sides of a relation don't match.
+	let relationShape = "REL007"
+	-- A reverse side names a field that refers to nothing.
+	let unknownDirect = "REL008"
+	-- A reverse side changes through the direct side.
+	let reverseWrite = "REL010"
+	-- A copy of an element has no links.
+	let copyLink = "REL011"
+	-- The two elements belong to different owners.
+	let otherOwner = "REL012"
+	-- A side starts empty.
+	let sideInitializer = "REL013"
+	-- A linked collection is changed through its owner.
+	let loneCollection = "REL016"
+	-- JSON has no form for the type.
+	let notJson = "JSON001"
+}

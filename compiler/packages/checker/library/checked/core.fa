@@ -1,0 +1,3247 @@
+--- The checked program: what the checker gives to the lowering.
+
+Every name is resolved, every expression has its type and every form of the syntax that means
+the same thing has one shape. The lowering reads this program and never the syntax tree, so the
+meaning of the syntax is decided in this package and nowhere else. ---
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { IndexFacts } = root.access.indices
+use { Initial } = root.configuration
+use { Contract } = root.contracts.core
+use { Interval } = root.intervals
+use identity = root.identity
+
+export namespace = {
+	-- No block and no expression of a checked program nests deeper than this. A chain counts one
+	-- level per link, as it nests: per operator of `a + b < c`, per `if` of `else if`. Every later
+	-- stage walks the checked program with plain recursion and relies on this bound.
+	let maximumDepth = 256
+
+	-- The field that holds the observer of a derived value. The name is a keyword, so no object that
+	-- the source writes has it.
+	let observerField = "watch"
+
+	-- The position of a function in `Program.functions`.
+	type FunctionId = UInt32
+
+	-- The position of a local in `Body.locals`.
+	type LocalId = UInt32
+
+	-- The position of a module value in `Program.modules`.
+	type ModuleId = UInt32
+
+	-- The position of an expression in `Code.expressions`.
+	type ExpressionId = UInt32
+
+	-- The position of a block in `Code.blocks`.
+	type BlockId = UInt32
+
+	-- What the program is compiled for. It sets the bounds of `Integer`.
+	type Target = Enum {
+		-- JavaScript for a server.
+		bun
+
+		-- JavaScript for a page.
+		web
+
+		native
+
+		function isJavascript = (self): Boolean => self != Self.native
+
+		-- The smallest and the largest `Integer`. A JavaScript number is exact up to 2^53 − 1.
+		function integerBounds = (self): Interval => when self is {
+			Self.bun | Self.web => Interval {
+				minimum = -9007199254740991n
+				maximum = 9007199254740991n
+			}
+			Self.native => Interval {
+				minimum = -9223372036854775808n
+				maximum = 9223372036854775807n
+			}
+		}
+	}
+
+	type Program = {
+		target: Target
+
+		-- The definitions of compound and nominal types.
+		types: Types
+
+		-- The expressions and the blocks of every body.
+		code: Code
+
+		-- Declarations and generated functions, indexed by their stable identifiers.
+		functions: Array<Function>
+
+		-- The storage of the module values, indexed by their stable identifiers.
+		modules: Array<Module>
+
+		-- How many functions the files declare, before those that a body needs.
+		declared: Integer
+
+		-- End of the concrete declarations. Checking a generic type can append methods that exist
+		-- only to validate their ownership rules.
+		executable: Integer
+
+		-- The top-level statements, in the order of the source.
+		entry: Body
+
+		-- One independent entry per test, in source order.
+		tests: Array<Test>
+	}
+
+	type Test = {
+		name: String
+		mode: TestMode
+		span: SourceSpan
+
+		-- The file's initializers followed by the body of this test.
+		body: Body
+	}
+
+	type TestMode = Enum { run, skip, only }
+
+	-- A value that lives as long as the program.
+	type Module = {
+		-- Names the value in every compilation.
+		identity: UInt64
+
+		-- Where the source declares it, which orders the values.
+		start: Integer
+
+		valueType: ValueType
+
+		-- Computes the value before the entry starts. A top-level value without one starts with the
+		-- statement of the entry that declares it.
+		initializer: FunctionId?
+
+		-- The storage of a reference is the path from its owner to its place.
+		selection: Selection?
+
+		-- Whether it holds a constant of the compiler: each use of it is a value of its own.
+		isConstant: Boolean
+	}
+
+	type Function = {
+		name: String
+
+		-- Names the function in every compilation.
+		identity: UInt64
+
+		span: SourceSpan
+
+		-- The parameters are the first locals of the body, in order.
+		parameterCount: Integer
+
+		-- `Never` when it is written, or when the body is an expression that never completes.
+		result: ValueType
+
+		-- The result of the block is the result of the function, when the block completes.
+		body: Body
+
+		-- The engine gives this function, and its body is empty.
+		outside: Outside?
+
+		-- The code of the program that asked for this function of the library, where the errors of
+		-- its body are.
+		askedAt: SourceSpan?
+
+		-- The locals that the body receives, in the order of the arguments.
+		function inputs = (self): Array<LocalId> => self.body.inputs(self.parameterCount)
+
+		-- Whether the body only calls or lends each function that it receives.
+		function lent = (self): Array<Boolean> =>
+			self.inputs().map((input) => self.body.local(input).directFunction)
+	}
+
+	-- Where the code of a function without a body comes from.
+	type Outside = Union {
+		-- What the program asks of an element on the display.
+		Element = Platform
+
+		Platform = Platform
+		Foreign = Foreign
+	}
+
+	-- A function that crosses the boundary with C: see `design/foreign-code.md`.
+	type Foreign = {
+		code: ForeignCode
+
+		-- What the code receives, in order.
+		arguments: Array<Passing>
+
+		-- The functions of the program that C receives.
+		function callbacks = (self): Array<FunctionId> => {
+			mutable functions: Array<FunctionId> = []
+			for passing in self.arguments {
+				if passing is Passing.Code { functions.push(passing.functionId) }
+			}
+			functions
+		}
+	}
+
+	type ForeignCode = Union {
+		-- The C function with this name.
+		Symbol = { name: String }
+
+		Read
+		Write
+
+		-- The pointer to a later value of this type.
+		Offset = { valueType: ValueType }
+
+		Copy
+		Text
+	}
+
+	-- How the next parameter of a foreign function reaches its code.
+	type Passing = Union {
+		Value
+		Address
+		Items
+		Text
+
+		-- The address of this function of the program, which is no parameter.
+		Code = { functionId: FunctionId }
+	}
+
+	-- A function of a file written in the language of the platform.
+	type Platform = {
+		file: PlatformFile
+		name: String
+	}
+
+	type PlatformFile = {
+		-- Two packages can have the same path.
+		package: Integer
+
+		path: String
+
+		-- Without the word `export`.
+		text: String
+
+		exports: Array<String>
+
+		-- It is the file of the renderer, whose function `start` begins the display.
+		isRenderer: Boolean
+	}
+
+	-- The place of a body that names a module value.
+	type ModuleSlot = {
+		local: LocalId
+		module: ModuleId
+	}
+
+	-- The code of a function or of the top level, with every value it declares.
+	type Body = {
+		-- The code can wait, and let other tasks run.
+		isAsync: Boolean = false
+
+		-- Trailing arguments, resolved from the lexical environment at the call.
+		requirements: Array<LocalId> = []
+
+		-- The caller owns the path returned by this function.
+		returned: Returned? = none
+
+		locals: Array<Local> = []
+
+		-- Entry points initialize and expose these bindings in order. Other bodies read each value
+		-- from the entry point when called.
+		modules: Array<ModuleSlot> = []
+
+		storedCode: StoredCode = {}
+		block: BlockId
+
+		-- The errors that leave the body, `Never` when it cannot fail. A function declares them.
+		errors: ValueType = ValueType.Never
+
+		-- No other code can have cancelled a task of the result.
+		givesFresh: Boolean = false
+
+		-- The module values that it changes, or that it declares with `mutates`.
+		changes: Array<Name> = []
+
+		-- The fields of workers that it changes.
+		renewed: Set<UInt64> = []
+
+		function local = (self, id: LocalId): Local in self.locals => {
+			assert id < self.locals.length
+			self.locals[id]
+		}
+
+		-- What a call gives to the code: its captures, its parameters, then its requirements.
+		function inputs = (self, parameterCount: Integer): Array<LocalId> => {
+			mutable inputs = self.captures()
+			for parameter in self.parameters(parameterCount) { inputs.push(parameter) }
+			inputs
+		}
+
+		-- What the code around a function gives to it.
+		function captures = (self): Array<LocalId> => {
+			mutable captures: Array<LocalId> = []
+			for local, position in self.locals {
+				if local.isCapture { captures.push(deps.foundation.small(position)) }
+			}
+			captures
+		}
+
+		-- What each call gives to the code: its parameters, then its requirements.
+		function parameters = (self, parameterCount: Integer): Array<LocalId> => {
+			mutable parameters: Array<LocalId> = []
+			for position in 0..parameterCount { parameters.push(deps.foundation.small(position)) }
+			for requirement in self.requirements { parameters.push(requirement) }
+			parameters
+		}
+
+		-- The module values that this code can change.
+		function writtenModules = (self): Array<ModuleId> => {
+			mutable written: Array<ModuleId> = []
+			for slot in self.modules {
+				if self.local(slot.local).writesThrough { written.push(slot.module) }
+			}
+			written
+		}
+	}
+
+	-- What a body does with the functions that it reads from storage, and with the `watch` blocks.
+	type StoredCode = {
+		-- It calls one that can use any module value.
+		runsUnknown: Boolean = false
+
+		-- It calls one that a parameter gives.
+		runsArgument: Boolean = false
+
+		-- It gives a call one that can use any module value.
+		passesUnknown: Boolean = false
+
+		-- It is the cleanup function of a block.
+		isCleanup: Boolean = false
+
+		-- It has a value that can hold a block, which ends with this value.
+		endsBlocks: Boolean = false
+	}
+
+	-- A parameter, a declaration or a loop counter (empty name for an omitted binding).
+	type Local = {
+		-- An intermediate result with no source binding or provider lifetime.
+		isTemporary: Boolean = false
+
+		-- A mutable reference that can change its field path within one owner.
+		projection: Selection? = none
+
+		dependent: Dependent? = none
+
+		-- A borrowed argument whose writes are visible to the caller.
+		writesThrough: Boolean = false
+
+		-- An input that the caller gives away: the code owns it.
+		isTaken: Boolean = false
+
+		name: String = ""
+
+		-- A pattern binds a place for the duration of its branch.
+		isBinding: Boolean = false
+
+		-- The local around the function whose place this one names. When it is not a capture, only
+		-- the functions that the code uses need the place.
+		names: LocalId? = none
+
+		-- A read of an outer local bound before the visible parameters.
+		isCapture: Boolean = false
+
+		-- A capture that keeps the value of the outer local, and does not follow its place.
+		isSnapshot: Boolean = false
+
+		-- A non-stored function parameter, or a local declaration that takes its captures afresh at
+		-- each use.
+		directFunction: Boolean = false
+
+		-- An iteration binding or reference names a place in this root.
+		itemOf: LocalId? = none
+
+		-- Observers follow this place.
+		isState: Boolean = false
+
+		-- Computed when something reads it, by the code of its `Statement.Derive`. Its type is that
+		-- of the object that keeps it: the value, `none` before the first read, then the observer.
+		isDerived: Boolean = false
+
+		-- A capture whose place the observers of the code follow.
+		isFollowed: Boolean = false
+
+		-- A capture of a place of a component, which other code can change at each wait.
+		isLive: Boolean = false
+
+		-- The elements that name it use its place, as long as the instance that declares it.
+		isLasting: Boolean = false
+
+		-- The field of a worker that gave the value, which nothing else can replace here.
+		fromField: UInt64? = none
+
+		valueType: ValueType
+
+		-- Whether the code receives the place of this input: its value alone would not do.
+		function isPlace = (self): Boolean => self.isChanged() or self.isFollowed
+
+		-- Whether the code can change the place, or compute its derived value again.
+		function isChanged = (self): Boolean => self.writesThrough or self.isDerived
+	}
+
+	-- How an owned store can obtain its value from a place.
+	type Category = Enum { ordinary, structure, unique }
+
+	-- The order of the members fixes the positions of union alternatives, with `None` first.
+	type ValueType = Union {
+		-- The type whose only value is `none`.
+		None
+
+		Integer = IntegerType
+		BigInt
+		Enumeration = EnumerationId
+		Fields = { id: FieldsId }
+
+		-- `Float` and `Float64`: the binary64 values.
+		Float
+
+		-- A finite binary64 literal. Both signs of zero denote the same type.
+		FloatLiteral = { value: Float }
+
+		-- The binary32 values, which a `Float` holds exactly.
+		Float32
+
+		-- A fraction stored as a binary64 value.
+		Percentage
+
+		Boolean
+		BooleanLiteral = { value: Boolean }
+		String
+
+		-- A string literal written as a type: its one value, held by `Types`.
+		Literal = { id: LiteralId }
+
+		-- At least two distinct alternatives, each with values and none itself a union.
+		Union = UnionId
+
+		-- An object: its fields in order, held by `Types`. A tuple is an object whose fields are
+		-- named by their positions, `0`, `1`, … (`Types.isTuple`).
+		Object = { id: ObjectId }
+
+		Array = ArrayId
+		Table = TableId
+		Function = { id: FunctionTypeId }
+
+		-- The handle of a call that runs beside the others, held by `Types`.
+		Task = { id: TaskId }
+
+		-- An address in the memory of C. A `CString` designates a `String`.
+		Pointer = { id: PointerId }
+
+		-- A handle on contents that its copies share: the fields of this object.
+		Cell = { id: ObjectId }
+
+		-- The handle of a `watch` block.
+		Subscription
+
+		Tagged = { id: TaggedId }
+
+		-- The type of an expression that gives no value.
+		Void
+
+		-- The result of a function that never returns, and the type of a call of it: it never
+		-- completes, so no value ever exists.
+		Never
+
+		function isNumber = (self): Boolean => when self is {
+			Self.Integer | Self.BigInt | Self.Percentage => true
+			else => self.isFloat()
+		}
+
+		function isFloat = (self): Boolean => when self is {
+			Self.Float | Self.FloatLiteral | Self.Float32 => true
+			else => false
+		}
+
+		function scalarBase = (self): ValueType => when self is {
+			Self.FloatLiteral => Self.Float
+			Self.BooleanLiteral => Self.Boolean
+			else => self
+		}
+
+		-- The value of this float type nearest to a `Float` value, ties to even.
+		function nearest = (self, value: Float): Float => when self is {
+			Self.Float32 => Float32(value)
+			else => value
+		}
+
+		-- Whether a value of this type can exist: every type but `Void` and `Never`.
+		function hasValues = (self): Boolean => when self is {
+			Self.Void | Self.Never => false
+			else => true
+		}
+
+		-- Whether a value of this type can be `none`.
+		function mayBeNone = (self): Boolean => when self is {
+			Self.None => true
+			else => self.isOptional()
+		}
+
+		-- A union that includes `None`.
+		function isOptional = (self): Boolean => when self is {
+			Self.Union as union => union.hasNone
+			else => false
+		}
+
+		-- Whether a member reads how many items the collection has, under the name that it gives.
+		function hasCount = (self, name: String): Boolean => self.countName() == name
+
+		function countName = (self): String? => when self is {
+			Self.Array as id => if id.isPool() { "size" } else { "length" }
+			Self.Table => "size"
+			Self.String => "length"
+			else => none
+		}
+
+		function isPool = (self): Boolean => when self is {
+			Self.Array as id => id.isPool()
+			else => false
+		}
+	}
+
+	-- The position of a union in `Types`, with its range of positions and whether it includes
+	-- `None` available without the store.
+	type UnionId = {
+		index: UInt32
+		length: UInt32
+		hasNone: Boolean
+	}
+
+	-- The position of the string of a literal type in `Types`.
+	type LiteralId = UInt32
+
+	-- The position of an ordered list of flag paths in `Types`.
+	type FieldsId = UInt32
+
+	-- The declaration gives an enumeration its identity. A member type or a union of members
+	-- selects values without changing that identity.
+	type EnumerationId = {
+		index: UInt32
+		subset: UInt32?
+		minimum: Integer
+		maximum: Integer
+
+		function sameDeclaration = (self, other: EnumerationId): Boolean =>
+			self.index == other.index
+	}
+
+	type Enumeration = {
+		-- The identity of its declaration.
+		declaration: UInt64
+
+		name: String
+		members: Array<Member>
+
+		function values = (self): Array<BigInt> => self.members.map((member) => member.value)
+	}
+
+	type Member = {
+		name: String
+		value: BigInt
+	}
+
+	-- The position of one nominal alternative of a named union.
+	type TaggedId = UInt32
+
+	type Payload = Union {
+		-- Fields written directly in the member declaration require braces.
+		Record = { id: ObjectId }
+
+		Typed = { valueType: ValueType }
+		Literal = {
+			value: ExpressionId
+			valueType: ValueType
+		}
+
+		function data = (self): ValueType => when self is {
+			Self.Record as { id } => ValueType.Object { id }
+			Self.Typed | Self.Literal as { valueType } => valueType
+		}
+	}
+
+	type Tagged = {
+		union: ValueType
+		unionName: String
+
+		-- The identity of the declaration of the union or of its generic instance, 0 in the prelude.
+		-- Several can share one source label.
+		declaration: UInt64
+
+		name: String
+		payload: Payload?
+
+		-- Whether the member is an error: its union is declared with `Errors`.
+		isError: Boolean
+
+		function data = (self): ValueType? => {
+			let payload = self.payload
+			if payload is none { return none }
+			payload.data()
+		}
+
+		function literal = (self): ExpressionId? => when self.payload is {
+			Payload.Literal as { value } => value
+			else => none
+		}
+
+		function tag = (self): String => {
+			let owner = self.ownerName()
+			if owner == "" { self.name } else { "{owner}.{self.name}" }
+		}
+
+		-- The name of the union, unless the member has the same one, as in most errors with one
+		-- member.
+		function ownerName = (self): String =>
+			if self.unionName == self.name { "" } else { self.unionName }
+
+		-- A leading dot identifies a member of the root namespace.
+		function irTag = (self): String => {
+			let tag = "{self.ownerName()}.{self.name}"
+			if self.declaration == 0 { tag } else { "{tag}%{self.declaration}" }
+		}
+
+		-- Whether this is its tag in the IR.
+		function hasTag = (self, tag: String): Boolean => {
+			let declaration = if self.declaration == 0 { "" } else { "%{self.declaration}" }
+			tag == "{self.unionName}.{self.name}{declaration}"
+		}
+	}
+
+	-- A collection's storage determines which operations may change it.
+	type ArrayStorage = Union {
+		Dynamic
+		Growing
+		Inline = { limit: UInt32 }
+		Bytes
+		Pool
+		GrowingPool
+		Columnar
+		GrowingColumnar
+
+		-- The storage of a type that is written with its item type only.
+		function named = (name: String): ArrayStorage? => when name is {
+			"Array" => Self.Dynamic
+			"GrowingArray" => Self.Growing
+			"Pool" => Self.Pool
+			"GrowingPool" => Self.GrowingPool
+			"Columnar" => Self.Columnar
+			"GrowingColumnar" => Self.GrowingColumnar
+			else => none
+		}
+
+		function name = (self): String => when self is {
+			Self.Dynamic => "Array"
+			Self.Growing => "GrowingArray"
+			Self.Inline => "InlineArray"
+			Self.Bytes => "Bytes"
+			Self.Pool => "Pool"
+			Self.GrowingPool => "GrowingPool"
+			Self.Columnar => "Columnar"
+			Self.GrowingColumnar => "GrowingColumnar"
+		}
+
+		function isPool = (self): Boolean => when self is {
+			Self.Pool | Self.GrowingPool | Self.Columnar | Self.GrowingColumnar => true
+			else => false
+		}
+
+		-- Whether nothing removes an item before the end of the whole collection.
+		function onlyGrows = (self): Boolean => when self is {
+			Self.Growing | Self.GrowingPool | Self.GrowingColumnar => true
+			else => false
+		}
+	}
+
+	-- An interned item type and the storage chosen by the declaration.
+	type ArrayId = {
+		item: UInt32
+		storage: ArrayStorage
+
+		function capacity = (self): UInt32? => when self.storage is {
+			ArrayStorage.Inline as { limit } => limit
+			else => none
+		}
+
+		function isBytes = (self): Boolean => self.storage is ArrayStorage.Bytes
+
+		-- Whether its items have no positions, only places that they keep.
+		function isPool = (self): Boolean => self.storage.isPool()
+
+		function onlyGrows = (self): Boolean => self.storage.onlyGrows()
+
+		-- The ordinary array of the same items.
+		function dynamic = (self): ArrayId => ArrayId {
+			item = self.item
+			storage = ArrayStorage.Dynamic
+		}
+	}
+
+	type TableId = {
+		item: UInt32
+		kind: TableKind
+
+		function isMap = (self): Boolean => self.kind is TableKind.map | TableKind.growingMap
+	}
+
+	type TableKind = Enum { map, set, growingMap, growingSet }
+
+	-- The position of an object type in `Types`.
+	type ObjectId = UInt32
+
+	type FieldDefault = Union {
+		Expression = {
+			node: NodeId
+			owner: Integer?
+		}
+
+		-- The value of this type, which has no other.
+		Literal = { valueType: ValueType }
+
+		-- An object made of the defaults of its own fields.
+		Empty
+
+		Configuration = { initial: Initial }
+	}
+
+	-- What a declaration says of a field before its name. The modes exclude each other.
+	type FieldMode = Enum {
+		plain
+		isReadonly
+
+		-- Observers follow the field.
+		followed
+	}
+
+	-- A field of an object type: a name and a type that has values.
+	type Field = {
+		name: String
+		valueType: ValueType
+		mode: FieldMode = FieldMode.plain
+
+		-- A function signature starting with `self` is a constraint on a method.
+		requiredMethod: Boolean = false
+
+		-- Applied only while checking literals.
+		default: FieldDefault? = none
+	}
+
+	-- The position of a field by its name.
+	function fieldNamed = (fields: Array<Field>, name: String): Integer? => {
+		for field, position in fields {
+			if field.name == name { return position }
+		}
+		none
+	}
+
+	-- The position of what a pointer designates in `Types`.
+	type PointerId = UInt32
+
+	-- The position of a task type in `Types`.
+	type TaskId = UInt32
+
+	-- What an `await` of the task gives.
+	type TaskType = {
+		result: ValueType
+
+		-- `Never` when the call cannot fail. A cancelled task adds an error to its `await` alone.
+		errors: ValueType
+	}
+
+	-- The position of a function signature, including the obligations visible at a call.
+	type FunctionTypeId = UInt32
+
+	type FunctionType = {
+		-- A call can wait, and let other tasks run.
+		isAsync: Boolean = false
+
+		-- The caller formats any printable arguments as one line for a console function.
+		printsArguments: Boolean = false
+
+		-- A component receives it, and it can hold the places of the component that gives it: see
+		-- `Types.holdsLent`.
+		isLent: Boolean = false
+
+		-- The final formal is an array assembled by the caller.
+		variadic: Boolean = false
+
+		-- Names for binding by name. They do not affect assignability.
+		names: Array<Name> = []
+
+		parameters: Array<ValueType> = []
+		result: ValueType
+		errors: ValueType = ValueType.Never
+		contract: Contract = {}
+
+		function requirements = (self): Array<ValueType> in self.contract.access.requirements =>
+			self.contract.access.requirements
+
+		function parameter = (self, position: Integer): ValueType => {
+			if 0 <= position < self.parameters.length { return self.parameters[position] }
+			deps.foundation.at(self.contract.access.requirements, position - self.parameters.length)
+		}
+
+		function dependent = (self, position: Integer): Dependent? =>
+			self.contract.access.dependent(position)
+
+		function returned = (self): Selection? => self.contract.access.returned()
+
+		-- Whether a call can change more than its arguments: a value of a module, or a component.
+		function changesOutside = (self): Boolean => self.contract.access.changesOutside()
+
+		-- Whether the function owns the argument of this parameter.
+		function takes = (self, position: Integer): Boolean => self.contract.access.takes(position)
+
+		function changes = (self, position: Integer): Boolean => {
+			if position >= self.parameters.length {
+				return self.contract.access.writesRequirement(self.parameter(position))
+			}
+			self.contract.access.mutatesParameter(position)
+		}
+	}
+
+	type ObjectOrigin = Union {
+		-- Any record with these fields.
+		Structure
+
+		-- The declaration of the type that has the methods and the private fields.
+		Declaration = { declaration: Integer }
+
+		-- An element of this declared component, which no other record stands for.
+		Component = { declaration: Integer }
+
+		-- A member of this declared union, with private fields.
+		Payload = { declaration: Integer }
+
+		-- The closures given to one generic parameter, with the identity of the call.
+		Callback = { identity: UInt64 }
+
+		-- An object that holds itself, built from a schema with this identity.
+		Rebuilt = { identity: UInt64 }
+	}
+
+	type ObjectType = {
+		origin: ObjectOrigin
+		fields: Array<Field>
+	}
+
+	-- A list that finds the position of an item it already holds.
+	type Interner<Item> = {
+		items: Array<Item> = []
+		positions: Map<Item, UInt32> = []
+
+		-- The position of the item, added if needed.
+		function position = (self, item: Item): UInt32 mutates self => {
+			let known = self.positions.get(item)
+			if known is not none { return known }
+			let position = self.add(item)
+			self.positions[copy item] = position
+			position
+		}
+
+		-- Adds an item that no lookup finds.
+		function add = (self, item: Item): UInt32 mutates self.items => {
+			self.items.push(copy item)
+			deps.foundation.small(self.items.length - 1)
+		}
+
+		function item = (self, position: UInt32): Item in self.items => {
+			assert position < self.items.length
+			self.items[position]
+		}
+
+		-- Gives a reserved position its item, which later lookups find there.
+		function complete = (self, position: UInt32, item: Item) mutates self => {
+			assert position < self.items.length
+			self.items[position] = copy item
+			self.positions[copy item] = position
+		}
+	}
+
+	-- Only a join can use structural acceptance to combine distinct records.
+	type UnionSource = Enum { written, join }
+
+	-- Kinds that can be told apart at run time.
+	type Kind = Union {
+		Number
+		Boolean
+		String
+		Bytes
+		Tuple
+		Set
+		Map
+		Function
+		Task
+		Subscription
+		Pointer
+		Cell
+		Object
+		Tagged = { id: TaggedId }
+		None
+	}
+
+	type Destructor = {
+		owner: Integer
+		functionId: FunctionId
+	}
+
+	-- An array that holds itself, with the identity of its declaration.
+	type RecursiveArray = {
+		array: ArrayId
+		declaration: UInt64
+	}
+
+	-- A signature with its identity.
+	type Signature = {
+		identity: UInt64
+		signature: FunctionType
+	}
+
+	-- Two signatures with one identity can still name different places in their diagnostics. The
+	-- place of the first parameter tells most of them apart.
+	type SignatureKey = {
+		identity: UInt64
+		start: UInt32?
+	}
+
+	-- A member of a named union that is being declared.
+	type DeclaredMember = {
+		name: String
+		payload: Payload?
+	}
+
+	type MapPair = {
+		key: ValueType
+		value: ValueType
+	}
+
+	-- What the end of a value can run.
+	type Ending = {
+		destructors: Array<FunctionId>
+
+		-- Whether the value can hold a `watch` block. A task has those of its code.
+		holdsBlock: Boolean
+	}
+
+	-- An expected type and the one that is given for it.
+	type TypePair = {
+		expected: ValueType
+		given: ValueType
+	}
+
+	-- How two different number types relate, for `Types.acceptsWith`.
+	type NumberTest = (expected: ValueType, given: ValueType) => Boolean
+
+	-- One entry per enumeration, literal, named union member, union, array or object type.
+	type Types = {
+		-- The identities of the declared types, in the order of the checker.
+		declarations: Array<UInt64> = []
+
+		destructors: Array<Destructor> = []
+
+		-- The program declares a `watch` block or names `Subscription`.
+		hasSubscriptions: Boolean = false
+
+		-- A file declares a component.
+		hasComponents: Boolean = false
+
+		-- The type of the functions that compute the `derived` values.
+		computationType: ValueType? = none
+
+		openError: ValueType? = none
+
+		-- The names of the declarations `Worker { … }`.
+		workers: Map<Integer, String> = []
+
+		recursiveNames: Map<ValueType, String> = []
+		recursiveArrays: Array<RecursiveArray> = []
+		enumerations: Array<Enumeration> = []
+		enumerationSubsets: Interner<Array<BigInt>> = {}
+		flagPaths: Interner<Array<String>> = {}
+		taggedMembers: Array<Tagged> = []
+		literals: Interner<String> = {}
+		unions: Interner<Array<ValueType>> = {}
+		objects: Interner<ObjectType> = {}
+		arrays: Interner<ValueType> = {}
+		tasks: Interner<TaskType> = {}
+		pointers: Interner<ValueType> = {}
+		signatures: Array<Signature> = []
+		signaturePositions: Map<SignatureKey, Array<UInt32>> = []
+
+		function signature = (self, id: FunctionTypeId): FunctionType in self.signatures => {
+			assert id < self.signatures.length
+			self.signatures[id].signature
+		}
+
+		-- Adds a signature once.
+		function functionType = (
+			self
+			signature: FunctionType
+			identity: UInt64
+		): ValueType mutates self.signatures, self.signaturePositions => {
+			let start = if signature.names.length > 0 { signature.names[0].start } else { none }
+			use known = self.signaturePositions.getOrInsert({ identity, start }, () => [])
+			for position in known {
+				if self.signature(position) == signature {
+					return ValueType.Function { id = position }
+				}
+			}
+			let position = deps.foundation.small(self.signatures.length)
+			known.push(position)
+			self.signatures.push({ identity, signature = copy signature })
+			ValueType.Function { id = position }
+		}
+
+		function functionIdentity = (self, id: FunctionTypeId): UInt64 =>
+			deps.foundation.at(self.signatures, id).identity
+
+		function task = (self, id: TaskId): TaskType => self.tasks.item(id)
+
+		-- Whether a task of another type can give the outcomes of the second one.
+		function widensTask = (self, wider: TaskId, given: TaskId): Boolean => {
+			if wider == given { return false }
+			let wide = self.task(wider)
+			let task = self.task(given)
+			mutable active: Array<TypePair> = []
+			let isEmpty = wide.result == ValueType.Void and task.result == ValueType.Void
+			(isEmpty or self.acceptsStored(wide.result, task.result, active))
+				and self.acceptsPair(wide.errors, task.errors, numberFits, active)
+		}
+
+		function taskType = (
+			self
+			result: ValueType
+			errors: ValueType
+		): ValueType mutates self.tasks => ValueType.Task {
+			id = self.tasks.position({ result, errors })
+		}
+
+		function pointer = (
+			self
+			target: ValueType
+		): ValueType mutates self.pointers => ValueType.Pointer {
+			id = self.pointers.position(target)
+		}
+
+		-- What a pointer designates.
+		function pointerTarget = (self, id: PointerId): ValueType => self.pointers.item(id)
+
+		-- Whether the program names a pointer.
+		function hasPointers = (self): Boolean => self.pointers.items.length > 0
+
+		function kind = (self, valueType: ValueType): Kind? => when valueType is {
+			ValueType.Integer | ValueType.BigInt | ValueType.Float | ValueType.FloatLiteral | ValueType.Float32 | ValueType.Percentage | ValueType.Enumeration | ValueType.Fields =>
+				Kind.Number
+			ValueType.Boolean | ValueType.BooleanLiteral => Kind.Boolean
+			ValueType.String | ValueType.Literal => Kind.String
+			ValueType.Array as id => if id.isBytes() { Kind.Bytes } else { Kind.Tuple }
+			ValueType.Table as id => if id.isMap() { Kind.Map } else { Kind.Set }
+			ValueType.Function => Kind.Function
+			ValueType.Task => Kind.Task
+			ValueType.Subscription => Kind.Subscription
+			ValueType.Pointer => Kind.Pointer
+			ValueType.Cell => Kind.Cell
+			ValueType.Object as { id } => if self.isTuple(id) { Kind.Tuple } else { Kind.Object }
+			ValueType.Tagged as { id } => Kind.Tagged { id }
+			ValueType.None => Kind.None
+			ValueType.Union | ValueType.Void | ValueType.Never => none
+		}
+
+		-- The alternatives of a union, or the type alone. `someMember` and `everyMember` go over
+		-- them without a copy.
+		function members = (self, valueType: ValueType): Array<ValueType> => when valueType is {
+			ValueType.Union as union => copy self.unions.item(union.index)
+			else => [valueType]
+		}
+
+		function someMember = (
+			self
+			valueType: ValueType
+			matches: (member: ValueType) => Boolean
+		): Boolean => {
+			if valueType is not ValueType.Union { return matches(valueType) }
+			for member in self.unions.item(valueType.index) {
+				if matches(member) { return true }
+			}
+			false
+		}
+
+		function everyMember = (
+			self
+			valueType: ValueType
+			matches: (member: ValueType) => Boolean
+		): Boolean => {
+			if valueType is not ValueType.Union { return matches(valueType) }
+			for member in self.unions.item(valueType.index) {
+				if not matches(member) { return false }
+			}
+			true
+		}
+
+		-- The first member that matches.
+		function findMember = (
+			self
+			valueType: ValueType
+			matches: (member: ValueType) => Boolean
+		): ValueType? => {
+			if valueType is not ValueType.Union {
+				return if matches(valueType) { valueType } else { none }
+			}
+			for member in self.unions.item(valueType.index) {
+				if matches(member) { return member }
+			}
+			none
+		}
+
+		function alternative = (self, valueType: ValueType, kind: Kind): ValueType? => {
+			if kind is Kind.Number {
+				let isWide = if self.bothIntegerKinds(valueType) { false } else { none }
+				let number = root.integerUnions.integerStorage(self, valueType, isWide)
+				if number is not none { return ValueType.Integer(number) }
+			}
+			self.findMember(valueType, (member) => self.kind(member) == kind)
+		}
+
+		function bothIntegerKinds = (self, valueType: ValueType): Boolean =>
+			root.integerUnions.bothIntegerKinds(self, valueType)
+
+		-- Which numeric representation identifies this alternative at a union boundary. An explicit
+		-- wide integer keeps its representation on every target.
+		function wideNumber = (self, valueType: ValueType): Boolean => when valueType is {
+			ValueType.BigInt => true
+			ValueType.Integer as integer => integer.base.isWide()
+			ValueType.Fields as { id } => self.flags(id).length > 32
+			else => false
+		}
+
+		function bothNumericKinds = (self, valueType: ValueType): Boolean => {
+			let first = self.findMember(valueType, (member) => self.kind(member) is Kind.Number)
+			if first is none { return false }
+			let isWide = self.wideNumber(first)
+			self.someMember(
+				valueType
+				(member) => self.kind(member) is Kind.Number and self.wideNumber(member) != isWide
+			)
+		}
+
+		-- Equality with this alternative tests its position alone.
+		function hasOneValue = (self, valueType: ValueType): Boolean => when valueType is {
+			ValueType.None | ValueType.Literal | ValueType.FloatLiteral | ValueType.BooleanLiteral =>
+				true
+			ValueType.Tagged as { id } => self.tagged(id).payload is none | Payload.Literal
+			else => false
+		}
+
+		-- The alternative for a checked value. Its kind alone can name several literals.
+		function alternativeFor = (self, expected: ValueType, given: ValueType): ValueType? => {
+			if given is ValueType.Object
+				and self.someMember(expected, (member) => member == given) { return given }
+			self.findMember(expected, (member) => self.holds(member, given))
+		}
+
+		-- Whether the alternative of a union holds the values of `given`: it is `given`, or it has
+		-- the same kind and more than one value.
+		function holds = (self, alternative: ValueType, given: ValueType): Boolean => {
+			if alternative is ValueType.Object
+				and given is ValueType.Object
+				and not self.isTuple(alternative.id) { return self.accepts(alternative, given) }
+			if alternative is ValueType.Integer and given is ValueType.Integer { return true }
+			alternative == given
+				or not self.hasOneValue(alternative)
+					and self.kind(alternative) == self.kind(given)
+					and self.wideNumber(alternative) == self.wideNumber(given)
+		}
+
+		-- Whether every value of the given type goes where the expected type is wanted. A field has
+		-- no fact beyond its type. Defaults and readonly belong to the written type. Only a `state`
+		-- field gives one: its owner holds who depends on it.
+		function accepts = (self, expected: ValueType, given: ValueType): Boolean =>
+			self.acceptsWith(expected, given, numberFits)
+
+		-- How two different number types relate is the caller's: comparisons accept any two integer
+		-- ranges, and never two float types. Fields still compare by their types.
+		function acceptsWith = (
+			self
+			expected: ValueType
+			given: ValueType
+			numbers: NumberTest
+		): Boolean => {
+			mutable active: Array<TypePair> = []
+			self.acceptsPair(expected, given, numbers, active)
+		}
+
+		function acceptsPair = (
+			self
+			expected: ValueType
+			given: ValueType
+			numbers: NumberTest
+			active: Array<TypePair>
+		): Boolean mutates active => {
+			-- Compare two recursive layouts coinductively. The first visit is still responsible for
+			-- checking every sibling of this edge.
+			if not self.isRecursive(expected) {
+				return self.acceptsShape(expected, given, numbers, active)
+			}
+			let pair = TypePair { expected, given }
+			if active.includes(pair) { return true }
+			let start = active.length
+			active.push(pair)
+			let fits = self.acceptsShape(expected, given, numbers, active)
+			-- What a refused pair supposed says nothing about the others.
+			if not fits {
+				while active.length > start { active.pop() }
+			}
+			fits
+		}
+
+		function acceptsShape = (
+			self
+			expected: ValueType
+			given: ValueType
+			numbers: NumberTest
+			active: Array<TypePair>
+		): Boolean mutates active => {
+			if expected == given or given is ValueType.Never { return true }
+			if expected is ValueType.Function and given is ValueType.Function {
+				return sameCalls(self.signature(expected.id), self.signature(given.id))
+			}
+			if given is ValueType.Union {
+				for item in self.alternatives(given) {
+					if not self.acceptsPair(expected, item, numbers, active) { return false }
+				}
+				return true
+			}
+			if expected is ValueType.Union {
+				let isSplit = given is ValueType.Integer and self.bothIntegerKinds(expected)
+				for item in self.alternatives(expected) {
+					let isCandidate = not isSplit
+						or item is ValueType.Integer
+							and self.wideNumber(item) == self.wideNumber(given)
+					if isCandidate and self.acceptsPair(item, given, numbers, active) {
+						return true
+					}
+				}
+				return false
+			}
+			if expected is ValueType.Enumeration and given is ValueType.Enumeration {
+				if not expected.sameDeclaration(given) { return false }
+				if expected.subset is none or numbers(expected, given) { return true }
+				let members = self.enumerationMembers(given)
+				return members.every((member) => self.includesMember(expected, member.value))
+			}
+			if expected == given.scalarBase() { return true }
+			if expected.isNumber() and given.isNumber() { return numbers(expected, given) }
+			if expected is ValueType.String and given is ValueType.Literal { return true }
+			if expected is ValueType.Array and given is ValueType.Array {
+				return self.acceptsArray(expected, given, active)
+			}
+			if expected is ValueType.Table
+				and given is ValueType.Table
+				and expected.kind == given.kind {
+				-- Changing a key would change lookup and could collapse distinct entries.
+				let pair = self.mapPair(expected)
+				let other = self.mapPair(given)
+				if pair is none or other is none { return false }
+				return pair.key == other.key and self.acceptsStored(pair.value, other.value, active)
+			}
+			if expected is ValueType.Object {
+				if given is ValueType.Object
+					and (self.isElement(expected) or self.isElement(given)) {
+					return false
+				}
+				-- Only the literal of a worker creates its contents.
+				if self.isWorker(ValueType.Cell { id = expected.id }) { return false }
+				if given is ValueType.Object {
+					return self.acceptsFields(expected.id, given.id, active)
+				}
+			}
+			false
+		}
+
+		function acceptsArray = (
+			self
+			expected: ArrayId
+			given: ArrayId
+			active: Array<TypePair>
+		): Boolean mutates active => {
+			-- An untyped empty list receives its storage from the other arm of a join, just as it
+			-- receives its item type.
+			if not expected.isBytes()
+				and given.storage is ArrayStorage.Dynamic
+				and self.itemType(given) is ValueType.Never { return true }
+			expected.storage == given.storage
+				and self.acceptsStored(self.itemType(expected), self.itemType(given), active)
+		}
+
+		function acceptsFields = (
+			self
+			expected: ObjectId
+			given: ObjectId
+			active: Array<TypePair>
+		): Boolean mutates active => {
+			let isTuple = self.isTuple(expected)
+			if isTuple != self.isTuple(given) { return false }
+			use wanted = self.fields(expected)
+			if wanted.some((field) => field.name.startsWith("#")) { return false }
+			use others = self.fields(given)
+			if isTuple and wanted.length != others.length { return false }
+			for field in wanted {
+				let position = fieldNamed(others, field.name)
+				if position is none { return false }
+				use other = deps.foundation.at(others, position)
+				if field.mode == FieldMode.followed and other.mode != FieldMode.followed {
+					return false
+				}
+				if not self.acceptsPair(field.valueType, other.valueType, numberFits, active) {
+					return false
+				}
+			}
+			true
+		}
+
+		-- A scalar assignment can convert an integer between storage kinds. A collection element or a
+		-- union alternative keeps its own kind.
+		function acceptsStored = (
+			self
+			expected: ValueType
+			given: ValueType
+			active: Array<TypePair>
+		): Boolean mutates active => {
+			if expected is ValueType.Integer
+				and given is ValueType.Integer
+				and expected.base.isWide() != given.base.isWide() { return false }
+			self.acceptsPair(expected, given, numberFits, active)
+		}
+
+		-- An array that holds itself through a declaration.
+		function reserveArray = (
+			self
+			declaration: UInt64
+		): ValueType mutates self.arrays, self.recursiveArrays => {
+			let item = self.arrays.add(ValueType.Never)
+			let array = ArrayId { item, storage = ArrayStorage.Dynamic }
+			self.recursiveArrays.push({ array, declaration })
+			ValueType.Array(array)
+		}
+
+		function recursiveArray = (self, id: ArrayId): UInt64? => {
+			for known in self.recursiveArrays {
+				if known.array == id { return known.declaration }
+			}
+			none
+		}
+
+		-- All uses of a recursive edge already name the reserved id.
+		function complete = (
+			self
+			reserved: ValueType
+			actual: ValueType
+		) mutates self.objects, self.arrays, self.taggedMembers => {
+			if reserved is ValueType.Object and actual is ValueType.Object {
+				return self.completeObject(reserved.id, actual.id)
+			}
+			if reserved is ValueType.Cell and actual is ValueType.Cell {
+				return self.completeObject(reserved.id, actual.id)
+			}
+			if reserved is ValueType.Array and actual is ValueType.Array {
+				return self.arrays.complete(reserved.item, self.itemType(actual))
+			}
+			let others = self.members(actual)
+			for member, index in self.members(reserved) {
+				if index >= others.length { return }
+				let other = others[index]
+				if other is ValueType.Tagged {
+					self.setPayload(member, self.tagged(other.id).payload)
+				}
+			}
+		}
+
+		function completeObject = (self, id: ObjectId, other: ObjectId) mutates self.objects => {
+			let object = ObjectType {
+				origin = self.objectOrigin(id)
+				fields = copy self.fields(other)
+			}
+			self.objects.complete(id, object)
+		}
+
+		function markRecursive = (
+			self
+			valueType: ValueType
+			name: String
+		) mutates self.recursiveNames => {
+			for alternative in self.members(valueType) {
+				-- A handle is never a structure: its contents are the recursive type.
+				let member = when alternative is {
+					ValueType.Cell as contents => ValueType.Object { id = contents }
+					else => alternative
+				}
+				-- A pointer to its own type does not hold it.
+				let holdsItself = when member is {
+					ValueType.Tagged | ValueType.Object =>
+						self.containsType(self.parts(member), (held) => held == member)
+					else => true
+				}
+				if holdsItself and self.recursiveNames.get(member) is none {
+					self.recursiveNames[member] = name
+				}
+			}
+		}
+
+		function containsRecursion = (self, valueType: ValueType): Boolean =>
+			self.recursiveNames.size > 0
+				and self.containsType([valueType], (held) => self.isRecursive(held))
+
+		function recursive = (self): Array<ValueType> => self.recursiveNames.keys().toArray()
+
+		function isRecursive = (self, valueType: ValueType): Boolean =>
+			self.recursiveNames.size > 0 and self.recursiveNames.includes(valueType)
+
+		function recursiveName = (self, valueType: ValueType): String? =>
+			self.recursiveNames.get(valueType)
+
+		function addNamedUnion = (
+			self
+			name: String
+			declaration: UInt64
+			members: Array<DeclaredMember>
+			isError: Boolean
+		): ValueType mutates self.taggedMembers, self.unions, self.enumerationSubsets => {
+			let first = self.taggedMembers.length
+			mutable tags: Array<ValueType> = []
+			for member in members {
+				tags.push(ValueType.Tagged {
+					id = deps.foundation.small(self.taggedMembers.length)
+				})
+				self.taggedMembers.push({
+					union = ValueType.Never
+					unionName = name
+					declaration
+					name = member.name
+					payload = member.payload
+					isError
+				})
+			}
+			let union = self.union(tags)
+			for tag in self.taggedMembers[first..] { tag.union = union }
+			union
+		}
+
+		-- Fill the reserved tags in declaration order. Their positions in existing unions and facts
+		-- are already fixed.
+		function defineMembers = (
+			self
+			union: ValueType
+			members: Array<DeclaredMember>
+		): Boolean mutates self.taggedMembers => {
+			for tag, index in self.members(union) {
+				if index >= members.length { break }
+				self.setPayload(tag, members[index].payload)
+			}
+			root.objects.core.finite(self, union)
+		}
+
+		function setPayload = (
+			self
+			tag: ValueType
+			payload: Payload?
+		) mutates self.taggedMembers => {
+			assert tag is ValueType.Tagged and tag.id < self.taggedMembers.length
+			self.taggedMembers[tag.id].payload = payload
+		}
+
+		-- Follow the data a type can hold. A named member contributes its data, never the other
+		-- members of its declaration.
+		function containsType = (
+			self
+			roots: Array<ValueType>
+			matches: (valueType: ValueType) => Boolean
+		): Boolean => self.visitsType(roots, (_valueType) => true, matches)
+
+		-- The same, without the types that a function receives and gives.
+		function holdsData = (
+			self
+			roots: Array<ValueType>
+			matches: (valueType: ValueType) => Boolean
+		): Boolean =>
+			self.visitsType(roots, (valueType) => valueType is not ValueType.Function, matches)
+
+		function visitsType = (
+			self
+			roots: Array<ValueType>
+			enters: (valueType: ValueType) => Boolean
+			matches: (valueType: ValueType) => Boolean
+		): Boolean => {
+			mutable pending = roots.reverse()
+			mutable seen: Set<ValueType> = []
+			while let valueType = pending.pop() {
+				if hasParts(valueType) {
+					if seen.includes(valueType) { continue }
+					seen.add(valueType)
+				}
+				if matches(valueType) { return true }
+				let isClosed = valueType is ValueType.Cell | ValueType.Function
+					and not enters(valueType)
+				if not isClosed { self.pushParts(valueType, pending) }
+			}
+			false
+		}
+
+		-- The types of the parts of a value, the private ones included.
+		function parts = (self, valueType: ValueType): Array<ValueType> => {
+			mutable parts: Array<ValueType> = []
+			self.pushParts(valueType, parts)
+			parts
+		}
+
+		function pushParts = (
+			self
+			valueType: ValueType
+			parts: Array<ValueType>
+		) mutates parts => when valueType is {
+			ValueType.Object as { id } => {
+				for field in self.fields(id) { parts.push(field.valueType) }
+			}
+			ValueType.Cell as { id } => parts.push(ValueType.Object { id })
+			ValueType.Array as id => parts.push(self.itemType(id))
+			ValueType.Table as id => parts.push(self.tableItem(id))
+			ValueType.Function as { id } => {
+				use signature = self.signature(id)
+				for parameter in signature.parameters { parts.push(parameter) }
+				parts.push(signature.result)
+				parts.push(signature.errors)
+			}
+			ValueType.Task as { id } => {
+				let task = self.task(id)
+				parts.push(task.result)
+				parts.push(task.errors)
+			}
+			ValueType.Union as id => {
+				for alternative in self.alternatives(id) { parts.push(alternative) }
+			}
+			ValueType.Tagged as { id } => {
+				let data = self.tagged(id).data()
+				if data is not none { parts.push(data) }
+			}
+			else => {}
+		}
+
+		-- Whether a value of the type can hold another one of the same type.
+		function nests = (self, valueType: ValueType): Boolean => {
+			let parts = when valueType is {
+				ValueType.Object => self.parts(valueType)
+				else => self.publicParts(valueType)
+			}
+			self.holdsData(parts, (held) => held == valueType)
+		}
+
+		-- The types of the parts of a value that another file can read.
+		function publicParts = (self, valueType: ValueType): Array<ValueType> => when valueType is {
+			ValueType.Object | ValueType.Cell as { id } => {
+				mutable parts: Array<ValueType> = []
+				for field in self.fields(id) {
+					if not field.name.startsWith("#") { parts.push(field.valueType) }
+				}
+				parts
+			}
+			ValueType.Function as { id } => {
+				use signature = self.signature(id)
+				mutable parts = [signature.result, signature.errors]
+				for parameter in signature.parameters { parts.push(parameter) }
+				parts
+			}
+			ValueType.Pointer => []
+			else => self.parts(valueType)
+		}
+
+		-- Whether observers follow a part of this value, wherever it is.
+		function holdsState = (self, valueType: ValueType): Boolean =>
+			self.containsType(
+				[valueType]
+				(held) => when held is {
+					ValueType.Object as { id } =>
+						self.fields(id).some((field) => field.mode == FieldMode.followed)
+					else => false
+				}
+			)
+
+		-- Whether the value is an object with a `state` field, or with a field that is one.
+		function followsPart = (self, valueType: ValueType): Boolean => {
+			if valueType is not ValueType.Object { return false }
+			(0..self.fields(valueType.id).length).some(
+				(field) => self.followsField(valueType, field)
+			)
+		}
+
+		-- Whether observers follow this field of an object, or a part of it.
+		function followsField = (self, object: ValueType, field: Integer): Boolean => {
+			if object is not ValueType.Object { return false }
+			use followed = deps.foundation.at(self.fields(object.id), field)
+			followed.mode == FieldMode.followed or self.followsPart(followed.valueType)
+		}
+
+		-- Whether the value can hold the subscription of a `watch` block.
+		function holdsSubscription = (self, valueType: ValueType): Boolean =>
+			self.containsType([valueType], (held) => held is ValueType.Subscription)
+
+		-- Whether a function can be read from this value.
+		function holdsFunction = (self, valueType: ValueType): Boolean =>
+			self.containsType([valueType], (held) => held is ValueType.Function)
+
+		-- What the end of a value can run.
+		function ending = (self, valueType: ValueType): Ending => {
+			mutable destructors: Array<FunctionId> = []
+			mutable holdsBlock = false
+			self.containsType([valueType], (held) => {
+				let destructor = self.destructor(held)
+				if destructor is not none { destructors.push(destructor) }
+				if held is ValueType.Subscription | ValueType.Task { holdsBlock = true }
+				false
+			})
+			{ destructors, holdsBlock }
+		}
+
+		function declareDestructor = (
+			self
+			owner: Integer
+			id: FunctionId
+		) mutates self.destructors => self.destructors.push({ owner, functionId = id })
+
+		-- The type of a function that computes a `derived` value of the program.
+		function computation = (self): ValueType => {
+			let computation = self.computationType
+			assert computation is not none
+			computation
+		}
+
+		function hasDestructors = (self): Boolean =>
+			self.destructors.length > 0 or self.tasks.items.length > 0 or self.hasSubscriptions
+
+		function setOpenError = (self, error: ValueType?) mutates self.openError => {
+			self.openError = error
+		}
+
+		function destructor = (self, valueType: ValueType): FunctionId? => {
+			if self.destructors.length == 0 { return none }
+			if valueType is not ValueType.Object { return none }
+			let owner = self.objectOwner(valueType.id)
+			for destructor in self.destructors {
+				if destructor.owner == owner { return destructor.functionId }
+			}
+			none
+		}
+
+		-- Follow owned children only. A function's arguments and results are not part of its
+		-- environment, and inline storage is bounded.
+		function ownership = (self, valueType: ValueType): Category => {
+			mutable pending = [valueType]
+			mutable seen: Set<ValueType> = []
+			mutable category = Category.ordinary
+			while let part = pending.pop() {
+				if part is ValueType.Task | ValueType.Subscription { return Category.unique }
+				if self.openError == part { category = Category.structure }
+				if not hasParts(part) or part is ValueType.Function | ValueType.Cell { continue }
+				if seen.includes(part) { continue }
+				seen.add(part)
+				if self.destructor(part) is not none { return Category.unique }
+				if self.isRecursive(part) { category = Category.structure }
+				when part is {
+					ValueType.Array as id =>
+						if id.capacity() is none { category = Category.structure }
+					ValueType.Table => category = Category.structure
+					else => {}
+				}
+				self.pushParts(part, pending)
+				if category == Category.structure and not self.hasDestructors() { break }
+			}
+			category
+		}
+
+		function addWorker = (self, declaration: Integer, name: String) mutates self.workers => {
+			self.workers[declaration] = name
+		}
+
+		function hasWorkers = (self): Boolean => self.workers.size > 0
+
+		function declaresWorker = (self, declaration: Integer): Boolean =>
+			self.workers.includes(declaration)
+
+		-- The name of a shared type that runs the calls of its methods one at a time.
+		function worker = (self, valueType: ValueType): String? => {
+			if valueType is not ValueType.Cell or self.workers.size == 0 { return none }
+			let owner = self.objectOwner(valueType.id)
+			if owner is none { none } else { self.workers.get(owner) }
+		}
+
+		function isWorker = (self, valueType: ValueType): Boolean =>
+			self.worker(valueType) is not none
+
+		-- Whether a value of the type can hold a task.
+		function holdsTask = (self, valueType: ValueType): Boolean =>
+			self.reachesTask(valueType, true)
+
+		-- Whether a parameter of the type owns its argument: a task, or what holds one outside any
+		-- resource.
+		function takes = (self, valueType: ValueType): Boolean => self.reachesTask(valueType, false)
+
+		function reachesTask = (self, valueType: ValueType, throughResources: Boolean): Boolean => {
+			if self.tasks.items.length == 0 { return false }
+			mutable pending = [valueType]
+			mutable seen: Set<ValueType> = []
+			while let part = pending.pop() {
+				if part is ValueType.Task { return true }
+				if not hasParts(part) or part is ValueType.Function | ValueType.Cell { continue }
+				if seen.includes(part) { continue }
+				seen.add(part)
+				if throughResources or self.destructor(part) is none {
+					self.pushParts(part, pending)
+				}
+			}
+			false
+		}
+
+		function tagged = (self, id: TaggedId): Tagged in self.taggedMembers => {
+			assert id < self.taggedMembers.length
+			self.taggedMembers[id]
+		}
+
+		function objectPayload = (self, id: TaggedId): ObjectId? => {
+			let data = self.tagged(id).data()
+			if data is ValueType.Object and not self.isTuple(data.id) { data.id } else { none }
+		}
+
+		-- A value that code can change from the inside: its fields or elements.
+		function hasPlaces = (self, valueType: ValueType): Boolean => when valueType is {
+			ValueType.Object | ValueType.Array | ValueType.Table | ValueType.Union => true
+			ValueType.Tagged as { id } => {
+				let data = self.tagged(id).data()
+				data is not none and self.hasPlaces(data)
+			}
+			else => false
+		}
+
+		-- A block copies an ordinary value, but gives the place of any other one.
+		function given = (self, code: Code, value: ExpressionId): ExpressionId => {
+			mutable given = value
+			loop {
+				use expression = code.expression(given)
+				let block = when expression.kind is {
+					ExpressionKind.Do | ExpressionKind.Sequence as { block } => block
+					else => return given
+				}
+				let result = code.block(block).result
+				if result is none or self.ownership(expression.valueType) == Category.ordinary {
+					return given
+				}
+				given = result
+			}
+		}
+
+		-- Whether a value of the type may have places. Any other value is loaded or never changes.
+		function mayHavePlaces = (self, valueType: ValueType): Boolean =>
+			self.someMember(valueType, (member) => self.hasPlaces(member))
+
+		-- Whether no value of the type has a part: a scalar, or a member of a named union whose data
+		-- is one. `isCompared` of the lowering has the same rule for the types of the IR.
+		function isFlat = (self, valueType: ValueType): Boolean =>
+			self.everyMember(valueType, (member) => {
+				if self.isRecursive(member) { return false }
+				when member is {
+					ValueType.Cell => false
+					ValueType.Tagged as { id } => {
+						let data = self.tagged(id).data()
+						data is none or self.isFlat(data)
+					}
+					else => not self.hasPlaces(member)
+				}
+			})
+
+		-- Whether every value of the type is an error: a member of an `Errors` type, or a union of
+		-- such members.
+		function isError = (self, valueType: ValueType): Boolean =>
+			self.everyMember(
+				valueType
+				(member) => when member is {
+					ValueType.Tagged as { id } => self.tagged(id).isError
+					else => false
+				}
+			)
+
+		-- A difference or a narrowed subset can still refer to the original members and methods.
+		function unionOwner = (self, valueType: ValueType): ValueType? => {
+			mutable owner: ValueType? = none
+			let isWhole = self.everyMember(valueType, (member) => {
+				if member is not ValueType.Tagged { return false }
+				let union = self.tagged(member.id).union
+				if owner is none { owner = union }
+				owner == union
+			})
+			if isWhole { owner } else { none }
+		}
+
+		-- A complete named union, including one with a single member.
+		function unionName = (self, members: Array<ValueType>): String? => {
+			let first = members.get(0)
+			if first is not ValueType.Tagged { return none }
+			use member = self.tagged(first.id)
+			if member.unionName != "" and self.members(member.union) == members {
+				member.unionName
+			} else {
+				none
+			}
+		}
+
+		function addFlags = (
+			self
+			paths: Array<String>
+		): ValueType mutates self.flagPaths => ValueType.Fields {
+			id = self.flagPaths.position(paths)
+		}
+
+		function flags = (self, id: FieldsId): Array<String> in self.flagPaths.items => {
+			assert id < self.flagPaths.items.length
+			self.flagPaths.items[id]
+		}
+
+		function addEnumeration = (
+			self
+			enumeration: Enumeration
+		): ValueType mutates self.enumerations => {
+			let index = deps.foundation.small(self.enumerations.length)
+			self.enumerations.push(copy enumeration)
+			ValueType.Enumeration(self.describeSubset(index, none, enumeration.values()))
+		}
+
+		function describeSubset = (
+			self
+			index: UInt32
+			subset: UInt32?
+			values: Array<BigInt>
+		): EnumerationId => {
+			let sorted = values.sort((first, second) => root.intervals.order(first, second))
+			let minimum = Integer(deps.foundation.at(sorted, 0)) catch _error => 0
+			let maximum = Integer(deps.foundation.at(sorted, sorted.length - 1)) catch _error => 0
+			{ index, subset, minimum, maximum }
+		}
+
+		function onlyFloatLiterals = (self, valueType: ValueType): Boolean =>
+			self.everyMember(valueType, (member) => member is ValueType.FloatLiteral)
+
+		function floatType = (self, valueType: ValueType): ValueType? => {
+			let float = self.findMember(valueType, (member) => member.isFloat())
+			if float is none { none } else { float.scalarBase() }
+		}
+
+		function enumerationId = (self, valueType: ValueType): EnumerationId? => {
+			let member = self.findMember(valueType, (member) => member is ValueType.Enumeration)
+			when member is {
+				ValueType.Enumeration as id => id
+				else => none
+			}
+		}
+
+		-- The complete declaration, also the runtime representation of any subset.
+		function enumeration = (self, id: EnumerationId): Enumeration in self.enumerations => {
+			assert id.index < self.enumerations.length
+			self.enumerations[id.index]
+		}
+
+		-- The members of the type, in declaration order even for pinned values.
+		function enumerationMembers = (self, id: EnumerationId): Array<Member> =>
+			self.enumeration(id).members.filter((member) => self.includesMember(id, member.value))
+
+		function includesMember = (self, id: EnumerationId, number: BigInt): Boolean => {
+			if id.subset is none { return true }
+			self.enumerationSubsets.item(id.subset).includes(number)
+		}
+
+		function enumerationName = (self, id: EnumerationId): String => {
+			let name = self.enumeration(id).name
+			if id.subset is none { return name }
+			self.enumerationMembers(id).map((member) => "{name}.{member.name}").join(" | ")
+		}
+
+		function wholeEnumeration = (self, id: EnumerationId): EnumerationId => {
+			if id.subset is none { return id }
+			self.describeSubset(id.index, none, self.enumeration(id).values())
+		}
+
+		-- Intern a nonempty selection by value so order and repeated members do not affect the type.
+		-- All members together give the parent type.
+		function enumerationSubset = (
+			self
+			id: EnumerationId
+			values: Array<BigInt>
+		): EnumerationId mutates self.enumerationSubsets => {
+			let sorted = Set
+				.from(values)
+				.toArray()
+				.sort((first, second) => root.intervals.order(first, second))
+			if sorted.length == self.enumeration(id).members.length {
+				return self.wholeEnumeration(id)
+			}
+			self.describeSubset(id.index, self.enumerationSubsets.position(sorted), sorted)
+		}
+
+		-- Several members of a declaration occupy one alternative, including when the surrounding
+		-- union also contains `none`.
+		function combineEnumerations = (
+			self
+			alternatives: Array<ValueType>
+		) mutates self.enumerationSubsets, alternatives => {
+			mutable index = alternatives.length - 1
+			while 0 <= index < alternatives.length {
+				let last = alternatives[index]
+				let position = self.sameEnumeration(alternatives, last, index)
+				if last is ValueType.Enumeration and position is not none {
+					let other = deps.foundation.at(alternatives, position)
+					assert other is ValueType.Enumeration and position < alternatives.length
+					let first = self.enumerationMembers(other).map((member) => member.value)
+					let second = self.enumerationMembers(last).map((member) => member.value)
+					let whole = self.enumerationSubset(last, [...first, ...second])
+					alternatives[position] = ValueType.Enumeration(whole)
+					alternatives.delete(index)
+				}
+				index -= 1
+			}
+		}
+
+		-- The first of these alternatives, before `end`, of the declaration of an enumeration.
+		function sameEnumeration = (
+			self
+			alternatives: Array<ValueType>
+			enumeration: ValueType
+			end: Integer
+		): Integer? => {
+			if enumeration is not ValueType.Enumeration { return none }
+			for other, position in alternatives {
+				if position >= end { break }
+				if other is ValueType.Enumeration and other.sameDeclaration(enumeration) {
+					return position
+				}
+			}
+			none
+		}
+
+		-- The literal type of this string, held once.
+		function addLiteral = (
+			self
+			text: String
+		): ValueType mutates self.literals => ValueType.Literal {
+			id = self.literals.position(text)
+		}
+
+		function literal = (self, id: LiteralId): String => self.literals.item(id)
+
+		-- A field that the other object lacks. Tuples differ by length, never by name.
+		function missingField = (self, expected: ObjectId, given: ObjectId): String? => {
+			if expected == given or self.isTuple(expected) or self.isTuple(given) { return none }
+			for field in self.fields(expected) {
+				if fieldNamed(self.fields(given), field.name) is none { return field.name }
+			}
+			none
+		}
+
+		-- Flatten and order the alternatives. No values give `Never`, one alternative gives itself.
+		function union = (
+			self
+			types: Array<ValueType>
+		): ValueType mutates self.unions, self.enumerationSubsets =>
+			self.normalizedUnion(types, UnionSource.written)
+
+		function normalizedUnion = (
+			self
+			types: Array<ValueType>
+			source: UnionSource
+		): ValueType mutates self.unions, self.enumerationSubsets => {
+			mutable alternatives: Array<ValueType> = []
+			for valueType in types {
+				self.everyMember(valueType, (item) => {
+					if item.hasValues()
+						and not alternatives.some((other) => self.absorbs(source, other, item)) {
+						alternatives.deleteWhere((other) => self.absorbs(source, item, other))
+						alternatives.push(item)
+					}
+					true
+				})
+			}
+			if alternatives.includes(ValueType.BooleanLiteral { value = false })
+				and alternatives.includes(ValueType.BooleanLiteral { value = true }) {
+				alternatives.deleteWhere((other) => other is ValueType.BooleanLiteral)
+				alternatives.push(ValueType.Boolean)
+			}
+			self.combineEnumerations(alternatives)
+			if alternatives.length == 0 { return ValueType.Never }
+			if alternatives.length == 1 { return alternatives[0] }
+			alternatives.sortInPlace((first, second) => identity.order(self, first, second))
+			let hasNone = alternatives.includes(ValueType.None)
+			let length = deps.foundation.small(alternatives.length)
+			ValueType.Union({ index = self.unions.position(alternatives), length, hasNone })
+		}
+
+		function absorbs = (
+			self
+			source: UnionSource
+			first: ValueType
+			second: ValueType
+		): Boolean => {
+			if source == UnionSource.written and first is ValueType.Object | ValueType.Array {
+				return first == second
+			}
+			if first is ValueType.Object
+				and second is ValueType.Object
+				and root.objectUnions.distinctOrigins(self, first.id, second.id) { return false }
+			mutable active: Array<TypePair> = []
+			self.acceptsStored(first, second, active)
+		}
+
+		function alternatives = (self, union: UnionId): Array<ValueType> in self.unions.items => {
+			assert union.index < self.unions.items.length
+			self.unions.items[union.index]
+		}
+
+		function table = (self, item: ValueType, kind: TableKind): ValueType mutates self.arrays =>
+			ValueType.Table({ item = self.arrays.position(item), kind })
+
+		function collectionItem = (self, collection: ValueType): ValueType? => when collection is {
+			ValueType.Table as id => self.tableItem(id)
+			ValueType.Array as id => self.itemType(id)
+			else => none
+		}
+
+		-- The steps from an entry of the owner to the item that a type `T in owner` designates, when
+		-- only this type is known.
+		function entrySteps = (self, selection: Selection): FieldPath => {
+			let entry = self.collectionItem(selection.owner)
+			if entry is none { return [] }
+			mutable steps: FieldPath = []
+			mutable whole: ValueType = entry
+			if selection.owner is ValueType.Table {
+				let pair = self.mapPair(selection.owner)
+				if pair is not none and pair.value == selection.item {
+					steps.push(PathStep.Field { object = entry, field = 1 })
+					whole = pair.value
+				}
+			}
+			-- The item can also be a part of another one of its type.
+			if whole != selection.item or self.nests(whole) { steps.push(PathStep.Within) }
+			steps
+		}
+
+		function tableItem = (self, id: TableId): ValueType => self.arrays.item(id.item)
+
+		function mapPair = (self, id: TableId): MapPair? => {
+			if not id.isMap() { return none }
+			let item = self.tableItem(id)
+			assert item is ValueType.Object
+			use fields = self.fields(item.id)
+			assert fields.length == 2
+			{ key = fields[0].valueType, value = fields[1].valueType }
+		}
+
+		function tableKey = (self, id: TableId): ValueType => {
+			let pair = self.mapPair(id)
+			if pair is none { self.tableItem(id) } else { pair.key }
+		}
+
+		function array = (self, item: ValueType): ValueType mutates self.arrays =>
+			self.arrayWithStorage(item, ArrayStorage.Dynamic)
+
+		-- The array that `sort` and `reverse` give. A growing array never moves its items, so a new
+		-- order of them is an ordinary array.
+		function orderedArray = (self, array: ValueType): ValueType mutates self.arrays => {
+			if array is ValueType.Array and array.storage is ArrayStorage.Growing {
+				self.array(self.itemType(array))
+			} else {
+				array
+			}
+		}
+
+		function arrayWithStorage = (
+			self
+			item: ValueType
+			storage: ArrayStorage
+		): ValueType mutates self.arrays =>
+			ValueType.Array({ item = self.arrays.position(item), storage })
+
+		function itemType = (self, array: ArrayId): ValueType => self.arrays.item(array.item)
+
+		function arrayItem = (self, valueType: ValueType): ValueType? => {
+			let id = self.arrayId(valueType)
+			if id is none { none } else { self.itemType(id) }
+		}
+
+		function arrayId = (self, valueType: ValueType): ArrayId? => when self.alternative(
+			valueType
+			Kind.Tuple
+		) is {
+			ValueType.Array as id => id
+			else => none
+		}
+
+		-- The type of the items of an array, for the walks from an array to those that it holds. The
+		-- items of one that holds itself lead back to it, so it has none here.
+		function nestedItem = (self, valueType: ValueType): ValueType? => {
+			let id = self.arrayId(valueType)
+			if id is none or self.isRecursive(ValueType.Array(id)) { return none }
+			self.itemType(id)
+		}
+
+		function needsItemType = (self, valueType: ValueType): Boolean => {
+			mutable collection = valueType
+			while let item = self.nestedItem(collection) {
+				if item is ValueType.Never { return true }
+				collection = item
+			}
+			false
+		}
+
+		-- A generic callback has one slot per required specialization. Reserve a distinct layout
+		-- before checking its receiver and append slots as the receiver requests them. Ordinary
+		-- empty objects keep their own id.
+		function callbackTable = (self, identity: UInt64): ObjectId mutates self.objects =>
+			self.objects.add({ origin = ObjectOrigin.Callback { identity }, fields = [] })
+
+		-- The value of a callback parameter: a function, or the closures of a generic one.
+		function isCallback = (self, valueType: ValueType): Boolean => when valueType is {
+			ValueType.Function => true
+			ValueType.Object as { id } => self.objectOrigin(id) is ObjectOrigin.Callback
+			else => false
+		}
+
+		function callbackSlot = (
+			self
+			id: ObjectId
+			valueType: ValueType
+		): Integer mutates self.objects => {
+			assert id < self.objects.items.length
+			use fields = self.objects.items[id].fields
+			let slot = fields.length
+			fields.push({ name = "instance{slot}", valueType })
+			slot
+		}
+
+		-- The identifier of the object type with these fields, in this order.
+		function addObject = (self, fields: Array<Field>): ObjectId mutates self.objects =>
+			self.objectWithOrigin(ObjectOrigin.Structure, fields)
+
+		-- A declaration with methods retains its identity for member resolution. Structural
+		-- compatibility still compares only stored fields.
+		function objectWithOrigin = (
+			self
+			origin: ObjectOrigin
+			fields: Array<Field>
+		): ObjectId mutates self.objects => self.objects.position({ origin, fields = copy fields })
+
+		function objectOwner = (self, id: ObjectId): Integer? => when self.objectOrigin(id) is {
+			ObjectOrigin.Declaration | ObjectOrigin.Payload as { declaration } => declaration
+			else => none
+		}
+
+		-- The declaration of the component that the elements of this type describe.
+		function component = (self, valueType: ValueType): Integer? => {
+			if valueType is not ValueType.Object { return none }
+			when self.objectOrigin(valueType.id) is {
+				ObjectOrigin.Component as { declaration } => declaration
+				else => none
+			}
+		}
+
+		-- Whether the values of this type are elements.
+		function isElement = (self, valueType: ValueType): Boolean =>
+			self.component(valueType) is not none
+
+		-- Whether a component receives this function to call it when something happens, or to create
+		-- an instance. The other functions that it receives only compute a value.
+		function isHandler = (self, valueType: ValueType): Boolean => when valueType is {
+			ValueType.Function as { id } => self.signature(id).contract.access.handlesEvents()
+			else => false
+		}
+
+		-- Whether a component receives this function: it names the places of its code.
+		function isLent = (self, valueType: ValueType): Boolean => when valueType is {
+			ValueType.Function as { id } => self.signature(id).isLent
+			else => false
+		}
+
+		-- Whether the value holds an element, or a function that a component received. It can hold
+		-- the places of a component, so it stays in the trees and in the code that this one runs.
+		-- What a function gives is not a part of it.
+		function holdsLent = (self, valueType: ValueType): Boolean =>
+			self.hasComponents
+				and self.holdsData([valueType], (held) => self.isLent(held) or self.isElement(held))
+
+		function objectOrigin = (self, id: ObjectId): ObjectOrigin => self.objects.item(id).origin
+
+		-- The tag of an object beside others in a union, in the compiler's namespace.
+		function objectTag = (self, id: ObjectId): String =>
+			"Fa.Object%{identity.storageIdentity(self, ValueType.Object { id })}"
+
+		function fields = (self, id: ObjectId): Array<Field> in self.objects.items => {
+			assert id < self.objects.items.length
+			self.objects.items[id].fields
+		}
+
+		-- Whether the object type is a tuple: its fields are named by their positions. A name of the
+		-- source never starts with a digit.
+		function isTuple = (self, id: ObjectId): Boolean => {
+			use fields = self.fields(id)
+			fields.length > 0 and fields[0].name == "0"
+		}
+	}
+
+	-- An integer type: a range, and the type it refines. Two integer types are the same type when
+	-- they have the same base and the same range.
+	type IntegerType = {
+		base: IntegerBase
+		minimum: BigInt
+		maximum: BigInt
+
+		-- The name a stop prints, as the documentation writes the type: `Int8`,
+		-- `Integer where self is in 0..=200`. A bound of the base is not written.
+		function name = (self, target: Target): String => {
+			if self.minimum == self.maximum { return "{self.minimum}" }
+			let whole = self.base.whole(target)
+			let name = self.base.name()
+			if self.minimum == whole.minimum {
+				return if self.maximum == whole.maximum {
+					name
+				} else {
+					"{name} where self <= {self.maximum}"
+				}
+			}
+			if self.maximum == whole.maximum { return "{name} where self >= {self.minimum}" }
+			"{name} where self is in {self.minimum}..={self.maximum}"
+		}
+	}
+
+	-- The integer types that a range refines.
+	type IntegerBase = Enum {
+		integer
+		int8
+		int16
+		int32
+		int64
+		int128
+		uInt8
+		uInt16
+		uInt32
+		uInt64
+		uInt128
+
+		-- The type with this name.
+		function named = (name: String): IntegerBase? => when name is {
+			"Integer" => Self.integer
+			"Int8" => Self.int8
+			"Int16" => Self.int16
+			"Int32" => Self.int32
+			"Int64" => Self.int64
+			"Int128" => Self.int128
+			"UInt8" => Self.uInt8
+			"UInt16" => Self.uInt16
+			"UInt32" => Self.uInt32
+			"UInt64" => Self.uInt64
+			"UInt128" => Self.uInt128
+			else => none
+		}
+
+		function name = (self): String => when self is {
+			Self.integer => "Integer"
+			Self.int8 => "Int8"
+			Self.int16 => "Int16"
+			Self.int32 => "Int32"
+			Self.int64 => "Int64"
+			Self.int128 => "Int128"
+			Self.uInt8 => "UInt8"
+			Self.uInt16 => "UInt16"
+			Self.uInt32 => "UInt32"
+			Self.uInt64 => "UInt64"
+			Self.uInt128 => "UInt128"
+		}
+
+		function isWide = (self): Boolean => when self is {
+			Self.int64 | Self.uInt64 | Self.int128 | Self.uInt128 => true
+			else => false
+		}
+
+		-- The whole type, without refinement. Only the range of `Integer` depends on the target.
+		function whole = (self, target: Target): IntegerType => {
+			let bounds = when self is {
+				Self.integer => target.integerBounds()
+				Self.int8 => Interval { minimum = -128n, maximum = 127n }
+				Self.int16 => Interval { minimum = -32768n, maximum = 32767n }
+				Self.int32 => Interval { minimum = -2147483648n, maximum = 2147483647n }
+				Self.int64 => Interval {
+					minimum = -9223372036854775808n
+					maximum = 9223372036854775807n
+				}
+				Self.int128 => Interval {
+					minimum = -170141183460469231731687303715884105728n
+					maximum = 170141183460469231731687303715884105727n
+				}
+				Self.uInt8 => Interval { minimum = 0n, maximum = 255n }
+				Self.uInt16 => Interval { minimum = 0n, maximum = 65535n }
+				Self.uInt32 => Interval { minimum = 0n, maximum = 4294967295n }
+				Self.uInt64 => Interval { minimum = 0n, maximum = 18446744073709551615n }
+				Self.uInt128 => Interval {
+					minimum = 0n
+					maximum = 340282366920938463463374607431768211455n
+				}
+			}
+			{ base = self, minimum = bounds.minimum, maximum = bounds.maximum }
+		}
+	}
+
+	type Block = {
+		statements: Array<Statement> = []
+
+		-- The value of the block: its last expression, when the block is used as a value.
+		result: ExpressionId? = none
+	}
+
+	-- An assignment or spread selects fields, member data and proven items in order.
+	type FieldPath = Array<PathStep>
+
+	-- A field available on every remaining alternative of an object union.
+	type SharedField = {
+		name: String
+		choices: Array<FieldChoice>
+	}
+
+	type FieldChoice = {
+		member: ValueType
+		object: ObjectId
+		field: Integer
+	}
+
+	-- An executable index and its identity at selection time. Lowering evaluates only the operand.
+	-- The checker uses the saved identity even when subsequent arguments have reassigned the
+	-- original index.
+	type Index = {
+		operand: ExpressionId
+		facts: IndexFacts = {}
+	}
+
+	type PathStep = Union {
+		-- The alternative that a place holds, tested by this expression.
+		View = {
+			valueType: ValueType
+			test: ExpressionId
+		}
+
+		Field = {
+			object: ValueType
+			field: Integer
+		}
+
+		Shared = SharedField
+
+		Index = {
+			collection: ValueType
+			index: Index
+		}
+
+		-- An unnamed place inside the element before it, which has another type than the parameter
+		-- that designates this place.
+		Within
+	}
+
+	type Statement = Union {
+		-- `let` or `mutable`: the local starts to exist with this value.
+		Declare = {
+			local: LocalId
+			value: ExpressionId
+		}
+
+		-- `derived`: the function computes the value and stores it in the object of the local, its
+		-- last capture, which the expression does not give. It returns whether the value is another
+		-- one.
+		Derive = {
+			local: LocalId
+			compute: ExpressionId
+		}
+
+		-- Bind an alias of an existing local, field or indexed place.
+		Borrow = {
+			local: LocalId
+			value: ExpressionId
+		}
+
+		-- Select another place for a `mutable use` binding.
+		Reuse = {
+			local: LocalId
+			value: ExpressionId
+		}
+
+		-- Replaces the place, the local itself for an empty path.
+		Assign = {
+			local: LocalId
+			path: FieldPath
+			value: ExpressionId
+		}
+
+		-- An expression whose value is not used.
+		Expression = { value: ExpressionId }
+
+		-- A count through a range. The counter advances at each `continue` and, when the body
+		-- completes, at its end.
+		For = {
+			local: LocalId
+
+			-- When present, advance by the UTF-16 length of this round's code point.
+			codePoint: LocalId?
+
+			range: IntegerRange
+			body: BlockId
+			bodyCompletes: Boolean
+			isParallel: Boolean
+
+			-- How many threads the program asks for, when several share the rounds.
+			threads: LocalId?
+		}
+
+		While = {
+			-- With a binding the condition gives an optional, and the binding holds its present
+			-- value. Without one the condition gives a Boolean.
+			binding: LocalId?
+
+			condition: ExpressionId
+			body: BlockId
+		}
+
+		-- Leaves the innermost loop. A `loop` used as a value takes the value; one used as a
+		-- statement drops it.
+		Break = { value: ExpressionId? }
+
+		-- Starts the next round of the innermost loop.
+		Continue
+
+		Return = { value: ExpressionId? }
+
+		-- `assert`: the program stops when the condition is false, at the first character of
+		-- `span`, the whole statement.
+		Assert = {
+			condition: ExpressionId
+
+			-- The original spelling of the condition, for the failure report.
+			text: String
+
+			span: SourceSpan
+		}
+	}
+
+	type IntegerRange = Union {
+		Direct = {
+			start: ExpressionId
+			end: ExpressionId?
+			inclusive: Boolean
+			span: SourceSpan
+		}
+
+		Stored = { value: ExpressionId }
+
+		function inclusive_ = (self): Boolean => self is Self.Direct and self.inclusive
+	}
+
+	type Selection = {
+		owner: ValueType
+		item: ValueType
+		optional: Boolean
+	}
+
+	-- A field of a type, on the path from an owner to a place.
+	type OwnerField = {
+		object: ValueType
+		field: Integer
+	}
+
+	type Dependent = {
+		owner: Owner
+		fields: Array<OwnerField>
+		selection: Selection
+
+		-- A read-only slot of optional type also accepts a lookup that found nothing. A write still
+		-- needs a proof of designation.
+		function input = (self): Selection => Selection {
+			owner = self.selection.owner
+			item = self.selection.item
+			optional = self.selection.optional or self.selection.item.mayBeNone()
+		}
+	}
+
+	type Owner = Union {
+		Parameter = { position: Integer }
+		Module = { module: ModuleId }
+	}
+
+	type Returned = {
+		owner: ExpressionId
+		selection: Selection
+	}
+
+	type IndexInput = Union {
+		-- Slice or UTF-16 unit. The original owner replaces the saved value.
+		View = { local: LocalId? }
+
+		-- A call selects a place below a particular owner, possibly through fields.
+		Returned = {
+			selection: Selection
+			temporary: Boolean
+			path: FieldPath
+		}
+
+		Length = { local: LocalId }
+
+		-- The index reads the collection through this binding, in which it can change the length
+		-- first.
+		Within = { local: LocalId }
+
+		-- As for `Within`, but the position is -1 when no item matches.
+		Find = { local: LocalId }
+
+		MapSlot = {
+			table: LocalId
+			key: Index
+			optional: Boolean
+		}
+	}
+
+	-- Why the code reads a length: what it then depends on differs, and not the number.
+	type LengthUse = Enum {
+		value
+
+		-- To look for the item at an index.
+		bound
+
+		-- To go over the items.
+		walk
+	}
+
+	type Expression = {
+		kind: ExpressionKind
+		valueType: ValueType
+		span: SourceSpan
+
+		-- Whether the code gives the value itself, which is the same whenever it runs.
+		function isConstant = (self): Boolean => when self.kind is {
+			ExpressionKind.Integer | ExpressionKind.BigInt | ExpressionKind.Float | ExpressionKind.Boolean | ExpressionKind.String | ExpressionKind.None =>
+				true
+			else => false
+		}
+
+		-- The call that supplies this place can return no reference.
+		function selectsOptionally = (self): Boolean => {
+			use kind = self.kind
+			if kind is not ExpressionKind.Index { return false }
+			use input = kind.input
+			input is IndexInput.Returned and input.selection.optional
+		}
+
+		-- A constant, or a variable.
+		function isSettled = (self): Boolean => {
+			use kind = self.kind
+			if kind is ExpressionKind.Tag { return kind.data is none }
+			kind is ExpressionKind.Local or self.isConstant()
+		}
+	}
+
+	type StringRead = Enum { unit, codeUnit, codePoint }
+
+	type StringOperation = Enum {
+		upperCase
+		lowerCase
+		trim
+		trimStart
+		trimEnd
+		utf8Length
+		wellFormed
+		codePoints
+		characters
+		split
+		join
+		replace
+		replaceAll
+		repeat
+		padStart
+		padEnd
+	}
+
+	type StringSearch = Enum { includes, startsWith, endsWith, indexOf, lastIndexOf }
+
+	type FlagOperator = Enum { union, difference, subset }
+
+	type BitOperator = Enum { bitAnd, bitOr, bitXor, bitNot, shiftLeft, shiftRight }
+
+	-- A half-open segment of the collected arguments. Its offsets are fixed when the input is
+	-- evaluated, even for multiple spreads.
+	type VariadicItem = {
+		value: ExpressionId
+		spread: Boolean
+		start: Interval
+		end: Interval
+	}
+
+	type Comparison = {
+		operator: ComparisonOperator
+		right: ExpressionId
+	}
+
+	-- The operands of every kind are evaluated in the order of their fields.
+	type ExpressionKind = Union {
+		-- The program arguments, excluding the executable and source file.
+		Arguments
+
+		-- One bit per flag.
+		Flags = { value: BigInt }
+
+		FlagNames = { operand: ExpressionId }
+
+		Bits = {
+			operator: BitOperator
+			receiver: ExpressionId
+
+			-- Absent for the unary complement. A shift amount is proven in range.
+			argument: ExpressionId?
+		}
+
+		FlagsOperation = {
+			operator: FlagOperator
+			left: ExpressionId
+			right: ExpressionId
+		}
+
+		Integer = { value: BigInt }
+		BigInt = { value: BigInt }
+
+		-- An explicit, independent snapshot at this point in evaluation order.
+		Copy = { operand: ExpressionId }
+
+		-- A collection whose items are used to construct independent storage. The ownership pass
+		-- must check the transfer of the source as a whole.
+		StoreItems = { operand: ExpressionId }
+
+		ToBigInt = { operand: ExpressionId }
+		ParseInteger = { operand: ExpressionId }
+		ParseFloat = { operand: ExpressionId }
+		Float = { value: Float }
+		ToFloat = { operand: ExpressionId }
+		ToPercentage = { operand: ExpressionId }
+
+		-- Store the underlying integer or convert a proven finite whole float.
+		ToInteger = { operand: ExpressionId }
+
+		Boolean = { value: Boolean }
+		String = { value: String }
+		None
+
+		-- A string with expressions: each part becomes text in the written order, then they are
+		-- joined.
+		Template = { parts: Array<TemplatePart> }
+
+		-- A read of a local, narrowed to the alternatives the facts leave possible.
+		Local = { local: LocalId }
+
+		-- An alias whose read requires a record alternative tag. Place operations keep using the
+		-- original storage, including writes through the view.
+		ReadView = {
+			local: LocalId
+			value: ExpressionId
+		}
+
+		-- Whether the local holds this alternative of its declared union.
+		Is = {
+			local: LocalId
+			alternative: ValueType
+		}
+
+		-- Search a table by key. The infix form evaluates its key first.
+		KeyIndex = {
+			table: ExpressionId
+			key: ExpressionId
+			keyFirst: Boolean
+		}
+
+		-- The slot of the element of a pool that a place designates.
+		Slot = {
+			pool: ExpressionId
+			element: ExpressionId
+		}
+
+		-- How many elements have left the slot of a pool that an index selects.
+		Departures = {
+			pool: ExpressionId
+			slot: ExpressionId
+		}
+
+		-- Membership compares the left operand against each array element with `==`.
+		InArray = {
+			item: ExpressionId
+			array: ExpressionId
+		}
+
+		-- Array methods evaluate the receiver first. The result is a Boolean for includes, or an
+		-- optional integer for indexOf.
+		FindInArray = {
+			array: ExpressionId
+			item: ExpressionId
+		}
+
+		-- An integer tested against the bounds of a stored range.
+		InRange = {
+			item: ExpressionId
+			range: ExpressionId
+		}
+
+		-- A named union member and its data, if any.
+		Tag = {
+			tag: TaggedId
+			data: ExpressionId?
+		}
+
+		-- The record chosen for a store into a union of several objects.
+		ObjectAlternative = {
+			object: ObjectId
+			value: ExpressionId
+		}
+
+		-- An object literal: its parts, in the written order.
+		Object = { parts: Array<ObjectPart> }
+
+		Array = { items: Array<ExpressionId> }
+
+		-- An item of the list literal being checked, which replaces it once it knows the type of its
+		-- items. None is left in a checked program.
+		Item = ListItem
+
+		-- The empty collection that `clear` leaves in the place of another one.
+		Cleared
+
+		-- A variadic argument of borrowed items, each either one argument or all the elements of a
+		-- spread collection.
+		Gather = { items: Array<VariadicItem> }
+
+		EncodeUtf8 = { operand: ExpressionId }
+		DecodeUtf8 = { operand: ExpressionId }
+		DecodeUtf8Lossy = { operand: ExpressionId }
+		ToBytes = { operand: ExpressionId }
+		BytesToArray = { operand: ExpressionId }
+
+		-- The number of bytes, then the value of each one.
+		FilledBytes = {
+			length: ExpressionId
+			value: ExpressionId
+		}
+
+		Length = {
+			collection: ExpressionId
+			purpose: LengthUse
+		}
+
+		-- A compile-time bound. Evaluating the receiver may still have effects.
+		Capacity = {
+			collection: ExpressionId
+			limit: UInt32
+		}
+
+		-- A field that a worker shows to the others, by its position in the contents.
+		Shown = {
+			worker: ExpressionId
+			field: Integer
+		}
+
+		-- The sequence and two ordered, half-open bounds in 0..=length.
+		Slice = {
+			sequence: ExpressionId
+			start: ExpressionId
+			end: ExpressionId
+		}
+
+		Transform = {
+			operation: StringOperation
+			operands: Array<ExpressionId>
+		}
+
+		-- A UTF-16 read at an index proven in bounds.
+		ReadString = {
+			text: ExpressionId
+			index: ExpressionId
+			operation: StringRead
+		}
+
+		SearchString = {
+			text: ExpressionId
+			search: ExpressionId
+			operation: StringSearch
+		}
+
+		FloatExtremum = {
+			maximum: Boolean
+			left: ExpressionId
+			right: ExpressionId
+		}
+
+		-- A method of a float, which takes no argument: `ratio.round()`.
+		FloatFunction = {
+			operation: FloatFunction
+			operand: ExpressionId
+		}
+
+		-- An item whose index is proven in bounds.
+		Index = {
+			array: ExpressionId
+
+			-- Bind the length for array bounds, or the evaluated map for a key lookup.
+			input: IndexInput?
+
+			index: Index
+		}
+
+		-- A new handle on these contents.
+		Share = { operand: ExpressionId }
+
+		-- The contents that a handle shares. Only a `Statement.Borrow` names them, to read them or
+		-- to change them.
+		Contents = {
+			cell: ExpressionId
+			changes: Boolean
+		}
+
+		-- A field, tuple item or member data (position zero).
+		Field = {
+			object: ExpressionId
+			field: Integer
+		}
+
+		SharedField = {
+			object: ExpressionId
+			field: SharedField
+		}
+
+		Negate = {
+			operand: ExpressionId
+			overflow: Overflow
+		}
+
+		Arithmetic = {
+			operator: ArithmeticOperator
+			left: ExpressionId
+			right: ExpressionId
+			overflow: Overflow
+		}
+
+		-- `+` between two strings.
+		Concatenate = {
+			left: ExpressionId
+			right: ExpressionId
+		}
+
+		-- `a < b <= c`, and `a == b` as a chain of one comparison. Each operand is evaluated once,
+		-- and none after the first comparison that is false.
+		Comparison = {
+			first: ExpressionId
+			rest: Array<Comparison>
+		}
+
+		Not = { operand: ExpressionId }
+
+		-- The right side is evaluated only when the left side is true.
+		And = {
+			left: ExpressionId
+			right: ExpressionId
+		}
+
+		-- The right side is evaluated only when the left side is false.
+		Or = {
+			left: ExpressionId
+			right: ExpressionId
+		}
+
+		-- `left ?? right`: the left side, an optional, unless it is `none`. The right side is
+		-- evaluated only then.
+		Fallback = {
+			left: ExpressionId
+			right: ExpressionId
+		}
+
+		Closure = {
+			functionId: FunctionId
+			captures: Array<ExpressionId>
+		}
+
+		IndirectCall = {
+			callee: ExpressionId
+			arguments: Array<ExpressionId>
+		}
+
+		Call = {
+			callee: Callee
+			arguments: Array<ExpressionId>
+		}
+
+		-- `await` of this call. The other calls of an async function keep the thread.
+		Await = { operand: ExpressionId }
+
+		-- `start` of this call, of a function or of a closure whose captures are locals. Its type is
+		-- the type of the handle, or `Void` for a detached task. The first argument of an action is
+		-- its worker, which runs it at its turn.
+		Start = {
+			call: ExpressionId
+			isAction: Boolean
+		}
+
+		-- `watch`: this function runs now, then after each change of what it read. It gives its
+		-- cleanup function or `none`.
+		Watch = { operand: ExpressionId }
+
+		-- `await` of the task in this place, which it consumes.
+		Join = {
+			task: ExpressionId
+
+			-- The error thrown when the task was cancelled, unless none can have cancelled it.
+			cancelled: ExpressionId?
+
+			-- Whether the wait keeps the thread, as a call without `await` does.
+			blocks: Boolean
+		}
+
+		-- A field projection through `?.`. The receiver is evaluated once. A read may borrow the
+		-- field while a store may transfer it.
+		OptionalField = {
+			receiver: ExpressionId
+			local: LocalId
+			absent: ExpressionId
+			field: ExpressionId
+		}
+
+		-- When the expression has a value, each block gives it with its result, or never completes.
+		If = {
+			condition: ExpressionId
+			thenBlock: BlockId
+			elseBlock: BlockId?
+		}
+
+		-- A failure in the first block gives the handler its error.
+		Catch = {
+			body: BlockId
+			error: LocalId
+			handler: BlockId
+		}
+
+		-- A written `do` block ends the lifetime of its declarations.
+		Do = { block: BlockId }
+
+		-- Generated steps within one statement. Their temporaries survive the call, including any
+		-- operands that follow the sequence.
+		Sequence = { block: BlockId }
+
+		-- Repeats its body until a `break`, whose value is the value of the loop. A `loop` used as a
+		-- statement has the type `Void`.
+		Loop = { block: BlockId }
+
+		-- `throw error`: fails with the error. It never completes, so it stands where a statement
+		-- stands, as a call of type `Never` does.
+		Throw = { operand: ExpressionId }
+	}
+
+	-- What a place of a list literal adds to the list.
+	type ListItem = {
+		value: ExpressionId
+
+		-- `...value`: every item of the collection.
+		isSpread: Boolean
+
+		length: Interval
+	}
+
+	-- A field read from the source of a spread, by its path in the source.
+	type SpreadField = {
+		path: FieldPath
+
+		-- The position of the field in the literal.
+		field: Integer
+	}
+
+	-- A part of an object literal.
+	type ObjectPart = Union {
+		-- A value, with the position of its field in the type.
+		Value = {
+			field: Integer
+			value: ExpressionId
+		}
+
+		-- A configuration setting filled in by its type.
+		ConfigurationDefault = {
+			field: Integer
+			value: ExpressionId
+		}
+
+		-- `...source`: the source, evaluated once, and the fields read from it.
+		Spread = {
+			source: ExpressionId
+			fields: Array<SpreadField>
+			preserveDefaults: Boolean
+		}
+
+		-- The expression that the part evaluates: the value, or the source.
+		function evaluated = (self): ExpressionId => when self is {
+			Self.Value as part => part.value
+			Self.ConfigurationDefault as part => part.value
+			Self.Spread as part => part.source
+		}
+	}
+
+	type TemplatePart = Union {
+		Text = { text: String }
+		Expression = { value: ExpressionId }
+	}
+
+	type ArithmeticOperator = Enum {
+		add
+		subtract
+		multiply
+		divide
+		floorDivide
+		floorRemainder
+		power
+	}
+
+	type ComparisonOperator = Enum { equal, notEqual, less, lessOrEqual, greater, greaterOrEqual }
+
+	-- How to handle an arithmetic result outside the range of its type.
+	type Overflow = Enum {
+		-- The checker proved that the result fits: no check at run time.
+		impossible
+
+		-- Apply the build policy when the result can overflow.
+		possible
+
+		-- An explicit method always follows its own policy.
+		wrap
+
+		saturate
+
+		-- A checked method tests for a missing result and throws ArithmeticError.
+		missing
+
+		-- The final safe-integer check of an explicit method on JavaScript.
+		stop
+	}
+
+	-- The functions of one float, which the methods of a float call.
+	type FloatFunction = Enum {
+		floor
+		ceiling
+		truncate
+
+		-- To the nearest integer, a half away from zero.
+		round
+
+		squareRoot
+		absolute
+		isNan
+		isFinite
+	}
+
+	type Callee = Union {
+		Function = { functionId: FunctionId }
+		Builtin = { builtin: Builtin }
+	}
+
+	type Builtin = Enum {
+		consoleLog
+		consoleError
+		arrayPush
+
+		-- Gives the slot of the new item.
+		poolAdd
+
+		arrayInsert
+		arrayDelete
+		arrayTake
+		arrayPop
+		arraySort
+		arraySwap
+		arrayReverse
+		tablePut
+		tableTake
+		taskCancel
+
+		-- The position of the first of these tasks to end.
+		taskFirst
+
+		-- The position of the first of these tasks to fail or to be cancelled, or -1.
+		taskFirstFailed
+
+		taskYield
+
+		-- A round of a loop: the task yields once its turn has lasted long enough.
+		taskTurn
+
+		-- Gives its turn now to a task that has not begun.
+		taskBegin
+
+		-- A new ticket, for one wait of the current task.
+		taskTicket
+
+		-- Waits for `taskWake` with this ticket, or for a cancellation.
+		taskPark
+
+		-- Makes ready the task that waits with this ticket, if there is one.
+		taskWake
+
+		-- Stops the program once the values of the modules are being destroyed: no task can start
+		-- without a handle any more.
+		taskDetach
+
+		sleep
+
+		-- Other tasks can run before the call ends.
+		function canWait = (self): Boolean => when self is {
+			Self.taskFirst | Self.taskFirstFailed | Self.taskYield | Self.taskTurn | Self.taskPark | Self.sleep =>
+				true
+			else => false
+		}
+
+		function changesArray = (self): Boolean => when self is {
+			Self.arrayPush | Self.poolAdd | Self.arrayInsert | Self.arrayDelete | Self.arrayTake | Self.arrayPop | Self.arraySort | Self.arraySwap | Self.arrayReverse | Self.tablePut | Self.tableTake =>
+				true
+			else => false
+		}
+	}
+
+	-- The expressions and the blocks of the program. An expression names its operands by their
+	-- positions, and several places can name the same one: none changes it afterwards.
+	type Code = {
+		expressions: Array<Expression> = []
+		blocks: Array<Block> = []
+
+		function add = (
+			self
+			kind: ExpressionKind
+			valueType: ValueType
+			span: SourceSpan
+		): ExpressionId mutates self.expressions => {
+			self.expressions.push({ kind = copy kind, valueType, span })
+			deps.foundation.small(self.expressions.length - 1)
+		}
+
+		function expression = (self, id: ExpressionId): Expression in self.expressions => {
+			assert id < self.expressions.length
+			self.expressions[id]
+		}
+
+		-- A new expression with the same operands, which can then change.
+		function copyExpression = (
+			self
+			id: ExpressionId
+		): ExpressionId mutates self.expressions => {
+			let expression = copy self.expression(id)
+			self.expressions.push(expression)
+			deps.foundation.small(self.expressions.length - 1)
+		}
+
+		function addBlock = (self, block: Block): BlockId mutates self.blocks => {
+			self.blocks.push(copy block)
+			deps.foundation.small(self.blocks.length - 1)
+		}
+
+		function block = (self, id: BlockId): Block in self.blocks => {
+			assert id < self.blocks.length
+			self.blocks[id]
+		}
+
+		function local = (
+			self
+			id: LocalId
+			valueType: ValueType
+			span: SourceSpan
+		): ExpressionId mutates self.expressions =>
+			self.add(ExpressionKind.Local { local = id }, valueType, span)
+
+		-- Whether a call supplies this place: a returned reference, or the value of a map entry
+		-- that the call may have inserted.
+		function selectedByCall = (self, id: ExpressionId): Boolean => {
+			use kind = self.expression(id).kind
+			if kind is ExpressionKind.Field {
+				use entry = self.expression(kind.object).kind
+				return entry is ExpressionKind.Index and entry.input is IndexInput.MapSlot
+			}
+			kind is ExpressionKind.Index and kind.input is IndexInput.Returned
+		}
+
+		-- A lambda that only names locals can be built where it is invoked.
+		function isDirectClosure = (self, id: ExpressionId): Boolean => {
+			use kind = self.expression(id).kind
+			kind is ExpressionKind.Closure
+				and kind.captures.every((capture) => self.isLocal(capture))
+		}
+
+		function isLocal = (self, id: ExpressionId): Boolean =>
+			self.expression(id).kind is ExpressionKind.Local
+
+		-- A lent callback, or the closures of a generic one, can be built where the call runs.
+		function isLentClosure = (self, id: ExpressionId): Boolean => when self.expression(
+			id
+		).kind is {
+			ExpressionKind.Closure as closure =>
+				closure.captures.every((capture) => self.buildsLate(capture))
+			ExpressionKind.Object as { parts } =>
+				parts.every((part) => self.buildsLate(part.evaluated()))
+			else => false
+		}
+
+		function buildsLate = (self, id: ExpressionId): Boolean =>
+			self.isLocal(id) or self.isLentClosure(id)
+
+		-- The receiver of a borrow whose position decides presence.
+		function guardedReceiver = (self, id: ExpressionId): ExpressionId? => {
+			use kind = self.expression(id).kind
+			if kind is ExpressionKind.Field and kind.field == 1 {
+				use entry = self.expression(kind.object).kind
+				if entry is not ExpressionKind.Index { return none }
+				use input = entry.input
+				if input is IndexInput.MapSlot and input.optional { return entry.array }
+				return none
+			}
+			if kind is not ExpressionKind.Index { return none }
+			use input = kind.input
+			let isGuarded = when input is {
+				IndexInput.MapSlot as slot => slot.optional
+				IndexInput.Find => true
+				else => false
+			}
+			if isGuarded { kind.array } else { none }
+		}
+	}
+}
+
+-- Whether the values of the type have parts that a walk goes to.
+function hasParts = (valueType: ValueType): Boolean => when valueType is {
+	ValueType.Object | ValueType.Cell | ValueType.Array | ValueType.Table | ValueType.Function | ValueType.Task | ValueType.Union | ValueType.Tagged =>
+		true
+	else => false
+}
+
+-- Whether two signatures ask the same of their callers.
+function sameCalls = (first: FunctionType, second: FunctionType): Boolean =>
+	first.variadic == second.variadic
+		and first.parameters == second.parameters
+		and first.result == second.result
+		and first.errors == second.errors
+		and first.contract == second.contract
+		and first.isAsync == second.isAsync
+		and first.isLent == second.isLent
+
+function numberFits = (expected: ValueType, given: ValueType): Boolean => {
+	if expected is ValueType.Integer and given is ValueType.Integer {
+		return expected.minimum <= given.minimum and given.maximum <= expected.maximum
+	}
+	-- every binary32 value is a binary64 value
+	expected is ValueType.Float and given is ValueType.Float32
+}

@@ -1,0 +1,276 @@
+-- Range analysis (`design/checker.md` section 2.3): an interval per integer expression, and the
+-- verdict on each arithmetic operation against the type its result goes to.
+use { ArithmeticOperator, IntegerType, Target, ValueType } = root.checked.core
+
+export namespace = {
+	-- Every integer the expression can give, bounds included.
+	type Interval = {
+		minimum: BigInt
+		maximum: BigInt
+
+		function plus = (self, constant: BigInt): Interval => {
+			{ minimum = self.minimum + constant, maximum = self.maximum + constant }
+		}
+
+		function negated = (self): Interval => {
+			{ minimum = -self.maximum, maximum = -self.minimum }
+		}
+
+		-- Whether it holds a single integer.
+		function isExact = (self): Boolean => self.minimum == self.maximum
+
+		-- The smallest interval that holds both.
+		function hull = (self, other: Interval): Interval => Interval {
+			minimum = least(self.minimum, other.minimum)
+			maximum = greatest(self.maximum, other.maximum)
+		}
+
+		function contains = (self, other: Interval): Boolean =>
+			self.minimum <= other.minimum and other.maximum <= self.maximum
+
+		-- The integers that both hold.
+		function overlap = (self, other: Interval): Interval? => {
+			if self.isDisjoint(other) { return none }
+			{
+				minimum = greatest(self.minimum, other.minimum)
+				maximum = least(self.maximum, other.maximum)
+			}
+		}
+
+		function isDisjoint = (self, other: Interval): Boolean =>
+			self.maximum < other.minimum or other.maximum < self.minimum
+
+		function exact = (value: BigInt): Interval => Interval { minimum = value, maximum = value }
+
+		-- Every `Integer` of the target.
+		function bounds = (target: Target): Interval => target.integerBounds()
+
+		-- Every integer of the type.
+		function of = (integer: IntegerType): Interval => Interval {
+			minimum = integer.minimum
+			maximum = integer.maximum
+		}
+
+		-- A float only needs a distinct origin for literal tests. Its single position carries no
+		-- information about the numeric value.
+		function tracked = (valueType: ValueType): Interval? =>
+			if valueType is ValueType.Float { exact(0n) } else { ofType(valueType) }
+
+		-- Scalar values, collection lengths and positions of union alternatives.
+		function ofType = (valueType: ValueType): Interval? => when valueType is {
+			ValueType.Integer as integer => of(integer)
+			ValueType.BigInt => big()
+			ValueType.Enumeration as id => Interval {
+				minimum = BigInt(id.minimum)
+				maximum = BigInt(id.maximum)
+			}
+			ValueType.Array as id => {
+				let capacity = id.capacity()
+				if capacity is none { return lengths() }
+				{ minimum = 0n, maximum = BigInt(capacity) }
+			}
+			ValueType.Table | ValueType.String => lengths()
+			ValueType.Union as union => Interval {
+				minimum = 0n
+				maximum = BigInt(union.length) - 1n
+			}
+			ValueType.BooleanLiteral as { value } => exact(if value { 1n } else { 0n })
+			ValueType.Boolean => Interval { minimum = 0n, maximum = 1n }
+			ValueType.None => exact(0n)
+			else => none
+		}
+
+		-- The length of any array, table or string.
+		function lengths = (): Interval => Interval { minimum = 0n, maximum = 281474976710656n }
+
+		-- The integers that the facts follow in a `BigInt`.
+		function big = (): Interval => root.bigIntegers.big()
+	}
+
+	-- What the checker knows about the result of an operation.
+	type Verdict = Union {
+		-- Always in the bounds: the interval of the result.
+		Impossible = Interval
+
+		-- Sometimes outside: the run time checks it in development builds, and a release build
+		-- wraps, so the result is known by its type only (section 6.6).
+		Possible
+
+		-- Always outside the bounds: an error of the program.
+		Certain = Interval
+	}
+
+	function least = (first: BigInt, second: BigInt): BigInt =>
+		if second < first { second } else { first }
+
+	function greatest = (first: BigInt, second: BigInt): BigInt =>
+		if first < second { second } else { first }
+
+	-- The order of two integers, for `sort`.
+	function order = (first: BigInt, second: BigInt): Integer =>
+		if first < second { -1 } else if first > second { 1 } else { 0 }
+
+	-- The interval of `-operand`, checked against `range`.
+	function negate = (operand: Interval, range: Interval): Verdict =>
+		verdict(operand.negated(), range)
+
+	-- The interval of `left operator right`.
+	function arithmetic = (
+		operator: ArithmeticOperator
+		left: Interval
+		right: Interval
+	): Interval => when operator is {
+		ArithmeticOperator.add => Interval {
+			minimum = left.minimum + right.minimum
+			maximum = left.maximum + right.maximum
+		}
+		ArithmeticOperator.subtract => Interval {
+			minimum = left.minimum - right.maximum
+			maximum = left.maximum - right.minimum
+		}
+		ArithmeticOperator.multiply => corners(left, right, (a, b) => saturated(a * b))
+		ArithmeticOperator.divide => {
+			-- a true division always gives a float
+			assert false
+			left
+		}
+		ArithmeticOperator.floorDivide =>
+			divide(
+				left
+				right
+				(numbers, divisors, _isReflected) => corners(numbers, divisors, floorDivide)
+			)
+		ArithmeticOperator.floorRemainder => divide(
+			left
+			right
+			(numbers, divisors, isReflected) => {
+				let result = remainder(numbers, divisors)
+				if isReflected { result.negated() } else { result }
+			}
+		)
+		ArithmeticOperator.power => power(left, right)
+	}
+
+	function verdict = (exact: Interval, range: Interval): Verdict =>
+		if range.contains(exact) {
+			Verdict.Impossible(exact)
+		} else if range.isDisjoint(exact) {
+			Verdict.Certain(exact)
+		} else {
+			Verdict.Possible
+		}
+
+	-- The largest integer that is not above the exact quotient, 0 for a divisor of zero.
+	function floorDivide = (number: BigInt, divisor: BigInt): BigInt =>
+		number // divisor catch _error => 0n
+
+	-- The remainder of `floorDivide`, which has the sign of the divisor.
+	function floorRemainder = (number: BigInt, divisor: BigInt): BigInt =>
+		number %% divisor catch _error => 0n
+}
+
+-- An operation monotone in each operand separately takes its extremes at the corners.
+function corners = (
+	left: Interval
+	right: Interval
+	operation: (number: BigInt, operand: BigInt) => BigInt
+): Interval => {
+	let first = operation(left.minimum, right.minimum)
+	Interval
+		.exact(first)
+		.hull(Interval.exact(operation(left.minimum, right.maximum)))
+		.hull(Interval.exact(operation(left.maximum, right.minimum)))
+		.hull(Interval.exact(operation(left.maximum, right.maximum)))
+}
+
+-- Zero is excluded, even when it lies between the bounds. Negating both operands keeps the quotient
+-- and negates the remainder.
+function divide = (
+	numbers: Interval
+	divisors: Interval
+	part: (numbers: Interval, divisors: Interval, isReflected: Boolean) => Interval
+): Interval => {
+	let below = () => part(numbers.negated(), positive(divisors.negated()), true)
+	let above = () => part(numbers, positive(divisors), false)
+	if divisors.maximum <= 0n {
+		below()
+	} else if divisors.minimum >= 0n {
+		above()
+	} else {
+		above().hull(below())
+	}
+}
+
+function positive = (divisors: Interval): Interval => {
+	{ minimum = greatest(divisors.minimum, 1n), maximum = divisors.maximum }
+}
+
+-- The quotients that a remainder follows exactly. A constant divided by every divisor up to its
+-- square root has as many quotients as divisors.
+let exactQuotients = 64
+
+-- For positive divisors, a change of quotient across the dividend interval gives every remainder.
+-- Otherwise the remainder is linear while the quotient stays fixed. Past `exactQuotients`, the
+-- divisors left give any remainder below them.
+function remainder = (numbers: Interval, divisors: Interval): Interval => {
+	mutable divisor = divisors.maximum
+	mutable result = Interval.exact(floorRemainder(numbers.minimum, divisors.minimum))
+	mutable quotients = 0
+	while divisor >= divisors.minimum and (result.minimum > 0n or result.maximum < divisor - 1n) {
+		let quotient = floorDivide(numbers.minimum, divisor)
+		quotients += 1
+		if quotient != floorDivide(numbers.maximum, divisor) or quotients > exactQuotients {
+			return result.hull({ minimum = 0n, maximum = divisor - 1n })
+		}
+		-- The smallest divisor for which both endpoints still give this quotient.
+		let limit = if quotient >= 0n {
+			floorDivide(numbers.maximum, quotient + 1n) + 1n
+		} else {
+			floorDivide(-numbers.minimum - 1n, -quotient) + 1n
+		}
+		let first = greatest(limit, divisors.minimum)
+		result = result
+			.hull(numbers.plus(-quotient * divisor))
+			.hull(numbers.plus(-quotient * first))
+		divisor = first - 1n
+	}
+	result
+}
+
+-- For each parity, only the first and last exponents matter. Include the base nearest zero for even
+-- powers. Beyond 127 only the sign and parity can matter: a magnitude above one already gives a
+-- result outside every target type.
+function power = (bases: Interval, exponents: Interval): Interval => {
+	let result = powerAt(bases, exponents.minimum)
+	if exponents.minimum >= exponents.maximum { return result }
+	result
+		.hull(powerAt(bases, exponents.minimum + 1n))
+		.hull(powerAt(bases, exponents.maximum - 1n))
+		.hull(powerAt(bases, exponents.maximum))
+}
+
+function powerAt = (bases: Interval, exponent: BigInt): Interval => {
+	let limited = least(exponent, 128n + floorRemainder(exponent, 2n))
+	let nearestZero = least(greatest(0n, bases.minimum), bases.maximum)
+	let raise = (base: BigInt) => Interval.exact(raised(base, limited))
+	raise(bases.minimum).hull(raise(bases.maximum)).hull(raise(nearestZero))
+}
+
+-- The integers below 2^255 and from -2^255: what is beyond says nothing more.
+let limit = 57896044618658097711785492504343953926634992332820282019728792003956564819968n
+
+-- A power by a small exponent that is not negative, or the limit that it passes.
+function raised = (base: BigInt, exponent: BigInt): BigInt => {
+	mutable magnitude = 1n
+	mutable factor = if base < 0n { -base } else { base }
+	mutable left = exponent
+	while left > 0n {
+		if floorRemainder(left, 2n) == 1n { magnitude = least(magnitude * factor, limit) }
+		left = floorDivide(left, 2n)
+		factor = least(factor * factor, limit)
+	}
+	let isNegative = base < 0n and floorRemainder(exponent, 2n) == 1n
+	saturated(if isNegative { -magnitude } else { magnitude })
+}
+
+function saturated = (number: BigInt): BigInt => least(greatest(number, -limit), limit - 1n)

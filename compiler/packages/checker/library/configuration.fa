@@ -1,0 +1,214 @@
+-- One schema supplies the built-in configuration types, their defaults and the checks on values
+-- returned by configuration code.
+use { SourceSpan } = deps.parser.source
+use { Checker } = root.check
+use { ExpressionId, ExpressionKind, Field, FieldDefault, ObjectPart, ValueType } = root.checked.core
+use { Value } = root.values
+
+export namespace = {
+	let targets = [
+		"web"
+		"bun"
+		"node"
+		"native"
+		"wasm"
+		"native-linux"
+		"native-windows"
+		"native-macos"
+		"native-linux-arm64"
+		"native-windows-arm64"
+		"native-macos-arm64"
+	]
+
+	let defaultTargets = ["web", "bun", "native"]
+	let entry = "application/main.fa"
+	let output = "build"
+	let tests = ["**/*.test.fa"]
+	let timeout = 5000
+
+	type Shape = Union {
+		Text
+		Strings
+		Targets
+		Boolean
+		Positive = { limit: BigInt }
+		Object = { name: String }
+	}
+
+	type Initial = Union {
+		Required
+		Optional
+		String = { text: String }
+		List = { texts: Array<String> }
+		Number = { number: Integer }
+		Flag = { value: Boolean }
+		Defaults
+	}
+
+	type Setting = {
+		name: String
+		shape: Shape
+		initial: Initial
+	}
+
+	function settings = (object: String): Array<Setting>? => when object is {
+		"PackageConfiguration" | "WorkspaceConfiguration" => [
+			setting("name", Shape.Text, Initial.Required)
+			setting("version", Shape.Text, Initial.Optional)
+			setting("targets", Shape.Targets, Initial.List { texts = copy defaultTargets })
+			setting("entry", Shape.Text, Initial.String { text = entry })
+			setting("renderer", Shape.Text, Initial.Optional)
+			setting("description", Shape.Text, Initial.Optional)
+			setting("license", Shape.Text, Initial.Optional)
+			setting("repository", Shape.Text, Initial.Optional)
+			setting("authors", Shape.Strings, Initial.List { texts = [] })
+			setting("build", Shape.Object { name = "BuildOptions" }, Initial.Defaults)
+			setting("develop", Shape.Object { name = "DevelopOptions" }, Initial.Defaults)
+			setting("test", Shape.Object { name = "TestOptions" }, Initial.Defaults)
+			setting("overrides", Shape.Object { name = "TargetOverrides" }, Initial.Defaults)
+		]
+		"BuildOptions" => [
+			setting("optimize", Shape.Boolean, Initial.Flag { value = true })
+			setting("overflowChecks", Shape.Boolean, Initial.Optional)
+			setting("sourceMaps", Shape.Boolean, Initial.Flag { value = false })
+			setting("output", Shape.Text, Initial.String { text = output })
+			setting("minify", Shape.Boolean, Initial.Flag { value = true })
+			setting("asynchronous", Shape.Boolean, Initial.Optional)
+			setting("link", Shape.Strings, Initial.List { texts = [] })
+			setting("libraryPaths", Shape.Strings, Initial.List { texts = [] })
+			setting("cLibrary", Shape.Object { name = "CLibraryOptions" }, Initial.Optional)
+		]
+		"CLibraryOptions" => [
+			setting("header", Shape.Text, Initial.Required)
+			setting("prefix", Shape.Text, Initial.Required)
+			setting("api", Shape.Text, Initial.Required)
+		]
+		"DevelopOptions" => [
+			setting("port", Shape.Positive { limit = 65535n }, Initial.Number { number = 3000 })
+			setting("open", Shape.Boolean, Initial.Flag { value = false })
+			setting("hotReload", Shape.Boolean, Initial.Flag { value = true })
+		]
+		"TestOptions" => [
+			setting("include", Shape.Strings, Initial.List { texts = copy tests })
+			setting("timeout", Shape.Positive { limit = 9007199254740991n }, Initial.Number {
+				number = timeout
+			})
+		]
+		"TargetOverride" => [
+			setting("entry", Shape.Text, Initial.Optional)
+			setting("renderer", Shape.Text, Initial.Optional)
+			setting("build", Shape.Object { name = "BuildOptions" }, Initial.Optional)
+			setting("develop", Shape.Object { name = "DevelopOptions" }, Initial.Optional)
+			setting("test", Shape.Object { name = "TestOptions" }, Initial.Optional)
+		]
+		"TargetOverrides" => [
+			setting("web", Shape.Object { name = "TargetOverride" }, Initial.Optional)
+			setting("bun", Shape.Object { name = "TargetOverride" }, Initial.Optional)
+			setting("node", Shape.Object { name = "TargetOverride" }, Initial.Optional)
+			setting("native", Shape.Object { name = "TargetOverride" }, Initial.Optional)
+			setting("wasm", Shape.Object { name = "TargetOverride" }, Initial.Optional)
+		]
+		else => none
+	}
+
+	function configurationType = (
+		checker: Checker
+		name: String
+	): ValueType? mutates checker.state.types => {
+		if name == "Target" {
+			mutable variants: Array<ValueType> = []
+			for target in targets { variants.push(checker.state.types.addLiteral(target)) }
+			return checker.state.types.union(variants)
+		}
+		let known = settings(name)
+		if known is none { return none }
+		mutable fields: Array<Field> = []
+		for setting in known {
+			let valueType = shapeType(checker, setting.shape)
+			if valueType is none { return none }
+			let isOptional = name == "WorkspaceConfiguration" or setting.initial is Initial.Optional
+			let hasDefault = not isOptional and setting.initial is not Initial.Required
+			fields.push({
+				name = setting.name
+				valueType = if isOptional {
+					root.check.optional(checker, valueType)
+				} else {
+					valueType
+				}
+				default = if hasDefault {
+					FieldDefault.Configuration { initial = setting.initial }
+				} else {
+					none
+				}
+			})
+		}
+		ValueType.Object { id = checker.state.types.addObject(fields) }
+	}
+
+	function configurationDefault = (
+		checker: Checker
+		initial: Initial
+		valueType: ValueType
+		span: SourceSpan
+	): Value mutates checker.state.code => when initial is {
+		Initial.Number as { number } =>
+			Value.integer(checker.state.code, BigInt(number), valueType, span)
+		Initial.Flag as { value } => Value.boolean(checker.state.code, value, span)
+		Initial.String as { text } =>
+			Value.new(
+				checker.state.code
+				ExpressionKind.String { value = text }
+				ValueType.String
+				span
+			)
+		Initial.List as { texts } => {
+			mutable items: Array<ExpressionId> = []
+			for text in texts {
+				let kind = ExpressionKind.String { value = text }
+				items.push(checker.state.code.add(kind, ValueType.String, span))
+			}
+			Value.new(checker.state.code, ExpressionKind.Array { items }, valueType, span)
+		}
+		Initial.Defaults => {
+			assert valueType is ValueType.Object
+			mutable parts: Array<ObjectPart> = []
+			for field, index in checker.state.types.fields(valueType.id) {
+				let value = when field.default is {
+					FieldDefault.Configuration as { initial } =>
+						configurationDefault(checker, initial, field.valueType, span).expression
+					else => checker.state.code.add(ExpressionKind.None, ValueType.None, span)
+				}
+				parts.push(ObjectPart.ConfigurationDefault { field = index, value })
+			}
+			Value.new(checker.state.code, ExpressionKind.Object { parts }, valueType, span)
+		}
+		Initial.Required | Initial.Optional => {
+			-- no default
+			assert false
+			Value.new(checker.state.code, ExpressionKind.None, ValueType.None, span)
+		}
+	}
+}
+
+function setting = (name: String, shape: Shape, initial: Initial): Setting => {
+	{ name, shape, initial = copy initial }
+}
+
+function shapeType = (
+	checker: Checker
+	shape: Shape
+): ValueType? mutates checker.state.types => when shape is {
+	Shape.Text => ValueType.String
+	Shape.Boolean => ValueType.Boolean
+	Shape.Positive as { limit } => ValueType.Integer({
+		base = root.checked.core.IntegerBase.integer
+		minimum = 1n
+		maximum = limit
+	})
+	Shape.Strings => checker.state.types.array(ValueType.String)
+	Shape.Targets => {
+		let item = configurationType(checker, "Target")
+		if item is none { none } else { checker.state.types.array(item) }
+	}
+	Shape.Object as { name } => configurationType(checker, name)
+}

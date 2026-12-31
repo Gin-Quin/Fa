@@ -1,0 +1,80 @@
+use { Interval, greatest, order } = root.intervals
+
+export namespace = {
+	-- A set of integers as sorted, disjoint, inclusive intervals.
+	type IntegerSet = {
+		parts: Array<Interval> = []
+
+		function of = (range: Interval): IntegerSet => IntegerSet { parts = [range] }
+
+		-- The members of values, in any order.
+		function fromValues = (values: Array<BigInt>): IntegerSet =>
+			Self.fromIntervals(values.map((value) => Interval.exact(value)))
+
+		-- The members of intervals in any order, which can touch, overlap or be empty.
+		function fromIntervals = (intervals: Array<Interval>): IntegerSet => {
+			let sorted = intervals
+				.filter((part) => part.minimum <= part.maximum)
+				.sort((first, second) => order(first.minimum, second.minimum))
+			mutable parts: Array<Interval> = []
+			for part in sorted {
+				let last = parts.length - 1
+				if 0 <= last < parts.length and part.minimum <= parts[last].maximum + 1n {
+					parts[last].maximum = greatest(parts[last].maximum, part.maximum)
+				} else {
+					parts.push(part)
+				}
+			}
+			{ parts }
+		}
+
+		function isEmpty = (self): Boolean => self.parts.length == 0
+
+		-- The first run of consecutive members inside the given interval.
+		function firstIn = (self, range: Interval): Interval? => {
+			for part in self.parts {
+				let shared = part.overlap(range)
+				if shared is not none { return shared }
+			}
+			none
+		}
+
+		function intersection = (self, other: IntegerSet): IntegerSet => {
+			mutable parts: Array<Interval> = []
+			for part in self.parts {
+				for range in other.parts {
+					let shared = part.overlap(range)
+					if shared is not none { parts.push(shared) }
+				}
+			}
+			{ parts }
+		}
+
+		-- The other integers of a range.
+		function complement = (self, range: Interval): IntegerSet => {
+			mutable others = Self.of(range)
+			for part in self.parts { others.remove(part) }
+			others
+		}
+
+		-- Remove an interval and say whether the set changed. It can cut through two runs.
+		function remove = (self, range: Interval): Boolean mutates self.parts => {
+			if self.parts.every((part) => part.isDisjoint(range)) { return false }
+			mutable left: Array<Interval> = []
+			for part in self.parts {
+				if part.isDisjoint(range) {
+					left.push(part)
+					continue
+				}
+				if part.minimum < range.minimum {
+					left.push({ minimum = part.minimum, maximum = range.minimum - 1n })
+				}
+				if part.maximum > range.maximum {
+					left.push({ minimum = range.maximum + 1n, maximum = part.maximum })
+				}
+			}
+			self.parts = left
+			true
+		}
+	}
+}

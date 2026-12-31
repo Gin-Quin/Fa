@@ -385,6 +385,24 @@ impl Writer<'_, '_> {
 		self.call_type_function(function, &[source, target])
 	}
 
+	/// Moves a value out of a place that nothing reads again, and releases what stays there.
+	pub fn hand_over(
+		&mut self,
+		from: &Type,
+		source: &Word,
+		to: &Type,
+		target: &Word,
+	) -> Result<()> {
+		if from == to {
+			return self.move_bytes(from, source, target);
+		}
+		self.transfer(Transfer::Move, from, source, to, target)?;
+		match moves_whole(from, to) {
+			true => Ok(()),
+			false => self.release(from, source),
+		}
+	}
+
 	fn transfer_parts(
 		&mut self,
 		transfer: Transfer,

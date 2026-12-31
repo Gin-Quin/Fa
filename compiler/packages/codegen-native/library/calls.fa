@@ -29,7 +29,7 @@ use { boolean, Machine, nullPointer, Word } = folder.llvm
 use { Module } = folder.module
 use { designate, read, storeOperand, take } = folder.places
 use { Context, printLiteral } = folder.printing
-use { alternative, release, Transfer, transfer } = folder.typeFunctions
+use { alternative, handOver } = folder.typeFunctions
 use { printOperand } = folder.values
 
 -- What a parameter asks of an argument.
@@ -470,8 +470,7 @@ function receive = (
 ): Void mutates module, body => {
 	let { errors as expected, place as target } = receiver(program, body)
 	if target != place {
-		transfer(program, module, Transfer.moved, errors, place, expected, target)
-		release(program, module, errors, place)
+		handOver(program, module, errors, place, expected, target)
 	}
 	fail(program, module, body)
 }

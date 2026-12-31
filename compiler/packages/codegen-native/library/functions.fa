@@ -46,7 +46,7 @@ use {
 	TypeFunction
 	typeFunction
 } = folder.typeFunctions
-use { evaluate, printOperand } = folder.values
+use { evaluate, grow, printOperand } = folder.values
 use { Gathered } = folder.variadic
 
 -- One function of the program: its frame, its blocks and what each exit releases.
@@ -618,9 +618,7 @@ function writeStatement = (
 				and value.left is Operand.Place
 				and value.left.place == place
 				and folder.references.storedType(program, module, body, place) == stringType {
-				let right = read(program, module, body, value.right, stringType)
-				let { address } = designate(program, module, body, place)
-				module.call(folder.runtime.textAppend, [address, right])
+				grow(program, module, body, place, value.right)
 				return
 			}
 			assign(program, module, body, place, value)
@@ -744,6 +742,7 @@ function declare = (
 		atExit(body, Ending.ReleaseLent { from = stored, to = valueType, address = slot })
 		return
 	}
+	mutable isEmpty = value is none
 	if value is none {
 		-- An assignment releases the previous value: there is none yet.
 		folder.cleanup.clearLocal(program, module, body, local)
@@ -751,12 +750,15 @@ function declare = (
 		let { functionId, captures } = value
 		let place = select(module, valueType, Kind.Function, slot)
 		let isLent = body.copies.isLent(local)
-		createClosure(program, module, body, functionId, captures, place, isLent)
+		let isOwned = createClosure(program, module, body, functionId, captures, place, isLent)
+		isEmpty = not isOwned and body.copies.isFixed(local)
 	} else { evaluate(program, module, body, valueType, value, slot) }
 	own(program, module, body, local)
 	folder.cleanup.filled(module, body, placeOf(local))
 	if value is none {
 		folder.cleanup.setLive(module, body, local, false)
+	}
+	if isEmpty {
 		folder.cleanup.vacate(body, local)
 	}
 }

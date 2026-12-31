@@ -363,8 +363,7 @@ impl<'a> Body<'_, 'a> {
 	fn receive(&mut self, errors: &Type, place: &Word) -> Result<()> {
 		let (expected, receiver) = self.receiver();
 		if receiver != *place {
-			(self.writer).transfer(Transfer::Move, errors, place, expected, &receiver)?;
-			self.writer.release(errors, place)?;
+			(self.writer).hand_over(errors, place, expected, &receiver)?;
 		}
 		self.fail()
 	}

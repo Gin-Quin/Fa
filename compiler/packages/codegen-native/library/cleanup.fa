@@ -164,7 +164,7 @@ export namespace = {
 		vacate(body, local)
 	}
 
-	-- Remembers that a local holds nothing.
+	-- Remembers that a local holds nothing to release.
 	function vacate = (body: Body, local: LocalId): Void mutates body.holdings => {
 		if body.copies.isFollowed(local) {
 			set(body.holdings, local, Held.nothing)

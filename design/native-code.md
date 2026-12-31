@@ -108,7 +108,7 @@ An **inline array** has the same header. Its block takes the whole capacity with
 
 A **view** is the temporary header of some items of another array: the address of the first one, their number and a capacity that no array has, 2⁶², which marks it. It owns nothing and is never released. A function borrows it like any array, and an item can be written through it. A slice is a copy of a view.
 
-Generated code finds, copies, moves, releases and compares the items. The runtime moves them as bytes: it opens and closes the room of an item, swaps, reverses and sorts. The sort calls the generated function that gives the order of two items, and it is stable.
+Generated code finds, copies, moves, releases and compares the items. It also adds one at the end of a block that has room, and takes the last one out. The runtime does what moves the other items or changes the block, as bytes: it opens and closes the room of an item, swaps, reverses and sorts. The sort calls the generated function that gives the order of two items, and it is stable.
 
 ### Growing arrays
 
@@ -309,7 +309,8 @@ The IR says what each value is, not what it costs: an ordinary value is a copy f
 
 - **The last read moves.** A copy of a whole local that no later statement names takes its value. Each path has its own last read. A round of a loop keeps what the next one reads, and a `do` block what its handler reads. A reference to a part of a local counts as this local.
 - **A name instead of a copy.** `let origin = side.origin` designates the place when nothing changes `side` nor `origin` as long as `origin` exists. A lent parameter never changes, because the checker refuses an argument that the call changes (`REF013`). A part of a text or of an array, and the contents of a cell, are copied as before. So is everything that an async function receives.
-- **An environment in the frame.** A closure that borrows a place and that the block only lends to calls [has its environment in the frame](#closures). The types say whether a callee can keep it: in its result, or in another value that it receives. An element of the interface [does](../conformance/ir/level-6/returned-closure.ir), and it can outlive the function that creates the closure.
+- **A text that grows.** `line + end` adds to the block of `line` when this is its last read, as [`line += end`](#text) does.
+- **An environment in the frame.** A closure that borrows a place and that the block only lends to calls [has its environment in the frame](#closures). The types say whether a callee can keep it: in its result, or in another value that it receives. An element of the interface [does](../conformance/ir/level-6/returned-closure.ir), and it can outlive the function that creates the closure. Such a closure, like one that captures nothing, owns nothing and is not released.
 
 A local that a closure, a task or an observer can reach later than the text shows keeps the plain rules. On 2026-12-31, these rules took away, when the compiler written in Fa checks a file, a third of its instructions, more than half of its copies and releases of big integers, and six releases of arrays out of seven.
 

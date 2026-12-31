@@ -330,6 +330,11 @@ impl Writer<'_, '_> {
 		self.load(WORD, &place)
 	}
 
+	fn capacity(&mut self, array: &Word) -> Word {
+		let place = self.offset(array, CAPACITY);
+		self.load(WORD, &place)
+	}
+
 	/// The number of items, without the free slots of a pool.
 	pub fn count(&mut self, collection: &Type, array: &Word) -> Word {
 		match collection.is_pool() {
@@ -370,8 +375,7 @@ impl Writer<'_, '_> {
 
 	/// Whether a header is that of a view, which stands in a reference or in a statement.
 	pub fn is_view(&mut self, header: &Word) -> Word {
-		let capacity = self.offset(header, CAPACITY);
-		let capacity = self.load(WORD, &capacity);
+		let capacity = self.capacity(header);
 		self.result(BOOLEAN, format_args!("icmp uge {capacity}, {VIEW}"))
 	}
 
@@ -435,7 +439,19 @@ impl Writer<'_, '_> {
 			self.extend(array_type, array, &Word::new(WORD, 1));
 			return self.item(array_type, array, &end);
 		}
-		self.insert(array_type, array, &end)
+		// Only a full block needs the runtime.
+		let [full, opened] = [(); 2].map(|()| self.label());
+		let capacity = self.capacity(array);
+		let has_room = self.result(BOOLEAN, format_args!("icmp ne {end}, {}", capacity.name));
+		self.go_on_if(&has_room, &full);
+		let next = self.result(WORD, format_args!("add {end}, 1"));
+		let length = self.offset(array, LENGTH);
+		self.store(&next, &length);
+		self.jump(&opened);
+		self.place(&full);
+		self.insert(array_type, array, &end);
+		self.place(&opened);
+		self.item(array_type, array, &end)
 	}
 
 	/// The place of a new item before the one at a position. It holds anything.
@@ -461,10 +477,10 @@ impl Writer<'_, '_> {
 		let item = item_type(collection);
 		let place = self.item(collection, array, position);
 		let place = self.whole(item, &place)?;
-		if let Some((to, target)) = result {
-			self.transfer(Transfer::Move, item, &place, to, target)?;
+		match result {
+			Some((to, target)) => self.hand_over(item, &place, to, target)?,
+			None => self.release(item, &place)?,
 		}
-		self.release(item, &place)?;
 		let [array, position] = [array, position].map(Word::clone);
 		match collection {
 			_ if collection.is_pool() => self.call(&runtime::POOL_CLOSE, &[array, position]),
@@ -478,16 +494,20 @@ impl Writer<'_, '_> {
 	fn pop(&mut self, array_type: &Type, array: &Word, to: &Type, target: &Word) -> Result<()> {
 		let length = self.length(array);
 		let last = self.result(WORD, format_args!("sub {length}, 1"));
+		let take = |writer: &mut Self| {
+			let place = writer.item(array_type, array, &last);
+			writer.hand_over(item_type(array_type), &place, to, target)?;
+			let length = writer.offset(array, LENGTH);
+			writer.store(&last, &length);
+			Ok(())
+		};
 		if !to.has_none() {
-			return self.remove(array_type, array, &last, Some((to, target)));
+			return take(self);
 		}
 		let is_empty = self.result(BOOLEAN, format_args!("icmp eq {length}, 0"));
-		self.choose(is_empty, |writer, is_empty| {
-			if is_empty {
-				writer.store_empty(&Type::None, to, target)
-			} else {
-				writer.remove(array_type, array, &last, Some((to, target)))
-			}
+		self.choose(is_empty, |writer, is_empty| match is_empty {
+			true => writer.store_empty(&Type::None, to, target),
+			false => take(writer),
 		})
 	}
 

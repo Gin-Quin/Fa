@@ -156,84 +156,98 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	store i64 0, ptr %".39"
 	%.40 = getelementptr inbounds i8, ptr %"items", i64 8
 	%.41 = load i64, ptr %.40
-	%.42 = call ptr @fa_array_open(ptr %"items", i64 %.41, i64 8, i64 4)
-	call void @llvm.memcpy.p0.p0.i64(ptr %.42, ptr %".39", i64 8, i1 false)
-	%.43 = call zeroext i1 @fa_task_yield(ptr %.frame)
-	br i1 %.43, label %.44, label %.45
-.44:
-	%.47 = call i8 @llvm.coro.suspend(token none, i1 false)
-	switch i8 %.47, label %.suspended [ i8 0, label %.48 i8 1, label %.46 ]
-.48:
-	br label %.45
-.46:
-	br label %.49
-.49:
-	%.53 = call zeroext i1 @fa_task_drain(ptr %.frame)
-	br i1 %.53, label %.50, label %.51
-.50:
-	%.54 = call i8 @llvm.coro.suspend(token none, i1 false)
-	switch i8 %.54, label %.suspended [ i8 0, label %.55 i8 1, label %.52 ]
-.55:
-	br label %.49
-.52:
-	unreachable
-.51:
-	%.56 = load i1, ptr %"log is live"
-	br i1 %.56, label %.57, label %.58
-.57:
-	store i1 false, ptr %"log is live"
-	call void @"destroy 3"(ptr %"log")
-	br label %.59
+	%.44 = getelementptr inbounds i8, ptr %"items", i64 16
+	%.45 = load i64, ptr %.44
+	%.46 = icmp ne i64 %.41, %.45
+	br i1 %.46, label %.47, label %.42
+.47:
+	%.48 = add i64 %.41, 1
+	%.49 = getelementptr inbounds i8, ptr %"items", i64 8
+	store i64 %.48, ptr %.49
+	br label %.43
+.42:
+	%.50 = call ptr @fa_array_open(ptr %"items", i64 %.41, i64 8, i64 4)
+	br label %.43
+.43:
+	%.51 = load ptr, ptr %"items"
+	%.52 = getelementptr inbounds i64, ptr %.51, i64 %.41
+	call void @llvm.memcpy.p0.p0.i64(ptr %.52, ptr %".39", i64 8, i1 false)
+	%.53 = call zeroext i1 @fa_task_yield(ptr %.frame)
+	br i1 %.53, label %.54, label %.55
+.54:
+	%.57 = call i8 @llvm.coro.suspend(token none, i1 false)
+	switch i8 %.57, label %.suspended [ i8 0, label %.58 i8 1, label %.56 ]
 .58:
+	br label %.55
+.56:
 	br label %.59
 .59:
-	%.60 = load ptr, ptr %"log"
-	call void @fa_observer_release(ptr %.60)
+	%.63 = call zeroext i1 @fa_task_drain(ptr %.frame)
+	br i1 %.63, label %.60, label %.61
+.60:
+	%.64 = call i8 @llvm.coro.suspend(token none, i1 false)
+	switch i8 %.64, label %.suspended [ i8 0, label %.65 i8 1, label %.62 ]
+.65:
+	br label %.59
+.62:
+	unreachable
+.61:
+	%.66 = load i1, ptr %"log is live"
+	br i1 %.66, label %.67, label %.68
+.67:
+	store i1 false, ptr %"log is live"
+	call void @"destroy 3"(ptr %"log")
+	br label %.69
+.68:
+	br label %.69
+.69:
+	%.70 = load ptr, ptr %"log"
+	call void @fa_observer_release(ptr %.70)
 	call void @"release Array<Int64>"(ptr %"items")
 	call void @"release Source"(ptr %"%items")
 	br label %.free
-.45:
+.55:
 	call void @fa_print_text(ptr @.0)
 	call void @fa_write_line(i1 zeroext false)
-	br label %.61
-.61:
-	%.65 = call zeroext i1 @fa_task_drain(ptr %.frame)
-	br i1 %.65, label %.62, label %.63
-.62:
-	%.66 = call i8 @llvm.coro.suspend(token none, i1 false)
-	switch i8 %.66, label %.suspended [ i8 0, label %.67 i8 1, label %.64 ]
-.67:
-	br label %.61
-.64:
-	unreachable
-.63:
-	%.68 = load i1, ptr %"log is live"
-	br i1 %.68, label %.69, label %.70
-.69:
-	store i1 false, ptr %"log is live"
-	call void @"destroy 3"(ptr %"log")
-	br label %.71
-.70:
 	br label %.71
 .71:
-	%.72 = load ptr, ptr %"log"
-	call void @fa_observer_release(ptr %.72)
+	%.75 = call zeroext i1 @fa_task_drain(ptr %.frame)
+	br i1 %.75, label %.72, label %.73
+.72:
+	%.76 = call i8 @llvm.coro.suspend(token none, i1 false)
+	switch i8 %.76, label %.suspended [ i8 0, label %.77 i8 1, label %.74 ]
+.77:
+	br label %.71
+.74:
+	unreachable
+.73:
+	%.78 = load i1, ptr %"log is live"
+	br i1 %.78, label %.79, label %.80
+.79:
+	store i1 false, ptr %"log is live"
+	call void @"destroy 3"(ptr %"log")
+	br label %.81
+.80:
+	br label %.81
+.81:
+	%.82 = load ptr, ptr %"log"
+	call void @fa_observer_release(ptr %.82)
 	call void @"release Array<Int64>"(ptr %"items")
 	call void @"release Source"(ptr %"%items")
 	store ptr null, ptr %.answer
 	br label %.return
 .return:
-	%.73 = load ptr, ptr %.answer
-	call void @fa_task_return(ptr %.73)
+	%.83 = load ptr, ptr %.answer
+	call void @fa_task_return(ptr %.83)
 	br label %.free
 .free:
-	%.74 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.74)
+	%.84 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
+	call void @fa_release(ptr %.84)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)
-	%.75 = load ptr, ptr %.answer
-	ret ptr %.75
+	%.85 = load ptr, ptr %.answer
+	ret ptr %.85
 }
 
 define linkonce_odr hidden ptr @"closure 2 of ()"(ptr %.environment, ptr %.result, ptr %.error) #0 {

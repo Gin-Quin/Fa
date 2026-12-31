@@ -249,6 +249,23 @@ export namespace = {
 		])
 	}
 
+	-- Moves a value out of a place that nothing reads again, and releases what stays there.
+	function handOver = (
+		program: Program
+		module: Module
+		from: TypeId
+		source: Word
+		to: TypeId
+		target: Word
+	): Void mutates module => {
+		if module.types.same(from, to) {
+			folder.columnars.moveBytes(program, module, from, source, target)
+			return
+		}
+		transfer(program, module, Transfer.moved, from, source, to, target)
+		if not movesWhole(module, from, to) { release(program, module, from, source) }
+	}
+
 	-- Prepares the place of a new value: the tag of its alternative, when the type is a union, and
 	-- its block, when the alternative is recursive. Gives the place of what stays to write.
 	function select = (

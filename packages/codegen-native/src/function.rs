@@ -299,12 +299,7 @@ impl<'a> Body<'_, 'a> {
 						right,
 						..
 					},
-			} if left == place && *self.stored_type(place) == Type::String => {
-				let right = self.read(right, &Type::String)?;
-				let (address, _) = self.designate(place)?;
-				self.writer.call(&runtime::TEXT_APPEND, &[address, right]);
-				Ok(())
-			}
+			} if left == place && *self.stored_type(place) == Type::String => self.grow(place, right),
 			Statement::Assign { place, value } => self.assign(place, value),
 			Statement::Call(call) => self.call(call, None).map(|_| ()),
 			Statement::If {
@@ -429,20 +424,29 @@ impl<'a> Body<'_, 'a> {
 			self.at_exit(Ending::ReleaseLent(stored, to, slot));
 			return Ok(());
 		}
-		match value {
+		let is_empty = match value {
 			Some(Value::Closure(id, captures)) => {
 				let function = (self.writer).select(&declared.value_type, Kind::Function, &slot);
 				let is_lent = self.copies.is_lent(local);
-				self.create_closure(*id, captures, &function, is_lent)?;
+				let is_owned = self.create_closure(*id, captures, &function, is_lent)?;
+				!is_owned && self.copies.is_fixed(local)
 			}
-			Some(value) => self.evaluate(&declared.value_type, value, &slot)?,
-			// An assignment releases the previous value: there is none yet.
-			None => self.clear_local(local),
-		}
+			Some(value) => {
+				self.evaluate(&declared.value_type, value, &slot)?;
+				false
+			}
+			None => {
+				// An assignment releases the previous value: there is none yet.
+				self.clear_local(local);
+				true
+			}
+		};
 		self.own(local);
 		self.filled(&local.into());
 		if value.is_none() {
 			self.set_live(local, false);
+		}
+		if is_empty {
 			self.vacate(local);
 		}
 		Ok(())

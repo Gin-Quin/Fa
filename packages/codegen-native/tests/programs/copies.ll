@@ -11,6 +11,7 @@ declare ptr @fa_array_open(ptr, i64, i64, i64) nounwind
 declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_release(ptr) nounwind
+declare void @fa_text_append(ptr, ptr) nounwind
 declare ptr @fa_text_concatenate(ptr, ptr) nounwind
 declare ptr @fa_text_copy(ptr) nounwind
 declare zeroext i1 @fa_text_equal(ptr, ptr) nounwind
@@ -83,7 +84,7 @@ define hidden void @"fa.repeat"(ptr %.result, ptr %.argument0) #0 {
 	%"more" = alloca i1, align 1
 	%".19" = alloca ptr, align 8
 	%"longer" = alloca ptr, align 8
-	%".26" = alloca ptr, align 8
+	%".35" = alloca ptr, align 8
 	store ptr %.argument0, ptr %"text"
 	%.1 = call ptr @fa_allocate_items(i64 0, i64 8)
 	store ptr %.1, ptr %"items"
@@ -113,30 +114,56 @@ define hidden void @"fa.repeat"(ptr %.result, ptr %.argument0) #0 {
 	store ptr %.20, ptr %".19"
 	%.21 = getelementptr inbounds i8, ptr %"items", i64 8
 	%.22 = load i64, ptr %.21
-	%.23 = call ptr @fa_array_open(ptr %"items", i64 %.22, i64 8, i64 4)
-	call void @llvm.memcpy.p0.p0.i64(ptr %.23, ptr %".19", i64 8, i1 false)
+	%.25 = getelementptr inbounds i8, ptr %"items", i64 16
+	%.26 = load i64, ptr %.25
+	%.27 = icmp ne i64 %.22, %.26
+	br i1 %.27, label %.28, label %.23
+.28:
+	%.29 = add i64 %.22, 1
+	%.30 = getelementptr inbounds i8, ptr %"items", i64 8
+	store i64 %.29, ptr %.30
+	br label %.24
+.23:
+	%.31 = call ptr @fa_array_open(ptr %"items", i64 %.22, i64 8, i64 4)
+	br label %.24
+.24:
+	%.32 = load ptr, ptr %"items"
+	%.33 = getelementptr inbounds ptr, ptr %.32, i64 %.22
+	call void @llvm.memcpy.p0.p0.i64(ptr %.33, ptr %".19", i64 8, i1 false)
 	br label %.6
 .17:
 	br label %.18
 .18:
-	%.24 = load ptr, ptr %"item"
-	%.25 = call ptr @fa_text_concatenate(ptr %.24, ptr @.3)
-	store ptr %.25, ptr %"longer"
-	%.27 = load ptr, ptr %"longer"
-	store ptr %.27, ptr %".26"
-	%.28 = getelementptr inbounds i8, ptr %"items", i64 8
-	%.29 = load i64, ptr %.28
-	%.30 = call ptr @fa_array_open(ptr %"items", i64 %.29, i64 8, i64 4)
-	call void @llvm.memcpy.p0.p0.i64(ptr %.30, ptr %".26", i64 8, i1 false)
+	call void @fa_text_append(ptr %"item", ptr @.3)
+	%.34 = load ptr, ptr %"item"
+	store ptr %.34, ptr %"longer"
+	%.36 = load ptr, ptr %"longer"
+	store ptr %.36, ptr %".35"
+	%.37 = getelementptr inbounds i8, ptr %"items", i64 8
+	%.38 = load i64, ptr %.37
+	%.41 = getelementptr inbounds i8, ptr %"items", i64 16
+	%.42 = load i64, ptr %.41
+	%.43 = icmp ne i64 %.38, %.42
+	br i1 %.43, label %.44, label %.39
+.44:
+	%.45 = add i64 %.38, 1
+	%.46 = getelementptr inbounds i8, ptr %"items", i64 8
+	store i64 %.45, ptr %.46
+	br label %.40
+.39:
+	%.47 = call ptr @fa_array_open(ptr %"items", i64 %.38, i64 8, i64 4)
+	br label %.40
+.40:
+	%.48 = load ptr, ptr %"items"
+	%.49 = getelementptr inbounds ptr, ptr %.48, i64 %.38
+	call void @llvm.memcpy.p0.p0.i64(ptr %.49, ptr %".35", i64 8, i1 false)
 	call void @llvm.memcpy.p0.p0.i64(ptr %.result, ptr %"items", i64 24, i1 false)
-	%.31 = load ptr, ptr %"item"
-	call void @fa_text_release(ptr %.31)
-	%.32 = load ptr, ptr %"own"
-	call void @fa_text_release(ptr %.32)
+	%.50 = load ptr, ptr %"own"
+	call void @fa_text_release(ptr %.50)
 	ret void
 .7:
-	%.33 = load ptr, ptr %"own"
-	call void @fa_text_release(ptr %.33)
+	%.51 = load ptr, ptr %"own"
+	call void @fa_text_release(ptr %.51)
 	unreachable
 }
 

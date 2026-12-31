@@ -1,4 +1,3 @@
-declare void @fa_environment_release(ptr) nounwind
 declare void @fa_print_integer(i64) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
@@ -32,14 +31,6 @@ define linkonce_odr hidden ptr @"closure 0 of (place of Int53, place of Int53)"(
 	ret ptr null
 }
 
-define linkonce_odr hidden void @"release Function<(Int53): Void>"(ptr %.first) #0 {
-	%.1 = load ptr, ptr %.first
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.3 = load ptr, ptr %.2
-	call void @fa_environment_release(ptr %.3)
-	ret void
-}
-
 define hidden void @"fa.main"() #0 {
 	%"total" = alloca i64, align 8
 	%"step" = alloca i64, align 8
@@ -67,7 +58,6 @@ define hidden void @"fa.main"() #0 {
 	%.11 = load i64, ptr %"total"
 	call void @fa_print_integer(i64 %.11)
 	call void @fa_write_line(i1 zeroext false)
-	call void @"release Function<(Int53): Void>"(ptr %"increase")
 	ret void
 }
 

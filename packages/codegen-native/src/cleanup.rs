@@ -155,7 +155,7 @@ impl<'a> Body<'_, 'a> {
 		self.vacate(local);
 	}
 
-	/// Remembers that a local holds nothing.
+	/// Remembers that a local holds nothing to release.
 	pub fn vacate(&mut self, local: LocalId) {
 		if self.is_followed(local) {
 			self.holdings.set(local, Held::Nothing);

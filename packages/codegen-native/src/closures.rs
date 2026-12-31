@@ -113,14 +113,14 @@ impl Environment {
 
 impl<'a> Body<'_, 'a> {
 	/// Writes a function value with the first arguments of the function. `is_lent` tells that the
-	/// block only lends the value to calls.
+	/// block only lends the value to calls. Gives whether something has to release the value.
 	pub fn create_closure(
 		&mut self,
 		id: FunctionId,
 		arguments: &[Operand],
 		target: &Word,
 		is_lent: bool,
-	) -> Result<()> {
+	) -> Result<bool> {
 		let mut places = Vec::with_capacity(arguments.len());
 		for argument in arguments {
 			places.push(match argument {
@@ -134,13 +134,13 @@ impl<'a> Body<'_, 'a> {
 				None => Capture::Value,
 			})
 			.collect();
-		let environment = self.capture(id, arguments, &places, &captures, is_lent)?;
+		let (environment, is_owned) = self.capture(id, arguments, &places, &captures, is_lent)?;
 		let entry = (self.writer).type_function(TypeFunction::Closure(id, captures))?;
 		self.writer.store_function([&entry, &environment], target);
-		Ok(())
+		Ok(is_owned)
 	}
 
-	/// A new environment, or null when it would hold nothing.
+	/// A new environment, or null when it would hold nothing. Gives whether it counts its owners.
 	fn capture(
 		&mut self,
 		id: FunctionId,
@@ -148,18 +148,18 @@ impl<'a> Body<'_, 'a> {
 		places: &[Option<(Word, &Type)>],
 		captures: &[Capture],
 		is_lent: bool,
-	) -> Result<Word> {
+	) -> Result<(Word, bool)> {
 		if arguments.is_empty() {
-			return Ok(Word::null());
+			return Ok((Word::null(), false));
 		}
 		let function = self.writer.module.program.function(id);
 		let layout = Environment::of(function, captures);
 		// A function value that borrows a place never reaches the values of the modules.
 		let is_borrowing = places.iter().any(Option::is_some);
-		let environment = if is_lent && is_borrowing && !Layout::of(&layout.values).managed {
-			self.writer.frame_environment(layout.size)
-		} else {
-			(self.writer).create_environment(layout.size, &layout.values)?
+		let is_owned = !(is_lent && is_borrowing) || Layout::of(&layout.values).managed;
+		let environment = match is_owned {
+			true => (self.writer).create_environment(layout.size, &layout.values)?,
+			false => self.writer.frame_environment(layout.size),
 		};
 		for (index, argument) in moves_last(arguments) {
 			let target = (self.writer).offset(&environment, layout.offsets[index]);
@@ -170,7 +170,7 @@ impl<'a> Body<'_, 'a> {
 				self.store_operand(argument, value_type, &target)?;
 			}
 		}
-		Ok(environment)
+		Ok((environment, is_owned))
 	}
 
 	/// Lends a callback to a parameter whose type does not declare its errors. Gives the argument,

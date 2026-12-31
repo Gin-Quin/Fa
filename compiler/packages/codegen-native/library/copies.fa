@@ -1,4 +1,5 @@
 use {
+	BinaryOperator
 	Block
 	Builtin
 	Callee
@@ -47,6 +48,9 @@ export namespace = {
 
 		-- Whether the declaration of a local names the place of its value.
 		function isName = (self, local: LocalId): Boolean => at(self.usages, local).isName
+
+		-- Whether nothing changes the value of a local.
+		function isFixed = (self, local: LocalId): Boolean => at(self.usages, local).isFixed
 
 		-- Whether calls only borrow the value of a local.
 		function isLent = (self, local: LocalId): Boolean => {
@@ -345,7 +349,7 @@ function name = (
 	statement: Statement
 ): Void mutates usages => {
 	if statement is Statement.Borrow {
-		if not isFixed(usages, statement.place) {
+		if not keepsValue(usages, statement.place) {
 			use reference = at(usages, statement.local)
 			change(reference)
 		}
@@ -365,7 +369,7 @@ function name = (
 	use usage = at(usages, local)
 	if usage.isFixed
 		and usage.isMovable
-		and isFixed(usages, place)
+		and keepsValue(usages, place)
 		and not isWhole
 		and placeType is not none
 		and types.same(placeType, owner.local(local).valueType) {
@@ -378,7 +382,7 @@ function name = (
 
 -- Whether a place keeps its value as long as its local exists. A part of a text or of an array has
 -- no place of its own, and any handle on a cell can change its contents.
-function isFixed = (usages: Array<Usage>, place: Place): Boolean =>
+function keepsValue = (usages: Array<Usage>, place: Place): Boolean =>
 	at(usages, place.local).isFixed
 		and not place.path.some((step) => step is PathStep.View or step is PathStep.Contents)
 
@@ -499,7 +503,12 @@ function step = (reads: Reads, statement: Statement, later: Locals): Void mutate
 		else => {}
 	}
 	mutable last: Array<LocalId> = []
-	for input in statementInputs(statement) {
+	mutable given = statementInputs(statement)
+	let grown = grownText(statement)
+	if grown is not none {
+		given.push(grown)
+	}
+	for input in given {
 		if input is Operand.Place and input.place.path.length == 0 {
 			let { local } = input.place
 			if at(reads.usages, local).isMovable
@@ -512,6 +521,18 @@ function step = (reads: Reads, statement: Statement, later: Locals): Void mutate
 	reads.lastReads.push(last)
 	eachRead(reads.usages, statement, (local) => later.put(local, true))
 }
+
+-- The string at the start of a concatenation, which can grow in its own block.
+function grownText = (statement: Statement): Operand? => when statement is {
+	Statement.Declare as { value } => if value is none { none } else { firstText(value) }
+	Statement.Assign as { value } => firstText(value)
+	else => none
+}
+
+function firstText = (value: Value): Operand? =>
+	if value is Value.Binary and value.operator is BinaryOperator.concatenate {
+		copy value.left
+	} else { none }
 
 function loopOf = (reads: Reads, label: Label): LoopReads in reads.loops => {
 	mutable index = reads.loops.length - 1

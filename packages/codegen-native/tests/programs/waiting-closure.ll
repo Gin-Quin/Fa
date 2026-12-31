@@ -1,5 +1,4 @@
 declare ptr @fa_allocate(i64) nounwind
-declare void @fa_environment_release(ptr) nounwind
 declare void @fa_open_tasks() nounwind
 declare void @fa_print_integer(i64) nounwind
 declare void @fa_release(ptr) nounwind
@@ -78,14 +77,6 @@ define linkonce_odr hidden ptr @"closure 1 of (place of Int53)"(ptr %.environmen
 	ret ptr %.20
 }
 
-define linkonce_odr hidden void @"release Function<async (Int53): Void>"(ptr %.first) #0 {
-	%.1 = load ptr, ptr %.first
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.3 = load ptr, ptr %.2
-	call void @fa_environment_release(ptr %.3)
-	ret void
-}
-
 define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	%".caller" = alloca ptr, align 8
 	%.answer = alloca ptr, align 8, !coro.outside.frame !0
@@ -127,13 +118,11 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	%.20 = load ptr, ptr %".13"
 	br label %.12
 .11:
-	call void @"release Function<async (Int53): Void>"(ptr %"set")
 	br label %.free
 .12:
 	%.21 = load i64, ptr %"count"
 	call void @fa_print_integer(i64 %.21)
 	call void @fa_write_line(i1 zeroext false)
-	call void @"release Function<async (Int53): Void>"(ptr %"set")
 	store ptr null, ptr %.answer
 	br label %.return
 .return:

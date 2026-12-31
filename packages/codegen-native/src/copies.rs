@@ -8,8 +8,8 @@ use std::iter::{repeat, successors};
 use std::mem::replace;
 
 use fa_ir::{
-	Builtin, Callee, Function, Label, LocalId, Operand, Ownership, PathStep, Place, Program,
-	Statement, Type, Value,
+	BinaryOperator, Builtin, Callee, Function, Label, LocalId, Operand, Ownership, PathStep, Place,
+	Program, Statement, Type, Value,
 };
 
 use crate::layout::Layout;
@@ -101,6 +101,11 @@ impl Copies {
 	/// Whether the declaration of a local names the place of its value.
 	pub fn is_name(&self, local: LocalId) -> bool {
 		self.locals[local.index()].is_name
+	}
+
+	/// Whether nothing changes the value of a local.
+	pub fn is_fixed(&self, local: LocalId) -> bool {
+		self.locals[local.index()].is_fixed
 	}
 
 	/// Whether calls only borrow the value of a local.
@@ -233,7 +238,7 @@ impl Copies {
 	/// Finds whether a declaration can name a place instead of a copy of its value.
 	fn name(&mut self, function: &Function, statement: &Statement) {
 		if let Statement::Borrow { local, place, .. } = statement {
-			self.locals[local.index()].is_fixed &= self.is_fixed(place);
+			self.locals[local.index()].is_fixed &= self.keeps_value(place);
 			return;
 		}
 		let (Some(local), Some(Value::Use(Operand::Place(place)))) =
@@ -246,7 +251,7 @@ impl Copies {
 		let named = &self.locals[local.index()];
 		if named.is_fixed
 			&& named.is_movable
-			&& self.is_fixed(place)
+			&& self.keeps_value(place)
 			&& !is_whole
 			&& place.value_type(function) == Some(&function.local(local).value_type)
 		{
@@ -258,7 +263,7 @@ impl Copies {
 
 	/// Whether a place keeps its value as long as its local exists. A part of a text or of an array
 	/// has no place of its own, and any handle on a cell can change its contents.
-	fn is_fixed(&self, place: &Place) -> bool {
+	fn keeps_value(&self, place: &Place) -> bool {
 		let mut steps = place.path.iter();
 		self.locals[place.local.index()].is_fixed
 			&& !steps.any(|step| matches!(step, PathStep::View(_) | PathStep::Contents))
@@ -418,7 +423,15 @@ impl Reads<'_> {
 		}
 		let read = self.copies.read(statement);
 		let mut last = Vec::new();
-		for input in statement.inputs() {
+		let grown = match value(statement) {
+			Some(Value::Binary {
+				operator: BinaryOperator::Concatenate,
+				left,
+				..
+			}) => Some(left),
+			_ => None,
+		};
+		for input in statement.inputs().iter().chain(grown) {
 			if let Operand::Place(Place { local, path }) = input
 				&& path.is_empty()
 				&& self.copies.locals[local.index()].is_movable

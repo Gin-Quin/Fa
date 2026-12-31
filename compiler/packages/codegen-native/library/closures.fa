@@ -80,7 +80,7 @@ export namespace = {
 		roundUp(table.layout(contents).size, 8)
 
 	-- Writes a function value with the first arguments of the function. `isLent` tells that the block
-	-- only lends the value to calls.
+	-- only lends the value to calls. Gives whether something has to release the value.
 	function createClosure = (
 		program: Program
 		module: Module
@@ -89,7 +89,7 @@ export namespace = {
 		given: Array<Operand>
 		target: Word
 		isLent: Boolean
-	): Void mutates module, body => {
+	): Boolean mutates module, body => {
 		mutable places: Array<Word?> = []
 		mutable captures: Array<Capture> = []
 		for operand in given {
@@ -102,12 +102,22 @@ export namespace = {
 				captures.push(Capture.Value)
 			}
 		}
-		let environment = capture(program, module, body, id, given, places, captures, isLent)
+		let { environment, isOwned } = capture(
+			program
+			module
+			body
+			id
+			given
+			places
+			captures
+			isLent
+		)
 		let entry = typeFunction(program, module, TypeFunction.Closure {
 			functionId = id
 			captures
 		})
 		storeFunction(module, entry, environment, target)
+		isOwned
 	}
 
 	-- Lends a callback to a parameter whose type does not declare its errors.
@@ -367,6 +377,9 @@ function environmentOf = (
 	Environment { values, size, offsets }
 }
 
+-- An environment, and whether it counts its owners.
+type Captured = { environment: Word, isOwned: Boolean }
+
 -- A new environment, or null when it would hold nothing.
 function capture = (
 	program: Program
@@ -377,19 +390,19 @@ function capture = (
 	places: Array<Word?>
 	captures: Array<Capture>
 	isLent: Boolean
-): Word mutates module, body => {
+): Captured mutates module, body => {
 	if given.length == 0 {
-		return nullPointer
+		return { environment = nullPointer, isOwned = false }
 	}
 	use called = program.functionAt(id)
 	let layout = environmentOf(module, called, captures)
 
 	-- A function value that borrows a place never reaches the values of the modules.
 	let isBorrowing = places.some((place) => place is not none)
-	let isInFrame = isLent and isBorrowing and not module.table.layout(layout.values).isManaged
-	let environment = if isInFrame { frameEnvironment(module, layout.size) } else {
+	let isOwned = not (isLent and isBorrowing) or module.table.layout(layout.values).isManaged
+	let environment = if isOwned {
 		createEnvironment(program, module, layout.size, layout.values)
-	}
+	} else { frameEnvironment(module, layout.size) }
 	for index in movesLast(given) {
 		let target = module.code.offset(environment, deps.foundation.at(layout.offsets, index))
 		let place = places.get(index)
@@ -406,7 +419,7 @@ function capture = (
 			)
 		}
 	}
-	environment
+	{ environment, isOwned }
 }
 
 -- An environment that stays in the frame. The copies of the function value count no owner, and nothing

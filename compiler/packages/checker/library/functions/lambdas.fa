@@ -1,0 +1,1302 @@
+-- Anonymous functions use the expected parameters and contract. Each nested
+-- body has independent flow facts, errors and loop exits.
+use { CleanupFunction } = root.access.core
+use captures = root.access.captures
+use accessDeclarations = root.access.declarations
+use dependent = root.access.dependent
+use requirements = root.access.requirements
+use returns = root.access.returns
+use { NamedPlace } = root.access.returns
+use taken = root.access.taken
+use { Checker } = root.check
+use check = root.check
+use {
+	BlockId
+	Code
+	ExpressionId
+	ExpressionKind
+	FunctionId
+	FunctionType
+	LocalId
+	Statement
+	ValueType
+	fieldNamed
+} = root.checked.core
+use codes = root.codes
+use components = root.components.core
+use places = root.components.places
+use { Contract } = root.contracts.core
+use moments = root.contracts.moments
+use destructuring = root.destructuring
+use errors = root.errors
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use { DefaultArgument } = root.functions.arguments
+use functions = root.functions.core
+use { ResultState } = root.functions.core
+use environment = root.functions.environment
+use lambdas = root.functions.lambdas
+use { LocalDeclaration, LocalFunction, PropertyCode } = root.functions.local
+use recursion = root.functions.recursion
+use functionValues = root.functions.values
+use variadics = root.functions.variadic
+use callables = root.generics.callables.core
+use callableLocals = root.generics.callables.locals
+use identity = root.identity
+use observers = root.observers.core
+use references = root.references.core
+use elements = root.relations.elements
+use { Body, LocalKind, LocalState, ReturnRule } = root.scopes
+use statements = root.statements
+use syntax = root.syntax
+use { Parameter, View } = root.syntax
+use fresh = root.tasks.fresh
+use signatures = root.typeFunctions.signatures
+use { BlockValue, Checked, Effects, Value, Wants } = root.values
+use { at, small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	function localFunction = (
+		checker: Checker
+		outer: Body
+		node: NodeId
+		name: Name
+	): Checked? mutates checker.state, outer => {
+		if syntax.functionGenerics(checker.tree, node).length > 0 {
+			return callableLocals.genericLocal(checker, outer, node, name)
+		}
+		mutable declaration: LocalDeclaration = {}
+		mutable alias: FunctionId? = none
+		mutable value: Value? = none
+		if checker.enter(1, checker.span(node)) {
+			let written = syntax.functionExpression(checker.tree, node)
+			if written is none {
+				value = declaredLambda(checker, outer, node, name, declaration)
+			} else {
+				value = heldFunction(
+					checker
+					outer
+					written.annotation
+					written.expression
+					declaration
+				)
+				if value is not none and declaration.function_ is none {
+					alias = aliasOf(checker, written.annotation, written.expression, value)
+				}
+			}
+			checker.leave(1)
+		}
+		let local = checker.declare(outer, name, LocalKind.Let, value?.valueType()) ?? return none
+		let given = value ?? return none
+		let public = copy declaration.function_
+			?? LocalFunction.held(checker.state.code, outer, given.expression, alias)
+		lambdas.bindFunction(checker.state.code, outer, local, public, given.expression)
+		statements.initialize(checker, outer, local, given, none)
+	}
+
+	function lambda = (
+		checker: Checker
+		outer: Body
+		index: NodeId
+		expected: FunctionType?
+		infersResult: Boolean
+	): Value? mutates checker.state, outer => {
+		if syntax.functionGenerics(checker.tree, index).length > 0 {
+			if expected is none {
+				callables.genericStorage(checker, index)
+				return none
+			}
+			return callables.genericLambda(checker, outer, index, expected, infersResult)
+		}
+		mutable declaration: LocalDeclaration = {}
+		lambdas.withDeclaration(checker, outer, index, expected, infersResult, declaration)
+	}
+
+	function withDeclaration = (
+		checker: Checker
+		outer: Body
+		index: NodeId
+		expected: FunctionType?
+		infersResult: Boolean
+		declaration: LocalDeclaration
+	): Value? mutates checker.state, outer, declaration => {
+		let name = functionName(checker, index)
+		let isRecursive = name is not none
+			and declaration.default is none
+			and recursion.mentions(checker, index, checker.text(name))
+		if isRecursive and name is not none and declaration.instances is none {
+			declaration.instances = callableLocals.reserveLocal(checker, outer, index, name)
+		}
+		let loops = copy checker.state.loops
+		checker.state.loops = { rehearsing = loops.rehearsing }
+		let scope = checker.state.modules.current
+		if declaration.property is none {
+			let signature = syntax.specializedSignature(checker.tree, index)
+			if signature is not none {
+				signatures.seeAround(checker, outer, signature.written(), checker.span(index))
+			}
+		}
+		-- Its contract and control flow are local, but its result can depend
+		-- on a call back into the enclosing declaration during inference.
+		if isRecursive {
+			recursion.rehearseLocal(checker, outer, index, expected, declaration)
+		}
+		let value = lambdas.lambdaBody(checker, outer, index, expected, infersResult, declaration)
+		checker.state.modules.current = scope
+		checker.state.loops = loops
+		value
+	}
+
+	function lambdaBody = (
+		checker: Checker
+		outer: Body
+		index: NodeId
+		expected: FunctionType?
+		infersResult: Boolean
+		declaration: LocalDeclaration
+	): Value? mutates checker.state, outer, declaration => {
+		let known = copy declaration.function_
+		declaration.function_ = none
+		let code = readLambda(checker, outer, index, expected, infersResult, declaration)
+			?? return none
+		mutable body = startBody(outer, code)
+		let interface = readInterface(checker, body, outer, code, declaration) ?? return none
+		body.lambda = {
+			parameterCount = interface.parameters.length
+			contract = copy interface.contract
+		}
+		-- Put the declaration itself outside the parameter scope. A read of
+		-- it needs a known signature even while this body is being checked.
+		body.openScope()
+		let own = if code.name is none {
+			none
+		} else {
+			declareOwn(checker, body, outer, code.name, code, interface, known, declaration)
+		}
+		if not encloseLambda(checker, body, outer, code, own) {
+			return none
+		}
+		let result = checkCode(checker, body, outer, code, interface, own) ?? return none
+		finishLambda(checker, body, outer, code, interface, result, own, declaration)
+	}
+
+	-- The local calls what it captures and changes it, where the function is called.
+	function bindFunction = (
+		code: Code
+		outer: Body
+		local: LocalId
+		declaration: LocalFunction
+		value: ExpressionId
+	) mutates outer => {
+		outer.access.captures.share(local, declaration.writes)
+		outer.access.captures.give(local, declaration.given)
+		let isDirect = code.isDirectClosure(value)
+		use state = outer.local(local)
+		state.localFunction = copy declaration
+		state.directFunction = isDirect
+		if isDirect {
+			outer.closures[local] = value
+		}
+		let kind = code.expression(value).kind
+		if kind is not ExpressionKind.Closure {
+			return
+		}
+		mutable sources: Array<LocalId> = []
+		for capture in kind.captures {
+			let captured = code.expression(capture).kind
+			if captured is ExpressionKind.Local {
+				sources.push(captured.local)
+			}
+		}
+		outer.capturedFunctions[local] = sources.filter(
+			(source) => outer.local(source).directFunction
+		)
+		if not isDirect {
+			outer.storeCaptures(local)
+			return
+		}
+		for source in sources {
+			outer.borrowNested(local, source)
+		}
+		outer.borrowsCaptures(local)
+		for source in declaration.followed {
+			outer.borrowCapture(local, source, true)
+		}
+	}
+
+	-- A closure that the compiler writes. Its code names what is around it with
+	-- `environment.environment`.
+	function writtenClosure = (
+		checker: Checker
+		outer: Body
+		rule: ReturnRule
+		label: String
+		parameters: Array<ValueType>
+		span: SourceSpan
+		write: (
+			checker: Checker
+			body: Body
+			outer: Body
+		) => BlockValue? mutates checker.state, body, outer
+	): Value? mutates checker.state, outer => {
+		mutable body = Body.new(rule)
+		body.receive(parameters, span)
+		body.access.infer = true
+		mutable block = write(checker, body, outer) ?? return none
+		mutable result = block.valueType
+		if rule is ReturnRule.Watch {
+			if not observers.withoutCleanup(checker, body, block, span) {
+				return none
+			}
+			let cleanup = identity.addSignature(checker, { result = ValueType.Void })
+			result = checker.optional(cleanup)
+		}
+		let captured = capturedValues(checker, body, outer, true, span)
+		observers.followCaptures(checker, body, outer)
+		let functionId = functionValues.generatedFunction(
+			checker
+			label
+			span
+			parameters.length
+			result
+			check.checkedBody(body, block.block) ?? return none
+		)
+		let names = [
+			for _ in parameters {
+				Name { start = 0, end = 0, text = "" }
+			}
+		]
+		let valueType = identity.addSignature(checker, { names, parameters, result })
+		let kind = ExpressionKind.Closure { functionId, captures = captured }
+		Value.new(checker.state.code, kind, valueType, span)
+	}
+}
+
+-- What the source writes of a function, and what the code around it expects.
+type WrittenLambda = {
+	index: NodeId
+	span: SourceSpan
+	name: Name?
+	signature: syntax.Signature
+	expected: FunctionType?
+	infersResult: Boolean
+
+	-- The parameters that follow the one whose default this code is.
+	pending: Array<NodeId>
+
+	isProperty: Boolean
+	writesPlace: Boolean
+
+	-- The block of a `start do`.
+	isStarted: Boolean
+
+	isLent: Boolean
+
+	-- A declared function whose body is a block gives nothing when it writes no result.
+	isNamedBlock: Boolean
+
+	-- Whether the body is an expression, whose requirements and effects can be inferred.
+	isExpression: Boolean
+
+	-- The block that this cleanup function ends, when it is one.
+	endsWatch: CleanupFunction?
+
+	-- The code around it can keep the function.
+	escapes: Boolean
+}
+
+-- What a call of the function needs to know.
+type LambdaInterface = {
+	parameters: Array<ValueType>
+	defaults: Array<DefaultArgument?>
+	names: Array<Name>
+	isVariadic: Boolean
+	result: ValueType?
+	contract: Contract
+
+	-- The cleanup function at the end of a block that observes.
+	cleanup: NodeId?
+}
+
+type LambdaParameters = {
+	types: Array<ValueType> = []
+	defaults: Array<DefaultArgument?> = []
+}
+
+-- The code of a function, and what it gives.
+type LambdaCode = {
+	block: BlockId
+	label: String
+	result: ValueType
+	errors: ValueType
+}
+
+-- A function that its declaration writes with its parameters.
+function declaredLambda = (
+	checker: Checker
+	outer: Body
+	node: NodeId
+	name: Name
+	declaration: LocalDeclaration
+): Value? mutates checker.state, outer, declaration => {
+	let value = lambdas.withDeclaration(checker, outer, node, none, false, declaration)
+		?? return none
+	if declaration.function_ is none {
+		return none
+	}
+	if declaration.function_.instances is none and declaration.function_.borrowed.includes(true) {
+		declaration.function_.instances = callableLocals.reserveLocal(checker, outer, node, name)
+	}
+	value
+}
+
+-- A declaration whose expression gives the function.
+function heldFunction = (
+	checker: Checker
+	outer: Body
+	annotation: NodeId?
+	expression: NodeId
+	declaration: LocalDeclaration
+): Value? mutates checker.state, outer, declaration => {
+	let written = syntax.view(checker.tree, expression)
+	if annotation is none and written is View.Name {
+		let local = outer.lookup(checker.text(written.name))
+		let original = if local is none { none } else { copy outer.local(local).localFunction }
+		if local is not none and original is not none {
+			-- A rename stores the closure as declared. Adapt it to
+			-- its public type only when the alias is used as a value.
+			declaration.function_ = original
+			outer.storeFunction(local)
+			return expressions.localValue(checker, outer, local, written.name.span())
+		}
+	}
+	let wants = if annotation is none {
+		Wants.Value
+	} else {
+		Wants.Type {
+			valueType = signatures.writtenIn(checker, outer, annotation, false) ?? return none
+		}
+	}
+	let value = expressions.value(checker, outer, expression, wants) ?? return none
+	if value.valueType() is not ValueType.Function {
+		checker.error(
+			codes.typeMismatch
+			"A function declaration requires a function value"
+			value.span()
+		)
+		return none
+	}
+	value
+}
+
+-- The function of the module that a declaration renames.
+function aliasOf = (
+	checker: Checker
+	annotation: NodeId?
+	expression: NodeId
+	value: Value
+): FunctionId? => {
+	let kind = value.kind(checker.state.code)
+	if annotation is not none
+		or syntax.view(checker.tree, expression) is not View.Name | View.Access
+		or kind is not ExpressionKind.Closure
+		or kind.captures.length > 0 {
+		return none
+	}
+	let entry = checker.state.functions.get(kind.functionId)
+	if entry?.signature is none { none } else { kind.functionId }
+}
+
+function functionName = (checker: Checker, index: NodeId): Name? => {
+	let view = syntax.view(checker.tree, index)
+	if view is View.Function { view.name } else { none }
+}
+
+function readLambda = (
+	checker: Checker
+	outer: Body
+	index: NodeId
+	expected: FunctionType?
+	infersResult: Boolean
+	declaration: LocalDeclaration
+): WrittenLambda? mutates checker.state => {
+	let isProperty = declaration.property is not none
+	mutable signature = if isProperty {
+		syntax.Signature.ofBody(index)
+	} else {
+		functions.arrowSignature(checker, index) ?? return none
+	}
+	mutable pending: Array<NodeId> = []
+	if declaration.default is not none {
+		let default = defaultSignature(checker, signature, declaration.default) ?? return none
+		signature = default.signature
+		pending = default.pending
+	}
+	let name = functionName(checker, index)
+	let isLent = name is none and expected is not none and expected.isLent
+	let isExpression = syntax.view(checker.tree, signature.body) is not View.Block
+	let cleanup = outer.access.cleanup
+	WrittenLambda {
+		index
+		span = checker.span(index)
+		name
+		signature
+		expected
+		infersResult
+		pending
+		isProperty
+		writesPlace = declaration.property == PropertyCode.writes
+		isStarted = not isProperty and syntax.view(checker.tree, index) is View.Do
+		isLent
+		isNamedBlock = name is not none and not isExpression
+		isExpression
+		endsWatch = if cleanup is not none and cleanup.position == index { cleanup } else { none }
+		escapes = name is none and not isLent and outer.access.captures.borrowed != index
+	}
+}
+
+-- The closure of a default is a function of the parameters before it. It can't read the
+-- others.
+function defaultSignature = (
+	checker: Checker
+	written: syntax.Signature
+	parameter: NodeId
+): { signature: syntax.Signature, pending: Array<NodeId> }? => {
+	let position = written.parameters.indexOf(parameter) ?? return none
+	let read = syntax.parameter(checker.tree, parameter)
+	if read is not Parameter.Typed {
+		return none
+	}
+	let count = written.parameters.length
+	{
+		signature = syntax.Signature {
+			parameters = [for index in 0..position { at(written.parameters, index) }]
+			resultType = read.typeExpression
+			body = read.default ?? return none
+		}
+		pending = [for index in position..count { at(written.parameters, index) }]
+	}
+}
+
+function startBody = (outer: Body, code: WrittenLambda): Body => {
+	mutable body = Body.new(ReturnRule.NotWritten)
+	body.isLent = code.isLent
+	body.isAsync = code.signature.isAsync or (code.expected?.isAsync ?? false)
+	body.facts = outer.facts.enclosed()
+	body.pendingParameters = copy code.pending
+	body
+}
+
+function readInterface = (
+	checker: Checker
+	body: Body
+	outer: Body
+	code: WrittenLambda
+	declaration: LocalDeclaration
+): LambdaInterface? mutates checker.state, body, outer, declaration => {
+	let signature = code.signature
+	let isVariadic = variadics.checkVariadic(checker, signature.parameters) ?? return none
+	mutable read = lambdaParameters(checker, body, outer, code, declaration) ?? return none
+	-- An instance of a declared function has callbacks with more effects.
+	if code.name is not none and code.expected is not none {
+		read.types = copy code.expected.parameters
+		for valueType, position in read.types {
+			if position < body.locals.length {
+				body.locals[position].valueType = valueType
+			}
+		}
+	}
+	let count = read.types.length
+	body.access.parameters = count
+	if isVariadic {
+		body.access.variadic = small(count - 1)
+	}
+	if not dependent.dependentParameters(checker, body, signature.parameters)
+		or not requirements.declareRequirements(checker, body, signature.requirements) {
+		return none
+	}
+	let { result } = lambdaResult(checker, body, code) ?? return none
+	body.returnRule = returnRule(checker, code, result)
+	let cleanup = if body.returnRule is ReturnRule.Watch {
+		syntax.cleanup(checker.tree, signature.body)
+	} else {
+		none
+	}
+	body.access.cleanup = if cleanup is none {
+		none
+	} else {
+		CleanupFunction { position = cleanup, isSeen = declaration.endsSeen }
+	}
+	body.declaredErrors = if signature.errors is not none {
+		errors.declaredErrors(checker, signature.errors) ?? return none
+	} else if code.isNamedBlock or body.returnRule.observes() {
+		ValueType.Never
+	} else {
+		none
+	}
+	if not readAccess(checker, body, outer, code, count) {
+		return none
+	}
+	let contract = lambdaContract(checker, body, code, read.types, result) ?? return none
+	LambdaInterface {
+		parameters = read.types
+		defaults = read.defaults
+		names = functionValues.parameterNames([
+			for position in 0..count {
+				copy at(body.locals, position)
+			}
+		])
+		isVariadic
+		result
+		contract
+		cleanup
+	}
+}
+
+-- The type that the function gives, when something writes it.
+function lambdaResult = (
+	checker: Checker
+	body: Body
+	code: WrittenLambda
+): { result: ValueType? }? mutates checker.state, body => {
+	let written = code.signature.resultType
+	if written is not none {
+		let valueType = returns.returnType(checker, body, written) ?? return none
+		let result = errors.successType(checker, valueType, checker.span(written)) ?? return none
+		return { result }
+	}
+	if code.isNamedBlock {
+		return { result = ValueType.Void }
+	}
+	{ result = if code.infersResult { none } else { code.expected?.result } }
+}
+
+function returnRule = (checker: Checker, code: WrittenLambda, result: ValueType?): ReturnRule => {
+	if code.writesPlace {
+		return ReturnRule.Written { valueType = ValueType.Void }
+	}
+	if code.isProperty {
+		return ReturnRule.Property
+	}
+	when syntax.view(checker.tree, code.index) is {
+		View.Watch | View.Mount => ReturnRule.Watch
+		View.Declaration => ReturnRule.Derived
+		else => if result is none {
+			ReturnRule.NotWritten
+		} else {
+			ReturnRule.Written { valueType = result }
+		}
+	}
+}
+
+-- What the body can change, from its declaration or from the function that the code around it
+-- expects.
+function readAccess = (
+	checker: Checker
+	body: Body
+	outer: Body
+	code: WrittenLambda
+	count: Integer
+): Boolean mutates checker.state, body => {
+	let signature = code.signature
+	let expected = code.expected
+	if signature.mutations.length == 0
+		and signature.invalidations.length == 0
+		and body.access.interface.dependencies.length == 0
+		and expected is not none
+		and code.name is none {
+		-- The code around a `start do` runs its effects.
+		let infers = code.isStarted or outer.access.captures.borrowed == code.index
+		body.access.inferRequirements = infers or code.isExpression
+		body.access.infer = infers or code.endsWatch is not none
+		body.access.interface = copy expected.contract.access
+		if not dependent.wrapperDependencies(checker, body, code.span) {
+			return false
+		}
+		if signature.requirements.length == 0 {
+			requirements.wrapperRequirements(checker, body, expected.contract.access, code.span)
+		}
+		for position in 0..count {
+			if body.access.infer or body.access.interface.mutatesParameter(position) {
+				use state = body.local(small(position))
+				state.kind = LocalKind.Mutable
+			}
+		}
+		return true
+	}
+	let isInstance = code.name is not none and expected is not none
+	let infers = isInstance or code.isExpression and signature.postconditions.length == 0
+	let known = expected?.contract.access
+	taken.declareTaken(checker, body, signature.parameters, known)
+	if not accessDeclarations.declareAccess(
+		checker
+		body
+		count
+		signature.mutations
+		signature.invalidations
+		infers
+	) {
+		return false
+	}
+	-- The code around it reads its body first.
+	body.access.inferUnwritten = true
+	true
+}
+
+function lambdaContract = (
+	checker: Checker
+	body: Body
+	code: WrittenLambda
+	parameters: Array<ValueType>
+	result: ValueType?
+): Contract? mutates checker.state, body => {
+	let signature = code.signature
+	let expected = code.expected
+	if expected is not none
+		and code.name is none
+		and signature.preconditions.length == 0
+		and signature.postconditions.length == 0
+		and parameters == expected.parameters
+		and result == expected.result {
+		let inputs = functionValues.inputs(expected, body, 0) ?? return none
+		functionValues.assume(expected.contract, body, inputs)
+		if not moments.recordEntry(expected.contract, body) {
+			return none
+		}
+		return copy expected.contract
+	}
+	functions.signatureContract(
+		checker
+		body
+		resultState(result)
+		signature.preconditions
+		signature.postconditions
+	)
+}
+
+function resultState = (result: ValueType?): ResultState =>
+	if result is none { ResultState.Pending } else { ResultState.Known { valueType = result } }
+
+-- Declares the function under its name, for its own code.
+function declareOwn = (
+	checker: Checker
+	body: Body
+	outer: Body
+	name: Name
+	code: WrittenLambda
+	interface: LambdaInterface
+	known: LocalFunction?
+	declaration: LocalDeclaration
+): LocalId mutates checker.state, body => {
+	mutable public = known
+	if interface.result is not none {
+		let valueType = identity.addSignature(checker, {
+			isAsync = body.isAsync
+			variadic = interface.isVariadic
+			names = interface.names
+			parameters = interface.parameters
+			result = interface.result
+			errors = body.declaredErrors ?? ValueType.Never
+			contract = interface.contract
+		})
+		if public is none {
+			public = LocalFunction {
+				public = valueType
+				defaults = copy interface.defaults
+				borrowed = interface.parameters.map((ty) => ty is ValueType.Function)
+				instances = copy declaration.instances
+			}
+		}
+	}
+	let valueType = if public is none { none } else { public.implementationType(checker) }
+	let { local } = body.declare(checker.text(name), name.span(), LocalKind.Let, valueType)
+	use state = body.local(local)
+	state.localFunction = public
+	state.directFunction = true
+	state.inComponent = outer.declaresForComponent()
+	local
+}
+
+-- Gives the body what it reads around it.
+function encloseLambda = (
+	checker: Checker
+	body: Body
+	outer: Body
+	code: WrittenLambda
+	own: LocalId?
+): Boolean mutates checker.state, body, outer => {
+	let { index, escapes, endsWatch } = code
+	if endsWatch is not none and not environment.keepReactiveValues(checker, body, outer, index) {
+		return false
+	}
+	environment.enclose(checker, body, outer, index, escapes)
+	-- The instance is gone when a cleanup function runs: no one ends the tasks that it starts.
+	if endsWatch is none {
+		environment.encloseInstance(checker, body, outer, index, escapes)
+	}
+	if not escapes and not environment.shareEnvironment(checker, body, outer, 0) {
+		return false
+	}
+	if own is not none and not environment.shareRecursion(checker, body, outer, own) {
+		return false
+	}
+	body.enclose()
+	true
+}
+
+function checkCode = (
+	checker: Checker
+	body: Body
+	outer: Body
+	code: WrittenLambda
+	interface: LambdaInterface
+	own: LocalId?
+): LambdaCode? mutates checker.state, body, outer => {
+	let signature = code.signature
+	mutable prefix: Array<Statement> = []
+	if not code.escapes {
+		let named = elements.nameElement(checker, body, outer, code.index, signature.parameters)
+			?? return none
+		if named.statement is not none {
+			prefix.push(named.statement)
+		}
+	}
+	let wants = lambdaWants(body, interface)
+	-- The code of a nested body can need a local that the body around it did not have yet.
+	body.around.push(copy outer)
+	let bindings = destructuring.parameterBindings(
+		checker
+		body
+		signature.parameters
+		interface.defaults
+	)
+	let read = if bindings is none {
+		none
+	} else if code.writesPlace {
+		statements.placeWritten(checker, body, signature.body, 0)
+	} else {
+		statements.functionBody(checker, body, signature.body, wants)
+	}
+	let around = body.around.pop()
+	if around is not none {
+		outer.become(around)
+	}
+	if bindings is none {
+		return none
+	}
+	for binding in bindings {
+		prefix.push(binding)
+	}
+	if own is not none and not checkRecursion(checker, body, own, interface.result, code.span) {
+		return none
+	}
+	mutable block = read ?? return none
+	functionArguments.prepend(checker.state.code, block.block, prefix)
+	if body.returnRule is ReturnRule.Watch {
+		let end = functions.endOf(checker, signature.body)
+		if not observers.withoutCleanup(checker, body, block, end) {
+			return none
+		}
+	}
+	let result = functions.bodyResult(
+		checker
+		body
+		signature.body
+		resultState(interface.result)
+		wants
+		block
+	)
+		?? return none
+	let label = when body.returnRule is {
+		ReturnRule.Watch => "watch"
+		ReturnRule.Derived => "derived"
+		ReturnRule.Property => "property"
+		else => if code.name is none { "lambda" } else { checker.text(code.name) }
+	}
+	let thrown = errors.exactErrors(checker, label, body, signature.errors) ?? return none
+	LambdaCode { block = block.block, label, result, errors = thrown }
+}
+
+function lambdaWants = (body: Body, interface: LambdaInterface): Wants => {
+	let result = interface.result
+	if result is none {
+		return Wants.Any
+	}
+	if result is ValueType.Void
+		or body.returnRule is ReturnRule.Watch and interface.cleanup is none {
+		return Wants.Discard
+	}
+	if result.hasValues() { Wants.Result { valueType = result } } else { Wants.Any }
+}
+
+-- Whether the code that calls itself wrote what these calls need.
+function checkRecursion = (
+	checker: Checker
+	body: Body
+	own: LocalId
+	result: ValueType?
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	let infersErrors = body.errors is not ValueType.Never and body.declaredErrors is none
+	if body.local(own).isRead and (result is none or infersErrors) {
+		checker.error(
+			codes.recursionWithoutType
+			"Write the result and any errors of this recursive function"
+			span
+		)
+		return false
+	}
+	true
+}
+
+function finishLambda = (
+	checker: Checker
+	body: Body
+	outer: Body
+	code: WrittenLambda
+	interface: LambdaInterface
+	checked: LambdaCode
+	own: LocalId?
+	declaration: LocalDeclaration
+): Value? mutates checker.state, body, outer, declaration => {
+	let { span, escapes, isLent, endsWatch } = code
+	let isRecursive = own is not none and body.local(own).isRead
+	if own is not none {
+		body.markRead(own)
+		use state = body.local(own)
+		state.valueType = state.valueType ?? ValueType.Never
+	}
+	if declaration.default is none {
+		checker.reportUnused(body)
+	}
+	mutable captured = capturedValues(checker, body, outer, not escapes, span)
+	let followed = observers.followCaptures(checker, body, outer)
+	for capture in captured {
+		if not checkCapture(checker, outer, capture, code) {
+			return none
+		}
+	}
+	if body.returnRule.observes() or isLent {
+		captured = observers.observed(checker, body, outer, captured) ?? return none
+	}
+	if isLent {
+		places.lendPlaces(checker, body, outer)
+	}
+	functionArguments.storeCallbacks(body, interface.defaults)
+	let count = interface.parameters.length
+	let borrowed = [for position in 0..count { at(body.locals, position).directFunction }]
+	let writes = captures.outward(body, outer)
+	let given = captures.givenPlaces(body)
+	mutable contract = copy interface.contract
+	if endsWatch is not none {
+		body.access.storedCode.isCleanup = true
+		captures.rejectCleanupWrites(checker, outer, writes)
+		if not observers.cleanupChanges(checker, outer, body, endsWatch.isSeen, span) {
+			return none
+		}
+	} else {
+		if escapes {
+			captures.rejectCapturedWrites(checker, writes)
+		}
+		contract.access = copy body.access.interface
+	}
+	let functionId = lambdaFunction(checker, body, interface, checked, span) ?? return none
+	outer.access.captures.register(functionId, writes)
+	mutable valueType = identity.addSignature(checker, {
+		isAsync = body.isAsync
+		isLent
+		variadic = interface.isVariadic
+		names = interface.names
+		parameters = interface.parameters
+		result = checked.result
+		errors = checked.errors
+		contract
+	})
+	if code.name is not none {
+		let local = LocalFunction {
+			public = valueType
+			defaults = copy interface.defaults
+			borrowed
+			writes
+			followed
+			given
+			code = functionId
+			instances = copy declaration.instances
+		}
+		valueType = local.implementationType(checker)
+		declaration.function_ = local
+	}
+	if isRecursive and own is not none and checker.state.loops.rehearsing is none {
+		rebuildOwn(checker, functionId, own, valueType, span)
+	}
+	let kind = ExpressionKind.Closure { functionId, captures = captured }
+	let value = Value.new(checker.state.code, kind, valueType, span)
+	if escapes {
+		captures.keptClosure(
+			checker
+			outer
+			value.expression
+			endsWatch is not none
+			(_local) => false
+		)
+	}
+	if isLent
+		and not code.isProperty
+		and checked.result.hasValues()
+		and not components.givesValue(checker, outer, value) {
+		return none
+	}
+	value
+}
+
+function lambdaFunction = (
+	checker: Checker
+	body: Body
+	interface: LambdaInterface
+	checked: LambdaCode
+	span: SourceSpan
+): FunctionId? mutates checker.state => {
+	let givesFresh = fresh.givesFresh(checker, body, checked.block)
+	mutable code = check.checkedBody(body, checked.block) ?? return none
+	code.givesFresh = givesFresh
+	for default, position in interface.defaults {
+		if default is DefaultArgument.Entry {
+			use local = code.local(small(position))
+			local.valueType = default.default.incoming
+		}
+	}
+	let count = interface.parameters.length
+	functionValues.generatedFunction(checker, checked.label, span, count, checked.result, code)
+}
+
+-- Whether the function can hold this value of the body around it.
+function checkCapture = (
+	checker: Checker
+	outer: Body
+	capture: ExpressionId
+	code: WrittenLambda
+): Boolean mutates checker.state => {
+	let kind = checker.state.code.expression(capture).kind
+	if kind is not ExpressionKind.Local {
+		return true
+	}
+	let local = kind.local
+	if outer.facts.references.movable(local) {
+		checker.error(
+			codes.capturedMutableReference
+			"A closure cannot capture a `mutable use` binding. Pass the selected value as an argument"
+			code.span
+		)
+		return false
+	}
+	let risk = if code.escapes or code.isStarted {
+		outer.facts.references.moduleRisk(outer, local)
+	} else {
+		none
+	}
+	if risk is not none {
+		checker.error(
+			risk
+			"The selected module element may change before this code ends. Obtain it inside the code"
+			code.span
+		)
+		return false
+	}
+	if code.escapes {
+		captures.rejectCapturedWrites(checker, outer.access.captures.changes(local))
+	}
+	references.checkReference(checker, outer, local, code.span)
+}
+
+-- Rebuild a recursive reference from this invocation's captures.
+-- It has no cycle of stored values and takes no extra argument.
+function rebuildOwn = (
+	checker: Checker
+	functionId: FunctionId
+	own: LocalId
+	valueType: ValueType
+	span: SourceSpan
+) mutates checker.state => {
+	let checked = at(checker.state.functions, functionId).checked ?? return
+	let code = checker.state.code
+	mutable inputs: Array<ExpressionId> = []
+	for local in checked.body.captures() {
+		inputs.push(code.local(local, checked.body.local(local).valueType, span))
+	}
+	let kind = ExpressionKind.Closure { functionId, captures = inputs }
+	let value = code.add(kind, valueType, span)
+	functionArguments.prepend(code, checked.body.block, [Statement.Declare { local = own, value }])
+}
+
+-- The environment of a function. What it calls stays borrowed until the function itself is stored.
+function capturedValues = (
+	checker: Checker
+	body: Body
+	outer: Body
+	isBorrowed: Boolean
+	span: SourceSpan
+): Array<ExpressionId> mutates checker.state.code, outer => {
+	mutable captured: Array<ExpressionId> = []
+	for local in body.locals {
+		let source = local.captureFrom
+		if not local.isRead or source is none {
+			continue
+		}
+		outer.markRead(source)
+		if not local.directFunction {
+			outer.storeFunction(source)
+		} else if not isBorrowed or local.isSnapshot {
+			outer.storeCapture(source)
+		}
+		let valueType = local.valueType ?? continue
+		captured.push(checker.state.code.local(source, valueType, span))
+	}
+	captured
+}
+
+function lambdaParameters = (
+	checker: Checker
+	body: Body
+	outer: Body
+	code: WrittenLambda
+	declaration: LocalDeclaration
+): LambdaParameters? mutates checker.state, body, outer, declaration => {
+	let expected = code.expected
+	mutable read: LambdaParameters = {}
+	for index, position in code.signature.parameters {
+		let offered = expected?.parameters.get(position)
+		if expected is not none and offered is none {
+			checker.error(
+				codes.extraLambdaParameter
+				"This function receives fewer arguments. Remove this parameter"
+				checker.span(index)
+			)
+			return none
+		}
+		if not readParameter(checker, body, outer, code, declaration, index, offered, read) {
+			return none
+		}
+	}
+	if expected is not none {
+		for position in read.types.length..expected.parameters.length {
+			let valueType = at(expected.parameters, position)
+			let { local } = body.declare("", code.span, LocalKind.Parameter, valueType)
+			body.markRead(local)
+			read.types.push(valueType)
+			read.defaults.push(none)
+		}
+	}
+	read
+}
+
+function readParameter = (
+	checker: Checker
+	body: Body
+	outer: Body
+	code: WrittenLambda
+	declaration: LocalDeclaration
+	index: NodeId
+	offered: ValueType?
+	read: LambdaParameters
+): Boolean mutates checker.state, body, outer, declaration, read => {
+	let parameter = functions.definitionParameter(checker, index, false) ?? return false
+	when parameter is {
+		Parameter.Typed as { name, typeExpression, default } => {
+			let declared = dependent.parameterType(checker, body, typeExpression) ?? return false
+			let valueType = variadics.formalType(checker, index, declared)
+			mutable given: DefaultArgument? = none
+			-- The closure of a default receives all the arguments before it.
+			if default is not none and declaration.default is none {
+				let local = localDefault(
+					checker
+					body
+					outer
+					code
+					read.defaults
+					declaration
+					default
+					valueType
+				)
+					?? return false
+				let input = offered ?? valueType
+				given = local.default
+					?? functionArguments.optionalInput(checker, none, index, input)
+					?? return false
+			}
+			checker.declare(body, name, LocalKind.Parameter, valueType) ?? return false
+			read.types.push(valueType)
+			read.defaults.push(given)
+		}
+		Parameter.Destructured | Parameter.Anonymous => {
+			let written = if parameter is Parameter.Destructured {
+				parameter.typeExpression
+			} else {
+				parameter.node
+			}
+			let valueType = destructuring.patternParameter(checker, body, index, written)
+				?? return false
+			read.types.push(valueType)
+			read.defaults.push(none)
+		}
+		Parameter.Untyped as { name } => {
+			if offered is none {
+				checker.error(
+					codes.untypedParameter
+					"Write this parameter's type or supply a function type"
+					name.span()
+				)
+				return false
+			}
+			checker.declare(body, name, LocalKind.Parameter, offered) ?? return false
+			read.types.push(offered)
+			read.defaults.push(none)
+		}
+		Parameter.MissingType => {
+			functions.untypedPattern(checker, index)
+			return false
+		}
+		Parameter.Invalid => return false
+	}
+	true
+}
+
+-- The caller gives this default too. It lends a place or a lambda that is around the
+-- function, and calls a closure for another value that reads what is there. An empty `default`
+-- is one that the function has to run.
+function localDefault = (
+	checker: Checker
+	body: Body
+	outer: Body
+	code: WrittenLambda
+	defaults: Array<DefaultArgument?>
+	declaration: LocalDeclaration
+	default: NodeId
+	valueType: ValueType
+): { default: DefaultArgument? }? mutates checker.state, body, outer, declaration => {
+	let span = checker.span(default)
+	let parameters = code.signature.parameters
+	if code.name is none {
+		checker.error(
+			codes.functionTypeDefault
+			"Only a named function declaration can give a parameter a default"
+			span
+		)
+		return none
+	}
+	let earlier = [for position in 0..defaults.length { at(parameters, position) }]
+	-- Its own closure would hold itself.
+	if recursion.mentions(checker, default, checker.text(code.name)) {
+		return { default = none }
+	}
+	let named = defaultNames(checker, body, outer, earlier, default)
+	if named.around.length == 0 {
+		return functionArguments.callerDefault(
+			checker
+			none
+			body
+			parameters
+			defaults
+			default
+			valueType
+		)
+	}
+	mutable instances = declaration.instances
+		?? callableLocals.reserveLocal(checker, outer, code.index, code.name)
+	declaration.instances = copy instances
+	mutable lent = copy instances
+	lent.select(default, valueType)
+	let place = returns.capturedPlace(checker, outer, lent, default, valueType)
+	if place is not none {
+		return { default = DefaultArgument.Place { place } }
+	}
+	-- It runs like a lambda written in the call, which reads the current values around it.
+	let isLent = syntax.lambda(checker.tree, default) and checker.state.types.isCallback(valueType)
+	if isLent and not named.readsParameter {
+		callableLocals.defaultClosure(checker, lent, span) ?? return none
+		return { default = DefaultArgument.Place { place = NamedPlace.around(lent) } }
+	}
+	if isLent and named.around.some((local) => outer.local(local).kind.isMutable()) {
+		checker.error(
+			codes.captureWrite
+			"This closure reads a parameter and a value that can change around the function. Give it in each call"
+			span
+		)
+		return none
+	}
+	if functionArguments.waits(checker, default, valueType, earlier, defaults) {
+		return { default = none }
+	}
+	instances.select(at(parameters, defaults.length), none)
+	let closure = callableLocals.defaultClosure(checker, instances, span) ?? return none
+	let signature = copy checker.state.types.signature(closure.interface())
+	body.errors = checker.state.types.union([body.errors, signature.errors])
+	body.access.defaultChanges(signature.contract.access, span)
+	for parameter, position in signature.parameters {
+		if checker.state.types.isCallback(parameter) and not closure.borrows(position) {
+			body.storeFunction(small(position))
+		}
+	}
+	{ default = DefaultArgument.Closure { instances } }
+}
+
+-- What a default reads: the locals around the function, and whether it reads a parameter. A
+-- lambda reads its own parameters under these names.
+function defaultNames = (
+	checker: Checker
+	body: Body
+	outer: Body
+	earlier: Array<NodeId>
+	default: NodeId
+): { around: Array<LocalId>, readsParameter: Boolean } => {
+	let own = syntax.lambdaNames(checker.tree, default)
+	mutable around: Array<LocalId> = []
+	mutable readsParameter = false
+	for { text } in syntax.identifiers(checker.tree, default) {
+		if own.some((name) => name.text == text) {
+			continue
+		}
+		if namesParameter(checker, body, earlier, text) {
+			readsParameter = true
+			continue
+		}
+		let local = outer.lookup(text) ?? continue
+		if not outer.isModule(local) {
+			around.push(local)
+		}
+	}
+	{ around, readsParameter }
+}
+
+-- Whether a parameter has this name, or a part of its pattern.
+function namesParameter = (
+	checker: Checker
+	body: Body
+	parameters: Array<NodeId>
+	text: String
+): Boolean => {
+	if body.lookup(text) is not none {
+		return true
+	}
+	for parameter, position in parameters {
+		let state = body.locals.get(position) ?? return false
+		if namesPart(checker, parameter, state, text) {
+			return true
+		}
+	}
+	false
+}
+
+function namesPart = (checker: Checker, node: NodeId, state: LocalState, text: String): Boolean => {
+	let parameter = syntax.parameter(checker.tree, node)
+	if parameter is Parameter.Destructured {
+		return syntax
+			.bindingNames(checker.tree, parameter.pattern)
+			.some((name) => name.text == text)
+	}
+	let valueType = state.valueType
+	parameter is Parameter.Anonymous
+		and valueType is ValueType.Object
+		and fieldNamed(checker.state.types.fields(valueType.id), text) is not none
+}

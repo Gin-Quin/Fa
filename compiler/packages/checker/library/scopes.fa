@@ -340,6 +340,59 @@ export namespace = {
 		-- A nested body proves its own guarantees, including those from an expected type.
 		lambda: LambdaContract? = none
 
+		-- Takes the state of another body.
+		function become = (self, other: Self) mutates self => {
+			self .= {
+				isLent = other.isLent
+				isAsync = other.isAsync
+				waits = other.waits
+				inRounds = other.inRounds
+				dropsCode = other.dropsCode
+				unrolled = other.unrolled
+				started = copy other.started
+				access = copy other.access
+				locals = copy other.locals
+				modules = copy other.modules
+				around = copy other.around
+				instances = copy other.instances
+				scopes = copy other.scopes
+				expandedDefaults = other.expandedDefaults
+				pendingParameters = copy other.pendingParameters
+				hiddenParameters = copy other.hiddenParameters
+				facts = copy other.facts
+				observations = copy other.observations
+				borrowedCaptures = copy other.borrowedCaptures
+				closures = copy other.closures
+				startedFunctions = copy other.startedFunctions
+				derived = copy other.derived
+				setters = copy other.setters
+				changedProperties = copy other.changedProperties
+				endsTask = other.endsTask
+				renewed = copy other.renewed
+				setProperty = other.setProperty
+				capturedFunctions = copy other.capturedFunctions
+				literalParts = copy other.literalParts
+				literalTests = copy other.literalTests
+				mapTests = copy other.mapTests
+				integerPayloads = copy other.integerPayloads
+				offsets = other.offsets
+				returnRule = copy other.returnRule
+				jumps = copy other.jumps
+				list = copy other.list
+				iterations = copy other.iterations
+				selections = copy other.selections
+				called = copy other.called
+				assignedField = other.assignedField
+				bareReturn = other.bareReturn
+				declaredErrors = other.declaredErrors
+				errors = other.errors
+				returnsReceived = other.returnsReceived
+				freshValues = copy other.freshValues
+				cover = copy other.cover
+				lambda = copy other.lambda
+			}
+		}
+
 		function new = (returnRule: ReturnRule): Self => Self { facts = Facts.new(), returnRule }
 
 		-- Whether `start` gives the call written here to a task.

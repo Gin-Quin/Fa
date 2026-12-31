@@ -67,7 +67,7 @@ export namespace = {
 		instances: Instances? = none
 
 		-- A function held as a value.
-		function held = (body: Body, code: Code, value: ExpressionId, alias: FunctionId?): Self => {
+		function held = (code: Code, body: Body, value: ExpressionId, alias: FunctionId?): Self => {
 			use expression = code.expression(value)
 			let kind = expression.kind
 			Self {

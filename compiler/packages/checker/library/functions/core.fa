@@ -1034,6 +1034,116 @@ export namespace = {
 		}
 		functionValues.success(contract, checker, body, values, sides, result)
 	}
+
+	-- Function definitions require a receiver to be written as bare
+	-- `self`. A signature inside a structural constraint has its own rules.
+	function definitionParameter = (
+		checker: Checker
+		index: NodeId
+		isReceiver: Boolean
+	): Parameter? mutates checker.state => {
+		let parameter = syntax.parameter(checker.tree, index)
+		let name = if parameter is Parameter.Typed {
+			parameter.name
+		} else if parameter is Parameter.Untyped {
+			parameter.name
+		} else {
+			none
+		}
+		if name is not none and checker.text(name) == "self" {
+			if not isReceiver {
+				checker.error(
+					codes.misplacedSelf
+					"Write `self` only as the first parameter of a method"
+					name.span()
+				)
+			} else if parameter is Parameter.Typed {
+				checker.error(
+					codes.typedSelf
+					"Remove this type annotation. The enclosing type gives `self` its type"
+					name.span()
+				)
+			} else if syntax.identifier(checker.tree, index) is none {
+				checker.error(
+					codes.misplacedSelf
+					"Write `self` without a spread or a default"
+					checker.span(index)
+				)
+			} else {
+				return parameter
+			}
+			return none
+		}
+		if parameter is Parameter.Destructured | Parameter.Anonymous
+			and syntax.variadic(checker.tree, index) {
+			checker.error(
+				codes.variadicPosition
+				"Give the variadic parameter a name and destructure it in the body"
+				checker.span(index)
+			)
+			return none
+		}
+		parameter
+	}
+
+	function bodyResult = (
+		checker: Checker
+		body: Body
+		index: NodeId
+		result: ResultState
+		wants: Wants
+		block: BlockValue?
+	): ValueType? mutates checker.state => {
+		-- An end without a value returns too.
+		if wants is not Wants.Result {
+			contracts.proveGuarantees(checker, body, none, functions.endOf(checker, index))
+		}
+		if block is none or result is ResultState.Unread | ResultState.Failed {
+			return none
+		}
+		let neverReturns = not block.effects.completes and body.bareReturn is none
+		if result is not ResultState.Known {
+			if neverReturns {
+				return ValueType.Never
+			}
+			let inferred = inferredResult(checker, body, block.valueType) ?? return none
+			let span = checker.span(index)
+			let known = arrays.inferredType(checker, inferred, span) ?? return none
+			return errors.successType(checker, known, span)
+		}
+		let expected = result.valueType
+		if expected is ValueType.Never {
+			if neverReturns {
+				return ValueType.Never
+			}
+			checker.error(
+				codes.neverCompletes
+				"The end of this function can be reached, but its type is `Never`: a function of type `Never` always stops the program or loops forever"
+				functions.endOf(checker, index)
+			)
+			return none
+		}
+		if expected is not ValueType.Void
+			and block.effects.completes
+			and block.valueType is ValueType.Void {
+			let given = expressions.describe(checker, expected)
+			checker.error(
+				codes.missingResult
+				"This function gives {given}, but its end gives none: end it with a value or a `return`"
+				functions.endOf(checker, index)
+			)
+			return none
+		}
+		expected
+	}
+
+	function untypedPattern = (checker: Checker, index: NodeId) mutates checker.state => {
+		checker.error(
+			codes.untypedParameter
+			"Write a type after the pattern or give each field its type"
+			checker.span(index)
+		)
+	}
 }
 
 -- A generic application in a global, test or function can add declarations.
@@ -1268,57 +1378,6 @@ function declareResult = (
 	false
 }
 
--- Function definitions require a receiver to be written as bare
--- `self`. A signature inside a structural constraint has its own rules.
-function definitionParameter = (
-	checker: Checker
-	index: NodeId
-	isReceiver: Boolean
-): Parameter? mutates checker.state => {
-	let parameter = syntax.parameter(checker.tree, index)
-	let name = if parameter is Parameter.Typed {
-		parameter.name
-	} else if parameter is Parameter.Untyped {
-		parameter.name
-	} else {
-		none
-	}
-	if name is not none and checker.text(name) == "self" {
-		if not isReceiver {
-			checker.error(
-				codes.misplacedSelf
-				"Write `self` only as the first parameter of a method"
-				name.span()
-			)
-		} else if parameter is Parameter.Typed {
-			checker.error(
-				codes.typedSelf
-				"Remove this type annotation. The enclosing type gives `self` its type"
-				name.span()
-			)
-		} else if syntax.identifier(checker.tree, index) is none {
-			checker.error(
-				codes.misplacedSelf
-				"Write `self` without a spread or a default"
-				checker.span(index)
-			)
-		} else {
-			return parameter
-		}
-		return none
-	}
-	if parameter is Parameter.Destructured | Parameter.Anonymous
-		and syntax.variadic(checker.tree, index) {
-		checker.error(
-			codes.variadicPosition
-			"Give the variadic parameter a name and destructure it in the body"
-			checker.span(index)
-		)
-		return none
-	}
-	parameter
-}
-
 type ReadParameter = { default: DefaultArgument? }
 
 -- Check the default before putting this parameter in scope.
@@ -1332,7 +1391,7 @@ function parameterOf = (
 	entry: functionArguments.EntryPoint
 ): ReadParameter? mutates checker.state, body, entry => {
 	let index = at(parameters, defaults.length)
-	let parameter = definitionParameter(checker, index, owner is not none) ?? return none
+	let parameter = functions.definitionParameter(checker, index, owner is not none) ?? return none
 	when parameter is {
 		Parameter.Destructured | Parameter.Anonymous => {
 			let written = if parameter is Parameter.Destructured {
@@ -1369,11 +1428,7 @@ function parameterOf = (
 			none
 		}
 		Parameter.MissingType => {
-			checker.error(
-				codes.untypedParameter
-				"Write a type after the pattern or give each field its type"
-				checker.span(index)
-			)
+			functions.untypedPattern(checker, index)
 			none
 		}
 		Parameter.Invalid => none
@@ -1509,7 +1564,7 @@ function checkWrittenBody = (checker: Checker, position: Integer) mutates checke
 	if block is not none and bindings is not none {
 		functionArguments.prepend(checker.state.code, block.block, bindings)
 	}
-	let given = bodyResult(checker, body, index, result, wants, block)
+	let given = functions.bodyResult(checker, body, index, result, wants, block)
 	if given is not none {
 		checker.reportUnused(body)
 	}
@@ -1608,57 +1663,6 @@ function checkDestructor = (
 		or changes {
 		methods.badDestructor(checker, entry.declaration.span())
 	}
-}
-
-function bodyResult = (
-	checker: Checker
-	body: Body
-	index: NodeId
-	result: ResultState
-	wants: Wants
-	block: BlockValue?
-): ValueType? mutates checker.state => {
-	-- an end without a value returns too
-	if wants is not Wants.Result {
-		contracts.proveGuarantees(checker, body, none, functions.endOf(checker, index))
-	}
-	if block is none or result is ResultState.Unread | ResultState.Failed {
-		return none
-	}
-	let neverReturns = not block.effects.completes and body.bareReturn is none
-	if result is not ResultState.Known {
-		if neverReturns {
-			return ValueType.Never
-		}
-		let inferred = inferredResult(checker, body, block.valueType) ?? return none
-		let span = checker.span(index)
-		let known = arrays.inferredType(checker, inferred, span) ?? return none
-		return errors.successType(checker, known, span)
-	}
-	let expected = result.valueType
-	if expected is ValueType.Never {
-		if neverReturns {
-			return ValueType.Never
-		}
-		checker.error(
-			codes.neverCompletes
-			"The end of this function can be reached, but its type is `Never`: a function of type `Never` always stops the program or loops forever"
-			functions.endOf(checker, index)
-		)
-		return none
-	}
-	if expected is not ValueType.Void
-		and block.effects.completes
-		and block.valueType is ValueType.Void {
-		let given = expressions.describe(checker, expected)
-		checker.error(
-			codes.missingResult
-			"This function gives {given}, but its end gives none: end it with a value or a `return`"
-			functions.endOf(checker, index)
-		)
-		return none
-	}
-	expected
 }
 
 function predicateBody = (

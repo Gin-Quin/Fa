@@ -1,0 +1,161 @@
+use {
+	FunctionId
+	KnownCall
+	LocalId
+	ModuleId
+	Operand
+	Program
+	Statement
+	Value
+	knownCall
+	observation
+	operandPlace
+	placeOf
+} = deps.ir.program.core
+use { ascending, at, small } = deps.foundation
+use { valueOf } = root.ownership.flow
+use { Closure, Code } = root.ownership.loans.code
+use { insert } = root.ownership.loans.sorted
+use { Root } = root.ownership.loans.spots
+
+-- What the derived values read, which the code that receives one does not see.
+export namespace = {
+	-- The function that computes each derived value of the modules.
+	type Derivations = Map<ModuleId, FunctionId>
+
+	function derivationsOf = (program: Program, codes: Array<Code>): Derivations => {
+		mutable derivations: Derivations = []
+		for code in codes {
+			if not code.exposesModules() { continue }
+			for { value, closure } in computations(program, code) {
+				let module = code.module(value)
+				if module is not none { derivations[module] = closure.functionId }
+			}
+		}
+		derivations
+	}
+
+	-- Finds which other parameters of a function the derived value of a parameter reads. The code
+	-- that gives both knows it, so the pass starts from the callers.
+	function nameSources = (
+		program: Program
+		codes: Array<Code>
+		order: Array<Integer>
+	) mutates codes => {
+		mutable isSettled = false
+		while not isSettled {
+			isSettled = true
+			mutable position = order.length
+			while position > 0 {
+				position -= 1
+				for source in givenSources(program, at(codes, at(order, position))) {
+					use called = at(codes, source.callee)
+					if not called.sources.includes(source.value) {
+						called.sources[source.value] = []
+					}
+					use sources = called.sources.get(source.value)
+					if sources is not none
+						and insert(
+							sources
+							source.source
+							(first, second) => ascending(first, second)
+						) {
+						isSettled = false
+					}
+				}
+			}
+		}
+	}
+
+	-- The function that receives the operands of the statement as its first parameters.
+	function givenOperands = (statement: Statement): KnownCall? => {
+		let value = valueOf(statement)
+		if value is Value.Closure {
+			return { functionId = value.functionId, arguments = value.captures }
+		}
+		knownCall(statement)
+	}
+}
+
+use { givenOperands } = derived
+
+-- A derived value that the function declares, with the code that computes it.
+type Computation = { value: Root, closure: Closure }
+
+function computations = (program: Program, code: Code): Array<Computation> => {
+	mutable found: Array<Computation> = []
+	for step in code.flow.steps {
+		let declared = observation(step)
+		if declared is none or not declared.isDerived { continue }
+		let named = code.closure(program, placeOf(declared.code))
+		if named is not none {
+			let value = code.spot(program, declared.observer).root
+			found.push({ value, closure = named.closure })
+		}
+	}
+	found
+}
+
+-- A derived value that a function receives in one parameter, and a place that it reads in another
+-- one.
+type Source = { callee: FunctionId, value: LocalId, source: LocalId }
+
+function givenSources = (program: Program, code: Code): Array<Source> => {
+	mutable found: Array<Source> = []
+	use owner = program.functionAt(code.functionId)
+	let hasDerived = owner.locals.some(
+		(_local, index) => code.isDerived(program, Root.Local { local = small(index) })
+	)
+	if not hasDerived { return found }
+	let computed = computations(program, code)
+	for step in code.flow.steps {
+		let call = givenOperands(step)
+		if call is none { continue }
+		let roots = call.arguments.map((operand): Root? => {
+			let place = operandPlace(operand)
+			if place is none { none } else { code.spot(program, place).root }
+		})
+		for value, position in roots {
+			if value is none or not code.isDerived(program, value) { continue }
+			mutable read: Set<Root> = []
+			findRead(program, code, computed, value, read)
+			for source, index in roots {
+				if source is not none and read.includes(source) {
+					found.push({
+						callee = call.functionId
+						value = small(position)
+						source = small(index)
+					})
+				}
+			}
+		}
+	}
+	found
+}
+
+-- Adds the places that a derived value of this function reads.
+function findRead = (
+	program: Program
+	code: Code
+	computed: Array<Computation>
+	value: Root
+	read: Set<Root>
+): Void mutates read => {
+	if value is Root.Local {
+		for source in copy code.sources.get(value.local) ?? [] {
+			read.add(Root.Local { local = source })
+		}
+	}
+	mutable captures: Array<Operand> = []
+	for computation in computed {
+		if computation.value == value { captures = copy computation.closure.captures }
+	}
+	for capture in captures {
+		let place = operandPlace(capture)
+		if place is none { continue }
+		let owner = code.spot(program, place).root
+		if owner != value and read.add(owner) and code.isDerived(program, owner) {
+			findRead(program, code, computed, owner, read)
+		}
+	}
+}

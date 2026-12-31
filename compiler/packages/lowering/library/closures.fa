@@ -31,7 +31,7 @@ use {
 } = root.builder
 use { operand } = root.expressions
 use { missing } = root.operands
-use { Root } = root.ownership.loans.code
+use { Root } = root.ownership.loans.spots
 use { Source } = root.ownership.notes
 use { borrowAt } = root.statements
 

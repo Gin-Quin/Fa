@@ -1,0 +1,34 @@
+-- Lists whose items stay in one order, each one once.
+export namespace = {
+	-- The position of the first item that does not come before this one.
+	function positionIn = <Item>(
+		items: Array<Item>
+		item: Item
+		compare: (first: Item, second: Item) => Integer
+	): Integer => {
+		mutable start = 0
+		mutable end = items.length
+		while start < end {
+			let middle = (start + end) // 2
+			assert 0 <= middle < items.length
+			if compare(items[middle], item) < 0 { start = middle + 1 } else { end = middle }
+		}
+		start
+	}
+
+	-- Adds the item, and tells whether the list did not have it.
+	function insert = <Item>(
+		items: Array<Item>
+		item: Item
+		compare: (first: Item, second: Item) => Integer
+	): Boolean mutates items => {
+		let position = positionIn(items, item, compare)
+		let known = items.get(position)
+		if known is not none and compare(known, item) == 0 { return false }
+		assert 0 <= position <= items.length
+		items.insert(position, copy item)
+		true
+	}
+}
+
+use { positionIn } = sorted

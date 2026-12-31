@@ -1,0 +1,280 @@
+use { LocalId, ModuleId, PathStep } = deps.ir.program.core
+use { TypeId, TypeKind, Types } = deps.ir.types
+use { at } = deps.foundation
+use { furthest, Reach } = root.reactivity.parts
+
+-- The places that tasks and observers use, seen from the code of one function.
+export namespace = {
+	-- The owner of a place.
+	type Root = Union {
+		Local = { local: LocalId }
+		Module = { module: ModuleId }
+	}
+
+	type Step = Union {
+		Field = { position: Integer }
+
+		-- An item, or the value of an optional or of another union. A change above can take it away.
+		Content
+
+		-- The items of a slice.
+		Slice
+
+		-- A new item, which leaves the others in their place.
+		Added
+
+		-- The item at the position of the counter of a parallel loop: each round has its own. A slice
+		-- starts at another item, so the name of this one counts too.
+		Round = { counter: LocalId, slice: LocalId? }
+	}
+
+	-- An owner, or a part of it.
+	type Spot = {
+		root: Root
+		path: Array<Step> = []
+
+		-- Whether it is the place where the path leads, and not some part of this place.
+		isExact: Boolean = true
+
+		-- Whether it always holds one number, one text or one Boolean.
+		isPlain: Boolean = false
+
+		reach: Reach = Reach.beside
+
+		function isWhole = (self): Boolean => self.isExact and self.path.length == 0
+
+		function overlaps = (self, other: Spot): Boolean =>
+			self.root == other.root and self.shares(other)
+
+		-- Whether both paths can lead to a common part, each one from the same owner.
+		function shares = (self, other: Spot): Boolean => {
+			for step, position in self.path {
+				if position >= other.path.length { return true }
+				use second = at(other.path, position)
+				if step is Step.Field
+					and second is Step.Field
+					and step.position != second.position {
+					return false
+				}
+			}
+			true
+		}
+
+		-- Whether a change of this part can take away another part of the same owner.
+		function removes = (self, part: Spot): Boolean => {
+			let count = self.path.length
+			let holdsPart = not part.isExact
+				or part.path.some((step, position) => position >= count and isContent(step))
+			let takes = not self.isPlain and (count == 0 or at(self.path, count - 1) != Step.Added)
+			self.shares(part) and holdsPart and takes
+		}
+
+		-- Whether a change can take the place away while its owner stays.
+		function canBeRemoved = (self): Boolean => not self.isExact or self.path.some(isContent)
+
+		-- The path to the first item of this round. Those of two rounds are never the same place.
+		function round = (self, counter: LocalId): Array<Step>? => {
+			mutable above: Array<Step> = []
+			for step in self.path {
+				if step is Step.Round and step.counter == counter {
+					above.push(copy step)
+					return above
+				}
+				above.push(outside(step))
+			}
+			none
+		}
+
+		-- The same place for the callers.
+		function seenOutside = (self): Spot => {
+			mutable spot = copy self
+			spot.path = self.path.map(outside)
+			spot
+		}
+
+		-- Whether the other place is inside this one.
+		function isAbove = (self, other: Spot): Boolean =>
+			self.isExact and self.shares(other) and self.path.length < other.path.length
+
+		-- What the place holds now: a change of the place takes it away.
+		function content = (self): Spot => self.part(Step.Content)
+
+		-- The item that a collection receives.
+		function added = (self): Spot => self.part(Step.Added)
+
+		function part = (self, step: Step): Spot => {
+			mutable spot = copy self
+			if spot.isExact { spot.path.push(copy step) }
+			spot
+		}
+
+		-- The part of this place that has the other path from a place of the same type.
+		function join = (self, part: Spot): Spot => {
+			mutable spot = copy self
+			spot.reach = if self.reach == Reach.around and part.path.length > 0 {
+				part.reach
+			} else {
+				furthest(self.reach, part.reach)
+			}
+			if self.isExact {
+				for step in part.path { spot.path.push(outside(step)) }
+				spot.isExact = part.isExact and spot.path.length <= maximumSteps
+				while spot.path.length > maximumSteps { spot.path.pop() }
+			}
+			spot.isPlain = part.isPlain
+			spot
+		}
+
+		-- The same for a function that calls itself. It can go down a value without end, so nothing
+		-- says which part of the place it is.
+		function joinAny = (self, part: Spot): Spot => {
+			if self.path.length == 0 or part.path.length == 0 { return self.join(part) }
+			mutable spot = copy self
+			spot.isExact = false
+			spot.isPlain = part.isPlain
+			spot.reach = furthest(self.reach, part.reach)
+			spot
+		}
+
+		-- This place as the value of another type: a member of the union that it holds, or else a
+		-- value that numbers its fields differently.
+		function narrow = (self, types: Types, from: TypeId?, to: TypeId): Spot => {
+			mutable spot = copy self
+			-- The other type can hide which fields are `state` fields, so all of them count.
+			if self.reach == Reach.around and (from is none or not types.hasStatesOf(to, from)) {
+				spot.reach = Reach.inside
+			}
+			if not self.isExact or from is not none and types.same(from, to) { return spot }
+			spot.isExact = from is not none and hasAlternative(types, from, to)
+			spot.content()
+		}
+
+		-- The part of the place at the end of these steps. `slice` is the place when it is a slice.
+		function enter = (
+			self
+			types: Types
+			valueType: TypeId
+			steps: Array<PathStep>
+			slice: LocalId?
+			counters: Map<LocalId, LocalId>
+		): Spot => {
+			mutable spot = copy self
+			mutable current = types.unfold(valueType)
+			mutable viewed = slice
+			mutable isViewed = false
+			for step in steps {
+				if entersState(types, step, current) { spot.reach = Reach.inside }
+				let selected = if spot.isExact {
+					deps.ir.program.core.resolveStep(types, step, current)
+				} else {
+					none
+				}
+				let part = partOf(
+					step
+					if isViewed { none } else { counterOf(step, counters) }
+					viewed
+				)
+				if selected is none or step is PathStep.Shared {
+					spot.isExact = false
+					break
+				}
+				-- The bounds of a slice without a name can depend on the round.
+				isViewed = step is PathStep.View
+				if part is not none { viewed = none }
+				if types.kind(current) is TypeKind.Union { spot.path.push(Step.Content) }
+				if part is not none { spot.path.push(part) }
+				current = types.unfold(selected.selected)
+			}
+			spot
+		}
+	}
+
+	function whole = (owner: Root): Spot => Spot { root = owner }
+
+	function compareRoots = (first: Root, second: Root): Integer => when first is {
+		Root.Local as { local } =>
+			if second is Root.Local { Integer(local) - second.local } else { -1 }
+		Root.Module as { module } =>
+			if second is Root.Module { Integer(module) - second.module } else { 1 }
+	}
+
+	function compareSpots = (first: Spot, second: Spot): Integer => {
+		let roots = compareRoots(first.root, second.root)
+		if roots != 0 { return roots }
+		for step, position in first.path {
+			if position >= second.path.length { return 1 }
+			let steps = compareSteps(step, at(second.path, position))
+			if steps != 0 { return steps }
+		}
+		if first.path.length < second.path.length { return -1 }
+		if first.isExact != second.isExact { return if second.isExact { -1 } else { 1 } }
+		if first.isPlain != second.isPlain { return if second.isPlain { -1 } else { 1 } }
+		Integer(first.reach) - Integer(second.reach)
+	}
+
+	-- Whether the type is a choice that has this member.
+	function hasAlternative = (types: Types, choice: TypeId, member: TypeId): Boolean =>
+		types.alternatives(choice).some((alternative) => types.same(alternative, member))
+}
+
+use { Root, Spot, Step } = spots
+
+-- The longest path of a place. What is further down counts as some part of this one: functions that
+-- go down a tree, each one through another, would otherwise name more places at each step.
+let maximumSteps = 8
+
+function isContent = (step: Step): Boolean => step is Step.Content | Step.Slice | Step.Round
+
+-- The same step for the callers, who don't have the counter.
+function outside = (step: Step): Step => if step is Step.Round { Step.Content } else { copy step }
+
+-- The step of the spot for that of a place. None when it leads to the same part.
+function partOf = (step: PathStep, counter: LocalId?, slice: LocalId?): Step? => when step is {
+	PathStep.Position as { position } => Step.Field { position }
+	PathStep.Index | PathStep.Byte =>
+		if counter is none { Step.Content } else { Step.Round { counter, slice } }
+	PathStep.Contents => Step.Content
+	PathStep.View => Step.Slice
+	else => none
+}
+
+-- The counter of a parallel loop that selects the item.
+function counterOf = (step: PathStep, counters: Map<LocalId, LocalId>): LocalId? => {
+	if step is not PathStep.Index | PathStep.Byte { return none }
+	let place = deps.ir.program.core.operandPlace(step.index)
+	if place is none or place.path.length > 0 { none } else { counters.get(place.local) }
+}
+
+-- Whether the step leads into a `state` field.
+function entersState = (types: Types, step: PathStep, current: TypeId): Boolean => when step is {
+	PathStep.Position as { position } => {
+		let found = types.fieldAt(current, position)
+		found is not none and at(types.fields(found.shape.valueType), found.index).isState
+	}
+	PathStep.Shared as { tags, name } => tags.some((tag) => {
+		let found = types.taggedField(current, tag, name)
+		found is not none and at(types.fields(found.shape.valueType), found.index).isState
+	})
+	else => false
+}
+
+function compareSteps = (first: Step, second: Step): Integer => {
+	if first is Step.Field and second is Step.Field { return first.position - second.position }
+	if first is Step.Round and second is Step.Round {
+		let counters = Integer(first.counter) - second.counter
+		return if counters == 0 { sliceRank(first.slice) - sliceRank(second.slice) } else {
+			counters
+		}
+	}
+	rank(first) - rank(second)
+}
+
+function sliceRank = (slice: LocalId?): Integer => if slice is none { -1 } else { Integer(slice) }
+
+function rank = (step: Step): Integer => when step is {
+	Step.Field => 0
+	Step.Content => 1
+	Step.Slice => 2
+	Step.Added => 3
+	Step.Round => 4
+}

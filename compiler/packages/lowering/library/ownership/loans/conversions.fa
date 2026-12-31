@@ -1,0 +1,79 @@
+use { Function, LocalId, Operand, Place, Statement, Value, valueInputs } = deps.ir.program.core
+use { Kind, TypeId, TypeKind, Types } = deps.ir.types
+use { append } = deps.foundation
+use { Flow, valueOf } = root.ownership.flow
+
+-- The objects that a call converts. One given to a union, or to another union, is built again in a
+-- temporary: the callee receives this copy, and never the place that the source names.
+export namespace = {
+	type Conversions = {
+		-- The places whose value each temporary holds. One that computes its value has no place.
+		places: Map<LocalId, Array<Place>> = []
+
+		-- The temporaries that hold an object built again.
+		converted: Set<LocalId> = []
+
+		-- The places that this one is a conversion of.
+		function of = (self, place: Place): Array<Place>? =>
+			if self.converted.includes(place.local) { copy self.places.get(place.local) } else {
+				none
+			}
+	}
+
+	function newConversions = (types: Types, owner: Function, flow: Flow): Conversions => {
+		mutable found: Conversions = {}
+		for step in flow.steps {
+			let local = when step is {
+				Statement.Declare as { local } => local
+				Statement.Assign as { place } => {
+					if place.path.length > 0 { continue }
+					place.local
+				}
+				else => { continue }
+			}
+			if not owner.local(local).isTemporary() { continue }
+			let value = valueOf(step)
+			if value is not none and value is not Value.Module {
+				hold(types, owner, found, local, value)
+			}
+		}
+		found
+	}
+}
+
+use { Conversions } = conversions
+
+function hold = (
+	types: Types
+	owner: Function
+	found: Conversions
+	local: LocalId
+	value: Value
+) mutates found => {
+	let converts = value is Value.Tag
+		and choosesObject(types, owner.local(local).valueType, value.tag)
+	let isWhole = converts or value is Value.Use
+	mutable held = copy found.places.get(local) ?? []
+	for input in valueInputs(value) {
+		if input is not Operand.Place { continue }
+		use place = input.place
+		let valueType = place.valueType(types, owner)
+		if valueType is none or types.isScalar(valueType) { continue }
+		let isConverted = found.converted.includes(place.local)
+		let known = if place.local == local { copy held } else {
+			copy found.places.get(place.local)
+		}
+		if not isWhole and (known is none or not isConverted) { continue }
+		if converts or isConverted { found.converted.add(local) }
+		if known is none { held.push(copy place) } else { append(held, known) }
+	}
+	found.places[local] = held
+}
+
+-- Whether the tag is that of an object of a union, which the source does not write.
+function choosesObject = (types: Types, valueType: TypeId, tag: String): Boolean => {
+	let member = types.alternative(valueType, Kind.Tagged { tag })
+	if member is none { return false }
+	use kind = types.kind(member)
+	kind is TypeKind.Tagged and kind.isTransparent
+}

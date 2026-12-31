@@ -556,12 +556,14 @@ fn field_drop(position: usize, destructor: FunctionId, recursive: bool) -> State
 /// execute an ordinary loop and call the same item destructor.
 fn collection(function: &mut Function, destructor: FunctionId, recursive: bool) {
 	let array = LocalId(0);
+	let is_pool = function.locals[0].value_type.is_pool();
 	let number = fa_ir::Type::Integer(Range::INT53);
 	let index = add(&mut function.locals, number.clone());
 	let limit = add(&mut function.locals, number);
 	let end = add(&mut function.locals, fa_ir::Type::Boolean);
+	let live = is_pool.then(|| add(&mut function.locals, fa_ir::Type::Boolean));
 	let out = &mut function.body.statements;
-	let length = unary(UnaryOperator::Length(LengthUse::Value), read(array));
+	let length = unary(UnaryOperator::Length(LengthUse::Walk), read(array));
 	let zero = Value::Use(Operand::Constant(Constant::Integer(0.into())));
 	let (initial, stop) = if recursive {
 		(length, zero)
@@ -604,11 +606,11 @@ fn collection(function: &mut Function, destructor: FunctionId, recursive: bool) 
 	};
 	if recursive {
 		body.statements.push(step(BinaryOperator::Subtract));
-		body.statements
-			.push(Statement::DeferChild { place, destructor });
+		let drop = Statement::DeferChild { place, destructor };
+		body.statements.extend(drop_item(drop, index, live));
 	} else {
-		body.statements
-			.push(Statement::Finalize { place, destructor });
+		let drop = Statement::Finalize { place, destructor };
+		body.statements.extend(drop_item(drop, index, live));
 		body.statements.push(step(BinaryOperator::Add));
 	}
 	out.push(Statement::Loop {
@@ -616,4 +618,25 @@ fn collection(function: &mut Function, destructor: FunctionId, recursive: bool) 
 		parallel: None,
 		body,
 	});
+}
+
+/// Destroys the item at an index, unless the slot of a pool is free.
+fn drop_item(drop: Statement, index: LocalId, live: Option<LocalId>) -> Vec<Statement> {
+	let Some(live) = live else {
+		return vec![drop];
+	};
+	let pool = read(LocalId(0));
+	vec![
+		Statement::Declare {
+			local: live,
+			value: Some(binary(BinaryOperator::IsLive, pool, read(index))),
+		},
+		Statement::If {
+			condition: read(live),
+			then_block: Block {
+				statements: vec![drop],
+			},
+			else_block: Block::default(),
+		},
+	]
 }

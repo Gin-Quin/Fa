@@ -40,7 +40,7 @@ function %cleanup(value: Task<Array<String>>): Void {
 
 function %cleanup.1(value: Array<Task<String>>): Void {
 	local %1: Int53 = 0
-	local %2: Int53 = length(value)
+	local %2: Int53 = walk(value)
 	loop @0 {
 		local %3: Boolean = equal(%1, %2)
 		if %3 {

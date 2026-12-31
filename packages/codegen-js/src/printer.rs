@@ -1573,6 +1573,11 @@ impl<'program> Printer<'program> {
 				let items = parts
 					.iter()
 					.map(|part| match part.spread {
+						// A filter goes over the holes of a pool.
+						true if self.place_type(&part.place).is_pool() => {
+							let items = self.view_items(&part.place, item);
+							format!("...{items}.filter(() => true)")
+						}
 						true => format!("...{}", self.view_items(&part.place, item)),
 						false => self.writable_view(&part.place, item).0,
 					})

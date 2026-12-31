@@ -544,7 +544,7 @@ impl Validator<'_, '_> {
 				for part in parts {
 					if let Some(ty) = self.place(&part.place, false) {
 						let given = if part.spread {
-							(ty.sequence().filter(|_| !ty.is_pool())).map(|(_, item)| item)
+							ty.sequence().map(|(_, item)| item)
 						} else {
 							Some(&ty)
 						};

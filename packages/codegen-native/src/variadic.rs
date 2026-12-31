@@ -5,7 +5,7 @@
 
 use fa_ir::{Ownership, Type, VariadicItem};
 
-use crate::arrays::item_type;
+use crate::arrays::{POSITION, item_type};
 use crate::calls::Ending;
 use crate::function::Body;
 use crate::llvm::Word;
@@ -45,7 +45,11 @@ impl<'a> Body<'_, 'a> {
 			.collect::<Result<_>>()?;
 		let writer = &mut self.writer;
 		let length = (lenders.iter()).fold(Word::new(WORD, 0), |length, lender| {
-			writer.position_after(lender, &length)
+			let count = match lender.is_spread {
+				true => writer.count(lender.stored, &lender.address),
+				false => Word::new(WORD, 1),
+			};
+			writer.result(WORD, format_args!("add {length}, {}", count.name))
 		});
 		let (array, item) = value_type.array().expect("validated gather");
 		let slot = writer.temporary(value_type);
@@ -98,36 +102,25 @@ impl Writer<'_, '_> {
 		gathered: &Gathered,
 		mut write: impl FnMut(&mut Self, &Type, &Word, &Word) -> Result<()>,
 	) -> Result<()> {
-		let (array, array_type) = (&gathered.array, gathered.array_type);
-		let mut start = Word::new(WORD, 0);
+		let counter = self.temporary(&POSITION);
+		self.store(&Word::new(WORD, 0), &counter);
+		let mut write_next = |writer: &mut Self, stored: &Type, place: &Word| {
+			let position = writer.load(WORD, &counter);
+			let item = writer.item(gathered.array_type, &gathered.array, &position);
+			write(writer, stored, place, &item)?;
+			let next = writer.result(WORD, format_args!("add {position}, 1"));
+			writer.store(&next, &counter);
+			Ok(())
+		};
 		for lender in &gathered.lenders {
-			let Lender {
-				address, stored, ..
-			} = lender;
-			if lender.is_spread {
-				let length = self.length(address);
-				self.each_position(&length, |writer, position| {
-					let place = writer.item(stored, address, position);
-					let position = format!("add {start}, {}", position.name);
-					let position = writer.result(WORD, position);
-					let target = writer.item(array_type, array, &position);
-					write(writer, item_type(stored), &place, &target)
-				})?;
-			} else {
-				let target = self.item(array_type, array, &start);
-				write(self, stored, address, &target)?;
+			let (stored, address) = (lender.stored, &lender.address);
+			match lender.is_spread {
+				true => self.each_item(stored, address, |writer, _, place| {
+					write_next(writer, item_type(stored), place)
+				})?,
+				false => write_next(self, stored, address)?,
 			}
-			start = self.position_after(lender, &start);
 		}
 		Ok(())
-	}
-
-	/// The position in the array after the items of a place.
-	fn position_after(&mut self, lender: &Lender, start: &Word) -> Word {
-		let count = match lender.is_spread {
-			true => self.length(&lender.address),
-			false => Word::new(WORD, 1),
-		};
-		self.result(WORD, format_args!("add {start}, {}", count.name))
 	}
 }

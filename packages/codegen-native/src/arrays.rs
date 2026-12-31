@@ -96,9 +96,9 @@ impl<'a> Body<'_, 'a> {
 	/// The number of items, as an operation of the IR gives it.
 	pub fn length(&mut self, operand: &Operand, reason: LengthUse) -> Result<(Word, Type)> {
 		let (array, value_type) = self.sequence(operand)?;
-		let length = match value_type.is_pool() && reason != LengthUse::Walk {
-			true => self.writer.compute(&runtime::POOL_SIZE, &[array]),
-			false => self.writer.length(&array),
+		let length = match reason {
+			LengthUse::Walk => self.writer.length(&array),
+			_ => self.writer.count(value_type, &array),
 		};
 		Ok((length, POSITION.clone()))
 	}
@@ -328,6 +328,14 @@ impl Writer<'_, '_> {
 	pub fn length(&mut self, array: &Word) -> Word {
 		let place = self.offset(array, LENGTH);
 		self.load(WORD, &place)
+	}
+
+	/// The number of items, without the free slots of a pool.
+	pub fn count(&mut self, collection: &Type, array: &Word) -> Word {
+		match collection.is_pool() {
+			true => self.compute(&runtime::POOL_SIZE, std::slice::from_ref(array)),
+			false => self.length(array),
+		}
 	}
 
 	/// The address of an item. A table holds the addresses of its entries.
@@ -635,7 +643,7 @@ impl Writer<'_, '_> {
 	}
 
 	/// Repeats what `write` writes for each item, with its position and its place.
-	fn each_item(
+	pub fn each_item(
 		&mut self,
 		collection: &Type,
 		array: &Word,

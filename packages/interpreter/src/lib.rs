@@ -1693,7 +1693,8 @@ impl<'run> Frame<'run> {
 			let Datum::Record(_, fields) = value else {
 				return Err(self.outside(&value, ty));
 			};
-			for (index, value) in fields.value.iter().enumerate() {
+			let slots = fields.value.iter().enumerate();
+			for (index, value) in slots.filter(|(_, value)| !matches!(value, Datum::Free)) {
 				let mut place = part.place.clone();
 				let index = Constant::Integer((index as i64).into());
 				place.path.push(PathStep::Index(Operand::Constant(index)));

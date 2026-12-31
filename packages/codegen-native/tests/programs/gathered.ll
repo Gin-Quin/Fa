@@ -108,8 +108,10 @@ define hidden void @"fa.main"() #0 {
 	%"second" = alloca { ptr }, align 8
 	%"more" = alloca { ptr, i64, i64 }, align 8
 	%".10" = alloca { ptr, i64, i64 }, align 8
-	%".19" = alloca i64, align 8
-	%".39" = alloca i64, align 8
+	%".14" = alloca i64, align 8
+	%".21" = alloca i64, align 8
+	%".34" = alloca i64, align 8
+	%".41" = alloca i64, align 8
 	store ptr @.1, ptr %"first"
 	store ptr @.2, ptr %"second"
 	%.1 = call ptr @fa_allocate_items(i64 1, i64 8)
@@ -131,59 +133,63 @@ define hidden void @"fa.main"() #0 {
 	store i64 %.9, ptr %.12
 	%.13 = getelementptr inbounds i8, ptr %".10", i64 16
 	store i64 %.9, ptr %.13
-	%.14 = load ptr, ptr %".10"
-	%.15 = getelementptr inbounds { ptr }, ptr %.14, i64 0
-	call void @llvm.memcpy.p0.p0.i64(ptr %.15, ptr %"first", i64 8, i1 false)
-	%.16 = add i64 0, 1
-	%.17 = getelementptr inbounds i8, ptr %"more", i64 8
-	%.18 = load i64, ptr %.17
-	store i64 0, ptr %".19"
-	br label %.20
-.20:
-	%.23 = load i64, ptr %".19"
-	%.24 = icmp ult i64 %.23, %.18
-	br i1 %.24, label %.21, label %.22
-.21:
-	%.25 = load ptr, ptr %"more"
-	%.26 = getelementptr inbounds { ptr }, ptr %.25, i64 %.23
-	%.27 = add i64 %.16, %.23
-	%.28 = load ptr, ptr %".10"
-	%.29 = getelementptr inbounds { ptr }, ptr %.28, i64 %.27
-	call void @llvm.memcpy.p0.p0.i64(ptr %.29, ptr %.26, i64 8, i1 false)
-	%.30 = add i64 %.23, 1
-	store i64 %.30, ptr %".19"
-	br label %.20
+	store i64 0, ptr %".14"
+	%.15 = load i64, ptr %".14"
+	%.16 = load ptr, ptr %".10"
+	%.17 = getelementptr inbounds { ptr }, ptr %.16, i64 %.15
+	call void @llvm.memcpy.p0.p0.i64(ptr %.17, ptr %"first", i64 8, i1 false)
+	%.18 = add i64 %.15, 1
+	store i64 %.18, ptr %".14"
+	%.19 = getelementptr inbounds i8, ptr %"more", i64 8
+	%.20 = load i64, ptr %.19
+	store i64 0, ptr %".21"
+	br label %.22
 .22:
-	%.31 = getelementptr inbounds i8, ptr %"more", i64 8
-	%.32 = load i64, ptr %.31
-	%.33 = add i64 %.16, %.32
+	%.25 = load i64, ptr %".21"
+	%.26 = icmp ult i64 %.25, %.20
+	br i1 %.26, label %.23, label %.24
+.23:
+	%.27 = load ptr, ptr %"more"
+	%.28 = getelementptr inbounds { ptr }, ptr %.27, i64 %.25
+	%.29 = load i64, ptr %".14"
+	%.30 = load ptr, ptr %".10"
+	%.31 = getelementptr inbounds { ptr }, ptr %.30, i64 %.29
+	call void @llvm.memcpy.p0.p0.i64(ptr %.31, ptr %.28, i64 8, i1 false)
+	%.32 = add i64 %.29, 1
+	store i64 %.32, ptr %".14"
+	%.33 = add i64 %.25, 1
+	store i64 %.33, ptr %".21"
+	br label %.22
+.24:
 	call void @"fa.mark"(ptr %".10")
-	%.34 = load ptr, ptr %".10"
-	%.35 = getelementptr inbounds { ptr }, ptr %.34, i64 0
-	call void @llvm.memcpy.p0.p0.i64(ptr %"first", ptr %.35, i64 8, i1 false)
-	%.36 = add i64 0, 1
-	%.37 = getelementptr inbounds i8, ptr %"more", i64 8
-	%.38 = load i64, ptr %.37
-	store i64 0, ptr %".39"
-	br label %.40
-.40:
-	%.43 = load i64, ptr %".39"
-	%.44 = icmp ult i64 %.43, %.38
-	br i1 %.44, label %.41, label %.42
-.41:
-	%.45 = load ptr, ptr %"more"
-	%.46 = getelementptr inbounds { ptr }, ptr %.45, i64 %.43
-	%.47 = add i64 %.36, %.43
-	%.48 = load ptr, ptr %".10"
-	%.49 = getelementptr inbounds { ptr }, ptr %.48, i64 %.47
-	call void @llvm.memcpy.p0.p0.i64(ptr %.46, ptr %.49, i64 8, i1 false)
-	%.50 = add i64 %.43, 1
-	store i64 %.50, ptr %".39"
-	br label %.40
+	store i64 0, ptr %".34"
+	%.35 = load i64, ptr %".34"
+	%.36 = load ptr, ptr %".10"
+	%.37 = getelementptr inbounds { ptr }, ptr %.36, i64 %.35
+	call void @llvm.memcpy.p0.p0.i64(ptr %"first", ptr %.37, i64 8, i1 false)
+	%.38 = add i64 %.35, 1
+	store i64 %.38, ptr %".34"
+	%.39 = getelementptr inbounds i8, ptr %"more", i64 8
+	%.40 = load i64, ptr %.39
+	store i64 0, ptr %".41"
+	br label %.42
 .42:
-	%.51 = getelementptr inbounds i8, ptr %"more", i64 8
-	%.52 = load i64, ptr %.51
-	%.53 = add i64 %.36, %.52
+	%.45 = load i64, ptr %".41"
+	%.46 = icmp ult i64 %.45, %.40
+	br i1 %.46, label %.43, label %.44
+.43:
+	%.47 = load ptr, ptr %"more"
+	%.48 = getelementptr inbounds { ptr }, ptr %.47, i64 %.45
+	%.49 = load i64, ptr %".34"
+	%.50 = load ptr, ptr %".10"
+	%.51 = getelementptr inbounds { ptr }, ptr %.50, i64 %.49
+	call void @llvm.memcpy.p0.p0.i64(ptr %.48, ptr %.51, i64 8, i1 false)
+	%.52 = add i64 %.49, 1
+	store i64 %.52, ptr %".34"
+	%.53 = add i64 %.45, 1
+	store i64 %.53, ptr %".41"
+	br label %.42
+.44:
 	%.54 = load ptr, ptr %".10"
 	call void @fa_release(ptr %.54)
 	%.55 = load ptr, ptr %"first"

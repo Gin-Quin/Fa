@@ -1,0 +1,1562 @@
+-- The walk over one program: the state shared by every body, the diagnostics, the names the checker
+-- refuses, the types written in the source and the checked program at the end.
+use { Codebase } = deps.codebase.codebase
+use { ParsedFiles } = deps.parser.parsing.parse
+use { at, small } = deps.foundation
+use { AtomicBoolean } = std.concurrency
+use captures = root.access.captures
+use overlap = root.access.overlap
+use arrays = root.arrays
+use bytes = root.bytes
+use constants = root.compileTime.constant
+use reconstruction = root.compileTime.reconstruction
+use { Known } = root.compileTime.core
+use configuration = root.configuration
+use enumerations = root.enumerations
+use errors = root.errors
+use expressions = root.expressions
+use fields = root.fields
+use declarations = root.functions.declarations
+use functionEffects = root.functions.effects
+use functionValues = root.functions.values
+use genericDeclarations = root.generics.declarations
+use { Interval } = root.intervals
+use modules = root.modules.core
+use paths = root.modules.paths
+use { Qualified, Reference } = root.modules.paths
+use namedUnions = root.namedUnions
+use objects = root.objects.core
+use recursion = root.objects.recursion
+use objectUnions = root.objectUnions
+use observers = root.observers.core
+use computed = root.observers.derived
+use ranges = root.ranges
+use refinements = root.refinements
+use startup = root.startup.core
+use order = root.startup.order
+use tables = root.tables
+use tasks = root.tasks.core
+use waits = root.tasks.waits
+use testing = root.testing
+use tuples = root.tuples
+use typeDifference = root.typeDifference
+use typeFunctions = root.typeFunctions.core
+use typeLogic = root.typeFunctions.logic
+use signatures = root.typeFunctions.signatures
+use { Checked, Checker, CheckResult, conversionType, preludeLevel, State } = check
+use { Diagnostic } = deps.parser.diagnostics
+use diagnostics = deps.parser.diagnostics
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { SyntaxTree } = deps.parser.syntaxTree
+use { Exclusive } = root.access.exclusive
+use checked = root.checked.core
+use {
+	ArithmeticOperator
+	ArrayStorage
+	Block
+	BlockId
+	Code
+	Function
+	IntegerBase
+	Kind
+	Local
+	LocalId
+	ModuleSlot
+	Program
+	TaggedId
+	Target
+	Test
+	Types
+	UnionSource
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use { Answers, Asked, CompileTime } = root.compileTime.core
+use compileTime = root.compileTime.core
+use { Components, Computation } = root.components.core
+use derived = root.derived.core
+use { Role } = root.entry
+use { ErrorTypes } = root.errors
+use { Callbacks } = root.functions.effects
+use { FunctionEntry } = root.functions.core
+use foreign = root.functions.foreign
+use { NamedBy } = root.functionNames
+use { Generics } = root.generics.core
+use generics = root.generics.core
+use { GraphNode } = root.graph
+use { Chain } = root.iterators
+use { Modules } = root.modules.core
+use { Names } = root.names
+use names = root.names
+use { DeclaredType } = root.objects.core
+use { Relations } = root.relations.core
+use { Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule } = root.scopes
+use { Globals } = root.startup.core
+use syntax = root.syntax
+use { Later, View } = root.syntax
+use { Shared } = root.tasks.core
+
+export namespace = {
+	-- A default of a field that waits until its owning type is known.
+	type WaitingDefault = {
+		name: Name
+		node: NodeId
+		valueType: ValueType
+		owner: Integer?
+	}
+
+	-- A union with an object whose fields are not read yet.
+	type OpenUnion = {
+		union: ValueType
+		span: SourceSpan
+	}
+
+	-- Everything that the check changes.
+	type State = {
+		modules: Modules
+		generics: Generics = {}
+		compileTime: CompileTime = {}
+		names: Names = {}
+
+		-- The definitions of compound and nominal types.
+		types: Types = {}
+
+		-- The expressions and the blocks of every checked body.
+		code: Code = {}
+
+		errorTypes: ErrorTypes = {}
+
+		-- The types declared at the top level of the file.
+		declaredTypes: Array<DeclaredType> = []
+
+		diagnostics: Array<Diagnostic> = []
+		functions: Array<FunctionEntry> = []
+
+		-- Lexical type of the current method, including nested closures.
+		methodOwner: Integer? = none
+
+		-- How many functions the files declare.
+		declared: Integer = 0
+
+		-- The identity of the declaration being checked: see `identity.producing`.
+		producer: UInt64 = 0
+
+		-- How many things each declaration generated.
+		generated: Map<UInt64, UInt32> = []
+
+		-- The closures of loop rehearsals, which are checked and not kept.
+		discardedClosures: Integer = 0
+
+		-- Type declaration containing the field type or default being read.
+		typeScope: Integer? = none
+
+		globals: Globals = {}
+		exclusive: Array<Exclusive> = []
+		shared: Array<Shared> = []
+
+		-- The code of the derived values and of the properties, checked once all bodies are.
+		computations: Array<Computation> = []
+
+		components: Components = {}
+		foreign: foreign.Instances = {}
+		derived: derived.Functions = {}
+		relations: Relations = {}
+
+		-- The names in the code of functions and of observers, once something needs them.
+		functionNames: Map<String, NamedBy>? = none
+
+		-- The functions that can change what their signature can't name.
+		changingUnwritten: Set<Name>? = none
+
+		callbacks: Callbacks = {}
+
+		-- The declared types being resolved, the outermost first.
+		openTypes: Array<Integer> = []
+
+		openUnions: Array<OpenUnion> = []
+
+		-- Typed field defaults wait until their owning type is known.
+		fieldDefaults: Array<WaitingDefault> = []
+
+		-- An error of a default that its declaration should report. It does not when the default
+		-- needs itself.
+		postponed: Diagnostic? = none
+
+		-- Names introduced by top-level declarations, including destructuring.
+		topLevelValues: Array<Name> = []
+
+		-- How deep the code being checked nests: see `Checker.nested`.
+		depth: Integer = 0
+
+		-- Only the first exhausted check reports `E-LIMIT-1`. A probe can distinguish a depth
+		-- refusal from an argument with no inferred type.
+		depthErrors: Integer = 0
+
+		-- A rehearsal of a loop reports nothing and records no calls.
+		loops: LoopPass = {}
+
+		-- The call whose result the code around it reads item by item.
+		readsChain: SourceSpan? = none
+
+		-- The expression whose reader accepts the side of a relation.
+		readsSide: SourceSpan? = none
+
+		-- The chain that this call gave.
+		chain: Chain? = none
+
+		-- The function whose body is being checked, which makes the calls.
+		caller: Integer? = none
+
+		-- The last function whose check started, which needs the declarations read since.
+		holder: Integer? = none
+
+		-- What each function calls and reads, once their bodies are checked.
+		graph: Array<GraphNode> = []
+
+		-- The cycle of calls that holds each function, by one of its members.
+		cycles: Array<Integer?> = []
+
+		-- The function whose result a call is inferring, which `E-LIMIT-1` names.
+		inferring: String? = none
+	}
+
+	-- What the checker found in a syntax tree.
+	type Checked = {
+		-- The checked program, when neither the parser nor the checker reported an error.
+		program: Program?
+
+		-- The errors and the warnings of the checker, in the order of the source. The diagnostics of
+		-- the parser stay in the syntax tree.
+		diagnostics: Array<Diagnostic>
+	}
+
+	-- What a check gives to the driver.
+	type CheckResult = Union {
+		Checked = Checked
+		-- The values that the check needs first. It starts again with them.
+		Asked = { asked: Asked }
+		-- A name leads to these files of the codebase, which are not loaded.
+		Requested = { files: Array<Integer> }
+	}
+
+	type Checker = {
+		-- The code of every loaded file.
+		tree: SyntaxTree
+
+		target: Target
+		state: State
+
+		-- The name of a declaration: the one of the file for its export.
+		function text = (self, name: Name): String => self.state.modules.name(name)
+
+		function span = (self, id: NodeId): SourceSpan => syntax.span(self.tree, id)
+
+		function error = (
+			self
+			code: String
+			message: String
+			reportedAt: SourceSpan
+		) mutates self.state => {
+			-- A program can only correct the types that it gives to the code of the library.
+			let span = generics.askedAt(self, reportedAt)
+			let rehearsing = self.state.loops.rehearsing
+			if rehearsing == Rehearsal.repetition {
+				-- A generic argument probe can be the only check of an expression when inference
+				-- fails. Preserve a depth refusal in that case.
+				if not self.state.generics.probing { return }
+				if code != codes.depthLimit {
+					if self.state.generics.refusal is none {
+						self.state.generics.refusal = { code, message, span }
+					}
+					return
+				}
+			}
+			if rehearsing == Rehearsal.default and code != codes.depthLimit {
+				if self.state.postponed is none {
+					self.state.postponed = diagnostics.error(message, span, code)
+				}
+				return
+			}
+			-- The same code is checked again for each value of the constants around it.
+			let around = root.compileTime.turns.constantsAround(self)
+			if around is not none and self.isReported(code, span) { return }
+			if code == codes.declaredTwice
+				and (self.isReported(codes.fileNameConflict, span) or self.isReported(code, span)) {
+				return
+			}
+			if code == codes.depthLimit {
+				self.state.depthErrors += 1
+				if self.state.depthErrors > 1 { return }
+			}
+			let text = if around is none { message } else { "{message} (with {around})" }
+			self.state.diagnostics.push(diagnostics.error(text, span, code))
+		}
+
+		-- Whether this code is already reported at this place.
+		function isReported = (self, code: String, span: SourceSpan): Boolean =>
+			self.state.diagnostics.some((known) => known.span == span and known.code == code)
+
+		function warning = (
+			self
+			code: String
+			message: String
+			span: SourceSpan
+		) mutates self.state.diagnostics => {
+			let isDerived = self.state.modules.derivedScope() == self.state.modules.file()
+			if self.state.loops.rehearsing is not none or isDerived { return }
+			self.state.diagnostics.push(diagnostics.warning(message, span, code))
+		}
+
+		function later = (self, later: Later, span: SourceSpan) mutates self.state => {
+			let message = "{later.construct} is not available yet (language level {later.level})"
+			self.error(codes.laterLevel, message, span)
+		}
+
+		-- A declaration needed on demand is checked only once, even if a loop rehearsal needs it
+		-- first. The next pass sees its result.
+		function once = <Result>(
+			self
+			caller: Integer?
+			check: (checker: Checker) => Result mutates checker.state
+		): Result mutates self.state => {
+			let result = self.apart(caller, check)
+			self.state.loops.changed = true
+			result
+		}
+
+		-- Checks code whose calls and loops are its own.
+		function apart = <Result>(
+			self
+			caller: Integer?
+			check: (checker: Checker) => Result mutates checker.state
+		): Result mutates self.state => {
+			let previous = self.state.caller
+			self.state.caller = caller
+			let loops = copy self.state.loops
+			self.state.loops = {}
+			let result = check(self)
+			self.state.caller = previous
+			let changed = self.state.loops.changed
+			self.state.loops = loops
+			if changed { self.state.loops.changed = true }
+			result
+		}
+
+		-- Runs `check` on code that nests `levels` deeper, or refuses the code when it would pass
+		-- `maximumDepth`: the checker and every later stage walk it with plain recursion.
+		function nested = <Result>(
+			self
+			span: SourceSpan
+			levels: Integer
+			check: (checker: Checker) => Result? mutates checker.state
+		): Result? mutates self.state => {
+			if not self.enter(levels, span) { return none }
+			let result = check(self)
+			self.leave(levels)
+			result
+		}
+
+		-- Goes `levels` deeper, or reports once that the code is too deep. `leave` comes back.
+		function enter = (self, levels: Integer, span: SourceSpan): Boolean mutates self.state => {
+			if self.state.depth + levels <= checked.maximumDepth {
+				self.state.depth += levels
+				return true
+			}
+			let name = self.state.inferring
+			let advice = if name is none { "" } else { ", or write the result type of `{name}`" }
+			let message = "This code nests deeper than {checked.maximumDepth} levels: split it into smaller parts{advice}"
+			self.error(codes.depthLimit, message, span)
+			false
+		}
+
+		function leave = (self, levels: Integer) mutates self.state.depth => {
+			self.state.depth -= levels
+		}
+
+		-- Whether the parser reported an error on this code: the checker reports nothing more.
+		function parserReported = (self, span: SourceSpan): Boolean =>
+			self.tree.diagnostics.some(
+				(diagnostic) =>
+					diagnostic.isError()
+						and span.start < furthest(diagnostic.span.end, diagnostic.span.start + 1)
+						and diagnostic.span.start < furthest(span.end, span.start + 1)
+			)
+
+		-- Resolve built-ins after lexical declarations and aliases.
+		function seesPrelude = (self, body: Body, name: String): Boolean =>
+			body.lookup(name) is none and not self.state.modules.hasBinding(name)
+
+		function checkBinding = (self, name: Name) mutates self.state =>
+			self.checkBindingAt(self.text(name), name.span())
+
+		function checkBindingAt = (self, text: String, span: SourceSpan) mutates self.state => {
+			if isReservedNamespace(text) {
+				let message = "`{text}` is reserved for namespace access. Choose another name"
+				self.error(codes.reservedNamespace, message, span)
+				return
+			}
+			if preludeLevel(text) is none
+				or self.state.modules.isLibrary(self.state.modules.file())
+				or text == "arguments" and self.state.modules.role() != Role.standalone
+				or self.isReported(codes.shadowedPrelude, span) { return }
+			let message = "This declaration hides `{text}` from the prelude"
+			self.warning(codes.shadowedPrelude, message, span)
+		}
+
+		-- A declaration outside a type can be private inside a namespace.
+		function validName = (self, name: Name): Boolean mutates self.state => {
+			let text = self.text(name)
+			if text.startsWith("#") and not self.state.modules.isMember(name) {
+				let message = "Declare a private member inside a namespace or type"
+				self.error(codes.privateNamespaceMember, message, name.span())
+				return false
+			}
+			not syntax.isMarked(text) or compileTime.misplacedMark(self, name.span())
+		}
+
+		-- Tags and key sets identify public members. Whether the name is one.
+		function publicKey = (self, name: String, span: SourceSpan): Boolean mutates self.state => {
+			if not name.startsWith("#") { return true }
+			let message = "Use a public name here. Only fields and functions of a type can be private"
+			self.error(codes.privateMember, message, span)
+			false
+		}
+
+		-- Declares a local, after refusing its name or a second declaration in the same scope. A
+		-- refused local is still declared, without type, so that its uses report nothing.
+		function declare = (
+			self
+			body: Body
+			name: Name
+			kind: LocalKind
+			valueType: ValueType?
+		): LocalId? mutates self.state, body => {
+			let isValid = self.validName(name)
+			mutable known = if isValid { valueType } else { none }
+			let isKept = kind.isMutable() or kind is LocalKind.Let and body.isTopLevel()
+			if known is not none
+				and isKept
+				and not root.components.places.keptType(self, known, name.span()) { known = none }
+			let local = self.declareLocal(body, self.text(name), name.span(), kind, known)
+			if isValid { local } else { none }
+		}
+
+		function declareLocal = (
+			self
+			body: Body
+			text: String
+			span: SourceSpan
+			kind: LocalKind
+			valueType: ValueType?
+		): LocalId? mutates self.state, body => {
+			self.checkBindingAt(text, span)
+			let declaration = body.declare(text, span, kind, valueType)
+			if declaration.isDuplicate {
+				-- the name is used by this declaration, which takes the place of the first one
+				body.markRead(declaration.local)
+			} else {
+				-- a module value shares its scope with the functions and the types
+				let state = body.local(declaration.local)
+				let isDeclared = state.isModuleValue and names.isDeclared(self, none, state.name)
+				if not isDeclared { return declaration.local }
+			}
+			let message = "`{text}` is already declared in this scope: give this value another name"
+			self.error(codes.declaredTwice, message, span)
+			none
+		}
+
+		-- The name of the value declared at the top level with this text, if any.
+		function topLevelValue = (self, text: String): Name? => {
+			for name in self.state.topLevelValues {
+				if self.text(name) == text and self.state.modules.owns(name) { return name }
+			}
+			none
+		}
+
+		-- A neighboring module can help explain a failed lookup without making its name visible in
+		-- the caller's scope.
+		function suggestModule = (
+			self
+			name: String
+			span: SourceSpan
+		): Boolean mutates self.state => {
+			let path = self.state.modules.suggestedPath(name)
+			if path is none { return false }
+			let advice = if isReservedNamespace(name) {
+				""
+			} else {
+				" or declare `use {name} = {path}`"
+			}
+			let message = "`{name}` is not declared. Use `{path}`{advice}"
+			self.error(codes.undeclared, message, span)
+			true
+		}
+
+		-- Reports a name that is neither a local nor a function.
+		function unknownName = (
+			self
+			body: Body
+			name: String
+			span: SourceSpan
+		) mutates self.state => {
+			if name == syntax.extern {
+				let message = "Declare a function of C at the top of a file, in a type or in a namespace, with its name in plain text: `function close: (handle: c.Int) => c.Int = @extern(\"close\")`"
+				return self.error(codes.foreignDeclaration, message, span)
+			}
+			if self.state.modules.refused(name) { return }
+			let isLocal = self.state.modules.isLocal(name)
+			if body.isConstant() and isLocal {
+				return compileTime.unknownValue(self, name, span)
+			}
+			if isLocal and self.state.modules.localType(name) is none {
+				let message = "`{name}` has no type yet: use the `static` value that inspects it after the declaration of `{name}`"
+				return self.error(codes.undeclared, message, span)
+			}
+			let constant = compileTime.constantNamed(self, name)
+			if constant is not none {
+				-- The error of the constant already stands at its declaration.
+				if constant is Known.Value {
+					let message = "`{name}` is a value that the compiler computes: only a function can be called"
+					self.error(codes.notCallable, message, span)
+				}
+				return
+			}
+			let isLater = body.pendingParameters.some((item) => {
+				let parameter = syntax.parameter(self.tree, item)
+				parameter is syntax.Parameter.Typed and self.text(parameter.name) == name
+			})
+			if isLater {
+				let message = "A default can only use earlier parameters. Move `{name}` before this parameter or pass the argument explicitly."
+				return self.error(codes.laterParameter, message, span)
+			}
+			let level = preludeLevel(name)
+			if level is not none and name != "arguments" and self.seesPrelude(body, name) {
+				if level < 7 { return self.typeAsValue(span) }
+				let message = "`{name}` is not available yet (language level {level})"
+				return self.error(codes.laterLevel, message, span)
+			}
+			if self.suggestModule(name, span) { return }
+			let advice = if body.pendingParameters.length > 0 {
+				"a default can read only parameters declared before it"
+			} else if body.returnRule is ReturnRule.Initializer {
+				"declare it in this scope or qualify it with its module"
+			} else if body.returnRule is ReturnRule.FieldDefault {
+				"a default value reads no local and no other field"
+			} else {
+				"declare it with `let` or `mutable` first"
+			}
+			self.error(codes.undeclared, "`{name}` is not declared: {advice}", span)
+		}
+
+		function typeAsValue = (self, span: SourceSpan) mutates self.state => {
+			let message = "This name denotes a type or a namespace. Construct a value or select a member"
+			self.error(codes.typeValueContext, message, span)
+		}
+		-- Whether an expression names a type.
+		function namesType = (self, id: NodeId): Boolean => {
+			if syntax.refinement(self.tree, id) is not none { return true }
+			let written = syntax.view(self.tree, id)
+			let name = if written is View.Name { written.name } else {
+				syntax.genericType(self.tree, id)?.name ?? return false
+			}
+			let text = self.text(name)
+			text is "Type" | "Return" | "Parameters"
+				or generics.boundType(self, text) is not none
+				or objects.declaredType(self, text) is not none
+				or preludeLevel(text) is not none and not self.state.modules.hasBinding(text)
+		}
+
+		-- A call can name a prelude conversion, a limited integer or a declared type.
+		function calledType = (self, body: Body, id: NodeId): String? => {
+			let refined = syntax.refinement(self.tree, id)
+			if refined is not none { return self.tree.text(refined.base) }
+			let applied = syntax.genericType(self.tree, id)
+			if applied is not none {
+				let name = self.text(applied.name)
+				let isInteger = self.seesPrelude(body, name) and integerBase(name) is not none
+				return if isInteger { name } else { none }
+			}
+			let written = syntax.view(self.tree, id)
+			if written is not View.Name { return none }
+			let name = self.text(written.name)
+			let isType = objects.declaredType(self, name) is not none
+				or not self.state.modules.hasBinding(name)
+					and conversionType(name, self.target) is not none
+			if isType and body.lookup(name) is none { name } else { none }
+		}
+
+		-- A written type can be uninhabited. A void result cannot be stored.
+		function writtenType = (
+			self
+			id: NodeId
+			isResult: Boolean
+		): ValueType? mutates self.state => {
+			let valueType = self.typeOrConstraint(id, isResult) ?? return none
+			let written = syntax.view(self.tree, id)
+			if written is View.Name
+				and generics.boundType(self, self.text(written.name)) == valueType {
+				return valueType
+			}
+			if valueType is ValueType.Object
+				and self.state.types.fields(valueType.id).some((field) => field.requiredMethod) {
+				let message = "A required method belongs in a constraint. Give this value a type parameter with that constraint"
+				self.error(codes.genericConstraintValue, message, self.span(id))
+				return none
+			}
+			valueType
+		}
+
+		function typeOrConstraint = (
+			self
+			id: NodeId
+			isResult: Boolean
+		): ValueType? mutates self.state => {
+			let valueType = readTypeExpression(self, id, isResult) ?? return none
+			if valueType is ValueType.Void and not isResult {
+				let message = "`Void` is the type of no value: a value can't have it"
+				self.error(codes.voidValue, message, self.span(id))
+				return none
+			}
+			valueType
+		}
+
+		function typeName = (self, valueType: ValueType): String =>
+			expressions.typeName(self, valueType)
+
+		function valueAsType = (self, name: String, span: SourceSpan) mutates self.state => {
+			let message = "`{name}` does not denote a type. Write its type or use `Type<{name}>`"
+			self.error(codes.typeValueContext, message, span)
+		}
+
+		-- Written alternatives and inferred ones must be distinguishable after normalization. Two
+		-- alternatives of one value are told apart by their values.
+		function union = (
+			self
+			types: Array<ValueType>
+			source: UnionSource
+			span: SourceSpan
+		): ValueType? mutates self.state => {
+			let valueType = self.state.types.normalizedUnion(types, source)
+			if checkMembers(self, valueType, span) { valueType } else { none }
+		}
+
+		-- Their objects have all their fields once no type is being read.
+		function checkOpenUnions = (self) mutates self.state => {
+			let open = copy self.state.openUnions
+			self.state.openUnions = []
+			for { union, span } in open { checkMembers(self, union, span) }
+		}
+
+		-- The optional of a type, in its normal form: `T?` is `T?` and `None?` is `None`.
+		function optional = (self, valueType: ValueType): ValueType mutates self.state.types =>
+			self.state.types.union([ValueType.None, valueType])
+
+		-- The type of the values other than `none`, or nothing for `None`.
+		function withoutNone = (
+			self
+			valueType: ValueType
+		): ValueType? mutates self.state.types => {
+			if valueType is ValueType.None { return none }
+			if valueType is not ValueType.Union or not valueType.mayBeNone() { return valueType }
+			let remaining = self.state.types.alternatives(valueType)[1..]
+			self.state.types.union(remaining)
+		}
+
+		-- Reports the parameters and the local values never read. Called only for a body checked
+		-- without error: in a body with one, a use may be missing because of it.
+		function reportUnused = (self, body: Body) mutates self.state => {
+			captures.escapingWrites(self, body)
+			captures.keptFunctions(self, body)
+			for id in body.unused() {
+				let local = body.local(id)
+				let holdsSubscription = local.valueType is not none
+					and self.state.types.holdsSubscription(local.valueType)
+				let advice = if holdsSubscription {
+					"start its name with `_`. The `watch` block runs as long as it exists"
+				} else {
+					"remove it, or start its name with `_`"
+				}
+				self.warning(
+					codes.unusedValue
+					"`{local.name}` is never used: {advice}"
+					local.nameSpan
+				)
+			}
+		}
+	}
+
+	-- Checks the sources at the sorted positions `loaded` of the codebase. When a name needs
+	-- another file, gives the missing positions, so the driver can start again before it reports
+	-- any provisional error. `answers` are the values that the last check asked for.
+	function check = (
+		files: ParsedFiles
+		codebase: Codebase
+		loaded: Array<Integer>
+		entry: Integer
+		target: Target
+		answers: Answers
+	): CheckResult => {
+		let requested = codebase.files.map((_file) => AtomicBoolean { value = false })
+		mutable checker = Checker {
+			tree = copy files.tree
+			target
+			state = { modules = Modules.project(codebase, loaded, requested, files.tree, target) }
+		}
+		-- Alternative positions are part of the proof of a match. If specialization added members to
+		-- `Error`, check again with their positions reserved up front.
+		mutable expected: Array<TaggedId> = []
+		mutable executable: Checked? = none
+		mutable effects: Callbacks = {}
+		mutable early: Set<Name> = []
+		mutable result: CheckResult? = none
+		for 0..checked.maximumDepth {
+			checker.state = State {
+				modules = Modules.project(codebase, loaded, requested, files.tree, target)
+				errorTypes = ErrorTypes.new(expected)
+				callbacks = effects
+				compileTime = { answers = copy answers }
+				globals = { early = copy early }
+			}
+			let entries = checkEntries(checker, files.roots, entry)
+			let replays = functionEffects.resolveCallbacks(checker)
+			effects = copy checker.state.callbacks
+			expected = copy checker.state.errorTypes.found
+			if replays or executable is none and not checker.state.errorTypes.complete() {
+				continue
+			}
+			if compileTime.asks(checker) and checker.state.modules.isComplete() {
+				let asked = root.compileTime.asked.asked(checker)
+				if asked is not none {
+					if checker.state.globals.early == early {
+						result = CheckResult.Asked { asked }
+						break
+					}
+					early = copy checker.state.globals.early
+					expected = copy checker.state.errorTypes.found
+					continue
+				}
+			}
+			let finished = finish(checker, entries)
+			mutable functions: Array<Function> = []
+			if finished.isWhole {
+				while checker.state.functions.length > finished.functionCount {
+					checker.state.functions.pop()
+				}
+				while let entry = checker.state.functions.pop() {
+					if entry.checked is not none { functions.push(entry.checked) }
+				}
+				functions.reverseInPlace()
+			}
+			let modules = checker.state.globals.storage()
+			let declared = checker.state.declared
+			let endOfExecutable = entries.executable
+			let program: Program? = if finished.isWhole and entries.body is not none {
+				Program {
+					target
+					types = checker.state.types
+					code = checker.state.code
+					functions
+					modules
+					declared
+					executable = endOfExecutable
+					entry = entries.body
+					tests = entries.tests
+				}
+			} else {
+				none
+			}
+			let candidate = Checked { program, diagnostics = finished.diagnostics }
+			expected = copy checker.state.errorTypes.found
+			if checker.state.globals.early != early {
+				early = copy checker.state.globals.early
+				continue
+			}
+			if checker.state.errorTypes.complete() {
+				modules.reportFolderConflicts(checker, files.roots)
+				let last = executable ?? candidate
+				result = CheckResult.Checked(validated(checker, last))
+				break
+			}
+			-- Symbolic instances used to validate unused generic declarations can need further error
+			-- members. Preserve the concrete program and its diagnostics. Only declaration
+			-- diagnostics survive the replay.
+			if executable is none { executable = candidate }
+		}
+		let missing = missingFiles(requested)
+		if missing.length > 0 { return CheckResult.Requested { files = missing } }
+		result ?? tooManySpecializations(files.tree, at(files.roots, entry))
+	}
+
+	function isTestFile = (file: String): Boolean => file.endsWith(".test.fa")
+
+	-- The level that brings a name of the prelude (`documentation/architecture/modules.md#prelude`).
+	-- Module namespaces have reserved names.
+	function preludeLevel = (name: String): Integer? => prelude.get(name)
+
+	-- Prelude types that can also be called as conversions.
+	function conversionType = (name: String, target: Target): ValueType? => when name is {
+		"Float" | "Float64" => ValueType.Float
+		"BigInt" => ValueType.BigInt
+		"Float32" => ValueType.Float32
+		"Percentage" => ValueType.Percentage
+		else => {
+			let base = integerBase(name) ?? return none
+			ValueType.Integer(base.whole(target))
+		}
+	}
+
+	-- The checked body, when every local has a type.
+	function checkedBody = (body: Body, block: BlockId): checked.Body? => {
+		mutable locals: Array<Local> = []
+		for position in 0..body.locals.length {
+			locals.push(checkedLocal(body, small(position)) ?? return none)
+		}
+		checked.Body {
+			changes = body.access.interface.changedModules()
+			-- The program needs its turns only when its top level waits for something.
+			isAsync = body.isAsync and (body.waits or body.returnRule is not ReturnRule.TopLevel)
+			requirements = body.access.requirements.map((requirement) => requirement.local)
+			returned = copy body.access.returned
+			modules = body.modules.map((slot) => ModuleSlot { ...slot })
+			storedCode = copy body.access.storedCode
+			locals
+			block
+			errors = body.errors
+			givesFresh = false
+			renewed = copy body.renewed
+		}
+	}
+
+	-- The local as the lowering needs it, when it has a type.
+	function checkedLocal = (body: Body, id: LocalId): Local? => {
+		let position: Integer = id
+		use state = body.local(id)
+		use access = body.access
+		let requirement = access.requirement(id)
+		let isSlot = body.modules.some((slot) => slot.local == id)
+		let isMutable = state.kind is LocalKind.Mutable | LocalKind.State | LocalKind.ReadOnlyModule
+		let writesThrough = access.interface.mutatesParameter(position)
+			or requirement is not none and access.interface.writesRequirement(requirement)
+			or access.captures.writes(id)
+			or isMutable and isSlot
+		let isCaptured = state.captureFrom is not none
+		let view = access.views.get(id)
+		let valueType = if view is not none { view.storage } else {
+			body.derived.get(id)?.place ?? state.valueType ?? return none
+		}
+		Local {
+			isTemporary = state.name == "" and not state.isProvider
+			projection = access.projections.get(id)
+			dependent = access.interface.dependent(position)
+			writesThrough
+			isTaken = access.interface.takes(position)
+			name = state.name
+			isBinding = state.kind is LocalKind.Binding
+			names = if state.isSnapshot { none } else { state.captureFrom }
+			isCapture = isCaptured and state.isRead
+			isSnapshot = state.isSnapshot
+			directFunction = state.directFunction and not isCaptured
+			itemOf = state.itemOf
+			isLasting = not isCaptured and body.isLasting(id)
+			isState = state.kind is LocalKind.State
+			isDerived = state.kind.isDerived()
+			isFollowed = state.isFollowed and isCaptured and not state.isSnapshot
+			isLive = state.inComponent and isCaptured
+			fromField = state.fromField
+			valueType
+		}
+	}
+}
+
+let prelude: Map<String, Integer> = preludeNames()
+
+function preludeNames = (): Map<String, Integer> => {
+	mutable levels: Map<String, Integer> = []
+	function add = (level: Integer, names: String) => {
+		for name in names.split(" ") { levels[name] = level }
+	}
+	add(0, "Boolean Integer String Void console")
+	add(1, "Array BigInt Byte Bytes Enum Error Errors Fields Float Float32 Float64")
+	add(1, "GrowingArray InlineArray Int8 Int16 Int32 Int64 Int128 Math Never None Optional")
+	add(1, "Percentage Range Tuple UInt8 UInt16 UInt32 UInt64 UInt128 Union ArithmeticError")
+	add(1, "CapacityError DivisionByZero IndexError KeyNotFound ParseError Utf8Error")
+	add(2, "Capitalize Columnar DeepKeys DirectoryEntry GrowingColumnar GrowingMap GrowingPool")
+	add(2, "GrowingSet KeyType Keys Lowercase Map Omit Parameters Partial Pick Pool Record")
+	add(2, "Required Return Schema SchemaFlag SchemaMember SchemaProperty Set Type")
+	add(2, "TypeFromSchema Uppercase Values arguments std")
+	add(5, "Cancelled Task")
+	add(6, "Subscription")
+	add(7, "CArray CString CStruct OrderedColumnar Pointer")
+	levels
+}
+
+-- An item type for the collection of this name, in a message.
+function exampleItem = (name: String): String =>
+	if name is "Columnar" | "GrowingColumnar" { "Person" } else { "Integer" }
+
+function isReservedNamespace = (name: String): Boolean =>
+	name is "folder" | "root" | "library" | "deps" | "std"
+
+-- The integer type that this name writes, if any.
+function integerBase = (name: String): IntegerBase? =>
+	if name == "Byte" { IntegerBase.uInt8 } else { IntegerBase.named(name) }
+
+function furthest = (first: Integer, second: Integer): Integer =>
+	if first < second { second } else { first }
+
+-- What the bodies of one pass give.
+type Entries = {
+	body: checked.Body?
+	tests: Array<Test>
+
+	-- The end of the concrete functions.
+	executable: Integer
+}
+
+type Finished = {
+	-- Every function is checked, and the entry too.
+	isWhole: Boolean
+
+	-- How many functions the program has, before those that validate the generic declarations.
+	functionCount: Integer
+
+	diagnostics: Array<Diagnostic>
+}
+
+function checkEntries = (
+	checker: Checker
+	roots: Array<NodeId>
+	entry: Integer
+): Entries mutates checker.state => {
+	modules.declareModules(checker, roots, entry)
+	-- What the files declare can depend on a value that the check asks for.
+	let hasErrors = checker.state.diagnostics.some((diagnostic) => diagnostic.isError())
+	if hasErrors and not compileTime.asks(checker) and roots.length > 1 {
+		return { body = none, tests = [], executable = 0 }
+	}
+	declarations.checkDeclarations(checker, 0, 0)
+	checker.state.declared = checker.state.functions.length
+	let file = at(roots, entry)
+	let statements = syntax.module(checker.tree, file)
+	compileTime.checkMarks(checker)
+	startup.checkInitializers(checker)
+	compileTime.checkStatics(checker, (checker, scope) => not checker.state.modules.isBlock(scope))
+	mutable tests: Array<Test> = []
+	let body = if checker.state.modules.isTest() {
+		testing.check(checker, statements, tests)
+	} else {
+		root.statements.topLevel(checker, statements, file)
+	}
+	let executable = declarations.finishFunctions(checker)
+	overlap.checkExclusiveCalls(checker)
+	waits.checkShared(checker)
+	foreign.checkCallbacks(checker)
+	computed.checkComputations(checker)
+	{ body, tests, executable }
+}
+
+-- What remains to check once every body is, and the diagnostics of the program.
+function finish = (checker: Checker, entries: Entries): Finished mutates checker.state, entries => {
+	let functionCount = checker.state.functions.length
+	let isWhole = entries.body is not none
+		and checker.state.functions.every((entry) => entry.checked is not none)
+	if isWhole and entries.body is not none {
+		order.startup(checker, entries.body, entries.tests)
+	}
+	compileTime.reportUnusedConstants(checker)
+	mutable diagnostics = copy checker.state.diagnostics
+	checker.state.diagnostics = []
+	let postponed = checker.state.postponed
+	if postponed is not none
+		and not isWhole
+		and not diagnostics.some((diagnostic) => diagnostic.isError()) {
+		diagnostics.push(postponed)
+	}
+	let isSpecialized = checker.state.errorTypes.isSpecialized
+	genericDeclarations.checkGenericBodies(checker)
+	checker.state.errorTypes.isSpecialized = isSpecialized
+	checker.state.types.setOpenError(checker.state.errorTypes.all)
+	{ isWhole, functionCount, diagnostics }
+}
+
+-- Each object needs a required field the other lacks: see `ObjectUnions`.
+function checkMembers = (
+	checker: Checker
+	valueType: ValueType
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	let members = checker.state.types.members(valueType)
+	if members.some((member) => recursion.isOpen(checker, member)) {
+		checker.state.openUnions.push({ union = valueType, span })
+		return true
+	}
+	for first, index in members {
+		for position in 0..index {
+			let second = at(members, position)
+			if not areConfused(checker, first, second) { continue }
+			let reason = confusion(checker, first, second)
+			let message = "Cannot distinguish `{checker.typeName(second)}` from `{checker.typeName(first)}`: {reason}. Use a named union"
+			checker.error(codes.indistinguishable, message, span)
+			return false
+		}
+	}
+	true
+}
+
+-- Whether a value can belong to both alternatives.
+function areConfused = (checker: Checker, first: ValueType, second: ValueType): Boolean => {
+	use types = checker.state.types
+	if first is ValueType.Integer and second is ValueType.Integer {
+		return first.base.isWide() == second.base.isWide()
+			and not Interval.of(first).isDisjoint(Interval.of(second))
+	}
+	if first is ValueType.Object
+		and second is ValueType.Object
+		and types.kind(first) == Kind.object
+		and not types.isTuple(second.id) {
+		return not objectUnions.distinguishObjects(types, first.id, second.id)
+	}
+	if first is ValueType.Pointer | ValueType.Cell { return second is not ValueType.None }
+	if second is ValueType.Pointer | ValueType.Cell { return first is not ValueType.None }
+	types.holds(first, second) or types.holds(second, first)
+}
+
+-- Why two alternatives are confused.
+function confusion = (checker: Checker, first: ValueType, second: ValueType): String => {
+	if first is ValueType.Object and second is ValueType.Object {
+		return if checker.state.types.kind(first) == Kind.object {
+			"each object needs a required field the other lacks or a distinct literal field"
+		} else {
+			"both are tuples"
+		}
+	}
+	if first is ValueType.Array and second is ValueType.Array { return "both are arrays" }
+	if first is ValueType.Table and second is ValueType.Table {
+		return if first.isMap() { "both are maps" } else { "both are sets" }
+	}
+	if first is ValueType.Array or second is ValueType.Array {
+		return "arrays and tuples share a kind"
+	}
+	if first is ValueType.Integer and second is ValueType.Integer { return "their ranges overlap" }
+	if first is ValueType.Function and second is ValueType.Function { return "both are functions" }
+	if first is ValueType.Task and second is ValueType.Task { return "both are tasks" }
+	if first is ValueType.Pointer or second is ValueType.Pointer {
+		return "a pointer can only be itself or `none`"
+	}
+	if first is ValueType.Cell or second is ValueType.Cell {
+		return "a shared value can only be itself or `none`"
+	}
+	"both are numbers"
+}
+
+-- What a form of type gives: `none` in `Read` after an error, already reported.
+type Reading = Union {
+	Read = { valueType: ValueType? }
+	-- The code has another form.
+	Other
+}
+
+function readTypeExpression = (
+	checker: Checker
+	id: NodeId
+	isResult: Boolean
+): ValueType? mutates checker.state => {
+	let span = checker.span(id)
+	if syntax.referenceType(checker.tree, id) is not none {
+		let message = "A stored type owns its fields and elements. Use `in` on a reference binding, parameter or result"
+		checker.error(codes.storedReference, message, span)
+		return none
+	}
+	let named = syntax.view(checker.tree, id)
+	if named is View.Name {
+		let argument = generics.boundType(checker, checker.text(named.name))
+		if argument is not none { return argument }
+	}
+	let generic = generics.genericAt(checker, none, id)
+	if generic is not none {
+		return generics.appliedType(checker, generic.template, generic.explicit ?? [], span)
+	}
+	let refined = syntax.refinement(checker.tree, id)
+	if refined is not none {
+		return refinements.refinement(checker, refined.base, refined.condition)
+	}
+	if syntax.isArrow(checker.tree, id) {
+		return checker.nested(span, 1, (checker) => functionValues.functionType(checker, id))
+	}
+	let task = syntax.taskType(checker.tree, id)
+	if task is not none and isFree(checker, "Task") {
+		return checker.nested(
+			span
+			1
+			(checker) => tasks.writtenTask(checker, task.items, task.errors, span)
+		)
+	}
+	let applied = syntax.genericType(checker.tree, id)
+	if applied is not none and isFree(checker, checker.text(applied.name)) {
+		let name = checker.text(applied.name)
+		let reading = readApplication(checker, name, applied.items, span)
+		if reading is Reading.Read { return reading.valueType }
+	}
+	let application = syntax.application(checker.tree, id)
+	if application is not none {
+		refuseArguments(checker, application.target, span)
+		return none
+	}
+	readWrittenType(checker, id, isResult, span)
+}
+
+-- Whether the program gives no meaning of its own to a name of the prelude.
+function isFree = (checker: Checker, name: String): Boolean =>
+	not checker.state.modules.hasBinding(name) and generics.boundType(checker, name) is none
+
+-- A type of the prelude applied to its arguments.
+function readApplication = (
+	checker: Checker
+	name: String
+	items: Array<NodeId>
+	span: SourceSpan
+): Reading mutates checker.state => {
+	let base = integerBase(name)
+	if base is not none {
+		refinements.retiredBounds(checker, base, items, span)
+		return Reading.Read { valueType = none }
+	}
+	if name == "Optional" and items.length == 1 {
+		return Reading.Read { valueType = writtenOptional(checker, items[0], span) }
+	}
+	if name is "Type" | "Return" | "Parameters" {
+		return Reading.Read {
+			valueType = checker.nested(
+				span
+				1
+				(checker) => signatures.signatureType(checker, name, items, span)
+			)
+		}
+	}
+	if typeFunctionNames.includes(name) {
+		return Reading.Read {
+			valueType = checker.nested(
+				span
+				1
+				(checker) => typeFunctions.collectionTypeFunction(checker, name, items, span)
+			)
+		}
+	}
+	if name == "TypeFromSchema" {
+		return Reading.Read { valueType = reconstruction.typeFromSchema(checker, items, span) }
+	}
+	readCollection(checker, name, items, span)
+}
+
+let typeFunctionNames = [
+	"Keys"
+	"DeepKeys"
+	"KeyType"
+	"Values"
+	"Pick"
+	"Omit"
+	"Record"
+	"Partial"
+	"Required"
+	"Uppercase"
+	"Lowercase"
+	"Capitalize"
+]
+
+function readCollection = (
+	checker: Checker
+	name: String
+	items: Array<NodeId>
+	span: SourceSpan
+): Reading mutates checker.state => {
+	let kind = tables.tableNamed(name)
+	if kind is not none {
+		return Reading.Read {
+			valueType = checker.nested(
+				span
+				1
+				(checker) => tables.tableType(checker, kind, items, span)
+			)
+		}
+	}
+	if name == "InlineArray" {
+		return Reading.Read {
+			valueType = checker.nested(
+				span
+				1
+				(checker) => arrays.inlineArray(checker, items, span)
+			)
+		}
+	}
+	let storage = ArrayStorage.named(name)
+	if storage is not none and items.length == 1 {
+		return Reading.Read { valueType = writtenArray(checker, storage, items[0]) }
+	}
+	if name == "Tuple" {
+		return Reading.Read { valueType = tuples.tupleType(checker, items, span) }
+	}
+	if name == "Pointer" {
+		return Reading.Read {
+			valueType = checker.nested(
+				span
+				1
+				(checker) => foreign.pointerType(checker, items, span)
+			)
+		}
+	}
+	if name == "Optional" or storage is not none {
+		let message = "`{name}` needs one item type, as in `{name}<{exampleItem(name)}>`"
+		checker.error(codes.unknownType, message, span)
+		return Reading.Read { valueType = none }
+	}
+	if laterType(checker, name, span) { return Reading.Read { valueType = none } }
+	Reading.Other
+}
+
+function writtenArray = (
+	checker: Checker
+	storage: ArrayStorage
+	item: NodeId
+): ValueType? mutates checker.state => {
+	let valueType = checker.writtenType(item, false) ?? return none
+	arrays.checkedArray(checker, valueType, storage, checker.span(item))
+}
+
+function laterType = (
+	checker: Checker
+	name: String
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	let level = preludeLevel(name)
+	if level is none or level < 7 { return false }
+	let message = "The type `{name}` is not available yet (language level {level})"
+	checker.error(codes.laterLevel, message, span)
+	true
+}
+
+-- Arguments after a name that is no generic type.
+function refuseArguments = (
+	checker: Checker
+	target: NodeId
+	span: SourceSpan
+) mutates checker.state => {
+	let written = syntax.view(checker.tree, target)
+	if written is View.Access {
+		if paths.qualified(checker, none, written.items) is Qualified.Refused { return }
+	}
+	let name = syntax.identifier(checker.tree, target)
+	let isKnown = paths.referencedDeclaration(checker, none, target) is not none
+		or name is not none and namesDeclaredType(checker, checker.text(name))
+	if isKnown {
+		checker.error(codes.genericArity, "This declaration takes no generic arguments", span)
+	} else if not paths.suggestTypePath(checker, target) {
+		let message = "This name does not identify a generic type"
+		checker.error(codes.unknownType, message, checker.span(target))
+	}
+}
+
+function namesDeclaredType = (checker: Checker, name: String): Boolean =>
+	preludeLevel(name) is not none
+		or objects.declaredType(checker, name) is not none
+		or generics.boundType(checker, name) is not none
+
+function readWrittenType = (
+	checker: Checker
+	id: NodeId
+	isResult: Boolean
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	let written = syntax.view(checker.tree, id)
+	when written is {
+		View.If | View.When | View.Do => typeLogic.typeLogic(checker, id, isResult)
+		View.ErrorType => errors.errorType(checker, span)
+		View.Fields as { items } => fields.fieldsType(checker, items)
+		View.Enumeration => {
+			enumerations.anonymousEnumeration(checker, span)
+			none
+		}
+		View.NamedUnion => {
+			namedUnions.anonymousUnion(checker, span)
+			none
+		}
+		View.Access as { items } => typeAtPath(checker, id, items, span)
+		View.Optional as { operand } => writtenOptional(checker, operand, span)
+		View.Union as { items } => writtenUnion(checker, items, span)
+		View.Arithmetic as { operator, operands } => if operator == ArithmeticOperator.subtract {
+			typeDifference.typeDifference(checker, operands)
+		} else {
+			expectedType(checker, span)
+		}
+		View.Object as { items } => {
+			if refusesWorker(checker, id, span) { return none }
+			checker.nested(span, 1, (checker) => objects.objectType(checker, items))
+		}
+		View.Name as { name } => namedType(checker, checker.text(name), span)
+		View.String as { value } => checker.state.types.addLiteral(value)
+		View.Integer as { value } => exactInteger(checker, value.value(), span)
+		View.Invalid => none
+		View.Tuple => {
+			let message = "Write a tuple type as `Tuple<First, Second>`. Parentheses make a tuple value"
+			checker.error(codes.unknownType, message, span)
+			none
+		}
+		View.Boolean as { value } => ValueType.BooleanLiteral { value }
+		View.Float as { value } => exactFloat(checker, value, span)
+		View.Negate as { operand } => {
+			let number = syntax.view(checker.tree, operand)
+			if number is View.Float { return exactFloat(checker, -number.value, span) }
+			expectedType(checker, span)
+		}
+		else => {
+			if refusesWorker(checker, id, span) { return none }
+			expectedType(checker, span)
+		}
+	}
+}
+
+function expectedType = (checker: Checker, span: SourceSpan): ValueType? mutates checker.state => {
+	checker.error(codes.unknownType, "Expected a type here", span)
+	none
+}
+
+-- Reports a worker without a name.
+function refusesWorker = (
+	checker: Checker
+	id: NodeId
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	if not syntax.hasNameBeforeFields(checker.tree, id, syntax.worker) { return false }
+	let message = "Declare a worker with its fields and its methods, as in `type Stock = Worker {{ available: Integer }}`"
+	checker.error(codes.unknownType, message, span)
+	true
+}
+
+-- The type whose only value is this integer, in the smallest base that has it.
+function exactInteger = (
+	checker: Checker
+	number: BigInt
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	let bounds = checker.target.integerBounds()
+	let base = if bounds.contains(Interval.exact(number)) {
+		IntegerBase.integer
+	} else if number >= -(2n ** 127) and number < 2n ** 127 {
+		IntegerBase.int128
+	} else if number >= 0n {
+		IntegerBase.uInt128
+	} else {
+		expressions.defaultInteger(checker, number, span)
+		return none
+	}
+	ValueType.Integer { base, minimum = number, maximum = number }
+}
+
+function exactFloat = (
+	checker: Checker
+	value: Float
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	let rounded = expressions.roundedFloat(checker, value, ValueType.Float, span) ?? return none
+	ValueType.floatLiteral(rounded)
+}
+
+-- A type written as a path: a declaration, or the member of a union or of an enumeration.
+function typeAtPath = (
+	checker: Checker
+	id: NodeId
+	items: Array<NodeId>
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	let path = paths.qualified(checker, none, items)
+	if path is Qualified.Refused { return none }
+	if path is Qualified.Found {
+		let reference = path.reference
+		if reference is Reference.Type {
+			if items.length == path.length {
+				return objects.resolved(checker, reference.id, span)
+			}
+			if items.length == path.length + 1 {
+				let owner = objects.resolved(checker, reference.id, span) ?? return none
+				return memberType(checker, owner, at(items, path.length), span)
+			}
+		} else if items.length == path.length {
+			let message = "This member denotes a value. Write a type here"
+			checker.error(codes.typeValueContext, message, span)
+			return none
+		}
+	} else {
+		if paths.suggestTypePath(checker, id) { return none }
+		if items.length == 2 {
+			let owner = checker.writtenType(items[0], false) ?? return none
+			return memberType(checker, owner, items[1], span)
+		}
+	}
+	checker.error(codes.unknownType, "This path does not name a type", span)
+	none
+}
+
+function memberType = (
+	checker: Checker
+	owner: ValueType
+	member: NodeId
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	let name = syntax.view(checker.tree, member)
+	if owner is ValueType.Enumeration and name is View.Name {
+		let value = enumerations.enumerationMember(checker, owner, name.name, span) ?? return none
+		return value.valueType()
+	}
+	let id = namedUnions.unionMember(checker, owner, member, span) ?? return none
+	ValueType.Tagged { id }
+}
+
+-- The type that a name gives: a declaration, a constant, then the prelude.
+function namedType = (
+	checker: Checker
+	name: String
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	let declared = objects.declaredType(checker, name)
+	if declared is not none { return objects.resolved(checker, declared, span) }
+	if checker.state.modules.refused(name) { return none }
+	let constant = compileTime.constantNamed(checker, name)
+	if constant is Known.Failed { return none }
+	if constant is Known.Value {
+		let exact = constants.exactType(
+			checker
+			compileTime.refined(checker, constant.constant, span)
+		)
+		if exact is not none { return exact }
+	}
+	let isValue = checker.state.modules.hasBinding(name) and not checker.state.modules.isLocal(name)
+	if constant is not none or isValue {
+		checker.valueAsType(name, span)
+		return none
+	}
+	let converted = conversionType(name, checker.target)
+	if converted is not none { return converted }
+	let kind = tables.tableNamed(name)
+	if kind is not none { return tables.tableType(checker, kind, [], span) }
+	when name is {
+		"Boolean" => ValueType.Boolean
+		"String" => ValueType.String
+		"Bytes" => bytes.bytes(checker)
+		"Range" => ranges.rangeType(checker)
+		"None" => ValueType.None
+		"Void" => ValueType.Void
+		"Never" => ValueType.Never
+		"Subscription" => observers.subscription(checker)
+		"Pointer" => foreign.pointerType(checker, [], span)
+		"CString" => foreign.cString(checker, span)
+		else => libraryType(checker, name, span)
+	}
+}
+
+-- A type that only some files know, or the reason why a name gives none.
+function libraryType = (
+	checker: Checker
+	name: String
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	if checker.state.modules.inConfiguration() {
+		let known = configuration.configurationType(checker, name)
+		if known is not none { return known }
+	}
+	let error = errors.builtinError(checker, name)
+	if error is not none { return ValueType.Tagged { id = error } }
+	if laterType(checker, name, span) { return none }
+	if preludeLevel(name) is none and checker.suggestModule(name, span) { return none }
+	if checker.state.modules.isLocal(name) {
+		checker.valueAsType(name, span)
+		return none
+	}
+	checker.error(codes.unknownType, missingType(name), span)
+	none
+}
+
+function missingType = (name: String): String => {
+	if name == "Optional" or ArrayStorage.named(name) is not none {
+		return "Give `{name}` an item type, for example `{name}<{exampleItem(name)}>`"
+	}
+	when name is {
+		"Task" => "Write what the task gives, for example `Task<Integer>`"
+		"Tuple" => "Write the item types in `Tuple<First, Second>`"
+		"InlineArray" => "Give an item type and capacity, for example `InlineArray<Integer, 4>`"
+		"Fields" | "Enum" | "Union" | "Errors" =>
+			"Declare the members with `type Name = {name} {{ … }}`"
+		else => "`{name}` is not a type: use `Integer`, `Float`, `Boolean` or `String`"
+	}
+}
+
+function writtenUnion = (
+	checker: Checker
+	items: Array<NodeId>
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	mutable types: Array<ValueType> = []
+	for item in items {
+		let valueType = checker.writtenType(item, true) ?? return none
+		if valueType is ValueType.Void {
+			let message = "`Void` cannot be a union member. Use `None` for an absent value"
+			checker.error(codes.voidValue, message, checker.span(item))
+			return none
+		}
+		types.push(valueType)
+	}
+	checker.union(types, UnionSource.written, span)
+}
+
+-- `T?` and `Optional<T>` both mean `T | None`, including for `Never`.
+function writtenOptional = (
+	checker: Checker
+	item: NodeId
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	let inner = checker.writtenType(item, true) ?? return none
+	if inner is ValueType.Void {
+		let message = "`{checker.typeName(inner)}` has no value, so it can't be optional"
+		checker.error(codes.optionalWithoutValues, message, span)
+		return none
+	}
+	checker.optional(inner)
+}
+
+function missingFiles = (requested: Array<AtomicBoolean>): Array<Integer> => {
+	mutable missing: Array<Integer> = []
+	for needed, index in requested {
+		if needed.load() { missing.push(index) }
+	}
+	missing
+}
+
+-- The answer without the errors that the parser already reported, in the order of the source. A
+-- declaration can be reached from several concrete calls, followed by a check under the same
+-- constraint.
+function validated = (checker: Checker, result: Checked): Checked => {
+	mutable found = result.diagnostics.filter(
+		(diagnostic) => not checker.parserReported(diagnostic.span)
+	)
+	for diagnostic in checker.state.diagnostics {
+		if not checker.parserReported(diagnostic.span) { found.push(diagnostic) }
+	}
+	mutable diagnostics: Array<Diagnostic> = []
+	for diagnostic in found.sort((first, second) => sourceOrder(first, second)) {
+		if diagnostics.get(-1) != diagnostic { diagnostics.push(diagnostic) }
+	}
+	let isValid = not checker.tree.hasErrors()
+		and not diagnostics.some((diagnostic) => diagnostic.isError())
+	Checked { program = if isValid { copy result.program } else { none }, diagnostics }
+}
+
+function sourceOrder = (first: Diagnostic, second: Diagnostic): Integer => {
+	if first.span.start != second.span.start { return first.span.start - second.span.start }
+	if first.span.end != second.span.end { return first.span.end - second.span.end }
+	deps.foundation.ordered(first.code, second.code)
+}
+
+function tooManySpecializations = (tree: SyntaxTree, file: NodeId): CheckResult => {
+	let message = "Too many dependent function or error specializations"
+	let error = diagnostics.error(message, tree.span(file), codes.depthLimit)
+	CheckResult.Checked { program = none, diagnostics = [error] }
+}

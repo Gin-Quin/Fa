@@ -77,7 +77,7 @@ export namespace = {
 	}
 
 	-- A name and what follows it between angle brackets.
-	type Application = { name: Name, arguments: Array<NodeId> }
+	type Application = { name: Name, items: Array<NodeId> }
 
 	type View = Union {
 		Integer = { value: IntegerLiteral }
@@ -573,15 +573,15 @@ export namespace = {
 	function derivedCall = (tree: SyntaxTree, id: NodeId): {
 		name: String
 		typeExpression: NodeId
-		arguments: Array<NodeId>
+		items: Array<NodeId>
 	}? => {
 		use node = tree.node(ungrouped(tree, id))
 		if node is not Node.FunctionCall { return none }
 		let applied = genericType(tree, node.callee) ?? return none
-		if applied.arguments.length != 1 { return none }
+		if applied.items.length != 1 { return none }
 		let name = applied.name.text
 		if not derivedFunctions.includes(name) { return none }
-		{ name, typeExpression = applied.arguments[0], arguments = copy node.parameters }
+		{ name, typeExpression = applied.items[0], items = copy node.parameters }
 	}
 
 	-- The marked name of a call that the compiler runs, like `@name(…)`, `@name<…>(…)` or
@@ -908,7 +908,7 @@ export namespace = {
 		use node = tree.node(id)
 		if node is not Node.FunctionCall { return none }
 		{
-			explicit = application(tree, node.callee)?.arguments ?? []
+			explicit = application(tree, node.callee)?.items ?? []
 			written = copy node.parameters
 		}
 	}
@@ -923,25 +923,25 @@ export namespace = {
 	-- A generic application may name a declaration in another module.
 	function application = (tree: SyntaxTree, id: NodeId): {
 		target: NodeId
-		arguments: Array<NodeId>
+		items: Array<NodeId>
 	}? => {
 		use node = tree.node(ungrouped(tree, id))
 		if node is not Node.GenericApplication { return none }
-		{ target = node.target, arguments = copy node.arguments }
+		{ target = node.target, items = copy node.arguments }
 	}
 
-	-- A generic parameter: its name, its constraint and its default.
-	type GenericParameter = { name: Name, constraint: NodeId?, default: NodeId? }
+	-- A generic parameter: its name, the type or the constraint after it and its default.
+	type GenericParameter = { name: Name, bound: NodeId?, default: NodeId? }
 
 	function genericParameter = (tree: SyntaxTree, id: NodeId): GenericParameter? => {
 		use node = tree.node(id)
 		if node is Node.Identifier {
-			return GenericParameter { name = node.name, constraint = none, default = none }
+			return GenericParameter { name = node.name, bound = none, default = none }
 		}
 		if node is not Node.Assignment { return none }
 		GenericParameter {
 			name = identifier(tree, node.name) ?? return none
-			constraint = node.typeExpression
+			bound = node.typeExpression
 			default = node.expression
 		}
 	}
@@ -964,7 +964,7 @@ export namespace = {
 		if node is not Node.GenericApplication { return none }
 		Application {
 			name = identifier(tree, ungrouped(tree, node.target)) ?? return none
-			arguments = copy node.arguments
+			items = copy node.arguments
 		}
 	}
 
@@ -992,9 +992,9 @@ export namespace = {
 		while let item = pending.pop() {
 			let applied = genericType(tree, item)
 			if applied is not none
-				and applied.arguments.length == 1
+				and applied.items.length == 1
 				and applied.name.text == "Type" {
-				operands.push(applied.arguments[0])
+				operands.push(applied.items[0])
 			} else {
 				append(pending, tree.children(item))
 			}
@@ -1109,7 +1109,7 @@ export namespace = {
 
 	-- `Task<T>`, or `Task<T> throws E`: the result and the errors.
 	function taskType = (tree: SyntaxTree, id: NodeId): {
-		arguments: Array<NodeId>
+		items: Array<NodeId>
 		errors: NodeId?
 	}? => {
 		use node = tree.node(ungrouped(tree, id))
@@ -1117,7 +1117,7 @@ export namespace = {
 		let errors = if node is Node.Throws { node.errors } else { none }
 		let applied = genericType(tree, task) ?? return none
 		if applied.name.text != "Task" { return none }
-		{ arguments = copy applied.arguments, errors }
+		{ items = copy applied.items, errors }
 	}
 
 	-- The first construct outside the condition language. A pattern of a later level that a clause
@@ -1517,10 +1517,10 @@ function shapedSide = (tree: SyntaxTree, id: NodeId): { side: NodeId, shape: Sid
 	if written is View.Optional { return { side = written.operand, shape = SideShape.optional } }
 	let applied = syntax.genericType(tree, id)
 	if applied is none { return { side = id, shape = SideShape.required } }
-	if applied.arguments.length != 1 { return none }
+	if applied.items.length != 1 { return none }
 	when applied.name.text is {
-		"Pool" => { side = applied.arguments[0], shape = SideShape.pool }
-		"Array" => { side = applied.arguments[0], shape = SideShape.array }
+		"Pool" => { side = applied.items[0], shape = SideShape.pool }
+		"Array" => { side = applied.items[0], shape = SideShape.array }
 		else => none
 	}
 }

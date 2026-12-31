@@ -26,6 +26,22 @@ pub struct Asked {
 	pub functions: Vec<(String, String)>,
 }
 
+impl Asked {
+	/// What several checks of one program ask for. Gives nothing when one of them needs a run: the
+	/// code to run can stand in the bodies of the others.
+	pub(crate) fn joined(asked: Vec<Self>) -> Option<Self> {
+		let mut joined = asked.into_iter().reduce(|mut joined, other| {
+			joined.program = joined.program.or(other.program);
+			joined.reads.extend(other.reads);
+			joined.functions.extend(other.functions);
+			joined
+		})?;
+		joined.reads.sort_by_key(|(key, _)| *key);
+		joined.reads.dedup_by_key(|(key, _)| *key);
+		joined.program.is_none().then_some(joined)
+	}
+}
+
 /// A file or a folder to read.
 #[derive(Clone, Debug)]
 pub struct Read {

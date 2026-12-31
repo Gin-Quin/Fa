@@ -31,6 +31,7 @@ use crate::modules::Modules;
 use crate::modules::Reference;
 use crate::names::Names;
 use crate::objects::DeclaredType;
+use crate::parts::Found;
 use crate::relations::Relations;
 use crate::scopes::{Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule};
 use crate::startup::Globals;
@@ -238,8 +239,10 @@ pub fn check_loaded_modules(
 }
 
 /// Check the loaded sources like [`check_loaded_modules`], but take the bodies of the functions
-/// that nothing changed from an earlier check. The answer is the same. `answers` are the values
-/// that the last check asked for.
+/// that nothing changed from an earlier check. Without one, `parts` checks share the program, or
+/// as many as its size advises. The answer is the same. `answers` are the values that the last
+/// check asked for.
+#[expect(clippy::too_many_arguments)]
 pub fn check_after(
 	previous: Option<&Memory>,
 	files: &ParsedFiles,
@@ -247,36 +250,19 @@ pub fn check_after(
 	loaded: &[usize],
 	entry: usize,
 	target: Target,
-	answers: &Arc<Answers>,
-) -> Result<Recheck, Vec<usize>> {
-	let settings = settings(files, codebase, loaded, entry, target);
-	let parts = match previous.filter(|memory| memory.fits(settings)) {
-		Some(_) => 1,
-		None if codebase.files[loaded[entry]].kind == FileKind::Test => 1,
-		// A program with values of the compiler is checked whole.
-		None if !answers.is_empty() => 1,
-		None => parts::advised(files),
-	};
-	check_in_parts(
-		previous, files, codebase, loaded, entry, target, parts, answers,
-	)
-}
-
-/// Checks like [`check_after`], with at most this number of checks at the same time.
-#[expect(clippy::too_many_arguments)]
-pub fn check_in_parts(
-	previous: Option<&Memory>,
-	files: &ParsedFiles,
-	codebase: &Codebase,
-	loaded: &[usize],
-	entry: usize,
-	target: Target,
-	parts: usize,
+	parts: Option<usize>,
 	answers: &Arc<Answers>,
 ) -> Result<Recheck, Vec<usize>> {
 	let sources = sources(files, loaded);
 	let settings = settings(files, codebase, loaded, entry, target);
 	let known = previous.filter(|memory| memory.fits(settings));
+	let is_test = codebase.files[loaded[entry]].kind == FileKind::Test;
+	let parts = match parts {
+		_ if known.is_some() => 1,
+		Some(parts) => parts,
+		None if is_test => 1,
+		None => parts::advised(files),
+	};
 	let check = |revision| {
 		let context = (entry, target, answers.clone());
 		check_loaded(files, codebase, loaded, context, revision)
@@ -285,11 +271,19 @@ pub fn check_in_parts(
 		|memory: Option<&Memory>| Revision::new(memory, sources.clone(), (loaded[entry], settings));
 	if parts > 1 {
 		let sizes = sources.clone().map(|(_, text)| text.len());
-		let found = parts::check(sizes, parts, |part| check(revision(None).part(part)))?;
-		if let Some((memory, parts)) = found
-			&& let Some(checked) = check(revision(Some(&memory)))
-		{
-			return checked.map(|recheck| Recheck { parts, ..recheck });
+		match parts::check(sizes, parts, |part| check(revision(None).part(part)))? {
+			Found::Bodies(memory, parts) => {
+				if let Some(checked) = check(revision(Some(&memory))) {
+					return checked.map(|recheck| Recheck { parts, ..recheck });
+				}
+			}
+			Found::Asked(asked) => {
+				return Ok(Recheck {
+					asked: Some(asked),
+					..Recheck::empty(loaded.to_vec())
+				});
+			}
+			Found::Nothing => {}
 		}
 	}
 	(known.and_then(|memory| check(revision(Some(memory)))))
@@ -376,7 +370,11 @@ fn check_sources<'tree>(
 			revision = checker.revision;
 			continue;
 		}
-		if checker.compile_time.is_used && checker.revision.is_partial() {
+		// After an edit, the values of the compiler can change where no record tells it.
+		if checker.compile_time.is_used
+			&& checker.revision.is_partial()
+			&& !checker.revision.is_shared
+		{
 			return None;
 		}
 		if checker.asks()
@@ -395,7 +393,7 @@ fn check_sources<'tree>(
 			continue;
 		}
 		let (candidate, memory) = checker.finish(body, tests, end);
-		let memory = memory.filter(|_| !checker.compile_time.is_used);
+		let memory = memory.filter(|_| !checker.compile_time.is_used || checker.revision.is_part);
 		let found = std::mem::take(&mut checker.globals.early);
 		if found != early {
 			early = found;
@@ -1491,7 +1489,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let is_valid = !diagnostics.iter().any(Diagnostic::is_error) && entry.is_some();
 		let memory = is_valid.then(|| self.remember()).flatten();
-		if self.revision.is_part {
+		if self.revision.is_part && is_valid {
 			self.leave_others();
 		}
 		let functions = self.functions.iter_mut();

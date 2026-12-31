@@ -82,4 +82,4 @@ Each entry has 100 million steps, 128 MB of values and the depth of calls of the
 
 ## Reuse between builds
 
-A file with a compile-time operation is always checked again, and the value of a `static` is part of what its file [promises](incremental-compilation.md#processing-a-revision). A file never keeps an old value, since it has no record. A round with answers checks all its files in one part, because an answer is attached to the place that asked.
+A file with a compile-time operation is always checked again, and the value of a `static` is part of what its file [promises](incremental-compilation.md#processing-a-revision). A file never keeps an old value, since it has no record. The rounds that only ask for files [are shared between the parts](incremental-compilation.md#a-clean-build-in-parts) of a clean build, like the last one. The check of the whole program then reads again the functions that use a constant with a storage.

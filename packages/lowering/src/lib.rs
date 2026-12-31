@@ -62,8 +62,11 @@ pub fn lower_after(
 	source_map: &SourceMap,
 	overflow_checks: bool,
 ) -> Result<Lowered, Vec<Diagnostic>> {
-	let lower =
-		|previous, program: &_| assemble(previous, program, file, source_map, overflow_checks);
+	let shared = (!parts.is_empty()).then(types::Shared::default);
+	let lower = |previous, program: &_| {
+		let shared = shared.as_ref();
+		assemble(previous, program, file, source_map, overflow_checks, shared)
+	};
 	let lower_part = |part: checked::Program| -> Result<_, Vec<Diagnostic>> {
 		let assembly = lower(Vec::new(), &part)?;
 		Ok(assembly.part(|place| part.functions.get(place).is_none_or(|f| !f.is_reused)))
@@ -106,6 +109,7 @@ fn assemble(
 	file: &str,
 	source_map: &SourceMap,
 	overflow_checks: bool,
+	shared_types: Option<&types::Shared>,
 ) -> Result<Assembly, Vec<Diagnostic>> {
 	let types = &program.types;
 	let layouts = types::layouts(types);
@@ -118,6 +122,7 @@ fn assemble(
 		functions: &program.functions,
 		source_map,
 		known_types: types::Known::default(),
+		shared_types,
 	};
 	let mut pieces = Vec::new();
 	let mut functions = Vec::new();
@@ -219,6 +224,7 @@ struct Context<'source> {
 	functions: &'source [checked::Function],
 	source_map: &'source SourceMap,
 	known_types: types::Known,
+	shared_types: Option<&'source types::Shared>,
 }
 
 /// The code of a function, of a test or of the entry.

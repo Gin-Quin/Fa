@@ -9,9 +9,9 @@ use std::ops::Range;
 use fa_parallel::{cores, in_parallel};
 use fa_parser::ParsedFiles;
 
-use crate::Recheck;
 use crate::checked::Program;
 use crate::memory::Memory;
+use crate::{Asked, Recheck};
 
 /// Each part reads the declarations of the whole program: a part with less text than this
 /// would cost more than it saves.
@@ -22,30 +22,47 @@ pub(crate) fn advised(files: &ParsedFiles) -> usize {
 	cores().min(files.tree.source.len() / PART_SIZE)
 }
 
+/// What the parts of a program give together.
+pub(crate) enum Found {
+	Bodies(Memory, Vec<Program>),
+	/// The files and the functions that they need before they start again.
+	Asked(Asked),
+	/// The program has to be checked at once.
+	Nothing,
+}
+
 /// Gives what the parts found, or the files that they ask for.
 pub(crate) fn check(
 	sizes: impl Iterator<Item = usize>,
 	parts: usize,
 	check: impl Fn(Range<usize>) -> Option<Result<Recheck, Vec<usize>>> + Sync,
-) -> Result<Option<(Memory, Vec<Program>)>, Vec<usize>> {
+) -> Result<Found, Vec<usize>> {
 	let mut missing = Vec::new();
+	let mut asked = Vec::new();
 	let mut found = Vec::new();
 	for part in in_parallel(split(sizes, parts), check) {
 		match part {
 			Some(Err(files)) => missing.extend(files),
+			Some(Ok(Recheck {
+				asked: Some(one), ..
+			})) => asked.push(one),
 			Some(Ok(part)) => found.push(part.memory.zip(part.checked.program)),
 			None => found.push(None),
 		}
 	}
-	if missing.is_empty() {
-		let found: Option<(Vec<_>, Vec<_>)> = found.into_iter().collect();
-		return Ok(
-			found.and_then(|(memories, programs)| Some((Memory::joined(memories)?, programs)))
-		);
+	if !missing.is_empty() {
+		missing.sort_unstable();
+		missing.dedup();
+		return Err(missing);
 	}
-	missing.sort_unstable();
-	missing.dedup();
-	Err(missing)
+	if !asked.is_empty() {
+		return Ok(Asked::joined(asked).map_or(Found::Nothing, Found::Asked));
+	}
+	let found: Option<(Vec<_>, Vec<_>)> = found.into_iter().collect();
+	let joined = found.and_then(|(memories, programs)| Some((Memory::joined(memories)?, programs)));
+	Ok(joined.map_or(Found::Nothing, |(memory, programs)| {
+		Found::Bodies(memory, programs)
+	}))
 }
 
 /// Groups of neighbors with about the same amount of text.

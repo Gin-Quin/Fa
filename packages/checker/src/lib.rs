@@ -83,8 +83,7 @@ mod values;
 mod when;
 
 pub use check::{
-	check, check_after, check_file, check_in_parts, check_loaded_modules, check_modules,
-	is_test_file,
+	check, check_after, check_file, check_loaded_modules, check_modules, is_test_file,
 };
 pub use checked::{Program, Target};
 pub use compile_time::{

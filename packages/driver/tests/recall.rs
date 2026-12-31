@@ -6,9 +6,10 @@ use std::fs;
 use std::panic::catch_unwind;
 use std::path::Path;
 
-use fa_checker::{Diagnostic, Memory, Target, check_in_parts};
+use fa_checker::{Diagnostic, Memory, Target, check_after};
 use fa_codebase_parser::Codebase;
 use fa_conformance::on_every_core;
+use fa_driver::{Compilation, Project, Session};
 use fa_lowering::{Lowered, lower_after};
 use fa_parser::{ParsedFiles, parse_files};
 
@@ -39,6 +40,39 @@ fn every_program_is_the_same_with_the_functions_of_other_checks() {
 		"only {reused} functions came from another check"
 	);
 	assert!(whole < 10, "{whole} valid programs had no part");
+}
+
+/// The compiler answers these programs before the parts of the last check can end.
+#[test]
+fn a_program_with_values_of_the_compiler_is_the_same_in_parts() {
+	let mut entries = Vec::new();
+	for level in fa_conformance::levels() {
+		entries.extend(fa_conformance::programs(&level));
+	}
+	entries.retain(|entry| fs::read_to_string(entry).unwrap().contains('@'));
+	let folders = fa_conformance::module_programs();
+	entries.extend(folders.iter().map(|folder| folder.join("main.fa")));
+	let shared = on_every_core(&entries, |entry| {
+		let compile = |parts| {
+			let mut session = Session::default();
+			session.parts = Some(parts);
+			let project = Project::standalone(entry).unwrap();
+			let compilation = project.compile_in(&mut session, Target::Native, true);
+			let Compilation {
+				diagnostics,
+				program,
+				..
+			} = compilation.unwrap();
+			let program = program.map(|program| program.to_string());
+			(format!("{diagnostics:#?}"), program, session.work.parts > 0)
+		};
+		let (alone, parts) = (compile(1), compile(4));
+		assert_eq!(parts.0, alone.0, "{}", entry.display());
+		assert_eq!(parts.1, alone.1, "{}", entry.display());
+		parts.2
+	});
+	let shared = shared.into_iter().filter(|&is_shared| is_shared).count();
+	assert!(shared > 20, "only {shared} programs were checked in parts");
 }
 
 /// Gives how many functions came from another check, and how many times no part was possible.
@@ -120,14 +154,14 @@ impl Sources {
 		parts: usize,
 	) -> Result<fa_checker::Recheck, Vec<usize>> {
 		let (files, loaded) = (&self.files, &self.loaded);
-		check_in_parts(
+		check_after(
 			previous,
 			files,
 			&self.codebase,
 			loaded,
 			self.entry,
 			target,
-			parts,
+			Some(parts),
 			&Default::default(),
 		)
 	}

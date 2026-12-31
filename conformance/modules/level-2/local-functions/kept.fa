@@ -1,0 +1,13 @@
+export function = (values: Array<Integer>, isWanted: (value: Integer) => Boolean): Integer => {
+	mutable found = 0
+	function isKept = (value: Integer): Boolean => isWanted(value) and values.length > 1
+	function add = (value: Integer) => {
+		if isKept(value) { found += value }
+	}
+	function addTwice = (value: Integer) => {
+		add(value)
+		if not isKept(value) { add(value) }
+	}
+	for value in values { addTwice(value) }
+	return found
+}

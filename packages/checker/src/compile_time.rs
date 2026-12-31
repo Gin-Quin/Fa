@@ -326,6 +326,8 @@ impl<'tree> Checker<'tree> {
 		if constant.is_scalar() {
 			return Some(self.literal_of(constant, span));
 		}
+		// The first use makes the storage.
+		self.needs_program();
 		let text = self.source(span);
 		let init = match self.storage(text, constant) {
 			Some(init) => init,

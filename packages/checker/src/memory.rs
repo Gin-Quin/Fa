@@ -104,7 +104,7 @@ pub(crate) struct Revision {
 	/// Whether the check itself showed that more files need one: start again with them.
 	pub(crate) grows: bool,
 	/// Whether several checks share the files of one build: nothing changes between them.
-	is_shared: bool,
+	pub(crate) is_shared: bool,
 	/// Whether it reads some of these files only, for the check of the whole program.
 	pub(crate) is_part: bool,
 }
@@ -336,13 +336,18 @@ impl<'tree> Checker<'tree> {
 		range.start..range.end.min(self.tree.source.len())
 	}
 
-	/// Another part keeps the functions of the other files, even those that this one needed.
+	/// Another part keeps the functions of the other files, even those that this one needed, with
+	/// the ones that only they need: the lowering needs a closure beside the code that creates it.
 	pub(crate) fn leave_others(&mut self) {
-		for function in 0..self.functions.len() {
-			if self.is_known(function)
-				&& let Some(checked) = &mut self.functions[function].checked
-			{
-				checked.is_reused = true;
+		let is_own = |&function: &usize| {
+			let file = self.functions[function].file;
+			file.is_some_and(|file| !self.revision.knows(file))
+		};
+		let own = (0..self.functions.len()).filter(is_own).collect();
+		let own: HashSet<_> = self.unit(own).into_iter().collect();
+		for (function, entry) in self.functions.iter_mut().enumerate() {
+			if let Some(checked) = &mut entry.checked {
+				checked.is_reused = !own.contains(&function);
 			}
 		}
 	}

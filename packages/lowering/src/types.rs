@@ -2,6 +2,7 @@
 //! references on the first pass, and bound to the table on the second.
 
 use std::cell::RefCell;
+use std::sync::{Mutex, PoisonError};
 
 use fa_checker::checked::{self, ArrayStorage, Type};
 use fa_ir::{Field, Layouts, Range};
@@ -13,6 +14,7 @@ pub(super) fn layouts(types: &checked::Types) -> Layouts {
 	let raw = Layouts::default();
 	let shapes = Shapes {
 		known: &Known::default(),
+		shared: None,
 		types,
 		layouts: &raw,
 		empty: &fa_ir::Type::None,
@@ -28,6 +30,7 @@ pub(super) fn layouts(types: &checked::Types) -> Layouts {
 pub(super) fn storage(types: &checked::Types, layouts: &Layouts, ty: Type) -> fa_ir::Type {
 	Shapes {
 		known: &Known::default(),
+		shared: None,
 		types,
 		layouts,
 		empty: &fa_ir::Type::None,
@@ -43,6 +46,7 @@ pub(super) fn module(
 ) -> fa_ir::Type {
 	let shapes = Shapes {
 		known: &Known::default(),
+		shared: None,
 		types,
 		layouts,
 		empty: &fa_ir::Type::None,
@@ -56,8 +60,26 @@ pub(super) fn module(
 /// The types that the functions already use, for all of them to share these.
 pub(super) type Known = RefCell<HashMap<Type, fa_ir::Type>>;
 
+/// The types of the functions that several threads lower, by identity. Two types with the same
+/// contents in memory are equal at once, whatever their size.
+#[derive(Default)]
+pub(super) struct Shared(Mutex<HashMap<u64, fa_ir::Type>>);
+
+impl Shared {
+	/// The type that the other threads use, when it is this one.
+	fn known(&self, identity: u64, found: fa_ir::Type) -> fa_ir::Type {
+		let mut types = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+		let known = types.entry(identity).or_insert_with(|| found.clone());
+		match *known == found {
+			true => known.clone(),
+			false => found,
+		}
+	}
+}
+
 struct Shapes<'a> {
 	known: &'a Known,
+	shared: Option<&'a Shared>,
 	types: &'a checked::Types,
 	layouts: &'a Layouts,
 	empty: &'a fa_ir::Type,
@@ -67,6 +89,7 @@ impl Builder<'_> {
 	fn shapes(&self) -> Shapes<'_> {
 		Shapes {
 			known: &self.context.known_types,
+			shared: self.context.shared_types,
 			types: self.context.types,
 			layouts: self.context.layouts,
 			empty: &self.empty_item,
@@ -106,6 +129,10 @@ impl Shapes<'_> {
 		let found = match is_recursive {
 			true => self.layouts.reference(self.types.identity(value_type)),
 			false => self.definition(value_type),
+		};
+		let found = match self.shared {
+			Some(shared) => shared.known(self.types.identity(value_type), found),
+			None => found,
 		};
 		(self.known.borrow_mut()).insert(value_type, found.clone());
 		found

@@ -1,0 +1,3 @@
+-- Two files read the body of `folder.kept`, whose local functions call each other.
+console.log(folder.first([1, 2, 3]), folder.kept([4, 5], (value) => value < 5))
+-- prints: 2 4

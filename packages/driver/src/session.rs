@@ -20,6 +20,8 @@ pub struct Session {
 	/// The most recent first.
 	states: Vec<State>,
 	linker: Linker,
+	/// How many checks share a program that starts from nothing. Its size decides otherwise.
+	pub parts: Option<usize>,
 	/// What the last compilation did.
 	pub work: Work,
 }
@@ -31,6 +33,8 @@ pub struct Work {
 	pub parsed: usize,
 	/// The files whose bodies were checked.
 	pub checked: Vec<PathBuf>,
+	/// How many checks shared the bodies of the program, when there were several.
+	pub parts: usize,
 	/// How many functions were lowered.
 	pub lowered: usize,
 	/// How many units of machine code were generated for an executable.

@@ -77,13 +77,15 @@ A file that promises something else because of what it uses passes the change on
 A check reads bodies one after the other, and its tables hold the whole program. Sharing them between cores would need locks in every rule. A clean build of a large program instead uses what a session already knows how to do:
 
 1. **[Split](../packages/checker/src/parts.rs) the files** into groups of neighbors with about the same text, one for each core.
-2. **Check each group at the same time**, as if an earlier check knew the bodies of the others. Each check reads all the declarations, and only its own bodies and those that its calls infer from.
+2. **Check each group at the same time**, as if an earlier check knew the bodies of the others. Each check reads all the declarations, and only its own bodies and those that its calls infer from. It gives the functions of its files with the closures and the generic functions that they need, never those of another body that it read: the lowering must see a closure beside the code that creates it.
 3. **Join the records of the files**, then check the whole program as after an edit where no body changed. The rules on the whole program run here, once.
-4. **Lower each part** at the same time. The assembly takes each function from the part that read it.
+4. **Lower each part** at the same time. The assembly takes each function from the part that read it. The parts [share the types](../packages/lowering/src/types.rs) that they give to the IR, so that two equal types of two parts are the same object: the later passes compare types all the time, and a union of 100 members is long to read.
 
 The joined records are [the same](../packages/driver/tests/recall.rs) as those of a single check, so the next build of a session starts from them.
 
 A part reads the declarations of the whole program again, so it needs enough bodies: a program has one part for each 128 KB of text, and at most one for each core. Test entries, and builds that start from an earlier one, have a single part.
+
+A program with [values of the compiler](compile-time.md) is checked in parts too. Its first rounds only ask for files and folders: the driver answers all the parts at once. When a part needs a value that the interpreter computes, the round starts again with a single part, because the code to run can stand in the files of the others. A function that reads a constant with a storage, a list for example, is read again by the check of the whole program, which makes this storage at the first use.
 
 **When in doubt, the program is checked at once.** This happens when a part finds an error, cannot finish, or knows something about a file that the check of this file did not find. The number of cores then never changes an answer: the errors of the checker always come from a single check, and those of the [ownership](lowering.md) of each part are put in the order of the files. While files are still missing, each part reads all its bodies even after an error, so that the parts ask for the same files as a single check.
 
@@ -96,7 +98,7 @@ Release build on 8 cores, 26 December 2026. The programs are generated: 50 and 2
 | 38,500 lines, 4,050 functions | 0.5 s | 1 ms | 65 ms, 1 file checked | 65 ms, 3 files checked |
 | 192,000 lines, 20,200 functions | 2.5 s | 4 ms | 0.3 s, 1 file checked | 0.3 s, 3 files checked |
 
-The clean build of the second program took 5 s before this work. It now finds a declaration by its place and its name, and follows the calls of the program once. Since 27 December a clean build is also checked in parts, and [takes less than half of the time](journal.md#clean-builds-in-parts) on programs of this size.
+The clean build of the second program took 5 s before this work. It now finds a declaration by its place and its name, and follows the calls of the program once. Since 27 December a clean build is also checked in parts, and [takes less than half of the time](journal.md#clean-builds-in-parts) on programs of this size. The compiler written in Fa, 160,000 lines that embed files with `@readFile`, is checked in parts since 31 December: 1.2 s instead of 3.0 s for each target.
 
 From the IR to a development executable:
 

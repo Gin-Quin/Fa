@@ -1,0 +1,7 @@
+-- As long as `kept.fa`, for two checks to share them when the program is checked in parts: the one of
+-- this file reads the body of `folder.kept` too, and must leave its local functions to the other.
+function isAboveOne = (value: Integer): Boolean => value > 1
+function isBelowThree = (value: Integer): Boolean => value < 3
+
+export function = (values: Array<Integer>): Integer =>
+	folder.kept(values, (value) => isAboveOne(value)) - folder.kept(values, (value) => isBelowThree(value))

@@ -10,8 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fa_checker::{
-	Answers, Checked, Read, Recheck, check_after, check_in_parts, exported_component, identity,
-	named_files,
+	Answers, Checked, Read, Recheck, check_after, exported_component, identity, named_files,
 };
 use fa_codebase_parser::{Codebase, DERIVED, FileKind, Layout, Root, SourceFile};
 use fa_parser::{ParsedFiles, parse};
@@ -211,12 +210,10 @@ impl Project {
 				let order: Vec<_> = loaded.iter().copied().collect();
 				let entry = order.binary_search(&self.entry).expect("entry is loaded");
 				let codebase = &self.codebase;
-				let recheck = if is_shared {
-					check_after(previous, &files, codebase, &order, entry, target, &answers)
-				} else {
-					check_in_parts(None, &files, codebase, &order, entry, target, 1, &answers)
-				};
-				match recheck {
+				let shares = if is_shared { session.parts } else { Some(1) };
+				match check_after(
+					previous, &files, codebase, &order, entry, target, shares, &answers,
+				) {
 					Ok(Recheck {
 						asked: Some(asked), ..
 					}) => {
@@ -250,6 +247,7 @@ impl Project {
 						session.work.checked = read.collect();
 						memory = recheck.memory;
 						parts = recheck.parts;
+						session.work.parts = parts.len();
 						Some(recheck.checked)
 					}
 					Err(requested) => {

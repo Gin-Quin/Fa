@@ -30,6 +30,9 @@ for entry in try Directory.read(home) {
 try Directory.delete(home)
 console.log(Directory.exists(home))
 
+console.log((try File.resolve(".")).startsWith("/"), try File.resolve("/usr/../usr/./"))
+File.resolve("{home}/missing") catch error => console.log("{error}".replace(home, "~"))
+
 -- Each temporary directory is a new one.
 let temporary = [try Directory.createTemporary(), try Directory.createTemporary()]
 console.log(temporary[0] != temporary[1], temporary.every((path) => Directory.exists(path)))
@@ -46,4 +49,6 @@ for path in temporary { try Directory.delete(path) }
 -- prints: false false
 -- prints: ["two"]
 -- prints: false
+-- prints: true /usr
+-- prints: FileError.NotFound { path = "~/missing" }
 -- prints: true true

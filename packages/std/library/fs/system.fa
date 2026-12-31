@@ -9,6 +9,7 @@ function readFile: (path: String) => Answer = @platform("readFile")
 function writeFile: (path: String, content: Bytes, isAppended: Boolean) => Answer = @platform("writeFile")
 function deleteFile: (path: String) => Answer = @platform("deleteFile")
 function movePath: (path: String, target: String) => Answer = @platform("movePath")
+function resolvePath: (path: String) => Answer = @platform("resolvePath")
 function pathKind: (path: String) => Integer = @platform("pathKind")
 function readDirectory: (path: String) => Answer = @platform("readDirectory")
 function createDirectory: (path: String) => Answer = @platform("createDirectory")
@@ -44,6 +45,12 @@ export namespace = {
 
 	function move = (path: String, target: String) throws FileError =>
 		try check(path, movePath(path, target))
+
+	function resolve = (path: String): String throws FileError => {
+		let answer = resolvePath(path)
+		try check(path, answer)
+		String.fromUtf8Lossy(answer.content)
+	}
 
 	function isFile = (path: String): Boolean => pathKind(path) == 1
 

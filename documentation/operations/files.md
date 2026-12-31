@@ -32,6 +32,7 @@ A path is a `String`, relative to the directory where the program was started, u
 | `File.append(path, bytes)`, `File.appendText(path, text)` | writes after the end of the file, which is created if needed |
 | `File.delete(path)` | deletes the file |
 | `File.move(path, target)` | gives the file, or a directory, another path. A file that has this path is replaced |
+| `File.resolve(path)` | the absolute path of the file, or of a directory, without any `.`, `..` nor symbolic link. `File.resolve(".")` is the directory where the program runs |
 | `File.exists(path)` | `true` when a file is there, and `false` for a directory |
 
 Writing never creates the directory of the file: the error is `FileError.NotFound`.

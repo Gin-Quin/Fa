@@ -154,7 +154,7 @@ pub(super) fn analyze(
 		let mut decisions = analysis.decide(&mut diagnostics);
 		notes.transferred = analysis.transferred(&decisions);
 		for (decision, site) in decisions.iter_mut().zip(&mut notes.statements) {
-			site.omitted = std::mem::take(&mut decision.omitted);
+			site.omit(std::mem::take(&mut decision.omitted));
 		}
 		let function = Arc::make_mut(&mut program.functions[i]);
 		apply(&mut function.body, &mut decisions.into_iter());

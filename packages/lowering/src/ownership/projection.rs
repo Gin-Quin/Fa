@@ -109,7 +109,9 @@ impl Analysis<'_> {
 		let ty = match statement {
 			Statement::Return(_) => return self.notes.result,
 			Statement::Declare { local, .. } => self.notes.ty(*local),
-			Statement::Assign { place, .. } => site.replaced.or_else(|| self.slot(place).0)?,
+			Statement::Assign { place, .. } => {
+				site.destruction().replaced.or_else(|| self.slot(place).0)?
+			}
 			_ => return None,
 		};
 		match value(statement)? {

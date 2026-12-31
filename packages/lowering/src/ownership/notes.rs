@@ -2,6 +2,8 @@
 //! capacity of an inline array. Keep their types and exact diagnostic
 //! locations alongside the IR until ownership has been decided.
 
+use std::sync::Arc;
+
 use fa_checker::SourceSpan;
 use fa_checker::checked::{Category, Expression, ExpressionKind, ObjectPart, Type, Types};
 use fa_ir::{Function, LocalId, Operand, Place, Statement, Value};
@@ -21,19 +23,49 @@ impl From<&Expression> for Source {
 	}
 }
 
+/// What the source says of a statement. A large program has a million of them.
 #[derive(Clone, Default)]
 pub(crate) struct Site {
-	pub(super) source: Option<Source>,
-	inputs: Vec<Source>,
-	pub(super) ends: Vec<LocalId>,
-	pub(super) replaced: Option<Type>,
-	pub(super) put: Option<Type>,
-	pub(super) omitted: Vec<(fa_ir::Place, Type, Type)>,
+	source: Option<Source>,
+	/// The statements of an expression share them.
+	inputs: Arc<[Source]>,
 	/// The type of the called value says that the function only changes its arguments.
 	pub(super) changes_arguments: bool,
+	destruction: Option<Box<Destruction>>,
 }
 
+/// What a statement destroys. Most of them destroy nothing.
+#[derive(Clone, Default)]
+pub(super) struct Destruction {
+	pub ends: Vec<LocalId>,
+	pub replaced: Option<Type>,
+	pub put: Option<Type>,
+	pub omitted: Vec<(Place, Type, Type)>,
+}
+
+static NOTHING: Destruction = Destruction {
+	ends: Vec::new(),
+	replaced: None,
+	put: None,
+	omitted: Vec::new(),
+};
+
 impl Site {
+	pub(super) fn destruction(&self) -> &Destruction {
+		self.destruction.as_deref().unwrap_or(&NOTHING)
+	}
+
+	fn destruction_mut(&mut self) -> &mut Destruction {
+		self.destruction.get_or_insert_default()
+	}
+
+	/// The parts that the statement does not take from a place that it consumes.
+	pub(super) fn omit(&mut self, omitted: Vec<(Place, Type, Type)>) {
+		if !omitted.is_empty() {
+			self.destruction_mut().omitted = omitted;
+		}
+	}
+
 	/// The same source, for a statement that the ownership pass adds beside this one.
 	pub(super) fn beside(&self) -> Self {
 		Self {
@@ -100,11 +132,11 @@ impl Site {
 				values.into_iter().map(|(_, source)| source).collect()
 			}
 			Tag(_, Some(data)) | Copy(data) | StoreItems(data) | Throw(data) => {
-				vec![Source::from(data.as_ref())]
+				[Source::from(data.as_ref())].into()
 			}
 			Await(call) => return Self::at(call, types),
 			Start { call, .. } => Self::at(call, types).inputs,
-			_ => Vec::new(),
+			_ => Arc::default(),
 		};
 		let changes_arguments = match &value.kind {
 			IndirectCall { callee, .. } => matches!(callee.value_type, Type::Function(id)
@@ -187,7 +219,8 @@ impl Notes {
 	pub(crate) fn enter(&mut self, types: &Types, value: &Expression) -> Site {
 		let mut site = Site::at(value, types);
 		if let Some(span) = self.asked_at {
-			let sources = site.source.iter_mut().chain(&mut site.inputs);
+			let inputs = Arc::make_mut(&mut site.inputs);
+			let sources = site.source.iter_mut().chain(inputs);
 			sources.for_each(|source| source.span = span);
 		}
 		std::mem::replace(&mut self.current, site)
@@ -196,7 +229,7 @@ impl Notes {
 	/// A closure stands for its captures.
 	pub(crate) fn enter_captures(&mut self, types: Vec<Type>) -> Site {
 		let previous = self.current.clone();
-		self.current.inputs.clear();
+		self.current.inputs = Arc::default();
 		self.capture(types);
 		previous
 	}
@@ -205,7 +238,8 @@ impl Notes {
 	pub(crate) fn capture(&mut self, types: Vec<Type>) {
 		let span = self.current.span();
 		let captures = types.into_iter().map(|ty| Source { span, ty });
-		self.current.inputs.splice(0..0, captures);
+		let inputs = self.current.inputs.iter().copied();
+		self.current.inputs = captures.chain(inputs).collect();
 	}
 
 	pub(crate) fn leave(&mut self, previous: Site) {
@@ -222,7 +256,7 @@ impl Notes {
 					..
 				}
 		) {
-			site.inputs.clear();
+			site.inputs = Arc::default();
 		}
 		self.statements.push(site);
 	}
@@ -231,12 +265,13 @@ impl Notes {
 		let span = self.asked_at.unwrap_or(item.span);
 		let source = |ty| Source { span, ty };
 		let site = self.statements.last_mut().unwrap();
-		site.put = Some(table);
-		site.inputs = vec![source(table), source(item.value_type)];
+		site.destruction_mut().put = Some(table);
+		site.inputs = [source(table), source(item.value_type)].into();
 	}
 
 	pub(crate) fn replacement(&mut self, ty: Type) {
-		self.statements.last_mut().unwrap().replaced = Some(ty);
+		let site = self.statements.last_mut().unwrap();
+		site.destruction_mut().replaced = Some(ty);
 	}
 
 	/// A name introduced to order operands lasts to the end of the source
@@ -307,7 +342,7 @@ impl Notes {
 				&& (types.ownership(self.ty(*local)) == Category::Unique
 					|| self.lent[local.index()])
 			{
-				self.statements[end].ends.push(*local);
+				self.statements[end].destruction_mut().ends.push(*local);
 			}
 		}
 	}

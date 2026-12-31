@@ -15,7 +15,7 @@ use fa_ir::{
 };
 use rustc_hash::FxHashMap as HashMap;
 
-use super::notes::{Notes, Site};
+use super::notes::{Destruction, Notes, Site};
 use crate::assembly::{Assembly, Piece};
 use crate::{binary, types, unary};
 
@@ -54,7 +54,7 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &mut [Option<Notes>], types
 		if destructors.iter().all(Option::is_none)
 			&& !notes.lent.contains(&true)
 			&& (notes.statements.iter())
-				.all(|site| site.omitted.is_empty() && site.started(types).is_none())
+				.all(|site| site.destruction().omitted.is_empty() && site.started(types).is_none())
 		{
 			continue;
 		}
@@ -213,7 +213,13 @@ impl Plans<'_> {
 			}
 			let site = sites.next().unwrap();
 			let before = out.len();
-			for (place, source, target) in &site.omitted {
+			let Destruction {
+				ends: ended,
+				replaced,
+				omitted,
+				..
+			} = site.destruction();
+			for (place, source, target) in omitted {
 				if let Some(destructor) = self.remainder(*source, Some(*target)) {
 					out.push(invoke(place.clone(), destructor));
 				}
@@ -225,7 +231,7 @@ impl Plans<'_> {
 				start.destructor = self.destructor(result);
 			}
 			if let Statement::Assign { place, .. } = &statement
-				&& let Some(ty) = site.replaced
+				&& let Some(ty) = *replaced
 				&& let Some(destructor) = self.destructor(ty)
 			{
 				// Finalize the previous contents without ending the lifetime
@@ -249,22 +255,19 @@ impl Plans<'_> {
 			}
 			kept.extend(declared.filter(|&local| ends.has(local)));
 			// The end of the block drops the last registration first.
-			let mut last = kept
-				.iter()
-				.rev()
-				.skip_while(|local| site.ends.contains(local));
+			let mut last = kept.iter().rev().skip_while(|local| ended.contains(local));
 			if ends.is_root
 				|| !statements.as_slice().is_empty()
-				|| last.any(|local| site.ends.contains(local))
+				|| last.any(|local| ended.contains(local))
 			{
-				for &local in site.ends.iter().filter(|&&local| ends.has(local)) {
+				for &local in ended.iter().filter(|&&local| ends.has(local)) {
 					out.push(Statement::Drop {
 						local,
 						destructor: ends.destructors[local.index()],
 						conditional: true,
 					});
 				}
-				kept.retain(|local| !site.ends.contains(local));
+				kept.retain(|local| !ended.contains(local));
 			}
 			let added = out.len() - after;
 			let beside = site.beside();
@@ -290,7 +293,11 @@ impl Plans<'_> {
 		if call.callee != Callee::Builtin(Builtin::TablePut) {
 			return;
 		}
-		let Some(table @ Type::Table(_)) = site.put.or_else(|| site.input(0).map(|s| s.ty)) else {
+		let Some(table @ Type::Table(_)) = site
+			.destruction()
+			.put
+			.or_else(|| site.input(0).map(|s| s.ty))
+		else {
 			return;
 		};
 		if self.types.ownership(table) != Category::Unique {

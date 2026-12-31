@@ -1,9 +1,27 @@
 declare ptr @fa_allocate(i64) nounwind
 declare ptr @fa_environment_create(i64, ptr) nounwind
 declare void @fa_environment_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_environment_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_environment_release(ptr %0)
+	ret void
+}
 declare void @fa_open_tasks() nounwind
 declare void @fa_print_integer(i64) nounwind
 declare void @fa_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_release(ptr %0)
+	ret void
+}
 declare ptr @fa_run_tasks() nounwind
 declare void @fa_task_await(ptr) nounwind
 declare void @fa_task_return(ptr) nounwind
@@ -71,7 +89,7 @@ define linkonce_odr hidden ptr @"closure 1 of (place of Int53)"(ptr %.environmen
 	br label %.free
 .free:
 	%.19 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.19)
+	call void @"short fa_release"(ptr %.19)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)
@@ -83,7 +101,7 @@ define linkonce_odr hidden void @"release Function<async (Int53): Void>"(ptr %.f
 	%.1 = load ptr, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.3 = load ptr, ptr %.2
-	call void @fa_environment_release(ptr %.3)
+	call void @"short fa_environment_release"(ptr %.3)
 	ret void
 }
 
@@ -140,7 +158,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	br label %.free
 .free:
 	%.22 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.22)
+	call void @"short fa_release"(ptr %.22)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)
@@ -200,7 +218,7 @@ define hidden ptr @"fa.change"(ptr %.result, ptr %.error, ptr %.argument0, i64 %
 	br label %.free
 .free:
 	%.13 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.13)
+	call void @"short fa_release"(ptr %.13)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)

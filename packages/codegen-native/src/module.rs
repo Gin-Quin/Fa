@@ -385,13 +385,10 @@ impl<'module, 'a> Writer<'module, 'a> {
 }
 
 fn call_text(function: &runtime::Function, arguments: &[Word]) -> String {
-	let result = match function.result {
-		Some(machine) => format!("{}{machine}", extension(machine)),
-		None => "void".into(),
-	};
 	let arguments = arguments.iter().map(|word| {
 		let machine = word.machine;
 		format!("{machine} {}{}", extension(machine), word.name)
 	});
-	format!("call {result} @{}({})", function.name, list(arguments))
+	let (result, symbol) = (function.result_text(), function.symbol());
+	format!("call {result} {symbol}({})", list(arguments))
 }

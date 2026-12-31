@@ -361,11 +361,7 @@ use { shared } = module
 let digitCount = 4294967296n
 
 function callText = (called: RuntimeFunction, inputs: Array<Word>): String => {
-	mutable text = "call "
-	text += if called.result is none { "void" } else {
-		"{extension(called.result)}{machineName(called.result)}"
-	}
-	text += " @{called.name}("
+	mutable text = "call {called.resultText()} {called.symbol()}("
 	for { machine, name }, index in inputs {
 		if index > 0 {
 			text += ", "

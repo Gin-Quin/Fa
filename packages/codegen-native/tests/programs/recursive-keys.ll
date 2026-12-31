@@ -7,6 +7,15 @@
 
 declare ptr @fa_allocate(i64) nounwind
 declare ptr @fa_allocate_items(i64, i64) nounwind
+define linkonce_odr hidden ptr @"short fa_allocate_items"(i64 %0, i64 %1) alwaysinline nounwind {
+	%skips = icmp eq i64 %0, 0
+	br i1 %skips, label %end, label %call
+end:
+	ret ptr null
+call:
+	%result = call ptr @fa_allocate_items(i64 %0, i64 %1)
+	ret ptr %result
+}
 declare i64 @fa_hash_key(ptr, ptr) nounwind
 declare i64 @fa_hash_pair(i64, i64) nounwind
 declare i64 @fa_hash_text(ptr) nounwind
@@ -16,12 +25,41 @@ declare void @fa_print_text(ptr) nounwind
 declare zeroext i1 @fa_recursive_equal(ptr, ptr, ptr) nounwind
 declare i64 @fa_recursive_hash(ptr, ptr) nounwind
 declare void @fa_recursive_release(ptr, ptr) nounwind
+define linkonce_odr hidden void @"short fa_recursive_release"(ptr %0, ptr %1) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_recursive_release(ptr %0, ptr %1)
+	ret void
+}
 declare void @fa_recursive_transfer(ptr, ptr, ptr) nounwind
 declare void @fa_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_release(ptr %0)
+	ret void
+}
 declare void @fa_table_copy(ptr, ptr, i64) nounwind
 declare i64 @fa_table_find(ptr, ptr, i64, ptr) nounwind
 declare ptr @fa_table_push(ptr, i64, i64) nounwind
 declare void @fa_table_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_table_release"(ptr %0) alwaysinline nounwind {
+	%place = getelementptr i8, ptr %0, i64 24
+	%index = load ptr, ptr %place
+	%skips = icmp eq ptr %index, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_table_release(ptr %0)
+	ret void
+}
 declare ptr @fa_text_copy(ptr) nounwind
 declare zeroext i1 @fa_text_equal(ptr, ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
@@ -254,7 +292,7 @@ define linkonce_odr hidden void @"release Map<Rec<0>, Rec<0>?>"(ptr %.first) #0 
 	store i64 %.12, ptr %".3"
 	br label %.4
 .6:
-	call void @fa_table_release(ptr %.first)
+	call void @"short fa_table_release"(ptr %.first)
 	ret void
 }
 
@@ -268,7 +306,7 @@ define linkonce_odr hidden void @"release { name: String, links: Map<Rec<0>, Rec
 
 define linkonce_odr hidden void @"release Rec<0>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
-	call void @fa_recursive_release(ptr %.1, ptr @"release { name: String, links: Map<Rec<0>, Rec<0>?> }")
+	call void @"short fa_recursive_release"(ptr %.1, ptr @"release { name: String, links: Map<Rec<0>, Rec<0>?> }")
 	ret void
 }
 
@@ -532,7 +570,7 @@ define linkonce_odr hidden void @"release Set<Rec<0>>"(ptr %.first) #0 {
 	store i64 %.12, ptr %".3"
 	br label %.4
 .6:
-	call void @fa_table_release(ptr %.first)
+	call void @"short fa_table_release"(ptr %.first)
 	ret void
 }
 
@@ -566,7 +604,7 @@ define hidden void @"fa.main"() #0 {
 	%".110" = alloca { ptr, i64, i64 }, align 8
 	%".120" = alloca i64, align 8
 	%"count" = alloca i64, align 8
-	%.2 = call ptr @fa_allocate_items(i64 0, i64 16)
+	%.2 = call ptr @"short fa_allocate_items"(i64 0, i64 16)
 	store ptr %.2, ptr %".1"
 	%.3 = getelementptr inbounds i8, ptr %".1", i64 8
 	store i64 0, ptr %.3
@@ -588,7 +626,7 @@ define hidden void @"fa.main"() #0 {
 	br label %.6
 .8:
 	%.15 = load ptr, ptr %".1"
-	call void @fa_release(ptr %.15)
+	call void @"short fa_release"(ptr %.15)
 	%.16 = call ptr @fa_allocate(i64 40)
 	store ptr %.16, ptr %"a"
 	store ptr @.0, ptr %.16
@@ -597,7 +635,7 @@ define hidden void @"fa.main"() #0 {
 	call void @"copy Rec<0> to Rec<0>"(ptr %"a", ptr %"to_none")
 	%.18 = getelementptr inbounds i8, ptr %"to_none", i64 8
 	store ptr null, ptr %.18
-	%.21 = call ptr @fa_allocate_items(i64 1, i64 16)
+	%.21 = call ptr @"short fa_allocate_items"(i64 1, i64 16)
 	store ptr %.21, ptr %".20"
 	%.22 = getelementptr inbounds i8, ptr %".20", i64 8
 	store i64 1, ptr %.22
@@ -622,7 +660,7 @@ define hidden void @"fa.main"() #0 {
 	br label %.27
 .29:
 	%.36 = load ptr, ptr %".20"
-	call void @fa_release(ptr %.36)
+	call void @"short fa_release"(ptr %.36)
 	call void @"release Map<Rec<0>, Rec<0>?>"(ptr %"links")
 	call void @llvm.memcpy.p0.p0.i64(ptr %"links", ptr %".19", i64 32, i1 false)
 	%.37 = call ptr @fa_allocate(i64 40)
@@ -633,7 +671,7 @@ define hidden void @"fa.main"() #0 {
 	call void @"copy Rec<0> to Rec<0>"(ptr %"b", ptr %"to_a")
 	%.39 = getelementptr inbounds i8, ptr %"to_a", i64 8
 	call void @"copy Rec<0> to Rec<0>?"(ptr %"a", ptr %.39)
-	%.42 = call ptr @fa_allocate_items(i64 2, i64 16)
+	%.42 = call ptr @"short fa_allocate_items"(i64 2, i64 16)
 	store ptr %.42, ptr %".41"
 	%.43 = getelementptr inbounds i8, ptr %".41", i64 8
 	store i64 2, ptr %.43
@@ -661,7 +699,7 @@ define hidden void @"fa.main"() #0 {
 	br label %.50
 .52:
 	%.59 = load ptr, ptr %".41"
-	call void @fa_release(ptr %.59)
+	call void @"short fa_release"(ptr %.59)
 	call void @"release Map<Rec<0>, Rec<0>?>"(ptr %"links")
 	call void @llvm.memcpy.p0.p0.i64(ptr %"links", ptr %".40", i64 32, i1 false)
 	%.60 = call ptr @fa_allocate(i64 40)
@@ -669,7 +707,7 @@ define hidden void @"fa.main"() #0 {
 	store ptr @.2, ptr %.60
 	%.61 = getelementptr inbounds i8, ptr %.60, i64 8
 	call void @"copy Map<Rec<0>, Rec<0>?> to Map<Rec<0>, Rec<0>?>"(ptr %"links", ptr %.61)
-	%.64 = call ptr @fa_allocate_items(i64 2, i64 16)
+	%.64 = call ptr @"short fa_allocate_items"(i64 2, i64 16)
 	store ptr %.64, ptr %".63"
 	%.65 = getelementptr inbounds i8, ptr %".63", i64 8
 	store i64 2, ptr %.65
@@ -697,7 +735,7 @@ define hidden void @"fa.main"() #0 {
 	br label %.72
 .74:
 	%.81 = load ptr, ptr %".63"
-	call void @fa_release(ptr %.81)
+	call void @"short fa_release"(ptr %.81)
 	call void @"release Map<Rec<0>, Rec<0>?>"(ptr %"links")
 	call void @llvm.memcpy.p0.p0.i64(ptr %"links", ptr %".62", i64 32, i1 false)
 	%.82 = call ptr @fa_allocate(i64 40)
@@ -711,7 +749,7 @@ define hidden void @"fa.main"() #0 {
 	%.86 = getelementptr inbounds i8, ptr %"to_none", i64 8
 	call void @"release Rec<0>?"(ptr %.86)
 	call void @llvm.memcpy.p0.p0.i64(ptr %.86, ptr %".85", i64 8, i1 false)
-	%.89 = call ptr @fa_allocate_items(i64 2, i64 16)
+	%.89 = call ptr @"short fa_allocate_items"(i64 2, i64 16)
 	store ptr %.89, ptr %".88"
 	%.90 = getelementptr inbounds i8, ptr %".88", i64 8
 	store i64 2, ptr %.90
@@ -739,7 +777,7 @@ define hidden void @"fa.main"() #0 {
 	br label %.97
 .99:
 	%.106 = load ptr, ptr %".88"
-	call void @fa_release(ptr %.106)
+	call void @"short fa_release"(ptr %.106)
 	call void @"release Map<Rec<0>, Rec<0>?>"(ptr %"links")
 	call void @llvm.memcpy.p0.p0.i64(ptr %"links", ptr %".87", i64 32, i1 false)
 	%.107 = call ptr @fa_allocate(i64 40)
@@ -749,7 +787,7 @@ define hidden void @"fa.main"() #0 {
 	call void @"copy Map<Rec<0>, Rec<0>?> to Map<Rec<0>, Rec<0>?>"(ptr %"links", ptr %.108)
 	%.109 = call zeroext i1 @"equal Rec<0> and Rec<0>"(ptr %"first", ptr %"third")
 	store i1 %.109, ptr %"changed"
-	%.111 = call ptr @fa_allocate_items(i64 3, i64 8)
+	%.111 = call ptr @"short fa_allocate_items"(i64 3, i64 8)
 	store ptr %.111, ptr %".110"
 	%.112 = getelementptr inbounds i8, ptr %".110", i64 8
 	store i64 3, ptr %.112
@@ -780,7 +818,7 @@ define hidden void @"fa.main"() #0 {
 	br label %.121
 .123:
 	%.130 = load ptr, ptr %".110"
-	call void @fa_release(ptr %.130)
+	call void @"short fa_release"(ptr %.130)
 	%.131 = getelementptr inbounds i8, ptr %"keys", i64 8
 	%.132 = load i64, ptr %.131
 	store i64 %.132, ptr %"count"

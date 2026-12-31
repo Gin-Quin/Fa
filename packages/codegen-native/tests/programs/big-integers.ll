@@ -8,14 +8,56 @@
 @.7 = private unnamed_addr constant [4 x i8] c"none"
 
 declare ptr @fa_allocate_items(i64, i64) nounwind
+define linkonce_odr hidden ptr @"short fa_allocate_items"(i64 %0, i64 %1) alwaysinline nounwind {
+	%skips = icmp eq i64 %0, 0
+	br i1 %skips, label %end, label %call
+end:
+	ret ptr null
+call:
+	%result = call ptr @fa_allocate_items(i64 %0, i64 %1)
+	ret ptr %result
+}
 declare ptr @fa_big_compute(i32, ptr, ptr) nounwind
 declare ptr @fa_big_copy(ptr) nounwind
+define linkonce_odr hidden ptr @"short fa_big_copy"(ptr %0) alwaysinline nounwind {
+	%word = ptrtoint ptr %0 to i64
+	%odd = trunc i64 %word to i1
+	%empty = icmp eq ptr %0, null
+	%skips = or i1 %odd, %empty
+	br i1 %skips, label %end, label %call
+end:
+	ret ptr %0
+call:
+	%result = call ptr @fa_big_copy(ptr %0)
+	ret ptr %result
+}
 declare i32 @fa_big_order(ptr, ptr) nounwind
 declare void @fa_big_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_big_release"(ptr %0) alwaysinline nounwind {
+	%word = ptrtoint ptr %0 to i64
+	%odd = trunc i64 %word to i1
+	%empty = icmp eq ptr %0, null
+	%skips = or i1 %odd, %empty
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_big_release(ptr %0)
+	ret void
+}
 declare void @fa_print_big(ptr) nounwind
 declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_release(ptr %0)
+	ret void
+}
 declare void @fa_write_line(i1 zeroext) nounwind
 
 define linkonce_odr hidden void @"print Array<BigInt>"(ptr %.first) #0 {
@@ -82,7 +124,7 @@ define linkonce_odr hidden void @"release BigInt?"(ptr %.first) #0 {
 	unreachable
 .5:
 	%.8 = load ptr, ptr %.first
-	call void @fa_big_release(ptr %.8)
+	call void @"short fa_big_release"(ptr %.8)
 	br label %.4
 .6:
 	br label %.4
@@ -104,13 +146,13 @@ define linkonce_odr hidden void @"release Array<BigInt>"(ptr %.first) #0 {
 	%.9 = load ptr, ptr %.first
 	%.10 = getelementptr inbounds ptr, ptr %.9, i64 %.7
 	%.11 = load ptr, ptr %.10
-	call void @fa_big_release(ptr %.11)
+	call void @"short fa_big_release"(ptr %.11)
 	%.12 = add i64 %.7, 1
 	store i64 %.12, ptr %".3"
 	br label %.4
 .6:
 	%.13 = load ptr, ptr %.first
-	call void @fa_release(ptr %.13)
+	call void @"short fa_release"(ptr %.13)
 	ret void
 }
 
@@ -126,7 +168,7 @@ define hidden void @"fa.compute"(ptr %.argument0, i64 %.argument1) #0 {
 	%.1 = load ptr, ptr %"value"
 	%.2 = call ptr @fa_big_compute(i32 1, ptr @.0, ptr %.1)
 	store ptr %.2, ptr %"difference"
-	%.3 = call ptr @fa_allocate_items(i64 2, i64 8)
+	%.3 = call ptr @"short fa_allocate_items"(i64 2, i64 8)
 	store ptr %.3, ptr %"items"
 	%.4 = getelementptr inbounds i8, ptr %"items", i64 8
 	store i64 2, ptr %.4
@@ -138,7 +180,7 @@ define hidden void @"fa.compute"(ptr %.argument0, i64 %.argument1) #0 {
 	%.8 = load ptr, ptr %"items"
 	%.9 = getelementptr inbounds ptr, ptr %.8, i64 1
 	%.10 = load ptr, ptr %"value"
-	%.11 = call ptr @fa_big_copy(ptr %.10)
+	%.11 = call ptr @"short fa_big_copy"(ptr %.10)
 	store ptr %.11, ptr %.9
 	%.12 = load ptr, ptr %"difference"
 	%.13 = load ptr, ptr %"value"
@@ -164,7 +206,7 @@ define hidden void @"fa.compute"(ptr %.argument0, i64 %.argument1) #0 {
 	call void @"release BigInt?"(ptr %"opposite")
 	call void @"release Array<BigInt>"(ptr %"items")
 	%.23 = load ptr, ptr %"difference"
-	call void @fa_big_release(ptr %.23)
+	call void @"short fa_big_release"(ptr %.23)
 	ret void
 }
 

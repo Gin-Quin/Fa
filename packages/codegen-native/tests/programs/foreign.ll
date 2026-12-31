@@ -17,6 +17,15 @@ declare ptr @"memcpy"(ptr, ptr, i64)
 declare void @"qsort"(ptr, i64, i64, ptr)
 declare i64 @"strlen"(ptr)
 declare ptr @fa_allocate_items(i64, i64) nounwind
+define linkonce_odr hidden ptr @"short fa_allocate_items"(i64 %0, i64 %1) alwaysinline nounwind {
+	%skips = icmp eq i64 %0, 0
+	br i1 %skips, label %end, label %call
+end:
+	ret ptr null
+call:
+	%result = call ptr @fa_allocate_items(i64 %0, i64 %1)
+	ret ptr %result
+}
 declare void @fa_flush() nounwind
 declare void @fa_print_float(double) nounwind
 declare void @fa_print_integer(i64) nounwind
@@ -25,6 +34,15 @@ declare void @fa_print_single(double) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_print_wide_integer(ptr) nounwind
 declare void @fa_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_release(ptr %0)
+	ret void
+}
 declare ptr @fa_text_to_c(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
@@ -32,7 +50,7 @@ define hidden i64 @"fa.length"(ptr %.argument0) #0 {
 	%.1 = call ptr @fa_text_to_c(ptr %.argument0)
 	call void @fa_flush()
 	%.2 = call i64 @"strlen"(ptr %.1)
-	call void @fa_release(ptr %.1)
+	call void @"short fa_release"(ptr %.1)
 	ret i64 %.2
 }
 
@@ -40,7 +58,7 @@ define hidden double @"fa.parse"(ptr %.argument0) #0 {
 	%.1 = call ptr @fa_text_to_c(ptr %.argument0)
 	call void @fa_flush()
 	%.2 = call double @"atof"(ptr %.1)
-	call void @fa_release(ptr %.1)
+	call void @"short fa_release"(ptr %.1)
 	ret double %.2
 }
 
@@ -48,7 +66,7 @@ define hidden void @"fa.find"(ptr %.result, ptr %.argument0) #0 {
 	%.1 = call ptr @fa_text_to_c(ptr %.argument0)
 	call void @fa_flush()
 	%.2 = call ptr @"getenv"(ptr %.1)
-	call void @fa_release(ptr %.1)
+	call void @"short fa_release"(ptr %.1)
 	store ptr %.2, ptr %.result
 	ret void
 }
@@ -172,7 +190,7 @@ define linkonce_odr hidden void @"print { x: Float32, tag: UInt8 }"(ptr %.first)
 
 define linkonce_odr hidden void @"release Array<Int32>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
-	call void @fa_release(ptr %.1)
+	call void @"short fa_release"(ptr %.1)
 	ret void
 }
 
@@ -206,7 +224,7 @@ define hidden void @"fa.main"() #0 {
 	%.10 = select i1 %.9, ptr @.4, ptr @.5
 	call void @fa_print_text(ptr %.10)
 	call void @fa_write_line(i1 zeroext false)
-	%.11 = call ptr @fa_allocate_items(i64 3, i64 4)
+	%.11 = call ptr @"short fa_allocate_items"(i64 3, i64 4)
 	store ptr %.11, ptr %"numbers"
 	%.12 = getelementptr inbounds i8, ptr %"numbers", i64 8
 	store i64 3, ptr %.12

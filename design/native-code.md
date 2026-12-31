@@ -361,6 +361,8 @@ Standard output goes through a buffer, emptied when it is full, before a write t
 
 `fa-native-runtime` is Rust without its standard library, over a few functions of the C library. It is built once with the compiler, as an archive that `fa-codegen-native` contains. The linker keeps the functions that a program calls.
 
+A program calls some functions all the time, and most often for nothing: a release of an empty slot, a copy of a small `BigInt`. The [generator](../packages/codegen-native/src/runtime.rs) writes a short function before each of them. It has the test that spares the call, and an optimized build copies it to its own calls. A new item at the end of an array with room for it goes the same way.
+
 It is the only crate that uses `unsafe`: it receives addresses from generated code. Each exported function turns them into slices or values at its first lines and calls safe code. The algorithms it shares with the interpreter, such as the shortest digits of a float and the order of the turns, live in `fa-operations` (`packages/operations`), so the two engines cannot disagree.
 
 In tests a second build of the runtime counts the live blocks and overwrites what it frees. It gives a new address to each block that changes size. A program that ends normally with a live block fails its test.
@@ -404,6 +406,7 @@ Decided by the lead on 2026-12-25, when the owner opened level 4 and confirmed L
 - **The runtime in Rust, not in C.** It shares its algorithms with the interpreter. Without the standard library, a program that adds two integers takes 10 KB. The conversion of floats to text adds 45 KB to a program that prints one.
 - **The digits of `num-bigint` in blocks of the program.** The block of a Rust `BigInt` cannot be a constant of the program. Each operation reads its operands from their blocks and writes a new one. The library adds 65 KB to a program that uses a `BigInt` and nothing to the others.
 - **Small big integers without a block.** Decided on 2026-12-31. The compiler written in Fa keeps the ranges of its integers in `BigInt`s, and copied 10 million of them to check 49 lines. In their words, they spare 14 % of the instructions of this check.
+- **A short function before some calls, not the runtime in LLVM bitcode.** Decided on 2026-12-31. The linker can copy any small function of a runtime in bitcode, which spares 10 % of the instructions of the same check. But each unit optimizes what it copies, so the link of the compiler takes 40 % more processor time, and `fa` would hold a third archive of 11 MB. The short functions spare about 6 %, and the link takes the same time.
 - **Zero as the empty value.** The alternative is one liveness flag per local and per movable field. LLVM removes the writes of zeros it can prove useless.
 - **A status that is an address.** A Boolean says that a call failed but not whose failure crosses it. Unwinding through the C library would need tables for every function and a second path for cleanups.
 - **One width for float operations.** Each one computes in `double` and rounds once for a `Float32` destination, as the IR [defines it](intermediate-representation.md#25-values). LLVM takes the 32-bit instructions that give the same bits. A power goes through the runtime, because LLVM would replace a square by a product whose last bit can differ.

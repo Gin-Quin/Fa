@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P2
 milestone: alpha
 area: Compiler
@@ -34,3 +34,12 @@ let validIndex = index is in 0..items.length
 - Exercise the parser, checker and formatter. Run [membership](../../conformance/level-1/ranges/membership.fa), [single evaluation](../../conformance/level-1/is/the-subject-is-evaluated-once.fa), integer union and contract cases on the interpreter, JavaScript and native engines. Check the website snippets.
 
 This change stands on its own. The syntax of integer types is a [separate task](Replace%20integer%20min%20and%20max%20with%20where%20self%20refinements.md).
+
+## Result
+
+`296b280af`
+
+- [One function of the syntax tree](../../packages/parser/src/typed_syntax_tree.rs) says whether a pattern has a range. The checker and the formatter both use it.
+- `E-CMP-5` replaces `W-RNG-1` and [shows the corrected test](../../packages/checker/tests/cases/ranges/without-in.fa). The test is then checked as if `in` was there, so one missing word gives one error.
+- `in` before [alternatives without a range](../../packages/checker/tests/cases/ranges/without-in.fa) is `E-CMP-6`. The message says to remove it.
+- The programs of `conformance/level-1/ranges/` compare a range [in place and stored](../../conformance/level-1/ranges/in-place-or-stored.fa) up to the last integer, and print [the order of evaluation](../../conformance/level-1/ranges/evaluation.fa). A [compile-time condition](../../conformance/level-7/compile-time/ranges.fa) narrows its constant too.

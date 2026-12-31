@@ -1,0 +1,322 @@
+use { IntegerRange } = deps.ir.ranges
+use { Field, TypeId, TypeKind, Types, noneType, stringType } = deps.ir.types
+use { at } = deps.foundation
+use { Machine, name as machineName } = folder.llvm
+use { numberOf, powerOfTwo } = folder.numbers
+
+type Structure = { size: Integer, alignment: Integer, isManaged: Boolean }
+
+-- How a value of each type is stored: `design/native-code.md`, section 3.
+export namespace = {
+	type Layout = {
+		size: Integer
+		alignment: Integer
+
+		-- What one register holds. An aggregate has none and stays in memory.
+		scalar: Machine?
+
+		-- Whether a value can own a block, so that a copy and a release have work to do.
+		isManaged: Boolean
+	}
+
+	-- The part of a record that holds a field.
+	type Part = {
+		name: String
+		valueType: TypeId
+		offset: Integer
+
+		function isPrivate = (self): Boolean => self.name.startsWith("#")
+	}
+
+	-- Where the place of a selection stands: see `references.fa`.
+	let selectedMachine = Machine.i64
+
+	-- The offset of the view in a selection.
+	let viewOffset = 8
+
+	-- The layout of each type, by its position.
+	type LayoutTable = {
+		layouts: Array<Layout> = []
+
+		function layout = (self, id: TypeId): Layout => at(self.layouts, id)
+
+		-- Adds the layouts of the last types. The parts of a type stand before it.
+		function complete = (self, types: Types) mutates self.layouts => {
+			while self.layouts.length < types.kinds.length {
+				use kind = types.kind(deps.foundation.small(self.layouts.length))
+				self.layouts.push(layoutOf(types, self, kind))
+			}
+		}
+
+		-- The offset of a field from the start of its record.
+		function fieldOffset = (self, fields: Array<Field>, index: Integer): Integer => {
+			mutable end = 0
+			for field, position in fields {
+				let layout = self.layout(field.valueType)
+				let start = roundUp(end, layout.alignment)
+				if position == index {
+					return start
+				}
+				end = start + layout.size
+			}
+			end
+		}
+
+		-- The fields of a record with their places.
+		function parts = (self, fields: Array<Field>): Array<Part> => {
+			mutable parts: Array<Part> = []
+			mutable end = 0
+			for { name, valueType } in fields {
+				let layout = self.layout(valueType)
+				let offset = roundUp(end, layout.alignment)
+				parts.push({ name, valueType, offset })
+				end = offset + layout.size
+			}
+			parts
+		}
+	}
+
+	function scalar = (machine: Machine): Layout => {
+		let size = when machine is {
+			Machine.i1 | Machine.i8 => 1
+			Machine.i16 => 2
+			Machine.i32 | Machine.float => 4
+			Machine.i64 | Machine.double => 8
+			Machine.i128 => 16
+			Machine.i256 => 32
+			Machine.i512 => 64
+			Machine.pointer | Machine.row | Machine.present | Machine.presentRow => 8
+		}
+		Layout {
+			size
+			alignment = if size < 16 { size } else { 16 }
+			scalar = machine
+			isManaged = false
+		}
+	}
+
+	-- The LLVM type of a value in memory.
+	function stored = (types: Types, table: LayoutTable, id: TypeId): String => {
+		let layout = table.layout(id)
+		if layout.scalar is not none {
+			return machineName(layout.scalar)
+		}
+		use kind = types.kind(id)
+		when kind is {
+			-- The header of a collection: items, length, capacity. A table adds its index.
+			TypeKind.Array | TypeKind.Bytes => "{{ ptr, i64, i64 }}"
+			TypeKind.Set | TypeKind.Map => "{{ ptr, i64, i64, ptr }}"
+			-- The code of a function and its environment.
+			TypeKind.Function => "{{ ptr, ptr }}"
+			TypeKind.Selection as { item } =>
+				"{{ i64, {stored(types, table, types.unfold(item))} }}"
+			TypeKind.Record as { fields } => {
+				if fields.every((field) => table.layout(field.valueType).size == 0) {
+					"{{ i8 }}"
+				} else {
+					structure(types, table, fields)
+				}
+			}
+			TypeKind.Tagged => structure(types, table, types.fields(id))
+			TypeKind.Union as { alternatives } => {
+				let present = nullable(types, alternatives)
+				if present is not none {
+					return stored(types, table, present)
+				}
+				-- The payload is an array of integers that have its alignment, so that LLVM leaves
+				-- the same room before and after it. Each access gives the type of the alternative.
+				let alignment = layout.alignment
+				assert alignment > 0
+				let count = layout.size // alignment - 1
+				let tag = machineName(tagMachine(alternatives.length))
+				"{{ {tag}, [{count} x i{alignment * 8}] }}"
+			}
+			TypeKind.None | TypeKind.Void | TypeKind.Never => "{{  }}"
+			else => "ptr"
+		}
+	}
+
+	-- Whether a reference to a value of this type can designate a part of a string or of an array.
+	function hasViews = (types: Types, id: TypeId): Boolean => {
+		use kind = types.kind(types.unfold(id))
+		kind is TypeKind.String or kind is TypeKind.Array or kind is TypeKind.Bytes
+	}
+
+	-- The alternative of an optional type that starts with an address, which is never null: a null
+	-- one is `none`, and the union has no tag.
+	function nullable = (types: Types, alternatives: Array<TypeId>): TypeId? => {
+		if alternatives.length != 2 or alternatives[1] != noneType {
+			return none
+		}
+		let present = alternatives[0]
+		use kind = types.kind(present)
+		when kind is {
+			TypeKind.String | TypeKind.BigInt | TypeKind.Pointer | TypeKind.Function | TypeKind.Recursive | TypeKind.Task | TypeKind.Observer | TypeKind.Cell =>
+				present
+			else => none
+		}
+	}
+
+	-- The type of the tag of a union: the position of the alternative that the value holds.
+	function tagMachine = (alternatives: Integer): Machine =>
+		if alternatives <= 256 { Machine.i8 } else { Machine.i16 }
+
+	-- The offset of the payload of a union. The tag stands before it.
+	function payloadOffset = (types: Types, table: LayoutTable, union: TypeId): Integer =>
+		if nullable(types, types.alternatives(union)) is none {
+			table.layout(union).alignment
+		} else { 0 }
+
+	-- The integers that a type stores: its values, those of its members or its sets of bits.
+	function integers = (types: Types, id: TypeId): IntegerRange? => integersOf(types.kind(id))
+
+	-- Whether a value of this type is stored as a float.
+	function isFloat = (table: LayoutTable, id: TypeId): Boolean => {
+		let scalar = table.layout(id).scalar
+		scalar == Machine.float or scalar == Machine.double
+	}
+}
+
+use { Layout, LayoutTable, hasViews, nullable, scalar, stored, tagMachine } = layout
+
+function roundUp = (size: Integer, alignment: Integer): Integer => {
+	assert alignment > 0
+	(size + alignment - 1) // alignment * alignment
+}
+
+function structure = (types: Types, table: LayoutTable, fields: Array<Field>): String => {
+	mutable text = "{{ "
+	for field, index in fields {
+		if index > 0 {
+			text += ", "
+		}
+		text += stored(types, table, field.valueType)
+	}
+	text + " }}"
+}
+
+-- An aggregate that holds an address first.
+function header = (size: Integer): Layout => Layout {
+	size
+	alignment = 8
+	scalar = none
+	isManaged = true
+}
+
+function managed = (): Layout => Layout {
+	size = 8
+	alignment = 8
+	scalar = Machine.pointer
+	isManaged = true
+}
+
+function layoutOf = (types: Types, table: LayoutTable, kind: TypeKind): Layout => {
+	let range = integersOf(kind)
+	if range is not none {
+		return scalar(numberOf(range).machine())
+	}
+	when kind is {
+		TypeKind.Float32 => scalar(Machine.float)
+		TypeKind.Float64 | TypeKind.Percentage => scalar(Machine.double)
+		TypeKind.Boolean => scalar(Machine.i1)
+		TypeKind.Pointer => scalar(Machine.pointer)
+		TypeKind.String | TypeKind.BigInt | TypeKind.Task | TypeKind.Observer | TypeKind.Cell =>
+			managed()
+		-- It stays in memory, since most of what happens to it depends on its contents.
+		TypeKind.Recursive => header(8)
+		-- It stays in memory too: who reads it can give it a node, in the place of its owner.
+		TypeKind.Source => header(8)
+		TypeKind.Array | TypeKind.Bytes => header(24)
+		TypeKind.Set | TypeKind.Map => header(32)
+		TypeKind.Function => header(16)
+		TypeKind.Selection as { item } => selection(types, table, item)
+		-- A record without data takes a byte, so that two of them never share an address.
+		TypeKind.Record as { fields } => {
+			let layout = record(table, fields)
+			if layout.size > 0 { layout } else {
+				Layout {
+					size = 1
+					alignment = layout.alignment
+					scalar = none
+					isManaged = layout.isManaged
+				}
+			}
+		}
+		TypeKind.Tagged as { data } =>
+			record(table, if data is none { [] } else { [{ name = "value", valueType = data }] })
+		TypeKind.Union as { alternatives } => union(types, table, alternatives)
+		-- `none` and the results that are not values. The integers are above.
+		else => record(table, [])
+	}
+}
+
+function integersOf = (kind: TypeKind): IntegerRange? => when kind is {
+	TypeKind.Integer as range => range
+	TypeKind.Enumeration as { members } => {
+		mutable largest = 0n
+		for member in members {
+			if member.value > largest {
+				largest = member.value
+			}
+		}
+		IntegerRange { minimum = 0n, maximum = largest }
+	}
+	TypeKind.Fields as { paths } => IntegerRange {
+		minimum = 0n
+		maximum = powerOfTwo(paths.length) - 1n
+	}
+	else => none
+}
+
+function record = (table: LayoutTable, fields: Array<Field>): Layout => {
+	mutable size = 0
+	mutable alignment = 1
+	mutable isManaged = false
+	for field in fields {
+		let layout = table.layout(field.valueType)
+		size = roundUp(size, layout.alignment) + layout.size
+		if layout.alignment > alignment {
+			alignment = layout.alignment
+		}
+		isManaged = isManaged or layout.isManaged
+	}
+	Layout { size = roundUp(size, alignment), alignment, scalar = none, isManaged }
+}
+
+-- Where the selected place stands, then the value of a view, which has no place.
+function selection = (types: Types, table: LayoutTable, item: TypeId): Layout => {
+	if not hasViews(types, item) {
+		return scalar(layout.selectedMachine)
+	}
+	let view = table.layout(types.unfold(item))
+	Layout {
+		size = layout.viewOffset + view.size
+		alignment = view.alignment
+		scalar = none
+		-- The items of a view belong to their array.
+		isManaged = item == stringType
+	}
+}
+
+-- The payload has the alignment of the union, and room for each alternative.
+function union = (types: Types, table: LayoutTable, alternatives: Array<TypeId>): Layout => {
+	let present = nullable(types, alternatives)
+	if present is not none {
+		let { size, alignment, isManaged } = table.layout(present)
+		return Layout { size, alignment, scalar = none, isManaged }
+	}
+	mutable size = 0
+	mutable alignment = scalar(tagMachine(alternatives.length)).alignment
+	mutable isManaged = false
+	for alternative in alternatives {
+		let part = table.layout(alternative)
+		if part.size > size {
+			size = part.size
+		}
+		if part.alignment > alignment {
+			alignment = part.alignment
+		}
+		isManaged = isManaged or part.isManaged
+	}
+	Layout { size = alignment + roundUp(size, alignment), alignment, scalar = none, isManaged }
+}

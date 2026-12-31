@@ -1,0 +1,122 @@
+use { IntegerRange } = deps.ir.ranges
+use { Machine, integerMachine } = folder.llvm
+
+type Width = {
+	bits: Integer
+
+	-- The number of integers of a register, and of those that are not negative when it is signed.
+	count: BigInt
+	half: BigInt
+}
+
+let widths: Array<Width> = [
+	width(8, 7)
+	width(16, 15)
+	width(32, 31)
+	width(64, 63)
+	width(128, 127)
+	width(256, 255)
+]
+
+function width = (
+	bits: Integer where self >= 0
+	magnitude: Integer where self >= 0
+): Width => Width { bits, count = numbers.powerOfTwo(bits), half = numbers.powerOfTwo(magnitude) }
+
+-- The integers of the widest register that holds a sum. The generator computes the limits of an
+-- operation among them, and a wider result has the last one as its limit.
+let last = numbers.powerOfTwo(255) - 1n
+let first = -numbers.powerOfTwo(255)
+
+function limited = (value: BigInt): BigInt =>
+	if value > last { last } else if value < first { first } else { value }
+
+-- The integers of machine registers, and the ranges of the operations on them.
+export namespace = {
+	-- The machine integer that holds a range.
+	type Number = {
+		bits: Integer
+		isSigned: Boolean
+
+		function machine = (self): Machine => integerMachine(self.bits)
+
+		-- The integers of a machine type of up to 128 bits, or of the signed one of 256.
+		function range = (self): IntegerRange => {
+			let bits = self.bits
+			assert bits > 0
+			if self.isSigned {
+				let half = powerOfTwo(bits - 1)
+				{ minimum = -half, maximum = half - 1n, wide = true }
+			} else {
+				{ minimum = 0n, maximum = powerOfTwo(bits) - 1n, wide = true }
+			}
+		}
+
+		-- Whether every value of the machine type is in a range.
+		function isFilledBy = (self, range: IntegerRange): Boolean => range.includes(self.range())
+
+		-- As in the name of a function: `i64`, `u8`.
+		function text = (self): String =>
+			if self.isSigned { "i{self.bits}" } else { "u{self.bits}" }
+	}
+
+	function powerOfTwo = (exponent: Integer where self >= 0): BigInt => 2n ** BigInt(exponent)
+
+	-- What the runtime receives by address. It holds every operand.
+	let wide = Number { bits = 256, isSigned = true }
+
+	-- The narrowest register for a range.
+	function numberOf = (range: IntegerRange): Number => {
+		let isSigned = range.minimum < 0n
+		for { bits, count, half } in widths {
+			let isEnough = if isSigned {
+				range.maximum < half and range.minimum >= -half
+			} else {
+				range.maximum < count
+			}
+			if isEnough {
+				return { bits, isSigned }
+			}
+		}
+		{ bits = 256, isSigned }
+	}
+
+	function single = (value: BigInt): IntegerRange => IntegerRange {
+		minimum = value
+		maximum = value
+		wide = true
+	}
+
+	-- The smallest range that includes others.
+	function hull = (ranges: Array<IntegerRange>): IntegerRange => {
+		assert ranges.length > 0
+		mutable { minimum, maximum } = ranges[0]
+		for range in ranges {
+			if range.minimum < minimum {
+				minimum = range.minimum
+			}
+			if range.maximum > maximum {
+				maximum = range.maximum
+			}
+		}
+		{ minimum, maximum, wide = true }
+	}
+
+	-- A signed register for every integer of these ranges.
+	function room = (ranges: Array<IntegerRange>): Number => {
+		let all = hull([...ranges, single(-1n)])
+		if all.maximum == last { { bits = 512, isSigned = true } } else { numberOf(all) }
+	}
+
+	-- The integers between two results of an operation.
+	function limitedRange = (minimum: BigInt, maximum: BigInt): IntegerRange => IntegerRange {
+		minimum = limited(minimum)
+		maximum = limited(maximum)
+		wide = true
+	}
+
+	-- Every integer that the generator knows.
+	let everything: IntegerRange = { minimum = first, maximum = last, wide = true }
+}
+
+use { hull, numberOf, single } = numbers

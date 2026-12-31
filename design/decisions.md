@@ -32,6 +32,17 @@ Use `<…>` for generic declarations and applications, leaving parentheses for c
 
 A [generic function type](../documentation/types/generics.md) can describe a parameter of a function declaration. A caller can supply a named generic function, an inferred lambda or another such parameter. This bounds the set of instantiations that native code must provide. Storing a function as an ordinary value requires a concrete signature.
 
+### A condition limits an integer type
+
+Owner, 2026-12-30. Details by the lead, 2026-12-31. This replaces `Integer<min = 1, max = 12>`.
+
+Write `Integer where self is in 1..=12`. The same condition then serves in the type, in a guard and in a proof, and it can leave holes, as in `Integer where self != 0`.
+
+- **The condition is a set of integers, not code.** It accepts only comparisons of `self` with constants, so the compiler always knows the set, compares two types by their values and adds nothing at run time. A call or a value of the running program would need a hidden check at each assignment.
+- **A plain `where` after a result stays a precondition.** `function f = (n: Integer): Integer where n >= 0 => n` keeps its meaning. A limited result, optional or member of a union goes in parentheses.
+- **There is one spelling.** The former bounds are an error that shows the new type. `Integer<1..=12>` was not added.
+- **An explicit conversion needs one range.** `Month(value)` can fail with `ArithmeticError` and gives the interval in its message. Test a type with holes with `is`.
+
 ### Required methods constrain type parameters
 
 Fable, 2026-12-10.

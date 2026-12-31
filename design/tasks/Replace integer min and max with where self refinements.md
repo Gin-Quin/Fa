@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P2
 milestone: alpha
 area: Compiler
@@ -43,4 +43,15 @@ Both old bounds are inclusive. Preserve them even at the target's limits. Use th
 - Accept 1 and 12 as `Month`, reject 0 and 13 on assignment and return `none` for both in `asMonth`. Test an unknown input before and after a guard, a nonzero divisor and [generic matrix indices](../../documentation/types/generics.md). Compare behavior on the interpreter, JavaScript and native engines. Confirm proven assignments add no check in the IR.
 - Retire the built-in integer `min` and `max` arguments with actionable migration diagnostics. Leave user-defined generic parameters with those names alone. Migrate type displays, standard library declarations, documentation, examples, active fixtures and snapshots. Check the formatter, conformance suite and website snippets.
 
-The initial scope is [ranged integers](../../documentation/values/numbers.md#minimum-and-maximum-values). Refinements over mutable collections would also need rules for preserving their conditions across mutations.
+The initial scope is [ranged integers](../../documentation/values/numbers.md#limiting-the-values-of-an-integer). Refinements over mutable collections would also need rules for preserving their conditions across mutations.
+
+## Result
+
+`e939315eb`
+
+- [The checker reads the condition as a set of integers](../../packages/checker/src/refinements.rs). One run of integers is a ranged integer, and several are a union of ranges. The [IR](../../packages/lowering/tests/programs/refinements.ir) and the engines did not change, and a proven assignment adds no check.
+- [A guard proves the same condition as the type](../../packages/checker/tests/cases/refinements/proofs.fa): a comparison, a range, `is Month`, or several tests that each exclude a part of the values, like `n != 3 and n != 4`.
+- A condition goes in parentheses [inside another type](../../packages/checker/tests/cases/refinements/places.fa): `(Integer where self >= 0)?`. The error for `Array<Integer where self > 0>` shows the parentheses to add.
+- [The former bounds](../../packages/checker/tests/cases/refinements/old-bounds.fa) are `E-NUM-13`, and the message contains the new type. The formatter doesn't rewrite them.
+- An explicit conversion to a type with holes, like `NonZero(value)`, is refused as `FN064`: test the value with `is NonZero`.
+- The programs of [`conformance/level-1/refinements/`](../../conformance/level-1/refinements/months.fa) and the [matrix indices](../../conformance/level-2/generics/limited-integers.fa) give the same output on the interpreter, JavaScript and native code.

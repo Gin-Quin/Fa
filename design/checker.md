@@ -231,7 +231,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-NUM-10` | The arithmetic result is always outside the destination range. | Documented |
 | `E-NUM-11` | Arithmetic or a comparison between an integer and a float after literals adapt. | Documented |
 | `E-NUM-12` | A divisor that is always zero or an exponent that is always negative. | Documented |
-| `E-NUM-13` | An invalid ranged type. | Documented |
+| `E-NUM-13` | An invalid condition of an integer type, or the former bounds `<min = …, max = …>`. | Documented |
 | `E-NUM-14` | A name or call whose interval can exceed the expected range. | Documented |
 | `E-NUM-15` | Arithmetic without an expected type on two integer types of which neither contains the other. | Documented |
 | `E-NUM-16` | A possible enumeration member or flag set falls outside the requested integer type. The message proposes a wider type. | Documented |
@@ -399,7 +399,7 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | Construct | Rule |
 | --- | --- |
 | `Int8`, `Int16`, `Int32`, `Int64`, `Int128`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt128` | As the type of a value, a parameter or a result. |
-| `Integer<min = a, max = b>`, and the same on a sized type | `min` and `max` are optional integer constants. The range is inside the range of the type it refines, and its minimum is not above its maximum. |
+| `Integer where condition`, and the same on a sized type | The condition compares `self` with integer constants inside the range of the type. At least one integer meets it. |
 | A value where an integer type is expected | Accepted when its interval (section 2.3) is inside the range of the type. A literal is accepted when its value is. |
 | Arithmetic where an integer type is expected | Its exact result is checked against that type: an interval inside the range has no check, one entirely outside is an error, any other is checked at run time. |
 | Arithmetic without an expected type | The result has the base type of its operands: the one whose range contains the others. The operands are the values of the whole expression, so `a + b + c` takes the base type of `a`, `b` and `c`. A literal operand adapts to the other operands and contributes its exact value; an expression made of literals only gives an `Integer`. |
@@ -407,7 +407,14 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | Comparisons | Between any two integers, on their exact values. |
 | An `if` used as a value without an expected type | A literal branch adapts to the other branches. Overlapping ranges require one to contain the other ([section 5.20](#520-unions)). |
 
-**[Integer constants](../packages/checker/src/constants.rs).** Type bounds and inline array capacities accept integer literals, the integer properties `minValue`, `maxValue` and `Integer.jsMaxSafeInteger`, parentheses, unary minus and the operators `+`, `-`, `*`, `//`, `%%` and `**`. The checker reads only these forms. A local, call, branch or block remains a runtime expression even if its interval has just one value. A zero divisor, negative exponent or overflowing intermediate invalidates the constant.
+**[Conditions](../packages/checker/src/refinements.rs).** The checker reads the condition as a [set of integers](../packages/checker/src/integer_set.rs) when it reads the type. A comparison, a chain, a range, alternatives, `and`, `or` and `not` each give a set. One run of integers is a `Type::Integer`. Several runs are the union of disjoint ranges of the same base type that [section 5.20](#520-unions) already handles, so `Integer where self != 0` needs nothing in the IR or in the engines. Two conditions with the same integers are the same type, and no condition is left at run time.
+
+- **[Proof of a value](../packages/checker/src/integer_unions.rs).** The interval of a value can cross a gap between two ranges. The checker then supposes the value in this gap: the store is accepted when that contradicts the type of the value, its interval or the answer of an earlier test. So `if n < 0 or n > 9` proves `Integer where self is not in 0..=9`, with no rule of its own. Several tests can each exclude a part of the gap, like `n != 3 and n != 4`: the answers known are read again as long as one of them narrows the value.
+- **Arithmetic.** A result that goes to several ranges is checked against the range that holds them all, then compared with each one like any other value.
+- **Names.** Messages, stops and `@typeToString` write the shortest condition: `self >= 0`, `self != 0`, `self is not in 3..=5 | 8`. A type inside another one is in parentheses, so that a printed type can be written back.
+- **Former bounds.** `Integer<min = 1, max = 12>` gives `E-NUM-13`, whose message contains the new type.
+
+**[Integer constants](../packages/checker/src/constants.rs).** Limits of conditions and inline array capacities accept integer literals, the integer properties `minValue`, `maxValue` and `Integer.jsMaxSafeInteger`, parentheses, unary minus and the operators `+`, `-`, `*`, `//`, `%%` and `**`. The checker reads only these forms. A local, call, branch or block remains a runtime expression even if its interval has just one value. A zero divisor, negative exponent or overflowing intermediate invalidates the constant.
 
 The calculation uses the same [arithmetic](../packages/checker/src/intervals.rs) and intermediate widths as a value expression. The final result must fit the declared base or the capacity limit. This gives [`JsInteger`](../conformance/level-1/integers/constant-bounds.fa) identical bounds on both targets while `Integer.minValue` and `Integer.maxValue` follow the target.
 
@@ -423,17 +430,17 @@ The [interval model](../packages/checker/src/big_integers.rs) tracks each litera
 
 **Wide integers.** Integer constants, bounds, offsets and differences use a signed 256-bit value from `ethnum`. A product or power too large for it saturates only during analysis, beyond every possible destination. An `Int64` wins over `Integer` on both targets. Intermediate calculations use `Int64` with that explicit type, `Int128` with `UInt64` or `Int128`, and `UInt128` with `UInt128`. An explicit wide destination supplies context to nested arithmetic. A wide value entering `Integer` must fit its target range by the usual proofs, including when read from an array. An entire `Array<Int64>` and an `Array<Integer>` remain distinct even on native targets.
 
-**The checked program.** `Type::Integer` holds the range of the type and the name that a stop prints, written as the documentation writes the type: `Int8`, `Integer<min = 0, max = 200>`. Two integer types are the same type when they have the same base and the same range. The type of an arithmetic expression is the type its result is checked against. The lowering gives each local the range of its type and each check the name of the type of its expression.
+**The checked program.** `Type::Integer` holds the range of the type and the name that a stop prints, written as the documentation writes the type: `Int8`, `Integer where self is in 0..=200`. Two integer types are the same type when they have the same base and the same range. The type of an arithmetic expression is the type its result is checked against. The lowering gives each local the range of its type and each check the name of the type of its expression.
 
 **Decided for this slice.** Decided by Fable on 2026-12-20.
 
 - **An ordinary intermediate result is checked against the `Integer` of the target.** The documentation says that an intermediate result only has to fit in an `Int64`. On JavaScript a number is exact up to 2^53 − 1 only, so the product of two `Int32` is checked against that bound and stops with the name `Integer`.
-- **An invalid literal range gives `E-NUM-13`.** This includes a minimum above the maximum and a bound outside the refined type. An empty range computed from a generic parameter becomes [`Never`](../conformance/level-2/generics/empty-ranges.fa).
+- **An invalid condition gives `E-NUM-13`.** This includes a condition that no integer meets, an empty range among several and a constant outside the type. An empty set computed from a generic parameter becomes [`Never`](../conformance/level-2/generics/empty-ranges.fa).
 - **A guard proves a range.** The [facts of the true branch](#52-facts-in-branches) justify a store such as `if a >= 0 and a <= 255 { let positive: UInt8 = a }`.
 - **A value that goes to no place of its own uses the exact result.** The documentation says it of a comparison. A printed value, a part of a template and a dropped value are the same case: `console.log(a + b)` with two `Int8` writes 200 and does not stop, because no `Int8` receives the sum. Only a value that gets a name, a parameter or a result has a type to fit.
 - **The base type comes from every value of the expression.** `a + b + c` with an `Int8`, a `UInt8` and an `Int16` is an `Int16`: the intermediate results are exact, so only the type of the whole expression is chosen. Folding from the left would refuse it at `a + b`.
 - **Only a literal branch adapts in an `if`**, as the documentation says: `if ready { 1 + 1 } else { level }` with `level: Int8` gives `Integer` since [section 5.20](#520-unions).
-- **A bound equal to the bound of the type refined is not part of the type.** `Int16<min = -32768>` is `Int16`, and a stop prints it so.
+- **A condition that every value meets is not part of the type.** `Int16 where self >= -32768` is `Int16`, and a stop prints it so.
 - **A bound outside ±(2^53 − 1) on `Integer` is `E-NUM-19`** on JavaScript, and accepted for native code.
 - **The message for an uncertain store** suggests a narrowing test. An explicit conversion such as `Int8(c)` checks the value and can fail with `ArithmeticError`.
 
@@ -527,7 +534,7 @@ The design is [section 6](#6-facts-and-contracts): 6.1, 6.3, 6.5, 6.6 and 6.9, f
 | The join of two ways | Keep shared values and join their stated bounds. A place whose value or offset differs gets a new value with the interval covering both ways. |
 | A loop | Each place rewritten on a way back gets a fresh value at the start. Drop each interval end or candidate bound that weakens on a way back. |
 
-With `mutable i = 0` and `while i < n { i += 1 }` on `n: Integer<min = 0>`, the way back keeps `i − n <= 0`, which the entrance knew from `i == 0` and `n >= 0`. After the loop the checker knows `i == n`.
+With `mutable i = 0` and `while i < n { i += 1 }` on `n: Integer where self >= 0`, the way back keeps `i − n <= 0`, which the entrance knew from `i == 0` and `n >= 0`. After the loop the checker knows `i == n`.
 
 **The checked program.** Its shape stays the same. Only the checks on arithmetic and the conditions decided change.
 
@@ -553,7 +560,7 @@ The design is [section 6.7](#67-contracts). The documentation is [before a call]
 | A clause the facts decide | `W-BOOL-1` advises removing a redundant clause or tells that no call can satisfy it. A parameter read only by a clause counts as used. |
 | A call, recursive calls included | After checking the arguments, replace each parameter in each condition by the value read for its argument. The clause holds if its false outcome is never reached. Otherwise `E-CONTRACT-1` quotes the clause at the call and distinguishes a false clause from a missing proof. |
 
-With `length: Integer<min = 0>`, the test `i < length - 1` proves `where i + 1 < length`. The subtraction in the test fits. The clause gives the body `i − length <= −2`, so its addition `i + 1` fits too.
+With `length: Integer where self >= 0`, the test `i < length - 1` proves `where i + 1 < length`. The subtraction in the test fits. The clause gives the body `i − length <= −2`, so its addition `i + 1` fits too.
 
 **The checked program.** A clause leaves no expression or statement. The [lowering example](../packages/lowering/tests/programs/where.ir) shows the addition without a stop.
 
@@ -576,7 +583,7 @@ The design is [section 6.7](#67-contracts), the mirror of [section 5.6](#56-wher
 | A `return` without value, the end of a body without value | When the function has no result value, each guarantee is proved there, when that point is reached. |
 | A call | After the `where` clauses are proved, the value of the call is a new value of the caller, known by its result type, when the function has guarantees and returns an integer, a Boolean or an optional. Each guarantee is learned with the sides of the arguments and that value. A value named by the call keeps what was learned. |
 
-With `maximum` of the documentation, `let count: Integer<min = 0> = maximum(0, input)` needs no check: the call learns `result >= 0`.
+With `maximum` of the documentation, `let count: Integer where self >= 0 = maximum(0, input)` needs no check: the call learns `result >= 0`.
 
 **The checked program.** Its shape stays the same. A guarantee leaves no expression or statement. The [lowering example](../packages/lowering/tests/programs/ensures.ir) shows the addition after the call without a stop.
 
@@ -604,7 +611,7 @@ The design is [section 6.7](#67-contracts). The documentation is [predicates](..
 | A call in a clause | Substitute the same way. An offset is exact, but the argument must still fit its parameter type: `E-NUM-14` advises to state its range in an earlier `where`. A parameter can pass through unchanged. An optional can go only to an optional parameter, even after a test proves it present. |
 | A cycle | Each predicate that calls itself directly or through another predicate gets `E-CONTRACT-5` at its name. |
 
-With `length: Integer<min = 0>`, the body `i >= 0 and i < length - 1` of `hasNext` proves the subtraction exact. On the true branch of `hasNext(length, i)`, the caller can add one to `i` and prove `isPosition(length, i + 1)`. Writing `i + 1 < length` in the predicate would require the addition to fit before the comparison.
+With `length: Integer where self >= 0`, the body `i >= 0 and i < length - 1` of `hasNext` proves the subtraction exact. On the true branch of `hasNext(length, i)`, the caller can add one to `i` and prove `isPosition(length, i + 1)`. Writing `i + 1 < length` in the predicate would require the addition to fit before the comparison.
 
 **The checked program.** The [lowering example](../packages/lowering/tests/programs/predicate.ir) shows the functions in file order, one call of the predicate in the test and an addition without a stop. The clause leaves no call.
 
@@ -866,7 +873,7 @@ The documentation is [optionals](../documentation/values/optionals.md) down to "
 | `T?`, `Optional<T>`, `T \| None`, `None \| T` | The union of `None` and `T` ([section 5.20](#520-unions)). `T??` and `Optional<T?>` are `T?`, `None?` is `None`. |
 | `none` | A literal of type `None`. |
 | A `T` or `none` where a `T?` is expected | A declaration with a type, an assignment, an argument, a `return`, a result, a branch, a `break`: the value is checked against `T` as if `T` were expected, so `let ratio: Float? = 1` holds `1.0`, `let small: Int8? = 200` is `E-NUM-6` and a proved integer fits a ranged optional. |
-| A `U?` where a `T?` is expected | When every `U` is a `T` by types alone: `Integer<min = 0, max = 9>?` goes into `Integer?`, not the reverse. |
+| A `U?` where a `T?` is expected | When every `U` is a `T` by types alone: `(Integer where self is in 0..=9)?` goes into `Integer?`, not the reverse. |
 | Two ways of an `if`, a `do` or a `loop` value | When one gives `none` or an optional, the optional of what the other values give together: `if found { 5 } else { none }` is an `Integer?`, two `none` give `None`. With an expected type, that type. |
 | `==`, `!=` | An optional beside its inner type or beside another optional whose inner type compares, `none` beside an optional or `None`. An integer literal adapts beside an optional float. |
 | `value is none`, `value is not none` | `value == none` and `value != none`, the same node, built by the test of the `none` pattern ([section 5.17](#517-when)). |
@@ -1049,7 +1056,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 
 **Decided while building it.**
 
-- **A pattern that covers the whole type decides the test too**, by the same coverage that warns `W-WHEN-2` in a `when`: `flag is true | false` and `byte is in 0..` on a `UInt8` are always true (`W-CMP-1`), as `n is Integer` is in the documentation. The decision by the type wins over the facts: `score is in 0..60` warns `W-CMP-1` on an `Integer<min = 0, max = 9>`, `W-BOOL-1` on an `Integer` that the facts know between 0 and 9.
+- **A pattern that covers the whole type decides the test too**, by the same coverage that warns `W-WHEN-2` in a `when`: `flag is true | false` and `byte is in 0..` on a `UInt8` are always true (`W-CMP-1`), as `n is Integer` is in the documentation. The decision by the type wins over the facts: `score is in 0..60` warns `W-CMP-1` on an `Integer where self is in 0..=9`, `W-BOOL-1` on an `Integer` that the facts know between 0 and 9.
 - **An alternative excluded among others is an error under `is not` too**: it is code that never matches, as `E-WHEN-3` is in a `when`. Only a pattern excluded as a whole decides the test.
 - **`not` writes `not (a == b)` as `a != b`** and the reverse, for written code too. An ordering keeps its `not`: with a float NaN, `a < b` and `a >= b` are both false.
 - **A decided test on a local is the constant `true`** with no interval: reading a local has no effect, so `do { local; true }` was not needed.
@@ -1145,7 +1152,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 **Structural typing (9c3b). Decided by Fable on 2026-12-20.**
 
 - **An object supplies every expected field by name**, including optional fields and fields with defaults. The rule applies at every depth. Order, extra fields, defaults and `readonly` do not affect acceptance.
-- **A field is known by its type alone.** A score in `Integer<min = 0, max = 10>` fits `Integer` and a `T` fits `T?`. Neither works in reverse.
+- **A field is known by its type alone.** A score in `Integer where self is in 0..=10` fits `Integer` and a `T` fits `T?`. Neither works in reverse.
 - **A tuple accepts only a tuple of the same length.** Each item follows the field rule. Even an empty object refuses a tuple.
 - **Every expected type uses the rule.** This includes declarations, local and field assignments, arguments, results, literal fields and each way of an `if` or `do`. A store keeps only the destination fields in their declared order. An argument passes as it is.
 - **A literal gives exactly the expected fields** after defaults and implicit `none`. Only an existing value can supply extra fields.
@@ -1357,7 +1364,7 @@ The documentation covers [enumerations](../documentation/types/enumerations.md),
 - **The facts see an integer.** `Interval::of_type` takes the smallest interval containing the selected members. A member literal is an `ExpressionKind::Integer` with its exact interval. A join keeps exclusions common to both paths by visiting declared values inside the interval. This keeps `green` excluded after testing `red` or `blue` even with widely separated pinned values.
 - **Equality compares values of the same enumeration**, optional or present. A union tracks the position of the alternative and its integer payload separately. A failed comparison rules out a member once the value is known to hold that enumeration. Arithmetic and ordering require an explicit integer conversion.
 - **A pattern always names the type.** `Color.red` in a `when` or after `is` takes the literal path, including in an alternative. The comparison must be possible by type. An integer or a member of another enumeration gives `E-WHEN-3` or the decided test of [section 5.17](#517-when). Coverage starts with the `IntegerSet` of selected member values, so gaps between pinned values need no branch. A subset pattern tests its common members with the subject. Exhaustiveness also accounts for members excluded on entry. The first uncovered integer names the missing member, as in “`Color.blue` is not handled”.
-- **An integer conversion must fit.** `Integer(status)`, `UInt8(status)` and `Integer<max = 200>(status)` use the conversion call of `Float(value)`. If the interval alone is too wide, the checker asks which member values the facts still allow. For `Enum { archived = 70000, pending = 0, active = 200 }`, an early return on `archived` leaves only 0 and 200. The conversion keeps the value's origin.
+- **An integer conversion must fit.** `Integer(status)`, `UInt8(status)` and `(Integer where self <= 200)(status)` use the conversion call of `Float(value)`. If the interval alone is too wide, the checker asks which member values the facts still allow. For `Enum { archived = 70000, pending = 0, active = 200 }`, an early return on `archived` leaves only 0 and 200. The conversion keeps the value's origin.
 - **Printing gives the member name.** Both consoles and templates accept a member alone, optional, in an object or in a tuple. An absent value prints `none`.
 - **Ordinary type rules apply.** The same `accepts`, join, narrowing and `??` rules serve enumerations, including inside records and tuples. A different enumeration where a `Color` is expected gives `E-TYPE-1`.
 - **The [lowering](lowering.md#3-expressions)** gives the IR the member list and the integer constants. Conversion to an integer is a store.
@@ -1566,7 +1573,7 @@ The documentation is [numbers](../documentation/values/numbers.md#constants) and
 5. **A constant is the literal it stands for.** The checked program holds `ExpressionKind::Float` or `ExpressionKind::Integer`, so `Int8.maxValue + 1` is the certain overflow `E-NUM-10`, `let big: Integer = Int32.maxValue + 1` is accepted, and a finite float constant adapts beside a `Float32` as a literal does. An infinity or NaN keeps its type: `single < Float.infinity` is `E-NUM-11` (write `Float32.infinity`).
 6. **Diagnostics.** An unknown built-in member gives `E-OBJ-5`. Calling a constant or property gives `FN064`. Missing or extra arguments give `FN024` or `FN025`. A method used without parentheses needs a function value.
 
-**Decided while building it.** The receiver of a method is checked before its arguments, and an object, an enumeration or a tagged receiver is refused after it is checked. A `Float32` constant printed by the console or a template goes into a local of its type in the [lowering](lowering.md#3-expressions), since its type chooses its printed form. A constant in the bound of a written type (`Integer<min = -Integer.jsMaxSafeInteger>`) stays refused with the generic types.
+**Decided while building it.** The receiver of a method is checked before its arguments, and an object, an enumeration or a tagged receiver is refused after it is checked. A `Float32` constant printed by the console or a template goes into a local of its type in the [lowering](lowering.md#3-expressions), since its type chooses its printed form.
 
 **Extrema.** The checker [selects the result interval](../packages/checker/src/math.rs) by applying the same minimum or maximum to the two lower bounds and to the two upper bounds. A clamp selects the larger of the receiver and lower bound, then the smaller of that result and the upper bound. A potentially negative integer magnitude uses the ordinary negation verdict, including the minimum signed integer.
 
@@ -1678,7 +1685,7 @@ The body being checked holds the facts at the point reached. Checking a statemen
 
 The start of a loop joins the facts that enter it with those of the end of its body and of each `continue`. A place that a way back **rewrites** (it names another value, or another constant, than at the start) names at the start a new value, the same for every round. That value starts with what the entrance knows: its interval, and for each **candidate** pair, the tightest bound that the entrance gives between the place and another place. A pair is a candidate when a chain of stated bounds links its two places at the entrance or on a way back. A bound that is weaker on the way back is **dropped**: only the type and the chains of the bounds kept bound it, and it never returns for that loop. This repeats until nothing changes: no place newly rewritten, no new candidate, no bound dropped. The code after the loop joins the facts of every `break` and of the other exits in [section 5.3](#53-facts-in-loops).
 
-A place that no way back rewrites keeps its value, and so everything known of it: a loop needs no rule for what it does not write. With `mutable i = 0` and `while i < n { i += 1 }` on `n: Integer<min = 0>`, `i` is rewritten, the way back links it to `n`, and the entrance gives `i − n <= 0` from its intervals: the way back keeps it, and the loop ends with `i == n`.
+A place that no way back rewrites keeps its value, and so everything known of it: a loop needs no rule for what it does not write. With `mutable i = 0` and `while i < n { i += 1 }` on `n: Integer where self >= 0`, `i` is rewritten, the way back links it to `n`, and the entrance gives `i − n <= 0` from its intervals: the way back keeps it, and the loop ends with `i == n`.
 
 The checker rehearses an outermost loop in passes. Each pass starts with a copy of the body at the entrance and walks the loop once, inner loops included. Each loop starts without the bounds it has dropped so far. The checker joins the end of the body with the `continue` paths before comparing with the start. A bound weakens in that join exactly when it weakens on some way back.
 

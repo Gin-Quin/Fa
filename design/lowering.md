@@ -33,7 +33,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | `Int8`, `Int16`, `Int32`, `UInt8`, `UInt16`, `UInt32` | The range of the same name |
 | `Int64`, `UInt64`, `Int128`, `UInt128` | The wide range of the same name, or `WideInteger<a, b>` for a refinement |
 | `BigInt` | `BigInt` on both targets. A literal keeps its `n` suffix. |
-| `Integer<min = a, max = b>`, `Int8<…>`, … | `Integer<a, b>`; a bound not written is the bound of the type refined, so `Integer<min = 0>` is `Integer<0, 9007199254740991>` for JavaScript |
+| `Integer where self is in a..=b`, `Int8 where …`, … | `Integer<a, b>`; an end that the condition leaves open is the end of the base type, so `Integer where self >= 0` is `Integer<0, 9007199254740991>` for JavaScript. Several ranges, like `Integer where self != 0`, are the one range that holds them. |
 | `Boolean`, `String`, no result, `Never` | `Boolean`, `String`, `Void`, `Never` |
 | `String \| Integer` and other unions | `fa_ir::Type::union` orders the alternatives by kind. For example, `Int53 \| String` on JavaScript. |
 | `"north"`, `"north" \| "south"`, `"auto" \| Integer` | `String`, `String`, `Int53 \| String`: a literal type is `String`, and the literals of a union are its one `String` alternative. |
@@ -55,7 +55,7 @@ The checked top-level statements precede a source entry call. The operation `arg
 
 An ordinary local enters the IR when its declaration is lowered. A declaration that the checker removed because it can never run gives none.
 
-The type of a declared local can differ from the range of its value: `let wide: Int16 = a`, with `a: Int8`, copies `a` into an `Int16`, and `let small: Integer<min = 0, max = 10> = five` copies an `Integer` that the checker knows to be 5. The IR accepts both: a narrower type holds the [proof of the checker](intermediate-representation.md#23-types), which the interpreter verifies. The type of an arithmetic expression is the type the checker checked its result against, so its temporary or the local that receives it has that range, and an intermediate result keeps its checked integer representation.
+The type of a declared local can differ from the range of its value: `let wide: Int16 = a`, with `a: Int8`, copies `a` into an `Int16`, and `let small: Integer where self is in 0..=10 = five` copies an `Integer` that the checker knows to be 5. The IR accepts both: a narrower type holds the [proof of the checker](intermediate-representation.md#23-types), which the interpreter verifies. The type of an arithmetic expression is the type the checker checked its result against, so its temporary or the local that receives it has that range, and an intermediate result keeps its checked integer representation.
 
 ## 3. Expressions
 
@@ -124,7 +124,7 @@ The errors of a function, and those that leave the top level, are the error type
 
 **[`catch`](checker.md#525-errors). Decided by Fable on 2026-12-20.** The two blocks use the same lowering as the branches of an `if`. For [a value](../packages/lowering/tests/programs/catch_value.ir), each completing block assigns the result local. For [a statement](../packages/lowering/tests/programs/catch_statement.ir), neither needs a destination. The error local enters the IR after the first block and before the handler, with the type the checker gave it. A [partial handler](../packages/lowering/tests/programs/catch_partial.ir) tests the tag and throws the remaining error from the handler. A `do` on the left writes its statements in place as usual.
 
-With overflow checks enabled, an arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Name" at line:column`. The name is the type of the expression as the documentation writes it (`Integer`, `Int8`, `Integer<min = 0, max = 200>`). The place is the first character of the expression, both numbers counted from 1.
+With overflow checks enabled, an arithmetic operation that the checker marks as possibly overflowing ends with `or stop "Name" at line:column`. The name is the type of the expression as the documentation writes it (`Integer`, `Int8`, `Integer where self is in 0..=200`). The place is the first character of the expression, both numbers counted from 1.
 
 An [uncertain divisor, exponent or integer conversion](../packages/lowering/tests/programs/guarded_arithmetic.ir) arrives as an ordinary conditional with a throwing branch. The operation reads the successful result only. Both operand order and handler scope follow the usual expression walk.
 

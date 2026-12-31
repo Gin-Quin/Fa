@@ -1,0 +1,433 @@
+-- Facts about field paths of locals. The checker names each observed path once.
+-- Reads and writes still use the original place in the checked program.
+use {
+	ExpressionId
+	ExpressionKind
+	Field
+	LocalId
+	ObjectPart
+	PathStep
+	ValueType
+	fieldNamed
+} = root.checked.core
+use { Checker } = root.check.core
+use expressions = root.expressions
+use { Facts, Side } = root.facts
+use { Interval } = root.intervals
+use iteration = root.iteration
+use { overlaps, place, unclear } = root.iteration
+use { Body } = root.scopes
+use { KnownField, Value } = root.values
+use strings = root.strings
+use { SourceSpan } = deps.parser.source
+use { at } = deps.foundation
+use {
+	FieldChange
+	Observation
+	fieldNames
+	fieldType
+	observationPath
+	observe
+	storeFields
+} = fieldFacts
+
+export namespace = {
+	type FieldChange = Union {
+		-- The right side can be missing after a diagnostic. In that case the
+		-- next pass of a loop cannot rely on anything about the old value.
+		Store = { value: Value? }
+		-- A write through a narrowed place. The union there keeps its alternative.
+		Payload
+		Contents
+	}
+
+	type Observation = {
+		root: LocalId
+		fields: Array<String>
+		declared: ValueType
+		slot: LocalId
+		initial: Side
+
+		-- The right operand of a short circuit may be the first read of this path.
+		-- A path skipped on the other branch has its full range there.
+		function include = (self, read: Facts, skipped: Facts) mutates skipped => {
+			let side = read.read(self.slot)
+			if side is not none and side.origin == self.initial.origin {
+				skipped.includeField(self.slot, self.initial, self.declared is ValueType.Union)
+			}
+		}
+	}
+
+	type ObservedPath = { root: LocalId, fields: Array<String> }
+
+	-- The value or length of a narrowed alternative has its own identity.
+	-- A mutation can change it without changing the selected alternative.
+	function payloadFacts = (
+		body: Body
+		slot: LocalId
+		alternative: ValueType
+		span: SourceSpan
+	): Side? mutates body => {
+		use known = body.observations.find((known) => known.slot == slot)
+		let path = if known is none {
+			ObservedPath { root = slot, fields = [] }
+		} else {
+			ObservedPath { root = known.root, fields = copy known.fields }
+		}
+		let value = observe(body, path.root, path.fields, alternative, span) ?? return none
+		body.facts.read(value)
+	}
+
+	-- Allocate the fact slot lazily. Neither a declaration nor a copy is
+	-- emitted for it. A join can forget a slot observed on only one arm.
+	function observe = (
+		body: Body
+		root: LocalId
+		fields: Array<String>
+		declared: ValueType
+		span: SourceSpan
+	): LocalId? mutates body => {
+		let range = Interval.tracked(declared) ?? return none
+		mutable existing: Integer? = none
+		for known, position in body.observations {
+			if known.root == root and known.declared == declared and known.fields == fields {
+				existing = position
+				break
+			}
+		}
+		let slot = if existing is none {
+			body.temporary(span, declared)
+		} else {
+			at(body.observations, existing).slot
+		}
+		if body.facts.read(slot) is none {
+			let initial = body.facts.newValue(range)
+			body.facts.declare(slot, range, initial, declared is ValueType.Union)
+			if existing is none {
+				body.observations.push({ root, fields = copy fields, declared, slot, initial })
+			} else {
+				at(body.observations, existing).initial = initial
+			}
+		}
+		slot
+	}
+
+	-- The facts of the fields of a place that keep their value in a conversion to `target`.
+	function knownFields = (
+		checker: Checker
+		body: Body
+		value: Value
+		target: ValueType
+	): Array<KnownField> => {
+		mutable found: Array<KnownField> = []
+		let place = place(checker.state.code, value.expression) ?? return found
+		let names = fieldNames(checker, place.path) ?? return found
+		let path = observationPath(checker, body, place.root, names)
+		for known in body.observations {
+			if known.root != path.root
+				or known.declared is ValueType.Union
+				or not startsWith(known.fields, path.fields) {
+				continue
+			}
+			let fields = known.fields.filter((_name, position) => position >= path.fields.length)
+			let valueType = typeOfFields(checker, target, fields)
+			let side = body.facts.read(known.slot)
+			if valueType is not none and side is not none {
+				found.push({ fields, valueType, side })
+			}
+		}
+		found
+	}
+
+	-- All names of the same stable field path use the owner's fact slot.
+	-- A dynamic index can distinguish two aliases, so keep its own slot.
+	function observationPath = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		fields: Array<String>
+	): ObservedPath => {
+		let { root, paths } = iteration.expandPaths(body, checker.state.types, local, [])
+		if paths.length != 1 {
+			-- A choice of fields is stable under its own name only.
+			return ObservedPath { root = local, fields = copy fields }
+		}
+		mutable prefix = fieldNames(checker, at(paths, 0))
+		if prefix is none {
+			return ObservedPath { root = local, fields = copy fields }
+		}
+		for field in fields {
+			prefix.push(field)
+		}
+		ObservedPath { root, fields = prefix }
+	}
+
+	-- Initial fields of a mutable record must take part in joins and writes.
+	function storeFields = (
+		checker: Checker
+		body: Body
+		root: LocalId
+		names: Array<String>
+		value: ExpressionId
+	) mutates body, names => {
+		use expression = checker.state.code.expression(value)
+		use object = expression.kind
+		let owner = expression.valueType
+		if owner is not ValueType.Object or object is not ExpressionKind.Object {
+			return
+		}
+		if object.parts.some((part) => part is ObjectPart.Spread) {
+			return
+		}
+		for part in object.parts {
+			if part is ObjectPart.Value {
+				use field = at(checker.state.types.fields(owner.id), part.field)
+				names.push(field.name)
+				storeFields(checker, body, root, names, part.value)
+				let range = literalRange(checker, part.value)
+				if field.valueType is not ValueType.Union and range is not none {
+					let span = checker.state.code.expression(part.value).span
+					let slot = observe(body, root, names, field.valueType, span)
+					if slot is not none {
+						body.facts.assign(slot, Side.within(range))
+					}
+				}
+				names.pop()
+			}
+		}
+	}
+
+	-- Use names across alternative records whose fields have different positions.
+	-- A tagged member's data projection has no source field of its own.
+	function fieldNames = (checker: Checker, path: Array<PathStep>): Array<String>? => {
+		mutable names: Array<String> = []
+		for step in path {
+			when step is {
+				PathStep.Field as { object, field } => {
+					if object is ValueType.Object {
+						names.push(at(checker.state.types.fields(object.id), field).name)
+					} else if object is not ValueType.Tagged or field != 0 {
+						return none
+					}
+				}
+				PathStep.Shared as { name } => names.push(name)
+				else => return none
+			}
+		}
+		names
+	}
+
+	-- The declared type of a place, whatever the tests before it.
+	function placeType = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		path: Array<PathStep>
+	): ValueType? => {
+		if path.length == 0 {
+			return body.local(local).valueType
+		}
+		when at(path, path.length - 1) is {
+			PathStep.Index as { collection } => checker.state.types.collectionItem(collection)
+			PathStep.View as { sequence } => sequence
+			else => fieldType(checker, path)
+		}
+	}
+
+	-- A narrowed read does not change the type of the destination of a store.
+	function fieldType = (checker: Checker, path: Array<PathStep>): ValueType? => {
+		if path.length == 0 {
+			return none
+		}
+		use step = at(path, path.length - 1)
+		if step is PathStep.Field and step.object is ValueType.Object {
+			return at(checker.state.types.fields(step.object.id), step.field).valueType
+		}
+		if step is PathStep.Shared and root.objectUnions.hasOneType(checker.state.types, step) {
+			let first = at(step.choices, 0)
+			return at(checker.state.types.fields(first.object), first.field).valueType
+		}
+		none
+	}
+
+	-- Reads the facts of a field into its value.
+	function observedField = (
+		checker: Checker
+		body: Body
+		field: Value
+	) mutates checker.state, body, field => {
+		if field.discriminant is not none {
+			return
+		}
+		let place = place(checker.state.code, field.expression) ?? return
+		let names = fieldNames(checker, place.path) ?? return
+		let path = observationPath(checker, body, place.root, names)
+		let slot = observe(body, path.root, path.fields, field.valueType(), field.span())
+		if slot is not none {
+			expressions.readFacts(checker, body, slot, field)
+		}
+	}
+
+	-- A direct collection uses its own fact slot. A field or a narrowed
+	-- alternative uses the same slot that received its length at the read.
+	function lengthSlot = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		path: Array<PathStep>
+		collection: ValueType
+		span: SourceSpan
+	): LocalId? mutates body => {
+		let names = fieldNames(checker, path) ?? return none
+		let observed = observationPath(checker, body, local, names)
+		if observed.fields.length == 0 and body.local(observed.root).valueType == collection {
+			return observed.root
+		}
+		observe(body, observed.root, observed.fields, collection, span)
+	}
+
+	-- A replacement invalidates descendants. A method only changes the
+	-- collection's contents, so an optional still holds the same alternative.
+	function changeFields = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		path: Array<PathStep>
+		change: FieldChange
+		span: SourceSpan
+	) mutates body => {
+		let { root, paths } = iteration.expandPaths(body, checker.state.types, local, path)
+		-- After `reuse` on a branch the write can affect any one of
+		-- the possible destinations. None is known to hold the new value.
+		let isCertain = paths.length == 1
+		for changed in paths {
+			let isNamed = fieldNames(checker, changed) is not none
+			let changedPlace = ChangedPlace {
+				owner = root
+				changed = copy changed
+				root = if isNamed { root } else { local }
+				path = if isNamed { copy changed } else { copy path }
+			}
+			changePath(checker, body, changedPlace, change, isCertain, span)
+		}
+	}
+
+	function literalRange = (checker: Checker, value: ExpressionId): Interval? => {
+		use expression = checker.state.code.expression(value)
+		when expression.kind is {
+			ExpressionKind.Integer as { value } => Interval.exact(value)
+			ExpressionKind.Boolean as { value } => Interval.exact(if value { 1 } else { 0 })
+			ExpressionKind.String as { value } => strings.units(value)
+			ExpressionKind.Array as { items } => {
+				if expression.valueType is ValueType.Array {
+					Interval.exact(BigInt(items.length))
+				} else {
+					none
+				}
+			}
+			else => none
+		}
+	}
+}
+
+function startsWith = (fields: Array<String>, prefix: Array<String>): Boolean =>
+	fields.length >= prefix.length
+		and prefix.every((name, position) => at(fields, position) == name)
+
+function typeOfFields = (checker: Checker, owner: ValueType, names: Array<String>): ValueType? => {
+	mutable valueType = owner
+	for name in names {
+		if valueType is not ValueType.Object {
+			return none
+		}
+		use fields = checker.state.types.fields(valueType.id)
+		valueType = at(fields, fieldNamed(fields, name) ?? return none).valueType
+	}
+	valueType
+}
+
+-- A place that a write changes: from its owner, and as the facts name it.
+type ChangedPlace = {
+	owner: LocalId
+	changed: Array<PathStep>
+	root: LocalId
+	path: Array<PathStep>
+}
+
+function changePath = (
+	checker: Checker
+	body: Body
+	place: ChangedPlace
+	change: FieldChange
+	isCertain: Boolean
+	span: SourceSpan
+) mutates body => {
+	mutable names = fieldNames(checker, place.path)
+	mutable stored: LocalId? = none
+	if change is FieldChange.Store
+		and isCertain
+		and change.value is not none
+		and names is not none {
+		let declared = fieldType(checker, place.path)
+		if declared is not none {
+			stored = observe(body, place.root, names, declared, span)
+			if stored is not none {
+				let side = change.value.saved(checker, body.facts, declared)
+				body.facts.assign(stored, side)
+			}
+		}
+	}
+	for field in body.observations {
+		if field.slot != stored and isAffected(checker, body, place, names, field, change) {
+			let isContents = field.declared is ValueType.Array | ValueType.String | ValueType.Table
+			let range = Interval.tracked(field.declared)
+			if (change is not FieldChange.Contents or isContents) and range is not none {
+				body.facts.assign(field.slot, Side.within(range))
+			}
+		}
+	}
+	if change is FieldChange.Store
+		and isCertain
+		and change.value is not none
+		and names is not none {
+		storeFields(checker, body, place.root, names, change.value.expression)
+	}
+}
+
+function isAffected = (
+	checker: Checker
+	body: Body
+	place: ChangedPlace
+	names: Array<String>?
+	field: Observation
+	change: FieldChange
+): Boolean => {
+	let keeps = change is FieldChange.Payload and field.declared is ValueType.Union
+	let isBelow = (prefix: Array<String>) =>
+		startsWith(field.fields, prefix) and not (keeps and field.fields.length == prefix.length)
+	if field.root == place.root {
+		return names is not none and isBelow(names)
+	}
+	-- An indexed write can replace a loop item or a possible
+	-- target of a reference selected in a branch.
+	let { root, paths } = iteration.expandPaths(body, checker.state.types, field.root, [])
+	if root != place.owner {
+		return false
+	}
+	paths.some((item) => {
+		if not overlaps(place.changed, item) {
+			return false
+		}
+		if unclear(place.changed, item) is not none {
+			return true
+		}
+		mutable tail: Array<PathStep> = []
+		for step, position in place.changed {
+			if position >= item.length {
+				tail.push(copy step)
+			}
+		}
+		let prefix = fieldNames(checker, tail)
+		tail.some((step) => step is PathStep.Within) or prefix is not none and isBelow(prefix)
+	})
+}

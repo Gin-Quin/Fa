@@ -1,0 +1,135 @@
+-- Facts about the parts of an immutable literal. An alias shares the table
+-- entry of its source, so repeating it in a literal never expands its parts.
+use { Code, ExpressionId, ExpressionKind, LocalId, ObjectPart, ValueType } = root.checked.core
+use { Interval } = root.intervals
+use strings = root.strings
+use { at, small } = deps.foundation
+
+type Part = Union {
+	Integer = { value: BigInt }
+	Boolean = { value: Boolean }
+	Text = { length: Interval }
+	Fields = { positions: Array<PartId?> }
+	Items = { positions: Array<PartId?> }
+}
+
+type PartId = UInt32
+
+export namespace = {
+	type LiteralParts = {
+		locals: Map<LocalId, PartId> = []
+		parts: Array<Part> = []
+
+		function remember = (
+			self
+			code: Code
+			local: LocalId
+			value: ExpressionId
+		) mutates self => {
+			if code.expression(value).valueType is ValueType.Object | ValueType.Array {
+				let part = self.record(code, value)
+				if part is not none {
+					self.locals[local] = part
+				}
+			}
+		}
+
+		function record = (self, code: Code, value: ExpressionId): PartId? mutates self.parts => {
+			when code.expression(value).kind is {
+				ExpressionKind.Copy as { operand } => return self.record(code, operand)
+				ExpressionKind.StoreItems as { operand } => return self.record(code, operand)
+				ExpressionKind.Integer as { value } => self.parts.push(Part.Integer { value })
+				ExpressionKind.Boolean as { value } => self.parts.push(Part.Boolean { value })
+				ExpressionKind.String as { value } =>
+					self.parts.push(Part.Text { length = strings.units(value) })
+				ExpressionKind.Array as { items } => {
+					let positions = items.map((item) => self.record(code, item))
+					self.parts.push(Part.Items { positions })
+				}
+				ExpressionKind.Object as { parts } => {
+					mutable positions: Array<PartId?> = parts.map((_part) => none)
+					for part in parts {
+						if part is not ObjectPart.Value or part.field >= positions.length {
+							return none
+						}
+						assert part.field >= 0
+						positions[part.field] = self.record(code, part.value)
+					}
+					self.parts.push(Part.Fields { positions })
+				}
+				else => return self.projection(code, value)
+			}
+			small(self.parts.length - 1)
+		}
+
+		function projection = (
+			self
+			code: Code
+			value: ExpressionId
+		): PartId? => when code.expression(value).kind is {
+			ExpressionKind.Copy as { operand } => self.projection(code, operand)
+			ExpressionKind.StoreItems as { operand } => self.projection(code, operand)
+			ExpressionKind.Local as { local } => self.locals.get(local)
+			ExpressionKind.Field as { object, field } =>
+				self.fieldOf(self.projection(code, object) ?? return none, field)
+			ExpressionKind.Index as { array, index } => {
+				use position = code.expression(index.operand).kind
+				use items = at(self.parts, self.projection(code, array) ?? return none)
+				if position is not ExpressionKind.Integer or items is not Part.Items {
+					return none
+				}
+				if not (0 <= position.value < BigInt(items.positions.length)) {
+					return none
+				}
+				items.positions.get(Integer(position.value) catch _ => return none) ?? none
+			}
+			else => none
+		}
+
+		function fieldOf = (self, part: PartId, field: Integer): PartId? => {
+			use fields = at(self.parts, part)
+			if fields is Part.Fields and field >= 0 {
+				fields.positions.get(field) ?? none
+			} else {
+				none
+			}
+		}
+
+		-- A union uses its interval for the alternative's position. Never give it
+		-- the length or range of the payload.
+		function interval = (self, code: Code, value: ExpressionId): Interval? => {
+			let part = self.projection(code, value) ?? return none
+			self.intervalOf(part, code.expression(value).valueType)
+		}
+
+		function fieldInterval = (
+			self
+			local: LocalId
+			path: Array<Integer>
+			valueType: ValueType
+		): Interval? => {
+			mutable part = self.locals.get(local) ?? return none
+			for field in path {
+				part = self.fieldOf(part, field) ?? return none
+			}
+			self.intervalOf(part, valueType)
+		}
+
+		function intervalOf = (self, part: PartId, valueType: ValueType): Interval? => {
+			use known = at(self.parts, part)
+			if known is Part.Integer and valueType is ValueType.Integer {
+				return Interval.exact(known.value)
+			}
+			if known is Part.Boolean and valueType is ValueType.Boolean {
+				return Interval.exact(if known.value { 1 } else { 0 })
+			}
+			if known is Part.Text and valueType is ValueType.String {
+				return known.length
+			}
+			if known is Part.Items and valueType is ValueType.Array {
+				return Interval.exact(BigInt(known.positions.length))
+			}
+			none
+		}
+	}
+}

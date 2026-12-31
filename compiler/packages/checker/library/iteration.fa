@@ -1,0 +1,394 @@
+-- A `for` reads its source once. Collection loops bind parts as places.
+-- String loops copy a code point and count by its width in UTF-16.
+use codes = root.codes
+use {
+	Code
+	ExpressionId
+	ExpressionKind
+	FieldPath
+	IndexInput
+	IntegerRange
+	LengthUse
+	LocalId
+	PathStep
+	Statement
+	StringRead
+	Types
+	ValueType
+} = root.checked.core
+use indices = root.access.indices
+use { Checker } = root.check.core
+use check = root.check.core
+use expressions = root.expressions
+use { Side } = root.facts
+use { Interval } = root.intervals
+use iterators = root.iterators
+use { Chain, Items, Stages } = root.iterators
+use objectUnions = root.objectUnions
+use references = root.references.core
+use { Change } = root.references.core
+use { Body, LocalKind, LoggedWrite } = root.scopes
+use statements = root.statements
+use { Effects, Value, Wants } = root.values
+use { at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { Place, Places, optionalPlace, overlaps, place, placeRoot, reaches, unclear } = iteration
+
+export namespace = {
+	type Counter = {
+		local: LocalId
+		codePoint: LocalId? = none
+		range: IntegerRange
+		end: Side? = none
+		effects: Effects = {}
+	}
+
+	-- Evaluating the iterable or either endpoint can leave before the loop starts.
+	type Source = Union {
+		Count = { count: Count }
+		Leaves = { value: Value }
+	}
+
+	type Count = {
+		counter: Counter
+		prefix: Array<Statement> = []
+		bindings: Array<Statement> = []
+		iteration: Iteration? = none
+		-- The item of a collection, as each round reads it.
+		item: Value? = none
+		-- The collection behind an iterator, and what its items go through.
+		stages: { collection: Value, stages: Stages }? = none
+		isParallel: Boolean = false
+		-- How many threads the program asks for, when several share the rounds.
+		threads: LocalId? = none
+
+		-- Whether a step of an iterator can keep an item from the body.
+		function maySkip = (self): Boolean => {
+			use steps = self.stages
+			steps is not none and steps.stages.skips()
+		}
+	}
+
+	-- A name of an item, with the root and the full paths of this one. The items that links give
+	-- are in another collection.
+	type ItemName = { local: LocalId, root: LocalId, paths: Array<FieldPath> }
+
+	type NamedPath = { local: LocalId, path: FieldPath }
+
+	type Iteration = {
+		-- The name that the loop reads the collection through at each round.
+		name: LocalId
+		root: LocalId
+		paths: Array<FieldPath>
+		length: Side
+		bindings: Array<ItemName> = []
+
+		-- The names of the items that a value gives, with their only path.
+		function items = (self, value: LocalId): Array<NamedPath> => {
+			mutable items: Array<NamedPath> = []
+			for binding in self.bindings {
+				if binding.root == value and binding.paths.length == 1 {
+					items.push({ local = binding.local, path = copy at(binding.paths, 0) })
+				}
+			}
+			items
+		}
+	}
+
+	-- A place that an expression names, from its root.
+	type Place = { root: LocalId, path: FieldPath }
+
+	-- The places that a path can name.
+	type Places = { root: LocalId, paths: Array<FieldPath> }
+
+	-- How many writes the log holds: those that follow are later operands.
+	function written = (body: Body): Integer => body.selections?.length ?? 0
+
+	-- Keep a log only until the outermost destination has been checked.
+	function selecting = <Result>(
+		body: Body
+		check: (body: Body, mark: Integer) => Result mutates body
+	): Result mutates body => {
+		let isOuter = body.selections is none
+		if isOuter {
+			body.selections = []
+		}
+		let result = check(body, written(body))
+		if isOuter {
+			body.selections = none
+		}
+		result
+	}
+
+	-- Replacing an ancestor can invalidate a narrowing or an index.
+	-- A write to a sibling or below the selection leaves the path intact.
+	function invalidated = (
+		body: Body
+		types: Types
+		mark: Integer
+		local: LocalId
+		path: Array<PathStep>
+		receiver: Boolean
+	): Boolean => {
+		use writes = body.selections
+		if writes is none or writes.length <= mark {
+			return false
+		}
+		let { root, paths } = expandPaths(body, types, local, path)
+		for write, position in writes {
+			-- `reuse` moves the binding without writing through it.
+			if position >= mark
+				and (write.local == local and local != root
+					or write.local == root
+						and paths.some((path) => write.invalidates(path, receiver))) {
+				return true
+			}
+		}
+		false
+	}
+
+	function readPlace = (
+		body: Body
+		types: Types
+		code: Code
+		expression: ExpressionId
+	): Places? => {
+		let place = place(code, expression) ?? return none
+		expandPaths(body, types, place.root, place.path)
+	}
+
+	-- Whether nothing changes this value while the body runs. A place in
+	-- another value changes with it, even by a name that only reads it.
+	function keeps = (body: Body, local: LocalId): Boolean => {
+		use state = body.local(local)
+		use references = body.facts.references
+		let root = state.itemOf ?? references.root(local)
+		if root is not none {
+			return not references.movable(local) and keeps(body, root)
+		}
+		not state.kind.isMutable() and state.kind is not LocalKind.Derived
+			or body.access.isReadOnly(local)
+			or body.access.captures.isStable(local)
+	}
+
+	-- Paths through references and loop bindings use the original root.
+	function expandPaths = (
+		body: Body
+		types: Types
+		local: LocalId
+		path: Array<PathStep>
+	): Places => {
+		if body.facts.references.contains(local) {
+			let physical = root.access.views.storagePath(body, types, local, path)
+			let expanded = body.facts.references.expand(local, physical)
+			assert expanded is not none
+			return expanded
+		}
+		for iteration in body.iterations {
+			for binding in iteration.bindings {
+				if binding.local == local {
+					mutable paths = copy binding.paths
+					for full in paths {
+						for step in path {
+							full.push(copy step)
+						}
+					}
+					return Places { root = binding.root, paths }
+				}
+			}
+		}
+		Places { root = local, paths = [copy path] }
+	}
+
+	-- A repeated read of the same field or indexed place sees the length
+	-- against which the loop tested its index.
+	function iteratedLength = (body: Body, code: Code, array: Value) mutates array => {
+		mutable position = body.iterations.length - 1
+		while 0 <= position < body.iterations.length {
+			use iteration = body.iterations[position]
+			if iteration.paths.every(
+				(path) => samePlace(code, array.expression, iteration.root, path)
+			) {
+				array.origin = iteration.length.origin
+				array.interval = iteration.length.interval
+				return
+			}
+			position -= 1
+		}
+	}
+
+	function placeRoot = (code: Code, value: ExpressionId): LocalId? => {
+		mutable current = value
+		loop {
+			when code.expression(current).kind is {
+				ExpressionKind.Local as { local } => return local
+				ExpressionKind.ReadView as { local } => return local
+				ExpressionKind.Index as { array } => {
+					current = array
+				}
+				ExpressionKind.Field as { object } => {
+					current = object
+				}
+				ExpressionKind.SharedField as { object } => {
+					current = object
+				}
+				else => return none
+			}
+		}
+	}
+
+	-- Inspect a place without binding or re-evaluating its indices.
+	function place = (code: Code, value: ExpressionId): Place? => {
+		mutable current = value
+		mutable path: FieldPath = []
+		loop {
+			when code.expression(current).kind is {
+				ExpressionKind.Local as { local } =>
+					return Place { root = local, path = path.reverse() }
+				ExpressionKind.ReadView as { local } =>
+					return Place { root = local, path = path.reverse() }
+				ExpressionKind.Index as { array, index, input } => {
+					let collection = code.expression(array).valueType
+					when input is {
+						IndexInput.View => path.push(indices.view(code, collection, index.operand))
+						IndexInput.Returned as { path as suffix } => {
+							if suffix.length == 0 {
+								path.push(PathStep.Index { collection, index = copy index })
+							}
+							for step in suffix.reverse() {
+								path.push(copy step)
+							}
+						}
+						IndexInput.MapSlot as { key } =>
+							path.push(PathStep.Index { collection, index = copy key })
+						else => path.push(PathStep.Index { collection, index = copy index })
+					}
+					current = array
+				}
+				ExpressionKind.Field as { object, field } => {
+					path.push(PathStep.Field { object = code.expression(object).valueType, field })
+					current = object
+				}
+				ExpressionKind.SharedField as { object, field } => {
+					path.push(PathStep.Shared { name = field.name, choices = copy field.choices })
+					current = object
+				}
+				else => return none
+			}
+		}
+	}
+
+	-- The place that fields read through `?.` select when every receiver is there.
+	function optionalPlace = (code: Code, value: ExpressionId): Place? => {
+		use kind = code.expression(value).kind
+		if kind is not ExpressionKind.OptionalField {
+			return place(code, value)
+		}
+		let receiver = optionalPlace(code, kind.receiver) ?? return none
+		let field = optionalPlace(code, kind.field) ?? return none
+		if field.root != kind.local {
+			return none
+		}
+		mutable path = receiver.path
+		for step in field.path {
+			path.push(copy step)
+		}
+		Place { root = receiver.root, path }
+	}
+
+	-- Two indices may select the same element unless they are distinct constants.
+	function overlaps = (left: Array<PathStep>, right: Array<PathStep>): Boolean => {
+		let known = unclear(left, right) ?? left.length
+		for step, position in left {
+			if position >= known or position >= right.length {
+				return true
+			}
+			if not stepsOverlap(step, right[position]) {
+				return false
+			}
+		}
+		true
+	}
+
+	-- The step from which two paths can no longer be compared, because only one of
+	-- them names its position inside the element.
+	function unclear = (left: Array<PathStep>, right: Array<PathStep>): Integer? => {
+		mutable isSame = true
+		for step, depth in left {
+			if depth >= right.length {
+				return none
+			}
+			use other = right[depth]
+			isSame = isSame and indices.sameStep(step, other)
+			if not isSame and (step is PathStep.Within or other is PathStep.Within) {
+				return depth
+			}
+		}
+		none
+	}
+
+	-- Whether a path can name another one or a place above it.
+	function reaches = (path: Array<PathStep>, other: Array<PathStep>): Boolean =>
+		overlaps(path, other) and (path.length <= other.length or unclear(path, other) is not none)
+}
+
+function stepsOverlap = (left: PathStep, right: PathStep): Boolean => {
+	if left is PathStep.View {
+		return right is PathStep.View | PathStep.Index
+	}
+	if left is PathStep.Index {
+		if right is not PathStep.Index {
+			return right is PathStep.View
+		}
+		if left.collection is ValueType.Table and right.collection is ValueType.Table {
+			return indices.sameEntry(left.index, right.index)
+		}
+		return indices.overlaps(left.index, right.index)
+	}
+	if left is PathStep.Field {
+		return if right is PathStep.Field {
+			left.field == right.field
+		} else {
+			right is PathStep.Shared and right.choices.some((choice) => choice.field == left.field)
+		}
+	}
+	if left is PathStep.Shared {
+		return if right is PathStep.Shared {
+			left.name == right.name
+		} else {
+			right is PathStep.Field and left.choices.some((choice) => choice.field == right.field)
+		}
+	}
+	right is PathStep.Within
+}
+
+function samePlace = (
+	code: Code
+	value: ExpressionId
+	root: LocalId
+	path: Array<PathStep>
+): Boolean => {
+	let named = place(code, value)
+	if named is none or named.root != root or named.path.length != path.length {
+		return false
+	}
+	named.path.every((step, position) => {
+		use expected = at(path, position)
+		if step is PathStep.Index and expected is PathStep.Index {
+			step.index.name.operand == expected.index.name.operand
+				and step.index.name.operand is not indices.Operand.Other
+		} else {
+			indices.sameStep(step, expected)
+		}
+	})
+}
+
+-- Whether a path goes through an item where another one shows a part of the same collection.
+function entersView = (path: Array<PathStep>, view: Array<PathStep>): Boolean =>
+	path.some(
+		(step, position) =>
+			position < view.length
+				and step is PathStep.Index
+				and at(view, position) is PathStep.View
+	)

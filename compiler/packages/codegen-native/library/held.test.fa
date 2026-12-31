@@ -1,0 +1,7 @@
+use { Held, joined } = folder.held
+
+test "a point knows what all its paths know" {
+	let first = joined(none, [Held.nothing, Held.value, Held.value])
+	let both = joined(first, [Held.nothing, Held.nothing, Held.value])
+	assert both == [Held.nothing, Held.unknown, Held.value]
+}

@@ -158,7 +158,7 @@ export namespace = {
 
 		-- Starts another function. The one that was written goes on after its end.
 		function openFunction = (self): Void mutates self.code, self.suspended => {
-			self.suspended.push(self.code)
+			self.suspended.push(copy self.code)
 			self.code = {}
 		}
 
@@ -167,9 +167,7 @@ export namespace = {
 			let attributes = if self.code.isCoroutine { 1 } else { 0 }
 			self.hasCoroutines = self.hasCoroutines or self.code.isCoroutine
 			self.functions += "\ndefine {header} #{attributes} {{\n"
-			self.functions += self.code.slots
-			self.functions += self.code.instructions
-			self.functions += self.code.ending()
+			self.functions += self.code.text()
 			self.functions += "}}\n"
 			self.code = self.suspended.pop() ?? {}
 		}

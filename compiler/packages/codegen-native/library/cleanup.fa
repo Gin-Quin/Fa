@@ -1,3 +1,4 @@
+use { at } = deps.foundation
 use { typeText } = deps.ir.text.printer
 use {
 	Block
@@ -16,6 +17,7 @@ use { booleanType, Kind, Ownership, TypeId } = deps.ir.types
 use { Side } = folder.comparison
 use { noSlots } = folder.convention
 use { atExit, Body, chooseIn, Ending } = folder.functions
+use { Held, set } = folder.held
 use { boolean, Machine, nullPointer, size, Word } = folder.llvm
 use { Module } = folder.module
 use { designate } = folder.places
@@ -98,9 +100,14 @@ export namespace = {
 	}
 
 	-- Remembers that a place received a value.
-	function filled = (module: Module, body: Body, place: Place): Void mutates module => {
+	function filled = (
+		module: Module
+		body: Body
+		place: Place
+	): Void mutates module, body.holdings => {
 		if place.path.length == 0 {
 			setLive(module, body, place.local, true)
+			set(body.holdings, place.local, Held.value)
 		}
 		for { slot } in holesBelow(body, place) {
 			module.code.store(nullPointer, slot)
@@ -119,7 +126,7 @@ export namespace = {
 		}
 	}
 
-	-- Remembers that the value of a place moved away.
+	-- Remembers that the value of a place moved away. A narrower owner can leave a part of it.
 	function emptied = (
 		program: Program
 		module: Module
@@ -129,6 +136,7 @@ export namespace = {
 		let place = emptiedPlace(moved)
 		if place.path.length == 0 {
 			setLive(module, body, place.local, false)
+			set(body.holdings, place.local, Held.unknown)
 			return
 		}
 		let hole = copy body.lives.holes.find((hole) => hole.place == place)
@@ -136,6 +144,48 @@ export namespace = {
 			let { address } = designate(program, module, body, place)
 			module.code.store(address, hole.slot)
 		}
+	}
+
+	-- Empties a local whose value has another owner or none.
+	function clearLocal = (
+		program: Program
+		module: Module
+		body: Body
+		local: LocalId
+	): Void mutates module, body.holdings => {
+		let { valueType } = program.functionAt(body.functionId).local(local)
+		let layout = module.table.layout(valueType)
+		if layout.isManaged {
+			let slot = body.address(local)
+			if body.copies.isFollowed(local) { module.code.clearSlot(slot, layout.size) } else {
+				module.code.clear(slot, layout.size)
+			}
+		}
+		vacate(body, local)
+	}
+
+	-- Remembers that a local holds nothing.
+	function vacate = (body: Body, local: LocalId): Void mutates body.holdings => {
+		if body.copies.isFollowed(local) {
+			set(body.holdings, local, Held.nothing)
+		}
+	}
+
+	-- Gives back the blocks of what a local still holds.
+	function releaseLocal = (
+		program: Program
+		module: Module
+		body: Body
+		local: LocalId
+	): Void mutates module => {
+		let slot = body.address(local)
+		when at(body.holdings, local) is {
+			Held.nothing => return
+			Held.unknown => module.code.doubt(slot)
+			Held.value => {}
+		}
+		let { valueType } = program.functionAt(body.functionId).local(local)
+		release(program, module, valueType, slot)
 	}
 
 	-- Ends the value of a local, if it still has one.
@@ -146,6 +196,9 @@ export namespace = {
 		local: LocalId
 		destructor: FunctionId
 	): Void mutates module, body => {
+		if at(body.holdings, local) == Held.nothing {
+			return
+		}
 		let slot = body.lives.live.get(local)
 		assert slot is not none
 		let isLive = module.code.load(Machine.i1, slot)
@@ -170,13 +223,8 @@ export namespace = {
 		if destructor is none {
 			setLive(module, body, local, false)
 		} else { destroyLocal(program, module, body, local, destructor) }
-		let { valueType } = program.functionAt(body.functionId).local(local)
-		let layout = module.table.layout(valueType)
-		if layout.isManaged {
-			let address = body.address(local)
-			release(program, module, valueType, address)
-			module.code.clear(address, layout.size)
-		}
+		releaseLocal(program, module, body, local)
+		clearLocal(program, module, body, local)
 	}
 
 	-- Runs a destructor for the value of a place, which something else replaces or releases.
@@ -239,7 +287,7 @@ export namespace = {
 	}
 }
 
-use { filled, Hole, setLive } = cleanup
+use { clearLocal, filled, Hole, releaseLocal, setLive, vacate } = cleanup
 
 -- The local whose value a statement ends, when it can have none.
 function endedLocal = (owner: Function, statement: Statement): LocalId? => when statement is {

@@ -112,7 +112,7 @@ export namespace = {
 				folder.observers.sourceAmong(program, module, body, places, to, target)
 			Value.Closure as { functionId, captures } => {
 				let place = select(module, to, Kind.Function, target)
-				createClosure(program, module, body, functionId, captures, place)
+				createClosure(program, module, body, functionId, captures, place, false)
 			}
 			Value.Select as { selected } =>
 				folder.references.selectPart(program, module, body, selected, to, target)

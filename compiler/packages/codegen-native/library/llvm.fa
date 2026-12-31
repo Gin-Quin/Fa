@@ -12,6 +12,9 @@ function isPlainText = (text: String): Boolean => {
 	true
 }
 
+-- The bytes of a symbol that keeps its whole name.
+let longestName = 100
+
 -- Writing LLVM IR: values, the blocks of a function, and nothing about Fa.
 export namespace = {
 	-- The type of a value that one register holds.
@@ -106,6 +109,9 @@ export namespace = {
 	-- A case of a `switch`: the value and the block that it reaches.
 	type Case = { value: Integer, label: Label }
 
+	-- An instruction that empties a slot, after `before`.
+	type Clear = { before: String, instruction: String, slot: String }
+
 	-- The instructions of one function, in order.
 	--
 	-- An instruction after a jump, a return or a stop is not written: nothing reaches it. Placing a
@@ -114,6 +120,12 @@ export namespace = {
 		-- The slots of the frame. They all stand in the first block, so that a loop reuses them.
 		slots: String = ""
 		instructions: String = ""
+
+		-- The instructions that only empty a slot, with those that stand before each one.
+		clears: Array<Clear> = []
+
+		-- The slots that an instruction reads without knowing whether they are empty.
+		doubtful: Set<String> = []
 
 		-- Whether nothing reaches the next instruction.
 		isClosed: Boolean = false
@@ -238,6 +250,24 @@ export namespace = {
 			}
 		}
 
+		-- Empties a whole slot, unless `doubt` never names it: nothing then reads the zeros.
+		function clearSlot = (
+			self
+			slot: Word
+			bytes: Integer
+		) mutates self.instructions, self.clears => {
+			let before = self.instructions
+			self.instructions = ""
+			self.clear(slot, bytes)
+			self.clears.push({ before, instruction = self.instructions, slot = slot.name })
+			self.instructions = ""
+		}
+
+		-- Says that an instruction reads a slot that can be empty.
+		function doubt = (self, slot: Word): Void mutates self.doubtful => {
+			self.doubtful.add(slot.name)
+		}
+
 		function label = (self): Label mutates self.names => ".{self.fresh()}"
 
 		-- Opens the block of a label. A block that was open goes on into it.
@@ -290,8 +320,18 @@ export namespace = {
 			self.isClosed = true
 		}
 
-		-- The end of a function that nothing reaches.
-		function ending = (self): String => if self.isClosed { "" } else { "\tunreachable\n" }
+		-- The body of the function. Nothing reaches the end of a block that stays open.
+		function text = (self): String => {
+			mutable text = self.slots
+			for { before, instruction, slot } in self.clears {
+				text += before
+				if self.doubtful.includes(slot) {
+					text += instruction
+				}
+			}
+			text += self.instructions
+			if self.isClosed { text } else { text + "\tunreachable\n" }
+		}
 	}
 
 	-- The text between the quotes of a constant or a name.
@@ -314,6 +354,30 @@ export namespace = {
 
 	-- A name of any characters, after the sign of its scope: `%"%0"`, `@"fa.fib"`.
 	function quoted = (scope: String, name: String): String => "{scope}\"{escaped(name)}\""
+
+	-- The symbol of a name that can hold the texts of types, which have no limit. Every call of the
+	-- function repeats it, so a digest of the whole name replaces the end of a long one.
+	function symbol = (name: String): String => {
+		if name.utf8Length() <= longestName {
+			return quoted("@", name)
+		}
+		mutable start = ""
+		mutable count = 0
+		for character in name {
+			if count == longestName // 2 {
+				break
+			}
+			start += character
+			count += 1
+		}
+
+		-- FNV-1a, for the same symbol in every unit and in every build.
+		mutable digest: UInt64 = 14695981039346656037
+		for byte in name.toUtf8() {
+			digest = digest.bitXor(byte).wrappingMul(1099511628211)
+		}
+		quoted("@", "{start}..%{digest}")
+	}
 
 	-- Values with their types, separated by commas.
 	function list = (values: Array<Word>): String => {

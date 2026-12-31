@@ -193,7 +193,7 @@ function writeRounds = (
 	parallelism: Parallel
 	rounds: Block
 	shared: Array<Shared>
-): Word mutates module => {
+): Word mutates module, body.copies => {
 	let symbol = module.rounds()
 	mutable apart = roundsBody(program, body, symbol.name)
 
@@ -218,6 +218,7 @@ function writeRounds = (
 	closeSuccess(module, apart)
 	let inputs = "{roundsFrame.text()}, {firstRound.text()}, {endRound.text()}, {errorSlot.text()}"
 	module.finish("internal ptr {symbol.name}({inputs})")
+	body.copies = copy apart.copies
 	symbol
 }
 
@@ -231,6 +232,8 @@ function roundsBody = (program: Program, body: Body, symbol: String): Body => {
 		slots = copy body.slots
 		references = copy body.references
 		exposed = copy body.exposed
+		copies = copy body.copies
+		holdings = copy body.holdings
 		scopes = [{}]
 	}
 }

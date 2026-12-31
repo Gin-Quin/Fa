@@ -183,6 +183,10 @@ export namespace = {
 		error = nullPointer
 	}
 
+	-- Whether a value of the type can hold a function, at any depth.
+	function holdsFunction = (types: Types, valueType: TypeId): Boolean =>
+		types.holds(valueType, (types, part) => types.kind(part) is TypeKind.Function)
+
 	-- How a function receives a parameter. A value of one word, like a number, a text or a task, that
 	-- an observer reads after the call stays where the caller has it, as if the function changed it.
 	function passing = (
@@ -196,7 +200,7 @@ export namespace = {
 		}
 }
 
-use { argument, Giving, ownSlots, passing, Slots } = convention
+use { argument, Giving, holdsFunction, ownSlots, passing, Slots } = convention
 
 function givingOf = (
 	types: Types
@@ -220,36 +224,3 @@ function parameterMachine = (
 	if ownership == Ownership.mutated { Machine.pointer } else {
 		table.layout(valueType).scalar ?? Machine.pointer
 	}
-
--- Whether a value can hold a function, in the parts that it owns.
-function holdsFunction = (types: Types, valueType: TypeId): Boolean => {
-	mutable entered: Array<UInt64> = []
-	searchFunction(types, valueType, entered)
-}
-
-function searchFunction = (
-	types: Types
-	valueType: TypeId
-	entered: Array<UInt64>
-): Boolean mutates entered => {
-	use kind = types.kind(valueType)
-	when kind is {
-		TypeKind.Function => true
-		TypeKind.Recursive as { key } => {
-			if entered.includes(key) {
-				return false
-			}
-			entered.push(key)
-			searchFunction(types, types.unfold(valueType), entered)
-		}
-		TypeKind.Record as { fields } =>
-			fields.some((field) => searchFunction(types, field.valueType, entered))
-		TypeKind.Tagged as { data } => data is not none and searchFunction(types, data, entered)
-		TypeKind.Union as { alternatives } =>
-			alternatives.some((part) => searchFunction(types, part, entered))
-		TypeKind.Array as { item } => searchFunction(types, item, entered)
-		TypeKind.Set as { item } => searchFunction(types, item, entered)
-		TypeKind.Map as { item } => searchFunction(types, item, entered)
-		else => false
-	}
-}

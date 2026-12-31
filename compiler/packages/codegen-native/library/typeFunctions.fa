@@ -13,7 +13,7 @@ use {
 	name as machineName
 	nullPointer
 	pointer
-	quoted
+	symbol
 	Word
 	word
 } = folder.llvm
@@ -412,6 +412,16 @@ export namespace = {
 		module.code.result(Machine.i1, "icmp eq {tag.text()}, {tagOf(module.types, union, kind)}")
 	}
 
+	-- Whether a value that moves to another type leaves nothing to its first owner.
+	function movesWhole = (module: Module, from: TypeId, to: TypeId): Boolean =>
+		module.types
+			.shared(from, to)
+			.every(
+				(pair) =>
+					module.types.same(pair.left, pair.right)
+						or module.table.layout(pair.left).scalar is not none
+			)
+
 	-- Whether a value is one of the alternatives of its type. A type that is not a union is its
 	-- own alternative.
 	function holdsAlternative = (
@@ -590,7 +600,7 @@ function symbolOf = (types: Types, called: TypeFunction): String => {
 		TypeFunction.Compare as { worker } => "compare {text(worker)}"
 		TypeFunction.StopOverflow as { left, right } => "stop overflow {left.text()} {right.text()}"
 	}
-	quoted("@", name)
+	symbol(name)
 }
 
 function placeText = (place: ReceivedPlace): String => when place.machine is {

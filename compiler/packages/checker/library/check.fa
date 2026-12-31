@@ -1371,16 +1371,16 @@ function typeAtPath = (
 	let path = paths.qualified(checker, none, items)
 	if path is Attempt.Refused { return none }
 	if path is Attempt.Found {
-		let reference = path.reference
+		let { reference, length } = path.value
 		if reference is Reference.Type {
-			if items.length == path.length {
+			if items.length == length {
 				return objects.resolved(checker, reference.id, span)
 			}
-			if items.length == path.length + 1 {
+			if items.length == length + 1 {
 				let owner = objects.resolved(checker, reference.id, span) ?? return none
-				return memberType(checker, owner, at(items, path.length), span)
+				return memberType(checker, owner, at(items, length), span)
 			}
-		} else if items.length == path.length {
+		} else if items.length == length {
 			let message = "This member denotes a value. Write a type here"
 			checker.error(codes.typeValueContext, message, span)
 			return none

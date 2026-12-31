@@ -1,13 +1,15 @@
 use { ProcessError, ProcessResult, system } = std.process
 
 export namespace = {
-	-- Runs a program, which reads and writes where this one does, and gives its exit code.
+	-- Runs a program, which reads and writes where this one does, and gives its exit code. It is
+	-- stopped if it runs for more milliseconds than the limit.
 	async function run = (
 		command: String
 		arguments: Array<String> = []
 		directory: String? = none
+		timeLimit: Integer? = none
 	): Integer throws ProcessError => {
-		let result = try system.run(command, arguments, directory, false)
+		let result = try system.run(command, arguments, directory, false, timeLimit)
 		result.status
 	}
 

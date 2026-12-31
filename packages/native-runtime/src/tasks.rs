@@ -204,7 +204,7 @@ pub(crate) struct Events {
 pub(crate) static EVENTS: Global<Option<Events>> = Global::new();
 
 /// The times are in nanoseconds.
-const MILLISECOND: u64 = 1_000_000;
+pub(crate) const MILLISECOND: u64 = 1_000_000;
 const SECOND: u64 = 1000 * MILLISECOND;
 /// How long a turn lasts before `task.turn` ends it.
 const LONG_TURN: u64 = 4 * MILLISECOND;
@@ -1059,7 +1059,7 @@ pub(crate) fn give_turn() {
 }
 
 /// The time of a clock that never goes back.
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
 	time_of(libc::CLOCK_MONOTONIC)
 }
 

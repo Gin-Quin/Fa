@@ -11,6 +11,7 @@ use core::ptr::null_mut;
 use crate::arrays::Array;
 use crate::files::{File, Outcome, Problem, checked, path};
 use crate::output;
+use crate::tasks::{MILLISECOND, now};
 use crate::text::{Text, join};
 
 /// What a program gives to the one that ran it.
@@ -32,10 +33,11 @@ struct Finished {
 	errors: Vec<u8>,
 }
 
-impl From<Outcome<Finished>> for Ending {
-	fn from(outcome: Outcome<Finished>) -> Self {
+impl From<Outcome<Option<Finished>>> for Ending {
+	fn from(outcome: Outcome<Option<Finished>>) -> Self {
 		let (problem, message, finished) = match outcome {
-			Ok(finished) => (0, &b""[..], finished),
+			Ok(Some(finished)) => (0, &b""[..], finished),
+			Ok(None) => (TIMED_OUT, &b""[..], Finished::default()),
 			Err(problem) => (problem.status(), problem.message(), Finished::default()),
 		};
 		Self {
@@ -177,6 +179,31 @@ fn end(process: libc::pid_t) -> Outcome<i64> {
 	}
 }
 
+/// The status that `system.fa` reads when a program takes too long.
+const TIMED_OUT: i64 = 3;
+
+/// Waits for the end of a process until a time. Gives false when it still runs.
+fn ends_before(process: libc::pid_t, time: u64) -> Outcome<bool> {
+	// SAFETY: a plain call of the system, which gives a new file.
+	let file = File(checked(unsafe {
+		libc::syscall(libc::SYS_pidfd_open, process, 0) as c_int
+	})?);
+	let mut wait = libc::pollfd {
+		fd: file.0,
+		events: libc::POLLIN,
+		revents: 0,
+	};
+	loop {
+		let left = time.saturating_sub(now()).div_ceil(MILLISECOND);
+		// SAFETY: the system writes into this only wait.
+		match checked(unsafe { libc::poll(&mut wait, 1, left.min(c_int::MAX as u64) as c_int) }) {
+			Err(Problem::System(libc::EINTR)) | Ok(0) if now() < time => {}
+			Err(problem) => return Err(problem),
+			Ok(count) => return Ok(count > 0),
+		}
+	}
+}
+
 /// Reads several files until the end of each. The one that nobody reads would stop the program.
 fn read_all<const COUNT: usize>(files: [File; COUNT]) -> Outcome<[Vec<u8>; COUNT]> {
 	let mut contents = [const { Vec::new() }; COUNT];
@@ -201,7 +228,14 @@ fn read_all<const COUNT: usize>(files: [File; COUNT]) -> Outcome<[Vec<u8>; COUNT
 	Ok(contents)
 }
 
-fn run(texts: &[CString], directory: &CStr, is_captured: bool) -> Outcome<Finished> {
+/// Runs a program for some milliseconds at most, or without a limit when they are negative. Gives
+/// nothing when it took too long.
+fn run(
+	texts: &[CString],
+	directory: &CStr,
+	is_captured: bool,
+	time_limit: i64,
+) -> Outcome<Option<Finished>> {
 	let mut preparation = Preparation::new()?;
 	if !directory.is_empty() {
 		preparation.enter(directory)?;
@@ -209,11 +243,21 @@ fn run(texts: &[CString], directory: &CStr, is_captured: bool) -> Outcome<Finish
 	if !is_captured {
 		// The output of the other program comes after that of this one.
 		output::flush();
-		let status = end(start(texts, &preparation)?)?;
-		return Ok(Finished {
+		let process = start(texts, &preparation)?;
+		let mut is_ended = true;
+		if let Ok(limit) = u64::try_from(time_limit) {
+			let time = now().saturating_add(limit.saturating_mul(MILLISECOND));
+			is_ended = ends_before(process, time)?;
+			if !is_ended {
+				// SAFETY: nobody waited for the process, so its number is still its own.
+				unsafe { libc::kill(process, libc::SIGKILL) };
+			}
+		}
+		let status = end(process)?;
+		return Ok(is_ended.then(|| Finished {
 			status,
 			..Finished::default()
-		});
+		}));
 	}
 	let (output, errors) = (Pipe::open()?, Pipe::open()?);
 	preparation.redirect(&output.1, &errors.1)?;
@@ -223,11 +267,11 @@ fn run(texts: &[CString], directory: &CStr, is_captured: bool) -> Outcome<Finish
 	let contents = read_all([output.0, errors.0]);
 	let status = end(process)?;
 	let [output, errors] = contents?;
-	Ok(Finished {
+	Ok(Some(Finished {
 		status,
 		output,
 		errors,
-	})
+	}))
 }
 
 /// # Safety
@@ -239,6 +283,7 @@ pub unsafe extern "C" fn fa_run_program(
 	arguments: &Array,
 	directory: Text,
 	is_captured: bool,
+	time_limit: i64,
 ) {
 	// SAFETY: the caller lends the strings.
 	let (texts, directory) = unsafe {
@@ -247,7 +292,7 @@ pub unsafe extern "C" fn fa_run_program(
 		let texts: Outcome<Vec<_>> = texts.map(|text| path(text)).collect();
 		(texts, path(directory))
 	};
-	let result = texts.and_then(|texts| run(&texts, &directory?, is_captured));
+	let result = texts.and_then(|texts| run(&texts, &directory?, is_captured, time_limit));
 	ending.write(result.into());
 }
 

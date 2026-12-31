@@ -14,6 +14,10 @@ export namespace = {
 	-- Creates the directory and those that contain it. It can already exist.
 	async function create = (path: String) throws FileError => try system.create(path)
 
+	-- Creates a directory with a new name, among the temporary files of the system, and gives its
+	-- path. Only the user of the program can read it, and nothing deletes it.
+	async function createTemporary = (): String throws FileError => try system.temporary()
+
 	-- Deletes an empty directory.
 	async function delete = (path: String) throws FileError => try system.deleteEmpty(path)
 

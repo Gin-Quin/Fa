@@ -17,6 +17,7 @@ function runProgram: (
 	arguments: Array<String>
 	directory: String
 	isCaptured: Boolean
+	timeLimit: Integer
 ) => Answer = @platform("runProgram")
 function readVariable: (name: String) => Array<String> = @platform("readVariable")
 function programPath: () => String = @platform("programPath")
@@ -27,6 +28,7 @@ export namespace = {
 		texts: Array<String>
 		directory: String?
 		isCaptured: Boolean
+		timeLimit: Integer? = none
 	): ProcessResult throws ProcessError => {
 		if command == "" or directory == "" { throw ProcessError.NotFound { command } }
 		if "{command}{directory ?? ""}{texts.join("")}".includes("\0") {
@@ -35,11 +37,13 @@ export namespace = {
 				message = "a command cannot contain a zero character"
 			}
 		}
-		let answer = runProgram(command, texts, directory ?? "", isCaptured)
+		let limit = if timeLimit is none { -1 } else { Math.max(timeLimit, 0) }
+		let answer = runProgram(command, texts, directory ?? "", isCaptured, limit)
 		when answer.problem is {
 			0 => {}
 			1 => throw ProcessError.NotFound { command }
 			2 => throw ProcessError.PermissionDenied { command }
+			3 => throw ProcessError.TimedOut { command }
 			else => throw ProcessError.Other { command, message = answer.message }
 		}
 		{ status = answer.status, output = answer.output, errors = answer.errors }

@@ -13,6 +13,7 @@ function pathKind: (path: String) => Integer = @platform("pathKind")
 function readDirectory: (path: String) => Answer = @platform("readDirectory")
 function createDirectory: (path: String) => Answer = @platform("createDirectory")
 function deleteDirectory: (path: String) => Answer = @platform("deleteDirectory")
+function createTemporary: () => Answer = @platform("createTemporary")
 
 -- Throws the error that a status names. Each platform gives the same ones.
 function check = (path: String, answer: Answer) throws FileError => {
@@ -57,6 +58,13 @@ export namespace = {
 	}
 
 	function create = (path: String) throws FileError => try check(path, createDirectory(path))
+
+	-- A new directory for the files of this program alone, and its path.
+	function temporary = (): String throws FileError => {
+		let answer = createTemporary()
+		try check("", answer)
+		String.fromUtf8Lossy(answer.content)
+	}
 
 	function deleteEmpty = (path: String) throws FileError =>
 		try check(path, deleteDirectory(path))

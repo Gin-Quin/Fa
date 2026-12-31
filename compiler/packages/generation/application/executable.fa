@@ -1,0 +1,87 @@
+use { codegenNative } = deps.codegenNative
+use { toolchain } = deps.driver
+use { InternalError } = deps.driver.compilation
+use { parser } = deps.ir.text
+use { File } = std.fs
+use { Process } = std.process
+
+-- Programs compiled by the tools that `fa build` calls.
+export namespace = {
+	-- Writes in `<file>.generated.<command>` what each program does.
+	function runAll = (
+		files: Array<String>
+		command: String
+		options: toolchain.Options
+	): Integer => {
+		mutable linker = toolchain.open() catch error => return refused(error.message)
+		mutable status = 0
+		for file in files {
+			let path = absolute(file)
+			let program = "{path}.{command}"
+			let problem = build(linker, path, options, program)
+			let text = problem ?? run(program)
+			File.delete(program) catch _error => {}
+			File.writeText("{path}.generated.{command}", text) catch error => {
+				status = refused("{path}: {error}")
+			}
+		}
+		toolchain.close(linker)
+		status
+	}
+
+	-- Writes the optimized executable of each program in `<file>.generated.<command>`.
+	function buildAll = (files: Array<String>, command: String): Integer => {
+		mutable linker = toolchain.open() catch error => return refused(error.message)
+		mutable status = 0
+		for file in files {
+			let path = absolute(file)
+			let options: toolchain.Options = { isOptimized = true }
+			let problem = build(linker, path, options, "{path}.generated.{command}")
+			if problem is not none { status = refused("{path}: {problem}") }
+		}
+		toolchain.close(linker)
+		status
+	}
+}
+
+function absolute = (file: String): String => File.resolve(file) catch _error => file
+
+function refused = (message: String): Integer => {
+	console.error(message)
+	1
+}
+
+-- Compiles the program whose IR is in this file, or gives why it can't.
+function build = (
+	linker: toolchain.Linker
+	file: String
+	options: toolchain.Options
+	path: String
+): String? mutates linker => {
+	let source = File.readText(file) catch error => return "{error}"
+	let program = parser.parse(source) catch error => return "{error}"
+	let overview = codegenNative.overviewOf(program)
+	function text = (unit: String): String throws InternalError =>
+		codegenNative.write(program, unit, overview) catch refusal => {
+			throw InternalError.Bug { message = refusal.message }
+		}
+	let units = codegenNative.files(program)
+	let libraries: toolchain.Libraries = { names = [], directories = [] }
+	toolchain.link(linker, units, text, options, libraries, path) catch error => {
+		return when error is {
+			toolchain.Failure.Missing as { advice } => advice
+			toolchain.Failure.Tool as { name, message } => "`{name}` failed:\n{message}"
+			toolchain.Failure.Files as { message } => message
+			InternalError.Bug as { message } => message
+		}
+	}
+	none
+}
+
+-- The exit code of an executable and what it writes, after 20 seconds at most.
+function run = (path: String): String => {
+	let { status, output, errors } = Process.capture("timeout", ["20", path]) catch error =>
+		return "cannot run: {error}\n"
+	let written = String.fromUtf8Lossy(output)
+	"status {status}\n{written}=== errors\n{String.fromUtf8Lossy(errors)}"
+}

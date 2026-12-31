@@ -3,17 +3,30 @@ use { Host } = deps.codegenJs.codegenJs
 use { codegenNative } = deps.codegenNative
 use { TextError } = deps.ir.text.core
 use { parser } = deps.ir.text
+use { executable } = root
 use { File, FileError } = std.fs
 
 -- Writes what the generators give for programs in the text of the IR beside each of them, in
 -- `<file>.generated.<command>`, to compare it with what the other compiler gives: `llvm <file>...`
 -- for the LLVM IR of the whole program, `units <file>...` for that of each file, `presented <file>...`
 -- for the JavaScript module, `js <file>...` for its direct translation, `page <file>...` for the
--- script of a page.
+-- script of a page, `native <file>...`, `checked <file>...` and `optimized <file>...` for what the
+-- native program prints, without optimization, with the runtime that looks for leaks and with
+-- optimization, and `executable <file>...` for the optimized executable itself.
 export function = (texts: Array<String>): Integer => {
 	let command = texts.get(0) ?? ""
-	for path, index in texts {
-		if index == 0 { continue }
+	let files = texts.filter((_text, index) => index > 0)
+	when command is {
+		"native" => executable.runAll(files, command, {})
+		"checked" => executable.runAll(files, command, { isChecked = true })
+		"optimized" => executable.runAll(files, command, { isOptimized = true })
+		"executable" => executable.buildAll(files, command)
+		else => generateAll(files, command)
+	}
+}
+
+function generateAll = (files: Array<String>, command: String): Integer => {
+	for path in files {
 		generate(command, path) catch error => {
 			console.error("{path}: {error}")
 			return 1

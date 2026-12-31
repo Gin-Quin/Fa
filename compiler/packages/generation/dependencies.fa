@@ -2,4 +2,5 @@ export = {
 	ir = "../ir"
 	codegenJs = "../codegen-js"
 	codegenNative = "../codegen-native"
+	driver = "../driver"
 }

@@ -59,6 +59,7 @@ export namespace = {
 	---
 	Compiles the units of a program at the same time and links them with the runtime, in this order.
 	`text` gives the LLVM IR of a unit from its name, when it is needed: together, they can take a lot of memory.
+	`executable` is an absolute path, because the linker runs in the directory of the objects.
 	---
 	function link = (
 		linker: Linker

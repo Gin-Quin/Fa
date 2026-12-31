@@ -1,0 +1,49 @@
+-- The values of a `Fields` type: a set of dotted paths, one bit each.
+export namespace = {
+	-- The paths of the bits that are set, bit zero first.
+	function selected = (bits: BigInt, paths: Array<String>): Array<String> => {
+		mutable left = bits
+		mutable selected: Array<String> = []
+		for path in paths {
+			if left %% 2n == 1n {
+				selected.push(path)
+			}
+			left = left // 2n
+		}
+		selected
+	}
+
+	-- The selected paths, grouped by the names they start with: `{ read, nested { x, y } }`.
+	--
+	-- Consecutive paths share their open groups. Close the ones that ended before a path and write only
+	-- the names that changed.
+	function describe = (selected: Array<String>): String => {
+		mutable text = ""
+		mutable previous: Array<String> = []
+		for path in selected {
+			let names = path.split(".")
+			let common = commonStart(previous, names)
+			text += " }}".repeat(Math.max(previous.length - 1 - common, 0))
+			text += if previous.length == 0 { "{{ " } else { ", " }
+			for name, index in names {
+				if index == names.length - 1 {
+					text += name
+				} else if index >= common {
+					text += "{name} {{ "
+				}
+			}
+			previous = names
+		}
+		if previous.length == 0 { "{{}}" } else { text + " }}".repeat(previous.length) }
+	}
+}
+
+-- The number of names that both paths start with.
+function commonStart = (left: Array<String>, right: Array<String>): Integer => {
+	for name, index in left {
+		if name != right.get(index) {
+			return index
+		}
+	}
+	left.length
+}

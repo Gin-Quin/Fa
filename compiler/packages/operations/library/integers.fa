@@ -1,0 +1,142 @@
+-- Operations on integers of any size.
+export namespace = {
+	-- The operations whose result can be outside the range of its destination.
+	type Operator = Enum { add, subtract, multiply, floorDivide, floorRemainder, power }
+
+	-- The exact result, or none for a power that no memory holds. A divisor is not zero and an exponent
+	-- is not negative.
+	function compute = (operator: Operator, left: BigInt, right: BigInt): BigInt? => {
+		when operator is {
+			Operator.add => left + right
+			Operator.subtract => left - right
+			Operator.multiply => left * right
+			Operator.floorDivide => floorDivision(left, right).quotient
+			Operator.floorRemainder => floorDivision(left, right).remainder
+			Operator.power => {
+				let exponent = significant(left, right, 4294967295n)
+				if exponent is none { none } else { power(left, exponent) }
+			}
+		}
+	}
+
+	-- The exact result, or none for a power that no integer type of 128 bits holds.
+	function fixed = (operator: Operator, left: BigInt, right: BigInt): BigInt? => {
+		if operator is not Operator.power {
+			return compute(operator, left, right)
+		}
+		let result = saturatingPower(left, right)
+		if lowest <= result <= highest { result } else { none }
+	}
+
+	-- A power, or a number beyond every integer type of 128 bits on its side.
+	function saturatingPower = (base: BigInt, exponent: BigInt): BigInt => -- From 128 on, only a power of 0, 1 or -1 can fit, and only the parity of the exponent matters.
+		power(base, if exponent < 128n { exponent } else { 128n + exponent %% 2n })
+
+	-- The remainder of a power divided by `size`, from zero up. At most 128 squarings.
+	function modularPower = (base: BigInt, exponent: BigInt, size: BigInt): BigInt => {
+		mutable factor = remainder(base, size)
+		mutable left = exponent
+		mutable result = remainder(1n, size)
+		while left > 0n {
+			if left %% 2n == 1n {
+				result = remainder(result * factor, size)
+			}
+			left = left // 2n
+			factor = remainder(factor * factor, size)
+		}
+		result
+	}
+
+	-- The remainder of a division by a number above zero.
+	function remainder = (value: BigInt, size: BigInt): BigInt =>
+		floorDivision(value, size).remainder
+
+	-- The number of bits of an integer without its sign.
+	function size = (value: BigInt): Integer => {
+		mutable left = value.abs()
+		-- 2 to the powers 1, 2, 4, …
+		mutable powers = [2n]
+		mutable last = 2n
+		while left >= last {
+			last = last * last
+			powers.push(last)
+		}
+		mutable size = 0
+		mutable step = 2 ** (powers.length - 1)
+		loop {
+			let power = powers.pop()
+			if power is none {
+				break
+			}
+			if left >= power {
+				left = floorDivision(left, power).quotient
+				size += step
+			}
+			step //= 2
+		}
+		if left > 0n { size + 1 } else { size }
+	}
+
+	-- The bits that a result can take at most, to find room for it first.
+	function largestSize = (operator: Operator, left: BigInt, right: BigInt): Integer => {
+		when operator is {
+			Operator.add | Operator.subtract => Math.max(size(left), size(right)) + 1
+			Operator.multiply => size(left) + size(right)
+			Operator.floorDivide => size(left) + 1
+			Operator.floorRemainder => size(right)
+			Operator.power => {
+				let exponent = significant(left, right, largestExponent)
+				Math.max(size(left) * (small(exponent ?? largestExponent) ?? 0), 1)
+			}
+		}
+	}
+
+	-- The same number, when a JavaScript number holds it exactly.
+	function small = (value: BigInt): Integer? =>
+		if -9007199254740991n <= value <= 9007199254740991n {
+			Integer(value)
+		} else { none }
+
+	-- Whether a whole text is an integer: a sign or none, then decimal digits.
+	function isDecimal = (text: String): Boolean => {
+		let isSigned = text.startsWith("+") or text.startsWith("-")
+		let digits = if isSigned { deps.foundation.part(text, 1) } else { text }
+		for digit in digits {
+			if not "0" <= digit <= "9" {
+				return false
+			}
+		}
+		digits.length > 0
+	}
+}
+
+use { Operator, remainder } = integers
+
+-- The least and the greatest integers of 128 bits.
+let lowest = -170141183460469231731687303715884105728n
+let highest = 340282366920938463463374607431768211455n
+
+-- More bits than any memory has, with a small base.
+let largestExponent = 1099511627776n
+
+type Division = { quotient: BigInt, remainder: BigInt }
+
+-- The divisor is not zero.
+function floorDivision = (value: BigInt, divisor: BigInt): Division => {
+	assert divisor != 0n
+	{ quotient = value // divisor, remainder = value %% divisor }
+}
+
+function power = (base: BigInt, exponent: BigInt): BigInt => {
+	assert exponent >= 0n
+	base ** exponent
+}
+
+-- An exponent that gives the same power, or none above the limit. For the bases 0, 1 and -1 only zero
+-- and the parity count.
+function significant = (base: BigInt, exponent: BigInt, limit: BigInt): BigInt? => {
+	if base.abs() > 1n {
+		return if exponent <= limit { exponent } else { none }
+	}
+	if exponent == 0n { 0n } else { 2n - exponent %% 2n }
+}

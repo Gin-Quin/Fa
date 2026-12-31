@@ -1,0 +1,95 @@
+use { integers } = root
+use { Operator } = root.integers
+
+let lowest = -170141183460469231731687303715884105728n
+let highest = 340282366920938463463374607431768211455n
+
+test "every product of two integers is exact" {
+	assert integers.fixed(Operator.multiply, lowest, lowest)
+		== 28948022309329048855892746252171976963317496166410141009864396001978282409984n
+	assert integers.fixed(Operator.multiply, lowest, highest)
+		== -57896044618658097711785492504343953926464851149359812787997104700240680714240n
+	assert integers.fixed(Operator.multiply, highest, highest)
+		== 115792089237316195423570985008687907852589419931798687112530834793049593217025n
+}
+
+test "a division rounds down" {
+	for (left, right, quotient, remainder) in [
+		(7n, 2n, 3n, 1n)
+		(-7n, 2n, -4n, 1n)
+		(7n, -2n, -4n, -1n)
+		(-7n, -2n, 3n, -1n)
+		(6n, -3n, -2n, 0n)
+		(0n, -3n, 0n, 0n)
+	] {
+		assert integers.fixed(Operator.floorDivide, left, right) == quotient
+		assert integers.fixed(Operator.floorRemainder, left, right) == remainder
+	}
+	assert integers.fixed(Operator.floorDivide, lowest, -1n) == -lowest
+}
+
+test "a power beyond every type has no result" {
+	assert integers.fixed(Operator.power, -2n, 127n) == lowest
+	assert integers.fixed(Operator.power, 2n, 127n) == -lowest
+	assert integers.fixed(Operator.power, 2n, 128n) is none
+	assert integers.fixed(Operator.power, 2n, highest) is none
+	assert integers.fixed(Operator.power, -1n, highest) == -1n
+	assert integers.fixed(Operator.power, -1n, highest - 1n) == 1n
+	assert integers.fixed(Operator.power, 0n, 0n) == 1n
+	assert integers.fixed(Operator.power, 0n, highest) == 0n
+	assert integers.saturatingPower(-2n, highest) < lowest
+	assert integers.saturatingPower(highest, highest) > highest
+}
+
+test "the residues of a power agree with its exact result" {
+	-- the last one is the size of the range from the lowest to the highest integer
+	for size in [1n, 7n, highest + 1n, highest - lowest + 1n] {
+		for base in [lowest, -5n, 0n, 9n, size - 1n] {
+			mutable exact = 1n
+			for exponent in 0..4 {
+				assert integers.modularPower(base, BigInt(exponent), size)
+					== integers.remainder(exact, size)
+				exact = exact * base
+			}
+		}
+	}
+}
+
+test "a result fits the announced size" {
+	for (value, size) in [
+		(0n, 0)
+		(1n, 1)
+		(-2n, 2)
+		(255n, 8)
+		(256n, 9)
+		(highest, 128)
+		(highest + 1n, 129)
+	] {
+		assert integers.size(value) == size
+	}
+	for leftValue in -9..=9 {
+		for rightValue in -9..=9 {
+			let left = BigInt(leftValue)
+			let right = BigInt(rightValue)
+			for operator in [Operator.add, Operator.subtract, Operator.multiply] {
+				let result = integers.compute(operator, left, right)
+				assert result is not none
+				assert integers.size(result) <= integers.largestSize(operator, left, right)
+			}
+		}
+	}
+	let huge = 100000000000000000000000000000000000000001n
+	assert integers.compute(Operator.power, 0n, huge) == 0n
+	assert integers.compute(Operator.power, -1n, huge) == -1n
+	assert integers.compute(Operator.power, 2n, huge) is none
+	assert integers.largestSize(Operator.power, 2n, huge) > 1_000_000_000_000
+}
+
+test "a text is an integer only as a whole" {
+	for text in ["0", "+007", "-12345678901234567890123"] {
+		assert integers.isDecimal(text)
+	}
+	for text in ["", "+", "--1", "1.0", "1e3", " 1", "1_0", "٣"] {
+		assert not integers.isDecimal(text)
+	}
+}

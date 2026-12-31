@@ -1,0 +1,14 @@
+use { fields } = root
+
+test "paths group by the names they share" {
+	let paths = ["a", "b.c", "b.d.e", "b.d.f", "g.d.e"]
+	for (bits, expected) in [
+		(0n, "{{}}")
+		(1n, "{{ a }}")
+		(0b00110n, "{{ b {{ c, d {{ e }} }} }}")
+		(0b11000n, "{{ b {{ d {{ f }} }}, g {{ d {{ e }} }} }}")
+		(0b11111n, "{{ a, b {{ c, d {{ e, f }} }}, g {{ d {{ e }} }} }}")
+	] {
+		assert fields.describe(fields.selected(bits, paths)) == expected
+	}
+}

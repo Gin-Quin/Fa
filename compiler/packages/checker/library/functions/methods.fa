@@ -1,9 +1,32 @@
 -- Methods are functions declared inside a type. The declaration supplies
 -- their scope and the first parameter of an instance method.
-use { FunctionId, ValueType } = root.checked.core
+use branches = root.branches
+use { Checker } = root.check
+use { FunctionId, Statement, ValueType } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use { Facts } = root.facts
+use functionArguments = root.functions.arguments
+use { CallTarget, FormalParameter, Supplied } = root.functions.arguments
+use functions = root.functions.core
+use methods = root.functions.methods
+use { Method, MethodCall, MethodSource } = root.functions.methods
+use generics = root.generics.core
 use { Template } = root.generics.core
-use { Wants } = root.values
-use { NodeId } = deps.parser.nodes
+use { Usage } = root.generics.inference
+use genericMethods = root.generics.methods
+use identity = root.identity
+use modules = root.modules.core
+use { Home } = root.names
+use objects = root.objects.core
+use objectUnions = root.objectUnions
+use { Body } = root.scopes
+use syntax = root.syntax
+use { Parameter, View } = root.syntax
+use { Effects, Value, Wants, Way } = root.values
+use whenExpressions = root.whenExpressions
+use { at, small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 
 export namespace = {
@@ -27,5 +50,424 @@ export namespace = {
 	type Method = {
 		source: MethodSource
 		payload: ValueType?
+
+		-- Resolve the arguments for this alternative before comparing its
+		-- visible parameters with the other alternatives' parameters.
+		function function_ = (
+			self
+			checker: Checker
+			body: Body
+			call: MethodCall
+		): FunctionId? mutates checker.state => when self.source is {
+			MethodSource.Generic as { template } => {
+				let usage = Usage.Call { items = call.written, offset = 1, wants = call.wants }
+				generics.appliedFunction(checker, template, call.explicit, call.span, body, usage)
+			}
+			MethodSource.Function as { functionId } => {
+				if call.explicit.length == 0 {
+					return functionId
+				}
+				checker.error(
+					codes.genericArity
+					"This method takes no generic arguments"
+					call.span
+				)
+				none
+			}
+		}
+
+		-- A required method lists only the visible inputs. The declaration
+		-- includes the receiver before those inputs.
+		function forConstraint = (
+			self
+			checker: Checker
+			receiver: ValueType
+			required: ValueType
+			span: SourceSpan
+		): FunctionId? mutates checker.state => when self.source is {
+			MethodSource.Function as { functionId } => functionId
+			MethodSource.Generic as { template } => {
+				if required is not ValueType.Function {
+					return none
+				}
+				let signature = checker.state.types.signature(required.id)
+				let usage = Usage.Callback {
+					parameters = [self.payload ?? receiver, ...copy signature.parameters]
+					result = signature.result
+				}
+				generics.appliedFunction(checker, template, [], span, none, usage)
+			}
+		}
+
+		function receiver = (
+			self
+			checker: Checker
+			value: Value
+		): Value mutates checker.state.code =>
+			if self.payload is none {
+				copy value
+			} else {
+				objects.selectField(checker, value, 0, self.payload, value.span())
+			}
 	}
+
+	-- Reserve the same kind of function number as for a top-level declaration.
+	function declareMethods = (
+		checker: Checker
+		owner: Integer
+		value: NodeId
+	) mutates checker.state => {
+		let members = when syntax.view(checker.tree, value) is {
+			View.Object as { items } => items
+			View.Enumeration as { items } => items
+			View.NamedUnion as { members } => members
+			else => return
+		}
+		for member in members {
+			let written = syntax.view(checker.tree, member)
+			if written is not View.Function {
+				continue
+			}
+			let { name, isPredicate } = written
+			if checker.text(name) == "destroy" {
+				declareDestructor(checker, owner, name, member, isPredicate)
+			} else {
+				functions.declareFunction(checker, name, isPredicate, member, owner)
+			}
+		}
+	}
+
+	function badDestructor = (checker: Checker, span: SourceSpan) mutates checker.state => {
+		checker.error(
+			codes.destructorSignature
+			"Write `function destroy = (self) => {{ … }}`. It takes only `self`, returns `Void`, cannot throw and changes neither `self` nor a module value"
+			span
+		)
+	}
+
+	function ownedFunction = (checker: Checker, owner: Integer, name: String): FunctionId? => {
+		let position = checker.state.names.functionAt(Home.Type { id = owner }, name)
+		if position is none { none } else { small(position) }
+	}
+
+	function methodId = (checker: Checker, valueType: ValueType, name: String): FunctionId? => {
+		let owner = methods.methodOwnerFor(checker, valueType) ?? return none
+		methods.ownedFunction(checker, owner, name)
+	}
+
+	function methodOwnerFor = (checker: Checker, valueType: ValueType): Integer? => {
+		let types = checker.state.types
+		let owner = when valueType is {
+			ValueType.Object | ValueType.Cell as { id } => return types.objectOwner(id)
+			ValueType.Enumeration as id => ValueType.Enumeration(types.wholeEnumeration(id))
+			ValueType.Union | ValueType.Tagged => types.unionOwner(valueType) ?? return none
+			else => return none
+		}
+		checker.state.names.owner(owner)
+	}
+
+	function valueMethod = (checker: Checker, valueType: ValueType, name: String): Method? => {
+		let declared = methodSource(checker, valueType, name)
+		if declared is not none {
+			return Method { source = declared, payload = none }
+		}
+		if valueType is not ValueType.Tagged {
+			return none
+		}
+		let id = checker.state.types.objectPayload(valueType.id) ?? return none
+		let data = ValueType.Object { id }
+		Method { source = methodSource(checker, data, name) ?? return none, payload = data }
+	}
+
+	-- Checks code of a function in its scope, with its generic arguments.
+	function inFunction = <Result>(
+		checker: Checker
+		position: Integer
+		check: (checker: Checker) => Result mutates checker.state
+	): Result mutates checker.state => {
+		use entry = at(checker.state.functions, position)
+		let { owner, scope } = entry
+		let producer = entry.identity
+		identity.producing(
+			checker
+			producer
+			(checker) => modules.inScope(checker, scope, (checker) => {
+				checker.state.methodOwner = owner
+				generics.activateFunction(checker, position, owner)
+				check(checker)
+			})
+		)
+	}
+
+	function userCall = (
+		checker: Checker
+		body: Body
+		id: FunctionId
+		receiver: Value?
+		given: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let { name, owner } = at(checker.state.functions, id)
+		if owner is not none and not objects.requireAccess(checker, owner, name, span) {
+			return none
+		}
+		let callee = functions.recordCall(checker, id, span) ?? return none
+		use entry = at(checker.state.functions, id)
+		if receiver is not none
+			and entry.signature is not none
+			and entry.parameters().get(0)?.name != "self" {
+			checker.error(
+				codes.unknownMember
+				"Call `{name}` through its type. It takes no `self`"
+				span
+			)
+			return none
+		}
+		functions.directCall(checker, body, callee, receiver, given, span)
+	}
+
+	-- A common method chooses an implementation at run time, after evaluating
+	-- the receiver and the written arguments exactly once.
+	function commonCall = (
+		checker: Checker
+		body: Body
+		receiver: Value
+		name: Name
+		call: MethodCall
+	): Value? mutates checker.state, body => {
+		let span = call.span
+		mutable common = CommonMethod {
+			parameters = [{ name = "self", valueType = receiver.valueType() }]
+		}
+		for member in checker.state.types.members(receiver.valueType()) {
+			if not addAlternative(checker, body, member, name, call, common) {
+				return none
+			}
+		}
+		let target = CallTarget.Functions {
+			functions = common.alternatives.map((alternative) => alternative.functionId)
+		}
+		let supplied = functionArguments.bindWritten(
+			checker
+			body
+			target
+			checker.text(name)
+			span
+			call.written
+			common.parameters
+			receiver
+		)
+			?? return none
+		if not supplied.effects.completes {
+			return Value.stopped(checker.state.code, supplied.statements, supplied.effects, span)
+		}
+		let selected = alternativeCalls(checker, body, common, supplied, span) ?? return none
+		let block = selected.intoBlock(checker.state.code)
+		functionArguments.prepend(checker.state.code, block.block, supplied.statements)
+		mutable result = copy block
+		result.effects = supplied.effects.followedBy(block.effects)
+		branches.intoValue(checker, result, span)
+	}
+}
+
+-- What the alternatives of a union share of a method.
+type CommonMethod = {
+	alternatives: Array<Alternative> = []
+	parameters: Array<FormalParameter>
+	isVariadic: Boolean = false
+}
+
+type Alternative = {
+	member: ValueType
+	method: Method
+	functionId: FunctionId
+}
+
+-- A finalizer belongs to the written declaration, including its type
+-- arguments. Reserve it even if no user call ever names this method.
+function declareDestructor = (
+	checker: Checker
+	owner: Integer
+	name: Name
+	member: NodeId
+	isPredicate: Boolean
+) mutates checker.state => {
+	let file = checker.tree.sourceMap.fileIndex(name.start)
+	if not checker.state.modules.isForeign(file) {
+		checker.error(
+			codes.foreignDestructor
+			"Declare a `destroy` method in a `.foreign.fa` file"
+			name.span()
+		)
+		return
+	}
+	if syntax.isCStructure(checker.tree, at(checker.state.declaredTypes, owner).value) {
+		checker.error(
+			codes.structureDestructor
+			"C copies this structure freely, so it can't own a resource: declare `destroy` in a Fa type that holds it"
+			name.span()
+		)
+		return
+	}
+	if isPredicate or not isDestructor(checker, member) {
+		methods.badDestructor(checker, name.span())
+		return
+	}
+	if methods.ownedFunction(checker, owner, "destroy") is not none {
+		checker.error(codes.declaredTwice, "This type already has a `destroy` method", name.span())
+		return
+	}
+	let id = small(checker.state.functions.length)
+	functions.reserveFunction(checker, name, false, member, owner, 0)
+	checker.state.types.declareDestructor(owner, id)
+}
+
+-- Whether the function takes only `self`, and can neither fail nor ask for anything.
+function isDestructor = (checker: Checker, member: NodeId): Boolean => {
+	if syntax.functionGenerics(checker.tree, member).length > 0 {
+		return false
+	}
+	let signature = syntax.specializedSignature(checker.tree, member) ?? return false
+	if signature.parameters.length != 1 {
+		return false
+	}
+	let parameter = syntax.parameter(checker.tree, at(signature.parameters, 0))
+	parameter is Parameter.Untyped
+		and checker.text(parameter.name) == "self"
+		and signature.errors is none
+		and signature.requirements.length == 0
+}
+
+function methodSource = (checker: Checker, valueType: ValueType, name: String): MethodSource? => {
+	let template = genericMethods.genericMethod(checker, valueType, name)
+	if template is not none {
+		return MethodSource.Generic { template }
+	}
+	let functionId = methods.methodId(checker, valueType, name) ?? return none
+	MethodSource.Function { functionId }
+}
+
+-- Whether an alternative has the method, with the visible parameters of the others.
+function addAlternative = (
+	checker: Checker
+	body: Body
+	member: ValueType
+	name: Name
+	call: MethodCall
+	common: CommonMethod
+): Boolean mutates checker.state, common => {
+	let text = checker.text(name)
+	let method = methods.valueMethod(checker, member, text)
+	if method is none {
+		let described = expressions.describe(checker, member)
+		checker.error(
+			codes.needsNarrowing
+			"{described} has no method `{text}`. Narrow the receiver before the call"
+			name.span()
+		)
+		return false
+	}
+	let functionId = method.function_(checker, body, call) ?? return false
+	functions.recordCall(checker, functionId, call.span) ?? return false
+	let owner = at(checker.state.functions, functionId).owner
+	if not objects.requireAccess(checker, owner, text, call.span) {
+		return false
+	}
+	use entry = at(checker.state.functions, functionId)
+	let signature = entry.signature ?? return false
+	mutable declared: Array<FormalParameter> = []
+	for parameter in entry.parameters() {
+		declared.push({
+			name = parameter.parameterName()
+			valueType = parameter.valueType ?? return false
+		})
+	}
+	let takesSelf = declared.get(0)?.name == "self"
+	if takesSelf and declared.length > 0 {
+		declared[0] = copy at(common.parameters, 0)
+	}
+	let isFirst = common.alternatives.length == 0
+	if not takesSelf
+		or not isFirst
+			and (common.isVariadic != signature.variadic or declared != common.parameters) {
+		let described = expressions.describe(checker, member)
+		checker.error(
+			codes.needsNarrowing
+			"The parameters of `{text}` on {described} differ from the other alternatives. Narrow the receiver before the call"
+			name.span()
+		)
+		return false
+	}
+	if isFirst {
+		common.isVariadic = signature.variadic
+		common.parameters = declared
+	}
+	common.alternatives.push({ member, method, functionId })
+	true
+}
+
+-- Calls the method of the alternative that the receiver holds.
+function alternativeCalls = (
+	checker: Checker
+	body: Body
+	common: CommonMethod
+	supplied: Supplied
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let local = supplied.locals.get(0) ?? return none
+	let before = copy body.facts
+	mutable parameters = copy common.parameters
+	mutable exits: Facts? = none
+	mutable choices: Array<{ member: ValueType, value: Value }> = []
+	mutable result: Way? = none
+	for { member, method, functionId } in common.alternatives {
+		body.facts = before
+		let test = whenExpressions.alternativeTest(checker, body, local, member, span)
+			?? return none
+		body.facts = before.outcomes(test.condition()).whenTrue
+		let whole = checker.state.code.local(local, member, span)
+		let held = Value { expression = whole, type = member, written = span }
+		let value = method.receiver(checker, held)
+		let declared = at(at(checker.state.functions, functionId).parameters(), 0).valueType
+			?? return none
+		assert parameters.length > 0
+		parameters[0] = { name = "self", valueType = declared }
+		mutable branch = Supplied {
+			gathered = copy supplied.gathered
+			locals = copy supplied.locals
+		}
+		-- The method can change its receiver, or return a place inside it.
+		let place = functionArguments.borrowArgument(checker, body, value, branch.statements)
+			?? return none
+		assert branch.locals.length > 0
+		branch.locals[0] = place
+		let call = functionArguments.completeCall(
+			checker
+			body
+			functionId
+			span
+			parameters
+			branch
+		)
+			?? return none
+		if exits is not none {
+			body.facts.join(exits)
+		}
+		exits = copy body.facts
+		let way = Way.ofValue(checker.state.code, call)
+		result = if result is none {
+			way
+		} else {
+			branches.join(checker, result, way, Wants.Any) ?? return none
+		}
+		choices.push({ member, value = call })
+	}
+	let given = (result ?? return none).given ?? ValueType.Never
+	-- The alternative is known before any of these calls changes it.
+	let after = copy body.facts
+	body.facts = before
+	let selected = objectUnions.selectAlternative(checker, body, local, choices, given, span)
+		?? return none
+	body.facts = after
+	selected
 }

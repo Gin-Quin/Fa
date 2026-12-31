@@ -1,6 +1,44 @@
 -- A composition captures its functions once. Calling it runs a generated
 -- body with the ordinary argument conversions and contract checks at each step.
-use { FunctionId, ValueType } = root.checked.core
+use { Access } = root.access.core
+use requirements = root.access.requirements
+use { Checker } = root.check
+use check = root.check
+use {
+	BlockId
+	Callee
+	Code
+	ExpressionKind
+	FunctionId
+	FunctionType
+	LocalId
+	Statement
+	ValueType
+} = root.checked.core
+use checked = root.checked.core
+use { IntegerBase } = root.checked.core
+use codes = root.codes
+use constants = root.constants
+use { Clause } = root.contracts.core
+use expressions = root.expressions
+use { Origin, Side } = root.facts
+use functionArguments = root.functions.arguments
+use { DefaultArgument } = root.functions.arguments
+use chains = root.functions.composition
+use { Composed, KnownStep } = root.functions.composition
+use functionValues = root.functions.values
+use callables = root.generics.callables.core
+use generics = root.generics.core
+use { Usage } = root.generics.inference
+use identity = root.identity
+use { Interval } = root.intervals
+use { Body, LocalKind, ReturnRule } = root.scopes
+use syntax = root.syntax
+use tasks = root.tasks.core
+use { Effects, Value, Wants } = root.values
+use { append, at, small } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
 
 export namespace = {
 	-- Keep the public type with its target. A generated implementation can
@@ -8,5 +46,497 @@ export namespace = {
 	type KnownStep = {
 		functionId: FunctionId
 		valueType: ValueType
+
+		function value = (self, code: Code, span: SourceSpan): Value mutates code => {
+			let kind = ExpressionKind.Closure { functionId = self.functionId, captures = [] }
+			Value.new(code, kind, self.valueType, span)
+		}
 	}
+
+	-- A composed function, and its steps when each one is known.
+	type Composed = {
+		value: Value
+		steps: Array<KnownStep> = []
+	}
+
+	function knownSteps = (checker: Checker, value: Value): Array<KnownStep> => {
+		let kind = value.kind(checker.state.code)
+		if kind is not ExpressionKind.Closure or kind.captures.length > 0 {
+			return []
+		}
+		let entry = checker.state.functions.get(kind.functionId) ?? return []
+		let forwarded = entry.signature?.forward?.steps ?? []
+		if forwarded.length > 0 {
+			return forwarded
+		}
+		[{ functionId = kind.functionId, valueType = value.valueType() }]
+	}
+
+	function compositionSlice = (
+		checker: Checker
+		value: Value
+		index: NodeId
+		span: SourceSpan
+	): Composed? mutates checker.state => {
+		let steps = chains.knownSteps(checker, value)
+		if steps.length < 2 {
+			checker.error(
+				codes.unknownChain
+				"Only a named composition has a known chain of steps"
+				span
+			)
+			return none
+		}
+		let selected = selectedSteps(checker, steps, index)
+		if selected is none {
+			checker.error(
+				codes.compositionIndex
+				"Choose a nonempty range within these {steps.length} steps"
+				checker.span(index)
+			)
+			return none
+		}
+		let values = selected.map((step) => step.value(checker.state.code, span))
+		let result = if values.length == 1 {
+			at(values, 0)
+		} else {
+			composeSteps(checker, values, Effects.nothing(), span) ?? return none
+		}
+		Composed { value = result, steps = selected }
+	}
+
+	function composition = (
+		checker: Checker
+		body: Body
+		operands: Array<NodeId>
+		span: SourceSpan
+		first: FunctionId?
+		wants: Wants
+	): Composed? mutates checker.state, body => {
+		mutable effects = Effects.nothing()
+		mutable values: Array<Value> = []
+		mutable chain: Array<KnownStep>? = []
+		let wanted = wants.value()
+		let expected = if wanted is Wants.Type and wanted.valueType is ValueType.Function {
+			copy checker.state.types.signature(wanted.valueType.id).parameters
+		} else {
+			none
+		}
+		for index in operands {
+			let previous = values.get(-1)?.valueType()
+			let value = if previous is ValueType.Function {
+				let input = checker.state.types.signature(previous.id).result
+				compositionStep(checker, body, index, [input])
+			} else if first is not none {
+				functionValues.functionValue(checker, first, checker.span(index))
+			} else {
+				compositionStep(checker, body, index, expected)
+			}
+			let step = value ?? return none
+			effects = effects.followedBy(step.effects)
+			if not effects.completes {
+				values.push(step)
+				let given = values.map((value) => value.expression)
+				let stopped = Value.stoppedOperands(checker.state.code, given, effects, span)
+				return Composed { value = stopped }
+			}
+			if step.valueType() is not ValueType.Function {
+				checker.error(
+					codes.compositionType
+					"Each step of a composition must be a function"
+					step.span()
+				)
+				return none
+			}
+			if chain is not none {
+				let known = chains.knownSteps(checker, step)
+				if known.length == 0 {
+					chain = none
+				} else if chain.length + known.length > checked.maximumDepth {
+					checker.error(
+						codes.depthLimit
+						"This composition expands to too many steps"
+						span
+					)
+					return none
+				} else {
+					append(chain, known)
+				}
+			}
+			values.push(step)
+		}
+		Composed {
+			value = composeSteps(checker, values, effects, span) ?? return none
+			steps = chain ?? []
+		}
+	}
+
+	-- Omitted arguments after a pattern use the first step's entry point.
+	-- A named chain knows each step and needs no captured functions here.
+	function compositionEntry = (
+		checker: Checker
+		chain: Array<KnownStep>
+		defaults: Array<DefaultArgument?>
+		span: SourceSpan
+	): Boolean mutates checker.state, defaults => {
+		let target = functionArguments.implementation(defaults) ?? return true
+		let steps = chain.map((step) => step.value(checker.state.code, span))
+		let signatures = stepSignatures(checker, steps) ?? return false
+		let body = chainBody(checker, steps, signatures, span, { target, defaults }) ?? return false
+		let entry = functionValues.generatedFunction(
+			checker
+			"compose_entry"
+			span
+			defaults.length
+			at(signatures, signatures.length - 1).result
+			body.code
+		)
+		functionArguments.redirect(defaults, entry)
+		true
+	}
+}
+
+-- The code of a chain, and what its last step guarantees.
+type ChainBody = {
+	code: checked.Body
+	guarantees: Array<Clause>
+}
+
+-- The entry point of the first step, which runs its omitted defaults.
+type ChainEntry = {
+	target: FunctionId
+	defaults: Array<DefaultArgument?>
+}
+
+-- The steps of a written position or range, or none when it leaves the chain.
+function selectedSteps = (
+	checker: Checker
+	steps: Array<KnownStep>
+	index: NodeId
+): Array<KnownStep>? mutates checker.state => {
+	mutable start: Integer? = 0
+	mutable end: Integer? = steps.length
+	let range = syntax.range(checker.tree, index)
+	if range is none {
+		start = stepPosition(checker, index)
+		end = if start is none { none } else { start + 1 }
+	} else {
+		if range.start is not none {
+			start = stepPosition(checker, range.start)
+		}
+		if range.end is not none {
+			let last = stepPosition(checker, range.end)
+			end = if last is not none and range.inclusive { last + 1 } else { last }
+		}
+	}
+	if start is none or end is none or start >= end or end > steps.length {
+		return none
+	}
+	[for position in start..end { copy at(steps, position) }]
+}
+
+function stepPosition = (checker: Checker, node: NodeId): Integer? mutates checker.state => {
+	let number = constants.constantInteger(checker, node, IntegerBase.integer) catch _error =>
+		return none
+	if 0n <= number <= BigInt(checked.maximumDepth) { Integer(number) } else { none }
+}
+
+-- A step is captured in the resulting function, so a local generic
+-- function must take the same snapshots as any escaping reference.
+function compositionStep = (
+	checker: Checker
+	body: Body
+	index: NodeId
+	inputs: Array<ValueType>?
+): Value? mutates checker.state, body => {
+	if inputs is not none {
+		let usage = Usage.Step { parameters = inputs }
+		if callables.callbackAt(checker, body, index) is not none {
+			return callables.callbackInstance(checker, body, index, usage)
+		}
+		let named = generics.genericAt(checker, body, index)
+		if named is not none and named.template.isFunction() {
+			let { template, explicit } = named
+			let span = checker.span(index)
+			let id = generics.appliedFunction(checker, template, explicit ?? [], span, body, usage)
+				?? return none
+			return functionValues.functionValue(checker, id, span)
+		}
+	}
+	expressions.value(checker, body, index, Wants.Value)
+}
+
+function composeSteps = (
+	checker: Checker
+	steps: Array<Value>
+	effects: Effects
+	span: SourceSpan
+): Value? mutates checker.state => {
+	let signatures = stepSignatures(checker, steps) ?? return none
+	if signatures.length == 0 {
+		return none
+	}
+	let first = at(signatures, 0)
+	let result = at(signatures, signatures.length - 1).result
+	let errors = chainErrors(checker, signatures)
+	let access = chainAccess(checker, signatures)
+	let { code, guarantees } = chainBody(checker, steps, signatures, span, none) ?? return none
+	let functionId = functionValues.generatedFunction(
+		checker
+		"compose"
+		span
+		steps.length + first.parameters.length
+		result
+		code
+	)
+	let valueType = identity.addSignature(checker, {
+		isAsync = signatures.some((step) => step.isAsync)
+		variadic = first.variadic
+		names = first.names
+		parameters = first.parameters
+		result
+		errors
+		contract = {
+			access
+			fields = first.contract.fields
+			preconditions = first.contract.preconditions
+			guarantees
+		}
+	})
+	let captures = steps.map((step) => step.expression)
+	Value.new(
+		checker.state.code
+		ExpressionKind.Closure { functionId, captures }
+		valueType
+		span
+		effects = effects
+	)
+}
+
+function stepSignatures = (
+	checker: Checker
+	steps: Array<Value>
+): Array<FunctionType>? mutates checker.state => {
+	mutable signatures: Array<FunctionType> = []
+	for value in steps {
+		let ty = value.valueType()
+		if ty is not ValueType.Function {
+			return none
+		}
+		let step = copy checker.state.types.signature(ty.id)
+		if signatures.length > 0 and (step.parameters.length != 1 or step.variadic) {
+			checker.error(
+				codes.compositionArity
+				"Each following step must take one argument"
+				value.span()
+			)
+			return none
+		}
+		if signatures.length > 0 and step.changes(0) {
+			checker.error(
+				codes.compositionChange
+				"This step receives a temporary value and can't change it. Return a new value instead"
+				value.span()
+			)
+			return none
+		}
+		signatures.push(step)
+	}
+	signatures
+}
+
+function chainErrors = (
+	checker: Checker
+	signatures: Array<FunctionType>
+): ValueType mutates checker.state.types =>
+	checker.state.types.union(signatures.map((step) => step.errors))
+
+function chainAccess = (checker: Checker, signatures: Array<FunctionType>): Access => {
+	mutable access = copy at(signatures, 0).contract.access
+	for position in 1..signatures.length {
+		use step = at(signatures, position).contract.access
+		access.followedBy(step)
+		for ty in step.requirements {
+			if not access.requirements.some(
+				(known) => requirements.sameRequirement(checker, known, ty)
+			) {
+				access.requirements.push(ty)
+			}
+		}
+	}
+	access.requirements = access.requirements.sort((a, b) => requirements.compare(checker, a, b))
+	access
+}
+
+function chainBody = (
+	checker: Checker
+	steps: Array<Value>
+	signatures: Array<FunctionType>
+	span: SourceSpan
+	entry: ChainEntry?
+): ChainBody? mutates checker.state => {
+	if signatures.length == 0 {
+		return none
+	}
+	let first = at(signatures, 0)
+	mutable body = Body.new(ReturnRule.NotWritten)
+	body.isAsync = signatures.some((step) => step.isAsync)
+	body.errors = chainErrors(checker, signatures)
+	if entry is none {
+		for value in steps {
+			body.declare("", span, LocalKind.Parameter, value.valueType())
+		}
+	}
+	let offset = body.locals.length
+	let access = chainAccess(checker, signatures)
+	body.access.interface = access.bound(checker.state.code, [], [], offset)
+	mutable inputs: Array<Value> = []
+	for parameter, position in first.parameters {
+		let kind = if first.changes(position) { LocalKind.Mutable } else { LocalKind.Parameter }
+		let { local } = body.declare("", span, kind, parameter)
+		inputs.push(expressions.localValue(checker, body, local, span) ?? return none)
+	}
+	requirements.wrapperRequirements(checker, body, access, span)
+	let sides = functionValues.inputs(first, body, offset) ?? return none
+	functionValues.assume(first.contract, body, sides)
+	let start = at(steps, 0).span()
+	mutable output = if entry is none {
+		let called = expressions.localValue(checker, body, 0, start) ?? return none
+		functionValues.invoke(checker, body, first, called, none, inputs, Effects.nothing(), start)
+			?? return none
+	} else {
+		enteredStep(checker, body, first, inputs, entry, start) ?? return none
+	}
+	tasks.awaited(checker, output)
+	mutable statements: Array<Statement> = []
+	mutable guarantees: Array<Clause> = []
+	for position in 1..signatures.length {
+		let step = at(signatures, position)
+		let written = at(steps, position)
+		let span = written.span()
+		let expected = stepParameter(step, output.valueType())
+		let input = stepInput(checker, body, output, expected, span) ?? return none
+		if position + 1 == signatures.length {
+			guarantees = visibleGuarantees(step, input, expected, sides.length)
+		}
+		let local = functionArguments.bindArgument(checker, body, expected, input, statements)
+			?? return none
+		let argument = expressions.localValue(checker, body, local, span) ?? return none
+		let called = if entry is none {
+			expressions.localValue(checker, body, small(position), span) ?? return none
+		} else {
+			copy written
+		}
+		output = functionValues.invoke(
+			checker
+			body
+			step
+			called
+			none
+			[argument]
+			Effects.nothing()
+			span
+		)
+			?? return none
+		tasks.awaited(checker, output)
+	}
+	let { block } = output.intoBlock(checker.state.code)
+	functionArguments.prepend(checker.state.code, block, statements)
+	ChainBody { code = check.checkedBody(body, block) ?? return none, guarantees }
+}
+
+-- Prove the public contract against the declared types.
+-- The implementation accepts optional slots for omissions.
+function enteredStep = (
+	checker: Checker
+	body: Body
+	first: FunctionType
+	inputs: Array<Value>
+	entry: ChainEntry
+	span: SourceSpan
+): Value? mutates checker.state, body, inputs => {
+	let fact = functionValues.invocationFact(checker, body, first, inputs, span, none)
+		?? return none
+	for input, position in inputs {
+		let default = entry.defaults.get(position)
+		if default is DefaultArgument.Entry {
+			use local = body.local(small(position))
+			local.valueType = default.default.incoming
+			input.retype(checker.state.code, default.default.incoming)
+		}
+	}
+	let kind = ExpressionKind.Call {
+		callee = Callee.Function { functionId = entry.target }
+		arguments = inputs.map((input) => input.expression)
+	}
+	mutable call = Value.new(checker.state.code, kind, first.result, span)
+	call.called(fact, Effects.nothing())
+	call
+}
+
+-- What a step takes from the previous one, whose values it prints when it takes any.
+function stepParameter = (step: FunctionType, offered: ValueType): ValueType =>
+	if step.printsArguments and offered.hasValues() { offered } else { at(step.parameters, 0) }
+
+-- What the previous step returns, as this one takes it.
+function stepInput = (
+	checker: Checker
+	body: Body
+	output: Value
+	expected: ValueType
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let offered = output.valueType()
+	let fits = expected is ValueType.Integer
+		and offered is ValueType.Integer
+		and Interval.of(expected).contains(output.side().interval)
+	if not fits and not checker.state.types.accepts(expected, offered) {
+		let taken = checker.typeName(expected)
+		let returned = checker.typeName(offered)
+		checker.error(
+			codes.compositionType
+			"This step takes {taken}, but the previous step returns {returned}"
+			span
+		)
+		return none
+	}
+	mutable argument = copy output
+	let wants = Wants.Type { valueType = expected }
+	if expressions.typed(checker, body, argument, wants, false) { argument } else { none }
+}
+
+-- Export only guarantees independent of the private
+-- intermediate value. Rebase the final result as well.
+function visibleGuarantees = (
+	step: FunctionType
+	input: Value
+	expected: ValueType
+	result: Integer
+): Array<Clause> => {
+	mutable sides: Array<Side> = []
+	if Interval.tracked(expected) is not none {
+		sides.push(Side.within(input.side().interval))
+	}
+	for field in step.contract.fields {
+		sides.push(Side.within(field.range()))
+	}
+	let hidden = sides.length
+	let interval = Interval.ofType(step.result)
+	if interval is not none {
+		sides.push({ interval, origin = Origin.parameterAt(result) })
+	}
+	[
+		for clause in step.contract.guarantees {
+			if not mentionsHidden(clause, hidden) { clause.substitute(sides) }
+		}
+	]
+}
+
+function mentionsHidden = (clause: Clause, count: Integer): Boolean => {
+	for position in 0..count {
+		if clause.mentions(position) {
+			return true
+		}
+	}
+	false
 }

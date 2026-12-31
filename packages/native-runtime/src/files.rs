@@ -300,6 +300,27 @@ pub unsafe extern "C" fn fa_move_path(answer: &mut MaybeUninit<Answer>, text: Te
 	}
 }
 
+/// Gives the absolute path without links.
+///
+/// # Safety
+/// `text` is a live string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_resolve_path(answer: &mut MaybeUninit<Answer>, text: Text) {
+	let mut resolved = [0u8; libc::PATH_MAX as usize];
+	// SAFETY: the caller lends the string.
+	let path = unsafe { path(text) };
+	let content = path.and_then(|path| {
+		// SAFETY: the path ends with a zero, and the system can write its longest path.
+		let found = unsafe { libc::realpath(path.as_ptr(), resolved.as_mut_ptr().cast()) };
+		if found.is_null() {
+			return Err(Problem::System(error_number()));
+		}
+		// SAFETY: the system wrote a path that ends with a zero.
+		Ok(unsafe { CStr::from_ptr(found) }.to_bytes().to_vec())
+	});
+	answer.write(content.into());
+}
+
 /// # Safety
 /// `text` is a live string.
 #[unsafe(no_mangle)]

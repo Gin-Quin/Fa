@@ -36,6 +36,9 @@ export const deleteFile = (path) => answer(() => files.unlinkSync(path));
 
 export const movePath = (path, target) => answer(() => files.renameSync(path, target));
 
+export const resolvePath = (path) =>
+	answer(() => new TextEncoder().encode(files.realpathSync.native(path)));
+
 export function pathKind(path) {
 	try {
 		const found = files.statSync(path);

@@ -31,6 +31,9 @@ export namespace = {
 	async function move = (path: String, target: String) throws FileError =>
 		try system.move(path, target)
 
+	-- The absolute path of a file or a directory, without any `.`, `..` nor symbolic link.
+	async function resolve = (path: String): String throws FileError => try system.resolve(path)
+
 	-- Whether a file, not a directory, is at this path.
 	async function exists = (path: String): Boolean => system.isFile(path)
 }

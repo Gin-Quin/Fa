@@ -1,0 +1,64 @@
+use { TextError } = library.text.core
+use { parse } = library.text.parser
+use { programText } = library.text.printer
+use { File, FileError } = std.fs
+
+-- What a command says about a text: `none` when there is nothing to say.
+type Command = (text: String) => String? throws TextError
+
+-- The first line that is not the same in both texts.
+function difference = (expected: String, given: String): String? => {
+	if expected == given {
+		return none
+	}
+	let others = given.split("\n")
+	for line, index in expected.split("\n") {
+		let other = others.get(index)
+		if other != line {
+			return "line {index + 1}: expected `{line}`, found `{other ?? "the end"}`"
+		}
+	}
+	"more lines than expected"
+}
+
+-- The text after the expectations of a test, which are the comments at its start.
+function program = (text: String): String => {
+	mutable lines = text.split("\n")
+	while lines.get(0)?.startsWith("--") ?? false {
+		lines.delete(0) catch _ => {}
+	}
+	lines.join("\n")
+}
+
+function format = (text: String): String? throws TextError =>
+	difference(program(text), programText(try parse(text)))
+
+function print = (text: String): String? throws TextError => programText(try parse(text))
+
+let commands: Map<String, Command> = [("format", format), ("print", print)]
+
+-- Runs a command on programs in the text form, and gives what it says about each file:
+-- `format` checks that a program is written back as it is, `print` writes it. The exit code is 1 when
+-- a file is refused or, for `format`, written in another way.
+export function = (arguments: Array<String>): Integer throws FileError => {
+	let name = arguments.get(0) ?? ""
+	let command = commands.get(name)
+	if command is none {
+		console.error("usage: ir format|print <file.ir>…")
+		return 1
+	}
+	mutable status = 0
+	for path, index in arguments {
+		if index > 0 {
+			let text = try File.readText(path)
+			let answer = command(text) catch error => when error is {
+				TextError.Refused as { line, column, message } => "{line}:{column}: {message}"
+			}
+			if answer is not none {
+				console.log(if name == "print" { answer.trimEnd() } else { "{path}: {answer}" })
+				status = if name == "print" { status } else { 1 }
+			}
+		}
+	}
+	status
+}

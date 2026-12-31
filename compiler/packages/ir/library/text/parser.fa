@@ -1,0 +1,1477 @@
+use {
+	binaryOperators
+	builtins
+	isNamedFloat
+	stringOperations
+	TextError
+	unaryOperators
+} = root.text.core
+use { quoted, Token, tokenize } = root.text.tokens
+use { after, before, isDigit, isIdentifier, isName, isPrivateField, isReserved, isTag } = root.names
+use { named } = root.ranges
+use { small } = deps.foundation
+use {
+	Assertion
+	Block
+	Call
+	Callee
+	Constant
+	FieldOrigin
+	Foreign
+	ForeignCode
+	Function
+	FunctionId
+	Local
+	LocalId
+	Location
+	maximumNesting
+	Operand
+	Outside
+	Overflow
+	Parallel
+	Passing
+	PathStep
+	Place
+	Program
+	RecordField
+	resolveStep
+	SourcePath
+	SourceStep
+	Start
+	Statement
+	Test
+	TestMode
+	Value
+	VariadicItem
+} = root.program.core
+use {
+	ArrayStorage
+	bigIntType
+	booleanType
+	bytesType
+	Field
+	float32Type
+	float64Type
+	Kind
+	Layout
+	Member
+	neverType
+	newTypes
+	noneType
+	observerType
+	Ownership
+	Parameter
+	percentageType
+	pointerType
+	sourceType
+	stringType
+	TypeId
+	TypeKind
+	Types
+	voidType
+} = root.types
+
+export namespace = {
+	-- Resolve names across the whole program, leaving scope and type checks to `validate`.
+	function parse = (text: String): Program throws TextError.Refused => {
+		let tokens = tokenize(text)
+		mutable functions: Map<String, FunctionId> = []
+		mutable count: FunctionId = 0
+		mutable isAfterKeyword = false
+		for token in tokens {
+			if isAfterKeyword and isName(token.text) {
+				functions.getOrInsert(token.text, count)
+				count = count.saturatingAdd(1)
+			}
+			isAfterKeyword = token.text == "function"
+		}
+		mutable parser = Parser { tokens, functions, types = newTypes() }
+		try parser.program()
+	}
+}
+
+use { typeText } = root.text.printer
+
+-- The position of a local with its type.
+type Known = { local: LocalId, valueType: TypeId }
+
+type Guarded = { place: Place, guard: Operand? }
+
+-- The steps of a place that are still to read.
+type Path = { place: Place, current: TypeId, token: Token, rest: String }
+
+type Parser = {
+	tokens: Array<Token>
+	position: Integer = 0
+	functions: Map<String, FunctionId>
+	locals: Map<String, Known> = []
+	declarations: Array<Local> = []
+	types: Types
+
+	-- The final token marks the end of input and is never consumed.
+	function current = (self): Token => {
+		assert 0 <= self.position < self.tokens.length
+		self.tokens[self.position]
+	}
+
+	-- The text of a token after the current one.
+	function ahead = (self, distance: Integer): String =>
+		self.tokens.get(self.position + distance)?.text ?? ""
+
+	function second = (self): String => self.ahead(1)
+
+	function take = (self): Token mutates self.position => {
+		let token = self.current()
+		if not token.text.isEmpty() {
+			self.position += 1
+		}
+		token
+	}
+
+	function consume = (self, text: String): Boolean mutates self.position => {
+		if self.current().text != text {
+			return false
+		}
+		self.take()
+		true
+	}
+
+	function require = (
+		self
+		text: String
+	): Void throws TextError.Refused mutates self.position => {
+		if not self.consume(text) {
+			try self.current().expected(quoted(text))
+		}
+	}
+
+	function name = (self): Token throws TextError.Refused mutates self.position => {
+		let token = self.take()
+		if not token.isName() {
+			try notName(token, "a name")
+		}
+		token
+	}
+
+	function functionName = (self): Token throws TextError.Refused mutates self.position => {
+		let token = self.take()
+		if not token.isName() {
+			try notName(token, "a function name")
+		}
+		token
+	}
+
+	function program = (self): Program throws TextError.Refused mutates self => {
+		mutable functions: Array<Function> = []
+		mutable file: String? = none
+		mutable entry: FunctionId? = none
+		mutable tests: Array<Test> = []
+		mutable layouts: Array<Layout> = []
+		mutable modules: Array<TypeId> = []
+		loop {
+			let keyword = self.take()
+			let isStart = entry is none and functions.length == 0
+			if keyword.text.isEmpty() {
+				break
+			} else if keyword.text == "file" {
+				let token = self.take()
+				file = try token.string()
+			} else if keyword.text == "layout" and isStart {
+				if try self.number() != layouts.length {
+					try keyword.expected("a consecutive layout index")
+				}
+				try self.require("=")
+				let definition = try self.valueType()
+				layouts.push({ key = keyOf(layouts.length), definition })
+			} else if keyword.text == "module" and isStart {
+				if try self.number() != modules.length {
+					try keyword.expected("a consecutive module index")
+				}
+				try self.require(":")
+				modules.push(try self.valueType())
+			} else if keyword.text == "entry" {
+				if entry is not none {
+					try keyword.refuse("expected only one entry line, found another")
+				}
+				let name = try self.functionName()
+				entry = try self.functionReference(name, "entry")
+				self.types.setLayouts(layouts)
+				for module in modules {
+					module = self.types.attach(module)
+				}
+			} else if keyword.text == "test" {
+				tests.push(try self.testEntry())
+			} else if keyword.text == "function" or keyword.text == "async" {
+				let isAsync = keyword.text == "async"
+				if isAsync {
+					try self.require("function")
+				}
+				if file is none {
+					try keyword.expected("a file line before the first function")
+				}
+				functions.push(try self.function_(file, isAsync))
+			} else {
+				try keyword.expected("file, entry, test or function")
+			}
+		}
+		if entry is none {
+			try self.current().expected("an entry line")
+		}
+		Program { types = copy self.types, modules, functions, entry, tests }
+	}
+
+	function testEntry = (self): Test throws TextError.Refused mutates self.position => {
+		let mode = if self.consume("skip") {
+			TestMode.skip
+		} else if self.consume("only") {
+			TestMode.only
+		} else {
+			TestMode.run
+		}
+		let name = try self.take().string()
+		let token = try self.functionName()
+		let functionId = try self.functionReference(token, "test function")
+		Test { name, mode, functionId, location = try self.location() }
+	}
+
+	function functionReference = (
+		self
+		name: Token
+		role: String
+	): FunctionId throws TextError.Refused => {
+		let known = self.functions.get(name.text)
+		if known is none {
+			try name.refuse("unknown {role} {quoted(name.text)}")
+		}
+		known
+	}
+
+	function function_ = (
+		self
+		file: String
+		isAsync: Boolean
+	): Function throws TextError.Refused mutates self => {
+		let name = (try self.functionName()).text
+		try self.require("(")
+		self.collectLocals()
+		self.declarations = []
+		if not self.consume(")") {
+			loop {
+				try self.parameter()
+				if not self.consume(",") {
+					break
+				}
+			}
+			try self.require(")")
+		}
+		let parameterCount = self.declarations.length
+		try self.require(":")
+		let result = try self.valueType()
+		let errors = try self.errors()
+		let outside: Outside? = if self.consume("foreign") {
+			Outside.Foreign(try self.foreign())
+		} else { none }
+		let body = if outside is none { try self.block(0) } else { Block {} }
+		Function {
+			name
+			file
+			parameterCount
+			result
+			errors
+			isAsync
+			locals = copy self.declarations
+			body
+			outside
+		}
+	}
+
+	function parameter = (self): Void throws TextError.Refused mutates self => {
+		let ownership = self.parameterOwnership()
+		let isShared = ownership == Ownership.mutated
+			and self.second() != ":"
+			and self.consume("shared")
+		let isLive = self.second() != ":" and self.consume("live")
+		let isFollowed = isLive or self.second() != ":" and self.consume("followed")
+		let id = try self.declaration(ownership)
+		use local = deps.foundation.at(self.declarations, id)
+		local.isShared = isShared
+		local.isFollowed = isFollowed
+		local.isLive = isLive
+	}
+
+	function foreign = (self): Foreign throws TextError.Refused mutates self => {
+		let word = self.take()
+		let code = when word.text is {
+			"symbol" => ForeignCode.Symbol { name = self.take().text }
+			"read" => ForeignCode.Read
+			"write" => ForeignCode.Write
+			"offset" => {
+				try self.require("<")
+				let item = try self.valueType()
+				try self.require(">")
+				ForeignCode.Offset { item }
+			}
+			"copy" => ForeignCode.Copy
+			"text" => ForeignCode.Text
+			else => try word.expected("the code of a foreign function")
+		}
+		try self.require("(")
+		mutable passed: Array<Passing> = []
+		while not self.consume(")") {
+			if passed.length > 0 {
+				try self.require(",")
+			}
+			passed.push(try self.passing())
+		}
+		Foreign { code, arguments = passed }
+	}
+
+	function passing = (self): Passing throws TextError.Refused mutates self.position => {
+		let word = self.take()
+		when word.text is {
+			"value" => Passing.Value
+			"address" => Passing.Address
+			"items" => Passing.Items
+			"text" => Passing.Text
+			"code" => {
+				let name = try self.functionName()
+				Passing.Code { functionId = try self.functionReference(name, "function") }
+			}
+			else => try word.expected("how an argument reaches C")
+		}
+	}
+
+	-- Read past entire types so that a field name never declares a local. Keep the type
+	-- for paths that precede their declaration (reported later by UsedInScope).
+	function collectLocals = (self): Void mutates self => {
+		self.locals = []
+		let start = self.position
+		mutable count: LocalId = 0
+		mutable isParameter = true
+		mutable isAfterLocal = false
+		while not self.isEndOfFunction() {
+			if isAfterLocal {
+				self.state()
+			}
+			let name = self.take()
+			if name.text == ")" {
+				isParameter = false
+			}
+			if (isParameter or isAfterLocal) and name.isName() and self.consume(":") {
+				let valueType: TypeId? = self.valueType() catch _error => none
+				if valueType is none {
+					break
+				}
+				self.locals.getOrInsert(name.text, { local = count, valueType })
+				count = count.saturatingAdd(1)
+			}
+			isAfterLocal = name.text
+				is "local" | "static" | "catch" | "borrow" | "mut" | "resolve" | "view"
+		}
+		self.position = start
+	}
+
+	function isEndOfFunction = (self): Boolean => {
+		let text = self.current().text
+		text.isEmpty() or text == "function" or text == "async" and self.second() == "function"
+	}
+
+	function parameterOwnership = (self): Ownership mutates self.position => {
+		if self.second() == ":" {
+			Ownership.borrowed
+		} else if self.consume("own") {
+			Ownership.owned
+		} else if self.consume("view") {
+			Ownership.view
+		} else if self.consume("mut") {
+			Ownership.mutated
+		} else {
+			Ownership.borrowed
+		}
+	}
+
+	function declaration = (
+		self
+		ownership: Ownership
+		isStatic: Boolean = false
+	): LocalId throws TextError.Refused mutates self => {
+		let isState = self.state()
+		let name = (try self.name()).text
+		try self.require(":")
+		let valueType = try self.valueType()
+		let local = small(self.declarations.length)
+		self.declarations.push({ name, ownership, valueType, isState, isStatic })
+		local
+	}
+
+	-- The local with the name that follows.
+	function knownLocal = (
+		self
+		error: String
+	): LocalId throws TextError.Refused mutates self.position => {
+		let name = try self.name()
+		let known = self.locals.get(name.text)
+		if known is none {
+			try name.refuse(error)
+		}
+		known.local
+	}
+
+	-- The word before the name of an observed place.
+	function state = (self): Boolean mutates self.position =>
+		self.second() != ":" and self.consume("state")
+
+	function valueType = (self): TypeId throws TextError.Refused mutates self => {
+		mutable alternatives = [try self.namedType()]
+		loop {
+			if self.consume("?") {
+				alternatives.push(noneType)
+			} else if self.consume("|") {
+				alternatives.push(try self.namedType())
+			} else {
+				return self.types.union(alternatives)
+			}
+		}
+	}
+
+	function namedType = (self): TypeId throws TextError.Refused mutates self => {
+		let token = self.take()
+		let simple = simpleTypes.get(token.text)
+		if simple is not none {
+			return simple
+		}
+		when token.text is {
+			"{{" => try self.objectType()
+			"(" => try self.tupleType()
+			"Rec" => {
+				try self.require("<")
+				let key = try self.number()
+				try self.require(">")
+				self.types.reference(UInt64(key))
+			}
+			"Fields" => try self.flagsType()
+			"Enum" => try self.enumerationType()
+			"Selection" | "OptionalSelection" => {
+				try self.require("<")
+				let owner = try self.valueType()
+				try self.require(",")
+				let item = try self.valueType()
+				try self.require(">")
+				self.types.intern(TypeKind.Selection {
+					owner
+					item
+					optional = token.text == "OptionalSelection"
+				})
+			}
+			"Function" => try self.functionType()
+			"Task" => {
+				try self.require("<")
+				let result = try self.valueType()
+				let errors = try self.errors()
+				try self.require(">")
+				self.types.intern(TypeKind.Task { result, errors })
+			}
+			"Array" | "GrowingArray" | "InlineArray" | "Pool" | "Columnar" | "Set" | "Map" | "Cell" =>
+				try self.collectionType(token.text)
+			"Worker" => {
+				try self.require("<")
+				let name = try self.take().string()
+				try self.require(",")
+				let contents = try self.valueType()
+				try self.require(">")
+				self.types.cell(contents, worker = name)
+			}
+			"Integer" | "WideInteger" => {
+				try self.require("<")
+				let minimum = try self.integer()
+				try self.require(",")
+				let maximum = try self.integer()
+				try self.require(">")
+				self.types.integer({ minimum, maximum, wide = token.text == "WideInteger" })
+			}
+			else => try self.taggedType(token)
+		}
+	}
+
+	-- A member of a named union, or an integer range that has a name.
+	function taggedType = (self, token: Token): TypeId throws TextError.Refused mutates self => {
+		if not isTag(token.text) {
+			let known = named.find((candidate) => candidate.name == token.text)
+			if known is none {
+				try token.refuse("unknown type {quoted(token.text)}")
+			}
+			return self.types.integer(known.range)
+		}
+		if not self.consume("(") {
+			return self.types.intern(TypeKind.Tagged { tag = token.text, data = none })
+		}
+		let isTransparent = self.consume("=")
+		let data = try self.valueType()
+		try self.require(")")
+		self.types.intern(TypeKind.Tagged { tag = token.text, data, isTransparent })
+	}
+
+	function objectType = (self): TypeId throws TextError.Refused mutates self => {
+		mutable fields: Array<Field> = []
+		while self.current().text != "}}" {
+			let isState = self.state()
+			let name = try self.fieldName()
+			try self.require(":")
+			let valueType = try self.valueType()
+			fields.push({ name, valueType, isState })
+			if not self.consume(",") {
+				break
+			}
+		}
+		try self.require("}}")
+		self.types.intern(TypeKind.Record { fields })
+	}
+
+	-- A tuple is the record whose fields are named by their positions. One item parses,
+	-- for the validator to refuse it (`ValidRecord`).
+	function tupleType = (self): TypeId throws TextError.Refused mutates self => {
+		mutable fields: Array<Field> = []
+		loop {
+			let valueType = try self.valueType()
+			fields.push({ name = "{fields.length}", valueType })
+			if not self.consume(",") {
+				break
+			}
+		}
+		try self.require(")")
+		self.types.intern(TypeKind.Record { fields })
+	}
+
+	function flagsType = (self): TypeId throws TextError.Refused mutates self => {
+		try self.require("{{")
+		mutable paths: Array<String> = []
+		if not self.consume("}}") {
+			loop {
+				let path = self.take()
+				if not path.text.split(".").every((part) => isIdentifier(part)) {
+					try path.expected("a flag path")
+				}
+				paths.push(path.text)
+				if not self.consume(",") {
+					break
+				}
+			}
+			try self.require("}}")
+		}
+		self.types.intern(TypeKind.Fields { paths })
+	}
+
+	function enumerationType = (self): TypeId throws TextError.Refused mutates self => {
+		try self.require("{{")
+		let isPinned = self.second() == "="
+		mutable members: Array<Member> = []
+		while self.current().text != "}}" {
+			let name = (try self.name()).text
+			mutable value = BigInt(members.length)
+			if isPinned {
+				try self.require("=")
+				value = try self.integer()
+			}
+			members.push({ name, value })
+			if not self.consume(",") {
+				break
+			}
+		}
+		try self.require("}}")
+		self.types.intern(TypeKind.Enumeration { members })
+	}
+
+	function functionType = (self): TypeId throws TextError.Refused mutates self => {
+		try self.require("<")
+		let isAsync = self.consume("async")
+		try self.require("(")
+		mutable parameters: Array<Parameter> = []
+		if not self.consume(")") {
+			loop {
+				let ownership = self.parameterOwnership()
+				let isFollowed = self.consume("followed")
+				let valueType = try self.valueType()
+				parameters.push({ ownership, valueType, isFollowed })
+				if not self.consume(",") {
+					break
+				}
+			}
+			try self.require(")")
+		}
+		try self.require(":")
+		let result = try self.valueType()
+		let errors = try self.errors()
+		try self.require(">")
+		self.types.intern(TypeKind.Function { parameters, result, errors, isAsync })
+	}
+
+	function collectionType = (
+		self
+		name: String
+	): TypeId throws TextError.Refused mutates self => {
+		try self.require("<")
+		let item = try self.valueType()
+		let kind = when name is {
+			"Set" => TypeKind.Set { item }
+			"Cell" => TypeKind.Cell { contents = item, worker = none }
+			"Map" => {
+				try self.require(",")
+				let value = try self.valueType()
+				let fields: Array<Field> = [
+					{ name = "0", valueType = item }
+					{ name = "1", valueType = value }
+				]
+				TypeKind.Map { item = self.types.intern(TypeKind.Record { fields }) }
+			}
+			"GrowingArray" => TypeKind.Array { item, storage = ArrayStorage.Growing }
+			"Pool" => TypeKind.Array { item, storage = ArrayStorage.Pool }
+			"Columnar" => TypeKind.Array { item, storage = ArrayStorage.Columnar }
+			"InlineArray" => {
+				try self.require(",")
+				let capacity = try self.number()
+				TypeKind.Array { item, storage = ArrayStorage.Inline { capacity } }
+			}
+			else => TypeKind.Array { item, storage = ArrayStorage.Dynamic }
+		}
+		try self.require(">")
+		self.types.intern(kind)
+	}
+
+	function errors = (self): TypeId? throws TextError.Refused mutates self =>
+		if self.consume("throws") { try self.valueType() } else { none }
+
+	-- A private field begins with `#`.
+	function fieldName = (self): String throws TextError.Refused mutates self.position => {
+		if isPrivateField(self.current().text) {
+			return self.take().text
+		}
+		(try self.name()).text
+	}
+
+	function integer = (self): BigInt throws TextError.Refused mutates self.position => {
+		let token = self.take()
+		try integerOf(token)
+	}
+
+	function number = (self): UInt32 throws TextError.Refused mutates self.position => {
+		let token = self.take()
+		let value: Integer? = Integer.parse(token.text) catch _error => none
+		if value is none or not (0 <= value <= 4294967295) {
+			try token.expected("an unsigned 32-bit number")
+		}
+		value
+	}
+
+	function label = (self): UInt32 throws TextError.Refused mutates self.position => {
+		try self.require("@")
+		try self.number()
+	}
+
+	function block = (self, depth: Integer): Block throws TextError.Refused mutates self => {
+		let opening = self.current()
+		try self.require("{{")
+		if depth > maximumNesting {
+			try opening.refuse("blocks are nested deeper than {maximumNesting}")
+		}
+		mutable statements: Array<Statement> = []
+		while not self.consume("}}") {
+			statements.push(try self.statement(depth))
+		}
+		Block { statements }
+	}
+
+	function statement = (
+		self
+		depth: Integer
+	): Statement throws TextError.Refused mutates self => {
+		if self.second() == "=" {
+			let place = try self.place()
+			try self.require("=")
+			return Statement.Assign { place, value = try self.value() }
+		}
+		let keyword = self.take()
+		when keyword.text is {
+			"if" => {
+				let condition = try self.operand()
+				let thenBlock = try self.block(depth + 1)
+				let elseBlock = if self.consume("else") { try self.block(depth + 1) } else {
+					Block {}
+				}
+				Statement.If { condition, thenBlock, elseBlock }
+			}
+			"loop" => {
+				let label = try self.label()
+				let parallelism: Parallel? = if self.consume("parallel") {
+					try self.parallelism()
+				} else { none }
+				Statement.Loop { label, parallelism, body = try self.block(depth + 1) }
+			}
+			"do" => {
+				let body = try self.block(depth + 1)
+				try self.require("catch")
+				let error = try self.declaration(Ownership.owned)
+				Statement.Catch { body, error, handler = try self.block(depth + 1) }
+			}
+			else => try self.simpleStatement(keyword)
+		}
+	}
+
+	-- The locals of a loop whose rounds several threads can share.
+	function parallelism = (self): Parallel throws TextError.Refused mutates self.position => {
+		try self.require("(")
+		let counter = try self.knownLocal("unknown counter")
+		let isInclusive = self.consume("through")
+		if not isInclusive {
+			try self.require("to")
+		}
+		let end = try self.knownLocal("unknown end")
+		let threads: LocalId? = if self.consume(",") {
+			try self.knownLocal("unknown number of threads")
+		} else { none }
+		try self.require(")")
+		Parallel { counter, end, isInclusive, threads }
+	}
+
+	function simpleStatement = (
+		self
+		keyword: Token
+	): Statement throws TextError.Refused mutates self => {
+		when keyword.text is {
+			"expose" => {
+				let local = try self.knownLocal("unknown module local")
+				try self.require("as")
+				try self.require("module")
+				Statement.Expose { local, module = try self.number() }
+			}
+			"resolve" | "reselect" => {
+				let rebind = keyword.text == "reselect"
+				let local = if rebind {
+					try self.knownLocal("unknown reference")
+				} else {
+					try self.declaration(Ownership.borrowed)
+				}
+				try self.require("=")
+				let owner = try self.place()
+				try self.require("from")
+				Statement.Resolve { local, owner, selection = try self.operand(), rebind }
+			}
+			"borrow" => {
+				let local = try self.declaration(Ownership.borrowed)
+				try self.require("=")
+				let source = try self.borrowSource()
+				Statement.Borrow { local, place = source.place, guard = source.guard }
+			}
+			"reborrow" => {
+				let local = try self.knownLocal("unknown reference")
+				try self.require("=")
+				if self.consume("none") {
+					return Statement.ClearReference { local }
+				}
+				let source = try self.borrowSource()
+				Statement.Reborrow { local, place = source.place, guard = source.guard }
+			}
+			"defer_drop" | "defer_child" | "finalize" => try self.deferred(keyword)
+			"drop" | "drop_if_live" => {
+				try self.require("(")
+				let local = try self.knownLocal("unknown drop local")
+				let destructor: FunctionId? = if self.consume(",") { try self.destructor() } else {
+					none
+				}
+				try self.require(")")
+				Statement.Drop { local, destructor, conditional = keyword.text == "drop_if_live" }
+			}
+			"local" | "static" | "mut" | "view" => {
+				let ownership = when keyword.text is {
+					"mut" => Ownership.mutated
+					"view" => Ownership.view
+					else => Ownership.owned
+				}
+				let local = try self.declaration(ownership, isStatic = keyword.text == "static")
+				let value: Value? = if self.consume("=") { try self.value() } else { none }
+				Statement.Declare { local, value }
+			}
+			"defer_drain" => {
+				try self.require("(")
+				try self.require(")")
+				Statement.DeferDrain
+			}
+			"call" => Statement.Call(try self.call(false))
+			"block" => Statement.Call(try self.call(true))
+			"start" | "act" => Statement.Start(try self.start(keyword.text == "act"))
+			"read" => Statement.Read { path = try self.sourcePath() }
+			"change" => Statement.Change { path = try self.sourcePath() }
+			"break" => Statement.Break { label = try self.label() }
+			"continue" => Statement.Continue { label = try self.label() }
+			"return" => {
+				let isAlone = self.current().line != keyword.line or self.current().text == "}}"
+				let operand: Operand? = if isAlone { none } else { try self.operand() }
+				Statement.Return { operand }
+			}
+			"throw" => Statement.Throw { operand = try self.operand() }
+			"assertion_failed" => {
+				let text = try self.take().string()
+				let operands = try self.operands()
+				Statement.AssertionFailed { text, operands, location = try self.location() }
+			}
+			"stop" => {
+				let reason = try self.take().string()
+				Statement.Stop { reason, location = try self.location() }
+			}
+			"" => try keyword.expected("\"}}\"")
+			else => try keyword.expected("a statement")
+		}
+	}
+
+	function destructor = (self): FunctionId throws TextError.Refused mutates self.position => {
+		let name = try self.functionName()
+		try self.functionReference(name, "destructor")
+	}
+
+	-- A place and its destructor, between parentheses.
+	function deferred = (
+		self
+		keyword: Token
+	): Statement throws TextError.Refused mutates self.position => {
+		try self.require("(")
+		let place = try self.place()
+		try self.require(",")
+		let destructor = try self.destructor()
+		try self.require(")")
+		if keyword.text == "defer_child" {
+			return Statement.DeferChild { place, destructor }
+		}
+		if keyword.text == "finalize" {
+			return Statement.Finalize { place, destructor }
+		}
+		if place.path.length > 0 {
+			try keyword.refuse("a deferred drop needs a local")
+		}
+		Statement.Defer { local = place.local, destructor }
+	}
+
+	function borrowSource = (self): Guarded throws TextError.Refused mutates self.position => {
+		if self.second() != "(" or not self.consume("guarded") {
+			return { place = try self.place(), guard = none }
+		}
+		try self.require("(")
+		let guard = try self.operand()
+		try self.require(",")
+		let place = try self.place()
+		try self.require(")")
+		Guarded { place, guard }
+	}
+
+	function place = (self): Place throws TextError.Refused mutates self.position => {
+		let token = self.take()
+		let end = endOfName(token.text)
+		let name = before(token.text, end)
+		let known = self.locals.get(name)
+		if known is none {
+			try token.refuse("unknown local {quoted(name)}")
+		}
+		mutable path = Path {
+			place = { local = known.local }
+			current = known.valueType
+			token = moved(token, end)
+			rest = after(token.text, end)
+		}
+		while not path.rest.isEmpty() {
+			try self.step(path)
+		}
+		copy path.place
+	}
+
+	-- Reads the next step of a path. Dots inside brackets belong to a tag.
+	function step = (self, path: Path): Void throws TextError.Refused mutates path => {
+		let written = firstStep(path.rest)
+		let rest = after(path.rest, written.length)
+		let narrowing = copy narrowings.get(written)
+		if narrowing is not none {
+			self.enter(path, narrowing, written.length)
+			return
+		}
+		let inside = if written.startsWith("[") and written.endsWith("]") {
+			before(after(written, 1), written.length - 2)
+		} else {
+			none
+		}
+		if inside is not none and inside.includes("|") and rest.startsWith(".") {
+			let field = firstStep(rest)
+			let shared = PathStep.Shared { tags = inside.split("|"), name = after(field, 1) }
+			self.enter(path, shared, written.length + field.length)
+			return
+		}
+		let position = self.fieldPosition(path.current, written)
+		if position is not none {
+			self.enter(path, PathStep.Position { position }, written.length)
+			return
+		}
+		let name = if written.startsWith(".") { after(written, 1) } else { written }
+		let token = moved(path.token, written.length - name.length)
+		if inside is none or not self.isIndex(path.current, inside) {
+			try token.refuse("unknown field {quoted(name)} in {typeText(self.types, path.current)}")
+		}
+		self.enter(path, try self.indexStep(token, inside), written.length)
+	}
+
+	-- Goes through a step, which leaves the type as it is when it has no such part.
+	function enter = (self, path: Path, step: PathStep, length: Integer): Void mutates path => {
+		path.current = resolveStep(self.types, step, path.current)?.selected ?? path.current
+		path.place.path.push(copy step)
+		path.token = moved(path.token, length)
+		path.rest = after(path.rest, length)
+	}
+
+	-- The position of the field that a step names, in the order of the alternatives.
+	function fieldPosition = (self, current: TypeId, written: String): Integer? => {
+		for shape in self.types.records(current) {
+			for index in 0..self.types.fields(shape.valueType).length {
+				if self.types.step(shape, index) == written {
+					return shape.offset + index
+				}
+			}
+		}
+		none
+	}
+
+	-- Whether the text between brackets selects an item: a tuple has only the fields it names.
+	function isIndex = (self, current: TypeId, inside: String): Boolean => {
+		if inside.startsWith("byte:")
+			or inside.startsWith("view:") and after(inside, 5).includes(":") {
+			return true
+		}
+		let tuple = self.types.alternative(current, Kind.Tuple)
+		let isTuple = tuple is not none and self.types.kind(tuple) is TypeKind.Record
+		not isTuple and not inside.isEmpty() and not isTag(inside)
+	}
+
+	function indexStep = (
+		self
+		token: Token
+		inside: String
+	): PathStep throws TextError.Refused => {
+		if inside.startsWith("byte:") {
+			return PathStep.Byte { index = try self.index(token, after(inside, 5)) }
+		}
+		if inside.startsWith("view:") {
+			let bounds = after(inside, 5)
+			let colon = bounds.indexOf(":")
+			if colon is not none {
+				let start = try self.index(token, before(bounds, colon))
+				return PathStep.View {
+					start
+					end = try self.index(token, after(bounds, colon + 1))
+				}
+			}
+		}
+		PathStep.Index { index = try self.index(token, inside) }
+	}
+
+	function index = (self, token: Token, text: String): Operand throws TextError.Refused => {
+		let number: BigInt? = BigInt.parse(text) catch _error => none
+		if number is not none {
+			return Operand.Constant(Constant.Integer(number))
+		}
+		let known = self.locals.get(if text.startsWith("@") { after(text, 1) } else { text })
+		if known is none {
+			try token.refuse("unknown index {quoted(text)}")
+		}
+		Operand.Place { place = { local = known.local } }
+	}
+
+	function operand = (self): Operand throws TextError.Refused mutates self.position => {
+		let token = self.current()
+		if self.second() == "(" and self.consume("gather") {
+			return Operand.Gather { items = try self.variadicItems() }
+		}
+		if self.isOwnershipOperand() {
+			self.take()
+			try self.require("(")
+			let place = try self.place()
+			try self.require(")")
+			return when token.text is {
+				"move" => Operand.Move { place }
+				"borrow" => Operand.Borrow { place }
+				"forward" => Operand.Forward { place }
+				else => Operand.Copy { place }
+			}
+		}
+		if self.consume("@") {
+			return Operand.Place { place = try self.place() }
+		}
+		let constant = try self.constant(token)
+		if constant is not none {
+			self.take()
+			return Operand.Constant(constant)
+		}
+		let isPlace = token.isName()
+			or isReserved(token.text)
+			or token.text.includes(".")
+			or token.text.includes("[")
+		if not isPlace {
+			try token.expected("an operand")
+		}
+		Operand.Place { place = try self.place() }
+	}
+
+	-- The constant that the current token writes, or nothing for a place.
+	function constant = (self, token: Token): Constant? throws TextError.Refused => {
+		let text = token.text
+		if text is "true" | "false" {
+			return Constant.Boolean(text == "true")
+		}
+		if text == "none" {
+			return Constant.None
+		}
+		if text.startsWith("\"") {
+			return Constant.String(try token.string())
+		}
+		let isNumeric = text.startsWith("-") or text.length > 0 and isDigit(text.codeUnitAt(0))
+		if isNamedFloat(text) or isNumeric and (text.includes(".") or text.includes("e")) {
+			let value: Float? = Float.parse(text) catch _error => none
+			if value is none {
+				try token.expected("a float")
+			}
+			return Constant.Float64(value)
+		}
+		if not isNumeric {
+			return none
+		}
+		if text.endsWith("n") {
+			let value: BigInt? = BigInt.parse(before(text, text.length - 1)) catch _error => none
+			if value is none {
+				try token.expected("a big integer")
+			}
+			return Constant.BigInt(value)
+		}
+		Constant.Integer(try integerOf(token))
+	}
+
+	function variadicItems = (
+		self
+	): Array<VariadicItem> throws TextError.Refused mutates self.position => {
+		mutable items: Array<VariadicItem> = []
+		try self.require("(")
+		if self.consume(")") {
+			return items
+		}
+		loop {
+			let spread = self.second() == "(" and self.consume("spread")
+			if spread {
+				try self.require("(")
+			}
+			let place = try self.place()
+			if spread {
+				try self.require(")")
+			}
+			items.push({ place, spread })
+			if not self.consume(",") {
+				break
+			}
+		}
+		try self.require(")")
+		items
+	}
+
+	-- The operands between parentheses.
+	function operands = (self): Array<Operand> throws TextError.Refused mutates self.position => {
+		mutable operands: Array<Operand> = []
+		try self.require("(")
+		if self.consume(")") {
+			return operands
+		}
+		loop {
+			operands.push(try self.operand())
+			if not self.consume(",") {
+				break
+			}
+		}
+		try self.require(")")
+		operands
+	}
+
+	function recordFields = (
+		self
+	): Array<RecordField> throws TextError.Refused mutates self.position => {
+		mutable fields: Array<RecordField> = []
+		try self.require("(")
+		if self.consume(")") {
+			return fields
+		}
+		loop {
+			fields.push(try self.recordField())
+			if not self.consume(",") {
+				break
+			}
+		}
+		try self.require(")")
+		fields
+	}
+
+	function recordField = (self): RecordField throws TextError.Refused mutates self.position => {
+		let word = self.current().text
+		if self.second() != "(" or word is not "default" | "spread" {
+			return { operand = try self.operand() }
+		}
+		self.take()
+		try self.require("(")
+		let operand = try self.operand()
+		try self.require(")")
+		RecordField {
+			operand
+			origin = if word == "default" { FieldOrigin.default } else { FieldOrigin.spread }
+		}
+	}
+
+	function start = (
+		self
+		isAction: Boolean
+	): Start throws TextError.Refused mutates self.position => {
+		let name = try self.functionName()
+		let functionId = try self.functionReference(name, "function")
+		let inputs = try self.operands()
+		let destructor: FunctionId? = if self.second() != "(" and self.consume("finalize") {
+			try self.destructor()
+		} else {
+			none
+		}
+		try self.rejectStop("a start")
+		Start { functionId, arguments = inputs, isAction, destructor }
+	}
+
+	function call = (
+		self
+		blocks: Boolean
+	): Call throws TextError.Refused mutates self.position => {
+		let callee = try self.callee()
+		let inputs = try self.operands()
+		try self.rejectStop("a call")
+		Call { callee, arguments = inputs, blocks }
+	}
+
+	function callee = (self): Callee throws TextError.Refused mutates self.position => {
+		if self.consume("@") {
+			let name = try self.name()
+			let known = self.locals.get(name.text)
+			if known is none {
+				try name.refuse("unknown local {quoted(name.text)}")
+			}
+			return Callee.Indirect { local = known.local }
+		}
+		let name = self.take()
+		let builtin = builtins.get(name.text)
+		if builtin is not none {
+			return Callee.Builtin { builtin }
+		}
+		Callee.Function { functionId = try self.functionReference(name, "callee") }
+	}
+
+	function rejectStop = (self, found: String): Void throws TextError.Refused => {
+		if self.current().text == "or" and self.second() == "stop" {
+			try self.current().refuse("expected an operation before \"or stop\", found {found}")
+		}
+	}
+
+	function isOwnershipOperand = (self): Boolean =>
+		self.second() == "(" and self.current().text is "copy" | "move" | "borrow" | "forward"
+
+	function value = (self): Value throws TextError.Refused mutates self => {
+		if self.second() == "(" and not self.isOwnershipOperand() {
+			return try self.operation()
+		}
+		let word = self.current().text
+		let next = self.second()
+		if next.length > 0 and isDigit(next.codeUnitAt(0)) and self.consume("module") {
+			return Value.Module { module = try self.number() }
+		}
+		let hasArguments = self.ahead(2) == "("
+		if hasArguments and self.consume("closure") {
+			let name = try self.functionName()
+			let functionId = try self.functionReference(name, "function")
+			return Value.Closure { functionId, captures = try self.operands() }
+		}
+		if hasArguments and word is "start" | "act" {
+			self.take()
+			return Value.Start(try self.start(word == "act"))
+		}
+		if (hasArguments or next == "@") and word is "call" | "block" {
+			self.take()
+			return Value.Call(try self.call(word == "block"))
+		}
+		let operand = try self.operand()
+		try self.rejectStop("an operand")
+		Value.Use { operand }
+	}
+
+	function operation = (self): Value throws TextError.Refused mutates self => {
+		let token = self.take()
+		when token.text is {
+			"select" => {
+				try self.require("(")
+				let owner = try self.place()
+				try self.require(",")
+				let source = try self.borrowSource()
+				try self.require(")")
+				Value.Select { selected = { owner, place = source.place, guard = source.guard } }
+			}
+			"absent" => {
+				try self.empty()
+				Value.Select { selected = none }
+			}
+			"arguments" => {
+				try self.empty()
+				try self.rejectStop("the program arguments")
+				Value.Arguments
+			}
+			"observer" => {
+				try self.empty()
+				Value.Observer
+			}
+			"source" => {
+				if self.second() == ")" {
+					try self.empty()
+					return Value.Source { path = none }
+				}
+				Value.Source { path = try self.sourcePath() }
+			}
+			"source_among" => {
+				try self.require("(")
+				mutable places = [try self.place()]
+				while self.consume(",") {
+					places.push(try self.place())
+				}
+				try self.require(")")
+				Value.SourceAmong { places }
+			}
+			"is" => {
+				try self.require("(")
+				let operand = try self.operand()
+				try self.require(",")
+				let member = try self.valueType()
+				try self.require(")")
+				try self.rejectStop("a kind test")
+				Value.Is { operand, member }
+			}
+			"tag" => {
+				try self.require("(")
+				let tag = self.take()
+				if not isTag(tag.text) {
+					try tag.expected("a tag")
+				}
+				let data: Operand? = if self.consume(",") { try self.operand() } else { none }
+				try self.require(")")
+				try self.rejectStop("a tagged value")
+				Value.Tag { tag = tag.text, data }
+			}
+			"slice" => {
+				let operands = try self.operands()
+				if operands.length != 3 {
+					try token.refuse("expected 3 operands for slice, found {operands.length}")
+				}
+				try self.rejectStop("a slice")
+				Value.Slice {
+					source = copy operands[0]
+					start = copy operands[1]
+					end = copy operands[2]
+				}
+			}
+			"array" => {
+				let items = try self.operands()
+				try self.rejectStop("an array")
+				Value.Array { items }
+			}
+			"record" => {
+				let fields = try self.recordFields()
+				try self.rejectStop("a record")
+				Value.Record { fields }
+			}
+			else => try self.calculation(token)
+		}
+	}
+
+	function empty = (self): Void throws TextError.Refused mutates self.position => {
+		try self.require("(")
+		try self.require(")")
+	}
+
+	-- An operation whose name is in the tables of the operators.
+	function calculation = (
+		self
+		token: Token
+	): Value throws TextError.Refused mutates self.position => {
+		let operation = stringOperations.get(token.text)
+		if operation is not none {
+			let operands = try self.operands()
+			try self.rejectStop("a string operation")
+			return Value.Transform { operation, operands }
+		}
+		let unary = unaryOperators.get(token.text)
+		if unary is not none {
+			let operands = try self.operands()
+			if operands.length != 1 {
+				try token.refuse("expected 1 operand for {token.text}, found {operands.length}")
+			}
+			return Value.Unary {
+				operator = unary
+				operand = copy operands[0]
+				overflow = try self.overflow()
+			}
+		}
+		let binary = binaryOperators.get(token.text)
+		if binary is none {
+			try token.refuse("unknown operation {quoted(token.text)}")
+		}
+		let operands = try self.operands()
+		if operands.length != 2 {
+			try token.refuse("expected 2 operands for {token.text}, found {operands.length}")
+		}
+		Value.Binary {
+			operator = binary
+			left = copy operands[0]
+			right = copy operands[1]
+			overflow = try self.overflow()
+		}
+	}
+
+	-- The place of a source and the steps from it, between parentheses.
+	function sourcePath = (self): SourcePath throws TextError.Refused mutates self.position => {
+		try self.require("(")
+		let source = try self.place()
+		mutable steps: Array<SourceStep> = []
+		while self.consume(",") {
+			steps.push(try self.sourceStep())
+		}
+		try self.require(")")
+		SourcePath { source, steps }
+	}
+
+	function sourceStep = (self): SourceStep throws TextError.Refused mutates self.position => {
+		let token = self.take()
+		if token.text.startsWith("\"") {
+			return SourceStep.Field { name = try token.string() }
+		}
+		when token.text is {
+			"length" => SourceStep.Length
+			"items" => SourceStep.Items
+			"present" => SourceStep.Present
+			"item" => {
+				try self.require("(")
+				let item = try self.operand()
+				try self.require(")")
+				SourceStep.Item { item }
+			}
+			else => try token.expected("a step of a source")
+		}
+	}
+
+	function overflow = (self): Overflow throws TextError.Refused mutates self.position => {
+		if not self.consume("or") {
+			return Overflow.Impossible
+		}
+		if self.consume("wrap") {
+			return Overflow.Wrap
+		}
+		if self.consume("saturate") {
+			return Overflow.Saturate
+		}
+		if self.consume("none") {
+			return Overflow.None
+		}
+		if self.consume("round") {
+			return Overflow.Round
+		}
+		try self.require("stop")
+		let typeName = try self.take().string()
+		Overflow.Stop { typeName, location = try self.location() }
+	}
+
+	function location = (self): Location throws TextError.Refused mutates self.position => {
+		try self.require("at")
+		let file: String? = if self.current().text.startsWith("\"") {
+			try self.take().string()
+		} else { none }
+		let line = try self.number()
+		try self.require(":")
+		Location { file, line, column = try self.number() }
+	}
+}
+
+let lowest = -(2n ** 255)
+let highest = 2n ** 255 - 1n
+
+let simpleTypes: Map<String, TypeId> = [
+	("Float32", float32Type)
+	("Float64", float64Type)
+	("BigInt", bigIntType)
+	("Observer", observerType)
+	("Source", sourceType)
+	("Pointer", pointerType)
+	("Percentage", percentageType)
+	("Boolean", booleanType)
+	("String", stringType)
+	("Bytes", bytesType)
+	("None", noneType)
+	("Void", voidType)
+	("Never", neverType)
+]
+
+let narrowings: Map<String, PathStep> = [
+	("[as:array]", PathStep.AsArray)
+	("[as:set]", PathStep.AsSet)
+	("[as:map]", PathStep.AsMap)
+	("[contents]", PathStep.Contents)
+]
+
+function integerOf = (token: Token): BigInt throws TextError.Refused => {
+	let value: BigInt? = BigInt.parse(token.text) catch _error => none
+	if value is none or not (lowest <= value <= highest) {
+		try token.refuse("expected a signed 256-bit integer, found {token.text}")
+	}
+	value
+}
+
+function keyOf = (index: Integer): UInt64 => {
+	assert index >= 0
+	index
+}
+
+function moved = (token: Token, distance: Integer): Token => Token {
+	...token
+	column = token.column.saturatingAdd(small(distance))
+}
+
+-- Where the steps of a place start. A numeric suffix belongs to the local name, as in point.1.x.
+function endOfName = (text: String): Integer => {
+	for index in 0..text.length {
+		let unit = text.codeUnitAt(index)
+		if unit == 91 {
+			return index
+		}
+		let next = text.get(index + 1)
+		if unit == 46 and (next is none or not isDigit(next.codeUnitAt(0) catch _ => 0)) {
+			return index
+		}
+	}
+	text.length
+}
+
+-- The first step of a path that is not empty: `.name`, or `[…]`.
+function firstStep = (path: String): String => {
+	if path.startsWith("[") {
+		let end = path.indexOf("]")
+		return if end is none { path } else { before(path, end + 1) }
+	}
+	for index in 1..path.length {
+		if path[index] is "." | "[" {
+			return before(path, index)
+		}
+	}
+	path
+}
+
+function notName = (token: Token, description: String): Never throws TextError.Refused => {
+	if isReserved(token.text) {
+		try token.refuse("expected {description}, found the reserved word {quoted(token.text)}")
+	}
+	try token.expected(description)
+}

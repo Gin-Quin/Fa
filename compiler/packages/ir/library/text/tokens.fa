@@ -127,7 +127,7 @@ function unicode = (
 			count += 1
 		} else if character != "}}" {
 			try token.refuse(
-				"expected \"}}\" after Unicode digits, found '{deps.operations.text.escape(character) ?? character}'"
+				"expected \"}}\" after Unicode digits, found '{quotedCharacter(character)}'"
 			)
 		} else if count == 0 {
 			try token.refuse(
@@ -142,6 +142,15 @@ function unicode = (
 		}
 	}
 	try token.refuse("expected \"}}\" after Unicode digits, found end of line")
+}
+
+-- A character between apostrophes, where a quote needs no escape.
+function quotedCharacter = (character: String): String => {
+	when character is {
+		"\"" => character
+		"'" => "\\'"
+		else => deps.operations.text.escape(character) ?? character
+	}
 }
 
 static digits = "0123456789abcdef"

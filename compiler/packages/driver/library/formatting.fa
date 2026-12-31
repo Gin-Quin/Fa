@@ -1,6 +1,6 @@
 use { skippedDirectories } = deps.codebase.codebase
 use { discover } = deps.codebase.workspace
-use { ordered, paths } = deps.foundation
+use { ordered, part, paths } = deps.foundation
 use { problem } = root
 use { Directory, File, FileError } = std.fs
 
@@ -21,22 +21,50 @@ export namespace = {
 			if found is none { throw Failure.Refused { message = "`fa format` needs a file" } }
 			roots.push(found)
 		}
-		mutable files: Set<String> = []
+		mutable files: Files = []
 		for path in roots {
-			if crossesLink(path, start) {
+			let place = namesOf(path)
+			if crossesLink(place, namesOf(start)) {
 				let message = "cannot format through a symbolic link at {path}"
 				throw Failure.Refused { message }
 			}
 			if Directory.exists(path) {
-				collect(path, scopeOf(path), files) catch error => {
+				collect(path, scopeOf(place), files) catch error => {
 					throw Failure.Refused { message = "cannot scan {path}: {problem(error)}" }
 				}
 			} else {
-				files.add(path)
+				add(files, path)
 			}
 		}
-		[...files].sort(ordered).map((file) => paths.inside(file, start) ?? file)
+		files
+			.keys()
+			.toArray()
+			.sort(ordered)
+			.map((names) => shown(files.get(names) ?? "", start))
 	}
+}
+
+-- Each file as it is written, by the names that lead to it.
+type Files = Map<String, String>
+
+-- The names of a path, without the empty ones and those that only name their own directory.
+function namesOf = (path: String): String => {
+	let names = path.split("/").filter((name) => name != "" and name != ".")
+	"{if path.startsWith("/") { "/" } else { "" }}{names.join("/")}"
+}
+
+-- The first way to write a file stays. The order of the files is that of their names.
+function add = (files: Files, path: String) mutates files => {
+	let _written = files.getOrInsert(namesOf(path).replaceAll("/", "\0"), path)
+}
+
+-- A file from the start, when the start holds it.
+function shown = (path: String, start: String): String => {
+	mutable rest = paths.inside(path, start) ?? return path
+	while rest.startsWith("./") or rest.startsWith("/") {
+		rest = part(rest, (rest.indexOf("/") ?? 0) + 1)
+	}
+	rest
 }
 
 -- Whether a path is a link, or goes through one below the start.
@@ -50,6 +78,7 @@ function crossesLink = (path: String, start: String): Boolean => {
 }
 
 function isLink = (path: String): Boolean => {
+	if paths.name(path) == ".." { return false }
 	let resolved = File.resolve(path) catch _error => return false
 	let directory = paths.parent(path) ?? return false
 	let holder = File.resolve(if directory == "" { "." } else { directory }) catch _error =>
@@ -87,7 +116,7 @@ function childScope = (scope: Scope, path: String, name: String): Scope? => {
 function collect = (
 	directory: String
 	scope: Scope
-	files: Set<String>
+	files: Files
 ) throws FileError mutates files => {
 	for { name, path, isDirectory } in try Directory.read(directory) {
 		if name.startsWith(".") { continue }
@@ -98,7 +127,7 @@ function collect = (
 			and name.endsWith(".fa")
 			and File.exists(path)
 			and not isLink(path) {
-			files.add(path)
+			add(files, path)
 		}
 	}
 }

@@ -372,7 +372,7 @@ function addObject = (
 	types: Types
 	id: UInt32
 	hasMarks: Boolean
-) mutates hasher => when types.objectOrigin(id) is {
+): Void mutates hasher => when types.objectOrigin(id) is {
 	-- Its fields can still be unknown.
 	ObjectOrigin.Declaration as { declaration } => {
 		hasher.text("object")

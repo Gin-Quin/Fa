@@ -2,6 +2,8 @@
 -- verdict on each arithmetic operation against the type its result goes to.
 use { ArithmeticOperator, IntegerType, Target, ValueType } = root.checked.core
 
+use { floorDivide, floorRemainder, Interval } = intervals
+
 export namespace = {
 	-- Every integer the expression can give, bounds included.
 	type Interval = {
@@ -54,29 +56,29 @@ export namespace = {
 		-- A float only needs a distinct origin for literal tests. Its single position carries no
 		-- information about the numeric value.
 		function tracked = (valueType: ValueType): Interval? =>
-			if valueType is ValueType.Float { exact(0n) } else { ofType(valueType) }
+			if valueType is ValueType.Float { Self.exact(0n) } else { Self.ofType(valueType) }
 
 		-- Scalar values, collection lengths and positions of union alternatives.
 		function ofType = (valueType: ValueType): Interval? => when valueType is {
-			ValueType.Integer as integer => of(integer)
-			ValueType.BigInt => big()
+			ValueType.Integer as integer => Self.of(integer)
+			ValueType.BigInt => Self.big()
 			ValueType.Enumeration as id => Interval {
 				minimum = BigInt(id.minimum)
 				maximum = BigInt(id.maximum)
 			}
 			ValueType.Array as id => {
 				let capacity = id.capacity()
-				if capacity is none { return lengths() }
+				if capacity is none { return Self.lengths() }
 				{ minimum = 0n, maximum = BigInt(capacity) }
 			}
-			ValueType.Table | ValueType.String => lengths()
+			ValueType.Table | ValueType.String => Self.lengths()
 			ValueType.Union as union => Interval {
 				minimum = 0n
 				maximum = BigInt(union.length) - 1n
 			}
-			ValueType.BooleanLiteral as { value } => exact(if value { 1n } else { 0n })
+			ValueType.BooleanLiteral as { value } => Self.exact(if value { 1n } else { 0n })
 			ValueType.Boolean => Interval { minimum = 0n, maximum = 1n }
-			ValueType.None => exact(0n)
+			ValueType.None => Self.exact(0n)
 			else => none
 		}
 
@@ -129,11 +131,8 @@ export namespace = {
 			maximum = left.maximum - right.minimum
 		}
 		ArithmeticOperator.multiply => corners(left, right, (a, b) => saturated(a * b))
-		ArithmeticOperator.divide => {
-			-- a true division always gives a float
-			assert false
-			left
-		}
+		-- a true division always gives a float
+		ArithmeticOperator.divide => left
 		ArithmeticOperator.floorDivide =>
 			divide(
 				left
@@ -190,8 +189,8 @@ function divide = (
 	divisors: Interval
 	part: (numbers: Interval, divisors: Interval, isReflected: Boolean) => Interval
 ): Interval => {
-	let below = () => part(numbers.negated(), positive(divisors.negated()), true)
-	let above = () => part(numbers, positive(divisors), false)
+	function below = (): Interval => part(numbers.negated(), positive(divisors.negated()), true)
+	function above = (): Interval => part(numbers, positive(divisors), false)
 	if divisors.maximum <= 0n {
 		below()
 	} else if divisors.minimum >= 0n {
@@ -252,7 +251,7 @@ function power = (bases: Interval, exponents: Interval): Interval => {
 function powerAt = (bases: Interval, exponent: BigInt): Interval => {
 	let limited = least(exponent, 128n + floorRemainder(exponent, 2n))
 	let nearestZero = least(greatest(0n, bases.minimum), bases.maximum)
-	let raise = (base: BigInt) => Interval.exact(raised(base, limited))
+	function raise = (base: BigInt): Interval => Interval.exact(raised(base, limited))
 	raise(bases.minimum).hull(raise(bases.maximum)).hull(raise(nearestZero))
 }
 
@@ -272,5 +271,11 @@ function raised = (base: BigInt, exponent: BigInt): BigInt => {
 	let isNegative = base < 0n and floorRemainder(exponent, 2n) == 1n
 	saturated(if isNegative { -magnitude } else { magnitude })
 }
+
+function least = (first: BigInt, second: BigInt): BigInt =>
+	if first < second { first } else { second }
+
+function greatest = (first: BigInt, second: BigInt): BigInt =>
+	if first < second { second } else { first }
 
 function saturated = (number: BigInt): BigInt => least(greatest(number, -limit), limit - 1n)

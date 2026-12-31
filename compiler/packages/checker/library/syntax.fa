@@ -25,6 +25,7 @@ use {
 	Alias
 	BindingPattern
 	Bound
+	BoundName
 	Member
 	Parameter
 	Pattern
@@ -33,6 +34,7 @@ use {
 	SideShape
 	Signature
 	Step
+	ungrouped
 	View
 } = syntax
 
@@ -295,7 +297,7 @@ export namespace = {
 			Node.Predicate as { name } => name is none
 			else => false
 		}
-		if isExport { keywordName(tree, id, "export") } else { none }
+		if isExport { exported(tree, id) } else { none }
 	}
 
 	-- A `watch` block has no name either.
@@ -333,8 +335,8 @@ export namespace = {
 	function scopedChildren = (tree: SyntaxTree, id: NodeId): Array<NodeId> => {
 		use node = tree.node(id)
 		when node is {
-			Node.Access as { operands } => operands.firstValues(1).toArray()
-			Node.OptionalAccess as { operands } => operands.firstValues(1).toArray()
+			Node.Access as { operands } => operands.values().firstValues(1).toArray()
+			Node.OptionalAccess as { operands } => operands.values().firstValues(1).toArray()
 			Node.Members as { items } => scopedParts(tree, items)
 			Node.MemberIndex as { members } => scopedParts(tree, members)
 			else => tree.children(id)
@@ -759,7 +761,7 @@ export namespace = {
 			}
 			Node.ExportValue as { isMutable, typeExpression, expression } => View.Declaration {
 				kind = if isMutable { LocalKind.Mutable } else { LocalKind.Let }
-				name = keywordName(tree, id, "export")
+				name = exported(tree, id)
 				typeExpression
 				value = expression
 			}
@@ -863,7 +865,7 @@ export namespace = {
 			Node.Start as { right } => View.Start { operand = right }
 			-- It declares the type of its elements: see `componentStatements`.
 			Node.Component as { name } => View.TypeDeclaration {
-				name = name ?? keywordName(tree, id, "export")
+				name = name ?? exported(tree, id)
 				parameters = []
 				value = id
 			}
@@ -881,17 +883,17 @@ export namespace = {
 				value = expression
 			}
 			Node.ExportType as { parameters, expression } => View.TypeDeclaration {
-				name = keywordName(tree, id, "export")
+				name = exported(tree, id)
 				parameters = copy parameters
 				value = expression
 			}
 			Node.ExportFunction => View.Function {
-				name = keywordName(tree, id, "export")
+				name = exported(tree, id)
 				isPredicate = false
 			}
 			Node.Function as { name } => View.Function { name, isPredicate = false }
 			Node.Predicate as { name } => View.Function {
-				name = name ?? keywordName(tree, id, "export")
+				name = name ?? exported(tree, id)
 				isPredicate = true
 			}
 			Node.Invalid => View.Invalid
@@ -991,9 +993,7 @@ export namespace = {
 		mutable pending = [id]
 		while let item = pending.pop() {
 			let applied = genericType(tree, item)
-			if applied is not none
-				and applied.items.length == 1
-				and applied.name.text == "Type" {
+			if applied is not none and applied.items.length == 1 and applied.name.text == "Type" {
 				operands.push(applied.items[0])
 			} else {
 				append(pending, tree.children(item))
@@ -1091,7 +1091,7 @@ export namespace = {
 			Node.Predicate as { expression } => expression
 			else => {
 				if functionExpression(tree, id) is not none { return none }
-				functionValueOf(declaration)
+				functionValueOf(declaration) ?? return none
 			}
 		}
 		use node = tree.node(ungrouped(tree, arrow))
@@ -1445,6 +1445,52 @@ export namespace = {
 	}
 }
 
+-- Adds each name that a pattern binds, with the names that lead to its value: those of the source,
+-- then the fields.
+function addBindings = (
+	tree: SyntaxTree
+	pattern: NodeId
+	source: Array<Name>
+	bound: Array<BoundName>
+) mutates bound => {
+	when syntax.bindingPattern(tree, pattern) is {
+		BindingPattern.Name as { name } => bound.push({ name, source = copy source })
+		BindingPattern.Object as { fields, rest } => {
+			for field in fields {
+				let path = [...source, field.name]
+				if field.nested is none {
+					bound.push({ name = field.alias ?? field.name, source = path })
+				} else {
+					addBindings(tree, field.nested, path, bound)
+				}
+			}
+			if rest is not none { addBindings(tree, rest, source, bound) }
+		}
+		BindingPattern.Tuple as { items } => {
+			for item in items { addBindings(tree, item, source, bound) }
+		}
+		BindingPattern.Array as { items, rest } => {
+			for item in items { addBindings(tree, item, source, bound) }
+			if rest is not none { addBindings(tree, rest, source, bound) }
+		}
+		BindingPattern.Invalid => {}
+	}
+}
+
+-- An export has the name of its file: `reports/format.fa` exports `format`.
+function exported = (tree: SyntaxTree, id: NodeId): Name => {
+	let name = keywordName(tree, id, "export")
+	let path = tree.sourceMap.fileName(tree.sourceMap.fileIndex(name.start))
+	let file = path.split("/").get(-1) ?? ""
+	let written = withoutEnd(withoutEnd(withoutEnd(file, ".fa"), ".test"), ".foreign")
+	if written.length > 0 { Name { start = name.start, end = name.end, text = written } } else {
+		name
+	}
+}
+
+function withoutEnd = (text: String, end: String): String =>
+	if text.endsWith(end) { text[..text.length - end.length] catch _ => text } else { text }
+
 function keywordName = (tree: SyntaxTree, id: NodeId, keyword: String): Name => {
 	let start = tree.span(id).start
 	Name { start, end = small(start + keyword.length), text = keyword }
@@ -1452,7 +1498,7 @@ function keywordName = (tree: SyntaxTree, id: NodeId, keyword: String): Name => 
 
 -- The name without the mark of the operations of the compiler.
 function unmarked = (name: Name): Name => if syntax.isMarked(name.text) {
-	Name { start = small(name.start + 1), end = name.end, text = name.text[1..] }
+	Name { start = small(name.start + 1), end = name.end, text = name.text[1..] catch _ => "" }
 } else {
 	name
 }
@@ -1511,16 +1557,18 @@ function scopedParts = (tree: SyntaxTree, items: Array<NodeId>): Array<NodeId> =
 	parts
 }
 
+type ShapedSide = { side: NodeId, shape: SideShape }
+
 -- What gives the number of elements of a side, taken from around it.
-function shapedSide = (tree: SyntaxTree, id: NodeId): { side: NodeId, shape: SideShape }? => {
+function shapedSide = (tree: SyntaxTree, id: NodeId): ShapedSide? => {
 	let written = syntax.view(tree, id)
 	if written is View.Optional { return { side = written.operand, shape = SideShape.optional } }
 	let applied = syntax.genericType(tree, id)
 	if applied is none { return { side = id, shape = SideShape.required } }
 	if applied.items.length != 1 { return none }
 	when applied.name.text is {
-		"Pool" => { side = applied.items[0], shape = SideShape.pool }
-		"Array" => { side = applied.items[0], shape = SideShape.array }
+		"Pool" => ShapedSide { side = applied.items[0], shape = SideShape.pool }
+		"Array" => ShapedSide { side = applied.items[0], shape = SideShape.array }
 		else => none
 	}
 }
@@ -1597,7 +1645,7 @@ function safeAccess = (tree: SyntaxTree, id: NodeId): View? => {
 		}
 	}
 	if left is none { return none }
-	View.SafeAccess { left, steps = steps.firstValues(length).toArray().reverse() }
+	View.SafeAccess { left, steps = steps.values().firstValues(length).toArray().reverse() }
 }
 
 -- The fields of a path from its last one, which its first operand does not name.
@@ -1606,7 +1654,9 @@ function addFields = (
 	operands: Array<NodeId>
 	isSafe: Boolean
 ) mutates steps => {
-	for name in operands[1..].reverse() { steps.push({ isSafe, step = Step.Field { name } }) }
+	for name, index in operands.reverse() {
+		if index + 1 < operands.length { steps.push({ isSafe, step = Step.Field { name } }) }
+	}
 }
 
 function arithmetic = (operator: ArithmeticOperator, operands: Array<NodeId>): View =>
@@ -1651,14 +1701,10 @@ function functionValue = (
 		{ annotation, expression }
 	}
 
-function functionValueOf = (declaration: Node): NodeId => when declaration is {
+function functionValueOf = (declaration: Node): NodeId? => when declaration is {
 	Node.Function as { expression } => expression
 	Node.ExportFunction as { expression } => expression
-	else => {
-		-- only a function or predicate declaration has a signature
-		assert false
-		0
-	}
+	else => none
 }
 
 function writtenSignature = (tree: SyntaxTree, written: UInt32, body: NodeId): Signature => {

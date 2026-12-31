@@ -5,6 +5,8 @@ use { Checker } = root.check
 use { ExpressionId, ExpressionKind, Field, FieldDefault, ObjectPart, ValueType } = root.checked.core
 use { Value } = root.values
 
+use { Initial, Setting, Shape } = configuration
+
 export namespace = {
 	let targets = [
 		"web"

@@ -49,7 +49,7 @@ use diagnostics = deps.parser.diagnostics
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { SyntaxTree } = deps.parser.syntaxTree
-use { Exclusive } = root.access.exclusive
+use { Exclusive } = root.access.overlap
 use checked = root.checked.core
 use {
 	ArithmeticOperator
@@ -247,8 +247,7 @@ export namespace = {
 		target: Target
 		state: State
 
-		-- The name of a declaration: the one of the file for its export.
-		function text = (self, name: Name): String => self.state.modules.name(name)
+		function text = (self, name: Name): String => name.text
 
 		function span = (self, id: NodeId): SourceSpan => syntax.span(self.tree, id)
 
@@ -1013,7 +1012,7 @@ function areConfused = (checker: Checker, first: ValueType, second: ValueType): 
 	}
 	if first is ValueType.Object
 		and second is ValueType.Object
-		and types.kind(first) == Kind.object
+		and types.kind(first) == Kind.Object
 		and not types.isTuple(second.id) {
 		return not objectUnions.distinguishObjects(types, first.id, second.id)
 	}
@@ -1025,7 +1024,7 @@ function areConfused = (checker: Checker, first: ValueType, second: ValueType): 
 -- Why two alternatives are confused.
 function confusion = (checker: Checker, first: ValueType, second: ValueType): String => {
 	if first is ValueType.Object and second is ValueType.Object {
-		return if checker.state.types.kind(first) == Kind.object {
+		return if checker.state.types.kind(first) == Kind.Object {
 			"each object needs a required field the other lacks or a distinct literal field"
 		} else {
 			"both are tuples"
@@ -1552,7 +1551,7 @@ function validated = (checker: Checker, result: Checked): Checked => {
 function sourceOrder = (first: Diagnostic, second: Diagnostic): Integer => {
 	if first.span.start != second.span.start { return first.span.start - second.span.start }
 	if first.span.end != second.span.end { return first.span.end - second.span.end }
-	deps.foundation.ordered(first.code, second.code)
+	deps.foundation.ordered(first.code ?? "", second.code ?? "")
 }
 
 function tooManySpecializations = (tree: SyntaxTree, file: NodeId): CheckResult => {

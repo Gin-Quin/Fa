@@ -10,6 +10,7 @@ use { Initial } = root.configuration
 use { Contract } = root.contracts.core
 use { Interval } = root.intervals
 use identity = root.identity
+use { FunctionType, ValueType } = core
 
 export namespace = {
 	-- No block and no expression of a checked program nests deeper than this. A chain counts one
@@ -780,8 +781,7 @@ export namespace = {
 		errors: ValueType = ValueType.Never
 		contract: Contract = {}
 
-		function requirements = (self): Array<ValueType> in self.contract.access.requirements =>
-			self.contract.access.requirements
+		function requirements = (self): Array<ValueType> => copy self.contract.access.requirements
 
 		function parameter = (self, position: Integer): ValueType => {
 			if 0 <= position < self.parameters.length { return self.parameters[position] }
@@ -987,7 +987,7 @@ export namespace = {
 			identity: UInt64
 		): ValueType mutates self.signatures, self.signaturePositions => {
 			let start = if signature.names.length > 0 { signature.names[0].start } else { none }
-			use known = self.signaturePositions.getOrInsert({ identity, start }, () => [])
+			use known = self.signaturePositions.getOrInsert({ identity, start }, [])
 			for position in known {
 				if self.signature(position) == signature {
 					return ValueType.Function { id = position }
@@ -1345,20 +1345,20 @@ export namespace = {
 			actual: ValueType
 		) mutates self.objects, self.arrays, self.taggedMembers => {
 			if reserved is ValueType.Object and actual is ValueType.Object {
-				return self.completeObject(reserved.id, actual.id)
-			}
-			if reserved is ValueType.Cell and actual is ValueType.Cell {
-				return self.completeObject(reserved.id, actual.id)
-			}
-			if reserved is ValueType.Array and actual is ValueType.Array {
-				return self.arrays.complete(reserved.item, self.itemType(actual))
-			}
-			let others = self.members(actual)
-			for member, index in self.members(reserved) {
-				if index >= others.length { return }
-				let other = others[index]
-				if other is ValueType.Tagged {
-					self.setPayload(member, self.tagged(other.id).payload)
+				self.completeObject(reserved.id, actual.id)
+			} else if reserved is ValueType.Cell and actual is ValueType.Cell {
+				self.completeObject(reserved.id, actual.id)
+			} else if reserved is ValueType.Array and actual is ValueType.Array {
+				let item = self.itemType(actual)
+				self.arrays.complete(reserved.item, item)
+			} else {
+				let others = self.members(actual)
+				for member, index in self.members(reserved) {
+					let other = others.get(index)
+					if other is not none and other is ValueType.Tagged {
+						let payload = copy self.tagged(other.id).payload
+						self.setPayload(member, payload)
+					}
 				}
 			}
 		}
@@ -1379,7 +1379,7 @@ export namespace = {
 			for alternative in self.members(valueType) {
 				-- A handle is never a structure: its contents are the recursive type.
 				let member = when alternative is {
-					ValueType.Cell as contents => ValueType.Object { id = contents }
+					ValueType.Cell as { id } => ValueType.Object { id }
 					else => alternative
 				}
 				-- A pointer to its own type does not hold it.
@@ -1429,7 +1429,9 @@ export namespace = {
 				})
 			}
 			let union = self.union(tags)
-			for tag in self.taggedMembers[first..] { tag.union = union }
+			for tag, index in self.taggedMembers {
+				if index >= first { tag.union = union }
+			}
 			union
 		}
 
@@ -1444,7 +1446,7 @@ export namespace = {
 				if index >= members.length { break }
 				self.setPayload(tag, members[index].payload)
 			}
-			root.objects.core.finite(self, union)
+			root.objects.recursion.finite(self, union)
 		}
 
 		function setPayload = (
@@ -1574,9 +1576,10 @@ export namespace = {
 		-- Whether the value is an object with a `state` field, or with a field that is one.
 		function followsPart = (self, valueType: ValueType): Boolean => {
 			if valueType is not ValueType.Object { return false }
-			(0..self.fields(valueType.id).length).some(
-				(field) => self.followsField(valueType, field)
-			)
+			for _, field in self.fields(valueType.id) {
+				if self.followsField(valueType, field) { return true }
+			}
+			false
 		}
 
 		-- Whether observers follow this field of an object, or a part of it.
@@ -1881,6 +1884,7 @@ export namespace = {
 		): EnumerationId mutates self.enumerationSubsets => {
 			let sorted = Set
 				.from(values)
+				.values()
 				.toArray()
 				.sort((first, second) => root.intervals.order(first, second))
 			if sorted.length == self.enumeration(id).members.length {
@@ -1896,12 +1900,12 @@ export namespace = {
 			alternatives: Array<ValueType>
 		) mutates self.enumerationSubsets, alternatives => {
 			mutable index = alternatives.length - 1
-			while 0 <= index < alternatives.length {
-				let last = alternatives[index]
+			while index >= 0 {
+				let last = deps.foundation.at(alternatives, index)
 				let position = self.sameEnumeration(alternatives, last, index)
 				if last is ValueType.Enumeration and position is not none {
 					let other = deps.foundation.at(alternatives, position)
-					assert other is ValueType.Enumeration and position < alternatives.length
+					assert other is ValueType.Enumeration and 0 <= position < alternatives.length
 					let first = self.enumerationMembers(other).map((member) => member.value)
 					let second = self.enumerationMembers(last).map((member) => member.value)
 					let whole = self.enumerationSubset(last, [...first, ...second])

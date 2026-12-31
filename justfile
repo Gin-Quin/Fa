@@ -34,6 +34,15 @@ tasks *arguments:
 test *arguments:
     cargo test --workspace {{ arguments }}
 
+# Build the compiler written in Fa with itself: `just bootstrap`, `just bootstrap --seed <folder>`
+bootstrap *arguments:
+    scripts/bootstrap.sh {{ arguments }}
+
+# Work on the compiler written in Fa with its last build: `just self check checker`
+[positional-arguments]
+self *arguments:
+    @scripts/self.sh "$@"
+
 # Format the JavaScript, TypeScript and Svelte code (Rust: `cargo fmt --all`)
 fmt:
     bun fmt

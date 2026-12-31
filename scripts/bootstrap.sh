@@ -25,34 +25,8 @@ say() { printf '%s  %s\n' "$(date +%H:%M:%S)" "$1"; }
 revision=$(git -C "$root" rev-parse HEAD)
 [ -z "$(git -C "$root" status --porcelain)" ] || revision="$revision with changes"
 
-# What comes with every stage and is not written by it: the runtime of native programs, which stays
-# in Rust, and the tools of LLVM.
+# What comes with every stage and is not written by it.
 common=$output/common
-make_common() {
-	rm -rf "$common"
-	mkdir -p "$common/libexec" "$common/lib" "$common/library"
-	if [ -n "$seed" ]; then
-		cp -r "$seed/libexec" "$seed/lib" "$common/"
-	else
-		local tools
-		tools=$(dirname "$(rustc --print target-libdir)")/bin
-		[ -x "$tools/llc" ] || rustup component add llvm-tools
-		cp -r "$tools"/{opt,llc,rust-lld,gcc-ld} "$common/libexec/"
-		cp -P "$(rustc --print sysroot)"/lib/libLLVM* "$common/lib/"
-	fi
-	mkdir "$common/library/native"
-	local name features
-	for name in runtime checked-runtime; do
-		features=program
-		[ $name = runtime ] || features=program,checked
-		cargo rustc --quiet --package fa-native-runtime --lib --profile native-runtime \
-			--crate-type staticlib --features $features \
-			--manifest-path "$root/Cargo.toml" --target-dir "$output/runtime/$name"
-		cp "$output/runtime/$name/native-runtime/libfa_native_runtime.a" \
-			"$common/library/native/$name.a"
-	done
-	rustc -vV | sed -n 's/^host: //p' > "$common/library/native/target"
-}
 
 # Builds a stage with the compiler that is given first.
 make_stage() {
@@ -66,16 +40,16 @@ make_stage() {
 	mv "$stage.build/native/fa" "$stage/bin/fa"
 	rm -rf "$stage.build"
 	cp -r "$common"/* "$stage/"
-	cp -r "$root/packages/std/library" "$stage/library/std"
 	echo "$revision" > "$stage/revision"
 }
 
 mkdir -p "$output"
-make_common
 if [ -n "$seed" ]; then
+	"$root/scripts/sysroot.sh" --seed "$seed" "$common"
 	say "seed: $(cat "$seed/revision")"
 	first=$seed/bin/fa
 else
+	"$root/scripts/sysroot.sh" "$common"
 	say "stage 0: the Rust compiler of $revision"
 	cargo build --quiet --release --package fa --manifest-path "$root/Cargo.toml"
 	first=${CARGO_TARGET_DIR:-$root/target}/release/fa

@@ -1,0 +1,361 @@
+use checked = deps.checker.checked.core
+use {
+	BlockId
+	ExpressionId
+	ExpressionKind
+	IntegerBase
+	IntegerRange
+	ValueType
+} = deps.checker.checked.core
+use {
+	BinaryOperator
+	Label
+	Operand
+	Overflow
+	Parallel
+	PathStep
+	Place
+	Statement
+	UnaryOperator
+	Value
+	operandPlace
+	placeOf
+	read
+} = deps.ir.program.core
+use {
+	Builder
+	closeLoop
+	closeWhen
+	Counter
+	Destination
+	emit
+	hold
+	locationOf
+	nameOf
+	openLoop
+	test
+	write
+} = root.builder
+use { before, expression, operand, preserve } = root.expressions
+use { boolean, fieldOf, integer, missing } = root.operands
+use { binary, lengthOf, unary } = root.operators
+use { blockWrites, dependsOn, sameRoot } = root.order
+use { placeOfValue } = root.projections
+use { breakWhen, leaveUnless, loopBody } = root.statements
+
+-- Stored ranges have optional endpoints. A loop and a membership test share the comparison with the
+-- end, including the case of equality.
+export namespace = {
+	type Limit = Union {
+		Open
+		Bound = {
+			end: Operand
+			inclusive: Boolean
+		}
+		Stored = { place: Place }
+	}
+
+	-- Evaluate the full array before the first comparison. The ordinary equality operation handles
+	-- records, nested arrays and NaN.
+	function inArray = (
+		program: checked.Program
+		builder: Builder
+		array: ExpressionId
+		receiver: Operand
+		item: Operand
+		resultType: ValueType
+	): Value mutates builder => {
+		use searched = program.code.expression(array)
+		let isTest = resultType is ValueType.Boolean
+		let miss = Value.Use { operand = if isTest { boolean(false) } else { missing() } }
+		if program.types.arrayItem(searched.valueType) is ValueType.Never { return miss }
+		let collection = operandPlace(receiver)
+		assert collection is not none
+		let result = hold(program, builder, resultType, miss)
+		let number = wholeInteger(builder)
+		let index = hold(program, builder, number, Value.Use { operand = integer(0n) })
+		let length = unary(lengthOf(checked.LengthUse.walk), Operand.Place { place = collection })
+		let end = write(program, builder, Destination.Temporary, number, length)
+		let counter = Counter {
+			local = index.local
+			limit = Limit.Bound { end, inclusive = false }
+			codePoint = none
+			span = searched.span
+		}
+		let walked = if searched.valueType.isPool() { collection } else { none }
+		mutable element = copy collection
+		element.path.push(PathStep.Index { index = Operand.Place { place = copy index } })
+		let label = openLoop(builder)
+		testLoop(program, builder, label, counter)
+		let live = openLive(program, builder, walked, counter)
+		let current = Operand.Place { place = element }
+		let found = test(program, builder, BinaryOperator.equal, item, current)
+		builder.open()
+		let hit = if isTest { boolean(true) } else { Operand.Place { place = index } }
+		assign(builder, result, Value.Use { operand = hit })
+		emit(builder, Statement.Break { label })
+		closeWhen(builder, found)
+		if live is not none { closeWhen(builder, live) }
+		advance(program, builder, label, counter)
+		closeLoop(builder, label, none)
+		Value.Use { operand = Operand.Place { place = result } }
+	}
+
+	function inRange = (
+		program: checked.Program
+		builder: Builder
+		item: ExpressionId
+		range: ExpressionId
+	): Value mutates builder => {
+		let tested = before(program, builder, item, [range], 0)
+		let place = rangePlace(program, builder, range)
+		let start = Operand.Place { place = fieldOf(place, 0) }
+		let isPresent = test(program, builder, BinaryOperator.notEqual, start, missing())
+		let result = initialResult(program, builder)
+		builder.open()
+		let bound = ordinary(program, builder, start)
+		assign(builder, result, binary(BinaryOperator.greaterOrEqual, tested, bound))
+		closeWhen(builder, isPresent)
+		builder.open()
+		testEnd(program, builder, place, tested, result)
+		closeWhen(builder, Operand.Place { place = copy result })
+		Value.Use { operand = Operand.Place { place = result } }
+	}
+
+	-- A `while` on the counter, which the end of the body and each `continue` advance.
+	function writeFor = (
+		program: checked.Program
+		builder: Builder
+		loop_: checked.Statement.For
+	) mutates builder => {
+		let walked = walkedPool(program, builder, loop_.range)
+		let counter = startCount(program, builder, loop_)
+		let parallelism = if loop_.isParallel {
+			parallelismOf(program, builder, counter, loop_.threads)
+		} else {
+			none
+		}
+		let label = openLoop(builder)
+		testLoop(program, builder, label, counter)
+		let live = openLive(program, builder, walked, counter)
+		loopBody(program, builder, { label, counter }, loop_.body)
+		if live is not none { closeWhen(builder, live) }
+		if loop_.bodyCompletes { advance(program, builder, label, counter) }
+		closeLoop(builder, label, parallelism)
+	}
+
+	-- An end equal to the current value can only be an included end. Leave before adding one, even
+	-- at Integer.maxValue.
+	function advance = (
+		program: checked.Program
+		builder: Builder
+		label: Label
+		counter: Counter
+	) mutates builder => {
+		let current = read(counter.local)
+		let end = when counter.limit is {
+			Limit.Bound as { end, inclusive } => if inclusive { copy end } else { none }
+			Limit.Stored as { place } => Operand.Place { place = fieldOf(place, 1) }
+			Limit.Open => none
+		}
+		if end is not none {
+			let isLast = test(program, builder, BinaryOperator.equal, current, end)
+			breakWhen(builder, isLast, label)
+		}
+		let overflow = if counter.limit is Limit.Bound { Overflow.Impossible } else {
+			Overflow.Stop {
+				typeName = "Integer"
+				location = locationOf(builder, counter.span)
+			}
+		}
+		let step = if counter.codePoint is none { integer(1n) } else {
+			let point = Operand.Place { place = builder.named(counter.codePoint) }
+			let length = unary(lengthOf(checked.LengthUse.value), point)
+			write(program, builder, Destination.Temporary, wholeInteger(builder), length)
+		}
+		let operator = BinaryOperator.add
+		let next = Value.Binary { operator, left = current, right = step, overflow }
+		assign(builder, placeOf(counter.local), next)
+	}
+}
+
+use { advance, Limit } = ranges
+
+function assign = (builder: Builder, place: Place, value: Value) mutates builder =>
+	emit(builder, Statement.Assign { place = copy place, value = copy value })
+
+function wholeInteger = (builder: Builder): ValueType =>
+	ValueType.Integer(IntegerBase.integer.whole(builder.target))
+
+-- A stored range is a record.
+function rangePlace = (
+	program: checked.Program
+	builder: Builder
+	range: ExpressionId
+): Place mutates builder => {
+	let place = operandPlace(expression(program, builder, range, Destination.Temporary))
+	assert place is not none
+	place
+}
+
+-- A range without bounds contains every integer.
+function initialResult = (program: checked.Program, builder: Builder): Place mutates builder =>
+	hold(program, builder, ValueType.Boolean, Value.Use { operand = boolean(true) })
+
+-- The result starts true. An absent end leaves it unchanged.
+function testEnd = (
+	program: checked.Program
+	builder: Builder
+	range: Place
+	item: Operand
+	result: Place
+) mutates builder => {
+	let given = Operand.Place { place = fieldOf(range, 1) }
+	let isPresent = test(program, builder, BinaryOperator.notEqual, given, missing())
+	builder.open()
+	let end = ordinary(program, builder, given)
+	assign(builder, result, binary(BinaryOperator.less, item, end))
+	let isEqual = test(program, builder, BinaryOperator.equal, item, end)
+	builder.open()
+	let isInclusive = Operand.Place { place = fieldOf(range, 2) }
+	assign(builder, result, Value.Use { operand = isInclusive })
+	closeWhen(builder, isEqual)
+	closeWhen(builder, isPresent)
+}
+
+-- A temporary that holds an ordinary integer, even when the value has a smaller type.
+function ordinary = (
+	program: checked.Program
+	builder: Builder
+	given: Operand
+): Operand mutates builder => {
+	let value = Value.Use { operand = copy given }
+	write(program, builder, Destination.Temporary, wholeInteger(builder), value)
+}
+
+-- Read the source before entering the loop. A write to the original range in the body cannot change
+-- the bounds or the end convention.
+function startCount = (
+	program: checked.Program
+	builder: Builder
+	loop_: checked.Statement.For
+): Counter mutates builder => {
+	let destination = nameOf(builder, loop_.local)
+	let codePoint = loop_.codePoint
+	when loop_.range is {
+		IntegerRange.Direct as { start, end, inclusive, span } => {
+			expression(program, builder, start, destination)
+			let limit = if end is none { Limit.Open } else {
+				Limit.Bound { end = lastOf(program, builder, loop_, end), inclusive }
+			}
+			Counter { local = builder.named(loop_.local).local, limit, codePoint, span }
+		}
+		IntegerRange.Stored as { value as source } => {
+			let span = program.code.expression(source).span
+			let place = rangePlace(program, builder, source)
+			let start = Operand.Place { place = fieldOf(place, 0) }
+			let isAbsent = test(program, builder, BinaryOperator.equal, start, missing())
+			builder.open()
+			let location = locationOf(builder, span)
+			emit(builder, Statement.Stop { reason = "range has no start", location })
+			closeWhen(builder, isAbsent)
+			let first = Value.Use { operand = start }
+			write(program, builder, destination, wholeInteger(builder), first)
+			let local = builder.named(loop_.local).local
+			Counter { local, limit = Limit.Stored { place }, codePoint, span }
+		}
+	}
+}
+
+-- The end of the range, which no round changes.
+function lastOf = (
+	program: checked.Program
+	builder: Builder
+	loop_: checked.Statement.For
+	end: ExpressionId
+): Operand mutates builder => {
+	if loop_.isParallel {
+		let last = operand(program, builder, end)
+		return ordinary(program, builder, last)
+	}
+	let isWritten = dependsOn(
+		program.code
+		end
+		(local) =>
+			blockWrites(program, builder, loop_.body, (other) => sameRoot(builder, local, other))
+	)
+	preserve(program, builder, end, isWritten)
+}
+
+function parallelismOf = (
+	program: checked.Program
+	builder: Builder
+	counter: Counter
+	asked: checked.LocalId?
+): Parallel mutates builder => {
+	-- A parallel loop knows its end.
+	assert counter.limit is Limit.Bound
+	let end = operandPlace(counter.limit.end)
+	assert end is not none
+	let threads = if asked is none { none } else {
+		let given = read(builder.named(asked).local)
+		operandPlace(ordinary(program, builder, given))
+	}
+	Parallel {
+		counter = counter.local
+		end = end.local
+		isInclusive = counter.limit.inclusive
+		threads = threads?.local
+	}
+}
+
+-- The pool whose slots a loop counts.
+function walkedPool = (
+	program: checked.Program
+	builder: Builder
+	range: IntegerRange
+): Place? mutates builder => {
+	if range is not IntegerRange.Direct or range.end is none { return none }
+	use kind = program.code.expression(range.end).kind
+	if kind is not ExpressionKind.Length or kind.purpose != checked.LengthUse.walk { return none }
+	let pool = kind.collection
+	if not program.code.expression(pool).valueType.isPool() { return none }
+	placeOfValue(program, builder, pool)
+}
+
+-- Opens the code of a slot of a pool that holds an element, and gives its condition. A loop on
+-- anything else runs its code for each slot.
+function openLive = (
+	program: checked.Program
+	builder: Builder
+	pool: Place?
+	counter: Counter
+): Operand? mutates builder => {
+	if pool is none { return none }
+	let walked = Operand.Place { place = copy pool }
+	let isLive = test(program, builder, BinaryOperator.isLive, walked, read(counter.local))
+	builder.open()
+	isLive
+}
+
+function testLoop = (
+	program: checked.Program
+	builder: Builder
+	label: Label
+	counter: Counter
+) mutates builder => {
+	let current = read(counter.local)
+	let isWithin = when counter.limit is {
+		Limit.Open => { return }
+		Limit.Bound as { end, inclusive } => {
+			let operator = if inclusive { BinaryOperator.lessOrEqual } else { BinaryOperator.less }
+			test(program, builder, operator, current, end)
+		}
+		Limit.Stored as { place } => {
+			let result = initialResult(program, builder)
+			testEnd(program, builder, place, current, result)
+			Operand.Place { place = result }
+		}
+	}
+	leaveUnless(program, builder, label, isWithin)
+}

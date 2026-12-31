@@ -14,7 +14,7 @@ use {
 	neededLayouts
 	relocate
 } = deps.ir.program.references
-use { append, at, small } = deps.foundation
+use { append, ascending, at, small } = deps.foundation
 use { Site } = root.ownership.notes
 
 -- Gives each function its place and its name in the program.
@@ -153,7 +153,7 @@ function moveModules = (
 		.from(named)
 		.sort((first, second) => {
 			let order = at(starts, first) - at(starts, second)
-			if order == 0 { first - second } else { order }
+			if order == 0 { ascending(first, second) } else { order }
 		})
 	mutable places: Map<ModuleId, ModuleId> = []
 	for module, place in kept { places[module] = small(place) }

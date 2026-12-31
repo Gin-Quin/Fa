@@ -63,7 +63,8 @@ export namespace = {
 		)
 		let record = Value.Record { fields = [{ operand = missing() }, { operand = observer }] }
 		let destination = nameOf(builder, local)
-		write(program, builder, destination, builder.declared(local).valueType, record)
+		let valueType = builder.declared(local).valueType
+		write(program, builder, destination, valueType, record)
 		let place = builder.named(local)
 		let kept = Operand.Place { place = fieldOf(place, derivedObserver) }
 		observe(program, builder, Builtin.observerDerive, kept, compute, place)

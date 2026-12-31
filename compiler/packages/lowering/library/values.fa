@@ -1,0 +1,368 @@
+use checked = deps.checker.checked.core
+use {
+	BitOperator
+	Category
+	ExpressionId
+	ExpressionKind
+	IntegerBase
+	ObjectPart
+	Target
+	ValueType
+} = deps.checker.checked.core
+use {
+	BinaryOperator
+	Constant
+	FieldOrigin
+	Operand
+	Overflow
+	RecordField
+	UnaryOperator
+	Value
+	operandPlace
+} = deps.ir.program.core
+use { at } = deps.foundation
+use { Builder, Destination, hold, locationOf, placeType, typeOf, write } = root.builder
+use { call, indirectCall, operands } = root.calls
+use { numericComparison } = root.comparisons
+use { before, evaluate, operand, savedBefore, storedPart, storeItems } = root.expressions
+use { binding } = root.observers
+use { boolean, integer, missing, text } = root.operands
+use {
+	arithmeticOperator
+	binary
+	bitOperator
+	flagOperator
+	floatFunction
+	lengthOf
+	readOperator
+	searchOperator
+	stringOperation
+	unary
+	unaryOperator
+} = root.operators
+use { objectTag, path, placeOfValue, slotType } = root.projections
+use { inArray, inRange } = root.ranges
+use { joinTask, shownField, startCall } = root.tasks
+
+-- The operation that gives the value of an expression, once its operands have a place.
+export namespace = {
+	function valueOf = (
+		program: checked.Program
+		builder: Builder
+		id: ExpressionId
+	): Value mutates builder => {
+		use written = program.code.expression(id)
+		use kind = written.kind
+		when kind is {
+			ExpressionKind.Arguments => Value.Arguments
+			ExpressionKind.Integer as { value } => constantValue(integer(value))
+			ExpressionKind.Flags as { value } => constantValue(integer(value))
+			ExpressionKind.BigInt as { value } =>
+				constantValue(Operand.Constant(Constant.BigInt(value)))
+			ExpressionKind.Float as { value } =>
+				constantValue(Operand.Constant(Constant.Float64(value)))
+			ExpressionKind.Boolean as { value } => constantValue(boolean(value))
+			ExpressionKind.String as { value } => constantValue(text(value))
+			ExpressionKind.None => constantValue(missing())
+			ExpressionKind.Shown as { worker, field } =>
+				Value.Call(shownField(program, builder, worker, field))
+			ExpressionKind.Capacity as { collection, limit } => {
+				evaluate(program, builder, collection)
+				constantValue(integer(BigInt(limit)))
+			}
+			ExpressionKind.ToInteger as { operand as given } =>
+				integerConversion(program, builder, given)
+			ExpressionKind.FlagsOperation as { operator, left, right } =>
+				pair(program, builder, flagOperator(operator), left, right)
+			ExpressionKind.ReadString as { text as source, index, operation } =>
+				pair(program, builder, readOperator(operation), source, index)
+			ExpressionKind.SearchString as { text as source, search, operation } =>
+				pair(program, builder, searchOperator(operation), source, search)
+			ExpressionKind.FilledBytes as { length, value } =>
+				pair(program, builder, BinaryOperator.filledBytes, length, value)
+			ExpressionKind.Concatenate as { left, right } =>
+				pair(program, builder, BinaryOperator.concatenate, left, right)
+			ExpressionKind.FloatExtremum as { maximum, left, right } => {
+				let operator = if maximum { BinaryOperator.maximum } else { BinaryOperator.minimum }
+				pair(program, builder, operator, left, right)
+			}
+			ExpressionKind.Arithmetic as { operator, left, right, overflow } => {
+				let policy = overflowOf(program, builder, overflow, id)
+				let first = before(program, builder, left, [right], 0)
+				let second = operand(program, builder, right)
+				Value.Binary {
+					operator = arithmeticOperator(operator)
+					left = first
+					right = second
+					overflow = policy
+				}
+			}
+			ExpressionKind.Negate as { operand as given, overflow } => {
+				let value = operand(program, builder, given)
+				let policy = overflowOf(program, builder, overflow, id)
+				Value.Unary { operator = UnaryOperator.Negate, operand = value, overflow = policy }
+			}
+			ExpressionKind.Bits as { operator, receiver, argument } =>
+				bits(program, builder, id, operator, receiver, argument)
+			ExpressionKind.InRange as { item, range } => inRange(program, builder, item, range)
+			ExpressionKind.KeyIndex as { table, key, keyFirst } => {
+				if not keyFirst {
+					return pair(program, builder, BinaryOperator.keyIndex, table, key)
+				}
+				let second = before(program, builder, key, [table], 0)
+				binary(BinaryOperator.keyIndex, operand(program, builder, table), second)
+			}
+			ExpressionKind.Slot as { pool, element } => {
+				let first = Operand.Place { place = placeOfValue(program, builder, pool) }
+				let second = Operand.Place { place = placeOfValue(program, builder, element) }
+				binary(BinaryOperator.slotOf, first, second)
+			}
+			ExpressionKind.Departures as { pool, slot } => {
+				let first = Operand.Place { place = placeOfValue(program, builder, pool) }
+				binary(BinaryOperator.departures, first, operand(program, builder, slot))
+			}
+			ExpressionKind.InArray as { item, array } => {
+				let first = before(program, builder, item, [array], 0)
+				let searched = comparedItem(program, builder, array, item, first)
+				let receiver = operand(program, builder, array)
+				inArray(program, builder, array, receiver, searched, written.valueType)
+			}
+			ExpressionKind.FindInArray as { array, item } => {
+				let receiver = before(program, builder, array, [item], 0)
+				let second = operand(program, builder, item)
+				let searched = comparedItem(program, builder, array, item, second)
+				inArray(program, builder, array, receiver, searched, written.valueType)
+			}
+			ExpressionKind.Slice as { sequence, start, end } =>
+				slice(program, builder, sequence, start, end)
+			ExpressionKind.Transform as { operation, operands as given } => Value.Transform {
+				operation = stringOperation(operation)
+				operands = operands(program, builder, given, 0, false, none)
+			}
+			ExpressionKind.Is as { local, alternative } => {
+				let place = binding(builder, local)
+				let shape = objectTag(program, builder, place, alternative)
+				let member = if shape is none { typeOf(program, builder, alternative) } else {
+					shape.valueType
+				}
+				Value.Is { operand = Operand.Place { place }, member }
+			}
+			ExpressionKind.Tag as { tag, data } => Value.Tag {
+				tag = program.types.tagged(tag).irTag()
+				data = if data is none { none } else { operand(program, builder, data) }
+			}
+			ExpressionKind.ObjectAlternative as { object, value } => Value.Tag {
+				tag = program.types.objectTag(object)
+				data = operand(program, builder, value)
+			}
+			ExpressionKind.Object as { parts } => record(program, builder, parts)
+			ExpressionKind.Share as { operand as contents } => {
+				let shared = operand(program, builder, contents)
+				Value.Record { fields = [{ operand = shared }] }
+			}
+			ExpressionKind.Cleared => Value.Array { items = [] }
+			ExpressionKind.Array as { items } => {
+				let item = program.types.collectionItem(written.valueType)
+				Value.Array { items = operands(program, builder, items, 0, false, item) }
+			}
+			ExpressionKind.Length as { collection, purpose } =>
+				unary(lengthOf(purpose), operand(program, builder, collection))
+			ExpressionKind.FloatFunction as { operation, operand as given } =>
+				unary(floatFunction(operation), operand(program, builder, given))
+			ExpressionKind.FlagNames | ExpressionKind.ToFloat | ExpressionKind.ToPercentage | ExpressionKind.Not | ExpressionKind.EncodeUtf8 | ExpressionKind.DecodeUtf8 | ExpressionKind.DecodeUtf8Lossy | ExpressionKind.ToBytes | ExpressionKind.BytesToArray | ExpressionKind.ParseInteger | ExpressionKind.ParseFloat | ExpressionKind.ToBigInt as {
+				operand as given
+			} => {
+				let operator = unaryOperator(kind)
+				assert operator is not none
+				unary(operator, operand(program, builder, given))
+			}
+			ExpressionKind.IndirectCall as { callee, arguments } =>
+				Value.Call(indirectCall(program, builder, callee, arguments))
+			ExpressionKind.Call as { callee, arguments } =>
+				Value.Call(call(program, builder, callee, arguments))
+			ExpressionKind.Join as { task, cancelled, blocks } =>
+				Value.Call(joinTask(program, builder, task, cancelled, blocks))
+			else => {
+				-- Every other expression writes its own statements.
+				assert kind is ExpressionKind.Start
+				Value.Start(startCall(program, builder, kind.call, kind.isAction))
+			}
+		}
+	}
+}
+
+function constantValue = (operand: Operand): Value => Value.Use { operand = copy operand }
+
+-- Two operands in the order of their evaluation.
+function pair = (
+	program: checked.Program
+	builder: Builder
+	operator: BinaryOperator
+	left: ExpressionId
+	right: ExpressionId
+): Value mutates builder => {
+	let first = before(program, builder, left, [right], 0)
+	binary(operator, first, operand(program, builder, right))
+}
+
+function integerConversion = (
+	program: checked.Program
+	builder: Builder
+	id: ExpressionId
+): Value mutates builder => {
+	let given = operand(program, builder, id)
+	let valueType = program.code.expression(id).valueType
+	if valueType is ValueType.Fields { return unary(UnaryOperator.FlagBits, given) }
+	if valueType.isFloat() or valueType is ValueType.BigInt {
+		return unary(UnaryOperator.ToInteger, given)
+	}
+	Value.Use { operand = given }
+}
+
+function comparedItem = (
+	program: checked.Program
+	builder: Builder
+	array: ExpressionId
+	item: ExpressionId
+	searched: Operand
+): Operand mutates builder => {
+	let other = program.types.arrayItem(program.code.expression(array).valueType)
+	assert other is not none
+	let given = program.code.expression(item).valueType
+	numericComparison(program, builder, searched, given, other)
+}
+
+function slice = (
+	program: checked.Program
+	builder: Builder
+	sequence: ExpressionId
+	startBound: ExpressionId
+	endBound: ExpressionId
+): Value mutates builder => {
+	mutable source = before(program, builder, sequence, [startBound, endBound], 0)
+	let start = before(program, builder, startBound, [endBound], 0)
+	let end = operand(program, builder, endBound)
+	-- Bounds can read the original collection. Transfer it only after those reads. A borrowed slice
+	-- takes the separate view path.
+	let valueType = program.code.expression(sequence).valueType
+	let item = program.types.arrayItem(valueType)
+	if item is not none {
+		let category = program.types.ownership(item)
+		if category == Category.structure {
+			source = storeItems(program, builder, source, valueType, Destination.Temporary)
+		} else if category == Category.unique {
+			let place = operandPlace(source)
+			assert place is not none
+			let value = Value.Use { operand = Operand.Copy { place } }
+			source = write(program, builder, Destination.Temporary, valueType, value)
+		}
+	}
+	Value.Slice { source, start, end }
+}
+
+-- These methods explicitly select a machine word. The JavaScript Integer bound still applies after
+-- the 64-bit operation in an unchecked build.
+function bits = (
+	program: checked.Program
+	builder: Builder
+	id: ExpressionId
+	operator: BitOperator
+	receiver: ExpressionId
+	argument: ExpressionId?
+): Value mutates builder => {
+	use written = program.code.expression(id)
+	let overflow = if builder.target.isJavascript()
+		and written.valueType == ValueType.Integer(IntegerBase.integer.whole(Target.bun)) {
+		Overflow.Stop { typeName = "Integer", location = locationOf(builder, written.span) }
+	} else {
+		Overflow.Impossible
+	}
+	let written_ = bitOperator(operator)
+	if written_ is none {
+		let given = operand(program, builder, receiver)
+		return Value.Unary { operator = UnaryOperator.BitNot, operand = given, overflow }
+	}
+	assert argument is not none
+	let left = before(program, builder, receiver, [argument], 0)
+	let right = operand(program, builder, argument)
+	Value.Binary { operator = written_, left, right, overflow }
+}
+
+function overflowOf = (
+	program: checked.Program
+	builder: Builder
+	overflow: checked.Overflow
+	id: ExpressionId
+): Overflow => {
+	when overflow is {
+		checked.Overflow.impossible => { return Overflow.Impossible }
+		checked.Overflow.wrap => { return Overflow.Wrap }
+		checked.Overflow.saturate => { return Overflow.Saturate }
+		checked.Overflow.missing => { return Overflow.None }
+		checked.Overflow.stop | checked.Overflow.possible => {}
+	}
+	use written = program.code.expression(id)
+	let valueType = written.valueType
+	if valueType is not ValueType.Integer { return Overflow.Impossible }
+	if overflow == checked.Overflow.possible and not builder.overflowChecks {
+		let isRounded = builder.target.isJavascript()
+			and valueType == ValueType.Integer(IntegerBase.integer.whole(Target.bun))
+		return if isRounded { Overflow.Round } else { Overflow.Wrap }
+	}
+	Overflow.Stop {
+		typeName = valueType.name(builder.target)
+		location = locationOf(builder, written.span)
+	}
+}
+
+type Positioned = {
+	position: Integer
+	field: RecordField
+}
+
+-- `record(…)`: the values and the fields of the spreads in the written order, then each operand in
+-- the order of its field.
+function record = (
+	program: checked.Program
+	builder: Builder
+	parts: Array<ObjectPart>
+): Value mutates builder => {
+	mutable given: Array<Positioned> = []
+	let evaluated = parts.map((part) => part.evaluated())
+	for part, index in parts {
+		let later = index + 1
+		when part is {
+			ObjectPart.Value as { field, value } => {
+				let stored = storedPart(program, builder, value, evaluated, later)
+				given.push({ position = field, field = { operand = stored } })
+			}
+			ObjectPart.ConfigurationDefault as { field, value } => {
+				let stored = storedPart(program, builder, value, evaluated, later)
+				let origin = FieldOrigin.default
+				given.push({ position = field, field = { operand = stored, origin } })
+			}
+			ObjectPart.Spread as { source, fields, preserveDefaults } => {
+				let origin = if preserveDefaults { FieldOrigin.spread } else { FieldOrigin.written }
+				let destination = savedBefore(program, builder, source, evaluated, later)
+				-- An object is never a constant.
+				let place = operandPlace(operand(program, builder, source))
+				assert place is not none
+				let owner = program.code.expression(source).valueType
+				for spread in fields {
+					let selected = path(program, builder, place, spread.path)
+					let valueType = slotType(program, owner, spread.path)
+					let taken = if program.types.ownership(valueType) == Category.structure {
+						Operand.Place { place = selected }
+					} else {
+						Operand.Copy { place = selected }
+					}
+					let value = Value.Use { operand = taken }
+					let stored = write(program, builder, destination, valueType, value)
+					given.push({ position = spread.field, field = { operand = stored, origin } })
+				}
+			}
+		}
+	}
+	given.sort((left, right) => left.position - right.position)
+	Value.Record { fields = given.map((part) => copy part.field) }
+}

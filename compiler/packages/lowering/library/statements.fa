@@ -76,7 +76,7 @@ export namespace = {
 		program: checked.Program
 		builder: Builder
 		block: BlockId
-	) mutates builder => prefix(program, builder, block, false)
+	): Void mutates builder => prefix(program, builder, block, false)
 
 	-- The temporaries of a sequence last as long as the statement around it.
 	function prefix = (
@@ -471,7 +471,8 @@ function declare = (
 ) mutates builder => {
 	let source = copy builder.declared(local)
 	if source.directFunction {
-		builder.lent[local] = lend(program, builder, value, false)
+		let lent = lend(program, builder, value, false)
+		builder.lent[local] = lent
 		return
 	}
 	if source.isTemporary and source.valueType == program.code.expression(value).valueType {

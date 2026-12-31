@@ -37,11 +37,20 @@ export namespace = {
 		program: checked.Program
 		builder: Builder
 		later: Array<ExpressionId>
+		start: Integer
 		local: checked.LocalId
-	): Boolean =>
-		later.some(
-			(next) => writes(program, builder, next, (other) => sameRoot(builder, local, other))
-		)
+	): Boolean => {
+		for position in start..later.length {
+			let isWritten = writes(
+				program
+				builder
+				at(later, position)
+				(other) => sameRoot(builder, local, other)
+			)
+			if isWritten { return true }
+		}
+		false
+	}
 
 	-- A write through an item can change a read of its array and vice versa. Any write can change
 	-- a derived value.

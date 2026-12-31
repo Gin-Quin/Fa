@@ -1,0 +1,644 @@
+use checked = deps.checker.checked.core
+use { BlockId, Category, ExpressionId, ExpressionKind, ValueType } = deps.checker.checked.core
+use {
+	Builtin
+	Call
+	Callee
+	Constant
+	Operand
+	Place
+	Statement
+	Value
+	operandPlace
+	placeOf
+	read
+} = deps.ir.program.core
+use { neverType, stringType, TypeId, TypeKind, noneType } = deps.ir.types
+use { at } = deps.foundation
+use { optionalOwner, optionalPlace } = root.borrows
+use { reserveTemporaries, reservedTemporary } = root.branches
+use {
+	Builder
+	closeIf
+	closeWhen
+	Destination
+	emit
+	locationOf
+	placeType
+	resultOf
+	storageOf
+	typeOf
+	write
+} = root.builder
+use { call, indirectCall, operands } = root.calls
+use { build, lend } = root.closures
+use { comparison, fallback, logic, template } = root.comparisons
+use { binding, namePlace, watchBlock } = root.observers
+use { missing } = root.operands
+use { anyWrites, dependsOn, sameRoot } = root.order
+use { placeOfValue, readPlace } = root.projections
+use { selectResult } = root.selections
+use {
+	borrowAt
+	catchError
+	conditional
+	leadingStatements
+	prefix
+	reference
+	repetition
+	returnValue
+	writeBlock
+} = root.statements
+use { joinTask, startCall, throwError } = root.tasks
+use { valueOf } = root.values
+
+-- An expression: a statement when it has no value, or else the operand that holds its value.
+export namespace = {
+	function evaluate = (
+		program: checked.Program
+		builder: Builder
+		id: ExpressionId
+	): Operand? mutates builder => {
+		builder.notes.enter(program, id)
+		let result = evaluateHere(program, builder, id)
+		builder.notes.leave()
+		result
+	}
+
+	function operand = (
+		program: checked.Program
+		builder: Builder
+		id: ExpressionId
+	): Operand mutates builder => expression(program, builder, id, Destination.Operand)
+
+	-- An operand that its operation reads after evaluating the `later` ones, from this position.
+	function before = (
+		program: checked.Program
+		builder: Builder
+		first: ExpressionId
+		later: Array<ExpressionId>
+		start: Integer
+	): Operand mutates builder => {
+		let part = onlyPart(program, builder, first)
+		if part is not none { return before(program, builder, part, later, start) }
+		let isWritten = dependsOn(
+			program.code
+			first
+			(local) => anyWrites(program, builder, later, start, local)
+		)
+		preserve(program, builder, first, isWritten)
+	}
+
+	-- The text of a template that has nothing else.
+	function onlyPart = (
+		program: checked.Program
+		builder: Builder
+		id: ExpressionId
+	): ExpressionId? mutates builder.table, builder.known => {
+		use kind = program.code.expression(id).kind
+		if kind is not ExpressionKind.Template or kind.parts.length != 1 { return none }
+		use part = kind.parts[0]
+		if part is not checked.TemplatePart.Expression { return none }
+		let valueType = program.code.expression(part.value).valueType
+		if typeOf(program, builder, valueType) == stringType { part.value } else { none }
+	}
+
+	-- A part of a literal, which stores the value that the part has before the `later` ones.
+	function storedPart = (
+		program: checked.Program
+		builder: Builder
+		part: ExpressionId
+		later: Array<ExpressionId>
+		start: Integer
+	): Operand mutates builder => {
+		let destination = savedBefore(program, builder, part, later, start)
+		expression(program, builder, part, destination)
+	}
+
+	-- Where a part of a literal keeps its value while the `later` ones run.
+	function savedBefore = (
+		program: checked.Program
+		builder: Builder
+		part: ExpressionId
+		later: Array<ExpressionId>
+		start: Integer
+	): Destination => {
+		let isWritten = dependsOn(
+			program.code
+			part
+			(local) => anyWrites(program, builder, later, start, local)
+		)
+		if isWritten { Destination.Temporary } else { Destination.Operand }
+	}
+
+	-- When a later step can change what the expression reads, a value with parts is held as a `use`
+	-- would, for its operation to read. Any other value is saved now.
+	function preserve = (
+		program: checked.Program
+		builder: Builder
+		id: ExpressionId
+		isWritten: Boolean
+	): Operand mutates builder => {
+		if not isWritten { return operand(program, builder, id) }
+		let valueType = program.code.expression(id).valueType
+		if not program.types.mayHavePlaces(valueType) {
+			return expression(program, builder, id, Destination.Temporary)
+		}
+		let { place, guard } = reference(program, builder, id)
+		read(borrowAt(program, builder, Destination.Temporary, valueType, place, guard))
+	}
+
+	-- An empty array has no item to convert. The operand that follows uses the item type of the
+	-- accepting array, including in any temporary that holds it. Gives the type to restore after
+	-- it.
+	function acceptItems = (
+		program: checked.Program
+		builder: Builder
+		given: ValueType
+		expected: TypeId
+	): TypeId mutates builder.known => {
+		let previous = builder.known.emptyItem
+		mutable source = given
+		mutable target = expected
+		while let item = program.types.nestedItem(source) {
+			let accepting = builder.table.arrayPart(target)
+			if accepting is none { break }
+			if item is ValueType.Never {
+				builder.known.emptyItem = accepting.item
+				break
+			}
+			source = item
+			target = accepting.item
+		}
+		previous
+	}
+
+	function expression = (
+		program: checked.Program
+		builder: Builder
+		id: ExpressionId
+		destination: Destination
+	): Operand mutates builder => {
+		let place = reservedTemporary(program, builder, id)
+		if place is not none {
+			let read = when destination is {
+				Destination.Operand | Destination.Temporary => {
+					return Operand.Place { place }
+				}
+				Destination.Declare => Operand.Place { place }
+				-- A narrower result that takes the storage would destroy the rest too early.
+				Destination.Assign => Operand.Copy { place }
+			}
+			let valueType = program.code.expression(id).valueType
+			return write(program, builder, destination, valueType, Value.Use { operand = read })
+		}
+		reserveTemporaries(program, builder, id)
+		builder.notes.enter(program, id)
+		let value = expressionHere(program, builder, id, destination)
+		builder.notes.leave()
+		value
+	}
+
+	-- A new place for these items.
+	function storeItems = (
+		program: checked.Program
+		builder: Builder
+		input: Operand
+		valueType: ValueType
+		destination: Destination
+	): Operand mutates builder => {
+		let value = Value.Use { operand = copy input }
+		let result = write(program, builder, destination.stored(), valueType, value)
+		let place = operandPlace(result)
+		if place is not none { builder.notes.itemSources.push(place.local) }
+		result
+	}
+}
+
+use {
+	acceptItems
+	evaluate
+	expression
+	operand
+	storedPart
+	storeItems
+} = expressions
+
+function evaluateHere = (
+	program: checked.Program
+	builder: Builder
+	id: ExpressionId
+): Operand? mutates builder => {
+	use written = program.code.expression(id)
+	if written.valueType.hasValues() { return operand(program, builder, id) }
+	when written.kind is {
+		ExpressionKind.IndirectCall as { callee, arguments } => {
+			let called = indirectCall(program, builder, callee, arguments)
+			emit(builder, Statement.Call(called))
+		}
+		ExpressionKind.Call as { callee, arguments } =>
+			evaluateCall(program, builder, id, callee, arguments)
+		ExpressionKind.If as { condition, thenBlock, elseBlock } => {
+			let test = operand(program, builder, condition)
+			conditional(program, builder, test, thenBlock, elseBlock, none)
+		}
+		ExpressionKind.Catch as { body, error, handler } =>
+			catchError(program, builder, body, error, handler, none)
+		ExpressionKind.Sequence as { block } => {
+			let start = builder.count()
+			prefix(program, builder, block, true)
+			let result = program.code.block(block).result
+			if result is not none { evaluate(program, builder, result) }
+			endScope(builder, start, none)
+		}
+		ExpressionKind.Do as { block } => {
+			let start = builder.count()
+			writeBlock(program, builder, block, none)
+			endScope(builder, start, none)
+		}
+		ExpressionKind.Loop as { block } => repetition(program, builder, none, block, none)
+		ExpressionKind.Throw as { operand as error } => throwError(program, builder, error)
+		ExpressionKind.Await as { operand as awaited } => {
+			builder.awaits = true
+			evaluateHere(program, builder, awaited)
+		}
+		ExpressionKind.Join as { task, cancelled, blocks } => {
+			let joined = joinTask(program, builder, task, cancelled, blocks)
+			emit(builder, Statement.Call(joined))
+		}
+		ExpressionKind.Start as { call as started, isAction } => {
+			let start = startCall(program, builder, started, isAction)
+			emit(builder, Statement.Start(start))
+		}
+		else => {
+			if written.valueType is ValueType.Never {
+				-- A read still evaluates the receiver and any index checks. A successful read of an
+				-- uninhabited place is impossible.
+				operand(program, builder, id)
+				emit(builder, Statement.Stop {
+					reason = "A place of type Never was read"
+					location = locationOf(builder, written.span)
+				})
+			}
+		}
+	}
+	none
+}
+
+function evaluateCall = (
+	program: checked.Program
+	builder: Builder
+	id: ExpressionId
+	callee: checked.Callee
+	arguments: Array<ExpressionId>
+) mutates builder => {
+	if callee is checked.Callee.Builtin {
+		if callee.builtin == checked.Builtin.taskDetach {
+			stopWhenClosing(program, builder, id)
+			return
+		}
+		-- Nothing else runs during a blocking call.
+		if callee.builtin == checked.Builtin.taskYield and not builder.awaits { return }
+	}
+	mutable called = call(program, builder, callee, arguments)
+	if called.callee is Callee.Builtin and called.callee.builtin == Builtin.arrayDelete {
+		let collection = program.code.expression(at(arguments, 0)).valueType
+		let item = program.types.collectionItem(collection)
+		if item is not none and program.types.ownership(item) == Category.unique {
+			-- Taking into a statement temporary runs the normal item destructor on removal.
+			called.callee = Callee.Builtin { builtin = Builtin.arrayTake }
+			write(program, builder, Destination.Temporary, item, Value.Call(called))
+			return
+		}
+	}
+	emit(builder, Statement.Call(called))
+}
+
+function stopWhenClosing = (
+	program: checked.Program
+	builder: Builder
+	id: ExpressionId
+) mutates builder => {
+	let isClosing = write(
+		program
+		builder
+		Destination.Temporary
+		ValueType.Boolean
+		Value.Call({ callee = Callee.Builtin { builtin = Builtin.taskIsClosing }, arguments = [] })
+	)
+	let location = locationOf(builder, program.code.expression(id).span)
+	builder.open()
+	emit(builder, Statement.Stop { reason = "a detached task cannot start here", location })
+	closeWhen(builder, isClosing)
+}
+
+function endScope = (builder: Builder, start: Integer, result: Operand?) mutates builder.notes => {
+	let kept = if result is none { none } else { operandPlace(result) }
+	builder.notes.end(builder.top().statements, start, true, kept?.local)
+}
+
+function expressionHere = (
+	program: checked.Program
+	builder: Builder
+	id: ExpressionId
+	destination: Destination
+): Operand mutates builder => {
+	if destination is Destination.Assign and builder.returned is not none {
+		let target = placeType(builder, destination.place)
+		if builder.table.kind(target) is TypeKind.Selection {
+			selectResult(program, builder, id, destination.place.local)
+			return Operand.Place { place = copy destination.place }
+		}
+	}
+	let given = program.code.expression(id).valueType
+	let previous = if not program.types.needsItemType(given) {
+		-- An independent expression cannot inherit the surrounding array's item type.
+		let surrounding = builder.known.emptyItem
+		builder.known.emptyItem = noneType
+		surrounding
+	} else if destination is Destination.Assign {
+		acceptItems(program, builder, given, placeType(builder, destination.place))
+	} else {
+		builder.known.emptyItem
+	}
+	let result = assignExpression(program, builder, id, destination)
+	builder.known.emptyItem = previous
+	result
+}
+
+function assignExpression = (
+	program: checked.Program
+	builder: Builder
+	id: ExpressionId
+	destination: Destination
+): Operand mutates builder => {
+	use written = program.code.expression(id)
+	-- A later step of the expression can still read the old value.
+	if destination is Destination.Assign and hasSeveralWrites(written.kind) {
+		let result = lowerExpression(program, builder, id, Destination.Operand)
+		return write(program, builder, destination, written.valueType, Value.Use {
+			operand = result
+		})
+	}
+	lowerExpression(program, builder, id, destination)
+}
+
+function hasSeveralWrites = (kind: ExpressionKind): Boolean => when kind is {
+	ExpressionKind.And | ExpressionKind.Or | ExpressionKind.Fallback | ExpressionKind.OptionalField | ExpressionKind.If | ExpressionKind.Catch | ExpressionKind.Loop =>
+		true
+	ExpressionKind.Comparison as { rest } => rest.length > 1
+	else => false
+}
+
+function lowerExpression = (
+	program: checked.Program
+	builder: Builder
+	id: ExpressionId
+	destination: Destination
+): Operand mutates builder => {
+	use written = program.code.expression(id)
+	let valueType = written.valueType
+	when written.kind is {
+		ExpressionKind.StoreItems as { operand as source } => {
+			let items = operand(program, builder, source)
+			storeItems(program, builder, items, valueType, destination)
+		}
+		ExpressionKind.Copy as { operand as source } =>
+			copyValue(program, builder, source, valueType, destination)
+		ExpressionKind.Flags | ExpressionKind.ToInteger => {
+			-- A flag literal is an integer constant. Its destination gives it the flag paths and
+			-- the representation, even when used as an operand.
+			let value = valueOf(program, builder, id)
+			write(program, builder, destination.stored(), valueType, value)
+		}
+		ExpressionKind.Float => {
+			let value = valueOf(program, builder, id)
+			-- Its destination gives a percentage its type, like that of a flag literal.
+			let stored = if valueType is ValueType.Percentage { destination.stored() } else {
+				copy destination
+			}
+			write(program, builder, stored, valueType, value)
+		}
+		ExpressionKind.ReadView as { value } => expression(program, builder, value, destination)
+		ExpressionKind.Local as { local } => {
+			if builder.lent.includes(local) {
+				let lent = lend(program, builder, id, false)
+				let built = build(program, builder, lent, destination)
+				let place = operandPlace(built)
+				if place is not none { builder.notes.direct.add(place.local) }
+				return built
+			}
+			let place = binding(builder, local)
+			readPlace(program, builder, place, valueType, destination)
+		}
+		ExpressionKind.Array as { items } => {
+			if valueType is ValueType.Table
+				and items.length > 0
+				and program.types.ownership(valueType) == Category.unique {
+				return fillTable(program, builder, items, valueType, destination)
+			}
+			write(program, builder, destination, valueType, valueOf(program, builder, id))
+		}
+		ExpressionKind.Field | ExpressionKind.SharedField | ExpressionKind.Index => {
+			if program.code.guardedReceiver(id) is none {
+				let place = placeOfValue(program, builder, id)
+				return readPlace(program, builder, place, valueType, destination)
+			}
+			let { place, guard } = reference(program, builder, id)
+			let alias = borrowAt(program, builder, Destination.Temporary, valueType, place, guard)
+			builder.notes.lookups.push(alias)
+			readPlace(program, builder, placeOf(alias), valueType, destination)
+		}
+		ExpressionKind.Closure => {
+			let closure = lend(program, builder, id, false)
+			build(program, builder, closure, destination)
+		}
+		ExpressionKind.Await as { operand as awaited } => {
+			builder.awaits = true
+			expression(program, builder, awaited, destination)
+		}
+		ExpressionKind.Watch as { operand as code } =>
+			watchBlock(program, builder, code, destination)
+		ExpressionKind.Template as { parts } => template(program, builder, id, parts, destination)
+		ExpressionKind.Comparison as { first, rest } =>
+			comparison(program, builder, first, rest, destination)
+		ExpressionKind.And as { left, right } =>
+			logic(program, builder, left, right, false, destination)
+		ExpressionKind.Or as { left, right } =>
+			logic(program, builder, left, right, true, destination)
+		ExpressionKind.Fallback as { left, right } =>
+			fallback(program, builder, left, right, destination, valueType)
+		ExpressionKind.OptionalField => optionalField(program, builder, id, destination)
+		ExpressionKind.If as { condition, thenBlock, elseBlock } => {
+			let test = operand(program, builder, condition)
+			let local = resultOf(program, builder, destination, valueType)
+			conditional(program, builder, test, thenBlock, elseBlock, local)
+			read(local)
+		}
+		ExpressionKind.Catch as { body, error, handler } => {
+			let local = resultOf(program, builder, destination, valueType)
+			catchError(program, builder, body, error, handler, local)
+			read(local)
+		}
+		ExpressionKind.Do as { block } =>
+			valueOfBlock(program, builder, block, destination, valueType)
+		ExpressionKind.Sequence as { block } => {
+			let result = resultOfBlock(program, block)
+			let previous = acceptResult(program, builder, result, valueType)
+			prefix(program, builder, block, true)
+			let value = expression(program, builder, result, destination)
+			builder.known.emptyItem = previous
+			value
+		}
+		ExpressionKind.Loop as { block } => {
+			let local = resultOf(program, builder, destination, valueType)
+			repetition(program, builder, none, block, local)
+			read(local)
+		}
+		else => {
+			let value = valueOf(program, builder, id)
+			write(program, builder, destination, valueType, value)
+		}
+	}
+}
+
+function copyValue = (
+	program: checked.Program
+	builder: Builder
+	source: ExpressionId
+	valueType: ValueType
+	destination: Destination
+): Operand mutates builder => {
+	if isMade(program, source) {
+		return expression(program, builder, source, destination.stored())
+	}
+	let given = operand(program, builder, source)
+	let copied = if given is Operand.Place { Operand.Copy { place = given.place } } else { given }
+	write(program, builder, destination.stored(), valueType, Value.Use { operand = copied })
+}
+
+-- Whether the expression makes its value, which nothing else then holds.
+function isMade = (program: checked.Program, id: ExpressionId): Boolean => when program.code
+	.expression(id)
+	.kind is {
+	ExpressionKind.Array | ExpressionKind.Call => true
+	ExpressionKind.Sequence as { block } => {
+		use written = program.code.block(block)
+		if written.result is none { return false }
+		use result = program.code.expression(written.result).kind
+		if result is not ExpressionKind.Local { return false }
+		let local = result.local
+		written.statements.some(
+			(statement) =>
+				statement is checked.Statement.Declare
+					and statement.local == local
+					and isMade(program, statement.value)
+		)
+	}
+	else => false
+}
+
+-- A repeated computed key in a literal must release one of the entries just like an ordinary
+-- insertion.
+function fillTable = (
+	program: checked.Program
+	builder: Builder
+	items: Array<ExpressionId>
+	table: ValueType
+	destination: Destination
+): Operand mutates builder => {
+	let item = program.types.collectionItem(table)
+	let values = operands(program, builder, items, 0, false, item)
+	let empty = Value.Array { items = [] }
+	let target = write(program, builder, destination.stored(), table, empty)
+	for value, position in values {
+		let put = Value.Call({
+			callee = Callee.Builtin { builtin = Builtin.tablePut }
+			arguments = [target, value]
+		})
+		write(program, builder, Destination.Temporary, ValueType.Boolean, put)
+		use source = program.code.expression(at(items, position))
+		builder.notes.put(table, source.span, source.valueType)
+	}
+	target
+}
+
+function optionalField = (
+	program: checked.Program
+	builder: Builder
+	id: ExpressionId
+	destination: Destination
+): Operand mutates builder => {
+	use written = program.code.expression(id)
+	assert written.kind is ExpressionKind.OptionalField
+	let { receiver, local, absent, field } = written.kind
+	if program.types.ownership(written.valueType) != Category.ordinary {
+		let place = optionalPlace(program, builder, id)
+		if place is not none {
+			builder.notes.lookups.push(place.local)
+			return readPlace(program, builder, place, written.valueType, destination)
+		}
+	}
+	namePlace(builder, local, optionalOwner(program, builder, receiver))
+	let condition = operand(program, builder, absent)
+	let result = resultOf(program, builder, destination, written.valueType)
+	let target = Destination.Assign { place = placeOf(result) }
+	builder.open()
+	write(program, builder, target, ValueType.None, Value.Use { operand = missing() })
+	builder.open()
+	expression(program, builder, field, target)
+	closeIf(builder, condition)
+	read(result)
+}
+
+-- A sequence or a `do` with a value ends with its result.
+function resultOfBlock = (program: checked.Program, block: BlockId): ExpressionId => {
+	let result = program.code.block(block).result
+	assert result is not none
+	result
+}
+
+function acceptResult = (
+	program: checked.Program
+	builder: Builder
+	result: ExpressionId
+	valueType: ValueType
+): TypeId mutates builder.table, builder.known => {
+	let expected = typeOf(program, builder, valueType)
+	acceptItems(program, builder, program.code.expression(result).valueType, expected)
+}
+
+function valueOfBlock = (
+	program: checked.Program
+	builder: Builder
+	block: BlockId
+	destination: Destination
+	valueType: ValueType
+): Operand mutates builder => {
+	let source = resultOfBlock(program, block)
+	let previous = acceptResult(program, builder, source, valueType)
+	let start = builder.count()
+	leadingStatements(program, builder, block)
+	-- A block copies an ordinary record, as a store does.
+	let copies = program.types.mayHavePlaces(valueType)
+		and program.types.ownership(valueType) == Category.ordinary
+	let isStored = copies or ownsResource(program, builder, start)
+	let target = if isStored { destination.stored() } else { copy destination }
+	let result = expression(program, builder, source, target)
+	endScope(builder, start, result)
+	builder.known.emptyItem = previous
+	result
+}
+
+-- Whether one of the statements from this one declares a resource.
+function ownsResource = (program: checked.Program, builder: Builder, start: Integer): Boolean => {
+	use statements = builder.top().statements
+	for position in start..statements.length {
+		use statement = at(statements, position)
+		if statement is Statement.Declare {
+			let valueType = builder.notes.valueType(statement.local)
+			if program.types.ownership(valueType) == Category.unique { return true }
+		}
+	}
+	false
+}

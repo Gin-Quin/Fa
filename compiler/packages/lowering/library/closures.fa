@@ -179,7 +179,7 @@ export namespace = {
 					fields[part.field] = lend(program, builder, part.value, isObserved)
 				}
 				mutable lent: Array<Lent> = []
-				for field in Array.from(fields.keys()).sort((first, second) => first - second) {
+				for field in fields.keys().toArray().sort() {
 					let part = fields.take(field)
 					if part is not none { lent.push(part) }
 				}
@@ -287,7 +287,7 @@ export namespace = {
 	}
 }
 
-use { build, Capture, Closure, Environment, lend, Lent } = closures
+use { build, Capture, Closure, Environment, lend, Lent, LentFunction } = closures
 
 function captureOf = (
 	given: Operand
@@ -478,37 +478,39 @@ function closureOf = (
 	use created = at(program.functions, functionId)
 	use locals = created.body.locals
 	let isLent = program.types.isLent(valueType)
-	mutable environment: Environment = {}
-	let names = created.body.captures()
-	for name, position in names {
+	mutable names: Array<checked.LocalId> = []
+	mutable received: Array<Capture> = []
+	mutable functions: Array<LentFunction> = []
+	let outer = created.body.captures()
+	for name, position in outer {
 		if position >= values.length { break }
 		use local = created.body.local(name)
 		use value = at(values, position)
 		if value is not Lent.Value and not local.isSnapshot {
-			environment.functions.push({ name, lent = copy value })
+			functions.push({ name, lent = copy value })
 			continue
 		}
 		let capture = when value is {
 			Lent.Value as { given, known } => captureOf(given, known, local)
 			else => captureOf(build(program, builder, value, Destination.Temporary), none, local)
 		}
-		environment.names.push(name)
-		environment.captures.push(capture)
+		names.push(name)
+		received.push(capture)
 	}
-	for built in environment.functions {
+	for built in functions {
 		let isObserved = at(locals, built.name).isFollowed
 		changeCaptures(built.lent, (capture) => {
 			-- The value of a number would be that of the call which declares the observer.
 			let isNumber = not program.types.mayHavePlaces(capture.valueType)
 			let isFollowed = (isLent or isObserved and isNumber)
 				and not isConstant(program, capture)
-			enterCapture(capture, environment.captures, locals, isFollowed)
+			enterCapture(capture, received, locals, isFollowed)
 		})
 	}
-	share(builder, environment.captures)
-	mutable first = environment.captures.map((capture) => Lent.Value(copy capture))
+	share(builder, received)
+	mutable first: Array<Lent> = received.map((capture) => Lent.Value(copy capture))
 	for parameter, index in created.body.parameters(created.parameterCount) {
-		let position = names.length + index
+		let position = outer.length + index
 		if position >= values.length { break }
 		use argument = at(values, position)
 		first.push(when argument is {
@@ -517,6 +519,7 @@ function closureOf = (
 			else => copy argument
 		})
 	}
+	let environment = Environment { names, captures = received, functions }
 	if not environment.isEmpty() { builder.pending.push({ functionId, environment }) }
 	Closure { functionId, valueType, values = first }
 }
@@ -551,7 +554,7 @@ function share = (builder: Builder, captures: Array<Capture>) mutates captures =
 function wholeCapture = (builder: Builder, local: LocalId): Capture => {
 	let place = placeOf(local)
 	mutable known: checked.LocalId? = none
-	for { key as name, value as named } in builder.bindings {
+	for (name, named) in builder.bindings {
 		if named == place and (known is none or name < known) { known = name }
 	}
 	Capture {

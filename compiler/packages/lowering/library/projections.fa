@@ -1,0 +1,445 @@
+use checked = deps.checker.checked.core
+use {
+	ExpressionId
+	ExpressionKind
+	FieldPath
+	IndexInput
+	SharedField
+	ValueType
+} = deps.checker.checked.core
+use {
+	BinaryOperator
+	Operand
+	PathStep
+	Place
+	Statement
+	Value
+	operandPlace
+	placeOf
+	read
+	stepForSequence
+} = deps.ir.program.core
+use { Kind, Shape, TypeKind, fieldPosition } = deps.ir.types
+use { at } = deps.foundation
+use {
+	addLocal
+	Builder
+	Destination
+	emit
+	nameOf
+	placeType
+	typeOf
+	write
+} = root.builder
+use { before, expression, operand } = root.expressions
+use { binding, namePlace } = root.observers
+use { integer } = root.operands
+use { binary, lengthOf, unary } = root.operators
+use { writes } = root.order
+use { returnedPlace } = root.selections
+use { leadingStatements } = root.statements
+
+-- Places: a local, then the fields and the items that an expression selects in it.
+export namespace = {
+	type Projection = Enum {
+		-- Reads what it selects at once.
+		read
+
+		-- Names the place itself, even when its value is read elsewhere.
+		place
+
+		-- The same, for a place that is used after other operands run.
+		saveIndices
+	}
+
+	-- Reading a known union member can leave a record in place. A narrower structural view must
+	-- expose just its own fields, even if a test already established the presence of the wider
+	-- record.
+	function readPlace = (
+		program: checked.Program
+		builder: Builder
+		start: Place
+		valueType: ValueType
+		destination: Destination
+	): Operand mutates builder => {
+		mutable place = copy start
+		narrow(program, builder, place, valueType)
+		let needsStore = destination is Destination.Operand -- An empty array gets its item type from the enclosing destination.
+			and not program.types.needsItemType(valueType)
+			and not isReadAs(program, builder, place, valueType)
+		let target = if needsStore { Destination.Temporary } else { copy destination }
+		write(program, builder, target, valueType, Value.Use {
+			operand = Operand.Place { place }
+		})
+	}
+
+	function slotType = (
+		program: checked.Program
+		start: ValueType
+		steps: FieldPath
+	): ValueType => {
+		if steps.length == 0 { return start }
+		use last = steps[-1]
+		when last is {
+			checked.PathStep.Field as { object, field } => {
+				if object is ValueType.Object {
+					return at(program.types.fields(object.id), field).valueType
+				}
+				assert object is ValueType.Tagged
+				program.types.tagged(object.id).data() ?? ValueType.None
+			}
+			checked.PathStep.Index as { collection } =>
+				program.types.collectionItem(collection) ?? ValueType.None
+			else => {
+				-- An alias is named before a write replaces it.
+				assert last is checked.PathStep.Shared
+				let choice = at(last.choices, 0)
+				at(program.types.fields(choice.object), choice.field).valueType
+			}
+		}
+	}
+
+	function path = (
+		program: checked.Program
+		builder: Builder
+		start: Place
+		steps: FieldPath
+	): Place mutates builder => {
+		mutable place = copy start
+		for step in steps {
+			when step is {
+				checked.PathStep.Field as { object, field } =>
+					selectField(program, builder, place, object, field)
+				checked.PathStep.Index as { collection, index } =>
+					selectItem(program, builder, place, collection, index.operand, false)
+				else => {
+					-- A view is named before writing.
+					assert step is checked.PathStep.Shared
+					place.path.push(sharedField(program, step))
+				}
+			}
+		}
+		place
+	}
+
+	-- The transparent tag exists only while several objects share a union.
+	function objectTag = (
+		program: checked.Program
+		builder: Builder
+		place: Place
+		object: ValueType
+	): Shape? => {
+		if object is not ValueType.Object { return none }
+		builder.table.tagged(placeType(builder, place), program.types.objectTag(object.id))
+	}
+
+	-- A path counts tuple items, object fields and member data in the IR's order.
+	function selectField = (
+		program: checked.Program
+		builder: Builder
+		place: Place
+		object: ValueType
+		field: Integer
+	) mutates place, builder.table, builder.known => {
+		selectObject(program, builder, place, object)
+		let given = typeOf(program, builder, object)
+		let kind = builder.table.alternativeKind(given)
+		let shape = builder.table
+			.records(placeType(builder, place))
+			.find((record) => builder.table.alternativeKind(record.valueType) == kind)
+		assert shape is not none
+		-- A structural view can have other fields, whose names stay.
+		let view = if kind is Kind.Object { builder.table.record(given) } else { none }
+		let position = if view is none { field } else {
+			use wanted = at(builder.table.fields(view.valueType), field)
+			fieldPosition(builder.table.fields(shape.valueType), wanted.name, field)
+		}
+		assert position is not none
+		place.path.push(PathStep.Position { position = shape.offset + position })
+	}
+
+	-- A union may contain arrays, sets and maps simultaneously. Preserve a narrowed receiver as a
+	-- path into the original storage, including writes.
+	function sequenceStorage = (
+		program: checked.Program
+		builder: Builder
+		place: Place
+		sequence: ValueType
+	) mutates place, builder.table, builder.known => {
+		if sequence is not ValueType.Table | ValueType.Array { return }
+		if builder.table.kind(placeType(builder, place)) is not TypeKind.Union { return }
+		let wanted = typeOf(program, builder, sequence)
+		let step = stepForSequence(builder.table, wanted)
+		if step is not none { place.path.push(step) }
+	}
+
+	-- The place that a read selects: a field or item of a local, read where it is, even through a
+	-- union narrowed to a record, or else a field of a temporary.
+	function placeOfValue = (
+		program: checked.Program
+		builder: Builder
+		id: ExpressionId
+	): Place mutates builder => project(program, builder, id, Projection.read)
+
+	function project = (
+		program: checked.Program
+		builder: Builder
+		id: ExpressionId
+		mode: Projection
+	): Place mutates builder => {
+		use written = program.code.expression(id)
+		mutable result = when written.kind is {
+			ExpressionKind.Local as { local } => binding(builder, local)
+			ExpressionKind.ReadView as { local } => if mode == Projection.read {
+				temporary(program, builder, id)
+			} else {
+				binding(builder, local)
+			}
+			ExpressionKind.SharedField as { object, field } => {
+				mutable place = project(program, builder, object, mode)
+				place.path.push(sharedField(program, field))
+				place
+			}
+			ExpressionKind.Contents as { cell } => {
+				mutable place = project(program, builder, cell, mode)
+				place.path.push(PathStep.Contents)
+				place
+			}
+			ExpressionKind.Field as { object, field } => {
+				mutable place = project(program, builder, object, mode)
+				let owner = program.code.expression(object).valueType
+				selectField(program, builder, place, owner, field)
+				place
+			}
+			ExpressionKind.Index as { array, input, index } => {
+				let position = index.operand
+				if input is IndexInput.Returned {
+					return returnedPlace(program, builder, array, position, input.selection)
+				}
+				mutable place = collectionOf(program, builder, array, input, position, mode)
+				if input is IndexInput.View {
+					if input.local is not none { namePlace(builder, input.local, place) }
+					selectPart(program, builder, place, position)
+					return place
+				}
+				if input is not none { bindInput(program, builder, input, place) }
+				let sequence = program.code.expression(array).valueType
+				let isSaved = mode == Projection.saveIndices
+				selectItem(program, builder, place, sequence, position, isSaved)
+				place
+			}
+			else => temporary(program, builder, id)
+		}
+		narrow(program, builder, result, written.valueType)
+		result
+	}
+}
+
+use {
+	objectTag
+	project
+	Projection
+	selectField
+	sequenceStorage
+} = projections
+
+-- An object always has a place.
+function temporary = (
+	program: checked.Program
+	builder: Builder
+	id: ExpressionId
+): Place mutates builder => {
+	let place = operandPlace(expression(program, builder, id, Destination.Temporary))
+	assert place is not none
+	place
+}
+
+-- Whether a read of the place needs no conversion.
+function isReadAs = (
+	program: checked.Program
+	builder: Builder
+	place: Place
+	valueType: ValueType
+): Boolean mutates builder.table, builder.known => {
+	let wanted = typeOf(program, builder, valueType)
+	let stored = placeType(builder, place)
+	builder.table.same(stored, wanted)
+		or valueType is ValueType.Object | ValueType.Tagged
+			and builder.table
+				.alternatives(stored)
+				.some((alternative) => builder.table.same(alternative, wanted))
+}
+
+function sharedField = (program: checked.Program, field: SharedField): PathStep => {
+	mutable tags: Array<String> = []
+	for choice in field.choices {
+		let member = choice.member
+		if member is ValueType.Object {
+			tags.push(program.types.objectTag(member.id))
+			continue
+		}
+		-- A shared field belongs to an object.
+		assert member is ValueType.Tagged
+		tags.push(program.types.tagged(member.id).irTag())
+	}
+	PathStep.Shared { tags, name = field.name }
+}
+
+-- The place of the only alternative that a test left of a union.
+function narrow = (
+	program: checked.Program
+	builder: Builder
+	place: Place
+	valueType: ValueType
+) mutates place, builder.table, builder.known => {
+	selectObject(program, builder, place, valueType)
+	sequenceStorage(program, builder, place, valueType)
+}
+
+-- A narrowed read projects the record in place. A write through it changes the selected
+-- alternative, including through a nested path.
+function selectObject = (
+	program: checked.Program
+	builder: Builder
+	place: Place
+	object: ValueType
+) mutates place => {
+	let shape = objectTag(program, builder, place, object)
+	if shape is not none { place.path.push(PathStep.Position { position = shape.offset }) }
+}
+
+-- The collection of an item, before its index. A map entry is selected after its key, which can
+-- insert it.
+function collectionOf = (
+	program: checked.Program
+	builder: Builder
+	array: ExpressionId
+	input: IndexInput?
+	index: ExpressionId
+	mode: Projection
+): Place mutates builder => {
+	if mode == Projection.read and input is not IndexInput.MapSlot {
+		-- An array is never a constant.
+		let place = operandPlace(before(program, builder, array, [index], 0))
+		assert place is not none
+		return place
+	}
+	let isSaved = mode == Projection.saveIndices
+		or writes(program, builder, index, (local) => local is not none)
+	let parent = if isSaved { Projection.saveIndices } else { Projection.place }
+	project(program, builder, array, parent)
+}
+
+-- What the index reads: the collection itself, or its length.
+function bindInput = (
+	program: checked.Program
+	builder: Builder
+	input: IndexInput
+	place: Place
+) mutates builder => {
+	when input is {
+		IndexInput.MapSlot as { table } => namePlace(builder, table, place)
+		IndexInput.Within as { local } => namePlace(builder, local, place)
+		IndexInput.Find as { local } => namePlace(builder, local, place)
+		IndexInput.Length as { local } => {
+			let length = unary(lengthOf(checked.LengthUse.bound), Operand.Place {
+				place = copy place
+			})
+			let destination = nameOf(builder, local)
+			let valueType = builder.declared(local).valueType
+			write(program, builder, destination, valueType, length)
+		}
+		else => {}
+	}
+}
+
+function selectPart = (
+	program: checked.Program
+	builder: Builder
+	place: Place
+	index: ExpressionId
+) mutates place, builder => {
+	mutable bounds = index
+	loop {
+		use kind = program.code.expression(bounds).kind
+		if kind is not ExpressionKind.Sequence { break }
+		leadingStatements(program, builder, kind.block)
+		let result = program.code.block(kind.block).result
+		assert result is not none
+		bounds = result
+	}
+	let { start, end } = boundsOf(program, builder, bounds)
+	let first = saveBound(program, builder, start)
+	let second = saveBound(program, builder, end)
+	place.path.push(PathStep.View { start = first, end = second })
+}
+
+type Bounds = {
+	start: Operand
+	end: Operand
+}
+
+function boundsOf = (
+	program: checked.Program
+	builder: Builder
+	id: ExpressionId
+): Bounds mutates builder => {
+	use kind = program.code.expression(id).kind
+	if kind is ExpressionKind.Slice {
+		let start = before(program, builder, kind.start, [kind.end], 0)
+		return Bounds { start, end = operand(program, builder, kind.end) }
+	}
+	-- A view is a slice or a string unit.
+	assert kind is ExpressionKind.ReadString
+	let start = operand(program, builder, kind.index)
+	let next = binary(BinaryOperator.add, start, integer(1n))
+	let valueType = program.code.expression(kind.index).valueType
+	Bounds { start, end = write(program, builder, Destination.Temporary, valueType, next) }
+}
+
+-- A bound that is a whole local, or a constant.
+function saveBound = (
+	program: checked.Program
+	builder: Builder
+	bound: Operand
+): Operand mutates builder => {
+	if bound is not Operand.Place or bound.place.path.length == 0 { return copy bound }
+	let valueType = placeType(builder, bound.place)
+	let local = addLocal(program, builder, Destination.Temporary, ValueType.None)
+	use saved = builder.local(local)
+	saved.valueType = valueType
+	emit(builder, Statement.Declare { local, value = Value.Use { operand = copy bound } })
+	read(local)
+}
+
+function selectItem = (
+	program: checked.Program
+	builder: Builder
+	place: Place
+	sequence: ValueType
+	index: ExpressionId
+	isSaved: Boolean
+) mutates place, builder => {
+	sequenceStorage(program, builder, place, sequence)
+	mutable selected = operand(program, builder, index)
+	if selected is Operand.Place and (isSaved or selected.place.path.length > 0) {
+		let valueType = program.code.expression(index).valueType
+		let value = Value.Use { operand = selected }
+		selected = write(program, builder, Destination.Temporary, valueType, value)
+	}
+	let isByte = sequence is ValueType.Array and sequence.isBytes() and hasItems(builder, place)
+	place.path.push(
+		if isByte { PathStep.Byte { index = selected } } else {
+			PathStep.Index { index = selected }
+		}
+	)
+}
+
+-- Whether the place can also hold a collection of other items.
+function hasItems = (builder: Builder, place: Place): Boolean =>
+	builder.table
+		.records(placeType(builder, place))
+		.some((record) => {
+			let kind = builder.table.alternativeKind(record.valueType)
+			kind is Kind.Tuple | Kind.Map | Kind.Set
+		})

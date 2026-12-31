@@ -1,0 +1,381 @@
+use checked = deps.checker.checked.core
+use {
+	Comparison
+	ExpressionId
+	ExpressionKind
+	TemplatePart
+	ValueType
+} = deps.checker.checked.core
+use {
+	BinaryOperator
+	Constant
+	Location
+	Operand
+	Place
+	Statement
+	UnaryOperator
+	Value
+	placeOf
+	read
+} = deps.ir.program.core
+use { stringType, TypeKind } = deps.ir.types
+use { at } = deps.foundation
+use {
+	Builder
+	closeIf
+	closeWhen
+	Destination
+	emit
+	invert
+	placeType
+	resultOf
+	test
+	typeOf
+	write
+} = root.builder
+use { acceptItems, before, evaluate, expression, onlyPart, operand } = root.expressions
+use { binding } = root.observers
+use { missing, text } = root.operands
+use { binary, comparisonOperator, unary } = root.operators
+use { leadingStatements } = root.statements
+
+-- What reads or writes on one path only, and the texts.
+export namespace = {
+	function logic = (
+		program: checked.Program
+		builder: Builder
+		left: ExpressionId
+		right: ExpressionId
+		isInverted: Boolean
+		destination: Destination
+	): Operand mutates builder => {
+		let result = expression(program, builder, left, destination.stored())
+		if result is Operand.Place {
+			let condition = if isInverted { invert(program, builder, result) } else { result }
+			builder.open()
+			let target = Destination.Assign { place = result.place }
+			expression(program, builder, right, target)
+			closeWhen(builder, condition)
+		}
+		result
+	}
+
+	-- `left ?? right`: the left side once, then an `if` on `equal(left, none)` that evaluates the
+	-- right side on one path only.
+	function fallback = (
+		program: checked.Program
+		builder: Builder
+		left: ExpressionId
+		right: ExpressionId
+		destination: Destination
+		valueType: ValueType
+	): Operand mutates builder => {
+		let expected = typeOf(program, builder, valueType)
+		let given = program.code.expression(left).valueType
+		let previous = acceptItems(program, builder, given, expected)
+		let value = operand(program, builder, left)
+		builder.known.emptyItem = previous
+		-- A statically missing `get` has already evaluated its receiver and index.
+		if value == missing() { return expression(program, builder, right, destination) }
+		let absent = test(program, builder, BinaryOperator.equal, value, missing())
+		let local = resultOf(program, builder, destination, valueType)
+		let target = Destination.Assign { place = placeOf(local) }
+		builder.open()
+		if program.code.expression(right).valueType.hasValues() {
+			expression(program, builder, right, target)
+		} else {
+			evaluate(program, builder, right)
+		}
+		builder.open()
+		write(program, builder, target, valueType, Value.Use { operand = value })
+		closeIf(builder, absent)
+		read(local)
+	}
+
+	-- On an assertion the false link leaves the body immediately. Its operands are still in scope,
+	-- and there is no need to evaluate any subsequent link.
+	function assertion = (
+		program: checked.Program
+		builder: Builder
+		condition: ExpressionId
+		written: String
+		location: Location
+	) mutates builder => {
+		use kind = program.code.expression(condition).kind
+		when kind is {
+			-- A pattern on a computed value holds its subject in a temporary in a `do`.
+			ExpressionKind.Do | ExpressionKind.Sequence as { block } => {
+				let result = program.code.block(block).result
+				if result is not none {
+					leadingStatements(program, builder, block)
+					assertion(program, builder, result, written, location)
+					return
+				}
+			}
+			ExpressionKind.And as { left, right } => {
+				assertion(program, builder, left, written, location)
+				assertion(program, builder, right, written, location)
+				return
+			}
+			ExpressionKind.Comparison as { first, rest } => {
+				assertComparisons(program, builder, first, rest, written, location)
+				return
+			}
+			ExpressionKind.Or as { left, right } => {
+				let first = before(program, builder, left, [right], 0)
+				let next = invert(program, builder, first)
+				builder.open()
+				let second = operand(program, builder, right)
+				let fails = invert(program, builder, second)
+				failWhen(builder, fails, written, location, [first, second])
+				closeWhen(builder, next)
+				return
+			}
+			else => {}
+		}
+		let isNegated = kind is ExpressionKind.Not
+		let tested = if kind is ExpressionKind.Not { kind.operand } else { condition }
+		let result = operand(program, builder, tested)
+		let fails = if isNegated { result } else { invert(program, builder, result) }
+		use subject = program.code.expression(tested).kind
+		let value = if subject is ExpressionKind.Is {
+			Operand.Place { place = binding(builder, subject.local) }
+		} else {
+			result
+		}
+		failWhen(builder, fails, written, location, [value])
+	}
+
+	-- In a mixed numeric union an enumeration member and a fixed integer can have the same digits.
+	-- Keep the type of the constant for equality.
+	function numericComparison = (
+		program: checked.Program
+		builder: Builder
+		compared: Operand
+		valueType: ValueType
+		other: ValueType
+	): Operand mutates builder => {
+		let isAmbiguous = when compared is {
+			Operand.Constant as constant => when constant is {
+				Constant.Integer as number =>
+					valueType is not ValueType.Integer
+						or valueType.minimum <= number <= valueType.maximum
+				else => false
+			}
+			else => false
+		}
+		if not isAmbiguous
+			or program.types.enumerationId(other) is none
+			or not program.types.bothNumericKinds(other) { return copy compared }
+		let value = Value.Use { operand = copy compared }
+		write(program, builder, Destination.Temporary, valueType, value)
+	}
+
+	function comparison = (
+		program: checked.Program
+		builder: Builder
+		first: ExpressionId
+		rest: Array<Comparison>
+		destination: Destination
+	): Operand mutates builder => {
+		let compared = rest.map((link) => link.right)
+		let left = before(program, builder, first, compared, 0)
+		let valueType = program.code.expression(first).valueType
+		compare(program, builder, left, valueType, rest, compared, 0, destination)
+	}
+
+	function template = (
+		program: checked.Program
+		builder: Builder
+		id: ExpressionId
+		parts: Array<TemplatePart>
+		destination: Destination
+	): Operand mutates builder => {
+		let only = onlyPart(program, builder, id)
+		if only is not none { return expression(program, builder, only, destination) }
+		mutable printed: Array<ExpressionId> = []
+		for part in parts {
+			if part is TemplatePart.Expression { printed.push(part.value) }
+		}
+		mutable value = Value.Use { operand = text("") }
+		mutable later = 0
+		for part, position in parts {
+			if part is TemplatePart.Expression { later += 1 }
+			if position == 0 {
+				value = partValue(program, builder, part, printed, later)
+				continue
+			}
+			let left = write(program, builder, Destination.Operand, ValueType.String, value)
+			let next = partValue(program, builder, part, printed, later)
+			let right = write(program, builder, Destination.Operand, ValueType.String, next)
+			value = binary(BinaryOperator.concatenate, left, right)
+		}
+		write(program, builder, destination, ValueType.String, value)
+	}
+
+	-- A constant has no type in the IR. Printing a member needs its enumeration, and a `Float32`
+	-- constant (`Float32.maxValue`) its type, which chooses its printed form.
+	function printed = (
+		program: checked.Program
+		builder: Builder
+		valueType: ValueType
+		given: Operand
+	): Operand mutates builder => {
+		if valueType is not ValueType.Enumeration | ValueType.Float32
+			or given is not Operand.Constant { return copy given }
+		let value = Value.Use { operand = copy given }
+		write(program, builder, Destination.Temporary, valueType, value)
+	}
+}
+
+use { assertion, numericComparison, printed } = comparisons
+
+function failWhen = (
+	builder: Builder
+	condition: Operand
+	written: String
+	location: Location
+	operands: Array<Operand>
+) mutates builder => {
+	builder.open()
+	emit(
+		builder
+		Statement.AssertionFailed({
+			text = written
+			operands = copy operands
+			location = copy location
+		})
+	)
+	closeWhen(builder, condition)
+}
+
+function assertComparisons = (
+	program: checked.Program
+	builder: Builder
+	first: ExpressionId
+	rest: Array<Comparison>
+	written: String
+	location: Location
+) mutates builder => {
+	let compared = rest.map((link) => link.right)
+	mutable left = before(program, builder, first, compared, 0)
+	mutable leftType = program.code.expression(first).valueType
+	for link, index in rest {
+		let given = comparisonPair(program, builder, left, leftType, compared, index)
+		let operator = comparisonOperator(link.operator)
+		let result = test(program, builder, operator, given.left, given.right)
+		let fails = invert(program, builder, result)
+		let rightType = program.code.expression(link.right).valueType
+		builder.open()
+		let shown = [
+			printed(program, builder, leftType, given.left)
+			printed(program, builder, rightType, given.right)
+		]
+		emit(
+			builder
+			Statement.AssertionFailed({
+				text = written
+				operands = shown
+				location = copy location
+			})
+		)
+		closeWhen(builder, fails)
+		left = given.right
+		leftType = rightType
+	}
+}
+
+type Pair = {
+	left: Operand
+	right: Operand
+}
+
+-- The operands of the comparison at this position, whose left one is already evaluated.
+function comparisonPair = (
+	program: checked.Program
+	builder: Builder
+	first: Operand
+	leftType: ValueType
+	compared: Array<ExpressionId>
+	position: Integer
+): Pair mutates builder => {
+	let id = at(compared, position)
+	let rightType = program.code.expression(id).valueType
+	mutable left = copy first
+	mutable right = before(program, builder, id, compared, position + 1)
+	if left is Operand.Place
+		and right is Operand.Place
+		and needsRecordProof(builder, left.place, right.place) {
+		if leftType is ValueType.Object | ValueType.Tagged {
+			let value = Value.Use { operand = copy left }
+			left = write(program, builder, Destination.Temporary, leftType, value)
+		} else {
+			let value = Value.Use { operand = copy right }
+			right = write(program, builder, Destination.Temporary, rightType, value)
+		}
+	}
+	let tested = numericComparison(program, builder, left, leftType, rightType)
+	Pair {
+		left = tested
+		right = numericComparison(program, builder, right, rightType, leftType)
+	}
+}
+
+-- Two narrowed records can share another kind whose alternatives cannot compare (Point | Integer
+-- and Point | Float). Store one proof first.
+function needsRecordProof = (builder: Builder, left: Place, right: Place): Boolean => {
+	let first = placeType(builder, left)
+	let second = placeType(builder, right)
+	builder.table.kind(first) is TypeKind.Union
+		and builder.table.kind(second) is TypeKind.Union
+		and not builder.table.acceptsForEquality(first, second)
+		and not builder.table.acceptsForEquality(second, first)
+}
+
+-- The links from this position, each on the path where those before it are true.
+function compare = (
+	program: checked.Program
+	builder: Builder
+	first: Operand
+	leftType: ValueType
+	rest: Array<Comparison>
+	compared: Array<ExpressionId>
+	position: Integer
+	destination: Destination
+): Operand mutates builder => {
+	let link = copy rest.get(position)
+	if link is none { return copy first }
+	let given = comparisonPair(program, builder, first, leftType, compared, position)
+	let value = binary(comparisonOperator(link.operator), given.left, given.right)
+	let result = write(program, builder, destination, ValueType.Boolean, value)
+	let next = position + 1
+	if next < rest.length and result is Operand.Place {
+		builder.open()
+		let target = Destination.Assign { place = result.place }
+		let rightType = program.code.expression(link.right).valueType
+		compare(program, builder, given.right, rightType, rest, compared, next, target)
+		closeWhen(builder, result)
+	}
+	result
+}
+
+function partValue = (
+	program: checked.Program
+	builder: Builder
+	part: TemplatePart
+	expressions: Array<ExpressionId>
+	later: Integer
+): Value mutates builder => {
+	let id = when part is {
+		TemplatePart.Text as { text as written } => {
+			return Value.Use { operand = text(written) }
+		}
+		TemplatePart.Expression as { value } => value
+	}
+	let given = before(program, builder, id, expressions, later)
+	let valueType = program.code.expression(id).valueType
+	if typeOf(program, builder, valueType) == stringType {
+		return Value.Use { operand = given }
+	}
+	unary(UnaryOperator.ToText, printed(program, builder, valueType, given))
+}

@@ -1,0 +1,297 @@
+use checked = deps.checker.checked.core
+use {
+	Dependent
+	ExpressionId
+	ExpressionKind
+	Owner
+	ValueType
+} = deps.checker.checked.core
+use {
+	Builtin
+	Call
+	Callee
+	Operand
+	Place
+	Value
+	VariadicItem
+	operandPlace
+	placeOf
+} = deps.ir.program.core
+use { TypeId, TypeKind } = deps.ir.types
+use { at, part, small } = deps.foundation
+use { Builder, Destination, hold, placeType, typeOf, write } = root.builder
+use { enterCall, lendState, Lent } = root.closures
+use { printed } = root.comparisons
+use { acceptItems, before, expression, storedPart } = root.expressions
+use { builtinOf } = root.operators
+use { dependsOn } = root.order
+use { project, Projection } = root.projections
+use { dependentArgument } = root.selections
+use { borrowAt } = root.statements
+
+-- Calls, and how each argument reaches the function.
+export namespace = {
+	-- A call that is not awaited keeps the thread until an async function returns.
+	function keepsThread = (builder: Builder, isAsync: Boolean): Boolean mutates builder.awaits => {
+		let awaits = builder.awaits
+		builder.awaits = false
+		isAsync and not (awaits and builder.isAsync)
+	}
+
+	function indirectCall = (
+		program: checked.Program
+		builder: Builder
+		callee: ExpressionId
+		arguments: Array<ExpressionId>
+	): Call mutates builder => {
+		use called = program.code.expression(callee)
+		assert called.valueType is ValueType.Function
+		use signature = program.types.signature(called.valueType.id)
+		let blocks = keepsThread(builder, signature.isAsync)
+		let expected = arguments.map(
+			(_argument, position) => Expected {
+				valueType = signature.parameter(position)
+				isChanged = signature.changes(position)
+				dependent = signature.dependent(position)
+			}
+		)
+		let lent = if called.kind is ExpressionKind.Local {
+			copy builder.lent.get(called.kind.local)
+		} else {
+			none
+		}
+		if lent is Lent.Closure {
+			mutable closure = lent
+			lendState(closure)
+			let given = userArguments(program, builder, arguments, expected, true)
+			let received = enterCall(program, builder, closure, given)
+			return Call {
+				callee = Callee.Function { functionId = closure.functionId }
+				arguments = received
+				blocks
+			}
+		}
+		-- A function value always has storage.
+		let place = operandPlace(expression(program, builder, callee, Destination.Temporary))
+		assert place is not none
+		let given = userArguments(program, builder, arguments, expected, true)
+		Call { callee = Callee.Indirect { local = place.local }, arguments = given, blocks }
+	}
+
+	-- The operands that a function without captures receives.
+	function functionArguments = (
+		program: checked.Program
+		builder: Builder
+		functionId: checked.FunctionId
+		arguments: Array<ExpressionId>
+	): Array<Operand> mutates builder => {
+		use called = at(program.functions, functionId)
+		let expected = called
+			.inputs()
+			.map((input) => {
+				use local = called.body.local(input)
+				Expected {
+					valueType = local.valueType
+					isChanged = local.isPlace()
+					dependent = copy local.dependent
+				}
+			})
+		userArguments(program, builder, arguments, expected, false)
+	}
+
+	function call = (
+		program: checked.Program
+		builder: Builder
+		callee: checked.Callee
+		arguments: Array<ExpressionId>
+	): Call mutates builder => {
+		if callee is checked.Callee.Function {
+			let functionId = callee.functionId
+			let isAsync = at(program.functions, functionId).body.isAsync
+			let blocks = keepsThread(builder, isAsync)
+			let given = functionArguments(program, builder, functionId, arguments)
+			return Call { callee = Callee.Function { functionId }, arguments = given, blocks }
+		}
+		let builtin = callee.builtin
+		let blocks = keepsThread(builder, builtin.canWait())
+		let given = when builtin is {
+			checked.Builtin.consoleLog | checked.Builtin.consoleError =>
+				operands(program, builder, arguments, 0, true, none)
+			checked.Builtin.taskYield | checked.Builtin.taskTurn | checked.Builtin.taskTicket | checked.Builtin.taskPark | checked.Builtin.taskWake | checked.Builtin.taskDetach | checked.Builtin.sleep =>
+				operands(program, builder, arguments, 0, false, none)
+			else => changeArguments(program, builder, arguments)
+		}
+		let written = builtinOf(builtin)
+		assert written is not none
+		Call { callee = Callee.Builtin { builtin = written }, arguments = given, blocks }
+	}
+
+	-- The operands of an operation from this position, or the parts that a collection of `item`
+	-- stores.
+	function operands = (
+		program: checked.Program
+		builder: Builder
+		arguments: Array<ExpressionId>
+		start: Integer
+		isPrinted: Boolean
+		item: ValueType?
+	): Array<Operand> mutates builder => {
+		mutable given: Array<Operand> = []
+		for position in start..arguments.length {
+			let first = at(arguments, position)
+			let later = position + 1
+			let valueType = program.code.expression(first).valueType
+			let operand = if item is none {
+				before(program, builder, first, arguments, later)
+			} else if program.types.needsItemType(valueType) {
+				let expected = typeOf(program, builder, item)
+				let previous = acceptItems(program, builder, valueType, expected)
+				let stored = storedPart(program, builder, first, arguments, later)
+				builder.known.emptyItem = previous
+				stored
+			} else {
+				storedPart(program, builder, first, arguments, later)
+			}
+			given.push(
+				if isPrinted {
+					printed(program, builder, valueType, operand)
+				} else {
+					operand
+				}
+			)
+		}
+		given
+	}
+}
+
+use { operands } = calls
+
+-- What a function expects of an argument.
+type Expected = {
+	valueType: ValueType
+	isChanged: Boolean
+	dependent: Dependent?
+}
+
+-- Select mutable places in evaluation order. A later argument may change the index variable without
+-- changing the selected element.
+function userArguments = (
+	program: checked.Program
+	builder: Builder
+	arguments: Array<ExpressionId>
+	expected: Array<Expected>
+	isValue: Boolean
+): Array<Operand> mutates builder => {
+	let runsFunctions = isValue
+		or arguments.some(
+			(given) => program.types.holdsFunction(program.code.expression(given).valueType)
+		)
+	mutable operands: Array<Operand> = []
+	for argument, position in arguments {
+		use written = program.code.expression(argument)
+		use wanted = at(expected, position)
+		let operand = if written.kind is ExpressionKind.Gather {
+			mutable items: Array<VariadicItem> = []
+			for item in written.kind.items {
+				let place = project(program, builder, item.value, Projection.saveIndices)
+				items.push({ place, spread = item.spread })
+			}
+			Operand.Gather { items }
+		} else if wanted.dependent is not none {
+			dependentArgument(program, builder, wanted.dependent, operands, argument)
+		} else if forwardsFailures(program, written.valueType, wanted.valueType) {
+			let place = operandPlace(before(program, builder, argument, arguments, position + 1))
+			assert place is not none
+			Operand.Forward { place }
+		} else if wanted.isChanged {
+			let place = project(program, builder, argument, Projection.saveIndices)
+			Operand.Borrow { place }
+		} else if isOwnerOfLater(expected, arguments.length, position) {
+			-- A later lookup selects a place below this exact owner. Its callback must not cause a
+			-- snapshot of the collection.
+			let place = project(program, builder, argument, Projection.saveIndices)
+			Operand.Place { place }
+		} else {
+			lentArgument(program, builder, arguments, position, runsFunctions)
+		}
+		operands.push(operand)
+	}
+	operands
+}
+
+-- Whether a callback can fail where the function expects one that cannot.
+function forwardsFailures = (
+	program: checked.Program
+	given: ValueType
+	expected: ValueType
+): Boolean =>
+	given is ValueType.Function
+		and expected is ValueType.Function
+		and program.types.signature(given.id).errors is not ValueType.Never
+		and program.types.signature(expected.id).errors is ValueType.Never
+
+function isOwnerOfLater = (
+	expected: Array<Expected>
+	count: Integer
+	position: Integer
+): Boolean => {
+	for later in position + 1..count {
+		let dependent = at(expected, later).dependent
+		if dependent is none { continue }
+		let owner = dependent.owner
+		if owner is Owner.Parameter and owner.position == position { return true }
+	}
+	false
+}
+
+-- The callee can change the variable that a computed argument only reads. The caller also keeps a
+-- text whose place can change while the callee uses it: that of a module value, or any place when
+-- the call runs a function that can have captured it.
+function lentArgument = (
+	program: checked.Program
+	builder: Builder
+	arguments: Array<ExpressionId>
+	position: Integer
+	runsFunctions: Boolean
+): Operand mutates builder => {
+	let argument = at(arguments, position)
+	let known = builder.locals.length
+	let given = before(program, builder, argument, arguments, position + 1)
+	if given is not Operand.Place { return given }
+	let valueType = placeType(builder, given.place)
+	use written = program.code.expression(argument)
+	let isKept = written.kind is ExpressionKind.Template | ExpressionKind.Do
+		or builder.table.isScalar(valueType)
+			and dependsOn(
+				program.code
+				argument
+				(local) => runsFunctions or builder.modules.some((slot) => slot.local == local)
+			)
+	if not isKept or builder.table.isImmediate(valueType) or given.place.local >= known {
+		return given
+	}
+	write(program, builder, Destination.Temporary, written.valueType, Value.Use { operand = given })
+}
+
+-- The place that an operation changes, then its other operands.
+function changeArguments = (
+	program: checked.Program
+	builder: Builder
+	arguments: Array<ExpressionId>
+): Array<Operand> mutates builder => {
+	let receiver = at(arguments, 0)
+	let valueType = program.code.expression(receiver).valueType
+	mutable place = project(program, builder, receiver, Projection.place)
+	if valueType is ValueType.Task
+		and builder.table.kind(placeType(builder, place)) is TypeKind.Union {
+		let destination = Destination.Temporary
+		place = placeOf(borrowAt(program, builder, destination, valueType, place, none))
+	}
+	let item = if valueType is ValueType.Table { program.types.tableItem(valueType) } else {
+		program.types.arrayItem(valueType)
+	}
+	[
+		Operand.Place { place }
+		...operands(program, builder, arguments, 1, false, item)
+	]
+}

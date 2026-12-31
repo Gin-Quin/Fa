@@ -107,13 +107,16 @@ export namespace = {
 		let value = when program.code.expression(id).kind is {
 			ExpressionKind.If as { condition, thenBlock, elseBlock } => {
 				let test = operand(program, builder, condition)
-				return conditional(program, builder, test, thenBlock, elseBlock, result)
+				conditional(program, builder, test, thenBlock, elseBlock, result)
+				return
 			}
 			ExpressionKind.Catch as { body, error, handler } => {
-				return catchError(program, builder, body, error, handler, result)
+				catchError(program, builder, body, error, handler, result)
+				return
 			}
 			ExpressionKind.Loop as { block } => {
-				return repetition(program, builder, none, block, result)
+				repetition(program, builder, none, block, result)
+				return
 			}
 			ExpressionKind.Do | ExpressionKind.Sequence as { block } => {
 				let destination = Destination.Assign { place = placeOf(result) }

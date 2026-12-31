@@ -1,0 +1,56 @@
+-- Direct calls bind the written arguments in source order. The caller then
+-- evaluates omitted defaults in parameter order. One that has to wait for a
+-- default inside a pattern runs at entry, in the function itself.
+use { NamedPlace } = root.access.returns
+use { ExpressionId, FunctionId, LocalId, Statement, ValueType } = root.checked.core
+use { Contract } = root.contracts.core
+use { Side } = root.facts
+use { LocalFunction } = root.functions.local
+use { Instances } = root.generics.core
+use { Effects, Value } = root.values
+use { NodeId } = deps.parser.nodes
+
+export namespace = {
+	-- The code that receives the arguments of a call.
+	type CallTarget = Union {
+		-- Each alternative of a common method, or none for a built-in operation.
+		Functions = { functions: Array<FunctionId> }
+		Local = {
+			callee: Value
+			declaration: LocalFunction
+		}
+	}
+
+	type Supplied = {
+		gathered: Value? = none
+		locals: Array<LocalId?> = []
+		statements: Array<Statement> = []
+		effects: Effects = {}
+	}
+
+	type DefaultArgument = Union {
+		-- The caller lends this place, like the same argument written in the call.
+		Place = { place: NamedPlace }
+		-- The result in terms of earlier parameters, for the preconditions of the call.
+		Helper = {
+			functionId: FunctionId
+			result: Side?
+			summary: Contract
+		}
+		Constant = { value: Value }
+		-- The caller calls this closure of a local function, which reads what is around it.
+		Closure = { instances: Instances }
+		-- A default that runs in the function, after the default of a field in a previous pattern.
+		Entry = { default: EntryDefault }
+	}
+
+	type EntryDefault = {
+		implementation: FunctionId? = none
+		expression: NodeId
+
+		-- `{ value: T }?` distinguishes a supplied `none` from an omitted argument.
+		provided: ValueType
+
+		incoming: ValueType
+	}
+}

@@ -1,0 +1,14 @@
+-- Apply a resolved interface to the caller's arguments, shared values
+-- and providers. The call may write even when it returns an error.
+use { FieldPath, LocalId, ValueType } = root.checked.core
+
+export namespace = {
+	-- The places that an effect of a call changes.
+	type Changed = {
+		root: LocalId
+		places: Array<FieldPath>
+
+		-- The type of the places, or `none` when they are elements that leave their pool.
+		collection: ValueType?
+	}
+}

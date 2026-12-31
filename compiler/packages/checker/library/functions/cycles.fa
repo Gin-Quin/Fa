@@ -1,0 +1,28 @@
+-- The inferred effects of functions that call each other. One of them repeats its passes until
+-- none finds more. The others take part in them and are checked again afterwards.
+use { Access } = root.access.core
+use { Name } = deps.parser.nodes
+
+export namespace = {
+	type Cycles = {
+		-- The group of each declaration on a cycle, which only the calls of a whole check tell.
+		groups: Map<Name, Name> = []
+
+		active: Array<Cycle> = []
+		assumed: Array<Assumed> = []
+	}
+
+	type Cycle = {
+		group: Name?
+		members: Array<Integer> = []
+		pass: Integer = 0
+		stable: Boolean = false
+	}
+
+	-- What a function was known to change when a call read it before the end of its check.
+	type Assumed = {
+		function_: Integer
+		caller: Integer
+		access: Access
+	}
+}

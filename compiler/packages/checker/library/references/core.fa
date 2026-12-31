@@ -1,0 +1,1695 @@
+-- A local reference keeps the path selected by its initializer. Branches
+-- and loops carry validity alongside the ordinary value and length facts.
+use { Access } = root.access.core
+use dependent = root.access.dependent
+use indices = root.access.indices
+use inputs = root.access.inputs
+use views = root.access.views
+use { StructuralView } = root.access.views
+use { Checker } = root.check.core
+use {
+	Code
+	Expression
+	ExpressionId
+	ExpressionKind
+	FieldPath
+	Index
+	IndexInput
+	LocalId
+	PathStep
+	Selection
+	Statement
+	Types
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use errors = root.errors
+use expressions = root.expressions
+use { Side } = root.facts
+use fieldFacts = root.fieldFacts
+use { Interval } = root.intervals
+use iteration = root.iteration
+use intervals = root.intervals
+use ages = root.references.ages
+use references = root.references.core
+use { Target } = root.references.targets
+use ranges = root.ranges
+use { Body, LocalKind, ReturnRule } = root.scopes
+use cells = root.cells
+use statements = root.statements
+use syntax = root.syntax
+use { View } = root.syntax
+use startup = root.startup.core
+use signatures = root.typeFunctions.signatures
+use { Effects, Value, Wants } = root.values
+use { at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { AtomicInteger } = std.concurrency
+
+-- Each selection of places has its own number: two references with the same number designate the
+-- same place, even when several are possible.
+let choices = AtomicInteger { value = 0 }
+
+export namespace = {
+	-- Which descendants can lose their storage on a successful write.
+	type Change = Union {
+		-- The place gets another value.
+		Assign
+		-- Everything in the value can change, but the place keeps it.
+		Replace
+		-- A write through a narrowed place. The union there keeps its alternative.
+		Payload
+		Remove = { removal: Removal }
+		-- The place itself leaves the pool that holds it.
+		Element
+		RetainItems
+		Capacity
+		-- The tasks of the place end.
+		Cancel
+		Table = {
+			key: Index
+			removed: Boolean
+		}
+
+		function pop = (length: Side): Self => {
+			let last = length.plus(-1n)
+			Self.Remove { removal = { first = last, last, written = last, pop = true } }
+		}
+
+		function removeFrom = (written: Side, position: Side): Self => Self.Remove {
+			removal = { first = position, last = none, written, pop = false }
+		}
+
+		-- The same change for a body which numbers its locals otherwise.
+		function detach = (
+			self
+			body: Body
+			alias: LocalId
+			names: (local: LocalId) => LocalId?
+		) mutates self => {
+			if self is Self.Table {
+				indices.detach(self.key, body, alias, names)
+			}
+		}
+
+		function isSame = (self, other: Self): Boolean => {
+			if self is Self.Table and other is Self.Table {
+				return self.removed == other.removed and indices.isSame(self.key, other.key)
+			}
+			self == other
+		}
+
+		-- Whether the change of a place at this depth ends a reference to the target.
+		function endsReference = (self, target: Target, depth: Integer): Boolean => {
+			use step = target.path.get(depth)
+			let edge = target.owningEdge
+			when self is {
+				Self.RetainItems | Self.Capacity | Self.Cancel => false
+				Self.Element => true
+				Self.Table as { key, removed } => {
+					if step is not PathStep.Index or step.collection is not ValueType.Table {
+						return false
+					}
+					indices.sameEntry(key, step.index)
+						and (removed or edge is not none and edge > depth)
+				}
+				Self.Remove as { removal } => {
+					if step is PathStep.View {
+						let extent = step.extent ?? return true
+						return extent.end > extent.start
+							and removal.contains(
+								Side.within(Interval {
+									minimum = extent.start
+									maximum = extent.end - 1n
+								})
+							)
+					}
+					if step is not PathStep.Index {
+						return false
+					}
+					let position = indices.position(step.index)
+					position is none or removal.contains(position)
+				}
+				Self.Assign | Self.Replace | Self.Payload => edge is not none and edge >= depth
+			}
+		}
+	}
+
+	-- Endpoints as they were before the call. A symbolic offset can
+	-- prove disjointness even when the numeric intervals overlap.
+	type Removal = {
+		first: Side
+		last: Side?
+		written: Side
+		pop: Boolean
+
+		function contains = (self, selected: Side): Boolean =>
+			not indices.before(selected, self.first)
+				and not (self.last is not none and indices.before(self.last, selected))
+	}
+
+	type Invalidation = {
+		operation: SourceSpan
+		possible: Boolean
+	}
+
+	-- A present place may itself hold `none`. Only the designation
+	-- determines whether a store needs a proof of presence.
+	type Designation = Enum { present, absent, maybe }
+
+	-- How the body knows the way from the owner to the place, from the best to the worst.
+	type Route = Union {
+		Known
+		-- A parameter or the result of a call gives the place with its way.
+		Given
+		-- The reference of an enclosing body gives the place alone.
+		Lost = { reference: LocalId }
+
+		function rank = (self): Integer => when self is {
+			Self.Known => 0
+			Self.Given => 1
+			Self.Lost as { reference } => 2 + reference
+		}
+	}
+
+	type Reference = {
+		root: LocalId
+		targets: Array<Target>
+
+		-- The number of this selection of targets.
+		choice: Integer
+
+		-- While a collection has several possible targets, ownership follows
+		-- that particular choice. A later `reuse` creates a different choice.
+		ownerChoice: Integer? = none
+
+		storage: ValueType
+		designation: Designation
+		mutable_: Boolean = false
+		invalid: Invalidation? = none
+		way: Route = Route.Known
+
+		-- Designate the proven payload of an optional slot, not the slot.
+		function selectPayload = (self, payload: ValueType) mutates self => {
+			self.enterPayload()
+			self.storage = payload
+			self.designation = Designation.present
+		}
+
+		-- The last edge of each target leads into the payload.
+		function enterPayload = (self) mutates self.targets, self.choice => {
+			for target in self.targets {
+				target.owningEdge = target.path.length
+			}
+			self.choice = freshChoice()
+		}
+
+		function merge = (self, other: Self, backEdge: Boolean): Boolean mutates self => {
+			mutable changed = self.joinTargets(other, backEdge)
+			if self.ownerChoice is not none
+				and other.designation != Designation.absent
+				and self.ownerChoice != other.ownerChoice {
+				self.ownerChoice = none
+				changed = true
+			}
+			if other.way.rank() > self.way.rank() {
+				self.way = other.way
+			}
+			let invalid = self.invalid
+			let designation = self.designation
+			if self.designation != other.designation {
+				self.designation = Designation.maybe
+			}
+			let second = other.invalid
+			self.invalid = if invalid is none {
+				if second is none {
+					none
+				} else {
+					Invalidation { operation = second.operation, possible = true }
+				}
+			} else {
+				Invalidation {
+					operation = invalid.operation
+					possible = second is none or invalid.possible or second.possible
+				}
+			}
+			changed or invalid != self.invalid or designation != self.designation
+		}
+
+		-- Whether two references that can designate several places selected them separately.
+		function choosesApart = (self, other: Self): Boolean =>
+			self.targets.length > 1 and self.choice != other.choice
+
+		-- The set is nonempty even for an absent selection. In that case the
+		-- last target still identifies its owner for a later `reuse`.
+		function joinTargets = (self, other: Self, backEdge: Boolean): Boolean mutates self => {
+			if not self.mutable_ or other.designation == Designation.absent {
+				return false
+			}
+			-- Nothing tells which place is selected now, even when each side has the same ones.
+			if self.choosesApart(other) {
+				self.choice = freshChoice()
+			}
+			if self.designation == Designation.absent {
+				-- Each round selects again, so the next one starts with a choice of its own.
+				self.targets = copy other.targets
+				self.choice = if backEdge { freshChoice() } else { other.choice }
+				return true
+			}
+			mutable changed = false
+			for next in other.targets {
+				if self.targets.some((target) => target.includes(next)) {
+					continue
+				}
+				if backEdge {
+					let site = positionOfSite(self.targets, next)
+					if site is not none {
+						if at(self.targets, site).widen(next) {
+							changed = true
+						}
+						self.choice = freshChoice()
+						continue
+					}
+				}
+				mutable added = copy next
+				-- A repeated extension of an already selected place would
+				-- otherwise add one child for each rehearsal of the loop.
+				if backEdge
+					and self.targets.some(
+						(target) =>
+							added.path.length > target.path.length
+								and indices.startsWith(added.path, target.path)
+					) {
+					added.descendants = true
+				}
+				self.targets.push(added)
+				self.choice = freshChoice()
+				changed = true
+			}
+			changed
+		}
+
+		-- A place that holds no `none` is only absent when the lookup found
+		-- nothing. A test of that stays true, whatever is written afterwards.
+		function staysPresent = (self, body: Body, local: LocalId): Boolean => {
+			if self.designation == Designation.present or self.storage.mayBeNone() {
+				return false
+			}
+			let side = body.facts.read(local)
+			side is not none and side.interval.minimum > 0n
+		}
+	}
+
+	-- A module stores a selection relative to the original declaration, not
+	-- the local numbers of its initializer. Importing it restores that path.
+	type ModuleReference = {
+		owner: Name
+		reference: Reference
+		view: StructuralView? = none
+
+		function new = (body: Body, local: LocalId, owner: Name): Self? => {
+			mutable reference = copy body.facts.references.known.get(local) ?? return none
+			for target in reference.targets {
+				for step in target.path {
+					if step is PathStep.Index {
+						let collection = step.collection
+						if collection.isPool() {
+							indices.repeat(step.index)
+						} else {
+							step.index.facts.forgetOrigins()
+						}
+					}
+				}
+			}
+			reference.choice = freshChoice()
+			Self { owner, reference, view = body.access.views.get(local) }
+		}
+
+		function install = (self, body: Body, alias: LocalId, origin: LocalId) mutates body => {
+			mutable reference = copy self.reference
+			let view = self.view
+			if view is not none {
+				body.access.views[alias] = view
+			}
+			reference.root = origin
+			for target in reference.targets {
+				ages.date(body.facts.references, target.path)
+			}
+			reference.choice = freshChoice()
+			use state = body.local(alias)
+			state.itemOf = origin
+			state.isModuleValue = true
+			body.facts.references.known[alias] = reference
+		}
+	}
+
+	-- The places that a name and a path can designate below one root.
+	type Expanded = {
+		root: LocalId
+		paths: Array<FieldPath>
+	}
+
+	-- A path that starts with the place of a dependent parameter.
+	type DependentPath = {
+		parameter: LocalId
+
+		-- How many steps lead to the parameter.
+		length: Integer
+	}
+
+	type References = {
+		known: Map<LocalId, Reference> = []
+
+		-- The last moment when an element came in a pool.
+		clock: BigInt = 0n
+
+		-- The moment when the body started.
+		opening: BigInt = 0n
+
+		function get = (self, local: LocalId): (Reference in self.known)? => self.known.get(local)
+
+		-- The locals that are references, in the order of their declarations.
+		function locals = (self): Array<LocalId> => self.known.keys().toArray().sort()
+
+		function choiceOfOwner = (self, local: LocalId, steps: Array<PathStep>): Integer? => {
+			use source = self.known.get(local)
+			if source is none {
+				none
+			} else if lastIndex(steps) is not none {
+				source.choice
+			} else {
+				source.ownerChoice
+			}
+		}
+
+		-- The local that holds the place behind this name.
+		function root = (self, local: LocalId): LocalId? => self.known.get(local)?.root
+
+		function selection = (self, alias: LocalId, owner: ValueType): Selection? => {
+			use reference = self.known.get(alias)
+			if reference is none {
+				return none
+			}
+			Selection {
+				owner
+				item = reference.storage
+				optional = reference.designation != Designation.present
+			}
+		}
+
+		-- The code of the error that a use of this module value has, outside its file.
+		function moduleRisk = (self, body: Body, local: LocalId): String? => {
+			use reference = self.known.get(local)
+			if reference is none or not body.local(local).isModuleValue {
+				return none
+			}
+			if reference.mutable_ {
+				return codes.capturedMutableReference
+			}
+			let owner = self.ownerOfItem(local) ?? return none
+			if body.local(owner).kind is LocalKind.Let { none } else { codes.moduleReference }
+		}
+
+		-- The value that this local names an item of.
+		function ownerOfItem = (self, local: LocalId): LocalId? => {
+			use reference = self.known.get(local)
+			if reference is none {
+				return none
+			}
+			let isItem = reference.targets.some((target) => target.owningEdge is not none)
+			if isItem { reference.root } else { none }
+		}
+
+		function contains = (self, local: LocalId): Boolean => self.known.includes(local)
+
+		function dependentPath = (
+			self
+			origin: LocalId
+			path: Array<PathStep>
+			access: Access
+		): DependentPath? => {
+			for local in self.locals() {
+				use reference = self.known.get(local)
+				if reference is not none
+					and access.dependent(local) is not none
+					and reference.root == origin {
+					use target = at(reference.targets, 0)
+					if indices.startsWith(path, target.path) {
+						return DependentPath { parameter = local, length = target.path.length }
+					}
+				}
+			}
+			none
+		}
+
+		function dependent = (
+			self
+			local: LocalId
+			origin: LocalId
+			path: FieldPath
+			storage: ValueType
+			optional: Boolean
+		) mutates self => {
+			mutable dated = copy path
+			ages.date(self, dated)
+			mutable owningEdge: Integer? = none
+			for step, position in dated {
+				if step is PathStep.Index | PathStep.Within {
+					owningEdge = position
+				}
+			}
+			self.known[local] = Reference {
+				root = origin
+				targets = [{ path = dated, owningEdge }]
+				choice = freshChoice()
+				storage
+				designation = if optional { Designation.maybe } else { Designation.present }
+				way = Route.Given
+			}
+		}
+
+		-- The way to a place, which the body knows when it finds the element there itself.
+		function route = (self, local: LocalId, path: Array<PathStep>): Route => {
+			use reference = self.known.get(local)
+			if reference is not none and lastIndex(path) is none { reference.way } else {
+				Route.Known
+			}
+		}
+
+		-- The reference taken around this body that a place comes from.
+		function lent = (self, local: LocalId, path: Array<PathStep>): LocalId? => {
+			let route = self.route(local, path)
+			if route is Route.Lost { route.reference } else { none }
+		}
+
+		function movable = (self, local: LocalId): Boolean =>
+			self.known.get(local)?.mutable_ ?? false
+
+		function isView = (self, local: LocalId): Boolean => {
+			use reference = self.known.get(local)
+			reference is not none
+				and reference.targets.some((target) => target.path.get(-1) is PathStep.View)
+		}
+
+		function expand = (self, local: LocalId, path: Array<PathStep>): Expanded? => {
+			use reference = self.known.get(local)
+			if reference is none {
+				return none
+			}
+			Expanded {
+				root = reference.root
+				paths = reference.targets.map((target) => target.extend(local, path))
+			}
+		}
+
+		function join = (self, other: Self): Self => {
+			mutable result = copy self
+			result.clock = intervals.greatest(self.clock, other.clock)
+			result.known.deleteWhere((local, _) => not other.known.includes(local))
+			for (local, reference) in result.known {
+				use second = other.known.get(local)
+				if second is not none {
+					reference.merge(second, false)
+				}
+			}
+			result
+		}
+
+		-- The references at the start of a round of a loop, which `changes` the ways back to it.
+		function apply = (self, changes: Self) mutates self => {
+			ages.startRound(self)
+			for (local, reference) in changes.known {
+				use initial = self.known.get(local)
+				if initial is not none {
+					initial.merge(reference, true)
+				}
+			}
+		}
+
+		function update = (self, back: Self, changes: Self): Boolean mutates changes => {
+			mutable changed = false
+			for local in self.locals() {
+				use initial = self.known.get(local)
+				use after = back.known.get(local)
+				if initial is none or after is none {
+					continue
+				}
+				mutable combined = copy initial
+				-- The start of a round already forgot the choice that it changed.
+				let known = changes.known.get(local)?.choice
+				let isNewChoice = initial.choosesApart(after)
+					and (known is none or known == initial.choice)
+				mutable next = copy after
+				if next.targets.some((target) => target.hasMoment()) {
+					for target in next.targets {
+						ages.age(self, local, target.path)
+					}
+					next.choice = freshChoice()
+				}
+				if combined.merge(next, true) or isNewChoice {
+					changes.known[local] = combined
+					changed = true
+				}
+			}
+			changed
+		}
+	}
+
+	function freshChoice = (): Integer => choices.increment()
+
+	-- A whole-slot write is visible under every name for the slot. A
+	-- payload and its optional owner store different facts about the value.
+	function syncAliases = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		value: Value?
+	) mutates body => {
+		if body.facts.references.known.size == 0 {
+			return
+		}
+		let { root as origin, paths } = iteration.expandPaths(body, checker.state.types, local, [])
+		if paths.some((path) => path.length > 0) {
+			return
+		}
+		let side = body.facts.read(local) ?? return
+		mutable targets = [origin]
+		for alias in body.facts.references.locals() {
+			use reference = body.facts.references.known.get(alias)
+			if reference is not none
+				and reference.root == origin
+				and reference.targets.every((target) => target.path.length == 0)
+				and reference.invalid is none
+				and reference.designation == Designation.present {
+				targets.push(alias)
+			}
+		}
+		let source = body.local(local).valueType
+		for target in targets {
+			if target == local {
+				continue
+			}
+			let valueType = body.local(target).valueType
+			if valueType is none {
+				continue
+			}
+			if valueType == source {
+				body.facts.assign(target, side)
+			} else if value is not none {
+				body.facts.assign(target, value.saved(checker, body.facts, valueType))
+			}
+		}
+	}
+
+	function referenceDeclaration = (
+		checker: Checker
+		body: Body
+		name: Name
+		annotation: NodeId?
+		source: NodeId
+		isMutable: Boolean
+	): { statement: Statement, effects: Effects }? mutates checker.state, body => {
+		let cell = cells.opened(checker, source)
+		let result = if cell is not none {
+			cells.openCell(checker, body, name, cell, isMutable)
+		} else {
+			let value = referenceValue(checker, body, source)
+			if value is none {
+				none
+			} else {
+				borrowPlace(checker, body, name, annotation, value, isMutable)
+			}
+		}
+		if result is none and body.inInnermostScope(checker.text(name)) is none {
+			checker.declare(body, name, LocalKind.Let, none)
+		}
+		result
+	}
+
+	function referenceValue = (
+		checker: Checker
+		body: Body
+		source: NodeId
+	): Value? mutates checker.state, body => {
+		let value = placeValue(checker, body, source) ?? return none
+		let place = iteration.placeRoot(checker.state.code, value.expression)
+		if place is not none {
+			let origin = iteration.expandPaths(body, checker.state.types, place, []).root
+			if body.derived.includes(origin) {
+				checker.error(
+					codes.expectedPlace
+					"A `derived` value is computed when it is read: `use` can't name it. Use `let` to keep its value"
+					value.span()
+				)
+				return none
+			}
+		}
+		value
+	}
+
+	function placeValue = (
+		checker: Checker
+		body: Body
+		source: NodeId
+	): Value? mutates checker.state, body => {
+		mutable target = source
+		loop {
+			let covered = syntax.view(checker.tree, target)
+			if covered is not View.Try {
+				break
+			}
+			target = covered.value
+		}
+		let isCall = syntax.view(checker.tree, target) is View.Call
+		let wants = if isCall { Wants.Reference } else { Wants.Value }
+		mutable value = expressions.value(checker, body, source, wants) ?? return none
+		root.slices.borrowView(checker, value)
+		value
+	}
+
+	-- A narrowed expression records the active alternative. Recover the
+	-- declared layout at each step to include the implicit payload edge.
+	function owningEdge = (
+		checker: Checker
+		body: Body
+		origin: LocalId
+		path: Array<PathStep>
+	): Integer? => {
+		mutable parent = body.local(origin).valueType ?? return none
+		mutable edge: Integer? = none
+		for step, position in path {
+			if parent is ValueType.Union | ValueType.Tagged
+				or step is PathStep.Index | PathStep.View | PathStep.Shared {
+				edge = position
+			}
+			parent = when step is {
+				PathStep.View as { sequence } => sequence
+				else => stepStorage(checker, path, step, position)
+			}
+		}
+		edge
+	}
+
+	-- What a new reference designates.
+	type NewReference = {
+		reference: Reference
+		declared: ValueType
+		kind: LocalKind
+	}
+
+	function moveReference = (
+		checker: Checker
+		body: Body
+		name: Name
+		source: NodeId
+	): { statement: Statement, effects: Effects }? mutates checker.state, body => {
+		let local = body.lookup(checker.text(name))
+		if local is none {
+			errors.unknownName(checker, body, checker.text(name), name.span())
+			return none
+		}
+		body.markRead(local)
+		let declared = body.local(local).valueType ?? return none
+		let previous = copy body.facts.references.known.get(local)
+		if previous is none or not previous.mutable_ {
+			checker.error(
+				codes.fixedReference
+				"Only a `mutable use` reference can move with `reuse`"
+				name.span()
+			)
+			return none
+		}
+		if body.iterations.some((iteration) => iteration.name == local) {
+			checker.error(
+				codes.iterationWrite
+				"Cannot move the reference that a loop iterates over. Give the loop another `use` of the place"
+				name.span()
+			)
+			return none
+		}
+		let value = referenceValue(checker, body, source) ?? return none
+		mutable next = if value.kind(checker.state.code) is ExpressionKind.None {
+			if not declared.isOptional() {
+				checker.error(
+					codes.referenceType
+					"Only an optional reference can be cleared"
+					value.span()
+				)
+				return none
+			}
+			mutable cleared = copy previous
+			cleared.designation = Designation.absent
+			cleared.invalid = none
+			cleared
+		} else {
+			movedReference(checker, body, local, previous, declared, value) ?? return none
+		}
+		if body.selections is not none {
+			body.selections.push({ local, path = [], change = Change.Assign })
+		}
+		for observation in body.observations {
+			if observation.root == local {
+				let range = ranges.factRange(checker, observation.declared)
+				if range is not none {
+					body.facts.assign(observation.slot, Side.within(range))
+				}
+			}
+		}
+		let range = ranges.factRange(checker, declared)
+		if range is not none {
+			let side = if value.valueType() == declared {
+				value.saved(checker, body.facts, declared)
+			} else {
+				Side.within(range)
+			}
+			body.facts.assign(local, side)
+		}
+		next.mutable_ = true
+		body.facts.references.known[local] = next
+		{
+			statement = Statement.Reuse { local, value = value.expression }
+			effects = value.effects.followedBy(Effects.effect(false, true))
+		}
+	}
+
+	-- Whether a match names this value in place. A value with nothing below it
+	-- is loaded instead.
+	function matchedInPlace = (checker: Checker, value: Value): Boolean =>
+		not isLoaded(checker, value.valueType())
+			and iteration.optionalPlace(checker.state.code, value.expression) is not none
+
+	-- A name of a match designates its part of the subject. Another
+	-- alternative can replace that part, which ends the reference.
+	function namePayload = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		value: Value
+	) mutates checker.state, body => {
+		if not matchedInPlace(checker, value) {
+			return
+		}
+		let found = referenceTarget(checker, body, value, true) ?? return
+		mutable reference = copy found.reference
+		if reference.storage != value.valueType() {
+			reference.enterPayload()
+			reference.storage = value.valueType()
+		}
+		reference.designation = Designation.present
+		body.local(local).itemOf = reference.root
+		body.facts.references.known[local] = reference
+	}
+
+	function borrowPlace = (
+		checker: Checker
+		body: Body
+		name: Name?
+		annotation: NodeId?
+		value: Value
+		isMutable: Boolean
+	): { statement: Statement, effects: Effects }? mutates checker.state, body => {
+		let found = referenceTarget(checker, body, value, name is none) ?? return none
+		mutable reference = copy found.reference
+		let kind = copy found.kind
+		let input = found.declared
+		mutable declared = input
+		if annotation is not none {
+			let written = referenceType(checker, body, annotation, value.expression) ?? return none
+			let isView = written.mayBeNone() == declared.mayBeNone()
+				and views.hasFields(checker.state.types, written)
+				and checker.state.types.accepts(written, declared)
+			if isView or isMutable and checker.withoutNone(written) == declared {
+				declared = written
+			} else if written != declared {
+				if value.valueType().mayBeNone() or checker.withoutNone(declared) != written {
+					checker.error(
+						codes.referenceType
+						"This place holds {expressions.describe(checker, declared)}"
+						checker.span(annotation)
+					)
+					return none
+				}
+				reference.selectPayload(written)
+				declared = written
+			}
+		}
+		if name is not none and not replaceReference(checker, body, name) {
+			return none
+		}
+		let alias = if name is not none {
+			checker.declare(body, name, kind, declared) ?? return none
+		} else {
+			let local = body.temporary(value.span(), declared)
+			body.local(local).kind = kind
+			local
+		}
+		body.local(alias).itemOf = reference.root
+		-- A guarded lookup has an optional read even when the selected slot
+		-- cannot hold `none`. The physical view includes that guard too.
+		let read = if declared.mayBeNone() {
+			checker.optional(reference.storage)
+		} else {
+			reference.storage
+		}
+		if declared != read {
+			let place = iteration.optionalPlace(checker.state.code, value.expression) ?? return none
+			let shown = views.viewInput(body, checker.state.types, place.root, place.path) ?? input
+			let changes = root.objectUnions.changesRecords(checker.state.types, shown, declared)
+			if changes {
+				let span = if annotation is none { value.span() } else { checker.span(annotation) }
+				if not views.checkViewChoices(checker, shown, declared, span) {
+					return none
+				}
+			}
+			body.access.views[alias] = StructuralView {
+				storage = read
+				input = if changes { shown } else { none }
+			}
+		}
+		if isMutable {
+			let isNarrowed = reference.storage != read
+			let returned = returnsSelection(checker.state.code, value.expression)
+			if returned or isNarrowed and reference.designation == Designation.present {
+				let owner = body.local(reference.root).valueType ?? return none
+				body.access.projections[alias] = Selection {
+					owner
+					item = reference.storage
+					optional = isNarrowed
+				}
+			}
+		}
+		reference.mutable_ = isMutable
+		body.facts.references.known[alias] = reference
+		let initialized = statements.initialize(checker, body, alias, value, none)
+		let statement = initialized.statement
+		assert statement is Statement.Declare
+		let borrowed = checker.state.code.copyExpression(statement.value)
+		checker.state.code.expression(borrowed).valueType = declared
+		body.local(statement.local).isBorrowed = true
+		{
+			statement = Statement.Borrow { local = statement.local, value = borrowed }
+			effects = initialized.effects
+		}
+	}
+
+	-- Presence is independent of the stored value. A non-`none` test
+	-- proves both until the reference moves or control flow joins.
+	function checkDesignation = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		let designation = body.facts.references.known.get(local)?.designation
+		if designation is not none and designation != Designation.present {
+			let value = expressions.localValue(checker, body, local, span) ?? return false
+			if value.valueType().mayBeNone() {
+				let name = body.local(local).name
+				let message = if name == "" {
+					"The argument may designate nothing. Test the reference first"
+				} else {
+					"`{name}` may designate nothing. Test `{name} is not none` before writing"
+				}
+				checker.error(codes.absentReference, message, span)
+				return false
+			}
+		}
+		-- Once the guard proves that a lookup selected a slot, assigning
+		-- `none` changes its contents without undoing that proof.
+		use reference = body.facts.references.known.get(local)
+		if reference is not none {
+			reference.designation = Designation.present
+		}
+		true
+	}
+
+	function referenceDestination = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		span: SourceSpan
+	): ValueType? mutates checker.state, body => {
+		use state = body.local(local)
+		use reference = body.facts.references.known.get(local)
+		if reference is none {
+			return state.valueType
+		}
+		if state.kind is LocalKind.Let {
+			let isElement = lastIndex(at(reference.targets, 0).path) is not none
+			checker.error(
+				if isElement { codes.readOnlyElement } else { codes.readOnlyAlias }
+				"`{state.name}` designates a read-only place"
+				span
+			)
+			return none
+		}
+		let storage = reference.storage
+		if not checkDesignation(checker, body, local, span) {
+			return none
+		}
+		storage
+	}
+
+	-- A number or a boolean is loaded before the next operand runs.
+	-- A compound value still has a place to protect until the operation.
+	function isLoaded = (checker: Checker, valueType: ValueType): Boolean => when valueType is {
+		ValueType.Boolean | ValueType.BooleanLiteral | ValueType.Enumeration | ValueType.Fields | ValueType.Cell | ValueType.None =>
+			true
+		ValueType.Union => checker.state.types.everyMember(valueType, (member) => member.isNumber())
+		else => valueType.isNumber()
+	}
+
+	function checkHeld = (
+		checker: Checker
+		body: Body
+		previous: ExpressionId
+		mark: Integer
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		let given = checker.state.types.given(checker.state.code, previous)
+		let { valueType, span as held } = copy checker.state.code.expression(given)
+		if isLoaded(checker, valueType) {
+			return true
+		}
+		let place = iteration.optionalPlace(checker.state.code, given) ?? return true
+		if not checkReference(checker, body, place.root, held) {
+			return false
+		}
+		if iteration.invalidated(body, checker.state.types, mark, place.root, place.path, false) {
+			checker.error(
+				codes.argumentAlias
+				"This code changes a value that an earlier part of the expression still uses, or waits while other tasks can change it. Put its result in a `let` first"
+				span
+			)
+			return false
+		}
+		true
+	}
+
+	function checkReference = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		if body.local(local).directFunction {
+			use captures = body.borrowedCaptures.get(local)
+			if captures is not none {
+				for source in captures.keys().toArray().sort() {
+					if not checkValidity(checker, body, source, span) {
+						return false
+					}
+				}
+			}
+		}
+		checkValidity(checker, body, local, span)
+	}
+
+	-- Replacing a place keeps its inline fields. Storage reached through
+	-- a collection or a conditional payload can disappear.
+	function changeReferences = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		origin: LocalId
+		path: Array<PathStep>
+		span: SourceSpan
+		change: Change
+	) mutates body => {
+		if change is Change.Capacity {
+			return
+		}
+		let leaves = change is Change.Element
+		let write = PlaceWrite {
+			local
+			path = copy path
+			change = copy change
+			payload = change is Change.Payload
+				or not leaves and entersPayload(body.facts.references.known.get(local), path)
+			replaces = change is Change.Assign | Change.Replace | Change.Payload
+			leaves
+			written = fieldFacts.fieldType(checker, path)
+		}
+		mutable forgotten: Array<LocalId> = []
+		for alias in body.facts.references.locals() {
+			let isUnion = body.local(alias).valueType is ValueType.Union
+			use reference = body.facts.references.known.get(alias)
+			if reference is none
+				or reference.invalid is not none
+				or reference.designation == Designation.absent
+				or reference.root != origin {
+				continue
+			}
+			let loss = lossOf(checker, write, alias, reference, isUnion)
+			if loss.invalid is not none {
+				reference.invalid = Invalidation { operation = span, possible = loss.invalid }
+			}
+			if loss.forgets {
+				forgotten.push(alias)
+			}
+		}
+		for alias in forgotten {
+			let valueType = body.local(alias).valueType
+			let range = if valueType is none {
+				none
+			} else {
+				ranges.factRange(checker, valueType)
+			}
+			if range is not none {
+				body.facts.assign(alias, Side.within(range))
+			}
+		}
+	}
+
+	-- The position of the last step that selects an item or a part of a collection. The nearest
+	-- collection contains the selected element, even when the reference designates an inline field
+	-- of that element: it is the place of the steps before this position.
+	function lastIndex = (path: Array<PathStep>): Integer? => {
+		mutable last: Integer? = none
+		for step, position in path {
+			if step is PathStep.Index | PathStep.View {
+				last = position
+			}
+		}
+		last
+	}
+
+	-- The path of the nearest collection.
+	function ownerPath = (path: Array<PathStep>): FieldPath? => {
+		let length = lastIndex(path) ?? return none
+		firstSteps(path, length)
+	}
+
+	function firstSteps = (path: Array<PathStep>, count: Integer): FieldPath => [
+		for step, position in path {
+			if position < count { copy step }
+		}
+	]
+
+	-- The name of this body that designates the longest part of a path before its last step, and
+	-- the length of this part. An index on the way can have changed since, so only a name says
+	-- which item it was.
+	function nameOnWay = (
+		body: Body
+		origin: LocalId
+		steps: Array<PathStep>
+	): { local: LocalId, length: Integer }? => {
+		let last = lastIndex(steps)
+		let needed = if last is none { 1 } else { last + 1 }
+		mutable longest: { local: LocalId, length: Integer }? = none
+		for local in body.facts.references.locals() {
+			use reference = body.facts.references.known.get(local)
+			if reference is none
+				or reference.targets.length != 1
+				or reference.invalid is not none
+				or body.access.views.includes(local)
+				or reference.root != origin {
+				continue
+			}
+			use path = at(reference.targets, 0).path
+			if isOnWay(path, steps, needed) and path.length >= (longest?.length ?? 0) {
+				longest = { local, length = path.length }
+			}
+		}
+		for loops in body.iterations {
+			for item in loops.items(origin) {
+				if isOnWay(item.path, steps, needed)
+					and item.path.length >= (longest?.length ?? 0) {
+					longest = { local = item.local, length = item.path.length }
+				}
+			}
+		}
+		longest
+	}
+
+	-- The nearest collection must agree on every incoming path. When two
+	-- names each have a choice, compare alternatives only if both still
+	-- refer to the very same choice, not two independent branch outcomes.
+	function provesOwner = (
+		body: Body
+		types: Types
+		owner: LocalId
+		prefix: Array<PathStep>
+		local: LocalId
+		suffix: Array<PathStep>
+	): Boolean => {
+		let expected = iteration.expandPaths(body, types, owner, prefix)
+		let selected = iteration.expandPaths(body, types, local, suffix)
+		if expected.root != selected.root {
+			return false
+		}
+		if expected.paths.length == 1 {
+			use only = at(expected.paths, 0)
+			return selected.paths.every((path) => isInside(path, only))
+		}
+		use references = body.facts.references
+		let choice = references.known.get(owner)?.choice
+		choice is not none
+			and choice == references.choiceOfOwner(local, suffix)
+			and expected.paths.length == selected.paths.length
+			and selected.paths.every(
+				(path, position) => isInside(path, at(expected.paths, position))
+			)
+	}
+
+	-- Whether two values are the same number, whatever it is.
+	function samePosition = (left: Side, right: Side): Boolean =>
+		left.origin is not none and left.origin == right.origin
+			or left.interval.isExact() and left.interval == right.interval
+}
+
+use { Change, Designation, Invalidation, NewReference, Reference, Route } = root.references.core
+
+-- A write to a place, for the references that can designate it or something below.
+type PlaceWrite = {
+	local: LocalId
+	path: FieldPath
+	change: Change
+	payload: Boolean
+	replaces: Boolean
+	leaves: Boolean
+	written: ValueType?
+}
+
+-- What a reference loses: its validity, perhaps, or what is known of its value.
+type Loss = {
+	-- Whether the invalidation is only possible.
+	invalid: Boolean? = none
+
+	forgets: Boolean = false
+}
+
+function lossOf = (
+	checker: Checker
+	write: PlaceWrite
+	alias: LocalId
+	reference: Reference
+	isUnion: Boolean
+): Loss => {
+	use path = write.path
+	mutable forgets = false
+	for target in reference.targets {
+		if not iteration.overlaps(path, target.path) {
+			continue
+		}
+		let forgetsValue = alias != write.local
+			and not (write.payload and isUnion and target.path.length == path.length)
+		let edge = target.owningEdge
+		let depth = iteration.unclear(path, target.path)
+		if depth is not none {
+			if edge is not none and edge >= depth and owns(checker, write, reference.storage) {
+				return Loss { invalid = true, forgets = false }
+			}
+			forgets = forgets or forgetsValue
+			continue
+		}
+		if path.length > target.path.length and not target.descendants {
+			continue
+		}
+		if not write.leaves and showsItem(path, target.path) {
+			continue
+		}
+		use remaining = target.path.get(path.length)
+		-- A store through the payload leaves the enclosing optional in place.
+		let keepsPayload = write.payload
+			and edge == path.length
+			and remaining is not (PathStep.Index | PathStep.View)
+		let replacesAbove = target.descendants
+			and alias != write.local
+			and write.replaces
+			and owns(checker, write, reference.storage)
+		if not keepsPayload and (write.change.endsReference(target, path.length) or replacesAbove) {
+			return Loss { invalid = false, forgets = false }
+		}
+		if forgetsValue and (remaining is none or write.replaces) {
+			forgets = true
+		}
+	}
+	Loss { forgets }
+}
+
+-- A write to an unclear or deeper place loses only a selection that the
+-- written value can contain.
+function owns = (checker: Checker, write: PlaceWrite, storage: ValueType): Boolean => {
+	let written = write.written ?? return true
+	use types = checker.state.types
+	let selected = types.members(storage)
+	types.containsType([written], (held) => selected.includes(held))
+}
+
+-- Whether the target shows a part of the item that the path selects.
+function showsItem = (path: Array<PathStep>, target: Array<PathStep>): Boolean => {
+	if path.get(-1) is not PathStep.Index or target.length < path.length - 1 {
+		return false
+	}
+	target.every((step, position) => position < path.length - 1 or step is PathStep.View)
+}
+
+function entersPayload = (binding: Reference?, path: Array<PathStep>): Boolean =>
+	binding is not none
+		and binding.targets.some(
+			(target) =>
+				target.path.length == path.length
+					and target.owningEdge == path.length
+					and iteration.overlaps(target.path, path)
+		)
+
+function positionOfSite = (targets: Array<Target>, next: Target): Integer? => {
+	for target, position in targets {
+		if target.isSameSite(next) {
+			return position
+		}
+	}
+	none
+}
+
+-- What a step of the path stores, before any narrowing.
+function stepStorage = (
+	checker: Checker
+	path: Array<PathStep>
+	step: PathStep
+	position: Integer
+): ValueType => {
+	if step is PathStep.Index {
+		let collection = step.collection
+		if collection is ValueType.Array {
+			return checker.state.types.itemType(collection)
+		}
+	}
+	fieldFacts.fieldType(checker, references.firstSteps(path, position + 1)) ?? ValueType.Void
+}
+
+-- What `reuse` gives to a reference.
+function movedReference = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	previous: Reference
+	declared: ValueType
+	value: Value
+): Reference? mutates checker.state, body => {
+	let found = referenceTarget(checker, body, value, false) ?? return none
+	mutable next = copy found.reference
+	mutable read = found.declared
+	if next.storage != declared
+		and value.valueType() == declared
+		and checker.withoutNone(next.storage) == declared {
+		next.selectPayload(declared)
+		read = declared
+	}
+	-- A cursor can start on the root and then follow optional children.
+	-- Its write type must still fit the original non-optional slot.
+	if next.storage == declared and checker.withoutNone(declared) == previous.storage {
+		next.storage = previous.storage
+	}
+	let isOtherType = read != declared
+		and not declared.isOptional()
+		and not checker.state.types.accepts(declared, read)
+	if next.storage != previous.storage
+		or isOtherType
+		or found.kind != body.local(local).kind
+		or not sameOwner(previous, next) {
+		checker.error(
+			codes.referenceType
+			"`reuse` needs the same type, owner and write access"
+			value.span()
+		)
+		return none
+	}
+	let taken = iteration.place(checker.state.code, value.expression)
+	if taken is not none and not dependent.checkOwnElement(checker, body, taken, value.span()) {
+		return none
+	}
+	let isSameWay = previous.way is Route.Known and next.way is Route.Known
+	if not isSameWay or not sameProjection(at(previous.targets, 0).path, at(next.targets, 0).path) {
+		let owner = body.local(next.root).valueType ?? return none
+		body.access.projections[local] = Selection {
+			owner
+			item = next.storage
+			optional = declared.mayBeNone() and next.storage != declared
+		}
+	}
+	next
+}
+
+-- Lets a new reference take the name of one that is no longer valid. It is false when the name is
+-- taken.
+function replaceReference = (
+	checker: Checker
+	body: Body
+	name: Name
+): Boolean mutates checker.state, body => {
+	let text = checker.text(name)
+	let previous = body.inInnermostScope(text) ?? return true
+	use existing = body.facts.references.known.get(previous)
+	if existing is none {
+		return true
+	}
+	if existing.mutable_ {
+		checker.error(codes.repeatedMutableReference, "Move `{text}` with `reuse`", name.span())
+		return false
+	}
+	if existing.invalid is none {
+		checker.error(
+			codes.repeatedReference
+			"`{text}` is still valid. Choose another name"
+			name.span()
+		)
+		return false
+	}
+	body.retireReference(previous)
+	true
+}
+
+-- Capture the storage type even when a read has a narrower type.
+function referenceTarget = (
+	checker: Checker
+	body: Body
+	value: Value
+	held: Boolean
+): NewReference? mutates checker.state => {
+	let optional = value.kind(checker.state.code) is ExpressionKind.OptionalField
+	let place = if held or not optional {
+		iteration.optionalPlace(checker.state.code, value.expression)
+	} else {
+		none
+	}
+	if place is none {
+		checker.error(
+			codes.expectedPlace
+			"`use` needs a variable, field or element. Use `let` to keep a computed value"
+			value.span()
+		)
+		return none
+	}
+	let local = place.root
+	use steps = place.path
+	let guarded = checker.state.code.guardedReceiver(value.expression)
+	let returned = returnedInput(checker.state.code, value.expression)
+	let stored = fieldFacts.fieldType(checker, steps)
+	let declared = if optional or guarded is not none or returned is not none {
+		value.valueType()
+	} else if steps.length == 0 {
+		body.local(local).valueType ?? return none
+	} else {
+		stored ?? value.valueType()
+	}
+	let kind = if canWrite(checker, body, local, steps) {
+		copy body.local(local).kind
+	} else {
+		LocalKind.Let
+	}
+	-- Indices belonging to a previous binding have already been evaluated.
+	use inherited = body.facts.references.known.get(local)
+	mutable storage = declared
+	mutable designation = Designation.present
+	if returned is not none {
+		if returned.temporary and not held {
+			checker.error(
+				codes.expectedPlace
+				"The temporary owner ends here. Bind the collection before borrowing the result"
+				value.span()
+			)
+			return none
+		}
+		storage = returned.selection.item
+		if returned.selection.optional {
+			designation = Designation.maybe
+		}
+	} else if guarded is not none {
+		storage = guardedStorage(checker, guarded) ?? return none
+		designation = Designation.maybe
+	} else if optional {
+		storage = stored ?? declared
+		designation = Designation.maybe
+	} else if steps.length == 0 and inherited is not none {
+		storage = inherited.storage
+		designation = inherited.designation
+	}
+	storage = views.storage(body, checker.state.types, local, steps) ?? storage
+	let way = if returnsSelection(checker.state.code, value.expression) {
+		Route.Given
+	} else {
+		body.facts.references.route(local, steps)
+	}
+	let ownerChoice = body.facts.references.choiceOfOwner(local, steps)
+	if inherited is not none and steps.length == 0 {
+		return NewReference {
+			reference = {
+				root = inherited.root
+				targets = copy inherited.targets
+				choice = inherited.choice
+				ownerChoice
+				storage
+				designation
+				way
+			}
+			declared
+			kind
+		}
+	}
+	let { root as origin, paths } = iteration.expandPaths(body, checker.state.types, local, steps)
+	mutable targets: Array<Target> = []
+	for path, position in paths {
+		if inherited is not none {
+			use parent = at(inherited.targets, position)
+			if parent.descendants {
+				targets.push(copy parent)
+				continue
+			}
+		}
+		mutable dated = copy path
+		ages.date(body.facts.references, dated)
+		let edge = references.owningEdge(checker, body, origin, dated)
+		targets.push({ path = dated, owningEdge = edge })
+	}
+	NewReference {
+		reference = {
+			root = origin
+			targets
+			choice = references.freshChoice()
+			ownerChoice
+			storage
+			designation
+			way
+		}
+		declared
+		kind
+	}
+}
+
+function canWrite = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	steps: Array<PathStep>
+): Boolean => {
+	let kind = body.local(local).kind
+	kind is LocalKind.Mutable | LocalKind.State | LocalKind.ReadOnlyModule
+		and iteration.mutablePath(checker, steps)
+		and iteration.mutablePath(
+			checker
+			views.storagePath(body, checker.state.types, local, steps)
+		)
+}
+
+-- What the collection stores behind a lookup that can find nothing.
+function guardedStorage = (checker: Checker, collection: ExpressionId): ValueType? => {
+	let valueType = checker.state.code.expression(collection).valueType
+	use types = checker.state.types
+	if valueType is ValueType.Table {
+		return if valueType.isMap() { types.mapPair(valueType)?.value } else {
+			types.tableItem(valueType)
+		}
+	}
+	types.arrayItem(valueType)
+}
+
+type ReturnedPlace = {
+	selection: Selection
+	temporary: Boolean
+}
+
+function returnedInput = (code: Code, id: ExpressionId): ReturnedPlace? => {
+	use kind = code.expression(id).kind
+	if kind is not ExpressionKind.Index {
+		return none
+	}
+	use input = kind.input
+	if input is not IndexInput.Returned {
+		return none
+	}
+	ReturnedPlace { selection = input.selection, temporary = input.temporary }
+}
+
+function returnsSelection = (code: Code, id: ExpressionId): Boolean => {
+	if returnedInput(code, id) is not none {
+		return true
+	}
+	when code.expression(id).kind is {
+		ExpressionKind.Field as { object } => returnsSelection(code, object)
+		ExpressionKind.Index as { array } => returnsSelection(code, array)
+		else => false
+	}
+}
+
+function referenceType = (
+	checker: Checker
+	body: Body
+	annotation: NodeId
+	source: ExpressionId
+): ValueType? mutates checker.state, body => {
+	let written = syntax.view(checker.tree, annotation)
+	let optional = written is View.Optional
+	let inner = if written is View.Optional { written.inner } else { annotation }
+	let reference = syntax.referenceType(checker.tree, inner)
+	if reference is none {
+		return signatures.writtenIn(checker, body, annotation, false)
+	}
+	-- A type names a path. Resolving it must never run the path.
+	mutable trial = copy body
+	let value = expressions.value(checker, trial, reference.owner, Wants.Value) ?? return none
+	let owner = iteration.place(checker.state.code, value.expression)
+	let place = iteration.place(checker.state.code, source)
+	let matches = owner is not none
+		and place is not none
+		and references.provesOwner(
+			body
+			checker.state.types
+			owner.root
+			owner.path
+			place.root
+			place.path
+		)
+	if not matches or value.effects.hasEffect {
+		checker.error(
+			codes.referenceType
+			"This place belongs to another owner"
+			checker.span(reference.owner)
+		)
+		return none
+	}
+	let stored = signatures.writtenIn(checker, body, reference.item, false) ?? return none
+	if optional { checker.optional(stored) } else { stored }
+}
+
+function checkValidity = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	if body.returnRule is not (ReturnRule.TopLevel | ReturnRule.Initializer) {
+		let risk = body.facts.references.moduleRisk(body, local)
+		if risk is not none {
+			startup.moduleReferenceError(checker, risk, span)
+			return false
+		}
+	}
+	use reference = body.facts.references.known.get(local)
+	if reference is none or reference.invalid is none {
+		return true
+	}
+	let { operation, possible } = reference.invalid
+	let name = body.local(local).name
+	let isProvider = body.providers().some((provider) => provider.local == local)
+	let subject = if isProvider {
+		"The provided place"
+	} else if name == "" {
+		"This argument"
+	} else {
+		"`{name}`"
+	}
+	let reason = if possible { "may have been invalidated" } else { "was invalidated" }
+	let repair = if isProvider {
+		"Provide a valid place before this call"
+	} else if name == "" {
+		"Evaluate it after the change"
+	} else if reference.mutable_ {
+		"Move it with `reuse`"
+	} else {
+		"Use it before the change, or bind its place again with `use`"
+	}
+	let line = checker.tree.sourceMap.filePosition("", operation.start).line + 1
+	checker.error(
+		if possible {
+			codes.possiblyInvalidatedReference
+		} else {
+			codes.invalidatedReference
+		}
+		"{subject} {reason} by {writtenOperation(checker, operation)} on line {line}. {repair}"
+		span
+	)
+	false
+}
+
+-- The source of an operation, on one line.
+function writtenOperation = (checker: Checker, span: SourceSpan): String => {
+	let text = checker.sourceText(span) ?? "a write"
+	let end = text.indexOf("\n")
+	if end is not none {
+		return "`{text.substring(0, end)} …`"
+	}
+	if text == "" { "the other tasks that the loop lets run" } else { "`{text}`" }
+}
+
+function isOnWay = (path: Array<PathStep>, steps: Array<PathStep>, needed: Integer): Boolean =>
+	needed <= path.length < steps.length
+		and path.every((step, position) => sameStep(step, at(steps, position)))
+
+-- Whether the nearest collection of a path is this place.
+function isInside = (path: Array<PathStep>, owner: Array<PathStep>): Boolean => {
+	let length = references.lastIndex(path) ?? return false
+	length == owner.length and owner.every((step, position) => sameStep(at(path, position), step))
+}
+
+function sameOwner = (first: Reference, next: Reference): Boolean => {
+	if first.root != next.root {
+		return false
+	}
+	if first.ownerChoice is not none
+		and first.ownerChoice == next.ownerChoice
+		and first.targets.length == next.targets.length {
+		return first.targets.every(
+			(target, position) => sameOwnerPath(target.path, at(next.targets, position).path)
+		)
+	}
+	use model = at(first.targets, 0).path
+	first.targets.every((target) => sameOwnerPath(model, target.path))
+		and next.targets.every((target) => sameOwnerPath(model, target.path))
+}
+
+function sameOwnerPath = (first: Array<PathStep>, second: Array<PathStep>): Boolean => {
+	let own = references.lastIndex(first)
+	let other = references.lastIndex(second)
+	if own is none or other is none {
+		return own is none and other is none
+	}
+	own == other
+		and first.every((step, position) => position >= own or sameStep(step, at(second, position)))
+}
+
+function sameProjection = (left: Array<PathStep>, right: Array<PathStep>): Boolean =>
+	left.length == right.length
+		and left.every((step, position) => {
+			use other = at(right, position)
+			step is PathStep.Index and other is PathStep.Index
+				or step is PathStep.View and other is PathStep.View
+				or indices.sameStep(step, other)
+		})
+
+-- Whether two steps select the same place.
+function sameStep = (left: PathStep, right: PathStep): Boolean => {
+	if left is not PathStep.Index or right is not PathStep.Index {
+		return indices.sameStep(left, right)
+	}
+	let first = indices.position(left.index)
+	let second = indices.position(right.index)
+	if first is not none and second is not none and references.samePosition(first, second) {
+		return true
+	}
+	let operand = left.index.name.operand
+	indices.isSame(left.index, right.index)
+		or operand.isLiteral() and operand == right.index.name.operand
+}

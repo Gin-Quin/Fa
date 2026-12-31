@@ -1,0 +1,40 @@
+-- A non-stored callback may do more than the receiving parameter's type
+-- promises. Check the receiver again with the actual mutation paths. This
+-- checks the uses *inside* the receiver as well as exporting the effects
+-- to callers, including through forwarding. The original declaration is
+-- always checked independently. Its callers need no access to its body.
+use { FunctionId } = root.checked.core
+use { Cycles } = root.functions.cycles
+use { Name } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- A call can forward its own callback through an unfinished body. Start
+	-- with a loan and check that assumption once every use has been seen.
+	-- Replay a failed assumption with the known storage or mutation rule.
+	type Callbacks = {
+		stored: Set<StoredParameter> = []
+		pending: Array<BorrowedParameter> = []
+		rejected: Set<SourceSpan> = []
+		calls: Array<CallbackCall> = []
+		cycles: Cycles = {}
+	}
+
+	type StoredParameter = {
+		declaration: Name
+		position: Integer
+	}
+
+	type BorrowedParameter = {
+		functionId: FunctionId
+		position: Integer
+	}
+
+	type CallbackCall = {
+		caller: Integer
+		receiver: FunctionId
+		specialized: FunctionId
+		positions: Array<Integer>
+		span: SourceSpan
+	}
+}

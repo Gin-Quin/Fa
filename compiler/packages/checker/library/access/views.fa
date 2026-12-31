@@ -1,0 +1,12 @@
+-- A structural view hides fields while retaining the owner's storage.
+-- Paths in facts and effects always use positions in the original layout.
+use { ValueType } = root.checked.core
+
+export namespace = {
+	-- For example, a value with fields `x` and `y` may be seen as `X`, then
+	-- as `X | Y`. The selected tag comes from `X`, never from hidden fields.
+	type StructuralView = {
+		storage: ValueType
+		input: ValueType? = none
+	}
+}

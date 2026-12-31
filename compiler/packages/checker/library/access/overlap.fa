@@ -1,0 +1,34 @@
+-- A caller can lend an argument exclusively only if the invoked code
+-- cannot reach it by another route. Local captures are known immediately.
+-- Check paths through other functions once all bodies are available.
+use { FunctionId, LocalId, ModuleId } = root.checked.core
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	type Known = { code: Map<LocalId, RunningCode> = [] }
+
+	-- What runs when a function is called, or any function that a value holds.
+	type RunningCode = {
+		functions: Set<FunctionId> = []
+		parameters: Set<Integer> = []
+		captures: Set<LocalId> = []
+
+		-- It runs a parameter of an enclosing function, which that function's
+		-- callers check.
+		enclosing: Boolean = false
+
+		unknown: Boolean = false
+	}
+
+	type Exclusive = {
+		-- The module value, when another function reads it.
+		owner: ModuleId?
+
+		functions: Set<FunctionId>
+
+		-- The functions that the arguments give, which only some callees run.
+		held: RunningCode
+
+		span: SourceSpan
+	}
+}

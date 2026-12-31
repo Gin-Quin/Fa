@@ -1,0 +1,163 @@
+-- Functions and predicates. A call can precede its declaration, and can need the body
+-- early for an inferred result or the condition of a predicate.
+use { Function, FunctionTypeId, ValueType } = root.checked.core
+use { Contract } = root.contracts.core
+use { Condition } = root.facts
+use { DefaultArgument } = root.functions.arguments
+use { Forward } = root.functions.declarations
+use foreign = root.functions.foreign
+use { Body, LocalState } = root.scopes
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	type FunctionEntry = {
+		name: String
+		identity: UInt64
+		declaration: Name
+		scope: Integer
+		owner: Integer? = none
+		isPredicate: Boolean = false
+
+		-- `none` when a part of it is refused: the error is reported, its body is not checked and
+		-- its calls report nothing more.
+		signature: Signature? = none
+
+		result: ResultState
+
+		-- The errors that leave the function, `Never` when it cannot fail.
+		errors: ResultState
+
+		-- Whether the result is given by the body: neither written nor `Void` for a block.
+		isInferred: Boolean = false
+
+		isChecked: Boolean = false
+
+		-- The functions that the body calls, dead code included.
+		callees: Array<Integer> = []
+
+		-- The checked function, when its body has no error.
+		checked: Function? = none
+
+		-- The file that declares it. A specialized function belongs to those that use it.
+		file: Integer? = none
+
+		-- Whether the body gives a part of what the callers see.
+		infers: Boolean = false
+
+		-- See `Function.askedAt`.
+		askedAt: SourceSpan? = none
+
+		-- Generated bodies occupy the same table as named declarations, so
+		-- checking a new specialization never moves an earlier call target.
+		function generated = (function_: Function): Self => Self {
+			name = ""
+			identity = function_.identity
+			declaration = Name { start = 0, end = 0, text = "" }
+			scope = 0
+			result = ResultState.Known { valueType = function_.result }
+			errors = ResultState.Known { valueType = function_.body.errors }
+			isChecked = true
+			checked = copy function_
+		}
+
+		function isAsync = (self): Boolean => {
+			if self.signature is not none {
+				return self.signature.start.isAsync
+			}
+			self.checked is not none and self.checked.body.isAsync
+		}
+
+		-- The result and the errors, once both are known.
+		function outcome = (self): { result: ValueType, errors: ValueType }? => {
+			let result = self.result
+			let errors = self.errors
+			if result is ResultState.Known and errors is ResultState.Known {
+				return { result = result.valueType, errors = errors.valueType }
+			}
+			none
+		}
+
+		-- How many parameters the signature has, `self` included.
+		function parameterCount = (self): Integer =>
+			if self.signature is none { 0 } else { self.signature.defaults.length }
+
+		function parameters = (self): Array<LocalState> =>
+			if self.signature is none { [] } else { self.signature.parameters() }
+
+		-- Whether the errors are given by the body: an expression without `throws`.
+		function infersErrors = (self): Boolean =>
+			self.signature is not none and self.signature.start.declaredErrors is none
+
+		-- Changes what the body gives, not what the declaration writes.
+		function infer = (
+			self
+			result: ResultState
+			errors: ResultState
+		) mutates self.result, self.errors => {
+			if self.isInferred {
+				self.result = result
+			}
+			if self.infersErrors() {
+				self.errors = errors
+			}
+		}
+
+		-- Whether it only calls the function that its declaration computes.
+		function forwards = (self): Boolean =>
+			self.signature is not none and self.signature.forward is not none
+
+		-- The body, when its text tells nothing more to the callers than what they infer from it.
+		function hiddenBody = (self): NodeId? => {
+			if self.signature is none or self.isPredicate or self.forwards() {
+				return none
+			}
+			self.signature.body
+		}
+
+		-- A call met while the errors were inferred read none: right only if there are none.
+		function infersFailures = (self): Boolean => {
+			let errors = self.errors
+			self.infersErrors()
+				and errors is ResultState.Known
+				and errors.valueType is not ValueType.Never
+		}
+	}
+
+	type Signature = {
+		variadic: Boolean = false
+		parameterNodes: Array<NodeId> = []
+
+		-- A declaration forwarding calls to a statically known function value.
+		forward: Forward? = none
+
+		-- What gives the function, when no code of the program does.
+		outside: foreign.Given? = none
+
+		start: Body
+		defaults: Array<DefaultArgument?> = []
+		contract: Contract = {}
+
+		-- The condition of a predicate, once its body has been checked.
+		condition: Condition? = none
+
+		-- The type written after `throws`.
+		errors: NodeId? = none
+
+		body: NodeId
+
+		-- A predicate in a clause can also bind temporaries after the parameters.
+		function parameters = (self): Array<LocalState> => [
+			for local, position in self.start.locals {
+				if position < self.defaults.length { copy local }
+			}
+		]
+	}
+
+	type ResultState = Union {
+		Known = { valueType: ValueType }
+		Unread = { node: NodeId }
+		Pending
+		Failed
+	}
+}

@@ -1,0 +1,12 @@
+-- A composition captures its functions once. Calling it runs a generated
+-- body with the ordinary argument conversions and contract checks at each step.
+use { FunctionId, ValueType } = root.checked.core
+
+export namespace = {
+	-- Keep the public type with its target. A generated implementation can
+	-- use a narrower representation, such as a single string for console output.
+	type KnownStep = {
+		functionId: FunctionId
+		valueType: ValueType
+	}
+}

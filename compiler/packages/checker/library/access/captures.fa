@@ -1,0 +1,38 @@
+-- A nonescaping closure borrows its lexical environment. Keep the writes
+-- with the declaration, replay them at a call and check escape once all
+-- uses of a named function have been seen.
+use { FieldPath, FunctionId, LocalId } = root.checked.core
+use { Change } = root.references.core
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	type Write = {
+		-- A place of the body that declares the function.
+		source: LocalId
+
+		path: FieldPath = []
+		change: Change = Change.Assign
+		span: SourceSpan
+	}
+
+	type Captures = {
+		borrowed: NodeId? = none
+		writes: Array<Write> = []
+
+		-- The captures whose place changes while the body runs, by any name.
+		live: Set<LocalId> = []
+
+		-- The captures of places that the enclosing body only reads.
+		stable: Set<LocalId> = []
+
+		functions: Map<FunctionId, Array<Write>> = []
+		locals: Map<LocalId, Array<Write>> = []
+
+		-- The places that the elements of each local function can change later.
+		given: Map<LocalId, Array<LocalId>> = []
+
+		-- The places that the elements of this body can change later.
+		handled: Set<LocalId> = []
+	}
+}

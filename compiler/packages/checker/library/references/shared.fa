@@ -1,0 +1,108 @@
+-- The aliases of an enclosing body, as a closure sees them.
+use indices = root.access.indices
+use { Operand } = root.access.indices
+use { Checker } = root.check.core
+use { Index, LocalId, PathStep } = root.checked.core
+use iteration = root.iteration
+use ages = root.references.ages
+use { Designation, Reference, References, Route } = root.references.core
+use references = root.references.core
+use { Body } = root.scopes
+
+export namespace = {
+	-- A loop binding is a place too, although its own body never has to
+	-- recheck it: the loop forbids each change that could remove it.
+	function sharedReference = (checker: Checker, body: Body, local: LocalId): Reference? => {
+		mutable known = copy body.facts.references.known.get(local)
+		if known is not none {
+			known.ownerChoice = none
+			known.invalid = none
+			return known
+		}
+		let { root as origin, paths } = iteration.expandPaths(body, checker.state.types, local, [])
+		if origin == local {
+			return none
+		}
+		Reference {
+			root = origin
+			targets = paths.map(
+				(path) => ({
+					path = copy path
+					owningEdge = references.owningEdge(checker, body, origin, path)
+				})
+			)
+			choice = references.freshChoice()
+			storage = body.local(local).valueType ?? return none
+			designation = Designation.present
+		}
+	}
+
+	-- Gives this reference of the enclosing body to a name of the closure.
+	function share = (
+		reference: Reference
+		body: Body
+		alias: LocalId
+		origin: LocalId
+	) mutates body => {
+		mutable shared = copy reference
+		shared.root = origin
+		shared.way = Route.Lost { reference = alias }
+		for target in shared.targets {
+			detach(target.path, body, alias, (local) => body.captureOf(local))
+			-- The code can run after another `reuse`.
+			if shared.mutable_ {
+				forgetMoments(target.path)
+			}
+			ages.date(body.facts.references, target.path)
+		}
+		shared.choice = references.freshChoice()
+		body.local(alias).itemOf = origin
+		body.facts.references.known[alias] = shared
+	}
+
+	-- Express a path in another `body` of the same environment. They share the
+	-- values, but each one numbers its locals: `names` gives those it finds.
+	function detach = (
+		path: Array<PathStep>
+		body: Body
+		alias: LocalId
+		names: (local: LocalId) => LocalId?
+	) mutates path => {
+		for step in path {
+			if step is PathStep.Index {
+				if step.collection.isPool() {
+					indices.rename(step.index, Operand.Local { local = alias })
+				} else {
+					indices.detach(step.index, body, alias, names)
+				}
+			}
+		}
+	}
+
+	-- Around this body, its clock says nothing. An element that was known before the body keeps
+	-- its moment.
+	function forgetInner = (known: References, path: Array<PathStep>) mutates path => {
+		for step in path {
+			if step is PathStep.Index
+				and step.collection.isPool()
+				and not isOlder(known, step.index) {
+				indices.repeat(step.index)
+			}
+		}
+	}
+}
+
+-- Any elements of the pools on the path.
+function forgetMoments = (path: Array<PathStep>) mutates path => {
+	for step in path {
+		if step is PathStep.Index and step.collection.isPool() {
+			indices.repeat(step.index)
+		}
+	}
+}
+
+-- Whether an element was known before the body started.
+function isOlder = (known: References, index: Index): Boolean => {
+	let moment = indices.position(index)
+	moment is not none and moment.interval.isExact() and moment.interval.maximum <= known.opening
+}

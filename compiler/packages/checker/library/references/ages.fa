@@ -1,0 +1,74 @@
+-- The elements of a pool have no positions, and nobody writes the one of a slot. What tells two
+-- of them apart is the moment when each was added: `add` gives an element that no earlier
+-- reference designates. The clock of a body counts its calls of `add`, after those of the code
+-- around it.
+use indices = root.access.indices
+use { IndexFacts, Operand } = root.access.indices
+use { Index, LocalId, PathStep } = root.checked.core
+use intervals = root.intervals
+use { References } = root.references.core
+
+export namespace = {
+	-- An element that the body adds now.
+	function added = (references: References): IndexFacts mutates references => {
+		references.clock += 1n
+		indices.added(references.clock, references.clock)
+	}
+
+	-- The body of a closure starts among the elements that the code around it knows.
+	function open = (references: References, outer: References) mutates references => {
+		references.clock = intervals.greatest(references.clock, outer.clock)
+		references.opening = references.clock
+	}
+
+	-- Whether the body itself added this element.
+	function isAdded = (references: References, index: Index): Boolean => {
+		let moment = indices.position(index)
+		moment is not none and moment.interval.minimum > references.opening
+	}
+
+	-- The step of a path that goes in an element that the body itself added.
+	function ownElement = (references: References, path: Array<PathStep>): Integer? => {
+		for step, position in path {
+			if step is PathStep.Index
+				and step.collection.isPool()
+				and isAdded(references, step.index) {
+				return position
+			}
+		}
+		none
+	}
+
+	-- An element of a pool that no `add` tells from the others is in the pool by now.
+	function date = (references: References, path: Array<PathStep>) mutates path => {
+		for step in path {
+			if step is PathStep.Index
+				and step.collection.isPool()
+				and indices.position(step.index) is none {
+				step.index.facts = indices.added(-1n, references.clock)
+			}
+		}
+	}
+
+	-- The last moment before a round stands for all those of the rounds before it.
+	function startRound = (references: References) mutates references => {
+		references.clock += 1n
+	}
+
+	-- The same path at the start of the next round, from these references. Its elements are older
+	-- than those that the round adds, and only this local still names them.
+	function age = (references: References, local: LocalId, path: Array<PathStep>) mutates path => {
+		for step in path {
+			if step is PathStep.Index and step.collection.isPool() {
+				let added = indices.position(step.index)
+				if added is not none {
+					let earlier = references.clock - 1n
+					let first = intervals.least(added.interval.minimum, earlier)
+					let last = intervals.least(added.interval.maximum, references.clock)
+					step.index.facts = indices.added(first, last)
+					indices.rename(step.index, Operand.Local { local })
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,60 @@
+-- A local function runs a default that names no place inside its own
+-- environment. Direct calls may omit arguments. A stored reference
+-- supplies all of them through a wrapper with the written signature.
+use { Write } = root.access.captures
+use { FunctionId, LocalId, ValueType } = root.checked.core
+use { DefaultArgument } = root.functions.arguments
+use { Instances } = root.generics.core
+
+export namespace = {
+	type LocalFunction = {
+		-- A local alias of a module declaration uses its ordinary direct call
+		-- binder, which owns its defaults and tracks borrowed parameters.
+		alias: FunctionId? = none
+
+		public: ValueType
+		defaults: Array<DefaultArgument?> = []
+		borrowed: Array<Boolean> = []
+
+		-- What a call changes around the declaration.
+		writes: Array<Write> = []
+
+		-- The places around the declaration that its observers follow.
+		followed: Array<LocalId> = []
+
+		-- The places that its elements can change.
+		given: Array<LocalId> = []
+
+		-- Its code, once it is checked.
+		code: FunctionId? = none
+
+		-- The function again, for callbacks that change what it lends them.
+		instances: Instances? = none
+	}
+
+	-- A local function while its code is checked, once or more.
+	type LocalDeclaration = {
+		-- Known before the function, since its own code can need an instance.
+		instances: Instances? = none
+
+		function_: LocalFunction? = none
+
+		-- Check the closure for the default of this parameter, in place of the function.
+		default: Integer? = none
+
+		-- A `watch` statement of the top level or of a component: no code follows its end without
+		-- seeing what its cleanup function changes.
+		endsSeen: Boolean = false
+
+		-- The expression that an element gives to a property, or the default of this one.
+		property: PropertyCode? = none
+	}
+
+	-- What the code of a property does with its expression.
+	type PropertyCode = Enum {
+		computes
+
+		-- The expression is a place, which receives the parameter.
+		writes
+	}
+}

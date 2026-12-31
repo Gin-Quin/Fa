@@ -1,0 +1,31 @@
+-- Methods are functions declared inside a type. The declaration supplies
+-- their scope and the first parameter of an instance method.
+use { FunctionId, ValueType } = root.checked.core
+use { Template } = root.generics.core
+use { Wants } = root.values
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	type MethodCall = {
+		explicit: Array<NodeId>
+		written: Array<NodeId>
+
+		-- Whether the code around the call reads an iterator from it.
+		isRead: Boolean
+
+		wants: Wants
+		span: SourceSpan
+	}
+
+	type MethodSource = Union {
+		Function = { functionId: FunctionId }
+		Generic = { template: Template }
+	}
+
+	-- A method can belong to a union itself or to the object it carries.
+	type Method = {
+		source: MethodSource
+		payload: ValueType?
+	}
+}

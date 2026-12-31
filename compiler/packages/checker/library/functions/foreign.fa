@@ -1,0 +1,43 @@
+-- The functions of C, and the memory behind their pointers: see `design/foreign-code.md`.
+--
+-- A foreign function is a function without a body. A call that gives C something else than what
+-- the declaration writes, such as an array for a pointer, calls another function of the same
+-- symbol, which receives this array.
+use { ForeignCode, FunctionId, FunctionTypeId, Passing, Platform, ValueType } = root.checked.core
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- What gives the function of a declaration.
+	type Given = Union {
+		Symbol = { symbol: Symbol }
+		Platform = { platform: Platform }
+	}
+
+	-- The C function of a declaration, and the type that it writes.
+	type Symbol = {
+		name: String
+		interface: FunctionTypeId
+	}
+
+	-- The functions made for what the program gives to C, and for its pointers.
+	type Instances = {
+		calls: Map<ForeignCall, FunctionId> = []
+		methods: Map<PointerOperation, FunctionId> = []
+
+		-- The functions that C receives, and where.
+		callbacks: Array<{ function_: Integer, span: SourceSpan }> = []
+
+		-- The types without a pointer that another file could reach.
+		harmless: Set<ValueType> = []
+	}
+
+	type ForeignCall = {
+		functionId: FunctionId
+		passed: Array<{ passing: Passing, valueType: ValueType }>
+	}
+
+	type PointerOperation = {
+		code: ForeignCode
+		target: ValueType
+	}
+}

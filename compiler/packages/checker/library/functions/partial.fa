@@ -1,0 +1,13 @@
+-- Partial application. Captures follow source order, while the wrapper
+-- supplies them to the original function in parameter order.
+use { DefaultArgument } = root.functions.arguments
+use { Value } = root.values
+use { Name } = deps.parser.nodes
+
+export namespace = {
+	type Partial = {
+		value: Value
+		defaults: Array<DefaultArgument?> = []
+		bound: Array<Name> = []
+	}
+}

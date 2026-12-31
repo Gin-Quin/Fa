@@ -1,0 +1,15 @@
+-- An annotated declaration gets its public names and contract from the written
+-- type. An alias without an annotation preserves the original defaults too.
+use { ValueType } = root.checked.core
+use { KnownStep } = root.functions.composition
+use { Value } = root.values
+use { Name } = deps.parser.nodes
+
+export namespace = {
+	type Forward = {
+		valueType: ValueType
+		value: Value? = none
+		steps: Array<KnownStep> = []
+		bound: Array<Name> = []
+	}
+}

@@ -5,7 +5,7 @@ use changes = root.access.changes
 use declarations = root.access.declarations
 use dependent = root.access.dependent
 use indices = root.access.indices
-use { Checker } = root.check
+use { Checker } = root.check.core
 use {
 	Code
 	ExpressionId
@@ -31,6 +31,7 @@ use recursion = root.functions.recursion
 use { Instances } = root.generics.core
 use iteration = root.iteration
 use objects = root.objects.core
+use ages = root.references.ages
 use references = root.references.core
 use { Body } = root.scopes
 use startup = root.startup.core
@@ -534,7 +535,7 @@ function projectedStep = (
 		Projection.Added as { collection } => {
 			let operand = checker.state.code.add(itself, integer, span)
 			let index = if exact {
-				let facts = body.facts.references.added()
+				let facts = ages.added(body.facts.references)
 				indices.withFacts(checker.state.code, operand, facts)
 			} else {
 				indices.plain(checker.state.code, operand)
@@ -602,7 +603,7 @@ function projectResult = (
 			PathStep.Index as { collection, index } => {
 				if not collection.isPool() {
 					Projection.Index { collection, term = indices.operandTerm(body, code, index) }
-				} else if body.facts.references.isAdded(index) {
+				} else if ages.isAdded(body.facts.references, index) {
 					Projection.Added { collection }
 				} else {
 					Projection.Index { collection, term = none }

@@ -1,0 +1,192 @@
+use { Name, Node, NodeId } = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+use { tokenize } = deps.parser.tokenize
+use { TokenKind } = deps.parser.tokens
+use { textBetween } = deps.parser.source
+use { DocumentId, empty, line, Pieces } = root.layout
+use { afterWord, find } = root.positions
+use { commentsBeforeBreak, Printer, trailingComments } = root.printer
+use { genericParameters } = root.printing.generics
+use { members } = root.printing.objects
+use { node, typeNode, valueNode } = root.printing.nodes
+use { initializer } = declarations
+
+export namespace = {
+	-- A declaration: `let name: Type = value`.
+	function declaration = (
+		tree: SyntaxTree
+		printer: Printer
+		keyword: String
+		name: Name
+		typeExpression: NodeId?
+		expression: NodeId?
+	): DocumentId mutates printer => {
+		mutable parts: Pieces = [keyword, name.text]
+		if typeExpression is not none {
+			parts.push(": ")
+			parts.push(typeNode(tree, printer, typeExpression))
+		}
+		if expression is not none {
+			parts.push(" = ")
+			parts.push(initializer(tree, printer, typeExpression, expression))
+		}
+		printer.layout.concat(parts)
+	}
+
+	-- The value of a declaration. With the rewrites, an object literal of the declared type is
+	-- written without the type: `let point: Point = Point { x = 1 }` is
+	-- `let point: Point = { x = 1 }` (types/declaring-types.md). A path such as `Shape.Circle` stays:
+	-- a union member is built only by its name.
+	function initializer = (
+		tree: SyntaxTree
+		printer: Printer
+		typeExpression: NodeId?
+		expression: NodeId
+	): DocumentId mutates printer => {
+		use value = tree.node(expression)
+		if not printer.options.rewrites
+			or typeExpression is none
+			or value is not Node.MemberIndex
+			or tree.node(typeExpression) is Node.Access
+			or not isSameCode(tree, value.target, typeExpression) {
+			return valueNode(tree, printer, expression)
+		}
+		let open = find(tree.source, tree.span(value.target).end, 123)
+		-- the comments written in the type are kept
+		mutable comments: Pieces = []
+		trailingComments(tree, printer, comments, open)
+		let saved = printer.inType
+		printer.inType = false
+		let close = tree.span(expression).end - 1
+		let object = members(tree, printer, open + 1, close, value.members)
+		printer.inType = saved
+		printer.layout.concat([object, ...comments])
+	}
+
+	function typeDeclaration = (
+		tree: SyntaxTree
+		printer: Printer
+		name: Name
+		parameters: Array<NodeId>
+		angleBrackets: Boolean
+		expression: NodeId
+	): DocumentId mutates printer => {
+		let generics = genericParameters(tree, printer, name.end, parameters, angleBrackets)
+		let value = typeDeclarationValue(tree, printer, expression)
+		printer.layout.concat(["type ", name.text, generics, " = ", value])
+	}
+
+	function exportType = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+		parameters: Array<NodeId>
+		angleBrackets: Boolean
+		expression: NodeId
+	): DocumentId mutates printer => {
+		let { start, end } = tree.span(id)
+		let keywordEnd = afterWord(tree.source, "type", start, end)
+		let generics = genericParameters(tree, printer, keywordEnd, parameters, angleBrackets)
+		let value = typeDeclarationValue(tree, printer, expression)
+		printer.layout.concat(["export type", generics, " = ", value])
+	}
+
+	function functionDeclaration = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+	): DocumentId mutates printer => {
+		use declared = tree.node(id)
+		assert declared is Node.Function
+		let { name, isAsync, parameters, angleBrackets, typeExpression, expression } = declared
+		let keyword = if isAsync { "async function " } else { "function " }
+		let generics = genericParameters(tree, printer, name.end, parameters, angleBrackets)
+		let head = printer.layout.concat([keyword, name.text, generics])
+		functionValue(tree, printer, head, typeExpression, expression)
+	}
+
+	function exportFunction = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+	): DocumentId mutates printer => {
+		use declared = tree.node(id)
+		assert declared is Node.ExportFunction
+		let { isAsync, parameters, angleBrackets, typeExpression, expression } = declared
+		let keyword = if isAsync { "export async function" } else { "export function" }
+		let { start, end } = tree.span(id)
+		let keywordEnd = afterWord(tree.source, "function", start, end)
+		let generics = genericParameters(tree, printer, keywordEnd, parameters, angleBrackets)
+		let head = printer.layout.concat([keyword, generics])
+		functionValue(tree, printer, head, typeExpression, expression)
+	}
+}
+
+-- The type and the value of a declared function, after its name.
+function functionValue = (
+	tree: SyntaxTree
+	printer: Printer
+	head: DocumentId
+	typeExpression: NodeId?
+	expression: NodeId
+): DocumentId mutates printer => {
+	mutable parts: Pieces = [head]
+	if typeExpression is not none {
+		parts.push(": ")
+		parts.push(typeNode(tree, printer, typeExpression))
+	}
+	parts.push(" = ")
+	parts.push(valueNode(tree, printer, expression))
+	printer.layout.concat(parts)
+}
+
+-- The value of a type declaration: a union breaks before each `|` if it is too long (and has no
+-- object written over several lines).
+function typeDeclarationValue = (
+	tree: SyntaxTree
+	printer: Printer
+	expression: NodeId
+): DocumentId mutates printer => {
+	use value = tree.node(expression)
+	if value is not Node.Union { return typeNode(tree, printer, expression) }
+	mutable comments: Array<DocumentId> = []
+	mutable operands: Array<DocumentId> = []
+	for operand, position in value.operands {
+		mutable before: Pieces = []
+		if position > 0 { commentsBeforeBreak(tree, printer, before, tree.span(operand).start) }
+		comments.push(printer.layout.concat(before))
+		operands.push(typeNode(tree, printer, operand))
+	}
+	use layout = printer.layout
+	let isFlat = comments.every((comment) => comment == empty or not layout.isBroken(comment))
+		and operands.some((operand) => layout.breaksOf(operand).isHard)
+	mutable tail: Pieces = []
+	for operand, position in operands {
+		if position == 0 { continue }
+		tail.push(comments.get(position) ?? empty)
+		tail.push(if isFlat { " " } else { line })
+		tail.push("| ")
+		tail.push(operand)
+	}
+	let first = operands.get(0) ?? empty
+	if isFlat { return layout.concat([first, layout.concat(tail)]) }
+	layout.group(layout.concat([first, layout.indentIfBreak(layout.concat(tail))]))
+}
+
+-- Whether two nodes are written with the same tokens, whatever their separators and comments.
+function isSameCode = (tree: SyntaxTree, first: NodeId, second: NodeId): Boolean => {
+	let text = tree.text(first)
+	let other = tree.text(second)
+	text == other or wordsOf(text) == wordsOf(other)
+}
+
+function wordsOf = (text: String): Array<String> => {
+	let source = text.toUtf8()
+	tokenize(source)
+		.tokens
+		.filter((token) => {
+			token.kind
+				is not TokenKind.Stop | TokenKind.Comma | TokenKind.InlineComment | TokenKind.BlockComment
+		})
+		.map((token) => textBetween(source, token.start, token.end))
+}

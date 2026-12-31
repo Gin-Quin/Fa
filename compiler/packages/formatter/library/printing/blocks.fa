@@ -1,0 +1,145 @@
+use { at } = deps.foundation
+use { NodeId, WhenBranch, WhenBranchPattern } = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+use { DocumentId, hardLine, line, Pieces } = root.layout
+use {
+	afterWord
+	continuesLine
+	find
+	hasNewLine
+	lastWord
+	statementElements
+} = root.positions
+use { Printer } = root.printer
+use { arrowBody } = root.printing.functions
+use { node, valueNode } = root.printing.nodes
+use { Element, emptySequence, sequence, Separator, Sequence } = root.printing.sequences
+
+export namespace = {
+	-- A block: `{` statements `}`. A block of a single statement written on one line stays on one
+	-- line if it fits.
+	function block = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+		statements: Array<NodeId>
+	): DocumentId mutates printer => {
+		let { start, end } = tree.span(id)
+		let close = Math.max(end - 1, start + 1)
+		let isOneLine = statements.length == 1
+			and not hasNewLine(tree.source, start, end)
+			and not printer.comments.anyBefore(close)
+		let printed = sequence(
+			tree
+			printer
+			start + 1
+			close
+			statementElements(tree, statements)
+			Separator.newLines
+			(printer, position) => valueNode(tree, printer, at(statements, position))
+		)
+		braces(printer, printed, isOneLine)
+	}
+
+	-- `when subject is { pattern => value ... }`, one branch per line. A single branch written on one
+	-- line stays on one line if it fits, like a block of a single statement:
+	-- `when error is { IndexError => 0 }`.
+	function whenExpression = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+		expression: NodeId
+		branches: Array<WhenBranch>
+	): DocumentId mutates printer => {
+		let subject = node(tree, printer, expression)
+		let end = tree.span(id).end
+		let open = find(
+			tree.source
+			afterWord(tree.source, "is", tree.span(expression).end, end)
+			123
+		)
+		let elements = branchElements(tree, branches, open + 1)
+		let printed = sequence(
+			tree
+			printer
+			open + 1
+			end - 1
+			elements
+			Separator.newLines
+			(printer, position) => branchDocument(tree, printer, at(branches, position))
+		)
+		let isOneLine = branches.length == 1
+			and not hasNewLine(tree.source, open, end)
+			and not printer.comments.anyBefore(end - 1)
+		let body = braces(printer, printed, isOneLine)
+		printer.layout.concat(["when ", subject, " is ", body])
+	}
+}
+
+function braces = (
+	printer: Printer
+	printed: Sequence
+	isOneLine: Boolean
+): DocumentId mutates printer.layout => {
+	if not printed.hasBody { return emptySequence(printer, "{{", printed, "}}") }
+	use layout = printer.layout
+	if isOneLine {
+		let body = layout.indent(layout.concat([line, printed.body]))
+		return layout.group(layout.concat(["{{", body, line, "}}"]))
+	}
+	let body = layout.indent(layout.concat([hardLine, printed.body]))
+	layout.concat(["{{", printed.opening, body, hardLine, "}}"])
+}
+
+function branchElements = (
+	tree: SyntaxTree
+	branches: Array<WhenBranch>
+	open: Integer
+): Array<Element> => {
+	mutable elements: Array<Element> = []
+	mutable previousEnd = open
+	for branch in branches {
+		let end: Integer = tree.span(branch.value).end
+		elements.push(branchElement(tree, branch, previousEnd, end))
+		previousEnd = end
+	}
+	elements
+}
+
+-- A branch, written after a position.
+function branchElement = (
+	tree: SyntaxTree
+	branch: WhenBranch
+	after: Integer
+	end: Integer
+): Element => when branch.pattern is {
+	WhenBranchPattern.Expression as tested => {
+		let { start } = tree.span(tested)
+		Element { start, end, continuesLine = continuesLine(tree, tested) }
+	}
+	WhenBranchPattern.Else => {
+		let before = tree.span(branch.binding ?? branch.value).start
+		let start = lastWord(tree.source, "else", after, before)
+		Element { start, end, continuesLine = false }
+	}
+}
+
+function branchDocument = (
+	tree: SyntaxTree
+	printer: Printer
+	branch: WhenBranch
+): DocumentId mutates printer => {
+	let { pattern, binding, value } = branch
+	mutable parts: Pieces = [
+		when pattern is {
+			WhenBranchPattern.Expression as tested => node(tree, printer, tested)
+			WhenBranchPattern.Else => "else"
+		}
+	]
+	if binding is not none {
+		parts.push(" as ")
+		parts.push(node(tree, printer, binding))
+	}
+	parts.push(arrowBody(tree, printer, value, " =>"))
+	printer.layout.concat(parts)
+}

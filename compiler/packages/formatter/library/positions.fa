@@ -1,0 +1,154 @@
+use { Element } = root.printing.sequences
+use { Node, NodeId } = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+
+-- What the source holds around the nodes.
+export namespace = {
+	function hasNewLine = (source: Bytes, from: Integer, to: Integer): Boolean =>
+		newLines(source, from, to) > 0
+
+	function hasBlankLine = (source: Bytes, from: Integer, to: Integer): Boolean =>
+		newLines(source, from, to) > 1
+
+	-- The position of `byte` at or after `from`, skipping spaces, new lines, commas and comments;
+	-- `from` if something else comes first.
+	function find = (source: Bytes, from: Integer, byte: Integer): Integer => {
+		mutable position = from
+		while let next = source.get(position) {
+			if next == byte { return position }
+			when next is {
+				32 | 9 | 10 | 13 | 44 => position += 1
+				45 => {
+					if source.get(position + 1) != 45 { return from }
+					position = if source.get(position + 2) == 45 {
+						blockCommentEnd(source, position + 3)
+					} else {
+						lineEnd(source, position)
+					}
+				}
+				else => return from
+			}
+		}
+		from
+	}
+
+	-- The position after the first `word` between two positions, or `from` when it isn't there.
+	function afterWord = (source: Bytes, word: String, from: Integer, to: Integer): Integer => {
+		let bytes = word.toUtf8()
+		for position in from..=Math.max(to - bytes.length, from - 1) {
+			if isAt(source, bytes, position) { return position + bytes.length }
+		}
+		from
+	}
+
+	-- The start of the last `word` between two positions, or `from` when it isn't there.
+	function lastWord = (source: Bytes, word: String, from: Integer, to: Integer): Integer => {
+		let bytes = word.toUtf8()
+		mutable position = to - bytes.length
+		while position >= from {
+			if isAt(source, bytes, position) { return position }
+			position -= 1
+		}
+		from
+	}
+
+	-- True if a new line precedes a position, with only spaces and tabs between them.
+	function followsNewLine = (source: Bytes, position: Integer): Boolean => {
+		mutable index = position - 1
+		while source.get(index) == 32 or source.get(index) == 9 {
+			if index == 0 { return false }
+			index -= 1
+		}
+		index >= 0 and source.get(index) == 10
+	}
+
+	-- True if the node starts with a token that continues the previous line, like `.red`.
+	function continuesLine = (tree: SyntaxTree, id: NodeId): Boolean =>
+		tree.node(leftmost(tree, id)) is Node.ImplicitMember | Node.InRelation
+
+	-- The leftmost node of an expression, which holds its first token.
+	function leftmost = (tree: SyntaxTree, id: NodeId): NodeId => {
+		mutable current = id
+		while let first = firstOperand(tree, current) { current = first }
+		current
+	}
+
+	function isNumberLiteral = (tree: SyntaxTree, id: NodeId): Boolean =>
+		tree.node(id) is Node.Integer | Node.Number | Node.BigInteger
+
+	function elementOf = (tree: SyntaxTree, id: NodeId): Element => {
+		let { start, end } = tree.span(id)
+		{ start, end, continuesLine = continuesLine(tree, id) }
+	}
+
+	-- The elements of the statements of a block, which always start their lines.
+	function statementElements = (tree: SyntaxTree, statements: Array<NodeId>): Array<Element> =>
+		statements.map((statement) => {
+			let { start, end } = tree.span(statement)
+			Element { start, end, continuesLine = false }
+		})
+}
+
+-- How many new lines are between two positions, 2 at most.
+function newLines = (source: Bytes, from: Integer, to: Integer): Integer => {
+	mutable count = 0
+	mutable position = from
+	while position < to and count < 2 {
+		if source.get(position) == 10 { count += 1 }
+		position += 1
+	}
+	count
+}
+
+function isAt = (source: Bytes, word: Bytes, position: Integer): Boolean => {
+	for byte, index in word { if source.get(position + index) != byte { return false } }
+	true
+}
+
+function lineEnd = (source: Bytes, from: Integer): Integer => {
+	mutable position = from
+	while position < source.length and source.get(position) != 10 { position += 1 }
+	position
+}
+
+-- The position after the `---` that closes a comment.
+function blockCommentEnd = (source: Bytes, from: Integer): Integer => {
+	let dashes = "---".toUtf8()
+	mutable position = from
+	while position < source.length and not isAt(source, dashes, position) { position += 1 }
+	position + 3
+}
+
+function firstOperand = (tree: SyntaxTree, id: NodeId): NodeId? => {
+	use node = tree.node(id)
+	when node is {
+		Node.Access | Node.OptionalAccess | Node.Add | Node.Subtract | Node.Multiply as {
+			operands
+		} => operands.get(0)
+		Node.Divide | Node.IntegerDivide | Node.Remainder | Node.Fallback | Node.Power as {
+			operands
+		} => operands.get(0)
+		Node.Equal | Node.NotEqual | Node.And | Node.Or | Node.Union | Node.Compose as {
+			operands
+		} => operands.get(0)
+		Node.Comparison as { operands } => operands.get(0)
+		Node.Tuple as { items } => items.get(0)
+		Node.FunctionCall as { callee } => callee
+		Node.PartialApplication as { callee } => callee
+		Node.GenericApplication as { target } => target
+		Node.Index as { target } => target
+		Node.MemberIndex as { target } => target
+		Node.CompoundAssignment as { target } => target
+		Node.Is | Node.IsIn as { left } => left
+		Node.In | Node.Relation as { left } => left
+		Node.Range as { start } => start
+		Node.Percentage | Node.Optional as { value } => value
+		Node.Refinement as { base } => base
+		Node.Catch as { expression } => expression
+		Node.Assignment as { name } => name
+		Node.Throws as { signature } => signature
+		Node.Requires as { signature } => signature
+		Node.Effect as { signature } => signature
+		else => none
+	}
+}

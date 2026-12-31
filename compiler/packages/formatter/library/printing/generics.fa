@@ -1,0 +1,109 @@
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+use { trailingDocument } = root.comments
+use { breakParent, DocumentId, empty, hardLine, Pieces, softLine } = root.layout
+use { elementOf, find, hasNewLine } = root.positions
+use { commaList, Printer } = root.printer
+use { node } = root.printing.nodes
+use { bracketed, emptySequence, sequence, Separator } = root.printing.sequences
+use { genericList } = generics
+
+export namespace = {
+	-- A generic list, `<` items `>`, from the `<` at `open` to the `>` at `close`, with no space
+	-- inside. Like the arguments of a type in parentheses, it stays on one line (an item can break
+	-- inside, like an object). With comments, the first item stays on the line of the `<` (a `<`
+	-- followed by a space or a new line is a comparison; a comment there is written right after
+	-- it), and the next items go on their own lines, each after the comma of the item before it (a
+	-- line break doesn't separate the items of a generic list), then the `>`.
+	function genericList = (
+		tree: SyntaxTree
+		printer: Printer
+		open: Integer
+		close: Integer
+		items: Array<NodeId>
+	): DocumentId mutates printer => {
+		if items.length > 0 and not printer.comments.anyBefore(close) {
+			let list = commaList(tree, printer, items)
+			return printer.layout.concat(["<", list, ">"])
+		}
+		mutable opening: Pieces = []
+		mutable previousEnd = open + 1
+		let first = items.get(0)
+		let firstStart = if first is none { close } else { tree.span(first).start }
+		while let comment = printer.comments.peekBefore(Math.min(firstStart, close)) {
+			if hasNewLine(tree.source, previousEnd, comment.start) { break }
+			printer.comments.take()
+			if opening.length > 0 { opening.push(" ") }
+			opening.push(trailingDocument(tree.source, printer.layout, comment))
+			opening.push(breakParent)
+			previousEnd = comment.end
+		}
+		let hasOpeningComment = opening.length > 0
+		if hasOpeningComment { opening.push(printer.layout.indent(hardLine)) }
+
+		let printed = sequence(
+			tree
+			printer
+			previousEnd
+			close
+			items.map((item) => elementOf(tree, item))
+			Separator.commasOnEveryLine
+			(printer, position) => node(tree, printer, at(items, position))
+		)
+		if not printed.hasBody {
+			let end = emptySequence(printer, "", printed, ">")
+			return printer.layout.concat(["<", printer.layout.concat(opening), end])
+		}
+		use layout = printer.layout
+		let body = layout.indent(printed.body)
+		layout.group(
+			layout.concat(["<", layout.concat(opening), printed.opening, body, softLine, ">"])
+			printed.breaks or hasOpeningComment
+		)
+	}
+
+	-- The arguments of a generic application, ex: `<String, Integer>` in `Map<String, Integer>`.
+	function genericApplication = (
+		tree: SyntaxTree
+		printer: Printer
+		target: NodeId
+		arguments: Array<NodeId>
+	): DocumentId mutates printer => {
+		let applied = node(tree, printer, target)
+		let open = find(tree.source, tree.span(target).end, 60)
+		let last = arguments.get(-1)
+		let close = find(tree.source, if last is none { open + 1 } else { tree.span(last).end }, 62)
+		let list = genericList(tree, printer, open, close, arguments)
+		printer.layout.concat([applied, list])
+	}
+
+	-- The generic parameters of a declaration, ex: `<Item>`, or `(Item)` in the parenthesized
+	-- spelling of the transition, written after a position.
+	function genericParameters = (
+		tree: SyntaxTree
+		printer: Printer
+		after: Integer
+		parameters: Array<NodeId>
+		angleBrackets: Boolean
+	): DocumentId mutates printer => {
+		let last = parameters.get(-1) ?? return empty
+		let { end } = tree.span(last)
+		let open = find(tree.source, after, if angleBrackets { 60 } else { 40 })
+		let close = find(tree.source, end, if angleBrackets { 62 } else { 41 })
+		let saved = printer.inType
+		printer.inType = true
+		let document = if angleBrackets {
+			genericList(tree, printer, open, close, parameters)
+		} else {
+			bracketed(
+				tree
+				printer
+				{ opening = "(", closing = ")", open = open + 1, close }
+				parameters
+			)
+		}
+		printer.inType = saved
+		document
+	}
+}

@@ -1,0 +1,251 @@
+use { NodeId } = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+use { commentDocument, isLineComment, trailingDocument } = root.comments
+use {
+	breakParent
+	DocumentId
+	empty
+	hardLine
+	line
+	Pieces
+	softLine
+} = root.layout
+use { elementOf, hasBlankLine, hasNewLine } = root.positions
+use { printDocument } = root
+use { Printer } = root.printer
+use { node } = root.printing.nodes
+use {
+	bracketed
+	bracketedElements
+	Brackets
+	Element
+	emptySequence
+	sequence
+	Separator
+	Sequence
+} = sequences
+
+export namespace = {
+	-- What separates the elements of a sequence.
+	type Separator = Enum {
+		-- New lines, ex: the statements of a block.
+		newLines
+
+		-- Spaces or new lines between contract clauses.
+		clauses
+
+		-- Commas on one line, new lines otherwise, ex: the items of a list.
+		commas
+
+		-- Commas, on one line or before each new line, ex: the items of a generic list, which a
+		-- line break doesn't separate.
+		commasOnEveryLine
+	}
+
+	-- A part of the source printed as a sequence: a statement, an item, a `when` branch...
+	type Element = {
+		start: Integer
+		end: Integer
+
+		-- The element starts with a token that continues the previous line, like `.red`: the element
+		-- before it ends with a comma.
+		continuesLine: Boolean
+	}
+
+	-- The elements of a sequence, with their comments.
+	type Sequence = {
+		-- The comments after the opening bracket, on its line.
+		opening: DocumentId
+
+		-- The elements and their separators, to print after a new line.
+		body: DocumentId
+
+		hasBody: Boolean
+
+		-- A comment or a blank line forces the elements onto separate lines.
+		breaks: Boolean
+	}
+
+	-- The brackets of a sequence, ex: `[a, b]` or `(a, b)`.
+	type Brackets = {
+		opening: String
+		closing: String
+
+		-- Where what they hold starts and ends in the source.
+		open: Integer
+		close: Integer
+
+		-- Puts spaces inside the brackets (`{ a }`).
+		isSpaced: Boolean = false
+
+		-- Keeps one item per line when the first one was written on a line of its own.
+		keepsLines: Boolean = false
+	}
+
+	-- Prints a sequence of elements written between `open` (after the opening bracket, `none` for a
+	-- module) and `close` (the closing bracket), with the comments between them.
+	function sequence = (
+		tree: SyntaxTree
+		printer: Printer
+		open: Integer?
+		close: Integer
+		elements: Array<Element>
+		separator: Separator
+		print: (printer: Printer, position: Integer) => DocumentId mutates printer
+	): Sequence mutates printer => {
+		use source = tree.source
+		mutable opening: Pieces = []
+		mutable body: Pieces = []
+		mutable breaks = false
+		mutable previousEnd = open ?? 0
+		-- the statements of a module are printed as soon as the next one starts (on a new line)
+		let isModule = open is none
+		mutable isPrinted = false
+
+		-- the comments on the line of the opening bracket
+		if not isModule {
+			let firstStart = Math.min(elements.get(0)?.start ?? close, close)
+			while let comment = printer.comments.peekBefore(firstStart) {
+				if hasNewLine(source, previousEnd, comment.start) { break }
+				printer.comments.take()
+				opening.push(" ")
+				opening.push(trailingDocument(source, printer.layout, comment))
+				opening.push(breakParent)
+				breaks = true
+				previousEnd = comment.end
+			}
+		}
+
+		for element, position in elements {
+			if isModule and body.length > 0 {
+				printBody(printer, body)
+				isPrinted = true
+			}
+			-- the comments on their own lines before the element
+			while let comment = printer.comments.peekBefore(Math.min(element.start, close)) {
+				printer.comments.take()
+				if isPrinted or body.length > 0 {
+					body.push(hardLine)
+					if hasBlankLine(source, previousEnd, comment.start) { body.push(hardLine) }
+				}
+				body.push(commentDocument(source, printer.layout, comment))
+				breaks = true
+				previousEnd = comment.end
+			}
+
+			if isPrinted or body.length > 0 {
+				body.push(if separator == Separator.newLines { hardLine } else { line })
+				if hasBlankLine(source, previousEnd, element.start) {
+					body.push(hardLine)
+					breaks = true
+				}
+			}
+			body.push(print(printer, position))
+
+			let next = elements.get(position + 1)
+			if next is not none {
+				let comma = if next.continuesLine { "," } else { "" }
+				when separator is {
+					Separator.commas => body.push(printer.layout.ifBreak(comma, ","))
+					Separator.commasOnEveryLine => body.push(",")
+					Separator.newLines | Separator.clauses => body.push(comma)
+				}
+			}
+
+			-- the comments left inside the element, and the ones after it on its line
+			let nextStart = Math.min(next?.start ?? close, close)
+			mutable end = element.end
+			mutable followsLineComment = false
+			while let comment = printer.comments.peekBefore(nextStart) {
+				if comment.start >= element.end and hasNewLine(source, end, comment.start) {
+					break
+				}
+				printer.comments.take()
+				body.push(if followsLineComment { hardLine } else { " " })
+				body.push(trailingDocument(source, printer.layout, comment))
+				followsLineComment = isLineComment(source, comment)
+				if followsLineComment {
+					body.push(breakParent)
+					breaks = true
+				}
+				end = Math.max(end, comment.end)
+			}
+			previousEnd = end
+		}
+
+		-- the comments after the last element
+		while let comment = printer.comments.peekBefore(close) {
+			printer.comments.take()
+			if isPrinted or body.length > 0 {
+				body.push(hardLine)
+				if hasBlankLine(source, previousEnd, comment.start) { body.push(hardLine) }
+			}
+			body.push(commentDocument(source, printer.layout, comment))
+			breaks = true
+			previousEnd = comment.end
+		}
+
+		{
+			opening = printer.layout.concat(opening)
+			body = printer.layout.concat(body)
+			hasBody = isPrinted or body.length > 0
+			breaks
+		}
+	}
+
+	-- A sequence of items between brackets: on one line if it fits, otherwise one item per line.
+	function bracketed = (
+		tree: SyntaxTree
+		printer: Printer
+		brackets: Brackets
+		items: Array<NodeId>
+	): DocumentId mutates printer => {
+		let elements = items.map((item) => elementOf(tree, item))
+		bracketedElements(tree, printer, brackets, elements, (printer, position) => {
+			node(tree, printer, deps.foundation.at(items, position))
+		})
+	}
+
+	function bracketedElements = (
+		tree: SyntaxTree
+		printer: Printer
+		brackets: Brackets
+		elements: Array<Element>
+		print: (printer: Printer, position: Integer) => DocumentId mutates printer
+	): DocumentId mutates printer => {
+		let { opening, closing, open, close, isSpaced, keepsLines } = brackets
+		let firstStart = elements.get(0)?.start ?? close
+		let isWritten = keepsLines and hasNewLine(tree.source, open, firstStart)
+		let printed = sequence(tree, printer, open, close, elements, Separator.commas, print)
+		if not printed.hasBody { return emptySequence(printer, opening, printed, closing) }
+		use layout = printer.layout
+		-- an item written over several lines (a group inside it, ex: a hugged record) puts every
+		-- item on its own line
+		let breaks = printed.breaks or isWritten or layout.holdsBrokenGroup(printed.body)
+		let edge = if isSpaced { line } else { softLine }
+		let body = layout.indent(layout.concat([edge, printed.body]))
+		layout.group(layout.concat([opening, printed.opening, body, edge, closing]), breaks)
+	}
+
+	-- Brackets with only comments between them: `{ -- comment` and `}` on the next line.
+	function emptySequence = (
+		printer: Printer
+		opening: String
+		printed: Sequence
+		closing: String
+	): DocumentId mutates printer.layout => {
+		let end = if printed.breaks { hardLine } else { empty }
+		printer.layout.concat([opening, printed.opening, end, closing])
+	}
+}
+
+-- Prints what the module holds so far, and forgets its documents.
+function printBody = (
+	printer: Printer
+	body: Pieces
+) mutates printer.layout, printer.lines, body => {
+	let document = printer.layout.concat(body)
+	printDocument(printer.layout, document, printer.options.width, printer.lines)
+	printer.layout.clear()
+	body.clear()
+}

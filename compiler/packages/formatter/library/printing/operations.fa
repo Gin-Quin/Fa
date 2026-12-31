@@ -1,0 +1,58 @@
+use { NodeId } = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+use { DocumentId, empty, line, Pieces } = root.layout
+use { hasNewLine } = root.positions
+use { commentsBeforeBreak, Printer } = root.printer
+use { node } = root.printing.nodes
+use { operationWith } = operations
+
+export namespace = {
+	-- A chain of the same operator: `a + b + c`, on one line if it fits, otherwise with an operand
+	-- per line, after the operator.
+	function operation = (
+		tree: SyntaxTree
+		printer: Printer
+		operands: Array<NodeId>
+		operator: String
+	): DocumentId mutates printer => operationWith(tree, printer, operands, (_position) => operator)
+
+	-- A chain whose operators are given by their positions.
+	function operationWith = (
+		tree: SyntaxTree
+		printer: Printer
+		operands: Array<NodeId>
+		operatorAt: (position: Integer) => String
+	): DocumentId mutates printer => {
+		mutable previous = operands.get(0) ?? return empty
+		let first = node(tree, printer, previous)
+		mutable tail: Pieces = []
+		mutable isWritten = false
+		mutable breaks = false
+		for operand, index in operands {
+			if index == 0 { continue }
+			let start = tree.span(operand).start
+			isWritten = isWritten or hasNewLine(tree.source, tree.span(previous).end, start)
+			breaks = breaks or printer.comments.anyBefore(start)
+			commentsBeforeBreak(tree, printer, tail, start)
+			tail.push(line)
+			tail.push("{operatorAt(index - 1)} ")
+			let printed = node(tree, printer, operand)
+			use layout = printer.layout
+			let isBroken = layout.holdsBrokenGroup(printed)
+			-- Measure the tail where the first operand ends. A break inside the last operand can
+			-- shorten the measurement, so keep a written operator break.
+			if index + 1 == operands.length and (isBroken or layout.holdsBrokenGroup(first)) {
+				let prefix = layout.concat(tail)
+				let rest = layout.continuation(prefix, printed, breaks or isWritten)
+				return layout.concat([first, rest])
+			}
+			-- A break in the middle hides the remaining operators from the fit test.
+			breaks = breaks or isBroken
+			tail.push(printed)
+			previous = operand
+		}
+		use layout = printer.layout
+		let rest = layout.indentIfBreak(layout.concat(tail))
+		layout.group(layout.concat([first, rest]), breaks)
+	}
+}

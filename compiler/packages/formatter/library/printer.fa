@@ -1,0 +1,77 @@
+use { NodeId } = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+use { Options } = root
+use { Comments, trailingDocument } = root.comments
+use { Printer } = printer
+use { breakParent, DocumentId, hardLine, Layout, Pieces } = root.layout
+use { Lines } = root.lines
+
+export namespace = {
+	-- Converts a syntax tree into documents, with the comments of the source.
+	type Printer = {
+		options: Options
+		comments: Comments
+		layout: Layout = {}
+
+		-- True while printing a type, where `{ id = id }` is not an object literal.
+		inType: Boolean = false
+
+		-- The text of the module, printed statement after statement (see `sequence`).
+		lines: Lines = {}
+	}
+
+	-- Prints the comments before `position` after what was printed: the first one on the same line,
+	-- the next ones on their own lines. Used where a comment was written inside an expression, at a
+	-- place that can't hold one: it moves to the end of the expression.
+	function trailingComments = (
+		tree: SyntaxTree
+		printer: Printer
+		parts: Pieces
+		position: Integer
+	) mutates printer.comments, printer.layout, parts => {
+		mutable followsLineComment = false
+		while let comment = printer.comments.peekBefore(position) {
+			printer.comments.take()
+			parts.push(if followsLineComment { hardLine } else { " " })
+			parts.push(trailingDocument(tree.source, printer.layout, comment))
+			followsLineComment = root.comments.isLineComment(tree.source, comment)
+			if followsLineComment { parts.push(breakParent) }
+		}
+	}
+
+	-- Prints the comments before `position` (written between two operands of an operation, between
+	-- two links of a chain...) at the end of the line, followed by a new line: the caller must print
+	-- a line break that is allowed there.
+	function commentsBeforeBreak = (
+		tree: SyntaxTree
+		printer: Printer
+		parts: Pieces
+		position: Integer
+	) mutates printer.comments, printer.layout, parts => {
+		if not printer.comments.anyBefore(position) { return }
+		trailingComments(tree, printer, parts, position)
+		parts.push(breakParent)
+	}
+
+	-- A list of nodes separated by `, ` on one line, ex: the paths of `mutates a, b`.
+	function commaList = (
+		tree: SyntaxTree
+		printer: Printer
+		items: Array<NodeId>
+	): DocumentId mutates printer => separated(tree, printer, items, ", ")
+
+	-- The nodes on one line, with a text between them: `a - b`.
+	function separated = (
+		tree: SyntaxTree
+		printer: Printer
+		items: Array<NodeId>
+		separator: String
+	): DocumentId mutates printer => {
+		mutable parts: Pieces = []
+		for item, position in items {
+			if position > 0 { parts.push(separator) }
+			parts.push(root.printing.nodes.node(tree, printer, item))
+		}
+		printer.layout.concat(parts)
+	}
+}

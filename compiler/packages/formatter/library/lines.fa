@@ -1,0 +1,158 @@
+use { at, part } = deps.foundation
+use { tabWidth, widthOf } = root.layout
+
+export namespace = {
+	-- A line of the text. `comment` is what ends it, empty for a line that ends with something else.
+	type Line = { code: String, comment: String }
+
+	-- A text printed document after document, to print a file statement after statement: the
+	-- documents of a large file are never all in memory. Printing documents one after the other is
+	-- the same as printing their concatenation if each one after the first starts with a hard line
+	-- (what follows a hard line doesn't change how the line before it is printed).
+	type Lines = {
+		done: Array<Line> = []
+
+		-- The line being printed: its code, the comments at its end and what follows them.
+		code: String = ""
+		comment: String = ""
+		rest: String = ""
+
+		-- The column of the end of the text.
+		column: Integer = 0
+
+		-- Adds a text without a new line.
+		function write = (self, text: String, width: Integer) mutates self => {
+			if self.comment == "" { self.code += text } else { self.rest += text }
+			self.column += width
+		}
+
+		-- Adds a text of several lines as it is.
+		function writeLines = (self, text: String) mutates self => {
+			for line, index in text.split("\n") {
+				if index > 0 {
+					self.close()
+					self.column = 0
+				}
+				self.write(line, widthOf(line))
+			}
+		}
+
+		-- Adds a comment at the end of the line, on one line.
+		function writeComment = (self, text: String) mutates self => {
+			if self.comment != "" and self.rest.length == 1 {
+				-- the comments that follow one another at the end of the line
+				self.comment += self.rest
+				self.comment += text
+			} else {
+				self.code += self.comment
+				self.code += self.rest
+				self.comment = text
+			}
+			self.rest = ""
+			self.column += widthOf(text)
+		}
+
+		-- Ends the line, without spaces nor tabs at its end, and starts one with an indentation.
+		function breakLine = (self, indentation: Integer) mutates self => {
+			self.trim()
+			self.close()
+			self.code = "\t".repeat(Math.max(indentation, 0))
+			self.column = indentation * tabWidth
+		}
+
+		function trim = (self) mutates self => {
+			if self.comment == "" {
+				self.code = withoutBlanks(self.code)
+			} else {
+				self.rest = withoutBlanks(self.rest)
+			}
+		}
+
+		function close = (self) mutates self => {
+			let rest = self.rest
+			if self.comment != "" and rest == "" and self.code.trim() != "" {
+				self.done.push({ code = self.code, comment = self.comment })
+			} else {
+				self.done.push({ code = self.code + self.comment + rest, comment = "" })
+			}
+			self.code = ""
+			self.comment = ""
+			self.rest = ""
+		}
+
+		-- The text, without spaces at its end, with the comments at the end of consecutive lines
+		-- aligned in a column (like `gofmt`): over a run of consecutive lines of the same
+		-- indentation that all end with a comment written after code, every comment starts one space
+		-- after the longest code of the run. A blank line, a line without such a comment (a comment
+		-- on its own line too) or a change of indentation ends the run, so the alignment never
+		-- depends on the width of a tab. The comments don't count in the width, so the layout
+		-- doesn't change, and formatting again gives the same text.
+		function finish = (self): String mutates self => {
+			self.trim()
+			self.close()
+			mutable text = ""
+			mutable index = 0
+			while index < self.done.length {
+				let end = self.runEnd(index)
+				let column = self.columnOf(index, end)
+				for position in index..end {
+					use line = at(self.done, position)
+					if position > 0 { text += "\n" }
+					if line.comment == "" {
+						text += line.code
+					} else {
+						let code = line.code.trimEnd()
+						text += code
+						text += " ".repeat(Math.max(column - widthOf(code), 0))
+						text += line.comment
+					}
+				}
+				index = end
+			}
+			text
+		}
+
+		-- The end of the run of lines ending with a comment that starts at a line, which can be this
+		-- line alone.
+		function runEnd = (self, start: Integer): Integer => {
+			use first = at(self.done, start)
+			mutable end = start + 1
+			if first.comment == "" { return end }
+			let indentation = indentationOf(first.code)
+			while end < self.done.length {
+				use line = at(self.done, end)
+				if line.comment == "" or indentationOf(line.code) != indentation { break }
+				end += 1
+			}
+			end
+		}
+
+		-- The column of the comments of a run.
+		function columnOf = (self, start: Integer, end: Integer): Integer => {
+			mutable widest = 0
+			for index in start..end {
+				use line = at(self.done, index)
+				if line.comment != "" { widest = Math.max(widest, widthOf(line.code.trimEnd())) }
+			}
+			widest + 1
+		}
+	}
+}
+
+-- A text without the spaces and tabs at its end.
+function withoutBlanks = (text: String): String => {
+	mutable end = text.length
+	while end > 0 {
+		let last = text.get(end - 1)
+		if last != " " and last != "\t" { break }
+		end -= 1
+	}
+	if end == text.length { text } else { part(text, 0, end) }
+}
+
+-- The indentation at the start of a line.
+function indentationOf = (line: String): String => {
+	mutable end = 0
+	while line.get(end) == " " or line.get(end) == "\t" { end += 1 }
+	part(line, 0, end)
+}

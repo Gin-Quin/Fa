@@ -1,0 +1,189 @@
+use { at } = deps.foundation
+use { FunctionSignature, Node, NodeId } = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+use { DocumentId, hardLine, line, Pieces } = root.layout
+use { find, followsNewLine, hasNewLine, statementElements } = root.positions
+use { commaList, commentsBeforeBreak, Printer } = root.printer
+use { genericList } = root.printing.generics
+use { node, typeNode, valueNode } = root.printing.nodes
+use { bracketed, sequence, Separator } = root.printing.sequences
+use { arrowBody } = functions
+
+export namespace = {
+	-- A lambda, or a function type: `(a: Integer): Integer => a + 1`.
+	function arrowFunction = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+		signature: FunctionSignature
+		body: NodeId
+	): DocumentId mutates printer => {
+		use source = tree.source
+		mutable parts: Pieces = [if signature.isAsync { "async " } else { "" }]
+		mutable position = tree.span(id).start + if signature.isAsync { 5 } else { 0 }
+		-- a generic function: `<Item>(items: Array<Item>) => …`
+		let lastGeneric = signature.generics.get(-1)
+		if lastGeneric is not none {
+			let open = find(source, position, 60)
+			let close = find(source, tree.span(lastGeneric).end, 62)
+			let saved = printer.inType
+			printer.inType = true
+			parts.push(genericList(tree, printer, open, close, signature.generics))
+			printer.inType = saved
+			position = close + 1
+		}
+		let open = find(source, position, 40)
+		let lastParameter = signature.parameters.get(-1)
+		let parametersEnd = if lastParameter is none { open + 1 } else {
+			tree.span(lastParameter).end
+		}
+		let close = find(source, parametersEnd, 41)
+		parts.push(
+			bracketed(
+				tree
+				printer
+				{ opening = "(", closing = ")", open = open + 1, close }
+				signature.parameters
+			)
+		)
+		-- the return type and the clauses written on one line stay on one line when there are
+		-- parameters to break instead: `(\n\trequest: Context\n): { ...Context, ...Logged } => {`
+		let clausesEnd = endOfClauses(tree, signature)
+		let isFlat = clausesEnd is not none
+			and signature.parameters.length > 0
+			and not hasNewLine(source, close, clausesEnd)
+			and not printer.comments.anyIn(close, clausesEnd)
+		let clauses = clausesOf(tree, printer, signature)
+		parts.push(if isFlat { printer.layout.flat(clauses) } else { clauses })
+
+		let lastClause = signature.clauses.get(-1)
+		if lastClause is none {
+			parts.push(arrowBody(tree, printer, body, " =>"))
+		} else if signature.isType {
+			parts.push(arrowBody(tree, printer, body, " =>"))
+			let { end } = tree.span(body)
+			let contractEnd = tree.span(lastClause).end
+			parts.push(contract(tree, printer, signature.clauses, end, contractEnd, false))
+		} else {
+			let arrow = find(source, tree.span(lastClause).end, 61)
+			let start = clausesEnd ?? close + 1
+			parts.push(contract(tree, printer, signature.clauses, start, arrow, true))
+			parts.push(hardLine)
+			parts.push(arrowBody(tree, printer, body, "=>"))
+		}
+		printer.layout.concat(parts)
+	}
+
+	-- ` => body`, after a signature, a `catch` or a `when` pattern. A body that doesn't start with a
+	-- bracket goes to the next line if it doesn't fit.
+	function arrowBody = (
+		tree: SyntaxTree
+		printer: Printer
+		body: NodeId
+		arrow: String
+	): DocumentId mutates printer => {
+		if printer.inType {
+			-- a function type: `(a: Integer) => Integer`
+			let result = node(tree, printer, body)
+			return printer.layout.concat([arrow, " ", result])
+		}
+		let { start } = tree.span(body)
+		-- a comment after `=>`
+		mutable comments: Pieces = []
+		commentsBeforeBreak(tree, printer, comments, start)
+		let document = valueNode(tree, printer, body)
+		use layout = printer.layout
+		if comments.length > 0 {
+			comments.push(hardLine)
+			comments.push(document)
+			return layout.concat([arrow, layout.indent(layout.concat(comments))])
+		}
+		if opensBlock(tree, body) { return layout.concat([arrow, " ", document]) }
+		-- Once the body wraps inside a group, measuring it again stops at that break. Keep a break
+		-- after the arrow in that case, even if the first line now fits.
+		let keepsBreak = followsNewLine(tree.source, start) and layout.holdsBrokenGroup(document)
+		-- Preserve the body's own break for enclosing calls even when the separator fits. Only the
+		-- continuation decides whether to split at =>.
+		let isBroken = layout.isBroken(document)
+		let continued = layout.concat([arrow, layout.continuation(line, document, keepsBreak)])
+		if isBroken and not keepsBreak { layout.group(continued, true) } else { continued }
+	}
+}
+
+-- Whether a body stays after `=>`. An object or a list breaks at its brackets, like when it is
+-- written over several lines: moving it to the next line would not be idempotent.
+function opensBlock = (tree: SyntaxTree, body: NodeId): Boolean =>
+	tree.node(body)
+		is Node.Block | Node.When | Node.Do | Node.Loop | Node.Watch | Node.Members | Node.List | Node.MemberIndex
+
+-- The end of the return type and of the clauses of a signature, or `none` when it has none.
+function endOfClauses = (tree: SyntaxTree, signature: FunctionSignature): Integer? => {
+	mutable end: Integer? = none
+	for clause in [
+		signature.returnTypeExpression
+		signature.errors
+		signature.requirements.get(-1)
+		signature.mutations.get(-1)
+		signature.invalidations.get(-1)
+	] {
+		if clause is not none { end = Math.max(end ?? 0, tree.span(clause).end) }
+	}
+	end
+}
+
+-- The return type and the clauses that follow it.
+function clausesOf = (
+	tree: SyntaxTree
+	printer: Printer
+	signature: FunctionSignature
+): DocumentId mutates printer => {
+	mutable clauses: Pieces = []
+	if signature.returnTypeExpression is not none {
+		clauses.push(": ")
+		clauses.push(typeNode(tree, printer, signature.returnTypeExpression))
+	}
+	if signature.errors is not none {
+		clauses.push(" throws ")
+		clauses.push(typeNode(tree, printer, signature.errors))
+	}
+	addClause(tree, printer, clauses, " requires ", signature.requirements)
+	addClause(tree, printer, clauses, " mutates ", signature.mutations)
+	addClause(tree, printer, clauses, " invalidates ", signature.invalidations)
+	printer.layout.concat(clauses)
+}
+
+function addClause = (
+	tree: SyntaxTree
+	printer: Printer
+	clauses: Pieces
+	keyword: String
+	items: Array<NodeId>
+) mutates printer, clauses => {
+	if items.length == 0 { return }
+	clauses.push(keyword)
+	clauses.push(commaList(tree, printer, items))
+}
+
+-- The clauses `where` and `ensures`, written between two positions.
+function contract = (
+	tree: SyntaxTree
+	printer: Printer
+	clauses: Array<NodeId>
+	start: Integer
+	end: Integer
+	breaks: Boolean
+): DocumentId mutates printer => {
+	let printed = sequence(
+		tree
+		printer
+		start
+		end
+		statementElements(tree, clauses)
+		Separator.clauses
+		(printer, position) => node(tree, printer, at(clauses, position))
+	)
+	use layout = printer.layout
+	let body = layout.indent(layout.concat([line, printed.body]))
+	let isBroken = breaks or printed.breaks or hasNewLine(tree.source, start, end)
+	layout.group(layout.concat([printed.opening, body]), isBroken)
+}

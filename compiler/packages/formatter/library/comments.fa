@@ -1,0 +1,143 @@
+use { part } = deps.foundation
+use { SourceSpan, textBetween } = deps.parser.source
+use { SyntaxTree } = deps.parser.syntaxTree
+use { Node } = deps.parser.nodes
+use { DocumentId, hardLine, Layout, Pieces } = root.layout
+use { Comments, isLineComment } = comments
+
+---
+The comments of a source, handed out in source order to the printer, which places each of them at the
+first place after it where a comment (and the new line after a `--` comment) can be written: no
+comment is ever dropped.
+---
+export namespace = {
+	type Comments = {
+		spans: Array<SourceSpan>
+		next: Integer = 0
+
+		-- The next comment, if it starts before a position.
+		function peekBefore = (self, position: Integer): SourceSpan? => {
+			let span = self.spans.get(self.next) ?? return none
+			if span.start < position { copy span } else { none }
+		}
+
+		-- True if a comment starts before a position.
+		function anyBefore = (self, position: Integer): Boolean =>
+			self.peekBefore(position) is not none
+
+		-- True if a comment not printed yet starts between two positions.
+		function anyIn = (self, from: Integer, to: Integer): Boolean => {
+			mutable index = self.next
+			while let span = self.spans.get(index) {
+				if span.start >= from { return span.start < to }
+				index += 1
+			}
+			false
+		}
+
+		-- Takes the next comment.
+		function take = (self) mutates self.next => { self.next += 1 }
+
+		-- The number of comments not printed yet.
+		function remaining = (self): Integer => self.spans.length - self.next
+	}
+
+	-- The comments of a tree. Comments written one right after the other (`------`) are merged, since
+	-- they must stay together to be read the same way, and the ones inside a string (in an
+	-- interpolation) are left out, since the string is printed as written.
+	function commentsOf = (tree: SyntaxTree): Comments => {
+		let strings = stringsOf(tree)
+		mutable spans: Array<SourceSpan> = []
+		mutable index = 0
+		for comment in tree.comments {
+			while let string = strings.get(index) {
+				if string.end > comment.start { break }
+				index += 1
+			}
+			let string = strings.get(index)
+			if string is not none and string.start <= comment.start and comment.end <= string.end {
+				continue
+			}
+			use previous = spans.get(-1)
+			if previous is not none and previous.end == comment.start {
+				previous.end = comment.end
+			} else {
+				spans.push(copy comment)
+			}
+		}
+		{ spans }
+	}
+
+	-- True for a `--` comment, which runs to the end of its line (so a new line must follow it).
+	function isLineComment = (source: Bytes, span: SourceSpan): Boolean =>
+		not textBetween(source, span.start, span.end).startsWith("---")
+
+	-- The document of a comment. The lines of a block comment are re-indented: the indentation of the
+	-- line where the comment starts is replaced by the indentation of the code around it.
+	function commentDocument = (
+		source: Bytes
+		layout: Layout
+		span: SourceSpan
+	): DocumentId mutates layout => {
+		let text = textBetween(source, span.start, span.end)
+		if text.includes("\n") { blockDocument(source, layout, span, text) } else {
+			layout.text(text.trimEnd())
+		}
+	}
+
+	-- The document of a comment at the end of a line, which doesn't count in the width.
+	function trailingDocument = (
+		source: Bytes
+		layout: Layout
+		span: SourceSpan
+	): DocumentId mutates layout => {
+		let text = textBetween(source, span.start, span.end)
+		if text.includes("\n") { blockDocument(source, layout, span, text) } else {
+			layout.trailingComment(text.trimEnd())
+		}
+	}
+}
+
+-- The spans of the strings with interpolations, in the order of the source.
+function stringsOf = (tree: SyntaxTree): Array<SourceSpan> => {
+	mutable strings: Array<SourceSpan> = []
+	for node, index in tree.nodes {
+		if node is Node.StringTemplate {
+			strings.push(tree.span(deps.foundation.small(index)))
+		}
+	}
+	strings.sort((first, second) => first.start - second.start)
+}
+
+function blockDocument = (
+	source: Bytes
+	layout: Layout
+	span: SourceSpan
+	text: String
+): DocumentId mutates layout => {
+	let indentation = indentationBefore(source, span.start)
+	mutable parts: Pieces = []
+	for line, index in text.split("\n") {
+		if index > 0 { parts.push(hardLine) }
+		let own = if index == 0 { line } else { withoutIndentation(line, indentation) }
+		let trimmed = own.trimEnd()
+		if trimmed != "" { parts.push(trimmed) }
+	}
+	layout.concat(parts)
+}
+
+-- The indentation of the line that holds a position.
+function indentationBefore = (source: Bytes, position: Integer): String => {
+	mutable start = position
+	while start > 0 and source.get(start - 1) != 10 { start -= 1 }
+	mutable end = start
+	while end < position and (source.get(end) == 32 or source.get(end) == 9) { end += 1 }
+	textBetween(source, start, end)
+}
+
+-- A line without an indentation, or without as much of it as it starts with.
+function withoutIndentation = (line: String, indentation: String): String => {
+	mutable start = 0
+	while start < indentation.length and line.get(start) == indentation.get(start) { start += 1 }
+	part(line, start)
+}

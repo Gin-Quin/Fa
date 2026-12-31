@@ -1,0 +1,93 @@
+---
+The code formatter of Fa (`fa format`): parses a source and prints its syntax tree back in the
+canonical layout, with every comment of the source.
+
+- Indentation with tabs, lines of at most `Options.width` columns (a tab counts for
+  `layout.tabWidth`) when the code can be broken.
+- A list, a call, an object or a parameter list is printed on one line if it fits, otherwise with one
+  item per line, without commas. Objects, lists, blocks of a single statement and chains of calls
+  written over several lines stay over several lines.
+- At most one blank line between two statements; none at the start or end of a block.
+- The comments that end consecutive lines are aligned in a column.
+- Literals are kept as written (digits, escapes); strings are always between double quotes.
+- The canonical rewrites asked by the documentation (`Options.rewrites`), like `Percentage(x)` into
+  `(x)%`. See `design/decisions.md`.
+
+The formatter refuses code with syntax errors, and never drops a comment. Its memory is linear in the
+size of the code: a module is printed statement after statement, and the documents used in two layouts
+are shared, never copied.
+---
+
+use { Diagnostic, error } = deps.parser.diagnostics
+use { Node, NodeId } = deps.parser.nodes
+use { parse } = deps.parser.parser
+use { SyntaxTree } = deps.parser.syntaxTree
+use { Options, printDocument } = root
+use { commentsOf } = root.comments
+use { hardLine } = root.layout
+use { statementElements } = root.positions
+use { Printer } = root.printer
+use { node } = root.printing.nodes
+use { sequence, Separator } = root.printing.sequences
+use { Formatted } = formatter
+
+export namespace = {
+	-- `text` is `none` when the source can't be parsed, and `diagnostics` holds its errors.
+	type Formatted = {
+		text: String?
+		diagnostics: Array<Diagnostic> = []
+	}
+
+	function format = (source: Bytes, options: Options = {}): Formatted => {
+		let tree = read(source)
+		if tree.hasErrors() {
+			let errors = tree.diagnostics.filter((diagnostic: Diagnostic) => diagnostic.isError())
+			return { text = none, diagnostics = errors }
+		}
+		formatTree(tree, options)
+	}
+}
+
+-- Formats a parsed source, which must have no error.
+function formatTree = (tree: SyntaxTree, options: Options): Formatted => {
+	mutable printer = Printer { options = copy options, comments = commentsOf(tree) }
+	printer.layout.clear()
+	printModule(tree, printer)
+	if printer.comments.remaining() > 0 {
+		let message = "Internal error of the formatter: the formatter could not place every comment. Please report it."
+		return { text = none, diagnostics = [error(message, { start = 0, end = 0 })] }
+	}
+	{ text = printer.lines.finish() }
+}
+
+-- Prints the whole module, ending with a new line (empty for an empty module). The statements are
+-- printed one after the other: the document of the whole module is never in memory.
+function printModule = (tree: SyntaxTree, printer: Printer) mutates printer => {
+	use module = tree.node(tree.root)
+	assert module is Node.Module
+	let printed = sequence(
+		tree
+		printer
+		none
+		tree.source.length
+		statementElements(tree, module.statements)
+		Separator.newLines
+		(printer, position) => node(tree, printer, deps.foundation.at(module.statements, position))
+	)
+	let end = if printed.hasBody { hardLine } else { root.layout.empty }
+	let document = printer.layout.concat([printed.body, end])
+	printDocument(printer.layout, document, printer.options.width, printer.lines)
+}
+
+-- A line break is always `\n`, even in a string (values/strings.md).
+function read = (source: Bytes): SyntaxTree =>
+	if hasCarriageReturn(source) {
+		parse(String.fromUtf8Lossy(source).replaceAll("\r\n", "\n").toUtf8())
+	} else {
+		parse(source)
+	}
+
+function hasCarriageReturn = (source: Bytes): Boolean => {
+	for byte in source { if byte == 13 { return true } }
+	false
+}

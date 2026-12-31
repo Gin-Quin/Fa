@@ -1,0 +1,300 @@
+use { at } = deps.foundation
+use { Node, NodeId, PatternField } = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+use { DocumentId, line, Pieces, severalLines } = root.layout
+use { continuesLine, elementOf, find, hasBlankLine, hasNewLine } = root.positions
+use { Printer } = root.printer
+use { around, node, typeNode, valueNode } = root.printing.nodes
+use { bracketedElements, Element } = root.printing.sequences
+use { members } = objects
+
+type StructureMember = { member: NodeId, default: NodeId? }
+
+export namespace = {
+	-- The members of an object literal or of an object type: `{ a = 1, b: String }`.
+	function members = (
+		tree: SyntaxTree
+		printer: Printer
+		open: Integer
+		close: Integer
+		items: Array<NodeId>
+	): DocumentId mutates printer =>
+		bracketedElements(
+			tree
+			printer
+			{ opening = "{{", closing = "}}", open, close, isSpaced = true, keepsLines = true }
+			items.map((item) => elementOf(tree, item))
+			(printer, position) => member(tree, printer, at(items, position))
+		)
+
+	-- An object literal of a named type.
+	function memberIndex = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+		target: NodeId
+		items: Array<NodeId>
+	): DocumentId mutates printer => {
+		let name = node(tree, printer, target)
+		let open = find(tree.source, tree.span(target).end, 123)
+		let close = tree.span(id).end - 1
+		let list = listField(tree, printer, close, items)
+		let object = if list is none { members(tree, printer, open + 1, close, items) } else {
+			membersAroundList(tree, printer, open + 1, items, list)
+		}
+		printer.layout.concat([name, " ", object])
+	}
+
+	function objectPattern = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+		fields: Array<PatternField>
+		rest: NodeId?
+	): DocumentId mutates printer => {
+		mutable elements = fields.map((field) => fieldElement(tree, field))
+		if rest is not none { elements.push(elementOf(tree, rest)) }
+		bracketedElements(
+			tree
+			printer
+			around(tree, id, "{{", "}}", isSpaced = true, keepsLines = true)
+			elements
+			(printer, position) => {
+				if position < fields.length {
+					patternField(tree, printer, at(fields, position))
+				} else {
+					restPattern(tree, printer, rest ?? id)
+				}
+			}
+		)
+	}
+
+	function arrayPattern = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+		items: Array<NodeId>
+		rest: NodeId?
+	): DocumentId mutates printer => {
+		mutable elements = items.map((item) => elementOf(tree, item))
+		if rest is not none { elements.push(elementOf(tree, rest)) }
+		bracketedElements(
+			tree
+			printer
+			around(tree, id, "[", "]")
+			elements
+			(printer, position) => {
+				if position < items.length {
+					node(tree, printer, at(items, position))
+				} else {
+					restPattern(tree, printer, rest ?? id)
+				}
+			}
+		)
+	}
+
+	-- A destructured parameter, `{ x, y }: Point`. With the rewrites, a parameter destructured with
+	-- an inline anonymous type is written as an anonymous structure parameter:
+	-- `({ name }: { name: String })` is `({ name: String })` (functions/defining-functions.md).
+	function destructuredParameter = (
+		tree: SyntaxTree
+		printer: Printer
+		pattern: NodeId
+		typeExpression: NodeId
+	): DocumentId mutates printer => {
+		let structure = anonymousStructure(tree, printer, pattern, typeExpression)
+		if structure is none {
+			let destructured = node(tree, printer, pattern)
+			let declared = typeNode(tree, printer, typeExpression)
+			return printer.layout.concat([destructured, ": ", declared])
+		}
+		let open = tree.span(pattern).start + 1
+		let close = tree.span(typeExpression).end - 1
+		bracketedElements(
+			tree
+			printer
+			{ opening = "{{", closing = "}}", open, close, isSpaced = true }
+			structure.map((field: StructureMember) => elementOf(tree, field.member))
+			(printer, position) => {
+				let { member, default } = at(structure, position)
+				let declared = node(tree, printer, member)
+				if default is none { declared } else {
+					let value = valueNode(tree, printer, default)
+					printer.layout.concat([declared, " = ", value])
+				}
+			}
+		)
+	}
+}
+
+function member = (
+	tree: SyntaxTree
+	printer: Printer
+	item: NodeId
+): DocumentId mutates printer => {
+	let shorthand = if printer.options.rewrites and not printer.inType {
+		repeatedName(tree, item)
+	} else {
+		none
+	}
+	if shorthand is none { node(tree, printer, item) } else { printer.layout.text(shorthand) }
+}
+
+-- The name of a member whose value has the same name: `{ id = id }` is `{ id }` (values/objects.md).
+function repeatedName = (tree: SyntaxTree, item: NodeId): String? => {
+	use assignment = tree.node(item)
+	if assignment is not Node.Assignment { return none }
+	let { name, typeExpression, expression } = assignment
+	if typeExpression is not none or expression is none { return none }
+	use field = tree.node(name)
+	use value = tree.node(expression)
+	if field is not Node.Identifier or value is not Node.Identifier { return none }
+	if field.name.text == value.name.text { field.name.text } else { none }
+}
+
+-- The list that ends the members of a named literal, when only its own lines can hold a comment or a
+-- blank line.
+function listField = (
+	tree: SyntaxTree
+	printer: Printer
+	close: Integer
+	items: Array<NodeId>
+): NodeId? => {
+	let last = items.get(-1) ?? return none
+	use assignment = tree.node(last)
+	if assignment is not Node.Assignment { return none }
+	let list = assignment.expression ?? return none
+	if assignment.typeExpression is not none { return none }
+	use written = tree.node(list)
+	if written is not Node.List or written.items.length == 0 { return none }
+	if printer.comments.anyBefore(tree.span(last).start) { return none }
+	-- The blank lines after the opening brace are never kept.
+	mutable end: Integer? = none
+	for item in items {
+		let span = tree.span(item)
+		if end is not none and hasBlankLine(tree.source, end, span.start) { return none }
+		end = span.end
+	}
+	for position in (end ?? close)..close {
+		if not [44, 32, 9, 10, 13].includes(tree.source.get(position) ?? 0) { return none }
+	}
+	list
+}
+
+-- `Column { gap = 8, children = [` when the list takes several lines and the other members fit on
+-- the first one: a tree of elements then has one level of indentation for each of its own levels.
+function membersAroundList = (
+	tree: SyntaxTree
+	printer: Printer
+	open: Integer
+	items: Array<NodeId>
+	list: NodeId
+): DocumentId mutates printer => {
+	mutable others: Array<DocumentId> = []
+	for item, position in items {
+		if position + 1 < items.length { others.push(member(tree, printer, item)) }
+	}
+	use assignment = tree.node(at(items, items.length - 1))
+	assert assignment is Node.Assignment
+	let name = "{tree.text(assignment.name)} = "
+	let value = node(tree, printer, list)
+	use layout = printer.layout
+	let last = layout.concat([name, value])
+	let lastWidth = layout.flatWidth(last) ?? severalLines
+
+	mutable lines: Pieces = []
+	for document, position in [...others, last] {
+		if position > 0 {
+			let comma = if continuesLine(tree, at(items, position)) { "," } else { "" }
+			lines.push(layout.ifBreak(comma, ","))
+		}
+		lines.push(line)
+		lines.push(document)
+	}
+	let body = layout.concat(lines)
+	let isWritten = hasNewLine(tree.source, open, tree.span(at(items, 0)).start)
+	let breaks = isWritten or layout.holdsBrokenGroup(body)
+	let standard = layout.group(layout.concat(["{{", layout.indent(body), line, "}}"]), breaks)
+	if others.some((other) => layout.holdsBrokenGroup(other)) { return standard }
+
+	mutable hugged: Pieces = ["{{ "]
+	for other in others {
+		hugged.push(other)
+		hugged.push(", ")
+	}
+	hugged.push(name)
+	hugged.push(layout.breakLast(value))
+	hugged.push(" }}")
+	layout.choice(standard, layout.concat(hugged), lastWidth)
+}
+
+function fieldElement = (tree: SyntaxTree, field: PatternField): Element => {
+	let { name, alias, nested, default } = field
+	mutable end = Math.max(name.end, alias?.end ?? 0)
+	for child in [nested, default] {
+		if child is not none { end = Math.max(end, tree.span(child).end) }
+	}
+	{ start = name.start, end, continuesLine = false }
+}
+
+function patternField = (
+	tree: SyntaxTree
+	printer: Printer
+	field: PatternField
+): DocumentId mutates printer => {
+	let { name, alias, nested, default } = field
+	mutable parts: Pieces = [name.text]
+	if alias is not none { parts.push(" as {alias.text}") }
+	if nested is not none {
+		parts.push(" ")
+		parts.push(node(tree, printer, nested))
+	}
+	if default is not none {
+		parts.push(" = ")
+		parts.push(valueNode(tree, printer, default))
+	}
+	printer.layout.concat(parts)
+}
+
+function restPattern = (
+	tree: SyntaxTree
+	printer: Printer
+	rest: NodeId
+): DocumentId mutates printer => {
+	let name = node(tree, printer, rest)
+	printer.layout.concat(["...", name])
+}
+
+-- The members of the anonymous type of a destructured parameter, with the default value given by the
+-- pattern, when the parameter can be written as an anonymous structure: the pattern lists the fields
+-- of the type, without renaming nor nesting them.
+function anonymousStructure = (
+	tree: SyntaxTree
+	printer: Printer
+	pattern: NodeId
+	typeExpression: NodeId
+): Array<StructureMember>? => {
+	if not printer.options.rewrites { return none }
+	use written = tree.node(pattern)
+	use declared = tree.node(typeExpression)
+	if written is not Node.ObjectPattern or declared is not Node.Members { return none }
+	if written.rest is not none or written.fields.length != declared.items.length { return none }
+	if printer.comments.anyBefore(tree.span(typeExpression).end) { return none }
+	mutable structure: Array<StructureMember> = []
+	for member in declared.items {
+		let name = declaredName(tree, member) ?? return none
+		let field = written.fields.find((field) => field.name.text == name) ?? return none
+		if field.alias is not none or field.nested is not none { return none }
+		structure.push({ member, default = field.default })
+	}
+	structure
+}
+
+-- The name of a member that is a field with a type and no value.
+function declaredName = (tree: SyntaxTree, member: NodeId): String? => {
+	use assignment = tree.node(member)
+	if assignment is not Node.Assignment { return none }
+	if assignment.typeExpression is none or assignment.expression is not none { return none }
+	use name = tree.node(assignment.name)
+	if name is Node.Identifier { name.name.text } else { none }
+}

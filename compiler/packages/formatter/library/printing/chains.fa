@@ -1,0 +1,354 @@
+use { at } = deps.foundation
+use { Node, NodeId } = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+use {
+	breakParent
+	Document
+	DocumentId
+	empty
+	hardLine
+	Layout
+	line
+	Pieces
+	softLine
+} = root.layout
+use {
+	afterWord
+	continuesLine
+	find
+	followsNewLine
+	hasNewLine
+	isNumberLiteral
+} = root.positions
+use { commaList, commentsBeforeBreak, Printer } = root.printer
+use { node } = root.printing.nodes
+use { bracketed } = root.printing.sequences
+
+-- A link of a chain of accesses and calls, ex: `.filter`, `(user)`, `[0]`.
+type Link = Union {
+	Member = { name: NodeId, isOptional: Boolean }
+	Call = NodeId
+	Index = NodeId
+}
+
+export namespace = {
+	-- A chain of accesses and calls. A chain with several calls, like `users.filter(f).map(g)`, is
+	-- broken before each `.` if it doesn't fit, or if it was written that way.
+	function chain = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+	): DocumentId mutates printer => {
+		mutable links: Array<Link> = []
+		let head = flattenChain(tree, id, links)
+		mutable parts: Pieces = [headDocument(tree, printer, head, links)]
+
+		let split = segmentsStart(links)
+		for position in 0..split { parts.push(linkDocument(tree, printer, at(links, position))) }
+		let isWritten = isWrittenBroken(tree, links, split)
+		let calls = callsAfter(links, split)
+		if calls < 2 and (calls == 0 or not isWritten) {
+			for position in split..links.length {
+				parts.push(linkDocument(tree, printer, at(links, position)))
+			}
+			return printer.layout.concat(parts)
+		}
+
+		mutable tail: Pieces = []
+		for position in split..links.length {
+			let link = at(links, position)
+			if link is Link.Member {
+				commentsBeforeBreak(tree, printer, tail, dotBefore(tree, link.name))
+				tail.push(softLine)
+			}
+			tail.push(linkDocument(tree, printer, link))
+		}
+		use layout = printer.layout
+		parts.push(layout.indentIfBreak(layout.concat(tail)))
+		-- A multiline receiver or link hides later dots from the first-line fit test.
+		let whole = layout.concat(parts)
+		layout.group(whole, isWritten or layout.holdsBrokenGroup(whole))
+	}
+
+	-- `Percentage(value)`, which the rewrites write `(value)%` (values/numbers.md), or `none`.
+	function percentage = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+	): DocumentId? mutates printer => {
+		use call = tree.node(id)
+		if not printer.options.rewrites or call is not Node.FunctionCall { return none }
+		if call.parameters.length != 1 or tree.text(call.callee) != "Percentage" { return none }
+		let value = at(call.parameters, 0)
+		if tree.node(value) is Node.Assignment | Node.Spread { return none }
+		if printer.comments.anyBefore(tree.span(id).end) { return none }
+		let isPlain = tree.node(value) is Node.Group
+			or tree.node(value) is Node.Integer | Node.Number
+				and not tree.text(value).startsWith("-")
+		let number = node(tree, printer, value)
+		printer.layout.concat(if isPlain { [number, "%"] } else { ["(", number, ")%"] })
+	}
+
+	-- `xyz with (y = 0)`
+	function partialApplication = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+		callee: NodeId
+		arguments: Array<NodeId>
+	): DocumentId mutates printer => {
+		let applied = node(tree, printer, callee)
+		let end = tree.span(callee).end
+		let keywordEnd = afterWord(tree.source, "with", end, tree.source.length)
+		let open = find(tree.source, keywordEnd, 40) + 1
+		let close = tree.span(id).end - 1
+		let list = bracketed(
+			tree
+			printer
+			{ opening = "(", closing = ")", open, close }
+			arguments
+		)
+		printer.layout.concat([applied, " with ", list])
+	}
+}
+
+-- Flattens a chain of accesses, calls and indices: `a.b(c)[0]` is `a` and the links `.b`, `(c)`,
+-- `[0]`.
+function flattenChain = (
+	tree: SyntaxTree
+	id: NodeId
+	links: Array<Link>
+): NodeId mutates links => {
+	use written = tree.node(id)
+	when written is {
+		Node.Access as { operands } => flattenAccess(tree, id, operands, false, links)
+		Node.OptionalAccess as { operands } => flattenAccess(tree, id, operands, true, links)
+		Node.FunctionCall as { callee } => {
+			let head = flattenChain(tree, callee, links)
+			links.push(Link.Call(id))
+			head
+		}
+		Node.Index as { target } => {
+			let head = flattenChain(tree, target, links)
+			links.push(Link.Index(id))
+			head
+		}
+		else => id
+	}
+}
+
+function flattenAccess = (
+	tree: SyntaxTree
+	id: NodeId
+	operands: Array<NodeId>
+	isOptional: Boolean
+	links: Array<Link>
+): NodeId mutates links => {
+	let first = operands.get(0) ?? return id
+	let head = flattenChain(tree, first, links)
+	for name, position in operands {
+		if position > 0 { links.push(Link.Member { name, isOptional }) }
+	}
+	head
+}
+
+-- What a chain starts with. `-2.4.abs()` is `(-2.4).abs()` (values/numbers.md).
+function headDocument = (
+	tree: SyntaxTree
+	printer: Printer
+	head: NodeId
+	links: Array<Link>
+): DocumentId mutates printer => {
+	let document = node(tree, printer, head)
+	let isGrouped = printer.options.rewrites
+		and isNumberLiteral(tree, head)
+		and tree.text(head).startsWith("-")
+		and links.get(0) is Link.Member
+	if isGrouped { printer.layout.concat(["(", document, ")"]) } else { document }
+}
+
+-- Where the links that can break start: those before the `.member` of the first call stay with the
+-- head.
+function segmentsStart = (links: Array<Link>): Integer => {
+	mutable call = 0
+	while call < links.length and links.get(call) is not Link.Call { call += 1 }
+	if call == links.length { return call }
+	if call > 0 and links.get(call - 1) is Link.Member { return call - 1 }
+	mutable member = call
+	while member < links.length and links.get(member) is not Link.Member { member += 1 }
+	member
+}
+
+-- How many members are called from a position.
+function callsAfter = (links: Array<Link>, start: Integer): Integer => {
+	mutable calls = 0
+	for position in start..links.length {
+		if links.get(position) is Link.Member and links.get(position + 1) is Link.Call {
+			calls += 1
+		}
+	}
+	calls
+}
+
+-- Whether a member from a position starts its line in the source.
+function isWrittenBroken = (tree: SyntaxTree, links: Array<Link>, start: Integer): Boolean => {
+	for position in start..links.length {
+		let link = at(links, position)
+		if link is Link.Member and followsNewLine(tree.source, dotBefore(tree, link.name)) {
+			return true
+		}
+	}
+	false
+}
+
+-- The position of the `.` or `?.` before the name of a member.
+function dotBefore = (tree: SyntaxTree, name: NodeId): Integer => {
+	mutable position: Integer = tree.span(name).start
+	while [32, 9, 10].includes(tree.source.get(position - 1) ?? 0) and position > 0 {
+		position -= 1
+	}
+	while [46, 63].includes(tree.source.get(position - 1) ?? 0) and position > 0 { position -= 1 }
+	position
+}
+
+function linkDocument = (
+	tree: SyntaxTree
+	printer: Printer
+	link: Link
+): DocumentId mutates printer => when link is {
+	Link.Member as { name, isOptional } => {
+		let member = node(tree, printer, name)
+		printer.layout.concat([if isOptional { "?." } else { "." }, member])
+	}
+	Link.Index as id => {
+		use written = tree.node(id)
+		assert written is Node.Index
+		let index = node(tree, printer, written.index)
+		printer.layout.concat(["[", index, "]"])
+	}
+	Link.Call as id => callArguments(tree, printer, id)
+}
+
+-- The arguments of a call: `(a, b)`. A last argument that is a lambda with a block or an object
+-- literal "hugs" the parentheses: `items.map((item) => {` ... `})`.
+function callArguments = (
+	tree: SyntaxTree
+	printer: Printer
+	id: NodeId
+): DocumentId mutates printer => {
+	use call = tree.node(id)
+	assert call is Node.FunctionCall
+	use parameters = call.parameters
+	let open = find(tree.source, tree.span(call.callee).end, 40)
+	let close = tree.span(id).end - 1
+	if printer.inType and not printer.comments.anyBefore(close) {
+		-- the arguments of a type, like `Map(String, Integer)`, stay on one line
+		let list = commaList(tree, printer, parameters)
+		return printer.layout.concat(["(", list, ")"])
+	}
+	let huggedPosition = huggedArgument(tree, printer, parameters, open, close)
+	if huggedPosition is none {
+		return bracketed(
+			tree
+			printer
+			{ opening = "(", closing = ")", open = open + 1, close }
+			parameters
+		)
+	}
+	mutable arguments: Array<DocumentId> = []
+	for parameter in parameters { arguments.push(node(tree, printer, parameter)) }
+	use layout = printer.layout
+	let isSplit = hasNewLine(tree.source, open + 1, tree.span(at(parameters, 0)).start)
+	mutable keepsSplit = false
+	for argument, position in arguments {
+		keepsSplit = keepsSplit
+			or if position == huggedPosition { isSplit and prefixBreaks(layout, argument) } else {
+				layout.isBroken(argument) or isSplit and layout.holdsBrokenGroup(argument)
+			}
+	}
+
+	mutable lines: Pieces = [softLine]
+	for argument, position in arguments {
+		if position > 0 { lines.push(line) }
+		lines.push(argument)
+		let next = parameters.get(position + 1)
+		if next is not none {
+			lines.push(layout.ifBreak(if continuesLine(tree, next) { "," } else { "" }, ","))
+		}
+	}
+	let body = layout.indent(layout.concat(lines))
+	let standard = layout.group(layout.concat(["(", body, softLine, ")"]), keepsSplit)
+	if keepsSplit { return standard }
+
+	mutable hugged: Pieces = ["("]
+	for argument, position in arguments {
+		if position > 0 { hugged.push(", ") }
+		hugged.push(if position == huggedPosition { layout.breakLast(argument) } else { argument })
+	}
+	hugged.push(")")
+	layout.choice(standard, layout.concat(hugged))
+}
+
+-- The position of the argument that hugs the parentheses: a lambda with a block or an object as the
+-- last argument, or a lambda with a block as the first one. The comments inside it are printed with
+-- it, the others need the sequence of the arguments.
+function huggedArgument = (
+	tree: SyntaxTree
+	printer: Printer
+	parameters: Array<NodeId>
+	open: Integer
+	close: Integer
+): Integer? => {
+	function isAlone = (parameter: NodeId): Boolean => {
+		let { start, end } = tree.span(parameter)
+		not printer.comments.anyIn(open, start) and not printer.comments.anyIn(end, close)
+	}
+	let last = parameters.get(-1) ?? return none
+	if isHuggable(tree, last) and isAlone(last) { return parameters.length - 1 }
+	let first = at(parameters, 0)
+	if parameters.length >= 2 and isBlockLambda(tree, first) and isAlone(first) { 0 } else { none }
+}
+
+function isBlockLambda = (tree: SyntaxTree, id: NodeId): Boolean => {
+	use lambda = tree.node(id)
+	lambda is Node.ArrowFunction and tree.node(lambda.body) is Node.Block
+}
+
+function isHuggable = (tree: SyntaxTree, id: NodeId): Boolean =>
+	isBlockLambda(tree, id)
+		or tree.node(id) is Node.Members | Node.List | Node.MemberIndex | Node.When | Node.Do
+
+-- Whether an argument breaks before its body. A break before the selected body can shorten a
+-- previously rejected hug. The body itself was free to break, so follow the same boundary as
+-- `BreakLast`.
+function prefixBreaks = (layout: Layout, argument: DocumentId): Boolean => {
+	let document = layout.document(argument)
+	if document is not Document.Concat {
+		return document is not Document.Group and layout.holdsBrokenGroup(argument)
+	}
+	let end = prefixEnd(layout, document.start, document.end)
+	if end is none { return layout.holdsBrokenGroup(argument) }
+	-- A comment on the opening bracket only forces the body to break.
+	for index in document.start..end {
+		let part = layout.part(index)
+		if part != breakParent and layout.holdsBrokenGroup(part) { return true }
+	}
+	false
+}
+
+-- Where the body of an argument starts in its parts: its last group, or the lines of a block and its
+-- closing bracket.
+function prefixEnd = (layout: Layout, start: Integer, end: Integer): Integer? => {
+	if end == start { return none }
+	let last = layout.document(layout.part(end - 1))
+	if last is Document.Group { return end - 1 }
+	if end - start < 3 or last is not Document.Text { return none }
+	if layout.part(end - 2) != hardLine { return none }
+	let contents = when layout.document(layout.part(end - 3)) is {
+		Document.Indent as contents => contents
+		else => return none
+	}
+	let body = layout.document(contents)
+	if body is not Document.Concat or body.start == body.end { return none }
+	if layout.part(body.start) == hardLine { end - 3 } else { none }
+}

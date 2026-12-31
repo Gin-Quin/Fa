@@ -1,0 +1,456 @@
+---
+The layout engine: documents of text, possible line breaks and groups, printed in the narrowest way
+that fits the line width (the algorithm of Wadler's "prettier printer", as in Prettier).
+
+A `Group` is printed on one line ("flat") if all of it fits in the rest of the line, otherwise its
+`Line`s become new lines ("broken"), while its inner groups decide again for themselves. A
+`HardLine` always breaks, and so does every group around it.
+---
+
+use { at, part, small } = deps.foundation
+use {
+	Document
+	empty
+	hardLine
+	isLineBreak
+	line
+	LineWidths
+	softLine
+	tabWidth
+	widthOf
+} = layout
+
+export namespace = {
+	-- The width of a tab, to measure the lines.
+	let tabWidth = 4
+
+	-- The width of what takes several lines, wider than any line.
+	let severalLines = 1000000000
+
+	-- The position of a document in its layout.
+	type DocumentId = UInt32
+
+	-- What a document is made of: other documents and texts.
+	type Pieces = Array<DocumentId | String>
+
+	-- The documents without contents, which every layout holds from the start.
+	let line: DocumentId = 0
+	let softLine: DocumentId = 1
+	let hardLine: DocumentId = 2
+	let breakParent: DocumentId = 3
+	let empty: DocumentId = 4
+
+	type Document = Union {
+		-- Text without a new line, except a string literal or a comment written over several lines,
+		-- which is printed as it is. `width` is that of its first line.
+		Text = { text: String, width: UInt32, isMultiline: Boolean }
+
+		-- A comment at the end of a line: printed like text, but it doesn't count in the width, so
+		-- that a long comment doesn't break the code before it.
+		TrailingComment = String
+
+		-- A part of `Layout.parts`.
+		Concat = { start: UInt32, end: UInt32 }
+
+		-- `breaks`: forced to break (a continuation can leave its separator undecided).
+		Group = { contents: DocumentId, breaks: Boolean }
+
+		Indent = DocumentId
+
+		-- Indented only if the group around it is broken: the operands of an operation, whose object
+		-- written over several lines keeps the indentation of the line it starts on.
+		IndentIfBreak = DocumentId
+
+		-- A space in a flat group, a new line in a broken one.
+		Line
+
+		-- Nothing in a flat group, a new line in a broken one.
+		SoftLine
+
+		-- Always a new line.
+		HardLine
+
+		-- Different contents in a broken and in a flat group, ex: a comma that separates items only
+		-- when they are on one line.
+		IfBreak = { broken: DocumentId, flat: DocumentId }
+
+		-- Breaks the groups around it, without printing anything (after a line comment).
+		BreakParent
+
+		-- A call can hug a selected argument if all joined lines fit and its siblings need no
+		-- additional breaks.
+		Choice = {
+			standard: DocumentId
+			hugged: DocumentId
+
+			-- The hugged layout is only for a last item longer than its own line. This is its width,
+			-- `severalLines` when it takes several.
+			lastWidth: Integer?
+
+			-- Its widths as a sibling of a selected argument, `none` when it takes several lines.
+			sibling: LineWidths?
+		}
+
+		-- The document with its last group broken (the last part of a concatenation): the hugged
+		-- argument of a call.
+		BreakLast = DocumentId
+	}
+
+	-- What the documents inside a document say about its lines, known when it is made: measuring a
+	-- group never walks its whole contents again.
+	type Breaks = {
+		-- A hard line inside (outside of an `IfBreak`), which breaks every group around it.
+		isHard: Boolean = false
+
+		-- The document must span lines: a hard line, or a group broken on purpose.
+		isBroken: Boolean = false
+
+		-- It holds a group broken whatever the width (at any depth), so it can't be printed flat: a
+		-- call whose argument is a list written over several lines.
+		holdsBrokenGroup: Boolean = false
+
+		-- Its last part (through concatenations) is a group: the group that `BreakLast` breaks.
+		endsWithGroup: Boolean = false
+	}
+
+	-- Widths relative to the starting indentation. Only the first line joins the preceding text.
+	type LineWidths = {
+		first: Integer = 0
+
+		-- After a break, the widest line and the last one.
+		resumed: { peak: Integer, last: Integer }? = none
+
+		function append = (self, next: LineWidths) mutates self => {
+			let after = next.resumed
+			use resumed = self.resumed
+			if resumed is none {
+				self.first += next.first
+				self.resumed = after
+				return
+			}
+			resumed.last += next.first
+			resumed.peak = Math.max(resumed.peak, resumed.last)
+			if after is not none {
+				resumed.peak = Math.max(resumed.peak, after.peak)
+				resumed.last = after.last
+			}
+		}
+
+		-- The widths of the same lines, indented except the first one.
+		function indented = (self): LineWidths => {
+			let resumed = self.resumed ?? return copy self
+			let { peak, last } = resumed
+			{ first = self.first, resumed = { peak = peak + tabWidth, last = last + tabWidth } }
+		}
+	}
+
+	-- The documents of a statement.
+	type Layout = {
+		documents: Array<Document> = []
+		breaks: Array<Breaks> = []
+
+		-- The parts of every concatenation, one after the other.
+		parts: Array<DocumentId> = []
+
+		-- Forgets every document, except those without contents, which come first.
+		function clear = (self) mutates self => {
+			self.documents.clear()
+			self.breaks.clear()
+			self.parts.clear()
+			let hard = Breaks { isHard = true, isBroken = true, holdsBrokenGroup = true }
+			self.documents.push(Document.Line)
+			self.place({})
+			self.documents.push(Document.SoftLine)
+			self.place({})
+			self.documents.push(Document.HardLine)
+			self.place(hard)
+			self.documents.push(Document.BreakParent)
+			self.place(hard)
+			self.documents.push(Document.Concat { start = 0, end = 0 })
+			self.place({})
+		}
+
+		-- Notes the breaks of the last document, which was just added, and gives its position.
+		function place = (self, breaks: Breaks): DocumentId mutates self.breaks => {
+			self.breaks.push(copy breaks)
+			small(self.documents.length - 1)
+		}
+
+		function document = (self, id: DocumentId): Document in self.documents =>
+			at(self.documents, id)
+
+		function breaksOf = (self, id: DocumentId): Breaks in self.breaks => at(self.breaks, id)
+
+		function isBroken = (self, id: DocumentId): Boolean => self.breaksOf(id).isBroken
+
+		function holdsBrokenGroup = (self, id: DocumentId): Boolean =>
+			self.breaksOf(id).holdsBrokenGroup
+
+		-- The part of a concatenation at a position of `parts`.
+		function part = (self, position: Integer): DocumentId => at(self.parts, position)
+
+		function text = (self, text: String): DocumentId mutates self => {
+			let newLine = text.indexOf("\n")
+			let first = if newLine is none { text } else { part(text, 0, newLine) }
+			self.documents.push(Document.Text {
+				text
+				width = small(widthOf(first))
+				isMultiline = newLine is not none
+			})
+			self.place({})
+		}
+
+		function trailingComment = (self, text: String): DocumentId mutates self => {
+			self.documents.push(Document.TrailingComment(text))
+			self.place({})
+		}
+
+		-- One document after the other. A part that is a concatenation gives its own parts, and a
+		-- lone part stands for itself.
+		function concat = (self, pieces: Pieces): DocumentId mutates self => {
+			let start = self.parts.length
+			for piece in pieces {
+				when piece is {
+					String => {
+						let text = self.text(piece)
+						self.parts.push(text)
+					}
+					UInt32 => self.append(piece)
+				}
+			}
+			if self.parts.length == start + 1 {
+				let lone = self.parts.pop()
+				if lone is not none { return lone }
+			}
+			self.concatenation(start)
+		}
+
+		-- The document of the parts from a position.
+		function concatenation = (self, start: Integer): DocumentId mutates self => {
+			let end = self.parts.length
+			mutable breaks = Breaks {}
+			for index in start..end {
+				use inner = self.breaksOf(self.part(index))
+				breaks.isHard = breaks.isHard or inner.isHard
+				breaks.isBroken = breaks.isBroken or inner.isBroken
+				breaks.holdsBrokenGroup = breaks.holdsBrokenGroup or inner.holdsBrokenGroup
+				breaks.endsWithGroup = inner.endsWithGroup
+			}
+			self.documents.push(Document.Concat { start = small(start), end = small(end) })
+			self.place(breaks)
+		}
+
+		-- Adds a document to the parts of the concatenation being made.
+		function append = (self, id: DocumentId) mutates self.parts => {
+			let document = self.document(id)
+			if document is not Document.Concat {
+				self.parts.push(id)
+				return
+			}
+			let { start, end } = document
+			for index in start..end {
+				let part = self.part(index)
+				self.parts.push(part)
+			}
+		}
+
+		-- A group, broken whatever its width if `breaks` is true. Unlike a hard line, this doesn't
+		-- break the groups around it.
+		function group = (
+			self
+			contents: DocumentId
+			breaks: Boolean = false
+		): DocumentId mutates self => {
+			let { isHard, holdsBrokenGroup } = self.breaksOf(contents)
+			let isBroken = breaks or isHard
+			self.documents.push(Document.Group { contents, breaks = isBroken })
+			self.place({
+				isHard
+				isBroken
+				holdsBrokenGroup = isBroken or holdsBrokenGroup
+				endsWithGroup = true
+			})
+		}
+
+		-- Measures the separator up to the first break of a multiline child. Keeps hard breaks
+		-- visible to enclosing groups, but lets the child lay out its own lines independently even
+		-- when the separator fits.
+		function continuation = (
+			self
+			prefix: DocumentId
+			child: DocumentId
+			breaks: Boolean
+		): DocumentId mutates self => {
+			let own = if self.holdsBrokenGroup(child) { self.group(child, true) } else { child }
+			let contents = self.indentIfBreak(self.concat([prefix, own]))
+			let { isHard, holdsBrokenGroup } = self.breaksOf(contents)
+			self.documents.push(Document.Group { contents, breaks })
+			self.place({
+				isHard
+				isBroken = breaks or isHard
+				holdsBrokenGroup = breaks or holdsBrokenGroup
+				endsWithGroup = true
+			})
+		}
+
+		function indent = (self, contents: DocumentId): DocumentId mutates self => {
+			let breaks = { ...copy self.breaksOf(contents), endsWithGroup = false }
+			self.documents.push(Document.Indent(contents))
+			self.place(breaks)
+		}
+
+		function indentIfBreak = (self, contents: DocumentId): DocumentId mutates self => {
+			let breaks = { ...copy self.breaksOf(contents), endsWithGroup = false }
+			self.documents.push(Document.IndentIfBreak(contents))
+			self.place(breaks)
+		}
+
+		function ifBreak = (self, broken: String, flat: String): DocumentId mutates self => {
+			let contents = { broken = self.text(broken), flat = self.text(flat) }
+			self.documents.push(Document.IfBreak { broken = contents.broken, flat = contents.flat })
+			self.place({})
+		}
+
+		function breakLast = (self, contents: DocumentId): DocumentId mutates self => {
+			let { isHard, isBroken, holdsBrokenGroup, endsWithGroup } = self.breaksOf(contents)
+			self.documents.push(Document.BreakLast(contents))
+			self.place({
+				isHard
+				isBroken = isBroken or endsWithGroup
+				holdsBrokenGroup = holdsBrokenGroup or endsWithGroup
+			})
+		}
+
+		-- The hugged argument is broken on purpose: only a hard line inside breaks the groups around.
+		function choice = (
+			self
+			standard: DocumentId
+			hugged: DocumentId
+			lastWidth: Integer? = none
+		): DocumentId mutates self => {
+			let sibling = if self.holdsBrokenGroup(standard) {
+				self.widths(hugged, true, false, false)
+			} else {
+				self.widths(standard, false, false, false)
+			}
+			let breaks = { ...copy self.breaksOf(standard), endsWithGroup = lastWidth is not none }
+			self.documents.push(Document.Choice { standard, hugged, lastWidth, sibling })
+			self.place(breaks)
+		}
+
+		-- The document printed on one line: its `Line`s are spaces, its groups flat. Only for code
+		-- written on one line, without comments (no hard line inside).
+		function flat = (self, id: DocumentId): DocumentId mutates self => {
+			let document = copy self.document(id)
+			when document is {
+				Document.Line => self.text(" ")
+				Document.SoftLine => empty
+				Document.Concat as { start, end } => {
+					mutable pieces: Pieces = []
+					for index in start..end { pieces.push(self.flat(self.part(index))) }
+					self.concat(pieces)
+				}
+				Document.Group as { contents } => self.flat(contents)
+				Document.Indent as contents => self.flat(contents)
+				Document.IndentIfBreak as contents => self.flat(contents)
+				Document.BreakLast as contents => self.flat(contents)
+				Document.IfBreak as { flat } => self.flat(flat)
+				Document.Choice as { standard } => self.flat(standard)
+				else => id
+			}
+		}
+
+		-- The width of a document on one line, or `none` when it takes several.
+		function flatWidth = (self, id: DocumentId): Integer? =>
+			if self.holdsBrokenGroup(id) { none } else {
+				self.widths(id, false, false, false)?.first
+			}
+
+		-- Measures siblings with only mandatory breaks. Only the current call can open its selected
+		-- argument and leave the enclosed lines to the printer.
+		function widths = (
+			self
+			id: DocumentId
+			isSplit: Boolean
+			isCurrent: Boolean
+			isLast: Boolean
+		): LineWidths? => {
+			use document = self.document(id)
+			when document is {
+				Document.Text as { width, isMultiline } =>
+					if isMultiline { none } else { { first = width } }
+				Document.TrailingComment as text =>
+					if text.includes("\n") { none } else { LineWidths {} }
+				Document.BreakParent => LineWidths {}
+				Document.Line | Document.SoftLine | Document.HardLine =>
+					if isSplit or id == hardLine {
+						{ resumed = { peak = 0, last = 0 } }
+					} else {
+						{ first = if id == line { 1 } else { 0 } }
+					}
+				Document.Concat as { start, end } =>
+					self.widthsOfParts(start, end, isSplit, isCurrent, isLast)
+				Document.Indent as body => {
+					let inner = self.widths(body, isSplit, isCurrent, false) ?? return none
+					inner.indented()
+				}
+				Document.IndentIfBreak as body => {
+					let inner = self.widths(body, isSplit, isCurrent, false) ?? return none
+					if isSplit { inner.indented() } else { inner }
+				}
+				Document.Group as { contents, breaks } => {
+					if isLast and not isCurrent and not breaks { return none }
+					self.widths(contents, breaks or isLast, isCurrent, isLast)
+				}
+				Document.BreakLast as body => self.widths(body, isSplit, isCurrent, true)
+				Document.IfBreak as { broken, flat } =>
+					self.widths(if isSplit { broken } else { flat }, isSplit, isCurrent, false)
+				Document.Choice as { standard, lastWidth, sibling } =>
+					if isLast and lastWidth is not none {
+						self.widths(standard, isSplit, isCurrent, isLast)
+					} else {
+						copy sibling
+					}
+			}
+		}
+
+		function widthsOfParts = (
+			self
+			start: UInt32
+			end: UInt32
+			isSplit: Boolean
+			isCurrent: Boolean
+			isLast: Boolean
+		): LineWidths? => {
+			mutable widths = LineWidths {}
+			for index in start..end {
+				-- Skips a selected body only between two guaranteed breaks.
+				if isCurrent and isLast and isSplit and index + 1 < end {
+					if self.startsWithBreak(self.part(index))
+						and isLineBreak(self.part(index + 1)) { continue }
+				}
+				let isLastPart = isLast and index + 1 == end
+				let next = self.widths(self.part(index), isSplit, isCurrent, isLastPart)
+				widths.append(next ?? return none)
+			}
+			widths
+		}
+
+		-- Whether a document is an indentation whose first part is a line break.
+		function startsWithBreak = (self, id: DocumentId): Boolean => {
+			let contents = when self.document(id) is {
+				Document.Indent as contents => contents
+				else => return false
+			}
+			let body = self.document(contents)
+			if body is not Document.Concat { return false }
+			body.start < body.end and isLineBreak(self.part(body.start))
+		}
+	}
+
+	function isLineBreak = (id: DocumentId): Boolean =>
+		id == line or id == softLine or id == hardLine
+
+	-- How many columns a text of one line takes.
+	function widthOf = (text: String): Integer => text.codePoints().length
+}

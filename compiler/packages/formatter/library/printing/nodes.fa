@@ -1,0 +1,410 @@
+use {
+	comparisonSymbol
+	compoundSymbol
+	contractKeyword
+	declarationKeyword
+	effectKeyword
+	Name
+	Node
+	NodeId
+	TestModifier
+} = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+use { DocumentId, Pieces } = root.layout
+use { afterWord, find, isNumberLiteral, leftmost } = root.positions
+use { commaList, Printer, separated } = root.printer
+use { block, whenExpression } = root.printing.blocks
+use { chain, partialApplication, percentage } = root.printing.chains
+use {
+	declaration
+	exportFunction
+	exportType
+	functionDeclaration
+	initializer
+	typeDeclaration
+} = root.printing.declarations
+use { arrowBody, arrowFunction } = root.printing.functions
+use { genericApplication } = root.printing.generics
+use {
+	arrayPattern
+	destructuredParameter
+	memberIndex
+	members
+	objectPattern
+} = root.printing.objects
+use { operation, operationWith } = root.printing.operations
+use { bracketed, Brackets } = root.printing.sequences
+use { around, literal, node, typeNode, valueNode } = nodes
+
+export namespace = {
+	-- A node of a type.
+	function typeNode = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+	): DocumentId mutates printer => {
+		let saved = printer.inType
+		printer.inType = true
+		let document = node(tree, printer, id)
+		printer.inType = saved
+		document
+	}
+
+	-- A node of a value.
+	function valueNode = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+	): DocumentId mutates printer => {
+		let saved = printer.inType
+		printer.inType = false
+		let document = node(tree, printer, id)
+		printer.inType = saved
+		document
+	}
+
+	-- Brackets that start and end a node.
+	function around = (
+		tree: SyntaxTree
+		id: NodeId
+		opening: String
+		closing: String
+		isSpaced: Boolean = false
+		keepsLines: Boolean = false
+	): Brackets => {
+		let { start, end } = tree.span(id)
+		{ opening, closing, open = start + 1, close = end - 1, isSpaced, keepsLines }
+	}
+
+	function node = (
+		tree: SyntaxTree
+		printer: Printer
+		id: NodeId
+	): DocumentId mutates printer => {
+		use layout = printer.layout
+		use written = tree.node(id)
+		when written is {
+			Node.Module | Node.Block as { statements } => block(tree, printer, id, statements)
+			Node.Invalid | Node.Placeholder | Node.Identifier | Node.ImplicitMember | Node.Integer | Node.Number | Node.BigInteger | Node.StringLiteral | Node.StringTemplate | Node.None | Node.ErrorType | Node.Boolean | Node.Continue | Node.EmptyGroup =>
+				layout.text(literal(tree, id))
+
+			Node.List as { items } =>
+				bracketed(tree, printer, around(tree, id, "[", "]", keepsLines = true), items)
+			Node.Tuple as { items } => commaList(tree, printer, items)
+			Node.Members as { items } => {
+				let { start, end } = tree.span(id)
+				members(tree, printer, start + 1, end - 1, items)
+			}
+
+			Node.Negate as { right } => {
+				-- `- 5` is not `-5`, the constant, and `--x` would be a comment
+				let isSpaced = isNumberLiteral(tree, leftmost(tree, right))
+					or tree.node(right) is Node.Negate
+				prefixed(tree, printer, if isSpaced { "- " } else { "-" }, right)
+			}
+			Node.Spread as { right } => prefixed(tree, printer, "...", right)
+			Node.Not as { right } => prefixed(tree, printer, "not ", right)
+			Node.Try as { right } => prefixed(tree, printer, "try ", right)
+			Node.Throw as { right } => prefixed(tree, printer, "throw ", right)
+			Node.Await as { right } => prefixed(tree, printer, "await ", right)
+			Node.Copy as { right } => prefixed(tree, printer, "copy ", right)
+			Node.Start as { right } => prefixed(tree, printer, "start ", right)
+			Node.Assert as { right } => prefixed(tree, printer, "assert ", right)
+			Node.InRelation as { right } => prefixed(tree, printer, "in ", right)
+			Node.Readonly as { right } => prefixed(tree, printer, "readonly ", right)
+			Node.Return as { expression } =>
+				if expression is none { layout.text("return") } else {
+					prefixed(tree, printer, "return ", expression)
+				}
+			Node.Break as { expression } =>
+				if expression is none { layout.text("break") } else {
+					prefixed(tree, printer, "break ", expression)
+				}
+			Node.Catch as { expression, errorName, handler } => {
+				let value = node(tree, printer, expression)
+				let body = arrowBody(tree, printer, handler, " =>")
+				layout.concat([value, " catch ", errorName.text, body])
+			}
+			Node.Provide as { typeExpression, expression } => {
+				let provided = typeNode(tree, printer, typeExpression)
+				let value = valueNode(tree, printer, expression)
+				layout.concat(["provide ", provided, " = ", value])
+			}
+
+			Node.For => forLoop(tree, printer, id)
+			Node.While as { expression, body } => {
+				let condition = node(tree, printer, expression)
+				let block = node(tree, printer, body)
+				layout.concat(["while ", condition, " ", block])
+			}
+			Node.WhileLet as { pattern, expression, body } => {
+				let bound = node(tree, printer, pattern)
+				let value = node(tree, printer, expression)
+				let block = node(tree, printer, body)
+				layout.concat(["while let ", bound, " = ", value, " ", block])
+			}
+			Node.Loop as { body } => prefixed(tree, printer, "loop ", body)
+			Node.Do as { body } => prefixed(tree, printer, "do ", body)
+			Node.Watch as { body } => prefixed(tree, printer, "watch ", body)
+			Node.Mount as { body } => prefixed(tree, printer, "mount ", body)
+			Node.Render as { body } => prefixed(tree, printer, "render ", body)
+			Node.Component as { name, body } =>
+				if name is none { prefixed(tree, printer, "export component = ", body) } else {
+					prefixed(tree, printer, "component {name.text} = ", body)
+				}
+			Node.Property as { isMutable, name, typeExpression, expression } => {
+				let keyword = if isMutable { "mutable property " } else { "property " }
+				declaration(tree, printer, keyword, name, typeExpression, expression)
+			}
+			Node.If as { isCompileTime, condition, thenBody, elseBody } => {
+				let start = if isCompileTime { "@if " } else { "if " }
+				let otherwise = if isCompileTime { " @else " } else { " else " }
+				let test = node(tree, printer, condition)
+				mutable parts: Pieces = [start, test, " ", node(tree, printer, thenBody)]
+				if elseBody is not none {
+					parts.push(otherwise)
+					parts.push(node(tree, printer, elseBody))
+				}
+				layout.concat(parts)
+			}
+			Node.When as { expression, branches } =>
+				whenExpression(tree, printer, id, expression, branches)
+
+			Node.Add as { operands } => operation(tree, printer, operands, "+")
+			Node.Multiply as { operands } => operation(tree, printer, operands, "*")
+			Node.Divide as { operands } => operation(tree, printer, operands, "/")
+			Node.IntegerDivide as { operands } => operation(tree, printer, operands, "//")
+			Node.Remainder as { operands } => operation(tree, printer, operands, "%%")
+			Node.Fallback as { operands } => operation(tree, printer, operands, "??")
+			Node.Power as { operands } => operation(tree, printer, operands, "**")
+			Node.Equal as { operands } => operation(tree, printer, operands, "==")
+			Node.NotEqual as { operands } => operation(tree, printer, operands, "!=")
+			Node.And as { operands } => operation(tree, printer, operands, "and")
+			Node.Or as { operands } => operation(tree, printer, operands, "or")
+			Node.Compose as { operands } => operation(tree, printer, operands, "then")
+			-- only the union of a type declaration breaks (see `typeDeclarationValue`)
+			Node.Union as { operands } => separated(tree, printer, operands, " | ")
+			-- a line can't start or end with a binary `-`: a subtraction stays on one line
+			Node.Subtract as { operands } => separated(tree, printer, operands, " - ")
+			Node.Comparison as { operands, operators } =>
+				operationWith(tree, printer, operands, (position) => {
+					let operator = operators.get(position)
+					if operator is none { "<" } else { comparisonSymbol(operator) }
+				})
+			Node.Is as { left, right, negated } => {
+				-- `score is 0..60` is `score is in 0..60` (values/ranges.md)
+				let testsRange = printer.options.rewrites and tree.hasRange(right)
+				let test = if negated { "is not" } else { "is" }
+				operation(
+					tree
+					printer
+					[left, right]
+					if testsRange { test + " in" } else { test }
+				)
+			}
+			Node.IsIn as { left, right, negated } =>
+				operation(tree, printer, [left, right], if negated { "is not in" } else { "is in" })
+			Node.In as { left, right } => separated(tree, printer, [left, right], " in ")
+			Node.Relation as { left, right } => separated(tree, printer, [left, right], "->")
+			Node.Range as { start, end, inclusive } => {
+				mutable parts: Pieces = []
+				if start is not none { parts.push(node(tree, printer, start)) }
+				parts.push(if inclusive { "..=" } else { ".." })
+				if end is not none { parts.push(node(tree, printer, end)) }
+				layout.concat(parts)
+			}
+			Node.PartialApplication as { callee, arguments } =>
+				partialApplication(tree, printer, id, callee, arguments)
+			Node.Percentage as { value } => suffixed(tree, printer, value, "%")
+			Node.Optional as { value } => suffixed(tree, printer, value, "?")
+
+			Node.GenericApplication as { target, arguments } =>
+				genericApplication(tree, printer, target, arguments)
+			Node.FunctionCall => percentage(tree, printer, id) ?? chain(tree, printer, id)
+			Node.Access | Node.OptionalAccess | Node.Index => chain(tree, printer, id)
+			Node.MemberIndex as { target, members } =>
+				memberIndex(tree, printer, id, target, members)
+
+			Node.ObjectPattern as { fields, rest } => objectPattern(tree, printer, id, fields, rest)
+			Node.ArrayPattern as { items, rest } => arrayPattern(tree, printer, id, items, rest)
+			Node.TuplePattern as { items } =>
+				bracketed(tree, printer, around(tree, id, "(", ")"), items)
+			Node.Destructuring as { kind, pattern, expression } => {
+				let bound = node(tree, printer, pattern)
+				let value = valueNode(tree, printer, expression)
+				layout.concat([declarationKeyword(kind), " ", bound, " = ", value])
+			}
+
+			Node.Group as { expression } => {
+				let inner = node(tree, printer, expression)
+				layout.concat(["(", inner, ")"])
+			}
+
+			Node.Let as { name, typeExpression, expression } =>
+				declaration(tree, printer, "let ", name, typeExpression, expression)
+			Node.Mutable as { name, typeExpression, expression } =>
+				declaration(tree, printer, "mutable ", name, typeExpression, expression)
+			Node.Use as { name, typeExpression, expression, isMutable } => {
+				let keyword = if isMutable { "mutable use " } else { "use " }
+				declaration(tree, printer, keyword, name, typeExpression, expression)
+			}
+			Node.Reuse as { name, expression } =>
+				declaration(tree, printer, "reuse ", name, none, expression)
+			Node.Static as { name, typeExpression, expression } =>
+				declaration(tree, printer, "static ", name, typeExpression, expression)
+			Node.State as { name, typeExpression, expression } =>
+				declaration(tree, printer, "state ", name, typeExpression, expression)
+			Node.Derived as { name, typeExpression, expression } =>
+				declaration(tree, printer, "derived ", name, typeExpression, expression)
+			Node.Namespace as { name, expression } =>
+				declaration(tree, printer, "namespace ", name, none, expression)
+			Node.Test as { name, modifier, body, isCompileTime } => {
+				let keyword = if isCompileTime { "@test" } else { "test" }
+				let chosen = when modifier is {
+					TestModifier.skip => " skip "
+					TestModifier.only => " only "
+					none => " "
+				}
+				let title = node(tree, printer, name)
+				let block = node(tree, printer, body)
+				layout.concat([keyword, chosen, title, " ", block])
+			}
+			Node.Type as { name, parameters, angleBrackets, expression } =>
+				typeDeclaration(tree, printer, name, parameters, angleBrackets, expression)
+			Node.Function => functionDeclaration(tree, printer, id)
+			Node.ExportValue as { isMutable, typeExpression, expression } => {
+				mutable parts: Pieces = [if isMutable { "export mutable" } else { "export" }]
+				if typeExpression is not none {
+					parts.push(": ")
+					parts.push(typeNode(tree, printer, typeExpression))
+				}
+				parts.push(" = ")
+				parts.push(initializer(tree, printer, typeExpression, expression))
+				layout.concat(parts)
+			}
+			Node.ExportFunction => exportFunction(tree, printer, id)
+			Node.ExportType as { parameters, angleBrackets, expression } =>
+				exportType(tree, printer, id, parameters, angleBrackets, expression)
+			Node.Predicate as { name, expression } => {
+				let start = if name is none { "export predicate = " } else {
+					"predicate {name.text} = "
+				}
+				let value = valueNode(tree, printer, expression)
+				layout.concat([start, value])
+			}
+			Node.Refinement as { base, condition } => {
+				let limited = node(tree, printer, base)
+				let test = valueNode(tree, printer, condition)
+				layout.concat([limited, " where ", test])
+			}
+			Node.ContractClause as { kind, condition } => {
+				let test = valueNode(tree, printer, condition)
+				layout.concat([contractKeyword(kind), " ", test])
+			}
+			Node.ExportNamespace as { expression } => {
+				let value = valueNode(tree, printer, expression)
+				layout.concat(["export namespace = ", value])
+			}
+			Node.Parameters as { items } =>
+				bracketed(tree, printer, around(tree, id, "(", ")"), items)
+			Node.DestructuredParameter as { pattern, typeExpression } =>
+				destructuredParameter(tree, printer, pattern, typeExpression)
+			Node.ArrowFunction as { signature, body } =>
+				arrowFunction(tree, printer, id, tree.signature(signature), body)
+			Node.Throws as { signature, errors } =>
+				separated(tree, printer, [signature, errors], " throws ")
+			Node.Requires as { signature, requirements } => {
+				let result = node(tree, printer, signature)
+				let list = commaList(tree, printer, requirements)
+				layout.concat([result, " requires ", list])
+			}
+			Node.Effect as { signature, kind, paths } => {
+				let result = node(tree, printer, signature)
+				let list = commaList(tree, printer, paths)
+				layout.concat([result, " {effectKeyword(kind)} ", list])
+			}
+			Node.CompoundAssignment as { operator, target, expression } => {
+				let changed = node(tree, printer, target)
+				let value = valueNode(tree, printer, expression)
+				layout.concat([changed, " {compoundSymbol(operator)} ", value])
+			}
+			Node.Assignment as { name, typeExpression, expression } => {
+				mutable parts: Pieces = [node(tree, printer, name)]
+				if typeExpression is not none {
+					parts.push(": ")
+					parts.push(typeNode(tree, printer, typeExpression))
+				}
+				if expression is not none {
+					parts.push(" = ")
+					parts.push(initializer(tree, printer, typeExpression, expression))
+				}
+				layout.concat(parts)
+			}
+		}
+	}
+
+	-- A literal or a name, as written (numbers keep their digits, strings their escapes).
+	function literal = (tree: SyntaxTree, id: NodeId): String => {
+		use written = tree.node(id)
+		when written is {
+			Node.None => "none"
+			Node.ErrorType => "Error"
+			Node.Boolean as value => if value { "true" } else { "false" }
+			Node.Continue => "continue"
+			Node.EmptyGroup => "()"
+			Node.Placeholder => "..."
+			else => tree.text(id)
+		}
+	}
+}
+
+-- A keyword or an operator, then a node.
+function prefixed = (
+	tree: SyntaxTree
+	printer: Printer
+	keyword: String
+	id: NodeId
+): DocumentId mutates printer => {
+	let right = node(tree, printer, id)
+	printer.layout.concat([keyword, right])
+}
+
+-- A node, then an operator.
+function suffixed = (
+	tree: SyntaxTree
+	printer: Printer
+	id: NodeId
+	operator: String
+): DocumentId mutates printer => {
+	let left = node(tree, printer, id)
+	printer.layout.concat([left, operator])
+}
+
+function forLoop = (tree: SyntaxTree, printer: Printer, id: NodeId): DocumentId mutates printer => {
+	use written = tree.node(id)
+	assert written is Node.For
+	mutable parts: Pieces = [if written.isCompileTime { "@for" } else { "for" }]
+	use arguments = written.parallelArguments
+	if arguments is not none {
+		parts.push(" parallel")
+		let last = arguments.get(-1)
+		if last is not none {
+			let { start, end } = tree.span(id)
+			let open = find(tree.source, afterWord(tree.source, "parallel", start, end), 40)
+			let close = find(tree.source, tree.span(last).end, 41)
+			let brackets = Brackets { opening = "(", closing = ")", open = open + 1, close }
+			parts.push(bracketed(tree, printer, brackets, arguments))
+		}
+	}
+	if written.pattern is not none {
+		parts.push(" ")
+		parts.push(node(tree, printer, written.pattern))
+		if written.index is not none { parts.push(", {written.index.text}") }
+		parts.push(" in")
+	}
+	parts.push(" ")
+	parts.push(node(tree, printer, written.iterable))
+	parts.push(" ")
+	parts.push(node(tree, printer, written.body))
+	printer.layout.concat(parts)
+}

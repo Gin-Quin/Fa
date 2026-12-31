@@ -1,9 +1,11 @@
+use { format } = deps.formatter.formatter
 use { codebase, measure, tree } = root
 use { File, FileError } = std.fs
 
 -- Reads files with the compiler: `tree <file>...` prints what it reads, in the text that the tools
--- of the other compiler print too, and `measure <file>...` the time that it takes. The other
--- commands are the kinds of `codebase`.
+-- of the other compiler print too, `format <file>...` prints it formatted
+-- (`format-without-rewrites` keeps every construct as it is written), and `measure <file>...`
+-- the time that it takes. The other commands are the kinds of `codebase`.
 export function = (texts: Array<String>): Integer => {
 	let command = texts.get(0) ?? ""
 	for path, index in texts {
@@ -21,7 +23,14 @@ export function = (texts: Array<String>): Integer => {
 function output = (command: String, path: String): String throws FileError => {
 	when command is {
 		"measure" => measure(try File.read(path))
+		"format" => formatted(try File.read(path), true)
+		"format-without-rewrites" => formatted(try File.read(path), false)
 		"tree" => tree(path, try File.read(path))
 		else => codebase(command, path)
 	}
+}
+
+function formatted = (source: Bytes, rewrites: Boolean): String => {
+	let { text, diagnostics } = format(source, { rewrites })
+	text ?? diagnostics.map((diagnostic) => "{diagnostic.message}\n").join("")
 }

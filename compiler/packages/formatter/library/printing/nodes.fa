@@ -156,17 +156,7 @@ export namespace = {
 				let keyword = if isMutable { "mutable property " } else { "property " }
 				declaration(tree, printer, keyword, name, typeExpression, expression)
 			}
-			Node.If as { isCompileTime, condition, thenBody, elseBody } => {
-				let start = if isCompileTime { "@if " } else { "if " }
-				let otherwise = if isCompileTime { " @else " } else { " else " }
-				let test = node(tree, printer, condition)
-				mutable parts: Pieces = [start, test, " ", node(tree, printer, thenBody)]
-				if elseBody is not none {
-					parts.push(otherwise)
-					parts.push(node(tree, printer, elseBody))
-				}
-				layout.concat(parts)
-			}
+			Node.If => conditions(tree, printer, id)
 			Node.When as { expression, branches } =>
 				whenExpression(tree, printer, id, expression, branches)
 
@@ -378,6 +368,31 @@ function suffixed = (
 ): DocumentId mutates printer => {
 	let left = node(tree, printer, id)
 	printer.layout.concat([left, operator])
+}
+
+-- `if a { … } else if b { … } else { … }`. A long chain is a loop: it would fill the stack.
+function conditions = (
+	tree: SyntaxTree
+	printer: Printer
+	id: NodeId
+): DocumentId mutates printer => {
+	mutable parts: Pieces = []
+	mutable next: NodeId? = id
+	while next is not none {
+		use written = tree.node(next)
+		if written is not Node.If {
+			parts.push(node(tree, printer, next))
+			break
+		}
+		let { isCompileTime, condition, thenBody, elseBody } = written
+		parts.push(if isCompileTime { "@if " } else { "if " })
+		parts.push(node(tree, printer, condition))
+		parts.push(" ")
+		parts.push(node(tree, printer, thenBody))
+		if elseBody is not none { parts.push(if isCompileTime { " @else " } else { " else " }) }
+		next = elseBody
+	}
+	printer.layout.concat(parts)
 }
 
 function forLoop = (tree: SyntaxTree, printer: Printer, id: NodeId): DocumentId mutates printer => {

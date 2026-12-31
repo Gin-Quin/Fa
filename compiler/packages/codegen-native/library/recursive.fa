@@ -1,0 +1,151 @@
+use { Program } = deps.ir.program.core
+use { TypeId, TypeKind } = deps.ir.types
+use { Equality, Side } = folder.comparison
+use { Machine, size, Word } = folder.llvm
+use { Module } = folder.module
+use { Context } = folder.printing
+use { Transfer, TypeFunction, typeFunction } = folder.typeFunctions
+
+-- Recursive values: a `Rec<n>` is the address of a block that holds the entry of the layout table.
+--
+-- The runtime runs the operations that walk from block to block, without the stack:
+-- `design/native-code.md`, section 5.
+export namespace = {
+	-- The contents of a value: those of its block when it is recursive, itself otherwise.
+	function open = (module: Module, valueType: TypeId, address: Word): Side mutates module => {
+		if module.types.kind(valueType) is not TypeKind.Recursive {
+			return { valueType, address }
+		}
+		{
+			valueType = module.types.unfold(valueType)
+			address = module.code.load(Machine.pointer, address)
+		}
+	}
+
+	-- The address of a value whose contents stand in the frame, which is then its block.
+	function enclose = (module: Module, valueType: TypeId, contents: Word): Word mutates module => {
+		if module.types.kind(valueType) is not TypeKind.Recursive {
+			return contents
+		}
+		let block = module.pointerTemporary()
+		module.code.store(contents, block)
+		block
+	}
+
+	-- Gives a new block to a place. It holds anything.
+	function createBlock = (
+		module: Module
+		valueType: TypeId
+		target: Word
+	): Word mutates module => {
+		let bytes = module.table.layout(module.types.unfold(valueType)).size
+		let block = module.compute(folder.runtime.allocate, [size(bytes)])
+		module.code.store(block, target)
+		block
+	}
+
+	-- Writes the contents of a value in a new block. What returns has a block already.
+	function transferBlock = (
+		program: Program
+		module: Module
+		transfer: Transfer
+		from: TypeId
+		source: Word
+		to: TypeId
+		target: Word
+	): Void mutates module => {
+		let given = open(module, from, source)
+		let received = if transfer == Transfer.returned { open(module, to, target) } else {
+			Side {
+				valueType = module.types.unfold(to)
+				address = createBlock(module, to, target)
+			}
+		}
+		let copier = typeFunction(program, module, TypeFunction.Transfer {
+			transfer
+			from = given.valueType
+			to = received.valueType
+		})
+		module.call(folder.runtime.recursiveTransfer, [given.address, received.address, copier])
+	}
+
+	-- Gives a block back after `release` has given back what it holds.
+	function releaseBlock = (
+		program: Program
+		module: Module
+		block: Word
+		release: TypeFunction
+	): Void mutates module => {
+		let releaser = typeFunction(program, module, release)
+		module.call(folder.runtime.recursiveRelease, [block, releaser])
+	}
+
+	-- Ends the loan of a value that needed a block of its own.
+	function releaseLentBlock = (
+		program: Program
+		module: Module
+		from: TypeId
+		to: TypeId
+		address: Word
+	): Void mutates module => {
+		let lent = open(module, to, address)
+		let given = module.types.unfold(from)
+		if module.types.same(given, lent.valueType) {
+			module.call(folder.runtime.release, [lent.address])
+		} else {
+			releaseBlock(program, module, lent.address, TypeFunction.ReleaseLent {
+				from = given
+				to = lent.valueType
+			})
+		}
+	}
+
+	function hashBlock = (
+		program: Program
+		module: Module
+		valueType: TypeId
+		address: Word
+	): Word mutates module => {
+		let opened = open(module, valueType, address)
+		let hash = typeFunction(program, module, TypeFunction.Hash { valueType = opened.valueType })
+		module.compute(folder.runtime.recursiveHash, [opened.address, hash])
+	}
+
+	function printBlock = (
+		program: Program
+		module: Module
+		context: Context
+		valueType: TypeId
+		address: Word
+	): Void mutates module => {
+		let opened = open(module, valueType, address)
+		let printer = typeFunction(program, module, TypeFunction.Print {
+			context
+			valueType = opened.valueType
+		})
+		module.call(folder.runtime.recursivePrint, [opened.address, printer])
+	}
+
+	-- Returns whether the contents of two values are equal.
+	function returnEqualBlocks = (
+		program: Program
+		module: Module
+		equality: Equality
+		left: Side
+		right: Side
+	): Void mutates module => {
+		let first = open(module, left.valueType, left.address)
+		let second = open(module, right.valueType, right.address)
+		let compare = typeFunction(program, module, TypeFunction.Equal {
+			equality
+			left = first.valueType
+			right = second.valueType
+		})
+		let same = module.compute(folder.runtime.recursiveEqual, [
+			first.address
+			second.address
+			compare
+		])
+		module.code.close("ret {same.text()}")
+	}
+}

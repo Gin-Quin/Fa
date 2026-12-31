@@ -1,0 +1,251 @@
+use { typeText } = deps.ir.text.printer
+use { Program } = deps.ir.program.core
+use { nativeInteger } = deps.ir.ranges
+use { Kind, Member, noneType, stringType, TypeId, TypeKind } = deps.ir.types
+use { lend, resize } = folder.integers
+use { integers, Part } = folder.layout
+use { Machine, nullPointer, size, Word } = folder.llvm
+use { Module } = folder.module
+use { numberOf } = folder.numbers
+use { callTypeFunction, eachAlternative, TypeFunction } = folder.typeFunctions
+
+-- Printing: each value adds its text to the one under construction.
+export namespace = {
+	-- Where a value prints. Only the text of a string depends on it.
+	type Context = Enum {
+		alone
+
+		-- Inside another value a string takes quotes.
+		inside
+	}
+
+	-- Adds the text of the value at an address.
+	function print = (
+		program: Program
+		module: Module
+		context: Context
+		valueType: TypeId
+		address: Word
+	): Void mutates module => {
+		let machine = module.table.layout(valueType).scalar
+		if machine is not none {
+			printScalar(module, context, valueType, module.code.load(machine, address))
+			return
+		}
+		let whole = folder.columnars.whole(program, module, valueType, address)
+		callTypeFunction(program, module, TypeFunction.Print { context, valueType }, [whole])
+	}
+
+	function printScalar = (
+		module: Module
+		context: Context
+		valueType: TypeId
+		value: Word
+	): Void mutates module => {
+		let kind = copy module.types.kind(valueType)
+		when kind is {
+			TypeKind.String => module.call(
+				if context == Context.inside { copy folder.runtime.printQuotedText } else {
+					copy folder.runtime.printText
+				}
+				[value]
+			)
+			TypeKind.Integer as range => {
+				let number = numberOf(range)
+				if nativeInteger.includes(range) {
+					let resized = resize(module, value, number, numberOf(nativeInteger))
+					module.call(folder.runtime.printInteger, [resized])
+				} else {
+					let lent = lend(module, { value, range })
+					module.call(folder.runtime.printWideInteger, [lent])
+				}
+			}
+			TypeKind.BigInt => module.call(folder.runtime.printBig, [value])
+			TypeKind.Float64 => module.call(folder.runtime.printFloat, [value])
+			TypeKind.Float32 => {
+				let widened = folder.floats.widen(module, value)
+				module.call(folder.runtime.printSingle, [widened])
+			}
+			TypeKind.Percentage => module.call(folder.runtime.printPercentage, [value])
+			TypeKind.Boolean => printChoice(module, value, "true", "false")
+			TypeKind.Task => printLiteral(module, "<Task>")
+			TypeKind.Observer => printLiteral(module, "<Subscription>")
+			TypeKind.Cell => printLiteral(module, "<shared>")
+			TypeKind.Pointer => printLiteral(module, "<pointer>")
+			TypeKind.Enumeration as { members } => printMember(module, members, value)
+			TypeKind.Fields as { paths } => {
+				let range = integers(module.types, valueType)
+				assert range is not none
+				let bits = lend(module, { value, range })
+				let names = module.names(paths)
+				module.call(folder.runtime.printFields, [bits, names, size(paths.length)])
+			}
+			else => module.refuse("printing {typeText(module.types, valueType)}")
+		}
+	}
+
+	function printLiteral = (module: Module, text: String): Void mutates module => {
+		let bytes = module.bytes(text)
+		module.call(folder.runtime.printLiteral, [bytes, size(text.utf8Length())])
+	}
+
+	-- The body of `TypeFunction.Print`.
+	function printParts = (
+		program: Program
+		module: Module
+		context: Context
+		valueType: TypeId
+		address: Word
+	): Void mutates module => {
+		use kind = module.types.kind(valueType)
+		when kind is {
+			TypeKind.None => printLiteral(module, "none")
+			TypeKind.Union => eachAlternative(
+				module
+				valueType
+				address
+				(module, part, payload) => {
+					print(program, module, context, part, payload)
+				}
+			)
+			TypeKind.Record =>
+				if module.types.isRange(valueType) {
+					printRange(program, module, valueType, address)
+				} else { printFields(program, module, valueType, address) }
+			TypeKind.Tagged as { tag, data, isTransparent } => {
+				let held = data
+				if held is not none and isTransparent {
+					print(program, module, context, held, address)
+				} else {
+					printLiteral(module, deps.ir.ir.tagLabel(tag))
+					if held is not none {
+						printData(program, module, held, address)
+					}
+				}
+			}
+			TypeKind.Function => printLiteral(module, "<function>")
+			TypeKind.Array | TypeKind.Bytes | TypeKind.Set | TypeKind.Map =>
+				folder.arrays.printItems(program, module, valueType, address)
+			TypeKind.Recursive =>
+				folder.recursive.printBlock(program, module, context, valueType, address)
+			else => module.refuse("printing {typeText(module.types, valueType)}")
+		}
+	}
+}
+
+use { Context, print, printLiteral } = printing
+
+function printChoice = (
+	module: Module
+	condition: Word
+	yes: String
+	no: String
+): Void mutates module => {
+	let first = module.text(yes)
+	let second = module.text(no)
+	let text = module.code.result(
+		Machine.pointer
+		"select {condition.text()}, {first.text()}, {second.text()}"
+	)
+	module.call(folder.runtime.printText, [text])
+}
+
+function printMember = (
+	module: Module
+	members: Array<Member>
+	value: Word
+): Void mutates module => {
+	-- The value is one of the members, so the null address never remains.
+	mutable text = nullPointer
+	for member in members {
+		let name = module.text(member.name)
+		let isMember = module.code.result(Machine.i1, "icmp eq {value.text()}, {member.value}")
+		text = module.code.result(
+			Machine.pointer
+			"select {isMember.text()}, {name.text()}, {text.text()}"
+		)
+	}
+	module.call(folder.runtime.printText, [text])
+}
+
+-- The data of a member. An object has its own braces.
+function printData = (
+	program: Program
+	module: Module
+	data: TypeId
+	address: Word
+): Void mutates module => {
+	if module.types.kind(data) is TypeKind.Union {
+		eachAlternative(module, data, address, (module, part, payload) => {
+			printData(program, module, part, payload)
+		})
+		return
+	}
+	if module.types.alternativeKind(data) is Kind.Object {
+		printLiteral(module, " ")
+		print(program, module, Context.inside, data, address)
+		return
+	}
+	printLiteral(module, "(")
+	print(program, module, Context.inside, data, address)
+	printLiteral(module, ")")
+}
+
+function printFields = (
+	program: Program
+	module: Module
+	record: TypeId
+	address: Word
+): Void mutates module => {
+	let parts = module.table.parts(module.types.fields(record))
+	let isTuple = module.types.isTuple(record)
+	let hasNames = parts.some((part) => not part.isPrivate())
+
+	-- What stands between two values.
+	mutable text = if isTuple { "(" } else if hasNames { "{{ " } else { "{{" }
+	mutable separator = ""
+	for part in parts {
+		if part.isPrivate() {
+			continue
+		}
+		text += separator
+		if not isTuple {
+			text += "{part.name} = "
+		}
+		printLiteral(module, text)
+		let place = module.code.offset(address, part.offset)
+		print(program, module, Context.inside, part.valueType, place)
+		text = ""
+		separator = ", "
+	}
+	text += if isTuple { ")" } else if hasNames { " }}" } else { "}}" }
+	printLiteral(module, text)
+}
+
+-- `1..=4`: the fields are the start, the end and whether the range includes its end.
+function printRange = (
+	program: Program
+	module: Module
+	record: TypeId
+	address: Word
+): Void mutates module => {
+	let parts = module.table.parts(module.types.fields(record))
+	assert parts.length == 3
+	let start = module.code.offset(address, parts[0].offset)
+	let end = module.code.offset(address, parts[1].offset)
+	let includesEnd = module.code.offset(address, parts[2].offset)
+	let endpoint = parts[0].valueType
+	eachAlternative(module, endpoint, start, (module, part, payload) => {
+		if part != noneType {
+			print(program, module, Context.inside, part, payload)
+		}
+	})
+	printLiteral(module, "..")
+	eachAlternative(module, endpoint, end, (module, part, payload) => {
+		if part != noneType {
+			let isIncluded = module.code.load(Machine.i1, includesEnd)
+			printChoice(module, isIncluded, "=", "")
+			print(program, module, Context.inside, part, payload)
+		}
+	})
+}

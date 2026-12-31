@@ -1,0 +1,104 @@
+use { Function } = deps.ir.program.core
+use { conventionOf, Giving, resultSlot } = folder.convention
+use {
+	closeCoroutine
+	frame
+	freeFrame
+	openCoroutine
+	returnStatus
+	suspend
+	waiting
+} = folder.coroutines
+use { Machine, name as machineName, nullPointer, Word } = folder.llvm
+use { hidden, Module } = folder.module
+use { extension } = folder.runtime
+
+-- The functions that the runtime gives to the standard library: `design/platform.md`. Each one
+-- follows the usual convention, and calls the function `fa_` of the same name.
+export namespace = {
+	function write = (module: Module, written: Function, name: String): Void mutates module => {
+		let convention = conventionOf(module.types, module.table, written)
+		let given = convention.ownArguments()
+		mutable inputs: Array<Word> = []
+		module.openFunction()
+		if written.isAsync {
+			openCoroutine(module, waiting)
+			for argument in given {
+				inputs.push(argument)
+			}
+			inputs.push(frame)
+			let call = callText(module, name, Machine.i1, inputs)
+			let waits = module.code.result(Machine.i1, call)
+			waitIf(module, waits)
+			closeCoroutine(module)
+		} else {
+			if convention.result is Giving.Slot {
+				inputs.push(resultSlot)
+			}
+			for argument in given {
+				inputs.push(argument)
+			}
+			if convention.result is Giving.Register {
+				let { machine } = convention.result
+				let call = callText(module, name, machine, inputs)
+				let result = module.code.result(machine, call)
+				module.code.close("ret {result.text()}")
+			} else {
+				let call = callText(module, name, none, inputs)
+				module.code.emit(call)
+				module.code.close("ret void")
+			}
+		}
+		module.finish("{hidden} {convention.header()}")
+	}
+}
+
+-- A call of a function of the runtime, which it declares.
+function callText = (
+	module: Module
+	name: String
+	result: Machine?
+	inputs: Array<Word>
+): String mutates module => {
+	let symbol = "@fa_{snakeCase(name)}"
+	let answer = if result is none { "void" } else { "{extension(result)}{machineName(result)}" }
+	mutable types = ""
+	mutable values = ""
+	for { machine, name }, index in inputs {
+		if index > 0 {
+			types += ", "
+			values += ", "
+		}
+		types += machineName(machine)
+		values += "{machineName(machine)} {extension(machine)}{name}"
+	}
+	module.declare(symbol, "declare {answer} {symbol}({types}) nounwind")
+	"call {answer} {symbol}({values})"
+}
+
+-- Suspends the coroutine when the runtime will resume it, then ends the call.
+function waitIf = (module: Module, waits: Word): Void mutates module => {
+	let suspended = module.code.label()
+	let end = module.code.label()
+	let cancelled = module.code.label()
+	module.code.branch(waits, suspended, end)
+	module.code.place(suspended)
+	suspend(module, cancelled)
+	module.code.jump(end)
+	module.code.place(cancelled)
+	freeFrame(module)
+	module.code.place(end)
+	returnStatus(module, nullPointer)
+}
+
+function snakeCase = (name: String): String => {
+	mutable text = ""
+	for character in name.characters() {
+		let lower = character.toLowerCase()
+		if lower != character {
+			text += "_"
+		}
+		text += lower
+	}
+	text
+}

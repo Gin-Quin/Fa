@@ -1,0 +1,101 @@
+use { Label, Machine, nullPointer, pointer, Word, word } = folder.llvm
+use { Module } = folder.module
+
+-- The end of a coroutine: it gives its status, frees its frame, then answers its caller. A
+-- cancellation enters at the second block and a wait at the last one.
+let returnLabel = ".return"
+let freeLabel = ".free"
+let suspendedLabel = ".suspended"
+
+-- The answer of the call, in a slot that outlives its frame.
+let answerSlot = pointer("%.answer")
+
+-- The functions that can wait, as coroutines of LLVM: `design/native-code.md`, section 4.
+--
+-- LLVM splits a coroutine into the function that starts it and those that resume or destroy a
+-- frame that waits: https://llvm.org/docs/Coroutines.html
+export namespace = {
+	-- What the text of every coroutine holds.
+	let coroutine = "@llvm.coro.id("
+
+	-- The frame of the running coroutine.
+	let frame = pointer("%.frame")
+
+	-- What a function that waits answers in place of its status. No error has this address.
+	let waiting = pointer("inttoptr (i64 1 to ptr)")
+
+	-- Makes a coroutine of the function, before its first instruction. `suspended` is what its
+	-- caller receives when it waits.
+	function openCoroutine = (module: Module, suspended: Word): Void mutates module => {
+		module.code.isCoroutine = true
+		let caller = module.pointerSlot(".caller")
+		module.code.reserveOutsideFrame(answerSlot)
+		module.code.emit("%.id = call token {coroutine}i32 0, {caller.text()}, ptr null, ptr null)")
+		let size = module.code.result(Machine.i64, "call i64 @llvm.coro.size.i64()")
+		let block = module.compute(folder.runtime.allocate, [size])
+		module.code.emit(
+			"{frame.name} = call noalias ptr @llvm.coro.begin(token %.id, {block.text()})"
+		)
+		module.code.store(nullPointer, caller)
+		module.code.store(suspended, answerSlot)
+	}
+
+	-- Suspends the coroutine, which goes on with the next instruction. A cancellation goes to a
+	-- block that leaves the call, then frees its frame.
+	function suspend = (module: Module, cancelled: Label): Void mutates module => {
+		let answer = module.code.result(
+			Machine.i8
+			"call i8 @llvm.coro.suspend(token none, i1 false)"
+		)
+		let resumed = module.code.label()
+		module.code.switch(
+			answer
+			[{ value = 0, label = resumed }, { value = 1, label = cancelled }]
+			suspendedLabel
+		)
+		module.code.place(resumed)
+	}
+
+	-- The status of a call from its answer, once it has ended.
+	function waitFor = (module: Module, answer: Word, cancelled: Label): Word mutates module => {
+		let status = module.pointerTemporary()
+		module.code.store(answer, status)
+		let waits = module.code.label()
+		let ended = module.code.label()
+		let isWaiting = module.code.result(Machine.i1, "icmp eq {answer.text()}, {waiting.name}")
+		module.code.branch(isWaiting, waits, ended)
+		module.code.place(waits)
+		module.call(folder.runtime.taskAwait, [frame])
+		suspend(module, cancelled)
+		let late = module.compute(folder.runtime.taskStatus, [])
+		module.code.store(late, status)
+		module.code.place(ended)
+		module.code.load(Machine.pointer, status)
+	}
+
+	-- Ends the call, once it has left its blocks.
+	function returnStatus = (module: Module, status: Word): Void mutates module => {
+		module.code.store(status, answerSlot)
+		module.code.jump(returnLabel)
+	}
+
+	-- Ends a cancelled call, once it has left its blocks.
+	function freeFrame = (module: Module): Void mutates module => module.code.jump(freeLabel)
+
+	-- Writes the end of the coroutine.
+	function closeCoroutine = (module: Module): Void mutates module => {
+		module.code.place(returnLabel)
+		let status = module.code.load(Machine.pointer, answerSlot)
+		module.call(folder.runtime.taskReturn, [status])
+		module.code.place(freeLabel)
+		let block = module.code.result(
+			Machine.pointer
+			"call ptr @llvm.coro.free(token %.id, {frame.text()})"
+		)
+		module.call(folder.runtime.release, [block])
+		module.code.place(suspendedLabel)
+		module.code.emit("call void @llvm.coro.end({frame.text()}, i1 false, token none)")
+		let answer = module.code.load(Machine.pointer, answerSlot)
+		module.code.close("ret {answer.text()}")
+	}
+}

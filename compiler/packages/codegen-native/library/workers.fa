@@ -1,0 +1,165 @@
+use { Operand, Program, stringConstant } = deps.ir.program.core
+use { Field, TypeId, TypeKind } = deps.ir.types
+use {
+	afterContents
+	afterContentsOffset
+	capturedOffset
+	createEnvironment
+} = folder.closures
+use { equal, Equality, Side } = folder.comparison
+use { Body } = folder.functions
+use { combine } = folder.integers
+use { Machine, name as machineName, nullPointer, size, Word } = folder.llvm
+use { Module } = folder.module
+use { operandType, read } = folder.places
+use {
+	release
+	Transfer
+	transfer
+	TypeFunction
+	typeFunction
+} = folder.typeFunctions
+
+-- The part that an observer follows, and the bit of `compareParts`, for each field that a worker
+-- shows. The last one stands for all the fields that have none of their own.
+function part = (position: Integer): Integer => Math.min(position, 63)
+
+-- What a worker shows to the others: `design/threads.md`.
+--
+-- The runtime keeps the values that the last action left, in an environment that nothing changes.
+-- It asks the functions of this file for them, and which ones differ from those before.
+export namespace = {
+	-- `worker.read`. The observer that runs depends on the field.
+	function readWorker = (
+		program: Program
+		module: Module
+		body: Body
+		arguments: Array<Operand>
+		target: Side
+	): Void mutates module, body => {
+		use worker = deps.foundation.at(arguments, 0)
+		let name = stringConstant(deps.foundation.at(arguments, 1))
+		assert name is not none
+		let valueType = operandType(program, module, body, worker)
+		let fields = shownFields(module, valueType)
+		let position = fields.map((field) => field.name).indexOf(name)
+		assert position is not none
+		let handle = read(program, module, body, worker, valueType)
+		let place = afterContents(module, handle, module.cell(valueType).contents)
+		let values = module.compute(folder.runtime.workerRead, [place, size(part(position))])
+		let offset = capturedOffset + module.table.fieldOffset(fields, position)
+		let value = module.code.offset(values, offset)
+		transfer(
+			program
+			module
+			Transfer.copied
+			deps.foundation.at(fields, position).valueType
+			value
+			target.valueType
+			target.address
+		)
+		module.call(folder.runtime.environmentRelease, [values])
+	}
+
+	-- Prepares the worker whose handle stands at an address, once its contents are there.
+	function openWorker = (
+		program: Program
+		module: Module
+		cell: TypeId
+		address: Word
+	): Void mutates module => {
+		let handle = module.code.load(Machine.pointer, address)
+		let place = afterContents(module, handle, module.cell(cell).contents)
+		mutable collect = nullPointer
+		mutable compare = nullPointer
+		if module.types.shown(module.cell(cell)).length > 0 {
+			collect = typeFunction(program, module, TypeFunction.Collect { worker = cell })
+			compare = typeFunction(program, module, TypeFunction.Compare { worker = cell })
+		}
+		module.call(folder.runtime.workerOpen, [handle, place, collect, compare])
+	}
+
+	-- The body of `TypeFunction.Close`.
+	function closeParts = (
+		program: Program
+		module: Module
+		worker: TypeId
+		contents: Word
+	): Void mutates module => {
+		let { contents as valueType } = module.cell(worker)
+		release(program, module, valueType, contents)
+		let place = module.code.offset(contents, afterContentsOffset(module.table, valueType))
+		module.call(folder.runtime.workerClose, [place])
+	}
+
+	-- The body of `TypeFunction.Collect`. Gives the environment.
+	function collectParts = (
+		program: Program
+		module: Module
+		worker: TypeId
+		handle: Word
+	): Word mutates module => {
+		let held = module.cell(worker)
+		let { valueType, address } = folder.recursive.open(
+			module
+			held.contents
+			module.code.offset(handle, capturedOffset)
+		)
+		let fields = shownFields(module, worker)
+		let record = module.intern(TypeKind.Record { fields = copy fields })
+		let values = createEnvironment(program, module, module.table.layout(record).size, record)
+		for position, index in module.types.shown(held) {
+			let sourceOffset = module.table.fieldOffset(module.types.fields(valueType), position)
+			let source = module.code.offset(address, sourceOffset)
+			let targetOffset = capturedOffset + module.table.fieldOffset(fields, index)
+			let target = module.code.offset(values, targetOffset)
+			let { valueType as shown } = deps.foundation.at(fields, index)
+			transfer(program, module, Transfer.copied, shown, source, shown, target)
+		}
+		values
+	}
+
+	-- The body of `TypeFunction.Compare`. Gives the bits of the values that differ.
+	function compareParts = (
+		program: Program
+		module: Module
+		worker: TypeId
+		left: Word
+		right: Word
+	): Word mutates module => {
+		let fields = shownFields(module, worker)
+		let i64 = machineName(Machine.i64)
+		mutable changes = size(0)
+		for { valueType }, index in fields {
+			let offset = capturedOffset + module.table.fieldOffset(fields, index)
+			let one = module.code.offset(left, offset)
+			let other = module.code.offset(right, offset)
+			let isSame = equal(program, module, Equality.values, { valueType, address = one }, {
+				valueType
+				address = other
+			})
+			let change = module.code.result(
+				Machine.i64
+				"select {isSame.text()}, {i64} 0, {i64} {bitAt(part(index))}"
+			)
+			changes = combine(module, "or", changes, change)
+		}
+		changes
+	}
+}
+
+-- The fields that a worker shows, side by side as those of a record.
+function shownFields = (module: Module, worker: TypeId): Array<Field> => {
+	let held = module.cell(worker)
+	use fields = module.types.fields(module.types.unfold(held.contents))
+	module.types.shown(held).map((position): Field => copy deps.foundation.at(fields, position))
+}
+
+-- The signed word whose only bit stands at a position.
+function bitAt = (position: Integer): BigInt => {
+	mutable bit = 1n
+	for _index in 0..position {
+		bit *= 2n
+	}
+	if position == 63 { -bit } else { bit }
+}

@@ -1,0 +1,318 @@
+use { typeText } = deps.ir.text.printer
+use {
+	BinaryOperator
+	Operand
+	Program
+	StringOperation
+	stringOperationType
+} = deps.ir.program.core
+use { nativeInteger, uint32 } = deps.ir.ranges
+use { booleanType, nativeIntegerType, noneType, stringType, TypeId } = deps.ir.types
+use { readIndex, withAdjacentItems } = folder.arrays
+use { atExit, Body, Ending } = folder.functions
+use { boolean, Machine, name as machineName, nullPointer, Word } = folder.llvm
+use { Module } = folder.module
+use { hull } = folder.numbers
+use { load, operandType, read } = folder.places
+use { RuntimeFunction } = folder.runtime
+use { choose, convert, storeAs, storeEmpty } = folder.typeFunctions
+use { closeNew, openNew, Typed } = folder.values
+
+-- The two lengths in the header of a block.
+let bytesOffset = 8
+let unitsOffset = 16
+
+-- The string operations of the IR, on the blocks of the runtime. A position counts UTF-16 code
+-- units.
+export namespace = {
+	-- The number of code units.
+	function textLength = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+	): Typed mutates module, body => headerPart(program, module, body, operand, unitsOffset)
+
+	function textSlice = (
+		program: Program
+		module: Module
+		body: Body
+		source: Operand
+		start: Operand
+		end: Operand
+	): Typed mutates module, body => {
+		let text = readText(program, module, body, source)
+		let first = readIndex(program, module, body, start)
+		let last = readIndex(program, module, body, end)
+		Typed {
+			value = module.compute(folder.runtime.textSlice, [text, first, last])
+			valueType = stringType
+		}
+	}
+
+	-- A string that holds a part of the one at an address. The current block releases it.
+	function textView = (
+		program: Program
+		module: Module
+		body: Body
+		address: Word
+		valueType: TypeId
+		start: Operand
+		end: Operand
+	): Word mutates module, body => {
+		let text = load(program, module, address, valueType, valueType)
+		let first = readIndex(program, module, body, start)
+		let last = readIndex(program, module, body, end)
+		let part = module.compute(folder.runtime.textSlice, [text, first, last])
+		let slot = module.temporary(valueType)
+		module.code.store(part, slot)
+		atExit(body, Ending.Release { valueType, address = slot })
+		slot
+	}
+
+	-- Reads a string at a proven position.
+	function textAt = (
+		program: Program
+		module: Module
+		body: Body
+		operator: BinaryOperator
+		source: Operand
+		index: Operand
+	): Typed mutates module, body => {
+		let text = readText(program, module, body, source)
+		let position = readIndex(program, module, body, index)
+		when operator is {
+			BinaryOperator.unitAt => {
+				let end = module.code.result(Machine.i64, "add {position.text()}, 1")
+				Typed {
+					value = module.compute(folder.runtime.textSlice, [text, position, end])
+					valueType = stringType
+				}
+			}
+			BinaryOperator.codeUnitAt => Typed {
+				value = module.compute(folder.runtime.textCodeUnitAt, [text, position])
+				valueType = module.integerType(uint32)
+			}
+			else => Typed {
+				value = module.compute(folder.runtime.textCodePointAt, [text, position])
+				valueType = stringType
+			}
+		}
+	}
+
+	-- Whether a string holds another one: anywhere, at its start or at its end.
+	function textHolds = (
+		program: Program
+		module: Module
+		body: Body
+		operator: BinaryOperator
+		source: Operand
+		searched: Operand
+	): Typed mutates module, body => {
+		if operator is BinaryOperator.includes {
+			let { isFound } = search(program, module, body, source, searched, false)
+			return { value = isFound, valueType = booleanType }
+		}
+		let called = if operator is BinaryOperator.startsWith {
+			copy folder.runtime.textStartsWith
+		} else { copy folder.runtime.textEndsWith }
+		let text = readText(program, module, body, source)
+		let part = readText(program, module, body, searched)
+		Typed { value = module.compute(called, [text, part]), valueType = booleanType }
+	}
+
+	-- Gives the position of the first or the last match, or `none`.
+	function findText = (
+		program: Program
+		module: Module
+		body: Body
+		operator: BinaryOperator
+		source: Operand
+		searched: Operand
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		let isLast = operator is BinaryOperator.lastIndexOf
+		let { position, isFound } = search(program, module, body, source, searched, isLast)
+		choose(module, isFound, (module, isFound) => {
+			if isFound {
+				storeAs(program, module, position, nativeIntegerType, to, target)
+			} else { storeEmpty(module, noneType, to, target) }
+		})
+	}
+
+	function transform = (
+		program: Program
+		module: Module
+		body: Body
+		operation: StringOperation
+		operands: Array<Operand>
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		assert operands.length > 0
+		if operation is StringOperation.utf8Length {
+			-- A lone surrogate takes as many bytes as the character that replaces it.
+			let { value, valueType } = headerPart(program, module, body, operands[0], bytesOffset)
+			storeAs(program, module, value, valueType, to, target)
+			return
+		}
+		let from = stringOperationType(operation)
+		if operation is StringOperation.join {
+			assert operands.length > 1
+			let separator = readText(program, module, body, operands[1])
+			let text = withAdjacentItems(
+				program
+				module
+				body
+				operands[0]
+				(module, texts) => module.compute(folder.runtime.textJoin, [texts, separator])
+			)
+			storeAs(program, module, text, from, to, target)
+			return
+		}
+		let { called, flags } = runtimeFunction(operation)
+		mutable inputs: Array<Word> = []
+		for operand in operands {
+			inputs.push(
+				if operandType(program, module, body, operand) == stringType {
+					readText(program, module, body, operand)
+				} else { readSize(program, module, body, operand) }
+			)
+		}
+		for flag in flags {
+			inputs.push(boolean(flag))
+		}
+		if called.result is not none {
+			let result = module.compute(called, inputs)
+			storeAs(program, module, result, from, to, target)
+			return
+		}
+		let place = openNew(module, from, to, target)
+		inputs.push(place)
+		module.call(called, inputs)
+		closeNew(program, module, from, place, to, target)
+	}
+}
+
+type Match = { position: Word, isFound: Word }
+
+-- The function that gives the result of an operation, with what it takes after the operands.
+type Transformation = { called: RuntimeFunction, flags: Array<Boolean> }
+
+function readText = (
+	program: Program
+	module: Module
+	body: Body
+	operand: Operand
+): Word mutates module, body => read(program, module, body, operand, stringType)
+
+function headerPart = (
+	program: Program
+	module: Module
+	body: Body
+	operand: Operand
+	part: Integer
+): Typed mutates module, body => {
+	let text = readText(program, module, body, operand)
+	let place = module.code.offset(text, part)
+	Typed { value = module.code.load(Machine.i64, place), valueType = nativeIntegerType }
+}
+
+-- The position of a match, and whether there is one.
+function search = (
+	program: Program
+	module: Module
+	body: Body
+	source: Operand
+	searched: Operand
+	isLast: Boolean
+): Match mutates module, body => {
+	let text = readText(program, module, body, source)
+	let part = readText(program, module, body, searched)
+	let position = module.compute(folder.runtime.textPosition, [text, part, boolean(isLast)])
+	Match {
+		position
+		isFound = module.code.result(Machine.i1, "icmp sge {position.text()}, 0")
+	}
+}
+
+-- An integer as a size: zero when it is negative, and a size that no memory has when it is too
+-- large.
+function readSize = (
+	program: Program
+	module: Module
+	body: Body
+	operand: Operand
+): Word mutates module, body => {
+	let from = operandType(program, module, body, operand)
+	let range = module.types.integerRange(from)
+	if range is none {
+		module.refuse("a size of type {typeText(module.types, from)}")
+		return nullPointer
+	}
+	let given = read(program, module, body, operand, from)
+	let wide = module.integerType(hull([range, nativeInteger]))
+	let size = convert(module, given, from, wide)
+	let machine = machineName(size.machine)
+	let positive = module.code.result(
+		size.machine
+		"call {machine} @llvm.smax.{machine}({size.text()}, {machine} 0)"
+	)
+	let limited = module.code.result(
+		size.machine
+		"call {machine} @llvm.smin.{machine}({positive.text()}, {machine} {nativeInteger.maximum})"
+	)
+	convert(module, limited, wide, nativeIntegerType)
+}
+
+function runtimeFunction = (operation: StringOperation): Transformation => {
+	use runtime = folder.runtime
+	when operation is {
+		StringOperation.upperCase => Transformation {
+			called = copy runtime.textChangeCase
+			flags = [true]
+		}
+		StringOperation.lowerCase => Transformation {
+			called = copy runtime.textChangeCase
+			flags = [false]
+		}
+		StringOperation.trim => Transformation {
+			called = copy runtime.textTrim
+			flags = [true, true]
+		}
+		StringOperation.trimStart => Transformation {
+			called = copy runtime.textTrim
+			flags = [true, false]
+		}
+		StringOperation.trimEnd => Transformation {
+			called = copy runtime.textTrim
+			flags = [false, true]
+		}
+		StringOperation.wellFormed => Transformation {
+			called = copy runtime.textIsWellFormed
+			flags = []
+		}
+		StringOperation.replace => Transformation {
+			called = copy runtime.textReplace
+			flags = [false]
+		}
+		StringOperation.replaceAll => Transformation {
+			called = copy runtime.textReplace
+			flags = [true]
+		}
+		StringOperation.repeat => Transformation { called = copy runtime.textRepeat, flags = [] }
+		StringOperation.padStart => Transformation { called = copy runtime.textPad, flags = [true] }
+		StringOperation.padEnd => Transformation { called = copy runtime.textPad, flags = [false] }
+		StringOperation.codePoints => Transformation {
+			called = copy runtime.textCodePoints
+			flags = []
+		}
+		StringOperation.characters => Transformation {
+			called = copy runtime.textCharacters
+			flags = []
+		}
+		-- `join` and `utf8Length` are written apart.
+		else => Transformation { called = copy runtime.textSplit, flags = [] }
+	}
+}

@@ -1,0 +1,332 @@
+use { typeText } = deps.ir.text.printer
+use {
+	Block
+	Function
+	FunctionId
+	isNarrowing
+	LocalId
+	Operand
+	Place
+	placeOf
+	Program
+	Statement
+	statementInputs
+} = deps.ir.program.core
+use { booleanType, Kind, Ownership, TypeId } = deps.ir.types
+use { Side } = folder.comparison
+use { noSlots } = folder.convention
+use { atExit, Body, chooseIn, Ending } = folder.functions
+use { boolean, Machine, nullPointer, size, Word } = folder.llvm
+use { Module } = folder.module
+use { designate } = folder.places
+use {
+	alternative
+	callTypeFunction
+	holds
+	release
+	TypeFunction
+	typeFunction
+} = folder.typeFunctions
+
+-- The destructors of the program: `design/native-code.md`, section 5.
+--
+-- The ownership pass says where a destructor runs. What only the running program knows is
+-- whether a local still owns its value, and what was moved out of it.
+export namespace = {
+	-- What a function remembers about the locals that a destructor can end.
+	type Lives = {
+		-- Whether each of these locals owns a value.
+		live: Map<LocalId, Word> = []
+
+		-- Each place below them that a move can empty.
+		holes: Array<Hole> = []
+	}
+
+	-- A place, and the slot of its address, which is null while the place keeps its value.
+	type Hole = { place: Place, slot: Word }
+
+	-- Reserves what the destructors of the function need.
+	function prepareDestructors = (
+		program: Program
+		module: Module
+		body: Body
+	): Void mutates module, body => {
+		use written = program.functionAt(body.functionId)
+		prepareLives(program, module, body, written.body)
+		if written.body.someStatement((statement) => statement is Statement.DeferChild) {
+			let machine = if body.convention.receivesRow(0) { Machine.row } else {
+				Machine.pointer
+			}
+			let destructor = typeFunction(program, module, TypeFunction.Destroy {
+				destructor = body.functionId
+				machine
+			})
+			let waiting = module.compute(folder.runtime.openDestructor, [destructor])
+			atExit(body, Ending.DestroyChildren { waiting })
+		}
+	}
+
+	-- Reserves what tells whether the locals that a block names still have their values.
+	function prepareLives = (
+		program: Program
+		module: Module
+		body: Body
+		block: Block
+	): Void mutates module, body.lives => {
+		use written = program.functionAt(body.functionId)
+		block.eachStatement((statement) => {
+			let local = endedLocal(written, statement)
+			if local is not none and not body.lives.live.includes(local) {
+				let slot = module.slot("{written.local(local).name} is live", booleanType)
+				body.lives.live[local] = slot
+			}
+		})
+		block.eachStatement((statement) => {
+			for operand in statementInputs(statement) {
+				if operand is Operand.Move {
+					let place = emptiedPlace(operand.place)
+					let isKnown = body.lives.holes.some((hole) => hole.place == place)
+					if place.path.length > 0
+						and not isKnown
+						and body.lives.live.includes(place.local) {
+						let slot = module.pointerSlot("hole {body.lives.holes.length}")
+						body.lives.holes.push({ place, slot })
+					}
+				}
+			}
+		})
+	}
+
+	-- Remembers that a place received a value.
+	function filled = (module: Module, body: Body, place: Place): Void mutates module => {
+		if place.path.length == 0 {
+			setLive(module, body, place.local, true)
+		}
+		for { slot } in holesBelow(body, place) {
+			module.code.store(nullPointer, slot)
+		}
+	}
+
+	function setLive = (
+		module: Module
+		body: Body
+		local: LocalId
+		isLive: Boolean
+	): Void mutates module => {
+		let slot = body.lives.live.get(local)
+		if slot is not none {
+			module.code.store(boolean(isLive), slot)
+		}
+	}
+
+	-- Remembers that the value of a place moved away.
+	function emptied = (
+		program: Program
+		module: Module
+		body: Body
+		moved: Place
+	): Void mutates module, body => {
+		let place = emptiedPlace(moved)
+		if place.path.length == 0 {
+			setLive(module, body, place.local, false)
+			return
+		}
+		let hole = copy body.lives.holes.find((hole) => hole.place == place)
+		if hole is not none {
+			let { address } = designate(program, module, body, place)
+			module.code.store(address, hole.slot)
+		}
+	}
+
+	-- Ends the value of a local, if it still has one.
+	function destroyLocal = (
+		program: Program
+		module: Module
+		body: Body
+		local: LocalId
+		destructor: FunctionId
+	): Void mutates module, body => {
+		let slot = body.lives.live.get(local)
+		assert slot is not none
+		let isLive = module.code.load(Machine.i1, slot)
+		chooseIn(program, module, body, isLive, (module, body, isLive) => {
+			if isLive {
+				setLive(module, body, local, false)
+				let holes = openHoles(program, module, body, placeOf(local))
+				destroy(program, module, destructor, body.address(local))
+				closeHoles(module, holes)
+			}
+		})
+	}
+
+	-- The statement `drop`: the memory goes back at once.
+	function dropLocal = (
+		program: Program
+		module: Module
+		body: Body
+		local: LocalId
+		destructor: FunctionId?
+	): Void mutates module, body => {
+		if destructor is none {
+			setLive(module, body, local, false)
+		} else { destroyLocal(program, module, body, local, destructor) }
+		let { valueType } = program.functionAt(body.functionId).local(local)
+		let layout = module.table.layout(valueType)
+		if layout.isManaged {
+			let address = body.address(local)
+			release(program, module, valueType, address)
+			module.code.clear(address, layout.size)
+		}
+	}
+
+	-- Runs a destructor for the value of a place, which something else replaces or releases.
+	function finalize = (
+		program: Program
+		module: Module
+		body: Body
+		place: Place
+		destructor: FunctionId
+	): Void mutates module, body => {
+		if ownsWhole(program.functionAt(body.functionId), place) {
+			destroyLocal(program, module, body, place.local, destructor)
+			return
+		}
+		let holes = openHoles(program, module, body, place)
+		ifPresent(program, module, body, place, (module, present) => {
+			destroy(program, module, destructor, present.address)
+		})
+		closeHoles(module, holes)
+	}
+
+	-- Leaves the value of a place to the destructor of the whole one.
+	function deferChild = (
+		program: Program
+		module: Module
+		body: Body
+		place: Place
+		destructor: FunctionId
+	): Void mutates module, body => {
+		let expected = program.functionAt(destructor).local(0).valueType
+		ifPresent(program, module, body, place, (module, present) => {
+			let address = alternative(module, present.address, present.valueType, expected)
+			if address is none {
+				let stored = typeText(module.types, present.valueType)
+				module.refuse("a child {typeText(module.types, expected)} in {stored}")
+				return
+			}
+			let called = typeFunction(program, module, TypeFunction.Destroy {
+				destructor
+				machine = address.machine
+			})
+			module.call(folder.runtime.deferChild, [called, address])
+		})
+	}
+
+	-- The body of `TypeFunction.Destroy`: calls the destructor for the value at an address.
+	function destroyParts = (
+		program: Program
+		module: Module
+		destructor: FunctionId
+		address: Word
+	): Void mutates module => {
+		let { valueType } = program.functionAt(destructor).local(0)
+		let machine = module.table.layout(valueType).scalar
+		let argument = if machine is none { address } else { module.code.load(machine, address) }
+
+		-- It gives nothing and cannot fail.
+		let convention = folder.columnars.calleeOf(program, module, destructor, [argument])
+		module.code.emit(convention.call(noSlots(), [argument]))
+	}
+}
+
+use { filled, Hole, setLive } = cleanup
+
+-- The local whose value a statement ends, when it can have none.
+function endedLocal = (owner: Function, statement: Statement): LocalId? => when statement is {
+	Statement.Defer as { local } => local
+	Statement.Drop as { local, destructor } => if destructor is none { none } else { local }
+	Statement.Finalize as { place } => if ownsWhole(owner, place) { place.local } else { none }
+	else => none
+}
+
+-- Runs a destructor for the value at an address.
+function destroy = (
+	program: Program
+	module: Module
+	destructor: FunctionId
+	address: Word
+): Void mutates module =>
+	callTypeFunction(
+		program
+		module
+		TypeFunction.Destroy { destructor, machine = address.machine }
+		[address]
+	)
+
+-- The holes at a place or below it.
+function holesBelow = (body: Body, place: Place): Array<Hole> =>
+	(copy body.lives.holes).filter(
+		(hole) =>
+			hole.place.local == place.local
+				and hole.place.path.length >= place.path.length
+				and place.path.every((step, index) => hole.place.path.get(index) == step)
+	)
+
+-- Gives the holes of a place to the destructors, until `closeHoles`. Gives their number.
+function openHoles = (
+	program: Program
+	module: Module
+	body: Body
+	place: Place
+): Integer mutates module => {
+	let holes = holesBelow(body, place)
+	for hole in holes {
+		let address = module.code.load(Machine.pointer, hole.slot)
+		let stored = folder.references.storedType(program, module, body, hole.place)
+		let name = module.literal(typeText(module.types, stored))
+		module.call(folder.runtime.addHole, [address, name])
+	}
+	holes.length
+}
+
+function closeHoles = (module: Module, count: Integer): Void mutates module => {
+	if count > 0 {
+		module.call(folder.runtime.removeHoles, [size(count)])
+	}
+}
+
+-- Runs `write` with a value and its address, unless it is `none` or was moved away.
+function ifPresent = (
+	program: Program
+	module: Module
+	body: Body
+	place: Place
+	write: (module: Module, present: Side) => Void mutates module
+): Void mutates module, body => {
+	let designated = designate(program, module, body, place)
+	let { valueType, address } = designated
+	let name = module.literal(typeText(module.types, valueType))
+	mutable isAbsent = module.compute(folder.runtime.isHole, [address, name])
+	if module.types.hasNone(valueType) {
+		let isNone = holds(module, valueType, address, Kind.None)
+		isAbsent = module.code.result(Machine.i1, "or {isAbsent.text()}, {isNone.name}")
+	}
+	chooseIn(program, module, body, isAbsent, (module, _body, isAbsent) => {
+		if not isAbsent {
+			write(module, designated)
+		}
+	})
+}
+
+-- The field or the item that a move empties, whatever view of it the program had.
+function emptiedPlace = (place: Place): Place => {
+	mutable emptied = copy place
+	while emptied.path.length > 0 and isNarrowing(emptied.path[-1]) {
+		emptied.path.pop()
+	}
+	emptied
+}
+
+-- Whether a place is a local that owns its value.
+function ownsWhole = (owner: Function, place: Place): Boolean =>
+	place.path.length == 0 and owner.local(place.local).ownership == Ownership.owned

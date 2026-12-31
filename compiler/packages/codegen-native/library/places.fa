@@ -1,0 +1,442 @@
+use { typeText } = deps.ir.text.printer
+use {
+	Constant
+	isNarrowing
+	Operand
+	operandPlace
+	PathStep
+	Place
+	Program
+	resolveStep
+} = deps.ir.program.core
+use {
+	bigIntType
+	booleanType
+	Kind
+	stringType
+	TypeId
+	TypeKind
+	Types
+} = deps.ir.types
+use { item, kindOf, readIndex, viewItems } = folder.arrays
+use { capturedOffset } = folder.closures
+use { Side } = folder.comparison
+use { Body } = folder.functions
+use { integers, isFloat, machineOf, payloadOffset } = folder.layout
+use { boolean, floatWord, Machine, nullPointer, Word, word } = folder.llvm
+use { Module } = folder.module
+use { numberOf } = folder.numbers
+use {
+	choose
+	contents
+	convert
+	copyScalar
+	holds
+	payload
+	storeAs
+	storeEmpty
+	Transfer
+	transfer
+} = folder.typeFunctions
+
+-- The places and the operands of the IR: finding a value, reading it and giving it to a new
+-- owner.
+export namespace = {
+	-- The address of a value to read and the type of what stands there. An optional reference to
+	-- nothing reads as `none`.
+	function locate = (
+		program: Program
+		module: Module
+		body: Body
+		place: Place
+	): Side mutates module, body => {
+		let { valueType, address } = sourceOf(program, module, body, place)
+		Side {
+			valueType
+			address = folder.columnars.whole(program, module, valueType, address)
+		}
+	}
+
+	-- The address of the storage of a place, which can be a row, and the type of what stands there.
+	function designate = (
+		program: Program
+		module: Module
+		body: Body
+		place: Place
+	): Side mutates module, body => {
+		-- The first step counts the fields of the declared type.
+		mutable current = program.functionAt(body.functionId).local(place.local).valueType
+		let storage = folder.references.storage(program, module, body, place.local)
+		mutable stored = storage.valueType
+		mutable address = storage.address
+		for step in place.path {
+			let resolved = resolveStep(module.types, step, current)
+			assert resolved is not none
+			address = follow(
+				program
+				module
+				body
+				step
+				resolved.shape.valueType
+				resolved.shape.offset
+				resolved.selected
+				stored
+				address
+			)
+			current = resolved.selected
+			stored = resolved.selected
+		}
+		Side { valueType = stored, address }
+	}
+
+	-- The scalar of type `to` that a place holds. The place still owns it.
+	function load = (
+		program: Program
+		module: Module
+		address: Word
+		from: TypeId
+		to: TypeId
+	): Word mutates module => {
+		if module.types.bothIntegerKinds(from) {
+			let slot = module.temporary(to)
+			transfer(program, module, Transfer.copied, from, address, to, slot)
+			return load(program, module, slot, to, to)
+		}
+		if module.types.kind(from) is TypeKind.Union {
+			let shared = module.types.shared(from, to).get(0)
+			if shared is none {
+				refuseReading(module, from, to)
+				return address
+			}
+			let part = shared.left
+			let held = module.code.offset(address, payloadOffset(module.types, module.table, from))
+			return load(program, module, held, part, to)
+		}
+		let machine = module.table.layout(from).scalar
+		if machine is none {
+			refuseReading(module, from, to)
+			return address
+		}
+		convert(module, module.code.load(machine, address), from, to)
+	}
+
+	-- The type of an operand by itself.
+	function operandType = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+	): TypeId mutates module => {
+		when operand is {
+			Operand.Constant as constant => return module.constantType(constant)
+			else => {}
+		}
+		let place = operandPlace(operand)
+		assert place is not none
+		let found = place.valueType(module.types, program.functionAt(body.functionId))
+		assert found is not none
+		found
+	}
+
+	-- The address of an operand that is only read and the type of what stands there. A constant
+	-- gets a slot.
+	function lendOperand = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+	): Side mutates module, body => {
+		when operand is {
+			Operand.Constant as constant => {
+				let valueType = module.constantType(constant)
+				let slot = module.temporary(valueType)
+				storeConstant(program, module, constant, valueType, slot)
+				return { valueType, address = slot }
+			}
+			else => {}
+		}
+		let place = operandPlace(operand)
+		assert place is not none
+		locate(program, module, body, place)
+	}
+
+	-- The value of a scalar operand, which its place still owns.
+	function read = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+	): Word mutates module, body => {
+		when operand is {
+			Operand.Constant as constant => constantWord(module, constant, to)
+			Operand.Place as { place } => readPlace(program, module, body, place, to)
+			Operand.Copy as { place } => readPlace(program, module, body, place, to)
+			Operand.Borrow as { place } => readPlace(program, module, body, place, to)
+			Operand.Move as { place } => {
+				let value = readPlace(program, module, body, place, to)
+				folder.cleanup.emptied(program, module, body, place)
+				value
+			}
+			Operand.Forward | Operand.Gather => {
+				module.refuse("an argument read as a value")
+				nullPointer
+			}
+		}
+	}
+
+	-- The value of a scalar operand for a new owner.
+	function take = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+	): Word mutates module, body => {
+		let value = read(program, module, body, operand, to)
+		if operand is Operand.Constant {
+			return value
+		}
+		if operand is not Operand.Move {
+			return copyScalar(module, value, to)
+		}
+		let { valueType, address } = locate(program, module, body, operand.place)
+		let { size, isManaged } = module.table.layout(valueType)
+		if isManaged {
+			module.code.clear(address, size)
+		}
+		value
+	}
+
+	-- Writes an operand, for a new owner, in a place that owns nothing yet.
+	function storeOperand = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		when operand is {
+			Operand.Constant as constant => storeConstant(program, module, constant, to, target)
+			Operand.Place as { place } =>
+				storePlace(program, module, body, Transfer.copied, place, to, target)
+			Operand.Copy as { place } =>
+				storePlace(program, module, body, Transfer.copied, place, to, target)
+			Operand.Borrow as { place } =>
+				storePlace(program, module, body, Transfer.copied, place, to, target)
+			Operand.Move as { place } => {
+				storePlace(program, module, body, Transfer.moved, place, to, target)
+				folder.cleanup.emptied(program, module, body, place)
+			}
+			Operand.Forward | Operand.Gather => module.refuse("an argument stored as a value")
+		}
+	}
+}
+
+use { load, locate, designate } = places
+
+-- The same as `locate`, except that the address can be a row, which a move has to empty.
+function sourceOf = (
+	program: Program
+	module: Module
+	body: Body
+	place: Place
+): Side mutates module, body => {
+	let designated = designate(program, module, body, place)
+	let declared = program.functionAt(body.functionId).local(place.local).valueType
+	if place.path.length == 0
+		and module.types.hasNone(declared)
+		and not module.types.hasNone(designated.valueType) {
+		return {
+			valueType = declared
+			address = folder.references.readOptional(
+				program
+				module
+				designated.address
+				designated.valueType
+				declared
+			)
+		}
+	}
+	designated
+}
+
+-- The address of what a step selects. `record` is the part of the value that the step goes through,
+-- whose fields start at the position `first`.
+function follow = (
+	program: Program
+	module: Module
+	body: Body
+	step: PathStep
+	record: TypeId
+	first: Integer
+	selected: TypeId
+	stored: TypeId
+	address: Word
+): Word mutates module, body => {
+	if step is PathStep.Shared {
+		return locateShared(module, stored, address, step.tags, step.name)
+	}
+	if isNarrowing(step) {
+		return payload(module, stored, address)
+	}
+	let place = contents(module, stored, kindOf(module.types, record), address)
+	when step is {
+		PathStep.Contents => {
+			let shared = module.code.load(Machine.pointer, place)
+			module.code.offset(shared, capturedOffset)
+		}
+		PathStep.Position as { position } =>
+			if module.types.kind(record) is TypeKind.Record {
+				folder.columnars.fieldPlace(module, place, record, position - first)
+			} else { place }
+		PathStep.Index as { index } => {
+			let position = readIndex(program, module, body, index)
+			item(module, record, place, position)
+		}
+		PathStep.Byte as { index } => {
+			let position = readIndex(program, module, body, index)
+			item(module, record, place, position)
+		}
+		PathStep.View as { start, end } => {
+			if module.types.kind(record) is TypeKind.String {
+				return folder.strings.textView(program, module, body, place, selected, start, end)
+			}
+			let view = viewItems(program, module, body, place, record, start, end)
+			folder.recursive.enclose(module, selected, view)
+		}
+		else => place
+	}
+}
+
+-- The address of a field that the objects of several members have. The member that the value holds
+-- decides where it stands.
+function locateShared = (
+	module: Module
+	union: TypeId
+	address: Word
+	tags: Array<String>
+	name: String
+): Word mutates module => {
+	let found = module.pointerTemporary()
+	for tag in tags {
+		let field = module.types.taggedField(union, tag, name)
+		let member = module.types.tagged(union, tag)
+		assert field is not none and member is not none
+		let record = field.shape.valueType
+		let index = field.index
+		let data = module.types.fieldType(member.valueType, 0)
+		let isHeld = holds(module, union, address, Kind.Tagged { tag })
+		choose(module, isHeld, (module, isHeld) => {
+			if isHeld {
+				let held = contents(module, union, Kind.Tagged { tag }, address)
+				let object = folder.recursive.open(module, data, held)
+				let offset = module.table.fieldOffset(module.types.fields(record), index)
+				let place = module.code.offset(object.address, offset)
+				module.code.store(place, found)
+			}
+		})
+	}
+	module.code.load(Machine.pointer, found)
+}
+
+function readPlace = (
+	program: Program
+	module: Module
+	body: Body
+	place: Place
+	to: TypeId
+): Word mutates module, body => {
+	let { valueType, address } = locate(program, module, body, place)
+	load(program, module, address, valueType, to)
+}
+
+function storePlace = (
+	program: Program
+	module: Module
+	body: Body
+	transfer: Transfer
+	place: Place
+	to: TypeId
+	target: Word
+): Void mutates module, body => {
+	let { valueType, address } = sourceOf(program, module, body, place)
+	folder.typeFunctions.transfer(program, module, transfer, valueType, address, to, target)
+}
+
+function storeConstant = (
+	program: Program
+	module: Module
+	constant: Constant
+	to: TypeId
+	target: Word
+): Void mutates module => {
+	let part = receiver(module, constant, to)
+	if module.table.layout(part).scalar is none {
+		storeEmpty(module, part, to, target)
+		return
+	}
+	storeAs(program, module, constantWord(module, constant, part), part, to, target)
+}
+
+function constantWord = (module: Module, constant: Constant, to: TypeId): Word mutates module => {
+	when constant is {
+		Constant.Integer as value => {
+			let range = integers(module.types, to)
+			if range is not none {
+				return word(numberOf(range).machine(), "{value}")
+			}
+		}
+		Constant.Float64 as value =>
+			if isFloat(module.table, to) {
+				return floatWord(machineOf(module.table, to), value)
+			}
+		Constant.Boolean as value =>
+			if to == booleanType {
+				return boolean(value)
+			}
+		Constant.BigInt as value =>
+			if to == bigIntType {
+				return module.bigInteger(value)
+			}
+		Constant.String as text =>
+			if to == stringType {
+				return module.text(text)
+			}
+		Constant.None => {}
+	}
+	module.refuse("a constant in {typeText(module.types, to)}")
+	nullPointer
+}
+
+-- The alternative of `to` that a constant enters.
+function receiver = (module: Module, constant: Constant, to: TypeId): TypeId mutates module => {
+	let constantType = module.constantType(constant)
+	let kind = kindOf(module.types, constantType)
+	let part = module.types.alternative(to, kind) ?? module.types.numeric(to)
+	assert part is not none
+	if not module.types.bothIntegerKinds(to) {
+		return part
+	}
+	when constant is {
+		-- Its value decides between two integer alternatives.
+		Constant.Integer as value => {
+			for alternative in [part, ...module.types.alternatives(to)] {
+				if holdsInteger(module.types, alternative, value) {
+					return alternative
+				}
+			}
+		}
+		else => {}
+	}
+	part
+}
+
+function holdsInteger = (types: Types, valueType: TypeId, value: BigInt): Boolean => {
+	use kind = types.kind(valueType)
+	kind is TypeKind.Integer and kind.contains(value)
+}
+
+function refuseReading = (module: Module, from: TypeId, to: TypeId): Void mutates module =>
+	module.refuse("reading {typeText(module.types, to)} in {typeText(module.types, from)}")

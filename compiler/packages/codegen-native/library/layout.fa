@@ -170,19 +170,27 @@ export namespace = {
 	-- The integers that a type stores: its values, those of its members or its sets of bits.
 	function integers = (types: Types, id: TypeId): IntegerRange? => integersOf(types.kind(id))
 
+	-- The register of a scalar.
+	function machineOf = (table: LayoutTable, id: TypeId): Machine => {
+		let machine = table.layout(id).scalar
+		assert machine is not none
+		machine
+	}
+
 	-- Whether a value of this type is stored as a float.
 	function isFloat = (table: LayoutTable, id: TypeId): Boolean => {
 		let scalar = table.layout(id).scalar
 		scalar == Machine.float or scalar == Machine.double
 	}
+
+	-- The smallest multiple of an alignment that has room for a size.
+	function roundUp = (size: Integer, alignment: Integer): Integer => {
+		assert alignment > 0
+		(size + alignment - 1) // alignment * alignment
+	}
 }
 
-use { Layout, LayoutTable, hasViews, nullable, scalar, stored, tagMachine } = layout
-
-function roundUp = (size: Integer, alignment: Integer): Integer => {
-	assert alignment > 0
-	(size + alignment - 1) // alignment * alignment
-}
+use { hasViews, Layout, LayoutTable, nullable, roundUp, scalar, stored, tagMachine } = layout
 
 function structure = (types: Types, table: LayoutTable, fields: Array<Field>): String => {
 	mutable text = "{{ "

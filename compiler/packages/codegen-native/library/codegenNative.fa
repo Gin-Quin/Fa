@@ -1,0 +1,108 @@
+use { FunctionId, Program, Statement, statementStart } = deps.ir.program.core
+use { Ownership, TypeId, Types } = deps.ir.types
+use { wholeObjects } = folder.columnars
+use { LayoutTable } = folder.layout
+use { Module } = folder.module
+
+-- The native engine of Fa. `design/native-code.md` specifies its output.
+export namespace = {
+	-- A construct of the IR without a native form.
+	type NativeError = Errors { Unsupported = { construct: String } }
+
+	-- Generates the LLVM IR of a program that passed the validation of the IR.
+	function generate = (program: Program): String throws NativeError.Unsupported => {
+		mutable module = moduleOf(program)
+		try writeUnit(program, module, none)
+	}
+
+	-- Generates the unit of each file of a program, from the signatures of the functions of the
+	-- others.
+	function generateUnits = (program: Program): Array<String> throws NativeError.Unsupported => {
+		mutable units: Array<String> = []
+		for file in files(program) {
+			mutable module = moduleOf(program)
+			units.push(try writeUnit(program, module, file))
+		}
+		units
+	}
+
+	-- The files that declare the functions of a program.
+	function files = (program: Program): Array<String> => {
+		mutable known: Set<String> = []
+		mutable files: Array<String> = []
+		for { file } in program.functions {
+			if known.add(file) {
+				files.push(file)
+			}
+		}
+		files
+	}
+}
+
+use { files, NativeError } = codegenNative
+
+-- What each unit knows about the whole program.
+function moduleOf = (program: Program): Module => {
+	let types = copy program.types
+	let present = presentTypes(program, types)
+	mutable table: LayoutTable = {}
+	table.complete(types)
+	Module {
+		types
+		table
+		hasThreads = hasThreads(program)
+		wholeObjects = wholeObjects(program)
+		present
+	}
+}
+
+-- The type of a place that can't hold `none`, for each parameter that a function changes.
+function presentTypes = (program: Program, types: Types): Map<TypeId, TypeId> => {
+	mutable present: Map<TypeId, TypeId> = []
+	for { locals, parameterCount } in program.functions {
+		for index in 0..parameterCount {
+			let { ownership, valueType } = deps.foundation.at(locals, index)
+			if ownership == Ownership.mutated {
+				let held = types.present(valueType)
+				if held is not none {
+					present[types.canonical(valueType)] = held
+				}
+			}
+		}
+	}
+	present
+}
+
+-- Whether several threads run a part of the program.
+function hasThreads = (program: Program): Boolean =>
+	program.functions.some(
+		(called) => called.body.someStatement((statement) => {
+			if statement is Statement.Loop {
+				return statement.parallelism is not none
+			}
+			let start = statementStart(statement)
+			start is not none and start.isAction
+		})
+	)
+
+function writeUnit = (
+	program: Program
+	module: Module
+	file: String?
+): String throws NativeError.Unsupported mutates module => {
+	module.file = file
+	for index in 0..program.functions.length {
+		let id: FunctionId = deps.foundation.small(index)
+		if module.contains(program.functionAt(id).file) {
+			folder.functions.write(program, module, id)
+			folder.tasks.writeDiscard(program, module, id)
+		}
+	}
+	if module.contains(program.functionAt(program.entry).file) {
+		folder.entry.write(program, module)
+	}
+	if module.refusal is not none {
+		throw NativeError.Unsupported { construct = module.refusal }
+	}
+	module.text_()
+}

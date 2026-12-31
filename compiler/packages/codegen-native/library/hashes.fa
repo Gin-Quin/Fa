@@ -1,0 +1,212 @@
+use { typeText } = deps.ir.text.printer
+use { Program } = deps.ir.program.core
+use { IntegerRange } = deps.ir.ranges
+use {
+	nativeIntegerType
+	TypeId
+	TypeKind
+} = deps.ir.types
+use { eachPosition, item, itemType, length } = folder.arrays
+use { combine, resize } = folder.integers
+use { integers, isFloat } = folder.layout
+use { floatWord, Machine, size, Word } = folder.llvm
+use { Module } = folder.module
+use { hull, numberOf } = folder.numbers
+use { computeTypeFunction, eachAlternative, TypeFunction, typeFunction } = folder.typeFunctions
+
+-- The hash of a key: equal keys have equal hashes.
+export namespace = {
+	-- The hash of a key for its table, whose index uses the low bits: every bit of the key counts
+	-- there.
+	function hashKey = (
+		program: Program
+		module: Module
+		keyType: TypeId
+		key: Word
+	): Word mutates module => {
+		let hash = if module.table.layout(keyType).scalar is none {
+			let hasher = typeFunction(program, module, TypeFunction.Hash { valueType = keyType })
+			module.compute(folder.runtime.hashKey, [key, hasher])
+		} else { hashValue(program, module, keyType, key) }
+		join(module, hash, size(0))
+	}
+
+	-- The body of `TypeFunction.Hash`.
+	function hashParts = (
+		program: Program
+		module: Module
+		valueType: TypeId
+		address: Word
+	): Word mutates module => {
+		let total = module.temporary(nativeIntegerType)
+		module.code.store(size(0), total)
+		use kind = module.types.kind(valueType)
+		when kind is {
+			TypeKind.Union => hashAlternatives(program, module, valueType, address, total)
+			TypeKind.Array | TypeKind.Bytes => {
+				let count = length(module, address)
+				module.code.store(count, total)
+				eachPosition(module, count, (module, position) => {
+					let place = item(module, valueType, address, position)
+					addHash(program, module, total, itemType(module.types, valueType), place)
+				})
+			}
+			TypeKind.Set | TypeKind.Map => hashEntries(program, module, valueType, address, total)
+			TypeKind.Recursive => {
+				let hash = folder.recursive.hashBlock(program, module, valueType, address)
+				module.code.store(hash, total)
+			}
+			else => {
+				for part in module.table.parts(module.types.fields(valueType)) {
+					if not part.isPrivate() {
+						let place = module.code.offset(address, part.offset)
+						addHash(program, module, total, part.valueType, place)
+					}
+				}
+			}
+		}
+		module.code.load(Machine.i64, total)
+	}
+}
+
+use { hashKey } = hashes
+
+-- The hash of the value at an address.
+function hashValue = (
+	program: Program
+	module: Module
+	valueType: TypeId
+	address: Word
+): Word mutates module => {
+	let machine = module.table.layout(valueType).scalar
+	if machine is none {
+		return computeTypeFunction(program, module, TypeFunction.Hash { valueType }, Machine.i64, [
+			address
+		])
+	}
+	let range = integers(module.types, valueType)
+	if range is not none {
+		return hashInteger(module, range, address, range)
+	}
+	let value = module.code.load(machine, address)
+	use kind = module.types.kind(valueType)
+	when kind is {
+		TypeKind.Boolean => module.code.result(Machine.i64, "zext {value.text()} to i64")
+		TypeKind.Pointer => module.code.result(Machine.i64, "ptrtoint {value.text()} to i64")
+		TypeKind.String => module.compute(folder.runtime.hashText, [value])
+		TypeKind.BigInt => module.compute(folder.runtime.hashBig, [value])
+		else => {
+			if isFloat(module.table, valueType) {
+				return hashFloat(module, value)
+			}
+			module.refuse("a key of type {typeText(module.types, valueType)}")
+			value
+		}
+	}
+}
+
+function hashAlternatives = (
+	program: Program
+	module: Module
+	union: TypeId
+	address: Word
+	total: Word
+): Void mutates module => {
+	let loaded = folder.typeFunctions.loadTag(module, union, address)
+	let tag = module.code.result(Machine.i64, "zext {loaded.text()} to i64")
+	mutable ranges: Array<IntegerRange> = []
+	for alternative in module.types.alternatives(union) {
+		let range = module.types.integerRange(alternative)
+		if range is not none {
+			ranges.push(range)
+		}
+	}
+	eachAlternative(module, union, address, (module, part, payload) => {
+		let range = module.types.integerRange(part)
+
+		-- Integers of the two kinds can be equal.
+		let hash = if range is not none and module.types.isInteger(part) {
+			hashInteger(module, range, payload, hull(ranges))
+		} else { join(module, tag, hashValue(program, module, part, payload)) }
+		module.code.store(hash, total)
+	})
+}
+
+-- The hash of an integer among those of a larger range. One word is its own hash.
+function hashInteger = (
+	module: Module
+	range: IntegerRange
+	address: Word
+	among: IntegerRange
+): Word mutates module => {
+	let number = numberOf(range)
+	mutable whole = numberOf(among)
+	if whole.bits < 64 {
+		whole.bits = 64
+	}
+	let loaded = module.code.load(number.machine(), address)
+	let value = resize(module, loaded, number, whole)
+	mutable parts: Array<Word> = []
+	mutable start = 0
+	while start < whole.bits {
+		let part = module.code.result(value.machine, "lshr {value.text()}, {start}")
+		parts.push(resize(module, part, whole, { bits = 64, isSigned = whole.isSigned }))
+		start += 64
+	}
+	mutable hash = deps.foundation.at(parts, 0)
+	for part, index in parts {
+		if index > 0 {
+			hash = join(module, hash, part)
+		}
+	}
+	hash
+}
+
+-- The two zeros are the same key, and so are all the bits of NaN.
+function hashFloat = (module: Module, value: Word): Word mutates module => {
+	let widened = folder.floats.widen(module, value)
+
+	-- No sum is the negative zero unless both sides are.
+	let sum = combine(module, "fadd", widened, floatWord(Machine.double, 0.0))
+	let isNan = folder.floats.isNan(module, sum)
+	let nan = floatWord(Machine.double, Float.nan)
+	let chosen = module.code.result(
+		Machine.double
+		"select {isNan.text()}, {nan.text()}, {sum.text()}"
+	)
+	module.code.result(Machine.i64, "bitcast {chosen.text()} to i64")
+}
+
+function join = (module: Module, left: Word, right: Word): Word mutates module =>
+	module.compute(folder.runtime.hashPair, [left, right])
+
+function addHash = (
+	program: Program
+	module: Module
+	total: Word
+	valueType: TypeId
+	address: Word
+): Void mutates module => {
+	let hash = hashValue(program, module, valueType, address)
+	let before = module.code.load(Machine.i64, total)
+	let joined = join(module, before, hash)
+	module.code.store(joined, total)
+}
+
+-- The sum of the hashes does not depend on the order of the entries.
+function hashEntries = (
+	program: Program
+	module: Module
+	tableType: TypeId
+	table: Word
+	total: Word
+): Void mutates module => {
+	let count = length(module, table)
+	eachPosition(module, count, (module, position) => {
+		let entry = item(module, tableType, table, position)
+		let hash = hashKey(program, module, itemType(module.types, tableType), entry)
+		let before = module.code.load(Machine.i64, total)
+		let after = module.code.result(Machine.i64, "add {before.text()}, {hash.name}")
+		module.code.store(after, total)
+	})
+}

@@ -1,0 +1,95 @@
+use { FunctionId, Program } = deps.ir.program.core
+use { TypeId } = deps.ir.types
+use { Giving } = folder.convention
+use { boolean, Label, Machine, nullPointer, Word, word } = folder.llvm
+use { Module } = folder.module
+use { Context, print, printLiteral } = folder.printing
+
+-- The function that the runtime calls. It runs the program or one of its tests and gives the
+-- status.
+export namespace = {
+	function write = (program: Program, module: Module): Void mutates module => {
+		module.openFunction()
+		if program.tests.length == 0 {
+			enter(program, module, program.entry)
+		} else {
+			enterTest(program, module)
+		}
+		module.finish("i32 @fa_entry()")
+	}
+}
+
+-- The first argument of a test program is the position of the test to run.
+function enterTest = (program: Program, module: Module): Void mutates module => {
+	mutable labels: Array<Label> = []
+	for _test in program.tests {
+		labels.push(module.code.label())
+	}
+	let otherwise = module.code.label()
+	let index = module.compute(folder.runtime.testIndex, [])
+	module.code.switch(index, labels.map((label, index) => ({ value = index, label })), otherwise)
+	for label, index in labels {
+		module.code.place(label)
+		enter(program, module, deps.foundation.at(program.tests, index).functionId)
+	}
+	module.code.place(otherwise)
+	module.code.close("ret i32 0")
+}
+
+-- Calls an entry and returns its status.
+function enter = (program: Program, module: Module, entry: FunctionId): Void mutates module => {
+	let { symbol, result, fails, waits } = folder.functions.declared(program, module, entry)
+	let { errors, result as resultType } = program.functionAt(entry)
+	if waits {
+		module.call(folder.runtime.openTasks, [])
+	}
+	mutable status: Word? = none
+	if fails {
+		let error = if errors is none { nullPointer } else { module.temporary(errors) }
+		let slot = module.temporary(resultType)
+		mutable failure = module.code.result(
+			Machine.pointer
+			"call ptr {symbol}({slot.text()}, {error.text()})"
+		)
+		if waits {
+			failure = module.compute(folder.runtime.runTasks, [])
+		}
+		if errors is not none {
+			reportFailure(program, module, failure, errors, error)
+		}
+		if result is Giving.Slot {
+			status = module.code.load(Machine.i64, slot)
+		}
+	} else if result is Giving.Register {
+		status = module.code.result(
+			result.machine
+			"call {folder.llvm.name(result.machine)} {symbol}()"
+		)
+	} else {
+		module.code.emit("call void {symbol}()")
+	}
+	let given = if status is none { word(Machine.i32, "0") } else {
+		module.code.result(Machine.i32, "trunc {status.text()} to i32")
+	}
+	module.code.close("ret {given.text()}")
+}
+
+-- Prints the error of an entry that failed, and ends the program.
+function reportFailure = (
+	program: Program
+	module: Module
+	failure: Word
+	errors: TypeId
+	error: Word
+): Void mutates module => {
+	let success = module.code.label()
+	let failed = module.code.label()
+	let hasSucceeded = module.code.result(Machine.i1, "icmp eq {failure.text()}, null")
+	module.code.branch(hasSucceeded, success, failed)
+	module.code.place(failed)
+	printLiteral(module, "error: ")
+	print(program, module, Context.alone, errors, error)
+	module.call(folder.runtime.writeLine, [boolean(true)])
+	module.code.close("ret i32 1")
+	module.code.place(success)
+}

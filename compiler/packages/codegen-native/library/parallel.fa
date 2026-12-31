@@ -1,0 +1,272 @@
+use {
+	Block
+	Label as LoopLabel
+	LocalId
+	Parallel
+	PathStep
+	Place
+	placeOf
+	Program
+	Statement
+} = deps.ir.program.core
+use { blockLocals } = deps.ir.program.locals
+use { TypeId, TypeKind, Types } = deps.ir.types
+use { afterContentsOffset, releaseOf } = folder.closures
+use { errorSlot, roundsConvention } = folder.convention
+use {
+	atExit
+	Body
+	chooseIn
+	closeSuccess
+	Ending
+	fail
+	leave
+	possibleReceiver
+	Receiver
+	repeat
+} = folder.functions
+use { stored } = folder.layout
+use { Code, Machine, nullPointer, pointer, size, Word, word } = folder.llvm
+use { Module } = folder.module
+use { designate } = folder.places
+
+-- A slot of the function that the rounds use, under the same name.
+type Shared = { slot: Word, sharing: Sharing }
+
+type Sharing = Union {
+	-- The rounds change nothing here, only in the blocks that the value leads to. So they have
+	-- their own copy of its bytes, which LLVM keeps in registers.
+	Value = { valueType: TypeId }
+
+	-- The address of a place: they have their own copy too.
+	Address
+
+	-- They use the slot itself: a reference finds its view there, and the place of a source keeps
+	-- the node that a reader gives it. A row is not a slot.
+	Same
+}
+
+let roundsFrame = pointer("%.frame")
+let firstRound = word(Machine.i64, "%.first")
+let endRound = word(Machine.i64, "%.end")
+
+-- The loops whose rounds several threads share: `design/native-code.md`, section 4.
+export namespace = {
+	-- Keeps the other threads out of the shared values that the function opens. Such a method never
+	-- waits, and its callers see it as a single step. The turns of a worker already do this.
+	function holdContents = (
+		program: Program
+		module: Module
+		body: Body
+	): Void mutates module, body => {
+		use written = program.functionAt(body.functionId)
+		for index in 0..written.parameterCount {
+			let local: LocalId = deps.foundation.small(index)
+			let { valueType } = written.local(local)
+			if not isShared(module.types, valueType) {
+				continue
+			}
+			let contentsPlace = Place { local, path = [PathStep.Contents] }
+			let opens = written.body.someStatement(
+				(statement) => statement is Statement.Borrow and statement.place == contentsPlace
+			)
+			if opens {
+				let { address } = designate(program, module, body, contentsPlace)
+				let { contents } = module.cell(valueType)
+				let hold = module.code.offset(address, afterContentsOffset(module.table, contents))
+				module.call(folder.runtime.holdContents, [hold])
+				atExit(body, Ending.LeaveContents { hold })
+			}
+		}
+	}
+
+	-- Gives the rounds to the runtime, with a function that runs some of them in a row.
+	function shareRounds = (
+		program: Program
+		module: Module
+		body: Body
+		label: LoopLabel
+		parallelism: Parallel
+		rounds: Block
+	): Void mutates module, body => {
+		let shared = sharedSlots(program, module, body, parallelism, rounds)
+		let receiver = possibleReceiver(program, body)
+		let code = writeRounds(program, module, body, label, parallelism, rounds, shared)
+
+		let frame = wordsInFrame(module, shared.map((shared) => shared.slot))
+		let threads = if parallelism.threads is none { size(0) } else {
+			countIn(module, body, parallelism.threads)
+		}
+		let counter = countIn(module, body, parallelism.counter)
+		let end = countIn(module, body, parallelism.end)
+		let inputs = wordsInFrame(module, [
+			counter
+			end
+			size(if parallelism.isInclusive { 1 } else { 0 })
+			threads
+			code
+			frame
+			if receiver is none { nullPointer } else { receiver.place }
+			size(errorSize(module, receiver))
+			releaseOf(program, module, if receiver is none { none } else { receiver.errors })
+		])
+		let status = module.compute(folder.runtime.runRounds, [inputs])
+		if receiver is none {
+			return
+		}
+		let hasFailed = module.code.result(Machine.i1, "icmp ne {status.text()}, null")
+		chooseIn(program, module, body, hasFailed, (module, body, hasFailed) => {
+			if hasFailed {
+				fail(program, module, body)
+			}
+		})
+	}
+}
+
+-- Whether a value is a cell that no worker has.
+function isShared = (types: Types, valueType: TypeId): Boolean => {
+	use kind = types.kind(types.unfold(valueType))
+	kind is TypeKind.Cell and kind.worker is none
+}
+
+-- The status of a failure is the address of its error, even of one without data.
+function errorSize = (module: Module, receiver: Receiver?): Integer =>
+	if receiver is none { 0 } else { Math.max(module.table.layout(receiver.errors).size, 1) }
+
+-- The value of a counter, which takes a word.
+function countIn = (module: Module, body: Body, local: LocalId): Word mutates module =>
+	module.code.load(Machine.i64, body.address(local))
+
+-- Words of 64 bits side by side in the frame.
+function wordsInFrame = (module: Module, words: Array<Word>): Word mutates module => {
+	let table = module.code.temporary("[{words.length} x i64]", 8)
+	for given, index in words {
+		let place = module.code.offset(table, 8 * index)
+		module.code.store(given, place)
+	}
+	table
+}
+
+function sharedSlots = (
+	program: Program
+	module: Module
+	body: Body
+	parallelism: Parallel
+	rounds: Block
+): Array<Shared> => {
+	mutable shared: Array<Shared> = []
+	for local in blockLocals(rounds) {
+		if local == parallelism.counter or local == parallelism.end {
+			continue
+		}
+		use reference = body.references.get(local)
+		if reference is not none {
+			share(shared, reference.address, Sharing.Address)
+			if reference.view is not none {
+				share(shared, reference.view, Sharing.Same)
+			}
+			continue
+		}
+		let slot = body.declaredAddress(local)
+		if slot is not none {
+			let { valueType } = program.functionAt(body.functionId).local(local)
+			let isSame = slot.isRow() or holdsSource(module.types, valueType)
+			share(shared, slot, if isSame { Sharing.Same } else { Sharing.Value { valueType } })
+		}
+	}
+	shared
+}
+
+-- Every function of the unit reaches the module values.
+function share = (shared: Array<Shared>, slot: Word, sharing: Sharing): Void mutates shared => {
+	if slot.name.startsWith("%") {
+		shared.push({ slot, sharing })
+	}
+}
+
+-- Writes the function that runs the loop between two values of its counter.
+function writeRounds = (
+	program: Program
+	module: Module
+	body: Body
+	label: LoopLabel
+	parallelism: Parallel
+	rounds: Block
+	shared: Array<Shared>
+): Word mutates module => {
+	let symbol = module.rounds()
+	mutable apart = roundsBody(program, body, symbol.name)
+
+	-- The names go on from those of the outer function, which has the same slots.
+	let { names } = module.code
+	module.openFunction()
+	module.code.names = names
+	for shared, index in shared {
+		let place = module.code.offset(roundsFrame, 8 * index)
+		receiveSlot(module, shared, place)
+	}
+	receiveCount(module, apart.address(parallelism.counter), firstRound)
+	receiveCount(module, apart.address(parallelism.end), endRound)
+	folder.cleanup.prepareLives(program, module, apart, rounds)
+	for local in blockLocals(rounds) {
+		if apart.declaredAddress(local) is not none {
+			folder.cleanup.filled(module, apart, placeOf(local))
+		}
+	}
+	repeat(program, module, apart, label, rounds)
+	leave(program, module, apart, 0)
+	closeSuccess(module, apart)
+	let inputs = "{roundsFrame.text()}, {firstRound.text()}, {endRound.text()}, {errorSlot.text()}"
+	module.finish("internal ptr {symbol.name}({inputs})")
+	symbol
+}
+
+-- The function of the rounds: the locals of the outer one, and nothing of its blocks.
+function roundsBody = (program: Program, body: Body, symbol: String): Body => {
+	let receiver = possibleReceiver(program, body)
+	Body {
+		functionId = body.functionId
+		convention = roundsConvention(symbol)
+		errors = if receiver is none { none } else { receiver.errors }
+		slots = copy body.slots
+		references = copy body.references
+		exposed = copy body.exposed
+		scopes = [{}]
+	}
+}
+
+function receiveCount = (module: Module, slot: Word, value: Word): Void mutates module => {
+	module.code.reserve(slot, "i64", 8)
+	module.code.store(value, slot)
+}
+
+-- Gives a slot of the outer function to this one, from its address in the frame.
+function receiveSlot = (module: Module, shared: Shared, place: Word): Void mutates module => {
+	let { slot, sharing } = shared
+	if sharing is Sharing.Same {
+		module.code.emit("{slot.name} = load ptr, {place.text()}")
+		return
+	}
+	let outer = module.code.load(Machine.pointer, place)
+	if sharing is Sharing.Value {
+		let { size as bytes, alignment } = module.table.layout(sharing.valueType)
+		module.code.reserve(slot, stored(module.types, module.table, sharing.valueType), alignment)
+		module.code.copyBytes(outer, slot, bytes)
+	} else {
+		module.code.reserve(slot, "ptr", 8)
+		module.code.copyBytes(outer, slot, 8)
+	}
+}
+
+-- Whether the value has a source among its own bytes.
+function holdsSource = (types: Types, valueType: TypeId): Boolean => {
+	use kind = types.kind(valueType)
+	when kind is {
+		TypeKind.Source => true
+		TypeKind.Record as { fields } => fields.some((field) => holdsSource(types, field.valueType))
+		TypeKind.Union as { alternatives } =>
+			alternatives.some((alternative) => holdsSource(types, alternative))
+		TypeKind.Tagged as { data } => data is not none and holdsSource(types, data)
+		else => false
+	}
+}

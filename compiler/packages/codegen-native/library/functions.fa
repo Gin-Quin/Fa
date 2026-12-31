@@ -1,0 +1,778 @@
+use {
+	Assertion
+	BinaryOperator
+	Block
+	FunctionId
+	Label as LoopLabel
+	LocalId
+	ModuleId
+	Operand
+	operandPlace
+	Outside
+	placeOf
+	Program
+	Statement
+	Value
+} = deps.ir.program.core
+use { booleanType, Ownership, stringType, TypeId } = deps.ir.types
+use { Lives } = folder.cleanup
+use { Side } = folder.comparison
+use {
+	Convention
+	conventionOf
+	discardConvention
+	errorSlot
+	Giving
+	passing
+	ReceivedPlace
+	resultSlot
+	versionOf
+} = folder.convention
+use { Label, Machine, nullPointer, Word } = folder.llvm
+use { hidden, Module, shared } = folder.module
+use { designate, locate, read, storeOperand, take } = folder.places
+use { Context, printLiteral } = folder.printing
+use { Reference } = folder.references
+use { release, releaseLent, Transfer, transfer, TypeFunction, typeFunction } = folder.typeFunctions
+use { evaluate, printOperand } = folder.values
+use { Gathered } = folder.variadic
+
+-- One function of the program: its frame, its blocks and what each exit releases.
+export namespace = {
+	type Body = {
+		functionId: FunctionId
+		convention: Convention
+
+		-- The errors that can leave the function.
+		errors: TypeId?
+
+		-- The address of each local declared so far.
+		slots: Array<Word?>
+
+		-- The locals that designate a place of another owner.
+		references: Map<LocalId, Reference> = []
+
+		-- The locals that other functions reach as module values.
+		exposed: Map<LocalId, ModuleId>
+		lives: Lives = {}
+
+		-- The blocks that hold the current statement, from the body of the function.
+		scopes: Array<Scope>
+
+		-- The address of a declared local.
+		function address = (self, local: LocalId): Word => {
+			let address = self.declaredAddress(local)
+			assert address is not none
+			address
+		}
+
+		-- The same, unless the local is declared further.
+		function declaredAddress = (self, local: LocalId): Word? => self.slots.get(local)
+
+		function setAddress = (self, local: LocalId, address: Word): Void mutates self.slots => {
+			assert local < self.slots.length
+			self.slots[local] = address
+		}
+	}
+
+	-- What an exit of a block has to do, and what a jump finds around it.
+	type Scope = {
+		-- What each exit does, in the order of the declarations.
+		endings: Array<Ending> = []
+		target: Target? = none
+	}
+
+	-- Where a statement inside a block can jump.
+	type Target = Union {
+		Loop = { label: LoopLabel, nextRound: Label, end: Label }
+
+		-- The block that receives the errors of this one.
+		Handler = { error: LocalId, start: Label }
+	}
+
+	-- What stays to do with a value when a call or a block ends, by a success or by a failure.
+	type Ending = Union {
+		Release = { valueType: TypeId, address: Word }
+
+		-- The slot holds a value of the first type that was lent as the second one.
+		ReleaseLent = { from: TypeId, to: TypeId, address: Word }
+
+		-- The owner takes back what a callee could change.
+		Return = { lent: Side, owner: Side }
+
+		-- The items that separate places lent to one array.
+		Gathered = { gathered: Gathered }
+
+		-- The destructor of a local that can own a value.
+		Destroy = { local: LocalId, destructor: FunctionId }
+
+		-- Destroys what a destructor left for later, down to a number of values that waited before.
+		DestroyChildren = { waiting: Word }
+
+		-- Runs the pending blocks and waits for the detached tasks.
+		Drain
+
+		-- Lets the other threads have the contents of a shared value.
+		LeaveContents = { hold: Word }
+	}
+
+	-- The place that receives an error, with its type.
+	type Receiver = { errors: TypeId, place: Word }
+
+	-- How to call a function of the program, which another unit can contain.
+	function declared = (
+		program: Program
+		module: Module
+		id: FunctionId
+	): Convention mutates module => {
+		use called = program.functionAt(id)
+		let convention = conventionOf(module.types, module.table, called)
+		if not module.contains(called.file) {
+			module.declare(convention.symbol, "declare {hidden} {convention.header()}")
+		}
+		convention
+	}
+
+	-- How to call the function that destroys the arguments of another one.
+	function declaredDiscard = (
+		program: Program
+		module: Module
+		id: FunctionId
+	): Convention mutates module => {
+		use called = program.functionAt(id)
+		let convention = discardConvention(module.types, module.table, called)
+		if not module.contains(called.file) {
+			module.declare(convention.symbol, "declare {hidden} {convention.header()}")
+		}
+		convention
+	}
+
+	-- Writes a function of the program.
+	function write = (program: Program, module: Module, id: FunctionId): Void mutates module => {
+		use written = program.functionAt(id)
+		use { outside } = written
+		if outside is Outside.Foreign {
+			folder.foreign.write(program, module, written, outside)
+			return
+		}
+		if outside is Outside.Platform {
+			folder.platform.write(module, written, outside.name)
+			return
+		}
+		let convention = conventionOf(module.types, module.table, written)
+		writeBody(program, module, id, convention, hidden, written.body.statements.length)
+	}
+
+	-- Writes the version of a function that receives these kinds of addresses.
+	function writeVersion = (
+		program: Program
+		module: Module
+		id: FunctionId
+		symbol: String
+		places: Array<ReceivedPlace>
+	): Void mutates module => {
+		use written = program.functionAt(id)
+		let convention = versionOf(
+			conventionOf(module.types, module.table, written)
+			symbol
+			places
+		)
+		writeBody(program, module, id, convention, shared, written.body.statements.length)
+	}
+
+	-- Writes a function that receives the parameters of a function of the program and runs its first
+	-- statements.
+	function writeBody = (
+		program: Program
+		module: Module
+		id: FunctionId
+		convention: Convention
+		linkage: String
+		count: Integer
+	): Void mutates module => {
+		use written = program.functionAt(id)
+		module.openFunction()
+		mutable body = Body {
+			functionId = id
+			convention = copy convention
+			errors = written.errors
+			slots = written.locals.map((_local): Word? => none)
+			exposed = exposedLocals(written.body)
+			scopes = [{}]
+		}
+		if convention.waits {
+			folder.coroutines.openCoroutine(module, folder.coroutines.waiting)
+		}
+		folder.cleanup.prepareDestructors(program, module, body)
+		receiveParameters(program, module, body)
+		if module.hasThreads and not convention.waits {
+			folder.parallel.holdContents(program, module, body)
+		}
+		for index in 0..count {
+			writeStatement(
+				program
+				module
+				body
+				deps.foundation.at(written.body.statements, index)
+			)
+		}
+		leave(program, module, body, 0)
+		if convention.result is Giving.Nothing {
+			closeSuccess(module, body)
+		}
+		if convention.waits {
+			folder.coroutines.closeCoroutine(module)
+		}
+		module.finish("{linkage} {convention.header()}")
+	}
+
+	-- Adds what each later exit of the current block does.
+	function atExit = (body: Body, ending: Ending): Void mutates body.scopes => {
+		assert body.scopes.length > 0
+		body.scopes[-1].endings.push(copy ending)
+	}
+
+	-- Starts a block. `closeScope` releases what it owns.
+	function openScope = (body: Body, target: Target?): Void mutates body.scopes =>
+		body.scopes.push({ target })
+
+	function closeScope = (
+		program: Program
+		module: Module
+		body: Body
+	): Void mutates module, body => {
+		leave(program, module, body, body.scopes.length - 1)
+		body.scopes.pop()
+	}
+
+	-- Releases what the blocks from `depth` own, without closing them: another path stays inside.
+	function leave = (
+		program: Program
+		module: Module
+		body: Body
+		depth: Integer
+	): Void mutates module, body => {
+		if module.code.isClosed {
+			return
+		}
+		mutable level = body.scopes.length - 1
+		while level >= depth {
+			mutable index = deps.foundation.at(body.scopes, level).endings.length - 1
+			while index >= 0 {
+				let ending = copy deps.foundation.at(
+					deps.foundation.at(body.scopes, level).endings
+					index
+				)
+				end(program, module, body, ending)
+				index -= 1
+			}
+			level -= 1
+		}
+	}
+
+	-- Does what the end of a call or of a block asks for a value.
+	function end = (
+		program: Program
+		module: Module
+		body: Body
+		ending: Ending
+	): Void mutates module, body => {
+		when ending is {
+			Ending.Destroy as { local, destructor } =>
+				folder.cleanup.destroyLocal(program, module, body, local, destructor)
+			Ending.DestroyChildren as { waiting } =>
+				module.call(folder.runtime.closeDestructor, [waiting])
+			Ending.Drain => folder.tasks.drain(module, body)
+			Ending.LeaveContents as { hold } => module.call(folder.runtime.leaveContents, [hold])
+			else => endLoan(program, module, ending)
+		}
+	}
+
+	-- Ends what a call lent.
+	function endLoan = (program: Program, module: Module, ending: Ending): Void mutates module => {
+		when ending is {
+			Ending.Release as { valueType, address } => release(program, module, valueType, address)
+			Ending.ReleaseLent as { from, to, address } =>
+				releaseLent(program, module, from, to, address)
+			Ending.Return as { lent, owner } => {
+				transfer(
+					program
+					module
+					Transfer.returned
+					lent.valueType
+					lent.address
+					owner.valueType
+					owner.address
+				)
+				releaseLent(program, module, owner.valueType, lent.valueType, lent.address)
+			}
+			Ending.Gathered as { gathered } =>
+				folder.variadic.endGathered(program, module, gathered)
+			-- Only the end of a block does the others.
+			else => {}
+		}
+	}
+
+	function endLoans = (
+		program: Program
+		module: Module
+		endings: Array<Ending>
+	): Void mutates module => {
+		for ending in endings {
+			endLoan(program, module, ending)
+		}
+	}
+
+	-- Runs `write` for a condition that holds and for one that does not, each in its own block.
+	function chooseIn = (
+		program: Program
+		module: Module
+		body: Body
+		condition: Word
+		write: (module: Module, body: Body, holds: Boolean) => Void mutates module, body
+	): Void mutates module, body => {
+		let holds = module.code.label()
+		let fails = module.code.label()
+		let end = module.code.label()
+		module.code.branch(condition, holds, fails)
+		module.code.place(holds)
+		openScope(body, none)
+		write(module, body, true)
+		closeScope(program, module, body)
+		module.code.jump(end)
+		module.code.place(fails)
+		openScope(body, none)
+		write(module, body, false)
+		closeScope(program, module, body)
+		module.code.jump(end)
+		module.code.place(end)
+	}
+
+	function repeat = (
+		program: Program
+		module: Module
+		body: Body
+		label: LoopLabel
+		block: Block
+	): Void mutates module, body => {
+		let nextRound = module.code.label()
+		let end = module.code.label()
+		module.code.place(nextRound)
+		openScope(body, Target.Loop { label, nextRound, end })
+		writeStatements(program, module, body, block)
+		closeScope(program, module, body)
+		module.code.jump(nextRound)
+		module.code.place(end)
+	}
+
+	-- Returns the status of the call.
+	function giveStatus = (module: Module, body: Body, status: Word): Void mutates module =>
+		if body.convention.waits { folder.coroutines.returnStatus(module, status) } else {
+			module.code.close("ret {status.text()}")
+		}
+
+	-- Returns without a register for the result.
+	function closeSuccess = (module: Module, body: Body): Void mutates module =>
+		if body.convention.fails { giveStatus(module, body, nullPointer) } else {
+			module.code.close("ret void")
+		}
+
+	-- The place that receives an error thrown here, with its type.
+	function receiver = (program: Program, body: Body): Receiver => {
+		let receiver = possibleReceiver(program, body)
+		assert receiver is not none
+		receiver
+	}
+
+	-- The same, unless nothing can fail here.
+	function possibleReceiver = (program: Program, body: Body): Receiver? => {
+		let handler = handlerOf(body)
+		if handler is not none {
+			return {
+				errors = program.functionAt(body.functionId).local(handler.error).valueType
+				place = body.address(handler.error)
+			}
+		}
+		if body.errors is none { none } else { { errors = body.errors, place = errorSlot } }
+	}
+
+	-- Leaves for the handler, or leaves the function, once the error is in its place.
+	function fail = (program: Program, module: Module, body: Body): Void mutates module, body => {
+		let handler = handlerOf(body)
+		if handler is none {
+			leave(program, module, body, 0)
+			giveStatus(module, body, errorSlot)
+		} else { jump(program, module, body, handler.depth, handler.start) }
+	}
+}
+
+use {
+	atExit
+	Body
+	chooseIn
+	closeScope
+	closeSuccess
+	end
+	Ending
+	fail
+	leave
+	openScope
+	receiver
+	repeat
+	Target
+} = functions
+
+-- The innermost handler around the current statement, with the depth of its block.
+type Handler = { depth: Integer, error: LocalId, start: Label }
+
+function handlerOf = (body: Body): Handler? => {
+	mutable depth = body.scopes.length - 1
+	while depth >= 0 {
+		use target = deps.foundation.at(body.scopes, depth).target
+		if target is Target.Handler {
+			return { depth, error = target.error, start = target.start }
+		}
+		depth -= 1
+	}
+	none
+}
+
+-- The body of a loop: its depth, and the starts of its next round and of what follows it.
+type LoopPlace = { depth: Integer, nextRound: Label, end: Label }
+
+function findLoop = (body: Body, label: LoopLabel): LoopPlace => {
+	mutable found: LoopPlace? = none
+	mutable depth = body.scopes.length - 1
+	while found is none and depth >= 0 {
+		use target = deps.foundation.at(body.scopes, depth).target
+		if target is Target.Loop and target.label == label {
+			found = { depth, nextRound = target.nextRound, end = target.end }
+		}
+		depth -= 1
+	}
+	assert found is not none
+	found
+}
+
+-- Every parameter gets a slot, as a local has. An address is already one.
+function receiveParameters = (
+	program: Program
+	module: Module
+	body: Body
+): Void mutates module, body => {
+	use written = program.functionAt(body.functionId)
+	for argument, index in body.convention.ownArguments() {
+		let local = deps.foundation.small(index)
+		use parameter = written.local(local)
+		let { valueType, ownership as declared } = parameter
+		if argument.machine is Machine.present or argument.machine is Machine.presentRow {
+			folder.references.receivePresent(program, module, body, local, argument)
+			continue
+		}
+		let layout = module.table.layout(valueType)
+		mutable slot = argument
+		let ownership = passing(module.table, declared, parameter.isFollowed, valueType)
+		if layout.scalar is not none and ownership != Ownership.mutated {
+			slot = reserve(program, module, body, local)
+			module.code.store(argument, slot)
+		}
+		let isLent = layout.isManaged or layout.scalar is none
+		let isRebound = ownership == Ownership.borrowed and isLent and rebinds(written.body, local)
+		if isRebound {
+			let copied = module.temporary(valueType)
+			transfer(program, module, Transfer.copied, valueType, slot, valueType, copied)
+			slot = copied
+		}
+		body.setAddress(local, slot)
+		if isRebound or declared == Ownership.owned {
+			own(program, module, body, local)
+			folder.cleanup.filled(module, body, placeOf(local))
+		}
+	}
+}
+
+-- Registers a local that starts to exist, when an exit has to release it.
+function own = (
+	program: Program
+	module: Module
+	body: Body
+	local: LocalId
+): Void mutates body.scopes => {
+	let { valueType } = program.functionAt(body.functionId).local(local)
+	if not module.table.layout(valueType).isManaged {
+		return
+	}
+	let release = Ending.Release { valueType, address = body.address(local) }
+	if body.exposed.includes(local) {
+		-- The detached tasks, which end after every other statement, can read a module value.
+		assert body.scopes.length > 0
+		body.scopes[-1].endings.insert(0, release)
+	} else { atExit(body, release) }
+}
+
+-- The place of a local. That of an exposed one is the module value itself.
+function reserve = (
+	program: Program
+	module: Module
+	body: Body
+	local: LocalId
+): Word mutates module, body.slots => {
+	use reserved = program.functionAt(body.functionId).local(local)
+	let exposed = body.exposed.get(local)
+	let slot = if exposed is none { module.slot(reserved.name, reserved.valueType) } else {
+		module.moduleValue(program, exposed)
+	}
+	body.setAddress(local, slot)
+	slot
+}
+
+function writeStatements = (
+	program: Program
+	module: Module
+	body: Body
+	block: Block
+): Void mutates module, body => {
+	for statement in block.statements {
+		writeStatement(program, module, body, statement)
+	}
+}
+
+function writeStatement = (
+	program: Program
+	module: Module
+	body: Body
+	statement: Statement
+): Void mutates module, body => {
+	when statement is {
+		Statement.Read as { path } => folder.observers.readSource(program, module, body, path)
+		Statement.Change as { path } => folder.observers.changeSource(program, module, body, path)
+		Statement.Start as started => {
+			folder.tasks.start(program, module, body, started, true)
+		}
+		Statement.DeferDrain => atExit(body, Ending.Drain)
+		Statement.Declare as { local, value } => declare(program, module, body, local, value)
+		Statement.Assign as { place, value } => {
+			if value is Value.Binary
+				and value.operator is BinaryOperator.concatenate
+				and value.left is Operand.Place
+				and value.left.place == place
+				and folder.references.storedType(program, module, body, place) == stringType {
+				let right = read(program, module, body, value.right, stringType)
+				let { address } = designate(program, module, body, place)
+				module.call(folder.runtime.textAppend, [address, right])
+				return
+			}
+			let valueType = folder.references.storedType(program, module, body, place)
+			let result = module.temporary(valueType)
+			evaluate(program, module, body, valueType, value, result)
+			let { address } = designate(program, module, body, place)
+			release(program, module, valueType, address)
+			folder.columnars.moveBytes(program, module, valueType, result, address)
+			folder.cleanup.filled(module, body, place)
+		}
+		Statement.Call as call => {
+			folder.calls.call(program, module, body, call, none)
+		}
+		Statement.If as { condition, thenBlock, elseBlock } => {
+			let isHeld = read(program, module, body, condition, booleanType)
+			chooseIn(program, module, body, isHeld, (module, body, isHeld) => {
+				if isHeld {
+					writeStatements(program, module, body, thenBlock)
+				} else {
+					writeStatements(program, module, body, elseBlock)
+				}
+			})
+		}
+		Statement.Loop as { label, parallelism, body as rounds } =>
+			if parallelism is none { repeat(program, module, body, label, rounds) } else {
+				folder.parallel.shareRounds(program, module, body, label, parallelism, rounds)
+			}
+		Statement.Break as { label } => {
+			let { depth, end } = findLoop(body, label)
+			jump(program, module, body, depth, end)
+		}
+		Statement.Continue as { label } => {
+			let { depth, nextRound } = findLoop(body, label)
+			jump(program, module, body, depth, nextRound)
+		}
+		Statement.Return as { operand } => giveBack(program, module, body, operand)
+		Statement.Throw as { operand } => {
+			let { errors, place } = receiver(program, body)
+			storeOperand(program, module, body, operand, errors, place)
+			fail(program, module, body)
+		}
+		Statement.Catch as { body as protected, error, handler } =>
+			catchErrors(program, module, body, protected, error, handler)
+		Statement.Stop as { reason, location } => {
+			let text = module.literal(reason)
+			let place = module.location(location, program.functionAt(body.functionId).file)
+			module.call(folder.runtime.stop, [text, place])
+			module.code.close("unreachable")
+		}
+		Statement.AssertionFailed as assertion => assertionFailed(program, module, body, assertion)
+		Statement.Borrow as { local, place, guard } => {
+			folder.references.declareAlias(program, module, body, local, place)
+			folder.references.point(program, module, body, local, place, guard)
+		}
+		Statement.Reborrow as { local, place, guard } =>
+			folder.references.point(program, module, body, local, place, guard)
+		Statement.ClearReference as { local } => folder.references.pointNowhere(module, body, local)
+		Statement.Resolve as { local, owner, selection, rebind } => {
+			if not rebind {
+				folder.references.declareSelected(program, module, body, local, selection)
+			}
+			folder.references.resolve(program, module, body, local, owner, selection)
+		}
+		-- The local has had the place of the module value since its declaration.
+		Statement.Expose => {}
+		Statement.Defer as { local, destructor } =>
+			atExit(body, Ending.Destroy { local, destructor })
+		Statement.Drop as { local, destructor } =>
+			folder.cleanup.dropLocal(program, module, body, local, destructor)
+		Statement.Finalize as { place, destructor } =>
+			folder.cleanup.finalize(program, module, body, place, destructor)
+		Statement.DeferChild as { place, destructor } =>
+			folder.cleanup.deferChild(program, module, body, place, destructor)
+	}
+}
+
+function assertionFailed = (
+	program: Program
+	module: Module
+	body: Body
+	assertion: Assertion
+): Void mutates module, body => {
+	printLiteral(module, "stop: assertion failed: {assertion.text}")
+	for operand, index in assertion.operands {
+		printLiteral(module, "\n  {assertion.label(index)}: ")
+		printOperand(program, module, body, Context.inside, operand)
+	}
+	let location = module.location(assertion.location, program.functionAt(body.functionId).file)
+	let isTest = folder.llvm.boolean(program.tests.length > 0)
+	module.call(folder.runtime.assertionFailed, [location, isTest])
+	module.code.close("unreachable")
+}
+
+function declare = (
+	program: Program
+	module: Module
+	body: Body
+	local: LocalId
+	value: Value?
+): Void mutates module, body => {
+	let { valueType, ownership, isStatic } = program.functionAt(body.functionId).local(local)
+	if ownership == Ownership.mutated and value is Value.Module {
+		body.setAddress(local, module.moduleValue(program, value.module))
+		return
+	}
+	if isStatic and value is Value.Closure {
+		let code = typeFunction(program, module, TypeFunction.Closure {
+			functionId = value.functionId
+			captures = []
+		})
+		body.setAddress(local, module.functionValue(code))
+		return
+	}
+	let slot = reserve(program, module, body, local)
+	if ownership == Ownership.view and value is Value.Use {
+		let place = operandPlace(value.operand)
+		assert place is not none
+		let { valueType as stored, address } = locate(program, module, body, place)
+		transfer(program, module, Transfer.lent, stored, address, valueType, slot)
+		atExit(body, Ending.ReleaseLent { from = stored, to = valueType, address = slot })
+		return
+	}
+	if value is not none {
+		evaluate(program, module, body, valueType, value, slot)
+	} else {
+		-- An assignment releases the previous value: there is none yet.
+		let layout = module.table.layout(valueType)
+		if layout.isManaged {
+			module.code.clear(slot, layout.size)
+		}
+	}
+	own(program, module, body, local)
+	folder.cleanup.filled(module, body, placeOf(local))
+	if value is none {
+		folder.cleanup.setLive(module, body, local, false)
+	}
+}
+
+-- Leaves the blocks from `depth`.
+function jump = (
+	program: Program
+	module: Module
+	body: Body
+	depth: Integer
+	target: Label
+): Void mutates module, body => {
+	leave(program, module, body, depth)
+	module.code.jump(target)
+}
+
+function giveBack = (
+	program: Program
+	module: Module
+	body: Body
+	operand: Operand?
+): Void mutates module, body => {
+	let { result } = program.functionAt(body.functionId)
+	if operand is not none and body.convention.result is Giving.Register {
+		let value = take(program, module, body, operand, result)
+		leave(program, module, body, 0)
+		module.code.close("ret {value.text()}")
+		return
+	}
+	if operand is not none {
+		storeOperand(program, module, body, operand, result, resultSlot)
+	}
+	leave(program, module, body, 0)
+	closeSuccess(module, body)
+}
+
+function catchErrors = (
+	program: Program
+	module: Module
+	body: Body
+	protected: Block
+	error: LocalId
+	handler: Block
+): Void mutates module, body => {
+	let start = module.code.label()
+	let end = module.code.label()
+	reserve(program, module, body, error)
+	openScope(body, Target.Handler { error, start })
+	writeStatements(program, module, body, protected)
+	closeScope(program, module, body)
+	module.code.jump(end)
+	module.code.place(start)
+	folder.cleanup.filled(module, body, placeOf(error))
+	openScope(body, none)
+	let { valueType } = program.functionAt(body.functionId).local(error)
+	if module.table.layout(valueType).isManaged {
+		atExit(body, Ending.Release { valueType, address = body.address(error) })
+	}
+	writeStatements(program, module, body, handler)
+	closeScope(program, module, body)
+	module.code.place(end)
+}
+
+-- The locals that an entry exposes, all at its outer level.
+function exposedLocals = (block: Block): Map<LocalId, ModuleId> => {
+	mutable exposed: Map<LocalId, ModuleId> = []
+	for statement in block.statements {
+		if statement is Statement.Expose and not exposed.includes(statement.local) {
+			exposed[statement.local] = statement.module
+		}
+	}
+	exposed
+}
+
+-- Whether a block gives a whole local another value.
+function rebinds = (block: Block, local: LocalId): Boolean =>
+	block.someStatement(
+		(statement) =>
+			statement is Statement.Assign
+				and statement.place.local == local
+				and statement.place.path.length == 0
+	)

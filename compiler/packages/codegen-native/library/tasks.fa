@@ -1,0 +1,574 @@
+use {
+	Builtin
+	Call
+	Callee
+	Function
+	FunctionId
+	Local
+	Operand
+	operandPlace
+	Overflow
+	Program
+	Start
+	Statement
+} = deps.ir.program.core
+use { nativeInteger } = deps.ir.ranges
+use {
+	booleanType
+	nativeIntegerType
+	Ownership
+	TypeId
+	TypeKind
+	Types
+} = deps.ir.types
+use { withAdjacentItems } = folder.arrays
+use { check, endAll, Failure, lastingConstant, lendArgument } = folder.calls
+use { afterContents, callForStatus, Capture, releaseOf } = folder.closures
+use { calleeOf } = folder.columnars
+use { Side } = folder.comparison
+use { argument, discardConvention, noSlots, passing, Slots } = folder.convention
+use {
+	closeCoroutine
+	frame
+	freeFrame
+	openCoroutine
+	returnStatus
+	suspend
+	waitFor
+} = folder.coroutines
+use { Body, Ending, endLoans, leave } = folder.functions
+use { constant, Operation, Operator, settle } = folder.integers
+use { LayoutTable } = folder.layout
+use { boolean, Label, list, Machine, nullPointer, Word, word } = folder.llvm
+use { hidden, Module, Outcome } = folder.module
+use { designate, operandType, read, storeOperand, take } = folder.places
+use { RuntimeFunction } = folder.runtime
+use {
+	computeTypeFunction
+	release
+	storeAs
+	Transfer
+	transfer
+	TypeFunction
+	typeFunction
+} = folder.typeFunctions
+use { readInteger } = folder.values
+
+-- What a wait for several tasks answers before its end, instead of a position. The native code
+-- and its runtime share it.
+let waitsAnswer = -2
+
+-- Tasks: starting a call, waiting for it and ending it: `design/native-code.md`, section 4.
+--
+-- A task begins with a coroutine that keeps the arguments until its first turn, then calls the
+-- function.
+export namespace = {
+	-- Writes the function that destroys the arguments of a call that never runs: the blocks that
+	-- the call would own, and the destructors that the start of its body registers. Only the unit of
+	-- the function can write it, and does not know whether a task calls the function.
+	function writeDiscard = (
+		program: Program
+		module: Module
+		id: FunctionId
+	): Void mutates module => {
+		use written = program.functionAt(id)
+		let hasTasks = program.functions.some((called) => called.isAsync)
+		if not hasTasks or not ownsArguments(written) {
+			return
+		}
+		mutable registrations = 0
+		for statement in written.body.statements {
+			if statement is not Statement.Defer {
+				break
+			}
+			registrations += 1
+		}
+		let convention = discardConvention(module.types, module.table, written)
+		folder.functions.writeBody(program, module, id, convention, hidden, registrations)
+	}
+
+	-- Whether a call that lasts more than one turn keeps its own copy of an argument that it only
+	-- reads: a value without places.
+	function isCopied = (module: Module, valueType: TypeId): Boolean => {
+		use kind = module.types.kind(valueType)
+		when kind is {
+			TypeKind.Union as { alternatives } =>
+				alternatives.every((alternative) => isCopied(module, alternative))
+			TypeKind.None => true
+			else => module.table.layout(valueType).scalar is not none
+		}
+	}
+
+	-- Starts a task. Gives its handle.
+	function start = (
+		program: Program
+		module: Module
+		body: Body
+		started: Start
+		isDetached: Boolean
+	): Word mutates module, body => {
+		mutable arguments: Array<Word> = []
+		mutable captures: Array<Capture> = []
+		for operand, index in started.arguments {
+			let parameter = copy program
+				.functionAt(started.functionId)
+				.local(deps.foundation.small(index))
+			captures.push(give(program, module, body, operand, parameter, arguments))
+		}
+		let handle = arguments.get(0)
+		let coroutine = TypeFunction.Start { functionId = started.functionId, captures }
+		let frame = computeTypeFunction(program, module, coroutine, Machine.pointer, arguments)
+		let outcome = outcomeOf(program, module, started)
+		let detached = boolean(isDetached)
+		if not started.isAction {
+			return module.compute(folder.runtime.taskStart, [frame, outcome, detached])
+		}
+		assert handle is not none
+		let { valueType } = program.functionAt(started.functionId).local(0)
+		let { contents } = module.cell(valueType)
+		let place = afterContents(module, handle, contents)
+		module.compute(folder.runtime.taskSend, [frame, outcome, detached, handle, place])
+	}
+
+	-- The answer of a call whose callee can wait, once it has a status.
+	function waitForCall = (
+		program: Program
+		module: Module
+		body: Body
+		answer: Word
+		endings: Array<Ending>
+	): Word mutates module, body => {
+		let cancelled = module.code.label()
+		let end = module.code.label()
+		let status = waitFor(module, answer, cancelled)
+		module.code.jump(end)
+		leaveWhenCancelled(program, module, body, cancelled, endings)
+		module.code.place(end)
+		status
+	}
+
+	-- Runs the pending blocks, then waits for the detached tasks. Nothing can cancel the entry.
+	function drain = (module: Module, body: Body): Void mutates module => {
+		if not body.convention.waits {
+			module.compute(folder.runtime.taskDrain, [nullPointer])
+			return
+		}
+		let again = module.code.label()
+		let suspended = module.code.label()
+		let end = module.code.label()
+		let cancelled = module.code.label()
+		module.code.place(again)
+		let waits = module.compute(folder.runtime.taskDrain, [frame])
+		module.code.branch(waits, suspended, end)
+		module.code.place(suspended)
+		suspend(module, cancelled)
+		module.code.jump(again)
+		module.code.place(cancelled)
+		module.code.close("unreachable")
+		module.code.place(end)
+	}
+
+	-- An operation on tasks or on the time. Its result goes to `target`.
+	function taskCall = (
+		program: Program
+		module: Module
+		body: Body
+		call: Call
+		target: Side?
+	): Void mutates module, body => {
+		assert call.callee is Callee.Builtin
+		let { builtin } = call.callee
+		use given = call.arguments.get(0)
+		when builtin is {
+			Builtin.sleep => {
+				let duration = milliseconds(program, module, body, given)
+				if call.blocks {
+					keepThread(module, folder.runtime.taskSleep, duration)
+				} else {
+					wait(program, module, body, folder.runtime.taskSleep, [duration])
+				}
+			}
+			Builtin.taskYield => wait(program, module, body, folder.runtime.taskYield, [])
+			Builtin.taskPark => {
+				let ticket = milliseconds(program, module, body, given)
+				wait(program, module, body, folder.runtime.taskPark, [ticket])
+			}
+			Builtin.taskWake => {
+				let ticket = milliseconds(program, module, body, given)
+				module.call(folder.runtime.taskWake, [ticket])
+			}
+			Builtin.taskTicket => {
+				let ticket = module.compute(folder.runtime.taskTicket, [])
+				store(program, module, ticket, nativeIntegerType, target)
+			}
+			Builtin.taskTurn => wait(program, module, body, folder.runtime.taskTurn, [])
+			Builtin.taskWait => {
+				let { address as task } = taskOf(program, module, body, given)
+				if call.blocks {
+					keepThread(module, folder.runtime.taskWait, task)
+				} else {
+					wait(program, module, body, folder.runtime.taskWait, [task])
+				}
+			}
+			Builtin.workerRead => {
+				assert target is not none
+				folder.workers.readWorker(program, module, body, call.arguments, target)
+			}
+			Builtin.taskBegin => {
+				let { address as task } = taskOf(program, module, body, given)
+				module.call(folder.runtime.taskBegin, [task])
+			}
+			Builtin.taskCancel => {
+				let { address as task } = taskOf(program, module, body, given)
+				module.call(folder.runtime.taskCancel, [task])
+			}
+			Builtin.taskResult => takeOutcome(program, module, body, given, target)
+			Builtin.taskFirst | Builtin.taskFirstFailed => {
+				let onlyFailures = builtin is Builtin.taskFirstFailed
+				let position = first(program, module, body, given, onlyFailures)
+				store(program, module, position, nativeIntegerType, target)
+			}
+			Builtin.taskIsCancelled => {
+				let { address as task } = taskOf(program, module, body, given)
+				let answer = module.compute(folder.runtime.taskIsCancelled, [task])
+				store(program, module, answer, booleanType, target)
+			}
+			else => {
+				let answer = module.compute(folder.runtime.taskIsClosing, [])
+				store(program, module, answer, booleanType, target)
+			}
+		}
+	}
+
+	-- Writes the coroutine of a task. Gives its parameters.
+	function enterTask = (
+		program: Program
+		module: Module
+		id: FunctionId
+		captures: Array<Capture>
+	): String mutates module => {
+		openCoroutine(module, frame)
+		mutable received: Array<Word> = []
+		mutable arguments: Array<Word> = []
+		mutable endings: Array<Ending> = []
+		for capture, index in captures {
+			let parameter = copy program.functionAt(id).local(deps.foundation.small(index))
+			arguments.push(keepArgument(program, module, parameter, capture, received, endings))
+		}
+		let callee = calleeOf(program, module, id, arguments)
+		let neverRuns = module.code.label()
+		let cancelled = module.code.label()
+		suspend(module, neverRuns)
+
+		let block = module.compute(folder.runtime.runningTaskBlock, [])
+		let slots = Slots { environment = nullPointer, result = block, error = block }
+		let answer = callForStatus(module, callee, slots, arguments)
+		let status = if callee.waits { waitFor(module, answer, cancelled) } else { answer }
+		endLoans(program, module, endings)
+		returnStatus(module, status)
+
+		module.code.place(neverRuns)
+		if ownsArguments(program.functionAt(id)) {
+			-- Destroys the arguments that a call would own.
+			let discarded = folder.functions.declaredDiscard(program, module, id)
+			module.code.emit(discarded.call(noSlots(), arguments))
+		}
+		module.code.place(cancelled)
+		endLoans(program, module, endings)
+		freeFrame(module)
+		closeCoroutine(module)
+		list(received)
+	}
+}
+
+use { isCopied } = tasks
+
+function ownsArguments = (called: Function): Boolean => {
+	for index in 0..called.parameterCount {
+		if deps.foundation.at(called.locals, index).ownership == Ownership.owned {
+			return true
+		}
+	}
+	false
+}
+
+-- Adds to `arguments` what a task receives for an operand. Says how the task keeps it.
+function give = (
+	program: Program
+	module: Module
+	body: Body
+	operand: Operand
+	parameter: Local
+	arguments: Array<Word>
+): Capture mutates module, body, arguments => {
+	let { valueType } = parameter
+	let ownership = passing(module.table, parameter.ownership, parameter.isFollowed, valueType)
+	let isMutable = ownership == Ownership.mutated
+	if not isMutable and module.table.layout(valueType).scalar is not none {
+		arguments.push(take(program, module, body, operand, valueType))
+		return Capture.Value
+	}
+	if operand is Operand.Place | Operand.Borrow {
+		use place = operand.place
+		let isShared = isMutable
+			or not isCopied(module, valueType)
+				and not isCopied(module, folder.references.storedType(program, module, body, place))
+		if isShared {
+			let { valueType as stored, address } = designate(program, module, body, place)
+			arguments.push(address)
+			return Capture.Place { stored, machine = address.machine }
+		}
+	}
+	if operand is Operand.Constant and parameter.isFollowed {
+		arguments.push(lastingConstant(program, module, body, operand, valueType))
+		return Capture.Place { stored = valueType, machine = Machine.pointer }
+	}
+	let slot = module.temporary(valueType)
+	storeOperand(program, module, body, operand, valueType, slot)
+	arguments.push(slot)
+	Capture.Value
+}
+
+-- Suspends the function when a condition holds. It then goes on at a label, or here.
+function suspendIf = (
+	program: Program
+	module: Module
+	body: Body
+	waits: Word
+	resumed: Label?
+): Void mutates module, body => {
+	let suspended = module.code.label()
+	let end = module.code.label()
+	let cancelled = module.code.label()
+	module.code.branch(waits, suspended, end)
+	module.code.place(suspended)
+	suspend(module, cancelled)
+	module.code.jump(resumed ?? end)
+	leaveWhenCancelled(program, module, body, cancelled, [])
+	module.code.place(end)
+}
+
+-- Writes what a cancellation does: it leaves every block, as a `return` does.
+function leaveWhenCancelled = (
+	program: Program
+	module: Module
+	body: Body
+	cancelled: Label
+	endings: Array<Ending>
+): Void mutates module, body => {
+	module.code.place(cancelled)
+	endAll(program, module, body, endings)
+	leave(program, module, body, 0)
+	freeFrame(module)
+}
+
+function store = (
+	program: Program
+	module: Module
+	result: Word
+	valueType: TypeId
+	target: Side?
+): Void mutates module => {
+	assert target is not none
+	storeAs(program, module, result, valueType, target.valueType, target.address)
+}
+
+-- The task of a handle, which stays in its place, and its type.
+function taskOf = (
+	program: Program
+	module: Module
+	body: Body
+	handle: Operand?
+): Side mutates module, body => {
+	assert handle is not none
+	let valueType = operandType(program, module, body, handle)
+	let task = read(program, module, body, handle, valueType)
+	{ valueType, address = task }
+}
+
+-- Calls a function of the runtime that says whether this one has to wait.
+function wait = (
+	program: Program
+	module: Module
+	body: Body
+	called: RuntimeFunction
+	given: Array<Word>
+): Void mutates module, body => {
+	mutable inputs = copy given
+	inputs.push(frame)
+	let waits = module.compute(called, inputs)
+	suspendIf(program, module, body, waits, none)
+}
+
+-- A number of milliseconds or a ticket, in 64 bits.
+function milliseconds = (
+	program: Program
+	module: Module
+	body: Body
+	number: Operand?
+): Word mutates module, body => {
+	assert number is not none
+	let operation = Operation {
+		operator = Operator.add
+		left = readInteger(program, module, body, number)
+		right = constant(0n)
+	}
+	let { file } = program.functionAt(body.functionId)
+	settle(program, module, operation, nativeInteger, Overflow.Saturate, file)
+}
+
+-- Calls the same function, which ends the wait before it answers.
+function keepThread = (
+	module: Module
+	called: RuntimeFunction
+	input: Word
+): Void mutates module => {
+	module.call(folder.runtime.openBlockingCall, [])
+	module.compute(called, [input, nullPointer])
+	module.call(folder.runtime.closeBlockingCall, [])
+}
+
+-- The position of the first task that ends, or that fails.
+function first = (
+	program: Program
+	module: Module
+	body: Body
+	tasks: Operand?
+	onlyFailures: Boolean
+): Word mutates module, body => {
+	assert tasks is not none
+	let again = module.code.label()
+	module.code.place(again)
+	let position = withAdjacentItems(
+		program
+		module
+		body
+		tasks
+		(module, tasks) =>
+			module.compute(folder.runtime.taskFirst, [tasks, boolean(onlyFailures), frame])
+	)
+	let waits = module.code.result(Machine.i1, "icmp eq {position.text()}, {waitsAnswer}")
+	suspendIf(program, module, body, waits, again)
+	position
+}
+
+-- Takes the result of a task that has ended, or fails with its error.
+function takeOutcome = (
+	program: Program
+	module: Module
+	body: Body
+	handle: Operand?
+	target: Side?
+): Void mutates module, body => {
+	let { valueType, address as task } = taskOf(program, module, body, handle)
+	let given = givenBy(module.types, valueType)
+	let block = module.compute(folder.runtime.taskBlock, [task])
+	let status = module.compute(folder.runtime.taskResult, [task])
+	mutable failures: Array<Failure> = []
+	if given.errors is not none {
+		failures.push({ errors = given.errors, place = block })
+	}
+	check(program, module, body, status, failures, false, [])
+	if target is not none {
+		transfer(
+			program
+			module
+			Transfer.moved
+			given.result
+			block
+			target.valueType
+			target.address
+		)
+		release(program, module, given.result, block)
+	}
+}
+
+type Given = { result: TypeId, errors: TypeId? }
+
+-- What a task gives.
+function givenBy = (types: Types, valueType: TypeId): Given => {
+	use task = types.kind(valueType)
+	assert task is TypeKind.Task
+	{ result = task.result, errors = task.errors }
+}
+
+-- What the runtime knows about the result and the error of a task.
+function outcomeOf = (program: Program, module: Module, started: Start): Word mutates module => {
+	let { result, errors } = program.functionAt(started.functionId)
+	let { destructor } = started
+	-- The status of a failure is the address of its error, even of one without data.
+	let errorSize = if errors is none { 0 } else {
+		Math.max(module.table.layout(errors).size, 1)
+	}
+	module.outcome(Outcome {
+		size = Math.max(module.table.layout(result).size, errorSize)
+		releaseResult = releaseOf(program, module, result)
+		releaseError = releaseOf(program, module, errors)
+		destroy = if destructor is none { nullPointer } else {
+			typeFunction(program, module, TypeFunction.Destroy {
+				destructor
+				machine = Machine.pointer
+			})
+		}
+	})
+}
+
+function receive = (machine: Machine, received: Array<Word>): Word mutates received => {
+	let given = word(machine, argument(received.length))
+	received.push(given)
+	given
+}
+
+-- Keeps an argument in the frame of the task. Gives what the function receives.
+function keepArgument = (
+	program: Program
+	module: Module
+	parameter: Local
+	capture: Capture
+	received: Array<Word>
+	endings: Array<Ending>
+): Word mutates module, received, endings => {
+	let { valueType, isFollowed } = parameter
+	let ownership = passing(module.table, parameter.ownership, isFollowed, valueType)
+	if capture is Capture.Value {
+		let { size, scalar } = module.table.layout(valueType)
+		let given = receive(scalar ?? Machine.pointer, received)
+		let slot = module.temporary(valueType)
+		if scalar is none { module.code.copyBytes(given, slot, size) } else {
+			module.code.store(given, slot)
+		}
+		if ownership == Ownership.borrowed {
+			endings.push(Ending.Release { valueType, address = slot })
+		}
+		return if scalar is none { slot } else { given }
+	}
+	let { stored, machine } = capture
+	mutable address = receive(machine, received)
+	if not isFollowed and ownership != Ownership.mutated {
+		let slot = module.temporary(valueType)
+		folder.references.lendValue(program, module, stored, address, valueType, slot)
+		endings.push(Ending.ReleaseLent { from = stored, to = valueType, address = slot })
+		return slot
+	}
+	-- An observer that the task leaves keeps the address of the place.
+	if not isFollowed and holdsItems(module.types, stored) {
+		address = placeOfView(module, stored, address)
+	}
+	lendArgument(program, module, address, stored, ownership, valueType, true, endings)
+}
+
+function holdsItems = (types: Types, valueType: TypeId): Boolean => {
+	use kind = types.kind(types.unfold(valueType))
+	kind is TypeKind.Array | TypeKind.Bytes
+}
+
+-- The place of an array, or a copy of the view that stands there: a view belongs to a function
+-- that can end before the task.
+function placeOfView = (module: Module, stored: TypeId, address: Word): Word mutates module => {
+	let { valueType as array, address as header } = folder.recursive.open(module, stored, address)
+	let isView = folder.arrays.isView(module, header)
+	let copied = module.temporary(array)
+	module.code.copyBytes(header, copied, module.table.layout(array).size)
+	let view = folder.recursive.enclose(module, stored, copied)
+	module.code.result(Machine.pointer, "select {isView.text()}, {view.text()}, {address.text()}")
+}

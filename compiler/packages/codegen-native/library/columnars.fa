@@ -1,0 +1,330 @@
+use { FunctionId, Outside, Program } = deps.ir.program.core
+use { ArrayStorage, Field, Ownership, TypeId, TypeKind, Types } = deps.ir.types
+use { itemSize, itemType } = folder.arrays
+use { Convention, ReceivedPlace, versionOf } = folder.convention
+use { LayoutTable, stored } = folder.layout
+use { Machine, size, Word } = folder.llvm
+use { Module } = folder.module
+use { callTypeFunction, Transfer, transfer, TypeFunction, typeFunction } = folder.typeFunctions
+
+-- The number of bytes that a page takes at most, and the limits of its number of slots.
+let pageSize = 65536
+let leastSlots = 64
+let mostSlots = 4096
+
+-- Columnars: pools that keep the values of each field together, in pages of a fixed number of
+-- slots: `design/native-code.md`, section 3.
+--
+-- The address of a page is a multiple of its number of slots, a power of two. An item then has an
+-- address of its own, the one of its page plus its slot, and each of its fields is found from it.
+-- A `Word` that holds such an address is a row. Only the code that knows rows can read one.
+export namespace = {
+	-- How a page stores its items: a column for each field, then the number of the page.
+	type Page = {
+		slots: Integer
+
+		-- The size of an item in all the columns.
+		itemSize: Integer
+	}
+
+	-- The objects that no columnar takes apart. A function value finds its arguments at ordinary
+	-- addresses. One that reads an object after the call, or while it waits, needs the place itself.
+	function wholeObjects = (program: Program): Set<TypeId> => {
+		mutable objects: Set<TypeId> = []
+		use { types } = program
+		for owner in program.functions {
+			for local in owner.locals {
+				use kind = types.kind(local.valueType)
+				if kind is TypeKind.Function {
+					let isKept = kind.isAsync or types.holdsTask(kind.result)
+					for { ownership, valueType, isFollowed } in kind.parameters {
+						if (isFollowed or isKept and ownership != Ownership.owned)
+							and types.kind(valueType) is TypeKind.Record {
+							objects.add(types.canonical(valueType))
+						}
+					}
+				}
+			}
+		}
+		objects
+	}
+
+	-- The pages of a collection that has columns.
+	function pageOf = (module: Module, collection: TypeId): Page? => {
+		use kind = module.types.kind(collection)
+		if kind is not TypeKind.Array or kind.storage is not ArrayStorage.Columnar {
+			return none
+		}
+		if module.types.kind(kind.item) is not TypeKind.Record
+			or module.wholeObjects.includes(module.types.canonical(kind.item)) {
+			return none
+		}
+		recordPage(module.table, module.types.fields(kind.item))
+	}
+
+	-- How to hold the address that a selection gives.
+	function machineOfSelected = (module: Module, owner: TypeId, item: TypeId): Machine =>
+		if pageOf(module, owner) is not none
+			and module.types.same(itemType(module.types, owner), item) {
+			Machine.row
+		} else { Machine.pointer }
+
+	-- Whether a function can have a version for the places that it receives.
+	function hasVersions = (program: Program, id: FunctionId): Boolean => {
+		use outside = program.functionAt(id).outside
+		outside is none or outside is Outside.Element
+	}
+
+	-- The place of the item in a slot of a page.
+	function row = (
+		module: Module
+		page: Page
+		columnar: Word
+		slot: Word
+	): Word mutates module => {
+		let pages = module.code.load(Machine.pointer, columnar)
+		let number = module.code.result(Machine.i64, "lshr {slot.text()}, {exponentOf(page.slots)}")
+		let place = module.code.result(
+			Machine.pointer
+			"getelementptr inbounds ptr, {pages.text()}, {number.text()}"
+		)
+
+		-- LLVM reads the slot again from the address when it knows the bits that the page leaves.
+		let start = module.code.result(
+			Machine.pointer
+			"load ptr, {place.text()}, !align !{{i64 {page.slots}}}"
+		)
+		let address = module.code.result(Machine.i64, "ptrtoint {start.text()} to i64")
+		let inside = module.code.result(Machine.i64, "and {slot.text()}, {page.slots - 1}")
+		let joined = module.code.result(Machine.i64, "or disjoint {address.text()}, {inside.name}")
+		module.code.result(Machine.row, "inttoptr {joined.text()} to ptr")
+	}
+
+	-- The address of a field of a record.
+	function fieldPlace = (
+		module: Module
+		record: Word
+		recordType: TypeId
+		index: Integer
+	): Word mutates module => {
+		let fields = copy module.types.fields(recordType)
+		if not record.isRow() {
+			return module.code.offset(record, module.table.fieldOffset(fields, index))
+		}
+		let page = recordPage(module.table, fields)
+		let { start, slot } = openRow(module, page, record)
+		let column = module.code.offset(
+			start
+			page.slots * columnOffset(module.table, fields, index)
+		)
+		let item = stored(module.types, module.table, module.types.fieldType(recordType, index))
+		module.code.result(
+			Machine.pointer
+			"getelementptr inbounds {item}, {column.text()}, {slot.text()}"
+		)
+	}
+
+	-- The slot of a row in its columnar.
+	function slotOfRow = (module: Module, page: Page, row: Word): Word mutates module => {
+		let { start, slot } = openRow(module, page, row)
+		let place = module.code.offset(start, page.slots * page.itemSize)
+		let number = module.code.load(Machine.i64, place)
+		let first = module.code.result(Machine.i64, "mul {number.text()}, {page.slots}")
+		module.code.result(Machine.i64, "add {first.text()}, {slot.name}")
+	}
+
+	-- The place of a value whose parts stand together: that of its bytes when it is a row.
+	function whole = (
+		program: Program
+		module: Module
+		valueType: TypeId
+		address: Word
+	): Word mutates module => {
+		if not address.isRow() {
+			return address
+		}
+		let whole = module.temporary(valueType)
+		callTypeFunction(program, module, TypeFunction.Gather { valueType }, [address, whole])
+		whole
+	}
+
+	-- Gives the bytes of a value to a place that owns nothing.
+	function moveBytes = (
+		program: Program
+		module: Module
+		valueType: TypeId
+		source: Word
+		target: Word
+	): Void mutates module => {
+		if target.isRow() {
+			callTypeFunction(program, module, TypeFunction.Scatter { valueType }, [source, target])
+		} else {
+			module.code.copyBytes(source, target, module.table.layout(valueType).size)
+		}
+	}
+
+	-- Copies the bytes of each field between a row and an ordinary place.
+	function copyFields = (
+		module: Module
+		valueType: TypeId
+		source: Word
+		target: Word
+	): Void mutates module => {
+		for index in 0..module.types.fields(valueType).length {
+			let from = fieldPlace(module, source, valueType, index)
+			let to = fieldPlace(module, target, valueType, index)
+			let bytes = module.table.layout(module.types.fieldType(valueType, index)).size
+			module.code.copyBytes(from, to, bytes)
+		}
+	}
+
+	-- A transfer from a row or to a row, by ordinary places.
+	function transferRow = (
+		program: Program
+		module: Module
+		transfer: Transfer
+		from: TypeId
+		source: Word
+		to: TypeId
+		target: Word
+	): Void mutates module => {
+		let given = whole(program, module, from, source)
+		let received = if not target.isRow() { target } else if transfer == Transfer.returned {
+			whole(program, module, to, target)
+		} else { module.temporary(to) }
+		folder.typeFunctions.transfer(program, module, transfer, from, given, to, received)
+
+		-- The move emptied the copy.
+		if source.isRow() and transfer == Transfer.moved and module.table.layout(from).isManaged {
+			moveBytes(program, module, from, given, source)
+		}
+		if target.isRow() {
+			moveBytes(program, module, to, received, target)
+		}
+	}
+
+	-- How to call a function with these arguments. A row and a present place go to another version
+	-- of the function, which each unit writes when it needs it.
+	function calleeOf = (
+		program: Program
+		module: Module
+		id: FunctionId
+		inputs: Array<Word>
+	): Convention mutates module => {
+		let convention = folder.functions.declared(program, module, id)
+		mutable places: Array<ReceivedPlace> = []
+		for { machine }, position in inputs {
+			if machine is Machine.row
+				or machine is Machine.present
+				or machine is Machine.presentRow {
+				places.push({ position, machine })
+			}
+		}
+		if places.length == 0 {
+			return convention
+		}
+		if not hasVersions(program, id) {
+			module.refuse("a part of a columnar given to a function without a body")
+			return convention
+		}
+		let symbol = typeFunction(program, module, TypeFunction.Version {
+			functionId = id
+			places = copy places
+		})
+		versionOf(convention, symbol.name, places)
+	}
+
+	-- Makes room for more items after the last slot, which hold anything.
+	function extendPages = (
+		module: Module
+		page: Page
+		columnar: Word
+		count: Word
+	): Void mutates module =>
+		module.call(folder.runtime.columnarExtend, [
+			columnar
+			count
+			size(page.slots)
+			size(page.itemSize)
+		])
+
+	-- Gives the slot of a new item of a pool, which holds anything.
+	function openSlot = (module: Module, poolType: TypeId, pool: Word): Word mutates module => {
+		let page = pageOf(module, poolType)
+		if page is none {
+			return module.compute(folder.runtime.poolOpen, [
+				pool
+				itemSize(module, itemType(module.types, poolType))
+			])
+		}
+		module.compute(folder.runtime.columnarOpen, [pool, size(page.slots), size(page.itemSize)])
+	}
+
+	function releasePages = (module: Module, page: Page, columnar: Word): Void mutates module =>
+		module.call(folder.runtime.columnarRelease, [columnar, size(page.slots)])
+
+	-- A pool of the items of a columnar, which shares what they own.
+	function lendAsPool = (
+		program: Program
+		module: Module
+		collection: TypeId
+		columnar: Word
+	): Word? mutates module => {
+		if pageOf(module, collection) is none {
+			return none
+		}
+		let item = itemType(module.types, collection)
+		let pool = module.intern(TypeKind.Array { item, storage = ArrayStorage.Pool })
+		let lent = module.temporary(pool)
+		transfer(program, module, Transfer.lent, collection, columnar, pool, lent)
+		lent
+	}
+}
+
+use { Page } = columnars
+
+-- The start of the page of a row, and its slot there.
+type OpenedRow = { start: Word, slot: Word }
+
+function recordPage = (table: LayoutTable, fields: Array<Field>): Page => {
+	let columns = columnOffset(table, fields, fields.length)
+	let itemSize = if columns < 1 { 1 } else { columns }
+	mutable slots = mostSlots
+	while slots > leastSlots and slots * itemSize > pageSize {
+		slots = slots // 2
+	}
+	Page { slots, itemSize }
+}
+
+-- What the fields before this one take for one item. A column has enough slots to end on the
+-- alignment of the next one.
+function columnOffset = (table: LayoutTable, fields: Array<Field>, index: Integer): Integer => {
+	mutable total = 0
+	for field, position in fields {
+		if position < index {
+			total += table.layout(field.valueType).size
+		}
+	}
+	total
+}
+
+function openRow = (module: Module, page: Page, row: Word): OpenedRow mutates module => {
+	let address = module.code.result(Machine.i64, "ptrtoint {row.text()} to i64")
+	let slot = module.code.result(Machine.i64, "and {address.text()}, {page.slots - 1}")
+	let start = module.code.result(Machine.i64, "and {address.text()}, {-page.slots}")
+	OpenedRow {
+		start = module.code.result(Machine.pointer, "inttoptr {start.text()} to ptr")
+		slot
+	}
+}
+
+-- The exponent of a power of two.
+function exponentOf = (power: Integer): Integer => {
+	mutable exponent = 0
+	mutable rest = power
+	while rest > 1 {
+		rest = rest // 2
+		exponent += 1
+	}
+	exponent
+}

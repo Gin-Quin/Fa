@@ -1,0 +1,527 @@
+use { BinaryOperator, Location, Overflow } = deps.ir.program.core
+use { IntegerRange, nativeInteger } = deps.ir.ranges
+use { Label, list, Machine, name as machineName, pointer, Word, word } = folder.llvm
+use { Module } = folder.module
+use { everything, hull, limitedRange, Number, numberOf, room, single, wide } = folder.numbers
+use { RuntimeFunction } = folder.runtime
+use { TypeFunction } = folder.typeFunctions
+use { Program } = deps.ir.program.core
+
+-- Integer operations: `design/intermediate-representation.md`, section 2.5.
+--
+-- An operation gives its exact result, in a machine type with room for it. The overflow policy
+-- then decides what the destination receives.
+export namespace = {
+	-- An operation on integers, in the order of the numbers that the runtime receives.
+	type Operator = Enum { add, subtract, multiply, floorDivide, floorRemainder, power }
+
+	-- An integer in the register of its range.
+	type Bounded = { value: Word, range: IntegerRange }
+
+	-- An operation whose result can be outside the range of its destination.
+	type Operation = { operator: Operator, left: Bounded, right: Bounded }
+
+	-- An integer, and whether the destination can hold it.
+	type Tested = { value: Word, fits: Word }
+
+	-- What the runtime calls the operation.
+	function operatorWord = (operator: Operator): Word => word(Machine.i32, when operator is {
+		Operator.add => "0"
+		Operator.subtract => "1"
+		Operator.multiply => "2"
+		Operator.floorDivide => "3"
+		Operator.floorRemainder => "4"
+		Operator.power => "5"
+	})
+
+	function arithmetic = (operator: BinaryOperator): Operator? => when operator is {
+		BinaryOperator.add => Operator.add
+		BinaryOperator.subtract => Operator.subtract
+		BinaryOperator.multiply => Operator.multiply
+		BinaryOperator.floorDivide => Operator.floorDivide
+		BinaryOperator.floorRemainder => Operator.floorRemainder
+		BinaryOperator.power => Operator.power
+		else => none
+	}
+
+	function constant = (value: BigInt): Bounded => {
+		let range = single(value)
+		Bounded { value = word(numberOf(range).machine(), "{value}"), range }
+	}
+
+	-- The same integer in another width, which can hold it.
+	function resize = (
+		module: Module
+		value: Word
+		from: Number
+		to: Number
+	): Word mutates module => {
+		if from.bits == to.bits {
+			return value
+		}
+		let instruction = if from.bits > to.bits { "trunc" } else if from.isSigned { "sext" } else {
+			"zext"
+		}
+		let machine = to.machine()
+		module.code.result(machine, "{instruction} {value.text()} to {machineName(machine)}")
+	}
+
+	-- The result of an operation in the register of the destination.
+	function settle = (
+		program: Program
+		module: Module
+		operation: Operation
+		target: IntegerRange
+		overflow: Overflow
+		file: String
+	): Word mutates module => {
+		if overflow is Overflow.Impossible or target.includes(resultRange(operation)) {
+			return lowBits(module, operation, target)
+		}
+		when overflow is {
+			Overflow.Stop as { typeName, location } => {
+				let { value, fits } = tested(module, operation, target)
+				let valid = openRequirement(module, fits)
+				stopOverflow(program, module, operation, typeName, location, file)
+				closeRequirement(module, valid)
+				value
+			}
+			Overflow.Wrap =>
+				if instructionOf(operation.operator) is not none
+					and numberOf(target).isFilledBy(target) {
+					lowBits(module, operation, target)
+				} else { wrap(module, operation, target) }
+			Overflow.Saturate => clamp(module, operation, target)
+			-- `or none` has an optional destination, and only a JavaScript number rounds.
+			else => {
+				let policy = if overflow is Overflow.None { "None" } else { "Round" }
+				module.refuse("integer arithmetic with {policy}")
+				operation.left.value
+			}
+		}
+	}
+
+	-- An operation in its destination, and whether the result fits there.
+	function tested = (
+		module: Module
+		operation: Operation
+		target: IntegerRange
+	): Tested mutates module => {
+		let number = numberOf(target)
+		let { operator, left, right } = operation
+		let instruction = instructionOf(operator)
+		if instruction is not none
+			and number.isFilledBy(target)
+			and target.includes(left.range)
+			and target.includes(right.range) {
+			let one = resize(module, left.value, numberOf(left.range), number)
+			let other = resize(module, right.value, numberOf(right.range), number)
+			return withOverflowFlag(module, instruction, one, other, number.isSigned)
+		}
+		let exact = exactResult(module, operation, target)
+		let fits = within(module, exact, target)
+		Tested { value = fit(module, exact.value, number), fits }
+	}
+
+	-- An operation on the low bits of two integers, in the width of the destination.
+	function bits = (
+		module: Module
+		operator: BinaryOperator
+		left: Bounded
+		right: Bounded
+		target: IntegerRange
+	): Bounded mutates module => {
+		let number = numberOf(target)
+		let instruction = when operator is {
+			BinaryOperator.bitAnd => "and"
+			BinaryOperator.bitOr => "or"
+			BinaryOperator.bitXor => "xor"
+			BinaryOperator.shiftLeft => "shl"
+			BinaryOperator.shiftRight => if number.isSigned { "ashr" } else { "lshr" }
+			else => "lshr"
+		}
+		let one = resize(module, left.value, numberOf(left.range), number)
+		let other = resize(module, right.value, numberOf(right.range), number)
+		Bounded { value = combine(module, instruction, one, other), range = number.range() }
+	}
+
+	-- An operation on two sets of bits of one type.
+	function sets = (
+		module: Module
+		operator: BinaryOperator
+		left: Word
+		right: Word
+	): Word mutates module => {
+		when operator is {
+			BinaryOperator.flagUnion => combine(module, "or", left, right)
+			BinaryOperator.flagDifference => {
+				let others = combine(module, "xor", right, word(right.machine, "-1"))
+				combine(module, "and", left, others)
+			}
+			else => {
+				let common = combine(module, "and", left, right)
+				module.code.result(Machine.i1, "icmp eq {common.text()}, {left.name}")
+			}
+		}
+	}
+
+	-- An instruction on two registers of one type.
+	function combine = (
+		module: Module
+		instruction: String
+		left: Word
+		right: Word
+	): Word mutates module =>
+		module.code.result(left.machine, "{instruction} {left.text()}, {right.name}")
+
+	function isIn = (module: Module, value: Bounded, target: IntegerRange): Word mutates module => {
+		let resized = resize(
+			module
+			value.value
+			numberOf(value.range)
+			room([value.range, target])
+		)
+		within(module, { value = resized, range = value.range }, target)
+	}
+
+	-- The address of an integer, for the runtime.
+	function lend = (module: Module, value: Bounded): Word mutates module => {
+		let resized = resize(module, value.value, numberOf(value.range), wide)
+		let slot = wideSlot(module)
+		module.code.store(resized, slot)
+		slot
+	}
+
+	-- Calls a runtime function that writes an integer at its last address.
+	function computeWide = (
+		module: Module
+		called: RuntimeFunction
+		inputs: Array<Word>
+	): Word mutates module => {
+		let slot = wideSlot(module)
+		module.call(called, [...inputs, slot])
+		module.code.load(wide.machine(), slot)
+	}
+
+	-- The body of `TypeFunction.StopOverflow`. Gives its parameters.
+	function stopOverflowParts = (
+		module: Module
+		left: Number
+		right: Number
+	): String mutates module => {
+		let operator = word(Machine.i32, "%.operator")
+		let one = Bounded { value = word(left.machine(), "%.left"), range = left.range() }
+		let other = Bounded { value = word(right.machine(), "%.right"), range = right.range() }
+		let typeName = pointer("%.type")
+		let location = pointer("%.location")
+		let lentOne = lend(module, one)
+		let lentOther = lend(module, other)
+		module.call(folder.runtime.stopOverflow, [operator, lentOne, lentOther, typeName, location])
+		module.code.close("unreachable")
+		list([operator, one.value, other.value, typeName, location])
+	}
+
+	-- Starts the code of a condition that does not hold, which ends the program. Gives the label of
+	-- what follows.
+	function openRequirement = (module: Module, condition: Word): Label mutates module => {
+		let valid = module.code.label()
+		let invalid = module.code.label()
+		module.code.branch(condition, valid, invalid)
+		module.code.place(invalid)
+		valid
+	}
+
+	function closeRequirement = (module: Module, valid: Label): Void mutates module => {
+		module.code.close("unreachable")
+		module.code.place(valid)
+	}
+}
+
+use {
+	Bounded
+	combine
+	computeWide
+	constant
+	lend
+	Operation
+	Operator
+	operatorWord
+	resize
+	Tested
+} = integers
+
+-- The exact result of an operation, in a signed register with room for it. The range ends with
+-- the largest limit when the result can be larger.
+type Exact = { value: Word, range: IntegerRange }
+
+-- Every exact result.
+function resultRange = (operation: Operation): IntegerRange => {
+	let left = operation.left.range
+	let right = operation.right.range
+	when operation.operator is {
+		Operator.add => limitedRange(left.minimum + right.minimum, left.maximum + right.maximum)
+		Operator.subtract =>
+			limitedRange(left.minimum - right.maximum, left.maximum - right.minimum)
+		Operator.multiply => products(left, right)
+		Operator.floorDivide => quotients(left, right)
+		-- Zero, or the sign of the divisor and closer to zero.
+		Operator.floorRemainder =>
+			limitedRange(
+				if right.minimum + 1n < 0n { right.minimum + 1n } else { 0n }
+				if right.maximum - 1n > 0n { right.maximum - 1n } else { 0n }
+			)
+		Operator.power => everything
+	}
+}
+
+function products = (left: IntegerRange, right: IntegerRange): IntegerRange => {
+	mutable minimum = left.minimum * right.minimum
+	mutable maximum = minimum
+	for product in [
+		left.minimum * right.maximum
+		left.maximum * right.minimum
+		left.maximum * right.maximum
+	] {
+		if product < minimum {
+			minimum = product
+		}
+		if product > maximum {
+			maximum = product
+		}
+	}
+	limitedRange(minimum, maximum)
+}
+
+-- A divisor is at least one away from zero, so no quotient is larger than the dividend.
+function quotients = (left: IntegerRange, right: IntegerRange): IntegerRange => {
+	mutable ranges = [single(0n)]
+	if right.maximum > 0n {
+		ranges.push(left)
+	}
+	if right.minimum < 0n {
+		ranges.push(limitedRange(-left.maximum, -left.minimum))
+	}
+	hull(ranges)
+}
+
+-- The instruction for the operations whose low bits depend only on those of the operands.
+function instructionOf = (operator: Operator): String? => when operator is {
+	Operator.add => "add"
+	Operator.subtract => "sub"
+	Operator.multiply => "mul"
+	else => none
+}
+
+-- The result of an operation, which the destination can hold.
+function lowBits = (
+	module: Module
+	operation: Operation
+	target: IntegerRange
+): Word mutates module => {
+	let number = numberOf(target)
+	let { operator, left, right } = operation
+	let instruction = instructionOf(operator)
+	if instruction is not none {
+		let one = resize(module, left.value, numberOf(left.range), number)
+		let other = resize(module, right.value, numberOf(right.range), number)
+		return combine(module, instruction, one, other)
+	}
+	fit(module, exactResult(module, operation, target).value, number)
+}
+
+-- The operation of the processor on whole machine integers, which says when it overflows.
+function withOverflowFlag = (
+	module: Module
+	instruction: String
+	left: Word
+	right: Word
+	isSigned: Boolean
+): Tested mutates module => {
+	let machine = machineName(left.machine)
+	let sign = if isSigned { "s" } else { "u" }
+	let intrinsic = "@llvm.{sign}{instruction}.with.overflow.{machine}"
+	let pair = module.code.result(
+		left.machine
+		"call {{ {machine}, i1 }} {intrinsic}({left.text()}, {right.text()})"
+	)
+	let value = module.code.result(left.machine, "extractvalue {{ {machine}, i1 }} {pair.name}, 0")
+	let overflows = module.code.result(
+		Machine.i1
+		"extractvalue {{ {machine}, i1 }} {pair.name}, 1"
+	)
+	Tested { value, fits = module.code.negated(overflows) }
+}
+
+-- The register has room for the destination too, whose ends an overflow policy uses.
+function exactResult = (
+	module: Module
+	operation: Operation
+	target: IntegerRange
+): Exact mutates module => {
+	let { operator, left, right } = operation
+	let range = resultRange(operation)
+	if operator == Operator.power {
+		let base = lend(module, left)
+		let exponent = lend(module, right)
+		return { value = computeWide(module, folder.runtime.power, [base, exponent]), range }
+	}
+	let instruction = instructionOf(operator)
+
+	-- A division computes its quotient even when it gives the remainder.
+	let largest = if instruction is none { quotients(left.range, right.range) } else { range }
+	let number = room([left.range, right.range, largest, target])
+	let one = resize(module, left.value, numberOf(left.range), number)
+	let other = resize(module, right.value, numberOf(right.range), number)
+	Exact {
+		value = if instruction is none { floorDivision(module, operator, one, other) } else {
+			combine(module, instruction, one, other)
+		}
+		range
+	}
+}
+
+-- LLVM rounds a quotient towards zero and gives a remainder the sign of the dividend. A remainder
+-- with another sign than the divisor asks for one step down.
+function floorDivision = (
+	module: Module
+	operator: Operator
+	left: Word
+	right: Word
+): Word mutates module => {
+	let remainder = combine(module, "srem", left, right)
+	let inexact = module.code.result(Machine.i1, "icmp ne {remainder.text()}, 0")
+	let signs = combine(module, "xor", remainder, right)
+	let opposite = module.code.result(Machine.i1, "icmp slt {signs.text()}, 0")
+	let step = combine(module, "and", inexact, opposite)
+	let machine = machineName(left.machine)
+	if operator == Operator.floorRemainder {
+		let missing = module.code.result(
+			left.machine
+			"select {step.text()}, {right.text()}, {machine} 0"
+		)
+		return combine(module, "add", remainder, missing)
+	}
+	let quotient = combine(module, "sdiv", left, right)
+	let down = module.code.result(left.machine, "zext {step.text()} to {machine}")
+	combine(module, "sub", quotient, down)
+}
+
+-- An exact result in another width.
+function fit = (module: Module, value: Word, to: Number): Word mutates module =>
+	resize(module, value, { bits = bitsOf(value.machine), isSigned = true }, to)
+
+function bitsOf = (machine: Machine): Integer => when machine is {
+	Machine.i1 => 1
+	Machine.i8 => 8
+	Machine.i16 => 16
+	Machine.i32 => 32
+	Machine.i64 => 64
+	Machine.i128 => 128
+	Machine.i256 => 256
+	else => 512
+}
+
+function within = (module: Module, exact: Exact, target: IntegerRange): Word mutates module => {
+	let { value, range } = exact
+	mutable within: Word? = none
+	if range.minimum < target.minimum {
+		within = module.code.result(Machine.i1, "icmp sge {value.text()}, {target.minimum}")
+	}
+	if range.maximum > target.maximum {
+		let test = module.code.result(Machine.i1, "icmp sle {value.text()}, {target.maximum}")
+		within = if within is none { test } else { combine(module, "and", within, test) }
+	}
+	within ?? folder.llvm.boolean(true)
+}
+
+-- The nearest integer of the destination.
+function clamp = (
+	module: Module
+	operation: Operation
+	target: IntegerRange
+): Word mutates module => {
+	let { value, range } = exactResult(module, operation, target)
+	let machine = machineName(value.machine)
+	mutable result = value
+	if range.minimum < target.minimum {
+		result = module.code.result(
+			value.machine
+			"call {machine} @llvm.smax.{machine}({result.text()}, {machine} {target.minimum})"
+		)
+	}
+	if range.maximum > target.maximum {
+		result = module.code.result(
+			value.machine
+			"call {machine} @llvm.smin.{machine}({result.text()}, {machine} {target.maximum})"
+		)
+	}
+	fit(module, result, numberOf(target))
+}
+
+-- `minimum + (result − minimum) mod size`, with a remainder that is never negative.
+function wrap = (
+	module: Module
+	operation: Operation
+	target: IntegerRange
+): Word mutates module => {
+	let size = target.maximum - target.minimum + 1n
+
+	-- The exact result of a power has no limit.
+	let { value, range } = if operation.operator == Operator.power {
+		powerModulo(module, operation, size)
+	} else { exactResult(module, operation, target) }
+	let distances = limitedRange(range.minimum - target.minimum, range.maximum - target.minimum)
+	let number = room([range, distances, target, single(size)])
+	let fitted = fit(module, value, number)
+	let machine = number.machine()
+	let minimum = word(machine, "{target.minimum}")
+	let distance = combine(module, "sub", fitted, minimum)
+	let remainder = floorDivision(
+		module
+		Operator.floorRemainder
+		distance
+		word(machine, "{size}")
+	)
+	fit(module, combine(module, "add", minimum, remainder), numberOf(target))
+}
+
+function powerModulo = (
+	module: Module
+	operation: Operation
+	size: BigInt
+): Exact mutates module => {
+	let base = lend(module, operation.left)
+	let exponent = lend(module, operation.right)
+	let limit = lend(module, constant(size))
+	Exact {
+		value = computeWide(module, folder.runtime.powerModulo, [base, exponent, limit])
+		range = limitedRange(0n, size - 1n)
+	}
+}
+
+function wideSlot = (module: Module): Word mutates module =>
+	module.code.temporary(
+		machineName(wide.machine())
+		folder.layout.scalar(wide.machine()).alignment
+	)
+
+-- Ends the program. A function of its own holds the slots, so that a check adds nothing to the
+-- frame.
+function stopOverflow = (
+	program: Program
+	module: Module
+	operation: Operation
+	typeName: String
+	location: Location
+	file: String
+): Void mutates module => {
+	let { operator, left, right } = operation
+	let name = module.literal(typeName)
+	let place = module.location(location, file)
+	folder.typeFunctions.callTypeFunction(
+		program
+		module
+		TypeFunction.StopOverflow { left = numberOf(left.range), right = numberOf(right.range) }
+		[operatorWord(operator), left.value, right.value, name, place]
+	)
+}

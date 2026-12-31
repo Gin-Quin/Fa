@@ -1,0 +1,923 @@
+use { typeText } = deps.ir.text.printer
+use {
+	ArrayChange
+	BinaryOperator
+	Builtin
+	LengthUse
+	Operand
+	operandPlace
+	PathStep
+	Program
+} = deps.ir.program.core
+use { IntegerRange } = deps.ir.ranges
+use {
+	ArrayStorage
+	bigIntType
+	booleanType
+	bytesType
+	float32Type
+	float64Type
+	Kind
+	nativeIntegerType
+	noneType
+	percentageType
+	stringArrayType
+	stringType
+	TypeId
+	TypeKind
+	Types
+	uint8Type
+} = deps.ir.types
+use { equal, Equality, Side } = folder.comparison
+use { Body } = folder.functions
+use { isGrowing, isLive } = folder.growingArrays
+use { machineOf, stored } = folder.layout
+use { Machine, size, Word, word } = folder.llvm
+use { Module } = folder.module
+use { hull } = folder.numbers
+use { designate, locate, operandType, read, storeOperand } = folder.places
+use { Context, print, printLiteral } = folder.printing
+use {
+	choose
+	contents
+	release
+	releaseLent
+	select
+	storeAs
+	storeEmpty
+	Transfer
+	transfer
+	TypeFunction
+	typeFunction
+} = folder.typeFunctions
+use { closeNew, movesLast, openNew, Typed } = folder.values
+
+-- The offset of the length in a header, which starts with the address of the items.
+let lengthOffset = 8
+
+-- The least number of items that the new block of a full array can hold.
+let leastCapacity = 4
+
+-- The number of a slot of a pool, or of the items that left it.
+let slots = IntegerRange { minimum = 0n, maximum = 281474976710656n }
+
+-- Arrays and byte sequences: a header, then the items side by side in one block.
+--
+-- The runtime moves items as bytes. What depends on their type is written here.
+export namespace = {
+	-- The offset of the capacity in a header.
+	let capacityOffset = 16
+
+	-- The capacity of a view, more than any array has. A view of a growing array adds it to the
+	-- position of its first item.
+	let viewLimit = 4611686018427387904n
+
+	-- A proven position in an array.
+	function readIndex = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+	): Word mutates module, body => read(program, module, body, operand, nativeIntegerType)
+
+	-- The header of the items between two positions of an array, which still owns them.
+	function viewItems = (
+		program: Program
+		module: Module
+		body: Body
+		array: Word
+		valueType: TypeId
+		start: Operand
+		end: Operand
+	): Word mutates module, body => {
+		let first = readIndex(program, module, body, start)
+		let last = readIndex(program, module, body, end)
+		let { items, capacity } = if isGrowing(module.types, valueType) {
+			folder.growingArrays.segmentsFrom(module, array, first)
+		} else {
+			folder.growingArrays.Segments {
+				items = item(module, valueType, array, first)
+				capacity = word(Machine.i64, "{viewLimit}")
+			}
+		}
+		let count = module.code.result(Machine.i64, "sub {last.text()}, {first.name}")
+		let view = module.temporary(valueType)
+		storeHeader(module, view, items, count, capacity)
+		view
+	}
+
+	-- The header of an operand, which is a collection.
+	function sequence = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+	): Side mutates module, body => {
+		let place = operandPlace(operand)
+		if place is not none {
+			let located = locate(program, module, body, place)
+			let opened = folder.recursive.open(module, located.valueType, located.address)
+			if isCollection(module.types, opened.valueType) {
+				return opened
+			}
+		}
+		let valueType = operandType(program, module, body, operand)
+		module.refuse("an operation on the items of {typeText(module.types, valueType)}")
+		{ valueType = bytesType, address = folder.llvm.nullPointer }
+	}
+
+	-- Runs `write` with an array whose items stand side by side, as the runtime reads them.
+	function withAdjacentItems = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		write: (module: Module, array: Word) => Word mutates module
+	): Word mutates module, body => {
+		let { valueType, address } = sequence(program, module, body, operand)
+		if not isGrowing(module.types, valueType) {
+			return write(module, address)
+		}
+		let adjacent = module.intern(TypeKind.Array {
+			item = itemType(module.types, valueType)
+			storage = ArrayStorage.Dynamic
+		})
+		let lent = module.temporary(adjacent)
+		transfer(program, module, Transfer.lent, valueType, address, adjacent, lent)
+		let result = write(module, lent)
+		releaseLent(program, module, valueType, adjacent, lent)
+		result
+	}
+
+	-- The number of items, as an operation of the IR gives it.
+	function operandLength = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		reason: LengthUse
+	): Typed mutates module, body => {
+		let { valueType, address } = sequence(program, module, body, operand)
+		Typed {
+			value = if reason == LengthUse.walk { length(module, address) } else {
+				count(module, valueType, address)
+			}
+			valueType = nativeIntegerType
+		}
+	}
+
+	function isSlotLive = (
+		program: Program
+		module: Module
+		body: Body
+		pool: Operand
+		slot: Operand
+	): Typed mutates module, body => {
+		let { address } = sequence(program, module, body, pool)
+		let index = readIndex(program, module, body, slot)
+		Typed { value = isLive(module, address, index), valueType = booleanType }
+	}
+
+	function departures = (
+		program: Program
+		module: Module
+		body: Body
+		pool: Operand
+		slot: Operand
+	): Typed mutates module, body => {
+		let { address } = sequence(program, module, body, pool)
+		let index = readIndex(program, module, body, slot)
+		Typed {
+			value = module.compute(folder.runtime.poolDepartures, [address, index])
+			valueType = module.integerType(slots)
+		}
+	}
+
+	-- The slot of an item, which the last index gives when the place goes through one.
+	function slotOf = (
+		program: Program
+		module: Module
+		body: Body
+		pool: Operand
+		item: Operand
+	): Typed mutates module, body => {
+		let place = operandPlace(item)
+		assert place is not none
+		use last = place.path.get(-1)
+		let value = if last is PathStep.Index {
+			readIndex(program, module, body, last.index)
+		} else {
+			let { valueType, address } = sequence(program, module, body, pool)
+			let designated = designate(program, module, body, place)
+			let page = folder.columnars.pageOf(module, valueType)
+			if page is none {
+				module.compute(folder.runtime.poolSlotOf, [
+					address
+					designated.address
+					itemSize(module, itemType(module.types, valueType))
+				])
+			} else if designated.address.isRow() {
+				folder.columnars.slotOfRow(module, page, designated.address)
+			} else {
+				-- A version of the function that receives a row is called instead of this one.
+				module.code.emit("call void @llvm.trap()")
+				size(0)
+			}
+		}
+		Typed { value, valueType = module.integerType(slots) }
+	}
+
+	function slice = (
+		program: Program
+		module: Module
+		body: Body
+		source: Operand
+		start: Operand
+		end: Operand
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		let { valueType, address } = sequence(program, module, body, source)
+		let view = viewItems(program, module, body, address, valueType, start, end)
+		transfer(program, module, Transfer.copied, valueType, view, to, target)
+	}
+
+	-- Copies an array as bytes, or bytes as an array: both have the same layout.
+	function copyAsOtherKind = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		let { valueType, address } = sequence(program, module, body, operand)
+		let other = if valueType == bytesType { module.types.arrayPart(to) } else {
+			module.types.bytes(to)
+		}
+		assert other is not none
+		let received = other.shape.valueType
+		let place = select(module, to, kindOf(module.types, received), target)
+		transfer(program, module, Transfer.copied, valueType, address, received, place)
+	}
+
+	function fillBytes = (
+		program: Program
+		module: Module
+		body: Body
+		amount: Operand
+		byte: Operand
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		let count = readIndex(program, module, body, amount)
+		let value = read(program, module, body, byte, uint8Type)
+		let place = select(module, to, Kind.Bytes, target)
+		createItems(module, bytesType, count, place)
+		eachPosition(module, count, (module, position) => {
+			let filled = item(module, bytesType, place, position)
+			module.code.store(value, filled)
+		})
+	}
+
+	-- Changes an array, a set or a map in place. The answer, such as an item taken out, goes to
+	-- `result`, whose type can be another one.
+	function changeArray = (
+		program: Program
+		module: Module
+		body: Body
+		change: ArrayChange
+		result: Side?
+	): Void mutates module, body => {
+		let declared = change.place.valueType(module.types, program.functionAt(body.functionId))
+		assert declared is not none
+		let part = module.types.sequence(declared)
+		assert part is not none
+		let collection = part.shape.valueType
+		let held = part.item
+
+		-- The new item can come from the array itself: it is taken before anything moves.
+		mutable new: Word? = none
+		if change.value is not none {
+			let place = module.temporary(held)
+			storeOperand(program, module, body, change.value, held, place)
+			new = place
+		}
+		mutable indices: Array<Word> = []
+		for index in change.indices {
+			indices.push(readIndex(program, module, body, index))
+		}
+		let designated = designate(program, module, body, change.place)
+		let array = contents(
+			module
+			designated.valueType
+			kindOf(module.types, collection)
+			designated.address
+		)
+		let bytes = module.table.layout(held).size
+		when change.method is {
+			Builtin.arrayPush => {
+				assert new is not none
+				let place = push(module, collection, array)
+				module.code.copyBytes(new, place, bytes)
+			}
+			Builtin.arrayInsert => {
+				assert new is not none and indices.length > 0
+				let place = insert(module, collection, array, indices[0])
+				module.code.copyBytes(new, place, bytes)
+			}
+			Builtin.arrayDelete | Builtin.arrayTake | Builtin.tableTake => {
+				assert indices.length > 0
+				remove(program, module, collection, array, indices[0], result)
+			}
+			Builtin.poolAdd => {
+				assert new is not none
+				let slot = folder.columnars.openSlot(module, collection, array)
+				let place = item(module, collection, array, slot)
+				folder.columnars.moveBytes(program, module, held, new, place)
+				if result is not none {
+					storeAs(
+						program
+						module
+						slot
+						nativeIntegerType
+						result.valueType
+						result.address
+					)
+				}
+			}
+			Builtin.tablePut => {
+				assert new is not none
+				let isNew = folder.tables.put(program, module, collection, array, new)
+				if result is not none {
+					storeAs(program, module, isNew, booleanType, result.valueType, result.address)
+				}
+			}
+			Builtin.arrayPop => {
+				assert result is not none
+				pop(program, module, collection, array, result)
+			}
+			Builtin.arraySwap => {
+				assert indices.length > 1
+				module.call(folder.runtime.arraySwap, [
+					array
+					indices[0]
+					indices[1]
+					itemSize(module, held)
+				])
+			}
+			Builtin.arrayReverse =>
+				module.call(folder.runtime.arrayReverse, [array, itemSize(module, held)])
+			else => {
+				let order = typeFunction(program, module, TypeFunction.Order { valueType = held })
+				module.call(folder.runtime.arraySort, [array, itemSize(module, held), order])
+			}
+		}
+	}
+
+	function encodeUtf8 = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		let text = read(program, module, body, operand, stringType)
+		let place = select(module, to, Kind.Bytes, target)
+		module.call(folder.runtime.encodeUtf8, [text, place])
+	}
+
+	-- The names of the flags that are set, bit zero first.
+	function flagNames = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		let valueType = operandType(program, module, body, operand)
+		use kind = module.types.kind(valueType)
+		assert kind is TypeKind.Fields
+		let names = copy kind.paths
+		let flags = read(program, module, body, operand, valueType)
+		let array = openNew(module, stringArrayType, to, target)
+		createItems(module, stringArrayType, size(0), array)
+		for name, bit in names {
+			let shifted = module.code.result(flags.machine, "lshr {flags.text()}, {bit}")
+			let isSet = module.code.result(Machine.i1, "trunc {shifted.text()} to i1")
+			choose(module, isSet, (module, isSet) => {
+				if isSet {
+					let text = module.text(name)
+					let place = push(module, stringArrayType, array)
+					module.code.store(text, place)
+				}
+			})
+		}
+		closeNew(program, module, stringArrayType, array, to, target)
+	}
+
+	-- Gives the text, or the position of the first byte that is not UTF-8.
+	function decodeUtf8 = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		let { address } = sequence(program, module, body, operand)
+		let place = module.temporary(nativeIntegerType)
+		let text = module.compute(folder.runtime.decodeUtf8, [address, place])
+		let isValid = module.code.result(Machine.i1, "icmp ne {text.text()}, null")
+		choose(module, isValid, (module, isValid) => {
+			if isValid {
+				storeAs(program, module, text, stringType, to, target)
+			} else {
+				let position = module.code.load(Machine.i64, place)
+				storeAs(program, module, position, nativeIntegerType, to, target)
+			}
+		})
+	}
+
+	function createArray = (
+		program: Program
+		module: Module
+		body: Body
+		array: TypeId
+		operands: Array<Operand>
+		target: Word
+	): Void mutates module, body => {
+		let held = itemType(module.types, array)
+		createItems(module, array, size(operands.length), target)
+		for position in movesLast(operands) {
+			let place = item(module, array, target, size(position))
+			storeOperand(program, module, body, deps.foundation.at(operands, position), held, place)
+		}
+	}
+
+	function length = (module: Module, array: Word): Word mutates module => {
+		let place = module.code.offset(array, lengthOffset)
+		module.code.load(Machine.i64, place)
+	}
+
+	-- The number of items, without the free slots of a pool.
+	function count = (module: Module, collection: TypeId, array: Word): Word mutates module =>
+		if module.types.isPool(collection) {
+			module.compute(folder.runtime.poolSize, [array])
+		} else { length(module, array) }
+
+	-- The address of an item. A table holds the addresses of its entries.
+	function item = (
+		module: Module
+		collection: TypeId
+		address: Word
+		position: Word
+	): Word mutates module => {
+		let page = folder.columnars.pageOf(module, collection)
+		if page is not none {
+			return folder.columnars.row(module, page, address, position)
+		}
+		if isGrowing(module.types, collection) {
+			return folder.growingArrays.growingItem(module, collection, address, position)
+		}
+		let items = module.code.load(Machine.pointer, address)
+		if module.types.key(collection) is not none {
+			let place = module.code.result(
+				Machine.pointer
+				"getelementptr inbounds ptr, {items.text()}, {position.text()}"
+			)
+			return module.code.load(Machine.pointer, place)
+		}
+		let held = stored(module.types, module.table, itemType(module.types, collection))
+		module.code.result(
+			Machine.pointer
+			"getelementptr inbounds {held}, {items.text()}, {position.text()}"
+		)
+	}
+
+	function storeHeader = (
+		module: Module
+		target: Word
+		items: Word
+		length: Word
+		capacity: Word
+	): Void mutates module => {
+		module.code.store(items, target)
+		let lengthPlace = module.code.offset(target, lengthOffset)
+		module.code.store(length, lengthPlace)
+		let capacityPlace = module.code.offset(target, capacityOffset)
+		module.code.store(capacity, capacityPlace)
+	}
+
+	-- Whether a header is that of a view, which stands in a reference or in a statement.
+	function isView = (module: Module, header: Word): Word mutates module => {
+		let place = module.code.offset(header, capacityOffset)
+		let capacity = module.code.load(Machine.i64, place)
+		module.code.result(Machine.i1, "icmp uge {capacity.text()}, {viewLimit}")
+	}
+
+	-- Writes a new array whose items hold anything.
+	function createItems = (
+		module: Module
+		array: TypeId
+		length: Word
+		target: Word
+	): Void mutates module => {
+		if isGrowing(module.types, array) {
+			folder.growingArrays.createSegments(module, array, length, target)
+			return
+		}
+		let inline = inlineCapacity(module.types, array)
+		let capacity = if inline is none { length } else {
+			-- An empty array takes its block with its first item.
+			let isEmpty = module.code.result(Machine.i1, "icmp eq {length.text()}, 0")
+			module.code.result(Machine.i64, "select {isEmpty.text()}, i64 0, i64 {inline}")
+		}
+		let items = module.compute(folder.runtime.allocateItems, [
+			capacity
+			itemSize(module, itemType(module.types, array))
+		])
+		storeHeader(module, target, items, length, capacity)
+	}
+
+	-- Gives the items to a new array. After a move, the source still owns its block and what the
+	-- items kept.
+	function transferItems = (
+		program: Program
+		module: Module
+		transfer: Transfer
+		from: TypeId
+		source: Word
+		to: TypeId
+		target: Word
+	): Void mutates module => {
+		let given = itemType(module.types, from)
+		let held = itemType(module.types, to)
+		if transfer != Transfer.returned {
+			let count = length(module, source)
+			createItems(module, to, count, target)
+			if module.types.isPool(from) {
+				module.call(folder.runtime.poolCopyHoles, [source, target])
+			}
+		}
+		eachItem(module, from, source, (module, position, place) => {
+			let received = item(module, to, target, position)
+			folder.typeFunctions.transfer(program, module, transfer, given, place, held, received)
+		})
+	}
+
+	-- The order of two items of a sorted array: negative, zero or positive.
+	function order = (
+		program: Program
+		module: Module
+		valueType: TypeId
+		left: Word
+		right: Word
+	): Word mutates module => {
+		if valueType == stringType or valueType == bigIntType {
+			let one = module.code.load(Machine.pointer, left)
+			let other = module.code.load(Machine.pointer, right)
+			let comparer = if valueType == stringType { copy folder.runtime.textOrder } else {
+				copy folder.runtime.bigOrder
+			}
+			return module.compute(comparer, [one, other])
+		}
+		let number = sortedNumber(module, valueType)
+		let one = loadAs(program, module, valueType, left, number)
+		let other = loadAs(program, module, valueType, right, number)
+		let isGreater = isBefore(module, number, other, one)
+		let isLess = isBefore(module, number, one, other)
+		let greater = module.code.result(Machine.i32, "zext {isGreater.text()} to i32")
+		let less = module.code.result(Machine.i32, "zext {isLess.text()} to i32")
+		module.code.result(Machine.i32, "sub {greater.text()}, {less.name}")
+	}
+
+	-- Returns whether two arrays have the same length and equal items.
+	function returnEqualItems = (
+		program: Program
+		module: Module
+		equality: Equality
+		left: Side
+		right: Side
+	): Void mutates module => {
+		let count = length(module, left.address)
+		let otherCount = length(module, right.address)
+		let different = module.code.label()
+		let isSameLength = module.code.result(
+			Machine.i1
+			"icmp eq {count.text()}, {otherCount.name}"
+		)
+		module.code.goOnIf(isSameLength, different)
+		eachPosition(module, count, (module, position) => {
+			let one = item(module, left.valueType, left.address, position)
+			let other = item(module, right.valueType, right.address, position)
+			let isSame = equal(
+				program
+				module
+				equality
+				{ valueType = itemType(module.types, left.valueType), address = one }
+				{ valueType = itemType(module.types, right.valueType), address = other }
+			)
+			module.code.goOnIf(isSame, different)
+		})
+		module.code.close("ret i1 true")
+		module.code.place(different)
+		module.code.close("ret i1 false")
+	}
+
+	function printItems = (
+		program: Program
+		module: Module
+		valueType: TypeId
+		array: Word
+	): Void mutates module => {
+		let held = itemType(module.types, valueType)
+		printLiteral(module, "[")
+
+		-- The first item of a pool can have any slot.
+		mutable counter: Word? = none
+		if module.types.isPool(valueType) {
+			let place = module.temporary(nativeIntegerType)
+			module.code.store(size(0), place)
+			counter = place
+		}
+		let printedCount = counter
+		eachItem(module, valueType, array, (module, position, place) => {
+			let printed = if printedCount is none { position } else {
+				countPrinted(module, printedCount)
+			}
+			let isFirst = module.code.result(Machine.i1, "icmp eq {printed.text()}, 0")
+			choose(module, isFirst, (module, isFirst) => {
+				if not isFirst {
+					printLiteral(module, ", ")
+				}
+			})
+			print(program, module, Context.inside, held, place)
+		})
+		printLiteral(module, "]")
+	}
+
+	function releaseItems = (
+		program: Program
+		module: Module
+		valueType: TypeId
+		array: Word
+	): Void mutates module => {
+		let held = itemType(module.types, valueType)
+		if module.table.layout(held).isManaged {
+			eachItem(module, valueType, array, (module, _position, place) => {
+				release(program, module, held, place)
+			})
+		}
+		if module.types.key(valueType) is none {
+			releaseItemsBlock(module, valueType, array)
+		} else {
+			module.call(folder.runtime.tableRelease, [array])
+		}
+	}
+
+	function releaseItemsBlock = (
+		module: Module
+		arrayType: TypeId
+		array: Word
+	): Void mutates module => {
+		let page = folder.columnars.pageOf(module, arrayType)
+		if page is not none {
+			folder.columnars.releasePages(module, page, array)
+			return
+		}
+		if module.types.isPool(arrayType) {
+			module.call(folder.runtime.poolRelease, [array])
+		} else if isGrowing(module.types, arrayType) {
+			module.call(folder.runtime.growingRelease, [array])
+		} else {
+			let items = module.code.load(Machine.pointer, array)
+			module.call(folder.runtime.release, [items])
+		}
+	}
+
+	-- Ends the loan of an array whose items were lent as items of another type.
+	function releaseLentItems = (
+		program: Program
+		module: Module
+		from: TypeId
+		to: TypeId
+		array: Word
+	): Void mutates module => {
+		let given = itemType(module.types, from)
+		let held = itemType(module.types, to)
+		eachItem(module, to, array, (module, _position, place) => {
+			releaseLent(program, module, given, held, place)
+		})
+		releaseItemsBlock(module, to, array)
+	}
+
+	-- Repeats what `write` writes for each item, with its position and its place.
+	function eachItem = (
+		module: Module
+		collection: TypeId
+		array: Word
+		write: (module: Module, position: Word, place: Word) => Void mutates module
+	): Void mutates module => {
+		let count = length(module, array)
+		let isPool = module.types.isPool(collection)
+		eachPosition(module, count, (module, position) => {
+			if isPool {
+				let isHeld = isLive(module, array, position)
+				let next = module.code.label()
+				module.code.goOnIf(isHeld, next)
+				let place = item(module, collection, array, position)
+				write(module, position, place)
+				module.code.place(next)
+			} else {
+				let place = item(module, collection, array, position)
+				write(module, position, place)
+			}
+		})
+	}
+
+	-- Repeats what `write` writes for each position from zero up to `length`.
+	function eachPosition = (
+		module: Module
+		length: Word
+		write: (module: Module, position: Word) => Void mutates module
+	): Void mutates module => {
+		let counter = module.temporary(nativeIntegerType)
+		module.code.store(size(0), counter)
+		let nextRound = module.code.label()
+		let round = module.code.label()
+		let end = module.code.label()
+		module.code.place(nextRound)
+		let position = module.code.load(Machine.i64, counter)
+		let isInside = module.code.result(Machine.i1, "icmp ult {position.text()}, {length.name}")
+		module.code.branch(isInside, round, end)
+		module.code.place(round)
+		write(module, position)
+		let next = module.code.result(Machine.i64, "add {position.text()}, 1")
+		module.code.store(next, counter)
+		module.code.jump(nextRound)
+		module.code.place(end)
+	}
+
+	-- The size of an item, as an argument of the runtime.
+	function itemSize = (module: Module, item: TypeId): Word => size(module.table.layout(item).size)
+
+	-- The type of the items of a collection.
+	function itemType = (types: Types, valueType: TypeId): TypeId => {
+		let sequence = types.sequence(valueType) ?? types.bytes(valueType)
+		assert sequence is not none
+		sequence.item
+	}
+
+	-- What a value of this type is among the alternatives of a union.
+	function kindOf = (types: Types, valueType: TypeId): Kind => {
+		let kind = types.alternativeKind(valueType)
+		assert kind is not none
+		kind
+	}
+}
+
+use { createItems, eachItem, isView, item, itemSize, itemType, length } = arrays
+
+function isCollection = (types: Types, valueType: TypeId): Boolean => {
+	use kind = types.kind(valueType)
+	when kind is {
+		TypeKind.Array | TypeKind.Bytes | TypeKind.Set | TypeKind.Map => true
+		else => false
+	}
+}
+
+function inlineCapacity = (types: Types, array: TypeId): UInt32? => {
+	use kind = types.kind(array)
+	if kind is TypeKind.Array and kind.storage is ArrayStorage.Inline {
+		kind.storage.capacity
+	} else { none }
+}
+
+-- The place of a new last item, which holds anything.
+function push = (module: Module, arrayType: TypeId, array: Word): Word mutates module => {
+	let end = length(module, array)
+	if isGrowing(module.types, arrayType) {
+		folder.growingArrays.extend(module, arrayType, array, size(1))
+		return item(module, arrayType, array, end)
+	}
+	insert(module, arrayType, array, end)
+}
+
+-- The place of a new item before the one at a position. It holds anything.
+function insert = (
+	module: Module
+	arrayType: TypeId
+	array: Word
+	position: Word
+): Word mutates module =>
+	module.compute(folder.runtime.arrayOpen, [
+		array
+		position
+		itemSize(module, itemType(module.types, arrayType))
+		size(inlineCapacity(module.types, arrayType) ?? leastCapacity)
+	])
+
+-- Takes an item out of a collection: for `result`, or to release it.
+function remove = (
+	program: Program
+	module: Module
+	collection: TypeId
+	array: Word
+	position: Word
+	result: Side?
+): Void mutates module => {
+	let held = itemType(module.types, collection)
+	let designated = item(module, collection, array, position)
+	let place = folder.columnars.whole(program, module, held, designated)
+	if result is not none {
+		transfer(program, module, Transfer.moved, held, place, result.valueType, result.address)
+	}
+	release(program, module, held, place)
+	if module.types.isPool(collection) {
+		module.call(folder.runtime.poolClose, [array, position])
+	} else if module.types.key(collection) is none {
+		module.call(folder.runtime.arrayClose, [array, position, itemSize(module, held)])
+	} else {
+		module.call(folder.runtime.tableRemove, [array, position])
+	}
+}
+
+-- Takes the last item out, or gives `none`. A type without `none` proves that there is one.
+function pop = (
+	program: Program
+	module: Module
+	arrayType: TypeId
+	array: Word
+	result: Side
+): Void mutates module => {
+	let count = length(module, array)
+	let last = module.code.result(Machine.i64, "sub {count.text()}, 1")
+	if not module.types.hasNone(result.valueType) {
+		remove(program, module, arrayType, array, last, result)
+		return
+	}
+	let isEmpty = module.code.result(Machine.i1, "icmp eq {count.text()}, 0")
+	choose(module, isEmpty, (module, isEmpty) => {
+		if isEmpty {
+			storeEmpty(module, noneType, result.valueType, result.address)
+		} else { remove(program, module, arrayType, array, last, result) }
+	})
+}
+
+-- The type that compares the items of a sorted array. A union can hold two kinds of integers,
+-- which are compared as one.
+function sortedNumber = (module: Module, valueType: TypeId): TypeId mutates module => {
+	if valueType == float32Type or valueType == float64Type or valueType == percentageType {
+		return valueType
+	}
+	mutable ranges: Array<IntegerRange> = []
+	for alternative in module.types.alternatives(valueType) {
+		let range = module.types.integerRange(alternative)
+		if range is not none {
+			ranges.push(range)
+		}
+	}
+	if ranges.length == 0 {
+		module.refuse("sorting items of type {typeText(module.types, valueType)}")
+		return nativeIntegerType
+	}
+	module.integerType(hull(ranges))
+}
+
+function loadAs = (
+	program: Program
+	module: Module
+	from: TypeId
+	address: Word
+	number: TypeId
+): Word mutates module => {
+	let place = module.temporary(number)
+	transfer(program, module, Transfer.copied, from, address, number, place)
+	module.code.load(machineOf(module.table, number), place)
+}
+
+-- Whether a number comes before another one. NaN comes after every other float.
+function isBefore = (
+	module: Module
+	number: TypeId
+	left: Word
+	right: Word
+): Word mutates module => {
+	if module.types.isInteger(number) {
+		return folder.comparison.compare(module, BinaryOperator.less, number, left, number, right)
+	}
+	let isNumber = module.code.result(Machine.i1, "fcmp ord {left.text()}, {left.name}")
+	let isLess = module.code.result(Machine.i1, "fcmp ult {left.text()}, {right.name}")
+	module.code.result(Machine.i1, "and {isNumber.text()}, {isLess.name}")
+}
+
+-- The number of items printed before this one, which counts it.
+function countPrinted = (module: Module, counter: Word): Word mutates module => {
+	let printed = module.code.load(Machine.i64, counter)
+	let next = module.code.result(Machine.i64, "add {printed.text()}, 1")
+	module.code.store(next, counter)
+	printed
+}

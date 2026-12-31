@@ -1,0 +1,255 @@
+use { Function, FunctionId, Program } = deps.ir.program.core
+use { FunctionType, Ownership, TypeId, TypeKind, Types } = deps.ir.types
+use { LayoutTable } = folder.layout
+use { list, Machine, name as machineName, nullPointer, pointer, quoted, Word, word } = folder.llvm
+
+-- How functions call each other: `design/native-code.md`, section 4.
+export namespace = {
+	type Convention = {
+		-- The symbol of the function, or the register that holds its address.
+		symbol: String
+
+		-- Whether the function comes from a function value, with its environment.
+		hasEnvironment: Boolean = false
+		result: Giving
+
+		-- Whether the function gives the status of the call. Its result then goes to a slot.
+		fails: Boolean = false
+
+		-- Whether a failure of another call can cross this one: the function can receive a callback
+		-- that brings it.
+		isCrossed: Boolean = false
+
+		-- Whether the function can answer that it waits, instead of its status.
+		waits: Boolean = false
+		parameters: Array<Machine> = []
+
+		-- Whether an argument is a row.
+		function receivesRow = (self, position: Integer): Boolean =>
+			self.parameters.get(position) == Machine.row
+
+		-- The arguments as the function receives them.
+		function ownArguments = (self): Array<Word> =>
+			self.parameters.map((machine, position) => word(machine, argument(position)))
+
+		-- What the function receives, as its definition names it.
+		function received = (self): String => list(self.#inputs(ownSlots(), self.ownArguments()))
+
+		-- Everything that the function receives, in order.
+		function #inputs = (self, slots: Slots, given: Array<Word>): Array<Word> => {
+			mutable inputs: Array<Word> = []
+			if self.hasEnvironment {
+				inputs.push(slots.environment)
+			}
+			if self.fails or self.result is Giving.Slot {
+				inputs.push(slots.result)
+			}
+			if self.fails {
+				inputs.push(slots.error)
+			}
+			for value in given {
+				inputs.push(value)
+			}
+			inputs
+		}
+
+		-- A call of the function.
+		function call = (self, slots: Slots, given: Array<Word>): String =>
+			"call {self.answer()} {self.symbol}({list(self.#inputs(slots, given))})"
+
+		-- What LLVM calls the result.
+		function answer = (self): String =>
+			if self.fails { "ptr" } else if self.result is Giving.Register {
+				machineName(self.result.machine)
+			} else { "void" }
+
+		-- The function as its definition starts, after its linkage.
+		function header = (self): String => "{self.answer()} {self.symbol}({self.received()})"
+	}
+
+	-- The addresses that a function receives before its arguments, when it needs them.
+	type Slots = { environment: Word, result: Word, error: Word }
+
+	-- Where the result of a call goes.
+	type Giving = Union {
+		Nothing
+		Register = { machine: Machine }
+
+		-- To the slot whose address the caller gives.
+		Slot
+	}
+
+	-- An argument that a version of a function receives in another way.
+	type ReceivedPlace = { position: Integer, machine: Machine }
+
+	function conventionOf = (types: Types, table: LayoutTable, called: Function): Convention => {
+		mutable isCrossed = false
+		mutable parameters: Array<Machine> = []
+		for index in 0..called.parameterCount {
+			use local = deps.foundation.at(called.locals, index)
+			isCrossed = isCrossed or holdsFunction(types, local.valueType)
+			let ownership = passing(table, local.ownership, local.isFollowed, local.valueType)
+			parameters.push(parameterMachine(table, ownership, local.valueType))
+		}
+		let fails = isCrossed or called.errors is not none or called.isAsync
+		Convention {
+			symbol = quoted("@", "fa.{called.name}")
+			result = givingOf(types, table, called.result, fails)
+			fails
+			isCrossed
+			waits = called.isAsync
+			parameters
+		}
+	}
+
+	-- The version of the function that receives other kinds of addresses at these positions.
+	function versionOf = (
+		convention: Convention
+		symbol: String
+		places: Array<ReceivedPlace>
+	): Convention => {
+		mutable version = copy convention
+		version.symbol = symbol
+		for { position, machine } in places {
+			assert 0 <= position < version.parameters.length
+			version.parameters[position] = machine
+		}
+		version
+	}
+
+	-- The function that runs some rounds of a loop. It can fail and gives nothing.
+	function roundsConvention = (symbol: String): Convention => Convention {
+		symbol
+		result = Giving.Nothing
+		fails = true
+	}
+
+	-- The function that destroys the arguments of a call that never runs.
+	function discardConvention = (
+		types: Types
+		table: LayoutTable
+		called: Function
+	): Convention => {
+		mutable convention = conventionOf(types, table, called)
+		convention.symbol = quoted("@", "discard {called.name}")
+		convention.result = Giving.Nothing
+		convention.fails = false
+		convention.isCrossed = false
+		convention.waits = false
+		convention
+	}
+
+	-- How to call a function value, whose code is at this address.
+	function valueConvention = (
+		types: Types
+		table: LayoutTable
+		symbol: String
+		signature: FunctionType
+	): Convention => Convention {
+		symbol
+		hasEnvironment = true
+		result = givingOf(types, table, signature.result, true)
+		fails = true
+		isCrossed = true
+		waits = signature.isAsync
+		parameters = signature.parameters.map((parameter) => {
+			let { ownership, valueType, isFollowed } = parameter
+			parameterMachine(table, passing(table, ownership, isFollowed, valueType), valueType)
+		})
+	}
+
+	-- The register that brings an argument.
+	function argument = (position: Integer): String => "%.argument{position}"
+
+	-- The address where the function writes its result.
+	let resultSlot = pointer("%.result")
+
+	-- The address where the function writes the error that leaves it.
+	let errorSlot = pointer("%.error")
+
+	-- The address of what a function value captured.
+	let environment = pointer("%.environment")
+
+	-- The slots as the function receives them.
+	function ownSlots = (): Slots => Slots {
+		environment
+		result = resultSlot
+		error = errorSlot
+	}
+
+	function noSlots = (): Slots => Slots {
+		environment = nullPointer
+		result = nullPointer
+		error = nullPointer
+	}
+
+	-- How a function receives a parameter. A value of one word, like a number, a text or a task, that
+	-- an observer reads after the call stays where the caller has it, as if the function changed it.
+	function passing = (
+		table: LayoutTable
+		ownership: Ownership
+		isFollowed: Boolean
+		valueType: TypeId
+	): Ownership =>
+		if isFollowed and table.layout(valueType).scalar is not none { Ownership.mutated } else {
+			ownership
+		}
+}
+
+use { argument, Giving, ownSlots, passing, Slots } = convention
+
+function givingOf = (
+	types: Types
+	table: LayoutTable
+	valueType: TypeId
+	fails: Boolean
+): Giving => {
+	if not types.hasValues(valueType) {
+		return Giving.Nothing
+	}
+	let machine = table.layout(valueType).scalar
+	if machine is none or fails { Giving.Slot } else { Giving.Register { machine } }
+}
+
+-- A scalar that the callee only reads or takes comes by value, everything else by address.
+function parameterMachine = (
+	table: LayoutTable
+	ownership: Ownership
+	valueType: TypeId
+): Machine =>
+	if ownership == Ownership.mutated { Machine.pointer } else {
+		table.layout(valueType).scalar ?? Machine.pointer
+	}
+
+-- Whether a value can hold a function, in the parts that it owns.
+function holdsFunction = (types: Types, valueType: TypeId): Boolean => {
+	mutable entered: Array<UInt64> = []
+	searchFunction(types, valueType, entered)
+}
+
+function searchFunction = (
+	types: Types
+	valueType: TypeId
+	entered: Array<UInt64>
+): Boolean mutates entered => {
+	use kind = types.kind(valueType)
+	when kind is {
+		TypeKind.Function => true
+		TypeKind.Recursive as { key } => {
+			if entered.includes(key) {
+				return false
+			}
+			entered.push(key)
+			searchFunction(types, types.unfold(valueType), entered)
+		}
+		TypeKind.Record as { fields } =>
+			fields.some((field) => searchFunction(types, field.valueType, entered))
+		TypeKind.Tagged as { data } => data is not none and searchFunction(types, data, entered)
+		TypeKind.Union as { alternatives } =>
+			alternatives.some((part) => searchFunction(types, part, entered))
+		TypeKind.Array as { item } => searchFunction(types, item, entered)
+		TypeKind.Set as { item } => searchFunction(types, item, entered)
+		TypeKind.Map as { item } => searchFunction(types, item, entered)
+		else => false
+	}
+}

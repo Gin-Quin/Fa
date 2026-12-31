@@ -1,0 +1,286 @@
+use {
+	Foreign
+	ForeignCode
+	Function
+	FunctionId
+	Passing
+	Program
+} = deps.ir.program.core
+use { Ownership, TypeId, TypeKind, Types } = deps.ir.types
+use { conventionOf, Giving, noSlots, resultSlot } = folder.convention
+use { integers, LayoutTable } = folder.layout
+use {
+	Machine
+	name as machineName
+	pointer
+	quoted
+	size
+	Word
+	word
+} = folder.llvm
+use { hidden, Module, shared } = folder.module
+use { numberOf } = folder.numbers
+use { extension } = folder.runtime
+
+-- The functions that cross the boundary with C: `design/foreign-code.md`. Each one follows the
+-- usual convention, and LLVM copies it where it is called.
+export namespace = {
+	-- Writes the body of a foreign function.
+	function write = (
+		program: Program
+		module: Module
+		written: Function
+		foreign: Foreign
+	): Void mutates module => {
+		let convention = conventionOf(module.types, module.table, written)
+		module.openFunction()
+		if receivesFunction(module.types, written) {
+			-- A call that gives a function to C calls another instance.
+			module.code.close("unreachable")
+		} else {
+			cross(program, module, written, foreign, convention.ownArguments(), convention.result)
+		}
+		module.finish("{hidden} {convention.header()}")
+	}
+}
+
+-- What C receives for a parameter.
+type Argument = { word: Word, extension: String }
+
+function receivesFunction = (types: Types, written: Function): Boolean => {
+	for index in 0..written.parameterCount {
+		use kind = types.kind(deps.foundation.at(written.locals, index).valueType)
+		if kind is TypeKind.Function {
+			return true
+		}
+	}
+	false
+}
+
+function cross = (
+	program: Program
+	module: Module
+	written: Function
+	foreign: Foreign
+	received: Array<Word>
+	giving: Giving
+): Void mutates module => {
+	let { result } = written
+	let { size as bytes, scalar } = module.table.layout(result)
+	let value = when foreign.code is {
+		ForeignCode.Symbol as { name } => {
+			mutable texts: Array<Word> = []
+			let arguments = argumentsOf(program, module, written, foreign, received, texts)
+			module.call(folder.runtime.flush, [])
+			let value = callSymbol(module, name, result, arguments)
+			for text in texts {
+				module.call(folder.runtime.release, [text])
+			}
+			value
+		}
+		ForeignCode.Text => module.compute(folder.runtime.textFromC, received)
+		ForeignCode.Offset as { item } => {
+			let { size as step } = module.table.layout(item)
+			let from = deps.foundation.at(received, 0)
+			let count = deps.foundation.at(received, 1)
+			module.code.result(
+				Machine.pointer
+				"getelementptr [{step} x i8], {from.text()}, {count.text()}"
+			)
+		}
+		ForeignCode.Read => {
+			let from = deps.foundation.at(received, 0)
+			if scalar is none {
+				module.code.copyBytes(from, resultSlot, bytes)
+				none
+			} else { module.code.load(scalar, from) }
+		}
+		ForeignCode.Write => {
+			let given = deps.foundation.at(received, 1)
+			let to = deps.foundation.at(received, 0)
+			let layout = module.table.layout(written.local(1).valueType)
+			if layout.scalar is none { module.code.copyBytes(given, to, layout.size) } else {
+				module.code.store(given, to)
+			}
+			none
+		}
+		ForeignCode.Copy => {
+			copyFromC(module, result, received)
+			none
+		}
+	}
+	give(module, value, giving)
+}
+
+-- Gives a result, unless it is in its place already.
+function give = (module: Module, value: Word?, giving: Giving): Void mutates module => {
+	if value is not none and giving is Giving.Register {
+		module.code.close("ret {value.text()}")
+		return
+	}
+	if value is not none and giving is Giving.Slot {
+		module.code.store(value, resultSlot)
+	}
+	module.code.close("ret void")
+}
+
+-- A new array of the values behind a pointer.
+function copyFromC = (
+	module: Module
+	array: TypeId
+	received: Array<Word>
+): Void mutates module => {
+	let from = deps.foundation.at(received, 0)
+	let count = deps.foundation.at(received, 1)
+	let { size as step } = module.table.layout(folder.arrays.itemType(module.types, array))
+	let items = module.compute(folder.runtime.allocateItems, [count, size(step)])
+	let bytes = module.code.result(Machine.i64, "mul {count.text()}, {step}")
+	module.code.emit(
+		"call void @llvm.memcpy.p0.p0.i64({items.text()}, {from.text()}, {bytes.text()}, i1 false)"
+	)
+	folder.arrays.storeHeader(module, resultSlot, items, count, count)
+}
+
+-- What C receives. Adds to `texts` the strings to release after the call.
+function argumentsOf = (
+	program: Program
+	module: Module
+	written: Function
+	foreign: Foreign
+	received: Array<Word>
+	texts: Array<Word>
+): Array<Argument> mutates module, texts => {
+	mutable arguments: Array<Argument> = []
+	mutable next = 0
+	for passing in foreign.arguments {
+		if passing is Passing.Code {
+			let callback = callbackOf(program, module, passing.functionId)
+			arguments.push({ word = callback, extension = "" })
+			continue
+		}
+		let { valueType, ownership } = written.local(deps.foundation.small(next))
+		let given = deps.foundation.at(received, next)
+		next += 1
+		let { scalar } = module.table.layout(valueType)
+		when passing is {
+			Passing.Value => {
+				let word = if scalar is none {
+					module.code.load(machineInC(module.table, valueType), given)
+				} else { given }
+				arguments.push({ word, extension = extensionInC(module, valueType) })
+			}
+			Passing.Address => {
+				if scalar is none or ownership == Ownership.mutated {
+					arguments.push({ word = given, extension = "" })
+				} else {
+					let slot = module.temporary(valueType)
+					module.code.store(given, slot)
+					arguments.push({ word = slot, extension = "" })
+				}
+			}
+			Passing.Items => {
+				let items = module.code.load(Machine.pointer, given)
+				arguments.push({ word = items, extension = "" })
+			}
+			else => {
+				let text = module.compute(folder.runtime.textToC, [given])
+				texts.push(text)
+				arguments.push({ word = text, extension = "" })
+			}
+		}
+	}
+	arguments
+}
+
+function callSymbol = (
+	module: Module
+	name: String
+	result: TypeId
+	arguments: Array<Argument>
+): Word? mutates module => {
+	let symbol = quoted("@", name)
+	let answer = answerInC(module, result)
+	mutable types = ""
+	mutable values = ""
+	for { word as given, extension }, index in arguments {
+		if index > 0 {
+			types += ", "
+			values += ", "
+		}
+		types += machineName(given.machine)
+		values += "{machineName(given.machine)} {extension}{given.name}"
+	}
+	-- Each call gives its own types.
+	module.declare(symbol, "declare {answer} {symbol}({types})")
+	let call = "call {answer} {symbol}({values})"
+	if not module.types.hasValues(result) {
+		module.code.emit(call)
+		return none
+	}
+	module.code.result(machineInC(module.table, result), call)
+}
+
+-- The function that C calls to reach a function of the program.
+function callbackOf = (program: Program, module: Module, id: FunctionId): Word mutates module => {
+	use called = program.functionAt(id)
+	let symbol = quoted("@", "callback {called.name}")
+	if not module.addsCallback(id) {
+		return pointer(symbol)
+	}
+	let convention = folder.functions.declared(program, module, id)
+	module.openFunction()
+	mutable parameters = ""
+	mutable arguments: Array<Word> = []
+	for index in 0..called.parameterCount {
+		let { valueType } = deps.foundation.at(called.locals, index)
+		let given = word(machineInC(module.table, valueType), folder.convention.argument(index))
+		if index > 0 {
+			parameters += ", "
+		}
+		parameters += machineName(given.machine)
+		parameters += " {extensionInC(module, valueType)}{given.name}"
+		if module.table.layout(valueType).scalar is none {
+			let slot = module.temporary(valueType)
+			module.code.store(given, slot)
+			arguments.push(slot)
+		} else { arguments.push(given) }
+	}
+	let slot = module.temporary(called.result)
+	mutable slots = noSlots()
+	slots.result = slot
+	let call = convention.call(slots, arguments)
+	let { result } = convention
+	if result is Giving.Register {
+		let value = module.code.result(result.machine, call)
+		module.code.close("ret {value.text()}")
+	} else {
+		module.code.emit(call)
+		if result is Giving.Slot {
+			let value = module.code.load(machineInC(module.table, called.result), slot)
+			module.code.close("ret {value.text()}")
+		} else {
+			module.code.close("ret void")
+		}
+	}
+	module.finish("{shared} {answerInC(module, called.result)} {symbol}({parameters})")
+	pointer(symbol)
+}
+
+-- How C holds a scalar. An optional pointer is an address too.
+function machineInC = (table: LayoutTable, valueType: TypeId): Machine =>
+	table.layout(valueType).scalar ?? Machine.pointer
+
+function answerInC = (module: Module, result: TypeId): String =>
+	if not module.types.hasValues(result) { "void" } else {
+		"{extensionInC(module, result)}{machineName(machineInC(module.table, result))}"
+	}
+
+-- The caller extends a small integer to a whole register.
+function extensionInC = (module: Module, valueType: TypeId): String => {
+	let range = integers(module.types, valueType)
+	if range is none {
+		return extension(machineInC(module.table, valueType))
+	}
+	let { bits, isSigned } = numberOf(range)
+	if bits >= 32 { "" } else if isSigned { "signext " } else { "zeroext " }
+}

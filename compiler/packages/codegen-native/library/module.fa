@@ -1,0 +1,387 @@
+use { Constant, constantType, FunctionId, Location, ModuleId, Program } = deps.ir.program.core
+use { IntegerRange } = deps.ir.ranges
+use { Cell, noneType, TypeId, TypeKind, Types } = deps.ir.types
+use { LayoutTable, nullable, scalar, stored, tagMachine } = folder.layout
+use { Code, escaped, list, Machine, name as machineName, pointer, quoted, Word, word } = folder.llvm
+use { extension, RuntimeFunction } = folder.runtime
+use { TypeFunction } = folder.typeFunctions
+
+-- What the functions of a program share: constants, runtime functions and type functions.
+export namespace = {
+	-- The linkage of a function that one unit contains and that the others call.
+	let hidden = "hidden"
+
+	-- The linkage of what each unit contains when it needs it. The linker keeps one of them.
+	let shared = "linkonce_odr hidden"
+
+	-- What the runtime knows about the result and the error of a task.
+	type Outcome = {
+		size: Integer
+		releaseResult: Word
+		releaseError: Word
+		destroy: Word
+	}
+
+	-- The functions of one unit, with what they share: `design/native-code.md`, section 8.
+	type Module = {
+		-- The types of the program, then those that only the generator names.
+		types: Types
+		table: LayoutTable
+
+		-- Whether several threads run a part of the program.
+		hasThreads: Boolean
+
+		-- The objects that no columnar takes apart.
+		wholeObjects: Set<TypeId>
+
+		-- Each optional type of a parameter that its function changes, without `none`.
+		present: Map<TypeId, TypeId>
+
+		-- The file whose functions this unit contains. Without a file, it contains all of them.
+		file: String? = none
+
+		-- Each constant once, by its definition.
+		constants: Map<String, Word> = []
+
+		-- The module values, the constants and their places, then the functions, as they are written.
+		globals: String = ""
+		functions: String = ""
+
+		-- The functions that stand elsewhere, by their symbols.
+		declarations: Map<String, String> = []
+
+		-- The addresses of the functions of types.
+		typeFunctions: Map<TypeFunction, Word> = []
+		moduleValues: Set<ModuleId> = []
+
+		-- The functions that C can call.
+		callbacks: Set<FunctionId> = []
+
+		-- The number of places of constants.
+		staticPlaces: Integer = 0
+
+		-- The number of functions that run the rounds of a loop.
+		loops: Integer = 0
+		hasCoroutines: Boolean = false
+
+		-- The function that is written now, and those that wait for it.
+		code: Code = {}
+		suspended: Array<Code> = []
+
+		-- The first construct of the IR without a native form.
+		refusal: String? = none
+
+		-- Starts the unit of another file.
+		function startUnit = (self, file: String?): Void mutates self => {
+			self.file = file
+			self.constants = []
+			self.globals = ""
+			self.functions = ""
+			self.declarations = []
+			self.typeFunctions = []
+			self.moduleValues = []
+			self.callbacks = []
+			self.staticPlaces = 0
+			self.loops = 0
+			self.hasCoroutines = false
+		}
+
+		-- Remembers a construct that has no native form: the rounded integers of JavaScript, or types
+		-- that no earlier stage should have let through. What is written after it has no meaning.
+		function refuse = (self, construct: String): Void mutates self.refusal => {
+			if self.refusal is none {
+				self.refusal = construct
+			}
+		}
+
+		-- Gives its position to a type that the program does not name.
+		function intern = (self, kind: TypeKind): TypeId mutates self.types, self.table => {
+			let id = self.types.intern(kind)
+			self.table.complete(self.types)
+			id
+		}
+
+		function integerType = (self, range: IntegerRange): TypeId mutates self.types, self.table =>
+			self.intern(TypeKind.Integer(range))
+
+		function constantType = (
+			self
+			constant: Constant
+		): TypeId mutates self.types, self.table => {
+			let id = constantType(self.types, constant)
+			self.table.complete(self.types)
+			id
+		}
+
+		function contains = (self, file: String): Boolean => self.file is none or self.file == file
+
+		-- Declares a function that stands elsewhere, unless it is already.
+		function declare = (
+			self
+			symbol: String
+			declaration: String
+		): Void mutates self.declarations => {
+			if not self.declarations.includes(symbol) {
+				self.declarations[symbol] = declaration
+			}
+		}
+
+		-- Whether the unit still needs the function that C calls to reach this one.
+		function addsCallback = (self, id: FunctionId): Boolean mutates self.callbacks =>
+			self.callbacks.add(id)
+
+		-- The place of a module value, which the entry fills.
+		function moduleValue = (
+			self
+			program: Program
+			id: ModuleId
+		): Word mutates self.globals, self.moduleValues => {
+			let address = pointer(quoted("@", "module {id}"))
+			if self.moduleValues.add(id) {
+				self.#addPlace(address, shared, deps.foundation.at(program.modules, id))
+			}
+			address
+		}
+
+		-- A place that lasts as long as the program, for one operation of a function.
+		function staticPlace = (
+			self
+			valueType: TypeId
+		): Word mutates self.globals, self.staticPlaces => {
+			let address = pointer("@place.{self.staticPlaces}")
+			self.staticPlaces += 1
+			self.#addPlace(address, "internal", valueType)
+			address
+		}
+
+		-- The address of a new function that runs the rounds of a loop.
+		function rounds = (self): Word mutates self.loops => {
+			self.loops += 1
+			pointer("@rounds.{self.loops}")
+		}
+
+		function #addPlace = (
+			self
+			address: Word
+			linkage: String
+			valueType: TypeId
+		): Void mutates self.globals => {
+			let text = stored(self.types, self.table, valueType)
+			let alignment = self.table.layout(valueType).alignment
+			self.globals += "{address.name} = {linkage} global {text} zeroinitializer, align {alignment}\n"
+		}
+
+		-- Starts another function. The one that was written goes on after its end.
+		function openFunction = (self): Void mutates self.code, self.suspended => {
+			self.suspended.push(self.code)
+			self.code = {}
+		}
+
+		-- Ends the function that is written now.
+		function finish = (self, header: String): Void mutates self => {
+			let attributes = if self.code.isCoroutine { 1 } else { 0 }
+			self.hasCoroutines = self.hasCoroutines or self.code.isCoroutine
+			self.functions += "\ndefine {header} #{attributes} {{\n"
+			self.functions += self.code.slots
+			self.functions += self.code.instructions
+			self.functions += self.code.ending()
+			self.functions += "}}\n"
+			self.code = self.suspended.pop() ?? {}
+		}
+
+		function constant = (
+			self
+			definition: String
+		): Word mutates self.constants, self.globals => {
+			let known = self.constants.get(definition)
+			if known is not none {
+				return known
+			}
+			let address = pointer("@.{self.constants.size}")
+			self.globals += "{address.name} = private unnamed_addr constant {definition}\n"
+			self.constants[definition] = address
+			address
+		}
+
+		-- A function value that captured nothing. Several threads can read it.
+		function functionValue = (self, code: Word): Word mutates self.constants, self.globals =>
+			self.constant("{{ ptr, ptr }} {{ ptr {code.name}, ptr null }}, align 8")
+
+		-- The bytes of a text that only the runtime reads, such as the name of a file.
+		function bytes = (self, text: String): Word mutates self.constants, self.globals =>
+			self.constant("[{text.utf8Length()} x i8] c\"{escaped(text)}\"")
+
+		-- A text with its length, `Literal` in the runtime.
+		function literal = (self, text: String): Word mutates self.constants, self.globals => {
+			let bytes = self.bytes(text)
+			self.constant("{{ ptr, i64 }} {{ {bytes.text()}, i64 {text.utf8Length()} }}")
+		}
+
+		-- The place of an operation in the source, `Location` in the runtime.
+		function location = (
+			self
+			location: Location
+			file: String
+		): Word mutates self.constants, self.globals => {
+			let { file as given, line, column } = location
+			let path = given ?? file
+			let bytes = self.bytes(path)
+			let length = path.utf8Length()
+			self.constant(
+				"{{ ptr, i64, i32, i32 }} {{ {bytes.text()}, i64 {length}, i32 {line}, i32 {column} }}"
+			)
+		}
+
+		-- What the task of a function gives, `Outcome` in the runtime.
+		function outcome = (self, outcome: Outcome): Word mutates self.constants, self.globals => {
+			let functions = list([outcome.releaseResult, outcome.releaseError, outcome.destroy])
+			self.constant("{{ i64, ptr, ptr, ptr }} {{ i64 {outcome.size}, {functions} }}")
+		}
+
+		-- The place of a `none` that nobody writes, for a reference to nothing.
+		function noneOf = (self, valueType: TypeId): Word mutates self.constants, self.globals => {
+			let { size, alignment } = self.table.layout(valueType)
+			use alternatives = self.types.alternatives(valueType)
+			if nullable(self.types, alternatives) is not none {
+				return self.constant("[{size} x i8] zeroinitializer, align {alignment}")
+			}
+			let position = alternatives.indexOf(noneType)
+			assert position is not none
+			let tag = word(tagMachine(alternatives.length), "{position}")
+			let rest = size - scalar(tag.machine).size
+			self.constant(
+				"<{{ {machineName(tag.machine)}, [{rest} x i8] }}> <{{ {tag.text()}, [{rest} x i8] zeroinitializer }}>, align {alignment}"
+			)
+		}
+
+		-- A string of the program: a block that no copy counts and that nobody releases.
+		function text = (self, text: String): Word mutates self.constants, self.globals => {
+			let length = text.utf8Length()
+			self.constant(
+				"{{ i64, i64, i64, [{length} x i8] }} {{ i64 -1, i64 {length}, i64 {text.length}, [{length} x i8] c\"{escaped(text)}\" }}"
+			)
+		}
+
+		-- A big integer of the program, in the form of the runtime.
+		function bigInteger = (self, value: BigInt): Word mutates self.constants, self.globals => {
+			mutable rest = if value < 0n { -value } else { value }
+			mutable digits: Array<Word> = []
+			while rest > 0n {
+				digits.push(word(Machine.i32, "{rest %% digitCount}"))
+				rest = rest // digitCount
+			}
+			let count = digits.length
+			let sign = if value < 0n { "-" } else { "" }
+			self.constant(
+				"{{ i64, i64, [{count} x i32] }} {{ i64 -1, i64 {sign}{count}, [{count} x i32] [{list(digits)}] }}"
+			)
+		}
+
+		-- The strings of several names, side by side.
+		function names = (
+			self
+			names: Array<String>
+		): Word mutates self.constants, self.globals => {
+			let texts = names.map((name) => self.text(name))
+			self.constant("[{texts.length} x ptr] [{list(texts)}]")
+		}
+
+		-- Calls a runtime function that gives nothing.
+		function call = (
+			self
+			called: RuntimeFunction
+			inputs: Array<Word>
+		): Void mutates self.declarations, self.code => {
+			self.#declareRuntime(called)
+			self.code.emit(callText(called, inputs))
+		}
+
+		-- Calls a runtime function for its result.
+		function compute = (
+			self
+			called: RuntimeFunction
+			inputs: Array<Word>
+		): Word mutates self.declarations, self.code => {
+			self.#declareRuntime(called)
+			assert called.result is not none
+			self.code.result(called.result, callText(called, inputs))
+		}
+
+		function #declareRuntime = (
+			self
+			called: RuntimeFunction
+		): Void mutates self.declarations => {
+			if not self.declarations.includes(called.name) {
+				self.declarations[called.name] = called.declaration()
+			}
+		}
+
+		-- A slot of the frame for a value of a type.
+		function slot = (self, name: String, valueType: TypeId): Word mutates self.code =>
+			self.code.slot(
+				name
+				stored(self.types, self.table, valueType)
+				self.table.layout(valueType).alignment
+			)
+
+		-- A slot of the frame for the address of a place.
+		function pointerSlot = (self, name: String): Word mutates self.code =>
+			self.code.slot(name, "ptr", 8)
+
+		function pointerTemporary = (self): Word mutates self.code => self.code.temporary("ptr", 8)
+
+		-- A slot for a value that the source does not name.
+		function temporary = (self, valueType: TypeId): Word mutates self.code =>
+			self.code.temporary(
+				stored(self.types, self.table, valueType)
+				self.table.layout(valueType).alignment
+			)
+
+		-- The cell among the kinds of the types.
+		function cell = (self, id: TypeId): Cell => {
+			use kind = self.types.kind(self.types.unfold(id))
+			assert kind is TypeKind.Cell
+			kind
+		}
+
+		-- The whole unit.
+		function text_ = (self): String => {
+			mutable text = self.globals
+			if text != "" {
+				text += "\n"
+			}
+			for symbol in self.declarations.keys().toArray().sort(deps.foundation.ordered) {
+				text += "{self.declarations.get(symbol) ?? ""}\n"
+			}
+			text += self.functions
+
+			-- A large frame touches each of its pages, so that it cannot step over the guard.
+			let attributes = "nounwind \"probe-stack\"=\"inline-asm\""
+			text += "\nattributes #0 = {{ {attributes} }}\n"
+			if self.hasCoroutines {
+				text += "attributes #1 = {{ {attributes} presplitcoroutine }}\n\n!0 = !{{}}\n"
+			}
+			text
+		}
+	}
+}
+
+use { shared } = module
+
+-- The number of digits of a big integer in the runtime.
+let digitCount = 4294967296n
+
+function callText = (called: RuntimeFunction, inputs: Array<Word>): String => {
+	mutable text = "call "
+	text += if called.result is none { "void" } else {
+		"{extension(called.result)}{machineName(called.result)}"
+	}
+	text += " @{called.name}("
+	for { machine, name }, index in inputs {
+		if index > 0 {
+			text += ", "
+		}
+		text += "{machineName(machine)} {extension(machine)}{name}"
+	}
+	text + ")"
+}

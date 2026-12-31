@@ -1,0 +1,669 @@
+use { typeText } = deps.ir.text.printer
+use {
+	BinaryOperator
+	Builtin
+	calleeResult
+	Callee
+	constructorShape
+	LengthUse
+	Operand
+	operandPlace
+	Overflow
+	Program
+	UnaryOperator
+	Value
+} = deps.ir.program.core
+use {
+	booleanType
+	bytesType
+	Kind
+	noneType
+	observerType
+	stringType
+	TypeId
+	TypeKind
+} = deps.ir.types
+use { changeArray, createArray, isSlotLive, kindOf, sequence } = folder.arrays
+use { computeBig, isBig, negateBig } = folder.bigIntegers
+use { createCell, createClosure } = folder.closures
+use { equal, Equality } = folder.comparison
+use { Body } = folder.functions
+use { arithmetic, Bounded, constant, Operation, Operator, sets, tested } = folder.integers
+use { integers, isFloat } = folder.layout
+use { nullPointer, Word } = folder.llvm
+use { Module } = folder.module
+use { lendOperand, locate, operandType, read, storeOperand } = folder.places
+use { Context, printScalar } = folder.printing
+use {
+	choose
+	holds
+	release
+	select
+	storeAs
+	storeEmpty
+	Transfer
+	transfer
+} = folder.typeFunctions
+
+-- The operations of the IR: the right side of a declaration or of an assignment.
+export namespace = {
+	-- A scalar with its type.
+	type Typed = { value: Word, valueType: TypeId }
+
+	-- Writes the result of an operation in a place that owns nothing yet.
+	function evaluate = (
+		program: Program
+		module: Module
+		body: Body
+		to: TypeId
+		value: Value
+		target: Word
+	): Void mutates module, body => {
+		if value is Value.Array or value is Value.Record or value is Value.Tag {
+			construct(program, module, body, to, value, target)
+			return
+		}
+		when value is {
+			Value.Use as { operand } => storeOperand(program, module, body, operand, to, target)
+			Value.Call as call => {
+				let change = call.arrayChange()
+				if change is not none {
+					changeArray(program, module, body, change, {
+						valueType = to
+						address = target
+					})
+					return
+				}
+				if call.callee is Callee.Builtin {
+					folder.tasks.taskCall(program, module, body, call, {
+						valueType = to
+						address = target
+					})
+					return
+				}
+				let from = calleeResult(program, program.functionAt(body.functionId), call.callee)
+				if not module.types.same(from, to)
+					and module.table.layout(from).scalar is not none {
+					let result = folder.calls.call(program, module, body, call, none)
+					assert result is not none
+					storeAs(program, module, result, from, to, target)
+					return
+				}
+				let place = openNew(module, from, to, target)
+				folder.calls.call(program, module, body, call, place)
+				closeNew(program, module, from, place, to, target)
+			}
+			Value.Start as started => {
+				let handle = folder.tasks.start(program, module, body, started, false)
+				use called = program.functionAt(started.functionId)
+				let handleType = module.intern(TypeKind.Task {
+					result = called.result
+					errors = called.errors
+				})
+				storeAs(program, module, handle, handleType, to, target)
+			}
+			Value.Observer => {
+				let observer = module.compute(folder.runtime.observerCreate, [])
+				storeAs(program, module, observer, observerType, to, target)
+			}
+			Value.Source as { path } =>
+				folder.observers.source(program, module, body, path, to, target)
+			Value.SourceAmong as { places } =>
+				folder.observers.sourceAmong(program, module, body, places, to, target)
+			Value.Closure as { functionId, captures } => {
+				let place = select(module, to, Kind.Function, target)
+				createClosure(program, module, body, functionId, captures, place)
+			}
+			Value.Select as { selected } =>
+				folder.references.selectPart(program, module, body, selected, to, target)
+			Value.Module as { module as id } => {
+				let from = deps.foundation.at(program.modules, id)
+				let place = module.moduleValue(program, id)
+				transfer(program, module, Transfer.copied, from, place, to, target)
+			}
+			Value.Arguments => storeArguments(program, module, to, target)
+			Value.Transform as { operation, operands } =>
+				folder.strings.transform(program, module, body, operation, operands, to, target)
+			Value.Slice as { source, start, end } => {
+				if isText(program, module, body, source) {
+					storeComputed(program, module, body, to, value, target)
+					return
+				}
+				folder.arrays.slice(program, module, body, source, start, end, to, target)
+			}
+			Value.Unary as { operator, operand, overflow } =>
+				evaluateUnary(program, module, body, operator, operand, overflow, to, value, target)
+			Value.Binary as { operator, left, right, overflow } =>
+				evaluateBinary(
+					program
+					module
+					body
+					operator
+					left
+					right
+					overflow
+					to
+					value
+					target
+				)
+			else => storeComputed(program, module, body, to, value, target)
+		}
+	}
+
+	-- The place of a new value of `from`, which goes to a place of type `to`: this place, or another
+	-- one when the types differ. `closeNew` ends it.
+	function openNew = (
+		module: Module
+		from: TypeId
+		to: TypeId
+		target: Word
+	): Word mutates module =>
+		if module.types.same(from, to) { target } else { module.temporary(from) }
+
+	function closeNew = (
+		program: Program
+		module: Module
+		from: TypeId
+		place: Word
+		to: TypeId
+		target: Word
+	): Void mutates module => {
+		if not module.types.same(from, to) {
+			transfer(program, module, Transfer.moved, from, place, to, target)
+			release(program, module, from, place)
+		}
+	}
+
+	function isText = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+	): Boolean mutates module => operandType(program, module, body, operand) == stringType
+
+	-- An operand that is stored as an integer, with every value of its type.
+	function readInteger = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+	): Bounded mutates module, body => {
+		let valueType = operandType(program, module, body, operand)
+		let range = integers(module.types, valueType)
+		if range is none {
+			module.refuse("arithmetic on {typeText(module.types, valueType)}")
+			return constant(0n)
+		}
+		Bounded { value = read(program, module, body, operand, valueType), range }
+	}
+
+	-- Adds the text of an operand to the text under construction.
+	function printOperand = (
+		program: Program
+		module: Module
+		body: Body
+		context: Context
+		operand: Operand
+	): Void mutates module, body => {
+		let valueType = operandType(program, module, body, operand)
+		if module.table.layout(valueType).scalar is not none {
+			let value = read(program, module, body, operand, valueType)
+			printScalar(module, context, valueType, value)
+			return
+		}
+		let lent = lendOperand(program, module, body, operand)
+		folder.printing.print(program, module, context, lent.valueType, lent.address)
+	}
+
+	-- The positions of the operands of a constructor. A move empties a place that another operand can
+	-- still read, so it waits for the reads.
+	function movesLast = (operands: Array<Operand>): Array<Integer> => {
+		mutable positions: Array<Integer> = []
+		for operand, position in operands {
+			if operand is not Operand.Move {
+				positions.push(position)
+			}
+		}
+		for operand, position in operands {
+			if operand is Operand.Move {
+				positions.push(position)
+			}
+		}
+		positions
+	}
+}
+
+use { closeNew, isText, movesLast, openNew, printOperand, readInteger, Typed } = values
+
+-- Writes an aggregate from the operands of its fields or of its items.
+function construct = (
+	program: Program
+	module: Module
+	body: Body
+	to: TypeId
+	value: Value
+	target: Word
+): Void mutates module, body => {
+	let shape = constructorShape(module.types, value, to)
+	assert shape is not none
+	let record = shape.valueType
+	let start = select(module, to, kindOf(module.types, record), target)
+	if value is Value.Array {
+		if module.types.kind(record) is TypeKind.Array {
+			createArray(program, module, body, record, value.items, start)
+		} else {
+			folder.tables.createTable(program, module, body, record, value.items, start)
+		}
+	} else if value is Value.Tag {
+		if value.data is not none and module.types.fields(record).length > 0 {
+			let data = module.types.fieldType(record, 0)
+			storeOperand(program, module, body, value.data, data, start)
+		}
+	} else if value is Value.Record {
+		let operands = value.fields.map((field) => copy field.operand)
+		use kind = module.types.kind(record)
+		if kind is TypeKind.Cell {
+			assert operands.length > 0
+			let contents = kind.contents
+			let isWorker = kind.worker is not none
+			let place = createCell(program, module, record, start)
+			storeOperand(program, module, body, operands[0], contents, place)
+			if isWorker {
+				folder.workers.openWorker(program, module, record, start)
+			}
+			return
+		}
+		let parts = module.table.parts(module.types.fields(record))
+		for index in movesLast(operands) {
+			let part = deps.foundation.at(parts, index)
+			let place = module.code.offset(start, part.offset)
+			storeOperand(
+				program
+				module
+				body
+				deps.foundation.at(operands, index)
+				part.valueType
+				place
+			)
+		}
+	}
+}
+
+function storeArguments = (
+	program: Program
+	module: Module
+	to: TypeId
+	target: Word
+): Void mutates module => {
+	let array = module.types.arrayPart(to)
+	assert array is not none
+	let arrayType = array.shape.valueType
+	let place = select(module, to, kindOf(module.types, arrayType), target)
+
+	-- The argument of a test program selects the test.
+	if program.tests.length == 0 {
+		module.call(folder.runtime.arguments, [place])
+	} else {
+		module.code.clear(place, module.table.layout(arrayType).size)
+	}
+}
+
+function evaluateUnary = (
+	program: Program
+	module: Module
+	body: Body
+	operator: UnaryOperator
+	operand: Operand
+	overflow: Overflow
+	to: TypeId
+	value: Value
+	target: Word
+): Void mutates module, body => {
+	when operator is {
+		UnaryOperator.FlagNames =>
+			folder.arrays.flagNames(program, module, body, operand, to, target)
+		UnaryOperator.ToBytes | UnaryOperator.BytesToArray =>
+			folder.arrays.copyAsOtherKind(program, module, body, operand, to, target)
+		UnaryOperator.EncodeUtf8 =>
+			folder.arrays.encodeUtf8(program, module, body, operand, to, target)
+		UnaryOperator.DecodeUtf8 =>
+			folder.arrays.decodeUtf8(program, module, body, operand, to, target)
+		UnaryOperator.ParseFloat =>
+			folder.floats.parseFloat(program, module, body, operand, to, target)
+		UnaryOperator.ParseInteger =>
+			folder.bigIntegers.parseInteger(program, module, body, operand, to, target)
+		UnaryOperator.Negate => {
+			if overflow is not Overflow.None {
+				storeComputed(program, module, body, to, value, target)
+				return
+			}
+			let operation = negation(program, module, body, operand)
+			storeTested(program, module, operation, to, target)
+		}
+		else => storeComputed(program, module, body, to, value, target)
+	}
+}
+
+function evaluateBinary = (
+	program: Program
+	module: Module
+	body: Body
+	operator: BinaryOperator
+	left: Operand
+	right: Operand
+	overflow: Overflow
+	to: TypeId
+	value: Value
+	target: Word
+): Void mutates module, body => {
+	if operator is BinaryOperator.indexOf or operator is BinaryOperator.lastIndexOf {
+		folder.strings.findText(program, module, body, operator, left, right, to, target)
+	} else if operator is BinaryOperator.filledBytes {
+		folder.arrays.fillBytes(program, module, body, left, right, to, target)
+	} else if overflow is Overflow.None {
+		let operation = operationOf(program, module, body, operator, left, right)
+		storeTested(program, module, operation, to, target)
+	} else { storeComputed(program, module, body, to, value, target) }
+}
+
+function storeComputed = (
+	program: Program
+	module: Module
+	body: Body
+	to: TypeId
+	value: Value
+	target: Word
+): Void mutates module, body => {
+	let { value as result, valueType } = compute(program, module, body, to, value)
+	storeAs(program, module, result, valueType, to, target)
+}
+
+-- The result of an operation, or `none` when it does not fit.
+function storeTested = (
+	program: Program
+	module: Module
+	operation: Operation
+	to: TypeId
+	target: Word
+): Void mutates module => {
+	let range = module.types.integerRange(to)
+	assert range is not none
+	let { value, fits } = tested(module, operation, range)
+	let from = module.integerType(range)
+	choose(module, fits, (module, fits) => {
+		if fits {
+			storeAs(program, module, value, from, to, target)
+		} else { storeEmpty(module, noneType, to, target) }
+	})
+}
+
+-- The result of an operation on scalars, with its own type.
+function compute = (
+	program: Program
+	module: Module
+	body: Body
+	to: TypeId
+	value: Value
+): Typed mutates module, body => {
+	when value is {
+		Value.Is as { operand, member } => {
+			let place = operandPlace(operand)
+			assert place is not none
+			let { valueType, address } = locate(program, module, body, place)
+			Typed {
+				value = holds(module, valueType, address, kindOf(module.types, member))
+				valueType = booleanType
+			}
+		}
+		Value.Unary as { operator, operand, overflow } =>
+			computeUnary(program, module, body, operator, operand, overflow, to)
+		Value.Binary as { operator, left, right, overflow } =>
+			computeBinary(program, module, body, operator, left, right, overflow, to)
+		Value.Slice as { source, start, end } =>
+			folder.strings.textSlice(program, module, body, source, start, end)
+		else => {
+			module.refuse("a value of the IR")
+			{ value = nullPointer, valueType = to }
+		}
+	}
+}
+
+function computeUnary = (
+	program: Program
+	module: Module
+	body: Body
+	operator: UnaryOperator
+	operand: Operand
+	overflow: Overflow
+	to: TypeId
+): Typed mutates module, body => {
+	when operator is {
+		UnaryOperator.Not => {
+			let value = read(program, module, body, operand, booleanType)
+			Typed { value = module.code.negated(value), valueType = booleanType }
+		}
+		UnaryOperator.ToText => {
+			printOperand(program, module, body, Context.alone, operand)
+			Typed {
+				value = module.compute(folder.runtime.printedText, [])
+				valueType = stringType
+			}
+		}
+		UnaryOperator.Length as { reason } =>
+			if isText(program, module, body, operand) {
+				folder.strings.textLength(program, module, body, operand)
+			} else {
+				folder.arrays.operandLength(program, module, body, operand, reason)
+			}
+		UnaryOperator.DecodeUtf8Lossy => {
+			let { address } = sequence(program, module, body, operand)
+			Typed {
+				value = module.compute(folder.runtime.decodeUtf8Lossy, [address])
+				valueType = stringType
+			}
+		}
+		UnaryOperator.Negate => {
+			let valueType = operandType(program, module, body, operand)
+			if isFloat(module.table, valueType) {
+				return folder.floats.negateFloat(program, module, body, operand, to)
+			}
+			if isBig(program, module, body, operand) {
+				return negateBig(program, module, body, operand)
+			}
+			let operation = negation(program, module, body, operand)
+			settle(program, module, body, operation, to, overflow)
+		}
+		UnaryOperator.BitNot => {
+			let given = readInteger(program, module, body, operand)
+			computeBits(
+				program
+				module
+				body
+				BinaryOperator.bitXor
+				given
+				constant(-1n)
+				to
+				overflow
+			)
+		}
+		UnaryOperator.ToFloat => folder.floats.convertToFloat(program, module, body, operand, to)
+		UnaryOperator.ToPercentage =>
+			folder.floats.convertToPercentage(program, module, body, operand, to)
+		UnaryOperator.ToBigInt => folder.bigIntegers.convertToBig(program, module, body, operand)
+		UnaryOperator.ToInteger =>
+			if isBig(program, module, body, operand) {
+				folder.bigIntegers.convertFromBig(program, module, body, operand, to)
+			} else { folder.floats.convertToInteger(program, module, body, operand, to) }
+		UnaryOperator.FloatFunction as { name } =>
+			folder.floats.floatFunction(program, module, body, name, operand, to)
+		UnaryOperator.FlagBits => {
+			let { value, range } = readInteger(program, module, body, operand)
+			Typed { value, valueType = module.integerType(range) }
+		}
+		else => {
+			module.refuse("an operation on one operand")
+			{ value = nullPointer, valueType = to }
+		}
+	}
+}
+
+function computeBinary = (
+	program: Program
+	module: Module
+	body: Body
+	operator: BinaryOperator
+	left: Operand
+	right: Operand
+	overflow: Overflow
+	to: TypeId
+): Typed mutates module, body => {
+	when operator is {
+		BinaryOperator.concatenate => {
+			let one = read(program, module, body, left, stringType)
+			let other = read(program, module, body, right, stringType)
+			Typed {
+				value = module.compute(folder.runtime.textConcatenate, [one, other])
+				valueType = stringType
+			}
+		}
+		BinaryOperator.keyIndex => folder.tables.keyIndex(program, module, body, left, right)
+		BinaryOperator.isLive => isSlotLive(program, module, body, left, right)
+		BinaryOperator.slotOf => folder.arrays.slotOf(program, module, body, left, right)
+		BinaryOperator.departures => folder.arrays.departures(program, module, body, left, right)
+		BinaryOperator.equal | BinaryOperator.notEqual | BinaryOperator.less | BinaryOperator.lessOrEqual | BinaryOperator.greater | BinaryOperator.greaterOrEqual => Typed {
+			value = compareOperands(program, module, body, operator, left, right)
+			valueType = booleanType
+		}
+		BinaryOperator.flagUnion | BinaryOperator.flagDifference | BinaryOperator.flagSubset => {
+			let set = operandType(program, module, body, left)
+			let one = read(program, module, body, left, set)
+			let other = read(program, module, body, right, set)
+			Typed {
+				value = sets(module, operator, one, other)
+				valueType = if operator is BinaryOperator.flagSubset { booleanType } else { set }
+			}
+		}
+		BinaryOperator.bitAnd | BinaryOperator.bitOr | BinaryOperator.bitXor | BinaryOperator.shiftLeft | BinaryOperator.shiftRight => {
+			let one = readInteger(program, module, body, left)
+			let other = readInteger(program, module, body, right)
+			computeBits(program, module, body, operator, one, other, to, overflow)
+		}
+		BinaryOperator.unitAt | BinaryOperator.codeUnitAt | BinaryOperator.codePointAt =>
+			folder.strings.textAt(program, module, body, operator, left, right)
+		BinaryOperator.includes | BinaryOperator.startsWith | BinaryOperator.endsWith =>
+			folder.strings.textHolds(program, module, body, operator, left, right)
+		else => {
+			let valueType = operandType(program, module, body, left)
+			if isFloat(module.table, valueType) {
+				return folder.floats.floatOperation(
+					program
+					module
+					body
+					operator
+					left
+					right
+					to
+				)
+			}
+			let computed = arithmetic(operator)
+			if computed is not none and isBig(program, module, body, left) {
+				return computeBig(program, module, body, computed, left, right)
+			}
+			let operation = operationOf(program, module, body, operator, left, right)
+			settle(program, module, body, operation, to, overflow)
+		}
+	}
+}
+
+function operationOf = (
+	program: Program
+	module: Module
+	body: Body
+	operator: BinaryOperator
+	left: Operand
+	right: Operand
+): Operation mutates module, body => {
+	let computed = arithmetic(operator)
+	if computed is none {
+		module.refuse("an operation on two operands")
+	}
+	Operation {
+		operator = computed ?? Operator.add
+		left = readInteger(program, module, body, left)
+		right = readInteger(program, module, body, right)
+	}
+}
+
+function negation = (
+	program: Program
+	module: Module
+	body: Body
+	operand: Operand
+): Operation mutates module, body => Operation {
+	operator = Operator.subtract
+	left = constant(0n)
+	right = readInteger(program, module, body, operand)
+}
+
+function settle = (
+	program: Program
+	module: Module
+	body: Body
+	operation: Operation
+	to: TypeId
+	overflow: Overflow
+): Typed mutates module => {
+	let range = module.types.integerRange(to)
+	assert range is not none
+	let { file } = program.functionAt(body.functionId)
+	Typed {
+		value = folder.integers.settle(program, module, operation, range, overflow, file)
+		valueType = module.integerType(range)
+	}
+}
+
+-- An operation on bits gives a whole word. Only that of an `Int53` can be outside its range.
+function computeBits = (
+	program: Program
+	module: Module
+	body: Body
+	operator: BinaryOperator
+	left: Bounded
+	right: Bounded
+	to: TypeId
+	overflow: Overflow
+): Typed mutates module => {
+	let range = module.types.integerRange(to)
+	assert range is not none
+	let result = folder.integers.bits(module, operator, left, right, range)
+	settle(
+		program
+		module
+		body
+		{ operator = Operator.add, left = result, right = constant(0n) }
+		to
+		overflow
+	)
+}
+
+function compareOperands = (
+	program: Program
+	module: Module
+	body: Body
+	operator: BinaryOperator
+	left: Operand
+	right: Operand
+): Word mutates module, body => {
+	let one = operandType(program, module, body, left)
+	let other = operandType(program, module, body, right)
+	if module.table.layout(one).scalar is not none
+		and module.table.layout(other).scalar is not none {
+		let first = read(program, module, body, left, one)
+		let second = read(program, module, body, right, other)
+		return folder.comparison.compare(module, operator, one, first, other, second)
+	}
+	let first = lendOperand(program, module, body, left)
+	let second = lendOperand(program, module, body, right)
+	let isEqual = equal(program, module, Equality.values, first, second)
+	if operator is BinaryOperator.equal { isEqual } else { module.code.negated(isEqual) }
+}

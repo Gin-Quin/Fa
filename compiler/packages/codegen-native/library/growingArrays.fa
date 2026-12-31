@@ -1,0 +1,156 @@
+use { Program } = deps.ir.program.core
+use { ArrayStorage, booleanType, TypeId, TypeKind, Types } = deps.ir.types
+use { capacityOffset, itemSize, itemType, viewLimit } = folder.arrays
+use { Equality, Side } = folder.comparison
+use { boolean, Machine, nullPointer, size, Word, word } = folder.llvm
+use { Module } = folder.module
+use { TypeFunction, typeFunction } = folder.typeFunctions
+
+-- Growing arrays: the header of an array over items in segments, which never move.
+--
+-- The segments have 8, 8, 16, 32… items. The header starts with the address of the addresses of
+-- the segments, and ends with the position of its first item, which only a view changes. A pool has
+-- the same segments, and ends with the address of its free slots, null until an item leaves.
+export namespace = {
+	-- Whether the items never move, in segments or in pages.
+	function isGrowing = (types: Types, valueType: TypeId): Boolean => {
+		use kind = types.kind(valueType)
+		types.isPool(valueType) or kind is TypeKind.Array and kind.storage is ArrayStorage.Growing
+	}
+
+	-- The address of an item. The highest bit of its position is that of the first position of its
+	-- segment. The first segment has several, which `or 4` brings to one.
+	function growingItem = (
+		module: Module
+		arrayType: TypeId
+		array: Word
+		index: Word
+	): Word mutates module => {
+		let position = if module.types.isPool(arrayType) { index } else {
+			let absolute = segmentPosition(module, array, index)
+			module.code.result(Machine.i64, "and {absolute.text()}, {viewLimit - 1n}")
+		}
+		let marked = module.code.result(Machine.i64, "or {position.text()}, 4")
+		let zeros = module.code.result(
+			Machine.i64
+			"call i64 @llvm.ctlz.i64({marked.text()}, i1 true)"
+		)
+		let number = module.code.result(Machine.i64, "sub i64 61, {zeros.name}")
+		let bit = module.code.result(Machine.i64, "lshr i64 -9223372036854775808, {zeros.name}")
+		let first = module.code.result(Machine.i64, "and {bit.text()}, -8")
+		let inside = module.code.result(Machine.i64, "sub {position.text()}, {first.name}")
+		let segments = module.code.load(Machine.pointer, array)
+		let segment = module.code.result(
+			Machine.pointer
+			"getelementptr inbounds ptr, {segments.text()}, {number.text()}"
+		)
+		let items = module.code.load(Machine.pointer, segment)
+		let stored = folder.layout.stored(
+			module.types
+			module.table
+			itemType(module.types, arrayType)
+		)
+		module.code.result(
+			Machine.pointer
+			"getelementptr inbounds {stored}, {items.text()}, {inside.text()}"
+		)
+	}
+
+	-- The first and the last part of the header of a view that starts at a position.
+	type Segments = { items: Word, capacity: Word }
+
+	function segmentsFrom = (module: Module, array: Word, start: Word): Segments mutates module => {
+		let position = segmentPosition(module, array, start)
+		Segments {
+			items = module.code.load(Machine.pointer, array)
+			capacity = module.code.result(Machine.i64, "or {position.text()}, {viewLimit}")
+		}
+	}
+
+	-- Writes a new array whose items hold anything.
+	function createSegments = (
+		module: Module
+		arrayType: TypeId
+		length: Word
+		target: Word
+	): Void mutates module => {
+		folder.arrays.storeHeader(module, target, nullPointer, size(0), size(0))
+		extend(module, arrayType, target, length)
+	}
+
+	-- Makes room for more items at the end, which hold anything.
+	function extend = (
+		module: Module
+		arrayType: TypeId
+		array: Word
+		count: Word
+	): Void mutates module => {
+		let page = folder.columnars.pageOf(module, arrayType)
+		if page is not none {
+			folder.columnars.extendPages(module, page, array, count)
+			return
+		}
+		module.call(folder.runtime.growingExtend, [
+			array
+			count
+			itemSize(module, itemType(module.types, arrayType))
+		])
+	}
+
+	-- Whether a slot of a pool has an item.
+	function isLive = (module: Module, pool: Word, slot: Word): Word mutates module => {
+		let answer = module.temporary(booleanType)
+		module.code.store(boolean(true), answer)
+		let place = module.code.offset(pool, capacityOffset)
+		let holes = module.code.load(Machine.pointer, place)
+		let isFull = module.code.result(Machine.i1, "icmp eq {holes.text()}, null")
+		let ask = module.code.label()
+		let end = module.code.label()
+		module.code.branch(isFull, end, ask)
+		module.code.place(ask)
+		let isHeld = module.compute(folder.runtime.poolIsLive, [pool, slot])
+		module.code.store(isHeld, answer)
+		module.code.place(end)
+		module.code.load(Machine.i1, answer)
+	}
+
+	-- Returns whether two pools have equal items, each the same number of times.
+	function returnEqualPools = (
+		program: Program
+		module: Module
+		equality: Equality
+		left: Side
+		right: Side
+	): Void mutates module => {
+		let item = itemType(module.types, left.valueType)
+		let other = itemType(module.types, right.valueType)
+		let compare = typeFunction(program, module, TypeFunction.Equal {
+			equality
+			left = item
+			right = other
+		})
+		let lent = folder.columnars.lendAsPool(program, module, left.valueType, left.address)
+		let otherLent = folder.columnars.lendAsPool(program, module, right.valueType, right.address)
+		let same = module.compute(folder.runtime.poolEqual, [
+			lent ?? left.address
+			itemSize(module, item)
+			otherLent ?? right.address
+			itemSize(module, other)
+			compare
+		])
+		if lent is not none {
+			module.call(folder.runtime.poolRelease, [lent])
+		}
+		if otherLent is not none {
+			module.call(folder.runtime.poolRelease, [otherLent])
+		}
+		module.code.close("ret {same.text()}")
+	}
+}
+
+-- The position in the segments of an item of an array or of a view.
+function segmentPosition = (module: Module, array: Word, position: Word): Word mutates module => {
+	let place = module.code.offset(array, capacityOffset)
+	let start = module.code.load(Machine.i64, place)
+	module.code.result(Machine.i64, "add {start.text()}, {position.name}")
+}

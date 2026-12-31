@@ -1,0 +1,307 @@
+use { typeText } = deps.ir.text.printer
+use { BinaryOperator, Program } = deps.ir.program.core
+use {
+	bigIntType
+	booleanType
+	fieldPosition
+	noneType
+	pointerType
+	SharedKind
+	stringType
+	TypeId
+	TypeKind
+	Types
+} = deps.ir.types
+use { combine, resize } = folder.integers
+use { integers, isFloat } = folder.layout
+use { Machine, Word } = folder.llvm
+use { Module } = folder.module
+use { hull, numberOf } = folder.numbers
+use { RuntimeFunction } = folder.runtime
+use { computeTypeFunction, holdsAlternative, payload, TypeFunction } = folder.typeFunctions
+
+-- Comparing two values. Their types can differ: the shared alternatives and fields decide.
+export namespace = {
+	-- Whether NaN equals itself, at every depth of the values.
+	type Equality = Enum {
+		-- It does not, as for `==`.
+		values
+
+		-- It does, as every key of a set or a map.
+		keys
+	}
+
+	-- A value at an address.
+	type Side = { valueType: TypeId, address: Word }
+
+	-- Whether the values at two addresses are equal.
+	function equal = (
+		program: Program
+		module: Module
+		equality: Equality
+		left: Side
+		right: Side
+	): Word mutates module => {
+		let one = module.table.layout(left.valueType).scalar
+		let other = module.table.layout(right.valueType).scalar
+		if one is none or other is none {
+			return computeTypeFunction(
+				program
+				module
+				TypeFunction.Equal { equality, left = left.valueType, right = right.valueType }
+				Machine.i1
+				[left.address, right.address]
+			)
+		}
+		let first = module.code.load(one, left.address)
+		let second = module.code.load(other, right.address)
+		let same = compare(
+			module
+			BinaryOperator.equal
+			left.valueType
+			first
+			right.valueType
+			second
+		)
+		if equality == Equality.values or not isFloat(module.table, left.valueType) {
+			return same
+		}
+		let isFirstNan = folder.floats.isNan(module, first)
+		let isSecondNan = folder.floats.isNan(module, second)
+		let both = combine(module, "and", isFirstNan, isSecondNan)
+		combine(module, "or", same, both)
+	}
+
+	-- Returns whether two values are equal, from the function of their types.
+	function returnEqual = (
+		program: Program
+		module: Module
+		equality: Equality
+		left: Side
+		right: Side
+	): Void mutates module => {
+		use one = module.types.kind(left.valueType)
+		use other = module.types.kind(right.valueType)
+		if module.table.layout(left.valueType).scalar is not none
+			and module.table.layout(right.valueType).scalar is not none {
+			let same = equal(program, module, equality, left, right)
+			module.code.close("ret {same.text()}")
+		} else if one is TypeKind.Union or other is TypeKind.Union {
+			returnEqualAlternatives(program, module, equality, left, right)
+		} else if one is TypeKind.Recursive or other is TypeKind.Recursive {
+			folder.recursive.returnEqualBlocks(program, module, equality, left, right)
+		} else if (one is TypeKind.Record or one is TypeKind.Tagged)
+			and (other is TypeKind.Record or other is TypeKind.Tagged) {
+			-- The type that accepts the other one names the fields to compare.
+			if module.types.acceptsForEquality(left.valueType, right.valueType) {
+				returnEqualFields(program, module, equality, left, right)
+			} else {
+				returnEqualFields(program, module, equality, right, left)
+			}
+		} else if one is TypeKind.Array and module.types.isPool(left.valueType) {
+			folder.growingArrays.returnEqualPools(program, module, equality, left, right)
+		} else if (one is TypeKind.Array or one is TypeKind.Bytes)
+			and (other is TypeKind.Array or other is TypeKind.Bytes) {
+			folder.arrays.returnEqualItems(program, module, equality, left, right)
+		} else if (one is TypeKind.Set or one is TypeKind.Map)
+			and module.types.same(left.valueType, right.valueType) {
+			folder.tables.returnEqualEntries(
+				program
+				module
+				equality
+				left.valueType
+				left.address
+				right.address
+			)
+		} else if one is TypeKind.None or other is TypeKind.None {
+			module.code.close("ret i1 {left.valueType == right.valueType}")
+		} else { refuseComparison(module, left.valueType, right.valueType) }
+	}
+
+	-- Compares two scalars.
+	function compare = (
+		module: Module
+		operator: BinaryOperator
+		left: TypeId
+		first: Word
+		right: TypeId
+		second: Word
+	): Word mutates module => {
+		let one = integers(module.types, left)
+		let other = integers(module.types, right)
+		if one is not none and other is not none {
+			let common = numberOf(hull([one, other]))
+			let resized = resize(module, first, numberOf(one), common)
+			let otherResized = resize(module, second, numberOf(other), common)
+			return compareWords(module, operator, common.isSigned, resized, otherResized)
+		}
+		if isFloat(module.table, left) and isFloat(module.table, right) {
+			let widened = folder.floats.widen(module, first)
+			let otherWidened = folder.floats.widen(module, second)
+			return module.code.result(
+				Machine.i1
+				"fcmp {floatCondition(operator)} {widened.text()}, {otherWidened.name}"
+			)
+		}
+		if left == right {
+			if left == booleanType or left == pointerType {
+				return compareWords(module, operator, false, first, second)
+			}
+			if left == stringType {
+				return compareTexts(module, operator, first, second)
+			}
+			if left == bigIntType {
+				return compareOrder(module, operator, folder.runtime.bigOrder, first, second)
+			}
+		}
+		refuseComparison(module, left, right)
+		first
+	}
+}
+
+use { compare, equal, Equality, Side } = comparison
+
+function refuseComparison = (module: Module, left: TypeId, right: TypeId): Void mutates module =>
+	module.refuse("comparing {typeText(module.types, left)} with {typeText(module.types, right)}")
+
+-- One test for each pair of alternatives that can be equal.
+function returnEqualAlternatives = (
+	program: Program
+	module: Module
+	equality: Equality
+	left: Side
+	right: Side
+): Void mutates module => {
+	for { left as one, right as other } in comparable(
+		module.types
+		left.valueType
+		right.valueType
+	) {
+		let held = holdsAlternative(module, left.valueType, left.address, one)
+		let otherHeld = holdsAlternative(module, right.valueType, right.address, other)
+		let both = module.code.result(Machine.i1, "and {held.text()}, {otherHeld.name}")
+		let paired = module.code.label()
+		let next = module.code.label()
+		module.code.branch(both, paired, next)
+		module.code.place(paired)
+		let first = payload(module, left.valueType, left.address)
+		let second = payload(module, right.valueType, right.address)
+		let same = equal(program, module, equality, { valueType = one, address = first }, {
+			valueType = other
+			address = second
+		})
+		module.code.close("ret {same.text()}")
+		module.code.place(next)
+	}
+	module.code.close("ret i1 false")
+}
+
+function returnEqualFields = (
+	program: Program
+	module: Module
+	equality: Equality
+	expected: Side
+	given: Side
+): Void mutates module => {
+	let others = module.table.parts(module.types.fields(given.valueType))
+	let different = module.code.label()
+	for part, index in module.table.parts(module.types.fields(expected.valueType)) {
+		if part.isPrivate() {
+			continue
+		}
+		let position = fieldPosition(module.types.fields(given.valueType), part.name, index)
+		assert position is not none
+		let peer = deps.foundation.at(others, position)
+		let one = module.code.offset(expected.address, part.offset)
+		let other = module.code.offset(given.address, peer.offset)
+		let same = equal(program, module, equality, { valueType = part.valueType, address = one }, {
+			valueType = peer.valueType
+			address = other
+		})
+		module.code.goOnIf(same, different)
+	}
+	module.code.close("ret i1 true")
+	module.code.place(different)
+	module.code.close("ret i1 false")
+}
+
+function compareWords = (
+	module: Module
+	operator: BinaryOperator
+	isSigned: Boolean
+	left: Word
+	right: Word
+): Word mutates module =>
+	module.code.result(
+		Machine.i1
+		"icmp {condition(operator, isSigned)} {left.text()}, {right.name}"
+	)
+
+function compareTexts = (
+	module: Module
+	operator: BinaryOperator
+	left: Word
+	right: Word
+): Word mutates module => {
+	when operator is {
+		BinaryOperator.equal => module.compute(folder.runtime.textEqual, [left, right])
+		BinaryOperator.notEqual => {
+			let isEqual = module.compute(folder.runtime.textEqual, [left, right])
+			module.code.negated(isEqual)
+		}
+		else => compareOrder(module, operator, folder.runtime.textOrder, left, right)
+	}
+}
+
+-- A comparison from a function that gives a negative number, zero or a positive one.
+function compareOrder = (
+	module: Module
+	operator: BinaryOperator
+	order: RuntimeFunction
+	left: Word
+	right: Word
+): Word mutates module => {
+	let result = module.compute(order, [left, right])
+	module.code.result(Machine.i1, "icmp {condition(operator, true)} {result.text()}, 0")
+}
+
+-- The alternatives of two types whose values can be equal. An integer also equals one of the
+-- other storage kind.
+function comparable = (types: Types, left: TypeId, right: TypeId): Array<SharedKind> => {
+	mutable pairs: Array<SharedKind> = []
+	for one in types.alternatives(left) {
+		if types.isInteger(one) {
+			for other in types.alternatives(right) {
+				if types.isInteger(other) {
+					pairs.push({ left = one, right = other })
+				}
+			}
+		}
+	}
+	for shared in types.shared(left, right) {
+		if not (types.isInteger(shared.left) and types.isInteger(shared.right)) {
+			pairs.push(shared)
+		}
+	}
+	pairs
+}
+
+-- The test of LLVM for a comparison of floats. With NaN only `notEqual` holds.
+function floatCondition = (operator: BinaryOperator): String => when operator is {
+	BinaryOperator.equal => "oeq"
+	BinaryOperator.notEqual => "une"
+	BinaryOperator.less => "olt"
+	BinaryOperator.lessOrEqual => "ole"
+	BinaryOperator.greater => "ogt"
+	else => "oge"
+}
+
+-- The test of LLVM for a comparison of integers.
+function condition = (operator: BinaryOperator, isSigned: Boolean): String => when operator is {
+	BinaryOperator.equal => "eq"
+	BinaryOperator.notEqual => "ne"
+	BinaryOperator.less => if isSigned { "slt" } else { "ult" }
+	BinaryOperator.lessOrEqual => if isSigned { "sle" } else { "ule" }
+	BinaryOperator.greater => if isSigned { "sgt" } else { "ugt" }
+	else => if isSigned { "sge" } else { "uge" }
+}

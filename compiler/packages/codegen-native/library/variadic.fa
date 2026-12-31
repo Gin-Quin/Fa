@@ -1,0 +1,144 @@
+use { Program, VariadicItem } = deps.ir.program.core
+use { nativeIntegerType, Ownership, TypeId } = deps.ir.types
+use {
+	count
+	createItems
+	eachItem
+	item
+	itemType
+	kindOf
+	releaseItemsBlock
+} = folder.arrays
+use { Body, Ending } = folder.functions
+use { Machine, size, Word } = folder.llvm
+use { Module } = folder.module
+use { designate } = folder.places
+use { contents, releaseLent, select, Transfer, transfer } = folder.typeFunctions
+
+-- Variadic arguments: separate places lent as the items of one array.
+--
+-- The array lives for one call. Its items share the blocks of the places, which take back what
+-- the callee changed.
+export namespace = {
+	-- An array that holds the items for a call.
+	type Gathered = {
+		array: Word
+		arrayType: TypeId
+		lenders: Array<Lender>
+
+		-- Whether the callee can change the items.
+		isChanged: Boolean
+	}
+
+	-- A place that lends its value, or each of its items when it is spread.
+	type Lender = { address: Word, stored: TypeId, isSpread: Boolean }
+
+	-- The array that a parameter receives.
+	function gather = (
+		program: Program
+		module: Module
+		body: Body
+		parts: Array<VariadicItem>
+		ownership: Ownership
+		valueType: TypeId
+		endings: Array<Ending>
+	): Word mutates module, body, endings => {
+		mutable lenders: Array<Lender> = []
+		for part in parts {
+			lenders.push(lenderOf(program, module, body, part))
+		}
+		mutable length = size(0)
+		for { address, stored, isSpread } in lenders {
+			let amount = if isSpread { count(module, stored, address) } else { size(1) }
+			length = module.code.result(Machine.i64, "add {length.text()}, {amount.name}")
+		}
+		let array = module.types.arrayPart(valueType)
+		assert array is not none
+		let arrayType = array.shape.valueType
+		let held = array.item
+		let slot = module.temporary(valueType)
+		let gathered = Gathered {
+			array = select(module, valueType, kindOf(module.types, arrayType), slot)
+			arrayType
+			lenders
+			isChanged = ownership == Ownership.mutated
+		}
+		createItems(module, arrayType, length, gathered.array)
+		eachGathered(module, gathered, (module, stored, place, target) => {
+			folder.references.lendValue(program, module, stored, place, held, target)
+		})
+		endings.push(Ending.Gathered { gathered })
+		slot
+	}
+
+	-- Ends the loan of the items.
+	function endGathered = (
+		program: Program
+		module: Module
+		gathered: Gathered
+	): Void mutates module => {
+		let held = itemType(module.types, gathered.arrayType)
+		eachGathered(module, gathered, (module, stored, place, target) => {
+			if gathered.isChanged {
+				transfer(program, module, Transfer.returned, held, target, stored, place)
+			}
+			releaseLent(program, module, stored, held, target)
+		})
+		releaseItemsBlock(module, gathered.arrayType, gathered.array)
+	}
+}
+
+use { Gathered, Lender } = variadic
+
+function lenderOf = (
+	program: Program
+	module: Module
+	body: Body
+	part: VariadicItem
+): Lender mutates module, body => {
+	let { valueType, address } = designate(program, module, body, part.place)
+	if not part.spread {
+		return { address, stored = valueType, isSpread = false }
+	}
+	let collection = module.types.sequence(valueType)
+	assert collection is not none
+	let stored = collection.shape.valueType
+	Lender {
+		address = contents(module, valueType, kindOf(module.types, stored), address)
+		stored
+		isSpread = true
+	}
+}
+
+-- Runs `write` for each value lent, with its type, its place and that of the item.
+function eachGathered = (
+	module: Module
+	gathered: Gathered
+	write: (module: Module, stored: TypeId, place: Word, target: Word) => Void mutates module
+): Void mutates module => {
+	let counter = module.temporary(nativeIntegerType)
+	module.code.store(size(0), counter)
+	for { address, stored, isSpread } in gathered.lenders {
+		if isSpread {
+			let held = itemType(module.types, stored)
+			eachItem(module, stored, address, (module, _position, place) => {
+				writeNext(module, gathered, counter, held, place, write)
+			})
+		} else { writeNext(module, gathered, counter, stored, address, write) }
+	}
+}
+
+function writeNext = (
+	module: Module
+	gathered: Gathered
+	counter: Word
+	stored: TypeId
+	place: Word
+	write: (module: Module, stored: TypeId, place: Word, target: Word) => Void mutates module
+): Void mutates module => {
+	let position = module.code.load(Machine.i64, counter)
+	let target = item(module, gathered.arrayType, gathered.array, position)
+	write(module, stored, place, target)
+	let next = module.code.result(Machine.i64, "add {position.text()}, 1")
+	module.code.store(next, counter)
+}

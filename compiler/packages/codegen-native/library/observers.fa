@@ -1,0 +1,240 @@
+use {
+	Builtin
+	Operand
+	Place
+	Program
+	SourcePath
+	SourceStep
+} = deps.ir.program.core
+use {
+	Kind
+	noneType
+	observerType
+	sourceType
+	stringType
+	TypeId
+} = deps.ir.types
+use { loadFunction } = folder.closures
+use { Body, chooseIn } = folder.functions
+use { lend } = folder.integers
+use { Machine, nullPointer, size, Word } = folder.llvm
+use { Module } = folder.module
+use { locate, operandType, read, storeOperand } = folder.places
+use { holds, payload, select, storeEmpty, Transfer } = folder.typeFunctions
+use { readInteger } = folder.values
+
+-- The size of a step: its kind, then the address of its value.
+let stepSize = 16
+
+-- What a step of a path is in native code. The runtime shares these numbers.
+--
+-- A field, or an item whose key is a string.
+let nameStep = 0
+let lengthStep = 1
+let itemsStep = 2
+let presentStep = 3
+
+-- An item whose key is an integer.
+let positionStep = 4
+
+-- Sources and observers: `design/native-code.md`, section 4.
+--
+-- The place of a source holds the address of its node, or null while nobody needs one. The runtime
+-- makes the node there, so a source always comes by its place.
+export namespace = {
+	-- The statement `read`.
+	function readSource = (
+		program: Program
+		module: Module
+		body: Body
+		path: SourcePath
+	): Void mutates module, body =>
+		findSource(program, module, body, path.source, (module, body, source) => {
+			if source is not none {
+				let { address, count } = steps(program, module, body, path)
+				module.call(folder.runtime.sourceRead, [source, address, count])
+			}
+		})
+
+	-- The statement `change`. Nobody depends on a source without a node.
+	function changeSource = (
+		program: Program
+		module: Module
+		body: Body
+		path: SourcePath
+	): Void mutates module, body =>
+		findSource(program, module, body, path.source, (module, body, source) => {
+			if source is none {
+				return
+			}
+			let node = module.code.load(Machine.pointer, source)
+			let exists = module.code.result(Machine.i1, "icmp ne {node.text()}, null")
+			chooseIn(program, module, body, exists, (module, body, exists) => {
+				if exists {
+					let { address, count } = steps(program, module, body, path)
+					module.call(folder.runtime.sourceChange, [node, address, count])
+				}
+			})
+		})
+
+	-- Writes a new source, or another handle on the one at the end of a path.
+	function source = (
+		program: Program
+		module: Module
+		body: Body
+		path: SourcePath?
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		if path is none {
+			let place = select(module, to, Kind.Source, target)
+			module.code.store(nullPointer, place)
+			return
+		}
+		findSource(program, module, body, path.source, (module, body, source) => {
+			if source is none {
+				storeEmpty(module, noneType, to, target)
+				return
+			}
+			let { address, count } = steps(program, module, body, path)
+			let part = module.compute(folder.runtime.sourcePart, [source, address, count])
+			let place = select(module, to, Kind.Source, target)
+			module.code.store(part, place)
+		})
+	}
+
+	-- Writes what stands for a part of one of the places. A place that holds `none` gives a null
+	-- address.
+	function sourceAmong = (
+		program: Program
+		module: Module
+		body: Body
+		places: Array<Place>
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		let count = places.length
+		let sources = module.code.temporary("[{count} x ptr]", 8)
+		for place, index in places {
+			findSource(program, module, body, place, (module, _body, source) => {
+				let entry = module.code.offset(sources, 8 * index)
+				module.code.store(source ?? nullPointer, entry)
+			})
+		}
+		let among = module.compute(folder.runtime.sourceAmong, [sources, size(count)])
+		let place = select(module, to, Kind.Source, target)
+		module.code.store(among, place)
+	}
+
+	-- An operation on an observer. The runtime takes the function that it receives.
+	function observerCall = (
+		program: Program
+		module: Module
+		body: Body
+		operation: Builtin
+		arguments: Array<Operand>
+	): Void mutates module, body => {
+		mutable inputs: Array<Word> = []
+		for operand, index in arguments {
+			if index == 0 {
+				inputs.push(read(program, module, body, operand, observerType))
+				continue
+			}
+			let valueType = operandType(program, module, body, operand)
+			let function_ = module.temporary(valueType)
+			storeOperand(program, module, body, operand, valueType, function_)
+			let { code, environment } = loadFunction(module, function_)
+			inputs.push(code)
+			inputs.push(environment)
+		}
+		module.call(
+			when operation is {
+				Builtin.observerWatch => copy folder.runtime.observerWatch
+				Builtin.observerDerive => copy folder.runtime.observerDerive
+				Builtin.observerRefresh => copy folder.runtime.observerRefresh
+				else => copy folder.runtime.observerEnd
+			}
+			inputs
+		)
+	}
+
+	-- Both places share the node, and a copy is a handle that has its own end.
+	function transferSource = (
+		module: Module
+		transfer: Transfer
+		source: Word
+		target: Word
+	): Void mutates module => {
+		if transfer == Transfer.copied {
+			-- A path without a step: any address does for the array of its steps.
+			let copied = module.compute(folder.runtime.sourcePart, [source, source, size(0)])
+			module.code.store(copied, target)
+			return
+		}
+		module.call(folder.runtime.sourceOpen, [source])
+		module.code.copyBytes(source, target, module.table.layout(sourceType).size)
+	}
+}
+
+-- Runs `write` with the address of a source, or without any when its place holds `none`.
+function findSource = (
+	program: Program
+	module: Module
+	body: Body
+	place: Place
+	write: (module: Module, body: Body, source: Word?) => Void mutates module, body
+): Void mutates module, body => {
+	let { valueType, address } = locate(program, module, body, place)
+	if valueType == sourceType {
+		write(module, body, address)
+		return
+	}
+	let isPresent = holds(module, valueType, address, Kind.Source)
+	chooseIn(program, module, body, isPresent, (module, body, isPresent) => {
+		write(module, body, if isPresent { payload(module, valueType, address) } else { none })
+	})
+}
+
+type Steps = { address: Word, count: Word }
+
+-- The address of the steps of a path and their number.
+function steps = (
+	program: Program
+	module: Module
+	body: Body
+	path: SourcePath
+): Steps mutates module, body => {
+	let count = path.steps.length
+	let steps = module.code.temporary("[{count} x {{ i64, ptr }}]", 8)
+	for step, index in path.steps {
+		let { kind, value } = stepOf(program, module, body, step)
+		let place = module.code.offset(steps, stepSize * index)
+		module.code.store(size(kind), place)
+		let valuePlace = module.code.offset(steps, stepSize * index + 8)
+		module.code.store(value, valuePlace)
+	}
+	{ address = steps, count = size(count) }
+}
+
+type Step = { kind: Integer, value: Word }
+
+function stepOf = (
+	program: Program
+	module: Module
+	body: Body
+	step: SourceStep
+): Step mutates module, body => {
+	when step is {
+		SourceStep.Field as { name } => Step { kind = nameStep, value = module.text(name) }
+		SourceStep.Length => Step { kind = lengthStep, value = nullPointer }
+		SourceStep.Items => Step { kind = itemsStep, value = nullPointer }
+		SourceStep.Present => Step { kind = presentStep, value = nullPointer }
+		SourceStep.Item as { item } => {
+			if operandType(program, module, body, item) == stringType {
+				return { kind = nameStep, value = read(program, module, body, item, stringType) }
+			}
+			let key = readInteger(program, module, body, item)
+			{ kind = positionStep, value = lend(module, key) }
+		}
+	}
+}

@@ -1,0 +1,466 @@
+use { typeText } = deps.ir.text.printer
+use {
+	Function
+	FunctionId
+	Local
+	Operand
+	operandPlace
+	Place
+	Program
+} = deps.ir.program.core
+use {
+	Field
+	Kind
+	Ownership
+	Parameter
+	TypeId
+	TypeKind
+	Types
+} = deps.ir.types
+use { calleeOf } = folder.columnars
+use {
+	Convention
+	environment as environmentPlace
+	Giving
+	ownSlots
+	passing
+	Slots
+	valueConvention
+} = folder.convention
+use { closeCoroutine, freeFrame, openCoroutine, returnStatus, waitFor, waiting } = folder.coroutines
+use { Body, endLoans, Ending } = folder.functions
+use { LayoutTable, roundUp } = folder.layout
+use { Machine, nullPointer, size, Word, word } = folder.llvm
+use { Module } = folder.module
+use { designate, locate, storeOperand } = folder.places
+use { select, TypeFunction, typeFunction } = folder.typeFunctions
+use { movesLast } = folder.values
+
+-- The offset of the environment in a function value. Its code stands before it.
+let environmentOffset = 8
+
+-- The offset in an environment, after its number of owners, of the address of what releases the
+-- captured values. `Environment` in the runtime.
+let releaseOffset = 8
+
+-- What stands after the contents of a cell: what says which thread has them, or `Worker` in the
+-- runtime.
+let holdSize = 8
+let workerSize = 16
+
+-- Function values: `design/native-code.md`, section 4.
+--
+-- A value holds the address of an entry and an environment. The entry is a function of the
+-- module that adds what the environment holds to the arguments of the call.
+export namespace = {
+	-- The offset of the captured values in an environment.
+	let capturedOffset = 16
+
+	-- What an environment holds for an argument of the function.
+	type Capture = Union {
+		-- A value, which it owns.
+		Value
+
+		-- The address of a place, where a value of this type stands, or a row of this type.
+		Place = { stored: TypeId, machine: Machine }
+	}
+
+	-- A callback lent without its errors: the argument, then the errors of the callback and the place
+	-- that receives them.
+	type Forwarded = { argument: Word, errors: TypeId, error: Word }
+
+	-- Its part in the name of an entry.
+	function captureText = (types: Types, capture: Capture): String =>
+		if capture is not Capture.Place { "value" } else if capture.machine is Machine.row {
+			"row of {typeText(types, capture.stored)}"
+		} else { "place of {typeText(types, capture.stored)}" }
+
+	-- Where what stands after the contents of a cell starts, from the start of these contents.
+	function afterContentsOffset = (table: LayoutTable, contents: TypeId): Integer =>
+		roundUp(table.layout(contents).size, 8)
+
+	-- Writes a function value with the first arguments of the function.
+	function createClosure = (
+		program: Program
+		module: Module
+		body: Body
+		id: FunctionId
+		given: Array<Operand>
+		target: Word
+	): Void mutates module, body => {
+		mutable places: Array<Word?> = []
+		mutable captures: Array<Capture> = []
+		for operand in given {
+			if operand is Operand.Borrow {
+				let { valueType, address } = designate(program, module, body, operand.place)
+				places.push(address)
+				captures.push(Capture.Place { stored = valueType, machine = address.machine })
+			} else {
+				places.push(none)
+				captures.push(Capture.Value)
+			}
+		}
+		let environment = capture(program, module, body, id, given, places, captures)
+		let entry = typeFunction(program, module, TypeFunction.Closure {
+			functionId = id
+			captures
+		})
+		storeFunction(module, entry, environment, target)
+	}
+
+	-- Lends a callback to a parameter whose type does not declare its errors.
+	function forward = (
+		program: Program
+		module: Module
+		body: Body
+		callback: Place
+		parameter: TypeId
+	): Forwarded mutates module, body => {
+		let { valueType, address } = locate(program, module, body, callback)
+		use kind = module.types.kind(valueType)
+		assert kind is TypeKind.Function and kind.errors is not none
+		let errors = kind.errors
+		let error = folder.calls.errorPlace(program, module, body, errors)
+
+		-- Everything stays in this frame during the call: the copies of the argument count no owner.
+		let environment = module.code.temporary("{{ i64, ptr, ptr, ptr }}", 8)
+		module.code.store(size(-1), environment)
+		let releasePlace = module.code.offset(environment, releaseOffset)
+		module.code.store(nullPointer, releasePlace)
+		let callbackPlace = module.code.offset(environment, capturedOffset)
+		module.code.store(address, callbackPlace)
+		let errorPlace = module.code.offset(environment, capturedOffset + 8)
+		module.code.store(error, errorPlace)
+		let entry = typeFunction(program, module, TypeFunction.Forward { signature = valueType })
+		let slot = module.temporary(parameter)
+		let place = select(module, parameter, Kind.Function, slot)
+		storeFunction(module, entry, environment, place)
+		Forwarded { argument = slot, errors, error }
+	}
+
+	-- Writes the entry of the closures that hold the first arguments of a function. Gives its
+	-- parameters.
+	function enterClosure = (
+		program: Program
+		module: Module
+		symbol: String
+		id: FunctionId
+		captures: Array<Capture>
+	): String mutates module => {
+		use called = program.functionAt(id)
+		let entry = entryConvention(module, symbol, called, captures.length)
+
+		-- Without anything to do after the call, the answer of the function is that of the entry.
+		let waits = called.isAsync
+			and captures.some(
+				(capture, position) =>
+					capture is Capture.Place
+						and not module.types.same(
+							capture.stored
+							deps.foundation.at(called.locals, position).valueType
+						)
+			)
+		if waits {
+			openCoroutine(module, waiting)
+		}
+		let { offsets } = environmentOf(module, called, captures)
+		mutable inputs: Array<Word> = []
+		mutable endings: Array<Ending> = []
+		for capture, position in captures {
+			let place = module.code.offset(environmentPlace, deps.foundation.at(offsets, position))
+			inputs.push(
+				capturedArgument(
+					program
+					module
+					deps.foundation.at(called.locals, position)
+					capture
+					place
+					endings
+				)
+			)
+		}
+		for argument in entry.ownArguments() {
+			inputs.push(argument)
+		}
+		let callee = calleeOf(program, module, id, inputs)
+		let status = callForStatus(module, callee, ownSlots(), inputs)
+		if waits {
+			let cancelled = module.code.label()
+			let late = waitFor(module, status, cancelled)
+			endLoans(program, module, endings)
+			returnStatus(module, late)
+			module.code.place(cancelled)
+			endLoans(program, module, endings)
+			freeFrame(module)
+			closeCoroutine(module)
+		} else {
+			endLoans(program, module, endings)
+			module.code.close("ret {status.text()}")
+		}
+		entry.received()
+	}
+
+	-- Calls a function whose result goes to a slot in any case. Gives the status of the call.
+	function callForStatus = (
+		module: Module
+		callee: Convention
+		slots: Slots
+		inputs: Array<Word>
+	): Word mutates module => {
+		let call = callee.call(slots, inputs)
+		if callee.fails {
+			return module.code.result(Machine.pointer, call)
+		}
+		if callee.result is Giving.Register {
+			let result = module.code.result(callee.result.machine, call)
+			module.code.store(result, slots.result)
+		} else {
+			module.code.emit(call)
+		}
+		nullPointer
+	}
+
+	-- Writes the entry of a forwarded callback, which calls the callback with the place that the
+	-- environment gives for its error. Gives its parameters.
+	function enterForward = (
+		module: Module
+		symbol: String
+		signature: TypeId
+	): String mutates module => {
+		use kind = module.types.kind(signature)
+		assert kind is TypeKind.Function
+		let entry = valueConvention(module.types, module.table, symbol, kind)
+		let callbackPlace = module.code.offset(environmentPlace, capturedOffset)
+		let callback = module.code.load(Machine.pointer, callbackPlace)
+		let errorPlace = module.code.offset(environmentPlace, capturedOffset + 8)
+		let error = module.code.load(Machine.pointer, errorPlace)
+		let { code, environment } = loadFunction(module, callback)
+		use again = module.types.kind(signature)
+		assert again is TypeKind.Function
+		let callee = valueConvention(module.types, module.table, code.name, again)
+		let slots = Slots { environment, result = folder.convention.resultSlot, error }
+		let status = module.code.result(Machine.pointer, callee.call(slots, entry.ownArguments()))
+		module.code.close("ret {status.text()}")
+		entry.received()
+	}
+
+	-- An environment for values of this type, which are not written yet.
+	function createEnvironment = (
+		program: Program
+		module: Module
+		bytes: Integer
+		values: TypeId
+	): Word mutates module => {
+		let release = releaseOf(program, module, values)
+		module.compute(folder.runtime.environmentCreate, [size(bytes), release])
+	}
+
+	-- The function that gives back the blocks of a value, or null when it has none.
+	function releaseOf = (
+		program: Program
+		module: Module
+		valueType: TypeId?
+	): Word mutates module =>
+		if valueType is not none and module.table.layout(valueType).isManaged {
+			typeFunction(program, module, TypeFunction.Release { valueType })
+		} else { nullPointer }
+
+	-- Gives a new cell to a place: an environment that holds one value. Gives the place of this
+	-- value, which is not written yet. Those of a worker then need `workers.openWorker`.
+	function createCell = (
+		program: Program
+		module: Module
+		cell: TypeId
+		target: Word
+	): Word mutates module => {
+		let held = module.cell(cell)
+		let isWorker = held.worker is not none
+		let isHeld = module.hasThreads and not isWorker
+		let after = afterContentsOffset(module.table, held.contents)
+		let bytes = if isWorker { after + workerSize } else if isHeld { after + holdSize } else {
+			module.table.layout(held.contents).size
+		}
+		let release = if module.types.shown(held).length > 0 {
+			typeFunction(program, module, TypeFunction.Close { worker = cell })
+		} else { releaseOf(program, module, held.contents) }
+		let handle = module.compute(folder.runtime.environmentCreate, [size(bytes), release])
+		module.code.store(handle, target)
+		if isHeld {
+			let hold = afterContents(module, handle, held.contents)
+			module.code.store(size(0), hold)
+		}
+		module.code.offset(handle, capturedOffset)
+	}
+
+	-- The place after the contents of a cell.
+	function afterContents = (module: Module, cell: Word, contents: TypeId): Word mutates module =>
+		module.code.offset(cell, capturedOffset + afterContentsOffset(module.table, contents))
+
+	-- The parts of a function value.
+	type Loaded = { code: Word, environment: Word }
+
+	-- The code and the environment of the function value at an address.
+	function loadFunction = (module: Module, address: Word): Loaded mutates module => {
+		let code = module.code.load(Machine.pointer, address)
+		let place = module.code.offset(address, environmentOffset)
+		Loaded { code, environment = module.code.load(Machine.pointer, place) }
+	}
+
+	-- Another function value with the same environment.
+	function copyFunction = (module: Module, source: Word, target: Word): Void mutates module => {
+		let { code, environment } = loadFunction(module, source)
+		let copied = module.compute(folder.runtime.environmentCopy, [environment])
+		storeFunction(module, code, copied, target)
+	}
+
+	function releaseFunction = (module: Module, address: Word): Void mutates module => {
+		let { environment } = loadFunction(module, address)
+		module.call(folder.runtime.environmentRelease, [environment])
+	}
+}
+
+use {
+	afterContents
+	Capture
+	capturedOffset
+	createEnvironment
+	loadFunction
+	releaseOf
+} = closures
+
+-- Where the captured arguments stand in an environment.
+type Environment = {
+	-- The values, side by side as the fields of a record. The addresses follow them.
+	values: TypeId
+	size: Integer
+
+	-- The offset of each argument.
+	offsets: Array<Integer>
+}
+
+function environmentOf = (
+	module: Module
+	called: Function
+	captures: Array<Capture>
+): Environment mutates module => {
+	mutable fields: Array<Field> = []
+	for capture, position in captures {
+		if capture is Capture.Value {
+			use parameter = deps.foundation.at(called.locals, position)
+			fields.push({ name = parameter.name, valueType = parameter.valueType })
+		}
+	}
+	let values = module.intern(TypeKind.Record { fields = copy fields })
+
+	-- A record without fields would take a byte.
+	let end = if fields.length == 0 { 0 } else { module.table.layout(values).size }
+	mutable size = roundUp(end, 8)
+	mutable offsets: Array<Integer> = []
+	mutable position = 0
+	for capture in captures {
+		if capture is Capture.Value {
+			offsets.push(capturedOffset + module.table.fieldOffset(fields, position))
+			position += 1
+		} else {
+			offsets.push(capturedOffset + size)
+			size += 8
+		}
+	}
+	Environment { values, size, offsets }
+}
+
+-- A new environment, or null when it would hold nothing.
+function capture = (
+	program: Program
+	module: Module
+	body: Body
+	id: FunctionId
+	given: Array<Operand>
+	places: Array<Word?>
+	captures: Array<Capture>
+): Word mutates module, body => {
+	if given.length == 0 {
+		return nullPointer
+	}
+	use called = program.functionAt(id)
+	let layout = environmentOf(module, called, captures)
+	let environment = createEnvironment(program, module, layout.size, layout.values)
+	for index in movesLast(given) {
+		let target = module.code.offset(environment, deps.foundation.at(layout.offsets, index))
+		let place = places.get(index)
+		if place is not none {
+			module.code.store(place, target)
+		} else {
+			storeOperand(
+				program
+				module
+				body
+				deps.foundation.at(given, index)
+				deps.foundation.at(called.locals, index).valueType
+				target
+			)
+		}
+	}
+	environment
+}
+
+-- How to call the entry of the closures that hold the first arguments of a function.
+function entryConvention = (
+	module: Module
+	symbol: String
+	called: Function
+	captured: Integer
+): Convention => {
+	mutable parameters: Array<Parameter> = []
+	for index in captured..called.parameterCount {
+		parameters.push(deps.foundation.at(called.locals, index).parameter())
+	}
+	valueConvention(module.types, module.table, symbol, {
+		parameters
+		result = called.result
+		errors = called.errors
+		isAsync = called.isAsync
+	})
+}
+
+-- What the function receives for an argument that stands at a place of the environment.
+function capturedArgument = (
+	program: Program
+	module: Module
+	parameter: Local
+	capture: Capture
+	captured: Word
+	endings: Array<Ending>
+): Word mutates module, endings => {
+	let { valueType, ownership as declared, isFollowed } = parameter
+	let ownership = passing(module.table, declared, isFollowed, valueType)
+	mutable place = captured
+	if capture is Capture.Place {
+		let address = module.code.load(capture.machine, captured)
+		place = folder.calls.lendArgument(
+			program
+			module
+			address
+			capture.stored
+			ownership
+			valueType
+			true
+			endings
+		)
+	}
+	let machine = module.table.layout(valueType).scalar
+	if machine is not none and ownership != Ownership.mutated {
+		module.code.load(machine, place)
+	} else { place }
+}
+
+function storeFunction = (
+	module: Module
+	code: Word
+	environment: Word
+	target: Word
+): Void mutates module => {
+	module.code.store(code, target)
+	let place = module.code.offset(target, environmentOffset)
+	module.code.store(environment, place)
+}

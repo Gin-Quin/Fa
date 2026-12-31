@@ -1,0 +1,477 @@
+use {
+	Builtin
+	Call
+	Callee
+	changesFirstArgument
+	Function
+	FunctionId
+	LocalId
+	observes
+	Operand
+	Program
+	signature
+} = deps.ir.program.core
+use { neverType, Ownership, TypeId } = deps.ir.types
+use { calleeOf, hasVersions } = folder.columnars
+use { Side } = folder.comparison
+use { Convention, Giving, passing, Slots, valueConvention } = folder.convention
+use {
+	Body
+	chooseIn
+	Ending
+	endLoan
+	fail
+	giveStatus
+	leave
+	receiver
+} = folder.functions
+use { boolean, Machine, nullPointer, Word } = folder.llvm
+use { Module } = folder.module
+use { designate, read, storeOperand, take } = folder.places
+use { Context, printLiteral } = folder.printing
+use { alternative, release, Transfer, transfer } = folder.typeFunctions
+use { printOperand } = folder.values
+
+-- What a parameter asks of an argument.
+type Expected = { ownership: Ownership, valueType: TypeId, isFollowed: Boolean }
+
+-- The function that a call reaches.
+type Target = {
+	-- A function of the program, unless the call goes through a value.
+	functionId: FunctionId?
+	convention: Convention
+
+	-- What a function value captured.
+	environment: Word
+	parameters: Array<Expected>
+	result: TypeId
+	errors: TypeId?
+}
+
+-- Calls: arguments, results and failures.
+export namespace = {
+	-- An error that a call can receive: its type, and the place that the callee writes.
+	type Failure = { errors: TypeId, place: Word }
+
+	-- Calls a function. Its result goes to `slot`, which has the type of the result, or comes back in
+	-- a register when no slot is given.
+	function call = (
+		program: Program
+		module: Module
+		body: Body
+		call: Call
+		slot: Word?
+	): Word? mutates module, body => {
+		when call.callee is {
+			Callee.Function as { functionId } => {
+				let target = directTarget(program, module, functionId)
+				callFunction(program, module, body, target, call, slot)
+			}
+			Callee.Indirect as { local } => {
+				let target = indirectTarget(program, module, body, local)
+				callFunction(program, module, body, target, call, slot)
+			}
+			Callee.Builtin as { builtin } => {
+				callBuiltin(program, module, body, builtin, call)
+				none
+			}
+		}
+	}
+
+	-- The place of a constant that an observer can read after the call.
+	function lastingConstant = (
+		program: Program
+		module: Module
+		body: Body
+		constant: Operand
+		valueType: TypeId
+	): Word mutates module, body => {
+		let place = module.staticPlace(valueType)
+		storeOperand(program, module, body, constant, valueType, place)
+		place
+	}
+
+	function endAll = (
+		program: Program
+		module: Module
+		body: Body
+		endings: Array<Ending>
+	): Void mutates module, body => {
+		for ending in endings {
+			folder.functions.end(program, module, body, ending)
+		}
+	}
+
+	-- Where a callee writes its error: directly in its final place when the types agree.
+	function errorPlace = (
+		program: Program
+		module: Module
+		body: Body
+		errors: TypeId
+	): Word mutates module => {
+		let { errors as expected, place } = receiver(program, body)
+		if module.types.same(expected, errors) { place } else { module.temporary(errors) }
+	}
+
+	-- Goes on after a call that succeeded. `failures` are those that arrive here, and `crosses`
+	-- tells whether one can go further.
+	function check = (
+		program: Program
+		module: Module
+		body: Body
+		status: Word
+		failures: Array<Failure>
+		crosses: Boolean
+		endings: Array<Ending>
+	): Void mutates module, body => {
+		if failures.length == 0 and not crosses {
+			return
+		}
+		let success = module.code.label()
+		let failure = module.code.label()
+		let isSuccess = module.code.result(Machine.i1, "icmp eq {status.text()}, null")
+		module.code.branch(isSuccess, success, failure)
+		module.code.place(failure)
+		endAll(program, module, body, endings)
+		recognize(program, module, body, status, failures, 0, crosses)
+		module.code.place(success)
+	}
+
+	-- What a parameter receives for the value at an address, which is null for a reference to
+	-- nothing. A value of another type is lent in a slot. So is one that needs another version of a
+	-- function that has none.
+	function lendArgument = (
+		program: Program
+		module: Module
+		address: Word
+		stored: TypeId
+		ownership: Ownership
+		valueType: TypeId
+		hasVersions: Boolean
+		endings: Array<Ending>
+	): Word mutates module, endings => {
+		let place = alternative(module, address, stored, valueType)
+		if place is not none and (hasVersions or not place.isRow()) {
+			return place
+		}
+		let isChanged = ownership == Ownership.mutated
+		if hasVersions and isChanged {
+			let present = module.present.get(module.types.canonical(valueType))
+			if present is not none and module.types.same(present, stored) {
+				return {
+					machine = if address.isRow() { Machine.presentRow } else { Machine.present }
+					name = address.name
+				}
+			}
+		}
+		let slot = module.temporary(valueType)
+		folder.references.lendValue(program, module, stored, address, valueType, slot)
+		endings.push(
+			if isChanged {
+				Ending.Return {
+					lent = { valueType, address = slot }
+					owner = { valueType = stored, address }
+				}
+			} else {
+				Ending.ReleaseLent { from = stored, to = valueType, address = slot }
+			}
+		)
+		slot
+	}
+}
+
+use { call, check, endAll, errorPlace, Failure, lastingConstant, lendArgument } = calls
+
+function directTarget = (
+	program: Program
+	module: Module
+	id: FunctionId
+): Target mutates module => {
+	use called = program.functionAt(id)
+	mutable parameters: Array<Expected> = []
+	for index in 0..called.parameterCount {
+		let { ownership, valueType, isFollowed } = deps.foundation.at(called.locals, index)
+		parameters.push({
+			ownership = passing(module.table, ownership, isFollowed, valueType)
+			valueType
+			isFollowed
+		})
+	}
+	Target {
+		functionId = id
+		convention = folder.functions.declared(program, module, id)
+		environment = nullPointer
+		parameters
+		result = called.result
+		errors = called.errors
+	}
+}
+
+function indirectTarget = (
+	program: Program
+	module: Module
+	body: Body
+	local: LocalId
+): Target mutates module => {
+	let { address } = folder.references.storage(program, module, body, local)
+	let { code, environment } = folder.closures.loadFunction(module, address)
+	use held = signature(module.types, program.functionAt(body.functionId), local)
+	Target {
+		functionId = none
+		convention = valueConvention(module.types, module.table, code.name, held)
+		environment
+		parameters = held.parameters.map(
+			(parameter) => Expected {
+				ownership = passing(
+					module.table
+					parameter.ownership
+					parameter.isFollowed
+					parameter.valueType
+				)
+				valueType = parameter.valueType
+				isFollowed = parameter.isFollowed
+			}
+		)
+		result = held.result
+		errors = held.errors
+	}
+}
+
+function callBuiltin = (
+	program: Program
+	module: Module
+	body: Body
+	builtin: Builtin
+	call: Call
+): Void mutates module, body => {
+	if builtin is Builtin.consoleLog or builtin is Builtin.consoleError {
+		writeLine(program, module, body, call, builtin is Builtin.consoleError)
+		return
+	}
+	if observes(builtin) {
+		folder.observers.observerCall(program, module, body, builtin, call.arguments)
+		return
+	}
+	let change = call.arrayChange()
+	if change is none {
+		folder.tasks.taskCall(program, module, body, call, none)
+	} else {
+		folder.arrays.changeArray(program, module, body, change, none)
+	}
+}
+
+function writeLine = (
+	program: Program
+	module: Module
+	body: Body
+	call: Call
+	isError: Boolean
+): Void mutates module, body => {
+	for argument, index in call.arguments {
+		if index > 0 {
+			printLiteral(module, " ")
+		}
+		printOperand(program, module, body, Context.alone, argument)
+	}
+	module.call(folder.runtime.writeLine, [boolean(isError)])
+}
+
+function callFunction = (
+	program: Program
+	module: Module
+	body: Body
+	callee: Target
+	call: Call
+	slot: Word?
+): Word? mutates module, body => {
+	let waits = callee.convention.waits and not call.blocks
+	let id = callee.functionId
+	let isVersioned = id is not none and hasVersions(program, id)
+	mutable endings: Array<Ending> = []
+
+	-- The errors that this call receives, with their places.
+	mutable failures: Array<Failure> = []
+	mutable inputs: Array<Word> = []
+	for operand, position in call.arguments {
+		let expected = deps.foundation.at(callee.parameters, position)
+		if operand is Operand.Forward {
+			let { argument, errors, error } = folder.closures.forward(
+				program
+				module
+				body
+				operand.place
+				expected.valueType
+			)
+			failures.push({ errors, place = error })
+			inputs.push(argument)
+		} else if operand is Operand.Constant and expected.isFollowed {
+			inputs.push(lastingConstant(program, module, body, operand, expected.valueType))
+		} else {
+			inputs.push(
+				argumentOf(program, module, body, operand, expected, waits, isVersioned, endings)
+			)
+		}
+	}
+	let convention = if id is none { copy callee.convention } else {
+		calleeOf(program, module, id, inputs)
+	}
+
+	-- A register brings no result of a call that can fail.
+	let ownSlot = if slot is none and convention.result is Giving.Slot {
+		module.temporary(callee.result)
+	} else { none }
+	mutable error = nullPointer
+	if callee.errors is not none {
+		error = errorPlace(program, module, body, callee.errors)
+		failures.push({ errors = callee.errors, place = error })
+	}
+	let slots = Slots {
+		environment = callee.environment
+		result = slot ?? ownSlot ?? nullPointer
+		error
+	}
+	let instruction = convention.call(slots, inputs)
+	if call.blocks {
+		module.call(folder.runtime.openBlockingCall, [])
+	}
+	mutable answer: Word? = none
+	if convention.fails {
+		mutable status = module.code.result(Machine.pointer, instruction)
+		if call.blocks {
+			module.call(folder.runtime.closeBlockingCall, [])
+		} else if waits {
+			status = folder.tasks.waitForCall(program, module, body, status, endings)
+		}
+		let crosses = convention.isCrossed and body.convention.isCrossed
+		check(program, module, body, status, failures, crosses, endings)
+	} else if convention.result is Giving.Register {
+		answer = module.code.result(convention.result.machine, instruction)
+	} else {
+		module.code.emit(instruction)
+	}
+	endAll(program, module, body, endings)
+	if callee.result == neverType {
+		module.code.close("unreachable")
+	}
+	if answer is not none {
+		if slot is none {
+			return answer
+		}
+		module.code.store(answer, slot)
+		return none
+	}
+	let machine = module.table.layout(callee.result).scalar
+	if ownSlot is none or machine is none { none } else { module.code.load(machine, ownSlot) }
+}
+
+-- What the callee receives. `endings` collects what the caller does after the call. While the
+-- callee waits, another task can change the place of an argument that it only reads.
+function argumentOf = (
+	program: Program
+	module: Module
+	body: Body
+	operand: Operand
+	expected: Expected
+	calleeWaits: Boolean
+	hasVersions: Boolean
+	endings: Array<Ending>
+): Word mutates module, body, endings => {
+	let { ownership, valueType } = expected
+	let { scalar, isManaged } = module.table.layout(valueType)
+	let isBorrowed = ownership == Ownership.borrowed
+	let isKept = calleeWaits
+		and isBorrowed
+		and folder.tasks.isCopied(module, valueType)
+		and (isManaged or scalar is none)
+		and operand is not Operand.Constant
+	let isCopy = isManaged and operand is Operand.Copy
+	if scalar is not none {
+		if isBorrowed and not isKept and not isCopy {
+			return read(program, module, body, operand, valueType)
+		}
+		if ownership == Ownership.owned {
+			return take(program, module, body, operand, valueType)
+		}
+	}
+	if not isKept {
+		let isLent = ownership == Ownership.mutated and operand is Operand.Borrow
+			or isBorrowed and operand is Operand.Place | Operand.Borrow
+		if isLent {
+			let { valueType as stored, address } = designate(program, module, body, operand.place)
+			return lendArgument(
+				program
+				module
+				address
+				stored
+				ownership
+				valueType
+				hasVersions
+				endings
+			)
+		}
+	}
+	if operand is Operand.Gather {
+		return folder.variadic.gather(
+			program
+			module
+			body
+			operand.items
+			ownership
+			valueType
+			endings
+		)
+	}
+	let slot = module.temporary(valueType)
+	storeOperand(program, module, body, operand, valueType, slot)
+	if isBorrowed {
+		endings.push(Ending.Release { valueType, address = slot })
+	}
+	if scalar is none { slot } else { module.code.load(scalar, slot) }
+}
+
+-- Leaves for the handler of the failure whose error stands where the status says, among those from
+-- a position. An unknown one leaves the function with its status: a call above recognizes it.
+function recognize = (
+	program: Program
+	module: Module
+	body: Body
+	status: Word
+	failures: Array<Failure>
+	position: Integer
+	crosses: Boolean
+): Void mutates module, body => {
+	if position == failures.length {
+		leave(program, module, body, 0)
+		giveStatus(module, body, status)
+		return
+	}
+	let { errors, place } = deps.foundation.at(failures, position)
+	if position == failures.length - 1 and not crosses {
+		receive(program, module, body, errors, place)
+		return
+	}
+	let isThis = module.code.result(Machine.i1, "icmp eq {status.text()}, {place.name}")
+	chooseIn(program, module, body, isThis, (module, body, isThis) => {
+		if isThis {
+			receive(program, module, body, errors, place)
+		} else {
+			recognize(program, module, body, status, failures, position + 1, crosses)
+		}
+	})
+}
+
+-- Leaves for the handler of an error, which stands at a place that a callee received.
+function receive = (
+	program: Program
+	module: Module
+	body: Body
+	errors: TypeId
+	place: Word
+): Void mutates module, body => {
+	let { errors as expected, place as target } = receiver(program, body)
+	if target != place {
+		transfer(program, module, Transfer.moved, errors, place, expected, target)
+		release(program, module, errors, place)
+	}
+	fail(program, module, body)
+}

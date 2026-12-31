@@ -1,0 +1,221 @@
+use { typeText } = deps.ir.text.printer
+use { BinaryOperator, FloatFunction, Operand, Program } = deps.ir.program.core
+use { booleanType, float32Type, float64Type, Kind, noneType, stringType, TypeId } = deps.ir.types
+use { isBig, readBig } = folder.bigIntegers
+use { Body } = folder.functions
+use { combine } = folder.integers
+use { integers, isFloat } = folder.layout
+use { floatWord, list, Machine, name as machineName, Word } = folder.llvm
+use { Module } = folder.module
+use { numberOf } = folder.numbers
+use { operandType, read } = folder.places
+use { choose, storeAs, storeEmpty } = folder.typeFunctions
+use { Typed } = folder.values
+
+-- Float operations: `design/intermediate-representation.md`, section 2.5.
+--
+-- Every operation computes in binary64, and its result is rounded once when the destination is a
+-- `Float32`. The IR defines them so. LLVM then takes the 32-bit instructions that give the same
+-- bits.
+export namespace = {
+	function floatOperation = (
+		program: Program
+		module: Module
+		body: Body
+		operator: BinaryOperator
+		left: Operand
+		right: Operand
+		to: TypeId
+	): Typed mutates module, body => {
+		let one = readFloat(program, module, body, left)
+		let other = readFloat(program, module, body, right)
+		let result = when operator is {
+			BinaryOperator.add => combine(module, "fadd", one, other)
+			BinaryOperator.subtract => combine(module, "fsub", one, other)
+			BinaryOperator.multiply => combine(module, "fmul", one, other)
+			BinaryOperator.divide => combine(module, "fdiv", one, other)
+			BinaryOperator.minimum => intrinsic(module, "minimum", [one, other])
+			BinaryOperator.maximum => intrinsic(module, "maximum", [one, other])
+			BinaryOperator.floorDivide =>
+				module.compute(folder.runtime.floatFloorDivide, [one, other])
+			BinaryOperator.floorRemainder =>
+				module.compute(folder.runtime.floatFloorRemainder, [one, other])
+			BinaryOperator.power => module.compute(folder.runtime.floatPower, [one, other])
+			else => {
+				module.refuse("an operation on floats")
+				one
+			}
+		}
+		roundFor(module, result, to)
+	}
+
+	function floatFunction = (
+		program: Program
+		module: Module
+		body: Body
+		called: FloatFunction
+		operand: Operand
+		to: TypeId
+	): Typed mutates module, body => {
+		let value = readFloat(program, module, body, operand)
+		let name = when called is {
+			FloatFunction.floor => "floor"
+			FloatFunction.ceiling => "ceil"
+			FloatFunction.truncate => "trunc"
+			FloatFunction.round => "round"
+			FloatFunction.squareRoot => "sqrt"
+			FloatFunction.absolute => "fabs"
+			FloatFunction.isNan => {
+				return { value = isNan(module, value), valueType = booleanType }
+			}
+			FloatFunction.isFinite => {
+				let size = intrinsic(module, "fabs", [value])
+				let infinity = floatWord(size.machine, Float.infinity)
+				return {
+					value = module.code.result(
+						Machine.i1
+						"fcmp one {size.text()}, {infinity.name}"
+					)
+					valueType = booleanType
+				}
+			}
+		}
+		roundFor(module, intrinsic(module, name, [value]), to)
+	}
+
+	function negateFloat = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+	): Typed mutates module, body => {
+		let value = readFloat(program, module, body, operand)
+		roundFor(module, module.code.result(value.machine, "fneg {value.text()}"), to)
+	}
+
+	function convertToFloat = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+	): Typed mutates module, body =>
+		roundFor(module, nearestFloat(program, module, body, operand), to)
+
+	function convertToPercentage = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+	): Typed mutates module, body => {
+		let value = nearestFloat(program, module, body, operand)
+		let hundred = floatWord(Machine.double, 100.0)
+		roundFor(module, combine(module, "fdiv", value, hundred), to)
+	}
+
+	-- The checker proved that the float is an integer of the destination.
+	function convertToInteger = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+	): Typed mutates module, body => {
+		let value = readFloat(program, module, body, operand)
+		let range = module.types.integerRange(to)
+		assert range is not none
+		let number = numberOf(range)
+		let machine = number.machine()
+		let instruction = if number.isSigned { "fptosi" } else { "fptoui" }
+		Typed {
+			value = module.code.result(
+				machine
+				"{instruction} {value.text()} to {machineName(machine)}"
+			)
+			valueType = module.integerType(range)
+		}
+	}
+
+	-- Gives the float of a whole text, or `none`.
+	function parseFloat = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		let text = read(program, module, body, operand, stringType)
+		let place = module.temporary(float64Type)
+		let isValid = module.compute(folder.runtime.parseFloat, [text, place])
+		choose(module, isValid, (module, isValid) => {
+			if isValid {
+				let value = module.code.load(Machine.double, place)
+				storeAs(program, module, value, float64Type, to, target)
+			} else { storeEmpty(module, noneType, to, target) }
+		})
+	}
+
+	function isNan = (module: Module, value: Word): Word mutates module =>
+		module.code.result(Machine.i1, "fcmp uno {value.text()}, {value.name}")
+
+	-- The same float in binary64.
+	function widen = (module: Module, value: Word): Word mutates module =>
+		if value.machine == Machine.float {
+			module.code.result(Machine.double, "fpext {value.text()} to double")
+		} else { value }
+}
+
+use { isNan, widen } = floats
+
+-- An operand that is stored as a float, in binary64.
+function readFloat = (
+	program: Program
+	module: Module
+	body: Body
+	operand: Operand
+): Word mutates module, body => {
+	let valueType = operandType(program, module, body, operand)
+	if not isFloat(module.table, valueType) {
+		module.refuse("a float operation on {typeText(module.types, valueType)}")
+	}
+	widen(module, read(program, module, body, operand, valueType))
+}
+
+-- The binary64 value nearest to a number.
+function nearestFloat = (
+	program: Program
+	module: Module
+	body: Body
+	operand: Operand
+): Word mutates module, body => {
+	if isBig(program, module, body, operand) {
+		let value = readBig(program, module, body, operand)
+		return module.compute(folder.runtime.bigToFloat, [value])
+	}
+	let valueType = operandType(program, module, body, operand)
+	let range = integers(module.types, valueType)
+	if range is none {
+		return readFloat(program, module, body, operand)
+	}
+	let value = read(program, module, body, operand, valueType)
+	let instruction = if numberOf(range).isSigned { "sitofp" } else { "uitofp" }
+	module.code.result(Machine.double, "{instruction} {value.text()} to double")
+}
+
+-- A binary64 result in the float type of its destination.
+function roundFor = (module: Module, value: Word, to: TypeId): Typed mutates module => {
+	let number = module.types.alternative(to, Kind.Number)
+	assert number is not none
+	Typed {
+		value = if number == float32Type {
+			module.code.result(Machine.float, "fptrunc {value.text()} to float")
+		} else { value }
+		valueType = number
+	}
+}
+
+function intrinsic = (module: Module, name: String, inputs: Array<Word>): Word mutates module =>
+	module.code.result(Machine.double, "call double @llvm.{name}.f64({list(inputs)})")

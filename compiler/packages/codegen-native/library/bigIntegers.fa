@@ -1,0 +1,108 @@
+use { Constant, Operand, Program } = deps.ir.program.core
+use { bigIntType, noneType, stringType, TypeId } = deps.ir.types
+use { Body } = folder.functions
+use { computeWide, lend, Operator, operatorWord, resize } = folder.integers
+use { Machine, Word } = folder.llvm
+use { Module } = folder.module
+use { numberOf, wide } = folder.numbers
+use { operandType, read } = folder.places
+use { choose, storeAs, storeEmpty } = folder.typeFunctions
+use { readInteger, Typed } = folder.values
+
+-- Integers of any size. The runtime holds the digits and computes.
+export namespace = {
+	function isBig = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+	): Boolean mutates module => operandType(program, module, body, operand) == bigIntType
+
+	function readBig = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+	): Word mutates module, body => read(program, module, body, operand, bigIntType)
+
+	function computeBig = (
+		program: Program
+		module: Module
+		body: Body
+		operator: Operator
+		left: Operand
+		right: Operand
+	): Typed mutates module, body => {
+		let one = readBig(program, module, body, left)
+		let other = readBig(program, module, body, right)
+		Typed {
+			value = module.compute(folder.runtime.bigCompute, [operatorWord(operator), one, other])
+			valueType = bigIntType
+		}
+	}
+
+	function negateBig = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+	): Typed mutates module, body =>
+		computeBig(
+			program
+			module
+			body
+			Operator.subtract
+			Operand.Constant(Constant.BigInt(0n))
+			operand
+		)
+
+	function convertToBig = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+	): Typed mutates module, body => {
+		let value = lend(module, readInteger(program, module, body, operand))
+		Typed {
+			value = module.compute(folder.runtime.bigFromInteger, [value])
+			valueType = bigIntType
+		}
+	}
+
+	-- The checker proved that the destination holds the integer.
+	function convertFromBig = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+	): Typed mutates module, body => {
+		let range = module.types.integerRange(to)
+		assert range is not none
+		let value = readBig(program, module, body, operand)
+		let result = computeWide(module, folder.runtime.bigToInteger, [value])
+		Typed {
+			value = resize(module, result, wide, numberOf(range))
+			valueType = module.integerType(range)
+		}
+	}
+
+	-- Gives the integer of a whole text, or `none`.
+	function parseInteger = (
+		program: Program
+		module: Module
+		body: Body
+		operand: Operand
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		let text = read(program, module, body, operand, stringType)
+		let number = module.compute(folder.runtime.parseInteger, [text])
+		let isValid = module.code.result(Machine.i1, "icmp ne {number.text()}, null")
+		choose(module, isValid, (module, isValid) => {
+			if isValid {
+				storeAs(program, module, number, bigIntType, to, target)
+			} else { storeEmpty(module, noneType, to, target) }
+		})
+	}
+}

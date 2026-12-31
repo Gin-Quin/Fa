@@ -1,0 +1,1073 @@
+use { typeText } = deps.ir.text.printer
+use { FunctionId, Program } = deps.ir.program.core
+use { fieldPosition, Kind, noneType, Ownership, TypeId, TypeKind, Types } = deps.ir.types
+use { Capture } = folder.closures
+use { Equality } = folder.comparison
+use { ReceivedPlace } = folder.convention
+use { Bounded, isIn, resize } = folder.integers
+use { integers, nullable, payloadOffset, tagMachine, viewOffset } = folder.layout
+use {
+	Case
+	list
+	Machine
+	name as machineName
+	nullPointer
+	pointer
+	quoted
+	Word
+	word
+} = folder.llvm
+use { Module, shared } = folder.module
+use { Number, numberOf } = folder.numbers
+use { Context } = folder.printing
+use { extension } = folder.runtime
+
+-- The operations that walk a value by its type: `design/native-code.md`, section 5.
+--
+-- An operation on a scalar is written in place. On an aggregate it is a call of a function that
+-- the module writes once for the type.
+export namespace = {
+	type TypeFunction = Union {
+		-- Writes a value of the first type as a value of the second one, in a place that owns
+		-- nothing. `void (ptr source, ptr target)`.
+		Transfer = { transfer: Transfer, from: TypeId, to: TypeId }
+
+		-- Gives back the blocks of a value. The place still holds the bits. `void (ptr value)`.
+		Release = { valueType: TypeId }
+
+		-- Gives back the blocks that a value of the first type needed when it was lent as the second
+		-- one. `void (ptr lent)`.
+		ReleaseLent = { from: TypeId, to: TypeId }
+
+		-- Copies the bytes of a row to an ordinary place. `void (ptr row, ptr target)`.
+		Gather = { valueType: TypeId }
+
+		-- Copies the bytes of an ordinary place to a row. `void (ptr source, ptr row)`.
+		Scatter = { valueType: TypeId }
+
+		-- Negative, zero or positive, as an item comes before, with or after another one in a sorted
+		-- array. `i32 (ptr left, ptr right)`.
+		Order = { valueType: TypeId }
+
+		-- Whether two values are equal. `i1 (ptr left, ptr right)`.
+		Equal = { equality: Equality, left: TypeId, right: TypeId }
+
+		-- The hash of a key. `i64 (ptr key)`.
+		Hash = { valueType: TypeId }
+
+		-- Gives an entry to a set or a map. Whether its key is new. `i1 (ptr table, ptr entry)`.
+		Put = { valueType: TypeId }
+
+		-- Adds the text of a value to the text under construction. `void (ptr value)`.
+		Print = { context: Context, valueType: TypeId }
+
+		-- The version of a function that receives another kind of address at these positions.
+		Version = { functionId: FunctionId, places: Array<ReceivedPlace> }
+
+		-- Runs a destructor for a value or for a row. `void (ptr value)`.
+		Destroy = { destructor: FunctionId, machine: Machine }
+
+		-- The entry of a function value that holds the first arguments of a function.
+		Closure = { functionId: FunctionId, captures: Array<Capture> }
+
+		-- The entry of a callback that is lent to a parameter without its errors.
+		Forward = { signature: TypeId }
+
+		-- The coroutine of a task that calls a function with these arguments.
+		Start = { functionId: FunctionId, captures: Array<Capture> }
+
+		-- Gives back the blocks of the contents of a worker that shows some of them. `void (ptr
+		-- contents)`.
+		Close = { worker: TypeId }
+
+		-- A new environment with the values that a worker shows. `ptr (ptr handle)`.
+		Collect = { worker: TypeId }
+
+		-- Which values differ in two of these environments. `i64 (ptr left, ptr right)`.
+		Compare = { worker: TypeId }
+
+		-- Ends the program after an operation on two integers with these registers.
+		-- `void (i32 operator, left, right, ptr type name, ptr location)`.
+		StopOverflow = { left: Number, right: Number }
+	}
+
+	type Transfer = Enum {
+		-- The source keeps its value and the target has an independent one.
+		copied
+
+		-- The target takes what it needs from the source, where zeros replace it.
+		moved
+
+		-- The target shares the blocks of the source, which keeps them. `ReleaseLent` ends the loan.
+		lent
+
+		-- The source replaces the value that it was lent, and `ReleaseLent` still ends its loan. The
+		-- target keeps the fields that the source does not have.
+		returned
+	}
+
+	-- The address of the function of a type, written on its first use.
+	function typeFunction = (
+		program: Program
+		module: Module
+		called: TypeFunction
+	): Word mutates module => {
+		let key = canonical(module.types, called)
+		let known = module.typeFunctions.get(key)
+		if known is not none {
+			return known
+		}
+		let address = pointer(symbolOf(module.types, called))
+
+		-- A recursive type calls the function while it is being written.
+		module.typeFunctions[key] = address
+		write(program, module, called, address.name)
+		address
+	}
+
+	-- Calls a function of a type that gives nothing.
+	function callTypeFunction = (
+		program: Program
+		module: Module
+		called: TypeFunction
+		inputs: Array<Word>
+	): Void mutates module => {
+		if not module.code.isClosed {
+			let address = typeFunction(program, module, called).name
+			module.code.emit("call void {address}({list(inputs)})")
+		}
+	}
+
+	-- Calls a function of a type for its result.
+	function computeTypeFunction = (
+		program: Program
+		module: Module
+		called: TypeFunction
+		result: Machine
+		inputs: Array<Word>
+	): Word mutates module => {
+		let address = typeFunction(program, module, called).name
+		module.code.result(
+			result
+			"call {extension(result)}{machineName(result)} {address}({list(inputs)})"
+		)
+	}
+
+	-- Another owner of a scalar.
+	function copyScalar = (module: Module, value: Word, valueType: TypeId): Word mutates module => {
+		use kind = module.types.kind(valueType)
+		when kind is {
+			TypeKind.String => module.compute(folder.runtime.textCopy, [value])
+			TypeKind.BigInt => module.compute(folder.runtime.bigCopy, [value])
+			TypeKind.Task => module.compute(folder.runtime.taskCopy, [value])
+			TypeKind.Observer => module.compute(folder.runtime.observerCopy, [value])
+			TypeKind.Cell => module.compute(folder.runtime.environmentCopy, [value])
+			else => {
+				if module.table.layout(valueType).isManaged {
+					module.refuse("a copy of {typeText(module.types, valueType)}")
+				}
+				value
+			}
+		}
+	}
+
+	-- Gives back the blocks of the value at an address.
+	function release = (
+		program: Program
+		module: Module
+		valueType: TypeId
+		address: Word
+	): Void mutates module => {
+		let layout = module.table.layout(valueType)
+		if not layout.isManaged {
+			return
+		}
+		if address.isRow() {
+			let whole = folder.columnars.whole(program, module, valueType, address)
+			release(program, module, valueType, whole)
+		} else if layout.scalar is not none {
+			releaseScalar(module, module.code.load(layout.scalar, address), valueType)
+		} else {
+			callTypeFunction(program, module, TypeFunction.Release { valueType }, [address])
+		}
+	}
+
+	-- Ends the loan of a value of `from`, which the place at `address` holds as a value of `to`.
+	function releaseLent = (
+		program: Program
+		module: Module
+		from: TypeId
+		to: TypeId
+		address: Word
+	): Void mutates module => {
+		if lendsInNewBlocks(module.types, from, to) {
+			let whole = folder.columnars.whole(program, module, to, address)
+			callTypeFunction(program, module, TypeFunction.ReleaseLent { from, to }, [whole])
+		}
+	}
+
+	-- Writes the value at `source` as a value of `to` at `target`, which owns nothing yet.
+	function transfer = (
+		program: Program
+		module: Module
+		transfer: Transfer
+		from: TypeId
+		source: Word
+		to: TypeId
+		target: Word
+	): Void mutates module => {
+		if source.isRow() or target.isRow() {
+			folder.columnars.transferRow(program, module, transfer, from, source, to, target)
+			return
+		}
+		let { size, scalar, isManaged } = module.table.layout(from)
+		if scalar is not none {
+			let loaded = module.code.load(scalar, source)
+			let value = if transfer == Transfer.copied { copyScalar(module, loaded, from) } else {
+				loaded
+			}
+			if transfer == Transfer.moved and isManaged {
+				module.code.clear(source, size)
+			}
+			storeAs(program, module, value, from, to, target)
+			return
+		}
+		let sharesSource = transfer == Transfer.lent
+			and module.types.alternative(from, Kind.Source) is not none
+		if module.types.same(from, to)
+			and (transfer != Transfer.copied or not isManaged)
+			and not sharesSource {
+			module.code.copyBytes(source, target, size)
+			if isManaged and transfer == Transfer.moved {
+				module.code.clear(source, size)
+			}
+			return
+		}
+		callTypeFunction(program, module, TypeFunction.Transfer { transfer, from, to }, [
+			source
+			target
+		])
+	}
+
+	-- Prepares the place of a new value: the tag of its alternative, when the type is a union, and
+	-- its block, when the alternative is recursive. Gives the place of what stays to write.
+	function select = (
+		module: Module
+		to: TypeId
+		kind: Kind
+		target: Word
+	): Word mutates module => {
+		if module.types.kind(to) is TypeKind.Union {
+			storeTag(module, to, tagOf(module.types, to, kind), target)
+		}
+		let place = payload(module, to, target)
+		let chosen = part(module.types, to, kind)
+		if module.types.kind(chosen) is TypeKind.Recursive {
+			folder.recursive.createBlock(module, chosen, place)
+		} else { place }
+	}
+
+	-- The position of the alternative that a union holds.
+	function loadTag = (module: Module, union: TypeId, address: Word): Word mutates module => {
+		use alternatives = module.types.alternatives(union)
+		let machine = tagMachine(alternatives.length)
+		if nullable(module.types, alternatives) is none {
+			return module.code.load(machine, address)
+		}
+		let start = module.code.load(Machine.pointer, address)
+		let isNone = module.code.result(Machine.i1, "icmp eq {start.text()}, null")
+		module.code.result(machine, "zext {isNone.text()} to {machineName(machine)}")
+	}
+
+	-- Writes a value without bytes, such as `none`, as a value of `to`.
+	function storeEmpty = (
+		module: Module
+		part: TypeId
+		to: TypeId
+		target: Word
+	): Void mutates module => {
+		if module.types.kind(to) is TypeKind.Union {
+			let kind = module.types.alternativeKind(part)
+			assert kind is not none
+			storeTag(module, to, tagOf(module.types, to, kind), target)
+		}
+	}
+
+	-- Writes a scalar, which the target then owns, as a value of `to`.
+	function storeAs = (
+		program: Program
+		module: Module
+		value: Word
+		from: TypeId
+		to: TypeId
+		target: Word
+	): Void mutates module => {
+		if module.types.kind(to) is not TypeKind.Union {
+			let converted = convert(module, value, from, to)
+			module.code.store(converted, target)
+			return
+		}
+		let tag = pair(module.types, Transfer.copied, from, from, to)
+		if tag is none {
+			module.refuse("storing {typeText(module.types, from)} in {typeText(module.types, to)}")
+			return
+		}
+
+		-- The value decides between two integer alternatives.
+		if module.types.bothIntegerKinds(to) {
+			let given = module.types.integerRange(from)
+			let range = module.types.integerRange(alternativeAt(module.types, to, tag))
+			if module.types.isInteger(from)
+				and given is not none
+				and range is not none
+				and not range.includes(given) {
+				let other = otherInteger(module.types, to, tag)
+				let fits = isIn(module, { value, range = given }, range)
+				choose(module, fits, (module, fits) => {
+					let chosen = if fits { tag } else { other }
+					storeAlternative(program, module, value, from, to, chosen, target)
+				})
+				return
+			}
+		}
+		storeAlternative(program, module, value, from, to, tag, target)
+	}
+
+	-- Runs `write` for a condition that holds and for one that does not.
+	function choose = (
+		module: Module
+		condition: Word
+		write: (module: Module, holds: Boolean) => Void mutates module
+	): Void mutates module => {
+		let holds = module.code.label()
+		let fails = module.code.label()
+		let end = module.code.label()
+		module.code.branch(condition, holds, fails)
+		module.code.place(holds)
+		write(module, true)
+		module.code.jump(end)
+		module.code.place(fails)
+		write(module, false)
+		module.code.jump(end)
+		module.code.place(end)
+	}
+
+	-- The same value in the scalar layout of another type, which the checker proved to hold it.
+	function convert = (
+		module: Module
+		value: Word
+		from: TypeId
+		to: TypeId
+	): Word mutates module => {
+		if module.types.same(from, to) {
+			return value
+		}
+		if from == deps.ir.types.float32Type and to == deps.ir.types.float64Type {
+			return folder.floats.widen(module, value)
+		}
+		let given = integers(module.types, from)
+		let expected = integers(module.types, to)
+		if given is none or expected is none {
+			module.refuse("storing {typeText(module.types, from)} in {typeText(module.types, to)}")
+			return value
+		}
+		resize(module, value, numberOf(given), numberOf(expected))
+	}
+
+	-- Runs `write` for the alternative that a union holds, with the address of its payload.
+	function eachAlternative = (
+		module: Module
+		union: TypeId
+		address: Word
+		write: (module: Module, part: TypeId, payload: Word) => Void mutates module
+	): Void mutates module => {
+		let tag = loadTag(module, union, address)
+		let payload = module.code.offset(address, payloadOffset(module.types, module.table, union))
+		let end = module.code.label()
+		let alternatives = copy module.types.alternatives(union)
+		mutable cases: Array<Case> = []
+		for _part, position in alternatives {
+			cases.push({ value = position, label = module.code.label() })
+		}
+		let broken = module.code.label()
+		module.code.switch(tag, cases, broken)
+		module.code.place(broken)
+		module.code.close("unreachable")
+		for part, position in alternatives {
+			module.code.place(deps.foundation.at(cases, position).label)
+			write(module, part, payload)
+			module.code.jump(end)
+		}
+		module.code.place(end)
+	}
+
+	-- Whether a union holds the alternative of a kind.
+	function holds = (
+		module: Module
+		union: TypeId
+		address: Word
+		kind: Kind
+	): Word mutates module => {
+		let tag = loadTag(module, union, address)
+		module.code.result(Machine.i1, "icmp eq {tag.text()}, {tagOf(module.types, union, kind)}")
+	}
+
+	-- Whether a value is one of the alternatives of its type. A type that is not a union is its
+	-- own alternative.
+	function holdsAlternative = (
+		module: Module
+		valueType: TypeId
+		address: Word
+		part: TypeId
+	): Word mutates module => {
+		if module.types.kind(valueType) is not TypeKind.Union {
+			return folder.llvm.boolean(true)
+		}
+		let kind = module.types.alternativeKind(part)
+		assert kind is not none
+		holds(module, valueType, address, kind)
+	}
+
+	-- The address of a value as one of the alternatives of its type, which it holds.
+	function alternative = (
+		module: Module
+		address: Word
+		stored: TypeId
+		part: TypeId
+	): Word? mutates module => {
+		if module.types.same(stored, part) {
+			return address
+		}
+		if module.types.kind(stored) is TypeKind.Union
+			and module.types
+				.alternatives(stored)
+				.some((candidate) => module.types.same(candidate, part)) {
+			return payload(module, stored, address)
+		}
+		none
+	}
+
+	-- The address of the alternative that a value holds.
+	function payload = (module: Module, valueType: TypeId, address: Word): Word mutates module => {
+		if module.types.kind(valueType) is not TypeKind.Union {
+			return address
+		}
+		module.code.offset(address, payloadOffset(module.types, module.table, valueType))
+	}
+
+	-- The address of the contents of the alternative of a kind.
+	function contents = (
+		module: Module
+		valueType: TypeId
+		kind: Kind
+		address: Word
+	): Word mutates module => {
+		let place = payload(module, valueType, address)
+		folder.recursive.open(module, part(module.types, valueType, kind), place).address
+	}
+
+	-- The alternative of a kind, as the place holds it.
+	function part = (types: Types, valueType: TypeId, kind: Kind): TypeId =>
+		alternativeAt(types, valueType, tagOf(types, valueType, kind))
+}
+
+use {
+	callTypeFunction
+	choose
+	contents
+	convert
+	eachAlternative
+	release
+	releaseLent
+	storeAs
+	Transfer
+	transfer
+	TypeFunction
+} = typeFunctions
+
+-- The same function, without the names of the fields that `state` declares.
+function canonical = (types: Types, called: TypeFunction): TypeFunction => when called is {
+	TypeFunction.Transfer as { transfer, from, to } => TypeFunction.Transfer {
+		transfer
+		from = types.canonical(from)
+		to = types.canonical(to)
+	}
+	TypeFunction.Release as { valueType } => TypeFunction.Release {
+		valueType = types.canonical(valueType)
+	}
+	TypeFunction.ReleaseLent as { from, to } => TypeFunction.ReleaseLent {
+		from = types.canonical(from)
+		to = types.canonical(to)
+	}
+	TypeFunction.Gather as { valueType } => TypeFunction.Gather {
+		valueType = types.canonical(valueType)
+	}
+	TypeFunction.Scatter as { valueType } => TypeFunction.Scatter {
+		valueType = types.canonical(valueType)
+	}
+	TypeFunction.Order as { valueType } => TypeFunction.Order {
+		valueType = types.canonical(valueType)
+	}
+	TypeFunction.Equal as { equality, left, right } => TypeFunction.Equal {
+		equality
+		left = types.canonical(left)
+		right = types.canonical(right)
+	}
+	TypeFunction.Hash as { valueType } => TypeFunction.Hash {
+		valueType = types.canonical(valueType)
+	}
+	TypeFunction.Put as { valueType } => TypeFunction.Put { valueType = types.canonical(valueType) }
+	TypeFunction.Print as { context, valueType } => TypeFunction.Print {
+		context
+		valueType = types.canonical(valueType)
+	}
+	TypeFunction.Closure as { functionId, captures } => TypeFunction.Closure {
+		functionId
+		captures = canonicalCaptures(types, captures)
+	}
+	TypeFunction.Start as { functionId, captures } => TypeFunction.Start {
+		functionId
+		captures = canonicalCaptures(types, captures)
+	}
+	TypeFunction.Forward as { signature } => TypeFunction.Forward {
+		signature = types.canonical(signature)
+	}
+	TypeFunction.Close as { worker } => TypeFunction.Close { worker = types.canonical(worker) }
+	TypeFunction.Collect as { worker } => TypeFunction.Collect { worker = types.canonical(worker) }
+	TypeFunction.Compare as { worker } => TypeFunction.Compare { worker = types.canonical(worker) }
+	else => copy called
+}
+
+function canonicalCaptures = (types: Types, captures: Array<Capture>): Array<Capture> =>
+	captures.map(
+		(capture) =>
+			if capture is Capture.Place {
+				Capture.Place {
+					stored = types.canonical(capture.stored)
+					machine = capture.machine
+				}
+			} else { Capture.Value }
+	)
+
+-- The name of the function in the module.
+function symbolOf = (types: Types, called: TypeFunction): String => {
+	function text = (id: TypeId): String => typeText(types, id)
+	let name = when called is {
+		TypeFunction.Transfer as { transfer, from, to } => when transfer is {
+			Transfer.copied => "copy {text(from)} to {text(to)}"
+			Transfer.moved => "move {text(from)} to {text(to)}"
+			Transfer.lent => "lend {text(from)} as {text(to)}"
+			Transfer.returned => "return {text(from)} as {text(to)}"
+		}
+		TypeFunction.Release as { valueType } => "release {text(valueType)}"
+		TypeFunction.ReleaseLent as { from, to } => "release {text(from)} lent as {text(to)}"
+		TypeFunction.Gather as { valueType } => "gather {text(valueType)}"
+		TypeFunction.Scatter as { valueType } => "scatter {text(valueType)}"
+		TypeFunction.Order as { valueType } => "order {text(valueType)}"
+		TypeFunction.Equal as { equality, left, right } =>
+			if equality == Equality.values { "equal {text(left)} and {text(right)}" } else {
+				"same key {text(left)} and {text(right)}"
+			}
+		TypeFunction.Hash as { valueType } => "hash {text(valueType)}"
+		TypeFunction.Put as { valueType } => "put {text(valueType)}"
+		TypeFunction.Print as { context, valueType } =>
+			if context == Context.alone { "print {text(valueType)}" } else {
+				"print inside {text(valueType)}"
+			}
+		TypeFunction.Version as { functionId, places } =>
+			"function {functionId} for ({places.map(placeText).join(", ")})"
+		TypeFunction.Destroy as { destructor, machine } =>
+			if machine == Machine.row { "destroy the row of {destructor}" } else {
+				"destroy {destructor}"
+			}
+		TypeFunction.Closure as { functionId, captures } =>
+			"closure {functionId} of ({capturesText(types, captures)})"
+		TypeFunction.Forward as { signature } => "forward {text(signature)}"
+		TypeFunction.Start as { functionId, captures } =>
+			"start {functionId} with ({capturesText(types, captures)})"
+		TypeFunction.Close as { worker } => "close {text(worker)}"
+		TypeFunction.Collect as { worker } => "collect {text(worker)}"
+		TypeFunction.Compare as { worker } => "compare {text(worker)}"
+		TypeFunction.StopOverflow as { left, right } => "stop overflow {left.text()} {right.text()}"
+	}
+	quoted("@", name)
+}
+
+function placeText = (place: ReceivedPlace): String => when place.machine is {
+	Machine.row => "row {place.position}"
+	Machine.present => "present {place.position}"
+	else => "present row {place.position}"
+}
+
+function capturesText = (types: Types, captures: Array<Capture>): String =>
+	captures.map((capture) => folder.closures.captureText(types, capture)).join(", ")
+
+-- Writes the function in the module, under its name.
+function write = (
+	program: Program
+	module: Module
+	written: TypeFunction
+	symbol: String
+): Void mutates module => {
+	if written is TypeFunction.Version {
+		folder.functions.writeVersion(program, module, written.functionId, symbol, written.places)
+		return
+	}
+	module.openFunction()
+	let start = writeParts(program, module, written, symbol)
+	module.finish("{shared} {start.result} {symbol}({start.parameters})")
+}
+
+-- What a function gives and receives.
+type Start = { result: String, parameters: String }
+
+let first = pointer("%.first")
+let second = pointer("%.second")
+let one = first.text()
+let both = list([first, second])
+
+function writeParts = (
+	program: Program
+	module: Module
+	written: TypeFunction
+	symbol: String
+): Start mutates module => {
+	when written is {
+		TypeFunction.Transfer as { transfer, from, to } => {
+			transferParts(program, module, transfer, from, first, to, second)
+			endsWithNothing(module, both)
+		}
+		TypeFunction.Release as { valueType } => {
+			releaseParts(program, module, valueType, first)
+			endsWithNothing(module, one)
+		}
+		TypeFunction.ReleaseLent as { from, to } => {
+			releaseLentParts(program, module, from, to, first)
+			endsWithNothing(module, one)
+		}
+		TypeFunction.Gather as { valueType } => {
+			folder.columnars.copyFields(module, valueType, first.asRow(), second)
+			endsWithNothing(module, both)
+		}
+		TypeFunction.Scatter as { valueType } => {
+			folder.columnars.copyFields(module, valueType, first, second.asRow())
+			endsWithNothing(module, both)
+		}
+		TypeFunction.Order as { valueType } => {
+			let order = folder.arrays.order(program, module, valueType, first, second)
+			endsWith(module, "i32", order, both)
+		}
+		TypeFunction.Equal as { equality, left, right } => {
+			folder.comparison.returnEqual(
+				program
+				module
+				equality
+				{ valueType = left, address = first }
+				{ valueType = right, address = second }
+			)
+			Start { result = "zeroext i1", parameters = both }
+		}
+		TypeFunction.Hash as { valueType } => {
+			let hash = folder.hashes.hashParts(program, module, valueType, first)
+			endsWith(module, "i64", hash, one)
+		}
+		TypeFunction.Put as { valueType } => {
+			let isNew = folder.tables.putEntry(program, module, valueType, first, second)
+			endsWith(module, "zeroext i1", isNew, both)
+		}
+		TypeFunction.Print as { context, valueType } => {
+			folder.printing.printParts(program, module, context, valueType, first)
+			endsWithNothing(module, one)
+		}
+		TypeFunction.Destroy as { destructor, machine } => {
+			folder.cleanup.destroyParts(program, module, destructor, word(machine, first.name))
+			endsWithNothing(module, one)
+		}
+		TypeFunction.Closure as { functionId, captures } => Start {
+			result = "ptr"
+			parameters = folder.closures.enterClosure(program, module, symbol, functionId, captures)
+		}
+		TypeFunction.Forward as { signature } => Start {
+			result = "ptr"
+			parameters = folder.closures.enterForward(module, symbol, signature)
+		}
+		TypeFunction.Start as { functionId, captures } => Start {
+			result = "ptr"
+			parameters = folder.tasks.enterTask(program, module, functionId, captures)
+		}
+		TypeFunction.Close as { worker } => {
+			folder.workers.closeParts(program, module, worker, first)
+			endsWithNothing(module, one)
+		}
+		TypeFunction.Collect as { worker } => {
+			let values = folder.workers.collectParts(program, module, worker, first)
+			endsWith(module, "ptr", values, one)
+		}
+		TypeFunction.Compare as { worker } => {
+			let changes = folder.workers.compareParts(program, module, worker, first, second)
+			endsWith(module, "i64", changes, both)
+		}
+		TypeFunction.StopOverflow as { left, right } => Start {
+			result = "void"
+			parameters = folder.integers.stopOverflowParts(module, left, right)
+		}
+		-- Written as a function.
+		TypeFunction.Version => Start { result = "ptr", parameters = "" }
+	}
+}
+
+function endsWithNothing = (module: Module, parameters: String): Start mutates module => {
+	module.code.close("ret void")
+	Start { result = "void", parameters }
+}
+
+function endsWith = (
+	module: Module
+	result: String
+	value: Word
+	parameters: String
+): Start mutates module => {
+	module.code.close("ret {value.text()}")
+	Start { result, parameters }
+}
+
+function releaseScalar = (module: Module, value: Word, valueType: TypeId): Void mutates module => {
+	use kind = module.types.kind(valueType)
+	when kind is {
+		TypeKind.String => module.call(folder.runtime.textRelease, [value])
+		TypeKind.BigInt => module.call(folder.runtime.bigRelease, [value])
+		TypeKind.Task => module.call(folder.runtime.taskRelease, [value])
+		TypeKind.Observer => module.call(folder.runtime.observerRelease, [value])
+		TypeKind.Cell => module.call(folder.runtime.environmentRelease, [value])
+		else => {
+			if module.table.layout(valueType).isManaged {
+				module.refuse("the release of {typeText(module.types, valueType)}")
+			}
+		}
+	}
+}
+
+function releaseParts = (
+	program: Program
+	module: Module
+	valueType: TypeId
+	address: Word
+): Void mutates module => {
+	use kind = module.types.kind(valueType)
+	when kind is {
+		TypeKind.Union => eachAlternative(module, valueType, address, (module, part, payload) => {
+			release(program, module, part, payload)
+		})
+		TypeKind.Record | TypeKind.Tagged => {
+			for { valueType as held, offset } in module.table.parts(
+				module.types.fields(valueType)
+			) {
+				let part = module.code.offset(address, offset)
+				release(program, module, held, part)
+			}
+		}
+		TypeKind.Array | TypeKind.Bytes | TypeKind.Set | TypeKind.Map =>
+			folder.arrays.releaseItems(program, module, valueType, address)
+		TypeKind.Function => folder.closures.releaseFunction(module, address)
+		TypeKind.Source => {
+			let node = module.code.load(Machine.pointer, address)
+			module.call(folder.runtime.sourceRelease, [node])
+		}
+		TypeKind.Recursive => {
+			let opened = folder.recursive.open(module, valueType, address)
+			folder.recursive.releaseBlock(program, module, opened.address, TypeFunction.Release {
+				valueType = opened.valueType
+			})
+		}
+		TypeKind.Selection as { item } => {
+			let held = item
+			let view = module.code.offset(address, viewOffset)
+			release(program, module, held, view)
+		}
+		else => {
+			let machine = module.table.layout(valueType).scalar
+			if machine is none {
+				module.refuse("the release of {typeText(module.types, valueType)}")
+			} else { releaseScalar(module, module.code.load(machine, address), valueType) }
+		}
+	}
+}
+
+function releaseLentParts = (
+	program: Program
+	module: Module
+	from: TypeId
+	to: TypeId
+	address: Word
+): Void mutates module => {
+	use given = module.types.kind(from)
+	use received = module.types.kind(to)
+	if received is TypeKind.Union {
+		eachAlternative(module, to, address, (module, part, payload) => {
+			let lender = module.types
+				.shared(from, to)
+				.find((pair) => module.types.same(pair.right, part))
+			if lender is not none {
+				releaseLent(program, module, lender.left, part, payload)
+			}
+		})
+	} else if given is TypeKind.Union {
+		for { left, right } in module.types.shared(from, to) {
+			releaseLent(program, module, left, right, address)
+		}
+	} else if given is TypeKind.Record and received is TypeKind.Record {
+		for { name, valueType, offset }, index in module.table.parts(module.types.fields(to)) {
+			let lender = fieldNamed(module.types, from, name, index)
+			assert lender is not none
+			let part = module.code.offset(address, offset)
+			releaseLent(program, module, module.types.fieldType(from, lender), valueType, part)
+		}
+	} else if given is TypeKind.Tagged and received is TypeKind.Tagged {
+		let lender = given.data
+		let data = received.data
+		if lender is not none and data is not none {
+			releaseLent(program, module, lender, data, address)
+		}
+	} else if received is TypeKind.Recursive {
+		folder.recursive.releaseLentBlock(program, module, from, to, address)
+	} else if given is TypeKind.Recursive {
+		releaseLent(program, module, module.types.unfold(from), to, address)
+	} else {
+		folder.arrays.releaseLentItems(program, module, from, to, address)
+	}
+}
+
+function transferParts = (
+	program: Program
+	module: Module
+	transfer: Transfer
+	from: TypeId
+	source: Word
+	to: TypeId
+	target: Word
+): Void mutates module => {
+	use given = module.types.kind(from)
+	use received = module.types.kind(to)
+	let isSame = module.types.same(from, to)
+	if given is TypeKind.Union {
+		eachAlternative(module, from, source, (module, part, payload) => {
+			-- The checker proved that the value does not hold an alternative without a pair.
+			if pair(module.types, transfer, from, part, to) is not none {
+				folder.typeFunctions.transfer(program, module, transfer, part, payload, to, target)
+			} else if transfer != Transfer.returned or part != noneType {
+				-- A reference to nothing lent the `none` that returns.
+				module.code.close("unreachable")
+			}
+		})
+	} else if received is TypeKind.Union {
+		let tag = pair(module.types, transfer, from, from, to)
+		if tag is none {
+			module.refuse("storing {typeText(module.types, from)} in {typeText(module.types, to)}")
+			return
+		}
+		storeTag(module, to, tag, target)
+		let place = module.code.offset(target, payloadOffset(module.types, module.table, to))
+		let alternative = alternativeAt(module.types, to, tag)
+		folder.typeFunctions.transfer(program, module, transfer, from, source, alternative, place)
+	} else if given is TypeKind.Record and received is TypeKind.Record {
+		transferFields(program, module, transfer, from, source, to, target)
+	} else if given is TypeKind.Tagged and received is TypeKind.Tagged {
+		let lender = given.data
+		let data = received.data
+		if lender is not none and data is not none {
+			folder.typeFunctions.transfer(program, module, transfer, lender, source, data, target)
+		}
+	} else if (given is TypeKind.Array or given is TypeKind.Bytes)
+		and (received is TypeKind.Array or received is TypeKind.Bytes) {
+		folder.arrays.transferItems(program, module, transfer, from, source, to, target)
+	} else if given is TypeKind.Function and isSame {
+		folder.closures.copyFunction(module, source, target)
+	} else if given is TypeKind.Source and received is TypeKind.Source {
+		folder.observers.transferSource(module, transfer, source, target)
+	} else if received is TypeKind.Recursive {
+		folder.recursive.transferBlock(program, module, transfer, from, source, to, target)
+	} else if given is TypeKind.Recursive {
+		let opened = folder.recursive.open(module, from, source)
+		folder.typeFunctions.transfer(
+			program
+			module
+			transfer
+			opened.valueType
+			opened.address
+			to
+			target
+		)
+	} else if given is TypeKind.Selection and received is TypeKind.Selection {
+		let item = module.types.unfold(given.item)
+		module.code.copyBytes(source, target, viewOffset)
+		let view = module.code.offset(source, viewOffset)
+		let place = module.code.offset(target, viewOffset)
+		folder.typeFunctions.transfer(program, module, transfer, item, view, item, place)
+	} else if (given is TypeKind.Set or given is TypeKind.Map) and isSame {
+		folder.tables.copyTable(program, module, from, source, target)
+	} else {
+		module.refuse("storing {typeText(module.types, from)} in {typeText(module.types, to)}")
+	}
+}
+
+function transferFields = (
+	program: Program
+	module: Module
+	transfer: Transfer
+	from: TypeId
+	source: Word
+	to: TypeId
+	target: Word
+): Void mutates module => {
+	let given = module.table.parts(module.types.fields(from))
+	for { name, valueType, offset }, index in module.table.parts(module.types.fields(to)) {
+		let position = fieldNamed(module.types, from, name, index)
+
+		-- Only what returns can leave a field out.
+		assert position is not none or transfer == Transfer.returned
+		if position is not none {
+			let part = deps.foundation.at(given, position)
+			let place = module.code.offset(source, part.offset)
+			let receiver = module.code.offset(target, offset)
+			folder.typeFunctions.transfer(
+				program
+				module
+				transfer
+				part.valueType
+				place
+				valueType
+				receiver
+			)
+		}
+	}
+}
+
+-- Writes the position of the alternative that a union holds, before its payload.
+function storeTag = (
+	module: Module
+	union: TypeId
+	tag: Integer
+	target: Word
+): Void mutates module => {
+	use alternatives = module.types.alternatives(union)
+	if nullable(module.types, alternatives) is none {
+		module.code.store(word(tagMachine(alternatives.length), "{tag}"), target)
+	} else if tag == 1 {
+		-- The payload is the address, and `none` the second alternative.
+		module.code.store(nullPointer, target)
+	}
+}
+
+function storeAlternative = (
+	program: Program
+	module: Module
+	value: Word
+	from: TypeId
+	to: TypeId
+	tag: Integer
+	target: Word
+): Void mutates module => {
+	storeTag(module, to, tag, target)
+	let place = module.code.offset(target, payloadOffset(module.types, module.table, to))
+	storeAs(program, module, value, from, alternativeAt(module.types, to, tag), place)
+}
+
+function alternativeAt = (types: Types, union: TypeId, tag: Integer): TypeId =>
+	deps.foundation.at(types.alternatives(union), tag)
+
+-- The tag of the alternative of a kind.
+function tagOf = (types: Types, union: TypeId, kind: Kind): Integer => {
+	let kinds = types.alternatives(union).map((alternative) => types.alternativeKind(alternative))
+	let position = kinds.indexOf(kind)
+	assert position is not none
+	position
+}
+
+-- The tag of the integer alternative of another kind than the one at a position.
+function otherInteger = (types: Types, union: TypeId, tag: Integer): Integer => {
+	mutable found: Integer? = none
+	for alternative, position in types.alternatives(union) {
+		if found is none and position != tag and types.isInteger(alternative) {
+			found = position
+		}
+	}
+	assert found is not none
+	found
+}
+
+-- The tag in `to` of what an alternative of `from` becomes.
+function pair = (
+	types: Types
+	transfer: Transfer
+	from: TypeId
+	alternative: TypeId
+	to: TypeId
+): Integer? => {
+	let shared = types.shared(from, to).find((pair) => types.same(pair.left, alternative))
+	if shared is none {
+		return none
+	}
+	let paired = shared.right
+
+	-- A value that returns was lent by the type that accepts it.
+	let isAccepted = if transfer == Transfer.returned { types.accepts(alternative, paired) } else {
+		types.accepts(paired, alternative)
+	}
+	if not isAccepted {
+		return none
+	}
+	positionOf(types, types.alternatives(to), paired)
+}
+
+function positionOf = (types: Types, alternatives: Array<TypeId>, searched: TypeId): Integer? => {
+	for alternative, position in alternatives {
+		if types.same(alternative, searched) {
+			return position
+		}
+	}
+	none
+}
+
+-- The position in a record of a field of another one.
+function fieldNamed = (types: Types, record: TypeId, name: String, index: Integer): Integer? =>
+	fieldPosition(types.fields(record), name, index)
+
+-- Whether a loan in another type needs blocks of its own: those of an array whose items change.
+function lendsInNewBlocks = (types: Types, from: TypeId, to: TypeId): Boolean => {
+	if types.same(from, to) {
+		return false
+	}
+	types
+		.shared(from, to)
+		.some((pair) => {
+			let { left, right } = pair
+			use given = types.kind(left)
+			use part = types.kind(right)
+			if given is TypeKind.Array or given is TypeKind.Bytes or part is TypeKind.Recursive {
+				return not types.same(left, right)
+			}
+			if given is TypeKind.Recursive {
+				return lendsInNewBlocks(types, types.unfold(left), right)
+			}
+			if given is TypeKind.Record and part is TypeKind.Record {
+				use lenders = given.fields
+				return part.fields.some((field, index) => {
+					let position = fieldPosition(lenders, field.name, index)
+					position is not none
+						and lendsInNewBlocks(
+							types
+							deps.foundation.at(lenders, position).valueType
+							field.valueType
+						)
+				})
+			}
+			if given is TypeKind.Tagged and part is TypeKind.Tagged {
+				let lender = given.data
+				let data = part.data
+				return lender is not none
+					and data is not none
+					and lendsInNewBlocks(types, lender, data)
+			}
+			false
+		})
+}

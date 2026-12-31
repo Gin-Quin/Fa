@@ -1,0 +1,201 @@
+use { Operand, Program } = deps.ir.program.core
+use { ArrayStorage, nativeIntegerType, TypeId, TypeKind } = deps.ir.types
+use { eachPosition, item, itemSize, itemType, length } = folder.arrays
+use { equal, Equality } = folder.comparison
+use { Body } = folder.functions
+use { Machine, size, Word } = folder.llvm
+use { Module } = folder.module
+use {
+	choose
+	computeTypeFunction
+	release
+	Transfer
+	transfer
+	TypeFunction
+	typeFunction
+} = folder.typeFunctions
+use { Typed } = folder.values
+
+-- Sets and maps: arrays whose entries have a block each, with an index of the hashes of the keys.
+--
+-- The runtime finds a position from a hash. What depends on the type of the keys is written here.
+export namespace = {
+	-- Puts the entries one after the other in a new table. An array holds them before, since the
+	-- moves wait for the other operands.
+	function createTable = (
+		program: Program
+		module: Module
+		body: Body
+		table: TypeId
+		operands: Array<Operand>
+		target: Word
+	): Void mutates module, body => {
+		let entries = module.intern(TypeKind.Array {
+			item = itemType(module.types, table)
+			storage = ArrayStorage.Dynamic
+		})
+		let array = module.temporary(entries)
+		folder.arrays.createArray(program, module, body, entries, operands, array)
+		module.code.clear(target, module.table.layout(table).size)
+		eachPosition(module, size(operands.length), (module, position) => {
+			let entry = item(module, entries, array, position)
+			put(program, module, table, target, entry)
+		})
+		let items = module.code.load(Machine.pointer, array)
+		module.call(folder.runtime.release, [items])
+	}
+
+	-- The position of a key, or -1.
+	function keyIndex = (
+		program: Program
+		module: Module
+		body: Body
+		table: Operand
+		key: Operand
+	): Typed mutates module, body => {
+		let { valueType, address } = folder.arrays.sequence(program, module, body, table)
+		let keyType = keyOf(module, valueType)
+		let ownKey = module.temporary(keyType)
+		folder.places.storeOperand(program, module, body, key, keyType, ownKey)
+		let { position } = find(program, module, valueType, address, ownKey)
+		release(program, module, keyType, ownKey)
+		Typed { value = position, valueType = nativeIntegerType }
+	}
+
+	-- Gives an entry to a table and tells whether its key is new.
+	function put = (
+		program: Program
+		module: Module
+		tableType: TypeId
+		table: Word
+		entry: Word
+	): Word mutates module =>
+		computeTypeFunction(
+			program
+			module
+			TypeFunction.Put { valueType = tableType }
+			Machine.i1
+			[table, entry]
+		)
+
+	-- A key that the table has already keeps its position. A map takes the new entry there.
+	function putEntry = (
+		program: Program
+		module: Module
+		tableType: TypeId
+		table: Word
+		entry: Word
+	): Word mutates module => {
+		let held = itemType(module.types, tableType)
+		let bytes = module.table.layout(held).size
+		let { hash, position } = find(program, module, tableType, table, entry)
+		let isNew = module.code.result(Machine.i1, "icmp slt {position.text()}, 0")
+		let isMap = module.types.kind(tableType) is TypeKind.Map
+		choose(module, isNew, (module, isNew) => {
+			if isNew {
+				let place = module.compute(folder.runtime.tablePush, [
+					table
+					hash
+					itemSize(module, held)
+				])
+				module.code.copyBytes(entry, place, bytes)
+			} else if isMap {
+				let place = item(module, tableType, table, position)
+				release(program, module, held, place)
+				module.code.copyBytes(entry, place, bytes)
+			} else { release(program, module, held, entry) }
+		})
+		isNew
+	}
+
+	function copyTable = (
+		program: Program
+		module: Module
+		tableType: TypeId
+		source: Word
+		target: Word
+	): Void mutates module => {
+		let held = itemType(module.types, tableType)
+		module.call(folder.runtime.tableCopy, [source, target, itemSize(module, held)])
+		let count = length(module, source)
+		eachPosition(module, count, (module, position) => {
+			let entry = item(module, tableType, source, position)
+			let place = item(module, tableType, target, position)
+			transfer(program, module, Transfer.copied, held, entry, held, place)
+		})
+	}
+
+	-- Returns whether two tables have the same keys, in any order, and equal values.
+	function returnEqualEntries = (
+		program: Program
+		module: Module
+		equality: Equality
+		tableType: TypeId
+		first: Word
+		second: Word
+	): Void mutates module => {
+		let count = length(module, first)
+		let otherCount = length(module, second)
+		let different = module.code.label()
+		let isSameLength = module.code.result(
+			Machine.i1
+			"icmp eq {count.text()}, {otherCount.name}"
+		)
+		module.code.goOnIf(isSameLength, different)
+		let isMap = module.types.kind(tableType) is TypeKind.Map
+		eachPosition(module, count, (module, position) => {
+			let one = item(module, tableType, first, position)
+			let { position as otherPosition } = find(program, module, tableType, second, one)
+			let isFound = module.code.result(Machine.i1, "icmp sge {otherPosition.text()}, 0")
+			module.code.goOnIf(isFound, different)
+			if isMap {
+				let other = item(module, tableType, second, otherPosition)
+				let pair = itemType(module.types, tableType)
+				let offset = module.table.fieldOffset(module.types.fields(pair), 1)
+				let valueType = module.types.fieldType(pair, 1)
+				let value = module.code.offset(one, offset)
+				let otherValue = module.code.offset(other, offset)
+				let isSame = equal(program, module, equality, { valueType, address = value }, {
+					valueType
+					address = otherValue
+				})
+				module.code.goOnIf(isSame, different)
+			}
+		})
+		module.code.close("ret i1 true")
+		module.code.place(different)
+		module.code.close("ret i1 false")
+	}
+}
+
+use { put } = tables
+
+type Found = { hash: Word, position: Word }
+
+function keyOf = (module: Module, table: TypeId): TypeId => {
+	let key = module.types.key(table)
+	assert key is not none
+	key
+}
+
+-- The hash of a key and its position in a table, or -1. An entry starts with its key, so its
+-- address is also that of its key.
+function find = (
+	program: Program
+	module: Module
+	tableType: TypeId
+	table: Word
+	key: Word
+): Found mutates module => {
+	let keyType = keyOf(module, tableType)
+	let hash = folder.hashes.hashKey(program, module, keyType, key)
+	let compare = typeFunction(program, module, TypeFunction.Equal {
+		equality = Equality.keys
+		left = keyType
+		right = keyType
+	})
+	Found {
+		hash
+		position = module.compute(folder.runtime.tableFind, [table, key, hash, compare])
+	}
+}

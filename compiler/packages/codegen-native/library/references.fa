@@ -1,0 +1,540 @@
+use { typeText } = deps.ir.text.printer
+use {
+	LocalId
+	Operand
+	operandPlace
+	PathStep
+	Place
+	Program
+	Selected
+} = deps.ir.program.core
+use {
+	booleanType
+	Kind
+	noneType
+	Selection
+	stringType
+	TypeId
+	TypeKind
+} = deps.ir.types
+use { Side } = folder.comparison
+use { atExit, Body, chooseIn, Ending } = folder.functions
+use { hasViews, selectedMachine, viewOffset } = folder.layout
+use { Machine, nullPointer, Word, word } = folder.llvm
+use { Module } = folder.module
+use { designate, read } = folder.places
+use { enclose, open } = folder.recursive
+use {
+	alternative
+	choose
+	holds
+	part
+	release
+	storeEmpty
+	Transfer
+	transfer
+} = folder.typeFunctions
+
+-- What a place designates.
+type Target = Union {
+	-- The address of a storage and its type.
+	Place = Side
+
+	-- The address of the contents of a value that its reader copies.
+	View = { address: Word }
+}
+
+-- In a selection: a view, which follows. Zero selects nothing, a positive number is an address
+-- and another negative one is the complement of an offset in the owner.
+let viewMark = "-9223372036854775808"
+
+-- The local references of the IR: `design/native-code.md`, section 5.
+--
+-- A reference holds the address of a place. A view of a string or of an array has no place, so
+-- its reference holds the value too, and its own address.
+export namespace = {
+	type Reference = {
+		-- The slot of the address, null for a reference to nothing. When the place itself can hold
+		-- `none`, a reference to nothing designates a constant `none`.
+		address: Word
+
+		-- Whether the address is that of a row. A reference keeps to one collection, so its first place
+		-- tells it.
+		machine: Machine
+
+		-- The type of what stands in the place. That of the local can add `none`, or leave out
+		-- alternatives that the value does not have.
+		stored: TypeId
+
+		-- The slot of a view, when the reference can designate one.
+		view: Word?
+	}
+
+	-- The address of what a local designates or holds, and the type of what stands there.
+	function storage = (
+		program: Program
+		module: Module
+		body: Body
+		local: LocalId
+	): Side mutates module => {
+		use reference = body.references.get(local)
+		if reference is none {
+			return {
+				valueType = program.functionAt(body.functionId).local(local).valueType
+				address = body.address(local)
+			}
+		}
+		{
+			valueType = reference.stored
+			address = module.code.load(reference.machine, reference.address)
+		}
+	}
+
+	-- The type of what stands in a place.
+	function storedType = (program: Program, module: Module, body: Body, place: Place): TypeId => {
+		use reference = body.references.get(place.local)
+		if reference is not none and place.path.length == 0 {
+			return reference.stored
+		}
+		let found = place.valueType(module.types, program.functionAt(body.functionId))
+		assert found is not none
+		found
+	}
+
+	-- The value of an optional reference whose place cannot hold `none`. It shares the blocks of
+	-- the place.
+	function readOptional = (
+		program: Program
+		module: Module
+		address: Word
+		stored: TypeId
+		declared: TypeId
+	): Word mutates module => {
+		let slot = module.temporary(declared)
+		lendValue(program, module, stored, address, declared, slot)
+		slot
+	}
+
+	-- Declares a reference that will designate places like this one.
+	function declareAlias = (
+		program: Program
+		module: Module
+		body: Body
+		local: LocalId
+		place: Place
+	): Void mutates module, body => {
+		let declared = program.functionAt(body.functionId).local(local).valueType
+		let source = storedType(program, module, body, place)
+		let kind = module.types.alternativeKind(declared)
+		let stored = if kind is not none and module.types.kind(source) is TypeKind.Union {
+			part(module.types, source, kind)
+		} else { source }
+		let canView = if place.path.length == 0 {
+			body.references.get(place.local)?.view is not none
+		} else { place.path.get(-1) is PathStep.View }
+		declareReference(program, module, body, local, stored, canView)
+	}
+
+	-- An optional parameter becomes a reference to the place that it receives.
+	function receivePresent = (
+		program: Program
+		module: Module
+		body: Body
+		local: LocalId
+		place: Word
+	): Void mutates module, body => {
+		let declared = program.functionAt(body.functionId).local(local).valueType
+		let stored = module.present.get(module.types.canonical(declared))
+		assert stored is not none
+		declareReference(program, module, body, local, stored, false)
+		module.code.store(place, referenceOf(body, local).address)
+		holdsAddressOf(
+			body
+			local
+			if place.machine is Machine.presentRow { Machine.row } else { Machine.pointer }
+		)
+	}
+
+	-- Declares a reference that a selection gives.
+	function declareSelected = (
+		program: Program
+		module: Module
+		body: Body
+		local: LocalId
+		selection: Operand
+	): Void mutates module, body => {
+		let { item } = selectionOf(program, module, body, selection)
+		declareReference(program, module, body, local, item, hasViews(module.types, item))
+	}
+
+	-- Makes a reference designate a place, or nothing when the guard is false.
+	function point = (
+		program: Program
+		module: Module
+		body: Body
+		local: LocalId
+		place: Place
+		guard: Operand?
+	): Void mutates module, body => {
+		if guard is none {
+			pointTo(program, module, body, local, place)
+			return
+		}
+		let isPresent = read(program, module, body, guard, booleanType)
+		chooseIn(program, module, body, isPresent, (module, body, isPresent) => {
+			if isPresent {
+				pointTo(program, module, body, local, place)
+			} else { pointNowhere(module, body, local) }
+		})
+	}
+
+	function pointNowhere = (module: Module, body: Body, local: LocalId): Void mutates module => {
+		let { address, stored } = referenceOf(body, local)
+		let place = nowhere(module, stored)
+		module.code.store(place, address)
+	}
+
+	-- Writes the selection of a place, or of nothing.
+	function selectPart = (
+		program: Program
+		module: Module
+		body: Body
+		selected: Selected?
+		to: TypeId
+		target: Word
+	): Void mutates module, body => {
+		use kind = module.types.kind(to)
+		assert kind is TypeKind.Selection
+		let selection = Selection { owner = kind.owner, item = kind.item, optional = kind.optional }
+		module.code.clear(target, module.table.layout(to).size)
+		if selected is none {
+			return
+		}
+		if selected.guard is none {
+			selectPlace(program, module, body, selected, selection, target)
+			return
+		}
+		let isPresent = read(program, module, body, selected.guard, booleanType)
+		chooseIn(program, module, body, isPresent, (module, body, isPresent) => {
+			if isPresent {
+				selectPlace(program, module, body, selected, selection, target)
+			}
+		})
+	}
+
+	-- Makes a reference designate the place that a selection gives in its owner.
+	function resolve = (
+		program: Program
+		module: Module
+		body: Body
+		local: LocalId
+		owner: Place
+		selection: Operand
+	): Void mutates module, body => {
+		let selectionType = selectionOf(program, module, body, selection)
+		let place = operandPlace(selection)
+		assert place is not none
+		let selected = designate(program, module, body, place).address
+		let ownerPlace = selectionOwner(program, module, body, owner, selectionType)
+		let { address, stored, view } = referenceOf(body, local)
+		holdsAddressOf(
+			body
+			local
+			folder.columnars.machineOfSelected(module, selectionType.owner, selectionType.item)
+		)
+		let mark = module.code.load(selectedMachine, selected)
+		let designated = absolute(module, mark, ownerPlace, stored)
+		if view is none {
+			module.code.store(designated, address)
+			return
+		}
+		let isView = module.code.result(Machine.i1, "icmp eq {mark.text()}, {viewMark}")
+		chooseIn(program, module, body, isView, (module, _body, isView) => {
+			if isView {
+				let given = module.code.offset(selected, viewOffset)
+				keepView(program, module, stored, given, view)
+			}
+			module.code.store(if isView { view } else { designated }, address)
+		})
+	}
+
+	-- Lends the value at an address in a slot of another type. The address of an optional value
+	-- can be null, for a reference to nothing: the slot then holds `none`.
+	function lendValue = (
+		program: Program
+		module: Module
+		stored: TypeId
+		address: Word
+		to: TypeId
+		slot: Word
+	): Void mutates module => {
+		if module.types.hasNone(stored) or not module.types.hasNone(to) {
+			transfer(program, module, Transfer.lent, stored, address, to, slot)
+			return
+		}
+		let isPresent = module.code.result(Machine.i1, "icmp ne {address.text()}, null")
+		choose(module, isPresent, (module, isPresent) => {
+			if isPresent {
+				transfer(program, module, Transfer.lent, stored, address, to, slot)
+			} else { storeEmpty(module, noneType, to, slot) }
+		})
+	}
+}
+
+use { pointNowhere, Reference } = references
+
+function referenceOf = (body: Body, local: LocalId): Reference => {
+	let reference = body.references.get(local)
+	assert reference is not none
+	reference
+}
+
+function selectionOf = (
+	program: Program
+	module: Module
+	body: Body
+	selection: Operand
+): Selection => {
+	let place = operandPlace(selection)
+	assert place is not none
+	let found = place.valueType(module.types, program.functionAt(body.functionId))
+	assert found is not none
+	use kind = module.types.kind(found)
+	assert kind is TypeKind.Selection
+	Selection { owner = kind.owner, item = kind.item, optional = kind.optional }
+}
+
+function declareReference = (
+	program: Program
+	module: Module
+	body: Body
+	local: LocalId
+	stored: TypeId
+	canView: Boolean
+): Void mutates module, body => {
+	let view = if canView {
+		let contents = module.temporary(module.types.unfold(stored))
+		enclose(module, stored, contents)
+	} else { none }
+
+	-- The string of a view belongs to the reference.
+	if view is not none and stored == stringType {
+		module.code.clear(view, module.table.layout(stored).size)
+		atExit(body, Ending.Release { valueType = stored, address = view })
+	}
+	let name = program.functionAt(body.functionId).local(local).name
+	let address = module.pointerSlot(name)
+	body.references[local] = { address, machine = Machine.pointer, stored, view }
+}
+
+-- What a reference to nothing holds.
+function nowhere = (module: Module, stored: TypeId): Word mutates module =>
+	if module.types.hasNone(stored) { module.noneOf(stored) } else { nullPointer }
+
+function pointTo = (
+	program: Program
+	module: Module
+	body: Body
+	local: LocalId
+	place: Place
+): Void mutates module, body => {
+	let { address, stored, view as slot } = referenceOf(body, local)
+	eachTarget(program, module, body, place, (module, body, target) => {
+		let designated = when target is {
+			Target.Place as { valueType, address as found } =>
+				narrow(module, found, valueType, stored)
+			Target.View as { address as view } => {
+				if slot is none {
+					module.refuse("a reference that becomes a view")
+					return
+				}
+				keepView(program, module, stored, view, slot)
+				slot
+			}
+		}
+		module.code.store(designated, address)
+		holdsAddressOf(body, local, designated.machine)
+	})
+}
+
+function holdsAddressOf = (
+	body: Body
+	local: LocalId
+	machine: Machine
+): Void mutates body.references => {
+	mutable reference = referenceOf(body, local)
+	reference.machine = machine
+	body.references[local] = reference
+}
+
+-- Runs `write` for what a place designates. The program decides whether a reference designates a
+-- view, so `write` then runs for both.
+function eachTarget = (
+	program: Program
+	module: Module
+	body: Body
+	place: Place
+	write: (module: Module, body: Body, target: Target) => Void mutates module, body
+): Void mutates module, body => {
+	let designated = designate(program, module, body, place)
+	if place.path.get(-1) is PathStep.View {
+		let opened = open(module, designated.valueType, designated.address)
+		write(module, body, Target.View { address = opened.address })
+		return
+	}
+	let view = if place.path.length == 0 { body.references.get(place.local)?.view } else { none }
+	if view is none {
+		write(module, body, Target.Place(designated))
+		return
+	}
+	let isView = module.code.result(Machine.i1, "icmp eq {designated.address.text()}, {view.name}")
+	chooseIn(program, module, body, isView, (module, body, isView) => {
+		if isView {
+			let opened = open(module, designated.valueType, view)
+			write(module, body, Target.View { address = opened.address })
+		} else { write(module, body, Target.Place(designated)) }
+	})
+}
+
+-- Replaces the view of a reference by the contents at an address.
+function keepView = (
+	program: Program
+	module: Module
+	valueType: TypeId
+	view: Word
+	slot: Word
+): Void mutates module => {
+	let opened = open(module, valueType, slot)
+	let new = module.temporary(opened.valueType)
+	copyView(program, module, opened.valueType, view, new)
+	if opened.valueType == stringType {
+		release(program, module, opened.valueType, opened.address)
+	}
+	module.code.copyBytes(new, opened.address, module.table.layout(opened.valueType).size)
+}
+
+-- Another holder of a view: of the string that it is, or of the items that it shows.
+function copyView = (
+	program: Program
+	module: Module
+	valueType: TypeId
+	view: Word
+	target: Word
+): Void mutates module =>
+	transfer(
+		program
+		module
+		if valueType == stringType { Transfer.copied } else { Transfer.lent }
+		valueType
+		view
+		valueType
+		target
+	)
+
+-- The address of a value in the type of a reference, from that of its place. A place that holds
+-- `none` is nothing for a reference to the rest.
+function narrow = (
+	module: Module
+	address: Word
+	source: TypeId
+	stored: TypeId
+): Word mutates module => {
+	let place = alternative(module, address, source, stored)
+	if place is none {
+		module.refuse(
+			"a reference to {typeText(module.types, stored)} in {typeText(module.types, source)}"
+		)
+		return address
+	}
+	if not module.types.hasNone(source) or module.types.hasNone(stored) {
+		return place
+	}
+	let isNone = holds(module, source, address, Kind.None)
+	module.code.result(Machine.pointer, "select {isNone.text()}, ptr null, {place.text()}")
+}
+
+function selectPlace = (
+	program: Program
+	module: Module
+	body: Body
+	selected: Selected
+	selection: Selection
+	target: Word
+): Void mutates module, body => {
+	let owner = selectionOwner(program, module, body, selected.owner, selection)
+	eachTarget(program, module, body, selected.place, (module, _body, designated) => {
+		when designated is {
+			Target.Place as { valueType, address } => {
+				let place = narrow(module, address, valueType, selection.item)
+				let bytes = module.table.layout(selection.owner).size
+				let distance = relative(module, place, owner, bytes)
+				module.code.store(distance, target)
+			}
+			Target.View as { address } => {
+				let view = address
+				module.code.store(word(selectedMachine, viewMark), target)
+				let place = module.code.offset(target, viewOffset)
+				copyView(program, module, module.types.unfold(selection.item), view, place)
+			}
+		}
+	})
+}
+
+function selectionOwner = (
+	program: Program
+	module: Module
+	body: Body
+	owner: Place
+	selection: Selection
+): Word mutates module, body => {
+	let { valueType, address } = designate(program, module, body, owner)
+	if not module.types.same(valueType, selection.owner) {
+		module.refuse("a selection in {typeText(module.types, valueType)}")
+	}
+	address
+}
+
+-- The place of a selection, which still holds when the bytes of its owner stand elsewhere: the
+-- callee can receive a copy of them, whose blocks stay those of the caller.
+function relative = (
+	module: Module
+	place: Word
+	owner: Word
+	bytes: Integer
+): Word mutates module => {
+	let position = module.code.result(selectedMachine, "ptrtoint {place.text()} to i64")
+	let start = module.code.result(selectedMachine, "ptrtoint {owner.text()} to i64")
+	let offset = module.code.result(selectedMachine, "sub {position.text()}, {start.name}")
+	let isInside = module.code.result(Machine.i1, "icmp ult {offset.text()}, {bytes}")
+	let complement = module.code.result(selectedMachine, "xor {offset.text()}, -1")
+	module.code.result(
+		selectedMachine
+		"select {isInside.text()}, {complement.text()}, {position.text()}"
+	)
+}
+
+-- The address of a selected place, from that of its owner.
+function absolute = (
+	module: Module
+	selected: Word
+	owner: Word
+	stored: TypeId
+): Word mutates module => {
+	let missing = nowhere(module, stored)
+	let offset = module.code.result(selectedMachine, "xor {selected.text()}, -1")
+	let inside = module.code.result(
+		Machine.pointer
+		"getelementptr i8, {owner.text()}, {offset.text()}"
+	)
+	let outside = module.code.result(Machine.pointer, "inttoptr {selected.text()} to ptr")
+	let isInside = module.code.result(Machine.i1, "icmp slt {selected.text()}, 0")
+	let place = module.code.result(
+		Machine.pointer
+		"select {isInside.text()}, {inside.text()}, {outside.text()}"
+	)
+	let isNothing = module.code.result(Machine.i1, "icmp eq {selected.text()}, 0")
+	module.code.result(
+		Machine.pointer
+		"select {isNothing.text()}, {missing.text()}, {place.text()}"
+	)
+}

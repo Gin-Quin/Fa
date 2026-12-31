@@ -92,7 +92,7 @@ export namespace = {
 	-- A number that takes 64 bits, such as a size or a position.
 	function size = (value: Integer): Word => Word { machine = Machine.i64, name = "{value}" }
 
-	function nullPointer = (): Word => pointer("null")
+	let nullPointer = pointer("null")
 
 	-- LLVM reads the bits of a `double`, also for a `float` that holds the same value.
 	function floatWord = (machine: Machine, value: Float): Word => Word {

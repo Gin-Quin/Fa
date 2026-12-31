@@ -27,7 +27,7 @@ mutable buffer = Array<Integer>.from([], capacity = 1000)
 ```
 
 :::note
-Every target supports [moves and explicit copies](/advanced/memory-management), references to items and slices, and mutation effects. For objects that keep their place, use a [pool](/collections/pools). Columnars are planned for level 7.
+Every target supports [moves and explicit copies](/advanced/memory-management), references to items and slices, and mutation effects. For objects that keep their place, use a [pool](/collections/pools) or a [columnar](/collections/columnars).
 :::
 
 Arrays own their storage. The native design allows immutable values in read-only data or bounded stack storage. See [memory management](/advanced/memory-management).
@@ -36,7 +36,7 @@ For a small list with a fixed maximum length, use an [InlineArray](/collections/
 
 ## Creating collections
 
-A list literal `[...]` can construct any collection, including `Array`, `Set`, `Map` and `Pool`, and `Columnar` at level 7. Use braces `{ ... }` for objects. A declaration, parameter, result type or field can give the literal its collection type.
+A list literal `[...]` can construct any collection, including `Array`, `Set`, `Map`, `Pool` and `Columnar`. Use braces `{ ... }` for objects. A declaration, parameter, result type or field can give the literal its collection type.
 
 ```fa
 let numbers: Set<Integer> = [1, 2, 3]
@@ -341,7 +341,7 @@ The callback can omit trailing parameters. `reduce` receives the accumulator bef
 | `Set`, `GrowingSet` | `(item)` | `Array` | `Set` |
 | `Map`, `GrowingMap` | `(key, value)` | `Map` with the same keys | `Map` |
 
-Mapping a set can produce duplicate values. Write `Set.from(set.map(transform))` to keep one of each. A map transforms its values while preserving the keys. Ordered columnars will also supply an index. Other planned unordered collections supply the item alone.
+Mapping a set can produce duplicate values. Write `Set.from(set.map(transform))` to keep one of each. A map transforms its values while preserving the keys. Pools and columnars supply the item alone, and an ordered columnar will also supply an index.
 
 A thrown error stops the traversal. As with other [throwing calls](/values/errors), propagate it with `try` or handle it with `catch`.
 

@@ -108,6 +108,7 @@ The word `live`, as in `live items: Array<Int53>`, is `followed` for a place tha
 | Growing array | `GrowingArray<Int53>` | An array that only gains items, at its end. No item ever moves |
 | Inline array | `InlineArray<Int53, 4>` | An array of at most this many items. A new last item moves no other one |
 | Pool | `Pool<Int53>` | An array that frees the slot of an item it loses. No other item moves |
+| Columnar | `Columnar<{ x: Int53 }>` | A pool of records, whose fields native code [stores apart](native-code.md#columnars) |
 | Set | `Set<String>` | Unique items in insertion order |
 | Map | `Map<String, Int53>` | Key and value pairs in insertion order, one pair per key |
 | Function | `Function<(Int53, String): Boolean throws Check.Failed>` | A callable with these remaining parameters, result and optional error type |
@@ -145,9 +146,9 @@ An object accepts another when each expected field finds a field of the same nam
 
 An **array** accepts another array when its item type accepts the source item type by the field rule. The item type can be any type with values, including a union. A tuple and an array share a kind but neither accepts the other.
 
-The **storage** of an array (`Array`, `GrowingArray`, `InlineArray` or `Pool`) decides which changes leave its items in their places, and so which references survive them. It gives no kind of its own. A [store](../packages/ir/tests/programs/array-storages.ir) copies or moves the items into the storage of its destination. A borrowed argument stays where it stands, so it keeps its storage at every depth.
+The **storage** of an array (`Array`, `GrowingArray`, `InlineArray`, `Pool` or `Columnar`) decides which changes leave its items in their places, and so which references survive them. It gives no kind of its own. A [store](../packages/ir/tests/programs/array-storages.ir) copies or moves the items into the storage of its destination. A borrowed argument stays where it stands, so it keeps its storage at every depth.
 
-A [pool](pools.md) has **slots**: its indices are those of its slots, and a slot can be free. A place never designates a free slot. Its items have no order, so an array goes into a pool and never the reverse, a pool never equals an array, and no key of a table contains one. An array goes in with its first item in the first slot. A copy of a pool keeps the free slots.
+A [pool](pools.md) has **slots**: its indices are those of its slots, and a slot can be free. A place never designates a free slot. Its items have no order, so an array goes into a pool and never the reverse, a pool never equals an array, and no key of a table contains one. An array goes in with its first item in the first slot. A copy of a pool keeps the free slots. Every rule of a pool holds for a columnar. The two storages never match, so a conversion adds the items one by one.
 
 A **table** is a set or a map. Its item type is the element type for a set and the tuple `(K, V)` for a map. Its key is the whole element or the first tuple item, respectively. Table stores require identical table types. Every key must support equality.
 
@@ -657,7 +658,7 @@ enumeration = "Enum" "{" [ identifier { "," identifier } | pinned { "," pinned }
 pinned     = identifier "=" integer
 flags      = "Fields" "{" [ flag_path { "," flag_path } ] "}"
 flag_path  = identifier { "." identifier }
-array_type = ( "Array" | "GrowingArray" | "Pool" ) "<" type ">" | "InlineArray" "<" type "," integer ">"
+array_type = ( "Array" | "GrowingArray" | "Pool" | "Columnar" ) "<" type ">" | "InlineArray" "<" type "," integer ">"
 table_type = "Set" "<" type ">" | "Map" "<" type "," type ">"
 function_type = "Function" "<" [ "async" ] "(" [ input_type { "," input_type } ] ")" ":" type [ "throws" type ] ">"
 task_type  = "Task" "<" type [ "throws" type ] ">"
@@ -929,7 +930,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ValidTag` | uses a root member such as `.IndexError` or a qualified tag, with an optional generated declaration number on a qualified tag. Any data type must have values. |
 | `ValidLayout` | gives each entry of the [layout table](#recursive-types) a value of finite size, and names only entries of the table. |
 | `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct identifiers with an optional `#` prefix, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). No field holds a source, nor does an item (`ValidArray`) or the data of a member (`ValidTag`). The same rules apply inside each field type. |
-| `ValidArray` | gives an array or table an item type with values. A map entry must be a two-item tuple. Set items and map keys must support equality. |
+| `ValidArray` | gives an array or table an item type with values, and a columnar a record. A map entry must be a two-item tuple. Set items and map keys must support equality. |
 | `ValidFunction` | gives each function type valid parameter and error types with values and a valid result type. An entry can expose a module value once at its outer level, before any reachable read. |
 | `ValidPath` | Each step selects a field, tuple item, collection alternative or item, byte or member data. A write through a table preserves its keys. A shared field has the same type in all listed record payloads. An index is a local or a constant. The validator trusts the bound proof. An assignment never ends at member data. |
 | `ReadOnlyParameterFields` | never assigns below a borrowing parameter or changes its collection, including through a local alias. A `mut` or `own` parameter can be changed. |

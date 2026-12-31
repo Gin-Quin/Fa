@@ -6,6 +6,26 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-31
 
+### Columnars
+
+Rust formatting and Clippy passed · 1,112 tests passed
+
+This is the last [step of level 7](tasks/Implement%20language%20level%207.md) after the threads, whose workers remain. [`Columnar` and `GrowingColumnar`](../documentation/collections/columnars.md) have the rules of a pool, and native code keeps the values of each field side by side. [The design](native-code.md#columnars) explains it.
+
+- A reference to an object is still one address: the page is aligned on its number of slots, so the address gives the page and the slot.
+- A function that receives an object of a columnar is written again for it. Nothing is copied, except for a call through a function value.
+- The interpreter and JavaScript run a pool, and learned nothing.
+- Over 1,048,576 objects of 64 bytes, a loop that reads one field takes 0.55 ms instead of 3.2 ms in a pool. A loop that changes one takes 1.05 ms instead of 4.6 ms.
+- [`OrderedColumnar`](tasks/Keep%20ordered%20objects%20by%20column.md) and [a loop for each page](tasks/Read%20a%20columnar%20page%20by%20page.md) come later.
+
+A review with 120 programs, then 3,400 random programs on the three engines, found three defects, all corrected:
+
+- A function value that starts a task and returns it left this task with a copy of the object.
+- On native, a local function that used an [optional reference](../conformance/level-3/references/captured-optional-changes.fa) from the code around it received a copy. Its changes could be lost, and `delete` could remove another element. Arrays and pools had this defect since level 3.
+- The [end of a pool](../conformance/level-7/pools/destroy-free-slots.foreign.fa) whose elements have a destructor didn't skip the free slots. The program stopped on native, and forgot elements in JavaScript.
+
+[Two older defects](tasks/Return%20a%20reference%20from%20a%20lambda.md) of references in function types remain. A native test about the order of tasks [can fail on a busy machine](tasks/Keep%20the%20order%20of%20native%20tasks%20on%20a%20busy%20machine.md).
+
 ### Waiting for an older worker
 
 Rust formatting and Clippy passed · 1,116 tests passed

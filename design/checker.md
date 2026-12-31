@@ -164,10 +164,11 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `CL006` | A map literal repeats a known key, even across a spread. | Level 2 |
 | `CL010` | A set item or map key would change type on assignment. Rebuild the collection to change the keys. | Level 2 |
 | `CL020` | A set item or map key lacks equality, possibly through a nested field. | Level 2 |
+| `CL021` | A columnar of values that are not objects. They have no fields to store apart. | Level 7 |
 | `CL024` | `sum()` on an array with nonnumeric items. | Legacy |
 | `CL025` | `sort()` or `sortInPlace()` on items with no natural order. | Legacy |
 | `CL026` | More than one collection type can receive a list literal. Specify its kind. | Level 2 |
-| `CL040` | A method can move or remove an existing item of a growing array or a growing pool. | Legacy |
+| `CL040` | A method can move or remove an existing item of a growing array, a growing pool or a growing columnar. | Legacy |
 | `CL060` | The facts exclude an index or a required slice endpoint. | Legacy |
 | `CL061` | A fixed capacity must be a closed integer expression within `UInt32`. | Level 1 |
 | `CL062` | A literal exceeds its fixed capacity or a push certainly has no room. | Level 1 |
@@ -2175,6 +2176,8 @@ A pool is an [array with another storage](pools.md), so most of its rules are th
 - **The moments of the elements.** The references to a pool [carry the moment](../packages/checker/src/references/ages.rs) when their element was added. It stands where the index of an array item stands, so the comparison of two places is the same.
 - **The removal of an element**, [a change of its own](../packages/checker/src/access/calls.rs): it ends the references to this element and to what it holds, and no other.
 - **What a pool lacks**: an index, an order, a slice and a place in a key.
+
+A columnar is a pool in every rule, with [items that must be objects](../packages/checker/src/arrays.rs) (`CL021`). It is a type of its own: a pool goes into a columnar with `Columnar.from`.
 
 ### Relations
 

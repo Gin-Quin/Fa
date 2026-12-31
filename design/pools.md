@@ -59,3 +59,7 @@ Only a whole element can leave. A parameter `Tree in trees` can be a part of an 
 ## Equality
 
 Two pools are equal when each element of one has its own equal element in the other. Equality is an equivalence, so the first match is always a good one. This takes a quadratic time at worst, and a linear time for a pool and its copy. Each candidate needs its answer at once, so a tree of pools compares with the stack, and stops the program when it is tens of thousands of levels deep. A pool can't be in the key of a table: it has no order to hash.
+
+## Columnars
+
+A [columnar](../documentation/collections/columnars.md) has every rule above. It is one more storage in the IR, which only [native code](native-code.md#columnars) reads: the interpreter and JavaScript run a pool. Two columnars compare on native as two pools that borrow the parts of their items.

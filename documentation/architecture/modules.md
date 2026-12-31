@@ -453,7 +453,7 @@ export namespace = {
 
 Every file sees the **prelude**, the names the compiler provides. It comes last in [name lookup](#name-lookup).
 
-This table describes the full language. Columnars arrive at level 7. Every `std` API below is available, except `std.concurrency`.
+This table describes the full language. Every `std` API below is available, except `std.concurrency`.
 
 | Kind | Names |
 | --- | --- |

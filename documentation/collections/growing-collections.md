@@ -3,7 +3,7 @@
 A growing collection accepts new items and keeps every existing item until the whole collection is replaced or destroyed. Updates can change a stored value.
 
 :::note
-`GrowingArray`, `GrowingMap`, `GrowingSet` and `GrowingPool` work today, with their references and ownership effects. Columnars are planned for level 7.
+`GrowingArray`, `GrowingMap`, `GrowingSet`, `GrowingPool` and `GrowingColumnar` work today, with their references and ownership effects.
 :::
 
 A growing collection guarantees that **any reference to an item stays valid for the lifetime of the collection**. Replacing the item invalidates references into memory the old item owned, such as a slice of a string. See [mutations](/advanced/owned-references#mutations).
@@ -114,7 +114,7 @@ The following storage choices describe the native design.
 | --- | --- | --- |
 | `GrowingArray` | Segments of 8, 8, 16, 32… items, for example | `push` adds a new segment when the last one fills. |
 | `GrowingPool` | Pages filled in sequence | `add` appends after the last item. |
-| `GrowingColumnar` | Columns split into pages | Each column grows like a `GrowingPool`. |
+| `GrowingColumnar` | Pages with one run per field | `add` appends after the last element. |
 | `GrowingMap` | Dense pages of entries and a separate index | Rebuilding the index leaves entries in place. |
 | `GrowingSet` | Dense pages of values and a separate index | Slot numbers in the index keep references valid. |
 

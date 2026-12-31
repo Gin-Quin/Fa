@@ -74,7 +74,7 @@ for { name as user, age }, index in people {
 }
 ```
 
-An array pattern in the loop header gives `E-LOOP-2`. Check the item's length and destructure it inside the body. For planned [columnars](/collections/columnars), selecting fields in the header lets a loop read only the required columns.
+An array pattern in the loop header gives `E-LOOP-2`. Check the item's length and destructure it inside the body. A loop over a [columnar](/collections/columnars) reads only the columns of the fields that it uses.
 
 ### Loop variables are references
 

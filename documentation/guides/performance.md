@@ -1,7 +1,7 @@
 # Performance
 
 :::note
-The [current compiler](/getting-started/installation) builds optimized native executables. Profiling and columnars are planned.
+The [current compiler](/getting-started/installation) builds optimized native executables. Profiling is planned.
 :::
 
 Fa is designed so that the straightforward version of your code is already fast. This guide covers the cases where it is not, and what to do about them.
@@ -27,7 +27,7 @@ Fa's memory model means performance work is mostly about **where your data lives
 | Reallocation | growing a collection past its capacity | reserve capacity up front |
 | Cache misses | reading one field across many objects | use a [`Columnar`](/collections/columnars) |
 | Rehashing | inserting into a `Set` or `Map` in a loop | reserve, or use a [`Pool`](/collections/pools) |
-| Gather | reading whole objects out of a columnar | use an `Array` if you read whole objects |
+| Gather | copying or printing the objects of a columnar | use an `Array` if you need whole objects |
 
 ## Avoid copies you did not mean
 
@@ -68,7 +68,7 @@ Every collection and every string has the option, a read-only `capacity` propert
 | One field across many objects | `Columnar` |
 | Only ever added to | `Growing*` |
 
-The columnar case is the one with the largest effect. A loop reading a single field across a million objects reads one contiguous run of memory instead of striding through whole objects:
+The columnar case is the one with the largest effect. A loop reading a single field across a million objects reads one run of memory per page instead of striding through whole objects:
 
 ```fa
 mutable total = 0

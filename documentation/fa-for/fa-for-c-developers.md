@@ -135,7 +135,7 @@ mutable people: Columnar<Person> = []
 mutable total = 0
 
 for { age } in people {
-	total += age -- reads one contiguous run of memory
+	total += age -- reads the ages, and nothing else
 }
 ```
 

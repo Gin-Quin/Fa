@@ -89,7 +89,7 @@ An engine depends on `fa-ir`, on helpers that know nothing of the language, and 
 | 7 | [Channels, locks and atomics](threads.md) between tasks | [Runs on every engine](tasks/Run%20code%20on%20several%20threads.md) |
 | 7 | [Parallel loops](threads.md#the-rounds-of-a-loop) | [Runs on native](tasks/Run%20code%20on%20several%20threads.md) |
 | 7 | [Workers](threads.md#workers) | [Runs on every engine](tasks/Run%20code%20on%20several%20threads.md) |
-| 7 | Columnars | [To do](tasks/Store%20objects%20by%20column.md) |
+| 7 | [Columnars](native-code.md#columnars) | [Runs on every engine](tasks/Store%20objects%20by%20column.md) |
 | After 4 | [Clean builds on every core](incremental-compilation.md#a-clean-build-in-parts) | Complete |
 | After 7 | Peak memory, throughput and generated code optimizations | Planned |
 

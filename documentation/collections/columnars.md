@@ -1,65 +1,65 @@
 # Columnars
 
 :::note
-Columnars, ordered columnars and growing columnars are planned for level 7. This page describes their intended semantics and costs. For an indexed collection available today, use an [array](/collections/arrays).
+`Columnar` and `GrowingColumnar` work today. [`OrderedColumnar`](#ordered-columnars) is planned.
 :::
 
 Like every collection, this type moves at a proven last use. Keeping both owners requires `copy value`. Storing its elements follows their own ownership category, and borrowing an element never copies it. See [structures](/advanced/memory-management#structures).
 
-A `Columnar` stores objects **by column**, keeping one contiguous run per field.
+A `Columnar` stores objects **by column**: on the native target, the values of each field stand side by side in memory.
 
 In other languages this is called a **struct of arrays**, or a `MultiArrayList` in Zig, and it is a standard **data-oriented design** technique.
 
-Internally, a columnar keeps one column per field of the object type, split into pages like a [`Pool`](/collections/pools) (see [how it works](#how-it-works)).
+A columnar has the interface and the rules of a [`Pool`](/collections/pools): its elements have no order, never move, and can be referred to while others come and leave. Only the memory layout differs, so you can replace one name by the other and measure.
 
 Storage can be planned with `from(source, capacity = n)`, the read-only `capacity` property and `reserve(additional)`. See [capacity and reservation](/collections/arrays#capacity-and-reservation) for the shared rules and effects.
 
 ## When to use one
 
-A columnar pays off when you repeatedly read a *few* fields across *many* objects. Those fields are contiguous in memory, so a traversal can skip the others. This pattern occurs in in-memory databases, game entity systems and analysis of large datasets.
+A columnar pays off when you repeatedly read a *few* fields across *many* objects. The loop then skips the memory of the others. This pattern occurs in in-memory databases, game entity systems and analysis of large datasets.
 
-```fa planned
-mutable columnar: Columnar<Human> = []
+```fa
+type Human = { name: String, age: Integer }
 
-columnar.add({ name = "John", age = 20 })
-columnar.add({ name = "Jane", age = 21 })
-columnar.add({ name = "John", age = 22 })
+mutable humans: Columnar<Human> = []
 
--- iterating whole objects works, but is slower than an array,
--- because each object has to be gathered from its columns
-for human in columnar {
-	console.log(human.name)
-}
+humans.add({ name = "John", age = 20 })
+humans.add({ name = "Jane", age = 21 })
+humans.add({ name = "Lea", age = 22 })
 
--- extracting only the fields you need is where a columnar wins
-for { name, age } in columnar {
-	console.log("{name} is {age}")
+mutable total = 0
+for { age } in humans {
+	total += age
 }
 ```
 
-Extracting a single field reads one contiguous run of memory.
+This loop reads the ages and never touches the names. Selecting the fields in the header is not required. A loop over whole elements reads only the fields that its body uses:
 
-```fa planned
-mutable total = 0
-
-for { age } in columnar {
-	total += age
+```fa
+for human in humans {
+	human.age += 1
 }
+```
+
+The elements of a columnar are objects of one type. Numbers, texts, tuples, optional values and unions have no fields to store apart (`CL021`):
+
+```fa
+let ages: Columnar<Integer> = [] -- error: CL021
 ```
 
 ## References
 
 Like a [`Pool`](/collections/pools), a `Columnar` gives stable references to its elements. Bind the reference returned by `add` with `use`. A `let` binding copies the element.
 
-```fa planned
-use john = columnar.add({ name = "John", age = 30 })
+```fa
+use john = humans.add({ name = "John", age = 30 })
 
-columnar.add({ name = "Jane", age = 28 }) -- does not move `john`
+humans.add({ name = "Jane", age = 28 }) -- does not move `john`
 
 john.age += 1
 ```
 
-A reference into a columnar points at fields spread across several columns. This is invisible in your code, but means copying an element out of a columnar costs a gather.
+A reference designates fields spread across several columns. This is invisible in your code: you can read them, change them, and give the element to any function that takes a `Human`.
 
 `delete` takes a reference, and declares `invalidates element`. As in a [pool](/collections/pools#removing), it invalidates the references that may designate the deleted element, and only them. `deleteWhere` and `clear` declare `mutates self`. Every local reference into the columnar must be declared again before it is used.
 
@@ -70,12 +70,13 @@ A reference into a columnar points at fields spread across several columns. This
 | `deleteWhere`, `clear` | `mutates self` |
 | `reserve(additional)` | `mutates self.capacity` |
 
-```fa planned
-use jane = columnar.add({ name = "Jane", age = 28 })
+```fa
+use lea = humans.add({ name = "Lea", age = 28 })
+use tom = humans.add({ name = "Tom", age = 35 })
 
-columnar.delete(john)
-console.log(john.name) -- error, deletion invalidated john
-console.log(jane.name) -- jane is another element
+humans.delete(lea)
+console.log(tom.name) -- tom is another element
+console.log(lea.name) -- error: REF001, deletion invalidated lea
 ```
 
 Because its elements never move, a `Columnar` is one of the collections that can hold the objects linked by [relations](/advanced/relations).
@@ -110,26 +111,30 @@ Because its columns are arrays, an `OrderedColumnar` behaves like an `Array` for
 
 ## How it works
 
-A columnar is a [pool](/collections/pools#how-it-works) whose pages are split by field. A page holds a fixed number of slots, and one contiguous run per field. For example, the `age` values can be followed by the `name` values. An element has the same slot number in every column, and a reference to an element is that slot number.
+A columnar is a [pool](/collections/pools#how-it-works) whose pages are split by field. A page has a fixed number of slots, and one run of memory per field: every `name`, then every `age`. An element has the same slot in every column.
 
-- `add` takes a free slot, from the first page that has one, or appends after the last slot. It writes each field into its column.
-- `delete` marks the slot as free in the page's **occupancy bitmap**, shared by all the columns. Nothing moves.
-- `for { age } in columnar` reads only the `age` runs, page after page, and skips the free slots with the bitmap. This layout enables vectorization.
-- `for human in columnar` reads every column at the same slot to rebuild each element. This *gather* is the operation that makes reading whole objects slower than with an array.
+- `add` takes the slot that was freed last, and otherwise appends after the last one. It writes each field into its column.
+- `delete` marks the slot as free, once for all the columns. Nothing moves.
+- `for { age } in humans` reads only the `age` runs, page after page, and skips the free slots.
+- Copying, printing or comparing an element reads each of its columns. So does a function that receives the element through a function value.
 
-An `OrderedColumnar` keeps one [`Array`](/collections/arrays#how-it-works) per field. The columns are dense and in insertion order. Adding may reallocate them and deleting shifts them.
+A page reserves about 64 KB of addresses. A columnar of one object already uses 4 KB of memory for each field, so a program that needs thousands of small collections should keep them in pools or in arrays.
 
-A [`GrowingColumnar`](/collections/growing-collections) has no free slots and no bitmap. Its columns are always dense.
+Only the native target has columns. In JavaScript, a columnar is a pool of objects: the same program gives the same result, at the speed of a pool.
+
+A [`GrowingColumnar`](/collections/growing-collections) has the same pages and never has a free slot.
 
 ## Choosing between an array and a columnar
 
 | | `Array<Human>` | `Columnar<Human>` |
 | --- | --- | --- |
-| Read whole objects | fast | slower |
 | Read one field over many objects | slower | fast |
+| Read every field of the objects | fast | fast in a loop, slower to copy or print the objects |
 | Append | fast | fast |
 | Remove | shifts the array | constant time |
 | References survive growth | no | yes |
+| Order and indices | yes | no |
+| Memory of a small collection | its elements | at least 4 KB for each field |
 
 Start with an array. Move to a columnar when you have measured a loop that touches a small part of a large number of objects.
 
@@ -140,9 +145,10 @@ Start with an array. Move to a columnar when you have measured a loop that touch
 :::implementation
 ## Implementation details
 
-### Level 7 design
+The checker, the interpreter and JavaScript treat a columnar as a [pool](../../design/pools.md). Only [native code](../../design/native-code.md#columnars) gives it columns, and keeps whole objects in two cases:
 
-[Columnars](../../design/compiler-architecture.md#language-levels) need a common slot number across all fields. A page can share occupancy, live count and free slots across its columns. A loop reading one field should visit only that column and skip unoccupied slots. Reading a complete element gathers the fields from the same live slot. References must continue to identify that slot across growth.
+- **A type of object that a function value can use after its call.** This is the case of a function type that takes a `Human` and is `async`, gives a `Task`, or whose parameter a `watch` block reads later. Every `Columnar<Human>` of the program then has the layout of a pool.
+- **A type that contains itself**, such as `type Tree = { children: Array<Tree> }`.
 
-An ordered columnar keeps all columns at the same length and shifts them together on deletion. Growing columnars append to a dense prefix. Every engine must preserve the distinct iteration, deletion and reference rules of these collection kinds.
+With 1,048,576 objects of 64 bytes, a loop that adds one integer field took 0.55 ms in a columnar and about 3.2 ms in an array or a pool, on 31 December 2026.
 :::

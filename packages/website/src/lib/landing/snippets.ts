@@ -185,7 +185,7 @@ console.log(blocked, awaited, await task) -- 6 6 8`,
 -- stored by column: [x x x …] [y y y …] [speed speed …] [sprite …] [name …]
 mutable particles: Columnar<Particle> = []
 
-for index in 0..100_000 {
+for _ in 0..100_000 {
 	particles.add({
 		x = 0.0
 		y = 0.0
@@ -204,7 +204,7 @@ for { y, speed } in particles {
 			kind: "success" as const,
 			message: "the loop reads 2 of the 5 columns of `particles`",
 			location: "columnar.fa",
-			help: "contiguous columns fill the CPU cache with useful data only, and the loop is vectorized",
+			help: "contiguous columns fill the CPU cache with useful data only",
 		},
 	},
 ];

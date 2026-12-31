@@ -246,6 +246,16 @@ Fable for the owner, 2026-11-15.
 
 Keep a segmented [GrowingArray](../documentation/collections/growing-collections.md) on native targets. An arbitrary number of arrays can live inside other values or tasks. Reserving a large address range per array would impose a limit at creation, exhaust mappings for small arrays and require a second design on wasm32. Shared stacks would assume nested lifetimes that tasks do not have. Segments let the array grow while existing elements stay in place.
 
+### A columnar is a pool of objects
+
+Lead, 2026-12-31.
+
+[`Columnar`](../documentation/collections/columnars.md) has the interface and the rules of `Pool`, and promises nothing but its layout. A program can then replace one by the other to measure, and only the native target has to store columns. JavaScript could keep each number in a typed array, at the cost of building an object each time a program needs a whole element.
+
+Only objects can go into a columnar (`CL021`). Numbers, texts, tuples, optional values and unions have no fields that every element shares. A columnar of them would be a pool under a name that promises more.
+
+`OrderedColumnar` waits until a program needs it. It moves its elements, so it shares nothing with a pool.
+
 ### A relation needs a reverse side only when its target can disappear
 
 Lead, 2026-11-16 and 2026-12-30.

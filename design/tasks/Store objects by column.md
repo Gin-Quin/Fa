@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P3
 milestone: alpha
 area: Compiler
@@ -23,6 +23,9 @@ The difficulty is a reference to an element, which is an address on native. The 
 | What the engines learn | to print and compare the rows | nothing in the interpreter and in JavaScript, everything on native |
 | JavaScript | faster too, because its columns are arrays of numbers | the speed of a pool |
 
-The second one is smaller and leaves the checker alone. Start with it, and measure a loop that reads one field of a million objects before the rest.
+The second one is smaller and leaves the checker alone. It was **done on 31 December 2026**: [the design](../native-code.md#columnars) has the layout and the measures. A loop that reads one field of a million objects is five times faster than over a pool.
 
-`OrderedColumnar` can come later: it moves its elements, so it shares nothing with a pool.
+- A function that receives an element is written again for it, instead of a mark on its parameter or a copy at each call.
+- Whole objects stay together in two cases, where an element needs one address: [the documentation](../../documentation/collections/columnars.md#implementation-details) names them.
+
+[`OrderedColumnar`](Keep%20ordered%20objects%20by%20column.md) and [a loop for each page](Read%20a%20columnar%20page%20by%20page.md) come later.

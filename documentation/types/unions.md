@@ -65,7 +65,7 @@ The following groups share a runtime kind.
 
 - Numbers include `Integer`, smaller sized integers and their ranges, `Float`, `Float32`, `Float64`, `Percentage`, enumerations and `Fields` with at most 32 flags.
 - Big integers include `BigInt`, explicit `Int64`, `UInt64`, `Int128` and `UInt128`, and `Fields` with more than 32 flags.
-- Arrays include `Array`, `GrowingArray`, `InlineArray`, `Pool`, `GrowingPool` and tuples. The planned `OrderedColumnar` also shares this kind.
+- Arrays include `Array`, `GrowingArray`, `InlineArray`, `Pool`, `Columnar`, their growing versions and tuples. The planned `OrderedColumnar` also shares this kind.
 - Maps share a kind with growing maps. Sets share a separate kind with growing sets.
 
 Strings, Booleans, `none`, functions, bytes and objects each have their own kind.

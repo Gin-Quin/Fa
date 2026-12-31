@@ -53,6 +53,7 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | Array, `Bytes` | `{ items, length, capacity }`, with the items side by side |
 | Growing array | `{ segments, length, start }`, with the items in [segments](#growing-arrays) |
 | Pool | `{ segments, length, start, holes }`: a [growing array](#growing-arrays) whose length counts the slots, and the address of its [free slots](#pools) |
+| Columnar | `{ pages, length, holes }`: the addresses of its [pages](#columnars), then the slots of a pool |
 | Set, map | An [array of entry addresses](#sets-and-maps) in insertion order and its index of hashes |
 | Function | `{ code, environment }` |
 | Task | A pointer to its [state](#tasks), in the runtime |
@@ -125,6 +126,37 @@ Only a `push` changes the length. The runtime adds the segments and releases the
 
 The [slots of a pool](pools.md) stand in the segments of a growing array, so an element never moves. `holes` is null until an element leaves. It then holds the list of the free slots, a bit for each slot that tells whether it is free, and the number of elements that left each slot. The runtime keeps them, and gives the slot of an address by looking for the segment that contains it.
 
+### Columnars
+
+A [columnar](../documentation/collections/columnars.md) is a pool whose slots stand in **pages**. A page has `P` slots, a power of two between 64 and 4,096 that makes it take 64 KB at most, unless an item takes more than a kilobyte. It holds a column for each field, then its number among the pages.
+
+| Offset in a page | Content |
+| --- | --- |
+| `P` × the sizes of the fields before this one | The values of a field, side by side |
+| `P` × the size of all the fields | The number of the page |
+
+The address of a page is a multiple of `P`. So the address of the page plus a slot tells both, in one word that no other item has. This word is a **row**, the address of an item of a columnar. [`columnars.rs`](../packages/codegen-native/src/columnars.rs) finds the address of a field from it, and the slot of the item from the number of the page. Everything below a field has an ordinary address.
+
+The generator knows at each place whether an address is a row, because the text of each address carries its kind, `Machine::Row` for this one. An operation meets a row in one of three ways:
+
+- **It reads or writes a field.** This is the case of almost every place, and what makes a loop fast: LLVM removes the arithmetic between a row and its page.
+- **It needs the whole value**, to copy, print, compare or release it. Two type functions, `gather` and `scatter`, move the bytes of all the fields between a row and an ordinary place. Nothing else knows how a page is made.
+- **It gives the item to a function.** Another [version](#4-functions) of the function receives a row. A function value and a function of C have no other version: they receive an ordinary copy, and the caller writes it back if they can change it.
+
+A copy written back is not enough for a function value that observes its argument, keeps it while it waits, or gives a task that can keep it. All of them need the place itself. When the program holds a function type with such a parameter, the columnars of this record keep whole objects, as a pool does. The generator reads the types of all the locals once to know it, so every unit agrees. The items of a recursive type also stay whole, because they stand in blocks of their own.
+
+A loop over 1,048,576 objects of 64 bytes took these times on 31 December 2026, in milliseconds:
+
+| Loop | Array | Pool | Columnar |
+| --- | --- | --- | --- |
+| Adds an integer field | 2.5 to 3.8 | 3.2 | 0.55 |
+| Counts a Boolean field | 2.5 to 3.3 | 3.2 | 0.5 |
+| Multiplies two fields | 2.7 to 3.0 | 3.2 | 0.9 |
+| Adds a field to another one | 4.5 | 4.6 | 1.05 |
+| Reads the eight fields | 3.1 to 3.7 | 3.5 | 2.5 |
+
+The loop still asks for the page and tests the slot of each item, so LLVM computes one item at a time. [A loop for each page](tasks/Read%20a%20columnar%20page%20by%20page.md) would remove both.
+
 ### Sets and maps
 
 Each entry has a block of its own, which never moves: a [reference to a value](../documentation/collections/maps.md) survives the insertion and the removal of other keys. The table keeps the addresses of its entries in insertion order, as an array does, so a position finds an entry directly and a removal shifts addresses only. The hash and the equality of a key are type functions.
@@ -138,6 +170,8 @@ A store between two unions finds the alternative by its tag, converts the payloa
 ## 4. Functions
 
 A borrowed scalar is passed by value. A borrowed aggregate, and every `mut` parameter, is passed by address. An owned aggregate is passed by address too, and the callee takes its contents.
+
+A place of another type is lent as a temporary value, which goes back to its place after the call. Two places need no copy, because the unit writes a **version** of the function for them: a [row](#columnars), and a place that can't hold `none` for a `mut` parameter that can. Such a parameter becomes a [reference](#references) to the place, null for nothing. A local function needs it, since it can reach the [same item](../conformance/level-7/pools/captured-optionals.fa) through its collection. A function value and a function without a body have one version, so they receive the temporary value.
 
 | Function | LLVM signature |
 | --- | --- |
@@ -373,4 +407,5 @@ Decided by the lead on 2026-12-25, when the owner opened level 4 and confirmed L
 - **Coroutines of LLVM, not a state machine of the generator.** Decided on 2026-12-27, as the next two. LLVM knows which locals live across a wait and keeps the others in registers. Its frame is private: the runtime only relies on the addresses of the two functions and of the caller at its start, as the libraries of C++ do. The cost is one allocation for each call of an async function.
 - **One more run of `opt` for a unit with coroutines.** A development build runs only the three passes that split them. A unit without coroutines keeps its single step.
 - **A sentinel, not a second result.** A call that waits answers through the status that a failure uses, so a function value has one convention for every callee.
+- **A row in one word, not a pointer and a slot.** Decided on 2026-12-31. A reference to an item of a columnar keeps the size and the convention of every other address, so references, closures, tasks and relations needed no change. The page gives its own alignment to `posix_memalign`. A small columnar pays for it: 40,000 of them with one object of 24 bytes take 560 MB, against 42 MB for pools. Pages of 16 KB save a tenth of it only, because the system gives memory by 4 KB. A copy of the item at each call was the alternative: it loses the changes that an observer or another reference makes meanwhile, and costs a copy for each call in a loop.
 - **Reference counts only for what never changes**: text, big integers and the environments of closures. Everything else can change in place, so a copy of it is a real copy.

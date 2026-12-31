@@ -230,7 +230,9 @@ export namespace = {
 				}
 			Data.BigInteger => valueType is ValueType.BigInt
 			Data.Float as { bits } =>
-				if valueType is ValueType.FloatLiteral { valueType.value == floatOf(bits) } else {
+				if valueType is ValueType.FloatLiteral {
+					floatOf(valueType.bits) == floatOf(bits)
+				} else {
 					valueType is ValueType.Float | ValueType.Float32 | ValueType.Percentage
 				}
 			Data.Text as { text } =>
@@ -308,7 +310,7 @@ export namespace = {
 		let data = when valueType is {
 			ValueType.None => Data.None
 			ValueType.Integer as { minimum } => Data.Integer { value = minimum }
-			ValueType.FloatLiteral as { value } => Data.Float { bits = floatBits(value) }
+			ValueType.FloatLiteral as { bits } => Data.Float { bits }
 			ValueType.BooleanLiteral as { value } => Data.Boolean { value }
 			ValueType.Literal as { id } => Data.Text { text = checker.state.types.literal(id) }
 			else => return none

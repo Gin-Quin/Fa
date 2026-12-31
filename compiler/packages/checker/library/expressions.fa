@@ -88,7 +88,7 @@ use tuples = root.tuples
 use typeLogic = root.typeFunctions.logic
 use { Effects, Value, Wants } = root.values
 use whenExpressions = root.whenExpressions
-use { at, floatText, part } = deps.foundation
+use { at, floatOf, floatText, part } = deps.foundation
 use { IntegerLiteral, Name, NodeId, StringPart } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use {
@@ -605,7 +605,7 @@ function writtenTypeName = (checker: Checker, valueType: ValueType): String => {
 		ValueType.Fields as { id } => reflection.fieldsName(checker, id)
 		ValueType.BigInt => "BigInt"
 		ValueType.Enumeration as id => types.enumerationName(id)
-		ValueType.FloatLiteral as { value } => floatText(value)
+		ValueType.FloatLiteral as { bits } => floatText(floatOf(bits))
 		ValueType.BooleanLiteral as { value } => if value { "true" } else { "false" }
 		ValueType.Float => "Float"
 		ValueType.Float32 => "Float32"

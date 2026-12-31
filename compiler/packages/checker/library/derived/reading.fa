@@ -1,5 +1,5 @@
 -- The code that reads a type from JSON, with the methods of `std.json.Reader`.
-use { at } = deps.foundation
+use { at, floatOf } = deps.foundation
 use { Checker } = root.check
 use {
 	ArrayId
@@ -453,7 +453,7 @@ function readNumbers = (
 
 function numberArm = (accepted: ValueType): NumberArm? => {
 	if accepted is ValueType.FloatLiteral {
-		let { value } = accepted
+		let value = floatOf(accepted.bits)
 		return oneNumber(value, "{value}", true)
 	}
 	if accepted is not ValueType.Integer or accepted.base.isWide() { return none }
@@ -662,7 +662,7 @@ function literalsOf = (checker: Checker, valueType: ValueType): Literals? => {
 				if minimum != maximum or base.isWide() { return none }
 				literals.numbers.push("{minimum}")
 			}
-			ValueType.FloatLiteral as { value } => literals.numbers.push("{value}")
+			ValueType.FloatLiteral as { bits } => literals.numbers.push("{floatOf(bits)}")
 			else => return none
 		}
 	}

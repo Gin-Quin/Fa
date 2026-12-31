@@ -42,7 +42,7 @@ use syntax = root.syntax
 use { Bound, LogicOperator, Pattern, View } = root.syntax
 use signatures = root.typeFunctions.signatures
 use { ConditionOf, Effects, Value, Wants } = root.values
-use { at, small } = deps.foundation
+use { at, floatOf, small } = deps.foundation
 use { NodeId, WhenBranch, WhenBranchPattern } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use {
@@ -316,8 +316,8 @@ export namespace = {
 			Value.new(checker.state.code, kind, ValueType.String, span, strings.units(value))
 		}
 		ValueType.BooleanLiteral as { value } => Value.boolean(checker.state.code, value, span)
-		ValueType.FloatLiteral as { value } =>
-			Value.float(checker.state.code, value, ValueType.Float, span)
+		ValueType.FloatLiteral as { bits } =>
+			Value.float(checker.state.code, floatOf(bits), ValueType.Float, span)
 		else => none
 	}
 }
@@ -1131,7 +1131,7 @@ function constantOf = (
 	valueType: ValueType
 ): ExpressionKind? => when valueType is {
 	ValueType.BooleanLiteral as { value } => ExpressionKind.Boolean { value }
-	ValueType.FloatLiteral as { value } => ExpressionKind.Float { value }
+	ValueType.FloatLiteral as { bits } => ExpressionKind.Float { value = floatOf(bits) }
 	ValueType.None => ExpressionKind.None
 	ValueType.Literal as { id } => ExpressionKind.String { value = checker.state.types.literal(id) }
 	else => none

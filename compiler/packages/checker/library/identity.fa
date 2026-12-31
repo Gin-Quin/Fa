@@ -432,15 +432,11 @@ function addScalar = (hasher: Hasher, valueType: ValueType) mutates hasher => {
 			hasher.integer(integer.minimum)
 			hasher.integer(integer.maximum)
 		}
-		ValueType.FloatLiteral as { value } => hasher.number(literalBits(value))
+		ValueType.FloatLiteral as { bits } => hasher.number(bits)
 		ValueType.BooleanLiteral as { value } => hasher.boolean(value)
 		else => {}
 	}
 }
-
--- Both signs of zero are the same type.
-function literalBits = (value: Float): UInt64 =>
-	if value == 0.0 { 0 } else { deps.foundation.floatBits(value) }
 
 -- The order of the kinds of types.
 function position = (valueType: ValueType): (Integer where self is in 0..25) => when valueType is {
@@ -547,7 +543,7 @@ function scalarOrder = (types: Types, first: ValueType, second: ValueType): Inte
 		return integerOrder(first, second)
 	}
 	if first is ValueType.FloatLiteral and second is ValueType.FloatLiteral {
-		return byNumber(literalBits(first.value), literalBits(second.value))
+		return byNumber(first.bits, second.bits)
 	}
 	if first is ValueType.BooleanLiteral { return if first.value { 1 } else { -1 } }
 	if first is ValueType.Cell and second is ValueType.Cell { return first.id - second.id }

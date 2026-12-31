@@ -405,7 +405,7 @@ export namespace = {
 		Float
 
 		-- A finite binary64 literal. Both signs of zero denote the same type.
-		FloatLiteral = { value: Float }
+		FloatLiteral = { bits: UInt64 }
 
 		-- The binary32 values, which a `Float` holds exactly.
 		Float32
@@ -464,7 +464,7 @@ export namespace = {
 
 		-- Zero has no sign.
 		function floatLiteral = (value: Float): ValueType => Self.FloatLiteral {
-			value = if value == 0.0 { 0.0 } else { value }
+			bits = if value == 0.0 { 0 } else { deps.foundation.floatBits(value) }
 		}
 
 		function scalarBase = (self): ValueType => when self is {
@@ -814,7 +814,10 @@ export namespace = {
 			deps.foundation.at(self.contract.access.requirements, position - self.parameters.length)
 		}
 
-		function dependent = (self, position: Integer): (Dependent in self.contract.access.dependencies)? =>
+		function dependent = (
+			self
+			position: Integer
+		): (Dependent in self.contract.access.dependencies)? =>
 			self.contract.access.dependent(position)
 
 		function returned = (self): Selection? => self.contract.access.returned()

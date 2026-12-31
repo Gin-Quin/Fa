@@ -172,7 +172,11 @@ function writeFunctions = (
 		notes[index] = copy builder.notes
 	}
 	mutable written: Array<Function> = []
-	for lowered in functions { if lowered is not none { written.push(copy lowered) } }
+	while functions.length > 0 {
+		let lowered = functions.pop() ?? none
+		if lowered is not none { written.push(lowered) }
+	}
+	written.reverseInPlace()
 	written
 }
 

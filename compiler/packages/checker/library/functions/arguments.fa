@@ -1331,10 +1331,9 @@ function runsInside = (
 	defaults: Array<DefaultArgument?>
 ): Boolean => {
 	for node, position in earlier {
-		let default = copy defaults.get(position) ?? break
 		let parameter = syntax.parameter(checker.tree, node)
 		if parameter is not Parameter.Destructured {
-			if default is DefaultArgument.Entry {
+			if defaults.get(position) is DefaultArgument.Entry {
 				return true
 			}
 			continue

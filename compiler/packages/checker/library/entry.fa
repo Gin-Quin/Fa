@@ -115,7 +115,7 @@ function callEntry = (
 	if functions.callClauses(checker, id, body, values, span, false) is none { return false }
 	if not block.effects.completes { return true }
 	body.errors = checker.state.types.union([body.errors, failures])
-	let isAsync = declared.isAsync()
+	let isAsync = at(checker.state.functions, entry).isAsync()
 	body.isAsync = isAsync
 	body.waits = isAsync
 	let kind = ExpressionKind.Call {

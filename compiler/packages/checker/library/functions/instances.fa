@@ -71,7 +71,7 @@ export namespace = {
 		}
 		let list = hasher.finish()
 		let position = checker.state.functions.length
-		modules.inScope(checker, scope, (checker) => {
+		modules.inScope(checker, scope, (checker): Boolean => {
 			let functionIdentity = identity.memberIdentity(checker, name, none, list)
 			let file = if renderer is none { checker.state.modules.declaringFile() } else { none }
 			checker.state.functions.push({
@@ -84,6 +84,7 @@ export namespace = {
 				file
 				infers = true
 			})
+			true
 		})
 		checker.state.components.functions[instance] = position
 		checker.state.components.instances[position] = copy instance

@@ -117,6 +117,7 @@ fn assemble(
 		types,
 		functions: &program.functions,
 		source_map,
+		known_types: types::Known::default(),
 	};
 	let mut pieces = Vec::new();
 	let mut functions = Vec::new();
@@ -217,6 +218,7 @@ struct Context<'source> {
 	types: &'source checked::Types,
 	functions: &'source [checked::Function],
 	source_map: &'source SourceMap,
+	known_types: types::Known,
 }
 
 /// The code of a function, of a test or of the entry.
@@ -347,7 +349,6 @@ impl<'source> Context<'source> {
 			owners: HashMap::default(),
 			environments: Vec::new(),
 			empty_item: fa_ir::Type::None,
-			known_types: types::Known::default(),
 			temporary_count: 0,
 			label_count: 0,
 			enclosing: Enclosing {
@@ -481,7 +482,6 @@ struct Builder<'source> {
 	environments: Vec<(FunctionId, Environment<'source>)>,
 	/// Representation of an uninhabited item in the current expression.
 	empty_item: fa_ir::Type,
-	known_types: types::Known,
 	temporary_count: usize,
 	label_count: u32,
 	enclosing: Enclosing,

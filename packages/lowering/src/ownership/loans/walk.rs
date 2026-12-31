@@ -1,5 +1,6 @@
 //! Follows the tasks and the observers of a function through its statements.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -24,42 +25,60 @@ pub(super) enum Destination {
 
 pub(super) struct Walk<'a, 'ir> {
 	pub code: &'a Code<'ir>,
-	pub codes: &'a [Code<'ir>],
-	derivations: &'a Derivations,
+	pub known: Known<'a, 'ir>,
 	/// The source of each statement, when this build read it.
 	pub sites: Option<&'a [Site]>,
-	pub summaries: &'a [Summary],
 	pub summary: Summary,
 	pub refusals: Vec<Refusal>,
 	/// The places that the function changes, and where.
 	changes: Vec<(Spot, Point)>,
+	/// What the walk asked about other functions than its callees.
+	pub asked: RefCell<Asked>,
+}
+
+/// What every walk knows of the program.
+#[derive(Clone, Copy)]
+pub(super) struct Known<'a, 'ir> {
+	pub codes: &'a [Code<'ir>],
+	/// The functions used as values.
+	pub values: &'a [FunctionId],
+	pub derivations: &'a Derivations,
+	pub summaries: &'a [Summary],
+	/// The values of the modules that some function changes.
+	pub changed: &'a BTreeSet<ModuleId>,
+}
+
+/// A change of these answers walks the function again.
+#[derive(Default)]
+pub(super) struct Asked {
+	/// The functions that a call through a value could run.
+	pub functions: BTreeSet<FunctionId>,
+	/// Whether some function changes the value of a module.
+	pub changes: bool,
 }
 
 impl<'a, 'ir> Walk<'a, 'ir> {
 	/// What the function does with handles, and its errors.
 	pub fn run(
-		(codes, derivations): (&'a [Code<'ir>], &'a Derivations),
+		known: Known<'a, 'ir>,
 		sites: Option<&'a [Site]>,
 		function: usize,
-		summaries: &'a [Summary],
-	) -> (Summary, Vec<Refusal>) {
-		let code = &codes[function];
+	) -> (Summary, Vec<Refusal>, Asked) {
 		let mut walk = Self {
-			code,
-			codes,
-			derivations,
+			code: &known.codes[function],
+			known,
 			sites,
-			summaries,
 			summary: Summary::default(),
 			refusals: Vec::new(),
 			changes: Vec::new(),
+			asked: RefCell::default(),
 		};
 		walk.find_changes();
 		walk.find_reads();
 		walk.started_callbacks();
 		walk.check_rounds();
-		if !code.has_handles() && !walk.receives_handles() {
-			return (walk.summary, walk.refusals);
+		if !walk.code.has_handles() && !walk.receives_handles() {
+			return walk.end();
 		}
 		let refused = std::mem::take(&mut walk.refusals);
 		let states = walk.states();
@@ -70,7 +89,11 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			}
 		}
 		walk.removed_places();
-		(walk.summary, walk.refusals)
+		walk.end()
+	}
+
+	fn end(self) -> (Summary, Vec<Refusal>, Asked) {
+		(self.summary, self.refusals, self.asked.into_inner())
 	}
 
 	/// The places that the function changes, before any task that it starts and forgets. The callers
@@ -120,7 +143,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 					self.summary.reads.extend(reads);
 				}
 				Reference::Function(id) => {
-					let reads = &self.summaries[id.index()].reads;
+					let reads = &self.known.summaries[id.index()].reads;
 					self.summary.reads.extend(reads);
 				}
 			}
@@ -129,8 +152,8 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 
 	/// The value of a module, then those that it is computed from.
 	pub fn module_reads(&self, module: ModuleId) -> impl Iterator<Item = ModuleId> + use<'a> {
-		let summaries = self.summaries;
-		let compute = self.derivations.get(&module);
+		let summaries = self.known.summaries;
+		let compute = self.known.derivations.get(&module);
 		let reads = compute.map(|&compute| summaries[compute].reads.iter().copied());
 		std::iter::once(module).chain(reads.into_iter().flatten())
 	}
@@ -169,7 +192,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 	fn receives_handles(&self) -> bool {
 		self.code.function.references().any(|reference| {
 			matches!(reference, Reference::Function(id)
-				if !self.summaries[id.index()].kept.is_empty())
+				if !self.known.summaries[id.index()].kept.is_empty())
 		})
 	}
 
@@ -314,7 +337,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 
 	/// The part of an argument that the function names by a part of its parameter.
 	pub fn part(&self, callee: FunctionId, given: Spot, part: &Spot) -> Spot {
-		let cycle = self.codes[callee.index()].cycle;
+		let cycle = self.known.codes[callee.index()].cycle;
 		match cycle.is_some() && cycle == self.code.cycle {
 			true => given.join_any(part),
 			false => given.join(part),

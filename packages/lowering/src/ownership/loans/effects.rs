@@ -142,7 +142,7 @@ impl<'ir> Walk<'_, 'ir> {
 	}
 
 	fn run_function(&self, id: FunctionId, arguments: &[&'ir Operand], found: &mut Effects) {
-		let effects = &self.summaries[id.index()].effects;
+		let effects = &self.known.summaries[id.index()].effects;
 		found.add(effects);
 		for parameter in &effects.runs {
 			match arguments.get(parameter.index()).and_then(|a| a.place()) {
@@ -178,10 +178,10 @@ impl<'ir> Walk<'_, 'ir> {
 
 	/// Whether another function gives another value to this one of a module.
 	fn can_be_replaced(&self, local: LocalId) -> bool {
-		let module = self.code.module(Root::Local(local)).map(Root::Module);
-		let mut summaries = self.summaries.iter();
+		let module = self.code.module(Root::Local(local));
 		module.is_some_and(|module| {
-			summaries.any(|summary| summary.changes.iter().any(|spot| spot.root == module))
+			self.asked.borrow_mut().changes = true;
+			self.known.changed.contains(&module)
 		})
 	}
 
@@ -210,14 +210,14 @@ impl<'ir> Walk<'_, 'ir> {
 		signature: &'a FunctionType,
 	) -> impl Iterator<Item = (usize, FunctionId)> + 'a {
 		let given = &signature.parameters;
-		let codes = (0..).map(FunctionId).zip(self.codes);
-		codes.filter_map(move |(id, code)| {
-			let parameters = code.function.parameters();
+		let found = self.known.values.iter().filter_map(move |&id| {
+			let parameters = self.known.codes[id.index()].function.parameters();
 			let captured = parameters.len().checked_sub(given.len())?;
 			let mut types = parameters[captured..].iter().zip(given);
 			let has_type = types.all(|(own, given)| own.value_type == given.value_type);
-			(code.is_value && has_type).then_some((captured, id))
-		})
+			has_type.then_some((captured, id))
+		});
+		found.inspect(|&(_, id)| _ = self.asked.borrow_mut().functions.insert(id))
 	}
 
 	/// Any function of this type runs, with captures that nothing here shows.
@@ -230,7 +230,10 @@ impl<'ir> Walk<'_, 'ir> {
 		}
 		seen.push(ty);
 		for (captured, id) in self.functions_of(signature) {
-			let (code, summary) = (&self.codes[id.index()], &self.summaries[id.index()]);
+			let (code, summary) = (
+				&self.known.codes[id.index()],
+				&self.known.summaries[id.index()],
+			);
 			let captured = &code.function.parameters()[..captured];
 			found.add(&summary.effects);
 			for (local, parameter) in (0..).map(LocalId).zip(captured) {

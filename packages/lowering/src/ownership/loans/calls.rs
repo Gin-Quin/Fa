@@ -123,7 +123,7 @@ impl<'ir> Walk<'_, 'ir> {
 			loans.extend(self.lend(here, &operand, (is_followed, Changes::None), state));
 		}
 		let captures: Vec<_> = captures.iter().collect();
-		let summaries = self.summaries;
+		let summaries = self.known.summaries;
 		for loan in &summaries[id.index()].result {
 			let given = self.translate(here, loan, id, &captures, state);
 			loans.extend(given.unwrap_or_default());
@@ -367,7 +367,7 @@ impl<'ir> Walk<'_, 'ir> {
 		let closure = closure.expect("an observer runs a function of the program");
 		let mut loans = self.lend_closure(here, closure, (true, true), state);
 		loans.extend(self.callback(here, code, state));
-		let read = self.summaries[closure.1.0.index()].reads.iter();
+		let read = self.known.summaries[closure.1.0.index()].reads.iter();
 		let read = read.map(|&module| Spot::whole(self.code.root(Root::Module(module))));
 		loans.extend(read.map(|spot| {
 			let loan = Loan::Place {
@@ -393,7 +393,7 @@ impl<'ir> Walk<'_, 'ir> {
 			self.callback(here, argument, state);
 		}
 		let mut loans = Loans::new();
-		let summaries = self.summaries;
+		let summaries = self.known.summaries;
 		for loan in &summaries[id.index()].result {
 			let given = self.translate(here, loan, id, arguments, state);
 			loans.extend(given.unwrap_or_default());
@@ -427,7 +427,7 @@ impl<'ir> Walk<'_, 'ir> {
 		state: &mut State,
 	) -> Loans {
 		let mut left = Loans::new();
-		let summaries = self.summaries;
+		let summaries = self.known.summaries;
 		for (kept, loans) in &summaries[id.index()].kept {
 			let (holder, is_known) = match kept {
 				Some(Root::Local(parameter)) => {
@@ -456,7 +456,7 @@ impl<'ir> Walk<'_, 'ir> {
 	/// Refuses to use as a value a function that leaves in a parameter an observer of this same
 	/// parameter: the code that calls an unknown function does not expect it.
 	pub fn follows_itself(&mut self, here: Point, id: FunctionId, captured: usize) {
-		let kept = self.summaries[id.index()].kept.iter();
+		let kept = self.known.summaries[id.index()].kept.iter();
 		let mut own = kept.filter(|(holder, loans)| {
 			let is_own = |loan: &Loan| matches!(loan, Loan::Place { spot, .. } if Some(spot.root) == **holder);
 			matches!(holder, Some(Root::Local(parameter)) if parameter.index() >= captured)

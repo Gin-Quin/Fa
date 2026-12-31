@@ -50,7 +50,7 @@ impl<'ir> Walk<'_, 'ir> {
 			Changes::Item => vec![(lent.content(), Act::Change)],
 			Changes::Added => vec![(lent.added(), Act::Change)],
 			Changes::Of(function, position) => {
-				let summary = &self.summaries[function.index()];
+				let summary = &self.known.summaries[function.index()];
 				let changes = self.lent_parts(place, (function, position), &summary.changes);
 				(changes.map(|(given, own)| (given, summary.act(own)))).collect()
 			}
@@ -367,7 +367,7 @@ impl<'ir> Walk<'_, 'ir> {
 			}
 		}
 		let changes = functions.iter().flat_map(|id| {
-			let summary = &self.summaries[id.index()];
+			let summary = &self.known.summaries[id.index()];
 			(summary.changes.iter()).map(|spot| (spot.clone(), summary.act(spot)))
 		});
 		let changes = changes.filter(|(spot, _)| matches!(spot.root, Root::Module(_)));

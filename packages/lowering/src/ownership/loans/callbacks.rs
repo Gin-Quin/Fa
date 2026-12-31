@@ -43,7 +43,7 @@ impl<'ir> Walk<'_, 'ir> {
 		parameters: impl Fn(&Summary) -> &BTreeSet<LocalId>,
 	) -> Vec<(usize, &'ir Operand)> {
 		let has = |(function, parameter): (usize, LocalId)| {
-			parameters(&self.summaries[function]).contains(&parameter)
+			parameters(&self.known.summaries[function]).contains(&parameter)
 		};
 		let inputs = statement.inputs().iter().enumerate();
 		let known = operands(statement).map(|(id, _)| id.index());
@@ -61,7 +61,7 @@ impl<'ir> Walk<'_, 'ir> {
 			return false;
 		};
 		(self.receivers(function, input)).any(|(function, parameter)| {
-			let mut copies = self.summaries[function].copies.iter();
+			let mut copies = self.known.summaries[function].copies.iter();
 			copies.any(|spot| spot.root == Root::Local(parameter))
 		})
 	}

@@ -17,7 +17,7 @@ mod walk;
 use std::collections::{BTreeMap, BTreeSet};
 
 use fa_checker::{Diagnostic, SourceMap, cycles};
-use fa_ir::{LocalId, ModuleId, Operand, Program, Reference, Statement, Value};
+use fa_ir::{FunctionId, LocalId, ModuleId, Operand, Program, Reference, Statement, Value};
 
 use super::flow::Point;
 use super::notes::Site;
@@ -26,7 +26,7 @@ pub(crate) use code::Root;
 use code::{Code, Spot};
 use effects::Effects;
 use uses::Act;
-use walk::Walk;
+use walk::{Known, Walk};
 
 /// How a task or an observer uses a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -211,11 +211,11 @@ pub(crate) fn check(
 		calls.collect()
 	});
 	let calls: Vec<Vec<_>> = calls.collect();
-	let mut callers = vec![Vec::new(); calls.len()];
+	let mut callers = vec![BTreeSet::new(); calls.len()];
 	for (caller, calls) in calls.iter().enumerate() {
-		calls
-			.iter()
-			.for_each(|&callee| callers[callee].push(caller));
+		for &callee in calls {
+			callers[callee].insert(caller);
+		}
 	}
 	let (cycles, order) = cycles(calls.len(), |function| &calls[function]);
 	let functions = program.functions.iter().zip(cycles);
@@ -245,7 +245,7 @@ pub(crate) fn check(
 			if let Reference::Module(module) = reference
 				&& let Some(&compute) = derivations.get(&module)
 			{
-				callers[compute].push(caller);
+				callers[compute].insert(caller);
 			}
 		}
 	}
@@ -253,31 +253,40 @@ pub(crate) fn check(
 	let mut refusals: Vec<_> = codes.iter().map(|_| Vec::new()).collect();
 	let mut ranks = vec![0; order.len()];
 	(order.iter().enumerate()).for_each(|(rank, &function)| ranks[function] = rank);
+	let values: Vec<_> = (codes.iter().zip(0..))
+		.filter_map(|(code, id)| code.is_value.then_some(FunctionId(id)))
+		.collect();
+	let mut changes = BTreeSet::new();
+	let mut wants_changes = BTreeSet::new();
 	let mut round: BTreeSet<_> = (0..order.len()).collect();
 	while !round.is_empty() {
 		// A function waits for the next round only when it comes before the one that changes.
 		let mut next = BTreeSet::new();
 		while let Some(rank) = round.pop_first() {
 			let function = order[rank];
-			let (summary, found) = Walk::run(
-				(&codes, &derivations),
-				sites[function].as_deref(),
-				function,
-				&summaries,
-			);
+			let known = Known {
+				codes: &codes,
+				values: &values,
+				derivations: &derivations,
+				summaries: &summaries,
+				changed: &changes,
+			};
+			let (summary, found, asked) = Walk::run(known, sites[function].as_deref(), function);
 			refusals[function] = found;
-			let mut changed = Vec::new();
-			let known = &summaries[function];
-			let is_same = summary.started == known.started
-				&& summary.shared == known.shared
-				&& summary.in_rounds == known.in_rounds
-				&& summary.copies == known.copies
-				&& summary.effects == known.effects;
-			if codes[function].is_value && !is_same {
-				// Nothing lists the callers of a function that is called through a value.
-				changed.extend(0..order.len());
+			for callee in asked.functions {
+				callers[callee.index()].insert(function);
 			}
-			if summary != *known {
+			wants_changes.extend(asked.changes.then_some(rank));
+			let mut changed = Vec::new();
+			if summary != summaries[function] {
+				let count = changes.len();
+				changes.extend(summary.changes.iter().filter_map(|spot| match spot.root {
+					Root::Module(module) => Some(module),
+					Root::Local(_) => None,
+				}));
+				if changes.len() > count {
+					changed.extend(&wants_changes);
+				}
 				summaries[function] = summary;
 				changed.extend(callers[function].iter().map(|&caller| ranks[caller]));
 			}

@@ -176,7 +176,7 @@ impl<'ir> Walk<'_, 'ir> {
 		let mut add = |function: FunctionId,
 		               captured: usize,
 		               operands: &mut dyn Iterator<Item = &Operand>| {
-			let parts = &self.summaries[function.index()].in_rounds;
+			let parts = &self.known.summaries[function.index()].in_rounds;
 			for (position, operand) in (captured..).zip(operands) {
 				if let Some(place) = operand.place() {
 					let given = self.lent_parts(place, (function, position), parts);
@@ -210,7 +210,7 @@ impl<'ir> Walk<'_, 'ir> {
 	/// Refuses the change of a value that observers can follow, since they belong to one thread. The
 	/// callers answer for a parameter.
 	fn check_followed(&mut self, changed: Spot, point: Point) {
-		if self.code.is_followed(&changed, self.codes) {
+		if self.code.is_followed(&changed, self.known.codes) {
 			(self.refusals).push(refusal(Problem::RoundSignal, point, None, None));
 		} else if self.code.is_changeable(changed.root) {
 			self.summary.in_rounds.insert(changed.seen_outside());

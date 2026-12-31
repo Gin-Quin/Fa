@@ -2,10 +2,10 @@
 //! references on the first pass, and bound to the table on the second.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 use fa_checker::checked::{self, ArrayStorage, Type};
 use fa_ir::{Field, Layouts, Range};
+use rustc_hash::FxHashMap as HashMap;
 
 use super::Builder;
 
@@ -53,7 +53,7 @@ pub(super) fn module(
 	)
 }
 
-/// The types that a function already uses, for its locals to share them.
+/// The types that the functions already use, for all of them to share these.
 pub(super) type Known = RefCell<HashMap<Type, fa_ir::Type>>;
 
 struct Shapes<'a> {
@@ -66,7 +66,7 @@ struct Shapes<'a> {
 impl Builder<'_> {
 	fn shapes(&self) -> Shapes<'_> {
 		Shapes {
-			known: &self.known_types,
+			known: &self.context.known_types,
 			types: self.context.types,
 			layouts: self.context.layouts,
 			empty: &self.empty_item,
@@ -95,23 +95,20 @@ impl Shapes<'_> {
 	}
 
 	fn value_type(&self, value_type: Type) -> fa_ir::Type {
-		if self.types.is_recursive(value_type) {
-			return self.layouts.reference(self.types.identity(value_type));
-		}
 		// The type of an empty item changes the types that hold it.
-		let is_shared = matches!(
-			value_type,
-			Type::Object(_) | Type::Union(_) | Type::Tagged(_)
-		) && *self.empty == fa_ir::Type::None;
-		if !is_shared {
+		let is_recursive = self.types.is_recursive(value_type);
+		if !is_recursive && *self.empty != fa_ir::Type::None {
 			return self.definition(value_type);
 		}
 		if let Some(known) = self.known.borrow().get(&value_type) {
 			return known.clone();
 		}
-		let definition = self.definition(value_type);
-		(self.known.borrow_mut()).insert(value_type, definition.clone());
-		definition
+		let found = match is_recursive {
+			true => self.layouts.reference(self.types.identity(value_type)),
+			false => self.definition(value_type),
+		};
+		(self.known.borrow_mut()).insert(value_type, found.clone());
+		found
 	}
 
 	fn definition(&self, value_type: Type) -> fa_ir::Type {

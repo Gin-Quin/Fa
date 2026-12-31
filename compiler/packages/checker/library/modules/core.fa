@@ -1,0 +1,1050 @@
+-- A declaration is identified by its name in the source, position included. Each file has its own
+-- table. Looking through the tree of folders only exposes the one declaration whose name is supplied
+-- by the file.
+use {
+	Codebase
+	Entry
+	FileKind
+	FolderId
+	Root
+	ScanDiagnostic
+	SourceFile
+} = deps.codebase.codebase
+use { isIdentifier } = deps.codebase.codebase
+use { at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceMap, SourceSpan } = deps.parser.source
+use { AtomicBoolean, AtomicInteger } = std.concurrency
+use { Checker } = root.check
+use { Target, ValueType } = root.checked.core
+use codes = root.codes
+use compileTime = root.compileTime.core
+use turns = root.compileTime.turns
+use { Renderer } = root.components.core
+use platform = root.components.platform
+use renderers = root.components.renderers
+use destructuring = root.destructuring
+use { Role } = root.entry
+use functions = root.functions.core
+use adapters = root.generics.adapters
+use generics = root.generics.core
+use { Bindings } = root.generics.core
+use identity = root.identity
+use { Hasher } = root.identity
+use paths = root.modules.paths
+use { LocalKind } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use { bindDeclaration, declareScope, inScope, registerReference, Scope, SeenLocal, Symbol } = core
+
+export namespace = {
+	-- What a name of a scope designates.
+	type Symbol = Union {
+		Declaration = { name: Name }
+		Folder = { id: FolderId }
+		-- The namespace `std`.
+		Standard
+		-- The namespace `std.time`.
+		Time
+		-- The function `std.time.sleep`.
+		Sleep
+		-- A file of the library that needs what a page does not have, by its position in the codebase.
+		Missing = { file: Integer }
+		-- A recognized declaration whose feature is unavailable in this compiler.
+		Refused
+		-- A name of the code around a constant: only its type is known, once it is declared.
+		Local = { valueType: ValueType? }
+	}
+
+	-- What the code around a constant gives it.
+	type SeenLocal = {
+		name: String
+		valueType: ValueType?
+	}
+
+	-- Each specialization has its own block even when the names have the same source spans.
+	type Block = {
+		-- The positions of the declarations, which `Modules.owners` does not hold.
+		declarations: Array<UInt32> = []
+
+		-- The generic arguments of the code around it.
+		bindings: Bindings
+	}
+
+	type Scope = {
+		-- It names the scope in every compilation: see `identity.fa`.
+		identity: UInt64
+
+		file: Integer
+		parent: Integer? = none
+		bounds: SourceSpan? = none
+		block: Block? = none
+		names: Map<String, Symbol> = []
+
+		-- Names the turns of the `@for` around the scope, or zero.
+		turn: UInt64 = 0
+
+		-- Whether it holds the names of a turn.
+		isTurn: Boolean = false
+
+		-- A forward alias hides an outer declaration until its target is known.
+		aliasNames: Map<String, NodeId> = []
+	}
+
+	-- If neither entry of a collision was loaded, point at the first file to use their namespace.
+	-- Other programs can have unrelated name tables.
+	type Conflicts = {
+		-- The file, or -1.
+		firstUser: AtomicInteger = { value = -1 }
+
+		issues: Array<ScanDiagnostic> = []
+	}
+
+	type WaitingAlias = {
+		scope: Integer
+		node: NodeId
+	}
+
+	-- An `@if` or an `@for` around declarations that waits for its constant.
+	type WaitingStatement = {
+		-- The scope that receives the declarations.
+		scope: Integer
+
+		node: NodeId
+
+		-- Whether only declarations belong there.
+		isModule: Boolean
+	}
+
+	type BlockKey = {
+		caller: Integer?
+		node: NodeId
+		turn: UInt64
+	}
+
+	type Modules = {
+		codebase: Codebase
+
+		-- The files of the codebase whose code is parsed, in order. A namespace can expose the file of
+		-- a dependency before the driver has read it.
+		loaded: Array<Integer>
+
+		-- The position in `loaded` of each file of the codebase.
+		positions: Array<Integer?>
+
+		-- The files of the codebase that a name needs, although they are not loaded.
+		requested: Array<AtomicBoolean>
+
+		conflicts: Map<FolderId, Conflicts> = []
+
+		-- What each loaded file exports.
+		exports: Array<Name?>
+
+		scopes: Array<Scope>
+
+		-- The scope of a declaration, by the position of its name.
+		owners: Map<UInt32, Integer> = []
+
+		current: Integer = 0
+
+		-- The scope of an exported or named namespace, by the position of its name.
+		namespaces: Map<UInt32, Integer> = []
+
+		resolvedAliases: Set<NodeId> = []
+		aliases: Array<WaitingAlias> = []
+
+		-- The first one is the next one to read.
+		pending: Array<WaitingStatement> = []
+
+		target: Target
+
+		-- A loop may enter a lexical scope repeatedly during checking. Each specialization of its
+		-- enclosing function needs its own declarations.
+		blocks: Map<BlockKey, Integer> = []
+
+		function project = (
+			codebase: Codebase
+			loaded: Array<Integer>
+			sources: SourceMap
+			target: Target
+		): Self => {
+			mutable positions: Array<Integer?> = codebase.files.map((_file): Integer? => none)
+			mutable scopes: Array<Scope> = []
+			for position, file in loaded {
+				at(positions, position) = file
+				scopes.push({ identity = identity.ofText(sources.fileName(file)), file })
+			}
+			Self {
+				codebase = copy codebase
+				loaded = copy loaded
+				positions
+				requested = codebase.files.map((_file) => AtomicBoolean {})
+				exports = loaded.map((_file): Name? => none)
+				scopes
+				target
+			}
+		}
+
+		function isBlock = (self, scope: Integer): Boolean =>
+			at(self.scopes, scope).block is not none
+
+		function source = (self): SourceFile => self.loadedFile(self.file())
+
+		function isForeign = (self, file: Integer): Boolean =>
+			self.path(file).endsWith(".foreign.fa")
+
+		function inConfiguration = (self): Boolean => {
+			let place = self.source().root
+			place == Root.package or place == Root.workspace
+		}
+
+		function role = (self): Role => {
+			let file = self.source()
+			when file.kind is {
+				FileKind.Program =>
+					if file.root == Root.application { Role.application } else { Role.standalone }
+				FileKind.Configuration => Role.configuration
+				else => Role.module
+			}
+		}
+
+		function exported = (self): Name? => self.exportedBy(self.file())
+
+		function isTest = (self): Boolean => self.source().kind is FileKind.Test
+
+		-- The scope that declares a name.
+		function scopeOf = (self, name: Name): Integer => {
+			let owner = self.owners.get(name.start)
+			if owner is not none { return owner }
+			mutable position = self.current
+			loop {
+				use scope = at(self.scopes, position)
+				if scope.block is none { return self.current }
+				if scope.block.declarations.includes(name.start) { return position }
+				position = scope.parent ?? return self.current
+			}
+		}
+
+		function scopeIdentity = (self, scope: Integer): UInt64 => at(self.scopes, scope).identity
+
+		function owns = (self, name: Name): Boolean => self.owners.get(name.start) == self.current
+
+		-- The loaded file of the code.
+		function file = (self): Integer => self.fileOf(self.current)
+
+		function fileOf = (self, scope: Integer): Integer => at(self.scopes, scope).file
+
+		function visitFolder = (self, id: FolderId) => {
+			self.conflicts.get(id)?.firstUser.compareAndSwap(-1, self.file())
+		}
+
+		-- Whether no name has asked for a file that is not loaded.
+		function isComplete = (self): Boolean => not self.requested.some((file) => file.load())
+
+		-- The position in `loaded` of a file that the current one needs, or `none` after asking for it.
+		function needed = (self, file: Integer): Integer? => {
+			let position = at(self.positions, file)
+			if position is none { at(self.requested, file).store(true) }
+			position
+		}
+
+		function entrySymbol = (self, entry: Entry): Symbol? => when entry is {
+			Entry.File as { file } => {
+				if self.isMissing(file) { return Symbol.Missing { file } }
+				let position = self.needed(file) ?? return none
+				let name = self.exportedBy(position) ?? return none
+				Symbol.Declaration { name }
+			}
+			Entry.Folder as { id } => {
+				self.visitFolder(id)
+				Symbol.Folder { id }
+			}
+		}
+
+		-- The declaration that a file exports, given its entry.
+		function entryDeclaration = (self, entry: Entry): Name? => {
+			let symbol = self.entrySymbol(entry)
+			if symbol is Symbol.Declaration { symbol.name } else { none }
+		}
+
+		-- Whether the target lacks this file of the standard library.
+		function isMissing = (self, file: Integer): Boolean => {
+			let path = at(self.codebase.files, file).path
+			let isMissing = when self.target is {
+				Target.native => false
+				Target.bun => path.startsWith(onlyNative)
+				Target.web => path.startsWith(onlyNative) or withoutPage.includes(path)
+			}
+			isMissing and self.codebase.isStandard(file)
+		}
+
+		-- The name of a renderer that this file can give, and the folder of its files.
+		function renderer = (self, file: Integer): { name: String, folder: FolderId }? => {
+			let source = self.loadedFile(file)
+			let name = at(self.codebase.folders, source.folder).name
+			let isRenderer = source.name == "render" or source.name == platformRenderer
+			if isRenderer and name.length > 0 { { name, folder = source.folder } } else { none }
+		}
+
+		-- Whether a scope is a part of what displays the components: the files of the renderer beside
+		-- `render.fa`, and the one of the library that manages the instances.
+		function displays = (self, scope: Integer, renderer: Renderer): Boolean => {
+			let position = self.fileOf(scope)
+			let file = self.loadedFile(position)
+			if file.folder == renderer.folder and position != renderer.file { return true }
+			let start = file.name.indexOf(".")
+			let isNamed = start is not none
+				and file.name == file.name[..start] + "." + renderer.name
+			file.kind is FileKind.Implementation and (isNamed or file.module == displayManagerFile)
+		}
+
+		-- What the file that manages the instances on the display exports.
+		function displayManager = (self): Name? => {
+			for file, position in self.codebase.files {
+				if file.kind is FileKind.Implementation and file.module == displayManagerFile {
+					return self.entryDeclaration(Entry.File { file = position })
+				}
+			}
+			none
+		}
+
+		-- The scope of an exported namespace.
+		function namespaceScope = (self, name: Name): Integer? => self.namespaces.get(name.start)
+
+		-- What a file of the standard library exports, given its path there.
+		function standardExport = (self, path: Array<String>): Name? => {
+			mutable entry: Entry = Entry.Folder { id = self.codebase.standard() ?? return none }
+			for name in path {
+				if entry is not Entry.Folder { return none }
+				entry = self.codebase.member(entry.id, name) ?? return none
+			}
+			self.entryDeclaration(entry)
+		}
+
+		-- Whether this scope is that of a file of the standard library, given its path there.
+		function isStandard = (self, scope: Integer, module: String): Boolean => {
+			let file = at(self.loaded, self.fileOf(scope))
+			at(self.scopes, scope).parent is none
+				and self.codebase.isStandard(file)
+				and at(self.codebase.files, file).module == module
+		}
+
+		-- The file that implements a primitive: it is beside the primitive or with the renderer.
+		function implementation = (
+			self
+			scope: Integer
+			primitive: String
+			renderer: Renderer
+		): Integer? => {
+			let beside = self.loadedFile(self.fileOf(scope)).folder
+			let end = if self.isPlatform(renderer.file) { ".js" } else { "" }
+			let name = "{primitive}.{renderer.name}{end}"
+			for id in [beside, renderer.folder] {
+				let file = at(self.codebase.folders, id).implementations.get(name)
+				if file is not none { return file }
+			}
+			none
+		}
+
+		-- The file of the platform with the name of the current file and this ending.
+		function beside = (self, ending: String): Integer? => {
+			let file = self.source()
+			use files = at(self.codebase.folders, file.folder).implementations
+			self.needed(files.get("{file.name}{ending}") ?? return none)
+		}
+
+		-- The scope of the functions that the compiler writes, once one was asked.
+		function derivedScope = (self): Integer? =>
+			at(self.positions, self.codebase.derived() ?? return none)
+
+		-- The scope of the file that maintains the links of the relations, once it is loaded.
+		function relationsScope = (self): Integer? =>
+			self.needed(self.codebase.relations() ?? return none)
+
+		-- Whether a loaded file is one of the standard library.
+		function isLibrary = (self, file: Integer): Boolean =>
+			self.codebase.isStandard(at(self.loaded, file))
+
+		-- Whether a loaded file is written in the language of a platform.
+		function isPlatform = (self, file: Integer): Boolean =>
+			self.loadedFile(file).kind is FileKind.Platform
+
+		function path = (self, file: Integer): String => self.loadedFile(file).path
+
+		-- What a loaded file exports.
+		function exportedBy = (self, file: Integer): Name? => at(self.exports, file)
+
+		function loadedFile = (self, file: Integer): SourceFile =>
+			at(self.codebase.files, at(self.loaded, file))
+
+		-- What a scope declares under this name. An alias counts as the path that it stands for.
+		function declared = (self, scope: Integer, name: String): Symbol? =>
+			at(self.scopes, scope).names.get(name)
+
+		-- What a name designates in the current scope, outside this alias.
+		function resolve = (self, name: String, alias: NodeId? = none): Symbol? => {
+			mutable position: Integer? = self.current
+			while position is not none {
+				use scope = at(self.scopes, position)
+				let symbol = scope.names.get(name)
+				if symbol is not none { return symbol }
+				let declaration = scope.aliasNames.get(name)
+				if declaration is not none and declaration != alias { return none }
+				position = scope.parent
+			}
+			let entry = self.codebase.lookup(at(self.loaded, self.file()), name)
+			self.entrySymbol(entry ?? self.codebase.prelude(name) ?? return none)
+		}
+
+		-- The declaration of the library for this name of the prelude.
+		function prelude = (self, name: String): Name? =>
+			self.entryDeclaration(self.codebase.prelude(name) ?? return none)
+
+		-- A spelling offered in a diagnostic must never request the file.
+		function suggestedPath = (self, name: String): String? =>
+			self.codebase.suggestedPath(at(self.loaded, self.file()), name)
+
+		function hasBinding = (self, name: String): Boolean => self.resolve(name) is not none
+
+		function refused = (self, name: String): Boolean => self.resolve(name) is Symbol.Refused
+
+		-- Whether what this name designates is declared around a generic parameter, or nowhere.
+		function isAround = (self, name: String, parameter: Name): Boolean => {
+			mutable position: Integer? = self.current
+			while position is not none {
+				use scope = at(self.scopes, position)
+				if scope.names.includes(name) {
+					let bounds = scope.bounds
+					return bounds is none or bounds.start <= parameter.start < bounds.end
+				}
+				position = scope.parent
+			}
+			true
+		}
+
+		-- Whether the name has a value that only exists when the program runs.
+		function isLocal = (self, name: String): Boolean => self.resolve(name) is Symbol.Local
+
+		-- The type of a name that has a value when the program runs.
+		function localType = (self, name: String): ValueType? => {
+			let symbol = self.resolve(name)
+			if symbol is Symbol.Local { symbol.valueType } else { none }
+		}
+
+		-- Adds the names of the code around a constant to the current scope.
+		function seeLocals = (self, locals: Array<SeenLocal>) mutates self.scopes => {
+			use scope = at(self.scopes, self.current)
+			for { name, valueType } in locals {
+				if not scope.aliasNames.includes(name) and not scope.names.includes(name) {
+					scope.names[name] = Symbol.Local { valueType }
+				}
+			}
+		}
+
+		-- Whether the current block still has to declare the name.
+		function waitsFor = (self, name: String): Boolean => {
+			let found = self.declared(self.current, name)
+			found is not none and found is Symbol.Local and found.valueType is none
+		}
+
+		-- Gives its type to a value that the current block declares, and says whether it is new. The
+		-- constants that inspect it are then others.
+		function declareLocal = (
+			self
+			name: String
+			valueType: ValueType?
+		): Boolean mutates self.scopes => {
+			let known = self.declared(self.current, name)
+			if known is none or known is not Symbol.Local or known.valueType == valueType {
+				return false
+			}
+			at(self.scopes, self.current).names[name] = Symbol.Local { valueType }
+			true
+		}
+
+		function changeTurn = (self, types: Array<UInt64>) mutates self.scopes => {
+			use scope = at(self.scopes, self.current)
+			mutable hasher: Hasher = {}
+			hasher.number(scope.turn)
+			hasher.numbers(types)
+			scope.turn = hasher.finish()
+		}
+
+		-- The declaration that a name designates.
+		function lookup = (self, name: String): Name? => {
+			let symbol = self.resolve(name)
+			if symbol is Symbol.Declaration { symbol.name } else { none }
+		}
+
+		function isMember = (self, name: Name): Boolean => {
+			let owner = self.owners.get(name.start) ?? return false
+			at(self.scopes, owner).bounds is not none
+		}
+
+		-- Whether this file can name a value. The private values of another file have no name here.
+		function canName = (self, name: Name): Boolean => {
+			let file = self.fileOf(self.scopeOf(name))
+			file == self.file() or self.isMember(name) or self.exportedBy(file) == name
+		}
+
+		function canWrite = (self, name: Name): Boolean =>
+			not self.isMember(name) or self.fileOf(self.scopeOf(name)) == self.file()
+
+		-- The turns of the `@for` around the code: each one checks the same nodes again.
+		function turn = (self): UInt64 => at(self.scopes, self.current).turn
+
+		-- The position in the codebase of a loaded file.
+		function position = (self, file: Integer): Integer => at(self.loaded, file)
+
+		-- A scope inside a body, with the generic arguments of the code around it.
+		function addBlock = (
+			self
+			bounds: SourceSpan
+			identity: UInt64
+			bindings: Bindings
+		): Integer mutates self.scopes => {
+			let scope = self.addScope(bounds, identity)
+			at(self.scopes, scope).block = Block { bindings = copy bindings }
+			scope
+		}
+
+		-- The scope of one turn of an `@for`, and whether it is new.
+		function turnScope = (
+			self
+			caller: Integer?
+			body: NodeId
+			bounds: SourceSpan
+			turn: UInt64
+			bindings: Bindings
+		): { scope: Integer, isNew: Boolean } mutates self.scopes, self.blocks => {
+			let key = BlockKey { caller, node = body, turn }
+			let known = self.blocks.get(key)
+			if known is not none { return { scope = known, isNew = false } }
+			let scope = self.addBlock(bounds, turn, bindings)
+			use added = at(self.scopes, scope)
+			added.turn = turn
+			added.isTurn = true
+			self.blocks[key] = scope
+			{ scope, isNew = true }
+		}
+
+		-- Enters a scope that only adds the names of the code around a constant.
+		function see = (
+			self
+			bounds: SourceSpan
+			bindings: Bindings
+			locals: Array<SeenLocal>
+		) mutates self.scopes, self.current => {
+			self.current = self.addBlock(bounds, self.scopeIdentity(self.current), bindings)
+			self.seeLocals(locals)
+		}
+
+		-- The names that the `@for` around the code declare for each turn, with their scopes.
+		function turnNames = (self): Array<{ scope: Integer, name: Name }> => {
+			mutable found: Array<{ scope: Integer, name: Name }> = []
+			mutable position: Integer? = self.current
+			while position is not none {
+				use scope = at(self.scopes, position)
+				if scope.isTurn {
+					for _, symbol in scope.names {
+						if symbol is Symbol.Declaration {
+							found.push({ scope = position, name = symbol.name })
+						}
+					}
+				}
+				position = scope.parent
+			}
+			found
+		}
+
+		function namesOf = (self, scope: Integer): Array<String> => {
+			mutable names: Array<String> = []
+			for name, symbol in at(self.scopes, scope).names {
+				if symbol is not Symbol.Local { names.push(name) }
+			}
+			names
+		}
+
+		-- A scope inside the current one.
+		function addScope = (
+			self
+			bounds: SourceSpan
+			identity: UInt64
+		): Integer mutates self.scopes => {
+			let scope = Scope {
+				identity
+				file = self.file()
+				parent = self.current
+				bounds
+				turn = self.turn()
+			}
+			self.scopes.push(scope)
+			self.scopes.length - 1
+		}
+
+		function bind = (self, declaration: Name) mutates self.scopes, self.owners => {
+			use scope = at(self.scopes, self.current)
+			if scope.block is none {
+				self.owners[declaration.start] = self.current
+			} else {
+				scope.block.declarations.push(declaration.start)
+			}
+			if not scope.names.includes(declaration.text) {
+				scope.names[declaration.text] = Symbol.Declaration { name = declaration }
+			}
+		}
+
+		-- What the first name of a path designates.
+		function pathRoot = (self, name: String, alias: NodeId? = none): Symbol? => {
+			let symbol = self.resolve(name, alias)
+			if symbol is none and name == "std" { Symbol.Standard } else { symbol }
+		}
+
+		function isNamespace = (self, symbol: Symbol): Boolean => when symbol is {
+			Symbol.Refused | Symbol.Local | Symbol.Missing | Symbol.Sleep => false
+			Symbol.Folder | Symbol.Standard | Symbol.Time => true
+			Symbol.Declaration as { name } => self.namespaces.includes(name.start)
+		}
+
+		function namesNamespace = (self, text: String): Boolean => {
+			let symbol = self.pathRoot(text)
+			symbol is not none and self.isNamespace(symbol)
+		}
+
+		function namesSleep = (self, text: String): Boolean => self.resolve(text) is Symbol.Sleep
+
+		-- Whether the code is in this namespace.
+		function isInside = (self, namespaceScope: Integer): Boolean => {
+			mutable position: Integer? = self.current
+			while position is not none {
+				if position == namespaceScope { return true }
+				position = at(self.scopes, position).parent
+			}
+			false
+		}
+
+		-- What a namespace holds under this name.
+		function member = (self, symbol: Symbol, name: String): Symbol? => when symbol is {
+			Symbol.Refused | Symbol.Local | Symbol.Missing | Symbol.Sleep => none
+			Symbol.Time => {
+				if name == "sleep" { return Symbol.Sleep }
+				let library = self.codebase.standard() ?? return none
+				let time = self.codebase.member(library, "time")
+				if time is none or time is not Entry.Folder { return none }
+				self.entrySymbol(self.codebase.member(time.id, name) ?? return none)
+			}
+			Symbol.Standard => {
+				if name == "time" { return Symbol.Time }
+				if name == "package" {
+					let file = self.codebase.settings(at(self.loaded, self.file())) ?? return none
+					return self.entrySymbol(Entry.File { file })
+				}
+				let library = self.codebase.standard() ?? return none
+				self.entrySymbol(self.codebase.member(library, name) ?? return none)
+			}
+			Symbol.Folder as { id } =>
+				self.entrySymbol(self.codebase.member(id, name) ?? return none)
+			Symbol.Declaration as { name = owner } => {
+				let scope = self.namespaceScope(owner) ?? return none
+				if name.startsWith("#") and not self.isInside(scope) { return none }
+				self.declared(scope, name)
+			}
+		}
+	}
+
+	-- Declares the names of every loaded file.
+	function declareModules = (
+		checker: Checker
+		roots: Array<NodeId>
+		entry: Integer
+	) mutates checker.state => {
+		reportScan(checker, roots, entry)
+		for file, position in roots {
+			checker.state.modules.current = position
+			let source = checker.state.modules.source()
+			checker.state.modules.visitFolder(source.folder)
+			let role = checker.state.modules.role()
+			let isModule = source.kind.isModule()
+				or role == Role.application
+				or role == Role.configuration
+			declareScope(checker, syntax.module(checker.tree, file), isModule)
+		}
+		paths.resolveAliases(checker)
+		turns.declarePending(checker)
+		for file, position in roots {
+			let isModule = checker.state.modules.loadedFile(position).kind.isModule()
+			if isModule and checker.state.modules.exportedBy(position) is none {
+				let message = "This module needs one export. Write `export = value`, `export function = …` or `export type = …`"
+				checker.error(codes.exportCount, message, checker.span(file))
+			}
+		}
+		renderers.declareRenderers(checker, roots)
+		checker.state.modules.current = entry
+		platform.declareRoot(checker, at(roots, entry))
+		adapters.declareAdapters(checker)
+		checker.state.modules.current = entry
+	}
+
+	-- Two files with the same name, although none of them is loaded.
+	function reportFolderConflicts = (
+		checker: Checker
+		roots: Array<NodeId>
+	) mutates checker.state => {
+		let conflicts = copy checker.state.modules.conflicts
+		checker.state.modules.conflicts.clear()
+		for id in conflicts.keys().toArray().sort() {
+			let { firstUser, issues } = conflicts.get(id) ?? continue
+			let user = firstUser.load()
+			if user < 0 { continue }
+			let span = checker.span(at(roots, user))
+			for { code, message } in issues { checker.error(code, message, span) }
+		}
+	}
+
+	-- Declares the names of statements in the current scope. In a module, only declarations belong
+	-- there.
+	function declareScope = (
+		checker: Checker
+		statements: Array<NodeId>
+		isModule: Boolean
+	): Void mutates checker.state => {
+		for node in statements {
+			if not declareExport(checker, node) { continue }
+			let members = syntax.namespaceOf(checker.tree, node)
+			if members is none {
+				declareStatement(checker, node, isModule)
+			} else {
+				declareNamespace(checker, node, members.name, members.members)
+			}
+		}
+		functions.declareFunctions(checker, statements)
+	}
+
+	-- A standalone reference still binds in statement order unless it is needed by a function.
+	-- Repeating an invalidated name is checked there.
+	function registerReference = (
+		checker: Checker
+		node: NodeId
+		names: Array<Name>
+		isRequired: Boolean
+	) mutates checker.state => {
+		mutable declared: Array<Name> = []
+		for name in names {
+			use scope = at(checker.state.modules.scopes, checker.state.modules.current)
+			if not isRequired and scope.names.includes(name.text) { continue }
+			scope.aliasNames[name.text] = node
+			bindDeclaration(checker, name)
+			checker.state.globals.register(name, node, LocalKind.Let, isRequired)
+			declared.push(name)
+		}
+		if syntax.view(checker.tree, node) is not View.Destructuring { return }
+		if declared.length > 0 {
+			checker.state.globals.patterns[node] = declared
+		} else if isRequired {
+			checker.state.globals.emptyPatterns[node] = checker.state.modules.current
+		}
+	}
+
+	function bindDeclaration = (checker: Checker, name: Name) mutates checker.state => {
+		checker.checkBinding(name)
+		let previous = checker.state.modules.declared(checker.state.modules.current, name.text)
+		if previous is not none and previous is Symbol.Declaration {
+			reportSecond(checker, name, previous.name)
+		}
+		checker.state.modules.bind(name)
+	}
+
+	-- Reads a default of a field again among the declarations where it was written.
+	function inSource = <Result>(
+		checker: Checker
+		node: NodeId
+		owner: Integer?
+		check: (checker: Checker) => Result mutates checker.state
+	): Result mutates checker.state => {
+		let scope = if owner is none {
+			scopeAround(checker, checker.span(node))
+		} else {
+			at(checker.state.declaredTypes, owner).scope
+		}
+		inScope(checker, scope, (checker): Result => {
+			checker.state.typeScope = owner
+			if owner is not none { generics.activateType(checker, owner) }
+			check(checker)
+		})
+	}
+
+	function inNamespace = <Result>(
+		checker: Checker
+		name: Name
+		check: (checker: Checker) => Result mutates checker.state
+	): Result? mutates checker.state => {
+		let scope = checker.state.modules.namespaceScope(name) ?? return none
+		let around = checker.state.modules.current
+		checker.state.modules.current = scope
+		let result = check(checker)
+		checker.state.modules.current = around
+		result
+	}
+
+	-- A dependency may need its own signature or body checked immediately.
+	function inDeclaration = <Result>(
+		checker: Checker
+		name: Name
+		check: (checker: Checker) => Result mutates checker.state
+	): Result mutates checker.state => inScope(checker, checker.state.modules.scopeOf(name), check)
+
+	-- Reads a declaration with the type and constant arguments of its enclosing block. Values of the
+	-- running program never cross this boundary.
+	function inScope = <Result>(
+		checker: Checker
+		scope: Integer
+		check: (checker: Checker) => Result mutates checker.state
+	): Result mutates checker.state => {
+		let around = checker.state.modules.current
+		let method = checker.state.methodOwner
+		let typeScope = checker.state.typeScope
+		let bindings = copy checker.state.generics.active
+		let block = at(checker.state.modules.scopes, scope).block
+		checker.state.modules.current = scope
+		checker.state.methodOwner = none
+		checker.state.typeScope = none
+		checker.state.generics.active = if block is none { {} } else { block.bindings }
+		let result = check(checker)
+		checker.state.modules.current = around
+		checker.state.methodOwner = method
+		checker.state.typeScope = typeScope
+		checker.state.generics.active = bindings
+		result
+	}
+
+	-- The name of a function in the IR: a name of the source when it can be written there.
+	function functionLabel = (checker: Checker, position: Integer): String => {
+		let name = at(checker.state.functions, position).name
+		if isIdentifier(name) { name } else { "%function" }
+	}
+}
+
+-- The file of the standard library that manages the instances on the display.
+let displayManagerFile = "ui/Element.display"
+
+-- The file that makes a folder a renderer written in the language of the platform.
+let platformRenderer = "render.js"
+
+-- The parts of the standard library that need a system.
+let withoutPage = ["fs/File.fa", "fs/Directory.fa", "http/Server.fa", "process/Process.fa"]
+
+-- The part that needs several threads with the same memory.
+let onlyNative = "parallel/"
+
+-- What the scan of the folders found, on the files that are loaded.
+function reportScan = (
+	checker: Checker
+	roots: Array<NodeId>
+	entry: Integer
+) mutates checker.state => {
+	let found = copy checker.state.modules.codebase.diagnostics
+	for issue in found {
+		let position = at(checker.state.modules.positions, issue.file)
+		if position is none {
+			keepConflict(checker, issue)
+			continue
+		}
+		let isProgram = checker.state.modules.loadedFile(position).kind is FileKind.Program
+		if position == entry and issue.code == "MOD001" and isProgram { continue }
+		checker.error(issue.code, issue.message, checker.span(at(roots, position)))
+	}
+}
+
+function keepConflict = (checker: Checker, issue: ScanDiagnostic) mutates checker.state => {
+	let conflict = issue.conflict ?? return
+	if issue.file >= conflict.file { return }
+	if at(checker.state.modules.positions, conflict.file) is not none { return }
+	checker.state.modules.conflicts.getOrInsert(conflict.folder, {}).issues.push(issue)
+}
+
+-- Notes the export of a file. Gives `false` for a second one, which is refused.
+function declareExport = (checker: Checker, node: NodeId): Boolean mutates checker.state => {
+	let name = syntax.exportName(checker.tree, node) ?? return true
+	let file = checker.state.modules.file()
+	if checker.state.modules.exportedBy(file) is not none {
+		let message = "This file already has an export. Group related declarations in an exported namespace"
+		checker.error(codes.exportCount, message, name.span())
+		return false
+	}
+	at(checker.state.modules.exports, file) = name
+	true
+}
+
+function declareNamespace = (
+	checker: Checker
+	node: NodeId
+	name: Name
+	members: Array<NodeId>
+) mutates checker.state => {
+	let parent = checker.state.modules.current
+	bindDeclaration(checker, name)
+	checker.validName(name)
+	let span = checker.span(node)
+	let around = checker.state.modules.scopeIdentity(parent)
+	let child = checker.state.modules.addScope(span, identity.named(around, name.text))
+	checker.state.modules.namespaces[name.start] = child
+	checker.state.modules.current = child
+	if checker.enter(1, span) {
+		declareScope(checker, members, true)
+		checker.leave(1)
+	}
+	checker.state.modules.current = parent
+}
+
+function declareStatement = (
+	checker: Checker
+	node: NodeId
+	isModule: Boolean
+) mutates checker.state => {
+	let current = checker.state.modules.current
+	if syntax.alias(checker.tree, node) is not none {
+		checker.state.modules.aliases.push({ scope = current, node })
+		return
+	}
+	use scope = at(checker.state.modules.scopes, current)
+	let isMember = scope.parent is not none and scope.turn == 0
+	when syntax.view(checker.tree, node) is {
+		View.Test => {
+			if not checker.state.modules.isTest() { refuseStatement(checker, node, isModule) }
+		}
+		View.Watch => {
+			if isMember {
+				let message = "A `watch` block belongs to its file: declare it outside the namespace"
+				checker.error(codes.sharedState, message, checker.span(node))
+			} else if isModule and checker.state.modules.source().kind.isModule() {
+				-- The entry starts its own blocks, among its statements.
+				checker.state.globals.watched.push({ scope = current, node })
+			}
+		}
+		View.StaticIf => checker.state.modules.pending.push({ scope = current, node, isModule })
+		View.StaticFor as source => {
+			if not isModule { return }
+			let isKnown = checker.state.modules.turn() != 0 or repeats(checker, source.body)
+			if isKnown and checker.state.modules.source().kind.isModule() {
+				checker.state.modules.pending.push({ scope = current, node, isModule })
+			}
+		}
+		-- Only the entry's top-level statements are visited again. A namespace or a sibling file can
+		-- contain a refused declaration that nobody reads, or that a later alias would otherwise
+		-- hide.
+		View.Use as { name } => registerReference(checker, node, [name], isModule)
+		View.Destructuring as { kind, pattern } => {
+			let localKind = destructuring.declarationKind(kind)
+			if localKind is not none {
+				declarePattern(checker, node, pattern, localKind, isModule)
+			} else if isModule {
+				registerReference(checker, node, syntax.bindingNames(checker.tree, pattern), true)
+			}
+		}
+		View.Static as { name } => {
+			compileTime.declareStatic(checker, current, name, node)
+			bindDeclaration(checker, name)
+		}
+		View.Function as { name } => bindDeclaration(checker, name)
+		View.TypeDeclaration as { name } => bindDeclaration(checker, name)
+		View.Declaration as { kind, name } => {
+			bindDeclaration(checker, name)
+			if isMember and kind.isReactive() {
+				let message = "A reactive value belongs to its file: declare it outside the namespace, and give functions that read or change it"
+				checker.error(codes.sharedState, message, name.span())
+			}
+			let isRequired = isModule or syntax.exportName(checker.tree, node) is not none
+			checker.state.globals.register(name, node, kind, isRequired)
+		}
+		else => refuseStatement(checker, node, isModule)
+	}
+}
+
+function refuseStatement = (
+	checker: Checker
+	node: NodeId
+	isModule: Boolean
+) mutates checker.state => {
+	if isModule { checker.error(codes.moduleStatement, misplacedStatement, checker.span(node)) }
+}
+
+let misplacedStatement = "Only declarations belong in a module. Put this statement inside a function"
+
+function declarePattern = (
+	checker: Checker
+	node: NodeId
+	pattern: NodeId
+	kind: LocalKind
+	isModule: Boolean
+) mutates checker.state => {
+	mutable names: Array<Name> = []
+	-- The pattern checker reports repeated names at their binding.
+	for name in syntax.bindingNames(checker.tree, pattern) {
+		if not names.some((known) => known.text == name.text) { names.push(name) }
+	}
+	for name in names {
+		bindDeclaration(checker, name)
+		checker.state.globals.register(name, node, kind, isModule)
+	}
+	if names.length == 0 and isModule {
+		checker.state.globals.emptyPatterns[node] = checker.state.modules.current
+	} else {
+		checker.state.globals.patterns[node] = names
+	}
+}
+
+-- Whether a file can repeat this code: it declares nothing that has a name. Each statement that it
+-- can't repeat is reported.
+function repeats = (checker: Checker, node: NodeId): Boolean mutates checker.state => {
+	let repeated = "An `@for` of a file would declare this name once for each item: only `watch` blocks and tests can repeat"
+	when syntax.view(checker.tree, node) is {
+		View.Watch => return true
+		View.Test => { if checker.state.modules.isTest() { return true } }
+		View.Block as { items } => {
+			mutable isRepeated = true
+			for item in items {
+				if not repeats(checker, item) { isRepeated = false }
+			}
+			return isRepeated
+		}
+		View.StaticFor as source => return repeats(checker, source.body)
+		View.StaticIf as { thenBody, elseBody } => {
+			let isRepeated = repeats(checker, thenBody)
+			return (elseBody is none or repeats(checker, elseBody)) and isRepeated
+		}
+		View.Function | View.TypeDeclaration | View.Declaration | View.Destructuring | View.Static | View.Use => {
+			checker.error(codes.repeatedDeclaration, repeated, checker.span(node))
+			return false
+		}
+		else => {}
+	}
+	checker.error(codes.moduleStatement, misplacedStatement, checker.span(node))
+	false
+}
+
+function reportSecond = (checker: Checker, name: Name, previous: Name) mutates checker.state => {
+	let exported = checker.state.modules.exported()
+	let parent = at(checker.state.modules.scopes, checker.state.modules.current).parent
+	if parent is none and (exported == previous or exported == name) {
+		let conflict = if exported == name { previous } else { name }
+		let message = "`{name.text}` is the name of this file and refers to its export. Choose another declaration name"
+		checker.error(codes.fileNameConflict, message, conflict.span())
+	} else {
+		let message = "`{name.text}` is already declared in this scope"
+		checker.error(codes.declaredTwice, message, name.span())
+	}
+}
+
+-- The last scope that holds this code, or that of its file.
+function scopeAround = (checker: Checker, span: SourceSpan): Integer => {
+	use scopes = checker.state.modules.scopes
+	mutable position = scopes.length - 1
+	while position >= 0 {
+		let bounds = at(scopes, position).bounds
+		if bounds is not none and bounds.start <= span.start and span.end <= bounds.end {
+			return position
+		}
+		position -= 1
+	}
+	checker.tree.sourceMap.fileIndex(span.start)
+}

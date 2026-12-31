@@ -1,0 +1,84 @@
+-- The declarations by their place and their name, so that no lookup walks the whole program.
+use { Checker } = root.check
+use { ValueType } = root.checked.core
+use { Template } = root.generics.core
+use { Home } = names
+
+export namespace = {
+	-- What holds a declaration: a type, or the scope of a file, a namespace or a block.
+	type Home = Union {
+		Type = { id: Integer }
+		Scope = { id: Integer }
+
+		function new = (owner: Integer?, scope: Integer): Self =>
+			if owner is none { Self.Scope { id = scope } } else { Self.Type { id = owner } }
+	}
+
+	type Key = {
+		home: Home
+		name: String
+	}
+
+	-- The first declaration of each kind. Another one with its name is an error, or an instance of
+	-- the same generic declaration.
+	type Names = {
+		functions: Map<Key, Integer> = []
+		types: Map<Key, Integer> = []
+		generics: Map<Key, Template> = []
+
+		-- The declaration of each named union and enumeration.
+		owners: Map<ValueType, Integer> = []
+
+		function addFunction = (
+			self
+			home: Home
+			name: String
+			position: Integer
+		) mutates self.functions => {
+			self.functions.getOrInsert({ home, name }, position)
+		}
+
+		function addType = (
+			self
+			home: Home
+			name: String
+			position: Integer
+		) mutates self.types => {
+			self.types.getOrInsert({ home, name }, position)
+		}
+
+		function addTemplate = (self, name: String, template: Template) mutates self.generics => {
+			let home = Home.new(template.owner, template.scope)
+			self.generics.getOrInsert({ home, name }, copy template)
+		}
+
+		function addOwner = (self, valueType: ValueType, position: Integer) mutates self.owners => {
+			self.owners.getOrInsert(valueType, position)
+		}
+
+		function functionAt = (self, home: Home, name: String): Integer? =>
+			self.functions.get({ home, name })
+
+		function declaredType = (self, home: Home, name: String): Integer? =>
+			self.types.get({ home, name })
+
+		function template = (self, home: Home, name: String): Template? =>
+			self.generics.get({ home, name })
+
+		-- The type which owns the methods of a union or of an enumeration, behind an alias.
+		function owner = (self, valueType: ValueType): Integer? => self.owners.get(valueType)
+
+		function hasTemplates = (self): Boolean => self.generics.size > 0
+
+		function templates = (self): Array<Template> => self.generics.values().toArray()
+	}
+
+	-- Whether this type, or the current scope, already declares this name.
+	function isDeclared = (checker: Checker, owner: Integer?, name: String): Boolean => {
+		let home = Home.new(owner, checker.state.modules.current)
+		use names = checker.state.names
+		names.functionAt(home, name) is not none
+			or names.declaredType(home, name) is not none
+			or names.template(home, name) is not none
+	}
+}

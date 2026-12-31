@@ -173,8 +173,13 @@ export namespace = {
 							sourceMap = parsed.tree.sourceMap
 						}
 					}
-					let lowered = lower(program, file, parsed.tree.sourceMap, overflowChecks)
+					mutable lowered = lower(program, file, parsed.tree.sourceMap, overflowChecks)
 					if lowered.program is not none {
+						use { names, directories } = project.libraries
+						lowered.program.libraries = {
+							names = copy names
+							folders = copy directories
+						}
 						let isEvaluated = at(project.codebase.files, project.entry).kind
 							is FileKind.Configuration
 						try compilation.validate(lowered.program, file, isEvaluated)

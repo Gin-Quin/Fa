@@ -86,7 +86,7 @@ function parsedNumber = (
 		ValueType.BigInt
 	}
 	let kind = if target is ValueType.Enumeration {
-		enumerations.enumerationPosition(checker, target.id, text, span)
+		enumerations.enumerationPosition(checker, target, text, span)
 	} else if target.isFloat() {
 		ExpressionKind.ParseFloat { operand }
 	} else {

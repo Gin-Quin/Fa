@@ -1,6 +1,6 @@
 -- An application has one exported entry. Standalone files and scripts run their statements before
 -- any exported function. A library only declares names.
-use { append, at } = deps.foundation
+use { append, at, small } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { Checker } = root.check
@@ -47,10 +47,11 @@ export namespace = {
 			if block.effects.completes { continueWith(checker, block.block, shown.block) }
 			return true
 		}
-		let entry = checker.state.functions.findIndex(
-			(function_) => function_.declaration == exported and not function_.isPredicate
-		)
-		if entry is not none { return callEntry(checker, body, block, entry, span) }
+		for given, entry in checker.state.functions {
+			if given.declaration == exported and not given.isPredicate {
+				return callEntry(checker, body, block, entry, span)
+			}
+		}
 		if role != Role.application { return true }
 		let message = "An application needs an entry: write `export function = () => {{ … }}`, or `export component = {{ … }}`"
 		checker.error(codes.entrySignature, message, span)
@@ -116,7 +117,7 @@ function callEntry = (
 	body.isAsync = isAsync
 	body.waits = isAsync
 	let kind = ExpressionKind.Call {
-		callee = Callee.Function { functionId = entry }
+		callee = Callee.Function { functionId = small(entry) }
 		arguments = values.map((value) => value.expression)
 	}
 	mutable call = Value.new(checker.state.code, kind, result, span)

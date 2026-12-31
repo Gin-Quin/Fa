@@ -140,14 +140,14 @@ export namespace = {
 		let payload = if fields.length == 0 { none } else {
 			let object = checker.state.types.addObject(
 				fields.map(
-					(field) => Field.new(
-						field
-						if field is "index" | "length" | "position" {
+					(field) => Field {
+						name = field
+						valueType = if field is "index" | "length" | "position" {
 							ValueType.Integer(checker.target.integer())
 						} else {
 							ValueType.String
 						}
-					)
+					}
 				)
 			)
 			Payload.Record { id = object }
@@ -418,10 +418,9 @@ export namespace = {
 		operation: String?
 		span: SourceSpan
 	): Boolean mutates checker.state, body => {
-		let started = body.started
+		use started = body.started
 		if started is not none and started.span == span {
-			let all = checker.state.types.union([started.errors, errors])
-			if body.started is not none { body.started.errors = all }
+			started.errors = checker.state.types.union([started.errors, errors])
 			return true
 		}
 		let cover = body.cover

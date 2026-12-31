@@ -27,7 +27,7 @@ export namespace = {
 		if checker.state.functionNames is none {
 			checker.state.functionNames = writtenNames(checker.tree)
 		}
-		checker.state.functionNames?.get(name)
+		checker.state.functionNames.get(name)
 	}
 }
 

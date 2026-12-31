@@ -999,7 +999,7 @@ function typeFormValue = (
 	node: NodeId
 	span: SourceSpan
 	wants: Wants
-): Value? mutates checker.state, body => {
+): Value? mutates checker.state => {
 	let named = generics.genericAt(checker, body, node)
 	if named is not none {
 		if not named.template.isFunction() {
@@ -1129,7 +1129,7 @@ function viewValue = (
 		View.Throw as { operand } => errors.throwError(checker, body, operand, span)
 		View.Await as { operand } => tasks.awaitExpression(checker, body, operand, span, wants)
 		View.Start as { operand } => taskStarts.startExpression(checker, body, operand, span, wants)
-		View.Watch => observers.watch(checker, body, node, span, true)
+		View.Watch => observers.watchBlock(checker, body, node, span, true)
 		View.Break | View.Return | View.Continue => statements.jump(checker, body, node, span)
 		View.Misplaced => if syntax.spread(checker.tree, node) is none {
 			statementWithoutValue(checker, span)

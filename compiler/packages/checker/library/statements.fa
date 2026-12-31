@@ -1502,7 +1502,7 @@ function assignValue = (
 	}
 	let valueType = value.valueType()
 	ranges.writeStart(checker, body, local, path, valueType)
-	mutable statements = [
+	mutable statements: Array<Statement> = [
 		Statement.Assign { local, path = copy path, value = value.expression }
 	]
 	-- The elements of a collection that an assignment replaces keep no link.

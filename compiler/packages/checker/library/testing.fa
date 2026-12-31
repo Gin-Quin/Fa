@@ -83,15 +83,17 @@ function addTests = (
 ) mutates checker.state, names, tests => {
 	let span = checker.span(node)
 	if syntax.exportName(checker.tree, node) is not none {
-		return checker.error(codes.testFileStatement, "A test file has no export", span)
+		checker.error(codes.testFileStatement, "A test file has no export", span)
+		return
 	}
 	let namespace_ = syntax.namespaceOf(checker.tree, node)
 	if namespace_ is not none {
 		if not checker.enter(1, span) { return }
-		modules.inNamespace(checker, namespace_.name, (checker) => {
+		let path = "{prefix}{namespace_.name.text}."
+		modules.inNamespace(checker, namespace_.name, (checker): Boolean => {
 			mutable inside: Names = []
-			let path = "{prefix}{namespace_.name.text}."
 			addGroup(checker, suite, namespace_.members, path, inside, tests)
+			true
 		})
 		checker.leave(1)
 		return
@@ -154,11 +156,11 @@ function testName = (
 	let known = compileTime.computed(checker, none, node, Wants.Value)
 	if known is not Known.Value { return none }
 	let data = known.constant.data
-	if data is not Data.String {
+	if data is not Data.Text {
 		checker.error(codes.invalidTestName, "The name of a test is a string", span)
 		return none
 	}
-	let name = data.value
+	let name = data.text
 	let first = names.get(name)
 	if first is none {
 		names[name] = span

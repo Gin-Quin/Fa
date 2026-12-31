@@ -5,7 +5,7 @@ use { Checker } = root.check
 use { ExpressionId, ExpressionKind, Field, FieldDefault, ObjectPart, ValueType } = root.checked.core
 use { Value } = root.values
 
-use { Initial, Setting, Shape } = configuration
+use { configurationType, Initial, Setting, Shape } = configuration
 
 export namespace = {
 	let targets = [
@@ -133,7 +133,7 @@ export namespace = {
 			fields.push({
 				name = setting.name
 				valueType = if isOptional {
-					root.check.optional(checker, valueType)
+					checker.optional(valueType)
 				} else {
 					valueType
 				}

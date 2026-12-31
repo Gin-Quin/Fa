@@ -23,7 +23,7 @@ export namespace = {
 	) mutates checker.state, entry, tests => {
 		if checker.state.globals.modules.length == 0 { return }
 		let graph = Graph.new(checker)
-		for block in checker.state.globals.blocks {
+		for block in copy checker.state.globals.blocks {
 			if at(graph.reads, block).length > 0 { continue }
 			let message = "This `watch` block reads no module value, so nothing starts it. Put its code inside a function"
 			let span = checker.state.globals.nameOf(block).span()
@@ -45,7 +45,8 @@ function reportCycles = (
 	graph: Graph
 	order: Array<ModuleId>
 ) mutates checker.state => {
-	let known = order.toSet()
+	mutable known: Set<ModuleId> = []
+	for id in order { known.add(id) }
 	for position in 0..graph.reads.length {
 		let id: ModuleId = small(position)
 		if known.includes(id) { continue }
@@ -150,7 +151,7 @@ function neededEarly = (
 	}
 	mutable early: Array<ModuleId> = []
 	mutable called: Set<Integer> = []
-	function add = (uses: Uses) mutates early, called, needed => {
+	function add = (uses: Uses) => {
 		mutable calls = copy uses.calls
 		append(calls, uses.destroys)
 		append(calls, uses.handlers)
@@ -259,7 +260,11 @@ type Graph = {
 			mutable seen: Set<Integer> = []
 			let initializer = stored.module.initializer
 			let calls: Array<Integer> = if initializer is none { [] } else { [initializer] }
-			graph.reads.push(graph.call(calls, seen).toSet().values().toArray())
+			mutable reads: Array<ModuleId> = []
+			for id in graph.call(calls, seen) {
+				if not reads.includes(id) { reads.push(id) }
+			}
+			graph.reads.push(reads)
 		}
 		graph
 	}

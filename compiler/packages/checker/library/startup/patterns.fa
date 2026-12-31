@@ -31,7 +31,7 @@ export namespace = {
 			let local = body.lookup(name.text) ?? return none
 			let valueType = body.local(local).valueType ?? return none
 			intervals.push(body.facts.read(local)?.interval)
-			fields.push(Field.new(name.text, valueType))
+			fields.push(Field { name = name.text, valueType })
 			let kind = ExpressionKind.Local { local }
 			let value = checker.state.code.add(kind, valueType, name.span())
 			parts.push(ObjectPart.Value { field, value })

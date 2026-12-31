@@ -11,6 +11,7 @@ use expressions = root.expressions
 use { Condition } = root.facts
 use recordStores = root.recordStores
 use { Body, Ways } = root.scopes
+use genericConstants = root.generics.constants
 use { LogicOperator } = root.syntax
 use { ConditionOf, Value, Wants, Way } = root.values
 use { at } = deps.foundation
@@ -280,7 +281,7 @@ export namespace = {
 		if context != ConditionOf.whenBranch
 			and body.facts.isReached()
 			and not (whenTrue.isReached() and whenFalse.isReached())
-			and not root.generics.constants.hasBoundConstants(checker) {
+			and genericConstants.boundConstants(checker).length == 0 {
 			let holds = whenTrue.isReached()
 			let advice = if condition.effects.hasEffect {
 				"only its effects matter"

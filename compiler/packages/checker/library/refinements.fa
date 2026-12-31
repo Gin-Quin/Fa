@@ -11,6 +11,7 @@ use constants = root.constants
 use { ConstantError, IntegerConstant } = root.constants
 use expressions = root.expressions
 use { IntegerSet } = root.integerSet
+use integerUnions = root.integerUnions
 use { Interval } = root.intervals
 use syntax = root.syntax
 use { LogicOperator, View } = root.syntax
@@ -25,10 +26,10 @@ export namespace = {
 	): ValueType? mutates checker.state => {
 		let valueType = checker.writtenType(base, false) ?? return none
 		if valueType is ValueType.Never { return valueType }
-		let integers = checker.state.types.integers(valueType)
+		let integers = integerUnions.integers(checker.state.types, valueType)
 		let first = integers.get(0)
 		if first is none
-			or not checker.state.types.onlyIntegers(valueType)
+			or not integerUnions.onlyIntegers(checker.state.types, valueType)
 			or not integers.every((other) => other.base == first.base) {
 			let given = expressions.describe(checker, valueType)
 			let message = "A condition limits one integer type, and this is {given}. Inside another type, write the limited one in parentheses, like `(Integer where self >= 0)?`"
@@ -240,11 +241,12 @@ function matchedBySelf = (
 	pattern: NodeId
 	negated: Boolean
 ): IntegerSet? mutates checker.state, limited => {
+	let whole = copy limited.whole
 	mutable ranges: Array<Interval> = []
 	for alternative in checker.tree.alternatives(pattern) {
 		let range = syntax.range(checker.tree, alternative)
 		if range is none {
-			let known = limit(checker, limited, alternative, limited.whole) ?? return none
+			let known = limit(checker, limited, alternative, whole) ?? return none
 			ranges.push(Interval.exact(known.value))
 			continue
 		}
@@ -256,7 +258,7 @@ function matchedBySelf = (
 			matched = last.range
 		}
 		if range.start is not none {
-			let first = limit(checker, limited, range.start, limited.whole) ?? return none
+			let first = limit(checker, limited, range.start, whole) ?? return none
 			if first.isFromParameter { isGeneric = true }
 			matched.minimum = first.value
 		}

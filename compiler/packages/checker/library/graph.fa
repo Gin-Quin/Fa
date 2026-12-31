@@ -437,8 +437,9 @@ function nodeOf = (
 		discardUnread(checked.body, code, uses.locals)
 		node.modules = checked.body.modules.map((slot) => slot.module)
 		node.writes = checked.body.writtenModules()
+		let changes = copy checked.body.changes
 		node.changes = node.modules.filter(
-			(module) => checked.body.changes.includes(checker.state.globals.nameOf(module))
+			(module) => changes.includes(checker.state.globals.nameOf(module))
 		)
 	}
 	for { action, holder } in uses.actions {

@@ -2,6 +2,7 @@
 -- the source, then both written endpoints, before checking either endpoint.
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
+use accessIndices = root.access.indices
 use arrays = root.arrays
 use branches = root.branches
 use { Checker } = root.check
@@ -52,7 +53,7 @@ export namespace = {
 		}
 		let kind = ExpressionKind.Index {
 			array = held?.value ?? owner
-			index = indices.plain(checker.state.code, index)
+			index = accessIndices.plain(checker.state.code, index)
 			input = IndexInput.View { local = held?.local }
 		}
 		value.expression = checker.state.code.add(kind, valueType, span)

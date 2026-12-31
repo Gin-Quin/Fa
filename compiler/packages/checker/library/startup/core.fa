@@ -355,11 +355,20 @@ export namespace = {
 			let span = checker.span(node)
 			if not checker.enter(1, span) { continue }
 			let producer = identity.named(checker.state.modules.scopeIdentity(scope), "watch")
-			modules.inScope(checker, scope, (checker) => {
-				identity.producing(checker, producer, (checker) => {
-					checker.once(none, (checker) => { watchedBlock(checker, node) })
-				})
-			})
+			modules.inScope(
+				checker
+				scope
+				(checker): Boolean =>
+					identity.producing(
+						checker
+						producer
+						(checker): Boolean =>
+							checker.once(none, (checker): Boolean => {
+								watchedBlock(checker, node)
+								true
+							})
+					)
+			)
 			checker.leave(1)
 		}
 	}
@@ -390,11 +399,7 @@ export namespace = {
 	}
 
 	-- The local of a module value that this body already reads.
-	function connectedModule = (
-		checker: Checker
-		body: Body
-		text: String
-	): LocalId? mutates checker.state => {
+	function connectedModule = (checker: Checker, body: Body, text: String): LocalId? => {
 		let constant = compileTime.storageNamed(checker, text)
 		if constant is not none { return slotOf(body, constant.id) }
 		let name = globalNamed(checker, body, text) ?? return none
@@ -462,13 +467,12 @@ export namespace = {
 		checker: Checker
 		functionId: Integer
 	): Boolean mutates checker.state => {
-		for { caller }, first in checker.state.globals.reading {
-			if caller == functionId {
-				reportCycle(checker, first)
-				return true
-			}
+		mutable first: Integer? = none
+		for { caller }, position in checker.state.globals.reading {
+			if first is none and caller == functionId { first = position }
 		}
-		false
+		if first is not none { reportCycle(checker, first) }
+		first is not none
 	}
 
 	-- The initializer of this value depends on itself.
@@ -588,12 +592,12 @@ function initializerOf = (checker: Checker, name: Name): Initializer? mutates ch
 		DeclarationState.Ready as { initializer } => return initializer
 		DeclarationState.Failed | DeclarationState.Risky => return none
 		DeclarationState.Reading => {
-			for { name as open }, first in checker.state.globals.reading {
-				if checker.state.globals.values.get(open)?.node == node {
-					reportCycle(checker, first)
-					return none
-				}
+			mutable first: Integer? = none
+			for { name as open }, position in checker.state.globals.reading {
+				let reads = checker.state.globals.values.get(open)?.node == node
+				if first is none and reads { first = position }
 			}
+			if first is not none { reportCycle(checker, first) }
 			return none
 		}
 		DeclarationState.Pending => {}
@@ -729,7 +733,8 @@ function checkInitializer = (
 function watchedBlock = (checker: Checker, node: NodeId) mutates checker.state => {
 	let name = syntax.watchName(checker.tree, node)
 	mutable body = Body.new(ReturnRule.Initializer)
-	let subscription = observers.watchBlock(checker, body, node, checker.span(node), false) ?? return
+	let subscription = observers.watchBlock(checker, body, node, checker.span(node), false)
+		?? return
 	let valueType = subscription.valueType()
 	let checked = checkedBody(body, subscription.intoBlock(checker.state.code).block) ?? return
 	let span = name.span()

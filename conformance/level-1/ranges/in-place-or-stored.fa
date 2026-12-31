@@ -1,0 +1,36 @@
+-- A range gives the same answer written in place and stored.
+function answers = (number: Integer, low: Integer, high: Integer) => {
+	let exclusive = low..high
+	let inclusive = low..=high
+	let from = low..
+	let below = ..high
+	let through = ..=high
+	assert (number is in low..high) == (number is in exclusive)
+	assert (number is in low..=high) == (number is in inclusive)
+	assert (number is in low..) == (number is in from)
+	assert (number is in ..high) == (number is in below)
+	assert (number is in ..=high) == (number is in through)
+	assert (number is not in low..high) == not (number is in low..high)
+	assert (number is not in low..=high) == (number is not in inclusive)
+	console.log(number is in low..high, number is in low..=high, number is in low.., number is in ..high, number is in ..=high)
+}
+answers(5, 0, 10)
+answers(10, 0, 10)
+answers(-3, -3, -1)
+answers(-1, -3, -1)
+-- prints: true true true true true
+-- prints: false true true false true
+-- prints: true true true true true
+-- prints: false true true false true
+-- Empty ranges.
+answers(5, 5, 5)
+answers(5, 8, 4)
+-- prints: false true true false true
+-- prints: false false false false false
+-- The first and the last integers.
+answers(Integer.maxValue, 0, Integer.maxValue)
+answers(Integer.minValue, Integer.minValue, Integer.maxValue)
+answers(Integer.minValue, Integer.minValue, Integer.minValue)
+-- prints: false true true false true
+-- prints: true true true true true
+-- prints: false true true false true

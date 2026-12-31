@@ -1,6 +1,6 @@
 function answer = (text: String) => text is "y" | "yes"
 function empty = (maybe: Integer?) => maybe is none | 0
-function small = (maybe: Integer?) => maybe is 1..3 | 10
+function small = (maybe: Integer?) => maybe is in 1..3 | 10
 function other = (maybe: Integer?) => maybe is not none | 0
 console.log(answer("y"), answer("yes"), answer("no")) -- prints: true true false
 console.log(empty(none), empty(0), empty(1)) -- prints: true true false

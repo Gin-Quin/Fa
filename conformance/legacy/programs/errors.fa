@@ -31,7 +31,7 @@ let reported = Integer.parse("4x") catch error => {
 console.log(reported)
 -- prints: caught ParseError { input = "4x", message = "\"4x\" is not an integer" }
 -- prints: 0
-function check = (value: Integer): Boolean => value is 1 | 2 | 10..
+function check = (value: Integer): Boolean => value is in 1 | 2 | 10..
 console.log(check(2), check(5), check(12))
 -- prints: true false true
 let maybe: Integer? = none

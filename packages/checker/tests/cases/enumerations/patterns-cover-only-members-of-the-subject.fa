@@ -13,4 +13,4 @@ function other = (color: Color) => color is Light.red -- error: E-CMP-7
 function raw = (color: Color) => color is 9 -- error: E-CMP-7
 let integer = 9 is Color.red -- error: E-CMP-7
 function every = (color: Color) => color is Color.green | Color.blue | Color.red -- warning: W-CMP-1
-function range = (color: Color) => color is 0..10 -- error: E-CMP-7
+function range = (color: Color) => color is in 0..10 -- error: E-CMP-7

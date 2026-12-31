@@ -127,17 +127,25 @@ See [smart bound checks](/collections/arrays#smart-bound-checks) and [errors](/v
 
 ## Matching a range
 
-Ranges are patterns: they can be used with `is` and in the branches of a `when`. A value matches a range when the range contains it.
+Test whether a range contains an integer with `is in`, and use `is not in` for the opposite. The operators are the same for a range written in place and for a [stored one](#ranges-as-values):
 
 ```fa
-if age is 18.. {
+if age is in 18.. {
 	console.log("Adult")
 }
 
-if score is not 0..=100 {
+if score is not in 0..=100 {
 	console.log("Invalid score")
 }
+
+let passing = 60..=100
+
+if score is in passing {
+	console.log("passed")
+}
 ```
+
+In the branches of a `when`, a range is a pattern written alone:
 
 ```fa
 let label = when score is {
@@ -148,17 +156,23 @@ let label = when score is {
 }
 ```
 
-Like every `is` check, matching a range narrows the type of the value: inside the `0..60` branch, `score` is an `Integer<min = 0, max = 59>`. See [numbers](/values/numbers#minimum-and-maximum-values) and [conditionals](/control-flow/conditionals).
+Like an `is` check, matching a range written in place narrows the type of the value: inside the `0..60` branch, `score` is an `Integer<min = 0, max = 59>`. See [numbers](/values/numbers#minimum-and-maximum-values) and [conditionals](/control-flow/conditionals).
 
-A range pattern is written with `..` or `..=`, and only matches integers: compare floats with `<` and `>=`. Its bounds can be any integer expressions; the narrowing uses what the compiler knows about them. A `Range` stored in a name is a value, not a pattern: test it with `is in`. A range written in place is tested with `is`: `score is in 0..60` is a warning, which the formatter rewrites into `score is 0..60`.
+Alternatives can hold ranges beside literals, types and `none`. The operator is written once, for the whole group:
 
 ```fa
-let passing = 60..=100
+if byte is in 45 | 48..=57 {
+	console.log("a sign or a digit")
+}
 
-if score is in passing {
-	console.log("passed")
+if byte is not in (45 | 48..=57) {
+	console.log("neither")
 }
 ```
+
+A range written in place only matches integers: compare floats with `<` and `>=`. Its bounds can be any integer expressions; the narrowing uses what the compiler knows about them. The value is evaluated once, before the bounds, and a bound that can't change the answer isn't evaluated.
+
+Without `in`, `score is 0..60` is an error, which `fa format` corrects. A stored range is a value and not a pattern: it can't be an alternative or a branch of a `when`.
 
 ## Ranges as values
 

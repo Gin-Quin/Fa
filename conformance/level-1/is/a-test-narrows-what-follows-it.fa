@@ -1,12 +1,12 @@
 type Point = { x: Integer, y: Integer }
 function toByte = (value: Integer): UInt8 => {
-	if value is not 0..=255 {
+	if value is not in 0..=255 {
 		return 0
 	}
 	value
 }
 function grow = (value: Integer): Int8 => {
-	let small = value is 0..100
+	let small = value is in 0..100
 	if small {
 		return value + 27
 	}

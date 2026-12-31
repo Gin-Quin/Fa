@@ -81,14 +81,14 @@ async function once = (
 	loop {
 		let { first, headers } = try await reader.head()
 		let status = Integer.parse(first.split(" ").get(1) ?? "") catch _error => 0
-		if not first.startsWith("HTTP/1.") or status is not 100..=599 {
+		if not first.startsWith("HTTP/1.") or status is not in 100..=599 {
 			throw ReadError.Refused {
 				status = 400
 				message = "the server does not answer in HTTP/1.1"
 			}
 		}
 		-- Another answer follows these ones.
-		if status is 100..=199 { continue }
+		if status is in 100..=199 { continue }
 		let isEmpty = method == "HEAD" or status is 204 | 304
 		let content = if isEmpty { Bytes.from([]) } else {
 			try await reader.body(headers, maximumBody, true)

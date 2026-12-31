@@ -239,8 +239,8 @@ Compound assignment: `+=` `-=` `*=` `**=` `/=` `//=` `%%=`, and `.=` to assign s
 | | |
 | --- | --- |
 | `==` `!=` | deep structural equality of the data fields (sets, pools and maps compare without order; relation and private fields are not compared; values containing functions can't be compared) |
-| `is` `is not` | pattern, type or literal match, with narrowing: `value is Animal`, `status is "ready"`, `score is 0..60`, `answer is "y" \| "yes"` |
-| `is in` `is not in` | membership |
+| `is` `is not` | pattern, type or literal match, with narrowing: `value is Animal`, `status is "ready"`, `answer is "y" \| "yes"` |
+| `is in` `is not in` | membership in a collection or a range: `id is in allowed`, `score is in 0..60`, `count is in 1 \| 5..10`. A range written in place narrows the value. |
 | `<` `<=` `>` `>=` | ordering, chainable: `0 < x <= 100` evaluates each operand once; `<` is followed by whitespace (otherwise it opens a [generic list](#generics)) |
 | `and` `or` | short-circuiting; `and` binds tighter than `or` |
 | `not` | negation, binds tighter than `and`: `not a and b` is `(not a) and b` |

@@ -100,7 +100,9 @@ fn is_pattern_with_literal_alternatives() {
 
 #[test]
 fn is_pattern_with_ranges() {
-	assert_statement("x is 1 | 2..5", "(x is (1 | (2..5)))");
+	assert_statement("x is in 1 | 2..5", "(x is in (1 | (2..5)))");
+	assert_statement("x is not in -8..=n + 1", "(x is not in (-8..=(n + 1)))");
+	assert_statement("x is in 1..5 and y", "((x is in (1..5)) and y)");
 }
 
 #[test]

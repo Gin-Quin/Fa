@@ -21,7 +21,7 @@ export type = {
 
 	function notFound = (message: String = "Not found"): Response => Response.text(message, 404)
 
-	function isSuccess = (self): Boolean => self.status is 200..=299
+	function isSuccess = (self): Boolean => self.status is in 200..=299
 
 	function readText = (self): String => String.fromUtf8Lossy(self.body)
 }

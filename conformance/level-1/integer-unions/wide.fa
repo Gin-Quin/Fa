@@ -13,7 +13,7 @@ console.log(byte(0), byte(255), byte(256), byte(UInt128.maxValue), byte("1"))
 -- prints: 0 255 0 0 0
 type Negative = Int64<max = -1>
 type Positive = Int64<min = 4>
-function wide = (value: Negative | Positive): Boolean => value is 4..
+function wide = (value: Negative | Positive): Boolean => value is in 4..
 console.log(wide(Int64.minValue), wide(Int64.maxValue))
 -- prints: false true
 type Literal = 18446744073709551616

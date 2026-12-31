@@ -680,9 +680,28 @@ fn rewrites_a_percentage_call() {
 #[test]
 fn rewrites_a_test_of_a_range_written_in_place() {
 	assert_formats(
-		"let a = score is in 0..60\nlet b = score is not in 0..=60\nlet c = score is in allowed\n",
 		"let a = score is 0..60\nlet b = score is not 0..=60\nlet c = score is in allowed\n",
+		"let a = score is in 0..60\nlet b = score is not in 0..=60\nlet c = score is in allowed\n",
 	);
+	// the parentheses and the alternatives stay as they are
+	assert_formats(
+		"let a = byte is (45 | 48..=57)\nlet b = byte is not (45 | 48..=57) and ready\nlet c = byte is none | (2..)\nlet d = not (byte is (..5))\n",
+		"let a = byte is in (45 | 48..=57)\nlet b = byte is not in (45 | 48..=57) and ready\nlet c = byte is in none | (2..)\nlet d = not (byte is in (..5))\n",
+	);
+	// a comment keeps its place
+	assert_formats(
+		"if score is -- the subject\n\t0..60 { }\n",
+		"if score -- the subject\n\tis in 0..60 {}\n",
+	);
+	// a range inside a slice or a call is not the pattern, and a branch is a pattern without `in`
+	for source in [
+		"let a = item is in items[0..5]\n",
+		"let b = item is in slice(0..5)\n",
+		"let c = answer is 1 | 2\n",
+		"let d = when score is {\n\t0..60 => 1\n\telse => 2\n}\n",
+	] {
+		assert_formats(source, source);
+	}
 }
 
 #[test]
@@ -728,7 +747,7 @@ fn keeps_the_tree_without_the_rewrites() {
 		rewrites: false,
 		..Options::default()
 	};
-	let source = "let a = Percentage(x)\nlet b = s is in 0..60\nlet c = { id = id }\n";
+	let source = "let a = Percentage(x)\nlet b = s is 0..60\nlet c = { id = id }\n";
 	assert_eq!(format_with(source, &options).as_deref(), Ok(source));
 }
 

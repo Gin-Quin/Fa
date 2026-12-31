@@ -15,7 +15,7 @@ export namespace = {
 	-- Whether a header can have this name, in lower case.
 	function isName = (name: String): Boolean => {
 		for byte in name.toUtf8() {
-			if byte is not 48..=57 | 94..=122 | 33 | 35..=39 | 42 | 43 | 45 | 46 | 124 | 126 {
+			if byte is not in 48..=57 | 94..=122 | 33 | 35..=39 | 42 | 43 | 45 | 46 | 124 | 126 {
 				return false
 			}
 		}
@@ -130,7 +130,7 @@ export namespace = {
 		if host == ""
 			or place.includes("@")
 			or place.toUtf8().toArray().some((byte) => byte <= 32)
-			or number is not 1..=65535 {
+			or number is not in 1..=65535 {
 			return none
 		}
 		Address {
@@ -163,7 +163,7 @@ function encoded = (text: String, signs: String): String => {
 	let refused = signs.toUtf8().toArray()
 	mutable written: Array<Byte> = []
 	for byte in text.toUtf8() {
-		if byte is 33..=126 and not refused.includes(byte) {
+		if byte is in 33..=126 and not refused.includes(byte) {
 			written.push(byte)
 		} else {
 			for part in [37, digitOf(byte // 16), digitOf(byte %% 16)] { written.push(part) }

@@ -234,7 +234,7 @@ The table gives the full language rules. Paths through optional or union fields 
 | --- | --- |
 | Names | Named parameters including `self`, visible scalar `static` constants, also as a field like `limits.maximum`, and integer type bounds such as `Integer.maxValue` |
 | Observations | Visible data fields, `length`, `size`, and in postconditions the result and the two forms for mutable paths |
-| Tests | Boolean values, integer comparisons and chains, equality with literals, `is` and `is not` with literal, literal range, type or union member patterns |
+| Tests | Boolean values, integer comparisons and chains, equality with literals, `is` and `is not` with literal, type or union member patterns, `is in` and `is not in` with literal ranges |
 | Combinations | Parentheses, `not`, `and`, `or`, direct predicate calls and one constant offset per integer term |
 
 Every read must be valid when reached, using short-circuit evaluation. A clause can use an earlier condition to make a field accessible. A predicate must be valid for its declared parameter types alone. Check which observations need `old` or `new` after substituting predicate arguments. If a predicate reads a changing field, pass that field explicitly, as in `isPositive(new(stock.available))`.

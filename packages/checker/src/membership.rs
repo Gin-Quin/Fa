@@ -44,13 +44,16 @@ impl<'tree> Checker<'tree> {
 		negated: bool,
 		span: SourceSpan,
 	) -> Option<Value> {
-		if syntax::range(self.tree, collection).is_some() {
-			self.warning(
-				codes::LITERAL_MEMBERSHIP,
-				"A literal range is a pattern: remove `in`",
-				span,
+		if self.tree.has_range(collection) {
+			return self.pattern_expression(body, value, collection, negated, span);
+		}
+		if let syntax::View::Union(_) = syntax::view(self.tree, collection) {
+			self.error(
+				codes::NOT_A_COLLECTION,
+				"These alternatives have no range: remove `in`, or test each collection separately",
+				self.span(collection),
 			);
-			return self.is_expression(body, value, collection, negated, span);
+			return None;
 		}
 		let (item, values) = if syntax::key_set(self.tree, value) {
 			self.key_set_operands(body, value, collection, Wants::Value)?

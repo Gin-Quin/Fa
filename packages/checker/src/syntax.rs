@@ -112,6 +112,7 @@ pub enum View<'tree> {
 		pattern: usize,
 		negated: bool,
 	},
+	/// `value is in collection`, where the collection can be a pattern with a range.
 	IsIn {
 		value: usize,
 		collection: usize,
@@ -1391,9 +1392,9 @@ pub fn generic_type(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, &[usi
 	Some((identifier(tree, ungrouped(tree, *target))?, arguments))
 }
 
-/// Whether an expression holds a test with `is`.
+/// Whether an expression holds a test with `is` or `is in`.
 pub fn has_test(tree: &TypedSyntaxTree, index: usize) -> bool {
-	let is_test = matches!(node(tree, index), Node::Is { .. });
+	let is_test = matches!(node(tree, index), Node::Is { .. } | Node::IsIn { .. });
 	is_test
 		|| node(tree, index)
 			.children()
@@ -1781,11 +1782,12 @@ pub fn refused_in_contract<'signature>(
 			Node::Add { operands } if offset(operands, true) => pending.extend(operands),
 			Node::Subtract { operands } if offset(operands, false) => pending.extend(operands),
 			// The comparisons that a pattern stands for, on a name read once.
-			Node::Is { left, right, .. }
-				if matches!(expression(*left), Node::Identifier { .. }) =>
+			test @ (Node::Is { left, right, .. } | Node::IsIn { left, right, .. })
+				if matches!(expression(*left), Node::Identifier { .. })
+					&& (matches!(test, Node::Is { .. }) || tree.has_range(*right)) =>
 			{
 				pending.push(*left);
-				for alternative in alternatives(tree, *right) {
+				for alternative in tree.alternatives(*right) {
 					match pattern(tree, alternative) {
 						Pattern::Type => return Some(span(tree, alternative)),
 						Pattern::Range(bounds) => {
@@ -2060,18 +2062,6 @@ pub fn parameter(tree: &TypedSyntaxTree, mut index: usize) -> Parameter {
 	}
 }
 
-/// Before `=>` the parser reads parentheses as a parameter list. In a
-/// pattern a single item is grouped, and several items form a tuple.
-fn pattern_item(tree: &TypedSyntaxTree, index: usize) -> usize {
-	let index = ungrouped(tree, index);
-	if let Node::Parameters { items } = node(tree, index)
-		&& let &[item] = items.as_slice()
-	{
-		return ungrouped(tree, item);
-	}
-	index
-}
-
 /// A range bound can contain a block that changes a mutable subject.
 /// A conservative check here allows the subject to be saved before any test.
 pub fn pattern_may_write(tree: &TypedSyntaxTree, index: usize) -> bool {
@@ -2087,17 +2077,6 @@ pub fn pattern_may_write(tree: &TypedSyntaxTree, index: usize) -> bool {
 		item.for_each_child(|child| pending.push(child));
 	}
 	false
-}
-
-pub fn alternatives(tree: &TypedSyntaxTree, index: usize) -> Vec<usize> {
-	let index = pattern_item(tree, index);
-	match node(tree, index) {
-		Node::Union { operands } => operands
-			.iter()
-			.map(|&item| pattern_item(tree, item))
-			.collect(),
-		_ => vec![index],
-	}
 }
 
 #[derive(Clone, Copy)]
@@ -2135,7 +2114,7 @@ pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
 			inclusive,
 		} => {
 			let lower = start.map(Bound::Start);
-			let upper = end.map(|index| Bound::End(pattern_item(tree, index), *inclusive));
+			let upper = end.map(|index| Bound::End(tree.pattern_item(index), *inclusive));
 			Pattern::Range(lower.into_iter().chain(upper).collect())
 		}
 		Node::Tuple { .. } | Node::Parameters { .. } => Pattern::Tuple,

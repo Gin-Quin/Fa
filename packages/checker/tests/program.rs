@@ -381,6 +381,33 @@ fn a_message_quotes_one_line_of_code_at_most() {
 }
 
 #[test]
+fn a_range_tested_without_in_shows_the_corrected_test() {
+	let sources = [
+		("x is 1..=12", "1..=12", "`is in`: write `x is in 1..=12`"),
+		(
+			"x + 1 is not 0..5",
+			"0..5",
+			"`is not in`: write `x + 1 is not in 0..5`",
+		),
+		(
+			"x is not (4 | 6..)",
+			"(4 | 6..)",
+			"`is not in`: write `x is not in (4 | 6..)`",
+		),
+		(
+			"x is 1 |\n\t\t2..5",
+			"1 |\n\t\t2..5",
+			"`is in`: add `in` before it",
+		),
+	];
+	for (test, pattern, advice) in sources {
+		let (text, message) = pointed_text(&format!("function f = (x: Integer) => {test}\n"));
+		assert_eq!(text, pattern);
+		assert_eq!(message, format!("A range is tested with {advice}"));
+	}
+}
+
+#[test]
 fn a_value_that_may_not_fit_in_a_clause_is_told_to_state_its_range() {
 	let (_, message) = pointed_text(
 		"predicate small = (i: UInt8) => i < 10\nfunction f = (i: UInt8) where small(i + 1) => i\n",

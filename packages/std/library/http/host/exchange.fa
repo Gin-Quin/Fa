@@ -28,6 +28,6 @@ export async function = (
 	let status = answer.status
 	if status == -2 { throw HttpError.Timeout { url } }
 	if status == 0 { throw HttpError.ConnectionFailed { url, message = answer.message } }
-	if status is not 200..=599 { throw HttpError.InvalidResponse { url, message = answer.message } }
+	if status is not in 200..=599 { throw HttpError.InvalidResponse { url, message = answer.message } }
 	Response { status, headers = parts.received(answer.headers), body = answer.body }
 }

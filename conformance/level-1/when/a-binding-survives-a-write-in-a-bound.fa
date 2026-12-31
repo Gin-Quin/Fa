@@ -16,7 +16,7 @@ check(-1)
 -- prints: other -1 -1
 function testRange = (number: Integer) => {
 	mutable subject = number
-	let matches = subject is (do {
+	let matches = subject is in (do {
 		subject += 20
 		1
 	})..10

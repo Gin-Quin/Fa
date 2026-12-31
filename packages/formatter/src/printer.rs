@@ -740,7 +740,14 @@ impl<'a> Printer<'a> {
 				right,
 				negated,
 			} => {
-				let operator = if *negated { "is not" } else { "is" };
+				// `score is 0..60` is `score is in 0..60` (values/ranges.md)
+				let tests_a_range = self.options.rewrites && tree.has_range(*right);
+				let operator = match (*negated, tests_a_range) {
+					(false, false) => "is",
+					(true, false) => "is not",
+					(false, true) => "is in",
+					(true, true) => "is not in",
+				};
 				self.operation_with(&[*left, *right], |_| operator)
 			}
 			Node::IsIn {
@@ -748,15 +755,7 @@ impl<'a> Printer<'a> {
 				right,
 				negated,
 			} => {
-				// `score is in 0..60` is `score is 0..60` (values/ranges.md)
-				let tests_a_range =
-					self.options.rewrites && matches!(tree.at(*right), Node::Range { .. });
-				let operator = match (*negated, tests_a_range) {
-					(false, false) => "is in",
-					(true, false) => "is not in",
-					(false, true) => "is",
-					(true, true) => "is not",
-				};
+				let operator = if *negated { "is not in" } else { "is in" };
 				self.operation_with(&[*left, *right], |_| operator)
 			}
 			Node::In { left, right } => concat![self.node(*left), " in ", self.node(*right)],

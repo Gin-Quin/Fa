@@ -1,0 +1,15 @@
+-- A range chooses the branch that stays, where the constant is known to be inside.
+type Storage<size: Integer<min = 0>> = if size is in 0..=255 { UInt8 } else { Integer }
+
+function width = <size: Integer<min = 0>>(): String => {
+	@if size is in 1 | 8..256 {
+		let byte: Storage<size> = size
+		"{byte}: one byte"
+	} @else @if size is not in 0..8 {
+		"{size}: more"
+	} @else {
+		"{size}: small"
+	}
+}
+console.log(width<1>(), width<200>(), width<300>(), width<4>())
+-- prints: 1: one byte 200: one byte 300: more 4: small

@@ -271,10 +271,37 @@ impl<'tree> Checker<'tree> {
 		self.holding_place(body, subject, span, test)
 	}
 
-	/// `value is pattern`, and its negation `value is not pattern`. A pattern that the type of
-	/// the value excludes, or that covers the type, decides the test: never true is an error,
-	/// always true a warning, and its value is then `true` once the value is evaluated.
+	/// `value is pattern`, and its negation `value is not pattern`. A pattern with a range needs
+	/// `in`: after the error, the test is checked as if the word was there.
 	pub fn is_expression(
+		&mut self,
+		body: &mut Body<'tree>,
+		value: usize,
+		pattern: usize,
+		negated: bool,
+		span: SourceSpan,
+	) -> Option<Value> {
+		if self.tree.has_range(pattern) {
+			let operator = if negated { "is not in" } else { "is in" };
+			let (subject, range) = (self.tree.text(value), self.tree.text(pattern));
+			let advice = if subject.contains('\n') || range.contains('\n') {
+				"add `in` before it".to_string()
+			} else {
+				format!("write `{subject} {operator} {range}`")
+			};
+			self.error(
+				codes::RANGE_WITHOUT_IN,
+				format!("A range is tested with `{operator}`: {advice}"),
+				self.span(pattern),
+			);
+		}
+		self.pattern_expression(body, value, pattern, negated, span)
+	}
+
+	/// The test of a pattern, with `is` or, when it has a range, with `is in`. A pattern that the
+	/// type of the value excludes, or that covers the type, decides the test: never true is an
+	/// error, always true a warning, and its value is then `true` once the value is evaluated.
+	pub fn pattern_expression(
 		&mut self,
 		body: &mut Body<'tree>,
 		value: usize,
@@ -289,7 +316,7 @@ impl<'tree> Checker<'tree> {
 			let subject = checker.local_value(body, local, span)?;
 			let mut patterns = Patterns::new(checker, local, subject.value_type());
 			let test = checker.pattern_test(body, &mut patterns, pattern);
-			let alternatives = syntax::alternatives(checker.tree, pattern).len();
+			let alternatives = checker.tree.alternatives(pattern).len();
 			let matches = match patterns.impossible.len() {
 				count if count == alternatives => false,
 				0 if test.is_some() && patterns.is_empty() => true,
@@ -611,7 +638,7 @@ impl<'tree> Checker<'tree> {
 		patterns: &mut Patterns,
 		index: usize,
 	) -> Option<Value> {
-		let alternatives = syntax::alternatives(self.tree, index);
+		let alternatives = self.tree.alternatives(index);
 		let span = self.span(index);
 		patterns.adds_values = false;
 		patterns.member = None;
@@ -703,8 +730,8 @@ impl<'tree> Checker<'tree> {
 						.is_some_and(|value_type| self.is_range(value_type)) =>
 			{
 				self.error(
-					codes::STORED_PATTERN,
-					"A stored range is a value: test it with `is in`",
+					codes::RANGE_WITHOUT_IN,
+					"A stored range is a value: test it alone with `is in`",
 					span,
 				);
 				None

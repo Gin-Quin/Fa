@@ -21,3 +21,5 @@ Decide when to admit membership for a [stored range](../../documentation/values/
 `307cc5e55`
 
 [Receiver families](../checker.md#scope-of-level-1) determine the level. Ranges, flags and [array membership](Check%20membership%20in%20arrays.md) belong to level 1.
+
+The operator of a range written in place [changed on 2026-12-31](Require%20is%20in%20and%20is%20not%20in%20for%20range%20tests.md): it is `is in`, as for a stored range.

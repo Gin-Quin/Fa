@@ -54,6 +54,7 @@ fn values_and_control_flow_rules_carry_their_code() {
 	);
 	assert_eq!(codes("when { s > 2 => 1 }"), [Some("E-WHEN-7")]);
 	assert_eq!(codes("if v is Integer as n { }"), [Some("E-CMP-10")]);
+	assert_eq!(codes("if v is in 1..5 as n { }"), [Some("E-CMP-10")]);
 	assert_eq!(codes("let s = scores?[0]"), [Some("E-OPT-5")]);
 	assert_eq!(codes("callback?()"), [Some("E-OPT-5")]);
 	assert_eq!(codes("let name = \"Hello {name\""), [Some("E-STR-6")]);

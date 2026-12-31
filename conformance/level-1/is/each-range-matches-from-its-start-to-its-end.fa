@@ -1,9 +1,9 @@
-function exclusive = (value: Integer) => value is 0..60
-function inclusive = (value: Integer) => value is 90..=100
-function below = (value: Integer) => value is ..0
-function up = (value: Integer) => value is ..=0
-function from = (value: Integer) => value is 18..
-function outside = (value: Integer) => value is not 0..=100
+function exclusive = (value: Integer) => value is in 0..60
+function inclusive = (value: Integer) => value is in 90..=100
+function below = (value: Integer) => value is in ..0
+function up = (value: Integer) => value is in ..=0
+function from = (value: Integer) => value is in 18..
+function outside = (value: Integer) => value is not in 0..=100
 console.log(exclusive(-1), exclusive(0), exclusive(59), exclusive(60)) -- prints: false true true false
 console.log(inclusive(89), inclusive(90), inclusive(100), inclusive(101)) -- prints: false true true false
 console.log(below(-1), below(0), up(0), up(1)) -- prints: true false true false

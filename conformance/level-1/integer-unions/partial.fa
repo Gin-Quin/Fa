@@ -1,6 +1,6 @@
 function byte = (value: Int8): String => "byte {value}"
 function describe = (value: Integer | String): String => if value is Int8 { byte(value) } else { "other {value}" }
-function optional = (value: Integer?): Int8 => if value is -8..=8 { value } else { 0 }
+function optional = (value: Integer?): Int8 => if value is in -8..=8 { value } else { 0 }
 function equal = (value: Integer?): 42 => if value == 42 { value } else { 42 }
 console.log(describe(127), describe(-128), describe(128), describe("x"))
 -- prints: byte 127 byte -128 other 128 other x

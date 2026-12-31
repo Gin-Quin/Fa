@@ -7,7 +7,7 @@ function typed = (value: Both): String => when value is {
 	Int32<min = 4> => "narrow high"
 	Int32 => "narrow low"
 }
-function matches = (value: Both): Boolean => value is 3..6
+function matches = (value: Both): Boolean => value is in 3..6
 function literal = (value: Both): Boolean => value is 5
 let n: Tiny = 5
 let w: Huge = 5
@@ -16,7 +16,7 @@ console.log(typed(0), typed(n), typed(w), typed(z))
 -- prints: narrow low narrow high wide high wide low
 console.log(matches(n), matches(w), matches(z), literal(n), literal(w), literal(z))
 -- prints: true true false true true false
-function low = (value: Both | String): Boolean => value is 0..4
+function low = (value: Both | String): Boolean => value is in 0..4
 console.log(low(n), low(w), low(z), low("0"))
 -- prints: false false true false
 type Three = Int32<min = 3, max = 3> | Int64<min = 3, max = 3>

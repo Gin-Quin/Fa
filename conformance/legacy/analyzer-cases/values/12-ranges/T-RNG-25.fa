@@ -1,4 +1,4 @@
--- warning: W-RNG-1
--- brief: ⇒ W-RNG-1
+-- error: E-CMP-5
+-- brief: ⇒ E-CMP-5
 let s = 5
-if s is in 0..10 { }
+if s is 0..10 { }

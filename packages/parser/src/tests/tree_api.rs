@@ -138,3 +138,39 @@ fn record_sizes() {
 	assert_eq!(node, 64);
 	assert_eq!(span, 16);
 }
+
+#[test]
+fn a_pattern_has_a_range_when_one_of_its_alternatives_is_written_as_one() {
+	let has_range = |source: &str| {
+		let tree = parse(source);
+		assert!(!tree.has_errors(), "{source}");
+		let mut tests = tree.nodes.iter().filter_map(|node| match node {
+			Node::Is { right, .. } | Node::IsIn { right, .. } => Some(*right),
+			_ => None,
+		});
+		tree.has_range(tests.next().expect("a test"))
+	};
+	for source in [
+		"x is 0..5",
+		"x is ..",
+		"x is not (0..5)",
+		"x is in ((0..5))",
+		"x is 1 | 2..5",
+		"x is not in (none | (2..))",
+		"let f = () => x is (1..5)",
+		"when true is { x is (1..5) => 1, else => 2 }",
+	] {
+		assert!(has_range(source), "{source}");
+	}
+	for source in [
+		"x is 1 | 2",
+		"x is Integer",
+		"x is in passing",
+		"x is in items[0..5]",
+		"x is in slice(0..5)",
+		"x is in [0..5]",
+		"x is in do { 0..5 }",
+	] {
+		assert!(!has_range(source), "{source}");
+	}
+}

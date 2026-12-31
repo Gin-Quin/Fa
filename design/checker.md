@@ -176,10 +176,10 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-CMP-1` | `==`, `!=` or a comparison between two types. | Documented |
 | `E-CMP-2` | An ordering on a Boolean, object, tuple, array or union member (checked before `E-CMP-1`). | Documented |
 | `E-CMP-3` | A chain that mixes directions. The parser reports chained `==` and `!=` with the same code. | Documented |
-| `E-CMP-5` | A stored range used as a pattern. Test it with `is in`. | Legacy |
-| `E-CMP-6` | A membership test on a receiver such as a string or integer that does not support membership. | Legacy |
-| `E-CMP-7` | An `is` test that the type of its subject decides as never true: `is none` on a value that is never `none`, `name is 0..5` on a `String`, `is not none` on a `None`, `flag is not true \| false`; and an alternative of `is` that the type excludes. | Documented |
-| `E-CMP-10` | A binding with `as` after `is`. | Parser |
+| `E-CMP-5` | A range tested without `in`: `score is 0..60`, or a stored range used as a pattern. The message shows the corrected test. | Documented |
+| `E-CMP-6` | A membership test on a receiver such as a string or integer that does not support membership, or on alternatives without a range. | Legacy |
+| `E-CMP-7` | An `is` test that the type of its subject decides as never true: `is none` on a value that is never `none`, `name is in 0..5` on a `String`, `is not none` on a `None`, `flag is not true \| false`; and an alternative that the type excludes. | Documented |
+| `E-CMP-10` | A binding with `as` after `is` or `is in`. | Parser |
 | `E-CONTRACT-1` | A call where a precondition is false or the facts do not prove it. | Decided |
 | `E-CONTRACT-2` | A construct outside the condition language of a clause or predicate. | Decided |
 | `E-CONTRACT-3` | A return where a guarantee is false or the facts do not prove it. | Decided |
@@ -371,7 +371,6 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `W-ERR-4` | The type of the subject already guarantees `is Error`. | Level 1 |
 | `W-LOOP-1` | `break` with a value in a `loop` used as a statement: the value is computed, then dropped. | Documented |
 | `W-OBJ-1` | A declaration or a field that writes its type, then a literal that writes it again: `let origin: Point = Point { … }`. | Documented |
-| `W-RNG-1` | `is in` or `is not in` on a literal range. Remove `in`. | Documented |
 | `W-WHEN-1` | Earlier branches cover every alternative of this branch. | Documented |
 | `W-WHEN-2` | Earlier branches cover the whole type before `else`. | Documented, extended to integers |
 | `WCL001` | The destination of a list literal supplies its collection type and makes a `.from` wrapper redundant. | Level 1 |
@@ -386,7 +385,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 Three decisions define which calls, membership tests and numbers belong to level 1.
 
 - **Direct calls** include named arguments and defaults. Evaluate written arguments once in source order, then missing defaults in parameter order, then the preconditions. A default can use earlier parameters. A supplied argument skips its default. [Section 7](#7-level-2) extends calls to function values and user methods.
-- **Membership** uses the right operand. Ranges, `Fields` and arrays belong to level 1. `score is in passing` reads a range. `score is 0..60` matches a pattern. [Writing `in` before a literal range](../packages/checker/tests/cases/ranges/membership.fa) gives `W-RNG-1`. Level 2 extends membership to sets and map keys. Pools and columnars follow at level 7. A string search uses `includes`.
+- **Membership** uses the right operand. Ranges, `Fields` and arrays belong to level 1. `score is in passing` reads a range. `score is in 0..60` matches a pattern, and [leaving out `in`](../packages/checker/tests/cases/ranges/without-in.fa) gives `E-CMP-5`. Level 2 extends membership to sets and map keys. Pools and columnars follow at level 7. A string search uses `includes`.
 - **Numbers** include both arbitrary precision integers and percentages. `12n + BigInt(5)` must stay exact and `Integer(big)` checks the destination bounds. The percentage in `40.0 * 50%` represents a fraction and gives the float `20.0`. Adding `20% + 30%` gives a percentage. `Float(50%)` explicitly reads the fraction.
 
 The [level record](tasks/Implement%20language%20level%201.md) links each group to the programs that exercise it.
@@ -667,7 +666,7 @@ The design is [section 6.5](#65-loops). The documentation is [`for`](../document
 
 **[Stored ranges](../documentation/values/ranges.md#ranges-as-values).** The type `Range` is the record `{ start: Integer?, end: Integer?, includesEnd: Boolean }`. Its fields have the usual rules for reads, copies, equality, stores and updates. Read the bounds in source order. Each must fit in `Integer`. An absent bound contributes `none`. A local of this exact type records a Boolean fact for the presence of its start. Initializers, copies, assignments and writes to the start update this fact. A known missing start gives `E-RNG-3`. If a start may be absent, the [lowering](lowering.md#4-statements) checks before the first round and stops at the range expression when the start is absent. A stored range can end after any round, so the loop joins those exits and the one that skips the body.
 
-**Membership.** `i is in span` and `i is not in span` accept an integer and a stored range. A missing endpoint imposes no constraint. The checked program holds both operands of `InRange` and negates the result of the latter test. A range written in place is a pattern. A redundant `in` warns and follows the same pattern and narrowing rules as `is`. [Array membership](#524-arrays) compares the value with each element. Strings do not support membership.
+**Membership.** `i is in span` and `i is not in span` accept an integer and a stored range. A missing endpoint imposes no constraint. The checked program holds both operands of `InRange` and negates the result of the latter test. A range written in place is a pattern, with the narrowing of [`when`](#517-when): the checked program is the comparisons, without a record. [Array membership](#524-arrays) compares the value with each element. Strings do not support membership.
 
 [Section 5.24](#524-arrays) covers arrays, strings, byte sequences and slices. [Section 7](#7-level-2) covers patterns and additional collections.
 
@@ -1018,24 +1017,24 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 
 | Construct | Rule |
 | --- | --- |
-| `value is pattern` | The patterns of `when`: a literal, `none`, a range, alternatives of these. The test that a branch of `when` on `value` builds, a `Boolean` with its condition: a condition of `if`, `while`, `assert`, an operand of `and`, `or`, `not`, a value saved in a `let`. |
-| `value is not pattern` | `not (value is pattern)`; `not (a == b)` is written `a != b`, so `is not none` stays `!= none`. |
-| A local subject | Read under its own name: the facts of the test are about that local, so `score is 0..60` narrows `score`, `maybe is 0..5` proves `maybe` present, on both branches and after an early exit. |
+| `value is pattern`, or `value is in pattern` when an alternative is a range | The patterns of `when`: a literal, `none`, a range, alternatives of these. The test that a branch of `when` on `value` builds, a `Boolean` with its condition: a condition of `if`, `while`, `assert`, an operand of `and`, `or`, `not`, a value saved in a `let`. |
+| `value is not pattern`, `value is not in pattern` | `not (value is pattern)`; `not (a == b)` is written `a != b`, so `is not none` stays `!= none`. |
+| A local subject | Read under its own name: the facts of the test are about that local, so `score is in 0..60` narrows `score`, `maybe is in 0..5` proves `maybe` present, on both branches and after an early exit. |
 | Any other subject | Held in an unnamed local first, as for `when`: `find() is none \| 0` calls `find` once. |
-| A clause or a predicate | `name is pattern`, where `name` is a parameter or `result` and each alternative is an integer or Boolean literal or a range whose bounds the condition language takes: the comparisons it stands for. |
+| A clause or a predicate | The same tests on a name, where `name` is a parameter or `result` and each alternative is an integer or Boolean literal or a range whose bounds the condition language takes: the comparisons it stands for. |
 
 | Refused | Code |
 | --- | --- |
-| A test that the type of the subject decides as never true: every alternative excluded (`3 is none`, `name is 0..5` on a `String`, a range on a float), or the type covered under `is not` (`flag is not true \| false`) | `E-CMP-7` |
-| The same decided as always true (`3 is not none`, `flag is true \| false`, `absent is none`, `byte is 0..` on a `UInt8`) | `W-CMP-1`, and the value is `true` after the subject |
+| A test that the type of the subject decides as never true: every alternative excluded (`3 is none`, `name is in 0..5` on a `String`, a range on a float), or the type covered under `is not` (`flag is not true \| false`) | `E-CMP-7` |
+| The same decided as always true (`3 is not none`, `flag is true \| false`, `absent is none`, `byte is in 0..` on a `UInt8`) | `W-CMP-1`, and the value is `true` after the subject |
 | One alternative excluded among others (`count is "yes" \| 1`) | `E-CMP-7` on that alternative |
 | A test that the facts decide | `W-BOOL-1` where it is a condition, once for the whole test |
 | A tuple pattern | `E-WHEN-5` |
 | A subject without a value | `E-DECL-9` |
 | In a clause: a string or float literal, `none` in an alternative, a subject that is not a name, an optional subject with a value pattern | `E-CONTRACT-2` |
-| `is in` | Membership in a [range](#510-for-over-a-range), flag set or [array](#524-arrays), with `W-RNG-1` on a literal range. |
+| A pattern with a range after `is`, a stored range as a pattern | `E-CMP-5` |
 
-**The checked program.** Nothing new: `score is 0..60` is `0 <= score and score < 60`, and JavaScript writes `0 <= score && score < 60`. A subject that is not a local is a `Do` block that declares it and gives the test, as for `when`.
+**The checked program.** Nothing new: `score is in 0..60` is `0 <= score and score < 60`, and JavaScript writes `0 <= score && score < 60`. A subject that is not a local is a `Do` block that declares it and gives the test, as for `when`.
 
 **Decided by Fable on 2026-12-20.**
 
@@ -1045,11 +1044,12 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 - **A test that the facts decide** warns as the condition written by hand warns, once, for the whole test.
 - **The value of `is` is a `Boolean`** like any other.
 - **In a clause or a predicate**, a literal or a range of literals is accepted: the condition language admits the comparisons it stands for with no new mechanism. A subject other than a name would need an unnamed local, a new mechanism, and keeps its refusal.
-- **Not in this task**: type and member patterns, a binding with `as`, `is in`.
+- **Not in this task**: type and member patterns, a binding with `as`, membership in a value.
+- **The operator says whether the pattern has a range** (owner, 2026-12-31). `has_range` in the [syntax tree](../packages/parser/src/typed_syntax_tree.rs) looks at the alternatives of a pattern, and the checker and the formatter both ask it. `is_expression` reports a missing `in`, then `pattern_expression` checks the test as if the word was there, so the code below keeps its facts. `membership` gives a pattern with a range to the same function, and any other operand is a value.
 
 **Decided while building it.**
 
-- **A pattern that covers the whole type decides the test too**, by the same coverage that warns `W-WHEN-2` in a `when`: `flag is true | false` and `byte is 0..` on a `UInt8` are always true (`W-CMP-1`), as `n is Integer` is in the documentation. The decision by the type wins over the facts: `score is 0..60` warns `W-CMP-1` on an `Integer<min = 0, max = 9>`, `W-BOOL-1` on an `Integer` that the facts know between 0 and 9.
+- **A pattern that covers the whole type decides the test too**, by the same coverage that warns `W-WHEN-2` in a `when`: `flag is true | false` and `byte is in 0..` on a `UInt8` are always true (`W-CMP-1`), as `n is Integer` is in the documentation. The decision by the type wins over the facts: `score is in 0..60` warns `W-CMP-1` on an `Integer<min = 0, max = 9>`, `W-BOOL-1` on an `Integer` that the facts know between 0 and 9.
 - **An alternative excluded among others is an error under `is not` too**: it is code that never matches, as `E-WHEN-3` is in a `when`. Only a pattern excluded as a whole decides the test.
 - **`not` writes `not (a == b)` as `a != b`** and the reverse, for written code too. An ordering keeps its `not`: with a float NaN, `a < b` and `a >= b` are both false.
 - **A decided test on a local is the constant `true`** with no interval: reading a local has no effect, so `do { local; true }` was not needed.

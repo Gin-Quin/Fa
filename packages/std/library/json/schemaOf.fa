@@ -95,7 +95,7 @@ function readFields = (reader: Reader, place: Place) throws JsonProblem mutates 
 
 function isName = (text: String): Boolean => {
 	for byte, position in text.toUtf8() {
-		if byte is not (65..=90 | 95 | 97..=122) and (position == 0 or byte is not 48..=57) {
+		if byte is not in (65..=90 | 95 | 97..=122) and (position == 0 or byte is not in 48..=57) {
 			return false
 		}
 	}

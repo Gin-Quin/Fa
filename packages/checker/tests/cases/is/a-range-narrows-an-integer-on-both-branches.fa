@@ -1,8 +1,8 @@
 function grade = (score: Integer) => {
-	if score is 0..60 {
+	if score is in 0..60 {
 		let failing: Integer<min = 0, max = 59> = score
 		console.log(failing)
-	} else if score is not ..=100 {
+	} else if score is not in ..=100 {
 		let above: Integer<min = 101> = score
 		console.log(above)
 	} else {
@@ -10,7 +10,7 @@ function grade = (score: Integer) => {
 	}
 }
 function percent = (value: Integer) => {
-	if value is not 0..=100 {
+	if value is not in 0..=100 {
 		return
 	}
 	let byte: UInt8 = value

@@ -219,7 +219,7 @@ pub(crate) fn parse_expression_right(
 				context.go_to_next_token();
 			}
 			let right = parse_operand(context, Priority::Equality, stop_at);
-			if !is_in && context.kind() == TokenKind::As {
+			if context.kind() == TokenKind::As {
 				skip_is_binding(context, left);
 			}
 			let start = context.span(left).start;

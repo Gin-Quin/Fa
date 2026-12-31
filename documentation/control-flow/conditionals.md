@@ -106,20 +106,20 @@ A module-level value is narrowed like a local value, but the narrowing is also d
 | `value is Type`, `value is not Type` | the member(s) of the union that match, or the others |
 | `value is none`, `value == none` | `None`, and the base type in the other branch |
 | `value is "ready"`, `value == "ready"` | the literal, and the union without it in the other branch |
-| `value is 0..60` | the range: an `Integer<min = 0, max = 59>` |
+| `value is in 0..60` | the range: an `Integer<min = 0, max = 59>` |
 | `value != 0` | an integer that excludes `0` |
 | `value is in ["admin", "owner"]` | the literals of the array (a literal array only) |
 | `value is Shape.Circle` | the member of the named union |
 | `shape.kind == "circle"` | the members of an anonymous union of objects whose `kind` field is `"circle"` |
 
-`==` and `!=` narrow only when one side is a literal, a [`static`](/values/declaring-values#compile-time-values) value (which keeps its literal type) or `none`. An optional compared with a literal is narrowed to that literal: after `if maybe == 42`, `maybe` is `42`, not `Integer?`. `is` accepts every pattern of [`when`](#when): types, literals, union members, [ranges](/values/ranges) and alternatives (`value is "y" | "yes"`).
+`==` and `!=` narrow only when one side is a literal, a [`static`](/values/declaring-values#compile-time-values) value (which keeps its literal type) or `none`. An optional compared with a literal is narrowed to that literal: after `if maybe == 42`, `maybe` is `42`, not `Integer?`. `is` accepts the patterns of [`when`](#when): types, literals, union members and alternatives (`value is "y" | "yes"`). A pattern with a [range](/values/ranges#matching-a-range) is tested with `is in`.
 
 ```fa
 if status is "ready" {
 	start()
 }
 
-if score is 0..60 {
+if score is in 0..60 {
 	console.log("fail")
 }
 
@@ -128,7 +128,7 @@ if divisor != 0 {
 }
 ```
 
-An integer keeps a range and a set of excluded values. When the false branch of a range test is not a single range, the compiler keeps the excluded values: after `if score is 0..60 { return }`, a `score: Integer<min = 0, max = 100>` is an `Integer<min = 60, max = 100>`; after `if divisor == 0 { return }`, `divisor` is an `Integer` that excludes `0`.
+An integer keeps a range and a set of excluded values. When the false branch of a range test is not a single range, the compiler keeps the excluded values: after `if score is in 0..60 { return }`, a `score: Integer<min = 0, max = 100>` is an `Integer<min = 60, max = 100>`; after `if divisor == 0 { return }`, `divisor` is an `Integer` that excludes `0`.
 
 `is Type` narrows a union. On a value whose type is not a union, the compiler already knows the answer: a test that is always true is a warning, a test that is never true is an error. Testing the members of an anonymous union at runtime requires that they can be told apart: see [unions](/types/unions).
 
@@ -265,7 +265,7 @@ The type of a `when` expression follows the rules of [`if` as an expression](#if
 | a range, with any integer expressions as bounds | `0..60`, `90..`, `..=0`, `0..limit` |
 | alternatives | `"y" \| "yes"`, `Shape.Circle \| Shape.Square` |
 
-A range pattern is written in place. A `Range` stored in a value is tested with `is in`, not `is`: `score is in passingRange` (a name after `is` is a type). Only ranges with literal bounds count for exhaustiveness.
+A range pattern is written in place: a `Range` stored in a value is not a pattern, and is tested with [`is in`](/values/ranges#matching-a-range). Only ranges with literal bounds count for exhaustiveness.
 
 Members of a named union are always written with the name of the union, even when the type of the subject makes it obvious: `ApiError.NotFound =>`, never `NotFound =>`.
 

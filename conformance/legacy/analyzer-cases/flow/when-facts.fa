@@ -35,7 +35,7 @@ function missing = (c: Color): Integer => {
 	}
 }
 function inRange = (x: Integer?): Integer => {
-	if x is 0..10 {
+	if x is in 0..10 {
 		return x -- check: NARROWED
 	}
 	0

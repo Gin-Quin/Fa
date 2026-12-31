@@ -34,7 +34,7 @@ pub struct Options {
 	/// The maximum width of a line, in columns.
 	pub width: usize,
 	/// Apply the canonical rewrites of the documentation, which change the syntax tree but not
-	/// the meaning: `Percentage(x)` is `(x)%`, `score is in 0..60` is `score is 0..60`,
+	/// the meaning: `Percentage(x)` is `(x)%`, `score is 0..60` is `score is in 0..60`,
 	/// `-2.4.abs()` is `(-2.4).abs()`, `{ id = id }` is `{ id }`, `let p: Point = Point { }`
 	/// is `let p: Point = { }`, `({ a }: { a: T })` is `({ a: T })`.
 	pub rewrites: bool,

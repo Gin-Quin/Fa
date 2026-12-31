@@ -1,0 +1,25 @@
+-- One operator tests the whole group: `is not in` negates every alternative.
+function outside = (byte: Integer) => byte is not in (45 | 48..=57)
+console.log(outside(45), outside(48), outside(57), outside(58), outside(46))
+-- prints: false false false true true
+function inside = (byte: Integer) => byte is in 45 | 48..=57 | ..0
+console.log(inside(45), inside(50), inside(-1), inside(0))
+-- prints: true true true false
+
+function describe = (value: Integer | String | None): String => {
+	if value is in none | 0..10 | "zero" { "small" } else { "large" }
+}
+console.log(describe(none), describe(9), describe(10), describe("zero"), describe("ten"))
+-- prints: small small large small large
+
+-- A saved test and an early return narrow like a condition.
+function digit = (value: Integer?): Integer<min = 0, max = 9> => {
+	if value is not in 0..10 { return 0 }
+	value
+}
+function saved = (value: Integer | String): Integer<min = 5, max = 7> => {
+	let matches = value is in 5..=7
+	if matches { value } else { 5 }
+}
+console.log(digit(none), digit(4), digit(10), saved("six"), saved(6), saved(8))
+-- prints: 0 4 0 5 6 5

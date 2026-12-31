@@ -81,7 +81,7 @@ export function = (contents: String): Array<Score>
 			}
 		}
 
-		if value is not 0..=100 {
+		if value is not in 0..=100 {
 			throw ScoreError.OutOfRange { line = index + 1, value }
 		}
 
@@ -103,7 +103,7 @@ After `if parts.length != 2 { throw ... }`, the compiler knows that `parts` has 
 
 `Integer.parse` fails when the text is not a number. `catch` handles that failure by throwing a `ScoreError` instead, so the caller only ever deals with one error type.
 
-After `if value is not 0..=100 { throw ... }`, the compiler has narrowed `value` to `Integer<min = 0, max = 100>`, so it fits the `Score.value` field with no conversion.
+After `if value is not in 0..=100 { throw ... }`, the compiler has narrowed `value` to `Integer<min = 0, max = 100>`, so it fits the `Score.value` field with no conversion.
 
 `scores.push(...)` receives an object typed by context: the array holds `Score` values, so there is no need to write the type again.
 

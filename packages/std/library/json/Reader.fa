@@ -53,12 +53,12 @@ export type = {
 	}
 
 	function skipDigits = (self) mutates self => {
-		while self.byte() is 48..=57 { self.position += 1 }
+		while self.byte() is in 48..=57 { self.position += 1 }
 	}
 
 	-- Reads one or more digits.
 	function digits = (self) throws JsonProblem mutates self => {
-		if self.byte() is not 48..=57 { try self.refuse("a digit") }
+		if self.byte() is not in 48..=57 { try self.refuse("a digit") }
 		self.skipDigits()
 	}
 
@@ -202,7 +202,7 @@ export type = {
 	}
 
 	function float = (self): Float throws JsonProblem mutates self => {
-		if self.next() is not (45 | 48..=57) { try self.refuse("a number") }
+		if self.next() is not in (45 | 48..=57) { try self.refuse("a number") }
 		let start = self.position
 		try self.number()
 		let text = try self.textFrom(start)
@@ -210,7 +210,7 @@ export type = {
 	}
 
 	function integer = (self): Integer throws JsonProblem mutates self => {
-		if self.next() is not (45 | 48..=57) { try self.refuse("an integer") }
+		if self.next() is not in (45 | 48..=57) { try self.refuse("an integer") }
 		let start = self.position
 		let isWhole = try self.number()
 		let text = try self.textFrom(start)
@@ -234,7 +234,7 @@ export type = {
 	}
 
 	function bigInteger = (self): BigInt throws JsonProblem mutates self => {
-		if self.next() is not (45 | 48..=57) { try self.refuse("an integer") }
+		if self.next() is not in (45 | 48..=57) { try self.refuse("an integer") }
 		let start = self.position
 		if not try self.number() { try self.outside(start, "an integer without `.` or `e`") }
 		let text = try self.textFrom(start)

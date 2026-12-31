@@ -78,6 +78,14 @@ Owner, 2026-12-13.
 
 An error carries its own identity, so an ordinary object and an `Errors` value can be [distinguished](../documentation/types/unions.md#members-must-be-distinguishable) even when their fields overlap. Allow the same union in an annotation that [`Task.settled`](../documentation/advanced/concurrency.md#awaiting-several-tasks) produces. Otherwise extracting an inferred callback into a named function can make a valid program impossible to type.
 
+### One operator tests a range, in place or stored
+
+Owner, 2026-12-31.
+
+Write `score is in 0..60` as `score is in passing`. Giving a name to a range then changes nothing else in the test. The rule was the opposite before: a range written in place was a pattern, tested with `is`, and `in` gave a warning.
+
+A group of alternatives with a range takes `in` once, before the whole group. `is not in (45 | 48..=57)` negates every alternative. A branch of a `when` keeps its range alone, since the subject and the operator are written once above. See [matching a range](../documentation/values/ranges.md#matching-a-range).
+
 ### Field enumeration follows the static written type
 
 Lead, 2026-11-16. Fable, 2026-12-11.

@@ -70,7 +70,7 @@ The rules of `==` and `!=`:
 
 ## Pattern matching with `is`
 
-`is` tests whether a value **matches** a pattern: a literal, `none`, a type, a union member, a [range](/values/ranges) written with `..` or `..=`, or alternatives of these (`answer is "y" | "yes"`). The right side of `is` is always a pattern, never a value: to compare with a value stored in a name, use `==`, and to test whether a value is in a `Range` stored in a name, use `is in`.
+`is` tests whether a value **matches** a pattern: a literal, `none`, a type, a union member, or alternatives of these (`answer is "y" | "yes"`). The right side of `is` is always a pattern, never a value: to compare with a value stored in a name, use `==`. To test a [range](/values/ranges), use [`is in`](#membership).
 
 ```fa
 if status is "ready" {
@@ -81,13 +81,6 @@ if value is Animal {
 	feed(value)
 }
 
-if score is 0..60 {
-	console.log("failing")
-}
-
-if score is 90..=100 {
-	console.log("excellent")
-}
 ```
 
 Use `is not` to negate an `is` check:
@@ -121,11 +114,15 @@ With a literal, `status == "ready"` and `status is "ready"` give the same result
 
 ## Membership
 
-Use `is in` to check if a value is contained in a collection:
+Use `is in` to check if a value is contained in a collection or a range:
 
 ```fa
 if userId is in allowedIds {
 	allow()
+}
+
+if score is in 90..=100 {
+	console.log("excellent")
 }
 ```
 
@@ -138,6 +135,8 @@ if role is not in ["admin", "moderator"] {
 ```
 
 The right side of `is in` is an `Array`, a `Set`, a `Pool`, a `Columnar` or one of their growing versions (an element equal to the value), a `Map` (a key equal to the value), or a `Range` (an integer between its bounds). To search a string, use [`includes`](/operations/string). In an array, an element is found when it is `==` to the value, so a NaN is never found; sets and maps use the [SameValueZero](/values/numbers#floats) rule of their keys. Membership in a literal array narrows the value to the union of its literals: inside `if role is in ["admin", "moderator"]`, `role` is `"admin" | "moderator"`.
+
+A range written in place [narrows the value](/values/ranges#matching-a-range) too. It can stand among the alternatives of a pattern, and `in` is then written once for all of them: `count is in 1 | 5..10`.
 
 ## Comparisons
 
@@ -226,8 +225,8 @@ See [errors](/values/errors).
 | Operator | Meaning |
 | --- | --- |
 | `==` `!=` | deep structural equality |
-| `is` `is not` | pattern, type, literal or range match, with narrowing |
-| `is in` `is not in` | membership |
+| `is` `is not` | pattern, type or literal match, with narrowing |
+| `is in` `is not in` | membership in a collection or a range |
 | `<` `<=` `>` `>=` | ordering, chainable |
 | `not` | negation of a `Boolean` |
 | `and` `or` | boolean logic, short-circuiting, `and` before `or` |

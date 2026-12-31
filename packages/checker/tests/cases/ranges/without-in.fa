@@ -1,0 +1,27 @@
+function report = (number: Integer, maybe: Integer?, text: String, passing: Range) => {
+	console.log(number is 0..60) -- error: E-CMP-5
+	console.log(number is not 0..=60) -- error: E-CMP-5
+	console.log(number is (0..60)) -- error: E-CMP-5
+	console.log(number is 1 | 2..5) -- error: E-CMP-5
+	console.log(maybe is not (none | 2..)) -- error: E-CMP-5
+	-- A stored range is not one of several alternatives.
+	console.log(number is passing) -- error: E-CMP-5
+	console.log(number is in passing | 2..5) -- error: E-CMP-5
+	-- `in` needs a range or one collection.
+	console.log(number is in 1 | 2) -- error: E-CMP-6
+	console.log(number is in passing | 9) -- error: E-CMP-6
+	-- The type of the subject still decides the test.
+	console.log(text is in 0..5) -- error: E-CMP-7
+	console.log(number is in "yes" | 0..5) -- error: E-CMP-7
+	console.log(number is in ..) -- warning: W-CMP-1
+	-- After the error, the test narrows as if the word was there.
+	if number is 0..10 { -- error: E-CMP-5
+		let digit: Integer<min = 0, max = 9> = number
+		console.log(digit)
+	}
+	when number is {
+		0..5 | 9 => console.log("low")
+		passing => console.log("passing") -- error: E-CMP-5
+		else => console.log("other")
+	}
+}

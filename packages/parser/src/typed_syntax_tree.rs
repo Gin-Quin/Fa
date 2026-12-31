@@ -66,6 +66,38 @@ impl TypedSyntaxTree {
 			.unwrap_or("")
 	}
 
+	/// A pattern or one of its alternatives, without its parentheses. Before `=>` the parser reads
+	/// parentheses as a parameter list: a single item is grouped, and several items form a tuple.
+	pub fn pattern_item(&self, mut index: usize) -> usize {
+		loop {
+			index = match self.at(index) {
+				Node::Group { expression } => *expression,
+				Node::Parameters { items } if let &[item] = items.as_slice() => item,
+				_ => return index,
+			}
+		}
+	}
+
+	/// The alternatives of a pattern: `45` and `48..=57` in `(45 | 48..=57)`.
+	pub fn alternatives(&self, pattern: usize) -> Vec<usize> {
+		let pattern = self.pattern_item(pattern);
+		match self.at(pattern) {
+			Node::Union { operands } => operands
+				.iter()
+				.map(|&operand| self.pattern_item(operand))
+				.collect(),
+			_ => vec![pattern],
+		}
+	}
+
+	/// Whether an alternative of a pattern is a range written in place. The whole pattern is then
+	/// tested with `is in`, and any other pattern with `is`.
+	pub fn has_range(&self, pattern: usize) -> bool {
+		self.alternatives(pattern)
+			.into_iter()
+			.any(|alternative| matches!(self.at(alternative), Node::Range { .. }))
+	}
+
 	/// The documentation of a declaration: the comments written right above it, without a blank
 	/// line in between, with their `--` or `---` markers removed.
 	pub fn documentation(&self, index: usize) -> Option<String> {

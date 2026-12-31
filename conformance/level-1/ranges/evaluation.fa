@@ -1,0 +1,40 @@
+function traced = (name: String, value: Integer): Integer => {
+	console.log(name)
+	value
+}
+-- The subject comes first and once, then each bound that can change the answer.
+console.log(traced("subject", 5) is in traced("start", 0)..traced("end", 10))
+-- prints: subject
+-- prints: start
+-- prints: end
+-- prints: true
+console.log(traced("subject", -1) is in traced("start", 0)..traced("end", 10))
+-- prints: subject
+-- prints: start
+-- prints: false
+console.log(traced("subject", 1) is in 1 | traced("start", 3)..)
+-- prints: subject
+-- prints: true
+console.log(traced("subject", 7) is not in 1 | traced("start", 3)..traced("end", 6) | 9)
+-- prints: subject
+-- prints: start
+-- prints: end
+-- prints: true
+
+-- A stored range is made after the subject is read, with both its bounds.
+mutable number = 4
+console.log(number is in do {
+	number = 9
+	traced("start", 0)..=traced("end", 4)
+})
+console.log(number)
+-- prints: start
+-- prints: end
+-- prints: true
+-- prints: 9
+mutable passing = 0..5
+console.log(number is in passing)
+passing = 5..10
+console.log(number is in passing)
+-- prints: false
+-- prints: true

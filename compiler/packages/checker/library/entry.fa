@@ -1,0 +1,139 @@
+-- An application has one exported entry. Standalone files and scripts run their statements before
+-- any exported function. A library only declares names.
+use { append, at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { Checker } = root.check
+use { BlockId, Callee, ExpressionKind, IntegerBase, ValueType } = root.checked.core
+use codes = root.codes
+use platform = root.components.platform
+use expressions = root.expressions
+use functions = root.functions.core
+use objects = root.objects.core
+use { Body } = root.scopes
+use startup = root.startup.core
+use syntax = root.syntax
+use tasks = root.tasks.core
+use { BlockValue, Value } = root.values
+use { programArguments, Role } = entry
+
+export namespace = {
+	type Role = Enum { standalone, application, configuration, module }
+
+	function programArguments = (
+		checker: Checker
+		span: SourceSpan
+	): Value mutates checker.state => {
+		let valueType = checker.state.types.array(ValueType.String)
+		Value.new(checker.state.code, ExpressionKind.Arguments, valueType, span)
+	}
+
+	-- Adds to the statements of a file what its export runs. Gives `false` after an error.
+	function completeEntry = (
+		checker: Checker
+		body: Body
+		block: BlockValue
+		file: NodeId
+	): Boolean mutates checker.state, body => {
+		let role = checker.state.modules.role()
+		if role == Role.module { return true }
+		let exported = checker.state.modules.exported()
+		let span = if exported is none { checker.span(file) } else { exported.span() }
+		if role == Role.configuration { return giveConfiguration(checker, body, block, span) }
+		let component = syntax.exportedComponent(checker.tree, file)
+		if component is not none {
+			let id = objects.typeNamed(checker, component) ?? return false
+			let shown = platform.displayRoot(checker, body, id, span) ?? return false
+			if block.effects.completes { continueWith(checker, block.block, shown.block) }
+			return true
+		}
+		let entry = checker.state.functions.findIndex(
+			(function_) => function_.declaration == exported and not function_.isPredicate
+		)
+		if entry is not none { return callEntry(checker, body, block, entry, span) }
+		if role != Role.application { return true }
+		let message = "An application needs an entry: write `export function = () => {{ … }}`, or `export component = {{ … }}`"
+		checker.error(codes.entrySignature, message, span)
+		false
+	}
+}
+
+-- The configuration reader takes a snapshot of the exported binding. Other initializers can still
+-- observe that binding.
+function giveConfiguration = (
+	checker: Checker
+	body: Body
+	block: BlockValue
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	let exported = checker.state.modules.exported()
+	if exported is none or startup.globalNamed(checker, body, exported.text) != exported {
+		let message = "A configuration file must export one value"
+		checker.error(codes.exportCount, message, span)
+		return false
+	}
+	let local = startup.moduleLocal(checker, body, exported) ?? return false
+	mutable value = expressions.localValue(checker, body, local, span) ?? return false
+	value.copied(checker.state.code)
+	use whole = checker.state.code.block(block.block)
+	whole.result = value.expression
+	true
+}
+
+function callEntry = (
+	checker: Checker
+	body: Body
+	block: BlockValue
+	entry: Integer
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	functions.checkFunction(checker, entry)
+	let given = programArguments(checker, span)
+	use declared = at(checker.state.functions, entry)
+	use checked = declared.checked
+	if checked is none { return false }
+	if checked.body.requirements.length > 0 {
+		let message = "The entry function must provide its own requirements"
+		checker.error(codes.entryRequirement, message, span)
+		return false
+	}
+	let result = checked.result
+	let failures = checked.body.errors
+	let parameters = declared.parameters()
+	let takesArguments = parameters.length == 1 and at(parameters, 0).valueType == given.valueType()
+	let integer = ValueType.Integer(IntegerBase.integer.whole(checker.target))
+	let givesStatus = result is ValueType.Void | ValueType.Never or result == integer
+	if parameters.length > 0 and not takesArguments or not givesStatus {
+		let message = "An entry function takes no parameters or an Array<String> and returns Void or Integer"
+		checker.error(codes.entrySignature, message, span)
+		return false
+	}
+	let values = if takesArguments { [given] } else { [] }
+	if functions.callClauses(checker, entry, body, values, span, false) is none { return false }
+	if not block.effects.completes { return true }
+	body.errors = checker.state.types.union([body.errors, failures])
+	let isAsync = declared.isAsync()
+	body.isAsync = isAsync
+	body.waits = isAsync
+	let kind = ExpressionKind.Call {
+		callee = Callee.Function { functionId = entry }
+		arguments = values.map((value) => value.expression)
+	}
+	mutable call = Value.new(checker.state.code, kind, result, span)
+	call.effects.completes = result is not ValueType.Never
+	let invocation = tasks.awaited(checker, call).intoBlock(checker.state.code)
+	continueWith(checker, block.block, invocation.block)
+	true
+}
+
+-- Adds the code of a block after that of another one, whose value it gives.
+function continueWith = (
+	checker: Checker
+	first: BlockId
+	next: BlockId
+) mutates checker.state.code => {
+	let added = copy checker.state.code.block(next)
+	use whole = checker.state.code.block(first)
+	append(whole.statements, added.statements)
+	whole.result = added.result
+}

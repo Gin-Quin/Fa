@@ -101,7 +101,7 @@ function addReady = (globals: Globals, ready: Array<ModuleId>, id: ModuleId) mut
 			high = middle
 		}
 	}
-	ready.insert(low, id)
+	if low <= ready.length { ready.insert(low, id) }
 }
 
 -- Keeps the module values that this entry shares with functions, its initializers first. Notes
@@ -197,12 +197,12 @@ function neededEarly = (
 function startBlocks = (globals: Globals, graph: Graph, needed: Set<ModuleId>) mutates needed => {
 	mutable left = copy globals.blocks
 	loop {
-		let next = left.findIndex((block) => {
+		let next = left.find((block) => {
 			mutable seen: Set<ModuleId> = []
 			graph.read([block], seen).some((read) => needed.includes(read))
-		})
-		if next is none { break }
-		graph.read([left.delete(next)], needed)
+		}) ?? break
+		left.deleteWhere((block) => block == next)
+		graph.read([next], needed)
 	}
 }
 

@@ -1,7 +1,7 @@
 -- The names of the module values that functions and observers can read or change. The checker asks
 -- before it has checked every body, so the names come from the syntax. Another file can write
 -- another name, or a path that ends with it.
-use { at } = deps.foundation
+use { at, small } = deps.foundation
 use { Name, Node, NodeId } = deps.parser.nodes
 use { SyntaxTree } = deps.parser.syntaxTree
 use { Checker } = root.check
@@ -41,6 +41,8 @@ type Part = {
 	namedBy: NamedBy
 }
 
+type Entered = { own: Integer?, namedBy: NamedBy }
+
 type Written = { name: String, namedBy: NamedBy }
 
 type Search = {
@@ -74,13 +76,13 @@ type Search = {
 		self.addNames(tree, id, own, entered.namedBy)
 		let around = own
 		use node = tree.node(id)
-		let isLoop = own is not none and node is Node.For and node.pattern is not none
+		mutable iterated: NodeId? = none
 		if own is not none and node is Node.For and node.pattern is not none {
 			for name in syntax.bindingNames(tree, node.pattern) { own = self.declare(own, name) }
+			iterated = node.iterable
 		}
 		for child in syntax.scopedChildren(tree, id) {
-			let isIterable = isLoop and node is Node.For and node.iterable == child
-			let there = if isIterable { around } else { own }
+			let there = if iterated == child { around } else { own }
 			self.pending.push({ id = child, own = there, namedBy = entered.namedBy })
 			let name = declaredName(tree, child)
 			if name is not none and own is not none { own = self.declare(own, name) }
@@ -88,16 +90,12 @@ type Search = {
 	}
 
 	-- The scope and the kind of the code inside a node.
-	function enter = (
-		self
-		tree: SyntaxTree
-		part: Part
-	): { own: Integer?, namedBy: NamedBy } mutates self.declared => {
+	function enter = (self, tree: SyntaxTree, part: Part): Entered mutates self.declared => {
 		use node = tree.node(part.id)
 		when node is {
 			Node.ArrowFunction as { signature } => {
 				mutable own = part.own ?? 0
-				for id in signature.parameters {
+				for id in tree.signature(signature).parameters {
 					let parameter = syntax.parameter(tree, id)
 					if parameter is Parameter.Typed | Parameter.Untyped {
 						own = self.declare(own, parameter.name)
@@ -106,7 +104,7 @@ type Search = {
 				{ own, namedBy = NamedBy.functions }
 			}
 			-- The code of a component and of a task runs while the top level waits.
-			Node.Component => { own = part.own ?? 0, namedBy = NamedBy.functions }
+			Node.Component => Entered { own = part.own ?? 0, namedBy = NamedBy.functions }
 			Node.Start as { right } => {
 				let isBlock = tree.node(syntax.ungrouped(tree, right)) is Node.Do
 				if not isBlock { return { own = part.own, namedBy = part.namedBy } }
@@ -116,7 +114,7 @@ type Search = {
 				let namedBy = if part.own is none { NamedBy.observers } else { part.namedBy }
 				{ own = part.own ?? 0, namedBy }
 			}
-			else => { own = part.own, namedBy = part.namedBy }
+			else => Entered { own = part.own, namedBy = part.namedBy }
 		}
 	}
 
@@ -173,9 +171,9 @@ function declaredName = (tree: SyntaxTree, id: NodeId): Name? => {
 -- values. One that stands for another value names it too.
 function writtenNames = (tree: SyntaxTree): Map<String, NamedBy> => {
 	mutable search: Search = {}
-	for node, id in tree.nodes {
+	for node, position in tree.nodes {
 		if node is Node.Module {
-			search.pending.push({ id, own = none, namedBy = NamedBy.functions })
+			search.pending.push({ id = small(position), own = none, namedBy = NamedBy.functions })
 		}
 	}
 	loop { search.visit(tree, search.pending.pop() ?? break) }

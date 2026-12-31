@@ -134,6 +134,19 @@ export namespace = {
 		}
 	}
 
+	-- Checks the code of each turn of an `@for` that stands outside any body.
+	function eachTurn = (
+		checker: Checker
+		source: syntax.For
+		check: (checker: Checker) => Void mutates checker.state
+	) mutates checker.state => {
+		for turn in turnsOf(checker, none, source) ?? [] {
+			let around = enterTurn(checker, source.body, turn)
+			check(checker)
+			checker.state.modules.current = around
+		}
+	}
+
 	-- The names that an `@if` drops from the file can still be used for another constant.
 	function markDropped = (checker: Checker, body: Body) mutates checker.state, body => {
 		mutable found: Array<NodeId> = []

@@ -1,0 +1,197 @@
+-- A test file declares helpers, then gives each test its own copy of their initial values. The
+-- checker visits the initializers once. The facts at the start of one body can never reflect an
+-- assignment made by another.
+use { append } = deps.foundation
+use { Data } = deps.operations.data
+use diagnostics = deps.parser.diagnostics
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { checkedBody, Checker } = root.check
+use checked = root.checked.core
+use { Test, TestMode } = root.checked.core
+use codes = root.codes
+use compileTime = root.compileTime.core
+use { Known } = root.compileTime.core
+use turns = root.compileTime.turns
+use modules = root.modules.core
+use paths = root.modules.paths
+use { Body, ReturnRule } = root.scopes
+use statements = root.statements
+use syntax = root.syntax
+use { View } = root.syntax
+use { BlockValue, Wants } = root.values
+
+export namespace = {
+	-- The code of the top level, which is empty: the initializers run at the start of each test.
+	function check = (
+		checker: Checker
+		written: Array<NodeId>
+		tests: Array<Test>
+	): checked.Body? mutates checker.state, tests => {
+		mutable body = Body.new(ReturnRule.TopLevel)
+		let declarations = turns
+			.kept(checker, written)
+			.filter((node) => isInitializer(checker, node))
+		let setup = statements.checkStatements(checker, body, declarations, Wants.Discard)
+		if setup is not none {
+			checker.reportUnused(body)
+			-- Local declarations in the initializers have already been checked for unused values.
+			for local in body.locals { local.isRead = true }
+		}
+		let suite = Suite { body, setup }
+		mutable names: Names = []
+		addGroup(checker, suite, written, "", names, tests)
+		if setup is none { return none }
+		{ block = checker.state.code.addBlock({}) }
+	}
+}
+
+type Suite = {
+	body: Body
+
+	-- The initializers, unless one has an error.
+	setup: BlockValue?
+}
+
+-- The tests found so far in a group.
+type Names = Map<String, SourceSpan>
+
+function isInitializer = (checker: Checker, node: NodeId): Boolean =>
+	not paths.isAlias(checker, node)
+		and syntax.view(checker.tree, node) is View.Declaration | View.Destructuring | View.Use
+
+function addGroup = (
+	checker: Checker
+	suite: Suite
+	written: Array<NodeId>
+	prefix: String
+	names: Names
+	tests: Array<Test>
+) mutates checker.state, names, tests => {
+	for node in turns.kept(checker, written) {
+		addTests(checker, suite, node, prefix, names, tests)
+	}
+}
+
+function addTests = (
+	checker: Checker
+	suite: Suite
+	node: NodeId
+	prefix: String
+	names: Names
+	tests: Array<Test>
+) mutates checker.state, names, tests => {
+	let span = checker.span(node)
+	if syntax.exportName(checker.tree, node) is not none {
+		return checker.error(codes.testFileStatement, "A test file has no export", span)
+	}
+	let namespace_ = syntax.namespaceOf(checker.tree, node)
+	if namespace_ is not none {
+		if not checker.enter(1, span) { return }
+		modules.inNamespace(checker, namespace_.name, (checker) => {
+			mutable inside: Names = []
+			let path = "{prefix}{namespace_.name.text}."
+			addGroup(checker, suite, namespace_.members, path, inside, tests)
+		})
+		checker.leave(1)
+		return
+	}
+	let view = syntax.view(checker.tree, node)
+	when view is {
+		View.Test as { name, mode, isCompiled, body } => {
+			let text = testName(checker, name, names) ?? return
+			if isCompiled {
+				let code = compiledBody(checker, body)
+				if code is not none and mode != TestMode.skip {
+					compileTime.compiledTest(checker, node, name, text, code)
+				}
+				return
+			}
+			let code = testBody(checker, suite, body) ?? return
+			tests.push({ name = "{prefix}{text}", mode, span, body = code })
+		}
+		View.StaticFor =>
+			turns.eachTurn(
+				checker
+				view
+				(checker) => addBranch(checker, suite, view.body, prefix, names, tests)
+			)
+		-- One of a file is known already: this one depends on the turn around it.
+		View.StaticIf as { condition, thenBody, elseBody } => {
+			let holds = turns.staticCondition(checker, none, condition) ?? return
+			let kept = if holds { thenBody } else { elseBody }
+			if kept is not none { addBranch(checker, suite, kept, prefix, names, tests) }
+		}
+		View.TypeDeclaration | View.Static | View.Function | View.Declaration | View.Destructuring => {}
+		else => {
+			if syntax.alias(checker.tree, node) is not none { return }
+			let message = "A test file only declares values, functions, types, test groups and tests"
+			checker.error(codes.testFileStatement, message, span)
+		}
+	}
+}
+
+-- The code of an `@if` or an `@for`.
+function addBranch = (
+	checker: Checker
+	suite: Suite
+	node: NodeId
+	prefix: String
+	names: Names
+	tests: Array<Test>
+) mutates checker.state, names, tests => {
+	let view = syntax.view(checker.tree, node)
+	let written = if view is View.Block { view.items } else { [node] }
+	addGroup(checker, suite, written, prefix, names, tests)
+}
+
+function testName = (
+	checker: Checker
+	node: NodeId
+	names: Names
+): String? mutates checker.state, names => {
+	let span = checker.span(node)
+	let known = compileTime.computed(checker, none, node, Wants.Value)
+	if known is not Known.Value { return none }
+	let data = known.constant.data
+	if data is not Data.String {
+		checker.error(codes.invalidTestName, "The name of a test is a string", span)
+		return none
+	}
+	let name = data.value
+	let first = names.get(name)
+	if first is none {
+		names[name] = span
+		return name
+	}
+	let message = "A test named `{name}` already exists in this namespace"
+	mutable diagnostic = diagnostics.error(message, span, codes.duplicateTest)
+	diagnostic.related.push({ span = first, message = "The first test is here" })
+	checker.state.diagnostics.push(diagnostic)
+	name
+}
+
+function testBody = (
+	checker: Checker
+	suite: Suite
+	node: NodeId
+): checked.Body? mutates checker.state => {
+	mutable body = copy suite.body
+	body.isAsync = true
+	let test = statements.block(checker, body, node, Wants.Discard) ?? return none
+	checker.reportUnused(body)
+	let setup = suite.setup ?? return none
+	mutable block = copy checker.state.code.block(setup.block)
+	if setup.effects.completes {
+		append(block.statements, checker.state.code.block(test.block).statements)
+	}
+	checkedBody(body, checker.state.code.addBlock(block))
+}
+
+-- The body of a test that the compiler runs reads the values of the file like a function.
+function compiledBody = (checker: Checker, node: NodeId): checked.Body? mutates checker.state => {
+	mutable body = Body.new(ReturnRule.TopLevel)
+	let test = statements.block(checker, body, node, Wants.Discard) ?? return none
+	checker.reportUnused(body)
+	checkedBody(body, test.block)
+}

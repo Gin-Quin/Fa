@@ -1,0 +1,302 @@
+-- Integer types limited by a condition on their values, like `Integer where self is in 1..=12`.
+-- The condition stands for a set of integers known where the type is read: the type is then one
+-- range, or a union of separate ranges, and nothing is left of the condition at run time.
+use { append, at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { Checker } = root.check
+use { ComparisonOperator, IntegerBase, Target, ValueType } = root.checked.core
+use codes = root.codes
+use constants = root.constants
+use { ConstantError, IntegerConstant } = root.constants
+use expressions = root.expressions
+use { IntegerSet } = root.integerSet
+use { Interval } = root.intervals
+use syntax = root.syntax
+use { LogicOperator, View } = root.syntax
+use tests = root.whenExpressions
+
+export namespace = {
+	-- `base where condition`. A condition with a generic parameter can leave no value.
+	function refinement = (
+		checker: Checker
+		base: NodeId
+		condition: NodeId
+	): ValueType? mutates checker.state => {
+		let valueType = checker.writtenType(base, false) ?? return none
+		if valueType is ValueType.Never { return valueType }
+		let integers = checker.state.types.integers(valueType)
+		let first = integers.get(0)
+		if first is none
+			or not checker.state.types.onlyIntegers(valueType)
+			or not integers.every((other) => other.base == first.base) {
+			let given = expressions.describe(checker, valueType)
+			let message = "A condition limits one integer type, and this is {given}. Inside another type, write the limited one in parentheses, like `(Integer where self >= 0)?`"
+			checker.error(codes.invalidRange, message, checker.span(base))
+			return none
+		}
+		mutable limited = Limited {
+			base = first.base
+			whole = Interval.of(first.base.whole(checker.target))
+		}
+		let accepted = acceptedIntegers(checker, limited, condition) ?? return none
+		let ranges = IntegerSet
+			.fromIntervals(integers.map((integer) => Interval.of(integer)))
+			.intersection(accepted)
+		if ranges.isEmpty() and not limited.isGeneric {
+			let message = "No {checker.typeName(valueType)} meets this condition"
+			checker.error(codes.invalidRange, message, checker.span(condition))
+			return none
+		}
+		let parts = ranges.parts.map(
+			(range): ValueType => ValueType.Integer {
+				base = limited.base
+				minimum = range.minimum
+				maximum = range.maximum
+			}
+		)
+		checker.state.types.union(parts)
+	}
+
+	-- The bounds of an integer type were its arguments. Its message gives the condition that
+	-- replaces them.
+	function retiredBounds = (
+		checker: Checker
+		base: IntegerBase
+		arguments: Array<NodeId>
+		span: SourceSpan
+	) mutates checker.state => {
+		let minimum = writtenBound(checker, arguments, "min")
+		let maximum = writtenBound(checker, arguments, "max")
+		let condition = if minimum is not none and maximum is not none {
+			if maximum.endsWith(" - 1") {
+				let end = maximum[..maximum.length - 4] catch _ => maximum
+				"self is in {minimum}..{end}"
+			} else {
+				"self is in {minimum}..={maximum}"
+			}
+		} else if minimum is not none {
+			"self >= {minimum}"
+		} else if maximum is not none {
+			"self <= {maximum}"
+		} else {
+			"self >= 0"
+		}
+		let message = "An integer type is limited by a condition: write `{base.name()} where {condition}`"
+		checker.error(codes.invalidRange, message, span)
+	}
+}
+
+-- What a condition limits, and whether one of its constants comes from a generic parameter.
+type Limited = {
+	base: IntegerBase
+	whole: Interval
+	isGeneric: Boolean = false
+}
+
+function writtenBound = (checker: Checker, arguments: Array<NodeId>, wanted: String): String? => {
+	for argument in arguments {
+		let supplied = syntax.suppliedArgument(checker.tree, argument) ?? continue
+		if supplied.name.text == wanted { return checker.tree.text(supplied.value) }
+	}
+	none
+}
+
+-- The integers of the base type that meet the condition.
+function acceptedIntegers = (
+	checker: Checker
+	limited: Limited
+	condition: NodeId
+): IntegerSet? mutates checker.state, limited => {
+	let span = checker.span(condition)
+	if not checker.enter(1, span) { return none }
+	let accepted = acceptedHere(checker, limited, condition, span)
+	checker.leave(1)
+	accepted
+}
+
+function acceptedHere = (
+	checker: Checker
+	limited: Limited
+	condition: NodeId
+	span: SourceSpan
+): IntegerSet? mutates checker.state, limited => {
+	let view = syntax.view(checker.tree, condition)
+	when view is {
+		View.Not as { operand } =>
+			acceptedIntegers(checker, limited, operand)?.complement(limited.whole)
+		View.Logic as { operator, operands } => acceptedByAll(checker, limited, operator, operands)
+		View.Comparison as { operands, operators } => {
+			mutable accepted = IntegerSet.of(limited.whole)
+			for operator, position in operators {
+				let left = at(operands, position)
+				let right = at(operands, position + 1)
+				let link = comparedWithSelf(checker, limited, left, right, operator, span)
+					?? return none
+				accepted = accepted.intersection(link)
+			}
+			accepted
+		}
+		View.Is as { value, pattern, negated } => {
+			if not isSelf(checker, value) { return unknownCondition(checker, span) }
+			if checker.tree.hasRange(pattern) {
+				tests.rangeWithoutIn(checker, value, pattern, negated)
+				return none
+			}
+			matchedBySelf(checker, limited, pattern, negated)
+		}
+		View.IsIn as { value, collection, negated } => {
+			if not isSelf(checker, value) or not checker.tree.hasRange(collection) {
+				return unknownCondition(checker, span)
+			}
+			matchedBySelf(checker, limited, collection, negated)
+		}
+		else => unknownCondition(checker, span)
+	}
+}
+
+function acceptedByAll = (
+	checker: Checker
+	limited: Limited
+	operator: LogicOperator
+	operands: Array<NodeId>
+): IntegerSet? mutates checker.state, limited => {
+	mutable sets: Array<IntegerSet> = []
+	for operand in operands {
+		sets.push(acceptedIntegers(checker, limited, operand) ?? return none)
+	}
+	if operator == LogicOperator.conjunction {
+		mutable shared = IntegerSet.of(limited.whole)
+		for accepted in sets { shared = shared.intersection(accepted) }
+		return shared
+	}
+	mutable parts: Array<Interval> = []
+	for accepted in sets { append(parts, accepted.parts) }
+	IntegerSet.fromIntervals(parts)
+}
+
+function isSelf = (checker: Checker, node: NodeId): Boolean =>
+	syntax.identifier(checker.tree, syntax.ungrouped(checker.tree, node))?.text == "self"
+
+function unknownCondition = (
+	checker: Checker
+	span: SourceSpan
+): IntegerSet? mutates checker.state => {
+	let message = "The condition of a type compares `self` with constant integers, like `self >= 0`, `self != 0` or `self is in 1..=12`, joined with `and`, `or` and `not`"
+	checker.error(codes.invalidRange, message, span)
+	none
+}
+
+-- One link of a comparison: `self` on one side, a constant on the other.
+function comparedWithSelf = (
+	checker: Checker
+	limited: Limited
+	left: NodeId
+	right: NodeId
+	operator: ComparisonOperator
+	span: SourceSpan
+): IntegerSet? mutates checker.state, limited => {
+	let isSelfFirst = isSelf(checker, left)
+	if isSelfFirst == isSelf(checker, right) { return unknownCondition(checker, span) }
+	let constant = if isSelfFirst { right } else { left }
+	let whole = limited.whole
+	if operator is ComparisonOperator.equal | ComparisonOperator.notEqual {
+		let known = limit(checker, limited, constant, whole) ?? return none
+		let equal = IntegerSet.of(Interval.exact(known.value))
+		return if operator == ComparisonOperator.equal { equal } else { equal.complement(whole) }
+	}
+	let isStrict = operator is ComparisonOperator.less | ComparisonOperator.greater
+	let isLess = operator is ComparisonOperator.less | ComparisonOperator.lessOrEqual
+	if isLess == isSelfFirst {
+		let { range } = upTo(checker, limited, constant, isStrict) ?? return none
+		return IntegerSet.fromIntervals([range])
+	}
+	let step = if isStrict { 1n } else { 0n }
+	let past = Interval { minimum = whole.minimum - step, maximum = whole.maximum }
+	let known = limit(checker, limited, constant, past) ?? return none
+	IntegerSet.fromIntervals([{ minimum = known.value + step, maximum = whole.maximum }])
+}
+
+-- The integers up to a constant, which can be one past the end of the type when it is itself left
+-- out.
+function upTo = (
+	checker: Checker
+	limited: Limited
+	constant: NodeId
+	isStrict: Boolean
+): { isFromParameter: Boolean, range: Interval }? mutates checker.state, limited => {
+	let whole = limited.whole
+	let step = if isStrict { 1n } else { 0n }
+	let past = Interval { minimum = whole.minimum, maximum = whole.maximum + step }
+	let end = limit(checker, limited, constant, past) ?? return none
+	let range = Interval { minimum = whole.minimum, maximum = end.value - step }
+	{ isFromParameter = end.isFromParameter, range }
+}
+
+-- The integers that a pattern accepts: a constant, a range, or several of them.
+function matchedBySelf = (
+	checker: Checker
+	limited: Limited
+	pattern: NodeId
+	negated: Boolean
+): IntegerSet? mutates checker.state, limited => {
+	mutable ranges: Array<Interval> = []
+	for alternative in checker.tree.alternatives(pattern) {
+		let range = syntax.range(checker.tree, alternative)
+		if range is none {
+			let known = limit(checker, limited, alternative, limited.whole) ?? return none
+			ranges.push(Interval.exact(known.value))
+			continue
+		}
+		mutable isGeneric = false
+		mutable matched = limited.whole
+		if range.end is not none {
+			let last = upTo(checker, limited, range.end, not range.inclusive) ?? return none
+			isGeneric = last.isFromParameter
+			matched = last.range
+		}
+		if range.start is not none {
+			let first = limit(checker, limited, range.start, limited.whole) ?? return none
+			if first.isFromParameter { isGeneric = true }
+			matched.minimum = first.value
+		}
+		if matched.minimum > matched.maximum and not isGeneric {
+			let message = "The range `{checker.tree.text(alternative)}` is empty"
+			checker.error(codes.invalidRange, message, range.span)
+			return none
+		}
+		ranges.push(matched)
+	}
+	let accepted = IntegerSet.fromIntervals(ranges)
+	if negated { accepted.complement(limited.whole) } else { accepted }
+}
+
+-- A constant compared with `self`, among those that the type allows there.
+function limit = (
+	checker: Checker
+	limited: Limited
+	node: NodeId
+	allowed: Interval
+): IntegerConstant? mutates checker.state, limited => {
+	let span = checker.span(node)
+	let constant = constants.constantExpression(checker, node, limited.base) catch error => {
+		if error is ConstantError.Invalid {
+			let message = "The condition of a type compares `self` with constant integers: this value is not one"
+			checker.error(codes.invalidRange, message, span)
+		}
+		return none
+	}
+	if constant.isFromParameter { limited.isGeneric = true }
+	let exact = Interval.exact(constant.value)
+	if allowed.contains(exact) { return constant }
+	-- Only `Integer` has other bounds on JavaScript.
+	let isHost = limited.base == IntegerBase.integer
+		and checker.target == Target.bun
+		and Interval.bounds(Target.native).contains(exact)
+	let code = if isHost { codes.outsideJavascriptBounds } else { codes.invalidRange }
+	let host = if isHost { " on JavaScript" } else { "" }
+	let bounds = "{limited.whole.minimum} to {limited.whole.maximum}"
+	let message = "{constant.value} is outside the range of `{limited.base.name()}`, which holds {bounds}{host}"
+	checker.error(code, message, span)
+	none
+}

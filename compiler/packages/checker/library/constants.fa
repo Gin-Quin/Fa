@@ -1,0 +1,175 @@
+-- Closed integer expressions in type arguments and tuple positions. A known interval on a runtime
+-- value cannot make it a constant.
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use arithmetic = root.arithmetic
+use { Checker } = root.check
+use { ArithmeticOperator, IntegerBase, Target, ValueType } = root.checked.core
+use compileTime = root.compileTime.core
+use { Known } = root.compileTime.core
+use { Interval } = root.intervals
+use intervals = root.intervals
+use members = root.members.core
+use syntax = root.syntax
+use { View } = root.syntax
+use { Wants } = root.values
+use { Data } = deps.operations.data
+use { constantExpression, ConstantError, IntegerConstant } = constants
+
+export namespace = {
+	type IntegerConstant = {
+		value: BigInt
+		isFromParameter: Boolean = false
+
+		-- Literals adapt to a wide neighbour or destination.
+		base: IntegerBase? = none
+
+		-- An intermediate result must fit before the next operation. The caller checks the final
+		-- value against its own bounds and reports its own error.
+		function operand = (self, target: Target, computation: IntegerBase): Interval? => {
+			let exact = Interval.exact(self.value)
+			let base = self.base
+			let range = if base is not none {
+				Interval.of(base.whole(target))
+			} else if computation.isWide() {
+				return exact
+			} else {
+				Interval.bounds(target)
+			}
+			if range.contains(exact) { exact } else { none }
+		}
+
+		function baseOrInteger = (self): IntegerBase => self.base ?? IntegerBase.integer
+	}
+
+	-- A malformed constant needs the diagnostic of its use. A limit error or an error in the value
+	-- has already been reported.
+	type ConstantError = Errors {
+		Invalid
+		Reported
+	}
+
+	function constantInteger = (
+		checker: Checker
+		node: NodeId
+		hint: IntegerBase
+	): BigInt throws ConstantError mutates checker.state => {
+		let known = constantExpression(checker, node, hint) catch error => when error is {
+			ConstantError.Reported => throw error
+			ConstantError.Invalid => none
+		}
+		if known is not none { return known.value }
+		let read = try compileTime.constantAt(checker, node, Wants.Value)
+		let data = read.data
+		if data is Data.Integer { data.value } else { throw ConstantError.Invalid }
+	}
+
+	function constantExpression = (
+		checker: Checker
+		node: NodeId
+		hint: IntegerBase
+	): IntegerConstant throws ConstantError mutates checker.state => {
+		let view = syntax.view(checker.tree, node)
+		let levels = if view is View.Arithmetic { view.operands.length - 1 } else { 1 }
+		if not checker.enter(levels, checker.span(node)) { throw ConstantError.Reported }
+		let constant = evaluated(checker, node, view, hint)
+		checker.leave(levels)
+		when constant is {
+			Evaluation.Integer as { constant } => constant
+			Evaluation.Invalid => throw ConstantError.Invalid
+			Evaluation.Reported => throw ConstantError.Reported
+		}
+	}
+}
+
+type Evaluation = Union {
+	Integer = { constant: IntegerConstant }
+	Invalid
+	Reported
+}
+
+function evaluated = (
+	checker: Checker
+	node: NodeId
+	view: View
+	hint: IntegerBase
+): Evaluation mutates checker.state => {
+	let named = compileTime.constantPath(checker, none, node)
+	if named is not none { return integerOf(named) }
+	if syntax.evaluated(checker.tree, node) is not none {
+		return integerOf(compileTime.computed(checker, none, node, Wants.Value))
+	}
+	let constant = evaluatedInteger(checker, view, hint) catch error => return when error is {
+		ConstantError.Invalid => Evaluation.Invalid
+		ConstantError.Reported => Evaluation.Reported
+	}
+	Evaluation.Integer { constant }
+}
+
+function integerOf = (known: Known): Evaluation => {
+	if known is not Known.Value { return Evaluation.Reported }
+	let data = known.constant.data
+	if known.constant.valueType is not ValueType.Integer or data is not Data.Integer {
+		return Evaluation.Invalid
+	}
+	Evaluation.Integer { constant = { value = data.value, isFromParameter = true } }
+}
+
+function evaluatedInteger = (
+	checker: Checker
+	view: View
+	hint: IntegerBase
+): IntegerConstant throws ConstantError mutates checker.state => when view is {
+	View.Integer as { value } => IntegerConstant { value = value.value() }
+	View.Access as { items } => {
+		if items.length != 2 { throw ConstantError.Invalid }
+		let property = members.integerProperty(checker, at(items, 0), at(items, 1))
+			?? throw ConstantError.Invalid
+		IntegerConstant { value = property.value, base = property.base }
+	}
+	View.Negate as { operand } => {
+		let inner = try constantExpression(checker, operand, hint)
+		let base = arithmetic.intermediate([inner.baseOrInteger()], hint)
+		let exact = inner.operand(checker.target, base) ?? throw ConstantError.Invalid
+		IntegerConstant {
+			value = -exact.minimum
+			isFromParameter = inner.isFromParameter
+			base
+		}
+	}
+	View.Arithmetic as { operator, operands } => {
+		mutable result = try constantExpression(checker, at(operands, 0), hint)
+		for position in 1..operands.length {
+			let right = try constantExpression(checker, at(operands, position), hint)
+			result = try combined(checker.target, operator, result, right, hint)
+		}
+		result
+	}
+	else => throw ConstantError.Invalid
+}
+
+function combined = (
+	target: Target
+	operator: ArithmeticOperator
+	left: IntegerConstant
+	right: IntegerConstant
+	hint: IntegerBase
+): IntegerConstant throws ConstantError.Invalid => {
+	let isImpossible = when operator is {
+		ArithmeticOperator.divide => true
+		ArithmeticOperator.floorDivide | ArithmeticOperator.floorRemainder => right.value == 0n
+		ArithmeticOperator.power => right.value < 0n
+		else => false
+	}
+	if isImpossible { throw ConstantError.Invalid }
+	let base = arithmetic.intermediate([left.baseOrInteger(), right.baseOrInteger()], hint)
+	let first = left.operand(target, base) ?? throw ConstantError.Invalid
+	let second = right.operand(target, base) ?? throw ConstantError.Invalid
+	let exact = intervals.arithmetic(operator, first, second)
+	if not exact.isExact() { throw ConstantError.Invalid }
+	IntegerConstant {
+		value = exact.minimum
+		isFromParameter = left.isFromParameter or right.isFromParameter
+		base
+	}
+}

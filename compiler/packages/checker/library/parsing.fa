@@ -1,0 +1,194 @@
+-- Parsing text into a number or an enumeration. Each lookup returns an optional value and shares
+-- the same checked failure path.
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use arrays = root.arrays
+use bigIntegers = root.bigIntegers
+use { Checker } = root.check
+use {
+	ComparisonOperator
+	ExpressionKind
+	IntegerType
+	TemplatePart
+	ValueType
+} = root.checked.core
+use comparisons = root.comparisons
+use enumerations = root.enumerations
+use errors = root.errors
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use { Body } = root.scopes
+use { Effects, Value, Wants } = root.values
+use tests = root.whenExpressions
+use { parseInput } = parsing
+
+export namespace = {
+	function parseText = (
+		checker: Checker
+		body: Body
+		target: ValueType
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let operation = "{checker.typeName(target)}.parse"
+		let argument = functionArguments.singleArgument(checker, operation, span, arguments, "text")
+			?? return none
+		let wants = Wants.Type { valueType = ValueType.String }
+		let input = expressions.value(checker, body, argument, wants) ?? return none
+		parseInput(checker, body, target, input, span)
+	}
+
+	function parseInput = (
+		checker: Checker
+		body: Body
+		target: ValueType
+		input: Value
+		span: SourceSpan
+	): Value? mutates checker.state, body =>
+		tests.held(checker, body, input, span, (checker, body, local) => {
+			let operation = "{checker.typeName(target)}.parse"
+			mutable text = expressions.localValue(checker, body, local, span) ?? return none
+			if not expressions.present(checker, text, operation) { return none }
+			let parsed = parsedNumber(checker, body, target, text, operation, span) ?? return none
+			when target is {
+				ValueType.Enumeration as id => {
+					let members = enumerations.enumerationMembers(checker, id, span)
+					arrays.arrayRead(checker, members, none, parsed, target, span)
+				}
+				ValueType.Integer as bounds =>
+					parsedInteger(checker, body, parsed, text, bounds, operation, span)
+				ValueType.BigInt => parsed
+				else => {
+					mutable float = parsed
+					float.intoFloat(checker.state.code, target)
+					float
+				}
+			}
+		})
+}
+
+-- The number that the text writes, or the position of the member that it names. The text can write
+-- none: the operation then fails.
+function parsedNumber = (
+	checker: Checker
+	body: Body
+	target: ValueType
+	text: Value
+	operation: String
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let operand = text.expression
+	let result = if target is ValueType.Enumeration {
+		ValueType.Integer(expressions.integer(checker))
+	} else if target.isFloat() {
+		ValueType.Float
+	} else {
+		ValueType.BigInt
+	}
+	let kind = if target is ValueType.Enumeration {
+		enumerations.enumerationPosition(checker, target.id, text, span)
+	} else if target.isFloat() {
+		ExpressionKind.ParseFloat { operand }
+	} else {
+		ExpressionKind.ParseInteger { operand }
+	}
+	let left = checker.state.code.add(kind, checker.optional(result), span)
+	let message = parseMessage(checker, text, target, span) ?? return none
+	let failure = errors.operationFailure(
+		checker
+		body
+		operation
+		"ParseError"
+		[text, message]
+		span
+	)
+		?? return none
+	let read = ExpressionKind.Fallback { left, right = failure.expression }
+	Value.new(checker.state.code, read, result, span, none, Effects.effect(false, true))
+}
+
+-- Parses to an arbitrary precision integer before comparing with the exact endpoints. Only a value
+-- in range reaches the representation conversion.
+function parsedInteger = (
+	checker: Checker
+	body: Body
+	parsed: Value
+	text: Value
+	bounds: IntegerType
+	operation: String
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let target = ValueType.Integer(bounds)
+	let value = tests.held(checker, body, parsed, span, (checker, body, local) => {
+		let integer = expressions.localValue(checker, body, local, span) ?? return none
+		let minimum = bigIntegers.bigInteger(checker, bounds.minimum, span)
+		let maximum = bigIntegers.bigInteger(checker, bounds.maximum, span)
+		let isLess = ComparisonOperator.lessOrEqual
+		let fits = comparisons.compared(
+			checker
+			[minimum, integer, maximum]
+			[isLess, isLess]
+			span
+		)
+			?? return none
+		let suffix = " doesn't fit in {checker.typeName(target)}"
+		let parts = [
+			TemplatePart.Expression { value = text.expression }
+			TemplatePart.Text { text = suffix }
+		]
+		let failure = errors.operationFailure(
+			checker
+			body
+			operation
+			"ParseError"
+			[text, template(checker, parts, span)]
+			span
+		)
+			?? return none
+		errors.choice(checker, fits, integer, failure, ValueType.BigInt, span)
+	}) ?? return none
+	let kind = ExpressionKind.ToInteger { operand = value.expression }
+	Value.new(checker.state.code, kind, target, span, none, value.effects)
+}
+
+function template = (
+	checker: Checker
+	parts: Array<TemplatePart>
+	span: SourceSpan
+): Value mutates checker.state.code =>
+	Value.new(checker.state.code, ExpressionKind.Template { parts }, ValueType.String, span)
+
+function textValue = (
+	checker: Checker
+	value: String
+	span: SourceSpan
+): Value mutates checker.state.code =>
+	Value.new(checker.state.code, ExpressionKind.String { value }, ValueType.String, span)
+
+function parseMessage = (
+	checker: Checker
+	text: Value
+	target: ValueType
+	span: SourceSpan
+): Value? mutates checker.state => {
+	let wanted = when target is {
+		ValueType.Enumeration as id => "a member of {checker.state.types.enumerationName(id)}"
+		ValueType.Integer | ValueType.BigInt => "an integer"
+		else => "a number"
+	}
+	let parts = [
+		TemplatePart.Text { text = "\"" }
+		TemplatePart.Expression { value = text.expression }
+		TemplatePart.Text { text = "\" is not {wanted}" }
+	]
+	let message = template(checker, parts, span)
+	let isEmpty = comparisons.compared(
+		checker
+		[text, textValue(checker, "", span)]
+		[ComparisonOperator.equal]
+		span
+	)
+		?? return none
+	let empty = textValue(checker, "the text is empty", span)
+	errors.choice(checker, isEmpty, empty, message, ValueType.String, span)
+}

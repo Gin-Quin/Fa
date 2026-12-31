@@ -88,7 +88,7 @@ export namespace = {
 		let literal = if written.base.isWide() {
 			written
 		} else {
-			if values.defaultInteger(checker, known.value, span) is none {
+			if expressions.defaultInteger(checker, known.value, span) is none {
 				return Attempt.Absent
 			}
 			expressions.integer(checker)
@@ -148,7 +148,7 @@ export namespace = {
 		let whole = ValueType.Integer(hint.whole(checker.target))
 		let known = values.constantExpression(checker, index, hint) catch _error => none
 		if known is not none {
-			if expected is none and values.defaultInteger(checker, known.value, span) is none {
+			if expected is none and expressions.defaultInteger(checker, known.value, span) is none {
 				return none
 			}
 			return Constant {
@@ -162,7 +162,7 @@ export namespace = {
 		} else {
 			Wants.Type { valueType = expected }
 		}
-		let read = values.constantAt(checker, index, wants) catch error => when error is {
+		let read = compileTime.constantAt(checker, index, wants) catch error => when error is {
 			values.ConstantError.Reported => return none
 			values.ConstantError.Invalid => none
 		}

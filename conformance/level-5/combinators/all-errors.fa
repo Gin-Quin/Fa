@@ -11,7 +11,7 @@ async function load = (code: Integer, delay: Integer): Integer throws Failure =>
 
 let task = Task.all([
 	start load(1, 1)
-	start load(-2, 60)
+	start load(-2, 140)
 	start load(-3, 20)
 	start load(4, 100000)
 ])
@@ -20,5 +20,5 @@ console.log(await task catch error => [error.code])
 -- prints: loaded 1
 -- prints: loaded -3
 -- prints: [-3]
-await sleep(80)
+await sleep(240)
 console.log("nothing more") -- prints: nothing more

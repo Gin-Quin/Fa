@@ -200,7 +200,7 @@ export namespace = {
 		for parameter, position in start.locals {
 			if position >= defaults.length { break }
 			let valueType = parameter.valueType
-			if valueType is not none and defaults.get(position) ?? none is none {
+			if valueType is not none and at(defaults, position) is none {
 				parameter.valueType = components.receivedType(checker, valueType)
 			}
 		}
@@ -281,8 +281,9 @@ export namespace = {
 		position: Integer
 		property: ValueType
 	): Attempt<Value> mutates checker.state => {
-		use known = checker.state.components.defaults.get(component) ?? return Attempt.Refused
-		let index = at(known, position) ?? return Attempt.Absent
+		use defaults = checker.state.components.defaults.get(component)
+		if defaults is none { return Attempt.Refused }
+		let index = at(defaults, position) ?? return Attempt.Absent
 		let value = objects.elsewhere(checker, index, component, (checker): Value? => {
 			mutable body = Body.new(ReturnRule.FieldDefault)
 			components.propertyValue(checker, body, index, property)

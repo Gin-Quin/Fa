@@ -33,6 +33,7 @@ use syntax = root.syntax
 use { View } = root.syntax
 use { Value, Wants } = root.values
 use whenExpressions = root.whenExpressions
+use { FolderId } = deps.codebase.codebase
 use { at, small } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
@@ -186,17 +187,17 @@ export namespace = {
 	function rendered = (
 		checker: Checker
 		body: Body
-		element: Value
+		given: Value
 		renderer: Integer
 	): Value? mutates checker.state, body => {
 		let any = element(checker) ?? return none
-		let span = element.span()
-		let given = element.valueType()
-		let component = checker.state.types.component(given)
-		if component is not none and given != any {
-			return instances.instanceCall(checker, body, element, component, renderer, span)
+		let span = given.span()
+		let valueType = given.valueType()
+		let component = checker.state.types.component(valueType)
+		if component is not none and valueType != any {
+			return instances.instanceCall(checker, body, given, component, renderer, span)
 		}
-		mutable erasure = copy element
+		mutable erasure = copy given
 		if not expressions.typed(checker, body, erasure, Wants.Type { valueType = any }, false) {
 			return none
 		}
@@ -225,16 +226,16 @@ export namespace = {
 function declareRenderer = (
 	checker: Checker
 	file: Integer
-	found: { name: String, folder: Integer }
+	found: { name: String, folder: FolderId }
 	index: NodeId
 ) mutates checker.state => {
 	let declaration = syntax.exportName(checker.tree, index) ?? return
 	let marks = [syntax.renderFunction, syntax.displayFunction]
 	let mark = recursion.names(checker, index).find((name) => marks.includes(name.text)) ?? return
 	if syntax.view(checker.tree, index) is not View.Function { return }
-	let { name, folder } = found
+	let { name, folder as owner } = found
 	let output = syntax.specializedSignature(checker.tree, index)?.resultType
-	let renderer = Renderer { name, folder, file, output, declaration }
+	let renderer = Renderer { name, folder = owner, file, output, declaration }
 	if mark.text == syntax.displayFunction {
 		display.declareDisplay(checker, renderer)
 		return
@@ -350,7 +351,8 @@ function renderCall = (
 	let argument = functionArguments.singleArgument(checker, name, span, arguments, "element")
 		?? return none
 	let file = checker.state.modules.file()
-	let renderer = checker.state.components.renderers.findIndex((known) => known.file == file)
+	let files = checker.state.components.renderers.map((known) => known.file)
+	let renderer = files.indexOf(file)
 	if renderer is none {
 		let message = "Only the exported function of `render.fa`, in the folder of a renderer, can write `@render`"
 		checker.error(codes.rendererShape, message, span)

@@ -120,23 +120,24 @@ function followProperty = (
 	block.push(checker.state.code, declared)
 	let local = small(body.locals.length - 1)
 	if text == "children" { return followChildren(checker, body, file, local, block) }
-	mutable parameters: Array<ValueType> = [integer, valueType]
-	mutable setter: Property? = none
-	if isMutable {
+	let setter = if isMutable {
 		let place = setters.setterOf(checker, instance.component, name) ?? return false
-		parameters.push(place.setter)
-		setter = Property {
+		Property {
 			instance
 			position = place.field
 			name
 			valueType = place.setter
 			isSetter = true
 		}
+	} else {
+		none
+	}
+	let parameters = if setter is none { [integer, valueType] } else {
+		[integer, valueType, setter.valueType]
 	}
 	let set = platformFunction(checker, file, text, parameters) ?? return false
-	mutable writes: LocalId? = none
-	if setter is not none {
-		writes = followWrites(checker, body, setter, block) ?? return false
+	let writes = if setter is none { none } else {
+		followWrites(checker, body, setter, block) ?? return false
 	}
 	let span = at(checker.state.declaredTypes, instance.component).name.span()
 	let observer = display.writtenWatch(

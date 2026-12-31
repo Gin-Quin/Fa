@@ -146,10 +146,8 @@ export namespace = {
 		checker.state.code.block(block.block).statements.insert(0, forget)
 		let ticketType = ValueType.Integer(expressions.integer(checker))
 		let ticket = builtins.call(checker, Builtin.taskTicket, [], ticketType, span)
-		block.push(
-			checker.state.code
-			waitFor(checker, body, Builtin.taskPark, [ticket.expression], span)
-		)
+		let park = waitFor(checker, body, Builtin.taskPark, [ticket.expression], span)
+		block.push(checker.state.code, park)
 		block.valueType = ValueType.Void
 		block
 	}
@@ -221,7 +219,8 @@ function displayedTree = (
 	if not mountAll(checker, body, statements, block) { return none }
 	mutable written = copy checker.state.code.block(block.block).statements
 	if not callableLocals.declareInstances(checker, body, written) { return none }
-	checker.state.code.block(block.block).statements = written
+	use declared = checker.state.code.block(block.block)
+	declared.statements = written
 	block
 }
 
@@ -236,7 +235,8 @@ function mountAll = (
 	let mounts = statements.filter((index) => syntax.view(checker.tree, index) is View.Mount)
 	let first = mounts.get(0) ?? return true
 	let span = checker.span(first)
-	block.push(checker.state.code, waitFor(checker, body, Builtin.taskYield, [], span))
+	let turn = waitFor(checker, body, Builtin.taskYield, [], span)
+	block.push(checker.state.code, turn)
 	if not waits.waited(checker, body, span) { return false }
 	if not events.eventsRun(checker, body, [], span) { return false }
 	for index in mounts {

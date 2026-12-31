@@ -373,7 +373,8 @@ export namespace = {
 			let operands = values.map((value) => value.expression)
 			return builtins.call(checker, Builtin.taskBegin, operands, ValueType.Void, span)
 		}
-		let element = copy values.get(0) ?? return none
+		if values.length == 0 { return none }
+		let element = values.take(0)
 		let valueType = element.valueType()
 		if valueType is not ValueType.Object { return none }
 		let held = when name is {
@@ -384,7 +385,7 @@ export namespace = {
 		let position = fieldNamed(checker.state.types.fields(valueType.id), held) ?? return none
 		let field = objects.fieldAt(checker, element, valueType.id, position, span)
 		if held == keyField { return field }
-		callFunction(checker, body, field, values.slice(1), span)
+		callFunction(checker, body, field, values, span)
 	}
 }
 

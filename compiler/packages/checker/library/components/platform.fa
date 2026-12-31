@@ -25,9 +25,9 @@ use { Body, ReturnRule } = root.scopes
 use syntax = root.syntax
 use tasks = root.tasks.core
 use { BlockValue, Value } = root.values
-use { at } = deps.foundation
+use { at, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
-use { SourceSpan, textBetween } = deps.parser.source
+use { SourceSpan } = deps.parser.source
 
 export namespace = {
 	-- Finds what displays an application that starts with a component: the renderer that its
@@ -55,9 +55,8 @@ export namespace = {
 			let message = "The renderer `{name}` displays in a page: build this application for `--target=web`"
 			checker.error(codes.rootRenderer, message, span)
 		} else if isPlatform {
-			let folder = at(checker.state.modules.codebase.folders, found.folder)
 			let renderer = Renderer {
-				name = folder.name
+				name = at(checker.state.modules.codebase.folders, found.folder).name
 				folder = found.folder
 				file = position
 				output = none
@@ -121,9 +120,12 @@ export namespace = {
 			ValueType.Void
 			checked
 		)
-		use written = checker.state.functions.get(functionId)?.checked
-		if written is not none {
-			written.outside = Outside.Element(Platform { file = read, name })
+		use generated = checker.state.functions.get(functionId)
+		if generated is not none {
+			use written = generated.checked
+			if written is not none {
+				written.outside = Outside.Element(Platform { file = read, name })
+			}
 		}
 		let signature = FunctionType {
 			parameters = copy parameters
@@ -166,9 +168,9 @@ function startOf = (checker: Checker, file: Integer): SourceSpan => {
 	spanOf(start, start)
 }
 
-function spanOf = (start: Integer, end: Integer): SourceSpan => {
-	start = deps.foundation.small(start)
-	end = deps.foundation.small(end)
+function spanOf = (start: Integer, end: Integer): SourceSpan => SourceSpan {
+	start = small(start)
+	end = small(end)
 }
 
 -- Reads the names that a file of the platform exports, once.
@@ -183,8 +185,9 @@ function platformFile = (checker: Checker, file: Integer): PlatformFile? mutates
 function readFile = (checker: Checker, file: Integer): PlatformFile? mutates checker.state => {
 	use source = checker.tree.source
 	let { start, end } = checker.tree.sourceMap.fileRange(file)
-	let text = source[start..Math.max(start, Math.min(end ?? source.length, source.length) - 1)]
-	let { names, text as code, refused } = exports.read(text)
+	let last = Math.min(end ?? source.length, source.length) - 1
+	assert 0 <= start <= last <= source.length
+	let { names, text, refused } = exports.read(source[start..last])
 	if refused is not none {
 		let message = "The compiler puts this file in the one of the program, so it imports nothing, and exports each function where it declares it: `export const create = …` or `export function create …`"
 		let span = spanOf(start + refused.start, start + refused.end)
@@ -195,7 +198,7 @@ function readFile = (checker: Checker, file: Integer): PlatformFile? mutates che
 	PlatformFile {
 		package
 		path
-		text = code
+		text
 		exports = names
 		isRenderer = checker.state.components.display?.file == file
 	}

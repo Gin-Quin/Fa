@@ -1,7 +1,7 @@
 use { isTestFile } = deps.checker.check
 use { problem, toolchain } = deps.driver
 use { Compilation } = deps.driver.compilation
-use { paths } = deps.foundation
+use { characterOf, hexadecimal, paths } = deps.foundation
 use { interpreter } = deps.interpreter
 use { TestMode } = deps.ir.program.core
 use { arguments, executable, failure, sources, written } = root
@@ -202,10 +202,23 @@ function runTest = (
 	101
 }
 
--- The name on one line.
-function shownName = (name: String): String =>
-	name
-		.replaceAll("\n", "\\n")
-		.replaceAll("\r", "\\r")
-		.replaceAll("\t", "\\t")
-		.replaceAll("\0", "\\0")
+-- The name on one line: one that holds a control character is written like a string of the source.
+function shownName = (name: String): String => {
+	let letters = name.codePoints()
+	if letters.some(isControl) { letters.map(escaped).join("") } else { name }
+}
+
+function isControl = (letter: UInt32): Boolean => letter is in 0..32 | 127..160
+
+function escaped = (letter: UInt32): String => when letter is {
+	0 => "\\0"
+	9 => "\\t"
+	10 => "\\n"
+	13 => "\\r"
+	34 | 39 | 92 => "\\{characterOf(letter)}"
+	else => if isControl(letter) {
+		"\\u{{{hexadecimal(letter, 1).toLowerCase()}}}"
+	} else {
+		characterOf(letter)
+	}
+}

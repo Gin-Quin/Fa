@@ -1,0 +1,398 @@
+-- A slice has the same half-open bounds for arrays and strings. Preserve
+-- the source, then both written endpoints, before checking either endpoint.
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use arrays = root.arrays
+use branches = root.branches
+use { Checker } = root.check
+use {
+	ArithmeticOperator
+	Code
+	ComparisonOperator
+	ExpressionId
+	ExpressionKind
+	IndexInput
+	LocalId
+	Overflow
+	Statement
+	StringRead
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use errors = root.errors
+use expressions = root.expressions
+use indices = root.indices
+use { Bounds } = root.indices
+use { greatest, Interval, least } = root.intervals
+use iteration = root.iteration
+use objects = root.objects.core
+use ranges = root.ranges
+use { RangeBounds } = root.ranges
+use { Body } = root.scopes
+use statements = root.statements
+use strings = root.strings
+use syntax = root.syntax
+use { Effects, Value, Wants } = root.values
+use whenExpressions = root.whenExpressions
+
+export namespace = {
+	-- The checked slice already contains the ordered, normalized bounds.
+	-- For a borrow keep the original place instead of copying its value.
+	function borrowView = (
+		checker: Checker
+		value: Value
+	) mutates checker.state.code, value.expression => {
+		let { code } = checker.state
+		let owner = viewedOwner(code, value.expression) ?? return
+		let held = heldOwner(code, value.expression, owner)
+		let { valueType, span } = code.expression(value.expression)
+		let index = if held is none { value.expression } else {
+			withoutFirstStatement(checker.state.code, value.expression)
+		}
+		let kind = ExpressionKind.Index {
+			array = held?.value ?? owner
+			index = indices.plain(checker.state.code, index)
+			input = IndexInput.View { local = held?.local }
+		}
+		value.expression = checker.state.code.add(kind, valueType, span)
+	}
+
+	function sequenceItem = (
+		checker: Checker
+		body: Body
+		given: Value
+		index: NodeId
+		span: SourceSpan
+		isWriting: Boolean
+	): Value? mutates checker.state, body => {
+		mutable sequence = copy given
+		let sequenceType = sequence.valueType()
+		if sequenceType is ValueType.Array {
+			iteration.iteratedLength(body, checker.state.code, sequence)
+		}
+		let range = syntax.range(checker.tree, index)
+		if range is not none {
+			let bounds = ranges.rangeBounds(checker, body, range) ?? return none
+			let written = Selection.Written { bounds, inclusive = range.inclusive }
+			return selectedItems(checker, body, sequence, written, span, isWriting)
+		}
+		let mark = iteration.written(body)
+		mutable value = expressions.value(checker, body, index, Wants.Operand) ?? return none
+		if not value.effects.completes {
+			value.after(checker.state.code, sequence)
+			value.at(checker.state.code, span)
+			return value
+		}
+		let isChanged = arrays.measureAgain(checker, body, mark, sequence)
+		if ranges.isRange(checker, value.valueType()) {
+			return selectedItems(
+				checker
+				body
+				sequence
+				Selection.Stored { range = value }
+				span
+				isWriting
+			)
+		}
+		let wants = Wants.Type { valueType = ValueType.Integer(expressions.integer(checker)) }
+		if not expressions.typed(checker, body, value, wants, false) {
+			return none
+		}
+		if sequenceType is ValueType.Array {
+			return if isChanged {
+				arrays.changedArrayItem(checker, body, sequence, sequenceType, value, span)
+			} else {
+				arrays.arrayItem(checker, body, sequence, sequenceType, value, span)
+			}
+		}
+		indices.readAt(
+			checker
+			body
+			sequence
+			value
+			"[]"
+			span
+			(checker, text, position, span) =>
+				strings.readString(checker, text, position, StringRead.unit, span)
+		)
+	}
+}
+
+type Selection = Union {
+	Written = { bounds: RangeBounds, inclusive: Boolean }
+	Stored = { range: Value }
+
+	function effects = (self): Effects => when self is {
+		Selection.Written as { bounds } => {
+			let start = bounds.start?.effects ?? Effects.nothing()
+			start.followedBy(bounds.end?.effects ?? Effects.nothing())
+		}
+		Selection.Stored as { range } => range.effects
+	}
+}
+
+type Ends = { start: Value, end: Value }
+
+type HeldOwner = { local: LocalId, value: ExpressionId }
+
+-- The sequence that a checked slice or a unit of a string reads.
+function viewedOwner = (code: Code, expression: ExpressionId): ExpressionId? => {
+	mutable inner = expression
+	loop {
+		let kind = code.expression(inner).kind
+		if kind is not ExpressionKind.Sequence {
+			break
+		}
+		inner = code.block(kind.block).result ?? return none
+	}
+	let kind = code.expression(inner).kind
+	when kind is {
+		ExpressionKind.Slice as { sequence } => sequence
+		ExpressionKind.ReadString as { text, operation } =>
+			if operation == StringRead.unit { text } else { none }
+		else => none
+	}
+}
+
+-- The value that the first statement of the slice saved in a local, if it reads that local.
+function heldOwner = (code: Code, expression: ExpressionId, owner: ExpressionId): HeldOwner? => {
+	let read = code.expression(owner).kind
+	let sequence = code.expression(expression).kind
+	if read is not ExpressionKind.Local or sequence is not ExpressionKind.Sequence {
+		return none
+	}
+	let first = code.block(sequence.block).statements.get(0)
+	if first is Statement.Declare and first.local == read.local {
+		{ local = first.local, value = first.value }
+	} else {
+		none
+	}
+}
+
+function withoutFirstStatement = (
+	code: Code
+	expression: ExpressionId
+): ExpressionId mutates code => {
+	let { kind, valueType, span } = copy code.expression(expression)
+	if kind is not ExpressionKind.Sequence {
+		return expression
+	}
+	let { statements, result } = copy code.block(kind.block)
+	let block = code.addBlock({
+		statements = statements.filter((_statement, position) => position > 0)
+		result
+	})
+	code.add(ExpressionKind.Sequence { block }, valueType, span)
+}
+
+function selectedItems = (
+	checker: Checker
+	body: Body
+	sequence: Value
+	selection: Selection
+	span: SourceSpan
+	isWriting: Boolean
+): Value? mutates checker.state, body => {
+	let effects = selection.effects()
+	if not effects.completes and selection is Selection.Written {
+		let { start, end } = selection.bounds
+		mutable operands = [sequence.expression]
+		if start is not none { operands.push(start.expression) }
+		if end is not none { operands.push(end.expression) }
+		let all = sequence.effects.followedBy(effects)
+		return Value.stoppedOperands(checker.state.code, operands, all, span)
+	}
+	if isWriting {
+		checker.error(
+			codes.notMutable
+			"A slice gives a copy: assign the source or its items instead"
+			span
+		)
+		return none
+	}
+	let source = sequence.span()
+	let isLater = effects.hasEffect
+	whenExpressions.heldOperand(checker, body, sequence, span, isLater, (checker, body, local) => {
+		mutable held = expressions.localValue(checker, body, local, source) ?? return none
+		if not expressions.present(checker, held, "[…]") {
+			return none
+		}
+		let length = arrays.length(checker, held, source)
+		mutable saved = Saved {}
+		let ends = when selection is {
+			Selection.Written as { bounds, inclusive } =>
+				writtenSlice(checker, body, saved, length, bounds, inclusive)
+			Selection.Stored as { range } => storedSlice(checker, body, saved, length, range)
+		}
+		orderedSlice(checker, body, saved, held, ends ?? return none, span)
+	})
+}
+
+function writtenSlice = (
+	checker: Checker
+	body: Body
+	saved: Saved
+	length: Value
+	bounds: RangeBounds
+	inclusive: Boolean
+): Ends? mutates checker.state, body, saved => {
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let first = bounds.start ?? Value.integer(checker.state.code, 0n, integer, length.span())
+	let isLater = bounds.end?.effects.hasEffect ?? false
+	let heldStart = saved.once(checker, body, first, isLater) ?? return none
+	let last = bounds.end
+	let heldEnd = if last is none { none } else {
+		saved.once(checker, body, last, false) ?? return none
+	}
+	let left = Bounds.between(body, length.side(), heldStart.side(), true)
+	let start = indices.checkedPosition(checker, body, length, heldStart, left, "slice")
+		?? return none
+	if heldEnd is none {
+		return Ends { start, end = length }
+	}
+	let right = Bounds.between(body, length.side(), heldEnd.side(), not inclusive)
+	let end = indices.checkedPosition(checker, body, length, heldEnd, right, "slice") ?? return none
+	Ends { start, end = if inclusive { after(checker, end, integer) } else { end } }
+}
+
+-- An omitted end always means length, even if a field update left
+-- includesEnd true. An inclusive end must name an existing item.
+function storedSlice = (
+	checker: Checker
+	body: Body
+	saved: Saved
+	length: Value
+	given: Value
+): Ends? mutates checker.state, body, saved => {
+	let span = given.span()
+	if body.cover is none {
+		checker.error(
+			codes.unhandledError
+			"A slice with a stored range can fail with `IndexError`: use `try` or `catch`"
+			span
+		)
+		return none
+	}
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let rangeType = given.valueType()
+	if rangeType is not ValueType.Object {
+		return none
+	}
+	let range = saved.once(checker, body, given, false) ?? return none
+	let lower = objects.fieldAt(checker, range, rangeType.id, 0, span)
+	let upper = objects.fieldAt(checker, range, rangeType.id, 1, span)
+	let inclusive = objects.fieldAt(checker, range, rangeType.id, 2, span)
+	let zero = Value.integer(checker.state.code, 0n, integer, span)
+	let first = fallback(checker, lower, zero)
+	let open = Bounds.stored(true)
+	let start = indices.checkedPosition(checker, body, length, first, open, "slice") ?? return none
+	let absent = Value.new(checker.state.code, ExpressionKind.None, ValueType.None, span)
+	let operators = [ComparisonOperator.notEqual]
+	let isPresent = comparisons.compared(checker, [upper, absent], operators, span) ?? return none
+	let last = saved.once(checker, body, fallback(checker, upper, length), false) ?? return none
+	let exclusive = indices.checkedPosition(checker, body, length, last, open, "slice")
+		?? return none
+	let closed = Bounds.stored(false)
+	let included = indices.checkedPosition(checker, body, length, last, closed, "slice")
+		?? return none
+	let following = after(checker, included, integer)
+	let bound = errors.choice(checker, inclusive, following, exclusive, integer, span)
+	Ends { start, end = errors.choice(checker, isPresent, bound, length, integer, span) }
+}
+
+-- Reversed bounds give an empty slice only after both checks succeeded.
+function orderedSlice = (
+	checker: Checker
+	body: Body
+	saved: Saved
+	sequence: Value
+	ends: Ends
+	span: SourceSpan
+): Value? mutates checker.state, body, saved => {
+	let start = saved.once(checker, body, ends.start, false) ?? return none
+	let last = saved.once(checker, body, ends.end, false) ?? return none
+	let left = start.side().interval
+	let right = last.side().interval
+	let limit = sequence.side().interval.maximum
+	let length = Interval {
+		minimum = least(greatest(right.minimum - left.maximum, 0n), limit)
+		maximum = least(greatest(right.maximum - left.minimum, 0n), limit)
+	}
+	let end = if left.maximum <= right.minimum {
+		last
+	} else if left.minimum >= right.maximum {
+		start
+	} else {
+		let operators = [ComparisonOperator.lessOrEqual]
+		let ordered = comparisons.compared(checker, [start, last], operators, span) ?? return none
+		let integer = ValueType.Integer(expressions.integer(checker))
+		errors.choice(checker, ordered, last, start, integer, span)
+	}
+	let kind = ExpressionKind.Slice {
+		sequence = sequence.expression
+		start = start.expression
+		end = end.expression
+	}
+	let valueType = sequence.valueType()
+	let result = Value.new(checker.state.code, kind, valueType, span, length, saved.effects)
+	if saved.prefix.length == 0 {
+		return result
+	}
+	let block = result.intoBlock(checker.state.code)
+	checker.state.code.block(block.block).statements = copy saved.prefix
+	branches.intoValue(checker, block, span)
+}
+
+-- Convert an inclusive end to the first excluded position. The original
+-- end is within the sequence, whose length fits Integer.
+function after = (
+	checker: Checker
+	end: Value
+	integer: ValueType
+): Value mutates checker.state.code => {
+	let span = end.span()
+	let one = Value.integer(checker.state.code, 1n, integer, span)
+	let kind = ExpressionKind.Arithmetic {
+		operator = ArithmeticOperator.add
+		left = end.expression
+		right = one.expression
+		overflow = Overflow.impossible
+	}
+	let interval = end.interval?.plus(1n)
+	Value.new(checker.state.code, kind, integer, span, interval, end.effects)
+}
+
+function fallback = (
+	checker: Checker
+	field: Value
+	default: Value
+): Value mutates checker.state.code => {
+	let kind = ExpressionKind.Fallback { left = field.expression, right = default.expression }
+	Value.new(checker.state.code, kind, default.valueType(), field.span())
+}
+
+type Saved = {
+	prefix: Array<Statement> = []
+	effects: Effects = {}
+
+	-- A local can be read in place unless a later operand could change it.
+	function once = (
+		self
+		checker: Checker
+		body: Body
+		value: Value
+		isLater: Boolean
+	): Value? mutates self, checker.state, body => {
+		let kind = value.kind(checker.state.code)
+		if kind is ExpressionKind.Integer or not isLater and kind is ExpressionKind.Local {
+			return value
+		}
+		let span = value.span()
+		let local = body.temporary(span, value.valueType())
+		self.effects = self.effects.followedBy(value.effects)
+		let { statement } = statements.initialize(checker, body, local, value, none)
+		self.prefix.push(copy statement)
+		expressions.localValue(checker, body, local, span)
+	}
+}

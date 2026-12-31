@@ -136,13 +136,25 @@ export namespace = {
 
 	-- The key that selects an entry of a table.
 	function keyed = (code: Code, key: Value): Index => {
-		let isInteger = key.valueType(code).integer() is not none
+		let isInteger = key.valueType().integer() is not none
 		withFacts(code, key.expression, if isInteger { at(key.side()) } else { IndexFacts {} })
 	}
 
 	function written = (body: Body, code: Code, index: Index): Selection => {
 		let written = copy index.facts.written
 		written ?? writtenBy(operandTerm(body, code, index))
+	}
+
+	-- How a signature names the operand of an index.
+	function operandTerm = (body: Body, code: Code, index: Index): Term? => {
+		if not index.name.isRenamed {
+			return Term.of(body, code, index.operand)
+		}
+		when index.name.operand is {
+			Operand.Integer as { value } => Term.fixed(value)
+			Operand.Local as { local } => Term.ofLocal(body, local)
+			else => none
+		}
 	}
 
 	-- The expression that gives the operand of an index, as its path names it.
@@ -419,17 +431,6 @@ function isEarlier = (first: Index, second: Index): Boolean => {
 
 function writtenBy = (term: Term?): Selection =>
 	if term is none { Selection.every() } else { Selection.One { term = copy term } }
-
-function operandTerm = (body: Body, code: Code, index: Index): Term? => {
-	if not index.name.isRenamed {
-		return Term.of(body, code, index.operand)
-	}
-	when index.name.operand is {
-		Operand.Integer as { value } => Term.fixed(value)
-		Operand.Local as { local } => Term.ofLocal(body, local)
-		else => none
-	}
-}
 
 function normalize = (value: Side, length: Side?): Side? => {
 	let { minimum, maximum } = value.interval

@@ -1,0 +1,638 @@
+-- The data type of a result does not say where it lives. Keep the
+-- owner symbolic until all arguments have been evaluated and bound.
+use { Access, Root, Step, Term } = root.access.core
+use changes = root.access.changes
+use declarations = root.access.declarations
+use dependent = root.access.dependent
+use indices = root.access.indices
+use { Checker } = root.check
+use {
+	Code
+	ExpressionId
+	ExpressionKind
+	IndexInput
+	LocalId
+	ModuleId
+	ObjectId
+	PathStep
+	Returned
+	Selection
+	Statement
+	ValueType
+	fieldNamed
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use fieldFacts = root.fieldFacts
+use arguments_ = root.functions.arguments
+use generics = root.generics.core
+use local = root.functions.local
+use recursion = root.functions.recursion
+use { Instances } = root.generics.core
+use iteration = root.iteration
+use objects = root.objects.core
+use references = root.references.core
+use { Body } = root.scopes
+use startup = root.startup.core
+use syntax = root.syntax
+use { View } = root.syntax
+use signatures = root.typeFunctions.signatures
+use { Value, Wants } = root.values
+use { at, small } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	type Owner = {
+		root: Root
+		steps: Array<Step>
+		selection: Selection
+	}
+
+	-- What a default names, or a field of it.
+	type NamedPlace = {
+		root: PlaceRoot
+		fields: Array<PlaceField> = []
+
+		-- What the body that declares a function holds for a default.
+		function around = (instances: Instances): Self => Self {
+			root = PlaceRoot.Around { instances = copy instances }
+		}
+
+		-- The position of the parameter that holds this place.
+		function parameter = (self): Integer? =>
+			if self.root is PlaceRoot.Parameter { self.root.position } else { none }
+
+		function isParameter = (self): Boolean =>
+			self.fields.length == 0 and self.parameter() is not none
+
+		-- The same place once some parameters are bound, or the bound parameter that it names.
+		function bound = (self, positions: Array<Integer?>): BoundPlace => {
+			mutable place = copy self
+			if place.root is PlaceRoot.Parameter {
+				let given = at(positions, place.root.position)
+				if given is not none {
+					return BoundPlace.Argument { position = given }
+				}
+				mutable before = 0
+				for given, position in positions {
+					if position < place.root.position and given is not none {
+						before += 1
+					}
+				}
+				place.root = PlaceRoot.Parameter { position = place.root.position - before }
+			}
+			BoundPlace.Place { place }
+		}
+	}
+
+	type PlaceField = {
+		object: ObjectId
+		field: Integer
+	}
+
+	type PlaceRoot = Union {
+		Parameter = { position: Integer }
+		Module = { module: ModuleId }
+		-- A local of the body that declares the function.
+		Around = { instances: Instances }
+	}
+
+	type BoundPlace = Union {
+		Place = { place: NamedPlace }
+		Argument = { position: Integer }
+	}
+
+	-- A path below the declared owner. A checked body can provide more
+	-- precise information than the function type alone, even across imports.
+	type Projection = Union {
+		Index = {
+			collection: ValueType
+			term: Term?
+		}
+		-- An element of a pool that the call adds.
+		Added = { collection: ValueType }
+		View = { sequence: ValueType }
+		Field = {
+			object: ValueType
+			field: Integer
+		}
+		-- The rest of the path has no name that a caller could compare.
+		Within
+	}
+
+	function returnType = (
+		checker: Checker
+		body: Body
+		annotation: NodeId
+	): ValueType? mutates checker.state, body => {
+		let written = syntax.view(checker.tree, annotation)
+		let optional = written is View.Optional
+		let inner = if written is View.Optional { written.inner } else { annotation }
+		let reference = syntax.referenceType(checker.tree, inner)
+		if reference is none {
+			return signatures.writtenIn(checker, body, annotation, true)
+		}
+		let item = signatures.writtenIn(checker, body, reference.item, false) ?? return none
+		let span = checker.span(reference.owner)
+		let path = declarations.signaturePath(checker, body, reference.owner, false)
+		if path is none {
+			checker.error(
+				codes.returnOwner
+				"A returned reference needs a collection owned by a parameter or a module"
+				span
+			)
+			return none
+		}
+		let local = when path.root is {
+			Root.Requirement | Root.Events => {
+				checker.error(
+					codes.returnOwner
+					"Return a reference in an explicit parameter or a module value"
+					span
+				)
+				return none
+			}
+			Root.Parameter as { position } => small(position)
+			Root.Module as { name } => startup.moduleLocal(checker, body, name) ?? return none
+		}
+		let localType = body.local(local).valueType ?? return none
+		let owner = ownerExpression(checker, local, localType, path.steps, span) ?? return none
+		let ownerType = checker.state.code.expression(owner).valueType
+		if ownerType is not (ValueType.Array | ValueType.Table | ValueType.String) {
+			checker.error(
+				codes.returnOwner
+				"Name the collection owning the returned place after `in`"
+				span
+			)
+			return none
+		}
+		let selection = dependent.storedSelection(
+			checker
+			Selection { owner = ownerType, item, optional }
+			false
+			checker.span(annotation)
+		)
+			?? return none
+		body.access.returned = Returned { owner, selection }
+		body.access.interface.result = Owner { root = path.root, steps = path.steps, selection }
+		if optional { checker.optional(item) } else { item }
+	}
+
+	function wrapperResult = (
+		checker: Checker
+		body: Body
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		if not dependent.wrapperDependencies(checker, body, span) {
+			return false
+		}
+		let result = copy body.access.interface.result
+		if result is none {
+			return true
+		}
+		let local = when result.root is {
+			Root.Requirement | Root.Events => return false
+			Root.Parameter as { position } => small(position)
+			Root.Module as { name } => startup.moduleLocal(checker, body, name) ?? return false
+		}
+		let valueType = body.local(local).valueType ?? return false
+		let owner = ownerExpression(checker, local, valueType, result.steps, span) ?? return false
+		body.access.returned = Returned { owner, selection = result.selection }
+		true
+	}
+
+	function checkReturnOwner = (
+		checker: Checker
+		body: Body
+		value: Value
+	): Boolean mutates checker.state, body => {
+		let result = body.access.returned
+		if result is none {
+			return true
+		}
+		if result.selection.optional and value.kind(checker.state.code) is ExpressionKind.None {
+			return true
+		}
+		let owner = iteration.place(checker.state.code, result.owner) ?? return false
+		let place = iteration.place(checker.state.code, value.expression)
+		if place is not none
+			and references.provesOwner(
+				body
+				checker.state.types
+				owner.root
+				owner.path
+				place.root
+				place.path
+			) {
+			if not dependent.checkStoredType(checker, body, value, place, result.selection) {
+				return false
+			}
+			let expanded = iteration.expandPaths(body, checker.state.types, place.root, place.path)
+			for path in expanded.paths {
+				let length = references.lastIndex(path) ?? return false
+				projectResult(checker.state.code, body, path, length)
+			}
+			return true
+		}
+		checker.error(
+			codes.wrongOwner
+			"Return an element of the collection named after `in`, or a place inside that element"
+			value.span()
+		)
+		false
+	}
+
+	-- A default that designates a place lends it, like the same argument written in the
+	-- call. The caller can name a field. The default itself selects an item.
+	function defaultPlace = (
+		checker: Checker
+		body: Body
+		value: Value
+		patterns: Array<Statement>
+	): NamedPlace? mutates checker.state, body => {
+		let given = iteration.place(checker.state.code, value.expression) ?? return none
+		mutable local = given.root
+		mutable steps = copy given.path
+		-- A name of a pattern stands for a part of its argument.
+		loop {
+			let part = declaredPart(patterns, local)
+			if part is none {
+				break
+			}
+			let above = iteration.place(checker.state.code, part) ?? return none
+			local = above.root
+			steps = [...copy above.path, ...copy steps]
+		}
+		let expanded = iteration.expandPaths(body, checker.state.types, local, steps)
+		if expanded.paths.length != 1 {
+			return none
+		}
+		local = expanded.root
+		let path = at(expanded.paths, 0)
+		let place = changes.namedRoot(checker, body, local) ?? return none
+		if place is Root.Requirement {
+			return none
+		}
+		mutable fields: Array<PlaceField> = []
+		for step in path {
+			if step is not PathStep.Field {
+				break
+			}
+			let object = step.object
+			if object is not ValueType.Object {
+				break
+			}
+			fields.push({ object = object.id, field = step.field })
+		}
+		if fields.length == path.length {
+			let named = when place is {
+				Root.Parameter as { position } => PlaceRoot.Parameter { position }
+				Root.Module => PlaceRoot.Module {
+					module = changes.moduleOf(body, local) ?? return none
+				}
+				Root.Requirement | Root.Events => return none
+			}
+			return NamedPlace { root = named, fields }
+		}
+		if not arguments_.lendsPlace(checker, value) {
+			return none
+		}
+		let named = firstSteps(path, fields.length)
+		let written = changes.writtenPath(checker, body, named)
+		let valueType = body.local(local).valueType ?? return none
+		let owner = ownerExpression(checker, local, valueType, written, value.span()) ?? return none
+		let selection = Selection {
+			owner = checker.state.code.expression(owner).valueType
+			item = checker.withoutNone(value.valueType()) ?? return none
+			optional = value.valueType().mayBeNone()
+		}
+		projectResult(checker.state.code, body, path, fields.length)
+		body.access.returned = Returned { owner, selection }
+		body.access.interface.result = Owner { root = place, steps = written, selection }
+		none
+	}
+
+	-- The place around a local function that a default names, when the caller lends it.
+	function capturedPlace = (
+		checker: Checker
+		outer: Body
+		instances: Instances
+		default: NodeId
+		valueType: ValueType
+	): NamedPlace? mutates checker.state => {
+		use types = checker.state.types
+		if not types.hasPlaces(valueType) and not types.isCallback(valueType) {
+			return none
+		}
+		mutable trial = copy outer
+		let wants = Wants.Type { valueType }
+		let value = recursion.rehearse(
+			checker
+			(checker) => local.borrowedArgument(checker, trial, default, wants)
+		)
+		if value is none {
+			return none
+		}
+		let place = iteration.place(checker.state.code, value.expression) ?? return none
+		mutable fields: Array<PlaceField> = []
+		for step in place.path {
+			if step is not PathStep.Field {
+				return none
+			}
+			let object = step.object
+			if object is not ValueType.Object {
+				return none
+			}
+			fields.push({ object = object.id, field = step.field })
+		}
+		let placeType = trial.local(place.root).valueType ?? return none
+		let kind = ExpressionKind.Local { local = place.root }
+		let origin = Value.new(checker.state.code, kind, placeType, value.span())
+		if not generics.lendAround(checker, instances, origin) {
+			return none
+		}
+		NamedPlace { root = PlaceRoot.Around { instances = copy instances }, fields }
+	}
+
+	-- The place that an omitted argument lends, among the `locals` of the arguments before it.
+	function suppliedPlace = (
+		checker: Checker
+		body: Body
+		named: NamedPlace
+		locals: Array<LocalId?>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let local = when named.root is {
+			PlaceRoot.Parameter as { position } => at(locals, position) ?? return none
+			PlaceRoot.Module as { module } => startup.moduleAt(checker, body, module) ?? return none
+			PlaceRoot.Around as { instances } =>
+				generics.lentLocal(checker, body, instances, span) ?? return none
+		}
+		mutable place = expressions.localValue(checker, body, local, span) ?? return none
+		for { object, field } in named.fields {
+			let value = objects.fieldAt(checker, place, object, field, span)
+			place = fieldFacts.observedField(checker, body, value) ?? return none
+		}
+		place
+	}
+
+	-- All visible arguments have slots at this point. Only the call is
+	-- evaluated at the index position. The base reuses the owner's slot.
+	function returnedCall = (
+		checker: Checker
+		body: Body
+		access: Access
+		given: Value
+	): Value? mutates checker.state, body => {
+		mutable call = copy given
+		use result = access.result
+		if result is none {
+			return call
+		}
+		let span = call.span()
+		let owned = ownerOfCall(checker, body, result.root, call.expression) ?? return none
+		let owner = ownerExpression(checker, owned.local, owned.valueType, result.steps, span)
+			?? return none
+		let ownerType = checker.state.code.expression(owner).valueType
+		let designated = result.selection.owner
+		if not checker.state.types.sameStorage(ownerType, designated) {
+			let expected = expressions.describe(checker, designated)
+			let found = expressions.describe(checker, ownerType)
+			checker.error(
+				codes.referenceType
+				"The result refers to a place in {expected}, but the argument holds {found}"
+				span
+			)
+			return none
+		}
+		mutable path: Array<PathStep> = []
+		use first = access.projections.get(0)
+		if first is not none {
+			for step, index in first {
+				let exact = access.projections.every((other) => {
+					use same = other.get(index)
+					same is not none and same == step
+				})
+				let next = projectedStep(
+					checker
+					body
+					call.expression
+					step
+					exact
+					owned.local
+					span
+				)
+				path.push(next)
+				if next is PathStep.Within {
+					break
+				}
+			}
+			if path.length == first.length
+				and path.get(-1) is not PathStep.Within
+				and access.projections.some((other) => other.length > first.length) {
+				path.push(PathStep.Within)
+			}
+		} else if result.selection.owner == result.selection.item {
+			path.push(indices.view(checker.state.code, ownerType, owner))
+		} else {
+			path.push(PathStep.Index {
+				collection = ownerType
+				index = indices.plain(checker.state.code, call.expression)
+			})
+			for step in checker.state.types.entrySteps(result.selection) {
+				path.push(copy step)
+			}
+		}
+		let index = indices.plain(checker.state.code, call.expression)
+		let input = IndexInput.Returned {
+			selection = result.selection
+			temporary = owned.temporary
+			path
+		}
+		let kind = ExpressionKind.Index { array = owner, input, index }
+		call.expression = checker.state.code.add(kind, call.valueType(), span)
+		call
+	}
+}
+
+use { NamedPlace, PlaceRoot, Projection } = returns
+
+-- The argument that holds the owner of what a call returns.
+type OwnerOfCall = {
+	local: LocalId
+	valueType: ValueType
+	temporary: Boolean
+}
+
+function ownerOfCall = (
+	checker: Checker
+	body: Body
+	place: Root
+	call: ExpressionId
+): OwnerOfCall? mutates checker.state, body => when place is {
+	Root.Requirement | Root.Events => none
+	Root.Module as { name } => {
+		let local = startup.moduleLocal(checker, body, name) ?? return none
+		let valueType = body.local(local).valueType ?? return none
+		OwnerOfCall { local, valueType, temporary = false }
+	}
+	Root.Parameter as { position } => {
+		let argument = argumentOf(checker.state.code, call, position) ?? return none
+		let { kind, valueType, span } = copy checker.state.code.expression(argument)
+		if kind is not ExpressionKind.Local {
+			checker.error(
+				codes.expectedPlace
+				"Bind the collection before using it as a reference owner"
+				span
+			)
+			return none
+		}
+		let local = kind.local
+		let isUnnamed = body.local(local).name == ""
+		let temporary = isUnnamed
+			and not body.facts.references.contains(local)
+			and changes.moduleOf(body, local) is none
+		-- A test can leave one alternative of a union in this place.
+		OwnerOfCall { local, valueType, temporary }
+	}
+}
+
+-- An argument of the call that an expression makes last.
+function argumentOf = (code: Code, call: ExpressionId, position: Integer): ExpressionId? => {
+	use kind = code.expression(call).kind
+	if kind is ExpressionKind.Sequence {
+		return argumentOf(code, code.block(kind.block).result ?? return none, position)
+	}
+	if kind is ExpressionKind.Call | ExpressionKind.IndirectCall {
+		return kind.arguments.get(position)
+	}
+	none
+}
+
+-- What a step of a returned path is for the caller. Without an `exact` step, only its kind is
+-- known.
+function projectedStep = (
+	checker: Checker
+	body: Body
+	call: ExpressionId
+	step: Projection
+	exact: Boolean
+	local: LocalId
+	span: SourceSpan
+): PathStep mutates checker.state, body => {
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let itself = ExpressionKind.Local { local }
+	when step is {
+		Projection.Field as { object, field } => {
+			if exact { PathStep.Field { object, field } } else { PathStep.Within }
+		}
+		Projection.View as { sequence } => {
+			let bounds = checker.state.code.add(itself, integer, span)
+			indices.view(checker.state.code, sequence, bounds)
+		}
+		Projection.Added as { collection } => {
+			let operand = checker.state.code.add(itself, integer, span)
+			let index = if exact {
+				let facts = body.facts.references.added()
+				indices.withFacts(checker.state.code, operand, facts)
+			} else {
+				indices.plain(checker.state.code, operand)
+			}
+			PathStep.Index { collection, index }
+		}
+		Projection.Index as { collection, term } => {
+			let code = checker.state.code
+			let named = if term is none or not exact {
+				none
+			} else {
+				term.instantiate(body, (position) => {
+					let argument = argumentOf(checker.state.code, call, position) ?? return none
+					copy checker.state.code.expression(argument).kind
+				})
+			}
+			let operand = checker.state.code.add(named ?? itself, integer, span)
+			let index = indices.plain(checker.state.code, operand)
+			PathStep.Index { collection, index }
+		}
+		Projection.Within => PathStep.Within
+	}
+}
+
+function ownerExpression = (
+	checker: Checker
+	local: LocalId
+	valueType: ValueType
+	steps: Array<Step>
+	span: SourceSpan
+): ExpressionId? mutates checker.state => {
+	mutable owner = checker.state.code.local(local, valueType, span)
+	mutable ownerType = valueType
+	for step in steps {
+		let next = declarations.stepType(checker, ownerType, step) ?? return none
+		if ownerType is not ValueType.Object or step is not Step.Field {
+			checker.error(
+				codes.returnOwner
+				"Name one collection as the owner of the returned place"
+				span
+			)
+			return none
+		}
+		let field = fieldNamed(checker.state.types.fields(ownerType.id), step.name) ?? return none
+		owner = checker.state.code.add(ExpressionKind.Field { object = owner, field }, next, span)
+		ownerType = next
+	}
+	owner
+}
+
+-- Declares what the path of a result says from this step on, below its owner.
+function projectResult = (
+	code: Code
+	body: Body
+	path: Array<PathStep>
+	first: Integer
+) mutates body => {
+	mutable projection: Array<Projection> = []
+	for step, position in path {
+		if position < first {
+			continue
+		}
+		let next = when step is {
+			PathStep.View as { sequence } => Projection.View { sequence }
+			PathStep.Index as { collection, index } => {
+				if not collection.isPool() {
+					Projection.Index { collection, term = indices.operandTerm(body, code, index) }
+				} else if body.facts.references.isAdded(index) {
+					Projection.Added { collection }
+				} else {
+					Projection.Index { collection, term = none }
+				}
+			}
+			PathStep.Field as { object, field } => Projection.Field { object, field }
+			PathStep.Shared | PathStep.Within => Projection.Within
+		}
+		projection.push(next)
+		if next is Projection.Within {
+			break
+		}
+	}
+	if not body.access.interface.projections.includes(projection) {
+		body.access.interface.projections.push(projection)
+	}
+}
+
+-- The value of the declaration of this local.
+function declaredPart = (declarations: Array<Statement>, local: LocalId): ExpressionId? => {
+	for statement in declarations {
+		if statement is Statement.Declare and statement.local == local {
+			return statement.value
+		}
+	}
+	none
+}
+
+function firstSteps = (path: Array<PathStep>, count: Integer): Array<PathStep> => [
+	for step, position in path {
+		if position < count { copy step }
+	}
+]

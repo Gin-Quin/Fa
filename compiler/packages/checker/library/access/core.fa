@@ -19,15 +19,14 @@ use {
 } = root.checked.core
 use changes = root.access.changes
 use requirements = root.access.requirements
-use taken = root.access.taken
 use { Captures } = root.access.captures
 use { Known } = root.access.overlap
 use { Owner, Projection } = root.access.returns
 use { StructuralView } = root.access.views
-use { Checker } = root.check.core
-use check = root.check.core
+use { Checker } = root.check
 use codes = root.codes
-use { Moments } = root.contracts
+use iteration = root.iteration
+use { Moments } = root.contracts.moments
 use relations = root.relations.core
 use { Body } = root.scopes
 use { Value } = root.values
@@ -42,7 +41,7 @@ export namespace = {
 
 		-- A module value the receiver lends to a callback for writing.
 		-- Check that callback's other accesses once its code is known.
-		loans: Array<{ position: Integer, name: Name }> = []
+		loans: Array<Loan> = []
 
 		-- The parameters whose type makes them own their argument. Each other one borrows it.
 		taken: Array<Integer> = []
@@ -208,8 +207,7 @@ export namespace = {
 				if change.root.position == position {
 					return true
 				}
-				let owner = self.dependent(change.root.position)?.owner
-				owner is checked.Owner.Parameter and owner.position == position
+				ownedBy(self.dependent(change.root.position)?.owner, position)
 			})
 		}
 
@@ -221,6 +219,170 @@ export namespace = {
 			}
 			none
 		}
+
+		-- The access of a function that only owns these arguments.
+		function taking = (positions: Array<Integer>): Self => Self { taken = copy positions }
+
+		-- Whether the function owns the argument of this parameter. One that it changes stays
+		-- with the caller, which sees the change.
+		function takes = (self, position: Integer): Boolean =>
+			self.taken.includes(position) and not self.mutatesParameter(position)
+
+		function takesLike = (self, other: Self): Boolean =>
+			self.taken.every((position) => self.takes(position) == other.takes(position))
+				and other.taken.every((position) => self.takes(position) == other.takes(position))
+
+		function returned = (self): checked.Selection? => self.result?.selection
+
+		function returnsFrom = (self, position: Integer): Boolean => {
+			use result = self.result
+			result is not none and result.root.isParameter(position)
+		}
+
+		function declaresAlias = (self, place: Root, other: Integer): Boolean => {
+			let owner = self.dependent(other)?.owner
+			when place is {
+				Root.Parameter as { position } =>
+					ownedBy(self.dependent(position)?.owner, other) or ownedBy(owner, position)
+				-- The argument is already known to come from its own module value.
+				Root.Module => owner is checked.Owner.Module
+				Root.Requirement | Root.Events => false
+			}
+		}
+
+		function bindsPlace = (self, position: Integer): Boolean =>
+			self.dependent(position) is not none
+				or self.returnsFrom(position)
+				or self.dependencies.some((slot) => ownedBy(slot.dependent.owner, position))
+
+		-- Whether the call reaches the place of this argument, not only its value.
+		function borrows = (self, code: Code, position: Integer, value: Value): Boolean =>
+			self.mutatesParameter(position)
+				or self.bindsPlace(position)
+					and iteration.placeRoot(code, value.expression) is not none
+
+		-- The access once these positions have their values. `values` gives the ones that are
+		-- bound, and `offset` counts the inputs before the remaining ones.
+		function bound = (
+			self
+			code: Code
+			positions: Array<Integer?>
+			values: Array<Value>
+			offset: Integer
+		): Self => {
+			let place = Binding { positions, offset }
+			mutable result = copy self
+			for effect in result.changes {
+				effect.root = place.root(effect.root)
+				for step in effect.path {
+					if step is Step.Item {
+						step.selection = when step.selection is {
+							Selection.One as { term } => {
+								let bound = place.term(code, values, term)
+								if bound is none {
+									Selection.every()
+								} else {
+									Selection.One { term = bound }
+								}
+							}
+							Selection.Range as { start, end, inclusive } => Selection.Range {
+								start = place.optionalTerm(code, values, start)
+								end = place.optionalTerm(code, values, end)
+								inclusive
+							}
+						}
+					}
+				}
+			}
+			result.loans = [
+				for { position, name } in self.loans {
+					if not place.isBound(position) {
+						Loan { position = place.position(position), name }
+					}
+				}
+			]
+			result.taken = [
+				for position in self.taken {
+					if not place.isBound(position) { place.position(position) }
+				}
+			]
+			for slot in result.dependencies {
+				slot.position = place.position(slot.position)
+				let owner = slot.dependent.owner
+				if owner is checked.Owner.Parameter {
+					slot.dependent.owner = checked.Owner.Parameter {
+						position = place.position(owner.position)
+					}
+				}
+			}
+			if result.result is not none {
+				result.result.root = place.root(result.result.root)
+			}
+			for projection in result.projections {
+				for step in projection {
+					if step is Projection.Index {
+						step.term = place.optionalTerm(code, values, step.term)
+					}
+				}
+			}
+			result
+		}
+
+		-- A composition returns the result of its final step. Effects on the
+		-- intermediate values stay private. Effects on a module escape.
+		function followedBy = (self, step: Self) mutates self => {
+			self.result = none
+			self.projections.clear()
+			for effect in step.changes {
+				if effect.root is not Root.Parameter and not self.changes.includes(effect) {
+					self.changes.push(copy effect)
+				}
+			}
+		}
+
+		-- The function of a call reaches module values by itself. Its other
+		-- effects name parameters that only the callee supplies.
+		function keepModules = (self, owned: Array<Integer>) mutates self => {
+			self.changes.deleteWhere((effect) => effect.root is Root.Parameter | Root.Requirement)
+			self.taken = copy owned
+			self.dependencies.clear()
+			self.result = none
+		}
+
+		function forgetParameters = (self) mutates self => {
+			self.changes.deleteWhere((effect) => effect.root is Root.Parameter)
+			self.loans.clear()
+			self.dependencies.clear()
+			self.result = none
+		}
+
+		function forgetRequirements = (self) mutates self => {
+			self.changes.deleteWhere((effect) => effect.root is Root.Requirement)
+			self.requirements.clear()
+		}
+
+		function writesRequirement = (self, valueType: ValueType): Boolean =>
+			self.changes.some(
+				(change) => change.root is Root.Requirement and change.root.valueType == valueType
+			)
+
+		-- The access where each requirement is a parameter after the first `offset` ones.
+		function withProviders = (self, offset: Integer): Self => {
+			mutable access = copy self
+			for effect in access.changes {
+				if effect.root is Root.Requirement {
+					let position = self.requirements.indexOf(effect.root.valueType)
+					assert position is not none
+					effect.root = Root.Parameter { position = offset + position }
+				}
+			}
+			access
+		}
+	}
+
+	type Loan = {
+		position: Integer
+		name: Name
 	}
 
 	-- A place as a signature names it.
@@ -545,8 +707,7 @@ export namespace = {
 					(expected) => requirements.sameRequirement(checker, ty, expected)
 				)
 		) {
-			check.error(
-				checker
+			checker.error(
 				codes.storedRequirement
 				"The function type must declare every requirement of the stored function"
 				span
@@ -554,17 +715,15 @@ export namespace = {
 			return false
 		}
 		if source.result != target.result or source.dependencies != target.dependencies {
-			check.error(
-				checker
+			checker.error(
 				codes.wrongOwner
 				"The function type names a different owner for a reference"
 				span
 			)
 			return false
 		}
-		if not taken.takesLike(source, target) {
-			check.error(
-				checker
+		if not source.takesLike(target) {
+			checker.error(
 				codes.typeMismatch
 				"One function owns an argument that the other borrows. Give a function that borrows or owns the same ones"
 				span
@@ -578,8 +737,7 @@ export namespace = {
 					expected.allows(change) or above is not none and expected.covers(above)
 			)
 		}) {
-			check.error(
-				checker
+			checker.error(
 				codes.mutationNotCovered
 				"The function type must declare every effect of the stored function"
 				span
@@ -617,3 +775,71 @@ function observes = (
 	use last = effect.path[next]
 	last is core.Step.Count or effect.isInvalidating and last is core.Step.Item
 }
+
+-- Where the inputs of a function go once some of them are bound.
+type Binding = {
+	positions: Array<Integer?>
+	offset: Integer
+
+	function isBound = (self, position: Integer): Boolean =>
+		self.positions.get(position) ?? none is not none
+
+	function position = (self, position: Integer): Integer => {
+		mutable moved = self.offset + position
+		for given, index in self.positions {
+			if index < position and given is not none {
+				moved -= 1
+			}
+		}
+		moved
+	}
+
+	function root = (self, place: core.Root): core.Root =>
+		if place is core.Root.Parameter {
+			core.Root.Parameter { position = self.position(place.position) }
+		} else {
+			copy place
+		}
+
+	function optionalTerm = (
+		self
+		code: Code
+		values: Array<Value>
+		term: core.Term?
+	): core.Term? => if term is none { none } else { self.term(code, values, term) }
+
+	-- The term in the vocabulary of the bound function, or `none` when it names a bound value
+	-- that is not written.
+	function term = (self, code: Code, values: Array<Value>, term: core.Term): core.Term? => {
+		let isCount = term.base is core.Base.Count
+		let position = when term.base is {
+			core.Base.Parameter as { position } => position
+			core.Base.Count as { position } => position
+			else => return copy term
+		}
+		let given = self.positions.get(position) ?? none
+		if given is none {
+			let moved = self.position(position)
+			let base = if isCount {
+				core.Base.Count { position = moved }
+			} else {
+				core.Base.Parameter { position = moved }
+			}
+			return core.Term { base, offset = term.offset }
+		}
+		if isCount {
+			return none
+		}
+		use kind = code.expression(at(values, given).expression).kind
+		if kind is ExpressionKind.Integer {
+			return core.Term.fixed(term.offset + kind.value)
+		}
+		if kind is ExpressionKind.String {
+			return core.Term { base = core.Base.Key { text = kind.value }, offset = term.offset }
+		}
+		none
+	}
+}
+
+function ownedBy = (owner: checked.Owner?, position: Integer): Boolean =>
+	owner is checked.Owner.Parameter and owner.position == position

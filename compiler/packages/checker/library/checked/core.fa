@@ -5,7 +5,7 @@ the same thing has one shape. The lowering reads this program and never the synt
 meaning of the syntax is decided in this package and nowhere else. ---
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
-use { IndexFacts } = root.access.indices
+use { IndexFacts, OperandName, ViewExtent } = root.access.indices
 use { Initial } = root.configuration
 use { Contract } = root.contracts.core
 use { Interval } = root.intervals
@@ -2322,17 +2322,20 @@ export namespace = {
 
 	-- An executable index and its identity at selection time. Lowering evaluates only the operand.
 	-- The checker uses the saved identity even when subsequent arguments have reassigned the
-	-- original index.
+	-- original index. `indices.plain` and its neighbors build one.
 	type Index = {
 		operand: ExpressionId
+		name: OperandName
 		facts: IndexFacts = {}
 	}
 
 	type PathStep = Union {
-		-- The alternative that a place holds, tested by this expression.
+		-- The part of a sequence that these bounds select. `indices.view` builds the step.
 		View = {
-			valueType: ValueType
-			test: ExpressionId
+			sequence: ValueType
+			bounds: ExpressionId
+			span: SourceSpan
+			extent: ViewExtent?
 		}
 
 		Field = {

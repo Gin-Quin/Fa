@@ -1,0 +1,175 @@
+use {
+	Function
+	FunctionId
+	LocalId
+	ModuleId
+	Program
+	Statement
+	observation
+} = deps.ir.program.core
+use {
+	Reference
+	detaches
+	functionReferences
+	neededLayouts
+	relocate
+} = deps.ir.program.references
+use { append, at, small } = deps.foundation
+use { Site } = root.ownership.notes
+
+-- Gives each function its place and its name in the program.
+export namespace = {
+	-- A program in the order of the checker, with functions that the final one does not need.
+	type Assembly = {
+		program: Program
+
+		-- Where the source writes the statements of each function. The functions that nothing runs
+		-- and those that destroy a value have none.
+		sites: Array<Array<Site>?>
+	}
+
+	-- Keeps the functions that the files declare, then those that they, the tests and the entry
+	-- need, in the order of their first use. `starts` tells where the source declares each value of
+	-- a module.
+	function place = (
+		assembly: Assembly
+		declared: Integer
+		starts: Array<Integer>
+	) mutates assembly => {
+		let roots = rootsOf(assembly.program)
+		mutable order: Array<Integer> = []
+		for position in 0..declared { order.push(position) }
+		for functionId in roots { order.push(functionId) }
+		mutable reached = Set.from(order)
+		mutable named: Set<ModuleId> = []
+		mutable next = 0
+		while next < order.length {
+			for reference in functionReferences(at(assembly.program.functions, order[next])) {
+				when reference is {
+					Reference.Function as { functionId } =>
+						if reached.add(functionId) { order.push(functionId) }
+					Reference.Module as { module } => named.add(module)
+				}
+			}
+			next += 1
+		}
+		moveFunctions(assembly, rotated(order, declared, roots.length))
+		moveModules(assembly.program, named, starts)
+		let layouts = neededLayouts(
+			assembly.program.types
+			assembly.program.functions
+			assembly.program.modules
+		)
+		assembly.program.types.layouts = { definitions = layouts }
+		nameFunctions(assembly.program.functions)
+	}
+
+	-- The program runs its pending `watch` blocks and waits for the tasks without a handle before
+	-- it destroys any value of the modules.
+	function drain = (program: Program) mutates program.functions => {
+		let isDetached = program.functions.some((owner) => detaches(owner))
+		if not isDetached and not program.functions.some((owner) => watches(owner)) { return }
+		for functionId in rootsOf(program) {
+			assert functionId < program.functions.length
+			use owner = program.functions[functionId]
+			if isDetached { owner.isAsync = true }
+			drainRoot(owner)
+		}
+	}
+
+	-- The functions of the tests, then that of the entry.
+	function rootsOf = (program: Program): Array<FunctionId> => [
+		...program.tests.map((test) => test.functionId)
+		program.entry
+	]
+}
+
+use { Assembly, rootsOf } = assembly
+
+function watches = (owner: Function): Boolean =>
+	owner.body.someStatement((statement) => observation(statement)?.isDerived == false)
+
+-- The values of a scope inside the outer one end before the pending blocks run.
+function drainRoot = (owner: Function) mutates owner.body => {
+	mutable ended: Set<LocalId> = []
+	for statement in owner.body.statements {
+		if statement is Statement.Drop { ended.add(statement.local) }
+	}
+	mutable statements: Array<Statement> = [Statement.DeferDrain]
+	for statement in owner.body.statements {
+		statements.push(copy statement)
+		if statement is Statement.Defer and not ended.includes(statement.local) {
+			statements.push(Statement.DeferDrain)
+		}
+	}
+	owner.body.statements = statements
+}
+
+-- The roots go after the functions that something needs.
+function rotated = (order: Array<Integer>, declared: Integer, roots: Integer): Array<Integer> => {
+	mutable rotated: Array<Integer> = []
+	for position, index in order { if index < declared { rotated.push(position) } }
+	for position, index in order { if index >= declared + roots { rotated.push(position) } }
+	for position, index in order {
+		if declared <= index < declared + roots { rotated.push(position) }
+	}
+	rotated
+}
+
+-- Moves the functions to this order, with what each one names.
+function moveFunctions = (assembly: Assembly, order: Array<Integer>) mutates assembly => {
+	mutable places = assembly.program.functions.map((_owner): FunctionId => 0)
+	for position, place in order {
+		assert 0 <= position < places.length
+		places[position] = small(place)
+	}
+	mutable functions: Map<Integer, Function> = []
+	while let owner = assembly.program.functions.pop() {
+		functions[assembly.program.functions.length] = owner
+	}
+	mutable sites: Map<Integer, Array<Site>?> = []
+	while assembly.sites.length > 0 {
+		let last = assembly.sites.pop()
+		sites[assembly.sites.length] = last
+	}
+	for position in order {
+		mutable owner = functions.take(position)
+		assert owner is not none
+		relocate(owner, (functionId) => at(places, functionId), (module) => module)
+		assembly.program.functions.push(owner)
+		assembly.sites.push(sites.take(position) ?? none)
+	}
+	assembly.program.entry = at(places, assembly.program.entry)
+	for test in assembly.program.tests { test.functionId = at(places, test.functionId) }
+}
+
+-- Keeps the values that a function names, in the order of the source.
+function moveModules = (
+	program: Program
+	named: Set<ModuleId>
+	starts: Array<Integer>
+) mutates program => {
+	let kept = Array
+		.from(named)
+		.sort((first, second) => {
+			let order = at(starts, first) - at(starts, second)
+			if order == 0 { first - second } else { order }
+		})
+	mutable places: Map<ModuleId, ModuleId> = []
+	for module, place in kept { places[module] = small(place) }
+	program.modules = kept.map((module) => at(program.modules, module))
+	for owner in program.functions {
+		relocate(owner, (functionId) => functionId, (module) => places.get(module) ?? module)
+	}
+}
+
+-- The name of a function, with a number after the first one that has it.
+function nameFunctions = (functions: Array<Function>) mutates functions[..] => {
+	mutable counts: Map<String, Integer> = []
+	for owner in functions {
+		let name = owner.name.split(".").get(0) ?? ""
+		let count = counts.get(name) ?? 0
+		counts[name] = count + 1
+		owner.name = if count == 0 { name } else { "{name}.{count}" }
+	}
+}

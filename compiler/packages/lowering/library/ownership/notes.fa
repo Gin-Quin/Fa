@@ -1,0 +1,452 @@
+use checked = deps.checker.checked.core
+use { Category, ExpressionId, ExpressionKind, ObjectPart, ValueType } = deps.checker.checked.core
+use {
+	Function
+	LocalId
+	Operand
+	Place
+	Statement
+	Value
+	operandPlace
+	statementCallee
+	statementInputs
+} = deps.ir.program.core
+use { declared } = deps.ir.program.locals
+use { Types } = deps.ir.types
+use { SourceSpan } = deps.parser.source
+use { append, at } = deps.foundation
+use { Flow, valueOf } = root.ownership.flow
+use { Places } = root.ownership.places
+
+-- The representation erases some source distinctions, including the capacity of an inline array.
+-- Keep their types and exact diagnostic locations alongside the IR until ownership has been
+-- decided.
+export namespace = {
+	type Source = {
+		span: SourceSpan
+		valueType: ValueType
+	}
+
+	-- A part of a value that its new owner does not take.
+	type Omitted = {
+		place: Place
+		source: ValueType
+		target: ValueType
+	}
+
+	type Site = {
+		source: Source? = none
+		inputs: Array<Source> = []
+		ends: Array<LocalId> = []
+		replaced: ValueType? = none
+		put: ValueType? = none
+		omitted: Array<Omitted> = []
+
+		-- The type of the called value says that the function only changes its arguments.
+		changesArguments: Boolean = false
+
+		-- The same source, for a statement that the ownership pass adds beside this one.
+		function beside = (self): Site => Site { source = self.source }
+
+		function span = (self): SourceSpan => self.source?.span ?? { start = 0, end = 0 }
+
+		-- The result of the task that the statement can start.
+		function started = (self, types: checked.Types): ValueType? => {
+			let source = self.source
+			if source is none { return none }
+			let given = source.valueType
+			if given is ValueType.Task { types.task(given.id).result } else { none }
+		}
+
+		function input = (self, index: Integer): Source? => self.inputs.get(index) ?? self.source
+	}
+
+	type Notes = {
+		-- The builder emits the children of each statement first.
+		statements: Array<Site> = []
+
+		result: ValueType? = none
+		transferred: Array<Boolean> = []
+
+		-- The locals that a task may use. Their end needs a statement when the block goes on.
+		lent: Array<Boolean> = []
+
+		locals: Array<ValueType> = []
+		temporary: Array<Boolean> = []
+
+		-- Sources consumed by a collection operation even when the loop over their items only
+		-- reads the temporary itself.
+		itemSources: Array<LocalId> = []
+
+		-- Anonymous guarded reads. An explicit `use` always stays a borrow.
+		lookups: Array<LocalId> = []
+
+		-- The closures of local functions. The checker proved that a call given one of them does
+		-- not store it.
+		direct: Set<LocalId> = []
+
+		-- What a component declares. An element can use it after the code that gave it a function.
+		lasting: Set<LocalId> = []
+
+		-- The places of constants: a use that takes the value takes a copy.
+		constants: Set<LocalId> = []
+
+		-- Generated declarations with no checked binding last one statement.
+		short: Array<Boolean> = []
+
+		ends: Array<Integer?> = []
+
+		-- Anonymous values that a block keeps to its end, with the temporaries they show.
+		providers: Array<LocalId> = []
+
+		-- The sources of the code being written, from the outer one.
+		current: Array<Site> = [{}]
+
+		-- See `Function.askedAt` of the checked program.
+		askedAt: SourceSpan? = none
+
+		-- A lookup used as an owned value expands from one borrow to a declaration, an assignment
+		-- and a branch. Keep the end of each temporary at the same source statement.
+		function expandLookups = (
+			self
+			positions: Set<Integer>
+		) mutates self.statements, self.ends => {
+			mutable expanded: Array<Site> = []
+			mutable ends: Array<Integer> = []
+			for site, position in self.statements {
+				if positions.includes(position) {
+					expanded.push(copy site)
+					expanded.push(copy site)
+				}
+				ends.push(expanded.length)
+				expanded.push(copy site)
+			}
+			for end, position in self.ends {
+				if end is not none {
+					self.ends[position] = at(ends, end)
+				}
+			}
+			self.statements = expanded
+		}
+
+		function valueType = (self, local: LocalId): ValueType => at(self.locals, local)
+
+		function top = (self): Site in self.current => {
+			let last = self.current.length - 1
+			assert 0 <= last < self.current.length
+			self.current[last]
+		}
+
+		-- The code of the expression is the source of the statements up to `leave`.
+		function enter = (
+			self
+			program: checked.Program
+			value: ExpressionId
+		) mutates self.current => {
+			mutable site = siteOf(program, value)
+			if self.askedAt is not none {
+				if site.source is not none { site.source.span = self.askedAt }
+				for input in site.inputs { input.span = self.askedAt }
+			}
+			self.current.push(site)
+		}
+
+		-- A closure stands for its captures.
+		function enterCaptures = (self, types: Array<ValueType>) mutates self.current => {
+			mutable site = copy self.top()
+			site.inputs = []
+			self.current.push(site)
+			self.capture(types)
+		}
+
+		-- The function that the statement calls receives its captures first.
+		function capture = (self, types: Array<ValueType>) mutates self.current => {
+			use site = self.top()
+			let span = site.span()
+			mutable inputs = types.map((valueType) => Source { span, valueType })
+			append(inputs, site.inputs)
+			site.inputs = inputs
+		}
+
+		function leave = (self) mutates self.current => {
+			self.current.pop()
+		}
+
+		function emit = (self, statement: Statement) mutates self.statements => {
+			mutable site = copy self.top()
+			if statement is Statement.Return
+				or statement is Statement.Assign and statement.value is Value.Use {
+				site.inputs = []
+			}
+			self.statements.push(site)
+		}
+
+		function last = (self): Site in self.statements => {
+			let last = self.statements.length - 1
+			assert 0 <= last < self.statements.length
+			self.statements[last]
+		}
+
+		function put = (
+			self
+			table: ValueType
+			span: SourceSpan
+			item: ValueType
+		) mutates self.statements[..] => {
+			let source = self.askedAt ?? span
+			use site = self.last()
+			site.put = table
+			site.inputs = [
+				{ span = source, valueType = table }
+				{ span = source, valueType = item }
+			]
+		}
+
+		function replacement = (self, valueType: ValueType) mutates self.statements[..] => {
+			use site = self.last()
+			site.replaced = valueType
+		}
+
+		-- A name declared to order operands lasts to the end of the source statement, just like
+		-- a temporary declared during lowering.
+		function prepare = (self, statements: Array<Statement>) mutates self.short => {
+			for statement in statements {
+				let local = declared(statement)
+				if local is not none and at(self.temporary, local) {
+					assert local < self.short.length
+					self.short[local] = true
+				}
+			}
+		}
+
+		-- A source block may be flattened into a larger IR block. Retain its lexical end as well
+		-- as the end of each statement's temporaries.
+		function end = (
+			self
+			statements: Array<Statement>
+			scope: Boolean
+			keep: LocalId?
+		) mutates self.ends => {
+			for statement in statements {
+				let local = declared(statement)
+				if local is none or keep == local { continue }
+				if (scope or at(self.short, local)) and at(self.ends, local) is none {
+					assert local < self.ends.length
+					self.ends[local] = self.statements.length - 1
+				}
+			}
+		}
+
+		function add = (
+			self
+			local: LocalId
+			valueType: ValueType
+			isTemporary: Boolean
+			isShort: Boolean
+		) mutates self => {
+			assert local == self.locals.length
+			self.locals.push(valueType)
+			self.temporary.push(isTemporary)
+			self.short.push(isShort)
+			self.ends.push(none)
+		}
+	}
+
+	-- A hidden binding can borrow a temporary through a field, a lookup, or a returned selection.
+	-- Keep the owner to the end of that binding. A missing end means that the enclosing IR block
+	-- runs the cleanup.
+	function lifetimes = (
+		notes: Notes
+		types: checked.Types
+		table: Types
+		owner: Function
+		flow: Flow
+		places: Places
+	) mutates notes => {
+		for alias in places.named() {
+			-- A nested binding (in particular an iteration item) is gone on every exit of its own
+			-- IR block. Only a sibling declaration can extend a temporary beyond its statement.
+			if at(notes.temporary, alias.owner)
+				and at(flow.depth, alias.local) == at(flow.depth, alias.owner) {
+				setEnd(
+					notes
+					alias.owner
+					latest(at(notes.ends, alias.owner), at(notes.ends, alias.local))
+				)
+			}
+		}
+		keepProvided(notes, types, flow, places)
+		notes.lent = lentLocals(notes, types, table, owner, flow, places)
+		mutable position = flow.steps.length
+		while position > 0 {
+			position -= 1
+			use statement = flow.step(position)
+			if statement is not Statement.Declare { continue }
+			let local = statement.local
+			let end = at(notes.ends, local)
+			if end is none { continue }
+			if types.ownership(notes.valueType(local)) == Category.unique or at(notes.lent, local) {
+				use site = at(notes.statements, end)
+				site.ends.push(local)
+			}
+		}
+	}
+}
+
+use { Notes, Site, Source } = notes
+
+function setEnd = (notes: Notes, local: LocalId, end: Integer?) mutates notes => {
+	assert local < notes.ends.length
+	notes.ends[local] = end
+}
+
+function latest = (first: Integer?, second: Integer?): Integer? => {
+	if first is none or second is none { return none }
+	if first > second { first } else { second }
+}
+
+function sourceOf = (program: checked.Program, value: ExpressionId): Source => {
+	use expression = program.code.expression(value)
+	Source { span = expression.span, valueType = expression.valueType }
+}
+
+function siteOf = (program: checked.Program, value: ExpressionId): Site => {
+	use kind = program.code.expression(value).kind
+	if kind is ExpressionKind.Await { return siteOf(program, kind.operand) }
+	Site {
+		source = sourceOf(program, value)
+		inputs = inputsOf(program, value)
+		changesArguments = changesArguments(program, value)
+	}
+}
+
+function inputsOf = (
+	program: checked.Program
+	value: ExpressionId
+): Array<Source> => when program.code.expression(value).kind is {
+	ExpressionKind.Array as { items } => sourcesOf(program, items)
+	ExpressionKind.Call as { arguments } => sourcesOf(program, arguments)
+	ExpressionKind.IndirectCall as { arguments } => sourcesOf(program, arguments)
+	ExpressionKind.Object as { parts } => objectInputs(program, value, parts)
+	ExpressionKind.Tag as { data } => if data is none { [] } else { [sourceOf(program, data)] }
+	ExpressionKind.Copy as { operand } => [sourceOf(program, operand)]
+	ExpressionKind.StoreItems as { operand } => [sourceOf(program, operand)]
+	ExpressionKind.Throw as { operand } => [sourceOf(program, operand)]
+	ExpressionKind.Start as { call } => siteOf(program, call).inputs
+	else => []
+}
+
+function sourcesOf = (program: checked.Program, items: Array<ExpressionId>): Array<Source> =>
+	items.map((item) => sourceOf(program, item))
+
+type FieldSource = {
+	field: Integer
+	source: Source
+}
+
+function objectInputs = (
+	program: checked.Program
+	value: ExpressionId
+	parts: Array<ObjectPart>
+): Array<Source> => {
+	let given = program.code.expression(value).valueType
+	mutable values: Array<FieldSource> = []
+	for part in parts {
+		when part is {
+			ObjectPart.Value as { field, value } =>
+				values.push({ field, source = sourceOf(program, value) })
+			ObjectPart.ConfigurationDefault as { field, value } =>
+				values.push({ field, source = sourceOf(program, value) })
+			ObjectPart.Spread as spread => {
+				let source = sourceOf(program, spread.source)
+				for selected in spread.fields {
+					-- A spread requests a copy of each selected field. The source's own destructor
+					-- is not among them.
+					let valueType = if given is ValueType.Object {
+						at(program.types.fields(given.id), selected.field).valueType
+					} else {
+						source.valueType
+					}
+					values.push({
+						field = selected.field
+						source = { span = source.span, valueType }
+					})
+				}
+			}
+		}
+	}
+	values.sort((first, second) => first.field - second.field).map((value) => value.source)
+}
+
+function changesArguments = (program: checked.Program, value: ExpressionId): Boolean => {
+	use kind = program.code.expression(value).kind
+	if kind is not ExpressionKind.IndirectCall { return false }
+	let callee = program.code.expression(kind.callee).valueType
+	callee is ValueType.Function and not program.types.signature(callee.id).changesOutside()
+}
+
+-- The locals that a task may use: those that a call receives in code with tasks.
+function lentLocals = (
+	notes: Notes
+	types: checked.Types
+	table: Types
+	owner: Function
+	flow: Flow
+	places: Places
+): Array<Boolean> => {
+	mutable lent = notes.locals.map((_local) => false)
+	if not notes.locals.some((valueType) => types.holdsTask(valueType)) { return lent }
+	for step in flow.steps {
+		let isClosure = valueOf(step) is Value.Closure
+		if not isClosure and statementCallee(step) is none { continue }
+		for input in statementInputs(step) {
+			let place = operandPlace(input)
+			if place is none { continue }
+			let local = places.resolve(place).local
+			use declared = owner.local(local)
+			let isUsed = isClosure
+				or input is Operand.Borrow
+				or not table.isScalar(declared.valueType)
+			if isUsed and not declared.isStatic {
+				assert local < lent.length
+				lent[local] = true
+			}
+		}
+	}
+	lent
+}
+
+-- A branch gives a copy of the fields that the block needs, not an alias of their owner.
+function keepProvided = (
+	notes: Notes
+	types: checked.Types
+	flow: Flow
+	places: Places
+) mutates notes => {
+	mutable kept = Set.from(notes.providers)
+	mutable position = flow.steps.length
+	while position > 0 {
+		position -= 1
+		use statement = flow.step(position)
+		let local = when statement is {
+			Statement.Assign as { place } => place.local
+			Statement.Declare as { local } => local
+			else => { continue }
+		}
+		let value = valueOf(statement)
+		if value is not Value.Use { continue }
+		let source = when value.operand is {
+			Operand.Place as { place } => place
+			Operand.Copy as { place } => place
+			else => { continue }
+		}
+		let owner = places.resolve(source).local
+		if kept.includes(local)
+			and at(notes.temporary, owner)
+			and types.ownership(notes.valueType(local)) != Category.unique {
+			let end = at(notes.ends, local)
+			setEnd(notes, owner, end)
+			kept.add(owner)
+		}
+	}
+}

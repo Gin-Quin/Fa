@@ -1,0 +1,292 @@
+use checked = deps.checker.checked.core
+use { FieldMode, Payload, ValueType } = deps.checker.checked.core
+use identity = deps.checker.identity
+use { integerStorage } = deps.checker.integerUnions
+use { hasObjectChoice } = deps.checker.objectUnions
+use {
+	ArrayStorage
+	bigIntType
+	booleanType
+	bytesType
+	Field
+	float32Type
+	float64Type
+	Layout
+	neverType
+	newTypes
+	noneType
+	observerType
+	Ownership
+	Parameter
+	percentageType
+	pointerType
+	stringType
+	TypeId
+	TypeKind
+	Types
+	voidType
+} = deps.ir.types
+use { hexadecimal } = deps.foundation
+
+-- Compile source types to finite layouts. Recursive occurrences are references on the first pass,
+-- and bound to the table on the second.
+export namespace = {
+	type Known = {
+		-- The types that the program already uses.
+		types: Map<ValueType, TypeId> = []
+
+		-- Representation of an uninhabited item in the current expression.
+		emptyItem: TypeId = noneType
+	}
+
+	-- A table with the layouts of the recursive types.
+	function newTable = (types: checked.Types): Types => {
+		mutable table = newTypes()
+		mutable known: Known = {}
+		mutable layouts: Array<Layout> = []
+		for valueType in types.recursive() {
+			let definition = define(types, table, known, valueType)
+			layouts.push({ key = identity.identity(types, valueType), definition })
+		}
+		table.setLayouts(layouts)
+		table
+	}
+
+	-- A module reference stores the path to its place, never the place itself.
+	function moduleType = (
+		types: checked.Types
+		table: Types
+		known: Known
+		module: checked.Module
+	): TypeId mutates table, known => {
+		let selection = module.selection
+		if selection is none {
+			storageType(types, table, known, module.valueType)
+		} else {
+			selectionType(types, table, known, selection)
+		}
+	}
+
+	-- `Never` can occur in an empty array, a parameter with no possible argument, or an
+	-- uninhabited field. These positions have no data. A function result keeps `Never` to describe
+	-- its control flow.
+	function storageType = (
+		types: checked.Types
+		table: Types
+		known: Known
+		valueType: ValueType
+	): TypeId mutates table, known => when valueType is {
+		ValueType.Never => noneType
+		else => typeOf(types, table, known, valueType)
+	}
+
+	function typeOf = (
+		types: checked.Types
+		table: Types
+		known: Known
+		valueType: ValueType
+	): TypeId mutates table, known => {
+		if types.isRecursive(valueType) {
+			return table.reference(identity.identity(types, valueType))
+		}
+		-- The type of an empty item changes the types that hold it.
+		let isShared = known.emptyItem == noneType
+		if isShared {
+			let found = known.types.get(valueType)
+			if found is not none { return found }
+		}
+		let definition = define(types, table, known, valueType)
+		if isShared { known.types[valueType] = definition }
+		definition
+	}
+
+	function selectionType = (
+		types: checked.Types
+		table: Types
+		known: Known
+		selection: checked.Selection
+	): TypeId mutates table, known => {
+		let owner = storageType(types, table, known, selection.owner)
+		let item = storageType(types, table, known, selection.item)
+		table.intern(TypeKind.Selection { owner, item, optional = selection.optional })
+	}
+}
+
+use { Known, selectionType, storageType, typeOf } = types
+
+function define = (
+	types: checked.Types
+	table: Types
+	known: Known
+	valueType: ValueType
+): TypeId mutates table, known => when valueType is {
+	ValueType.Integer as integer => table.integer({
+		minimum = integer.minimum
+		maximum = integer.maximum
+		wide = integer.base.isWide()
+	})
+	ValueType.Fields as { id } => table.intern(TypeKind.Fields { paths = copy types.flags(id) })
+	ValueType.Enumeration as id => table.intern(TypeKind.Enumeration {
+		members = types
+			.enumeration(id)
+			.members
+			.map((member) => ({ name = member.name, value = member.value }))
+	})
+	ValueType.Tagged as { id } => defineTagged(types, table, known, id)
+	ValueType.Float | ValueType.FloatLiteral => float64Type
+	ValueType.BigInt => bigIntType
+	ValueType.Float32 => float32Type
+	ValueType.Percentage => percentageType
+	ValueType.Boolean | ValueType.BooleanLiteral => booleanType
+	ValueType.String | ValueType.Literal => stringType
+	ValueType.None => noneType
+	ValueType.Union => defineUnion(types, table, known, valueType)
+	ValueType.Table as id => {
+		let item = storageType(types, table, known, types.tableItem(id))
+		table.intern(if id.isMap() { TypeKind.Map { item } } else { TypeKind.Set { item } })
+	}
+	ValueType.Function as { id } => defineFunction(types, table, known, types.signature(id))
+	ValueType.Task as { id } => {
+		let task = types.task(id)
+		let result = typeOf(types, table, known, task.result)
+		let errors = errorsOf(types, table, known, task.errors)
+		table.intern(TypeKind.Task { result, errors })
+	}
+	ValueType.Subscription => observerType
+	ValueType.Pointer => pointerType
+	ValueType.Cell as { id } => {
+		-- The name in the source, then what makes it unique in the program.
+		let name = types.worker(valueType)
+		let worker = if name is none { none } else {
+			"{name}@{hexadecimal(identity.identity(types, valueType), 1).toLowerCase()}"
+		}
+		table.cell(typeOf(types, table, known, ValueType.Object { id }), worker)
+	}
+	ValueType.Array as id => defineArray(types, table, known, id)
+	ValueType.Object as { id } => {
+		mutable fields: Array<Field> = []
+		for field in types.fields(id) {
+			fields.push({
+				name = field.name
+				valueType = storageType(types, table, known, field.valueType)
+				isState = field.mode == FieldMode.followed
+			})
+		}
+		table.intern(TypeKind.Record { fields })
+	}
+	ValueType.Void => voidType
+	ValueType.Never => neverType
+}
+
+function errorsOf = (
+	types: checked.Types
+	table: Types
+	known: Known
+	errors: ValueType
+): TypeId? mutates table, known =>
+	if errors.hasValues() { typeOf(types, table, known, errors) } else { none }
+
+function defineTagged = (
+	types: checked.Types
+	table: Types
+	known: Known
+	id: checked.TaggedId
+): TypeId mutates table, known => {
+	use member = types.tagged(id)
+	let tag = member.irTag()
+	let payload = member.payload
+	if payload is Payload.Literal and not member.isError {
+		let data = typeOf(types, table, known, payload.valueType)
+		return table.intern(TypeKind.Tagged { tag, data, isTransparent = true })
+	}
+	let given = member.data()
+	let data = if given is none { none } else { storageType(types, table, known, given) }
+	table.intern(TypeKind.Tagged { tag, data, isTransparent = false })
+}
+
+function defineUnion = (
+	types: checked.Types
+	table: Types
+	known: Known
+	valueType: ValueType
+): TypeId mutates table, known => {
+	let distinguishObjects = hasObjectChoice(types, valueType)
+	mutable alternatives: Array<TypeId> = []
+	-- Keep one hull per integer representation. The string literals follow each other and all
+	-- become one String.
+	for isWide in [false, true] {
+		let integer = integerStorage(types, valueType, isWide)
+		if integer is not none {
+			alternatives.push(typeOf(types, table, known, ValueType.Integer(integer)))
+		}
+	}
+	for alternative in types.members(valueType) {
+		if alternative is ValueType.Integer { continue }
+		let data = typeOf(types, table, known, alternative)
+		let written = if distinguishObjects
+			and alternative is ValueType.Object
+			and not types.isTuple(alternative.id) {
+			let tag = types.objectTag(alternative.id)
+			table.intern(TypeKind.Tagged { tag, data, isTransparent = true })
+		} else {
+			data
+		}
+		if alternatives.get(alternatives.length - 1) != written { alternatives.push(written) }
+	}
+	table.union(alternatives)
+}
+
+function defineFunction = (
+	types: checked.Types
+	table: Types
+	known: Known
+	signature: checked.FunctionType
+): TypeId mutates table, known => {
+	mutable parameters: Array<Parameter> = []
+	for given, position in [...signature.parameters, ...signature.requirements()] {
+		let dependent = signature.dependent(position)
+		let valueType = if dependent is none {
+			storageType(types, table, known, given)
+		} else {
+			selectionType(types, table, known, dependent.input())
+		}
+		let ownership = if signature.takes(position) {
+			Ownership.owned
+		} else if signature.changes(position) {
+			Ownership.mutated
+		} else {
+			Ownership.borrowed
+		}
+		parameters.push({ ownership, valueType, isFollowed = false })
+	}
+	let returned = signature.returned()
+	let result = if returned is none {
+		typeOf(types, table, known, signature.result)
+	} else {
+		selectionType(types, table, known, returned)
+	}
+	let errors = errorsOf(types, table, known, signature.errors)
+	table.intern(TypeKind.Function { parameters, result, errors, isAsync = signature.isAsync })
+}
+
+function defineArray = (
+	types: checked.Types
+	table: Types
+	known: Known
+	id: checked.ArrayId
+): TypeId mutates table, known => {
+	let given = types.itemType(id)
+	let item = if given is ValueType.Never { known.emptyItem } else {
+		typeOf(types, table, known, given)
+	}
+	let storage = when id.storage is {
+		checked.ArrayStorage.Dynamic => ArrayStorage.Dynamic
+		checked.ArrayStorage.Growing => ArrayStorage.Growing
+		checked.ArrayStorage.Inline as { limit } => ArrayStorage.Inline { capacity = limit }
+		checked.ArrayStorage.Bytes => { return bytesType }
+		checked.ArrayStorage.Pool | checked.ArrayStorage.GrowingPool => ArrayStorage.Pool
+		checked.ArrayStorage.Columnar | checked.ArrayStorage.GrowingColumnar =>
+			ArrayStorage.Columnar
+	}
+	table.array(item, storage)
+}

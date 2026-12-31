@@ -1,0 +1,193 @@
+use {
+	Block
+	Callee
+	Function
+	Label
+	Program
+	Statement
+	Value
+	signature
+	statementCall
+} = deps.ir.program.core
+use { declared } = deps.ir.program.locals
+use { neverType } = deps.ir.types
+use { at } = deps.foundation
+
+-- Edges of the structured IR, including failed calls. Statement numbers are the postorder used by
+-- the builder and its diagnostic locations.
+export namespace = {
+	-- The position of a statement in the postorder.
+	type Point = Integer
+
+	type Edges = {
+		-- An assignment takes effect only on this edge.
+		success: Point? = none
+
+		other: Point? = none
+	}
+
+	type Flow = {
+		-- The statements of the function, without the blocks inside them.
+		steps: Array<Statement> = []
+
+		-- The statement that runs first.
+		first: Point? = none
+
+		edges: Array<Edges> = []
+
+		-- The lexical depth of the IR block that declares each local.
+		depth: Array<Integer> = []
+
+		function step = (self, point: Point): Statement in self.steps => at(self.steps, point)
+	}
+
+	function newFlow = (program: Program, owner: Function): Flow => {
+		mutable flow: Flow = { depth = owner.locals.map((_local) => 0) }
+		collect(owner.body, 0, flow)
+		flow.edges = flow.steps.map((_step) => Edges {})
+		mutable graph = Graph { next = flow.steps.length }
+		flow.first = connect(program, owner, owner.body, none, none, graph, flow.edges)
+		assert graph.next == 0
+		flow
+	}
+
+	-- The statement without the blocks inside it.
+	function withoutBlocks = (statement: Statement): Statement => when statement is {
+		Statement.If as { condition } => Statement.If {
+			condition = copy condition
+			thenBlock = {}
+			elseBlock = {}
+		}
+		Statement.Loop as { label, parallelism } => Statement.Loop {
+			label
+			parallelism = copy parallelism
+			body = {}
+		}
+		Statement.Catch as { error } => Statement.Catch { body = {}, error, handler = {} }
+		else => copy statement
+	}
+
+	-- What a declaration or an assignment computes.
+	function valueOf = (statement: Statement): Value? => when statement is {
+		Statement.Declare as { value } => copy value
+		Statement.Assign as { value } => copy value
+		else => none
+	}
+}
+
+use { Edges, Flow, Point, withoutBlocks } = flow
+
+type LoopTarget = {
+	label: Label
+	header: Point
+	after: Point?
+}
+
+type Graph = {
+	next: Point
+	loops: Array<LoopTarget> = []
+
+	function target = (self, label: Label): LoopTarget => {
+		let target = (copy self.loops).reverse().find((target) => target.label == label)
+		assert target is not none
+		target
+	}
+}
+
+function collect = (block: Block, depth: Integer, flow: Flow) mutates flow => {
+	for statement in block.statements {
+		when statement is {
+			Statement.If as { thenBlock, elseBlock } => {
+				collect(thenBlock, depth + 1, flow)
+				collect(elseBlock, depth + 1, flow)
+			}
+			Statement.Catch as { body, handler } => {
+				collect(body, depth + 1, flow)
+				collect(handler, depth + 1, flow)
+			}
+			Statement.Loop as { body } => collect(body, depth + 1, flow)
+			else => {
+				let local = declared(statement)
+				if local is not none {
+					assert local < flow.depth.length
+					flow.depth[local] = depth
+				}
+			}
+		}
+		flow.steps.push(withoutBlocks(statement))
+	}
+}
+
+-- Gives their edges to the statements of a block, from the last one. Gives the first point.
+function connect = (
+	program: Program
+	owner: Function
+	block: Block
+	end: Point?
+	onFailure: Point?
+	graph: Graph
+	edges: Array<Edges>
+): Point? mutates graph, edges => {
+	mutable after = end
+	mutable position = block.statements.length
+	while position > 0 {
+		position -= 1
+		use statement = at(block.statements, position)
+		graph.next -= 1
+		let here = graph.next
+		mutable found = Edges { success = after }
+		when statement is {
+			Statement.If as { thenBlock, elseBlock } => {
+				found.other = connect(program, owner, elseBlock, after, onFailure, graph, edges)
+				found.success = connect(program, owner, thenBlock, after, onFailure, graph, edges)
+			}
+			Statement.Catch as { body, handler } => {
+				let first = connect(program, owner, handler, after, onFailure, graph, edges)
+				found.success = connect(program, owner, body, after, first, graph, edges)
+			}
+			Statement.Loop as { body, label } => {
+				graph.loops.push({ label, header = here, after })
+				found.success = connect(program, owner, body, here, onFailure, graph, edges)
+				graph.loops.pop()
+			}
+			-- A jump in a while condition can refer to an enclosing loop.
+			Statement.Continue as { label } => found.success = graph.target(label).header
+			Statement.Break as { label } => found.success = graph.target(label).after
+			Statement.Throw => found.success = onFailure
+			Statement.Return | Statement.Stop | Statement.AssertionFailed => found.success = none
+			else => {
+				let call = statementCall(statement)
+				if call is not none {
+					let outcome = outcomeOf(program, owner, call.callee)
+					if outcome.fails { found.other = onFailure }
+					if not outcome.returns { found.success = none }
+				}
+			}
+		}
+		assert 0 <= here < edges.length
+		edges[here] = found
+		after = here
+	}
+	after
+}
+
+type Outcome = {
+	fails: Boolean
+	returns: Boolean
+}
+
+function outcomeOf = (
+	program: Program
+	owner: Function
+	callee: Callee
+): Outcome => when callee is {
+	Callee.Function as { functionId } => {
+		use called = program.functionAt(functionId)
+		Outcome { fails = called.errors is not none, returns = called.result != neverType }
+	}
+	Callee.Indirect as { local } => {
+		use held = signature(program.types, owner, local)
+		Outcome { fails = held.errors is not none, returns = held.result != neverType }
+	}
+	Callee.Builtin => Outcome { fails = false, returns = true }
+}

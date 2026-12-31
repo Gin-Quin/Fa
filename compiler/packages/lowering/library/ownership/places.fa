@@ -1,0 +1,272 @@
+use { observerField } = deps.checker.checked.core
+use {
+	Callee
+	Function
+	Local
+	LocalId
+	Operand
+	PathStep
+	Place
+	Statement
+	Value
+	operandPlace
+	placeOf
+	resolveStep
+	statementCall
+	statementInputs
+} = deps.ir.program.core
+use { Kind, Ownership, TypeId, TypeKind, Types } = deps.ir.types
+use { append, at, small } = deps.foundation
+use { Flow, Point, valueOf } = root.ownership.flow
+
+-- A field is independent of its siblings. A collection, in contrast, cannot be left with a hole.
+-- Treat a read across an index as keeping the containing collection live. Follow aliases to the
+-- place they designate.
+export namespace = {
+	type Alias = {
+		local: LocalId
+		owner: LocalId
+	}
+
+	type Places = {
+		aliases: Array<Place?>
+		modules: Array<Boolean>
+
+		-- The values of modules that another code declares.
+		received: Set<LocalId> = []
+
+		-- The locals that name a place of another one.
+		function named = (self): Array<Alias> => {
+			mutable named: Array<Alias> = []
+			for place, local in self.aliases {
+				if place is not none { named.push({ local = small(local), owner = place.local }) }
+			}
+			named
+		}
+
+		-- The place that the local names, when it has none of its own.
+		function source = (self, local: LocalId): Place? => copy at(self.aliases, local)
+
+		function isAlias = (self, local: LocalId): Boolean => at(self.aliases, local) is not none
+
+		function isModule = (self, local: LocalId): Boolean => at(self.modules, local)
+
+		function isReceived = (self, local: LocalId): Boolean => self.received.includes(local)
+
+		function resolve = (self, source: Place): Place => {
+			mutable place = self.source(source.local) ?? Place { local = source.local }
+			append(place.path, source.path)
+			wholeCollection(place)
+			place
+		}
+
+		function access = (self, statement: Statement): Access => {
+			mutable access: Access = {}
+			when statement is {
+				Statement.Declare as { local } => access.writes = placeOf(local)
+				Statement.Assign as { place } => {
+					if throughIndex(place) or self.isAlias(place.local) {
+						addRead(self, place, access)
+					} else {
+						access.writes = self.resolve(place)
+					}
+				}
+				Statement.Borrow as { place } => addRead(self, place, access)
+				Statement.Reborrow as { place } => addRead(self, place, access)
+				Statement.Resolve as { owner } => addRead(self, owner, access)
+				Statement.Expose as { local } => addRead(self, placeOf(local), access)
+				else => {}
+			}
+			let call = statementCall(statement)
+			if call is not none and call.callee is Callee.Indirect {
+				addRead(self, placeOf(call.callee.local), access)
+			}
+			for operand in statementInputs(statement) {
+				if operand is Operand.Gather {
+					for part in operand.items { addRead(self, part.place, access) }
+				}
+				addOperand(self, operand, access)
+			}
+			let value = valueOf(statement)
+			if value is Value.Select {
+				let selected = value.selected
+				if selected is not none {
+					addRead(self, selected.owner, access)
+					addRead(self, selected.place, access)
+				}
+			}
+			for operand in reads(statement) { addOperand(self, operand, access) }
+			access
+		}
+	}
+
+	-- What the closures of a call read while it runs, with the point where each one captures it.
+	type Capture = {
+		place: Place
+		point: Point
+	}
+
+	type Access = {
+		reads: Array<PlaceRead> = []
+		writes: Place? = none
+		captured: Array<Capture> = []
+	}
+
+	type PlaceRead = {
+		place: Place
+		alias: LocalId? = none
+	}
+
+	function newPlaces = (owner: Function, flow: Flow): Places => {
+		mutable places = Places {
+			aliases = owner.locals.map((_local): Place? => none)
+			modules = owner.locals.map((_local) => false)
+		}
+		for statement in flow.steps {
+			when statement is {
+				Statement.Declare as { local, value } => {
+					if value is Value.Module {
+						addModule(places, local)
+						places.received.add(local)
+					} else if value is Value.Use
+						and value.operand is Operand.Place
+						and owner.local(local).ownership == Ownership.view {
+						addAlias(places, local, value.operand.place)
+					}
+				}
+				Statement.Expose as { local } => addModule(places, local)
+				Statement.Borrow as { local, place } => addAlias(places, local, place)
+				Statement.Resolve as { local, owner } => addAlias(places, local, owner)
+				else => {}
+			}
+		}
+		places
+	}
+
+	-- What the statement reads besides its inputs.
+	function reads = (statement: Statement): Array<Operand> => when statement is {
+		Statement.If as { condition } => [copy condition]
+		Statement.AssertionFailed as { operands } => copy operands
+		Statement.Resolve as { selection } => [copy selection]
+		Statement.Borrow as { guard } => guarded(guard)
+		Statement.Reborrow as { guard } => guarded(guard)
+		else => when valueOf(statement) is {
+			Value.Select as { selected } => if selected is none { [] } else {
+				guarded(selected.guard)
+			}
+			Value.Binary as { left, right } => [copy left, copy right]
+			Value.Unary as { operand } => [copy operand]
+			Value.Is as { operand } => [copy operand]
+			Value.Slice as { source, start, end } => [copy source, copy start, copy end]
+			Value.Transform as { operands } => copy operands
+			else => []
+		}
+	}
+
+	function contains = (outer: Place, inner: Place): Boolean => {
+		if outer.local != inner.local or outer.path.length > inner.path.length { return false }
+		for step, position in outer.path {
+			if step != at(inner.path, position) { return false }
+		}
+		true
+	}
+
+	function overlap = (first: Place, second: Place): Boolean =>
+		contains(first, second) or contains(second, first)
+
+	function throughIndex = (place: Place): Boolean => place.path.some((step) => not isField(step))
+
+	function wholeCollection = (place: Place) mutates place.path => {
+		mutable length = 0
+		while length < place.path.length and isField(place.path[length]) { length += 1 }
+		while place.path.length > length { place.path.pop() }
+	}
+
+	-- The IR numbers the locals of a function that have the same name.
+	function writtenName = (local: Local): String => written(local.name)
+
+	-- A name without the number that makes it unique.
+	function written = (name: String): String => name.split(".").get(0) ?? name
+
+	-- Whether the value stands beside the observer that computes it.
+	function isDerived = (types: Types, valueType: TypeId): Boolean => {
+		use kind = types.kind(valueType)
+		kind is TypeKind.Record
+			and kind.fields.length == 2
+			and at(kind.fields, 1).name == observerField
+	}
+
+	let unnamed = "this value"
+
+	function name = (types: Types, owner: Function, place: Place): String => {
+		use local = owner.local(place.local)
+		if local.isTemporary() { return unnamed }
+		mutable name = writtenName(local)
+		mutable isPayload = false
+		mutable isEntry = false
+		mutable valueType = local.valueType
+		for step in place.path {
+			-- Nothing in the program names an element of a pool.
+			if types.isPool(valueType) { return unnamed }
+			let resolved = resolveStep(types, step, valueType)
+			if resolved is none { break }
+			let kind = types.alternativeKind(resolved.shape.valueType)
+			-- A narrowed union gives the fields of its payload directly.
+			isPayload = kind is Kind.Tagged
+			when step is {
+				PathStep.Position as { position } => {
+					if not isPayload and not isEntry and not isDerived(types, valueType) {
+						use fields = types.fields(resolved.shape.valueType)
+						let field = at(fields, position - resolved.shape.offset).name
+						-- The links of a relation have no name in the program: they belong to their
+						-- owner.
+						let separator = field.lastIndexOf("#")
+						if separator is not none and separator > 0 { return name }
+						if types.isTuple(resolved.shape.valueType) {
+							name += "[{field}]"
+						} else if not field.startsWith("#") {
+							name += ".{field}"
+						}
+					}
+				}
+				PathStep.Index | PathStep.Byte | PathStep.View => name += "[…]"
+				PathStep.Shared as shared => name += ".{shared.name}"
+				else => {}
+			}
+			isEntry = kind is Kind.Map
+			valueType = resolved.selected
+		}
+		if isPayload { unnamed } else { name }
+	}
+}
+
+use { Access, isDerived, Places, throughIndex, wholeCollection } = places
+
+function addModule = (places: Places, local: LocalId) mutates places => {
+	assert local < places.modules.length
+	places.modules[local] = true
+}
+
+function addAlias = (places: Places, local: LocalId, place: Place) mutates places => {
+	assert local < places.aliases.length
+	places.aliases[local] = places.resolve(place)
+}
+
+function guarded = (guard: Operand?): Array<Operand> =>
+	if guard is none { [] } else { [copy guard] }
+
+function addRead = (places: Places, place: Place, access: Access) mutates access => {
+	let alias = if places.isAlias(place.local) { place.local } else { none }
+	access.reads.push({ place = places.resolve(place), alias })
+	place.eachIndex((index) => {
+		let key = operandPlace(index)
+		if key is not none { access.reads.push({ place = places.resolve(places.resolve(key)) }) }
+	})
+}
+
+function addOperand = (places: Places, operand: Operand, access: Access) mutates access => {
+	let place = operandPlace(operand)
+	if place is not none { addRead(places, place, access) }
+}
+
+function isField = (step: PathStep): Boolean => step is PathStep.Position | PathStep.Shared

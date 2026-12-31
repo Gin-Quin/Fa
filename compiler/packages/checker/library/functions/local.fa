@@ -4,7 +4,7 @@
 use { Write } = root.access.captures
 use { FunctionId, LocalId, ValueType } = root.checked.core
 use { DefaultArgument } = root.functions.arguments
-use { Instances } = root.generics.core
+use { Instances } = root.generics.callables.locals
 
 export namespace = {
 	type LocalFunction = {

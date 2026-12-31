@@ -20,7 +20,7 @@ use { Usage } = root.generics.inference
 use methods = root.generics.methods
 use returned = root.generics.returned
 use { Returned } = root.generics.returned
-use { hash } = root.identity
+use identity = root.identity
 use modules = root.modules.core
 use paths = root.modules.paths
 use { Home } = root.names
@@ -33,6 +33,23 @@ use signatures = root.typeFunctions.signatures
 use { at, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
+use {
+	activateType
+	Argument
+	argumentsIdentity
+	Binding
+	Context
+	Definition
+	explicitArguments
+	GivenArgument
+	Instance
+	InstanceKey
+	isTypeParameter
+	readArgument
+	Slots
+	specialize
+	Template
+} = core
 
 export namespace = {
 	-- What a generic parameter has received so far, and where.
@@ -89,7 +106,7 @@ export namespace = {
 		}
 
 		function withTypes = (self, change: (valueType: ValueType) => ValueType): Self => Self {
-			items = self.items.map((binding) => {
+			items = self.items.map((binding): Binding => {
 				let argument = binding.argument
 				if argument is not Argument.Type { return copy binding }
 				Binding {
@@ -204,7 +221,7 @@ export namespace = {
 		if specialized is none {
 			checker.state.generics.pending.push(template)
 		} else {
-			use members = checker.state.generics.members.getOrInsert(specialized, () => [])
+			use members = checker.state.generics.members.getOrInsert(specialized, [])
 			members.push(template)
 		}
 		mutable names: Array<String> = []
@@ -286,7 +303,7 @@ export namespace = {
 		text: String
 	): Boolean => {
 		let binding = parameterNamed(checker, text) ?? return false
-		let nameSpan = body.local(local)?.nameSpan ?? return false
+		let nameSpan = body.local(local).nameSpan
 		nameSpan.start < binding.name.start
 	}
 
@@ -309,7 +326,7 @@ export namespace = {
 		let items = bindings.items.map((binding) => {
 			let argument = binding.argument
 			when argument is {
-				Argument.Type as { valueType } => expressions.typeName(checker, valueType)
+				Argument.Type as { valueType } => checker.typeName(valueType)
 				Argument.Constant as { constant } => constant.spelling(checker.state.types)
 				Argument.Supplied as { node } => arithmetic.subject(checker, checker.span(node))
 			}
@@ -442,6 +459,13 @@ export namespace = {
 		span: SourceSpan
 	): Array<Argument>? mutates checker.state => bindFrom(checker, parameters, slots, span, none)
 
+	-- Forgets the generic arguments bound since `length`.
+	function closeBindings = (checker: Checker, length: Integer) mutates checker.state => {
+		while checker.state.generics.active.items.length > length {
+			checker.state.generics.active.items.pop()
+		}
+	}
+
 	function specialize = (
 		checker: Checker
 		template: Template
@@ -513,7 +537,7 @@ export namespace = {
 	}
 
 	function argumentsIdentity = (checker: Checker, list: Array<Argument>): UInt64 =>
-		hash.unsigneds(
+		identity.ofList(
 			list.map(
 				(argument) => when argument is {
 					Argument.Type as { valueType } => checker.state.types.identity(valueType)
@@ -532,7 +556,7 @@ export namespace = {
 		checker.state.generics.instances[copy key] = instance
 		let bindings = copy checker.state.generics.active
 		checker.state.generics.bindings[instance] = bindings
-		checker.once(none, (checker) => {
+		checker.once(none, (checker): Boolean => {
 			when instance is {
 				Instance.Type as { id } => objects.reserveMembers(checker, id)
 				Instance.Function as { id } => {
@@ -545,6 +569,7 @@ export namespace = {
 					}
 				}
 			}
+			true
 		})
 		instance
 	}
@@ -626,7 +651,7 @@ function apply = (
 		checker
 		body
 		explicit
-		(checker) => supplyArguments(checker, template, explicit, span)
+		(checker): SuppliedArguments? => supplyArguments(checker, template, explicit, span)
 	)
 		?? return none
 	mutable slots = copy given.slots

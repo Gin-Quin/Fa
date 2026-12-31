@@ -1,13 +1,62 @@
 -- Generic callbacks are compile-time parameters. Their runtime argument
 -- is an ordinary record of closures, one for each concrete signature used
 -- by this receiver. Forwarding to a new receiver can widen its signature.
+-- A concrete callback expectation fixes the generic parameters of a lambda.
+-- The enclosing declaration's own bindings stay in scope for its body.
+use captured = root.access.captures
 use { Write } = root.access.captures
-use { ExpressionId, FunctionId, LocalId, ObjectId, ValueType } = root.checked.core
-use { LocalFunction } = root.functions.local
-use { Argument, Context, Template } = root.generics.core
-use { Body } = root.scopes
-use { NodeId } = deps.parser.nodes
+use { Checker } = root.check
+use {
+	Category
+	ExpressionId
+	ExpressionKind
+	Field
+	FunctionId
+	FunctionType
+	LocalId
+	ObjectId
+	ObjectPart
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use lambdas = root.functions.lambdas
+use local = root.functions.local
+use { LocalDeclaration, LocalFunction } = root.functions.local
+use functionValues = root.functions.values
+use adapters = root.generics.adapters
+use locals = root.generics.callables.locals
+use generics = root.generics.core
+use { Argument, Context, Definition, GivenArgument, Instance, Slots, Template } = root.generics.core
+use declarations = root.generics.declarations
+use inference = root.generics.inference
+use { Usage } = root.generics.inference
+use identity = root.identity
+use modules = root.modules.core
+use objects = root.objects.core
+use { Body, Rehearsal, ReturnRule } = root.scopes
+use syntax = root.syntax
+use { Parameter, View } = root.syntax
+use signatures = root.typeFunctions.signatures
+use { Value, Wants } = root.values
+use { append, at, small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
+use {
+	addSlot
+	Answer
+	Before
+	callbackAt
+	callbackSlot
+	Captures
+	functionTemplate
+	genericStorage
+	Pending
+	reserveCallback
+	Selection
+	Slot
+	Source
+} = core
 
 export namespace = {
 	type Callback = {
@@ -15,6 +64,8 @@ export namespace = {
 		receiver: Context
 		span: SourceSpan
 		source: Source
+		-- The body where a local function or a lambda is written.
+		around: Body?
 		context: Context
 		-- The facts around the source are those of a rehearsal.
 		rehearsing: Boolean
@@ -40,6 +91,60 @@ export namespace = {
 		instances: Array<HiddenInstance> = []
 		-- What the closure of a lambda changes around it.
 		writes: FunctionWrites? = none
+
+		-- Notes what a closure checked in a copy of its body used there.
+		function note = (self, before: Before, scope: Body) mutates self => {
+			for wasDirect, position in before.functions {
+				use state = at(scope.locals, position)
+				let local = small(position)
+				if state.isRead { self.reads.push(local) }
+				if wasDirect and not state.directFunction { self.stored.push(local) }
+				if state.isFollowed { self.followed.push(local) }
+			}
+			for (slot, local) in scope.instances {
+				if not before.instances.includes(slot) { self.instances.push({ local, slot }) }
+			}
+			self.instances.sortInPlace((first, second) => first.local - second.local)
+		}
+
+		-- Checking a recursive closure can add to the same table.
+		function add = (self, other: Self) mutates self => {
+			append(self.reads, other.reads)
+			append(self.stored, other.stored)
+			append(self.followed, other.followed)
+		}
+
+		function apply = (self, body: Body) mutates body => {
+			for local in self.reads {
+				body.markRead(local)
+			}
+			for local in self.stored {
+				body.storeFunction(local)
+			}
+			for local in self.followed {
+				use state = body.local(local)
+				state.isFollowed = true
+			}
+		}
+	}
+
+	-- What a copy of a body holds before a closure is checked in it.
+	type Before = {
+		functions: Array<Boolean> = []
+		instances: Set<Slot> = []
+
+		function of = (scope: Body): Self mutates scope.locals => {
+			mutable before = Self {}
+			for position in 0..scope.locals.length {
+				use state = at(scope.locals, position)
+				state.isRead = false
+				before.functions.push(state.directFunction)
+			}
+			for (slot, _local) in scope.instances {
+				before.instances.add(slot)
+			}
+			before
+		}
 	}
 
 	type HiddenInstance = {
@@ -68,19 +173,876 @@ export namespace = {
 		declaration: LocalFunction?
 	}
 
+	type Selection = {
+		-- The name that designates the table.
+		source: LocalId
+		slot: Slot
+		value: Value
+		declaration: LocalFunction?
+	}
+
 	type Source = Union {
 		-- Only for checking declarations after detaching the runtime program.
 		Abstract
 		Named = { template: Template }
-		Local = { body: Body }
-		Lambda = { index: NodeId, body: Body }
+		Local
+		Lambda = { index: NodeId }
 		Forward = { local: LocalId, table: ObjectId }
 	}
 
 	type Pending = {
 		formal: Template
 		source: Source
+		around: Body?
 		context: Context
 		span: SourceSpan
 	}
+
+	-- The table that a name designates, and the arguments written after this name.
+	type NamedTable = {
+		local: LocalId
+		table: ObjectId
+		explicit: Array<NodeId>
+	}
+
+	function genericStorage = (checker: Checker, index: NodeId) mutates checker.state => {
+		checker.error(
+			codes.genericStorage
+			"A generic function type is only valid on a parameter of a named function"
+			checker.span(index)
+		)
+	}
+
+	function genericLambda = (
+		checker: Checker
+		body: Body
+		index: NodeId
+		expected: FunctionType
+		inferResult: Boolean
+	): Value? mutates checker.state, body => {
+		let span = checker.span(index)
+		let parameters = syntax.functionGenerics(checker.tree, index)
+		let template = functionTemplate(
+			checker
+			{ start = 0, end = 0, text = "" }
+			parameters
+			index
+		)
+		let usage = Usage.Callback {
+			parameters = copy expected.parameters
+			result = if inferResult { none } else { expected.result }
+		}
+		mutable slots: Slots = parameters.map((_parameter): GivenArgument? => none)
+		if not inference.inferArguments(checker, template, none, usage, slots, span) {
+			return none
+		}
+		let old = checker.state.generics.active.items.length
+		let given = generics.bindGenericArguments(checker, parameters, slots, span)
+		mutable value: Value? = none
+		if given is not none {
+			mutable declaration = LocalDeclaration {}
+			value = lambdas.withDeclaration(
+				checker
+				body
+				index
+				expected
+				inferResult
+				declaration
+			)
+		}
+		generics.closeBindings(checker, old)
+		value
+	}
+
+	function hasGenericCallbacks = (checker: Checker, statement: NodeId): Boolean => {
+		let signature = syntax.specializedSignature(checker.tree, statement) ?? return false
+		signature.parameters.some((parameter) => callbackFormal(checker, parameter) is not none)
+	}
+
+	function callbackParameter = (checker: Checker, name: Name): ValueType? => {
+		for binding in checker.state.generics.active.items {
+			let argument = binding.argument
+			if argument is Argument.Type {
+				let valueType = argument.valueType
+				if valueType is ValueType.Object
+					and binding.name == name
+					and isCallbackTable(checker, valueType.id) {
+					return valueType
+				}
+			}
+		}
+		none
+	}
+
+	function isCallbackTable = (checker: Checker, id: ObjectId): Boolean =>
+		checker.state.generics.callbacks.includes(id)
+
+	function callbackAt = (checker: Checker, body: Body, index: NodeId): NamedTable? => {
+		if checker.state.generics.callbacks.size == 0 { return none }
+		let application = syntax.application(checker.tree, index)
+		let view = syntax.view(checker.tree, application?.target ?? index)
+		if view is not View.Name { return none }
+		let local = body.lookup(view.name.text) ?? return none
+		let valueType = body.local(local).valueType
+		if valueType is not ValueType.Object or not isCallbackTable(checker, valueType.id) {
+			return none
+		}
+		NamedTable { local, table = valueType.id, explicit = copy (application?.items ?? []) }
+	}
+
+	function callbackArguments = (
+		checker: Checker
+		template: Template
+		body: Body?
+		usage: Usage
+		span: SourceSpan
+	): Array<Pending>? mutates checker.state => {
+		mutable callbacks: Array<Pending> = []
+		let definition = template.definition
+		if definition is not Definition.Function { return callbacks }
+		let signature = syntax.specializedSignature(checker.tree, definition.statement)
+			?? return callbacks
+		for node, position in signature.parameters {
+			let formal = callbackFormal(checker, node) ?? continue
+			if usage is not Usage.Call or body is none {
+				genericStorage(checker, definition.statement)
+				return none
+			}
+			let index = givenCallback(checker, usage.items, formal, position - usage.offset)
+			if index is none {
+				checker.error(
+					codes.missingArgument
+					"Pass a generic function for `{formal.name.text}`"
+					span
+				)
+				return none
+			}
+			let source = callbackSource(checker, body, index) ?? return none
+			callbacks.push({
+				formal
+				source
+				around = if source is Source.Lambda { copy body } else { none }
+				context = Context.capture(checker)
+				span = checker.span(index)
+			})
+		}
+		callbacks
+	}
+
+	-- A concrete call might use just one type. Check each local declaration
+	-- and each supplied function against the full generic interface as well.
+	-- These additional instances live only in the detached validation pass.
+	function checkCallbackBodies = (checker: Checker) mutates checker.state => {
+		let tables = checker.state.generics.callbacks.keys().toArray().sort((a, b) => a - b)
+		for id in tables {
+			let callback = checker.state.generics.callbacks.get(id) ?? continue
+			let { formal, span, receiver } = callback
+			if formal.parameters.length == 0 or callback.rehearsing { continue }
+			generics.inContext(checker, receiver, (checker): Boolean => {
+				let first = checker.state.generics.active.items.length
+				let choices = declarations.abstractBindings(checker, formal.parameters)
+					?? return false
+				for bindings in choices {
+					let list = bindings.items
+						.filter((_binding, position) => position >= first)
+						.map((binding) => copy binding.argument)
+					checker.state.generics.active = copy bindings
+					callbackSlot(checker, id, list, span)
+				}
+				true
+			})
+		}
+	}
+
+	-- A declaration must work for any callback satisfying its written
+	-- interface. Its abstract slots need types but no closure bodies.
+	function abstractCallbacks = (
+		checker: Checker
+		statement: NodeId
+		key: Array<Argument>
+	): Boolean mutates checker.state, key => {
+		let signature = syntax.specializedSignature(checker.tree, statement) ?? return true
+		mutable pending: Array<Pending> = []
+		for node in signature.parameters {
+			let formal = callbackFormal(checker, node) ?? continue
+			pending.push({
+				formal
+				source = Source.Abstract
+				around = none
+				context = Context.capture(checker)
+				span = checker.span(node)
+			})
+		}
+		for { formal, context } in pending {
+			let definition = formal.definition
+			if definition is not Definition.Function { continue }
+			-- A signature can be invalid even when the parameter isn't read.
+			let isValid = generics.inContext(checker, context, (checker): Boolean => {
+				let choices = declarations.abstractBindings(checker, formal.parameters)
+					?? return false
+				for bindings in choices {
+					checker.state.generics.active = copy bindings
+					functionValues.concreteFunctionType(checker, definition.statement)
+						?? return false
+				}
+				true
+			})
+			if not isValid { return false }
+		}
+		bindCallbacks(checker, pending, key)
+	}
+
+	function bindCallbacks = (
+		checker: Checker
+		callbacks: Array<Pending>
+		key: Array<Argument>
+	): Boolean mutates checker.state, key => {
+		for callback in callbacks {
+			let id = boundTable(checker, callback) ?? return false
+			let argument = Argument.Type { valueType = ValueType.Object { id } }
+			checker.state.generics.active.items.push({ name = callback.formal.name, argument })
+			key.push(argument)
+		}
+		true
+	}
+
+	function reserveCallback = (
+		checker: Checker
+		formal: Template
+		source: Source
+		around: Body?
+		context: Context
+		span: SourceSpan
+	): ObjectId mutates checker.state => {
+		let id = checker.state.types.callbackTable(identity.generatedIdentity(checker))
+		checker.state.generics.callbacks[id] = Callback {
+			formal = copy formal
+			receiver = Context.capture(checker)
+			span
+			source = copy source
+			around = copy around
+			context = copy context
+			rehearsing = checker.state.loops.isRehearsal()
+			slots = []
+			entries = []
+			captures = {}
+			escapes = false
+		}
+		id
+	}
+
+	function callbackArgument = (
+		checker: Checker
+		body: Body
+		id: ObjectId
+		index: NodeId
+	): Value? mutates checker.state, body => {
+		let isLent = body.access.captures.borrowed == index
+		let named = callbackAt(checker, body, index)
+		if named is not none and named.explicit.length == 0 and named.table == id {
+			if not isLent { body.storeFunction(named.local) }
+			return expressions.localValue(checker, body, named.local, checker.span(index))
+		}
+		use callback = checker.state.generics.callbacks.get(id)
+		if callback is none { return none }
+		callback.captures.apply(body)
+		if not isLent {
+			for local in callback.captures.reads {
+				body.storeCapture(local)
+			}
+		}
+		let entries = callback.entries.length
+		mutable parts: Array<ObjectPart> = []
+		for position in 0..entries {
+			let slot = Slot { table = id, position }
+			let value = slotArgument(checker, body, slot, isLent) ?? return none
+			parts.push(ObjectPart.Value { field = position, value })
+		}
+		Value.new(
+			checker.state.code
+			ExpressionKind.Object { parts }
+			ValueType.Object { id }
+			checker.span(index)
+		)
+	}
+
+	function callbackInstance = (
+		checker: Checker
+		body: Body
+		index: NodeId
+		usage: Usage
+	): Value? mutates checker.state, body => {
+		let isBorrowed = usage is Usage.Callback or body.access.captures.borrowed == index
+		mutable selected = selectCallback(checker, body, index, usage) ?? return none
+		if not locals.useSelection(checker, body, selected, isBorrowed) { return none }
+		publicSelection(checker, selected)
+	}
+
+	function callCallbackInstance = (
+		checker: Checker
+		body: Body
+		index: NodeId
+		items: Array<NodeId>
+		wants: Wants
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let usage = Usage.Call { items = copy items, offset = 0, wants }
+		mutable selected = selectCallback(checker, body, index, usage) ?? return none
+		let name = body.local(selected.source).name
+		if not locals.useSelection(checker, body, selected, true) { return none }
+		if selected.declaration is none {
+			return functionValues.indirectCall(checker, body, selected.value, items, span)
+		}
+		local.callLocalValue(checker, body, name, selected.declaration, selected.value, items, span)
+	}
+
+	function callbackSlot = (
+		checker: Checker
+		id: ObjectId
+		list: Array<Argument>
+		span: SourceSpan
+	): Answer? mutates checker.state => {
+		use callback = checker.state.generics.callbacks.get(id)
+		if callback is none { return none }
+		let known = callback.slots.get(list)
+		if known is not none { return known.answer }
+		let answer = compileSlot(checker, id, list, span)
+		use compiled = checker.state.generics.callbacks.get(id)
+		if compiled is none { return none }
+		compiled.slots[copy list] = { answer }
+		answer
+	}
+
+	-- Adds a closure to the table, or replaces the one that an earlier pass left there.
+	function addSlot = (
+		checker: Checker
+		id: ObjectId
+		known: Answer?
+		valueType: ValueType
+		value: ExpressionId?
+		declaration: LocalFunction?
+		captures: Captures
+	): Answer? mutates checker.state => {
+		use callback = checker.state.generics.callbacks.get(id)
+		if callback is none { return none }
+		let entry = Entry {
+			value
+			writes = copy captures.writes
+			instances = copy captures.instances
+			declaration = copy declaration
+		}
+		callback.captures.add(captures)
+		if known is not none {
+			use place = at(callback.entries, known.position)
+			place = entry
+			return known
+		}
+		callback.entries.push(entry)
+		Answer { position = checker.state.types.callbackSlot(id, valueType), valueType }
+	}
+
+	-- A function declared at this place, whose parameters are generic.
+	function functionTemplate = (
+		checker: Checker
+		name: Name
+		parameters: Array<NodeId>
+		statement: NodeId
+	): Template => Template {
+		scope = checker.state.modules.current
+		name
+		owner = none
+		parameters = copy parameters
+		definition = Definition.Function { statement, isPredicate = false }
+	}
+}
+
+function callbackFormal = (checker: Checker, index: NodeId): Template? => {
+	let parameter = syntax.parameter(checker.tree, index)
+	if parameter is not Parameter.Typed { return none }
+	let parameters = syntax.functionGenerics(checker.tree, parameter.typeExpression)
+	if parameters.length == 0 { return none }
+	functionTemplate(checker, parameter.name, parameters, parameter.typeExpression)
+}
+
+-- The argument of a call for the parameter at `position`.
+function givenCallback = (
+	checker: Checker
+	items: Array<NodeId>
+	formal: Template
+	position: Integer
+): NodeId? => {
+	for node, i in items {
+		let supplied = syntax.suppliedArgument(checker.tree, node)
+		if supplied is none {
+			if i == position { return node }
+		} else if supplied.name.text == formal.name.text {
+			return supplied.value
+		}
+	}
+	none
+}
+
+function callbackSource = (
+	checker: Checker
+	body: Body
+	index: NodeId
+): Source? mutates checker.state => {
+	let named = callbackAt(checker, body, index)
+	if named is not none and named.explicit.length == 0 {
+		return Source.Forward { local = named.local, table = named.table }
+	}
+	let function_ = generics.genericAt(checker, body, index)
+	if function_ is not none
+		and function_.explicit is none
+		and function_.template.isFunction()
+		and function_.template.parameters.length > 0 {
+		return Source.Named { template = function_.template }
+	}
+	if syntax.lambda(checker.tree, index) and isOpenLambda(checker, index) {
+		return Source.Lambda { index }
+	}
+	checker.error(
+		codes.genericRequired
+		"Pass a generic function or a lambda with inferred parameter types"
+		checker.span(index)
+	)
+	none
+}
+
+-- Whether the parameters of this lambda have no written type, or are generic.
+function isOpenLambda = (checker: Checker, index: NodeId): Boolean => {
+	if syntax.functionGenerics(checker.tree, index).length > 0 { return true }
+	let signature = syntax.specializedSignature(checker.tree, index) ?? return false
+	signature.parameters.every(
+		(parameter) => syntax.parameter(checker.tree, parameter) is Parameter.Untyped
+	)
+}
+
+-- The table that the receiver of a callback reads its closures in.
+function boundTable = (checker: Checker, callback: Pending): ObjectId? mutates checker.state => {
+	let { formal, source, context, span } = callback
+	-- A recursive call forwarding the same parameter under the same
+	-- generic bindings already has the required callback table.
+	if source is Source.Forward {
+		use forwarded = checker.state.generics.callbacks.get(source.table)
+		if forwarded is none { return none }
+		if forwarded.formal.name == formal.name
+			and checker.state.generics.active.items.every(
+				(binding) => context.bindings.items.some((other) => other == binding)
+			) {
+			return source.table
+		}
+	}
+	let actual = sourceParameters(checker, source) ?? return none
+	if actual.length > 0 {
+		let isCompatible = compatibleConstraints(
+			checker
+			formal.parameters
+			actual
+			source
+			context
+		)
+			?? return none
+		if not isCompatible {
+			checker.error(
+				codes.genericConstraint
+				"The callback must accept every generic argument allowed by this parameter"
+				span
+			)
+			return none
+		}
+	}
+	callbackTable(checker, callback)
+}
+
+function sourceParameters = (checker: Checker, source: Source): Array<NodeId>? => when source is {
+	Source.Abstract => []
+	-- A local declaration is passed by forwarding its slots.
+	Source.Local => {
+		assert false
+		[]
+	}
+	Source.Named as { template } => adapters.visibleParameters(checker, template)
+	Source.Lambda as { index } => syntax.functionGenerics(checker.tree, index)
+	Source.Forward as { table } => {
+		use forwarded = checker.state.generics.callbacks.get(table)
+		if forwarded is none { return none }
+		copy forwarded.formal.parameters
+	}
+}
+
+-- The table of the code at this place. A later pass of a loop or of a recursive function
+-- knows other facts, so it checks the code again. The functions that received the table
+-- name its slots, so it keeps them.
+function callbackTable = (checker: Checker, pending: Pending): ObjectId mutates checker.state => {
+	let { formal, source, context, span } = pending
+	let site = { turns = checker.state.modules.turn(), position = span.start }
+	let place = { name = formal.name, site }
+	let known = checker.state.loops.callbacks.get(place)
+	if known is not none {
+		use callback = checker.state.generics.callbacks.get(known)
+		if callback is not none and callback.receiver.bindings == checker.state.generics.active {
+			callback.source = source
+			callback.around = copy pending.around
+			callback.context = context
+			callback.rehearsing = checker.state.loops.isRehearsal()
+			callback.captures = {}
+			checkSlots(checker, known)
+			return known
+		}
+	}
+	let id = reserveCallback(checker, formal, source, pending.around, context, span)
+	checker.state.loops.callbacks[place] = id
+	id
+}
+
+-- Checks again the code of each slot.
+function checkSlots = (checker: Checker, id: ObjectId) mutates checker.state => {
+	let callback = checker.state.generics.callbacks.get(id) ?? return
+	let { formal, span, receiver } = callback
+	mutable slots: Array<{ position: Integer, list: Array<Argument> }> = []
+	for (list, { answer }) in callback.slots {
+		if answer is not none { slots.push({ position = answer.position, list = copy list }) }
+	}
+	slots.sortInPlace((first, second) => first.position - second.position)
+	generics.inContext(checker, receiver, (checker): Boolean => {
+		let first = checker.state.generics.active.items.length
+		for { list } in slots {
+			generics.bindGenericArguments(checker, formal.parameters, givenAt(list, span), span)
+			compileSlot(checker, id, list, span)
+			generics.closeBindings(checker, first)
+		}
+		true
+	})
+}
+
+function givenAt = (list: Array<Argument>, span: SourceSpan): Slots =>
+	list.map((argument): GivenArgument? => GivenArgument { argument = copy argument, span })
+
+function constraintAlternatives = (
+	checker: Checker
+	bound: NodeId
+): Array<ValueType>? mutates checker.state => {
+	let view = syntax.view(checker.tree, bound)
+	let items = if view is View.Union { copy view.items } else { [bound] }
+	mutable alternatives: Array<ValueType> = []
+	for item in items {
+		alternatives.push(checker.writtenType(item, false) ?? return none)
+	}
+	alternatives
+}
+
+function compatibleConstraints = (
+	checker: Checker
+	required: Array<NodeId>
+	actual: Array<NodeId>
+	source: Source
+	context: Context
+): Boolean? mutates checker.state => {
+	if required.length != actual.length { return false }
+	for node, position in required {
+		let expected = syntax.genericParameter(checker.tree, node) ?? return none
+		let given = syntax.genericParameter(checker.tree, at(actual, position)) ?? return none
+		if generics.isTypeParameter(expected.name) != generics.isTypeParameter(given.name) {
+			return false
+		}
+		let constraint = given.bound ?? continue
+		let bound = expected.bound ?? return false
+		let alternatives = constraintAlternatives(checker, bound) ?? return none
+		let accepted = (if source is Source.Named {
+			modules.inScope(
+				checker
+				source.template.scope
+				(checker): Array<ValueType>? => constraintAlternatives(checker, constraint)
+			)
+		} else {
+			generics.inContext(
+				checker
+				context
+				(checker): Array<ValueType>? => constraintAlternatives(checker, constraint)
+			)
+		})
+			?? return none
+		let isAccepted = alternatives.every(
+			(alternative) => accepted.some((item) => checker.state.types.accepts(item, alternative))
+		)
+		if not isAccepted { return false }
+	}
+	true
+}
+
+-- The closure of one slot, where the function that receives the table is called. A stored
+-- one takes its copies like any stored closure.
+function slotArgument = (
+	checker: Checker
+	body: Body
+	slot: Slot
+	isLent: Boolean
+): ExpressionId? mutates checker.state, body => {
+	let value = locals.instanceValue(checker, body, slot) ?? return none
+	use callback = checker.state.generics.callbacks.get(slot.table)
+	if callback is none { return none }
+	let forwards = callback.source is Source.Forward
+	use entry = at(callback.entries, slot.position)
+	let writes = entry.writes
+	if writes is not none { body.access.captures.register(writes.functionId, writes.writes) }
+	if isLent { return value }
+	let instances = copy entry.instances
+	captured.rejectCapturedWrites(checker, body.access.captures.called(checker.state.code, value))
+	captured.keptClosure(checker, body, value, false, (_local) => false)
+	for hidden in instances {
+		if forwards {
+			if not locals.storeInstance(checker, body, hidden.slot) { return none }
+		} else {
+			body.storeCapture(locals.instance(checker, body, hidden.slot) ?? return none)
+		}
+	}
+	value
+}
+
+function publicSelection = (
+	checker: Checker
+	selected: Selection
+): Value? mutates checker.state => {
+	let declaration = selected.declaration
+	if declaration is none { return copy selected.value }
+	local.publicLocalReference(checker, selected.value, declaration)
+}
+
+function selectCallback = (
+	checker: Checker
+	body: Body
+	index: NodeId
+	usage: Usage
+): Selection? mutates checker.state => {
+	let span = checker.span(index)
+	let named = callbackAt(checker, body, index) ?? return none
+	use callback = checker.state.generics.callbacks.get(named.table)
+	if callback is none { return none }
+	let formal = copy callback.formal
+	if named.explicit.length == 0
+		and callback.source is not Source.Local
+		and usage is Usage.Reference {
+		let wanted = usage.wants.value()
+		if wanted is not Wants.Type or wanted.valueType is not ValueType.Function {
+			genericStorage(checker, index)
+			return none
+		}
+	}
+	signatures.reflecting(checker, body, named.explicit, (checker): Selection? => {
+		mutable slots = generics.explicitArguments(checker, formal, named.explicit, span)
+			?? return none
+		if slots.some((slot) => slot is none)
+			and not inference.inferArguments(checker, formal, body, usage, slots, span) {
+			return none
+		}
+		selectInstance(checker, named.local, named.table, slots, span)
+	})
+}
+
+function selectInstance = (
+	checker: Checker
+	source: LocalId
+	table: ObjectId
+	slots: Slots
+	span: SourceSpan
+): Selection? mutates checker.state => checker.nested(span, 1, (checker): Selection? => {
+	use callback = checker.state.generics.callbacks.get(table)
+	if callback is none { return none }
+	let parameters = copy callback.formal.parameters
+	let old = checker.state.generics.active.items.length
+	let list = generics.bindGenericArguments(checker, parameters, slots, span)
+	let answer = if list is none {
+		none
+	} else {
+		callbackSlot(checker, table, list, span)
+	}
+	generics.closeBindings(checker, old)
+	if answer is none { return none }
+	let { position, valueType } = answer
+	mutable value = Value.new(
+		checker.state.code
+		ExpressionKind.Local { local = source }
+		ValueType.Object { id = table }
+		span
+	)
+	objects.selectField(checker.state.code, value, position, valueType)
+	use compiled = checker.state.generics.callbacks.get(table)
+	if compiled is none { return none }
+	Selection {
+		source
+		slot = { table, position }
+		value
+		declaration = copy compiled.entries.get(position)?.declaration
+	}
+})
+
+function compileSlot = (
+	checker: Checker
+	id: ObjectId
+	list: Array<Argument>
+	span: SourceSpan
+): Answer? mutates checker.state => {
+	use callback = checker.state.generics.callbacks.get(id)
+	if callback is none { return none }
+	let definition = callback.formal.definition
+	if definition is not Definition.Function { return none }
+	let context = copy callback.context
+	let source = copy callback.source
+	let known = callback.slots.get(list)?.answer
+	let rehearsing = if callback.rehearsing { Rehearsal.repetition } else { none }
+	if source is Source.Local {
+		let around = copy callback.around ?? return none
+		return checker.apart(none, (checker): Answer? => {
+			checker.state.loops.rehearsing = rehearsing
+			locals.localSlot(checker, id, list, definition.statement, around, context, span)
+		})
+	}
+	-- A generic function type does not promise a borrow. Its caller
+	-- must be safe with every conforming implementation, even if the
+	-- particular argument passed at this call only reads the value.
+	if list.some((argument) => isUnique(checker, argument)) {
+		checker.error(
+			codes.uniqueCopy
+			"A generic callback may copy this resource. Give the callback a concrete parameter type"
+			span
+		)
+		return none
+	}
+	let valueType = functionValues.concreteFunctionType(checker, definition.statement)
+		?? return none
+	if valueType is not ValueType.Function { return none }
+	if source is Source.Abstract {
+		let position = slotOfType(checker.state.types.fields(id), valueType)
+			?? checker.state.types.callbackSlot(id, valueType)
+		return Answer { position, valueType }
+	}
+	let expected = copy checker.state.types.signature(valueType.id)
+	mutable captures = Captures {}
+	let value = checker.apart(none, (checker): ExpressionId? => {
+		checker.state.loops.rehearsing = rehearsing
+		mutable value = slotValue(checker, id, source, context, list, expected, captures, span)
+			?? return none
+		mutable scope = Body.new(ReturnRule.NotWritten)
+		if not expressions.typed(checker, scope, value, Wants.Type { valueType }, false) {
+			return none
+		}
+		value.expression
+	})
+	-- The signature is enough for the function that receives the table.
+	addSlot(checker, id, known, valueType, value, none, captures)
+}
+
+function isUnique = (checker: Checker, argument: Argument): Boolean =>
+	argument is Argument.Type
+		and checker.state.types.ownership(argument.valueType) == Category.unique
+
+function slotOfType = (fields: Array<Field>, valueType: ValueType): Integer? => {
+	for field, position in fields {
+		if field.valueType == valueType { return position }
+	}
+	none
+}
+
+-- The closure of a slot, whose code is not a local function.
+function slotValue = (
+	checker: Checker
+	id: ObjectId
+	source: Source
+	context: Context
+	list: Array<Argument>
+	expected: FunctionType
+	captures: Captures
+	span: SourceSpan
+): Value? mutates checker.state, captures => when source is {
+	-- They have a declared signature.
+	Source.Abstract | Source.Local => {
+		assert false
+		none
+	}
+	Source.Named as { template } =>
+		modules.inScope(
+			checker
+			template.scope
+			(checker): Value? => namedSlot(checker, template, list, span)
+		)
+	Source.Forward as { local, table } => generics.inContext(
+		checker
+		context
+		(checker): Value? => {
+			mutable selected = selectInstance(checker, local, table, givenAt(list, span), span)
+				?? return none
+			if selected.declaration is none {
+				captures.reads.push(local)
+			} else {
+				-- The body that forwards the function finds its own local.
+				captures.instances.push({ local, slot = copy selected.slot })
+				selected.value.expression = checker.state.code.local(
+					local
+					selected.value.valueType()
+					selected.value.span()
+				)
+			}
+			publicSelection(checker, selected)
+		}
+	)
+	Source.Lambda as { index } => {
+		mutable scope = copy checker.state.generics.callbacks.get(id)?.around ?? return none
+		generics.inContext(checker, context, (checker): Value? => {
+			let parameters = syntax.functionGenerics(checker.tree, index)
+			if parameters.length > 0 {
+				generics.bindGenericArguments(checker, parameters, givenAt(list, span), span)
+					?? return none
+			}
+			lambdaSlot(checker, scope, index, expected, captures)
+		})
+	}
+}
+
+function namedSlot = (
+	checker: Checker
+	template: Template
+	list: Array<Argument>
+	span: SourceSpan
+): Value? mutates checker.state => {
+	mutable slots = adapters.fixedSlots(checker, template)
+	mutable next = 0
+	for position in 0..slots.length {
+		use slot = at(slots, position)
+		if slot is none {
+			let argument = copy list.get(next) ?? return none
+			slot = { argument, span }
+			next += 1
+		}
+	}
+	let key = generics.bindGenericArguments(checker, template.parameters, slots, span)
+		?? return none
+	let instance = generics.specialize(checker, template, key) ?? return none
+	if instance is not Instance.Function { return none }
+	functionValues.functionValue(checker, small(instance.id), span)
+}
+
+-- Only the end of its receiver tells whether the closure of a lambda is stored, so note
+-- what it changes.
+function lambdaSlot = (
+	checker: Checker
+	scope: Body
+	index: NodeId
+	expected: FunctionType
+	captures: Captures
+): Value? mutates checker.state, scope, captures => {
+	let before = Before.of(scope)
+	scope.access.captures.borrowed = index
+	mutable declaration = LocalDeclaration {}
+	let value = lambdas.withDeclaration(checker, scope, index, expected, false, declaration)
+		?? return none
+	captures.note(before, scope)
+	use kind = value.kind(checker.state.code)
+	if kind is ExpressionKind.Closure {
+		captures.writes = {
+			functionId = kind.functionId
+			writes = scope.access.captures.called(checker.state.code, value.expression)
+		}
+	}
+	value
 }

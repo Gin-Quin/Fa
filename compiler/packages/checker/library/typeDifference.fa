@@ -18,7 +18,8 @@ export namespace = {
 	): ValueType? mutates checker.state => {
 		let first = operands.get(0) ?? return none
 		mutable left = checker.writtenType(first, false) ?? return none
-		for index in operands[1..] {
+		for index, position in operands {
+			if position == 0 { continue }
 			let right = checker.writtenType(index, false) ?? return none
 			if right != ValueType.Never {
 				left = exclude(checker, left, right, checker.span(index)) ?? return none
@@ -65,7 +66,7 @@ function exclude = (
 	}
 	for found, position in matched {
 		if not found {
-			let name = expressions.typeName(checker, at(removed, position))
+			let name = checker.typeName(at(removed, position))
 			reportMissing(checker, name, left, span)
 			return none
 		}
@@ -112,8 +113,8 @@ function cutAlternative = (
 	}
 	if checker.state.types.accepts(cut, item) { return Cut.Removed }
 	if checker.state.types.accepts(item, cut) {
-		let whole = expressions.typeName(checker, item)
-		let part = expressions.typeName(checker, cut)
+		let whole = checker.typeName(item)
+		let part = checker.typeName(cut)
 		checker.error(
 			codes.unsplittableType
 			"Cannot split `{whole}` to exclude `{part}`. List the alternatives to keep"
@@ -130,7 +131,7 @@ function reportMissing = (
 	left: ValueType
 	span: SourceSpan
 ) mutates checker.state => {
-	let whole = expressions.typeName(checker, left)
+	let whole = checker.typeName(left)
 	checker.error(codes.missingAlternative, "`{member}` removes no member of `{whole}`", span)
 }
 
@@ -144,7 +145,7 @@ function keepRanges = (
 	kept: Array<ValueType>
 ) mutates matched, kept => {
 	let whole = Interval.of(integer)
-	mutable remaining = IntegerSet.new(whole)
+	mutable remaining = IntegerSet.of(whole)
 	for cut, position in removed {
 		if cut is ValueType.Integer and (not mixed or cut.base.isWide() == integer.base.isWide()) {
 			let interval = Interval.of(cut)
@@ -152,7 +153,7 @@ function keepRanges = (
 			remaining.remove(interval)
 		}
 	}
-	for range in remaining.intervals() {
+	for range in remaining.parts {
 		kept.push(
 			ValueType.Integer({
 				base = integer.base

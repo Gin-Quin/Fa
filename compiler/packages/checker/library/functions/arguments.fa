@@ -6,7 +6,7 @@ use { ExpressionId, FunctionId, LocalId, Statement, ValueType } = root.checked.c
 use { Contract } = root.contracts.core
 use { Side } = root.facts
 use { LocalFunction } = root.functions.local
-use { Instances } = root.generics.core
+use { Instances } = root.generics.callables.locals
 use { Effects, Value } = root.values
 use { NodeId } = deps.parser.nodes
 

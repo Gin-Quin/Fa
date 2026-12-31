@@ -1,5 +1,5 @@
 -- The sides of the relations between the elements of collections.
-use { SideShape } = root.checked.core
+use { SideShape } = root.syntax
 use { Elements } = root.relations.elements
 use { Value } = root.values
 use { Name, NodeId } = deps.parser.nodes

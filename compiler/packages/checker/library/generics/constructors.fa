@@ -38,9 +38,9 @@ export namespace = {
 		if not checker.state.names.hasTemplates() { return Attempt.Absent }
 		let access = syntax.view(checker.tree, index)
 		if access is not View.Access { return Attempt.Absent }
-		let last = access.path.get(access.path.length - 1) ?? return Attempt.Refused
+		let last = access.items.get(access.items.length - 1) ?? return Attempt.Refused
 		let name = syntax.identifier(checker.tree, last)?.text ?? return Attempt.Absent
-		let prefix = access.path[..access.path.length - 1]
+		let prefix = access.items[..access.items.length - 1]
 		let { template, explicit } = unionPrefix(checker, body, prefix) ?? return Attempt.Absent
 		let definition = template.definition
 		if definition is not Definition.Type { return Attempt.Absent }

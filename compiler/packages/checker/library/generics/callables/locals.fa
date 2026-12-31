@@ -1,11 +1,526 @@
--- Generic functions declared inside a body.
-use { ObjectId } = root.checked.core
-use { Argument } = root.generics.core
+-- An instance of a local function is a hidden local of the body that declares the function.
+-- The bodies inside it capture this local like the function itself.
+use { Checker } = root.check
+use {
+	ExpressionId
+	ExpressionKind
+	FunctionType
+	LocalId
+	ObjectId
+	Statement
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use environments = root.functions.environment
+use lambdas = root.functions.lambdas
+use localFunctions = root.functions.local
+use { LocalDeclaration, LocalFunction } = root.functions.local
+use recursion = root.functions.recursion
+use callables = root.generics.callables.core
+use { Answer, Before, Captures, Selection, Slot, Source } = root.generics.callables.core
+use generics = root.generics.core
+use { Argument, Context, GivenArgument } = root.generics.core
+use identity = root.identity
+use iteration = root.iteration
+use { Body, LocalKind } = root.scopes
+use statements = root.statements
+use { Checked } = root.statements
+use syntax = root.syntax
+use { Value } = root.values
+use { append, at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { instance, instanceValue } = locals
 
 export namespace = {
 	-- The table of a local function, and the generic arguments of this instance.
 	type Instances = {
 		table: ObjectId
+		list: Array<Argument> = []
+
+		-- Name other code around the function: the default of this parameter, or this lambda.
+		function select = (self, code: NodeId, valueType: ValueType?) mutates self => {
+			self.list.push(Argument.Supplied { node = code })
+			if valueType is not none { self.list.push(Argument.Type { valueType }) }
+		}
+	}
+
+	-- A local function and the closure that holds it.
+	type LocalInstance = {
+		value: Value
+		declaration: LocalFunction
+	}
+
+	-- A later call can check the function again in the environment of its declaration.
+	function reserveLocal = (
+		checker: Checker
+		body: Body
+		statement: NodeId
+		name: Name
+	): Instances mutates checker.state => {
+		let parameters = syntax.functionGenerics(checker.tree, statement)
+		let formal = callables.functionTemplate(checker, name, parameters, statement)
+		let context = Context.capture(checker)
+		Instances {
+			table = callables.reserveCallback(
+				checker
+				formal
+				Source.Local
+				body
+				context
+				name.span()
+			)
+		}
+	}
+
+	-- The declared local only names the table: its instances hold the closures.
+	function genericLocal = (
+		checker: Checker
+		body: Body
+		statement: NodeId
+		name: Name
+	): Checked? mutates checker.state, body => {
+		let id = reserveLocal(checker, body, statement, name).table
+		mutable borrowed: Array<LocalId> = []
+		for used in recursion.names(checker, statement) {
+			let local = body.lookup(used.text)
+			if local is not none and not body.isModule(local) { borrowed.push(local) }
+		}
+		let valueType: ValueType = ValueType.Object { id }
+		let local = checker.declare(body, name, LocalKind.Let, valueType) ?? return none
+		body.borrowsCaptures(local)
+		for source in borrowed {
+			body.borrowCapture(local, source, false)
+		}
+		let value = checker.state.code.add(
+			ExpressionKind.Object { parts = [] }
+			valueType
+			name.span()
+		)
+		Checked { statement = Statement.Declare { local, value }, effects = {} }
+	}
+
+	-- A call reads the current captures of a local function. Any other use stores it, so
+	-- all its instances take their copies at its declaration.
+	function useSelection = (
+		checker: Checker
+		body: Body
+		selected: Selection
+		isBorrowed: Boolean
+	): Boolean mutates checker.state, body, selected => {
+		if selected.declaration is none {
+			body.markRead(selected.source)
+			if not isBorrowed { body.storeFunction(selected.source) }
+			return true
+		}
+		let local = instance(checker, body, selected.slot) ?? return false
+		if not isBorrowed and not storeInstance(checker, body, selected.slot) { return false }
+		selected.value = expressions.localValue(checker, body, local, selected.value.span())
+			?? return false
+		true
+	}
+
+	function storeInstance = (
+		checker: Checker
+		body: Body
+		slot: Slot
+	): Boolean mutates checker.state, body => {
+		body.storeFunction(instance(checker, body, slot) ?? return false)
+		use callback = checker.state.generics.callbacks.get(slot.table)
+		if callback is none { return false }
+		callback.escapes = true
+		true
+	}
+
+	-- The local that holds this instance in `body`.
+	function instance = (
+		checker: Checker
+		body: Body
+		slot: Slot
+	): LocalId? mutates checker.state, body => {
+		let known = body.instances.get(slot)
+		if known is not none { return known }
+		use callback = checker.state.generics.callbacks.get(slot.table)
+		if callback is none { return none }
+		if callback.source is not Source.Local { return none }
+		let depth = callback.around?.depth() ?? return none
+		use entry = at(callback.entries, slot.position)
+		let declaration = copy entry.declaration
+		let place = entry.value
+		let name = callback.formal.name
+		let local = if body.depth() > depth {
+			outerInstance(checker, body, slot)
+		} else if declaration is not none {
+			declareInstance(checker, body, slot, name, declaration)
+		} else if place is none {
+			none
+		} else {
+			iteration.placeRoot(checker.state.code, place)
+		}
+		if local is not none { body.instances[slot] = local }
+		local
+	}
+
+	-- The closure of an instance was checked in a copy of the body around it. The instances
+	-- that it calls have other locals in `body`.
+	function instanceValue = (
+		checker: Checker
+		body: Body
+		slot: Slot
+	): ExpressionId? mutates checker.state, body => {
+		use callback = checker.state.generics.callbacks.get(slot.table)
+		if callback is none { return none }
+		use entry = at(callback.entries, slot.position)
+		let value = entry.value ?? return none
+		let hidden = copy entry.instances
+		if hidden.length == 0 { return value }
+		mutable locals: Map<LocalId, LocalId> = []
+		for copied in hidden {
+			let local = instance(checker, body, copied.slot) ?? return none
+			body.markRead(local)
+			locals[copied.local] = local
+		}
+		renamed(checker, value, locals)
+	}
+
+	-- The instance of a local function, whose parameters are those of `interface` if any.
+	function localInstance = (
+		checker: Checker
+		body: Body
+		instances: Instances
+		interface: FunctionType?
+		span: SourceSpan
+	): LocalInstance? mutates checker.state, body => {
+		mutable list = copy instances.list
+		if interface is not none {
+			list.push(Argument.Type { valueType = identity.addSignature(checker, interface) })
+		}
+		let table = instances.table
+		let answer = checker.nested(
+			span
+			1
+			(checker): Answer? => callables.callbackSlot(checker, table, list, span)
+		)
+			?? return none
+		let local = instance(checker, body, { table, position = answer.position }) ?? return none
+		let value = expressions.localValue(checker, body, local, span) ?? return none
+		let declaration = copy body.local(local).localFunction ?? return none
+		LocalInstance { value, declaration }
+	}
+
+	-- The local that a default lends from the body around its function.
+	function lentLocal = (
+		checker: Checker
+		body: Body
+		instances: Instances
+		span: SourceSpan
+	): LocalId? mutates checker.state, body => {
+		let table = instances.table
+		let answer = callables.callbackSlot(checker, table, instances.list, span) ?? return none
+		instance(checker, body, { table, position = answer.position })
+	}
+
+	-- Check a default that reads what is around its function, once.
+	function defaultClosure = (
+		checker: Checker
+		instances: Instances
+		span: SourceSpan
+	): LocalFunction? mutates checker.state => {
+		let answer = callables.callbackSlot(checker, instances.table, instances.list, span)
+			?? return none
+		use callback = checker.state.generics.callbacks.get(instances.table)
+		if callback is none { return none }
+		copy at(callback.entries, answer.position).declaration
+	}
+
+	-- Keep in the table a local that a default names, for the bodies inside to capture it.
+	function lendAround = (
+		checker: Checker
+		instances: Instances
+		value: Value
+	): Boolean mutates checker.state => {
+		let table = instances.table
+		use callback = checker.state.generics.callbacks.get(table)
+		if callback is none { return false }
+		if callback.slots.includes(instances.list) { return true }
+		let place = iteration.placeRoot(checker.state.code, value.expression) ?? return false
+		let answer = callables.addSlot(
+			checker
+			table
+			none
+			value.valueType()
+			value.expression
+			none
+			{ reads = [place] }
+		)
+		use changed = checker.state.generics.callbacks.get(table)
+		if changed is none { return false }
+		changed.slots[copy instances.list] = { answer }
+		true
+	}
+
+	-- The instances of a local function take their captures where it takes its own.
+	function declareInstances = (
+		checker: Checker
+		body: Body
+		written: Array<Statement>
+	): Boolean mutates checker.state, body, written => {
+		if checker.state.generics.callbacks.size == 0 { return true }
+		mutable kept: Array<Statement> = []
+		mutable isChanged = false
+		for statement in written {
+			let declared = if statement is Statement.Declare {
+				declaredTable(checker, body, statement.local)
+			} else {
+				none
+			}
+			if declared is none {
+				kept.push(copy statement)
+				continue
+			}
+			isChanged = true
+			if not declareTable(checker, body, declared, kept) { return false }
+			if declared.function_ is not none { kept.push(copy statement) }
+		}
+		if isChanged {
+			written.clear()
+			append(written, kept)
+		}
+		true
+	}
+
+	function localSlot = (
+		checker: Checker
+		id: ObjectId
 		list: Array<Argument>
+		statement: NodeId
+		around: Body
+		context: Context
+		span: SourceSpan
+	): Answer? mutates checker.state => {
+		let parameters = syntax.functionGenerics(checker.tree, statement)
+		let selected = selectedCode(checker, list, parameters.length)
+		mutable declaration = LocalDeclaration {
+			instances = Instances {
+				table = id
+				list = firstArguments(list, selected.interfaceStart)
+			}
+			default = selected.code
+		}
+		mutable scope = copy around
+		mutable captures = Captures {}
+		let value = generics.inContext(checker, context, (checker): Value? => {
+			let generic = firstArguments(list, parameters.length).map(
+				(argument): GivenArgument? => GivenArgument { argument = copy argument, span }
+			)
+			generics.bindGenericArguments(checker, parameters, generic, span) ?? return none
+			let before = Before.of(scope)
+			let code = selected.code
+			let expected = selected.interface
+			let value = if code is not none and syntax.lambda(checker.tree, code) {
+				lentLambda(checker, scope, code, expected, declaration)
+			} else {
+				lambdas.withDeclaration(checker, scope, statement, expected, false, declaration)
+			}
+			if value is not none { captures.note(before, scope) }
+			value
+		})
+			?? return none
+		callables.addSlot(
+			checker
+			id
+			none
+			value.valueType()
+			value.expression
+			declaration.function_
+			captures
+		)
+	}
+}
+
+function firstArguments = (list: Array<Argument>, count: Integer): Array<Argument> =>
+	list.filter((_argument, position) => position < count)
+
+-- What the arguments after the generic ones select: other code than the function, and the
+-- signature that a use expects.
+type SelectedCode = {
+	code: NodeId?
+	interface: FunctionType?
+	interfaceStart: Integer
+}
+
+function selectedCode = (
+	checker: Checker
+	list: Array<Argument>
+	generic: Integer
+): SelectedCode => {
+	let first = list.get(generic)
+	let code = if first is Argument.Supplied { first.node } else { none }
+	let interfaceStart = if code is none { generic } else { generic + 1 }
+	let given = if list.length == interfaceStart + 1 { list.get(interfaceStart) } else { none }
+	mutable interface: FunctionType? = none
+	if given is Argument.Type {
+		let valueType = given.valueType
+		if valueType is ValueType.Function {
+			interface = copy checker.state.types.signature(valueType.id)
+		}
+	}
+	SelectedCode { code, interface, interfaceStart }
+}
+
+function lentLambda = (
+	checker: Checker
+	scope: Body
+	code: NodeId
+	expected: FunctionType?
+	declaration: LocalDeclaration
+): Value? mutates checker.state, scope, declaration => {
+	let value = localFunctions.lending(
+		checker
+		scope
+		code
+		(checker, scope) => lambdas.lambda(checker, scope, code, expected, false)
+	)
+		?? return none
+	declaration.function_ = LocalFunction.held(checker.state.code, scope, value.expression, none)
+	value
+}
+
+-- The instance is declared in a body around this one, which captures it.
+function outerInstance = (
+	checker: Checker
+	body: Body
+	slot: Slot
+): LocalId? mutates checker.state, body => {
+	mutable outer = body.around.pop() ?? return none
+	let source = instance(checker, outer, slot)
+	mutable local: LocalId? = none
+	if source is not none {
+		let first = body.locals.length
+		local = environments.environment(checker, body, outer, source)
+		if local is not none and not environments.shareEnvironment(checker, body, outer, first) {
+			local = none
+		}
+	}
+	body.around.push(outer)
+	local
+}
+
+function declareInstance = (
+	checker: Checker
+	body: Body
+	slot: Slot
+	name: Name
+	declaration: LocalFunction
+): LocalId? mutates checker.state, body => {
+	let value = instanceValue(checker, body, slot) ?? return none
+	-- Each turn of an `@for` declares the function again.
+	mutable position = body.locals.length - 1
+	while 0 <= position < body.locals.length {
+		if body.locals[position].nameSpan == name.span() {
+			body.locals[position].isRead = true
+			break
+		}
+		position -= 1
+	}
+	let valueType = checker.state.code.expression(value).valueType
+	let local = body.hidden(name.text, name.span(), valueType)
+	if not lambdas.bindFunction(checker.state.code, body, local, declaration, value) {
+		return none
+	}
+	let { kind, valueType as held, span } = checker.state.code.expression(value)
+	let closure = Value.new(checker.state.code, kind, held, span)
+	statements.initialize(checker, body, local, closure, none)
+	local
+}
+
+-- The table of a local function, and the local that also holds the function, if any.
+type DeclaredTable = {
+	table: ObjectId
+	function_: LocalId?
+}
+
+-- The table of the function that this local declares, with the local if it also holds
+-- the function. An alias names the same table.
+function declaredTable = (checker: Checker, body: Body, local: LocalId): DeclaredTable? => {
+	use state = body.local(local)
+	let valueType = state.valueType
+	let declared = if valueType is ValueType.Object {
+		DeclaredTable { table = valueType.id, function_ = none }
+	} else {
+		let instances = state.localFunction?.instances ?? return none
+		DeclaredTable { table = instances.table, function_ = local }
+	}
+	use callback = checker.state.generics.callbacks.get(declared.table)
+	if callback is none { return none }
+	let declares = callback.source is Source.Local and callback.formal.name.span() == state.nameSpan
+	if declares { declared } else { none }
+}
+
+function declareTable = (
+	checker: Checker
+	body: Body
+	declared: DeclaredTable
+	kept: Array<Statement>
+): Boolean mutates checker.state, body, kept => {
+	let table = declared.table
+	use callback = checker.state.generics.callbacks.get(table)
+	if callback is none { return true }
+	let entries = callback.entries.length
+	let function_ = declared.function_
+	let isStored = if function_ is none {
+		callback.escapes
+	} else {
+		not body.local(function_).directFunction
+	}
+	callback.captures.apply(body)
+	for position in 0..entries {
+		let slot = Slot { table, position }
+		let local = body.instances.get(slot) ?? continue
+		use callback = checker.state.generics.callbacks.get(table)
+		if callback is none { return false }
+		use entry = at(callback.entries, position)
+		if entry.declaration is none {
+			if isStored {
+				let value = entry.value ?? return false
+				let span = checker.state.code.expression(value).span
+				checker.error(
+					codes.captureWrite
+					"This function is also stored, with copies of what is around it, so a call can't lend this place. Give the argument in each call"
+					span
+				)
+			}
+			continue
+		}
+		if isStored { body.storeFunction(local) }
+		let value = instanceValue(checker, body, slot) ?? return false
+		kept.push(Statement.Declare { local, value })
+	}
+	true
+}
+
+-- The same closure with the locals of another body, also inside the adapters of a function.
+function renamed = (
+	checker: Checker
+	value: ExpressionId
+	locals: Map<LocalId, LocalId>
+): ExpressionId mutates checker.state => {
+	use expression = checker.state.code.expression(value)
+	let { kind, valueType, span } = expression
+	when kind is {
+		ExpressionKind.Local as { local } => {
+			let other = locals.get(local) ?? return value
+			checker.state.code.local(other, valueType, span)
+		}
+		ExpressionKind.Closure as { functionId, captures } => {
+			let own = captures.map((capture) => renamed(checker, capture, locals))
+			checker.state.code.add(
+				ExpressionKind.Closure { functionId, captures = own }
+				valueType
+				span
+			)
+		}
+		else => value
 	}
 }

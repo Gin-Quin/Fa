@@ -23,6 +23,7 @@ use { small } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { SyntaxTree } = deps.parser.syntaxTree
+use { Contract, Failure } = core
 
 export namespace = {
 	type Contract = {
@@ -150,7 +151,7 @@ export namespace = {
 			let tested = logic.condition(checker, body, clause.condition, kind)
 			body.offsets = OffsetRule.checked
 			body.facts = copy tested.whenTrue
-			let condition = tested.value?.condition() ?? return none
+			let condition = tested.condition?.condition() ?? return none
 			read.push({ condition, span = clause.span })
 		}
 		read
@@ -171,7 +172,7 @@ export namespace = {
 			failures = guaranteeFailures(
 				checker
 				body
-				lambda.parameters
+				lambda.parameterCount
 				lambda.contract
 				returned
 			)

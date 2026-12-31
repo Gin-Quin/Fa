@@ -67,7 +67,7 @@ export namespace = {
 	): Template? mutates checker.state => {
 		let view = syntax.view(checker.tree, target)
 		if view is not View.Access { return none }
-		memberOnPath(checker, body, view.path)
+		memberOnPath(checker, body, view.items)
 	}
 
 	-- A nested union constructor can omit its generic arguments. Its

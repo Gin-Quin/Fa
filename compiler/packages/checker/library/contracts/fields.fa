@@ -10,6 +10,8 @@ use {
 	ValueType
 	fieldNamed
 } = root.checked.core
+use compileTime = root.compileTime.core
+use { Known } = root.compileTime.core
 use { Contract } = root.contracts.core
 use { Condition, Origin, Side } = root.facts
 use fieldFacts = root.fieldFacts
@@ -18,10 +20,10 @@ use iteration = root.iteration
 use { Body, LocalKind } = root.scopes
 use syntax = root.syntax
 use { View } = root.syntax
-use compileTime = root.compileTime.core
 use { Value } = root.values
 use { append, at, small } = deps.foundation
 use { NodeId } = deps.parser.nodes
+use { FieldInput, parameterSide } = fields
 
 export namespace = {
 	type FieldInput = {
@@ -37,12 +39,12 @@ export namespace = {
 		}
 
 		function atReturn = (self, body: Body): Side => {
-			let root = small(self.parameter)
+			let owner = small(self.parameter)
 			if self.path.length == 0 {
-				return parameterSide(body, root) ?? Side.within(self.range())
+				return parameterSide(body, owner) ?? Side.within(self.range())
 			}
 			for field in body.observations {
-				if field.root == root
+				if field.root == owner
 					and field.fields == self.path
 					and field.declared == self.valueType {
 					return if self.exit {
@@ -56,12 +58,12 @@ export namespace = {
 		}
 
 		function input = (self, body: Body, start: Integer): Side? mutates body => {
-			let root = small(start + self.parameter)
-			let span = body.local(root)?.nameSpan ?? return none
+			let owner = small(start + self.parameter)
+			let span = body.local(owner).nameSpan
 			let slot = if self.path.length == 0 {
-				root
+				owner
 			} else {
-				fieldFacts.observe(body, root, self.path, self.valueType, span) ?? return none
+				fieldFacts.observe(body, owner, self.path, self.valueType, span) ?? return none
 			}
 			body.facts.read(slot)
 		}
@@ -71,7 +73,7 @@ export namespace = {
 	}
 
 	function parameterSide = (body: Body, local: LocalId): Side? => {
-		let valueType = body.local(local)?.valueType ?? return none
+		let valueType = body.local(local).valueType ?? return none
 		let range = Interval.tracked(valueType) ?? return none
 		body.facts.read(local) ?? Side.within(range)
 	}
@@ -88,7 +90,7 @@ export namespace = {
 			let view = syntax.view(checker.tree, node)
 			if view is View.Access or view is View.Name {
 				let known = compileTime.constantPath(checker, body, node)
-				if known is not none and known.constant?.isScalar() ?? false {
+				if known is Known.Value and known.constant.isScalar() {
 					found.push(node)
 				}
 			} else {
@@ -103,18 +105,18 @@ export namespace = {
 		let name = syntax.identifier(checker.tree, first) ?? return false
 		let id = body.lookup(name.text) ?? return false
 		use local = body.local(id)
-		if local is none { return false }
 		let isPlace = when local.kind is {
 			LocalKind.Parameter | LocalKind.Mutable | LocalKind.State => true
 			else => false
 		}
 		if not isPlace or local.name == "result" { return false }
-		mutable valueType = local.valueType ?? return false
+		mutable valueType: ValueType = local.valueType ?? return false
 		if valueType is not ValueType.Object { return false }
-		for node, position in path[1..] {
+		for node, position in path {
+			if position == 0 { continue }
 			let text = syntax.identifier(checker.tree, node)?.text ?? return false
 			if valueType is not ValueType.Object {
-				return position + 2 == path.length and valueType.hasCount(text)
+				return position + 1 == path.length and valueType.hasCount(text)
 			}
 			use fields = checker.state.types.fields(valueType.id)
 			let place = fieldNamed(fields, text) ?? return false
@@ -184,10 +186,8 @@ export namespace = {
 				self.publish(condition.condition)
 			} else if condition is Condition.And or condition is Condition.Or {
 				self.publish(condition.left) and self.publish(condition.right)
-			} else if condition is Condition.Covers {
-				self.publish(condition.test) and self.publish(condition.positions)
 			} else {
-				true
+				self.publish(condition.test) and self.publish(condition.positions)
 			}
 		}
 
@@ -244,7 +244,7 @@ function readField = (
 	if observed.fields.length == 0 {
 		return parameterSide(body, observed.root)
 	}
-	mutable valueType = body.local(observed.root)?.valueType ?? return none
+	mutable valueType: ValueType = body.local(observed.root).valueType ?? return none
 	mutable positions: Array<Integer> = []
 	for name in observed.fields {
 		if valueType is not ValueType.Object { return none }
@@ -278,7 +278,7 @@ function literalField = (
 		let position = fieldNamed(checker.state.types.fields(id), name) ?? return none
 		current = literalPart(code, current, position) ?? return none
 	}
-	let range = fieldFacts.literalRange(code, current) ?? return none
+	let range = fieldFacts.literalRange(checker, current) ?? return none
 	Side.within(range)
 }
 

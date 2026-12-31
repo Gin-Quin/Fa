@@ -51,10 +51,11 @@ export namespace = {
 			let members = checker.state.generics.members.get(owner) ?? []
 			for member in members {
 				if not member.isFunction() { continue }
-				modules.inScope(checker, member.scope, (checker) => {
+				modules.inScope(checker, member.scope, (checker): Boolean => {
 					checker.state.typeScope = member.owner
 					generics.activateType(checker, owner)
 					validateTemplate(checker, member)
+					true
 				})
 			}
 		}
@@ -73,13 +74,14 @@ export namespace = {
 		while let template = checker.state.generics.pending.get(next) {
 			next += 1
 			if checker.state.modules.derivedScope() == template.scope { continue }
-			modules.inScope(checker, template.scope, (checker) => {
+			modules.inScope(checker, template.scope, (checker): Boolean => {
 				let owner = template.owner
 				if owner is not none {
 					checker.state.typeScope = owner
 					generics.activateType(checker, owner)
 				}
 				validateTemplate(checker, template)
+				true
 			})
 		}
 		checker.state.types = types

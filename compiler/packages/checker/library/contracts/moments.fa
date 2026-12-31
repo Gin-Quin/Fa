@@ -173,7 +173,7 @@ function exitSlot = (body: Body, field: FieldInput, span: SourceSpan): LocalId? 
 	for exit in body.access.observations.exits {
 		if exit.field == field { return exit.local }
 	}
-	let local = body.temporary(span, field.valueType) ?? return none
+	let local = body.temporary(span, field.valueType)
 	let range = field.range()
 	let side = body.facts.newValue(range)
 	body.facts.declare(local, range, side, field.valueType is ValueType.Union)
@@ -185,21 +185,22 @@ function observation = (checker: Checker, body: Body, index: NodeId): FieldInput
 	mutable path: Array<NodeId> = [index]
 	let view = syntax.view(checker.tree, index)
 	if view is View.Access {
-		path = copy view.path
+		path = copy view.items
 	} else if not (view is View.Name) {
 		return none
 	}
 	let first = path.get(0) ?? return none
-	let root = if view is View.Name { view.name } else {
+	let name = if view is View.Name { view.name } else {
 		syntax.identifier(checker.tree, first) ?? return none
 	}
-	let local = body.lookup(root.text) ?? return none
+	let local = body.lookup(name.text) ?? return none
 	let parameter: Integer = local
 	if parameter >= body.access.parameters { return none }
-	mutable valueType = body.local(local)?.valueType ?? return none
+	mutable valueType: ValueType = body.local(local).valueType ?? return none
 	mutable names: Array<String> = []
 	mutable count = false
-	for node in path[1..] {
+	for node, position in path {
+		if position == 0 { continue }
 		if count { return none }
 		let name = syntax.identifier(checker.tree, node)?.text ?? return none
 		if valueType.hasCount(name) {

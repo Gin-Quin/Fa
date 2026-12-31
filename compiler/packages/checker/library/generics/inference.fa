@@ -7,6 +7,7 @@ use { Checker } = root.check
 use { ArrayStorage, FunctionType, ValueType, fieldNamed } = root.checked.core
 use codes = root.codes
 use expressions = root.expressions
+use functions = root.functions.core
 use methods = root.functions.methods
 use adapters = root.generics.adapters
 use constants = root.generics.constants
@@ -21,9 +22,10 @@ use { Body, LoopPass, Rehearsal } = root.scopes
 use syntax = root.syntax
 use { Member, Parameter, Signature, View } = root.syntax
 use { Value, Wants } = root.values
-use { at } = deps.foundation
+use { append, at } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
+use { inferArguments, parameterPattern, probe, probeType, Usage } = inference
 
 export namespace = {
 	-- What the code around a generic name does with it. The functions that read the arguments of a
@@ -78,7 +80,10 @@ export namespace = {
 			Definition.Function as { statement } =>
 				inferFunction(checker, template, body, statement, usage, inference, span)
 		}
-		if isInferred { slots = copy inference.slots }
+		if isInferred {
+			slots.clear()
+			append(slots, inference.slots)
+		}
 		isInferred
 	}
 
@@ -87,7 +92,7 @@ export namespace = {
 		let parameter = syntax.parameter(checker.tree, node)
 		when parameter is {
 			Parameter.Typed | Parameter.Destructured as { typeExpression } => typeExpression
-			Parameter.Anonymous as { typeExpression } => typeExpression
+			Parameter.Anonymous as { node } => node
 			-- A function type can write the types of its parameters without names.
 			Parameter.Untyped | Parameter.MissingType => syntax.spread(checker.tree, node) ?? node
 			Parameter.Invalid => none
@@ -102,7 +107,7 @@ export namespace = {
 		node: NodeId
 	): ValueType? mutates checker.state => {
 		let view = syntax.view(checker.tree, node)
-		if view is View.Integer { return ValueType.Integer(checker.integer()) }
+		if view is View.Integer { return ValueType.Integer(expressions.integer(checker)) }
 		if view is View.Boolean { return ValueType.Boolean }
 		if view is View.Float { return ValueType.Float }
 		if view is View.String { return ValueType.String }
@@ -264,7 +269,7 @@ function inferFunction = (
 	inference: Inference
 	span: SourceSpan
 ): Boolean mutates checker.state, inference => {
-	mutable signature = syntax.arrowSignature(checker.tree, statement) ?? return false
+	mutable signature = functions.arrowSignature(checker, statement) ?? return false
 	use adapter = checker.state.generics.adapters.get(template.name)
 	if adapter is not none {
 		if adapter.composed {
@@ -434,7 +439,7 @@ function matchFields = (
 		if member is not Member.Field { continue }
 		let expression = member.value
 		if expression is none { continue }
-		let field = declaredField(checker, view.members, member.name.text)
+		let field = declaredField(checker, view.items, member.name.text)
 		if field is none { continue }
 		let valueType = probeType(checker, body, expression)
 		if valueType is none { continue }
@@ -577,8 +582,8 @@ function recordType = (
 	if previous is Argument.Type
 		and previous.valueType != valueType
 		and previous.valueType != ValueType.Never {
-		let first = expressions.typeName(checker, previous.valueType)
-		let second = expressions.typeName(checker, valueType)
+		let first = checker.typeName(previous.valueType)
+		let second = checker.typeName(valueType)
 		checker.error(
 			codes.genericConflict
 			"`{name.text}` cannot be both {first} and {second}. Supply a common type"
@@ -671,7 +676,7 @@ function matchPattern = (
 		return matchOptional(checker, inference, view.operand, valueType, span)
 	}
 	if view is View.Object and (valueType is ValueType.Object or valueType is ValueType.Cell) {
-		return matchObject(checker, inference, view.members, valueType.id, span)
+		return matchObject(checker, inference, view.items, valueType.id, span)
 	}
 	if syntax.isArrow(checker.tree, pattern) {
 		if valueType is not ValueType.Function { return true }
@@ -683,8 +688,8 @@ function matchPattern = (
 		let written = syntax.taskType(checker.tree, pattern)
 		if written is not none {
 			let { result, errors } = checker.state.types.task(valueType.id)
-			if written.results.length == 1
-				and not matchType(checker, inference, at(written.results, 0), result, span) {
+			if written.items.length == 1
+				and not matchType(checker, inference, at(written.items, 0), result, span) {
 				return false
 			}
 			let pattern = written.errors ?? return true
@@ -783,9 +788,9 @@ function matchInstance = (
 		}
 		let view = syntax.view(checker.tree, applied?.target ?? pattern)
 		if view is not View.Access { break }
-		let first = view.path.get(0)
+		let first = view.items.get(0)
 		if first is none or syntax.application(checker.tree, first) is none { break }
-		for _name in view.path[1..] {
+		for _step in 1..view.items.length {
 			owner = at(checker.state.declaredTypes, owner).parent ?? owner
 		}
 		pattern = first

@@ -6,6 +6,7 @@ use { IntegerBase, ValueType } = root.checked.core
 use codes = root.codes
 use { Constant } = root.compileTime.constant
 use compileTime = root.compileTime.core
+use { Known } = root.compileTime.core
 use values = root.constants
 use generics = root.generics.core
 use { Argument, Context } = root.generics.core
@@ -13,6 +14,7 @@ use identity = root.identity
 use syntax = root.syntax
 use { View } = root.syntax
 use { Value, Wants } = root.values
+use { Data } = deps.operations.data
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 
@@ -43,15 +45,15 @@ export namespace = {
 	-- for each of them.
 	function contextIdentity = (checker: Checker): UInt64 => {
 		let list = checker.state.generics.active.items.map((binding) => copy binding.argument)
-		identity.combined([checker.state.modules.turn(), generics.argumentsIdentity(checker, list)])
+		identity.pair(checker.state.modules.turn(), generics.argumentsIdentity(checker, list))
 	}
 
 	function boundKeys = (checker: Checker, index: NodeId): NodeId? mutates checker.state => {
 		let view = syntax.view(checker.tree, index)
 		if view is not View.Name { return none }
 		let known = compileTime.constantNamed(checker, view.name.text)
-		if known is not Attempt.Found { return none }
-		let key = keySet(known.value) ?? return none
+		if known is not Known.Value { return none }
+		let key = keySet(known.constant) ?? return none
 		checker.state.generics.keys.get(key)
 	}
 

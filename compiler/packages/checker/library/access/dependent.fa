@@ -27,7 +27,6 @@ use fieldFacts = root.fieldFacts
 use environment = root.functions.environment
 use iteration = root.iteration
 use { Place } = root.iteration
-use objectUnions = root.objectUnions
 use references = root.references.core
 use { Body } = root.scopes
 use startup = root.startup.core
@@ -64,7 +63,7 @@ export namespace = {
 		if isParameter
 			and not addsNone
 			and views.hasFields(checker.state.types, item)
-			and not objectUnions.changesRecords(checker.state.types, first, item)
+			and not recordStores.changesRecords(checker.state.types, first, item)
 			and stored.every((valueType) => valueType == first) {
 			return Selection { owner, item = first, optional = selection.optional }
 		}
@@ -315,6 +314,7 @@ export namespace = {
 }
 
 use { WrittenDependent } = root.access.dependent
+use recordStores = root.recordStores
 
 -- A place that a collection stores.
 type StoredPlace = {

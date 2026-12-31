@@ -28,6 +28,7 @@ use arguments_ = root.functions.arguments
 use generics = root.generics.core
 use local = root.functions.local
 use recursion = root.functions.recursion
+use callableLocals = root.generics.callables.locals
 use { Instances } = root.generics.callables.locals
 use iteration = root.iteration
 use recordStores = root.recordStores
@@ -351,7 +352,7 @@ export namespace = {
 		let placeType = trial.local(place.root).valueType ?? return none
 		let kind = ExpressionKind.Local { local = place.root }
 		let origin = Value.new(checker.state.code, kind, placeType, value.span())
-		if not generics.lendAround(checker, instances, origin) {
+		if not callableLocals.lendAround(checker, instances, origin) {
 			return none
 		}
 		NamedPlace { root = PlaceRoot.Around { instances = copy instances }, fields }
@@ -369,7 +370,7 @@ export namespace = {
 			PlaceRoot.Parameter as { position } => at(locals, position) ?? return none
 			PlaceRoot.Module as { module } => startup.moduleAt(checker, body, module) ?? return none
 			PlaceRoot.Around as { instances } =>
-				generics.lentLocal(checker, body, instances, span) ?? return none
+				callableLocals.lentLocal(checker, body, instances, span) ?? return none
 		}
 		mutable place = expressions.localValue(checker, body, local, span) ?? return none
 		for { object, field } in named.fields {

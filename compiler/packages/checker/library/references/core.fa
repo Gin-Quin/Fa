@@ -853,7 +853,7 @@ export namespace = {
 		if declared != read {
 			let place = iteration.optionalPlace(checker.state.code, value.expression) ?? return none
 			let shown = views.viewInput(body, checker.state.types, place.root, place.path) ?? input
-			let changes = root.objectUnions.changesRecords(checker.state.types, shown, declared)
+			let changes = root.recordStores.changesRecords(checker.state.types, shown, declared)
 			if changes {
 				let span = if annotation is none { value.span() } else { checker.span(annotation) }
 				if not views.checkViewChoices(checker, shown, declared, span) {

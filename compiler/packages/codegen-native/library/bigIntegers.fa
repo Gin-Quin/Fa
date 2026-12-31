@@ -1,15 +1,22 @@
 use { Constant, Operand, Program } = deps.ir.program.core
+use { IntegerRange } = deps.ir.ranges
 use { bigIntType, noneType, stringType, TypeId } = deps.ir.types
 use { Body } = folder.functions
 use { computeWide, lend, Operator, operatorWord, resize } = folder.integers
 use { Machine, Word } = folder.llvm
 use { Module } = folder.module
-use { numberOf, wide } = folder.numbers
+use { Number, numberOf, smallLimit, wide } = folder.numbers
 use { operandType, read } = folder.places
 use { choose, storeAs, storeEmpty } = folder.typeFunctions
 use { readInteger, Typed } = folder.values
 
--- Integers of any size. The runtime holds the digits and computes.
+-- What holds a small integer.
+let small = Number { bits = 64, isSigned = true }
+
+function isSmall = (range: IntegerRange): Boolean =>
+	range.minimum >= -smallLimit and range.maximum < smallLimit
+
+-- Integers of any size. The runtime holds the digits and computes. A small integer has none.
 export namespace = {
 	function isBig = (
 		program: Program
@@ -62,7 +69,15 @@ export namespace = {
 		body: Body
 		operand: Operand
 	): Typed mutates module, body => {
-		let value = lend(module, readInteger(program, module, body, operand))
+		let integer = readInteger(program, module, body, operand)
+		if isSmall(integer.range) {
+			let value = resize(module, integer.value, numberOf(integer.range), small)
+			let double = module.code.result(Machine.i64, "shl {value.text()}, 1")
+			let odd = module.code.result(Machine.i64, "or {double.text()}, 1")
+			let address = module.code.result(Machine.pointer, "inttoptr {odd.text()} to ptr")
+			return Typed { value = address, valueType = bigIntType }
+		}
+		let value = lend(module, integer)
 		Typed {
 			value = module.compute(folder.runtime.bigFromInteger, [value])
 			valueType = bigIntType
@@ -80,9 +95,15 @@ export namespace = {
 		let range = module.types.integerRange(to)
 		assert range is not none
 		let value = readBig(program, module, body, operand)
-		let result = computeWide(module, folder.runtime.bigToInteger, [value])
+		let number = if isSmall(range) { small } else { wide }
+		let result = if isSmall(range) {
+			let odd = module.code.result(Machine.i64, "ptrtoint {value.text()} to i64")
+			module.code.result(Machine.i64, "ashr {odd.text()}, 1")
+		} else {
+			computeWide(module, folder.runtime.bigToInteger, [value])
+		}
 		Typed {
-			value = resize(module, result, wide, numberOf(range))
+			value = resize(module, result, number, numberOf(range))
 			valueType = module.integerType(range)
 		}
 	}

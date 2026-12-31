@@ -249,13 +249,9 @@ function walk = (
 }
 
 -- The names of a path, for an access or a name alone.
-function pathOperands = (checker: Checker, node: NodeId): Array<NodeId>? => when syntax.view(
-	checker.tree
-	node
-) is {
-	View.Access as { items } => items
-	View.Name => [syntax.ungrouped(checker.tree, node)]
-	else => none
+function pathOperands = (checker: Checker, node: NodeId): Array<NodeId>? => {
+	let id = syntax.ungrouped(checker.tree, node)
+	if syntax.identifier(checker.tree, id) is none { syntax.path(checker.tree, id) } else { [id] }
 }
 
 function missingMember = (checker: Checker, name: Name) mutates checker.state => {

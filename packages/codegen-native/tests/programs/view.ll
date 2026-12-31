@@ -8,10 +8,28 @@
 @.7 = private unnamed_addr constant { i64, i64, i64, [1 x i8] } { i64 -1, i64 1, i64 1, [1 x i8] c"d" }
 
 declare ptr @fa_allocate_items(i64, i64) nounwind
+define linkonce_odr hidden ptr @"short fa_allocate_items"(i64 %0, i64 %1) alwaysinline nounwind {
+	%skips = icmp eq i64 %0, 0
+	br i1 %skips, label %end, label %call
+end:
+	ret ptr null
+call:
+	%result = call ptr @fa_allocate_items(i64 %0, i64 %1)
+	ret ptr %result
+}
 declare void @fa_print_integer(i64) nounwind
 declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_quoted_text(ptr) nounwind
 declare void @fa_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_release(ptr %0)
+	ret void
+}
 declare ptr @fa_text_copy(ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
@@ -65,7 +83,7 @@ define linkonce_odr hidden void @"copy Array<String> to Array<String>"(ptr %.fir
 	%".8" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
-	%.3 = call ptr @fa_allocate_items(i64 %.2, i64 8)
+	%.3 = call ptr @"short fa_allocate_items"(i64 %.2, i64 8)
 	store ptr %.3, ptr %.second
 	%.4 = getelementptr inbounds i8, ptr %.second, i64 8
 	store i64 %.2, ptr %.4
@@ -114,7 +132,7 @@ define linkonce_odr hidden void @"release Array<String>"(ptr %.first) #0 {
 	br label %.4
 .6:
 	%.13 = load ptr, ptr %.first
-	call void @fa_release(ptr %.13)
+	call void @"short fa_release"(ptr %.13)
 	ret void
 }
 
@@ -125,7 +143,7 @@ define hidden void @"fa.main"() #0 {
 	%".20" = alloca { ptr, i64, i64 }, align 8
 	%"part" = alloca { ptr, i64, i64 }, align 8
 	%".29" = alloca { ptr, i64, i64 }, align 8
-	%.1 = call ptr @fa_allocate_items(i64 3, i64 8)
+	%.1 = call ptr @"short fa_allocate_items"(i64 3, i64 8)
 	store ptr %.1, ptr %"items"
 	%.2 = getelementptr inbounds i8, ptr %"items", i64 8
 	store i64 3, ptr %.2

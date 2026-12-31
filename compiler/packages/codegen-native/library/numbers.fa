@@ -65,6 +65,10 @@ export namespace = {
 	-- What the runtime receives by address. It holds every operand.
 	let wide = Number { bits = 256, isSigned = true }
 
+	-- A small big integer has no digits: its slot holds twice its value plus one. This limit and the
+	-- integers farther from zero have a block.
+	let smallLimit = powerOfTwo(62)
+
 	-- The narrowest register for a range.
 	function numberOf = (range: IntegerRange): Number => {
 		let isSigned = range.minimum < 0n

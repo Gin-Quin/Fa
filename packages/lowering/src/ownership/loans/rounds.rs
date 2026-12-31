@@ -105,7 +105,7 @@ impl<'ir> Walk<'_, 'ir> {
 					..shared(spot)
 				});
 			}
-			let whole = |&module: &ModuleId| shared(Spot::whole(Root::Module(module)));
+			let whole = |module: ModuleId| shared(Spot::whole(Root::Module(module)));
 			read.extend(effects.reads.iter().map(whole));
 			unknown.extend(effects.changes.iter().map(whole));
 			let captures_conflict = effects.changes_captured || {
@@ -195,7 +195,8 @@ impl<'ir> Walk<'_, 'ir> {
 			if let Some((function, captures)) = self.lasting_closure(&local.into()) {
 				add(function, 0, &mut captures.iter().chain(statement.inputs()));
 			} else {
-				for (captured, function) in self.functions_of(self.code.function.signature(local)) {
+				let signature = self.code.function.signature(local);
+				for &(captured, function) in &*self.functions_of(signature) {
 					add(function, captured, &mut statement.inputs().iter());
 				}
 			}
@@ -232,7 +233,7 @@ impl<'ir> Walk<'_, 'ir> {
 			self.run_value(place, &[], &mut effects);
 			let mut uses = Vec::new();
 			self.captured(Some(place), None, &mut uses);
-			let module = |&module: &ModuleId| Spot::whole(self.code.root(Root::Module(module)));
+			let module = |module: ModuleId| Spot::whole(self.code.root(Root::Module(module)));
 			let changes = effects.changes.iter().map(module);
 			let mut changes = (uses.iter())
 				.filter(|(_, act, _)| *act != Act::Read)

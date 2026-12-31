@@ -43,7 +43,6 @@ pub unsafe extern "C" fn fa_release(block: *mut u8) {
 	if block.is_null() {
 		return;
 	}
-	crate::strings::forget_cursor(block);
 	#[cfg(feature = "checked")]
 	checked::released(block);
 	// SAFETY: the caller owns the block.
@@ -59,7 +58,6 @@ pub unsafe extern "C" fn fa_resize(block: *mut u8, size: usize) -> *mut u8 {
 	if block.is_null() {
 		return fa_allocate(size);
 	}
-	crate::strings::forget_cursor(block);
 	// The program has to forget the old address, even when the block could stay there.
 	#[cfg(feature = "checked")]
 	// SAFETY: the caller owns the block and forgets it.
@@ -120,10 +118,6 @@ pub(crate) unsafe fn share<Block>(block: *mut Block) -> *mut Block {
 /// # Safety
 /// As for [`share`]. The owner does not use the block afterwards.
 pub(crate) unsafe fn give_back<Block>(block: *mut Block) {
-	// Another thread can release the block of a text as soon as this one forgets it.
-	if are_running() {
-		crate::strings::forget_cursor(block.cast());
-	}
 	// SAFETY: the caller lends the block, and the last owner gives it.
 	unsafe {
 		if forget_owner(block) {

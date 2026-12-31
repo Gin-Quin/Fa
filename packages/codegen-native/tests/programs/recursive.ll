@@ -8,6 +8,15 @@
 
 declare ptr @fa_allocate(i64) nounwind
 declare ptr @fa_allocate_items(i64, i64) nounwind
+define linkonce_odr hidden ptr @"short fa_allocate_items"(i64 %0, i64 %1) alwaysinline nounwind {
+	%skips = icmp eq i64 %0, 0
+	br i1 %skips, label %end, label %call
+end:
+	ret ptr null
+call:
+	%result = call ptr @fa_allocate_items(i64 %0, i64 %1)
+	ret ptr %result
+}
 declare i64 @fa_hash_key(ptr, ptr) nounwind
 declare i64 @fa_hash_pair(i64, i64) nounwind
 declare void @fa_print_integer(i64) nounwind
@@ -18,11 +27,40 @@ declare zeroext i1 @fa_recursive_equal(ptr, ptr, ptr) nounwind
 declare i64 @fa_recursive_hash(ptr, ptr) nounwind
 declare void @fa_recursive_print(ptr, ptr) nounwind
 declare void @fa_recursive_release(ptr, ptr) nounwind
+define linkonce_odr hidden void @"short fa_recursive_release"(ptr %0, ptr %1) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_recursive_release(ptr %0, ptr %1)
+	ret void
+}
 declare void @fa_recursive_transfer(ptr, ptr, ptr) nounwind
 declare void @fa_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_release(ptr %0)
+	ret void
+}
 declare i64 @fa_table_find(ptr, ptr, i64, ptr) nounwind
 declare ptr @fa_table_push(ptr, i64, i64) nounwind
 declare void @fa_table_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_table_release"(ptr %0) alwaysinline nounwind {
+	%place = getelementptr i8, ptr %0, i64 24
+	%index = load ptr, ptr %place
+	%skips = icmp eq ptr %index, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_table_release(ptr %0)
+	ret void
+}
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
@@ -474,7 +512,7 @@ define linkonce_odr hidden void @"release { item: Int64, next: Rec<1>? }"(ptr %.
 
 define linkonce_odr hidden void @"release Rec<1>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
-	call void @fa_recursive_release(ptr %.1, ptr @"release { item: Int64, next: Rec<1>? }")
+	call void @"short fa_recursive_release"(ptr %.1, ptr @"release { item: Int64, next: Rec<1>? }")
 	ret void
 }
 
@@ -610,7 +648,7 @@ define linkonce_odr hidden void @"release Set<Rec<1>?>"(ptr %.first) #0 {
 	store i64 %.12, ptr %".3"
 	br label %.4
 .6:
-	call void @fa_table_release(ptr %.first)
+	call void @"short fa_table_release"(ptr %.first)
 	ret void
 }
 
@@ -622,7 +660,7 @@ define linkonce_odr hidden void @"release { item: Int53, next: Rec<0>? }"(ptr %.
 
 define linkonce_odr hidden void @"release Rec<0>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
-	call void @fa_recursive_release(ptr %.1, ptr @"release { item: Int53, next: Rec<0>? }")
+	call void @"short fa_recursive_release"(ptr %.1, ptr @"release { item: Int53, next: Rec<0>? }")
 	ret void
 }
 
@@ -724,7 +762,7 @@ define hidden void @"fa.main"() #0 {
 	store i1 %.32, ptr %".31"
 	call void @llvm.memcpy.p0.p0.i64(ptr %"same", ptr %".31", i64 1, i1 false)
 	call void @"copy Rec<1>? to Rec<1>?"(ptr %"wide", ptr %"key")
-	%.34 = call ptr @fa_allocate_items(i64 2, i64 8)
+	%.34 = call ptr @"short fa_allocate_items"(i64 2, i64 8)
 	store ptr %.34, ptr %".33"
 	%.35 = getelementptr inbounds i8, ptr %".33", i64 8
 	store i64 2, ptr %.35
@@ -752,7 +790,7 @@ define hidden void @"fa.main"() #0 {
 	br label %.42
 .44:
 	%.51 = load ptr, ptr %".33"
-	call void @fa_release(ptr %.51)
+	call void @"short fa_release"(ptr %.51)
 	%.53 = getelementptr inbounds i8, ptr %"lists", i64 8
 	%.54 = load i64, ptr %.53
 	store i64 %.54, ptr %".52"

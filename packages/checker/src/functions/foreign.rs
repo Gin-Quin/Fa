@@ -292,7 +292,7 @@ impl<'tree> Checker<'tree> {
 		let file = match self.target {
 			Target::Native => PlatformFile::default(),
 			_ => {
-				let beside = self.modules.beside(".platform.js")?;
+				let beside = self.modules.platform()?;
 				let file = self.platform_file(beside)?;
 				self.exported_by(&file, beside, name)?;
 				file

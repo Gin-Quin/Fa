@@ -3,14 +3,14 @@
 //! the one declaration whose name is supplied by the file.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use fa_codebase_parser::{
 	Codebase, Entry, FileKind, FolderId, PLATFORM_RENDERER, Root, ScanDiagnostic, SourceFile,
 };
-use fa_parser::{Name, SourceMap, SourceSpan, TypedSyntaxTree};
+use fa_parser::{Name, ParsedFiles, SourceMap, SourceSpan, TypedSyntaxTree};
 
 use crate::check::Checker;
 use crate::checked::{Target, Type};
@@ -38,6 +38,66 @@ const WITHOUT_PAGE: &[&str] = &[
 ];
 /// The part that needs several threads with the same memory.
 const ONLY_NATIVE: &str = "parallel/";
+
+/// Whether the target lacks this file of the standard library.
+fn is_missing(codebase: &Codebase, target: Target, file: usize) -> bool {
+	let path = codebase.files[file].path.as_str();
+	let is_missing = match target {
+		Target::Native => false,
+		Target::Bun => path.starts_with(ONLY_NATIVE),
+		Target::Web => path.starts_with(ONLY_NATIVE) || WITHOUT_PAGE.contains(&path),
+	};
+	is_missing && codebase.is_standard(file)
+}
+
+/// The files that the paths of these ones name. The check asks for each file that it misses and starts
+/// again: the driver loads these ones first.
+pub fn named_files(
+	files: &ParsedFiles,
+	codebase: &Codebase,
+	loaded: &[usize],
+	target: Target,
+) -> BTreeSet<usize> {
+	let tree = &files.tree;
+	let mut named = BTreeSet::new();
+	for (&file, &root) in loaded.iter().zip(&files.roots) {
+		if target != Target::Native {
+			named.extend(codebase.platform(file));
+		}
+		// The folders that the names of the file designate.
+		let mut folders = HashMap::default();
+		for (alias, path) in syntax::paths(tree, root, target) {
+			let names: Vec<_> = path.iter().map(|&name| tree.name(name)).collect();
+			let mut entry = match names[..] {
+				["std", "package", ..] => codebase.settings(file).map(Entry::File),
+				["std", ..] => codebase.standard().map(Entry::Folder),
+				// A name of its own can be the one of a value of the file.
+				[name] if alias.is_none() => codebase.prelude(name),
+				[first, ..] => {
+					let folder = folders.get(first).copied().map(Entry::Folder);
+					folder.or_else(|| codebase.lookup(file, first))
+				}
+				[] => None,
+			};
+			let mut names = names.into_iter().skip(1);
+			while let Some(Entry::Folder(folder)) = entry
+				&& let Some(name) = names.next()
+			{
+				entry = codebase.member(folder, name);
+			}
+			match entry {
+				Some(Entry::File(file)) if !is_missing(codebase, target, file) => {
+					named.insert(file);
+				}
+				Some(Entry::Folder(folder)) => {
+					folders.extend(alias.map(|alias| (tree.name(alias), folder)));
+				}
+				_ => {}
+			}
+		}
+	}
+	named
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Symbol {
@@ -335,7 +395,9 @@ impl<'tree> Modules<'tree> {
 
 	fn entry_symbol(&self, entry: Entry) -> Option<Symbol> {
 		match entry {
-			Entry::File(file) if self.is_missing(file) => Some(Symbol::Missing(file)),
+			Entry::File(file) if is_missing(self.codebase, self.target, file) => {
+				Some(Symbol::Missing(file))
+			}
 			Entry::File(file) => {
 				let index = self.needed(file)?;
 				self.exports[index].map(Symbol::Declaration)
@@ -345,17 +407,6 @@ impl<'tree> Modules<'tree> {
 				Some(Symbol::Folder(folder))
 			}
 		}
-	}
-
-	/// Whether the target lacks this file of the standard library.
-	fn is_missing(&self, file: usize) -> bool {
-		let path = self.codebase.files[file].path.as_str();
-		let is_missing = match self.target {
-			Target::Native => false,
-			Target::Bun => path.starts_with(ONLY_NATIVE),
-			Target::Web => path.starts_with(ONLY_NATIVE) || WITHOUT_PAGE.contains(&path),
-		};
-		is_missing && self.codebase.is_standard(file)
 	}
 
 	/// The name of a renderer that this file can give, and the folder of its files.
@@ -435,12 +486,9 @@ impl<'tree> Modules<'tree> {
 		})
 	}
 
-	/// The file of the platform with the name of the current file and this ending.
-	pub(crate) fn beside(&self, ending: &str) -> Option<usize> {
-		let file = self.loaded_file(self.file());
-		let folder = &self.codebase.folders[file.folder.index()];
-		let name = format!("{}{ending}", file.name);
-		self.needed(*folder.implementations.get(&name)?)
+	/// The file that holds the functions of the platform for the current one.
+	pub(crate) fn platform(&self) -> Option<usize> {
+		self.needed(self.codebase.platform(self.position(self.file()))?)
 	}
 
 	/// The scope of the functions that the compiler writes, once one was asked.

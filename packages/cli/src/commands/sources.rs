@@ -6,9 +6,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fa_driver::{
-	Compilation, Configuration, Package, Program, Project, Session, Target, target_name,
-};
+use fa_driver::{Compilation, Configuration, Package, Program, Project, Session, Target};
 
 use crate::arguments::{Selection, Settings};
 
@@ -152,9 +150,9 @@ fn check_package(
 			failed |= compilation.has_errors();
 			for text in compilation.each_rendered_diagnostic() {
 				match said.iter_mut().find(|(known, _)| *known == text) {
-					Some((_, targets)) if targets.contains(&target_name(target)) => {}
-					Some((_, targets)) => targets.push(target_name(target)),
-					None => said.push((text, vec![target_name(target)])),
+					Some((_, targets)) if targets.contains(&target.name()) => {}
+					Some((_, targets)) => targets.push(target.name()),
+					None => said.push((text, vec![target.name()])),
 				}
 			}
 		}
@@ -272,7 +270,7 @@ fn application(package: &str, target: Target) -> String {
 }
 
 fn directory(output: PathBuf, target: Target) -> Result<PathBuf, Failure> {
-	let directory = output.join(target_name(target));
+	let directory = output.join(target.name());
 	fs::create_dir_all(&directory).map_err(|error| {
 		Failure::Message(format!("cannot create {}: {error}", directory.display()))
 	})?;

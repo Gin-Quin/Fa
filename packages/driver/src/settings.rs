@@ -9,7 +9,7 @@ use fa_checker::configuration::{self as schema, Initial, Shape};
 use fa_codebase_parser::settings_of;
 use fa_interpreter::Evaluated;
 
-use crate::{Target, target_name};
+use crate::Target;
 
 #[derive(Clone, Debug)]
 enum Setting {
@@ -227,7 +227,7 @@ pub(crate) fn text(
 				+ "type CLibraryOptions = { header: String, prefix: String, api: String }\n";
 			let first = format!(
 				"\tstatic target: Target = {}\n\tstatic builtAt = {}\n",
-				quoted(target_name(target)),
+				quoted(target.name()),
 				built_at()
 			);
 			(types, first + &build.values("BuildOptions"))

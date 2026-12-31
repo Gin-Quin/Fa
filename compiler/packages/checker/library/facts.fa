@@ -125,8 +125,25 @@ type Test = {
 	-- remember no test heavier than `maximumDepth`, the limit that a call of a predicate
 	-- counts its condition in.
 	weight: Integer
+	-- What it asks, when it compares a value with a number.
+	position: Position?
 	-- The copies of the facts share the condition through this function.
 	condition: () => Condition
+}
+
+-- The question whether a value plus a constant is a number.
+type Position = { origin: Origin, number: BigInt }
+
+-- What a value plus a constant can be.
+type Possible = {
+	interval: Interval
+	-- The numbers of the interval that a remembered test excludes.
+	holes: Set<BigInt>
+
+	function excludes = (self, number: BigInt): Boolean =>
+		number < self.interval.minimum
+			or number > self.interval.maximum
+			or self.holes.includes(number)
 }
 
 -- The numbers that a value of an enumeration can have, shared by the copies of the facts.
@@ -200,10 +217,12 @@ function joinMembers = (joined: Facts, first: Facts, second: Facts) mutates join
 		if joined.hasValue(origin.value) {
 			let interval = joined.intervalOf(origin)
 			let side = Side { interval, origin }
+			let one = first.possible(origin)
+			let other = second.possible(origin)
 			for number in members.numbers() {
 				if interval.minimum < number < interval.maximum
-					and first.excludes(origin, number)
-					and second.excludes(origin, number) {
+					and one.excludes(number)
+					and other.excludes(number) {
 					joined.keep(side.atPosition(number), 0)
 				}
 			}
@@ -231,12 +250,16 @@ function joinPlaces = (
 		joined.name(place, { ...one, origin })
 		if one.positions {
 			let side = Side { interval = joined.intervalOf(origin), origin }
+			let known = joined.possible(origin)
+			let firstPossible = first.possible(one.origin)
+			let secondPossible = second.possible(other.origin)
 			-- The hull can include a position neither way allows, for example
 			-- the middle of three alternatives after testing the two ends.
 			mutable position = side.interval.minimum + 1
 			while position < side.interval.maximum {
-				if first.excludes(one.origin, position)
-					and second.excludes(other.origin, position) {
+				if not known.excludes(position)
+					and firstPossible.excludes(position)
+					and secondPossible.excludes(position) {
 					joined.keep(side.atPosition(position), 0)
 				}
 				position += 1
@@ -412,17 +435,18 @@ export namespace = {
 			Condition.equal(self, Self.within(Interval.exact(position)))
 
 		function mayEqual = (self, facts: Facts, number: BigInt): Boolean =>
-			self.interval.contains(Interval.exact(number))
-				and facts.mayHold(self.atPosition(number))
+			self.interval.contains(Interval.exact(number)) and facts.mayEqual(self, number)
 
 		-- A remembered test can exclude a position inside the interval.
 		function possiblePositions = (self, facts: Facts): Array<Integer> => {
+			let possible = facts.possibleValues(self)
 			mutable positions: Array<Integer> = []
 			mutable position = self.interval.minimum
 			while position <= self.interval.maximum {
-				if self.mayEqual(facts, position) {
-					positions.push(Integer(position) catch _ => 0)
+				let isPossible = if possible is none { facts.mayEqual(self, position) } else {
+					not possible.excludes(position)
 				}
+				if isPossible { positions.push(Integer(position) catch _ => 0) }
 				position += 1
 			}
 			positions
@@ -666,9 +690,31 @@ export namespace = {
 				value
 				key = key.text
 				weight = key.weight
+				position = self.positionOf(condition)
 				condition = () => copy kept
 			})
 			value
+		}
+
+		-- The value and the number that a condition written by `Side.atPosition` compares.
+		function positionOf = (self, condition: Condition): Position? => {
+			if condition is not Condition.And { return none }
+			use left = condition.left
+			use right = condition.right
+			if left is not Condition.Bound or right is not Condition.Bound { return none }
+			let position = self.limitOf(left.bound.left, left.bound)
+			if position == self.limitOf(right.bound.right, right.bound) { position } else { none }
+		}
+
+		-- The value of a side and the number of the other one, when the bound compares them.
+		function limitOf = (self, value: Side, bound: Bound): Position? => {
+			let other = if value == bound.left { bound.right } else { bound.left }
+			let origin = self.resolve(value).origin
+			let { interval, origin as named } = self.resolve(other)
+			if origin is none or named is not none or not interval.isExact() or bound.maximum != 0 {
+				return none
+			}
+			{ origin, number = interval.minimum }
 		}
 
 		function testWithKey = (self, key: String): ValueId? => {
@@ -1115,10 +1161,16 @@ export namespace = {
 			}
 		}
 
-		function excludes = (self, origin: Origin, position: BigInt): Boolean => {
-			let side = Side { interval = self.intervalOf(origin), origin }
-			not side.interval.contains(Interval.exact(position))
-				or self.decision(side.atPosition(position)) == false
+		function possible = (self, origin: Origin): Possible => {
+			mutable holes: Set<BigInt> = []
+			for { value, position } in self.tests {
+				if position is not none
+					and position.origin == origin
+					and self.intervalValue(value).maximum == 0 {
+					holes.add(position.number)
+				}
+			}
+			{ interval = self.intervalOf(origin), holes }
 		}
 
 		function join = (self, other: Self) mutates self => {
@@ -1205,6 +1257,27 @@ export namespace = {
 			self.whenTrue(condition).reached
 		}
 
+		-- Whether the value can be this number.
+		function mayEqual = (self, side: Side, number: BigInt): Boolean => {
+			let possible = self.possibleValues(side)
+			if possible is none { self.mayHold(side.atPosition(number)) } else {
+				not possible.excludes(number)
+			}
+		}
+
+		-- What the value can be. The bounds between the values already narrow each interval as far
+		-- as they can, so only a test says more: one that remembers a number of the value, read
+		-- here, or one of which the value is the answer. This one follows its condition for each
+		-- number, so it gives `none`, as a side without value does.
+		function possibleValues = (self, side: Side): Possible? => {
+			let origin = self.resolve(side).origin
+			if origin is none or not self.reached or self.testOfValue(origin.value) is not none {
+				none
+			} else {
+				self.possible(origin)
+			}
+		}
+
 		-- Whether the value can be in the range. An earlier test can leave a hole between the two
 		-- ends that the facts know, like `n < 0 or n > 9`: supposing the value in this hole
 		-- contradicts the answer of that test. Several tests can each leave out a part of the range,
@@ -1280,6 +1353,13 @@ export namespace = {
 				} else {
 					self.reachedWhen(holds)
 				}
+			}
+			if condition is Condition.Bound
+				and self.openTest(condition.bound.left) is none
+				and self.openTest(condition.bound.right) is none {
+				mutable facts = copy self
+				facts.learn(condition.bound)
+				return facts
 			}
 			self.outcomes(condition).whenTrue
 		}

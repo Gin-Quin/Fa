@@ -79,6 +79,10 @@ pub fn bun() -> Option<PathBuf>;
 
 The codebase parser supplies folder tables, including the contents of parenthesized folders. The parser combines the loaded files into one tree with a source map. The checker resolves names, orders initializers for each entry and supplies a single checked program to lowering. JavaScript generation emits one module per program.
 
+The driver first loads every file that a path names, those that the new files name included, and parses each one once on its own: `named_files` in the [checker](../packages/checker/src/modules.rs) follows the paths from `root`, `std` or another reserved name, and from the aliases of the folders. It skips the code that an `@if` on `std.build.target` drops. Then it parses the whole program and checks it.
+
+A few files still have no path that shows them: a type of the prelude, or a name under another `@if`. The check asks for each file that it misses, and starts again with it. It stops as soon as the declarations miss one, before it reads a single body.
+
 ### Sessions
 
 A [`Session`](../packages/driver/src/session.rs) keeps the last compilations of a process. `compile_in` gives the same answer as `compile`, which is `compile_in` with an empty session. The [incremental design](incremental-compilation.md) says what is reused and when.

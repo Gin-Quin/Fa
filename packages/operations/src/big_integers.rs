@@ -2,7 +2,7 @@
 
 pub use num_bigint::{BigInt, Sign};
 use num_integer::Integer as _;
-use num_traits::ToPrimitive;
+use num_traits::{CheckedNeg, PrimInt, ToPrimitive, checked_pow};
 
 use crate::integers::{Integer, Operator};
 
@@ -30,6 +30,27 @@ pub fn compute(operator: Operator, left: &BigInt, right: &BigInt) -> BigInt {
 		Operator::FloorDivide => left.div_floor(right),
 		Operator::FloorRemainder => left.mod_floor(right),
 		Operator::Power => left.pow(significant(left, right).expect("room for the power")),
+	}
+}
+
+/// The same result, when a machine integer holds it. Rare cases have no answer either.
+pub fn compute_machine<Machine>(
+	operator: Operator,
+	left: Machine,
+	right: Machine,
+) -> Option<Machine>
+where
+	Machine: PrimInt + num_integer::Integer + CheckedNeg,
+{
+	// The division of the lowest integer by -1 is the only one without an answer.
+	let divides = || right.checked_neg() != Some(Machine::one());
+	match operator {
+		Operator::Add => left.checked_add(&right),
+		Operator::Subtract => left.checked_sub(&right),
+		Operator::Multiply => left.checked_mul(&right),
+		Operator::FloorDivide => divides().then(|| left.div_floor(&right)),
+		Operator::FloorRemainder => divides().then(|| left.mod_floor(&right)),
+		Operator::Power => checked_pow(left, right.to_usize()?),
 	}
 }
 
@@ -109,6 +130,42 @@ mod tests {
 				}
 			}
 		}
+	}
+
+	#[test]
+	fn machine_integers_give_the_same_results() {
+		const ENDS: [i64; 9] = [
+			i64::MIN,
+			-1 << 62,
+			-7,
+			-2,
+			0,
+			3,
+			1 << 31,
+			(1 << 62) - 1,
+			i64::MAX,
+		];
+		let mut found = 0;
+		for (left, right) in ENDS
+			.iter()
+			.flat_map(|left| ENDS.map(|right| (*left, right)))
+		{
+			let divisions = [Operator::FloorDivide, Operator::FloorRemainder];
+			let others = [Operator::Add, Operator::Subtract, Operator::Multiply];
+			let divisions = divisions.into_iter().filter(|_| right != 0);
+			for operator in others.into_iter().chain(divisions) {
+				let exact = compute(operator, &left.into(), &right.into());
+				let result = compute_machine(operator, left, right);
+				assert_eq!(
+					result.map(BigInt::from),
+					i64::try_from(&exact).ok().map(BigInt::from)
+				);
+				let wide = compute_machine(operator, i128::from(left), i128::from(right));
+				assert_eq!(wide.map(BigInt::from), Some(exact));
+				found += usize::from(result.is_some());
+			}
+		}
+		assert!(found > 200);
 	}
 
 	#[test]

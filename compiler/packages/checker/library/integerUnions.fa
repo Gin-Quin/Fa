@@ -87,11 +87,14 @@ export namespace = {
 	function integerHull = (types: Types, valueType: ValueType): IntegerType? =>
 		integerStorage(types, valueType, none)
 
-	function bothIntegerKinds = (types: Types, valueType: ValueType): Boolean => {
-		let integers = integers(types, valueType)
-		integers.some((integer) => integer.base.isWide())
-			and integers.some((integer) => not integer.base.isWide())
-	}
+	function bothIntegerKinds = (types: Types, valueType: ValueType): Boolean =>
+		hasIntegers(types, valueType, true) and hasIntegers(types, valueType, false)
+
+	function hasIntegers = (types: Types, valueType: ValueType, isWide: Boolean): Boolean =>
+		types.someMember(
+			valueType
+			(member) => member is ValueType.Integer and member.base.isWide() == isWide
+		)
 
 	-- A scalar store picks one storage kind. Prefer the operand's own
 	-- representation when both alternatives contain the entire interval.

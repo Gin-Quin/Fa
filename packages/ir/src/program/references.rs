@@ -1,6 +1,8 @@
 //! What a function names in its program. A build moves these names when the function joins
 //! another program.
 
+use std::collections::{HashMap, HashSet};
+
 use super::{
 	Block, Call, Callee, Foreign, Function, FunctionId, Layouts, ModuleId, Outside, Passing, Start,
 	Statement, Type, Value,
@@ -159,9 +161,12 @@ impl Layouts {
 			return Self::default();
 		}
 		let mut pending = Vec::new();
+		let mut read = HashSet::new();
+		let mut is_new = |ty: &Type| ty.address().is_none_or(|address| read.insert(address));
 		let types = functions.flat_map(Function::types).chain(modules);
+		let types = types.filter(|ty| is_new(ty));
 		types.for_each(|ty| ty.each_layout(&mut |key| pending.push(key)));
-		let mut needed = std::collections::HashMap::new();
+		let mut needed = HashMap::new();
 		while let Some(key) = pending.pop() {
 			if needed.contains_key(&key) {
 				continue;

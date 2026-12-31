@@ -7,10 +7,48 @@
 @.6 = private unnamed_addr constant { i64, i64, i64, [1 x i8] } { i64 -1, i64 1, i64 1, [1 x i8] c"a" }
 
 declare ptr @fa_allocate_items(i64, i64) nounwind
+define linkonce_odr hidden ptr @"short fa_allocate_items"(i64 %0, i64 %1) alwaysinline nounwind {
+	%skips = icmp eq i64 %0, 0
+	br i1 %skips, label %end, label %call
+end:
+	ret ptr null
+call:
+	%result = call ptr @fa_allocate_items(i64 %0, i64 %1)
+	ret ptr %result
+}
 declare ptr @fa_array_open(ptr, i64, i64, i64) nounwind
+define linkonce_odr hidden ptr @"short fa_array_open"(ptr %0, i64 %1, i64 %2, i64 %3) alwaysinline nounwind {
+	%place = getelementptr i8, ptr %0, i64 8
+	%length = load i64, ptr %place
+	%limit = getelementptr i8, ptr %0, i64 16
+	%capacity = load i64, ptr %limit
+	%fits = icmp ult i64 %length, %capacity
+	%ends = icmp eq i64 %1, %length
+	%skips = and i1 %fits, %ends
+	br i1 %skips, label %end, label %call
+end:
+	%longer = add i64 %length, 1
+	store i64 %longer, ptr %place
+	%items = load ptr, ptr %0
+	%offset = mul i64 %length, %2
+	%room = getelementptr i8, ptr %items, i64 %offset
+	ret ptr %room
+call:
+	%result = call ptr @fa_array_open(ptr %0, i64 %1, i64 %2, i64 %3)
+	ret ptr %result
+}
 declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_release(ptr %0)
+	ret void
+}
 declare void @fa_text_append(ptr, ptr) nounwind
 declare ptr @fa_text_concatenate(ptr, ptr) nounwind
 declare ptr @fa_text_copy(ptr) nounwind
@@ -86,7 +124,7 @@ define hidden void @"fa.repeat"(ptr %.result, ptr %.argument0) #0 {
 	%"longer" = alloca ptr, align 8
 	%".35" = alloca ptr, align 8
 	store ptr %.argument0, ptr %"text"
-	%.1 = call ptr @fa_allocate_items(i64 0, i64 8)
+	%.1 = call ptr @"short fa_allocate_items"(i64 0, i64 8)
 	store ptr %.1, ptr %"items"
 	%.2 = getelementptr inbounds i8, ptr %"items", i64 8
 	store i64 0, ptr %.2
@@ -124,7 +162,7 @@ define hidden void @"fa.repeat"(ptr %.result, ptr %.argument0) #0 {
 	store i64 %.29, ptr %.30
 	br label %.24
 .23:
-	%.31 = call ptr @fa_array_open(ptr %"items", i64 %.22, i64 8, i64 4)
+	%.31 = call ptr @"short fa_array_open"(ptr %"items", i64 %.22, i64 8, i64 4)
 	br label %.24
 .24:
 	%.32 = load ptr, ptr %"items"
@@ -151,7 +189,7 @@ define hidden void @"fa.repeat"(ptr %.result, ptr %.argument0) #0 {
 	store i64 %.45, ptr %.46
 	br label %.40
 .39:
-	%.47 = call ptr @fa_array_open(ptr %"items", i64 %.38, i64 8, i64 4)
+	%.47 = call ptr @"short fa_array_open"(ptr %"items", i64 %.38, i64 8, i64 4)
 	br label %.40
 .40:
 	%.48 = load ptr, ptr %"items"
@@ -266,7 +304,7 @@ define linkonce_odr hidden void @"release Array<String>"(ptr %.first) #0 {
 	br label %.4
 .6:
 	%.13 = load ptr, ptr %.first
-	call void @fa_release(ptr %.13)
+	call void @"short fa_release"(ptr %.13)
 	ret void
 }
 

@@ -11,6 +11,15 @@ declare void @fa_print_integer(i64) nounwind
 declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_release(ptr %0)
+	ret void
+}
 declare ptr @fa_run_tasks() nounwind
 declare ptr @fa_running_task_block() nounwind
 declare void @fa_task_await(ptr) nounwind
@@ -72,7 +81,7 @@ define linkonce_odr hidden ptr @"start 1 with (value, value)"(ptr %.argument0, i
 	br label %.free
 .free:
 	%.20 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.20)
+	call void @"short fa_release"(ptr %.20)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)
@@ -153,7 +162,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	br label %.free
 .free:
 	%.28 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.28)
+	call void @"short fa_release"(ptr %.28)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)
@@ -270,7 +279,7 @@ define hidden ptr @"fa.wait_twice"(ptr %.result, ptr %.error, ptr %.argument0, i
 	br label %.free
 .free:
 	%.40 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.40)
+	call void @"short fa_release"(ptr %.40)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)
@@ -330,7 +339,7 @@ define hidden ptr @"fa.pause"(ptr %.result, ptr %.error) #1 {
 	br label %.free
 .free:
 	%.13 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.13)
+	call void @"short fa_release"(ptr %.13)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)

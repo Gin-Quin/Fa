@@ -14,13 +14,13 @@ So the check **asks**, as it does for [the files that it misses](driver.md#proje
 4. The driver lowers this program, validates it, and runs each entry on the interpreter. The answers are values, or an error with its place.
 5. The check starts again with these answers. When it asks for nothing more, its result is that of the build.
 
-A build takes one more round for each level of dependency: a value computed from a value that another call computes. A round that has something ready reports nothing, because an unknown value can hide an error or cause one. A round that asks for something and has nothing ready is the last one: the errors that it found explain why, or the values need each other (`META014`).
+A build takes one more round for each level of dependency: a value computed from a value that another call computes. A round that has something ready reports nothing, because an unknown value can hide an error or cause one. A round that asks for something and has nothing ready is the last one: the errors that it found explain why, or the values need each other (`META014`). A comparison of known texts, such as `std.build.target is "native"`, needs no round: the checker decides it.
 
 This reuses the lowering and the interpreter as they are, so an expression gives the same value while compiling and in the program. The checker only computes by itself what it already knows without a run: literals, arithmetic of integers, and tests of a constant.
 
 ### Reading files
 
-`@readFile` and `@readDirectory` ask in the same way: the checker gives the path and the source that names it, and the [driver](../packages/driver/src/reading.rs) reads inside the folder of the package. The path of an entry starts like the path of its folder, so the same source can read it. A session reads these files again and compares their contents before it reuses an answer.
+`@readFile` and `@readDirectory` ask in the same way: the checker gives the path and the source that names it, and the [driver](../packages/driver/src/reading.rs) reads inside the folder of the package. The path of an entry starts like the path of its folder, so the same source can read it. The check asks for the files of the `static` values before it reads the bodies, so this round is a short one. A session reads these files again and compares their contents before it reuses an answer.
 
 ### Tests
 

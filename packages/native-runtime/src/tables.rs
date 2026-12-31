@@ -23,30 +23,20 @@ pub struct Table {
 	index: Option<Box<Index>>,
 }
 
-/// The positions of the entries. A hash takes the first free slot from the one that its low bits
-/// give.
+/// Finds the entries by their hashes.
 #[derive(Clone, Default)]
 struct Index {
-	/// A power of two, at most half of them used.
-	slots: Vec<Slot>,
+	/// The low bits of the hash of each entry.
+	hashes: Vec<u32>,
+	/// The positions of the entries, or [`FREE`]. A hash takes the first free slot from the one that
+	/// its low bits give. Their number is a power of two, and at most half of them are used.
+	///
+	/// There is none while a table has [`FEW`] entries at most: a look at each hash is enough.
+	slots: Vec<u32>,
 }
 
-#[derive(Clone, Copy)]
-struct Slot {
-	hash: u64,
-	position: usize,
-}
-
-const FREE: Slot = Slot {
-	hash: 0,
-	position: usize::MAX,
-};
-
-impl Slot {
-	fn is_free(self) -> bool {
-		self.position == FREE.position
-	}
-}
+const FREE: u32 = u32::MAX;
+const FEW: usize = 8;
 
 impl Table {
 	fn entries(&self) -> &[Entry] {
@@ -57,56 +47,71 @@ impl Table {
 
 impl Index {
 	/// The slots where a hash can be, in order.
-	fn places(&self, hash: u64) -> impl Iterator<Item = usize> + use<> {
-		let count = self.slots.len();
-		(0..count).map(move |step| (hash as usize).wrapping_add(step) & (count - 1))
+	fn places(&self, hash: u32) -> impl Iterator<Item = usize> + use<> {
+		let last = self.slots.len() - 1;
+		(0..=last).map(move |step| (hash as usize + step) & last)
 	}
 
-	fn find(&self, hash: u64, is_key: impl Fn(usize) -> bool) -> Option<usize> {
+	fn find(&self, hash: u32, is_key: impl Fn(usize) -> bool) -> Option<usize> {
+		if self.slots.is_empty() {
+			let mut hashes = self.hashes.iter().enumerate();
+			let found = hashes.find(|&(position, &other)| other == hash && is_key(position));
+			return found.map(|(position, _)| position);
+		}
 		(self.places(hash))
 			.map(|place| self.slots[place])
-			.take_while(|slot| !slot.is_free())
-			.find(|slot| slot.hash == hash && is_key(slot.position))
-			.map(|slot| slot.position)
+			.take_while(|&position| position != FREE)
+			.map(|position| position as usize)
+			.find(|&position| self.hashes[position] == hash && is_key(position))
 	}
 
 	/// Adds the entry after the last one.
-	fn push(&mut self, hash: u64, position: usize) {
-		if self.slots.len() <= 2 * position {
-			let slots = vec![FREE; (2 * self.slots.len()).max(8)];
-			for slot in replace(&mut self.slots, slots) {
-				if !slot.is_free() {
-					self.insert(slot);
-				}
-			}
+	fn push(&mut self, hash: u32) {
+		self.hashes.push(hash);
+		let count = self.hashes.len();
+		if count > FREE as usize {
+			crate::stop::out_of_memory();
 		}
-		self.insert(Slot { hash, position });
+		if self.slots.len() >= 2 * count {
+			self.insert(count as u32 - 1);
+		} else if count > FEW {
+			self.slots = vec![FREE; (2 * count).next_power_of_two()];
+			(0..count as u32).for_each(|position| self.insert(position));
+		}
 	}
 
-	fn insert(&mut self, slot: Slot) {
-		let free = (self.places(slot.hash)).find(|&place| self.slots[place].is_free());
-		self.slots[free.expect("half of the slots are free")] = slot;
+	fn insert(&mut self, position: u32) {
+		let mut places = self.places(self.hashes[position as usize]);
+		let free = places.find(|&place| self.slots[place] == FREE);
+		self.slots[free.expect("half of the slots are free")] = position;
 	}
 
 	/// Forgets an entry. Those after it move down.
 	fn remove(&mut self, position: usize) {
-		let mut place = 0;
-		for (other, slot) in self.slots.iter_mut().enumerate() {
-			if slot.position == position {
-				place = other;
-			}
-			let moves = slot.position > position && !slot.is_free();
-			slot.position -= usize::from(moves);
+		if !self.slots.is_empty() {
+			self.empty_slot(position as u32);
 		}
+		self.hashes.remove(position);
+		if position < self.hashes.len() {
+			for slot in &mut self.slots {
+				let moves = *slot != FREE && *slot > position as u32;
+				*slot -= u32::from(moves);
+			}
+		}
+	}
+
+	fn empty_slot(&mut self, position: u32) {
+		let mut places = self.places(self.hashes[position as usize]);
+		let place = places.find(|&place| self.slots[place] == position);
+		let mut place = place.expect("the slot of an entry");
 		self.slots[place] = FREE;
 		// A search ends at a free slot, so what follows this one takes its place again.
 		loop {
 			place = (place + 1) & (self.slots.len() - 1);
-			let slot = replace(&mut self.slots[place], FREE);
-			if slot.is_free() {
-				break;
+			match replace(&mut self.slots[place], FREE) {
+				FREE => return,
+				next => self.insert(next),
 			}
-			self.insert(slot);
 		}
 	}
 }
@@ -127,7 +132,7 @@ pub unsafe extern "C" fn fa_table_find(
 		// SAFETY: both are keys.
 		apart(|| unsafe { equal(entries[position], key) })
 	};
-	let found = (table.index.as_ref()).and_then(|index| index.find(hash, is_key));
+	let found = (table.index.as_ref()).and_then(|index| index.find(hash as u32, is_key));
 	found.map_or(-1, |position| position as isize)
 }
 
@@ -146,7 +151,7 @@ pub unsafe extern "C" fn fa_table_push(table: &mut Table, hash: u64, item_size: 
 			.cast::<Entry>()
 			.write(entry);
 	}
-	(table.index.get_or_insert_default()).push(hash, position);
+	(table.index.get_or_insert_default()).push(hash as u32);
 	entry
 }
 
@@ -174,11 +179,9 @@ pub unsafe extern "C" fn fa_table_copy(
 	target: &mut MaybeUninit<Table>,
 	item_size: usize,
 ) {
-	let entries: Vec<_> = (source.entries().iter())
-		.map(|_| fa_allocate(item_size))
-		.collect();
+	let entries = (source.entries().iter()).map(|_| fa_allocate(item_size));
 	target.write(Table {
-		entries: Array::of(&entries),
+		entries: Array::collect(entries),
 		index: source.index.clone(),
 	});
 }
@@ -264,7 +267,10 @@ mod tests {
 		for step in 0..400_usize {
 			let number = (step * 37 % 200) as u32;
 			if !expected.is_empty() && step % 5 > 2 {
-				let position = step * 7 % expected.len();
+				let position = match step % 5 {
+					3 => expected.len() - 1,
+					_ => step * 7 % expected.len(),
+				};
 				expected.remove(position);
 				// SAFETY: the table has this position.
 				unsafe { fa_table_remove(&mut table.0, position) };

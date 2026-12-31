@@ -287,6 +287,8 @@ pub(super) struct Code<'ir> {
 	pub borrows: BTreeSet<LocalId>,
 	/// Whether the type of each local has a `state` field.
 	holds_state: Vec<bool>,
+	/// What [`handles`] gives for the type of each local.
+	handles: Vec<usize>,
 }
 
 impl<'ir> Code<'ir> {
@@ -294,8 +296,11 @@ impl<'ir> Code<'ir> {
 		program: &'ir Program,
 		function: &'ir fa_ir::Function,
 		cycle: Option<usize>,
+		contents: &mut Contents,
 	) -> Self {
 		let count = function.locals.len();
+		let held = function.locals.iter();
+		let (handles, holds_state) = held.map(|local| contents.of(&local.value_type)).unzip();
 		let own = |local| Spot::whole(Root::Local(LocalId(local as u32)));
 		let flow = Flow::new(program, function);
 		let renamed = flow.steps.iter().filter_map(|step| match step {
@@ -311,9 +316,8 @@ impl<'ir> Code<'ir> {
 			replaced: BTreeSet::new(),
 			renamed: renamed.collect(),
 			borrows: BTreeSet::new(),
-			holds_state: (function.locals.iter())
-				.map(|local| local.value_type.holds_state())
-				.collect(),
+			holds_state,
+			handles,
 			conversions: Conversions::new(function, &flow),
 			flow,
 			cycle,
@@ -651,7 +655,7 @@ impl<'ir> Code<'ir> {
 				if let Operand::Move(place) = input
 					&& place.path.is_empty()
 					&& !is_dropped[place.local.index()]
-					&& handles(&self.function.local(place.local).value_type) > 0
+					&& self.handles[place.local.index()] > 0
 				{
 					self.scopes[place.local.index()].end = point;
 				}
@@ -873,8 +877,18 @@ impl<'ir> Code<'ir> {
 	}
 
 	pub fn has_handles(&self) -> bool {
-		let mut locals = self.function.locals.iter();
-		locals.any(|local| handles(&local.value_type) > 0) || self.function.detaches()
+		self.handles.iter().any(|&count| count > 0) || self.function.detaches()
+	}
+
+	/// The tasks and the observers that a place can hold, as [`handles`] counts them.
+	pub fn handles(&self, place: &Place) -> usize {
+		// Those of the contents of a handle belong to nobody.
+		let is_shared = |step: &PathStep| matches!(step, PathStep::Contents);
+		match self.handles[place.local.index()] {
+			0 if !place.path.iter().any(is_shared) => 0,
+			count if place.path.is_empty() => count,
+			_ => place.value_type(self.function).map_or(0, handles),
+		}
 	}
 }
 
@@ -916,6 +930,30 @@ fn paths_to(wanted: &Type, ty: &Type, path: &mut Vec<Step>, found: &mut Vec<Vec<
 		path.push(step);
 		paths_to(wanted, ty, path, found);
 		path.pop();
+	}
+}
+
+/// The handles of a value and whether it has a `state` field, for the types met so far: see
+/// [`Type::address`].
+#[derive(Default)]
+pub(super) struct Contents(HashMap<usize, (usize, bool)>);
+
+impl Contents {
+	fn of(&mut self, ty: &Type) -> (usize, bool) {
+		if let Type::Array(item, _) | Type::Set(item) | Type::Map(item) = ty {
+			let (count, holds_state) = self.of(item);
+			return (2 * count.min(1), holds_state);
+		}
+		let whole = ty.unfold();
+		let read = || (handles(whole), whole.holds_state());
+		let (count, holds_state) = match whole.address() {
+			Some(address) => *self.0.entry(address).or_insert_with(read),
+			None => read(),
+		};
+		match ty {
+			Type::Recursive(_) => (2 * count.min(1), holds_state),
+			_ => (count, holds_state),
+		}
 	}
 }
 

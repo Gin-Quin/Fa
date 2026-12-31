@@ -4,7 +4,36 @@
 
 declare ptr @fa_allocate(i64) nounwind
 declare ptr @fa_allocate_items(i64, i64) nounwind
+define linkonce_odr hidden ptr @"short fa_allocate_items"(i64 %0, i64 %1) alwaysinline nounwind {
+	%skips = icmp eq i64 %0, 0
+	br i1 %skips, label %end, label %call
+end:
+	ret ptr null
+call:
+	%result = call ptr @fa_allocate_items(i64 %0, i64 %1)
+	ret ptr %result
+}
 declare ptr @fa_array_open(ptr, i64, i64, i64) nounwind
+define linkonce_odr hidden ptr @"short fa_array_open"(ptr %0, i64 %1, i64 %2, i64 %3) alwaysinline nounwind {
+	%place = getelementptr i8, ptr %0, i64 8
+	%length = load i64, ptr %place
+	%limit = getelementptr i8, ptr %0, i64 16
+	%capacity = load i64, ptr %limit
+	%fits = icmp ult i64 %length, %capacity
+	%ends = icmp eq i64 %1, %length
+	%skips = and i1 %fits, %ends
+	br i1 %skips, label %end, label %call
+end:
+	%longer = add i64 %length, 1
+	store i64 %longer, ptr %place
+	%items = load ptr, ptr %0
+	%offset = mul i64 %length, %2
+	%room = getelementptr i8, ptr %items, i64 %offset
+	ret ptr %room
+call:
+	%result = call ptr @fa_array_open(ptr %0, i64 %1, i64 %2, i64 %3)
+	ret ptr %result
+}
 declare ptr @fa_environment_create(i64, ptr) nounwind
 declare ptr @fa_observer_create() nounwind
 declare void @fa_observer_end(ptr) nounwind
@@ -15,6 +44,15 @@ declare void @fa_print_integer(i64) nounwind
 declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_release(ptr %0)
+	ret void
+}
 declare ptr @fa_run_tasks() nounwind
 declare void @fa_source_change(ptr, ptr, i64) nounwind
 declare ptr @fa_source_part(ptr, ptr, i64) nounwind
@@ -67,7 +105,7 @@ define linkonce_odr hidden void @"destroy 3"(ptr %.first) #0 {
 
 define linkonce_odr hidden void @"release Array<Int64>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
-	call void @fa_release(ptr %.1)
+	call void @"short fa_release"(ptr %.1)
 	ret void
 }
 
@@ -93,7 +131,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	store ptr null, ptr %".caller"
 	store ptr inttoptr (i64 1 to ptr), ptr %.answer
 	store ptr null, ptr %"%items"
-	%.3 = call ptr @fa_allocate_items(i64 1, i64 8)
+	%.3 = call ptr @"short fa_allocate_items"(i64 1, i64 8)
 	store ptr %.3, ptr %"items"
 	%.4 = getelementptr inbounds i8, ptr %"items", i64 8
 	store i64 1, ptr %.4
@@ -166,7 +204,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	store i64 %.48, ptr %.49
 	br label %.43
 .42:
-	%.50 = call ptr @fa_array_open(ptr %"items", i64 %.41, i64 8, i64 4)
+	%.50 = call ptr @"short fa_array_open"(ptr %"items", i64 %.41, i64 8, i64 4)
 	br label %.43
 .43:
 	%.51 = load ptr, ptr %"items"
@@ -242,7 +280,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	br label %.free
 .free:
 	%.84 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.84)
+	call void @"short fa_release"(ptr %.84)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)

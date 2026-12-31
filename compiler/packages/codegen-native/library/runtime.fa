@@ -29,6 +29,38 @@ function stopping = (
 	stops = true
 }
 
+-- An address without a block.
+let empty = "%skips = icmp eq ptr %0, null"
+
+-- The block of an array without items.
+let noItem = "%skips = icmp eq i64 %0, 0"
+
+-- A big integer without a block.
+let small = "%word = ptrtoint ptr %0 to i64
+	%odd = trunc i64 %word to i1
+	%empty = icmp eq ptr %0, null
+	%skips = or i1 %odd, %empty"
+
+-- A table that never had an entry.
+let unused = "%place = getelementptr i8, ptr %0, i64 24
+	%index = load ptr, ptr %place
+	%skips = icmp eq ptr %index, null"
+
+-- A new item at the end of an array whose block has room for it.
+let room = "%place = getelementptr i8, ptr %0, i64 8
+	%length = load i64, ptr %place
+	%limit = getelementptr i8, ptr %0, i64 16
+	%capacity = load i64, ptr %limit
+	%fits = icmp ult i64 %length, %capacity
+	%ends = icmp eq i64 %1, %length
+	%skips = and i1 %fits, %ends"
+let takeRoom = "%longer = add i64 %length, 1
+	store i64 %longer, ptr %place
+	%items = load ptr, ptr %0
+	%offset = mul i64 %length, %2
+	%room = getelementptr i8, ptr %items, i64 %offset
+	ret ptr %room"
+
 -- The functions of `fa-native-runtime` that generated code calls. Their signatures repeat those of
 -- the Rust source: the two change together.
 export namespace = {
@@ -40,15 +72,46 @@ export namespace = {
 		-- Whether the function ends the program.
 		stops: Boolean = false
 
-		-- The declaration of the function in a module.
-		function declaration = (self): String => {
-			mutable text = "declare "
-			if self.result is not none {
-				text += "{extension(self.result)}{machineName(self.result)}"
+		shortcut: Shortcut? = none
+
+		function unless = (self, test: String, end: String): RuntimeFunction => RuntimeFunction {
+			...copy self
+			shortcut = Shortcut { test, end }
+		}
+
+		-- The symbol of the function for the code that calls it.
+		function symbol = (self): String =>
+			if self.shortcut is none { "@{self.name}" } else { "@\"short {self.name}\"" }
+
+		-- The type that a call gives.
+		function resultText = (self): String => if self.result is none { "void" } else {
+			"{extension(self.result)}{machineName(self.result)}"
+		}
+
+		-- The function that stands before the calls.
+		function #defineShort = (self, shortcut: Shortcut): String => {
+			let inputs = self.parameters.map((machine, index) => "{machineName(machine)} %{index}")
+			let parameters = inputs.join(", ")
+			let result = self.resultText()
+			let { call, end } = if self.result is none {
+				{ call = "call", end = "ret void" }
 			} else {
-				text += "void"
+				{ call = "%result = call", end = "ret {machineName(self.result)} %result" }
 			}
-			text += " @{self.name}("
+			"define linkonce_odr hidden {result} {self.symbol()}({parameters}) alwaysinline nounwind {{
+	{shortcut.test}
+	br i1 %skips, label %end, label %call
+end:
+	{shortcut.end}
+call:
+	{call} {result} @{self.name}({parameters})
+	{end}
+}}"
+		}
+
+		-- The declaration, and what stands before the calls.
+		function declaration = (self): String => {
+			mutable text = "declare {self.resultText()} @{self.name}("
 			for machine, index in self.parameters {
 				if index > 0 {
 					text += ", "
@@ -58,8 +121,19 @@ export namespace = {
 					text += " zeroext"
 				}
 			}
-			text + (if self.stops { ") nounwind noreturn cold" } else { ") nounwind" })
+			text += if self.stops { ") nounwind noreturn cold" } else { ") nounwind" }
+			if self.shortcut is none { text } else { "{text}\n{self.#defineShort(self.shortcut)}" }
 		}
+	}
+
+	-- What spares most calls of a function that programs call all the time. It stands before the call,
+	-- in a small function that LLVM copies to its own calls.
+	type Shortcut = {
+		-- Instructions that tell in `%skips` whether the program can go on without the runtime.
+		test: String
+
+		-- The instructions that it needs then, up to `ret`.
+		end: String
 	}
 
 	-- The C interface extends a Boolean to a whole register, on both sides of a call.
@@ -70,14 +144,17 @@ export namespace = {
 	let testIndex = giving("fa_test_index", Machine.i64, [])
 
 	let allocate = giving("fa_allocate", Machine.pointer, [Machine.i64])
-	let release = acting("fa_release", [Machine.pointer])
+	let release = acting("fa_release", [Machine.pointer]).unless(empty, "ret void")
 
 	let recursiveTransfer = acting("fa_recursive_transfer", [
 		Machine.pointer
 		Machine.pointer
 		Machine.pointer
 	])
-	let recursiveRelease = acting("fa_recursive_release", [Machine.pointer, Machine.pointer])
+	let recursiveRelease = acting("fa_recursive_release", [
+		Machine.pointer
+		Machine.pointer
+	]).unless(empty, "ret void")
 	let recursiveHash = giving("fa_recursive_hash", Machine.i64, [Machine.pointer, Machine.pointer])
 	let recursivePrint = acting("fa_recursive_print", [Machine.pointer, Machine.pointer])
 	let recursiveEqual = giving("fa_recursive_equal", Machine.i1, [
@@ -86,13 +163,16 @@ export namespace = {
 		Machine.pointer
 	])
 
-	let allocateItems = giving("fa_allocate_items", Machine.pointer, [Machine.i64, Machine.i64])
+	let allocateItems = giving("fa_allocate_items", Machine.pointer, [
+		Machine.i64
+		Machine.i64
+	]).unless(noItem, "ret ptr null")
 	let arrayOpen = giving("fa_array_open", Machine.pointer, [
 		Machine.pointer
 		Machine.i64
 		Machine.i64
 		Machine.i64
-	])
+	]).unless(room, takeRoom)
 	let arrayClose = acting("fa_array_close", [Machine.pointer, Machine.i64, Machine.i64])
 	let arraySwap = acting("fa_array_swap", [
 		Machine.pointer
@@ -131,7 +211,7 @@ export namespace = {
 	])
 	let tableRemove = acting("fa_table_remove", [Machine.pointer, Machine.i64])
 	let tableCopy = acting("fa_table_copy", [Machine.pointer, Machine.pointer, Machine.i64])
-	let tableRelease = acting("fa_table_release", [Machine.pointer])
+	let tableRelease = acting("fa_table_release", [Machine.pointer]).unless(unused, "ret void")
 
 	let growingExtend = acting("fa_growing_extend", [Machine.pointer, Machine.i64, Machine.i64])
 	let growingRelease = acting("fa_growing_release", [Machine.pointer])
@@ -175,8 +255,14 @@ export namespace = {
 		Machine.i64
 		Machine.pointer
 	])
-	let environmentCopy = giving("fa_environment_copy", Machine.pointer, [Machine.pointer])
-	let environmentRelease = acting("fa_environment_release", [Machine.pointer])
+	let environmentCopy = giving("fa_environment_copy", Machine.pointer, [Machine.pointer]).unless(
+		empty
+		"ret ptr %0"
+	)
+	let environmentRelease = acting("fa_environment_release", [Machine.pointer]).unless(
+		empty
+		"ret void"
+	)
 
 	let openTasks = acting("fa_open_tasks", [])
 	let runTasks = giving("fa_run_tasks", Machine.pointer, [])
@@ -324,8 +410,11 @@ export namespace = {
 	let textSplit = acting("fa_text_split", [Machine.pointer, Machine.pointer, Machine.pointer])
 	let textJoin = giving("fa_text_join", Machine.pointer, [Machine.pointer, Machine.pointer])
 
-	let bigCopy = giving("fa_big_copy", Machine.pointer, [Machine.pointer])
-	let bigRelease = acting("fa_big_release", [Machine.pointer])
+	let bigCopy = giving("fa_big_copy", Machine.pointer, [Machine.pointer]).unless(
+		small
+		"ret ptr %0"
+	)
+	let bigRelease = acting("fa_big_release", [Machine.pointer]).unless(small, "ret void")
 	let bigCompute = giving("fa_big_compute", Machine.pointer, [
 		Machine.i32
 		Machine.pointer

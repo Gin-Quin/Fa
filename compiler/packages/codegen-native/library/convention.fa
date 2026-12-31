@@ -87,7 +87,7 @@ export namespace = {
 		mutable parameters: Array<Machine> = []
 		for index in 0..called.parameterCount {
 			use local = deps.foundation.at(called.locals, index)
-			isCrossed = isCrossed or holdsFunction(types, local.valueType)
+			isCrossed = isCrossed or types.holdsFunction(local.valueType)
 			let ownership = passing(table, local.ownership, local.isFollowed, local.valueType)
 			parameters.push(parameterMachine(table, ownership, local.valueType))
 		}
@@ -183,10 +183,6 @@ export namespace = {
 		error = nullPointer
 	}
 
-	-- Whether a value of the type can hold a function, at any depth.
-	function holdsFunction = (types: Types, valueType: TypeId): Boolean =>
-		types.holds(valueType, (types, part) => types.kind(part) is TypeKind.Function)
-
 	-- How a function receives a parameter. A value of one word, like a number, a text or a task, that
 	-- an observer reads after the call stays where the caller has it, as if the function changed it.
 	function passing = (
@@ -200,7 +196,7 @@ export namespace = {
 		}
 }
 
-use { argument, Giving, holdsFunction, ownSlots, passing, Slots } = convention
+use { argument, Giving, ownSlots, passing, Slots } = convention
 
 function givingOf = (
 	types: Types

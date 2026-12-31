@@ -986,6 +986,11 @@ export namespace = {
 
 		openError: ValueType? = none
 
+		-- The categories of the objects and of the members of the named unions, by their positions,
+		-- once no type can change any more.
+		objectCategories: Array<Category> = []
+		taggedCategories: Array<Category> = []
+
 		-- The names of the declarations `Worker { … }`.
 		workers: Map<Integer, String> = []
 
@@ -1001,6 +1006,10 @@ export namespace = {
 		arrays: Interner<ValueType> = {}
 		tasks: Interner<TaskType> = {}
 		pointers: Interner<ValueType> = {}
+		-- Whether a function can be read from a value of these types. Each call asks it of the type
+		-- of each argument, which can reach all the others. A type that receives its data later
+		-- empties the table.
+		functionHolders: Map<ValueType, Boolean> = []
 		signatures: Array<Signature> = []
 		signaturePositions: Map<SignatureKey, Array<UInt32>> = []
 
@@ -1182,6 +1191,7 @@ export namespace = {
 				and given is ValueType.Object
 				and not self.isTuple(alternative.id) { return self.accepts(alternative, given) }
 			if alternative is ValueType.Integer and given is ValueType.Integer { return true }
+			if given is ValueType.Tagged { return alternative == given }
 			alternative == given
 				or not self.hasOneValue(alternative)
 					and self.kind(alternative) == self.kind(given)
@@ -1372,7 +1382,8 @@ export namespace = {
 			self
 			reserved: ValueType
 			actual: ValueType
-		) mutates self.objects, self.arrays, self.taggedMembers => {
+		) mutates self.objects, self.arrays, self.taggedMembers, self.functionHolders => {
+			self.functionHolders.clear()
 			if reserved is ValueType.Object and actual is ValueType.Object {
 				self.completeObject(reserved.id, actual.id)
 			} else if reserved is ValueType.Cell and actual is ValueType.Cell {
@@ -1470,7 +1481,8 @@ export namespace = {
 			self
 			union: ValueType
 			members: Array<DeclaredMember>
-		): Boolean mutates self.taggedMembers => {
+		): Boolean mutates self.taggedMembers, self.functionHolders => {
+			self.functionHolders.clear()
 			for tag, index in self.members(union) {
 				if index >= members.length { break }
 				self.setPayload(tag, members[index].payload)
@@ -1620,11 +1632,25 @@ export namespace = {
 
 		-- Whether the value can hold the subscription of a `watch` block.
 		function holdsSubscription = (self, valueType: ValueType): Boolean =>
-			self.containsType([valueType], (held) => held is ValueType.Subscription)
+			self.hasSubscriptions
+				and self.containsType([valueType], (held) => held is ValueType.Subscription)
 
 		-- Whether a function can be read from this value.
-		function holdsFunction = (self, valueType: ValueType): Boolean =>
-			self.containsType([valueType], (held) => held is ValueType.Function)
+		function holdsFunction = (self, valueType: ValueType): Boolean => {
+			if not hasParts(valueType) { return false }
+			self.functionHolders.get(valueType)
+				?? self.containsType([valueType], (held) => held is ValueType.Function)
+		}
+
+		-- The same, for a caller that asks it again and again.
+		function rememberFunction = (
+			self
+			valueType: ValueType
+		): Boolean mutates self.functionHolders => {
+			let holds = self.holdsFunction(valueType)
+			if hasParts(valueType) { self.functionHolders[valueType] = holds }
+			holds
+		}
 
 		-- What the end of a value can run.
 		function ending = (self, valueType: ValueType): Ending => {
@@ -1669,6 +1695,24 @@ export namespace = {
 			none
 		}
 
+		-- Finds the category of each declared type. The lowering asks it for every local.
+		function settle = (self) mutates self.objectCategories, self.taggedCategories => {
+			for id in 0..self.objects.items.length {
+				let object = ValueType.Object { id = deps.foundation.small(id) }
+				self.objectCategories.push(self.ownership(object))
+			}
+			for id in 0..self.taggedMembers.length {
+				let member = ValueType.Tagged { id = deps.foundation.small(id) }
+				self.taggedCategories.push(self.ownership(member))
+			}
+		}
+
+		function knownCategory = (self, valueType: ValueType): Category? => when valueType is {
+			ValueType.Object as { id } => self.objectCategories.get(id)
+			ValueType.Tagged as { id } => self.taggedCategories.get(id)
+			else => none
+		}
+
 		-- Follow owned children only. A function's arguments and results are not part of its
 		-- environment, and inline storage is bounded.
 		function ownership = (self, valueType: ValueType): Category => {
@@ -1679,6 +1723,12 @@ export namespace = {
 				if part is ValueType.Task | ValueType.Subscription { return Category.unique }
 				if self.openError == part { category = Category.structure }
 				if not hasParts(part) or part is ValueType.Function | ValueType.Cell { continue }
+				let known = self.knownCategory(part)
+				if known is not none {
+					if known == Category.unique { return known }
+					if known == Category.structure { category = known }
+					continue
+				}
 				if seen.includes(part) { continue }
 				seen.add(part)
 				if self.destructor(part) is not none { return Category.unique }
@@ -2010,12 +2060,32 @@ export namespace = {
 				alternatives.push(ValueType.Boolean)
 			}
 			self.combineEnumerations(alternatives)
+			alternatives.sortInPlace((first, second) => identity.order(self, first, second))
+			self.normalized(alternatives)
+		}
+
+		-- The type of these alternatives, which are in order and absorb no other one.
+		function normalized = (
+			self
+			alternatives: Array<ValueType>
+		): ValueType mutates self.unions => {
 			if alternatives.length == 0 { return ValueType.Never }
 			if alternatives.length == 1 { return alternatives[0] }
-			alternatives.sortInPlace((first, second) => identity.order(self, first, second))
 			let hasNone = alternatives.includes(ValueType.None)
 			let length = deps.foundation.small(alternatives.length)
 			ValueType.Union({ index = self.unions.position(alternatives), length, hasNone })
+		}
+
+		-- The union of some alternatives of another one, by their positions in ascending order.
+		-- Nothing is left to simplify in it.
+		function narrowed = (
+			self
+			union: UnionId
+			positions: Array<Integer>
+		): ValueType mutates self.unions => {
+			use known = self.alternatives(union)
+			let alternatives = positions.map((position) => deps.foundation.at(known, position))
+			self.normalized(alternatives)
 		}
 
 		function absorbs = (
@@ -2024,6 +2094,7 @@ export namespace = {
 			first: ValueType
 			second: ValueType
 		): Boolean => {
+			if first is ValueType.Tagged { return first == second }
 			if source == UnionSource.written and first is ValueType.Object | ValueType.Array {
 				return first == second
 			}
@@ -2152,7 +2223,8 @@ export namespace = {
 			self
 			id: ObjectId
 			valueType: ValueType
-		): Integer mutates self.objects => {
+		): Integer mutates self.objects, self.functionHolders => {
+			self.functionHolders.clear()
 			assert id < self.objects.items.length
 			use fields = self.objects.items[id].fields
 			let slot = fields.length

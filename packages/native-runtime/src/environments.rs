@@ -57,10 +57,14 @@ pub unsafe extern "C" fn fa_environment_copy(environment: *mut Environment) -> *
 /// `environment` is null or that of a live function value, which is empty afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_environment_release(environment: *mut Environment) {
-	// SAFETY: the block starts with its owners. After the last one, only this list knows it.
+	// SAFETY: the block starts with its owners. After the last one, only this function, then the
+	// list, knows it.
 	unsafe {
 		if !forget_owner(environment) {
 			return;
+		}
+		if (*environment).release.is_none() {
+			return fa_release(environment.cast());
 		}
 		let first = PENDING.with(|pending| pending.replace(environment));
 		(environment.cast::<*mut Environment>()).write(first.unwrap_or(null_mut()));

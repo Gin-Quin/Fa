@@ -226,15 +226,6 @@ fn javascript_for(program: &fa_ir::Program, host: Host) -> Result<String, Intern
 	})
 }
 
-/// The name of a target in a configuration, on the command line and in the output folder.
-pub fn target_name(target: Target) -> &'static str {
-	match target {
-		Target::Bun => "bun",
-		Target::Web => "web",
-		Target::Native => "native",
-	}
-}
-
 /// Runs a program on the reference interpreter and gives its exit status.
 pub fn interpret(
 	program: &fa_ir::Program,

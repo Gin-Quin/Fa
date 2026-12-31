@@ -270,10 +270,8 @@ export namespace = {
 
 -- The name of the prelude that this expression reads, unless a local hides it.
 function preludeName = (checker: Checker, body: Body, node: NodeId): String? => {
-	let view = syntax.view(checker.tree, node)
-	if view is View.Name and checker.seesPrelude(body, view.name.text) { view.name.text } else {
-		none
-	}
+	let name = syntax.name(checker.tree, node)?.text ?? return none
+	if checker.seesPrelude(body, name) { name } else { none }
 }
 
 -- Whether the code around this call reads an iterator from it.

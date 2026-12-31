@@ -8,6 +8,7 @@ pub use layouts::{Layouts, Recursive};
 pub use references::Reference;
 
 use std::hash::{Hash, Hasher};
+use std::mem::discriminant;
 use std::sync::Arc;
 
 use fa_operations::integers::Operator;
@@ -351,9 +352,11 @@ impl PartialEq for Field {
 	}
 }
 impl Eq for Field {}
+/// A table of types finds a record from the names of its fields and the kinds of their types. To read
+/// the whole tree at each search costs more than to compare the few records that share them.
 impl Hash for Field {
 	fn hash<H: Hasher>(&self, state: &mut H) {
-		(&self.name, &self.value_type).hash(state);
+		(&self.name, discriminant(&self.value_type)).hash(state);
 	}
 }
 

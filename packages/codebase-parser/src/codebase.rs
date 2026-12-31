@@ -592,6 +592,14 @@ impl Codebase {
 		self.derived
 	}
 
+	/// The file that holds the functions of the platform for this one: `now.platform.js` for `now.fa`.
+	pub fn platform(&self, file: usize) -> Option<usize> {
+		let file = &self.files[file];
+		let folder = &self.folders[file.folder.index()];
+		let name = format!("{}.platform.js", file.name);
+		folder.implementations.get(&name).copied()
+	}
+
 	/// The file `std.package` for the code of this one.
 	pub fn settings(&self, file: usize) -> Option<usize> {
 		(self.settings.get(self.files[file].package)).copied()

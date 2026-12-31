@@ -1,14 +1,43 @@
 @.0 = private unnamed_addr constant [1 x i8] c" "
 
 declare ptr @fa_allocate_items(i64, i64) nounwind
+define linkonce_odr hidden ptr @"short fa_allocate_items"(i64 %0, i64 %1) alwaysinline nounwind {
+	%skips = icmp eq i64 %0, 0
+	br i1 %skips, label %end, label %call
+end:
+	ret ptr null
+call:
+	%result = call ptr @fa_allocate_items(i64 %0, i64 %1)
+	ret ptr %result
+}
 declare i64 @fa_hash_key(ptr, ptr) nounwind
 declare i64 @fa_hash_pair(i64, i64) nounwind
 declare void @fa_print_integer(i64) nounwind
 declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_release(ptr %0)
+	ret void
+}
 declare i64 @fa_table_find(ptr, ptr, i64, ptr) nounwind
 declare ptr @fa_table_push(ptr, i64, i64) nounwind
 declare void @fa_table_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_table_release"(ptr %0) alwaysinline nounwind {
+	%place = getelementptr i8, ptr %0, i64 24
+	%index = load ptr, ptr %place
+	%skips = icmp eq ptr %index, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_table_release(ptr %0)
+	ret void
+}
 declare void @fa_write_line(i1 zeroext) nounwind
 
 define linkonce_odr hidden i64 @"hash Int53 | Int64"(ptr %.first) #0 {
@@ -113,7 +142,7 @@ define linkonce_odr hidden zeroext i1 @"put Set<Int53 | Int64>"(ptr %.first, ptr
 }
 
 define linkonce_odr hidden void @"release Set<Int53 | Int64>"(ptr %.first) #0 {
-	call void @fa_table_release(ptr %.first)
+	call void @"short fa_table_release"(ptr %.first)
 	ret void
 }
 
@@ -135,7 +164,7 @@ define hidden void @"fa.main"() #0 {
 	store i8 1, ptr %"other"
 	%.3 = getelementptr inbounds i8, ptr %"other", i64 8
 	store i64 %.2, ptr %.3
-	%.5 = call ptr @fa_allocate_items(i64 3, i64 16)
+	%.5 = call ptr @"short fa_allocate_items"(i64 3, i64 16)
 	store ptr %.5, ptr %".4"
 	%.6 = getelementptr inbounds i8, ptr %".4", i64 8
 	store i64 3, ptr %.6
@@ -168,7 +197,7 @@ define hidden void @"fa.main"() #0 {
 	br label %.16
 .18:
 	%.25 = load ptr, ptr %".4"
-	call void @fa_release(ptr %.25)
+	call void @"short fa_release"(ptr %.25)
 	%.27 = load i64, ptr %"wide"
 	store i8 1, ptr %".26"
 	%.28 = getelementptr inbounds i8, ptr %".26", i64 8

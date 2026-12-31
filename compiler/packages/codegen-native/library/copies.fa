@@ -27,7 +27,6 @@ use {
 } = deps.ir.program.core
 use { declared } = deps.ir.program.locals
 use { Ownership, TypeId, TypeKind, Types } = deps.ir.types
-use { holdsFunction } = folder.convention
 use { LayoutTable } = folder.layout
 
 -- The copies that a function can do without: `design/native-code.md`, section 5.
@@ -327,12 +326,12 @@ function keeps = (program: Program, types: Types, caller: Function, callee: Call
 		let { ownership, valueType } = parameter
 		let isCallback = types.kind(valueType) is TypeKind.Function
 			and ownership != Ownership.mutated
-		if not isCallback and holdsFunction(types, valueType) {
+		if not isCallback and types.holdsFunction(valueType) {
 			return true
 		}
 	}
-	holdsFunction(types, calleeResult(program, caller, callee))
-		or errors is not none and holdsFunction(types, errors)
+	types.holdsFunction(calleeResult(program, caller, callee))
+		or errors is not none and types.holdsFunction(errors)
 }
 
 function isFunction = (types: Types, owner: Function, place: Place): Boolean => {

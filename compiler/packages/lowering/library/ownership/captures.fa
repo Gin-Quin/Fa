@@ -8,15 +8,15 @@ use {
 	Program
 	Statement
 	Value
+	operandLocal
 	operandPlace
-	statementCall
+	startsTask
 	statementCallee
-	statementInputs
 	valueInputs
 } = deps.ir.program.core
 use { append, at } = deps.foundation
 use { Contracts } = root.ownership.contracts
-use { Flow, newFlow, valueOf } = root.ownership.flow
+use { computes, createdFunction, Flow, newSteps } = root.ownership.flow
 use { Notes } = root.ownership.notes
 use { Access, Capture, newPlaces, PlaceRead, Places } = root.ownership.places
 
@@ -32,34 +32,32 @@ export namespace = {
 		contracts: Contracts
 	): Array<Boolean> => {
 		mutable escapes = notes.locals.map((_local) => false)
-		if not flow.steps.some((step) => valueOf(step) is Value.Closure) { return escapes }
+		if not flow.steps.some((step) => createdFunction(step) is not none) { return escapes }
 		mutable sources = notes.locals.map((_local): Array<LocalId> => [])
 		mutable pending: Array<LocalId> = []
-		for step in flow.steps {
+		for step, here in flow.steps {
 			let target = targetOf(step)
-			let value = valueOf(step)
-			if target is not none and not at(notes.temporary, target) and value is Value.Closure {
+			let isTemporary = target is not none and at(notes.temporary, target)
+			if target is not none and not isTemporary and createdFunction(step) is not none {
 				pending.push(target)
 			}
 			let callee = statementCallee(step)
-			for operand, position in statementInputs(step) {
-				let place = operandPlace(operand)
-				if place is none
-					or place.path.length > 0
-					or not types.isCallback(notes.valueType(place.local)) { continue }
+			for operand, position in flow.inputs(here) {
+				let local = operandLocal(operand)
+				if local is none or not types.isCallback(notes.valueType(local)) { continue }
 				if callee is not none {
-					if notes.direct.includes(place.local) or contracts.lends(callee, position) {
+					if notes.direct.includes(local) or contracts.lends(callee, position) {
 						continue
 					}
 				} else if target is not none
-					and at(notes.temporary, target)
-					and (value is Value.Use | Value.Closure
+					and isTemporary
+					and (computes(step, (value) => value is Value.Use | Value.Closure)
 						or types.isCallback(notes.valueType(target))) {
 					use given = at(sources, target)
-					given.push(place.local)
+					given.push(local)
 					continue
 				}
-				pending.push(place.local)
+				pending.push(local)
 			}
 		}
 		while let local = pending.pop() {
@@ -85,7 +83,7 @@ export namespace = {
 		mutable captures: Map<LocalId, Array<Capture>> = []
 		for step, here in flow.steps {
 			if step is not Statement.Declare or at(escaping, step.local) { continue }
-			let value = copy step.value
+			use value = step.value
 			if value is none { continue }
 			let paths = when value is {
 				Value.Closure as { functionId, captures as given } => {
@@ -108,13 +106,11 @@ export namespace = {
 		}
 		if captures.size == 0 { return }
 		for step, here in flow.steps {
-			let call = statementCall(step)
-			if call is none { continue }
+			let callee = statementCallee(step)
+			if callee is none or startsTask(step) { continue }
 			mutable captured: Array<Capture> = []
-			if call.callee is Callee.Indirect {
-				appendKnown(captured, captures, call.callee.local)
-			}
-			for argument in call.arguments {
+			if callee is Callee.Indirect { appendKnown(captured, captures, callee.local) }
+			for argument in flow.inputs(here) {
 				let place = operandPlace(argument)
 				if place is not none { appendKnown(captured, captures, place.local) }
 			}
@@ -162,11 +158,11 @@ function heldPaths = (captures: Map<LocalId, Array<Capture>>, value: Value): Arr
 
 function parameterReads = (program: Program, functionId: FunctionId): Array<Place> => {
 	use owner = program.functionAt(functionId)
-	let flow = newFlow(program, owner)
+	let flow = newSteps(owner)
 	let places = newPlaces(owner, flow)
 	mutable paths: Array<Place> = []
-	for step in flow.steps {
-		let access = places.access(step)
+	for point in 0..flow.steps.length {
+		let access = places.access(flow, point)
 		mutable used = access.reads.map((read) => copy read.place)
 		if access.writes is not none { used.push(access.writes) }
 		for place in used {

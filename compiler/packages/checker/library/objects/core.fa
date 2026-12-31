@@ -650,9 +650,8 @@ export namespace = {
 				checker.span(index)
 			)
 		}
-		let view = syntax.view(checker.tree, index)
-		if view is not View.Name { return none }
-		let text = view.name.text
+		let name = syntax.name(checker.tree, index) ?? return none
+		let text = name.text
 		if body.lookup(text) is not none { return none }
 		if text == "CapacityError" {
 			return ValueType.Tagged { id = errors.builtinError(checker, text) ?? return none }
@@ -660,7 +659,7 @@ export namespace = {
 		let bound = generics.boundType(checker, text)
 		if bound is not none { return bound }
 		let position = declaredType(checker, text) ?? return none
-		resolved(checker, position, view.name.span())
+		resolved(checker, position, name.span())
 	}
 
 	-- `a.b.c` starts with a value or a qualified member. Each step after the first
@@ -1947,11 +1946,6 @@ function readAccess = (
 	qualifiedAccess(checker, body, operands, qualifier, 1, false, span)
 }
 
-function nameAt = (checker: Checker, node: NodeId): Name? => {
-	let view = syntax.view(checker.tree, node)
-	if view is View.Name { view.name } else { none }
-}
-
 -- What the names after a type or a first operand read. `isPath` says that the operands before
 -- `start` name the type.
 function qualifiedAccess = (
@@ -1965,7 +1959,7 @@ function qualifiedAccess = (
 ): Value? mutates checker.state, body => {
 	let first = operands.get(0) ?? return none
 	let member = operands.get(start)
-	let name = if member is none { none } else { nameAt(checker, member) }
+	let name = if member is none { none } else { syntax.name(checker.tree, member) }
 	if member is not none and name is not none {
 		let memberSpan = SourceSpan { start = span.start, end = name.end }
 		if qualifier is not none {
@@ -2274,7 +2268,7 @@ function readStep = (
 	if not value.effects.completes { return copy value }
 	when step is {
 		Step.Field as { name } => {
-			let written = nameAt(checker, name) ?? return none
+			let written = syntax.name(checker.tree, name) ?? return none
 			readField(checker, body, value, written)
 		}
 		Step.Call as { node } => {

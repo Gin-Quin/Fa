@@ -22,17 +22,21 @@ pub struct Array {
 impl Array {
 	/// A new array that owns the bits of some items.
 	pub(crate) fn of<T: Copy>(values: &[T]) -> Self {
-		let items = fa_allocate_items(values.len(), size_of::<T>());
-		// SAFETY: the new block has room for the items. A null one receives none.
-		unsafe {
-			items
-				.cast::<T>()
-				.copy_from_nonoverlapping(values.as_ptr(), values.len())
-		};
+		Self::collect(values.iter().copied())
+	}
+
+	/// A new array that owns as many values as the iterator says that it has.
+	pub(crate) fn collect<T>(values: impl ExactSizeIterator<Item = T>) -> Self {
+		let length = values.len();
+		let items = fa_allocate_items(length, size_of::<T>());
+		for (position, value) in values.enumerate() {
+			// SAFETY: the new block has room for the values.
+			unsafe { items.cast::<T>().add(position).write(value) };
+		}
 		Self {
 			items,
-			length: values.len(),
-			capacity: values.len(),
+			length,
+			capacity: length,
 		}
 	}
 
@@ -78,7 +82,7 @@ pub extern "C" fn fa_allocate_items(length: usize, item_size: usize) -> *mut u8 
 /// full block doubles, and the new one has room for `least_capacity` items at least.
 ///
 /// # Safety
-/// The array is live and its items have this size.
+/// The array is live, its items have this size, and the position is at most its length.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_array_open(
 	array: &mut Array,
@@ -92,13 +96,16 @@ pub unsafe extern "C" fn fa_array_open(
 		array.items = unsafe { fa_resize(array.items, size_of_items(capacity, item_size)) };
 		array.capacity = capacity;
 	}
-	let end = array.length * item_size;
+	let after = array.length - position;
 	array.length += 1;
 	// SAFETY: the block has room for the new length.
-	let items = unsafe { array.items(item_size) };
-	let start = position * item_size;
-	items.copy_within(start..end, start + item_size);
-	items[start..].as_mut_ptr().cast()
+	unsafe {
+		let room = array.items.add(position * item_size);
+		if after > 0 {
+			room.add(item_size).copy_from(room, after * item_size);
+		}
+		room
+	}
 }
 
 /// Closes the room of an item that was taken out.

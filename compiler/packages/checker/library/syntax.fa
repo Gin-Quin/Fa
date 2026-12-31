@@ -19,7 +19,14 @@ use syntaxNodes = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { SyntaxTree } = deps.parser.syntaxTree
 use { append, at, small } = deps.foundation
-use { ArithmeticOperator, ComparisonOperator, FieldMode, TestMode, ValueType } = root.checked.core
+use {
+	ArithmeticOperator
+	ComparisonOperator
+	FieldMode
+	Target
+	TestMode
+	ValueType
+} = root.checked.core
 use { Body, LocalKind, LocalState } = root.scopes
 use {
 	Alias
@@ -278,6 +285,17 @@ export namespace = {
 		if node is Node.Identifier { unmarked(node.name) } else { none }
 	}
 
+	-- The name that an expression is. Many questions are about names and paths alone, and asked of
+	-- each expression: these two functions make no `View` of the others.
+	function name = (tree: SyntaxTree, id: NodeId): Name? => identifier(tree, ungrouped(tree, id))
+
+	-- The operands of an expression that is a path.
+	function path = (tree: SyntaxTree, id: NodeId): Array<NodeId>? => {
+		if tree.node(ungrouped(tree, id)) is not Node.Access { return none }
+		let access = view(tree, id)
+		if access is View.Access { access.items } else { none }
+	}
+
 	function span = (tree: SyntaxTree, id: NodeId): SourceSpan => tree.span(id)
 
 	function children = (tree: SyntaxTree, id: NodeId): Array<NodeId> => tree.children(id)
@@ -344,11 +362,17 @@ export namespace = {
 	}
 
 	-- These declarations share a block's lexical names but do not allocate locals.
-	function blockDeclaration = (tree: SyntaxTree, id: NodeId): Name? => when view(tree, id) is {
-		View.TypeDeclaration as { name } => name
-		View.Static as { name } => name
-		View.Function as { name, isPredicate } => if isPredicate { name } else { none }
-		else => none
+	function blockDeclaration = (tree: SyntaxTree, written: NodeId): Name? => {
+		let id = ungrouped(tree, written)
+		use node = tree.node(id)
+		when node is {
+			Node.Static as { name } => name
+			Node.Type as { name } => name
+			Node.ExportType => exported(tree, id)
+			Node.Component as { name } => name ?? exported(tree, id)
+			Node.Predicate as { name } => name ?? exported(tree, id)
+			else => none
+		}
 	}
 
 	-- The type of a field that is a side of a relation.
@@ -606,6 +630,48 @@ export namespace = {
 		let written = view(tree, id)
 		if written is not View.StaticIf { return true }
 		written.elseBody is not none and hasLastElse(tree, written.elseBody)
+	}
+
+	-- A path written in the code, with the name that a `use` gives to its end.
+	type WrittenPath = { alias: Name? = none, names: Array<Name> }
+
+	-- The paths written in a file, in the order of the source. The code that an `@if` drops from the
+	-- program names nothing.
+	function writtenPaths = (tree: SyntaxTree, file: NodeId, target: Target): Array<WrittenPath> => {
+		mutable paths: Array<WrittenPath> = []
+		mutable pending = [file]
+		while let id = pending.pop() {
+			use node = tree.node(id)
+			if node is Node.If and node.isCompileTime {
+				let holds = testsTarget(tree, node.condition, target)
+				let kept = if holds is none { none } else if holds { node.thenBody } else {
+					node.elseBody
+				}
+				if kept is not none { pending.push(kept) }
+				pending.push(node.condition)
+				continue
+			}
+			-- Nothing says yet which turns there are.
+			if node is Node.For and node.isCompileTime { continue }
+			when node is {
+				Node.Identifier | Node.Access => paths.push({ names = pathNames(tree, id) })
+				Node.Use as { name, expression } => {
+					paths.push({ alias = name, names = pathNames(tree, expression) })
+				}
+				Node.Destructuring as { kind, pattern, expression } => {
+					if kind == DeclarationKind.alias {
+						mutable bound: Array<BoundName> = []
+						addBindings(tree, pattern, pathNames(tree, expression), bound)
+						for { name, source } in bound {
+							paths.push({ alias = name, names = copy source })
+						}
+					}
+				}
+				else => {}
+			}
+			append(pending, tree.children(id).reverse())
+		}
+		paths
 	}
 
 	-- The marked names that no call of the compiler needs.
@@ -1445,6 +1511,19 @@ export namespace = {
 	}
 }
 
+-- What `std.build.target is "native"` gives for this target, or `none` for another condition.
+function testsTarget = (tree: SyntaxTree, condition: NodeId, target: Target): Boolean? => {
+	use test = tree.node(ungrouped(tree, condition))
+	if test is not Node.Is { return none }
+	let path = syntax.pathNames(tree, test.left).map((name) => name.text)
+	if path != ["std", "build", "target"] { return none }
+	use pattern = tree.node(test.right)
+	when pattern is {
+		Node.StringLiteral as text => (text == "{target}") != test.negated
+		else => none
+	}
+}
+
 -- Adds each name that a pattern binds, with the names that lead to its value: those of the source,
 -- then the fields.
 function addBindings = (
@@ -1615,6 +1694,7 @@ function bracesView = (
 -- Keep a chain together from its first safe access. A later guard applies to the actual return type
 -- of the preceding method. Parentheses end the chain.
 function safeAccess = (tree: SyntaxTree, id: NodeId): View? => {
+	if not hasSafeAccess(tree, id) { return none }
 	mutable steps: Array<{ isSafe: Boolean, step: Step }> = []
 	mutable current = id
 	mutable left: NodeId? = none
@@ -1648,6 +1728,24 @@ function safeAccess = (tree: SyntaxTree, id: NodeId): View? => {
 	}
 	if left is none { return none }
 	View.SafeAccess { left, steps = steps.values().firstValues(length).toArray().reverse() }
+}
+
+-- Whether a chain has a safe access. Each view of a call or of a path asks it, and few have one.
+function hasSafeAccess = (tree: SyntaxTree, id: NodeId): Boolean => {
+	mutable current = id
+	loop {
+		use node = tree.node(current)
+		current = when node is {
+			Node.FunctionCall as { callee } => {
+				use called = tree.node(callee)
+				if called is Node.GenericApplication { called.target } else { callee }
+			}
+			Node.Access as { operands } => operands.get(0) ?? return false
+			Node.Index as { target } => target
+			Node.OptionalAccess as { operands } => return operands.length >= 2
+			else => return false
+		}
+	}
 }
 
 -- The fields of a path from its last one, which its first operand does not name.

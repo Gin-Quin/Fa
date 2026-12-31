@@ -1,6 +1,6 @@
 //! Check package rules with the same folder tables as the command line.
 use fa_checker::checked::{ExpressionKind, Statement, Type};
-use fa_checker::{Checked, Target, check_modules};
+use fa_checker::{Checked, Target, check_modules, named_files};
 use fa_codebase_parser::{Codebase, FileKind, Layout};
 
 fn package(inputs: &[(&str, &str)], path: &str) -> Checked {
@@ -433,4 +433,38 @@ fn a_change_of_a_private_value_of_another_file_needs_no_word() {
 		let checked = package(&[(path, &main), ("library/store.fa", store)], path);
 		assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
 	}
+}
+
+#[test]
+fn the_paths_of_a_file_name_those_to_load_with_it() {
+	let main = "use { texts, numbers { count } } = library
+use { line } = texts
+export function = () => {
+	console.log(library.format(count()), texts.last, texts.none.first)
+	@if std.build.target is not \"native\" { library.page() } @else { library.window() }
+}";
+	let paths = [
+		"application/main.fa",
+		"library/format.fa",
+		"library/numbers/count.fa",
+		"library/numbers/total.fa",
+		"library/page.fa",
+		"library/texts/last.fa",
+		"library/texts/line.fa",
+		"library/window.fa",
+	];
+	let codebase = Codebase::from_paths(Layout::Package, paths, None);
+	let files = fa_parser::parse_files(&[(paths[0], main)]);
+	let named = |target| {
+		let named = named_files(&files, &codebase, &[0], target).into_iter();
+		named.map(|file| paths[file]).collect::<Vec<_>>()
+	};
+	assert_eq!(
+		named(Target::Bun),
+		[paths[1], paths[2], paths[4], paths[5], paths[6]]
+	);
+	assert_eq!(
+		named(Target::Native),
+		[paths[1], paths[2], paths[5], paths[6], paths[7]]
+	);
 }

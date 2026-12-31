@@ -3,12 +3,50 @@
 @.2 = private unnamed_addr constant [1 x i8] c" "
 
 declare ptr @fa_allocate_items(i64, i64) nounwind
+define linkonce_odr hidden ptr @"short fa_allocate_items"(i64 %0, i64 %1) alwaysinline nounwind {
+	%skips = icmp eq i64 %0, 0
+	br i1 %skips, label %end, label %call
+end:
+	ret ptr null
+call:
+	%result = call ptr @fa_allocate_items(i64 %0, i64 %1)
+	ret ptr %result
+}
 declare void @fa_array_close(ptr, i64, i64) nounwind
 declare ptr @fa_array_open(ptr, i64, i64, i64) nounwind
+define linkonce_odr hidden ptr @"short fa_array_open"(ptr %0, i64 %1, i64 %2, i64 %3) alwaysinline nounwind {
+	%place = getelementptr i8, ptr %0, i64 8
+	%length = load i64, ptr %place
+	%limit = getelementptr i8, ptr %0, i64 16
+	%capacity = load i64, ptr %limit
+	%fits = icmp ult i64 %length, %capacity
+	%ends = icmp eq i64 %1, %length
+	%skips = and i1 %fits, %ends
+	br i1 %skips, label %end, label %call
+end:
+	%longer = add i64 %length, 1
+	store i64 %longer, ptr %place
+	%items = load ptr, ptr %0
+	%offset = mul i64 %length, %2
+	%room = getelementptr i8, ptr %items, i64 %offset
+	ret ptr %room
+call:
+	%result = call ptr @fa_array_open(ptr %0, i64 %1, i64 %2, i64 %3)
+	ret ptr %result
+}
 declare void @fa_array_sort(ptr, i64, ptr) nounwind
 declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_release(ptr %0)
+	ret void
+}
 declare ptr @fa_text_copy(ptr) nounwind
 declare i32 @fa_text_order(ptr, ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
@@ -76,7 +114,7 @@ define linkonce_odr hidden void @"release Array<String>"(ptr %.first) #0 {
 	br label %.4
 .6:
 	%.13 = load ptr, ptr %.first
-	call void @fa_release(ptr %.13)
+	call void @"short fa_release"(ptr %.13)
 	ret void
 }
 
@@ -88,7 +126,7 @@ define hidden void @"fa.main"() #0 {
 	%"first" = alloca ptr, align 8
 	%"%0" = alloca i1, align 1
 	%"%1" = alloca ptr, align 8
-	%.1 = call ptr @fa_allocate_items(i64 1, i64 8)
+	%.1 = call ptr @"short fa_allocate_items"(i64 1, i64 8)
 	store ptr %.1, ptr %"items"
 	%.2 = getelementptr inbounds i8, ptr %"items", i64 8
 	store i64 1, ptr %.2
@@ -114,14 +152,14 @@ define hidden void @"fa.main"() #0 {
 	store i64 %.19, ptr %.20
 	br label %.14
 .13:
-	%.21 = call ptr @fa_array_open(ptr %"items", i64 %.12, i64 8, i64 4)
+	%.21 = call ptr @"short fa_array_open"(ptr %"items", i64 %.12, i64 8, i64 4)
 	br label %.14
 .14:
 	%.22 = load ptr, ptr %"items"
 	%.23 = getelementptr inbounds ptr, ptr %.22, i64 %.12
 	call void @llvm.memcpy.p0.p0.i64(ptr %.23, ptr %".6", i64 8, i1 false)
 	store ptr @.1, ptr %".24"
-	%.25 = call ptr @fa_array_open(ptr %"items", i64 0, i64 8, i64 4)
+	%.25 = call ptr @"short fa_array_open"(ptr %"items", i64 0, i64 8, i64 4)
 	call void @llvm.memcpy.p0.p0.i64(ptr %.25, ptr %".24", i64 8, i1 false)
 	%.26 = load ptr, ptr %"items"
 	%.27 = getelementptr inbounds ptr, ptr %.26, i64 1

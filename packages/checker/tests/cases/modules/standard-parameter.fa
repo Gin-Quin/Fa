@@ -1,0 +1,2 @@
+function read = (std: { build: { target: String } }) => std.build.target -- error: MOD019
+console.log(read({ build = { target = "local" } }))

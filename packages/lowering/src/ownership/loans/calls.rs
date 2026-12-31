@@ -368,7 +368,7 @@ impl<'ir> Walk<'_, 'ir> {
 		let mut loans = self.lend_closure(here, closure, (true, true), state);
 		loans.extend(self.callback(here, code, state));
 		let read = self.known.summaries[closure.1.0.index()].reads.iter();
-		let read = read.map(|&module| Spot::whole(self.code.root(Root::Module(module))));
+		let read = read.map(|module| Spot::whole(self.code.root(Root::Module(module))));
 		loans.extend(read.map(|spot| {
 			let loan = Loan::Place {
 				spot,
@@ -529,7 +529,7 @@ impl<'ir> Walk<'_, 'ir> {
 		for (&argument, parameter) in arguments.iter().zip(parameters) {
 			if parameter.ownership == Ownership::Mutable
 				&& let Some(place) = argument.place()
-				&& self.place_handles(place) > 0
+				&& self.code.handles(place) > 0
 			{
 				let own = self.code.spot(place);
 				let mut kept = loans.clone();

@@ -9,24 +9,22 @@ use {
 	Program
 	Statement
 	observes
+	keepsThread
 	operandPlace
 	placeOf
-	signature
-	statementCall
+	startsTask
 	statementCallee
-	statementInputs
-	statementStart
 } = deps.ir.program.core
 use { Ownership, TypeId, TypeKind } = deps.ir.types
 use { at, small } = deps.foundation
 use { Point } = root.ownership.flow
 use { functionsOf } = root.ownership.loans.callbacks
-use { Closure, Code, handles } = root.ownership.loans.code
+use { Closure, Code } = root.ownership.loans.code
 use { byNumber, insert } = root.ownership.loans.sorted
 use { Root } = root.ownership.loans.spots
 use { Act, Asked, Effects, Known } = root.ownership.loans.summary
-use { accesses, addPlaces } = root.ownership.loans.uses
-use { placeHandles } = root.ownership.loans.walk
+use { addPlaces, isAsync } = root.ownership.loans.uses
+use { placeHandles, Walk } = root.ownership.loans.walk
 use places = root.ownership.places
 
 -- What a function does to the values that every thread can reach, itself and through each function
@@ -40,19 +38,16 @@ export namespace = {
 		program: Program
 		known: Known
 		code: Code
-		asked: Asked
+		walk: Walk
 		point: Point
-		statement: Statement
-	): Effects mutates asked => {
-		mutable found = effectsOfCalls(program, known, code, asked, point, statement)
-		for { spot, act } in accesses(program, known, code, asked, statement) {
+	): Effects mutates walk.asked => {
+		mutable found = effectsOfCalls(program, known, code, walk.asked, point)
+		for { spot, act } in at(walk.accesses, point) {
 			let module = code.module(spot.root)
 			if module is none { continue }
-			if act == Act.read { insert(found.reads, module, byNumber) } else {
-				insert(found.changes, module, byNumber)
-			}
+			if act == Act.read { found.reads.add(module) } else { found.changes.add(module) }
 		}
-		if handledRoots(program, code, statement).some((owner) => code.module(owner) is not none) {
+		if handledRoots(program, code, point).some((owner) => code.module(owner) is not none) {
 			found.isTied = true
 		}
 		found
@@ -65,9 +60,9 @@ export namespace = {
 		code: Code
 		asked: Asked
 		point: Point
-		statement: Statement
 	): Effects mutates asked => {
 		mutable found: Effects = {}
+		use statement = code.flow.step(point)
 		let destructor = when statement is {
 			Statement.Defer as { destructor } => destructor
 			Statement.Finalize as { destructor } => destructor
@@ -80,17 +75,16 @@ export namespace = {
 		}
 		-- Nobody waits for the end of this task.
 		if statement is Statement.Start { found.isTied = true }
-		let inputs = statementInputs(statement)
 		let callee = statementCallee(statement)
 		if callee is none { return found }
+		use inputs = code.flow.inputs(point)
 		when callee is {
 			Callee.Function as { functionId } =>
 				runFunction(program, known, code, asked, functionId, inputs, found)
 			Callee.Indirect as { local } => {
 				runValue(program, known, code, asked, placeOf(local), inputs, found)
-				use sites = at(known.sites, code.functionId)
-				if sites is not none and at(sites, point).changesArguments {
-					found.changes = []
+				if code.changesArguments.includes(point) {
+					found.changes = {}
 					found.changesCaptured = false
 				}
 				runGiven(program, known, code, asked, inputs, found)
@@ -104,16 +98,22 @@ export namespace = {
 				runGiven(program, known, code, asked, inputs, found)
 			}
 		}
-		if statementStart(statement) is not none { found.starts = true }
-		if blocks(program, code, statement) { found.starts = false }
+		if startsTask(statement) { found.starts = true }
+		-- The call keeps the thread until the function that waits has ended.
+		if keepsThread(statement) and isAsync(program, code, callee) { found.starts = false }
 		found
 	}
 
 	-- The owners of the places with tasks or observers that the statement uses.
-	function handledRoots = (program: Program, code: Code, statement: Statement): Array<Root> => {
+	function handledRoots = (program: Program, code: Code, point: Point): Array<Root> => {
+		if not code.holdsHandle { return [] }
+		use statement = code.flow.step(point)
 		mutable pending: Array<Place> = []
-		addPlaces(pending, places.reads(statement))
-		addPlaces(pending, statementInputs(statement))
+		places.eachRead(statement, (operand) => {
+			let place = operandPlace(operand)
+			if place is not none { pending.push(place) }
+		})
+		addPlaces(pending, code.flow.inputs(point))
 		when statement is {
 			Statement.Assign as { place } => pending.push(copy place)
 			Statement.Finalize as { place } => pending.push(copy place)
@@ -127,7 +127,7 @@ export namespace = {
 			if named is not none {
 				addPlaces(pending, named.closure.captures)
 			} else if placeHandles(program, code, place) > 0 {
-				roots.push(code.rootOf(code.spot(program, place).root))
+				roots.push(code.rootOf(code.ownerOf(place)))
 			}
 		}
 		roots
@@ -187,18 +187,6 @@ function canBeReplaced = (
 	if module is none { return false }
 	asked.changes = true
 	known.changed.includes(module)
-}
-
--- Whether the statement keeps the thread until a function that waits has ended.
-function blocks = (program: Program, code: Code, statement: Statement): Boolean => {
-	let call = statementCall(statement)
-	if call is none or not call.blocks { return false }
-	when call.callee is {
-		Callee.Function as { functionId } => program.functionAt(functionId).isAsync
-		Callee.Indirect as { local } =>
-			signature(program.types, program.functionAt(code.functionId), local).isAsync
-		Callee.Builtin => false
-	}
 }
 
 function runFunction = (
@@ -276,7 +264,7 @@ function runAny = (
 				let captureType = owner.local(local).valueType
 				if program.types.kind(captureType) is TypeKind.Function {
 					if summary.effects.runs.includes(local) { pending.push(captureType) }
-				} else if handles(program.types, captureType) > 0 {
+				} else if program.types.handles(captureType) > 0 {
 					found.isTied = true
 				} else if code.borrows
 					.includes(local) {

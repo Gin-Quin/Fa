@@ -10,7 +10,7 @@ use fa_parser::nodes::{
 };
 use fa_parser::{Name, Node, SourceSpan, TypedSyntaxTree};
 
-use crate::checked::{ArithmeticOperator, ComparisonOperator, FieldMode, TestMode, Type};
+use crate::checked::{ArithmeticOperator, ComparisonOperator, FieldMode, Target, TestMode, Type};
 use crate::scopes::{Body, LocalKind, LocalState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -845,6 +845,87 @@ pub fn has_last_else(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 	true
 }
 
+/// The paths written in a file, in the order of the source, each one with the name that a `use` gives
+/// to its end. The code that an `@if` drops from the program names nothing.
+pub fn paths(
+	tree: &TypedSyntaxTree,
+	file: usize,
+	target: Target,
+) -> Vec<(Option<Name>, Vec<Name>)> {
+	let mut paths = Vec::new();
+	let mut pending = vec![file];
+	while let Some(index) = pending.pop() {
+		let mut children = Vec::new();
+		match node(tree, index) {
+			Node::If {
+				is_compile_time: true,
+				condition,
+				then_body,
+				else_body,
+			} => {
+				children.push(*condition);
+				match tests_target(tree, *condition, target) {
+					Some(true) => children.push(*then_body),
+					Some(false) => children.extend(*else_body),
+					None => {}
+				}
+			}
+			// Nothing says yet which turns there are.
+			Node::For {
+				is_compile_time: true,
+				..
+			} => {}
+			node => {
+				match node {
+					Node::Identifier { .. } | Node::Access { .. } => {
+						paths.push((None, path_names(tree, index)))
+					}
+					Node::Use {
+						name, expression, ..
+					} => paths.push((Some(*name), path_names(tree, *expression))),
+					Node::Destructuring {
+						kind: DeclarationKind::Use,
+						pattern,
+						expression,
+					} => each_binding(
+						tree,
+						*pattern,
+						&path_names(tree, *expression),
+						&mut |name, path| {
+							paths.push((Some(name), path.to_vec()));
+						},
+					),
+					_ => {}
+				}
+				node.for_each_child(|child| children.push(child));
+			}
+		}
+		pending.extend(children.into_iter().rev());
+	}
+	paths
+}
+
+/// What `std.build.target is "native"` gives for this target, or nothing for another condition.
+fn tests_target(tree: &TypedSyntaxTree, condition: usize, target: Target) -> Option<bool> {
+	let Node::Is {
+		left,
+		right,
+		negated,
+	} = node(tree, ungrouped(tree, condition))
+	else {
+		return None;
+	};
+	let Node::StringLiteral(text) = node(tree, *right) else {
+		return None;
+	};
+	let names = path_names(tree, *left)
+		.into_iter()
+		.map(|name| tree.name(name));
+	names
+		.eq(["std", "build", "target"])
+		.then_some((text == target.name()) != *negated)
+}
+
 /// The marked names that no call of the compiler needs.
 pub fn misplaced_marks(tree: &TypedSyntaxTree) -> Vec<usize> {
 	if !tree.source.contains('@') {
@@ -1281,6 +1362,9 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 /// Keep a chain together from its first safe access. A later guard applies to the actual
 /// return type of the preceding method. Parentheses end the chain.
 fn safe_access(tree: &TypedSyntaxTree, index: usize) -> Option<View<'_>> {
+	if !has_safe_access(tree, index) {
+		return None;
+	}
 	let mut steps = Vec::new();
 	let mut current = index;
 	let mut guarded = None;
@@ -1322,6 +1406,22 @@ fn safe_access(tree: &TypedSyntaxTree, index: usize) -> Option<View<'_>> {
 	steps.truncate(length);
 	steps.reverse();
 	Some(View::SafeAccess { left, steps })
+}
+
+/// Whether a chain has a safe access. Each view of a call or of a path asks it, and few have one.
+fn has_safe_access(tree: &TypedSyntaxTree, mut index: usize) -> bool {
+	loop {
+		index = match node(tree, index) {
+			Node::FunctionCall { function, .. } => match node(tree, *function) {
+				Node::GenericApplication { target, .. } => *target,
+				_ => *function,
+			},
+			Node::Access { operands } if !operands.is_empty() => operands[0],
+			Node::Index { target, .. } => *target,
+			Node::OptionalAccess { operands } => return operands.len() >= 2,
+			_ => return false,
+		};
+	}
 }
 
 /// Explicit type arguments and ordinary arguments of a call in a guarded chain.

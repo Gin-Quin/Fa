@@ -7,6 +7,7 @@ use std::rc::Rc;
 use fa_ir::{FunctionId, LocalId, ModuleId, Operand, Place, Reference, Statement, Value};
 
 use super::super::{flow::Point, notes::Site, value};
+use super::callbacks::Values;
 use super::code::{Closure, Code, Root, Spot, handles};
 use super::derived::Derivations;
 use super::uses::Act;
@@ -40,8 +41,7 @@ pub(super) struct Walk<'a, 'ir> {
 #[derive(Clone, Copy)]
 pub(super) struct Known<'a, 'ir> {
 	pub codes: &'a [Code<'ir>],
-	/// The functions used as values.
-	pub values: &'a [FunctionId],
+	pub values: &'a Values<'ir>,
 	pub derivations: &'a Derivations,
 	pub summaries: &'a [Summary],
 	/// The values of the modules that some function changes.
@@ -140,7 +140,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			match reference {
 				Reference::Module(module) => {
 					let reads = self.module_reads(module);
-					self.summary.reads.extend(reads);
+					reads.for_each(|module| self.summary.reads.insert(module));
 				}
 				Reference::Function(id) => {
 					let reads = &self.known.summaries[id.index()].reads;
@@ -154,7 +154,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 	pub fn module_reads(&self, module: ModuleId) -> impl Iterator<Item = ModuleId> + use<'a> {
 		let summaries = self.known.summaries;
 		let compute = self.known.derivations.get(&module);
-		let reads = compute.map(|&compute| summaries[compute].reads.iter().copied());
+		let reads = compute.map(|&compute| summaries[compute].reads.iter());
 		std::iter::once(module).chain(reads.into_iter().flatten())
 	}
 
@@ -200,11 +200,9 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 	fn states(&mut self) -> Vec<Option<State>> {
 		let code = self.code;
 		let mut states: Vec<Option<State>> = vec![None; code.flow.steps.len()];
-		let parameters = code.function.parameters().iter().zip(0..);
-		let parameters = parameters.filter(|(parameter, _)| handles(&parameter.value_type) > 0);
+		let parameters = (0..code.function.parameter_count as u32).map(LocalId);
 		let mut held = BTreeMap::new();
-		for (_, position) in parameters {
-			let local = LocalId(position);
+		for local in parameters.filter(|&local| code.handles(&local.into()) > 0) {
 			let holder = Some(code.spot(&local.into()).root);
 			let loans: &mut Rc<Loans> = held.entry(holder).or_default();
 			Rc::make_mut(loans).insert(Loan::Held(local), 0);
@@ -293,13 +291,13 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			Statement::Declare { local, .. } if self.code.is_owner(*local) => {
 				let holder = Some(Root::Local(*local));
 				remove(&mut state, &holder);
-				if handles(&self.code.function.local(*local).value_type) > 0 {
+				if self.code.handles(&(*local).into()) > 0 {
 					self.keep(here, Destination::Holder(holder), loans, &mut state);
 				}
 			}
 			Statement::Assign { place, .. } => {
 				self.release(place, &mut state);
-				if self.place_handles(place) > 0 {
+				if self.code.handles(place) > 0 {
 					let holder = Destination::Holder(Some(self.code.spot(place).root));
 					self.keep(here, holder, loans, &mut state);
 				}
@@ -344,14 +342,10 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		}
 	}
 
-	pub fn place_handles(&self, place: &Place) -> usize {
-		place.value_type(self.code.function).map_or(0, handles)
-	}
-
 	/// The handles of the place end or leave it. Another one can stay in the same owner.
 	pub fn release(&self, place: &Place, state: &mut State) {
 		let spot = self.code.spot(place);
-		if self.place_handles(place) > 0
+		if self.code.handles(place) > 0
 			&& (spot.is_whole() || handles(self.code.root_type(spot.root)) == 1)
 		{
 			remove(state, &Some(spot.root));
@@ -361,7 +355,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 	/// The loans of the handles that the operand gives or lends.
 	pub fn held(&self, operand: &Operand, state: &State) -> Loans {
 		match operand.place() {
-			Some(place) if self.place_handles(place) > 0 => {
+			Some(place) if self.code.handles(place) > 0 => {
 				let holder = Some(self.code.spot(place).root);
 				(state.get(&holder)).map_or_else(Loans::new, |loans| (**loans).clone())
 			}

@@ -3,4 +3,3 @@ namespace std = { -- error: MOD019
 }
 use { target } = std.build
 console.log(target, std.build.target)
-function read = (std: { build: { target: String } }) => std.build.target -- error: MOD019

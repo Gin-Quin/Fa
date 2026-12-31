@@ -63,9 +63,14 @@ export namespace = {
 			captures.sort()
 		}
 
-		function of = (body: Body, types: Types, code: Code, expression: ExpressionId): Self => {
+		function of = (
+			body: Body
+			types: Types
+			code: Code
+			expression: ExpressionId
+		): Self mutates types.functionHolders => {
 			mutable running: Self = {}
-			if not types.holdsFunction(code.expression(expression).valueType) {
+			if not types.rememberFunction(code.expression(expression).valueType) {
 				return running
 			}
 			when code.expression(expression).kind is {
@@ -133,8 +138,8 @@ export namespace = {
 		code: Code
 		local: LocalId
 		expression: ExpressionId
-	) mutates body.access.known => {
-		if not types.holdsFunction(code.expression(expression).valueType) {
+	) mutates body.access.known, types.functionHolders => {
+		if not types.rememberFunction(code.expression(expression).valueType) {
 			return
 		}
 		mutable running = RunningCode.of(body, types, code, expression)

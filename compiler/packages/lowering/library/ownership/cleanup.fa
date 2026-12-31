@@ -60,7 +60,8 @@ export namespace = {
 			}
 			assert index < assembly.program.functions.length
 			closeFunction(types, plans, ending, assembly.program.functions[index])
-			given.statements = copy plans.sites
+			given.statements = plans.sites
+			plans.sites = []
 		}
 		let file = assembly.program.functionAt(assembly.program.entry).file
 		-- Reserve before expanding. A recursive field can therefore reuse the helper currently
@@ -233,9 +234,9 @@ function closeBlock = (
 	mutable out: Array<Statement> = []
 	-- The locals of this block that its end drops, in the order of their declarations.
 	mutable kept: Array<LocalId> = []
-	let count = block.statements.length
-	for given, position in block.statements {
-		mutable statement = copy given
+	block.statements.reverseInPlace()
+	while let given = block.statements.pop() {
+		mutable statement = given
 		when statement is {
 			Statement.If => {
 				closeBlock(types, plans, ending, statement.thenBlock)
@@ -276,7 +277,7 @@ function closeBlock = (
 			if destructor is not none { out.push(Statement.Defer { local = declared, destructor }) }
 			if ending.has(declared) { kept.push(declared) }
 		}
-		if ending.isRoot or position + 1 < count or endsBefore(kept, site.ends) {
+		if ending.isRoot or block.statements.length > 0 or endsBefore(kept, site.ends) {
 			for local in site.ends {
 				if ending.has(local) {
 					let destructor = at(ending.destructors, local)

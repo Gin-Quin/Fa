@@ -4,6 +4,7 @@
 use std::fmt::{self, Display, Formatter};
 
 use crate::llvm::{BOOLEAN, Machine, list};
+use crate::module::SHARED;
 
 pub struct Function {
 	pub name: &'static str,
@@ -11,7 +12,49 @@ pub struct Function {
 	parameters: &'static [Machine],
 	/// Whether the function ends the program.
 	stops: bool,
+	shortcut: Option<Shortcut>,
 }
+
+/// What spares most calls of a function that programs call all the time. It stands before the call,
+/// in a small function that LLVM copies to its own calls.
+struct Shortcut {
+	/// Instructions that tell in `%skips` whether the program can go on without the runtime.
+	test: &'static str,
+	/// The instructions that it needs then, up to `ret`.
+	end: &'static str,
+}
+
+/// An address without a block.
+const EMPTY: &str = "%skips = icmp eq ptr %0, null";
+/// The block of an array without items.
+const NO_ITEM: &str = "%skips = icmp eq i64 %0, 0";
+/// A big integer without a block.
+const SMALL: &str = "\
+	%word = ptrtoint ptr %0 to i64
+	%odd = trunc i64 %word to i1
+	%empty = icmp eq ptr %0, null
+	%skips = or i1 %odd, %empty";
+/// A table that never had an entry.
+const UNUSED: &str = "\
+	%place = getelementptr i8, ptr %0, i64 24
+	%index = load ptr, ptr %place
+	%skips = icmp eq ptr %index, null";
+/// A new item at the end of an array whose block has room for it.
+const ROOM: &str = "\
+	%place = getelementptr i8, ptr %0, i64 8
+	%length = load i64, ptr %place
+	%limit = getelementptr i8, ptr %0, i64 16
+	%capacity = load i64, ptr %limit
+	%fits = icmp ult i64 %length, %capacity
+	%ends = icmp eq i64 %1, %length
+	%skips = and i1 %fits, %ends";
+const TAKE_ROOM: &str = "\
+	%longer = add i64 %length, 1
+	store i64 %longer, ptr %place
+	%items = load ptr, ptr %0
+	%offset = mul i64 %length, %2
+	%room = getelementptr i8, ptr %items, i64 %offset
+	ret ptr %room";
 
 pub const WORD: Machine = Machine::Integer(64);
 const POINTER: Machine = Machine::Pointer;
@@ -29,6 +72,7 @@ const fn function(
 		result,
 		parameters,
 		stops: false,
+		shortcut: None,
 	}
 }
 
@@ -39,15 +83,23 @@ const fn stop(name: &'static str, parameters: &'static [Machine]) -> Function {
 	}
 }
 
+impl Function {
+	const fn unless(self, test: &'static str, end: &'static str) -> Self {
+		let shortcut = Some(Shortcut { test, end });
+		Self { shortcut, ..self }
+	}
+}
+
 pub const ARGUMENTS: Function = function("fa_arguments", None, &[POINTER]);
 pub const TEST_INDEX: Function = function("fa_test_index", Some(WORD), &[]);
 
 pub const ALLOCATE: Function = function("fa_allocate", Some(POINTER), &[WORD]);
-pub const RELEASE: Function = function("fa_release", None, &[POINTER]);
+pub const RELEASE: Function = function("fa_release", None, &[POINTER]).unless(EMPTY, "ret void");
 
 pub const RECURSIVE_TRANSFER: Function =
 	function("fa_recursive_transfer", None, &[POINTER, POINTER, POINTER]);
-pub const RECURSIVE_RELEASE: Function = function("fa_recursive_release", None, &[POINTER, POINTER]);
+pub const RECURSIVE_RELEASE: Function =
+	function("fa_recursive_release", None, &[POINTER, POINTER]).unless(EMPTY, "ret void");
 pub const RECURSIVE_HASH: Function = function("fa_recursive_hash", Some(WORD), &[POINTER, POINTER]);
 pub const RECURSIVE_PRINT: Function = function("fa_recursive_print", None, &[POINTER, POINTER]);
 pub const RECURSIVE_EQUAL: Function = function(
@@ -56,9 +108,10 @@ pub const RECURSIVE_EQUAL: Function = function(
 	&[POINTER, POINTER, POINTER],
 );
 
-pub const ALLOCATE_ITEMS: Function = function("fa_allocate_items", Some(POINTER), &[WORD, WORD]);
+pub const ALLOCATE_ITEMS: Function =
+	function("fa_allocate_items", Some(POINTER), &[WORD, WORD]).unless(NO_ITEM, "ret ptr null");
 pub const ARRAY_OPEN: Function =
-	function("fa_array_open", Some(POINTER), &[POINTER, WORD, WORD, WORD]);
+	function("fa_array_open", Some(POINTER), &[POINTER, WORD, WORD, WORD]).unless(ROOM, TAKE_ROOM);
 pub const ARRAY_CLOSE: Function = function("fa_array_close", None, &[POINTER, WORD, WORD]);
 pub const ARRAY_SWAP: Function = function("fa_array_swap", None, &[POINTER, WORD, WORD, WORD]);
 pub const ARRAY_REVERSE: Function = function("fa_array_reverse", None, &[POINTER, WORD]);
@@ -87,7 +140,8 @@ pub const TABLE_FIND: Function = function(
 pub const TABLE_PUSH: Function = function("fa_table_push", Some(POINTER), &[POINTER, WORD, WORD]);
 pub const TABLE_REMOVE: Function = function("fa_table_remove", None, &[POINTER, WORD]);
 pub const TABLE_COPY: Function = function("fa_table_copy", None, &[POINTER, POINTER, WORD]);
-pub const TABLE_RELEASE: Function = function("fa_table_release", None, &[POINTER]);
+pub const TABLE_RELEASE: Function =
+	function("fa_table_release", None, &[POINTER]).unless(UNUSED, "ret void");
 
 pub const GROWING_EXTEND: Function = function("fa_growing_extend", None, &[POINTER, WORD, WORD]);
 pub const GROWING_RELEASE: Function = function("fa_growing_release", None, &[POINTER]);
@@ -117,8 +171,10 @@ pub const DECODE_UTF8_LOSSY: Function = function("fa_decode_utf8_lossy", Some(PO
 
 pub const ENVIRONMENT_CREATE: Function =
 	function("fa_environment_create", Some(POINTER), &[WORD, POINTER]);
-pub const ENVIRONMENT_COPY: Function = function("fa_environment_copy", Some(POINTER), &[POINTER]);
-pub const ENVIRONMENT_RELEASE: Function = function("fa_environment_release", None, &[POINTER]);
+pub const ENVIRONMENT_COPY: Function =
+	function("fa_environment_copy", Some(POINTER), &[POINTER]).unless(EMPTY, "ret ptr %0");
+pub const ENVIRONMENT_RELEASE: Function =
+	function("fa_environment_release", None, &[POINTER]).unless(EMPTY, "ret void");
 
 pub const OPEN_TASKS: Function = function("fa_open_tasks", None, &[]);
 pub const RUN_TASKS: Function = function("fa_run_tasks", Some(POINTER), &[]);
@@ -234,8 +290,10 @@ pub const TEXT_CHARACTERS: Function = function("fa_text_characters", None, &[POI
 pub const TEXT_SPLIT: Function = function("fa_text_split", None, &[POINTER, POINTER, POINTER]);
 pub const TEXT_JOIN: Function = function("fa_text_join", Some(POINTER), &[POINTER, POINTER]);
 
-pub const BIG_COPY: Function = function("fa_big_copy", Some(POINTER), &[POINTER]);
-pub const BIG_RELEASE: Function = function("fa_big_release", None, &[POINTER]);
+pub const BIG_COPY: Function =
+	function("fa_big_copy", Some(POINTER), &[POINTER]).unless(SMALL, "ret ptr %0");
+pub const BIG_RELEASE: Function =
+	function("fa_big_release", None, &[POINTER]).unless(SMALL, "ret void");
 pub const BIG_COMPUTE: Function = function(
 	"fa_big_compute",
 	Some(POINTER),
@@ -287,7 +345,51 @@ pub fn extension(machine: Machine) -> &'static str {
 	if machine == BOOLEAN { "zeroext " } else { "" }
 }
 
-/// The declaration of the function in a module.
+impl Function {
+	/// The symbol of the function for the code that calls it.
+	pub fn symbol(&self) -> String {
+		match self.shortcut {
+			Some(_) => format!("@\"short {}\"", self.name),
+			None => format!("@{}", self.name),
+		}
+	}
+
+	/// The type that a call gives.
+	pub fn result_text(&self) -> String {
+		let result = self.result;
+		result.map_or("void".into(), |machine| {
+			format!("{}{machine}", extension(machine))
+		})
+	}
+
+	/// The function that stands before the calls.
+	fn define_short(&self, shortcut: &Shortcut) -> String {
+		let parameters = self.parameters.iter().enumerate();
+		let parameters = parameters.map(|(index, machine)| format!("{machine} %{index}"));
+		let (result, parameters) = (self.result_text(), list(parameters));
+		let (call, end) = match self.result {
+			Some(machine) => ("%result = call", format!("ret {machine} %result")),
+			None => ("call", "ret void".into()),
+		};
+		format!(
+			"define {SHARED} {result} {}({parameters}) alwaysinline nounwind {{
+	{}
+	br i1 %skips, label %end, label %call
+end:
+	{}
+call:
+	{call} {result} @{}({parameters})
+	{end}
+}}",
+			self.symbol(),
+			shortcut.test,
+			shortcut.end,
+			self.name,
+		)
+	}
+}
+
+/// The declaration, and what stands before the calls.
 impl Display for Function {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		let parameters = self.parameters.iter().map(|&machine| {
@@ -295,14 +397,17 @@ impl Display for Function {
 			let separator = if extension.is_empty() { "" } else { " " };
 			format!("{machine}{separator}{extension}")
 		});
-		output.write_str("declare ")?;
-		match self.result {
-			Some(machine) => write!(output, "{}{machine}", extension(machine))?,
-			None => output.write_str("void")?,
-		}
-		write!(output, " @{}({}) nounwind", self.name, list(parameters))?;
+		let (result, parameters) = (self.result_text(), list(parameters));
+		write!(
+			output,
+			"declare {result} @{}({parameters}) nounwind",
+			self.name
+		)?;
 		if self.stops {
 			output.write_str(" noreturn cold")?;
+		}
+		if let Some(shortcut) = &self.shortcut {
+			write!(output, "\n{}", self.define_short(shortcut))?;
 		}
 		Ok(())
 	}

@@ -11,12 +11,10 @@ use {
 	Statement
 	UnaryOperator
 	Value
-	knownCall
 	operandPlace
 	placeOf
 	signature
 	statementCallee
-	statementInputs
 } = deps.ir.program.core
 use { declared } = deps.ir.program.locals
 use { append, at } = deps.foundation
@@ -34,7 +32,7 @@ use { Access } = root.ownership.loans.lent
 use { byNumber, insert, insertAll } = root.ownership.loans.sorted
 use { compareSpots, Root, Spot, Step, whole } = root.ownership.loans.spots
 use { Act, Asked, Effects, Known, Problem, Refusal } = root.ownership.loans.summary
-use { accesses, captured, lentParts, Use } = root.ownership.loans.uses
+use { captured, lentParts, Use } = root.ownership.loans.uses
 use { Walk } = root.ownership.loans.walk
 
 -- The rounds of a `for parallel` run at the same time, on several threads. A round only changes what
@@ -52,16 +50,16 @@ export namespace = {
 	) mutates walk => {
 		if not code.hasRounds { return }
 		for statement, point in code.flow.steps {
-			let effects = effectsOf(program, known, code, walk.asked, point, statement)
+			let effects = effectsOf(program, known, code, walk, point)
 			walk.summary.effects.add(effects)
 			insertAll(walk.summary.effects.runs, effects.runs, byNumber)
-			for { spot, isOwn } in changedInRounds(program, known, code, walk.asked, statement) {
+			for { spot, isOwn } in changedInRounds(program, known, code, walk.asked, point) {
 				-- The callee has the error.
 				if isOwn { checkFollowed(program, known, code, walk, spot, point) } else {
 					insert(walk.summary.inRounds, spot, compareSpots)
 				}
 			}
-			checkFunctions(program, known, code, walk, point, statement)
+			checkFunctions(program, known, code, walk, point)
 			if statement is Statement.Loop and statement.parallelism is not none {
 				let rounds = roundsOf(program, code, statement.parallelism, point)
 				checkBody(program, known, code, walk, rounds)
@@ -128,19 +126,19 @@ function checkBody = (
 	mutable unknown: Array<Shared> = []
 	for point in rounds.start..rounds.end {
 		use statement = code.flow.step(point)
-		let effects = effectsOfCalls(program, known, code, walk.asked, point, statement)
-		checkThread(program, code, walk, rounds, point, statement, effects)
+		let effects = effectsOfCalls(program, known, code, walk.asked, point)
+		checkThread(program, code, walk, rounds, point, effects)
 		let place = counted(statement)
 		let countedSpot = if place is none { none } else { code.spot(program, place) }
-		for used in accesses(program, known, code, walk.asked, statement) {
+		for used in at(walk.accesses, point) {
 			mutable spot = copy used.spot
 			spot.root = code.rootOf(used.spot.root)
 			let counts = countedSpot is not none and countedSpot == used.spot
 			let shared = Shared { spot, point, input = used.input, counts }
 			if used.act == Act.read { read.push(shared) } else { changed.push(shared) }
 		}
-		append(read, modulesOf(code, effects.reads, point))
-		append(unknown, modulesOf(code, effects.changes, point))
+		append(read, modulesOf(code, effects.reads.items(), point))
+		append(unknown, modulesOf(code, effects.changes.items(), point))
 		let conflicts = effects.changesCaptured
 			or effects.readsCaptured and changed.some((change) => not rounds.owns(change.spot.root))
 		if conflicts { walk.refusals.push(refusal(Problem.roundFunction, point, none, none)) }
@@ -202,12 +200,12 @@ function checkThread = (
 	walk: Walk
 	rounds: Rounds
 	point: Point
-	statement: Statement
 	effects: Effects
 ) mutates walk.refusals => {
+	use statement = code.flow.step(point)
 	let isTied = effects.isTied
 		or effects.starts
-		or handledRoots(program, code, statement).some((owner) => not rounds.owns(owner))
+		or handledRoots(program, code, point).some((owner) => not rounds.owns(owner))
 	if isTied {
 		walk.refusals.push(refusal(Problem.roundThread, point, none, none))
 		return
@@ -234,15 +232,14 @@ function changedInRounds = (
 	known: Known
 	code: Code
 	asked: Asked
-	statement: Statement
+	point: Point
 ): Array<ChangedInRounds> mutates asked => {
 	mutable changed: Array<ChangedInRounds> = []
-	let call = knownCall(statement)
-	if call is not none {
-		addChanged(program, known, code, call.functionId, 0, call.arguments, changed)
+	use inputs = code.flow.inputs(point)
+	let callee = statementCallee(code.flow.step(point))
+	if callee is Callee.Function {
+		addChanged(program, known, code, callee.functionId, 0, inputs, changed)
 	}
-	let inputs = statementInputs(statement)
-	let callee = statementCallee(statement)
 	if callee is Callee.Indirect {
 		let lasting = lastingClosure(program, known, code, asked, placeOf(callee.local))
 		if lasting is not none {
@@ -315,19 +312,19 @@ function checkFunctions = (
 	code: Code
 	walk: Walk
 	point: Point
-	statement: Statement
 ) mutates walk => {
 	let given = givenTo(
 		program
 		known
 		code
 		walk.asked
-		statement
+		point
 		(summary, parameter) => summary.shared.includes(parameter)
 	)
 	if given.length == 0 { return }
-	let shared = changedInRounds(program, known, code, walk.asked, statement)
-	for { input, operand } in given {
+	let shared = changedInRounds(program, known, code, walk.asked, point)
+	for input in given {
+		use operand = at(code.flow.inputs(point), input)
 		let place = operandPlace(operand)
 		if place is none { continue }
 		mutable effects: Effects = {}
@@ -356,7 +353,7 @@ function checkFunctions = (
 -- The first place that the function changes.
 function firstChange = (code: Code, uses: Array<Use>, effects: Effects): Spot? => {
 	for used in uses { if used.act != Act.read { return copy used.spot } }
-	let module = effects.changes.get(0)
+	let module = effects.changes.items().get(0)
 	if module is none { none } else { whole(code.rootOf(Root.Module { module })) }
 }
 
@@ -368,7 +365,7 @@ function sharedRead = (
 	shared: Array<ChangedInRounds>
 ): Spot? => {
 	mutable reads = uses.map((used) => copy used.spot)
-	for module in effects.reads { reads.push(whole(code.rootOf(Root.Module { module }))) }
+	for module in effects.reads.items() { reads.push(whole(code.rootOf(Root.Module { module }))) }
 	for { spot } in shared {
 		mutable changed = copy spot
 		changed.root = code.rootOf(spot.root)

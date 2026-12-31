@@ -9,6 +9,7 @@ mod code;
 mod conversions;
 mod derived;
 mod effects;
+mod numbers;
 mod report;
 mod rounds;
 mod uses;
@@ -17,14 +18,16 @@ mod walk;
 use std::collections::{BTreeMap, BTreeSet};
 
 use fa_checker::{Diagnostic, SourceMap, cycles};
-use fa_ir::{FunctionId, LocalId, ModuleId, Operand, Program, Reference, Statement, Value};
+use fa_ir::{LocalId, Operand, Program, Reference, Statement, Value};
 
 use super::flow::Point;
 use super::notes::Site;
 use super::value;
+use callbacks::Values;
 pub(crate) use code::Root;
-use code::{Code, Spot};
+use code::{Code, Contents, Spot};
 use effects::Effects;
+use numbers::Modules;
 use uses::Act;
 use walk::{Known, Walk};
 
@@ -101,7 +104,7 @@ struct Summary {
 	/// Those that it changes in a copy while it waits.
 	copies: BTreeSet<Spot>,
 	/// The values of the modules that it can read by their names.
-	reads: BTreeSet<ModuleId>,
+	reads: Modules,
 	result: BTreeSet<Loan>,
 	/// The loans of the handles that it leaves in a parameter, in a module or in an unknown place.
 	kept: BTreeMap<Holder, BTreeSet<Loan>>,
@@ -228,8 +231,9 @@ pub(crate) fn check(
 	}
 	let (cycles, order) = cycles(calls.len(), |function| &calls[function]);
 	let functions = program.functions.iter().zip(cycles);
+	let mut contents = Contents::default();
 	let mut codes: Vec<_> = functions
-		.map(|(function, cycle)| Code::new(program, function, cycle))
+		.map(|(function, cycle)| Code::new(program, function, cycle, &mut contents))
 		.collect();
 	let has_rounds = codes.iter().any(Code::is_parallel);
 	codes
@@ -262,9 +266,7 @@ pub(crate) fn check(
 	let mut refusals: Vec<_> = codes.iter().map(|_| Vec::new()).collect();
 	let mut ranks = vec![0; order.len()];
 	(order.iter().enumerate()).for_each(|(rank, &function)| ranks[function] = rank);
-	let values: Vec<_> = (codes.iter().zip(0..))
-		.filter_map(|(code, id)| code.is_value.then_some(FunctionId(id)))
-		.collect();
+	let values = Values::new(&codes);
 	let mut askers = vec![BTreeSet::new(); codes.len()];
 	let mut changes = BTreeSet::new();
 	let mut wants_changes = BTreeSet::new();

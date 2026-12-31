@@ -9,7 +9,7 @@ use fa_codebase_parser::{Codebase, Layout, find_workspace};
 use fa_interpreter::Evaluated;
 
 use crate::settings::Settings;
-use crate::{Project, Target, target_name};
+use crate::{Project, Target};
 
 /// The first of the default targets.
 pub(crate) const FIRST_TARGET: Target = Target::Web;
@@ -119,7 +119,7 @@ impl Configuration {
 	pub(crate) fn known_targets(&self) -> Vec<Target> {
 		let known = |name: &String| {
 			let mut all = [Target::Web, Target::Bun, Target::Native].into_iter();
-			all.find(|&target| target_name(target) == name)
+			all.find(|&target| target.name() == name)
 		};
 		let mut targets = Vec::new();
 		for target in self.targets.iter().filter_map(known) {
@@ -144,7 +144,7 @@ impl Configuration {
 		};
 		let of_target = |settings: &mut Settings| {
 			let overrides = settings.remove("overrides");
-			overrides.and_then(|mut overrides| overrides.remove(target_name(target)))
+			overrides.and_then(|mut overrides| overrides.remove(target.name()))
 		};
 		let overrides = [of_target(&mut defaults), of_target(&mut package)];
 		let mut settings = defaults;

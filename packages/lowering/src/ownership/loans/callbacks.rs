@@ -4,17 +4,64 @@
 //! crosses the functions up to the call that lent it, and a task has no such call. One can also
 //! change a copy of its argument.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
-use fa_ir::{Callee, LocalId, Operand, Statement};
+use fa_ir::{Callee, Function, FunctionId, FunctionType, LocalId, Operand, Statement};
 
 use super::super::flow::Point;
-use super::code::Root;
+use super::code::{Code, Root};
 use super::derived::operands;
 use super::walk::Walk;
 use super::{Access, Problem, Refusal, Summary};
 
+/// The functions that a value can hold, each one after the number of its captures.
+type Candidates = Rc<[(usize, FunctionId)]>;
+
+/// The functions that the program uses as values.
+pub(super) struct Values<'ir> {
+	functions: Vec<(FunctionId, &'ir Function)>,
+	/// Those that each type of the program can hold, by the address of the type.
+	known: RefCell<HashMap<*const FunctionType, Candidates>>,
+}
+
+impl<'ir> Values<'ir> {
+	pub fn new(codes: &[Code<'ir>]) -> Self {
+		let functions = (0..).map(FunctionId).zip(codes);
+		let functions = functions.filter(|(_, code)| code.is_value);
+		Self {
+			functions: functions.map(|(id, code)| (id, code.function)).collect(),
+			known: RefCell::default(),
+		}
+	}
+
+	fn held_by(&self, signature: &'ir FunctionType) -> Candidates {
+		let mut known = self.known.borrow_mut();
+		let candidates = known.entry(signature).or_insert_with(|| {
+			let given = &signature.parameters;
+			let found = self.functions.iter().filter_map(|&(id, function)| {
+				let parameters = function.parameters();
+				let captured = parameters.len().checked_sub(given.len())?;
+				let mut types = parameters[captured..].iter().zip(given);
+				let has_type = types.all(|(own, given)| own.value_type == given.value_type);
+				has_type.then_some((captured, id))
+			});
+			found.collect()
+		});
+		candidates.clone()
+	}
+}
+
 impl<'ir> Walk<'_, 'ir> {
+	/// The functions that a value of this type can hold, each one after the number of its captures.
+	pub fn functions_of(&self, signature: &'ir FunctionType) -> Candidates {
+		let candidates = self.known.values.held_by(signature);
+		let ids = candidates.iter().map(|&(_, id)| id);
+		self.asked.borrow_mut().functions.extend(ids);
+		candidates
+	}
+
 	/// Finds the parameters whose function a task can call. Refuses to lend them a function whose
 	/// failure they do not declare.
 	pub fn started_callbacks(&mut self) {
@@ -49,7 +96,9 @@ impl<'ir> Walk<'_, 'ir> {
 		let known = operands(statement).map(|(id, _)| id.index());
 		let given = inputs.filter(|&(input, _)| match (known, statement.callee()) {
 			(Some(function), _) => has((function, local(input))),
-			(None, Some(Callee::Indirect(function))) => self.receivers(function, input).any(has),
+			(None, Some(Callee::Indirect(function))) => {
+				self.receivers(function, input).into_iter().any(has)
+			}
 			_ => false,
 		});
 		given.collect()
@@ -60,7 +109,7 @@ impl<'ir> Walk<'_, 'ir> {
 		let Callee::Indirect(function) = callee else {
 			return false;
 		};
-		(self.receivers(function, input)).any(|(function, parameter)| {
+		(self.receivers(function, input).into_iter()).any(|(function, parameter)| {
 			let mut copies = self.known.summaries[function].copies.iter();
 			copies.any(|spot| spot.root == Root::Local(parameter))
 		})
@@ -68,13 +117,14 @@ impl<'ir> Walk<'_, 'ir> {
 
 	/// The functions that a call through a value can run, each one with the parameter that receives
 	/// the input: the one that the value names, or any function of this type.
-	fn receivers(&self, function: LocalId, input: usize) -> impl Iterator<Item = (usize, LocalId)> {
-		let named = self.code.closure(&function.into());
-		let named = named.map(|(_, (id, captures))| (id.index(), local(captures.len() + input)));
+	fn receivers(&self, function: LocalId, input: usize) -> Vec<(usize, LocalId)> {
+		if let Some((_, (id, captures))) = self.code.closure(&function.into()) {
+			return vec![(id.index(), local(captures.len() + input))];
+		}
 		let all = self.functions_of(self.code.function.signature(function));
-		let all = all.filter(move |_| named.is_none());
-		let all = all.map(move |(captured, id)| (id.index(), local(captured + input)));
-		named.into_iter().chain(all)
+		let all = all.iter();
+		all.map(|&(captured, id)| (id.index(), local(captured + input)))
+			.collect()
 	}
 }
 

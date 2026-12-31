@@ -9,8 +9,26 @@
 
 declare ptr @fa_allocate(i64) nounwind
 declare ptr @fa_environment_copy(ptr) nounwind
+define linkonce_odr hidden ptr @"short fa_environment_copy"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret ptr %0
+call:
+	%result = call ptr @fa_environment_copy(ptr %0)
+	ret ptr %result
+}
 declare ptr @fa_environment_create(i64, ptr) nounwind
 declare void @fa_environment_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_environment_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_environment_release(ptr %0)
+	ret void
+}
 declare ptr @fa_observer_create() nounwind
 declare void @fa_observer_end(ptr) nounwind
 declare void @fa_observer_release(ptr) nounwind
@@ -20,6 +38,15 @@ declare void @fa_print_integer(i64) nounwind
 declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_release(ptr) nounwind
+define linkonce_odr hidden void @"short fa_release"(ptr %0) alwaysinline nounwind {
+	%skips = icmp eq ptr %0, null
+	br i1 %skips, label %end, label %call
+end:
+	ret void
+call:
+	call void @fa_release(ptr %0)
+	ret void
+}
 declare ptr @fa_run_tasks() nounwind
 declare ptr @fa_running_task_block() nounwind
 declare zeroext i1 @fa_task_drain(ptr) nounwind
@@ -62,7 +89,7 @@ define hidden void @"fa.put"(ptr %.argument0, i64 %.argument1) #0 {
 	call void @fa_text_release(ptr %.14)
 	call void @llvm.memcpy.p0.p0.i64(ptr %.13, ptr %".10", i64 8, i1 false)
 	%.15 = load ptr, ptr %"counter"
-	call void @fa_environment_release(ptr %.15)
+	call void @"short fa_environment_release"(ptr %.15)
 	ret void
 }
 
@@ -72,7 +99,7 @@ define hidden void @"discard put"(ptr %.argument0, i64 %.argument1) #0 {
 	store ptr %.argument0, ptr %"counter"
 	store i64 %.argument1, ptr %"amount"
 	%.1 = load ptr, ptr %"counter"
-	call void @fa_environment_release(ptr %.1)
+	call void @"short fa_environment_release"(ptr %.1)
 	ret void
 }
 
@@ -89,7 +116,7 @@ define hidden void @"fa.hide"(ptr %.argument0, i64 %.argument1) #0 {
 	%.5 = getelementptr inbounds i8, ptr %.4, i64 16
 	call void @llvm.memcpy.p0.p0.i64(ptr %.5, ptr %".1", i64 8, i1 false)
 	%.6 = load ptr, ptr %"counter"
-	call void @fa_environment_release(ptr %.6)
+	call void @"short fa_environment_release"(ptr %.6)
 	ret void
 }
 
@@ -99,7 +126,7 @@ define hidden void @"discard hide"(ptr %.argument0, i64 %.argument1) #0 {
 	store ptr %.argument0, ptr %"counter"
 	store i64 %.argument1, ptr %"amount"
 	%.1 = load ptr, ptr %"counter"
-	call void @fa_environment_release(ptr %.1)
+	call void @"short fa_environment_release"(ptr %.1)
 	ret void
 }
 
@@ -114,7 +141,7 @@ define hidden void @"fa.show"(ptr %.result, ptr %.argument0) #0 {
 	%.4 = getelementptr inbounds i8, ptr %.3, i64 16
 	%.5 = load i64, ptr %.4
 	store i64 %.5, ptr %"%0"
-	call void @fa_environment_release(ptr %.3)
+	call void @"short fa_environment_release"(ptr %.3)
 	%.6 = load ptr, ptr %"counter"
 	%.7 = getelementptr inbounds i8, ptr %.6, i64 40
 	%.8 = call ptr @fa_worker_read(ptr %.7, i64 1)
@@ -122,7 +149,7 @@ define hidden void @"fa.show"(ptr %.result, ptr %.argument0) #0 {
 	%.10 = load ptr, ptr %.9
 	%.11 = call ptr @fa_text_copy(ptr %.10)
 	store ptr %.11, ptr %"%1"
-	call void @fa_environment_release(ptr %.8)
+	call void @"short fa_environment_release"(ptr %.8)
 	call void @fa_print_text(ptr @.1)
 	call void @fa_print_literal(ptr @.2, i64 1)
 	%.12 = load i64, ptr %"%0"
@@ -193,7 +220,7 @@ define linkonce_odr hidden i64 @"compare Worker<\22Counter@1f\22, { state count:
 
 define linkonce_odr hidden void @"release { counter: Worker<\22Counter@1f\22, { state co..%13867654744931578967"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
-	call void @fa_environment_release(ptr %.1)
+	call void @"short fa_environment_release"(ptr %.1)
 	ret void
 }
 
@@ -235,7 +262,7 @@ define linkonce_odr hidden ptr @"start 0 with (value, value)"(ptr %.argument0, i
 	br label %.free
 .free:
 	%.11 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.11)
+	call void @"short fa_release"(ptr %.11)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)
@@ -280,7 +307,7 @@ define linkonce_odr hidden ptr @"start 1 with (value, value)"(ptr %.argument0, i
 	br label %.free
 .free:
 	%.11 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.11)
+	call void @"short fa_release"(ptr %.11)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)
@@ -326,7 +353,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	%.10 = call ptr @fa_environment_create(i64 8, ptr @"release { counter: Worker<\22Counter@1f\22, { state co..%13867654744931578967")
 	%.11 = getelementptr inbounds i8, ptr %.10, i64 16
 	%.12 = load ptr, ptr %"counter"
-	%.13 = call ptr @fa_environment_copy(ptr %.12)
+	%.13 = call ptr @"short fa_environment_copy"(ptr %.12)
 	store ptr %.13, ptr %.11
 	store ptr @"closure 2 of (value)", ptr %"%1"
 	%.14 = getelementptr inbounds i8, ptr %"%1", i64 8
@@ -338,7 +365,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	%.19 = load ptr, ptr %.18
 	call void @fa_observer_watch(ptr %.15, ptr %.17, ptr %.19)
 	%.20 = load ptr, ptr %"counter"
-	%.21 = call ptr @fa_environment_copy(ptr %.20)
+	%.21 = call ptr @"short fa_environment_copy"(ptr %.20)
 	%.22 = call ptr @"start 0 with (value, value)"(ptr %.21, i64 7)
 	%.23 = getelementptr inbounds i8, ptr %.21, i64 40
 	%.24 = call ptr @fa_task_send(ptr %.22, ptr @.4, i1 zeroext false, ptr %.21, ptr %.23)
@@ -349,7 +376,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	%.28 = getelementptr inbounds i8, ptr %.27, i64 16
 	%.29 = load i64, ptr %.28
 	store i64 %.29, ptr %"%2"
-	call void @fa_environment_release(ptr %.27)
+	call void @"short fa_environment_release"(ptr %.27)
 	call void @fa_print_text(ptr @.5)
 	call void @fa_print_literal(ptr @.2, i64 1)
 	%.30 = load i64, ptr %"%2"
@@ -390,7 +417,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	%.50 = load ptr, ptr %"log"
 	call void @fa_observer_release(ptr %.50)
 	%.51 = load ptr, ptr %"counter"
-	call void @fa_environment_release(ptr %.51)
+	call void @"short fa_environment_release"(ptr %.51)
 	br label %.free
 .34:
 	%.52 = load ptr, ptr %"counter"
@@ -399,14 +426,14 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	%.55 = getelementptr inbounds i8, ptr %.54, i64 16
 	%.56 = load i64, ptr %.55
 	store i64 %.56, ptr %"%3"
-	call void @fa_environment_release(ptr %.54)
+	call void @"short fa_environment_release"(ptr %.54)
 	call void @fa_print_text(ptr @.6)
 	call void @fa_print_literal(ptr @.2, i64 1)
 	%.57 = load i64, ptr %"%3"
 	call void @fa_print_integer(i64 %.57)
 	call void @fa_write_line(i1 zeroext false)
 	%.58 = load ptr, ptr %"counter"
-	%.59 = call ptr @fa_environment_copy(ptr %.58)
+	%.59 = call ptr @"short fa_environment_copy"(ptr %.58)
 	%.60 = call ptr @"start 1 with (value, value)"(ptr %.59, i64 9)
 	%.61 = getelementptr inbounds i8, ptr %.59, i64 40
 	%.62 = call ptr @fa_task_send(ptr %.60, ptr @.4, i1 zeroext false, ptr %.59, ptr %.61)
@@ -448,11 +475,11 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	%.83 = load ptr, ptr %"log"
 	call void @fa_observer_release(ptr %.83)
 	%.84 = load ptr, ptr %"counter"
-	call void @fa_environment_release(ptr %.84)
+	call void @"short fa_environment_release"(ptr %.84)
 	br label %.free
 .66:
 	%.85 = load ptr, ptr %"counter"
-	%.86 = call ptr @fa_environment_copy(ptr %.85)
+	%.86 = call ptr @"short fa_environment_copy"(ptr %.85)
 	%.87 = call ptr @"start 0 with (value, value)"(ptr %.86, i64 7)
 	%.88 = getelementptr inbounds i8, ptr %.86, i64 40
 	%.89 = call ptr @fa_task_send(ptr %.87, ptr @.4, i1 zeroext false, ptr %.86, ptr %.88)
@@ -496,7 +523,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	%.111 = load ptr, ptr %"log"
 	call void @fa_observer_release(ptr %.111)
 	%.112 = load ptr, ptr %"counter"
-	call void @fa_environment_release(ptr %.112)
+	call void @"short fa_environment_release"(ptr %.112)
 	br label %.free
 .93:
 	call void @fa_print_text(ptr @.7)
@@ -531,7 +558,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	%.127 = load ptr, ptr %"log"
 	call void @fa_observer_release(ptr %.127)
 	%.128 = load ptr, ptr %"counter"
-	call void @fa_environment_release(ptr %.128)
+	call void @"short fa_environment_release"(ptr %.128)
 	store ptr null, ptr %.answer
 	br label %.return
 .return:
@@ -540,7 +567,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	br label %.free
 .free:
 	%.130 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.130)
+	call void @"short fa_release"(ptr %.130)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)

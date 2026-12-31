@@ -1,0 +1,733 @@
+use {
+	binaryName
+	builtinName
+	isNamedFloat
+	stringOperationName
+	unaryName
+} = root.text.core
+use { quoted } = root.text.tokens
+use {
+	Block
+	Call
+	Callee
+	Constant
+	FieldOrigin
+	Foreign
+	ForeignCode
+	Function
+	FunctionId
+	LocalId
+	Location
+	Operand
+	Outside
+	Overflow
+	Passing
+	PathStep
+	Place
+	Program
+	resolveStep
+	SourcePath
+	SourceStep
+	Start
+	Statement
+	TestMode
+	Value
+} = root.program.core
+use {
+	ArrayStorage
+	Kind
+	Ownership
+	Shape
+	TypeId
+	TypeKind
+	Types
+	valuesArePositions
+} = root.types
+use { after, before } = root.names
+use { IntegerRange, named } = root.ranges
+
+-- The text form of a program, which `parser.parse` reads back.
+export namespace = {
+	-- The text of a type, with the keys and the tags as the table holds them.
+	function typeText = (types: Types, id: TypeId): String =>
+		describe(types, id, (part) => typeText(types, part), (tag) => tag, (key) => "{key}")
+
+	function programText = (program: Program): String => {
+		let names = namesOf(program)
+		mutable file = program.functions.get(0)?.file
+		mutable text = if file is none { "" } else { "file {quoted(file)}\n" }
+		for layout, index in program.types.layouts.definitions {
+			text += "layout {index} = {names.typeText(layout.definition)}\n"
+		}
+		for module, index in program.modules {
+			text += "module {index}: {names.typeText(module)}\n"
+		}
+		text += "entry {functionName(program, program.entry)}\n"
+		for item in program.tests {
+			let mode = when item.mode is {
+				TestMode.run => ""
+				TestMode.skip => " skip"
+				TestMode.only => " only"
+			}
+			let name = functionName(program, item.functionId)
+			text += "test{mode} {quoted(item.name)} {name} at {locationText(item.location)}\n"
+		}
+		for owner in program.functions {
+			text += "\n"
+			if owner.file != file {
+				file = owner.file
+				text += "file {quoted(owner.file)}\n"
+			}
+			text += functionText(program, names, owner)
+		}
+		text
+	}
+
+	-- A float as the text form writes it: always with a point or an exponent.
+	function floatText = (value: Float): String => {
+		let text = "{value}"
+		if not value.isFinite() {
+			return text
+		}
+		let isNegative = value < 0.0 or value == 0.0 and 1.0 / value < 0.0
+		let sign = if isNegative { "-" } else { "" }
+		let magnitude = if text.startsWith("-") { text.replace("-", "") } else { text }
+		if value.abs() >= 10000000000000000.0 or value != 0.0 and value.abs() < 0.0001 {
+			return sign + scientific(magnitude)
+		}
+		if magnitude.includes(".") { sign + magnitude } else { "{sign}{magnitude}.0" }
+	}
+}
+
+use { floatText } = printer
+
+-- The keys of a program are numbers that nobody reads. The text numbers the layouts from 0 and
+-- keeps the number of a tag only when two declarations share its label.
+type Names = {
+	-- The text of each type of the table.
+	types: Array<String>
+	tags: Map<String, String>
+
+	function typeText = (self, id: TypeId): String => self.types.get(id) ?? ""
+
+	function tag = (self, tag: String): String => self.tags.get(tag) ?? tag
+}
+
+function namesOf = (program: Program): Names => {
+	let tags = shortTags(program)
+	mutable names = Names { types = [], tags }
+	-- A type comes after its parts in the table.
+	for id in 0..program.types.kinds.length {
+		let text = describe(
+			program.types
+			deps.foundation.small(id)
+			(part) => names.typeText(part)
+			(tag) => names.tag(tag)
+			(key) => "{program.types.layouts.position(key) ?? key}"
+		)
+		names.types.push(text)
+	}
+	names
+}
+
+function shortTags = (program: Program): Map<String, String> => {
+	mutable found: Set<String> = []
+	mutable seen: Set<TypeId> = []
+	for layout in program.types.layouts.definitions {
+		addTags(program.types, layout.definition, seen, found)
+	}
+	for module in program.modules {
+		addTags(program.types, module, seen, found)
+	}
+	for owner in program.functions {
+		for local in owner.locals {
+			addTags(program.types, local.valueType, seen, found)
+		}
+		addTags(program.types, owner.result, seen, found)
+		if owner.errors is not none {
+			addTags(program.types, owner.errors, seen, found)
+		}
+	}
+	mutable declarations: Map<String, Array<String>> = []
+	mutable short: Map<String, String> = []
+	for tag in Array.from(found).sort(deps.foundation.ordered) {
+		let percent = tag.indexOf("%")
+		let label = before(tag, percent ?? tag.length)
+		let declaration = if percent is none { "" } else { after(tag, percent + 1) }
+		use known = declarations.getOrInsert(
+			before(label, label.lastIndexOf(".") ?? label.length)
+			[]
+		)
+		mutable number = known.indexOf(declaration)
+		if number is none {
+			number = known.length
+			known.push(declaration)
+		}
+		short[tag] = if number == 0 { label } else { "{label}%{number}" }
+	}
+	short
+}
+
+function addTags = (
+	types: Types
+	id: TypeId
+	seen: Set<TypeId>
+	found: Set<String>
+): Void mutates seen, found => {
+	if not seen.add(id) {
+		return
+	}
+	use kind = types.kind(id)
+	if kind is TypeKind.Tagged {
+		found.add(kind.tag)
+	}
+	for part in types.parts(id) {
+		addTags(types, part, seen, found)
+	}
+}
+
+-- The text of a type from the texts of its parts.
+function describe = (
+	types: Types
+	id: TypeId
+	part: (id: TypeId) => String
+	name: (tag: String) => String
+	place: (key: UInt64) => String
+): String => {
+	use kind = types.kind(id)
+	when kind is {
+		TypeKind.Recursive as { key } => "Rec<{place(key)}>"
+		TypeKind.Selection as { owner, item, optional } => {
+			let prefix = if optional { "Optional" } else { "" }
+			"{prefix}Selection<{part(owner)}, {part(item)}>"
+		}
+		TypeKind.Function as { parameters, result, errors, isAsync } => {
+			let mode = if isAsync { "async " } else { "" }
+			let inputs = parameters.map(
+				(parameter) =>
+					permission(parameter.ownership, false)
+						+ observed(parameter.isFollowed, false)
+						+ part(parameter.valueType)
+			)
+			"Function<{mode}({inputs.join(", ")}): {part(result)}{failure(errors, part)}>"
+		}
+		TypeKind.Task as { result, errors } => "Task<{part(result)}{failure(errors, part)}>"
+		TypeKind.Array as { item, storage } => {
+			when storage is {
+				ArrayStorage.Dynamic => "Array<{part(item)}>"
+				ArrayStorage.Growing => "GrowingArray<{part(item)}>"
+				ArrayStorage.Pool => "Pool<{part(item)}>"
+				ArrayStorage.Columnar => "Columnar<{part(item)}>"
+				ArrayStorage.Inline as { capacity } => "InlineArray<{part(item)}, {capacity}>"
+			}
+		}
+		TypeKind.Set as { item } => "Set<{part(item)}>"
+		TypeKind.Cell as { contents, worker } => {
+			if worker is none { "Cell<{part(contents)}>" } else {
+				"Worker<{quoted(worker)}, {part(contents)}>"
+			}
+		}
+		TypeKind.Map as { item } => {
+			use pair = types.fields(item)
+			if pair.length == 2 {
+				"Map<{part(pair[0].valueType)}, {part(pair[1].valueType)}>"
+			} else {
+				"Map<{part(item)}>"
+			}
+		}
+		TypeKind.Observer => "Observer"
+		TypeKind.Source => "Source"
+		TypeKind.Pointer => "Pointer"
+		TypeKind.BigInt => "BigInt"
+		TypeKind.Float32 => "Float32"
+		TypeKind.Float64 => "Float64"
+		TypeKind.Percentage => "Percentage"
+		TypeKind.Boolean => "Boolean"
+		TypeKind.String => "String"
+		TypeKind.Bytes => "Bytes"
+		TypeKind.Void => "Void"
+		TypeKind.Never => "Never"
+		TypeKind.None => "None"
+		TypeKind.Fields as { paths } => {
+			if paths.length == 0 { "Fields {{ }}" } else { "Fields {{ {paths.join(", ")} }}" }
+		}
+		TypeKind.Enumeration as { members } => {
+			let isPinned = not valuesArePositions(members)
+			let texts = members.map(
+				(member) =>
+					if isPinned { " {member.name} = {member.value}" } else { " {member.name}" }
+			)
+			"Enum {{{texts.join(",")} }}"
+		}
+		TypeKind.Record as { fields } => {
+			if types.isTuple(id) {
+				return "({fields.map((field) => part(field.valueType)).join(", ")})"
+			}
+			let texts = fields.map((field) => {
+				let state = if field.isState { "state " } else { "" }
+				" {state}{field.name}: {part(field.valueType)}"
+			})
+			"{{{texts.join(",")} }}"
+		}
+		TypeKind.Tagged as { tag, data, isTransparent } => {
+			if data is none {
+				return name(tag)
+			}
+			let prefix = if isTransparent { "= " } else { "" }
+			"{name(tag)}({prefix}{part(data)})"
+		}
+		TypeKind.Union as { alternatives } => {
+			if alternatives.length == 2 and types.kind(alternatives[1]) is TypeKind.None {
+				"{part(alternatives[0])}?"
+			} else {
+				alternatives.map((alternative) => part(alternative)).join(" | ")
+			}
+		}
+		TypeKind.Integer as range => rangeText(range)
+	}
+}
+
+function rangeText = (range: IntegerRange): String => {
+	let known = named.find((candidate) => candidate.range == range)
+	if known is not none {
+		return known.name
+	}
+	let name = if range.wide { "WideInteger" } else { "Integer" }
+	"{name}<{range.minimum}, {range.maximum}>"
+}
+
+function failure = (errors: TypeId?, part: (id: TypeId) => String): String =>
+	if errors is none { "" } else { " throws {part(errors)}" }
+
+function permission = (ownership: Ownership, isShared: Boolean): String => {
+	when ownership is {
+		Ownership.borrowed => ""
+		Ownership.view => "view "
+		Ownership.mutated => if isShared { "mut shared " } else { "mut " }
+		Ownership.owned => "own "
+	}
+}
+
+function observed = (isFollowed: Boolean, isLive: Boolean): String =>
+	if isLive { "live " } else if isFollowed { "followed " } else { "" }
+
+-- The digits of a positive float around an exponent, from its text in JavaScript.
+function scientific = (text: String): String => {
+	let split = text.indexOf("e")
+	let mantissa = before(text, split ?? text.length)
+	let written = if split is none { 0 } else {
+		Integer.parse(after(text, split + 1).replace("+", "")) catch _ => 0
+	}
+	let point = mantissa.indexOf(".") ?? mantissa.length
+	let all = mantissa.replace(".", "")
+	mutable first = 0
+	while all.get(first) == "0" {
+		first += 1
+	}
+	mutable digits = after(all, first)
+	while digits.length > 1 and digits.endsWith("0") {
+		digits = before(digits, digits.length - 1)
+	}
+	let exponent = written + point - first - 1
+	let rest = if digits.length > 1 { ".{after(digits, 1)}" } else { "" }
+	"{before(digits, 1)}{rest}e{exponent}"
+}
+
+function functionName = (program: Program, id: FunctionId): String =>
+	program.functions.get(id)?.name ?? "<function {id}>"
+
+function functionText = (program: Program, names: Names, owner: Function): String => {
+	let mode = if owner.isAsync { "async " } else { "" }
+	mutable parameters: Array<String> = []
+	for local, index in owner.locals {
+		if index < owner.parameterCount {
+			let access = permission(local.ownership, local.isShared)
+				+ observed(local.isFollowed, local.isLive)
+			parameters.push("{access}{local.name}: {names.typeText(local.valueType)}")
+		}
+	}
+	mutable text = "{mode}function {owner.name}({parameters.join(", ")}): {names.typeText(owner.result)}"
+	if owner.errors is not none {
+		text += " throws {names.typeText(owner.errors)}"
+	}
+	if owner.outside is not none and owner.outside is Outside.Foreign {
+		return "{text} foreign {foreignText(program, names, owner.outside)}\n"
+	}
+	text += " {{\n"
+	text += blockText(program, names, owner, owner.body, "\t")
+	text + "}}\n"
+}
+
+function foreignText = (program: Program, names: Names, foreign: Foreign): String => {
+	let code = when foreign.code is {
+		ForeignCode.Symbol as { name } => "symbol {name}"
+		ForeignCode.Read => "read"
+		ForeignCode.Write => "write"
+		ForeignCode.Offset as { item } => "offset<{names.typeText(item)}>"
+		ForeignCode.Copy => "copy"
+		ForeignCode.Text => "text"
+	}
+	let passed = foreign.arguments.map(
+		(passing) => when passing is {
+			Passing.Value => "value"
+			Passing.Address => "address"
+			Passing.Items => "items"
+			Passing.Text => "text"
+			Passing.Code as { functionId } => "code {functionName(program, functionId)}"
+		}
+	)
+	"{code}({passed.join(", ")})"
+}
+
+-- The statements of a block, one on each line.
+function blockText = (
+	program: Program
+	names: Names
+	owner: Function
+	block: Block
+	indent: String
+): String => {
+	mutable text = ""
+	for statement in block.statements {
+		text += "{indent}{statementText(program, names, owner, statement)}\n"
+		when statement is {
+			Statement.If as { thenBlock, elseBlock } => {
+				text += blockText(program, names, owner, thenBlock, indent + "\t")
+				if elseBlock.statements.length > 0 {
+					text += "{indent}}} else {{\n"
+					text += blockText(program, names, owner, elseBlock, indent + "\t")
+				}
+				text += "{indent}}}\n"
+			}
+			Statement.Loop as { body } => {
+				text += blockText(program, names, owner, body, indent + "\t")
+				text += "{indent}}}\n"
+			}
+			Statement.Catch as { body, error, handler } => {
+				text += blockText(program, names, owner, body, indent + "\t")
+				text += "{indent}}} catch {localName(owner, error)}{annotation(names, owner, error)} {{\n"
+				text += blockText(program, names, owner, handler, indent + "\t")
+				text += "{indent}}}\n"
+			}
+			else => {}
+		}
+	}
+	text
+}
+
+function statementText = (
+	program: Program
+	names: Names
+	owner: Function
+	statement: Statement
+): String => {
+	when statement is {
+		Statement.Expose as { local, module } =>
+			"expose {localName(owner, local)} as module {module}"
+		Statement.Resolve as { local, owner as source, selection, rebind } => {
+			let target = if rebind {
+				"reselect {localName(owner, local)}"
+			} else {
+				"resolve {localName(owner, local)}{annotation(names, owner, local)}"
+			}
+			"{target} = {placeText(program, names, owner, source)} from {operandText(program, names, owner, selection)}"
+		}
+		Statement.ClearReference as { local } => "reborrow {localName(owner, local)} = none"
+		Statement.Borrow as { local, place, guard } => {
+			let target = "borrow {localName(owner, local)}{annotation(names, owner, local)}"
+			"{target} = {guardedText(program, names, owner, place, guard)}"
+		}
+		Statement.Reborrow as { local, place, guard } =>
+			"reborrow {localName(owner, local)} = {guardedText(program, names, owner, place, guard)}"
+		Statement.Defer as { local, destructor } =>
+			"defer_drop({localName(owner, local)}, {functionName(program, destructor)})"
+		Statement.DeferDrain => "defer_drain()"
+		Statement.DeferChild as { place, destructor } =>
+			"defer_child({placeText(program, names, owner, place)}, {functionName(program, destructor)})"
+		Statement.Finalize as { place, destructor } =>
+			"finalize({placeText(program, names, owner, place)}, {functionName(program, destructor)})"
+		Statement.Drop as { local, destructor, conditional } => {
+			let operation = if conditional { "drop_if_live" } else { "drop" }
+			let end = if destructor is none { "" } else { ", {functionName(program, destructor)}" }
+			"{operation}({localName(owner, local)}{end})"
+		}
+		Statement.Declare as { local, value } => {
+			let start = "{declarationText(owner, local)}{localName(owner, local)}{annotation(names, owner, local)}"
+			if value is none { start } else {
+				"{start} = {valueText(program, names, owner, value)}"
+			}
+		}
+		Statement.Assign as { place, value } =>
+			"{placeText(program, names, owner, place)} = {valueText(program, names, owner, value)}"
+		Statement.Call as call => callText(program, names, owner, call)
+		Statement.Start as start => startText(program, names, owner, start)
+		Statement.Read as { path } => "read({sourceText(program, names, owner, path)})"
+		Statement.Change as { path } => "change({sourceText(program, names, owner, path)})"
+		Statement.If as { condition } => "if {operandText(program, names, owner, condition)} {{"
+		Statement.Loop as { label, parallelism } => {
+			if parallelism is none {
+				return "loop @{label} {{"
+			}
+			let to = if parallelism.isInclusive { "through" } else { "to" }
+			let threads = if parallelism.threads is none { "" } else {
+				", {localName(owner, parallelism.threads)}"
+			}
+			let rounds = "{localName(owner, parallelism.counter)} {to} {localName(owner, parallelism.end)}"
+			"loop @{label} parallel({rounds}{threads}) {{"
+		}
+		Statement.Break as { label } => "break @{label}"
+		Statement.Continue as { label } => "continue @{label}"
+		Statement.Return as { operand } =>
+			if operand is none { "return" } else {
+				"return {operandText(program, names, owner, operand)}"
+			}
+		Statement.Stop as { reason, location } =>
+			"stop {quoted(reason)} at {locationText(location)}"
+		Statement.AssertionFailed as { text, operands, location } => {
+			let values = operandsText(program, names, owner, operands)
+			"assertion_failed {quoted(text)}({values}) at {locationText(location)}"
+		}
+		Statement.Throw as { operand } => "throw {operandText(program, names, owner, operand)}"
+		Statement.Catch => "do {{"
+	}
+}
+
+-- The words before the name of a local that starts to exist.
+function declarationText = (owner: Function, id: LocalId): String => {
+	let local = copy owner.locals.get(id)
+	if local is none {
+		return "local "
+	}
+	let keyword = when local.ownership is {
+		Ownership.mutated => "mut "
+		Ownership.view => "view "
+		else => if local.isStatic { "static " } else { "local " }
+	}
+	if local.isState { keyword + "state " } else { keyword }
+}
+
+function locationText = (location: Location): String => {
+	let file = if location.file is none { "" } else { "{quoted(location.file)} " }
+	"{file}{location.line}:{location.column}"
+}
+
+-- The type of a local after its name.
+function annotation = (names: Names, owner: Function, id: LocalId): String => {
+	let valueType = owner.locals.get(id)?.valueType
+	if valueType is none { "" } else { ": {names.typeText(valueType)}" }
+}
+
+function localName = (owner: Function, id: LocalId): String =>
+	owner.locals.get(id)?.name ?? "<local {id}>"
+
+function placeText = (program: Program, names: Names, owner: Function, place: Place): String => {
+	mutable text = localName(owner, place.local)
+	mutable current = owner.locals.get(place.local)?.valueType
+	for step in place.path {
+		let resolved = if current is none { none } else {
+			resolveStep(program.types, step, current)
+		}
+		if resolved is none {
+			return text + ".<missing field>"
+		}
+		text += stepText(program, names, owner, step, resolved.shape)
+		current = resolved.selected
+	}
+	text
+}
+
+function stepText = (
+	program: Program
+	names: Names
+	owner: Function
+	step: PathStep
+	shape: Shape
+): String => {
+	when step is {
+		PathStep.Position as { position } => {
+			let kind = program.types.alternativeKind(shape.valueType)
+			if kind is Kind.Tagged {
+				"[{names.tag(kind.tag)}]"
+			} else {
+				program.types.step(shape, position - shape.offset)
+			}
+		}
+		PathStep.Shared as { tags, name } =>
+			"[{tags.map((tag) => names.tag(tag)).join("|")}].{name}"
+		PathStep.AsArray => "[as:array]"
+		PathStep.AsSet => "[as:set]"
+		PathStep.AsMap => "[as:map]"
+		PathStep.Contents => "[contents]"
+		PathStep.View as { start, end } => {
+			let bounds = "{operandText(program, names, owner, start)}:{operandText(program, names, owner, end)}"
+			"[view:{bounds}]"
+		}
+		PathStep.Byte as { index } => "[byte:{operandText(program, names, owner, index)}]"
+		PathStep.Index as { index } => "[{operandText(program, names, owner, index)}]"
+	}
+}
+
+-- A place that a false guard makes absent.
+function guardedText = (
+	program: Program
+	names: Names
+	owner: Function
+	place: Place
+	guard: Operand?
+): String => {
+	let text = placeText(program, names, owner, place)
+	if guard is none { text } else {
+		"guarded({operandText(program, names, owner, guard)}, {text})"
+	}
+}
+
+function constantText = (constant: Constant): String => {
+	when constant is {
+		Constant.Boolean as value => "{value}"
+		Constant.Integer as value => "{value}"
+		Constant.BigInt as value => "{value}n"
+		Constant.Float64 as value => floatText(value)
+		Constant.String as value => quoted(value)
+		Constant.None => "none"
+	}
+}
+
+function operandText = (
+	program: Program
+	names: Names
+	owner: Function
+	operand: Operand
+): String => {
+	when operand is {
+		Operand.Constant as constant => constantText(constant)
+		Operand.Copy as { place } => "copy({placeText(program, names, owner, place)})"
+		Operand.Move as { place } => "move({placeText(program, names, owner, place)})"
+		Operand.Forward as { place } => "forward({placeText(program, names, owner, place)})"
+		Operand.Borrow as { place } => "borrow({placeText(program, names, owner, place)})"
+		Operand.Gather as { items } => {
+			let parts = items.map((item) => {
+				let place = placeText(program, names, owner, item.place)
+				if item.spread { "spread({place})" } else { place }
+			})
+			"gather({parts.join(", ")})"
+		}
+		Operand.Place as { place } => {
+			let text = placeText(program, names, owner, place)
+			if isNamedFloat(text) { "@{text}" } else { text }
+		}
+	}
+}
+
+function operandsText = (
+	program: Program
+	names: Names
+	owner: Function
+	operands: Array<Operand>
+): String => operands.map((operand) => operandText(program, names, owner, operand)).join(", ")
+
+function callText = (program: Program, names: Names, owner: Function, call: Call): String => {
+	let name = when call.callee is {
+		Callee.Function as { functionId } => functionName(program, functionId)
+		Callee.Indirect as { local } => "@{localName(owner, local)}"
+		Callee.Builtin as { builtin } => builtinName(builtin)
+	}
+	let keyword = if call.blocks { "block" } else { "call" }
+	"{keyword} {name}({operandsText(program, names, owner, call.arguments)})"
+}
+
+function startText = (program: Program, names: Names, owner: Function, start: Start): String => {
+	let keyword = if start.isAction { "act" } else { "start" }
+	let end = if start.destructor is none { "" } else {
+		" finalize {functionName(program, start.destructor)}"
+	}
+	let inputs = operandsText(program, names, owner, start.arguments)
+	"{keyword} {functionName(program, start.functionId)}({inputs}){end}"
+}
+
+function sourceText = (
+	program: Program
+	names: Names
+	owner: Function
+	path: SourcePath
+): String => {
+	mutable text = placeText(program, names, owner, path.source)
+	for step in path.steps {
+		text += ", "
+		text += when step is {
+			SourceStep.Field as { name } => quoted(name)
+			SourceStep.Length => "length"
+			SourceStep.Items => "items"
+			SourceStep.Item as { item } => "item({operandText(program, names, owner, item)})"
+			SourceStep.Present => "present"
+		}
+	}
+	text
+}
+
+function valueText = (program: Program, names: Names, owner: Function, value: Value): String => {
+	when value is {
+		Value.Use as { operand } => operandText(program, names, owner, operand)
+		Value.Select as { selected } => {
+			if selected is none {
+				return "absent()"
+			}
+			let place = guardedText(program, names, owner, selected.place, selected.guard)
+			"select({placeText(program, names, owner, selected.owner)}, {place})"
+		}
+		Value.Arguments => "arguments()"
+		Value.Observer => "observer()"
+		Value.Source as { path } =>
+			if path is none { "source()" } else {
+				"source({sourceText(program, names, owner, path)})"
+			}
+		Value.SourceAmong as { places } =>
+			"source_among({places.map((place) => placeText(program, names, owner, place)).join(", ")})"
+		Value.Module as { module } => "module {module}"
+		Value.Closure as { functionId, captures } =>
+			"closure {functionName(program, functionId)}({operandsText(program, names, owner, captures)})"
+		Value.Is as { operand, member } =>
+			"is({operandText(program, names, owner, operand)}, {names.typeText(member)})"
+		Value.Tag as { tag, data } => {
+			if data is none {
+				return "tag({names.tag(tag)})"
+			}
+			"tag({names.tag(tag)}, {operandText(program, names, owner, data)})"
+		}
+		Value.Transform as { operation, operands } =>
+			"{stringOperationName(operation)}({operandsText(program, names, owner, operands)})"
+		Value.Slice as { source, start, end } =>
+			"slice({operandsText(program, names, owner, [copy source, copy start, copy end])})"
+		Value.Array as { items } => "array({operandsText(program, names, owner, items)})"
+		Value.Record as { fields } => {
+			let items = fields.map((field) => {
+				let text = operandText(program, names, owner, field.operand)
+				when field.origin is {
+					FieldOrigin.written => text
+					FieldOrigin.default => "default({text})"
+					FieldOrigin.spread => "spread({text})"
+				}
+			})
+			"record({items.join(", ")})"
+		}
+		Value.Call as call => callText(program, names, owner, call)
+		Value.Start as start => startText(program, names, owner, start)
+		Value.Unary as { operator, operand, overflow } =>
+			"{unaryName(operator)}({operandText(program, names, owner, operand)}){overflowText(overflow)}"
+		Value.Binary as { operator, left, right, overflow } => {
+			let operands = "{operandText(program, names, owner, left)}, {operandText(program, names, owner, right)}"
+			"{binaryName(operator)}({operands}){overflowText(overflow)}"
+		}
+	}
+}
+
+function overflowText = (overflow: Overflow): String => {
+	when overflow is {
+		Overflow.Impossible => ""
+		Overflow.Wrap => " or wrap"
+		Overflow.Saturate => " or saturate"
+		Overflow.None => " or none"
+		Overflow.Round => " or round"
+		Overflow.Stop as { typeName, location } =>
+			" or stop {quoted(typeName)} at {locationText(location)}"
+	}
+}

@@ -1,0 +1,210 @@
+use {
+	BinaryOperator
+	Builtin
+	FloatFunction
+	LengthUse
+	StringOperation
+	UnaryOperator
+} = root.program.core
+
+-- The names of the operations in the text form.
+export namespace = {
+	-- Why a text is not a program, with the place of the mistake counted from 1.
+	type TextError = Errors { Refused = { line: UInt32, column: UInt32, message: String } }
+
+	function builtinName = (builtin: Builtin): String => {
+		when builtin is {
+			Builtin.consoleLog => "console.log"
+			Builtin.consoleError => "console.error"
+			Builtin.tablePut => "table.put"
+			Builtin.tableTake => "table.take"
+			Builtin.arrayPush => "array.push"
+			Builtin.arrayInsert => "array.insert"
+			Builtin.arrayDelete => "array.delete"
+			Builtin.arrayTake => "array.take"
+			Builtin.arrayPop => "array.pop"
+			Builtin.arraySort => "array.sort"
+			Builtin.arraySwap => "array.swap"
+			Builtin.arrayReverse => "array.reverse"
+			Builtin.poolAdd => "pool.add"
+			Builtin.taskWait => "task.wait"
+			Builtin.taskIsCancelled => "task.is_cancelled"
+			Builtin.taskResult => "task.result"
+			Builtin.taskCancel => "task.cancel"
+			Builtin.taskFirst => "task.first"
+			Builtin.taskFirstFailed => "task.first_failed"
+			Builtin.taskBegin => "task.begin"
+			Builtin.taskYield => "task.yield"
+			Builtin.taskTicket => "task.ticket"
+			Builtin.taskPark => "task.park"
+			Builtin.taskWake => "task.wake"
+			Builtin.taskTurn => "task.turn"
+			Builtin.taskIsClosing => "task.is_closing"
+			Builtin.sleep => "time.sleep"
+			Builtin.observerWatch => "observer.watch"
+			Builtin.observerDerive => "observer.derive"
+			Builtin.observerRefresh => "observer.refresh"
+			Builtin.observerEnd => "observer.end"
+			Builtin.workerRead => "worker.read"
+		}
+	}
+
+	function stringOperationName = (operation: StringOperation): String => {
+		when operation is {
+			StringOperation.upperCase => "upper_case"
+			StringOperation.lowerCase => "lower_case"
+			StringOperation.trim => "trim"
+			StringOperation.trimStart => "trim_start"
+			StringOperation.trimEnd => "trim_end"
+			StringOperation.utf8Length => "utf8_length"
+			StringOperation.wellFormed => "well_formed"
+			StringOperation.codePoints => "code_points"
+			StringOperation.characters => "characters"
+			StringOperation.split => "split"
+			StringOperation.join => "join"
+			StringOperation.replace => "replace"
+			StringOperation.replaceAll => "replace_all"
+			StringOperation.repeat => "repeat"
+			StringOperation.padStart => "pad_start"
+			StringOperation.padEnd => "pad_end"
+		}
+	}
+
+	function unaryName = (operator: UnaryOperator): String => {
+		when operator is {
+			UnaryOperator.Length as { reason } => lengthName(reason)
+			UnaryOperator.EncodeUtf8 => "encode_utf8"
+			UnaryOperator.DecodeUtf8 => "decode_utf8"
+			UnaryOperator.DecodeUtf8Lossy => "decode_utf8_lossy"
+			UnaryOperator.ToBytes => "to_bytes"
+			UnaryOperator.BytesToArray => "bytes_to_array"
+			UnaryOperator.Negate => "negate"
+			UnaryOperator.BitNot => "bit_not"
+			UnaryOperator.Not => "not"
+			UnaryOperator.ToFloat => "to_float"
+			UnaryOperator.ToPercentage => "to_percentage"
+			UnaryOperator.ToInteger => "to_integer"
+			UnaryOperator.ToBigInt => "to_bigint"
+			UnaryOperator.ToText => "to_text"
+			UnaryOperator.ParseInteger => "parse_integer"
+			UnaryOperator.ParseFloat => "parse_float"
+			UnaryOperator.FlagBits => "flag_bits"
+			UnaryOperator.FlagNames => "flag_names"
+			UnaryOperator.FloatFunction as { name } => floatFunctionName(name)
+		}
+	}
+
+	function lengthName = (reason: LengthUse): String => {
+		when reason is {
+			LengthUse.value => "length"
+			LengthUse.bound => "bound"
+			LengthUse.walk => "walk"
+		}
+	}
+
+	function floatFunctionName = (name: FloatFunction): String => {
+		when name is {
+			FloatFunction.floor => "floor"
+			FloatFunction.ceiling => "ceiling"
+			FloatFunction.truncate => "truncate"
+			FloatFunction.round => "round"
+			FloatFunction.squareRoot => "square_root"
+			FloatFunction.absolute => "absolute"
+			FloatFunction.isNan => "is_nan"
+			FloatFunction.isFinite => "is_finite"
+		}
+	}
+
+	function binaryName = (operator: BinaryOperator): String => {
+		when operator is {
+			BinaryOperator.keyIndex => "key_index"
+			BinaryOperator.isLive => "is_live"
+			BinaryOperator.slotOf => "slot_of"
+			BinaryOperator.departures => "departures"
+			BinaryOperator.add => "add"
+			BinaryOperator.filledBytes => "filled_bytes"
+			BinaryOperator.subtract => "subtract"
+			BinaryOperator.multiply => "multiply"
+			BinaryOperator.divide => "divide"
+			BinaryOperator.floorDivide => "floor_divide"
+			BinaryOperator.floorRemainder => "floor_remainder"
+			BinaryOperator.power => "power"
+			BinaryOperator.minimum => "minimum"
+			BinaryOperator.maximum => "maximum"
+			BinaryOperator.equal => "equal"
+			BinaryOperator.notEqual => "not_equal"
+			BinaryOperator.less => "less"
+			BinaryOperator.lessOrEqual => "less_or_equal"
+			BinaryOperator.greater => "greater"
+			BinaryOperator.greaterOrEqual => "greater_or_equal"
+			BinaryOperator.concatenate => "concatenate"
+			BinaryOperator.bitAnd => "bit_and"
+			BinaryOperator.bitOr => "bit_or"
+			BinaryOperator.bitXor => "bit_xor"
+			BinaryOperator.shiftLeft => "shift_left"
+			BinaryOperator.shiftRight => "shift_right"
+			BinaryOperator.flagUnion => "flag_union"
+			BinaryOperator.flagDifference => "flag_difference"
+			BinaryOperator.flagSubset => "flag_subset"
+			BinaryOperator.unitAt => "unit_at"
+			BinaryOperator.codeUnitAt => "code_unit_at"
+			BinaryOperator.codePointAt => "code_point_at"
+			BinaryOperator.includes => "includes"
+			BinaryOperator.startsWith => "starts_with"
+			BinaryOperator.endsWith => "ends_with"
+			BinaryOperator.indexOf => "index_of"
+			BinaryOperator.lastIndexOf => "last_index_of"
+		}
+	}
+
+	let builtins: Map<String, Builtin> = [
+		for builtin in Builtin.members { (builtinName(builtin), builtin) }
+	]
+
+	let stringOperations: Map<String, StringOperation> = [
+		for operation in StringOperation.members { (stringOperationName(operation), operation) }
+	]
+
+	let binaryOperators: Map<String, BinaryOperator> = [
+		for operator in BinaryOperator.members { (binaryName(operator), operator) }
+	]
+
+	let unaryOperators: Map<String, UnaryOperator> = namedUnaryOperators()
+
+	-- A float whose text is a word, which a local can also have for a name.
+	function isNamedFloat = (text: String): Boolean => text is "NaN" | "Infinity" | "-Infinity"
+}
+
+use { floatFunctionName, lengthName, unaryName } = core
+
+function namedUnaryOperators = (): Map<String, UnaryOperator> => {
+	let plain: Array<UnaryOperator> = [
+		UnaryOperator.EncodeUtf8
+		UnaryOperator.DecodeUtf8
+		UnaryOperator.DecodeUtf8Lossy
+		UnaryOperator.ToBytes
+		UnaryOperator.BytesToArray
+		UnaryOperator.Negate
+		UnaryOperator.BitNot
+		UnaryOperator.Not
+		UnaryOperator.ToFloat
+		UnaryOperator.ToPercentage
+		UnaryOperator.ToInteger
+		UnaryOperator.ToBigInt
+		UnaryOperator.ToText
+		UnaryOperator.ParseInteger
+		UnaryOperator.ParseFloat
+		UnaryOperator.FlagBits
+		UnaryOperator.FlagNames
+	]
+	mutable named: Map<String, UnaryOperator> = [
+		for operator in plain { (unaryName(operator), operator) }
+	]
+	for reason in LengthUse.members {
+		named[lengthName(reason)] = UnaryOperator.Length { reason }
+	}
+	for name in FloatFunction.members {
+		named[floatFunctionName(name)] = UnaryOperator.FloatFunction { name }
+	}
+	named
+}

@@ -1,0 +1,16 @@
+-- Operations on a text, a sequence of UTF-16 code units that can hold a lone surrogate.
+export namespace = {
+	-- The escape of a character inside the quoted string of a composite value, for the six
+	-- characters that have one.
+	function escape = (character: String): String? => {
+		when character is {
+			"\\" => "\\\\"
+			"\"" => "\\\""
+			"\n" => "\\n"
+			"\r" => "\\r"
+			"\t" => "\\t"
+			"\0" => "\\0"
+			else => none
+		}
+	}
+}

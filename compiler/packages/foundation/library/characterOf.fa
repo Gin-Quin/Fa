@@ -1,0 +1,26 @@
+-- The text of a Unicode scalar value.
+export function = (codePoint: Integer): String => {
+	assert codePoint is in 0..=0x10FFFF and codePoint is not in 0xD800..=0xDFFF
+	let bytes: Array<Integer> = if codePoint < 0x80 {
+		[codePoint]
+	} else if codePoint < 0x800 {
+		[0xC0 + codePoint // 64, 0x80 + codePoint %% 64]
+	} else if codePoint < 0x10000 {
+		[0xE0 + codePoint // 4096, 0x80 + codePoint // 64 %% 64, 0x80 + codePoint %% 64]
+	} else {
+		[
+			0xF0 + codePoint // 262144
+			0x80 + codePoint // 4096 %% 64
+			0x80 + codePoint // 64 %% 64
+			0x80 + codePoint %% 64
+		]
+	}
+	String.fromUtf8Lossy(
+		Bytes.from(
+			bytes.map((byte): Byte => {
+				assert byte is in 0..=255
+				byte
+			})
+		)
+	)
+}

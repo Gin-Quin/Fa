@@ -1,0 +1,105 @@
+-- What a name of the text form is, for the parser and the validator alike.
+export namespace = {
+	-- The words the text form reserves, which no function and no local is named.
+	let reservedWords: Set<String> = [
+		"if"
+		"else"
+		"loop"
+		"break"
+		"continue"
+		"return"
+		"function"
+		"or"
+		"true"
+		"false"
+		"none"
+		"throw"
+		"throws"
+		"do"
+		"catch"
+	]
+
+	function isReserved = (text: String): Boolean => reservedWords.includes(text)
+
+	-- The `name` of the grammar: `identifier [ "." number ]`, after a `%` when the compiler chose it,
+	-- or `"%" number`.
+	function isName = (text: String): Boolean => {
+		if isReserved(text) {
+			return false
+		}
+		let isGenerated = text.startsWith("%")
+		let name = if isGenerated { after(text, 1) } else { text }
+		let dot = name.indexOf(".")
+		if dot is not none {
+			return isIdentifier(before(name, dot)) and isNumber(after(name, dot + 1))
+		}
+		isIdentifier(name) or isGenerated and isNumber(name)
+	}
+
+	function isIdentifier = (text: String): Boolean => {
+		for index in 0..text.length {
+			let unit = text.codeUnitAt(index)
+			if not (isLetter(unit) or index > 0 and isDigit(unit)) {
+				return false
+			}
+		}
+		text.length > 0
+	}
+
+	-- The name of a private field, `#name`. The compiler writes others that no program can declare, with
+	-- several parts: `#people#friend`.
+	function isPrivateField = (text: String): Boolean => {
+		if not text.startsWith("#") {
+			return false
+		}
+		mutable start = 1
+		while text.get(start) == "#" {
+			start += 1
+		}
+		after(text, start).split("#").every((part) => isIdentifier(part))
+	}
+
+	function isNumber = (text: String): Boolean => {
+		for index in 0..text.length {
+			if not isDigit(text.codeUnitAt(index)) {
+				return false
+			}
+		}
+		text.length > 0
+	}
+
+	-- The label of a member of a named union, or of an object among others.
+	function isTag = (text: String): Boolean => {
+		-- The number of a declaration distinguishes repeated source labels.
+		let percent = text.indexOf("%")
+		if percent is not none and not isNumber(after(text, percent + 1)) {
+			return false
+		}
+		let label = before(text, percent ?? text.length)
+		if label.startsWith(".") {
+			return isPlainIdentifier(after(label, 1))
+		}
+		label.includes(".") and label.split(".").every((part) => isPlainIdentifier(part))
+	}
+
+	-- A letter of an identifier: an ASCII one, or the underscore.
+	function isLetter = (unit: UInt16): Boolean =>
+		unit is in 97..=122 or unit is in 65..=90 or unit == 95
+
+	function isDigit = (unit: UInt16): Boolean => unit is in 48..=57
+
+	-- The text before a position.
+	function before = (text: String, end: Integer): String => {
+		assert 0 <= end <= text.length
+		text[0..end]
+	}
+
+	-- The text from a position to its end.
+	function after = (text: String, start: Integer): String => {
+		assert 0 <= start <= text.length
+		text[start..]
+	}
+}
+
+function isPlainIdentifier = (text: String): Boolean =>
+	names.isIdentifier(text) and not names.isReserved(text)

@@ -1,5 +1,5 @@
 use { skippedDirectories } = deps.codebase.codebase
-use { discover } = deps.codebase.workspace
+use { discover } = deps.codebase.discovery
 use { ordered, part, paths } = deps.foundation
 use { problem } = root
 use { Directory, File, FileError } = std.fs

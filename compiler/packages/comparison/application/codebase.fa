@@ -1,6 +1,6 @@
 use { Codebase, Entry, FolderId, Listed } = deps.codebase.codebase
 use { fromPackages, scanLibrary, scanPackage, scanStandalone } = deps.codebase.codebase
-use { discover, scanWorkspace } = deps.codebase.workspace
+use { discover, scanWorkspace } = deps.codebase.discovery
 use { ordered } = deps.foundation
 use { File, FileError } = std.fs
 

@@ -1,7 +1,7 @@
 use { ordered, paths } = deps.foundation
 use { skippedDirectories } = root.codebase
 use { isLink } = root.scan
-use { Discovered, WorkspacePackages } = workspace
+use { Discovered, WorkspacePackages } = discovery
 use { Directory, File, FileError } = std.fs
 
 ---

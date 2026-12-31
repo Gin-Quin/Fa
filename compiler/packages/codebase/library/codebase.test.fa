@@ -1,6 +1,6 @@
 use { Codebase, Entry, FileKind, Layout, Listed, Root } = root.codebase
 use { fromPackages, fromPaths, scanPackage, scanStandalone } = root.codebase
-use { discover, findWorkspace, scanWorkspace } = root.workspace
+use { discover, findWorkspace, scanWorkspace } = root.discovery
 use { Directory, File, FileError } = std.fs
 
 function package = (paths: Array<String>): Codebase => fromPaths(Layout.package, paths, none)

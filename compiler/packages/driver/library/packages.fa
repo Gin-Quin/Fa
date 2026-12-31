@@ -1,7 +1,7 @@
 use { Target } = deps.checker.checked.core
 use { Codebase, FileKind, Root, SourceFile } = deps.codebase.codebase
 use { scanPackage } = deps.codebase.codebase
-use { discover, findWorkspace, scanWorkspace } = deps.codebase.workspace
+use { discover, findWorkspace, scanWorkspace } = deps.codebase.discovery
 use { at, ordered, paths } = deps.foundation
 use { configuration, dependencies, problem, project, settings } = root
 use { InternalError } = root.compilation

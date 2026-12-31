@@ -1,7 +1,7 @@
 use { Target } = deps.checker.checked.core
 use { Codebase, FileKind } = deps.codebase.codebase
 use { fromPackages, scanLibrary } = deps.codebase.codebase
-use { discover, findWorkspace } = deps.codebase.workspace
+use { discover, findWorkspace } = deps.codebase.discovery
 use { at, paths } = deps.foundation
 use { Data } = deps.operations.data
 use { configuration, problem, settings, targetName } = root

@@ -298,6 +298,6 @@ export function = () => {{
 	]
 	let codebase = fromPaths(Layout.package, paths, none)
 	let files = parseFiles([{ name = "main", source = main.toUtf8() }])
-	assert namedFiles(files, codebase, [0], Target.bun) == [1, 2, 4, 5, 6]
-	assert namedFiles(files, codebase, [0], Target.native) == [1, 2, 5, 6, 7]
+	assert namedFiles(files, codebase, [0], Target.bun) == Set.from([1, 2, 4, 5, 6])
+	assert namedFiles(files, codebase, [0], Target.native) == Set.from([1, 2, 5, 6, 7])
 }

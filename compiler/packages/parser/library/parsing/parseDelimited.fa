@@ -11,7 +11,6 @@ export function = <Item>(
 	parseItem: (context: Context) => Item mutates context
 ): Tuple<Array<Item>, UInt32> mutates context => {
 	let open = context.token()
-	let opening = open.kind.describe()
 	context.goToNextToken()
 	mutable items: Array<Item> = []
 
@@ -25,7 +24,7 @@ export function = <Item>(
 		}
 		if kind == TokenKind.End {
 			context.error(
-				"This {opening} is never closed: add a {closing.describe()}"
+				"This {open.kind.describe()} is never closed: add a {closing.describe()}"
 				open.start
 				open.end
 			)
@@ -33,7 +32,7 @@ export function = <Item>(
 		}
 		if kind.isClosing() {
 			context.errorAtToken(
-				"Expected {closing.describe()} to close the {opening}, found {context.describeToken()}"
+				"Expected {closing.describe()} to close the {open.kind.describe()}, found {context.describeToken()}"
 			)
 			return (items, context.lastEnd())
 		}

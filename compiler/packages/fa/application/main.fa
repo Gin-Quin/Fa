@@ -2,7 +2,6 @@ use { Target } = deps.checker.checked.core
 use { formatting, generation, problem, toolchain } = deps.driver
 use { compilation } = deps.driver
 use { interpreter } = deps.interpreter
-use { emptySourceMap } = deps.parser.source
 use { arguments, executable, failure, help, sources, testing, written } = root
 use { Command, Selection } = root.arguments
 use { File, FileError } = std.fs
@@ -69,7 +68,8 @@ function execute = (
 		}
 		Command.Llvm as { file, settings } => {
 			let compiled = try sources.runnable(Selection.File { path = file }, settings)
-			let text = generation.llvm(compiled) catch error => throw internal(error)
+			let text = generation.llvm(compiled) catch error =>
+				throw failure.Internal { message = internal(error) }
 			written.onOutput(text)
 		}
 		Command.Interpret as { file, texts, settings } => {
@@ -91,12 +91,12 @@ function execute = (
 	0
 }
 
-function internal = (error: compilation.InternalError): failure => failure.Internal {
-	message = "internal compiler error: {error.message}"
-}
+function internal = (error: compilation.InternalError): String =>
+	"internal compiler error: {error.message}"
 
-function formatAll = (files: Array<String>, isCheck: Boolean): Integer throws failure => {
-	let selected = formatting.sources(try sources.currentDirectory(), files) catch error => {
+function formatAll = (files: Array<String>, isCheck: Boolean): Integer throws failure.Refused => {
+	let directory = try sources.currentDirectory()
+	let selected = formatting.sources(directory, files) catch error => {
 		throw failure.Refused { message = error.message }
 	}
 	mutable status = 0
@@ -112,7 +112,7 @@ function formatAll = (files: Array<String>, isCheck: Boolean): Integer throws fa
 	status
 }
 
-function format = (file: String, isCheck: Boolean) throws failure => {
+function format = (file: String, isCheck: Boolean) throws failure.Refused | failure.Reported => {
 	let source = File.read(file) catch error => {
 		throw failure.Refused { message = "cannot read {file}: {problem(error)}" }
 	}

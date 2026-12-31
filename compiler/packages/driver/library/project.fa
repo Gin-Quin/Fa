@@ -32,6 +32,10 @@ export namespace = {
 		settings: Array<settings.Settings>
 		-- The libraries of C that the packages name.
 		libraries: toolchain.Libraries = { names = [], directories = [] }
+
+		-- The text of a file that was read.
+		function source = (self, index: Integer): Bytes =>
+			self.sources[index] catch _error => "".toUtf8()
 	}
 
 	-- The program of a lone file, which can use its neighbors.
@@ -65,7 +69,7 @@ export namespace = {
 			}
 		}
 		let generated = if packages.length == 0 { [] } else { settings.files(packages.length) }
-		let library = [...try standard.files(), "derived.fa", ...generated]
+		let standardFiles = [...try standard.files(), "derived.fa", ...generated]
 		mutable project: Project = {
 			codebase = copy codebase
 			entry
@@ -74,7 +78,7 @@ export namespace = {
 			sources
 			settings = copy packages
 		}
-		project.codebase.addStandard(library)
+		project.codebase.addStandard(standardFiles)
 		for index in files.length..project.codebase.files.length {
 			project.files.push("std/{at(project.codebase.files, index).path}")
 		}
@@ -83,8 +87,7 @@ export namespace = {
 
 	-- The target of an entry without a configuration: a page for one that starts with a component.
 	function targetAlone = (project: Project): Target => {
-		let source = project.sources[project.entry]
-		let parsed = parseFiles([{ name = "", source }])
+		let parsed = parseFiles([{ name = "", source = project.source(project.entry) }])
 		if exportedComponent(parsed.tree, parsed.tree.root) is none { Target.bun } else {
 			Target.web
 		}
@@ -103,7 +106,7 @@ export namespace = {
 		mutable loaded = copy project.members
 		mutable answers: Answers = []
 		mutable derived: Map<String, String> = []
-		while true {
+		loop {
 			loaded = loaded.sort((first, second) => first - second)
 			for index in loaded {
 				if project.sources.includes(index) { continue }
@@ -117,7 +120,7 @@ export namespace = {
 				}
 			}
 			let texts = loaded.map((index) => {
-				{ name = at(project.files, index), source = copy project.sources[index] }
+				{ name = at(project.files, index), source = project.source(index) }
 			})
 			let parsed = parseFiles(texts)
 			if parsed.tree.hasErrors() {
@@ -181,6 +184,7 @@ export namespace = {
 						diagnostics = inOrder([...found, ...lowered.diagnostics])
 						program = lowered.program
 						sourceMap = parsed.tree.sourceMap
+						libraries = copy project.libraries
 					}
 				}
 			}
@@ -213,7 +217,7 @@ function sourceOf = (
 -- The file of the functions that the compiler writes, in the order of their names.
 function derivedSource = (functions: Map<String, String>): Bytes => {
 	mutable text = standard.derived
-	for name in functions.keys().toArray().sort() { text += functions[name] }
+	for name in functions.keys().toArray().sort() { text += functions[name] catch _error => "" }
 	text.toUtf8()
 }
 

@@ -32,21 +32,27 @@ export namespace = {
 	}
 
 	-- The command that the arguments ask for, or what is wrong with them.
-	function parse = (texts: Array<String>): Command throws failure => {
+	function parse = (texts: Array<String>): Command throws failure.Refused => {
 		let first = texts.get(0) ?? return Command.Nothing
 		let isInternal = first == "compiler" and texts.length > 1
 		let name = if isInternal { "compiler {texts.get(1) ?? ""}" } else { first }
 		let rest = texts.filter((_text, index) => index >= (if isInternal { 2 } else { 1 }))
 		if ["help", "--help", "version"].includes(name) {
 			let extra = rest.get(0)
-			if extra is not none { throw refused("`fa {name}` takes no argument: `{extra}`") }
+			if extra is not none {
+				throw failure.Refused { message = "`fa {name}` takes no argument: `{extra}`" }
+			}
 			return if name == "version" { Command.Version } else { Command.Help }
 		}
 		if name == "compiler" {
-			throw refused("`fa compiler` needs a command: `ir`, `llvm` or `interpret`")
+			throw failure.Refused {
+				message = "`fa compiler` needs a command: `ir`, `llvm` or `interpret`"
+			}
 		}
 		if not commands.includes(name) {
-			throw refused("unknown command `{name}`; `fa help` lists the commands")
+			throw failure.Refused {
+				message = "unknown command `{name}`; `fa help` lists the commands"
+			}
 		}
 		let { own, given } = separated(name, rest)
 		let options = try optionsOf(name, own)
@@ -60,7 +66,9 @@ export namespace = {
 		if name == "test" {
 			let other = files.find((file) => not isTestFile(file))
 			if other is not none and (files.length > 1 or other.endsWith(".fa")) {
-				throw refused("`{other}` is not a test file: its name must end with `.test.fa`")
+				throw failure.Refused {
+					message = "`{other}` is not a test file: its name must end with `.test.fa`"
+				}
 			}
 			return Command.Test { files, settings }
 		}
@@ -68,18 +76,22 @@ export namespace = {
 			let other = files.find(
 				(file) => not file.endsWith(".fa") and not Directory.exists(file)
 			)
-			if other is not none { throw refusedName(other) }
+			if other is not none { throw failure.Refused { message = notSource(other) } }
 			return Command.Format { files, isCheck = options.isCheck }
 		}
 		if files.length > 1 {
-			throw refused("`fa {name}` takes one file: `{files.get(1) ?? ""}` is one too many")
+			throw failure.Refused {
+				message = "`fa {name}` takes one file: `{files.get(1) ?? ""}` is one too many"
+			}
 		}
 		let file = files.get(0)
 		let selection = try selectionOf(name, file)
 		if selection is Selection.File {
 			let path = selection.path
 			if ["build", "run"].includes(name) and isTestFile(path) {
-				throw refused("`{path}` is a test file: use `fa test` or `fa check`")
+				throw failure.Refused {
+					message = "`{path}` is a test file: use `fa test` or `fa check`"
+				}
 			}
 			when name is {
 				"compiler ir" => return Command.Intermediate { file = path, settings }
@@ -108,10 +120,8 @@ let commands = [
 	"compiler interpret"
 ]
 
-function refused = (message: String): failure => failure.Refused { message }
-
-function refusedName = (file: String): failure =>
-	refused("`{file}` is not a Fa file: its name does not end with `.fa`")
+function notSource = (file: String): String =>
+	"`{file}` is not a Fa file: its name does not end with `.fa`"
 
 -- The arguments of the command, and those that it gives to the program after the name of its file.
 function separated = (
@@ -138,54 +148,68 @@ type Options = {
 	overflowChecks: Boolean? = none
 }
 
-function optionsOf = (name: String, texts: Array<String>): Options throws failure => {
+function optionsOf = (name: String, texts: Array<String>): Options throws failure.Refused => {
 	mutable options: Options = {}
 	for text in texts {
 		let value = text.split("=").filter((_part, index) => index > 0).join("=")
 		if not text.startsWith("-") {
 			options.files.push(text)
 		} else if text.startsWith("--target=") and name != "format" and name != "compiler llvm" {
-			if options.target is not none { throw refused("`--target` is given twice") }
+			if options.target is not none {
+				throw failure.Refused { message = "`--target` is given twice" }
+			}
 			options.target = when value is {
 				"bun" => Target.bun
 				"web" => Target.web
 				"native" => Target.native
-				else => throw refused("unknown target `{value}`: choose `bun`, `web` or `native`")
+				else =>
+					throw failure.Refused {
+						message = "unknown target `{value}`: choose `bun`, `web` or `native`"
+					}
 			}
 		} else if text == "--check" and name == "format" {
 			options.isCheck = true
 		} else if name == "build" and (text == "--output" or text.startsWith("--output=")) {
 			if value == "" {
-				throw refused("`--output` needs a directory: `--output=<directory>`")
+				throw failure.Refused {
+					message = "`--output` needs a directory: `--output=<directory>`"
+				}
 			}
-			if options.output is not none { throw refused("`--output` is given twice") }
+			if options.output is not none {
+				throw failure.Refused { message = "`--output` is given twice" }
+			}
 			options.output = value
 		} else if name != "format"
 			and name != "check"
 			and (text == "--overflow-checks" or text.startsWith("--overflow-checks=")) {
 			if options.overflowChecks is not none {
-				throw refused("`--overflow-checks` is given twice")
+				throw failure.Refused { message = "`--overflow-checks` is given twice" }
 			}
 			options.overflowChecks = when value is {
 				"true" => true
 				"false" => false
 				else =>
-					throw refused("expected `--overflow-checks=true` or `--overflow-checks=false`")
+					throw failure.Refused {
+						message = "expected `--overflow-checks=true` or `--overflow-checks=false`"
+					}
 			}
 		} else {
-			throw refused("unknown option `{text}` for `fa {name}`")
+			throw failure.Refused { message = "unknown option `{text}` for `fa {name}`" }
 		}
 	}
 	options
 }
 
 -- A name without a dot, or a directory, is a package.
-function selectionOf = (name: String, file: String?): arguments.Selection throws failure => {
+function selectionOf = (
+	name: String
+	file: String?
+): arguments.Selection throws failure.Refused => {
 	let takesPackages = ["build", "check", "run"].includes(name)
 	if takesPackages and (file is none or not file.includes(".") or Directory.exists(file)) {
 		return arguments.Selection.Packages { name = file }
 	}
-	if file is none { throw refused("`fa {name}` needs a file") }
-	if not file.endsWith(".fa") { throw refusedName(file) }
+	if file is none { throw failure.Refused { message = "`fa {name}` needs a file" } }
+	if not file.endsWith(".fa") { throw failure.Refused { message = notSource(file) } }
 	arguments.Selection.File { path = file }
 }

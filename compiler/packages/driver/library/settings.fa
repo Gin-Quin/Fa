@@ -21,18 +21,18 @@ export namespace = {
 		value.fields
 			.filter((field) => field.data is not Data.None)
 			.map((field) => {
-				name = field.name
-				data = if field.data is Data.Fields {
+				let data = if field.data is Data.Fields {
 					Data.Fields { fields = written(field.data) }
 				} else {
 					copy field.data
 				}
+				{ name = field.name, data }
 			})
 	}
 
 	-- These settings, where those that another configuration writes replace them at every depth.
 	function replaced = (settings: Settings, others: Settings): Settings => {
-		mutable result = settings.map((field) => {
+		mutable result = settings.map((field): DataField => {
 			let other = others.find((other) => other.name == field.name)
 			if other is none { return copy field }
 			let data = if field.data is Data.Fields and other.data is Data.Fields {
@@ -87,7 +87,7 @@ export namespace = {
 		target: Target
 		overflowChecks: Boolean
 	): String => {
-		let options = (name: String): Settings => object(at(packages, 0), name) ?? []
+		function options = (name: String): Settings => object(at(packages, 0), name) ?? []
 		when file is {
 			"build.fa" => {
 				let checks = {
@@ -107,15 +107,16 @@ export namespace = {
 						return inNamespace(targetType(), values(settings, "PackageConfiguration"))
 					}
 				}
-				assert false
 				""
 			}
 		}
 	}
 }
 
-function value = (settings: Settings, name: String): (Data in settings)? =>
-	settings.find((field) => field.name == name)?.data
+function value = (settings: settings.Settings, name: String): (Data in settings)? => {
+	for field in settings { if field.name == name { return field.data } }
+	none
+}
 
 -- The texts of a list. Its shape is checked already.
 function texts = (items: Array<Data>): Array<String> => {
@@ -128,7 +129,7 @@ function inNamespace = (types: String, values: String): String =>
 	"{types}export namespace = {{\n{values}}}\n"
 
 -- One `static` value for each field of this type of the configuration.
-function values = (settings: Settings, shape: String): String => {
+function values = (settings: settings.Settings, shape: String): String => {
 	mutable text = ""
 	for field in configuration.settings(shape) ?? [] {
 		-- The package itself: the other namespaces hold the rest.
@@ -159,17 +160,15 @@ function literal = (data: Data): String => when data is {
 	Data.Text as { text } => quoted(text)
 	Data.Boolean as { value } => "{value}"
 	Data.Integer as { value } => "{value}"
-	Data.Items as { items } => "[{items.map(literal).join(", ")}]"
+	Data.Items as { items } => "[{items.map((item) => literal(item)).join(", ")}]"
 	Data.Fields as { fields } => {
 		let texts = fields
 			.sort((first, second) => ordered(first.name, second.name))
 			.map((field) => "{field.name} = {literal(field.data)}")
 		"{{ {texts.join(", ")} }}"
 	}
-	else => {
-		assert false
-		""
-	}
+	-- No setting has another shape.
+	else => ""
 }
 
 function quoted = (text: String): String => {

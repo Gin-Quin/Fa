@@ -1,5 +1,9 @@
 export = {
 	driver = "../driver"
 	formatter = "../formatter"
+	parser = "../parser"
+	checker = "../checker"
+	ir = "../ir"
+	interpreter = "../interpreter"
 	foundation = "../foundation"
 }

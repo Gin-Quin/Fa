@@ -54,7 +54,7 @@ export function = (
 		if isInterpreted and not program.isWhole() {
 			throw failure.Refused { message = notInterpreted }
 		}
-		let isSelected = (mode: TestMode): Boolean =>
+		function isSelected = (mode: TestMode): Boolean =>
 			mode == TestMode.only or not hasFocus and mode == TestMode.run
 		let hasTests = program.tests.some((test) => isSelected(test.mode))
 		let runner = if isInterpreted or not hasTests {
@@ -75,7 +75,7 @@ export function = (
 let notInterpreted = "the interpreter can't call C, nor reach the files, the network and the clock: use `fa run`"
 
 -- The chosen files, those of a package or those of the current directory, compiled.
-function suitesOf = (files: Array<String>, settings: Settings): Array<Suite> throws failure => {
+function suitesOf = (files: Array<String>, settings: Settings): Array<Suite> throws failure.Refused | failure.Internal => {
 	mutable suites: Array<Suite> = []
 	let first = files.get(0)
 	let name = if first is none or isTestFile(first) { none } else { first }
@@ -109,7 +109,7 @@ function suitesOf = (files: Array<String>, settings: Settings): Array<Suite> thr
 	suites
 }
 
-function discovered = (): Array<String> throws failure => {
+function discovered = (): Array<String> throws failure.Refused => {
 	let entries = Directory.read(".") catch error => {
 		throw failure.Refused { message = "cannot list test files: {problem(error)}" }
 	}
@@ -118,7 +118,7 @@ function discovered = (): Array<String> throws failure => {
 		.map((entry) => entry.name)
 }
 
-function fileLimit = (): Integer throws failure => {
+function fileLimit = (): Integer throws failure.Refused => {
 	let chosen = Process.variable("FA_TEST_TIMEOUT") ?? return fileTimeout
 	let seconds = Integer.parse(chosen) catch _error => 0
 	if seconds is not in 1..=9_000_000_000 {
@@ -153,7 +153,7 @@ function runSuite = (
 	runner: Executable?
 	limit: Integer
 	isSelected: (mode: TestMode) => Boolean
-): Integer throws failure => {
+): Integer throws failure.Refused => {
 	use program = compiled.program
 	assert program is not none
 	let end = now() + limit
@@ -187,7 +187,7 @@ function runTest = (
 	end: Integer
 	limit: Integer
 	timeout: Integer
-): Integer throws failure => {
+): Integer throws failure.Refused => {
 	let left = Math.max(end - now(), 0)
 	let status = if left == 0 { none } else { try runner.test(index, Math.min(left, timeout)) }
 	if status is not none { return status }

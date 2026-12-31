@@ -27,7 +27,7 @@ export namespace = {
 		target: Target
 		isOptimized: Boolean
 		path: String
-	) throws failure mutates linker => {
+	) throws failure.Refused | failure.Internal mutates linker => {
 		if target == Target.native {
 			let options: toolchain.Options = { isOptimized }
 			generation.executable(linker, compiled, options, path) catch error => when error is {
@@ -62,17 +62,22 @@ export namespace = {
 		runtime: String?
 		path: String
 
-		function run = (self, texts: Array<String>): Integer throws failure => {
-			let { command, texts } = commandOf(self, texts)
-			Process.run(command, texts) catch error => throw cannotRun(self, error)
+		function run = (self, texts: Array<String>): Integer throws failure.Refused => {
+			let { command, words } = commandOf(self, texts)
+			Process.run(command, words) catch error =>
+				throw failure.Refused { message = cannotRun(self, error) }
 		}
 
 		-- A fresh process for each test. Gives nothing when it is still running at the end of its time.
-		function test = (self, index: Integer, timeLimit: Integer): Integer? throws failure => {
-			let { command, texts } = commandOf(self, ["{index}"])
-			Process.run(command, texts, none, timeLimit) catch error => when error is {
+		function test = (
+			self
+			index: Integer
+			timeLimit: Integer
+		): Integer? throws failure.Refused => {
+			let { command, words } = commandOf(self, ["{index}"])
+			Process.run(command, words, none, timeLimit) catch error => when error is {
 				ProcessError.TimedOut => none
-				else => throw cannotRun(self, error)
+				else => throw failure.Refused { message = cannotRun(self, error) }
 			}
 		}
 
@@ -88,7 +93,7 @@ export namespace = {
 		compiled: Compilation
 		target: Target
 		action: String
-	): Executable throws failure mutates linker => {
+	): Executable throws failure.Refused | failure.Internal mutates linker => {
 		let runtime = if target == Target.bun { bun() } else { none }
 		if target == Target.bun and runtime is none {
 			throw failure.Refused {
@@ -117,7 +122,7 @@ export namespace = {
 	}
 }
 
-function write = (path: String, text: String) throws failure =>
+function write = (path: String, text: String) throws failure.Refused =>
 	File.writeText(path, text) catch error => {
 		throw failure.Refused { message = "cannot write {path}: {problem(error)}" }
 	}
@@ -157,14 +162,14 @@ function bun = (): String? => {
 function commandOf = (
 	executable: executable.Executable
 	texts: Array<String>
-): { command: String, texts: Array<String> } =>
+): { command: String, words: Array<String> } =>
 	if executable.runtime is none {
-		{ command = executable.path, texts = copy texts }
+		{ command = executable.path, words = copy texts }
 	} else {
-		{ command = executable.runtime, texts = [executable.path, ...texts] }
+		{ command = executable.runtime, words = [executable.path, ...texts] }
 	}
 
-function cannotRun = (executable: executable.Executable, error: ProcessError): failure => {
+function cannotRun = (executable: executable.Executable, error: ProcessError): String => {
 	let name = if executable.runtime is none { "the program" } else { "Bun" }
-	failure.Refused { message = "cannot run {name}: {error}" }
+	"cannot run {name}: {error}"
 }

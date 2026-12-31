@@ -35,7 +35,7 @@ export namespace = {
 				files.add(path)
 			}
 		}
-		files.toArray().sort(ordered).map((file) => paths.inside(file, start) ?? file)
+		[...files].sort(ordered).map((file) => paths.inside(file, start) ?? file)
 	}
 }
 

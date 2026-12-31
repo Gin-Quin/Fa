@@ -91,7 +91,8 @@ export namespace = {
 		if selected is not none {
 			let path = paths.join(start, selected)
 			if File.exists(paths.join(path, "package.fa")) {
-				let directory = File.resolve(path) catch error => throw refused(problem(error))
+				let directory = File.resolve(path) catch error =>
+					throw Refusal.Refused { message = problem(error) }
 				return [try load(directory, findWorkspace(directory), target)]
 			}
 		}
@@ -99,15 +100,16 @@ export namespace = {
 		if packageDirectory is not none and (selected is none or workspace is none) {
 			let package = try load(packageDirectory, workspace, target)
 			if selected is not none and selected != package.configuration.name {
-				throw refused("error[CLI004]: no package named `{selected}`")
+				throw Refusal.Refused { message = "error[CLI004]: no package named `{selected}`" }
 			}
 			return [package]
 		}
 		if workspace is none { return none }
 		let defaults = try configuration.defaultsOf(workspace)
-		let found = scanWorkspace(workspace) catch error => throw refused(problem(error))
+		let found = scanWorkspace(workspace) catch error =>
+			throw Refusal.Refused { message = problem(error) }
 		let nested = found.nested.get(0)
-		if nested is not none { throw refusedNested(nested) }
+		if nested is not none { throw Refusal.Refused { message = nestedMessage(nested) } }
 		if found.packages.length == 0 and File.exists(paths.join(workspace, "dependencies.fa")) {
 			try dependencies.verify(workspace)
 		}
@@ -116,14 +118,18 @@ export namespace = {
 			let configuration = try configuration.combine(directory, workspace, defaults, target)
 			if all.some((other) => other.configuration.name == configuration.name) {
 				let name = configuration.name
-				throw refused("error[CFG004]: two packages of the workspace are named `{name}`")
+				throw Refusal.Refused {
+					message = "error[CFG004]: two packages of the workspace are named `{name}`"
+				}
 			}
 			all.push({ directory, configuration })
 		}
 		if selected is not none {
-			let chosen = all.find((package) => package.configuration.name == selected)
+			use chosen = all.find((package) => package.configuration.name == selected)
 			if chosen is none {
-				throw refused("error[CLI004]: the workspace has no package named `{selected}`")
+				throw Refusal.Refused {
+					message = "error[CLI004]: the workspace has no package named `{selected}`"
+				}
 			}
 			return [try configured(chosen.directory, chosen.configuration)]
 		}
@@ -150,7 +156,7 @@ export namespace = {
 		if packageDirectory is none { return none }
 		let path = paths.inside(resolved, packageDirectory) ?? return none
 		let roots = ["library/", "application/", "scripts/"]
-		if not roots.some((root) => path.startsWith(root)) { return none }
+		if not roots.some((start) => path.startsWith(start)) { return none }
 		{ package = try load(packageDirectory, workspace, target), path }
 	}
 
@@ -187,15 +193,17 @@ export namespace = {
 		use { codebase, libraries } = package
 		let position = codebase.fileByPath(path)
 		if position is none {
-			throw refused("no source file {paths.join(package.directory, path)}")
+			throw Refusal.Refused {
+				message = "no source file {paths.join(package.directory, path)}"
+			}
 		}
-		let { root } = at(codebase.files, position)
+		let ownRoot = at(codebase.files, position).root
 		let modules = codebase.files.filter((file) => {
 			let isShared = file.kind.isShared() or file.kind is FileKind.Test
 			let isScript = file.root == Root.scripts and file.kind is FileKind.Program
 			file.path == path
-				or root == Root.scripts and isScript
-				or isShared and (file.root == Root.library or file.root == root)
+				or ownRoot == Root.scripts and isScript
+				or isShared and (file.root == Root.library or file.root == ownRoot)
 		})
 		mutable joined = libraries.codebase(
 			package.configuration.name
@@ -205,7 +213,7 @@ export namespace = {
 		for file, index in joined.files {
 			if file.path == path and file.package == 0 {
 				entry = index
-				if root == Root.application and path == package.configuration.entry {
+				if ownRoot == Root.application and path == package.configuration.entry {
 					file.kind = FileKind.Program
 				}
 			} else if file.kind is FileKind.Program {
@@ -218,8 +226,8 @@ export namespace = {
 			(file) => paths.join(at(libraries.directories, file.package), file.path)
 		)
 		mutable loaded = project.load(joined, entry, files, all) catch error => when error is {
-			FileError => throw refused("cannot read {path}: {problem(error)}")
-			else => throw refused("internal compiler error: {error.message}")
+			FileError => throw Refusal.Refused { message = "cannot read {path}: {problem(error)}" }
+			else => throw Refusal.Refused { message = "internal compiler error: {error.message}" }
 		}
 		for options, index in all {
 			let build = settings.object(options, "build") ?? continue
@@ -234,10 +242,8 @@ export namespace = {
 	}
 }
 
-function refused = (message: String): Refusal => Refusal.Refused { message }
-
-function refusedNested = (path: String): Refusal =>
-	refused("{path}: error[CFG006]: packages cannot be nested")
+function nestedMessage = (path: String): String =>
+	"{path}: error[CFG006]: packages cannot be nested"
 
 function load = (
 	directory: String
@@ -250,12 +256,15 @@ function configured = (
 	directory: String
 	configuration: Configuration
 ): packages.Package throws Refusal => {
-	let codebase = scanPackage(directory) catch error => throw refused(problem(error))
+	let codebase = scanPackage(directory) catch error =>
+		throw Refusal.Refused { message = problem(error) }
 	let inner = codebase.files.find((file) => file.path.endsWith("/package.fa"))
-	if inner is not none { throw refusedNested(paths.join(directory, inner.path)) }
+	if inner is not none {
+		throw Refusal.Refused { message = nestedMessage(paths.join(directory, inner.path)) }
+	}
 	let around = discover(paths.parent(directory) ?? "")
 	if around.packageDirectory is not none {
-		throw refusedNested(paths.join(directory, "package.fa"))
+		throw Refusal.Refused { message = nestedMessage(paths.join(directory, "package.fa")) }
 	}
 	let libraries = try dependencies.load(directory, configuration.target)
 	{ directory, configuration = copy configuration, codebase, libraries }
@@ -273,8 +282,13 @@ function matchesGlob = (pattern: String, path: String): Boolean =>
 		pattern.split("/")
 		path.split("/")
 		"**"
-		(pattern, name) =>
-			matches(pattern.split(""), name.split(""), "*", (a, b) => a == "?" or a == b)
+		(pattern: String, name: String) =>
+			matches(
+				pattern.split("")
+				name.split("")
+				"*"
+				(expected: String, character: String) => expected == "?" or expected == character
+			)
 	)
 
 function matches = (

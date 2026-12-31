@@ -34,7 +34,7 @@ export namespace = {
 		assert compiled.program is not none
 		use program = compiled.program
 		let overview = overviewOf(program)
-		let text = (file: String): String throws InternalError =>
+		function text = (file: String): String throws InternalError =>
 			write(program, file, overview) catch refusal => {
 				throw InternalError.Bug { message = refusal.message }
 			}
@@ -48,7 +48,7 @@ export namespace = {
 		) catch error => {
 			when error is {
 				toolchain.Failure.Tool as { name, message } => {
-					if name != toolchain.linkerCommand or not program.callsC() { throw error }
+					if name != toolchain.linker or not program.callsC() { throw error }
 					let advice = "The libraries of C can't be linked. Name each one in `build.link` of `package.fa`, and its folder in `build.libraryPaths`:\n{message.trimEnd()}"
 					throw toolchain.Failure.Missing { advice }
 				}

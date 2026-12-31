@@ -1,7 +1,7 @@
 use { Answer, Answers } = deps.checker.compileTime.core
 use { Program } = deps.checker.checked.core
 use { evaluate, Failure } = deps.interpreter.evaluation
-use { lower } = deps.lowering.lower
+use { lower } = deps.lowering.lowering
 use { Diagnostic } = deps.parser.diagnostics
 use { SourceMap } = deps.parser.source
 use { compilation } = root

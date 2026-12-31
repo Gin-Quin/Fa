@@ -28,9 +28,10 @@ export namespace = {
 		resolves through these tables.
 		---
 		function codebase = (self, name: String, files: Array<String>): Codebase => {
-			mutable members = files.map((path) => { package = 0, path })
-			for paths, package in self.modules {
-				for path in paths { members.push({ package, path }) }
+			mutable members: Array<{ package: Integer, path: String }> = []
+			for modules, package in [files, ...self.modules] {
+				-- The files of the package itself are those that the caller chose.
+				for path in modules { members.push({ package, path }) }
 			}
 			mutable codebase = fromPackages(members, self.aliases)
 			codebase.addNames([name, ...self.names])
@@ -90,14 +91,17 @@ type Source = { name: String, directory: String, text: String }
 function sourcesOf = (directory: String, workspace: String?): Array<Source> throws Refusal => {
 	let file = paths.join(directory, "dependencies.fa")
 	if not File.exists(file) { return [] }
-	function refused = (message: String): Refusal => Refusal.Refused {
-		message = "{file}: error[E-TYPE-1]: {message}"
-	}
+	function refusal = (message: String): String => "{file}: error[E-TYPE-1]: {message}"
 	let value = try configuration.evaluated(directory, "dependencies.fa", workspace)
-	if value is not Data.Fields { throw refused("dependencies must be an object") }
+	if value is not Data.Fields {
+		throw Refusal.Refused { message = refusal("dependencies must be an object") }
+	}
 	mutable sources: Array<Source> = []
 	for { name, data } in value.fields {
-		if data is not Data.Text { throw refused("dependency `{name}` needs a source string") }
+		if data is not Data.Text {
+			let message = refusal("dependency `{name}` needs a source string")
+			throw Refusal.Refused { message }
+		}
 		sources.push({ name, directory, text = data.text })
 	}
 	sources.sort((first, second) => deps.foundation.ordered(first.name, second.name))
@@ -105,25 +109,30 @@ function sourcesOf = (directory: String, workspace: String?): Array<Source> thro
 
 -- The directory of the package that a dependency names.
 function resolve = (source: Source, workspace: String?): String throws Refusal => {
-	function refused = (code: String, message: String): Refusal => {
+	function refusal = (code: String, message: String): String => {
 		let file = paths.join(source.directory, "dependencies.fa")
 		let written = "dependency `{source.name}` = \"{source.text}\""
-		Refusal.Refused { message = "{file}: error[{code}]: {written} {message}" }
+		"{file}: error[{code}]: {written} {message}"
 	}
 	if source.text.includes(":") or source.text.startsWith("/") {
-		throw refused("E-LEVEL-1", "requires external dependency resolution")
+		let message = refusal("E-LEVEL-1", "requires external dependency resolution")
+		throw Refusal.Refused { message }
 	}
-	let invalid = refused("DEP008", "must name a workspace package")
-	let directory = File.resolve(paths.join(source.directory, source.text)) catch _error =>
-		throw invalid
-	if source.text == "" or not File.exists(paths.join(directory, "package.fa")) { throw invalid }
+	let invalid = refusal("DEP008", "must name a workspace package")
+	let directory = File.resolve(paths.join(source.directory, source.text)) catch _error => {
+		throw Refusal.Refused { message = invalid }
+	}
+	if source.text == "" or not File.exists(paths.join(directory, "package.fa")) {
+		throw Refusal.Refused { message = invalid }
+	}
 	if workspace is none {
-		throw refused("E-LEVEL-1", "requires a lockfile outside a workspace")
+		let message = refusal("E-LEVEL-1", "requires a lockfile outside a workspace")
+		throw Refusal.Refused { message }
 	}
-	let around = discover(paths.parent(directory) ?? throw invalid)
+	let around = discover(paths.parent(directory) ?? "")
 	let isMember = paths.inside(directory, paths.join(workspace, "packages")) is not none
 	if not isMember or around.packageDirectory is not none or around.workspace != workspace {
-		throw invalid
+		throw Refusal.Refused { message = invalid }
 	}
 	directory
 }

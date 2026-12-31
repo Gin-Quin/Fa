@@ -6,10 +6,11 @@ use { installation, problem } = root
 -- What the text of a unit holds when one of its functions is a coroutine.
 let coroutine = "@llvm.coro.id("
 
-let linker = "cc"
-
 -- From LLVM IR to an executable: `llc` or `opt`, then the linker.
 export namespace = {
+	-- The C compiler links a program, with the libraries of the system.
+	let linker = "cc"
+
 	type Options = {
 		-- Optimize the program, as `fa build` does.
 		isOptimized: Boolean = false
@@ -202,7 +203,7 @@ function linkObjects = (
 	}
 	for name in libraries.names { texts.push("-l{name}") }
 	for text in ["-lm", "-Wl,--gc-sections", "-o", executable] { texts.push(text) }
-	try run(linker, texts, directory)
+	try run(toolchain.linker, texts, directory)
 }
 
 function run = (
@@ -213,7 +214,7 @@ function run = (
 	let name = paths.name(command)
 	let result = Process.capture(command, texts, directory) catch error => when error is {
 		ProcessError.NotFound => {
-			let advice = if name == linker {
+			let advice = if name == toolchain.linker {
 				"The native target needs a C compiler to link: `cc` is not found"
 			} else {
 				"The native target needs `{name}`. Install it with `rustup component add llvm-tools`"

@@ -3,6 +3,7 @@ use { Program } = deps.ir.program.core
 use { validate as validateProgram } = deps.ir.validation.core
 use { Diagnostic, Severity } = deps.parser.diagnostics
 use { SourceMap, SourceSpan } = deps.parser.source
+use { toolchain } = root
 
 export namespace = {
 	-- One entry and its loaded sources compiled for one target.
@@ -15,6 +16,8 @@ export namespace = {
 		-- The program, when no diagnostic is an error.
 		program: Program?
 		sourceMap: SourceMap
+		-- The libraries of C that the packages name.
+		libraries: toolchain.Libraries = { names = [], directories = [] }
 
 		function hasErrors = (self): Boolean =>
 			self.diagnostics.some((diagnostic) => diagnostic.isError())

@@ -14,14 +14,16 @@ Chooses projects before compiling. An explicit file outside the roots of package
 standalone discovery, even inside a workspace.
 ---
 export namespace = {
-	function currentDirectory = (): String throws failure =>
+	function currentDirectory = (): String throws failure.Refused =>
 		File.resolve(".") catch error => throw failure.Refused { message = problem(error) }
 
 	-- Those that a name designates, or those of the current directory.
-	function find = (name: String?, target: Target?): Array<Package>? throws failure =>
-		packages.find(try currentDirectory(), name, target) catch error => {
+	function find = (name: String?, target: Target?): Array<Package>? throws failure.Refused => {
+		let directory = try currentDirectory()
+		packages.find(directory, name, target) catch error => {
 			throw failure.Refused { message = error.message }
 		}
+	}
 
 	type Compiled = {
 		compilation: Compilation
@@ -34,7 +36,7 @@ export namespace = {
 		file: String
 		settings: Settings
 		isChecked: Boolean
-	): Compiled throws failure => {
+	): Compiled throws failure.Refused | failure.Internal => {
 		let path = paths.join(try currentDirectory(), file)
 		let member = packages.containing(path, settings.target) catch error => {
 			throw failure.Refused { message = error.message }
@@ -53,7 +55,7 @@ export namespace = {
 		path: String
 		settings: Settings
 		isChecked: Boolean
-	): Compilation throws failure => {
+	): Compilation throws failure.Refused | failure.Internal => {
 		mutable member = try projectOf(package, path)
 		let checks = settings.overflowChecks ?? package.configuration.overflowChecks
 		try compile(member, settings.target, checks ?? isChecked)
@@ -62,7 +64,7 @@ export namespace = {
 	function check = (selection: Selection, target: Target?) throws failure => {
 		mutable hasFailed = false
 		when selection is {
-			Selection.File as { path = file } => {
+			Selection.File as { path as file } => {
 				let path = paths.join(try currentDirectory(), file)
 				let isConfiguration = configuration.checkFile(path) catch error => {
 					throw failure.Refused { message = error.message }
@@ -94,7 +96,8 @@ export namespace = {
 	function runnable = (selection: Selection, settings: Settings): Compilation throws failure => {
 		if selection is Selection.File {
 			let { compilation } = try compileFile(selection.path, settings, true)
-			return try withoutErrors(compilation)
+			try refuseErrors(compilation)
+			return compilation
 		}
 		let found = try selected("run", selection.name, settings.target)
 		let package = found.get(0)
@@ -108,7 +111,9 @@ export namespace = {
 			let message = "package `{package.configuration.name}` has no application"
 			throw failure.Refused { message }
 		}
-		try withoutErrors(try compileMember(package, application, settings, true))
+		let compiled = try compileMember(package, application, settings, true)
+		try refuseErrors(compiled)
+		compiled
 	}
 
 	function build = (
@@ -121,7 +126,8 @@ export namespace = {
 		if selection is Selection.File {
 			let file = selection.path
 			let name = paths.stem(paths.name(file))
-			let compiled = try withoutErrors((try compileFile(file, settings, false)).compilation)
+			let { compilation as compiled } = try compileFile(file, settings, false)
+			try refuseErrors(compiled)
 			let holder = output ?? paths.join(paths.parent(file) ?? "", "build")
 			let path = paths.join(
 				try outputDirectory(holder, target)
@@ -143,17 +149,14 @@ export namespace = {
 				-- its modules without writing any code.
 				let isChosen = selection.name is not none
 					or paths.inside(current, package.directory) is not none
-				let library = package.library()
-				if isChosen and library is not none {
-					let _library = try withoutErrors(
-						try compileMember(package, library, settings, false)
-					)
+				let module = package.library()
+				if isChosen and module is not none {
+					try refuseErrors(try compileMember(package, module, settings, false))
 				}
 				continue
 			}
-			let compiled = try withoutErrors(
-				try compileMember(package, application, settings, false)
-			)
+			let compiled = try compileMember(package, application, settings, false)
+			try refuseErrors(compiled)
 			let holder = if output is not none and found.length == 1 {
 				output
 			} else {
@@ -187,7 +190,7 @@ function selected = (
 	command: String
 	name: String?
 	target: Target?
-): Array<Package> throws failure => {
+): Array<Package> throws failure.Refused => {
 	let found = try sources.find(name, target)
 	if found is none {
 		throw failure.Refused {
@@ -199,36 +202,35 @@ function selected = (
 	found
 }
 
-function standalone = (file: String): Project throws failure =>
+function standalone = (file: String): Project throws failure.Refused | failure.Internal =>
 	project.standalone(file) catch error => when error is {
 		FileError => throw failure.Refused { message = "cannot read {file}: {problem(error)}" }
-		else => throw internal(error)
+		else => throw failure.Internal { message = internal(error) }
 	}
 
-function internal = (error: InternalError): failure => failure.Internal {
-	message = "internal compiler error: {error.message}"
-}
+function internal = (error: InternalError): String => "internal compiler error: {error.message}"
 
 function compile = (
 	project: Project
 	target: Target
 	checks: Boolean
-): Compilation throws failure mutates project => {
+): Compilation throws failure.Internal mutates project => {
 	let compiled = deps.driver.project.compile(project, target, checks) catch error =>
-		throw internal(error)
+		throw failure.Internal { message = internal(error) }
 	written.onErrors(compiled.text())
 	compiled
 }
 
-function projectOf = (package: Package, path: String): Project throws failure =>
+function projectOf = (package: Package, path: String): Project throws failure.Refused =>
 	packages.projectOf(package, path) catch error => {
 		throw failure.Refused { message = error.message }
 	}
 
-function withoutErrors = (compiled: Compilation): Compilation throws failure =>
-	if compiled.program is none { throw failure.Reported } else { copy compiled }
+function refuseErrors = (compiled: Compilation) throws failure.Reported => {
+	if compiled.program is none { throw failure.Reported }
+}
 
-function refuseTarget = (target: Target?) throws failure => {
+function refuseTarget = (target: Target?) throws failure.Refused => {
 	if target is none { return }
 	throw failure.Refused {
 		message = "a package is checked for each of its targets: remove `--target`"
@@ -239,7 +241,10 @@ function refuseTarget = (target: Target?) throws failure => {
 Checks one file or all those of the package, for each of its targets. Says once what several targets
 say, and names them when it does not hold for all. Gives whether there is an error.
 ---
-function checkPackage = (package: Package, file: String?): Boolean throws failure => {
+function checkPackage = (
+	package: Package
+	file: String?
+): Boolean throws failure.Refused | failure.Internal => {
 	let others = packages.forOtherTargets(package) catch error => {
 		throw failure.Refused { message = error.message }
 	}
@@ -266,7 +271,7 @@ function checkPackage = (package: Package, file: String?): Boolean throws failur
 				runner.configuration.target
 				checks
 			) catch error => {
-				throw internal(error)
+				throw failure.Internal { message = internal(error) }
 			}
 			if compiled.hasErrors() { hasFailed = true }
 			for text in compiled.texts() {
@@ -275,7 +280,7 @@ function checkPackage = (package: Package, file: String?): Boolean throws failur
 			}
 		}
 	}
-	for text, targets in said {
+	for (text, targets) in said {
 		written.onErrors(text)
 		if targets.length < all.length { console.error("  only for {targets.join(" and ")}") }
 	}
@@ -289,7 +294,7 @@ function applicationName = (package: String, target: Target): String => when tar
 	Target.native => executable.fileName(package, target)
 }
 
-function outputDirectory = (output: String, target: Target): String throws failure => {
+function outputDirectory = (output: String, target: Target): String throws failure.Refused => {
 	let directory = paths.join(output, targetName(target))
 	Directory.create(directory) catch error => {
 		throw failure.Refused { message = "cannot create {directory}: {problem(error)}" }

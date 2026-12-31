@@ -10,7 +10,7 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 Rust formatting and Clippy passed · 1,112 tests passed
 
-This is the last [step of level 7](tasks/Implement%20language%20level%207.md) after the threads, whose workers remain. [`Columnar` and `GrowingColumnar`](../documentation/collections/columnars.md) have the rules of a pool, and native code keeps the values of each field side by side. [The design](native-code.md#columnars) explains it.
+This is the last [step of level 7](tasks/Implement%20language%20level%207.md). [`Columnar` and `GrowingColumnar`](../documentation/collections/columnars.md) have the rules of a pool, and native code keeps the values of each field side by side. [The design](native-code.md#columnars) explains it.
 
 - A reference to an object is still one address: the page is aligned on its number of slots, so the address gives the page and the slot.
 - A function that receives an object of a columnar is written again for it. Nothing is copied, except for a call through a function value.
@@ -29,6 +29,8 @@ The four others were older:
 - The [end of a pool](../conformance/level-7/pools/destroy-free-slots.foreign.fa) whose elements have a destructor didn't skip the free slots. The program stopped on native, and forgot elements in JavaScript.
 - A pool [spread in the arguments of a call](../conformance/level-7/pools/variadic-arguments.fa) stopped the compiler.
 - A function called through a value could leave [a task](../conformance/level-5/loans/smaller-types-through-values-errors.fa) or [a `watch` block](../conformance/level-6/functions/converted-through-values-errors.fa) that read a converted argument after the call. Native code then read freed memory. It is now refused, as for a direct call.
+
+The merge with the workers brought one more: a generic function that calls itself with an ever larger type took 8.2 MB of stack in a debug build, for a limit of 8. Each new instance now counts three levels of depth instead of two, and takes 6.6 MB. A [worker can hold a columnar](../conformance/level-7/workers/columnars.fa).
 
 [Two older defects](tasks/Return%20a%20reference%20from%20a%20lambda.md) of references in function types remain. A native test about the order of tasks [can fail on a busy machine](tasks/Keep%20the%20order%20of%20native%20tasks%20on%20a%20busy%20machine.md).
 

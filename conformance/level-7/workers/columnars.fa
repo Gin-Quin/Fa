@@ -1,0 +1,59 @@
+-- A worker holds a columnar, receives one and gives one. Its actions change the objects in place.
+type Item = { id: Integer, name: String, tags: Array<String> }
+type Shelf = Worker {
+	items: Columnar<Item>
+
+	function add = (self, item: Item): Integer mutates self => {
+		self.items.add(copy item)
+		self.items.size
+	}
+	function addAll = (self, items: Columnar<Item>) mutates self => {
+		for item in items { self.items.add(copy item) }
+	}
+	function mark = (self, id: Integer, tag: String): Item? mutates self => {
+		use item = self.items.find((item) => item.id == id)
+		if item is none { return none }
+		item.tags.push(tag)
+		copy item
+	}
+	function remove = (self, id: Integer): Item? mutates self => {
+		use item = self.items.find((item) => item.id == id)
+		if item is none { return none }
+		self.items.take(item)
+	}
+	function total = (self): Integer => {
+		mutable total = 0
+		for { id } in self.items { total += id }
+		total
+	}
+	function all = (self): Columnar<Item> => copy self.items
+}
+
+function create = (count: Integer): Columnar<Item> => [
+	for id in 0..count { { id, name = "item {id}", tags = ["new"] } }
+]
+
+let shelf = Shelf { items = create(3) }
+console.log(await shelf.add({ id = 10, name = "ten", tags = [] }))
+console.log(await shelf.mark(10, "seen"), await shelf.mark(99, "seen"))
+console.log(await shelf.remove(1))
+let items = await shelf.all()
+console.log(items)
+
+-- several pages, and two workers at once
+let large = create(5000)
+let other = Shelf { items = [] }
+let first = start other.addAll(copy large)
+await shelf.addAll(large)
+await first
+console.log(await shelf.total(), await other.total())
+await other.mark(4999, "last")
+console.log((await other.all()).find((item) => item.id == 4999))
+console.log(items.size)
+-- prints: 4
+-- prints: { id = 10, name = "ten", tags = ["seen"] } none
+-- prints: { id = 1, name = "item 1", tags = ["new"] }
+-- prints: [{ id = 0, name = "item 0", tags = ["new"] }, { id = 2, name = "item 2", tags = ["new"] }, { id = 10, name = "ten", tags = ["seen"] }]
+-- prints: 12497512 12497500
+-- prints: { id = 4999, name = "item 4999", tags = ["new", "last"] }
+-- prints: 3

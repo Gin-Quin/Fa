@@ -1,0 +1,305 @@
+-- Decides once per entry point which initializers to call, and in what order. A value of the entry
+-- that something needs before its statement gets an initializer too, when the program is checked
+-- again.
+use { append, at, small } = deps.foundation
+use { Name } = deps.parser.nodes
+use { Checker } = root.check
+use { Body, Local, LocalId, ModuleId, Statement, Test } = root.checked.core
+use walk = root.checked.walk
+use { Visit } = root.checked.walk
+use codes = root.codes
+use { GraphNode, Uses } = root.graph
+use { LocalKind } = root.scopes
+use startup = root.startup.core
+use { Globals } = root.startup.core
+
+export namespace = {
+	-- Orders the initializers that each entry runs before its statements. A value that something
+	-- needs before its own statement must have one: leaves it to the next check of the program.
+	function startup = (
+		checker: Checker
+		entry: Body
+		tests: Array<Test>
+	) mutates checker.state, entry, tests => {
+		if checker.state.globals.modules.length == 0 { return }
+		let graph = Graph.new(checker)
+		for block in checker.state.globals.blocks {
+			if at(graph.reads, block).length > 0 { continue }
+			let message = "This `watch` block reads no module value, so nothing starts it. Put its code inside a function"
+			let span = checker.state.globals.nameOf(block).span()
+			checker.error(codes.moduleStatement, message, span)
+		}
+		let order = ordered(checker.state.globals, graph.reads)
+		if order.length < graph.reads.length {
+			reportCycles(checker, graph, order)
+			return
+		}
+		prepare(checker, entry, graph, order)
+		for test in tests { prepare(checker, test.body, graph, order) }
+	}
+}
+
+-- Reports only the members of a cycle. A value that merely needs one has no error of its own.
+function reportCycles = (
+	checker: Checker
+	graph: Graph
+	order: Array<ModuleId>
+) mutates checker.state => {
+	let known = order.toSet()
+	for position in 0..graph.reads.length {
+		let id: ModuleId = small(position)
+		if known.includes(id) { continue }
+		mutable seen: Set<ModuleId> = []
+		if graph.read(at(graph.reads, id), seen).includes(id) {
+			startup.cycle(checker, checker.state.globals.nameOf(id))
+		}
+	}
+}
+
+-- Whether the statement of the entry starts the value.
+function isInPlace = (globals: Globals, id: ModuleId): Boolean =>
+	globals.stored(id).module.initializer is none
+
+-- Each value after those that it reads. The order of the source breaks ties.
+function ordered = (globals: Globals, reads: Array<Array<ModuleId>>): Array<ModuleId> => {
+	mutable order: Array<ModuleId> = []
+	mutable following: Array<Array<ModuleId>> = reads.map((_read): Array<ModuleId> => [])
+	mutable remaining = reads.map((read) => read.length)
+	-- The last one comes first.
+	mutable ready: Array<ModuleId> = []
+	for read, position in reads {
+		let id: ModuleId = small(position)
+		if read.length == 0 { addReady(globals, ready, id) }
+		for needed in read {
+			use after = at(following, needed)
+			after.push(id)
+		}
+	}
+	loop {
+		let id = ready.pop() ?? break
+		order.push(id)
+		for next in at(following, id) {
+			use left = at(remaining, next)
+			left -= 1
+			if left == 0 { addReady(globals, ready, next) }
+		}
+	}
+	order
+}
+
+function addReady = (globals: Globals, ready: Array<ModuleId>, id: ModuleId) mutates ready => {
+	let start = globals.nameOf(id).start
+	mutable low = 0
+	mutable high = ready.length
+	while low < high {
+		let middle = (low + high) // 2
+		let other = at(ready, middle)
+		let otherStart = globals.nameOf(other).start
+		if otherStart > start or otherStart == start and other > id {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	ready.insert(low, id)
+}
+
+-- Keeps the module values that this entry shares with functions, its initializers first. Notes
+-- the others that something needs before the statement that starts them.
+function prepare = (
+	checker: Checker
+	body: Body
+	graph: Graph
+	order: Array<ModuleId>
+) mutates checker.state, body => {
+	mutable needed: Set<ModuleId> = []
+	mutable early = neededEarly(checker, body, graph, needed)
+	startBlocks(checker.state.globals, graph, needed)
+	use globals = checker.state.globals
+	let initial = order.filter((id) => needed.includes(id) and not isInPlace(globals, id))
+	mutable seen: Set<ModuleId> = []
+	for id in graph.read(initial, seen) {
+		if isInPlace(globals, id) { early.push(id) }
+	}
+	-- Code that the compiler runs has no statement that starts them.
+	for id in needed {
+		let isStarted = body.modules.some((slot) => slot.module == id)
+		if not isStarted and isInPlace(globals, id) { early.push(id) }
+	}
+	bindModules(globals, body, initial, needed)
+	nameModules(globals, body)
+	let names = early.map((id) => globals.nameOf(id))
+	for name in names { checker.state.globals.early.add(name) }
+}
+
+-- The values that something reads before the statement that starts them. Notes in `needed` all
+-- those that the entry reads.
+function neededEarly = (
+	checker: Checker
+	body: Body
+	graph: Graph
+	needed: Set<ModuleId>
+): Array<ModuleId> mutates needed => {
+	use globals = checker.state.globals
+	use code = checker.state.code
+	mutable slots: Map<LocalId, ModuleId> = []
+	mutable waiting: Set<ModuleId> = []
+	for { local, module } in body.modules {
+		slots[local] = module
+		if isInPlace(globals, module) { waiting.add(module) }
+	}
+	mutable early: Array<ModuleId> = []
+	mutable called: Set<Integer> = []
+	function add = (uses: Uses) mutates early, called, needed => {
+		mutable calls = copy uses.calls
+		append(calls, uses.destroys)
+		append(calls, uses.handlers)
+		mutable reads = graph.call(calls, called)
+		-- The entry reads the values that it starts from its own locals.
+		for local in uses.locals {
+			let module = slots.get(local)
+			if module is not none and not isInPlace(globals, module) { reads.push(module) }
+		}
+		for id in graph.read(reads, needed) {
+			if waiting.includes(id) { early.push(id) }
+		}
+	}
+	use block = code.block(body.block)
+	for statement in block.statements {
+		mutable uses: Uses = {}
+		walk.anyInStatement(
+			code
+			statement
+			(visit) => uses.visit(visit, code, checker.state.types)
+		)
+		add(uses)
+		let started = when statement is {
+			Statement.Declare as { local } => slots.get(local)
+			Statement.Derive as { local } => slots.get(local)
+			Statement.Borrow as { local } => slots.get(local)
+			else => none
+		}
+		if started is not none { waiting.delete(started) }
+	}
+	if block.result is not none {
+		mutable uses: Uses = {}
+		walk.anyInExpression(
+			code
+			block.result
+			(visit) => uses.visit(visit, code, checker.state.types)
+		)
+		add(uses)
+	}
+	early
+}
+
+-- Adds the `watch` blocks of the modules that read a value of this entry, and what they need.
+function startBlocks = (globals: Globals, graph: Graph, needed: Set<ModuleId>) mutates needed => {
+	mutable left = copy globals.blocks
+	loop {
+		let next = left.findIndex((block) => {
+			mutable seen: Set<ModuleId> = []
+			graph.read([block], seen).some((read) => needed.includes(read))
+		})
+		if next is none { break }
+		graph.read([left.delete(next)], needed)
+	}
+}
+
+-- Gives a local to each initializer, in their order, then to the values that the entry starts.
+function bindModules = (
+	globals: Globals
+	body: Body
+	initial: Array<ModuleId>
+	needed: Set<ModuleId>
+) mutates body => {
+	let bound = copy body.modules
+	body.modules = []
+	for id in initial {
+		let slot = bound.find((slot) => slot.module == id)
+		let local = slot?.local ?? addSlot(globals, body, id)
+		body.modules.push({ local, module = id })
+	}
+	for { local, module } in bound {
+		if not needed.includes(module) or not isInPlace(globals, module) { continue }
+		use place = body.local(local)
+		place.projection = copy globals.stored(module).module.selection
+		body.modules.push({ local, module })
+	}
+}
+
+function addSlot = (globals: Globals, body: Body, id: ModuleId): LocalId mutates body.locals => {
+	let kind = globals.kind(id)
+	body.locals.push(Local {
+		isState = kind is LocalKind.State
+		isDerived = kind is LocalKind.Derived
+		valueType = globals.stored(id).module.valueType
+	})
+	small(body.locals.length - 1)
+}
+
+-- Names the values that the entry only starts: an error can be about one of them.
+function nameModules = (globals: Globals, body: Body) mutates body.locals => {
+	for { local, module } in body.modules {
+		use slot = at(body.locals, local)
+		if slot.name != "" or globals.blocks.includes(module) { continue }
+		let name = globals.nameOf(module).text
+		slot.name = if name.startsWith("#") { name[1..] catch _ => "" } else { name }
+	}
+}
+
+-- What each function calls and what each initializer reads.
+type Graph = {
+	functions: Array<GraphNode>
+	reads: Array<Array<ModuleId>> = []
+
+	function new = (checker: Checker): Self => {
+		mutable graph = Self { functions = checker.state.graph }
+		for stored in checker.state.globals.modules {
+			mutable seen: Set<Integer> = []
+			let initializer = stored.module.initializer
+			let calls: Array<Integer> = if initializer is none { [] } else { [initializer] }
+			graph.reads.push(graph.call(calls, seen).toSet().values().toArray())
+		}
+		graph
+	}
+
+	-- The module values that these functions read, directly or through the functions that they
+	-- call. Skips the functions already seen.
+	function call = (
+		self
+		calls: Array<Integer>
+		seen: Set<Integer>
+	): Array<ModuleId> mutates seen => {
+		mutable pending = copy calls
+		mutable reads: Array<ModuleId> = []
+		loop {
+			let position = pending.pop() ?? break
+			if not seen.add(position) { continue }
+			use node = self.functions.get(position)
+			if node is none { continue }
+			append(reads, node.modules)
+			append(pending, node.calls)
+			append(pending, node.handlers)
+			append(pending, node.destroys)
+		}
+		reads
+	}
+
+	-- These values and those that their initializers need, but not the ones already seen.
+	function read = (
+		self
+		ids: Array<ModuleId>
+		seen: Set<ModuleId>
+	): Array<ModuleId> mutates seen => {
+		mutable pending = copy ids
+		mutable found: Array<ModuleId> = []
+		loop {
+			let id = pending.pop() ?? break
+			if not seen.add(id) { continue }
+			found.push(id)
+			append(pending, at(self.reads, id))
+		}
+		found
+	}
+}

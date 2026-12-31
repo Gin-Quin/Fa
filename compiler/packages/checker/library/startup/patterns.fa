@@ -1,0 +1,84 @@
+-- A declaration of several module values still runs only once.
+use { small } = deps.foundation
+use { Name } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { checkedBody, Checker } = root.check
+use { Category, ExpressionKind, Field, ObjectPart, ValueType } = root.checked.core
+use codes = root.codes
+use { Bindings } = root.destructuring
+use functionValues = root.functions.values
+use { Interval } = root.intervals
+use objects = root.objects.core
+use { Body, ReturnRule } = root.scopes
+use startup = root.startup.core
+use { Initializer } = root.startup.core
+use { Value } = root.values
+
+export namespace = {
+	-- Evaluates the pattern once. Each name then initializes from one field of the saved record and
+	-- can be reassigned independently of the others.
+	function patternInitializers = (
+		checker: Checker
+		body: Body
+		bindings: Bindings
+		names: Array<Name>
+		span: SourceSpan
+	): Array<Initializer>? mutates checker.state => {
+		mutable intervals: Array<Interval?> = []
+		mutable fields: Array<Field> = []
+		mutable parts: Array<ObjectPart> = []
+		for name, field in names {
+			let local = body.lookup(name.text) ?? return none
+			let valueType = body.local(local).valueType ?? return none
+			intervals.push(body.facts.read(local)?.interval)
+			fields.push(Field.new(name.text, valueType))
+			let kind = ExpressionKind.Local { local }
+			let value = checker.state.code.add(kind, valueType, name.span())
+			parts.push(ObjectPart.Value { field, value })
+		}
+		let valueType = ValueType.Object { id = checker.state.types.addObject(fields) }
+		let result = checker.state.code.add(ExpressionKind.Object { parts }, valueType, span)
+		let block = checker.state.code.addBlock({
+			statements = copy bindings.statements
+			result = if bindings.effects.completes { result } else { none }
+		})
+		let checked = checkedBody(body, block) ?? return none
+		let id = functionValues.generatedFunction(checker, "pattern", span, 0, valueType, checked)
+		let first = names.get(0) ?? return none
+		let source = startup.initialized(checker, first, id, valueType, none)
+		mutable initializers: Array<Initializer> = []
+		for interval, position in intervals {
+			let name = names.get(position) ?? return none
+			let initializer = patternBinding(checker, source, name, position, interval)
+			initializers.push(initializer ?? return none)
+		}
+		initializers
+	}
+}
+
+function patternBinding = (
+	checker: Checker
+	source: Initializer
+	name: Name
+	position: Integer
+	interval: Interval?
+): Initializer? mutates checker.state => {
+	let record = source.valueType
+	if record is not ValueType.Object { return none }
+	mutable body = Body.new(ReturnRule.FieldDefault)
+	let span = name.span()
+	let local = body.temporary(span, record)
+	startup.connect(checker, body, local, source)
+	let whole = Value.new(checker.state.code, ExpressionKind.Local { local }, record, span)
+	mutable value = objects.fieldAt(checker, whole, record.id, position, span)
+	let valueType = value.valueType()
+	if checker.state.types.ownership(valueType) == Category.unique {
+		let message = "A pattern that starts before its own line, for a line above or another file, copies each part, but `{name.text}` is a resource. Declare the whole object and read its fields"
+		checker.error(codes.uniqueCopy, message, span)
+		return none
+	}
+	value.copied(checker.state.code)
+	let checked = checkedBody(body, value.intoBlock(checker.state.code).block) ?? return none
+	let id = functionValues.generatedFunction(checker, "init", span, 0, valueType, checked)
+	startup.initialized(checker, name, id, valueType, interval)
+}

@@ -1,0 +1,89 @@
+-- Compatibility of written resource owners in structural projections. The checker uses it for
+-- writes through a view. The analysis of ownership also needs to know which parts of an owned
+-- source still require destruction.
+use { Category, Field, Types, ValueType } = root.checked.core
+
+export namespace = {
+	type Cleanup = Enum {
+		-- The destination retains every resource under its original owner.
+		same
+
+		-- Some part of the source must be destroyed at the transfer.
+		partial
+
+		-- A resource would acquire a different destructor, or the projection would move data out
+		-- from under its own destructor.
+		incompatible
+	}
+
+	function cleanupProjection = (types: Types, source: ValueType, target: ValueType): Cleanup => {
+		mutable pending: Array<Projection> = [{ source, target }]
+		mutable seen: Set<Projection> = []
+		mutable result = Cleanup.same
+		loop {
+			let projection = pending.pop() ?? break
+			if projection.source == projection.target or not seen.add(projection) { continue }
+			when compared(types, projection, pending) is {
+				Cleanup.same => {}
+				Cleanup.partial => result = Cleanup.partial
+				Cleanup.incompatible => return Cleanup.incompatible
+			}
+		}
+		result
+	}
+}
+
+type Projection = {
+	source: ValueType
+	target: ValueType
+}
+
+-- What a pair of types says itself. The pairs of their parts are left in `pending`.
+function compared = (
+	types: Types
+	projection: Projection
+	pending: Array<Projection>
+): cleanup.Cleanup mutates pending => {
+	let { source, target } = projection
+	let isOwned = types.ownership(source) == Category.unique
+	if not isOwned and types.ownership(target) != Category.unique { return cleanup.Cleanup.same }
+	if source is ValueType.Union or target is ValueType.Union {
+		for member in types.members(source) {
+			let visible = types.alternativeFor(target, member)
+			if visible is not none { pending.push({ source = member, target = visible }) }
+		}
+		return cleanup.Cleanup.same
+	}
+	-- Plain fields can be read without taking their owner.
+	if types.ownership(target) == Category.ordinary { return cleanup.Cleanup.partial }
+	if types.destructor(source) != types.destructor(target) { return cleanup.Cleanup.incompatible }
+	if source is ValueType.Object and target is ValueType.Object {
+		return comparedFields(types, types.fields(source.id), types.fields(target.id), pending)
+	}
+	let isTagged = source is ValueType.Tagged and target is ValueType.Tagged
+	let from = if isTagged { taggedData(types, source) } else { types.collectionItem(source) }
+	let to = if isTagged { taggedData(types, target) } else { types.collectionItem(target) }
+	if from is not none and to is not none { pending.push({ source = from, target = to }) }
+	cleanup.Cleanup.same
+}
+
+function comparedFields = (
+	types: Types
+	from: Array<Field>
+	to: Array<Field>
+	pending: Array<Projection>
+): cleanup.Cleanup mutates pending => {
+	mutable result = cleanup.Cleanup.same
+	for field in from {
+		let visible = to.find((other) => other.name == field.name)
+		if visible is not none {
+			pending.push({ source = field.valueType, target = visible.valueType })
+		} else if types.ownership(field.valueType) == Category.unique {
+			result = cleanup.Cleanup.partial
+		}
+	}
+	result
+}
+
+function taggedData = (types: Types, valueType: ValueType): ValueType? =>
+	if valueType is ValueType.Tagged { types.tagged(valueType.id).data() } else { none }

@@ -64,8 +64,8 @@ export namespace = {
 
 	-- Each specialization has its own block even when the names have the same source spans.
 	type Block = {
-		-- The positions of the declarations, which `Modules.owners` does not hold.
-		declarations: Array<UInt32> = []
+		-- Those that `Modules.owners` does not hold.
+		declarations: Array<Name> = []
 
 		-- The generic arguments of the code around it.
 		bindings: Bindings
@@ -142,13 +142,12 @@ export namespace = {
 
 		scopes: Array<Scope>
 
-		-- The scope of a declaration, by the position of its name.
-		owners: Map<UInt32, Integer> = []
+		-- The scope of each declaration outside a block.
+		owners: Map<Name, Integer> = []
 
 		current: Integer = 0
 
-		-- The scope of an exported or named namespace, by the position of its name.
-		namespaces: Map<UInt32, Integer> = []
+		namespaces: Map<Name, Integer> = []
 
 		resolvedAliases: Set<NodeId> = []
 		aliases: Array<WaitingAlias> = []
@@ -216,20 +215,20 @@ export namespace = {
 
 		-- The scope that declares a name.
 		function scopeOf = (self, name: Name): Integer => {
-			let owner = self.owners.get(name.start)
+			let owner = self.owners.get(name)
 			if owner is not none { return owner }
 			mutable position = self.current
 			loop {
 				use scope = at(self.scopes, position)
 				if scope.block is none { return self.current }
-				if scope.block.declarations.includes(name.start) { return position }
+				if scope.block.declarations.includes(name) { return position }
 				position = scope.parent ?? return self.current
 			}
 		}
 
 		function scopeIdentity = (self, scope: Integer): UInt64 => at(self.scopes, scope).identity
 
-		function owns = (self, name: Name): Boolean => self.owners.get(name.start) == self.current
+		function owns = (self, name: Name): Boolean => self.owners.get(name) == self.current
 
 		-- The loaded file of the code.
 		function file = (self): Integer => self.fileOf(self.current)
@@ -311,7 +310,7 @@ export namespace = {
 		}
 
 		-- The scope of an exported namespace.
-		function namespaceScope = (self, name: Name): Integer? => self.namespaces.get(name.start)
+		function namespaceScope = (self, name: Name): Integer? => self.namespaces.get(name)
 
 		-- What a file of the standard library exports, given its path there.
 		function standardExport = (self, path: Array<String>): Name? => {
@@ -480,7 +479,7 @@ export namespace = {
 		}
 
 		function isMember = (self, name: Name): Boolean => {
-			let owner = self.owners.get(name.start) ?? return false
+			let owner = self.owners.get(name) ?? return false
 			at(self.scopes, owner).bounds is not none
 		}
 
@@ -589,9 +588,9 @@ export namespace = {
 		function bind = (self, declaration: Name) mutates self.scopes, self.owners => {
 			use scope = at(self.scopes, self.current)
 			if scope.block is none {
-				self.owners[declaration.start] = self.current
+				self.owners[declaration] = self.current
 			} else {
-				scope.block.declarations.push(declaration.start)
+				scope.block.declarations.push(declaration)
 			}
 			if not scope.names.includes(declaration.text) {
 				scope.names[declaration.text] = Symbol.Declaration { name = declaration }
@@ -607,7 +606,7 @@ export namespace = {
 		function isNamespace = (self, symbol: Symbol): Boolean => when symbol is {
 			Symbol.Refused | Symbol.Local | Symbol.Missing | Symbol.Sleep => false
 			Symbol.Folder | Symbol.Standard | Symbol.Time => true
-			Symbol.Declaration as { name } => self.namespaces.includes(name.start)
+			Symbol.Declaration as { name } => self.namespaces.includes(name)
 		}
 
 		function namesNamespace = (self, text: String): Boolean => {
@@ -892,7 +891,7 @@ function declareNamespace = (
 	let span = checker.span(node)
 	let around = checker.state.modules.scopeIdentity(parent)
 	let child = checker.state.modules.addScope(span, identity.named(around, name.text))
-	checker.state.modules.namespaces[name.start] = child
+	checker.state.modules.namespaces[name] = child
 	checker.state.modules.current = child
 	if checker.enter(1, span) {
 		declareScope(checker, members, true)

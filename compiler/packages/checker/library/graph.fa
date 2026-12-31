@@ -1,0 +1,472 @@
+-- What each function names, calls and reads: the order of the initializers, the rules of recursion
+-- and the exclusive arguments need the whole program. Every body is checked by then.
+use { at } = deps.foundation
+use { SourceSpan } = deps.parser.source
+use { Checker } = root.check
+use {
+	Body
+	Callee
+	Code
+	Ending
+	ExpressionId
+	ExpressionKind
+	FieldMode
+	ForeignCode
+	LocalId
+	ModuleId
+	Outside
+	Owner
+	PathStep
+	Statement
+	StoredCode
+	Types
+	ValueType
+} = root.checked.core
+use walk = root.checked.walk
+use { Visit } = root.checked.walk
+use iteration = root.iteration
+use { LocalKind } = root.scopes
+use { cycles, GraphNode, Uses } = graph
+
+export namespace = {
+	-- One function, by its position in the table of the checker.
+	type GraphNode = {
+		-- The functions that its code names, even where nothing runs.
+		named: Array<Integer> = []
+
+		-- The functions that it calls or keeps.
+		calls: Array<Integer> = []
+
+		-- Those that a worker runs for it, which are among its calls.
+		actions: Array<Action> = []
+
+		-- The fields of workers that it changes.
+		renewed: Set<UInt64> = []
+
+		-- The event handlers that it gives to components, which it never calls.
+		handlers: Array<Integer> = []
+
+		-- The destructors of the resources that it creates, which run later.
+		destroys: Array<Integer> = []
+
+		-- Those of the values that it has, which can end while it runs.
+		ends: Array<Integer> = []
+
+		-- The module values that it needs when it starts.
+		modules: Array<ModuleId> = []
+
+		-- Those that its own code reads.
+		reads: Array<ModuleId> = []
+
+		-- Those that its own code can change.
+		writes: Array<ModuleId> = []
+
+		-- Those that it does change, or that it declares with `mutates`. The top level has none.
+		changes: Array<ModuleId> = []
+
+		stored: StoredCode = {}
+
+		-- Whether its own code prints, starts or changes a task, changes a shared value, or reads a
+		-- `mutable` module value that nothing follows.
+		acts: Boolean = false
+
+		-- Whether its body gives errors that nothing declares.
+		infersFailures: Boolean = false
+	}
+
+	-- A function that a worker runs at its turn.
+	type Action = {
+		functionId: Integer
+
+		-- Whether a task keeps it. Whoever starts it can then wait for its end.
+		isKept: Boolean
+
+		-- The field that holds this worker, when the one that starts the action has it in its
+		-- contents.
+		field: UInt64?
+	}
+
+	-- The functions that some code can run and the locals that it uses.
+	type Uses = {
+		calls: Array<Integer> = []
+
+		-- Each one with the local that holds its worker.
+		actions: Array<{ action: Action, holder: LocalId }> = []
+
+		handlers: Array<Integer> = []
+		destroys: Array<Integer> = []
+		locals: Set<LocalId> = []
+
+		-- Those that it reads outside their `state` fields.
+		plain: Array<LocalId> = []
+
+		-- The places that each local names when it is an alias. What a `state` field holds has none.
+		names: Map<LocalId, Array<LocalId?>> = []
+
+		acts: Boolean = false
+
+		-- Gives `false`, so that the walk goes on.
+		function visit = (self, visit: Visit, code: Code, types: Types): Boolean mutates self => {
+			when visit is {
+				Visit.Expression as { expression } => self.visitExpression(expression, code, types)
+				Visit.Statement as { statement } => self.visitStatement(statement, code, types)
+			}
+			false
+		}
+
+		function visitStatement = (
+			self
+			statement: Statement
+			code: Code
+			types: Types
+		) mutates self => {
+			when statement is {
+				Statement.Assign as { local } => { self.locals.add(local) }
+				Statement.Declare as { local, value } => self.name(local, value, code, types)
+				Statement.Borrow as { local, value } => self.name(local, value, code, types)
+				Statement.Reuse as { local, value } => self.name(local, value, code, types)
+				else => {}
+			}
+		}
+
+		function name = (
+			self
+			local: LocalId
+			value: ExpressionId
+			code: Code
+			types: Types
+		) mutates self.names => {
+			let place = namedPlace(value, code, types)
+			self.names.getOrInsert(local, []).push(place)
+		}
+
+		function visitExpression = (
+			self
+			id: ExpressionId
+			code: Code
+			types: Types
+		) mutates self => {
+			use expression = code.expression(id)
+			let valueType = expression.valueType
+			use kind = expression.kind
+			when kind is {
+				ExpressionKind.Local as { local } => self.read(local, valueType, types)
+				ExpressionKind.Is as { local } => self.read(local, valueType, types)
+				ExpressionKind.Field as { object, field } => {
+					if types.followsField(code.expression(object).valueType, field) { return }
+					let place = namedPlace(object, code, types)
+					if place is not none { self.plain.push(place) }
+				}
+				ExpressionKind.Closure as { functionId } => {
+					if types.isHandler(valueType) {
+						self.handlers.push(functionId)
+					} else {
+						self.calls.push(functionId)
+					}
+				}
+				ExpressionKind.Call as { callee } => when callee is {
+					Callee.Function as { functionId } => self.calls.push(functionId)
+					Callee.Builtin as { builtin } => {
+						if not builtin.changesArray() { self.acts = true }
+					}
+				}
+				ExpressionKind.Start as { call, isAction } => {
+					self.acts = true
+					if isAction { self.start(call, valueType.hasValues(), code) }
+				}
+				ExpressionKind.Contents as { changes } => {
+					if changes { self.acts = true }
+				}
+				-- Whoever creates a resource runs its destructor later.
+				ExpressionKind.Object => {
+					let destructor = types.destructor(valueType)
+					if destructor is not none { self.destroys.push(destructor) }
+				}
+				else => {}
+			}
+		}
+
+		function read = (
+			self
+			local: LocalId
+			valueType: ValueType
+			types: Types
+		) mutates self.locals, self.plain => {
+			self.locals.add(local)
+			if not types.followsPart(valueType) { self.plain.push(local) }
+		}
+
+		-- Notes the function that a worker runs for this code.
+		function start = (
+			self
+			call: ExpressionId
+			isKept: Boolean
+			code: Code
+		) mutates self.actions => {
+			use kind = code.expression(call).kind
+			if kind is not ExpressionKind.IndirectCall { return }
+			use callee = code.expression(kind.callee).kind
+			let first = kind.arguments.get(0)
+			if callee is not ExpressionKind.Closure or first is none { return }
+			use holder = code.expression(first).kind
+			if holder is not ExpressionKind.Local { return }
+			let action = Action { functionId = callee.functionId, isKept, field = none }
+			self.actions.push({ action, holder = holder.local })
+		}
+
+		-- The locals whose places it reads outside their `state` fields, by any name.
+		function plainPlaces = (self, body: Body): Set<LocalId> => {
+			mutable places: Set<LocalId> = []
+			mutable pending = copy self.plain
+			loop {
+				let local = pending.pop() ?? break
+				if not places.add(local) { continue }
+				for place in self.placesOf(body, local) ?? continue {
+					if place is not none { pending.push(place) }
+				}
+			}
+			places.deleteWhere((local) => self.placesOf(body, local) is not none)
+			places
+		}
+
+		-- The places that an alias names, or nothing for another local.
+		function placesOf = (self, body: Body, local: LocalId): Array<LocalId?>? =>
+			if body.local(local).itemOf is none { none } else { self.names.get(local) }
+	}
+
+	-- Reads the bodies once, when all of them are checked.
+	function buildGraph = (checker: Checker) mutates checker.state => {
+		mutable endings: Map<ValueType, Ending> = []
+		mutable nodes: Array<GraphNode> = []
+		for position in 0..checker.state.functions.length {
+			nodes.push(nodeOf(checker, position, endings))
+		}
+		checker.state.graph = nodes
+	}
+
+	-- Whether at least one call leads from `start` to `target`.
+	function reaches = (checker: Checker, start: Integer, target: Integer): Boolean => {
+		mutable seen: Set<Integer> = [start]
+		mutable pending = [start]
+		loop {
+			let position = pending.pop() ?? break
+			use named = at(checker.state.graph, position).named
+			if named.includes(target) { return true }
+			for called in named {
+				if seen.add(called) { pending.push(called) }
+			}
+		}
+		false
+	}
+
+	-- Finds the functions that call themselves, directly or through others.
+	function findCycles = (checker: Checker) mutates checker.state.cycles => {
+		let calls = checker.state.graph.map((node) => copy node.named)
+		checker.state.cycles = cycles(calls).members
+	}
+
+	-- Whether calls lead from each of these functions to the other one.
+	function shareCycle = (checker: Checker, first: Integer, second: Integer): Boolean => {
+		let cycle = at(checker.state.cycles, first)
+		cycle is not none and cycle == at(checker.state.cycles, second)
+	}
+
+	type Cycles = {
+		-- The cycle that holds each function, named by one of its members.
+		members: Array<Integer?>
+
+		-- All the functions, each one after those that it names, except in a cycle.
+		order: Array<Integer>
+	}
+
+	-- The cycles of functions, when `calls` gives the functions that each one names. Tarjan's
+	-- algorithm: one walk, whose path is a list so that a long chain of calls needs no deep
+	-- recursion.
+	function cycles = (calls: Array<Array<Integer>>): Cycles => {
+		mutable search = Search {
+			members = calls.map((_called): Integer? => none)
+			ranks = calls.map((_called) => 0)
+			lowest = calls.map((_called) => 0)
+			isOpen = calls.map((_called) => false)
+		}
+		for start in 0..calls.length {
+			if at(search.ranks, start) == 0 { search.from(calls, start) }
+		}
+		{ members = search.members, order = search.order }
+	}
+}
+
+type Search = {
+	members: Array<Integer?>
+	order: Array<Integer> = []
+
+	-- The rank of each function in the walk, from 1, and the lowest one that its calls reach.
+	ranks: Array<Integer>
+	lowest: Array<Integer>
+	visited: Integer = 0
+
+	-- The functions whose cycle is not known yet, in the order of the walk.
+	open: Array<Integer> = []
+	isOpen: Array<Boolean>
+
+	-- The way from the start to the function being visited, with the next call of each one.
+	path: Array<{ position: Integer, next: Integer }> = []
+
+	function from = (self, calls: Array<Array<Integer>>, start: Integer) mutates self => {
+		self.enter(start)
+		while self.path.length > 0 {
+			use last = at(self.path, self.path.length - 1)
+			let position = last.position
+			let called = at(calls, position).get(last.next)
+			last.next += 1
+			if called is none {
+				self.leave(position, at(calls, position).includes(position))
+			} else if at(self.ranks, called) == 0 {
+				self.enter(called)
+			} else if at(self.isOpen, called) {
+				self.lower(position, at(self.ranks, called))
+			}
+		}
+	}
+
+	function enter = (self, position: Integer) mutates self => {
+		self.visited += 1
+		use rank = at(self.ranks, position)
+		rank = self.visited
+		use lowest = at(self.lowest, position)
+		lowest = self.visited
+		use isOpen = at(self.isOpen, position)
+		isOpen = true
+		self.open.push(position)
+		self.path.push({ position, next = 0 })
+	}
+
+	function lower = (self, position: Integer, rank: Integer) mutates self.lowest => {
+		use lowest = at(self.lowest, position)
+		if rank < lowest { lowest = rank }
+	}
+
+	-- Every call of the function is visited: closes its cycle when it is the first of it.
+	function leave = (self, position: Integer, callsItself: Boolean) mutates self => {
+		self.path.pop()
+		let around = self.path.get(-1)
+		if around is not none { self.lower(around.position, at(self.lowest, position)) }
+		if at(self.lowest, position) != at(self.ranks, position) { return }
+		let isCycle = callsItself or self.open.get(-1) != position
+		loop {
+			let member = self.open.pop() ?? break
+			self.order.push(member)
+			use isOpen = at(self.isOpen, member)
+			isOpen = false
+			use cycle = at(self.members, member)
+			cycle = if isCycle { position } else { none }
+			if member == position { break }
+		}
+	}
+}
+
+-- The local of a place, unless a `state` field leads there.
+function namedPlace = (value: ExpressionId, code: Code, types: Types): LocalId? => {
+	let place = iteration.place(code, value) ?? return none
+	let isFollowed = place.path.some((step) => {
+		if step is not PathStep.Field or step.object is not ValueType.Object { return false }
+		at(types.fields(step.object.id), step.field).mode == FieldMode.followed
+	})
+	if isFollowed { none } else { place.root }
+}
+
+-- The module values that the code reads, through a view or an item too.
+function readModules = (body: Body, locals: Set<LocalId>): Array<ModuleId> => {
+	mutable roots: Set<LocalId> = []
+	for local in locals { roots.add(body.local(local).itemOf ?? local) }
+	mutable found: Array<ModuleId> = []
+	for { local, module } in body.modules {
+		if roots.includes(local) { found.push(module) }
+	}
+	found
+}
+
+-- A rewritten default or closure is a function like any other. Discard bindings read only in code
+-- that could never be reached.
+function discardUnread = (body: Body, code: Code, used: Set<LocalId>) mutates body.modules => {
+	mutable locals = copy used
+	if body.returned is not none {
+		use owner = code.expression(body.returned.owner).kind
+		if owner is ExpressionKind.Local { locals.add(owner.local) }
+	}
+	for { local } in body.modules {
+		let owner = body.local(local).itemOf
+		if locals.includes(local) and owner is not none { locals.add(owner) }
+	}
+	-- A dependent parameter resolves its selection at entry even if the implementation only reads
+	-- the selected value.
+	mutable owners: Set<ModuleId> = []
+	for local in body.locals {
+		if local.dependent is not none {
+			use owner = local.dependent.owner
+			if owner is Owner.Module { owners.add(owner.module) }
+		}
+	}
+	body.modules.deleteWhere(
+		(slot) => not locals.includes(slot.local) and not owners.includes(slot.module)
+	)
+}
+
+function nodeOf = (
+	checker: Checker
+	position: Integer
+	endings: Map<ValueType, Ending>
+): GraphNode mutates checker.state, endings => {
+	use entry = at(checker.state.functions, position)
+	mutable node = GraphNode {
+		named = copy entry.callees
+		infersFailures = entry.infersFailures()
+	}
+	use checked = entry.checked
+	if checked is none { return node }
+	mutable uses: Uses = {}
+	use code = checker.state.code
+	use types = checker.state.types
+	walk.anyInBlock(code, checked.body.block, (visit) => uses.visit(visit, code, types))
+	node.acts = uses.acts
+	if checked.body.modules.length > 0 {
+		for module in readModules(checked.body, uses.plainPlaces(checked.body)) {
+			if checker.state.globals.kind(module) is LocalKind.Mutable { node.acts = true }
+		}
+		node.reads = readModules(checked.body, uses.locals)
+		discardUnread(checked.body, code, uses.locals)
+		node.modules = checked.body.modules.map((slot) => slot.module)
+		node.writes = checked.body.writtenModules()
+		node.changes = node.modules.filter(
+			(module) => checked.body.changes.includes(checker.state.globals.nameOf(module))
+		)
+	}
+	for { action, holder } in uses.actions {
+		node.actions.push({ ...action, field = checked.body.local(holder).fromField })
+	}
+	node.renewed = copy checked.body.renewed
+	node.calls = uses.calls
+	node.handlers = uses.handlers
+	node.destroys = uses.destroys
+	-- Whoever reads a derived value can run the code that computes it.
+	for module in node.reads {
+		let derivation = checker.state.globals.derivation(module)
+		if derivation is not none { node.calls.push(derivation.compute) }
+	}
+	use outside = checked.outside
+	if outside is Outside.Foreign {
+		if outside.code is ForeignCode.Symbol { node.acts = true }
+		for callback in outside.callbacks() { node.calls.push(callback) }
+	}
+	node.stored = copy checked.body.storedCode
+	mutable held: Set<ValueType> = []
+	for local in checked.body.locals { held.add(local.valueType) }
+	for valueType in held {
+		if not endings.includes(valueType) { endings[valueType] = types.ending(valueType) }
+		use ending = endings.get(valueType)
+		if ending is none { continue }
+		for destructor in ending.destructors { node.ends.push(destructor) }
+		if ending.holdsBlock { node.stored.endsBlocks = true }
+	}
+	node
+}

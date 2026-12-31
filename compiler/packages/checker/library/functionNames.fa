@@ -1,0 +1,183 @@
+-- The names of the module values that functions and observers can read or change. The checker asks
+-- before it has checked every body, so the names come from the syntax. Another file can write
+-- another name, or a path that ends with it.
+use { at } = deps.foundation
+use { Name, Node, NodeId } = deps.parser.nodes
+use { SyntaxTree } = deps.parser.syntaxTree
+use { Checker } = root.check
+use syntax = root.syntax
+use { Parameter } = root.syntax
+use { NamedBy } = functionNames
+
+export namespace = {
+	-- The code that names a value, from the least to the most that it can do.
+	type NamedBy = Enum {
+		-- Only observers of the top level. What they change is known where each one is declared.
+		observers
+
+		functions
+	}
+
+	-- The code that can designate a module value of this name, if any. Its body can use a local of
+	-- the same name instead.
+	function namedBy = (
+		checker: Checker
+		name: String
+	): NamedBy? mutates checker.state.functionNames => {
+		if checker.state.functionNames is none {
+			checker.state.functionNames = writtenNames(checker.tree)
+		}
+		checker.state.functionNames?.get(name)
+	}
+}
+
+-- A part of the code to read.
+type Part = {
+	id: NodeId
+
+	-- The last name of the scopes of the code around it, or nothing at the top level.
+	own: Integer?
+
+	namedBy: NamedBy
+}
+
+type Written = { name: String, namedBy: NamedBy }
+
+type Search = {
+	-- The names declared in code, each one with the position of the one before it. The first one
+	-- ends every list.
+	declared: Array<{ name: String, before: Integer }> = [{ name = "", before = 0 }]
+
+	written: Array<Written> = []
+	aliases: Map<String, Array<String>> = []
+	pending: Array<Part> = []
+
+	function declare = (self, own: Integer, name: Name): Integer mutates self.declared => {
+		self.declared.push({ name = name.text, before = own })
+		self.declared.length - 1
+	}
+
+	function isOwn = (self, own: Integer, name: String): Boolean => {
+		mutable position = own
+		while position > 0 {
+			use declared = at(self.declared, position)
+			if declared.name == name { return true }
+			position = declared.before
+		}
+		false
+	}
+
+	function visit = (self, tree: SyntaxTree, part: Part) mutates self => {
+		let id = part.id
+		let entered = self.enter(tree, part)
+		mutable own = entered.own
+		self.addNames(tree, id, own, entered.namedBy)
+		let around = own
+		use node = tree.node(id)
+		let isLoop = own is not none and node is Node.For and node.pattern is not none
+		if own is not none and node is Node.For and node.pattern is not none {
+			for name in syntax.bindingNames(tree, node.pattern) { own = self.declare(own, name) }
+		}
+		for child in syntax.scopedChildren(tree, id) {
+			let isIterable = isLoop and node is Node.For and node.iterable == child
+			let there = if isIterable { around } else { own }
+			self.pending.push({ id = child, own = there, namedBy = entered.namedBy })
+			let name = declaredName(tree, child)
+			if name is not none and own is not none { own = self.declare(own, name) }
+		}
+	}
+
+	-- The scope and the kind of the code inside a node.
+	function enter = (
+		self
+		tree: SyntaxTree
+		part: Part
+	): { own: Integer?, namedBy: NamedBy } mutates self.declared => {
+		use node = tree.node(part.id)
+		when node is {
+			Node.ArrowFunction as { signature } => {
+				mutable own = part.own ?? 0
+				for id in signature.parameters {
+					let parameter = syntax.parameter(tree, id)
+					if parameter is Parameter.Typed | Parameter.Untyped {
+						own = self.declare(own, parameter.name)
+					}
+				}
+				{ own, namedBy = NamedBy.functions }
+			}
+			-- The code of a component and of a task runs while the top level waits.
+			Node.Component => { own = part.own ?? 0, namedBy = NamedBy.functions }
+			Node.Start as { right } => {
+				let isBlock = tree.node(syntax.ungrouped(tree, right)) is Node.Do
+				if not isBlock { return { own = part.own, namedBy = part.namedBy } }
+				{ own = part.own ?? 0, namedBy = NamedBy.functions }
+			}
+			Node.Watch | Node.Mount | Node.Derived => {
+				let namedBy = if part.own is none { NamedBy.observers } else { part.namedBy }
+				{ own = part.own ?? 0, namedBy }
+			}
+			else => { own = part.own, namedBy = part.namedBy }
+		}
+	}
+
+	-- Notes the path of the node in code, or what it renames at the top level.
+	function addNames = (
+		self
+		tree: SyntaxTree
+		id: NodeId
+		own: Integer?
+		namedBy: NamedBy
+	) mutates self.written, self.aliases => {
+		if own is none {
+			for { name, source } in syntax.aliases(tree, id) {
+				use known = self.aliases.getOrInsert(name.text, [])
+				for part in source { known.push(part.text) }
+			}
+			return
+		}
+		let path = syntax.pathNames(tree, id)
+		let first = path.get(0) ?? return
+		if self.isOwn(own, first.text) { return }
+		for name in path { self.written.push({ name = name.text, namedBy }) }
+	}
+
+	-- One name that stands for another value names it too.
+	function names = (self): Map<String, NamedBy> mutates self.written => {
+		mutable names: Map<String, NamedBy> = []
+		loop {
+			let { name, namedBy } = self.written.pop() ?? break
+			let known = names.get(name)
+			if known is NamedBy.functions or known == namedBy { continue }
+			names[name] = namedBy
+			for source in self.aliases.get(name) ?? continue {
+				self.written.push({ name = source, namedBy })
+			}
+		}
+		names
+	}
+}
+
+function declaredName = (tree: SyntaxTree, id: NodeId): Name? => {
+	use node = tree.node(id)
+	when node is {
+		Node.Let as { name } => name
+		Node.Mutable as { name } => name
+		Node.State as { name } => name
+		Node.Derived as { name } => name
+		Node.Use as { name } => name
+		else => none
+	}
+}
+
+-- The names in the functions and in the observers of all the files, except those of their own
+-- values. One that stands for another value names it too.
+function writtenNames = (tree: SyntaxTree): Map<String, NamedBy> => {
+	mutable search: Search = {}
+	for node, id in tree.nodes {
+		if node is Node.Module {
+			search.pending.push({ id, own = none, namedBy = NamedBy.functions })
+		}
+	}
+	loop { search.visit(tree, search.pending.pop() ?? break) }
+	search.names()
+}

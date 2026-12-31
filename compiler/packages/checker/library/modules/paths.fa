@@ -550,7 +550,7 @@ function bindSymbol = (checker: Checker, name: Name, symbol: Symbol) mutates che
 	-- check its definition.
 	let owner = checker.state.modules.current
 	if not checker.state.modules.isBlock(owner) {
-		checker.state.modules.owners[name.start] = owner
+		checker.state.modules.owners[name] = owner
 	}
 	checker.validName(name)
 	checker.checkBinding(name)

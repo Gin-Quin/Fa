@@ -1,0 +1,174 @@
+-- References of a module share the way that a borrowed result gives its selection. The declaration
+-- evaluates its keys once. A reader imports both the selection and the original slot of the
+-- module, even through a chain of aliases of namespaces.
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { RunningCode } = root.access.overlap
+use { checkedBody, Checker } = root.check
+use { ExpressionKind, LocalId, Selection, Statement } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use functionValues = root.functions.values
+use modules = root.modules.core
+use { ModuleReference } = root.references.core
+use { Body, ReturnRule } = root.scopes
+use startup = root.startup.core
+use { DeclarationState, Initializer } = root.startup.core
+use syntax = root.syntax
+use { View } = root.syntax
+use { Value } = root.values
+use { modulePlace, moduleReferenceError, shareReference } = references
+
+export namespace = {
+	-- The value of a module that a name designates.
+	function readModule = (
+		checker: Checker
+		body: Body
+		name: Name
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let local = modulePlace(checker, body, name, span) ?? return none
+		expressions.localValue(checker, body, local, span)
+	}
+
+	-- A standalone reference is normally checked at its statement, where earlier assignments and
+	-- index proofs are available. Do not lift it into an initializer for a use which is already
+	-- forbidden.
+	function modulePlace = (
+		checker: Checker
+		body: Body
+		name: Name
+		span: SourceSpan
+	): LocalId? mutates checker.state, body => {
+		let declaration = copy checker.state.globals.values.get(name) ?? return none
+		let state = declaration.state
+		if state is DeclarationState.Risky {
+			moduleReferenceError(checker, state.code, span)
+			return none
+		}
+		let isLater = body.returnRule is not (ReturnRule.TopLevel | ReturnRule.Initializer)
+			and not declaration.isRequired
+			and state is DeclarationState.Pending
+		let written = syntax.view(checker.tree, declaration.node)
+		if isLater and written is View.Use {
+			if written.isMutable {
+				moduleReferenceError(checker, codes.capturedMutableReference, span)
+				return none
+			}
+			let source = written.source
+			if modules.inDeclaration(checker, name, (checker) => namesItem(checker, source)) {
+				moduleReferenceError(checker, codes.moduleReference, span)
+				return none
+			}
+		}
+		startup.moduleLocal(checker, body, name)
+	}
+
+	function moduleReferenceError = (
+		checker: Checker
+		code: String
+		span: SourceSpan
+	) mutates checker.state => {
+		let message = "This module reference may change before the function runs. Obtain it inside the function or pass it as an argument"
+		checker.error(code, message, span)
+	}
+
+	-- Gives its place to a local that reads a reference of a module. Gives `false` when the owner
+	-- of the place has an error.
+	function connectReference = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		name: Name
+	): Boolean mutates checker.state, body => {
+		let reference = copy checker.state.globals.references.get(name) ?? return true
+		let owner = startup.moduleLocal(checker, body, reference.owner) ?? return false
+		reference.install(body, local, owner)
+		true
+	}
+
+	function referenceInitializers = (
+		checker: Checker
+		body: Body
+		statements: Array<Statement>
+		names: Array<Name>
+	): Array<Initializer>? mutates checker.state, body => {
+		let first = names.get(0) ?? return none
+		mutable shared = copy statements
+		-- In a pattern, only the first borrow evaluates the source. All projections below it have
+		-- fixed field names or literal indices.
+		if names.length > 1 {
+			let source = shared.get(0) ?? return none
+			if source is not Statement.Borrow { return none }
+			shared.delete(0)
+			let initializer = selectionInitializer(checker, body, [source], source.local, first)
+				?? return none
+			startup.connect(checker, body, source.local, initializer)
+		}
+		mutable initializers: Array<Initializer> = []
+		for name in names {
+			let local = body.lookup(name.text) ?? return none
+			if shareReference(checker, body, local, name) is none { return none }
+			let initializer = selectionInitializer(checker, body, shared, local, name)
+			initializers.push(initializer ?? return none)
+		}
+		initializers
+	}
+
+	-- Functions reach the place again from its owner.
+	function shareReference = (
+		checker: Checker
+		body: Body
+		alias: LocalId
+		name: Name
+	): Selection? mutates checker.state => {
+		let owner = body.local(alias).itemOf ?? return none
+		let module = body.modules.find((slot) => slot.local == owner)?.module ?? return none
+		let declared = checker.state.globals.nameOf(module)
+		let reference = ModuleReference.new(body, alias, declared) ?? return none
+		use declaration = checker.state.globals.values.get(name)
+		if declaration is none { return none }
+		declaration.kind = body.local(alias).kind
+		checker.state.globals.references[name] = reference
+		let valueType = body.local(owner).valueType ?? return none
+		body.facts.references.selection(alias, valueType)
+	}
+}
+
+-- Whether the source of an alias is an item of a value that can change.
+function namesItem = (checker: Checker, source: NodeId): Boolean => {
+	let written = syntax.view(checker.tree, source)
+	if written is not View.Index { return false }
+	let name = syntax.identifier(checker.tree, written.target) ?? return false
+	let owner = checker.state.modules.lookup(name.text) ?? return false
+	startup.storedKind(checker, owner)?.isMutable() ?? false
+}
+
+function selectionInitializer = (
+	checker: Checker
+	body: Body
+	statements: Array<Statement>
+	local: LocalId
+	name: Name
+): Initializer? mutates checker.state => {
+	let span = name.span()
+	let valueType = body.local(local).valueType ?? return none
+	let origin = body.local(local).itemOf ?? return none
+	let owner = body.local(origin).valueType ?? return none
+	let selection = body.facts.references.selection(local, owner) ?? return none
+	let block = checker.state.code.addBlock({
+		statements = copy statements
+		result = checker.state.code.add(ExpressionKind.Local { local }, valueType, span)
+	})
+	mutable checked = checkedBody(body, block) ?? return none
+	checked.returned = {
+		owner = checker.state.code.add(ExpressionKind.Local { local = origin }, owner, span)
+		selection
+	}
+	let id = functionValues.generatedFunction(checker, "reference", span, 0, valueType, checked)
+	let code = RunningCode.direct(id)
+	Initializer {
+		id = startup.store(checker, name, valueType, selection, id, code)
+		valueType
+	}
+}

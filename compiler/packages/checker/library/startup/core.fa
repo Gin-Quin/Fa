@@ -1,0 +1,750 @@
+-- Every value of a file lives in module storage. A statement of the entry starts its own value
+-- where it stands. The other ones, and those that something needs earlier, have an initializer, an
+-- ordinary checked function.
+use { at, small } = deps.foundation
+use { DeclarationKind, Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { RunningCode } = root.access.overlap
+use { Attempt } = root.attempt
+use { checkedBody, Checker } = root.check
+use {
+	BlockId
+	ExpressionKind
+	FunctionId
+	LocalId
+	Module
+	ModuleId
+	Selection
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use { Constant } = root.compileTime.constant
+use compileTime = root.compileTime.core
+use destructuring = root.destructuring
+use expressions = root.expressions
+use { Side } = root.facts
+use functionValues = root.functions.values
+use identity = root.identity
+use { Hasher } = root.identity
+use { Interval } = root.intervals
+use modules = root.modules.core
+use objects = root.objects.core
+use observers = root.observers.core
+use computed = root.observers.derived
+use { Derivation } = root.observers.derived
+use ranges = root.ranges
+use references = root.references.core
+use { ModuleReference } = root.references.core
+use { Body, LocalKind, ReturnRule } = root.scopes
+use patterns = root.startup.patterns
+use moduleReferences = root.startup.references
+use statements = root.statements
+use syntax = root.syntax
+use { View } = root.syntax
+use { Value, Wants } = root.values
+use {
+	connect
+	DeclarationState
+	globalNamed
+	initialized
+	initializedLocal
+	Initializer
+	moduleLocal
+	store
+	Stored
+} = core
+
+export namespace = {
+	type Globals = {
+		values: Map<Name, Declaration> = []
+		references: Map<Name, ModuleReference> = []
+		names: Array<Name> = []
+		modules: Array<Stored> = []
+
+		-- Values of the entry that something needs before their statement. Each check of the program
+		-- can find more of them for the next one.
+		early: Set<Name> = []
+
+		-- Every name of a pattern shares one initializer for the source and defaults.
+		patterns: Map<NodeId, Array<Name>> = []
+
+		-- Empty patterns have no name that could demand their initializer. Each one with its scope.
+		emptyPatterns: Map<NodeId, Integer> = []
+
+		-- The `watch` blocks of the modules, by scope and place in the source.
+		watched: Array<{ scope: Integer, node: NodeId }> = []
+
+		-- Their subscriptions. Each block starts with the first value that it reads.
+		blocks: Array<ModuleId> = []
+
+		-- The values whose initializers are being checked, the outermost first, and who asked.
+		reading: Array<{ name: Name, caller: Integer? }> = []
+
+		function stored = (self, id: ModuleId): Stored in self.modules => {
+			assert id < self.modules.length
+			self.modules[id]
+		}
+
+		function nameOf = (self, id: ModuleId): Name => self.stored(id).name
+
+		function code = (self, id: ModuleId): RunningCode => copy self.stored(id).code
+
+		function derivation = (self, id: ModuleId): Derivation? => copy self.stored(id).derivation
+
+		function derive = (self, id: ModuleId, derivation: Derivation) mutates self.modules => {
+			use stored = self.stored(id)
+			stored.module.valueType = derivation.place
+			stored.derivation = copy derivation
+		}
+
+		-- The source of a pattern has no declaration of its own: nothing changes it.
+		function kind = (self, id: ModuleId): LocalKind =>
+			self.values.get(self.nameOf(id))?.kind ?? LocalKind.Let
+
+		function module = (self, id: ModuleId): Module => copy self.stored(id).module
+
+		function storage = (self): Array<Module> => self.modules.map((stored) => copy stored.module)
+
+		function register = (
+			self
+			name: Name
+			node: NodeId
+			kind: LocalKind
+			isRequired: Boolean
+		) mutates self.names, self.values => {
+			self.names.push(name)
+			self.values[name] = Declaration {
+				node
+				kind
+				isRequired = isRequired or self.early.includes(name)
+			}
+		}
+	}
+
+	type Stored = {
+		name: Name
+		module: Module
+
+		-- What a stored function runs.
+		code: RunningCode
+
+		-- What a `derived` value reads.
+		derivation: Derivation? = none
+	}
+
+	type Declaration = {
+		node: NodeId
+		kind: LocalKind
+		isRequired: Boolean
+		state: DeclarationState = DeclarationState.Pending
+	}
+
+	type DeclarationState = Union {
+		Pending
+		-- A later call could invalidate this reference: functions cannot read it.
+		Risky = { code: String }
+		Reading
+		Failed
+		Ready = { initializer: Initializer }
+	}
+
+	type Initializer = {
+		id: ModuleId
+		valueType: ValueType
+		interval: Interval? = none
+	}
+
+	function store = (
+		checker: Checker
+		name: Name
+		valueType: ValueType
+		selection: Selection?
+		initializer: FunctionId?
+		code: RunningCode
+	): ModuleId mutates checker.state.globals => {
+		mutable hasher: Hasher = {}
+		hasher.number(identity.nameIdentity(checker, name))
+		if initializer is none { hasher.number(0) } else {
+			hasher.number(1)
+			hasher.number(at(checker.state.functions, initializer).identity)
+		}
+		let module = Module {
+			-- The source of a pattern has the name of its first part.
+			identity = hasher.finish()
+			start = name.start
+			valueType
+			initializer
+			selection = copy selection
+			isConstant = false
+		}
+		checker.state.globals.modules.push({ name, module, code = copy code })
+		small(checker.state.globals.modules.length - 1)
+	}
+
+	-- A value of the modules that no code names, empty at first. It stands beside the declaration
+	-- that it serves.
+	function hiddenValue = (
+		checker: Checker
+		beside: Name
+		kind: LocalKind
+		valueType: ValueType
+	): Name? mutates checker.state => {
+		let name = Name { start = beside.start, end = beside.start, text = "" }
+		let producer = identity.named(identity.nameIdentity(checker, beside), "hidden")
+		checker.state.globals.register(name, 0, kind, false)
+		mutable body = Body.new(ReturnRule.Initializer)
+		let span = beside.span()
+		let empty = if valueType is ValueType.Object {
+			objects.emptyObject(checker, body, valueType, span) ?? return none
+		} else {
+			Value.new(checker.state.code, ExpressionKind.Array { items = [] }, valueType, span)
+		}
+		let block = empty.intoBlock(checker.state.code).block
+		let checked = checkedBody(body, block) ?? return none
+		let initializer = identity.producing(
+			checker
+			producer
+			(checker): Initializer => checker.once(none, (checker): Initializer => {
+				let id = functionValues.generatedFunction(
+					checker
+					"init"
+					span
+					0
+					valueType
+					checked
+				)
+				initialized(checker, name, id, valueType, none)
+			})
+		)
+		setStates(checker, [name], DeclarationState.Ready { initializer })
+		name
+	}
+
+	-- A value that this function computes before the entry starts.
+	function initialized = (
+		checker: Checker
+		name: Name
+		functionId: FunctionId
+		valueType: ValueType
+		interval: Interval?
+	): Initializer mutates checker.state.globals => {
+		let code = RunningCode.direct(functionId)
+		let id = store(checker, name, valueType, none, functionId, code)
+		Initializer { id, valueType, interval }
+	}
+
+	-- The storage of a constant that has no name.
+	function sharedValue = (
+		checker: Checker
+		value: Value
+		constant: Constant
+	): Initializer? mutates checker.state => {
+		let valueType = constant.valueType
+		let span = value.span()
+		-- What is known of the member doesn't describe the union.
+		let interval = if value.valueType() == valueType { value.interval } else { none }
+		let block = value.intoBlock(checker.state.code).block
+		let checked = checkedBody(Body.new(ReturnRule.Initializer), block) ?? return none
+		let place = Name { start = span.start, end = span.start, text = "" }
+		identity.producing(
+			checker
+			constant.identity(checker.state.types)
+			(checker): Initializer => checker.once(none, (checker): Initializer => {
+				let id = functionValues.generatedFunction(
+					checker
+					"constant"
+					span
+					0
+					valueType
+					checked
+				)
+				let initializer = initialized(checker, place, id, valueType, interval)
+				use stored = checker.state.globals.stored(initializer.id)
+				stored.module.isConstant = true
+				initializer
+			})
+		)
+	}
+
+	-- The local of a body that reads a value without a name.
+	function initializedLocal = (
+		checker: Checker
+		body: Body
+		initializer: Initializer
+		span: SourceSpan
+	): LocalId mutates body => {
+		let known = slotOf(body, initializer.id)
+		if known is not none {
+			if body.facts.read(known) is none { knowModule(checker, body, known, initializer) }
+			return known
+		}
+		let local = body.temporary(span, initializer.valueType)
+		use state = body.local(local)
+		state.kind = LocalKind.Let
+		connect(checker, body, local, initializer)
+		local
+	}
+
+	-- The local of a body that reads a value of the modules, which can have no name.
+	function moduleAt = (
+		checker: Checker
+		body: Body
+		id: ModuleId
+	): LocalId? mutates checker.state, body => {
+		let name = checker.state.globals.nameOf(id)
+		if isStored(checker, name) { return moduleLocal(checker, body, name) }
+		let valueType = checker.state.globals.stored(id).module.valueType
+		initializedLocal(checker, body, { id, valueType }, name.span())
+	}
+
+	-- The value of the modules that a name designates in this body.
+	function globalNamed = (checker: Checker, body: Body, text: String): Name? => {
+		let name = checker.state.modules.lookup(text) ?? return none
+		let declaration = checker.state.globals.values.get(name) ?? return none
+		-- A standalone statement can see itself only through an earlier binding.
+		let isOwn = body.returnRule is ReturnRule.TopLevel
+			and declaration.state is DeclarationState.Reading
+		if isOwn { none } else { name }
+	}
+
+	-- Whether the name declares a value that the modules store.
+	function isStored = (checker: Checker, name: Name): Boolean =>
+		checker.state.globals.values.includes(name)
+
+	function storedKind = (checker: Checker, name: Name): LocalKind? =>
+		checker.state.globals.values.get(name)?.kind
+
+	-- The type of a stored value, without its initializer when the declaration says it.
+	function storedType = (checker: Checker, name: Name): ValueType? mutates checker.state => {
+		let node = checker.state.globals.values.get(name)?.node ?? return none
+		let written = syntax.view(checker.tree, node)
+		if written is View.Declaration and written.typeExpression is not none {
+			let annotation = written.typeExpression
+			return modules.inDeclaration(
+				checker
+				name
+				(checker): ValueType? => checker.writtenType(annotation, false)
+			)
+		}
+		initializerOf(checker, name)?.valueType
+	}
+
+	function reactiveNamed = (checker: Checker, body: Body, text: String): Name? => {
+		let name = globalNamed(checker, body, text) ?? return none
+		let isReactive = checker.state.globals.values.get(name)?.kind.isReactive() ?? false
+		if isReactive { name } else { none }
+	}
+
+	-- Checks the values that are ready before the entry starts.
+	function checkInitializers = (checker: Checker) mutates checker.state => {
+		let empty = copy checker.state.globals.emptyPatterns
+		for node in empty.keys().toArray().sort() {
+			let scope = empty.get(node) ?? continue
+			modules.inScope(checker, scope, (checker) => {
+				readInitializers(checker, node, [])
+			})
+		}
+		let names = copy checker.state.globals.names
+		for name in names {
+			if checker.state.globals.values.get(name)?.isRequired ?? false {
+				initializerOf(checker, name)
+			}
+		}
+		let watched = copy checker.state.globals.watched
+		for { scope, node } in watched {
+			let span = checker.span(node)
+			if not checker.enter(1, span) { continue }
+			let producer = identity.named(checker.state.modules.scopeIdentity(scope), "watch")
+			modules.inScope(checker, scope, (checker) => {
+				identity.producing(checker, producer, (checker) => {
+					checker.once(none, (checker) => { watchedBlock(checker, node) })
+				})
+			})
+			checker.leave(1)
+		}
+	}
+
+	-- A statement of the entry gives its value to the storage that functions read, unless an
+	-- initializer already did.
+	function moduleStatement = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		run: (checker: Checker, body: Body) => Boolean mutates checker.state, body
+	): Boolean mutates checker.state, body => {
+		if bindModule(checker, body, node) { return true }
+		let names = when syntax.view(checker.tree, node) is {
+			View.Declaration as { name } => [name]
+			View.Use as { name } => [name]
+			else => copy checker.state.globals.patterns.get(node) ?? []
+		}
+		setStates(checker, names, DeclarationState.Reading)
+		let first = names.get(0)
+		if first is not none {
+			checker.state.globals.reading.push({ name = first, caller = none })
+		}
+		let isValid = run(checker, body)
+		if first is not none { checker.state.globals.reading.pop() }
+		for name in names { setStates(checker, [name], startInPlace(checker, body, name)) }
+		isValid
+	}
+
+	-- The local of a module value that this body already reads.
+	function connectedModule = (
+		checker: Checker
+		body: Body
+		text: String
+	): LocalId? mutates checker.state => {
+		let constant = compileTime.storageNamed(checker, text)
+		if constant is not none { return slotOf(body, constant.id) }
+		let name = globalNamed(checker, body, text) ?? return none
+		for { local, module } in body.modules {
+			if checker.state.globals.nameOf(module) == name { return local }
+		}
+		none
+	}
+
+	-- The local of a body that reads this module value.
+	function moduleLocal = (
+		checker: Checker
+		body: Body
+		name: Name
+	): LocalId? mutates checker.state, body => {
+		mutable initializer = initializerOf(checker, name) ?? return none
+		let kind = storedKind(checker, name) ?? return none
+		let isFixed = kind is LocalKind.Let
+		let known = slotOf(body, initializer.id)
+		if known is not none {
+			-- A join forgets the facts of a value first read on one way.
+			if body.facts.read(known) is none {
+				if not isFixed { initializer.interval = none }
+				knowModule(checker, body, known, initializer)
+			}
+			return known
+		}
+		let local = body.temporary(name.span(), initializer.valueType)
+		-- Entry sees each freshly initialized value. A function can run after any number of writes,
+		-- so only immutable facts carry over.
+		if (body.returnRule is not ReturnRule.TopLevel or body.waits) and not isFixed {
+			initializer.interval = none
+		}
+		let canWrite = checker.state.modules.canWrite(name)
+		use state = body.local(local)
+		state.kind = if canWrite { kind } else { LocalKind.ReadOnlyModule { name } }
+		connect(checker, body, local, initializer)
+		if moduleReferences.connectReference(checker, body, local, name) { local } else { none }
+	}
+
+	function refuseModuleWrite = (checker: Checker, span: SourceSpan) mutates checker.state => {
+		let message = "Only the declaring file can change a namespace member"
+		checker.error(codes.privateWrite, message, span)
+	}
+
+	-- Makes a local of the body name the storage of a value.
+	function connect = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		initializer: Initializer
+	) mutates body => {
+		body.modules.push({ local, module = initializer.id })
+		if checker.state.types.holdsFunction(initializer.valueType) {
+			body.access.known.code[local] = checker.state.globals.code(initializer.id)
+		}
+		let derivation = checker.state.globals.derivation(initializer.id)
+		if derivation is not none { body.derived[local] = derivation }
+		knowModule(checker, body, local, initializer)
+	}
+
+	-- A function waiting for its own inferred result through a module initializer cannot provide
+	-- the result that would type that value.
+	function initializerCallsBack = (
+		checker: Checker
+		functionId: Integer
+	): Boolean mutates checker.state => {
+		for { caller }, first in checker.state.globals.reading {
+			if caller == functionId {
+				reportCycle(checker, first)
+				return true
+			}
+		}
+		false
+	}
+
+	-- The initializer of this value depends on itself.
+	function cycle = (checker: Checker, name: Name) mutates checker.state => {
+		let isDerived = storedKind(checker, name) is LocalKind.Derived
+		let code = if isDerived { codes.derivedCycle } else { codes.initializerCycle }
+		if checker.isReported(code, name.span()) { return }
+		let message = if isDerived {
+			"The `derived` value `{name.text}` depends on itself"
+		} else {
+			"The initializer of `{name.text}` depends on itself. Move a read after initialization"
+		}
+		checker.error(code, message, name.span())
+	}
+}
+
+function slotOf = (body: Body, id: ModuleId): LocalId? =>
+	body.modules.find((slot) => slot.module == id)?.local
+
+function setStates = (
+	checker: Checker
+	names: Array<Name>
+	state: DeclarationState
+) mutates checker.state.globals => {
+	for name in names {
+		use declaration = checker.state.globals.values.get(name)
+		if declaration is not none { declaration.state = copy state }
+	}
+}
+
+-- What the statement that just ran gives to the storage of the name.
+function startInPlace = (
+	checker: Checker
+	body: Body
+	name: Name
+): DeclarationState mutates checker.state, body => {
+	let local = body.lookup(name.text) ?? return DeclarationState.Failed
+	if body.local(local).nameSpan != name.span() { return DeclarationState.Failed }
+	let valueType = body.local(local).valueType ?? return DeclarationState.Failed
+	let code = body.facts.references.moduleRisk(body, local)
+	if code is not none { return DeclarationState.Risky { code } }
+	let selection = if body.facts.references.contains(local) {
+		moduleReferences.shareReference(checker, body, local, name)
+			?? return DeclarationState.Failed
+	} else {
+		none
+	}
+	let interval = body.facts.read(local)?.interval
+	let running = RunningCode.named(body, local)
+	let id = store(checker, name, valueType, selection, none, running)
+	let derivation = body.derived.get(local)
+	if derivation is not none { checker.state.globals.derive(id, derivation) }
+	body.modules.push({ local, module = id })
+	DeclarationState.Ready { initializer = { id, valueType, interval } }
+}
+
+-- A declaration already checked as an initializer is available at entry.
+function bindModule = (
+	checker: Checker
+	body: Body
+	node: NodeId
+): Boolean mutates checker.state, body => {
+	if checker.state.globals.emptyPatterns.includes(node) { return true }
+	let names = copy checker.state.globals.patterns.get(node)
+	if names is not none {
+		mutable isBound = false
+		for name in names {
+			if bindModuleValue(checker, body, name) { isBound = true }
+		}
+		return isBound
+	}
+	when syntax.view(checker.tree, node) is {
+		View.Declaration as { name } => bindModuleValue(checker, body, name)
+		View.Use as { name } => bindModuleValue(checker, body, name)
+		else => false
+	}
+}
+
+function bindModuleValue = (
+	checker: Checker
+	body: Body
+	name: Name
+): Boolean mutates checker.state, body => {
+	let declaration = copy checker.state.globals.values.get(name) ?? return false
+	let state = declaration.state
+	if state is DeclarationState.Pending | DeclarationState.Reading { return false }
+	let initializer = if state is DeclarationState.Ready { state.initializer } else { none }
+	let local = checker.declare(body, name, declaration.kind, initializer?.valueType)
+	if local is none or initializer is none { return true }
+	if not body.modules.some((slot) => slot.local == local and slot.module == initializer.id) {
+		connect(checker, body, local, initializer)
+		moduleReferences.connectReference(checker, body, local, name)
+	}
+	true
+}
+
+function knowModule = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	initializer: Initializer
+) mutates body.facts => {
+	let valueType = initializer.valueType
+	let range = ranges.factRange(checker, valueType) ?? return
+	let isUnion = valueType is ValueType.Union
+	let start = if isUnion { range } else { initializer.interval ?? range }
+	let kind = storedKind(checker, checker.state.globals.nameOf(initializer.id))
+	let known = if kind is LocalKind.Let { start } else { range }
+	body.facts.declare(local, known, Side.within(start), isUnion)
+}
+
+-- The initializer of a value, checked the first time that something needs it.
+function initializerOf = (checker: Checker, name: Name): Initializer? mutates checker.state => {
+	let declaration = copy checker.state.globals.values.get(name) ?? return none
+	let node = declaration.node
+	when declaration.state is {
+		DeclarationState.Ready as { initializer } => return initializer
+		DeclarationState.Failed | DeclarationState.Risky => return none
+		DeclarationState.Reading => {
+			for { name as open }, first in checker.state.globals.reading {
+				if checker.state.globals.values.get(open)?.node == node {
+					reportCycle(checker, first)
+					return none
+				}
+			}
+			return none
+		}
+		DeclarationState.Pending => {}
+	}
+	let names = copy checker.state.globals.patterns.get(node) ?? [name]
+	setStates(checker, names, DeclarationState.Reading)
+	checker.state.globals.reading.push({ name, caller = checker.state.caller })
+	let results = checkApart(checker, node, name, names)
+	checker.state.globals.reading.pop()
+	mutable selected: Initializer? = none
+	for item, position in names {
+		let initializer = if results is none { none } else { at(results, position) }
+		let state = if initializer is none {
+			DeclarationState.Failed
+		} else {
+			DeclarationState.Ready { initializer }
+		}
+		setStates(checker, [item], state)
+		if item == name { selected = initializer }
+	}
+	selected
+}
+
+-- The initializers of the names of a declaration, checked where it stands.
+function checkApart = (
+	checker: Checker
+	node: NodeId
+	name: Name
+	names: Array<Name>
+): Array<Initializer>? mutates checker.state => {
+	if not checker.enter(1, name.span()) { return none }
+	let results = modules.inDeclaration(checker, name, (checker): Array<Initializer>? => {
+		let producer = identity.nameIdentity(checker, at(names, 0))
+		identity.producing(
+			checker
+			producer
+			(checker): Array<Initializer>? =>
+				checker.once(
+					none
+					(checker): Array<Initializer>? => readInitializers(checker, node, names)
+				)
+		)
+	})
+	checker.leave(1)
+	results
+}
+
+function readInitializers = (
+	checker: Checker
+	node: NodeId
+	names: Array<Name>
+): Array<Initializer>? mutates checker.state => {
+	let written = syntax.view(checker.tree, node)
+	mutable body = Body.new(ReturnRule.Initializer)
+	if written is View.Destructuring {
+		let { kind, pattern, value, trySpan } = written
+		let bindings = destructuring.destructuring(checker, body, kind, pattern, value, trySpan)
+			?? return none
+		if not handlesErrors(checker, body, value) { return none }
+		if names.length == 0 { return [] }
+		if kind == DeclarationKind.alias {
+			return moduleReferences.referenceInitializers(checker, body, bindings.statements, names)
+		}
+		return patterns.patternInitializers(checker, body, bindings, names, checker.span(value))
+	}
+	if written is View.Use {
+		let { name, typeExpression, source, isMutable } = written
+		let binding = references.referenceDeclaration(
+			checker
+			body
+			name
+			typeExpression
+			source
+			isMutable
+		)
+			?? return none
+		if not handlesErrors(checker, body, source) { return none }
+		return moduleReferences.referenceInitializers(checker, body, [binding.statement], names)
+	}
+	[checkInitializer(checker, body, node) ?? return none]
+}
+
+function reportCycle = (checker: Checker, first: Integer) mutates checker.state => {
+	let reading = copy checker.state.globals.reading
+	for { name }, position in reading {
+		if position >= first { root.startup.core.cycle(checker, name) }
+	}
+}
+
+function checkInitializer = (
+	checker: Checker
+	body: Body
+	node: NodeId
+): Initializer? mutates checker.state, body => {
+	let written = syntax.view(checker.tree, node)
+	if written is not View.Declaration { return none }
+	let { kind, name, typeExpression } = written
+	if kind is LocalKind.Derived {
+		let { valueType, derivation } = computed.derivedValue(checker, body, node) ?? return none
+		let initializer = initialized(checker, name, derivation.compute, valueType, none)
+		checker.state.globals.derive(initializer.id, derivation)
+		return initializer
+	}
+	let value = written.value
+	if value is none {
+		checker.error(codes.noInitializer, "A module value needs an initializer", name.span())
+		return none
+	}
+	if statements.declaresLambda(checker, name, value) { return none }
+	mutable annotation: Attempt<ValueType> = Attempt.Absent
+	if typeExpression is not none {
+		let given = checker.writtenType(typeExpression, false)
+		annotation = if given is none { Attempt.Refused } else { Attempt.Found { value = given } }
+	}
+	let wants = if annotation is Attempt.Found {
+		Wants.Type { valueType = annotation.value }
+	} else {
+		Wants.Value
+	}
+	let result = expressions.tail(checker, body, value, wants) ?? return none
+	objects.writtenTwice(checker, annotation, value, result)
+	if not handlesErrors(checker, body, value) { return none }
+	let example = "{name.text}: Integer? = none"
+	let valueType = statements.named(checker, result, annotation, "`{name.text}`", example)
+		?? return none
+	checker.reportUnused(body)
+	let block = result.intoBlock(checker.state.code).block
+	let checked = checkedBody(body, block) ?? return none
+	let id = functionValues.generatedFunction(checker, "init", name.span(), 0, valueType, checked)
+	initialized(checker, name, id, valueType, result.interval)
+}
+
+function watchedBlock = (checker: Checker, node: NodeId) mutates checker.state => {
+	let name = syntax.watchName(checker.tree, node)
+	mutable body = Body.new(ReturnRule.Initializer)
+	let subscription = observers.watchBlock(checker, body, node, checker.span(node), false) ?? return
+	let valueType = subscription.valueType()
+	let checked = checkedBody(body, subscription.intoBlock(checker.state.code).block) ?? return
+	let span = name.span()
+	let id = functionValues.generatedFunction(checker, "watch", span, 0, valueType, checked)
+	let initializer = initialized(checker, name, id, valueType, none)
+	checker.state.globals.blocks.push(initializer.id)
+}
+
+function handlesErrors = (
+	checker: Checker
+	body: Body
+	value: NodeId
+): Boolean mutates checker.state => {
+	if body.errors is ValueType.Never { return true }
+	let message = "A module initializer cannot propagate errors. Handle the error with `catch`"
+	checker.error(codes.initializerError, message, checker.span(value))
+	false
+}

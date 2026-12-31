@@ -1,0 +1,324 @@
+-- Walks the expressions and statements that remain after checking. A walk stops when the visitor
+-- gives `true`. It covers omitted defaults exactly where they are used.
+use { at } = deps.foundation
+use {
+	BlockId
+	Code
+	ExpressionId
+	ExpressionKind
+	IndexInput
+	IntegerRange
+	LocalId
+	PathStep
+	Statement
+	TemplatePart
+} = root.checked.core
+use { anyBreak, anyInBlock, anyInExpression, anyInStatement, anyOperand, Visit } = walk
+
+export namespace = {
+	type Visit = Union {
+		Statement = { statement: Statement }
+		Expression = { expression: ExpressionId }
+	}
+
+	function anyInExpression = (
+		code: Code
+		id: ExpressionId
+		visit: (visit: Visit) => Boolean
+	): Boolean => {
+		if visit(Visit.Expression { expression = id }) { return true }
+		use kind = code.expression(id).kind
+		when kind is {
+			ExpressionKind.If as { condition, thenBlock, elseBlock } =>
+				anyInExpression(code, condition, visit)
+					or anyInBlock(code, thenBlock, visit)
+					or elseBlock is not none and anyInBlock(code, elseBlock, visit)
+			ExpressionKind.Catch as { body, handler } =>
+				anyInBlock(code, body, visit) or anyInBlock(code, handler, visit)
+			ExpressionKind.Do as { block } => anyInBlock(code, block, visit)
+			ExpressionKind.Sequence as { block } => anyInBlock(code, block, visit)
+			ExpressionKind.Loop as { block } => anyInBlock(code, block, visit)
+			else => anyOperand(code, id, (operand) => anyInExpression(code, operand, visit))
+		}
+	}
+
+	function anyInBlock = (code: Code, id: BlockId, visit: (visit: Visit) => Boolean): Boolean => {
+		use block = code.block(id)
+		for statement in block.statements {
+			if anyInStatement(code, statement, visit) { return true }
+		}
+		block.result is not none and anyInExpression(code, block.result, visit)
+	}
+
+	function anyInStatement = (
+		code: Code
+		statement: Statement
+		visit: (visit: Visit) => Boolean
+	): Boolean => {
+		if visit(Visit.Statement { statement = copy statement }) { return true }
+		when statement is {
+			Statement.Assign as { path, value } =>
+				path.some((step) => anyInStep(code, step, visit))
+					or anyInExpression(code, value, visit)
+			Statement.Borrow as { value } => anyInExpression(code, value, visit)
+			Statement.Reuse as { value } => anyInExpression(code, value, visit)
+			Statement.Declare as { value } => anyInExpression(code, value, visit)
+			Statement.Derive as { compute } => anyInExpression(code, compute, visit)
+			Statement.Expression as { value } => anyInExpression(code, value, visit)
+			Statement.Return as { value } =>
+				value is not none and anyInExpression(code, value, visit)
+			Statement.Break as { value } =>
+				value is not none and anyInExpression(code, value, visit)
+			Statement.Assert as { condition } => anyInExpression(code, condition, visit)
+			Statement.For as { range, body } =>
+				anyInBlock(code, body, visit) or anyInRange(code, range, visit)
+			Statement.While as { condition, body } =>
+				anyInExpression(code, condition, visit) or anyInBlock(code, body, visit)
+			Statement.Continue => false
+		}
+	}
+
+	-- The direct operands, without the condition and the blocks of a conditional or a loop.
+	function anyOperand = (
+		code: Code
+		id: ExpressionId
+		visit: (operand: ExpressionId) => Boolean
+	): Boolean => {
+		use kind = code.expression(id).kind
+		when kind is {
+			ExpressionKind.ReadView as { value } => visit(value)
+			ExpressionKind.ObjectAlternative as { value } => visit(value)
+			ExpressionKind.Item as { value } => visit(value)
+			ExpressionKind.Negate as { operand } => visit(operand)
+			ExpressionKind.FloatFunction as { operand } => visit(operand)
+			ExpressionKind.FlagNames as { operand } => visit(operand)
+			ExpressionKind.Not as { operand } => visit(operand)
+			ExpressionKind.EncodeUtf8 as { operand } => visit(operand)
+			ExpressionKind.DecodeUtf8 as { operand } => visit(operand)
+			ExpressionKind.DecodeUtf8Lossy as { operand } => visit(operand)
+			ExpressionKind.ToBytes as { operand } => visit(operand)
+			ExpressionKind.BytesToArray as { operand } => visit(operand)
+			ExpressionKind.ToFloat as { operand } => visit(operand)
+			ExpressionKind.ParseInteger as { operand } => visit(operand)
+			ExpressionKind.ParseFloat as { operand } => visit(operand)
+			ExpressionKind.Copy as { operand } => visit(operand)
+			ExpressionKind.Share as { operand } => visit(operand)
+			ExpressionKind.StoreItems as { operand } => visit(operand)
+			ExpressionKind.ToBigInt as { operand } => visit(operand)
+			ExpressionKind.ToPercentage as { operand } => visit(operand)
+			ExpressionKind.ToInteger as { operand } => visit(operand)
+			ExpressionKind.Throw as { operand } => visit(operand)
+			ExpressionKind.Await as { operand } => visit(operand)
+			ExpressionKind.Watch as { operand } => visit(operand)
+			ExpressionKind.Length as { collection } => visit(collection)
+			ExpressionKind.Capacity as { collection } => visit(collection)
+			ExpressionKind.Shown as { worker as holder } => visit(holder)
+			ExpressionKind.Contents as { cell } => visit(cell)
+			ExpressionKind.Start as { call } => visit(call)
+			ExpressionKind.Join as { task } => visit(task)
+			ExpressionKind.Field as { object } => visit(object)
+			ExpressionKind.SharedField as { object } => visit(object)
+			ExpressionKind.Tag as { data } => data is not none and visit(data)
+			ExpressionKind.Bits as { receiver, argument } =>
+				visit(receiver) or argument is not none and visit(argument)
+			ExpressionKind.Index as { array, index } => visit(array) or visit(index.operand)
+			ExpressionKind.ReadString as { text, index } => visit(text) or visit(index)
+			ExpressionKind.SearchString as { text, search } => visit(text) or visit(search)
+			ExpressionKind.FilledBytes as { length, value } => visit(length) or visit(value)
+			ExpressionKind.Slice as { sequence, start, end } =>
+				visit(sequence) or visit(start) or visit(end)
+			ExpressionKind.Transform as { operands } => operands.some(visit)
+			ExpressionKind.InRange as { item, range } => visit(item) or visit(range)
+			ExpressionKind.KeyIndex as { table, key } => visit(table) or visit(key)
+			ExpressionKind.Slot as { pool, element } => visit(pool) or visit(element)
+			ExpressionKind.Departures as { pool, slot } => visit(pool) or visit(slot)
+			ExpressionKind.InArray as { item, array } => visit(item) or visit(array)
+			ExpressionKind.FindInArray as { array, item } => visit(item) or visit(array)
+			ExpressionKind.Object as { parts } => parts.some((part) => visit(part.evaluated()))
+			ExpressionKind.Arithmetic as { left, right } => visit(left) or visit(right)
+			ExpressionKind.FlagsOperation as { left, right } => visit(left) or visit(right)
+			ExpressionKind.FloatExtremum as { left, right } => visit(left) or visit(right)
+			ExpressionKind.Concatenate as { left, right } => visit(left) or visit(right)
+			ExpressionKind.And as { left, right } => visit(left) or visit(right)
+			ExpressionKind.Or as { left, right } => visit(left) or visit(right)
+			ExpressionKind.Fallback as { left, right } => visit(left) or visit(right)
+			ExpressionKind.Comparison as { first, rest } =>
+				visit(first) or rest.some((comparison) => visit(comparison.right))
+			ExpressionKind.IndirectCall as { callee, arguments } =>
+				visit(callee) or arguments.some(visit)
+			ExpressionKind.Gather as { items } => items.some((item) => visit(item.value))
+			ExpressionKind.Closure as { captures } => captures.some(visit)
+			ExpressionKind.Call as { arguments } => arguments.some(visit)
+			ExpressionKind.Array as { items } => items.some(visit)
+			ExpressionKind.Template as { parts } =>
+				parts.some((part) => part is TemplatePart.Expression and visit(part.value))
+			ExpressionKind.OptionalField as { receiver, absent, field } =>
+				visit(receiver) or visit(absent) or visit(field)
+			ExpressionKind.Arguments | ExpressionKind.Cleared | ExpressionKind.Flags | ExpressionKind.BigInt | ExpressionKind.Integer | ExpressionKind.Float | ExpressionKind.Boolean | ExpressionKind.String | ExpressionKind.None | ExpressionKind.Local | ExpressionKind.Is =>
+				false
+			ExpressionKind.If | ExpressionKind.Catch | ExpressionKind.Do | ExpressionKind.Sequence | ExpressionKind.Loop =>
+				false
+		}
+	}
+
+	-- Visits the values that the `break`s of this loop give, without those of the loops inside.
+	function anyBreak = (
+		code: Code
+		block: BlockId
+		visit: (value: ExpressionId) => Boolean
+	): Boolean => {
+		mutable inner = 0
+		anyInBlock(code, block, (visited) => {
+			if visited is Visit.Expression {
+				use kind = code.expression(visited.expression).kind
+				if inner == 0 and kind is ExpressionKind.Loop {
+					inner = countBreaks(code, kind.block)
+				}
+				return false
+			}
+			use statement = visited.statement
+			if statement is not Statement.Break or statement.value is none { return false }
+			if inner > 0 {
+				inner -= 1
+				return false
+			}
+			visit(statement.value)
+		})
+	}
+
+	-- The locals that this code uses and does not declare, in order.
+	function freeLocals = (code: Code, id: ExpressionId): Array<LocalId> => {
+		mutable found: Found = {}
+		anyInExpression(code, id, (visit) => {
+			addLocals(code, visit, found)
+			false
+		})
+		found.free()
+	}
+
+	function freeLocalsOfBlock = (code: Code, id: BlockId): Array<LocalId> => {
+		mutable found: Found = {}
+		anyInBlock(code, id, (visit) => {
+			addLocals(code, visit, found)
+			false
+		})
+		found.free()
+	}
+
+	-- The locals that this code declares, in the order of the walk.
+	function declaredLocals = (code: Code, id: ExpressionId): Array<LocalId> => {
+		mutable found: Found = {}
+		anyInExpression(code, id, (visit) => {
+			addLocals(code, visit, found)
+			false
+		})
+		found.declared.values().toArray()
+	}
+
+	-- The locals that this code names, each one once.
+	function everyLocal = (code: Code, id: BlockId): Array<LocalId> => {
+		mutable found: Found = {}
+		anyInBlock(code, id, (visit) => {
+			addLocals(code, visit, found)
+			false
+		})
+		for local in found.declared { found.used.add(local) }
+		found.used.values().toArray()
+	}
+}
+
+-- A declaration is outside the code that uses it, or before it.
+type Found = {
+	used: Set<LocalId> = []
+	declared: Set<LocalId> = []
+
+	function free = (self): Array<LocalId> =>
+		self.used
+			.values()
+			.filter((local) => not self.declared.includes(local))
+			.toArray()
+			.sort()
+}
+
+function anyInStep = (
+	code: Code
+	step: PathStep
+	visit: (visit: Visit) => Boolean
+): Boolean => when step is {
+	PathStep.Index as { index } => anyInExpression(code, index.operand, visit)
+	PathStep.View as { bounds } => anyInExpression(code, bounds, visit)
+	PathStep.Field | PathStep.Shared | PathStep.Within => false
+}
+
+function anyInRange = (
+	code: Code
+	range: IntegerRange
+	visit: (visit: Visit) => Boolean
+): Boolean => when range is {
+	IntegerRange.Direct as { start, end } =>
+		anyInExpression(code, start, visit) or end is not none and anyInExpression(code, end, visit)
+	IntegerRange.Stored as { value } => anyInExpression(code, value, visit)
+}
+
+-- How many `break`s with a value a loop holds, those of the loops inside it too.
+function countBreaks = (code: Code, block: BlockId): Integer => {
+	mutable count = 0
+	anyInBlock(code, block, (visit) => {
+		if visit is Visit.Statement {
+			use statement = visit.statement
+			if statement is Statement.Break and statement.value is not none { count += 1 }
+		}
+		false
+	})
+	count
+}
+
+-- The locals written in this part, each with whether the part declares it.
+function addLocals = (code: Code, visit: Visit, found: Found) mutates found => when visit is {
+	Visit.Expression as { expression } => addNamed(code.expression(expression).kind, found)
+	Visit.Statement as { statement } => addWritten(statement, found)
+}
+
+function addNamed = (kind: ExpressionKind, found: Found) mutates found => {
+	when kind is {
+		ExpressionKind.Local as { local } => { found.used.add(local) }
+		ExpressionKind.ReadView as { local } => { found.used.add(local) }
+		ExpressionKind.Is as { local } => { found.used.add(local) }
+		ExpressionKind.OptionalField as { local } => { found.declared.add(local) }
+		ExpressionKind.Catch as { error } => { found.declared.add(error) }
+		ExpressionKind.Index as { input } => {
+			let local = if input is none { none } else { inputLocal(input) }
+			if local is not none { found.declared.add(local) }
+		}
+		else => {}
+	}
+}
+
+function addWritten = (statement: Statement, found: Found) mutates found => {
+	when statement is {
+		Statement.Declare as { local } => { found.declared.add(local) }
+		Statement.Derive as { local } => { found.declared.add(local) }
+		Statement.Borrow as { local } => { found.declared.add(local) }
+		Statement.Reuse as { local } => { found.used.add(local) }
+		Statement.Assign as { local } => { found.used.add(local) }
+		Statement.For as { local, codePoint, threads } => {
+			if threads is not none { found.used.add(threads) }
+			found.declared.add(local)
+			if codePoint is not none { found.declared.add(codePoint) }
+		}
+		Statement.While as { binding } => {
+			if binding is not none { found.declared.add(binding) }
+		}
+		else => {}
+	}
+}
+
+-- The local that holds the owner or the length for an index.
+function inputLocal = (input: IndexInput): LocalId? => when input is {
+	IndexInput.View as { local } => local
+	IndexInput.Length as { local } => local
+	IndexInput.Within as { local } => local
+	IndexInput.Find as { local } => local
+	IndexInput.MapSlot as { table } => table
+	IndexInput.Returned => none
+}

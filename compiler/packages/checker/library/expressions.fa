@@ -1604,14 +1604,13 @@ function readUnion = (
 	value.discriminant = copy body.local(local).discriminant
 	let payload = unionPayload(checker, body, union, side)
 	value.integerPayload = payload
-	let alternatives = copy checker.state.types.alternatives(union)
-	let possible = side.possiblePositions(body.facts).map((position) => at(alternatives, position))
-	if possible.length == alternatives.length {
+	let possible = side.possiblePositions(body.facts)
+	if possible.length == union.length {
 		value.interval = side.interval
 		value.origin = side.origin
 		return true
 	}
-	let narrowed = checker.state.types.union(possible)
+	let narrowed = checker.state.types.narrowed(union, possible)
 	value.retype(checker.state.code, narrowed)
 	when narrowed is {
 		ValueType.Union => {

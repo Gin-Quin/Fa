@@ -350,7 +350,7 @@ function tupleField = (
 	mutable problem = "This tuple has {count} items"
 	when position is {
 		Position.Constant as { number } => if 0 <= number < BigInt(count) {
-			let field = Integer(number) catch _ => 0
+			let field = Integer(number)
 			mutable read = objects.fieldAt(checker, value, id, field, span)
 			fieldFacts.observedField(checker, body, read)
 			return read

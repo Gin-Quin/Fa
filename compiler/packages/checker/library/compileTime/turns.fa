@@ -313,8 +313,7 @@ function staticTurns = (
 	-- The scope of the turn, and that of its block.
 	let unrolled = if body.lasts() and wants is Wants.Discard { 2 } else { 0 }
 	body.unrolled += unrolled
-	let enclosing = copy body.jumps
-	body.jumps = Jumps { breakValue = BreakValue.Unrolled }
+	body.jumps.push(Jumps { breakValue = BreakValue.Unrolled })
 	signatures.readReflected(checker, body, source.iterable)
 	let turns = turnsOf(checker, body, source)
 	if turns is not none and turns.length == 0 {
@@ -324,7 +323,7 @@ function staticTurns = (
 	let whole = if turns is none { none } else {
 		repeated(checker, body, source.body, turns, wants, unrolled > 0)
 	}
-	body.jumps = enclosing
+	body.jumps.pop()
 	body.unrolled -= unrolled
 	whole
 }

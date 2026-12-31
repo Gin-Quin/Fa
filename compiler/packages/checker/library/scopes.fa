@@ -163,8 +163,8 @@ export namespace = {
 	-- The ways out of the innermost loop body: its facts, and the join of the values of its
 	-- `break`s so far.
 	type Jumps = {
-		breaks: Facts? = none
-		continues: Facts? = none
+		breaks: Ways = {}
+		continues: Ways = {}
 		breakValue: BreakValue
 		value: Way? = none
 		-- The final rehearsal already established the result of the loop.
@@ -312,8 +312,8 @@ export namespace = {
 		integerPayloads: Map<PayloadKey, Side> = []
 		offsets: OffsetRule = OffsetRule.checked
 		returnRule: ReturnRule
-		-- The jumps of the innermost loop body.
-		jumps: Jumps? = none
+		-- The jumps of each loop body around the code, the innermost last.
+		jumps: Array<Jumps> = []
 		-- What the list literal being checked knows of its items.
 		list: List? = none
 		-- Array places whose structure must stay fixed until their loops end.

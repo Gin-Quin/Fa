@@ -1,0 +1,2361 @@
+-- Statements and blocks: declarations, assignments, loops, `return`, `assert`, and the code
+-- that never completes, which is checked and then left out.
+use events = root.access.events
+use overlap = root.access.overlap
+use requirements = root.access.requirements
+use views = root.access.views
+use arithmetic = root.arithmetic
+use arrays = root.arrays
+use { Attempt } = root.attempt
+use branches = root.branches
+use cells = root.cells
+use check = root.check
+use { Checker } = root.check
+use checked = root.checked.core
+use {
+	ArithmeticOperator
+	BlockId
+	Code
+	ExpressionKind
+	FieldPath
+	IntegerRange
+	LocalId
+	ObjectId
+	PathStep
+	Statement
+	TaggedId
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use compileTime = root.compileTime.core
+use turns = root.compileTime.turns
+use mutableProperties = root.components.mutable
+use contracts = root.contracts.core
+use destructuring = root.destructuring
+use entry = root.entry
+use { Role } = root.entry
+use errors = root.errors
+use expressions = root.expressions
+use { Bound, Condition, Facts, LoopFacts, Side } = root.facts
+use fieldFacts = root.fieldFacts
+use { FieldChange } = root.fieldFacts
+use fields = root.fields
+use functions = root.functions.core
+use lambdas = root.functions.lambdas
+use variadic = root.functions.variadic
+use callableLocals = root.generics.callables.locals
+use { Interval } = root.intervals
+use iteration = root.iteration
+use { Count, Source } = root.iteration
+use iterators = root.iterators
+use listItems = root.listItems
+use logic = root.logic
+use paths = root.modules.paths
+use { Reference } = root.modules.paths
+use namedUnions = root.namedUnions
+use objectUnions = root.objectUnions
+use objects = root.objects.core
+use observers = root.observers.core
+use derivedValues = root.observers.derived
+use rounds = root.parallel
+use ranges = root.ranges
+use recordStores = root.recordStores
+use references = root.references.core
+use { Change } = root.references.core
+use relationChanges = root.relations.changes
+use links = root.relations.links
+use { Body, BreakValue, Cover, Jumps, LocalKind, Rehearsal, ReturnRule, Site, Ways } = root.scopes
+use startup = root.startup.core
+use moduleReferences = root.startup.references
+use syntax = root.syntax
+use { View } = root.syntax
+use tableMethods = root.tableMethods
+use actions = root.tasks.actions
+use fresh = root.tasks.fresh
+use waits = root.tasks.waits
+use tuples = root.tuples
+use signatures = root.typeFunctions.signatures
+use { BlockValue, Checked, ConditionOf, Effects, Value, Wants, Way } = root.values
+use { append, at } = deps.foundation
+use { CompoundOperator, Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use {
+	Binding
+	block
+	branch
+	branchBody
+	checkStatements
+	deadCode
+	declaresLambda
+	expressionBlock
+	forItems
+	initialize
+	loopExpression
+	named
+	namedType
+	run
+	statementsOf
+} = statements
+
+export namespace = {
+	type Binding = {
+		pattern: NodeId
+		subject: LocalId
+		member: TaggedId?
+		matched: Array<{ valueType: ValueType, interval: Interval? }>
+	}
+
+	-- The top-level statements of the file, without its functions.
+	function topLevel = (
+		checker: Checker
+		written: Array<NodeId>
+		file: NodeId
+	): checked.Body? mutates checker.state => {
+		mutable body = Body.new(ReturnRule.TopLevel)
+		body.isAsync = checker.state.modules.role() == Role.standalone
+		let statements = turns.kept(checker, written).filter((node) => runs(checker, node))
+		let block = checkStatements(checker, body, statements, Wants.Discard) ?? return none
+		turns.markDropped(checker, body)
+		checker.reportUnused(body)
+		if not entry.completeEntry(checker, body, block, file) {
+			return none
+		}
+		check.checkedBody(body, block.block)
+	}
+
+	-- The body of a function. Its parameters and its outermost values share one scope.
+	function functionBody = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+	): BlockValue? mutates checker.state, body => {
+		let span = checker.span(node)
+		let view = syntax.view(checker.tree, node)
+		let block = if view is View.Block {
+			checker.nested(
+				span
+				1
+				(checker): BlockValue? => statementsOf(checker, body, view.items, wants)
+			)
+		} else {
+			expressionBody(checker, body, node, wants)
+		}
+		if block is none or not events.localsEnd(checker, body, 0, span) {
+			return none
+		}
+		block
+	}
+
+	-- An expression as a block of its own.
+	function expressionBlock = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+	): BlockValue? mutates checker.state, body => {
+		if wants is not Wants.Discard {
+			let value = expressions.tail(checker, body, node, wants) ?? return none
+			return value.intoBlock(checker.state.code)
+		}
+		let { statement, effects } = statement(checker, body, node) ?? return none
+		let block = checker.state.code.addBlock({ statements = [copy statement], result = none })
+		BlockValue { block, valueType = ValueType.Void, effects }
+	}
+
+	-- A block in its own scope, one level deeper. Unless `wants` is `Discard`, its last
+	-- expression is its value.
+	function block = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+	): BlockValue? mutates checker.state, body => branch(checker, body, node, wants, none)
+
+	function branch = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+		binding: Binding?
+	): BlockValue? mutates checker.state, body => {
+		let first = body.locals.length
+		body.openScope()
+		let block = branchBody(checker, body, node, wants, binding)
+		body.closeScope()
+		if events.localsEnd(checker, body, first, checker.span(node)) { block } else { none }
+	}
+
+	-- A branch in the scope of its binding, with or without braces.
+	function branchBody = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+		binding: Binding?
+	): BlockValue? mutates checker.state, body => {
+		let view = syntax.view(checker.tree, node)
+		let statements = if view is View.Block { copy view.items } else { [node] }
+		let span = checker.span(node)
+		checker.nested(
+			span
+			1
+			(checker): BlockValue? => boundBranch(checker, body, statements, wants, binding, span)
+		)
+	}
+
+	-- The statements of a block. What the block may do comes from the statements that run: one
+	-- after a statement that never completes is checked, then left out.
+	function statementsOf = (
+		checker: Checker
+		body: Body
+		statements: Array<NodeId>
+		wants: Wants
+	): BlockValue? mutates checker.state, body =>
+		paths.withDeclarations(
+			checker
+			body
+			statements
+			(checker, body) => checkStatements(checker, body, statements, wants)
+		)
+
+	function checkStatements = (
+		checker: Checker
+		body: Body
+		statements: Array<NodeId>
+		wants: Wants
+	): BlockValue? mutates checker.state, body => {
+		let last = statements.get(-1)
+		let givesValue = last is not none
+			and when wants is {
+				Wants.Discard => false
+				Wants.Item => syntax.givesItem(checker.tree, last)
+				else => not syntax.isStatement(checker.tree, last)
+			}
+		mutable result = branches.empty(checker)
+		mutable progress = Progress { isValid = true, isWarned = false }
+		for node, position in statements {
+			if givesValue and position + 1 == statements.length {
+				break
+			}
+			checkStatement(checker, body, node, result, progress)
+		}
+		if givesValue and last is not none {
+			warnNeverRuns(checker, last, result, progress)
+			if not endWith(checker, body, last, wants, result) {
+				progress.isValid = false
+			}
+		}
+		if not progress.isValid {
+			return none
+		}
+		mutable written = copy checker.state.code.block(result.block).statements
+		if not callableLocals.declareInstances(checker, body, written) {
+			return none
+		}
+		use complete = checker.state.code.block(result.block)
+		complete.statements = written
+		result
+	}
+
+	-- Checks a statement and appends it to the block, unless the block never reaches it.
+	function run = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		block: BlockValue
+	): Boolean mutates checker.state, body, block => {
+		if not block.effects.completes {
+			return deadCode(checker, body, (checker, body) => statement(checker, body, node))
+		}
+		let first = body.locals.length
+		runStatement(checker, body, node, block)
+			and events.temporariesEnd(checker, body, first, checker.span(node))
+	}
+
+	-- A `return` or a failure in code left out of the block decides neither the result
+	-- nor the errors of the body or of an enclosing `try` or `catch`.
+	function deadCode = <Result>(
+		checker: Checker
+		body: Body
+		read: (checker: Checker, body: Body) => Result? mutates checker.state, body
+	): Boolean mutates checker.state, body => {
+		let { bareReturn, errors } = body
+		let cover = copy body.cover
+		let isValid = read(checker, body) is not none
+		body.bareReturn = bareReturn
+		body.errors = errors
+		body.cover = cover
+		isValid
+	}
+
+	-- A jump in an expression has exactly the same destination as a standalone jump.
+	function jump = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let { statement, effects } = statement(checker, body, node) ?? return none
+		Value.stopped(checker.state.code, [copy statement], effects, span)
+	}
+
+	-- A `for` that adds items to the list literal around it.
+	function forItems = (
+		checker: Checker
+		body: Body
+		source: syntax.For
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		if source.parallelArguments is not none {
+			checker.error(
+				codes.parallelRound
+				"The items of a list keep their order: use `std.parallel.map(items, …)`, or `for` without `parallel`"
+				span
+			)
+			return none
+		}
+		let { statement, effects } = forStatement(checker, body, source, Wants.Item) ?? return none
+		let block = checker.state.code.addBlock({ statements = [copy statement], result = none })
+		let kind = ExpressionKind.Sequence { block }
+		Value.new(checker.state.code, kind, ValueType.Void, span, none, effects)
+	}
+
+	-- A `loop`, as a statement or as a value: `wants` says which. Its value is the join of the
+	-- values of its `break`s, and without a `break` it never completes.
+	function loopExpression = (
+		checker: Checker
+		body: Body
+		loopBody: NodeId
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		let breakValue = if wants is Wants.Discard {
+			BreakValue.Dropped
+		} else {
+			BreakValue.Given { wants }
+		}
+		let repetition = Repetition.Forever { breakValue }
+		let pass = repeated(checker, body, repetition, loopBody) ?? return none
+		let block = pass.block.block
+		if waits.givesTurns(checker, body) {
+			let turn = waits.turn(checker, span)
+			checker.state.code.block(block).statements.insert(0, turn)
+		}
+		let given = pass.value
+		Value.new(
+			checker.state.code
+			ExpressionKind.Loop { block }
+			given?.valueType() ?? ValueType.Void
+			span
+			given?.interval
+			Effects.effect(false, pass.block.effects.breaks)
+		)
+	}
+
+	-- Gives a declared local its first value. `written` is the type written in the source, if any.
+	function initialize = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		value: Value
+		written: ValueType?
+	): Checked mutates checker.state, body => {
+		let { code, types } = checker.state
+		overlap.bindCode(body, types, code, local, value.expression)
+		fresh.holdTask(checker, body, local, value.expression)
+		let kind = body.local(local).kind
+		if kind is LocalKind.Let {
+			rememberValue(checker, body, local, value)
+		} else if kind.isMutable() {
+			mutable names: Array<String> = []
+			fieldFacts.storeFields(checker, body, local, names, value.expression)
+		}
+		-- the interval comes from the value, with its own type, until a write replaces it; a written
+		-- union type starts with an unknown position, as the declared value has that type
+		let place = body.local(local).valueType
+		let range = if place is none { none } else { ranges.factRange(checker, place) }
+		if place is not none and range is not none {
+			let side = if written is ValueType.Union {
+				Side.within(range)
+			} else {
+				value.saved(checker, body.facts, place)
+			}
+			body.facts.declare(local, range, side, place is ValueType.Union)
+		}
+		Checked {
+			statement = Statement.Declare { local, value = value.expression }
+			effects = value.effects.followedBy(Effects.effect(false, true))
+		}
+	}
+
+	-- `let name = (value) => …`: only `function` declares a function by its body.
+	function declaresLambda = (
+		checker: Checker
+		name: Name
+		value: NodeId
+	): Boolean mutates checker.state => {
+		let isLambda = syntax.lambda(checker.tree, value)
+		if isLambda {
+			let text = checker.text(name)
+			checker.error(
+				codes.lambdaDeclaration
+				"Declare this function with `function {text} = …`"
+				name.span()
+			)
+		}
+		isLambda
+	}
+
+	-- The type that a value gives to a name, a local, a field or an item of a tuple: the written
+	-- type, which may be wider, or else the type of the value. A value without type (`Void`), a
+	-- `none` without a written type and a written type with an error give none. `example` shows
+	-- where `subject` writes its type.
+	function named = (
+		checker: Checker
+		value: Value
+		written: Attempt<ValueType>
+		subject: String
+		example: String
+	): ValueType? mutates checker.state =>
+		namedType(checker, value.valueType(), value.span(), written, subject, example)
+
+	-- The same for a value of the type `given`.
+	function namedType = (
+		checker: Checker
+		given: ValueType
+		span: SourceSpan
+		written: Attempt<ValueType>
+		subject: String
+		example: String
+	): ValueType? mutates checker.state => {
+		if given is ValueType.Void and written is not Attempt.Refused {
+			checker.error(
+				codes.voidValue
+				"This expression gives no value: there is nothing to declare"
+				span
+			)
+			return none
+		}
+		if given is ValueType.None and written is Attempt.Absent {
+			checker.error(
+				codes.noType
+				"`none` gives no type to {subject}: write the type, like `{example}`"
+				span
+			)
+			return none
+		}
+		when written is {
+			Attempt.Refused => none
+			Attempt.Found as { value } => value
+			Attempt.Absent => {
+				let inferred = arrays.inferredType(checker, given, span) ?? return none
+				if inferred is ValueType.Tagged {
+					checker.state.types.tagged(inferred.id).union
+				} else {
+					inferred
+				}
+			}
+		}
+	}
+
+	-- The place receives the value of this parameter.
+	function placeWritten = (
+		checker: Checker
+		body: Body
+		place: NodeId
+		parameter: LocalId
+	): BlockValue? mutates checker.state, body => {
+		mutable value = expressions.localValue(checker, body, parameter, checker.span(place))
+			?? return none
+		value.copied(checker.state.code)
+		let given = Given.Value { value }
+		let { statement, effects } = assignment(checker, body, place, place, none, given, none)
+			?? return none
+		let block = checker.state.code.addBlock({ statements = [copy statement], result = none })
+		BlockValue { block, valueType = ValueType.Void, effects }
+	}
+}
+
+-- What the statements of a block gave so far.
+type Progress = {
+	isValid: Boolean
+	-- The first statement after one that never completes by its kind warns, once per block.
+	isWarned: Boolean
+}
+
+-- Whether a statement of a file belongs to the code that it runs.
+function runs = (checker: Checker, node: NodeId): Boolean =>
+	syntax.namespaceOf(checker.tree, node) is none
+		and not paths.isAlias(checker, node)
+		and syntax.view(checker.tree, node)
+			is not View.Function | View.TypeDeclaration | View.Static
+
+function expressionBody = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	wants: Wants
+): BlockValue? mutates checker.state, body => {
+	-- `() => count += 1` gives no value.
+	let isAssignment = syntax.view(checker.tree, node) is View.Assignment
+	let bodyWants = if isAssignment and wants is Wants.Any { Wants.Discard } else { wants }
+	expressionBlock(checker, body, node, bodyWants)
+}
+
+-- A single named member can expose its data. Every other binding reads
+-- the held subject after the branch has established its facts.
+function boundValue = (
+	checker: Checker
+	body: Body
+	binding: Binding
+): Value? mutates checker.state, body => {
+	let span = checker.span(binding.pattern)
+	let member = binding.member
+	if member is not none {
+		return namedUnions.boundMember(checker, binding.subject, member, span)
+	}
+	let matched = checker.state.types.union(binding.matched.map((item) => item.valueType))
+	mutable value = expressions.localValue(checker, body, binding.subject, span) ?? return none
+	if not checker.state.types.accepts(matched, value.valueType()) {
+		let kind = ExpressionKind.Local { local = binding.subject }
+		value = Value.new(checker.state.code, kind, matched, span)
+	}
+	-- A union local tracks its position. Its numeric payload can still
+	-- use the bounds proved by a literal or a range in this branch.
+	let bounds = matchedBounds(binding, value.valueType())
+	if bounds is not none {
+		let known = value.side().interval
+		if not bounds.isDisjoint(known) {
+			value.interval = known.overlap(bounds)
+		}
+	}
+	value
+}
+
+-- What the patterns of a branch prove of the numbers of this type.
+function matchedBounds = (binding: Binding, valueType: ValueType): Interval? => {
+	let hasBounds = valueType
+		is ValueType.Integer | ValueType.Boolean | ValueType.BigInt | ValueType.Enumeration
+	if not hasBounds {
+		return none
+	}
+	mutable bounds: Interval? = none
+	for item in binding.matched {
+		let interval = item.interval
+		if item.valueType == valueType and interval is not none {
+			bounds = bounds?.hull(interval) ?? interval
+		}
+	}
+	bounds
+}
+
+function boundBranch = (
+	checker: Checker
+	body: Body
+	statements: Array<NodeId>
+	wants: Wants
+	binding: Binding?
+	span: SourceSpan
+): BlockValue? mutates checker.state, body => {
+	let declaration = if binding is none { none } else {
+		let value = boundValue(checker, body, binding) ?? return none
+		destructuring.branchBindings(checker, body, binding.pattern, value) ?? return none
+	}
+	mutable result = statementsOf(checker, body, statements, wants) ?? return none
+	if wants is Wants.Item
+		and result.effects.completes
+		and not listItems.givesItem(checker, statements, span) {
+		return none
+	}
+	let given = checker.state.code.block(result.block).result
+	if given is not none {
+		fresh.keepFresh(checker, body, given)
+	}
+	if declaration is not none {
+		prependAll(checker.state.code, result.block, declaration.statements)
+		result.effects = declaration.effects.followedBy(result.effects)
+	}
+	result
+}
+
+function prependAll = (code: Code, block: BlockId, first: Array<Statement>) mutates code => {
+	if first.length == 0 {
+		return
+	}
+	mutable statements = copy first
+	append(statements, code.block(block).statements)
+	use written = code.block(block)
+	written.statements = statements
+}
+
+-- The work of each statement is in its own function, so that the frame of the block, on the
+-- stack once per level of nesting, stays small.
+function checkStatement = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	result: BlockValue
+	progress: Progress
+) mutates checker.state, body, result, progress => {
+	if paths.isAlias(checker, node) or syntax.blockDeclaration(checker.tree, node) is not none {
+		compileTime.staticReached(checker, body, node)
+		return
+	}
+	warnNeverRuns(checker, node, result, progress)
+	let completed = result.effects.completes
+	let isValid = if body.isTopLevel() {
+		startup.moduleStatement(
+			checker
+			body
+			node
+			(checker, body) => run(checker, body, node, result)
+		)
+	} else {
+		run(checker, body, node, result)
+	}
+	if not isValid {
+		progress.isValid = false
+	}
+	-- The code after an `@if` or an `@for` can run for another constant.
+	if completed
+		and not result.effects.completes
+		and syntax.view(checker.tree, node) is View.StaticIf | View.StaticFor {
+		progress.isWarned = true
+	}
+}
+
+function warnNeverRuns = (
+	checker: Checker
+	node: NodeId
+	block: BlockValue
+	progress: Progress
+) mutates checker.state, progress => {
+	if not block.effects.completes and not progress.isWarned {
+		progress.isWarned = true
+		checker.warning(
+			codes.neverRuns
+			"This code never runs: the statement before it never completes"
+			checker.span(node)
+		)
+	}
+}
+
+function runStatement = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	block: BlockValue
+): Boolean mutates checker.state, body, block => {
+	let view = syntax.view(checker.tree, node)
+	if view is View.Destructuring {
+		let { trySpan, kind, pattern, value } = view
+		let bindings = destructuring.destructuring(checker, body, kind, pattern, value, trySpan)
+			?? return false
+		append(checker.state.code.block(block.block).statements, bindings.statements)
+		block.effects = block.effects.followedBy(bindings.effects)
+		return true
+	}
+	if body.lasts() and view is View.StaticFor {
+		-- The file keeps what each turn declares.
+		let whole = turns.staticBlock(checker, body, node, Wants.Discard) ?? return false
+		let statements = copy checker.state.code.block(whole.block).statements
+		append(checker.state.code.block(block.block).statements, statements)
+		block.effects = block.effects.followedBy(whole.effects)
+		return true
+	}
+	let { statement, effects } = statement(checker, body, node) ?? return false
+	checker.state.code.block(block.block).statements.push(copy statement)
+	block.effects = block.effects.followedBy(effects)
+	true
+}
+
+-- Checks the last expression of the block, which gives its value.
+function endWith = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	wants: Wants
+	block: BlockValue
+): Boolean mutates checker.state, body, block => {
+	if not block.effects.completes {
+		-- Nothing needs its type, but an item can be a spread or a loop.
+		let deadWants = if wants is Wants.Item { Wants.Item } else { Wants.Any }
+		return deadCode(
+			checker
+			body
+			(checker, body) => expressions.tail(checker, body, node, deadWants)
+		)
+	}
+	let value = expressions.tail(checker, body, node, wants) ?? return false
+	let ending = value.intoBlock(checker.state.code)
+	let { statements, result } = copy checker.state.code.block(ending.block)
+	use written = checker.state.code.block(block.block)
+	append(written.statements, statements)
+	written.result = result
+	block.valueType = ending.valueType
+	block.interval = ending.interval
+	block.effects = block.effects.followedBy(ending.effects)
+	true
+}
+
+function statement = (
+	checker: Checker
+	body: Body
+	node: NodeId
+): Checked? mutates checker.state, body => {
+	let span = checker.span(node)
+	when syntax.view(checker.tree, node) is {
+		View.Destructuring as { trySpan, kind, pattern, value } => {
+			let bindings = destructuring.destructuring(checker, body, kind, pattern, value, trySpan)
+				?? return none
+			let statement = statementBlock(checker.state.code, bindings.statements, span)
+			Checked { statement, effects = bindings.effects }
+		}
+		View.Declaration as { kind, name, typeExpression, value } =>
+			if kind is LocalKind.Derived {
+				derivedValues.derivedStatement(checker, body, node, name)
+			} else {
+				declaration(checker, body, kind, name, typeExpression, value)
+			}
+		View.Use as { name, typeExpression, source, isMutable } =>
+			references.referenceDeclaration(checker, body, name, typeExpression, source, isMutable)
+		View.Reuse as { name, source } => references.moveReference(checker, body, name, source)
+		View.Provide as { typeExpression, value } =>
+			requirements.declareProvider(checker, body, typeExpression, value)
+		View.Assignment as { target, operator, value } => {
+			let given = Given.Code { node = value }
+			assignment(checker, body, node, target, operator, given, none)
+		}
+		View.For as source => forStatement(checker, body, source, Wants.Discard)
+		View.StaticIf | View.StaticFor => turns.staticStatement(checker, body, node)
+		View.While as { binding, condition, body as loopBody } =>
+			whileStatement(checker, body, binding, condition, loopBody)
+		-- It nests like a `while`, one level for its block.
+		View.Loop as { operand } =>
+			loopExpression(checker, body, operand, span, Wants.Discard)?.intoStatement()
+		View.Break as { value } => breakStatement(checker, body, span, value)
+		View.Continue => continueStatement(checker, body, span)
+		View.Return as { value } => returnStatement(checker, body, span, value)
+		View.Assert as { operand } => assertion(checker, body, span, operand)
+		View.Try as { operand } => tryStatement(checker, body, node, operand, span)
+		View.Function as { name, isPredicate } => if isPredicate {
+			expressionStatement(checker, body, node)
+		} else {
+			lambdas.localFunction(checker, body, node, name)
+		}
+		View.Watch => observers.watchStatement(checker, body, node, span)
+		else => expressionStatement(checker, body, node)
+	}
+}
+
+-- A `try` before a statement: only a store can fail there.
+function tryStatement = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	covered: NodeId
+	span: SourceSpan
+): Checked? mutates checker.state, body => {
+	let view = syntax.view(checker.tree, covered)
+	if view is View.Declaration {
+		destructuring.misplacedDeclarationTry(checker, span)
+		let _declared = checker.declare(body, view.name, view.kind, none)
+		return none
+	}
+	if view is View.Assignment {
+		let { target, operator } = view
+		let given = Given.Code { node = view.value }
+		return errors.propagating(
+			checker
+			body
+			span
+			(checker, body) => assignment(checker, body, covered, target, operator, given, span)
+		)
+	}
+	expressionStatement(checker, body, node)
+}
+
+function expressionStatement = (
+	checker: Checker
+	body: Body
+	node: NodeId
+): Checked? mutates checker.state, body => {
+	let value = expressions.value(checker, body, node, Wants.Discard) ?? return none
+	if not events.taskEnds(checker, body, value.valueType(), value.span()) {
+		return none
+	}
+	if not value.effects.hasEffect {
+		checker.warning(
+			codes.droppedValue
+			"This value is computed, then dropped: use it, or remove it"
+			value.span()
+		)
+	}
+	value.intoStatement()
+}
+
+function statementBlock = (
+	code: Code
+	statements: Array<Statement>
+	span: SourceSpan
+): Statement mutates code => {
+	let block = code.addBlock({ statements = copy statements, result = none })
+	let kind = ExpressionKind.Sequence { block }
+	Statement.Expression { value = code.add(kind, ValueType.Void, span) }
+}
+
+type Repetition = Union {
+	Forever = { breakValue: BreakValue }
+	While = { binding: Name?, condition: NodeId }
+	-- A `for` of a list literal wants the items of each round.
+	For = { count: Count, wants: Wants }
+
+	function breakValue = (self): BreakValue => when self is {
+		Self.Forever as { breakValue } => breakValue
+		Self.For as { count, wants } => if wants is Wants.Item {
+			BreakValue.Unavailable
+		} else if count.isParallel {
+			BreakValue.Parallel
+		} else {
+			BreakValue.Refused
+		}
+		Self.While => BreakValue.Refused
+	}
+
+	function roundWants = (self): Wants => if self is Self.For { self.wants } else { Wants.Discard }
+}
+
+type LoopTest = { value: Value, binding: LocalId? }
+
+-- The condition of a loop, if any, its body, and the join of the values of its `break`s.
+type Pass = { test: LoopTest?, block: BlockValue, value: Way? }
+
+-- The facts when the loop ends after its condition, if any. The body has those of the round.
+type Entrance = { test: LoopTest?, exit: Facts }
+
+function whileStatement = (
+	checker: Checker
+	body: Body
+	binding: Name?
+	condition: NodeId
+	loopBody: NodeId
+): Checked? mutates checker.state, body => {
+	body.openScope()
+	let repetition = Repetition.While { binding, condition }
+	let pass = repeated(checker, body, repetition, loopBody)
+	body.closeScope()
+	let test = pass?.test ?? return none
+	let block = pass?.block.block ?? return none
+	mutable value = copy test.value
+	if not value.effects.completes {
+		return value.intoStatement()
+	}
+	if waits.givesTurns(checker, body) {
+		let span = value.span()
+		mutable waiting = value.intoBlock(checker.state.code)
+		branches.prepend(checker, waiting, waits.turn(checker, span), Effects.nothing())
+		value = branches.intoValue(checker, waiting, span)
+	}
+	Checked {
+		statement = Statement.While {
+			binding = test.binding
+			condition = value.expression
+			body = block
+		}
+		effects = value.effects.followedBy(Effects.effect(false, true))
+	}
+}
+
+function forStatement = (
+	checker: Checker
+	body: Body
+	source: syntax.For
+	wants: Wants
+): Checked? mutates checker.state, body => {
+	mutable threads: rounds.Threads? = none
+	if source.parallelArguments is not none {
+		let span = checker.span(source.iterable)
+		let asked = rounds.threads(checker, body, source.parallelArguments, span) ?? return none
+		let number = asked.number
+		if number is not none and not number.effects.completes {
+			return number.intoStatement()
+		}
+		threads = copy asked
+	}
+	body.openScope()
+	let result = countedStatement(checker, body, source, threads, wants)
+	body.closeScope()
+	result
+}
+
+function countedStatement = (
+	checker: Checker
+	body: Body
+	source: syntax.For
+	threads: rounds.Threads?
+	wants: Wants
+): Checked? mutates checker.state, body => {
+	let iterable = iteration.count(checker, body, source) ?? return none
+	if iterable is Source.Leaves {
+		return iterable.value.intoStatement()
+	}
+	mutable count = copy iterable.count
+	if threads is not none {
+		if not rounds.shareRounds(checker, body, count, threads) {
+			return none
+		}
+	}
+	if wants is Wants.Item {
+		listItems.countRounds(checker, body, count)
+	}
+	let depth = body.iterations.length
+	if count.iteration is not none {
+		body.iterations.push(copy count.iteration)
+		count.iteration = none
+	}
+	let { inRounds, isAsync } = body
+	if threads is not none {
+		body.inRounds = true
+		body.isAsync = false
+	}
+	let pass = repeated(checker, body, Repetition.For { count = copy count, wants }, source.body)
+	body.inRounds = inRounds
+	body.isAsync = isAsync
+	let givesTurns = threads is none and waits.givesTurns(checker, body)
+	while body.iterations.length > depth {
+		body.iterations.pop()
+	}
+	let block = pass?.block ?? return none
+	if givesTurns {
+		let turn = waits.turn(checker, rangeSpan(checker.state.code, count.counter.range))
+		checker.state.code.block(block.block).statements.insert(0, turn)
+	}
+	finishCount(checker.state.code, count, block)
+}
+
+function rangeSpan = (code: Code, range: IntegerRange): SourceSpan => when range is {
+	IntegerRange.Direct as { span } => span
+	IntegerRange.Stored as { value } => code.expression(value).span
+}
+
+function finishCount = (code: Code, count: Count, block: BlockValue): Checked mutates code => {
+	let counter = count.counter
+	prependAll(code, block.block, count.bindings)
+	-- Like a `loop`, a range without an end completes only through a `break`.
+	let isEndless = counter.range is IntegerRange.Direct and counter.range.end is none
+	let span = rangeSpan(code, counter.range)
+	let statement = Statement.For {
+		local = counter.local
+		codePoint = counter.codePoint
+		range = counter.range
+		body = block.block
+		bodyCompletes = block.effects.completes
+		isParallel = count.isParallel
+		threads = count.threads
+	}
+	let completes = not isEndless or block.effects.breaks
+	let effects = counter.effects.followedBy(Effects.effect(false, completes))
+	if count.prefix.length == 0 {
+		return Checked { statement, effects }
+	}
+	mutable statements = copy count.prefix
+	statements.push(statement)
+	Checked { statement = statementBlock(code, statements, span), effects }
+}
+
+-- Rehearse the outermost loop until its facts stabilize. Only the loop decisions
+-- survive a rehearsal. Inner loops take part in the same pass, even in a condition.
+function repeated = (
+	checker: Checker
+	body: Body
+	repetition: Repetition
+	loopBody: NodeId
+): Pass? mutates checker.state, body => {
+	let isOutermost = not checker.state.loops.isWalking()
+	if isOutermost {
+		rehearse(checker, body, repetition, loopBody)
+	}
+	let result = loopPass(checker, body, repetition, loopBody)
+	if isOutermost {
+		-- the last walk of a loop reads what its last rehearsal read
+		assert not checker.state.loops.changed
+		checker.state.loops.found.clear()
+		checker.state.loops.results.clear()
+		checker.state.loops.watched.clear()
+	}
+	result
+}
+
+function rehearse = (
+	checker: Checker
+	body: Body
+	repetition: Repetition
+	loopBody: NodeId
+) mutates checker.state => {
+	let previous = checker.state.loops.rehearsing
+	checker.state.loops.rehearsing = Rehearsal.repetition
+	loop {
+		checker.state.loops.changed = false
+		mutable rehearsed = copy body
+		loopPass(checker, rehearsed, repetition, loopBody)
+		if not checker.state.loops.changed {
+			break
+		}
+	}
+	checker.state.loops.rehearsing = previous
+}
+
+-- Enter the body and save the other outcome for the exit. Only a written condition warns.
+function enterRound = (
+	checker: Checker
+	body: Body
+	repetition: Repetition
+): Entrance? mutates checker.state, body => {
+	if repetition is Repetition.While {
+		let name = repetition.binding
+		if name is not none {
+			return enterBinding(checker, body, name, repetition.condition)
+		}
+		let tested = logic.condition(checker, body, repetition.condition, ConditionOf.whileLoop)
+		body.facts = copy tested.whenTrue
+		let condition = tested.condition
+		return Entrance {
+			test = if condition is none { none } else {
+				LoopTest { value = copy condition, binding = none }
+			}
+			exit = copy tested.whenFalse
+		}
+	}
+	mutable exit = copy body.facts
+	if repetition is Repetition.For {
+		let { local, range, end } = repetition.count.counter
+		if range is IntegerRange.Stored {
+			return Entrance { test = none, exit }
+		}
+		if end is not none {
+			let maximum: BigInt = if range.inclusive_() { 0 } else { -1 }
+			let test = Condition.atMost(body.facts.read(local) ?? return none, end, maximum)
+			let { whenTrue, whenFalse } = body.facts.outcomes(test)
+			body.facts = whenTrue
+			return Entrance { test = none, exit = whenFalse }
+		}
+	}
+	exit.neverReached()
+	Entrance { test = none, exit }
+}
+
+-- `while let name = condition`: the name has the value of each round.
+function enterBinding = (
+	checker: Checker
+	body: Body
+	name: Name
+	condition: NodeId
+): Entrance? mutates checker.state, body => {
+	let value = expressions.value(checker, body, condition, Wants.Value) ?? return none
+	if not value.effects.completes {
+		let test = LoopTest { value, binding = none }
+		return Entrance { test, exit = copy body.facts }
+	}
+	let isOptional = logic.optionalOperand(
+		checker
+		value
+		codes.whileNotOptional
+		"is never `none`: `while let` needs an optional value"
+		"is always `none`, so this loop never runs"
+	)
+	let union = value.valueType()
+	if not isOptional or union is not ValueType.Union {
+		return none
+	}
+	mutable { whenTrue, whenFalse } = body.facts.outcomes(
+		value.holds(checker, union, ValueType.None)
+	)
+	let inner = checker.withoutNone(value.valueType()) ?? return none
+	let local = checker.declare(body, name, LocalKind.Let, inner) ?? return none
+	let range = Interval.ofType(inner)
+	if range is not none {
+		whenFalse.declare(local, range, Side.within(range), inner is ValueType.Union)
+	}
+	body.facts = whenFalse
+	Entrance { test = LoopTest { value, binding = local }, exit = whenTrue }
+}
+
+-- The last included value leaves the loop. Overflow stops the program, so it
+-- contributes neither to the exit nor to the next round.
+function advance = (
+	checker: Checker
+	body: Body
+	repetition: Repetition
+	exit: Facts
+): Boolean mutates body.facts, exit => {
+	if repetition is not Repetition.For {
+		return true
+	}
+	let { local, codePoint, range, end } = repetition.count.counter
+	if range is IntegerRange.Stored {
+		-- A stored range may finish after any round, including the first.
+		exit.join(body.facts)
+	}
+	if range.inclusive_() or end is none {
+		let last = checker.target.integerBounds().maximum
+		let limit = end ?? Side.within(Interval.exact(last))
+		let more = Condition.atMost(body.facts.read(local) ?? return false, limit, -1)
+		let { whenTrue, whenFalse } = body.facts.outcomes(more)
+		body.facts = whenTrue
+		if range.inclusive_() {
+			exit.join(whenFalse)
+		}
+	}
+	let current = body.facts.read(local) ?? return false
+	if codePoint is none {
+		body.facts.assign(local, current.plus(1))
+		return true
+	}
+	-- A code point consumes one or two units but never crosses the end.
+	let width = body.facts.read(codePoint)?.interval ?? return false
+	let next = Interval {
+		minimum = current.interval.minimum + width.minimum
+		maximum = current.interval.maximum + width.maximum
+	}
+	body.facts.assign(local, Side.within(next))
+	let left = body.facts.read(local) ?? return false
+	body.facts.learn(Bound { left, right = end ?? return false, maximum = 0 })
+	true
+}
+
+function loopPass = (
+	checker: Checker
+	body: Body
+	repetition: Repetition
+	loopBody: NodeId
+): Pass? mutates checker.state, body => {
+	let site = Site { turns = checker.state.modules.turn(), position = loopBody }
+	let span = checker.span(loopBody)
+	let first = body.locals.length
+	if not startRound(checker, body, site, span) {
+		return none
+	}
+	let start = copy body.facts
+	let entrance = enterRound(checker, body, repetition) ?? return none
+	let test = copy entrance.test
+	if test is not none and not test.value.effects.completes {
+		return Pass { test, block = branches.empty(checker), value = none }
+	}
+	let skipped = runSteps(checker, body, repetition) ?? return none
+	-- A jump in the condition belongs to the enclosing loop.
+	let known = checker.state.loops.results.take(site)
+	body.jumps.push(Jumps {
+		breakValue = repetition.breakValue()
+		destination = if checker.state.loops.isRehearsal() { none } else { known }
+	})
+	let checkedBlock = block(checker, body, loopBody, repetition.roundWants())
+	let jumps = body.jumps.pop() ?? return none
+	body.rejoin(jumps.continues)
+	body.rejoin(skipped)
+	if not events.localsEnd(checker, body, first, span) {
+		return none
+	}
+	mutable exit = copy entrance.exit
+	if not advance(checker, body, repetition, exit) {
+		return none
+	}
+	let back = copy body.facts
+	body.facts = exit
+	body.rejoin(jumps.breaks)
+	body.rejoin(skipped)
+	if not events.localsEnd(checker, body, first, span) {
+		return none
+	}
+	use found = checker.state.loops.found.getOrInsert(site, LoopFacts {})
+	let isChanged = found.update(start, back)
+	if isChanged {
+		checker.state.loops.changed = true
+	}
+	let value = jumps.value
+	if checker.state.loops.isRehearsal()
+		and value is not none
+		and objectUnions.hasObjectChoice(checker.state.types, value.valueType()) {
+		checker.state.loops.results[site] = value.valueType()
+	}
+	Pass { test, block = checkedBlock ?? return none, value }
+}
+
+-- Gives the round the facts of its start: those that no way back changes.
+function startRound = (
+	checker: Checker
+	body: Body
+	site: Site
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	use found = checker.state.loops.found.getOrInsert(site, LoopFacts {})
+	found.apply(body.facts)
+	-- The places that the loop declares are new ones at each round.
+	let count = body.locals.length
+	let watched = checker.state.loops.watched.filter((write) => Integer(write.source) < count)
+	body.watchWrites(watched, true)
+	-- Nothing written there changes anything, so the messages find an empty text.
+	let round = SourceSpan { start = span.start, end = span.start }
+	not waits.givesTurns(checker, body) or waits.waited(checker, body, round)
+}
+
+-- The functions of an iterator run at each round, before the body. Returns what is known when one
+-- of its steps keeps the item from the body, or ends the loop.
+function runSteps = (
+	checker: Checker
+	body: Body
+	repetition: Repetition
+): Ways? mutates checker.state, body => {
+	mutable skipped = Ways {}
+	if repetition is not Repetition.For or repetition.count.stages is none {
+		return skipped
+	}
+	let { collection, stages } = repetition.count.stages
+	if stages.skips() {
+		skipped.add(body.facts)
+	}
+	let span = rangeSpan(checker.state.code, repetition.count.counter.range)
+	if not iterators.runStages(checker, body, collection, stages, span) {
+		return none
+	}
+	if stages.skips() {
+		skipped.add(body.facts)
+	}
+	skipped
+}
+
+function declaration = (
+	checker: Checker
+	body: Body
+	kind: LocalKind
+	name: Name
+	typeExpression: NodeId?
+	value: NodeId?
+): Checked? mutates checker.state, body => {
+	let text = checker.text(name)
+	let keyword = when kind is {
+		LocalKind.Let => "let"
+		LocalKind.State => "state"
+		else => "mutable"
+	}
+	let written = writtenType(checker, body, typeExpression)
+	let annotation = if written is Attempt.Found { written.value } else { none }
+	let isGenericFunction = written is Attempt.Refused
+		and typeExpression is not none
+		and syntax.functionGenerics(checker.tree, typeExpression).length > 0
+	mutable given: Value? = none
+	if isGenericFunction {
+		-- its type has already an error
+	} else if value is none {
+		checker.error(
+			codes.noInitializer
+			"`{keyword} {text}` needs a value: write `{keyword} {text} = …`"
+			name.span()
+		)
+	} else if not declaresLambda(checker, name, value) {
+		let wants = if annotation is none { Wants.Value } else {
+			Wants.Type { valueType = annotation }
+		}
+		given = expressions.tail(checker, body, value, wants)
+	}
+	if given is not none and not given.effects.completes {
+		let local = checker.declare(body, name, kind, annotation ?? ValueType.Never) ?? return none
+		body.markRead(local)
+		return given.intoStatement()
+	}
+	mutable valueType: ValueType? = none
+	if given is not none {
+		if value is not none {
+			objects.writtenTwice(checker, written, value, given)
+		}
+		let example = "{keyword} {text}: Integer? = none"
+		valueType = named(checker, given, written, "`{text}`", example)
+	}
+	let local = checker.declare(body, name, kind, valueType) ?? return none
+	if given is none or valueType is none {
+		return none
+	}
+	initialize(checker, body, local, given, annotation)
+}
+
+function writtenType = (
+	checker: Checker
+	body: Body
+	typeExpression: NodeId?
+): Attempt<ValueType> mutates checker.state, body => {
+	if typeExpression is none {
+		return Attempt.Absent
+	}
+	let value = signatures.writtenIn(checker, body, typeExpression, false)
+	if value is none { Attempt.Refused } else { Attempt.Found { value } }
+}
+
+-- What an immutable local keeps of its value: its literal, and the field that gave it.
+function rememberValue = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	value: Value
+) mutates body => {
+	if body.local(local).valueType == value.valueType() {
+		body.literalParts.remember(checker.state.code, local, value.expression)
+	}
+	let kind = value.kind(checker.state.code)
+	let text = when kind is {
+		ExpressionKind.String as { value } => value
+		ExpressionKind.Local as { local } => body.local(local).literalString
+		else => none
+	}
+	let float = value.knownFloat(checker.state.code, body)
+	let field = actions.workerField(checker, body, value.expression)
+	use state = body.local(local)
+	state.literalString = text
+	state.literalFloat = float
+	state.fromField = field
+	state.discriminant = copy value.discriminant
+}
+
+-- What an assignment stores.
+type Given = Union {
+	Code = { node: NodeId }
+	Value = { value: Value }
+}
+
+-- A change of a mutable property goes to the place that it stands for.
+function assignment = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	target: NodeId
+	operator: CompoundOperator?
+	given: Given
+	prefix: SourceSpan?
+): Checked? mutates checker.state, body => {
+	let known = body.changedProperties.length
+	let assigned = iteration.selecting(
+		body
+		(body, _mark): Checked? => storedPlace(checker, body, node, target, operator, given, prefix)
+	)
+		?? return none
+	if body.changedProperties.length == known {
+		return assigned
+	}
+	withPlacesSet(checker, body, assigned, known, checker.span(node))
+}
+
+-- An assignment, then the new values of the properties that it changed.
+function withPlacesSet = (
+	checker: Checker
+	body: Body
+	assigned: Checked
+	known: Integer
+	span: SourceSpan
+): Checked? mutates checker.state, body => {
+	let { statement, effects } = assigned
+	if statement is Statement.Assign
+		and statement.path.length == 0
+		and body.changedProperties.length == known + 1
+		and body.changedProperties.get(-1) == statement.local {
+		body.changedProperties.pop()
+		let { valueType, span as written } = checker.state.code.expression(statement.value)
+		let value = Value { expression = statement.value, type = valueType, written }
+		let set = mutableProperties.setProperty(checker, body, statement.local, value, span)
+			?? return none
+		return Checked { statement = Statement.Expression { value = set.expression }, effects }
+	}
+	mutable statements = [copy statement]
+	append(statements, mutableProperties.setChanged(checker, body, known, span) ?? return none)
+	Checked { statement = statementBlock(checker.state.code, statements, span), effects }
+}
+
+function storedPlace = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	target: NodeId
+	operator: CompoundOperator?
+	given: Given
+	prefix: SourceSpan?
+): Checked? mutates checker.state, body => {
+	let isUpdate = operator == CompoundOperator.update
+	mutable declarations: Array<Statement> = []
+	let place = assignedPlace(checker, body, target, operator, declarations)
+	let side = copy checker.state.relations.assigned
+	if side is not none {
+		checker.state.relations.assigned = none
+		let value = if given is Given.Code and operator is none { given.node } else { none }
+		return links.assignSide(checker, body, side, value, checker.span(target))
+	}
+	refuseVariadicWrite(checker, body, target, place)
+	-- Each index has already checked the place that it selects from.
+	let mark = iteration.written(body)
+	let read = if place is none { none } else { copy place.read }
+	if read is not none and not read.effects.completes {
+		return read.intoStatement()
+	}
+	let span = checker.span(node)
+	let cover = body.cover
+	let failure = if cover is Cover.Try and cover.errors is ValueType.Never { prefix } else { none }
+	if failure is not none and place is not none and (operator is none or isUpdate) {
+		errors.misplacedStoreTry(checker, failure)
+		return none
+	}
+	let { statement, effects as assigned } = if isUpdate and given is Given.Code {
+		update(checker, body, place ?? return none, given.node, mark, span) ?? return none
+	} else {
+		assignValue(checker, body, place, target, mark, operator, given, failure) ?? return none
+	}
+	let effects = (read?.effects ?? Effects.nothing()).followedBy(assigned)
+	if declarations.length == 0 {
+		return Checked { statement = copy statement, effects }
+	}
+	declarations.push(copy statement)
+	Checked { statement = statementBlock(checker.state.code, declarations, span), effects }
+}
+
+-- The items of a variadic parameter belong to the caller.
+function refuseVariadicWrite = (
+	checker: Checker
+	body: Body
+	target: NodeId
+	place: AssignedPlace?
+) mutates checker.state => {
+	let parameter = body.access.variadic
+	if place is none or parameter is none {
+		return
+	}
+	let { root as owner, paths } = iteration.expandPaths(
+		body
+		checker.state.types
+		place.local
+		place.path
+	)
+	if owner == parameter
+		and paths.some((path) => path.length == 1 and path.get(0) is PathStep.Index) {
+		variadic.variadicWrite(checker, checker.span(target))
+	}
+}
+
+-- A proof belongs to the place read before the rest of the assignment.
+function checkTarget = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	path: Array<PathStep>
+	mark: Integer
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	if not iteration.invalidated(body, checker.state.types, mark, local, path, false) {
+		return true
+	}
+	checker.error(
+		codes.conflictingChange
+		"The assigned value changes the target before the store, or waits while other tasks can change it. Put this value in a `let` first"
+		span
+	)
+	false
+}
+
+function assignValue = (
+	checker: Checker
+	body: Body
+	place: AssignedPlace?
+	target: NodeId
+	mark: Integer
+	operator: CompoundOperator?
+	given: Given
+	failure: SourceSpan?
+): Checked? mutates checker.state, body => {
+	let span = checker.span(target)
+	let stored = storedValue(checker, body, place, target, operator, given, failure)
+	if stored is Attempt.Absent or place is none {
+		return none
+	}
+	let value = if stored is Attempt.Found { copy stored.value } else { none }
+	let { local, path } = place
+	let isLoaded = references.isLoaded(checker, body.local(local).valueType ?? return none)
+	if place.mapKey is not none
+		or path.length > 0
+		or body.facts.references.contains(local) -- `text += value` holds the text, but a number is already loaded.
+		or operator is not none and not isLoaded {
+		if not checkTarget(checker, body, local, path, mark, span) {
+			return none
+		}
+	}
+	if place.mapKey is not none {
+		return putEntry(checker, body, place, place.mapKey, value, span)
+	}
+	if value is not none and not value.effects.completes {
+		return value.intoStatement()
+	}
+	if not iteration.checkWrite(checker, body, local, path, span) {
+		return none
+	}
+	-- A root assignment updates the local itself. Below it, update only the affected fields.
+	if path.length == 0 and not assignRoot(checker, body, local, value) {
+		return none
+	}
+	let change = FieldChange.Store { value = copy value }
+	fieldFacts.changeFields(checker, body, local, path, change, span)
+	if value is none {
+		return none
+	}
+	let valueType = value.valueType()
+	ranges.writeStart(checker, body, local, path, valueType)
+	mutable statements = [
+		Statement.Assign { local, path = copy path, value = value.expression }
+	]
+	-- The elements of a collection that an assignment replaces keep no link.
+	if not relationChanges.endAllLinks(checker, body, local, path, valueType, span, statements) {
+		return none
+	}
+	let statement = if statements.length == 1 {
+		copy at(statements, 0)
+	} else {
+		statementBlock(checker.state.code, statements, span)
+	}
+	Checked { statement, effects = value.effects.followedBy(Effects.effect(false, true)) }
+}
+
+-- The value that an assignment stores. `Refused` when its code has an error: the place changes
+-- all the same. `Absent` when nothing more can be checked.
+function storedValue = (
+	checker: Checker
+	body: Body
+	place: AssignedPlace?
+	target: NodeId
+	operator: CompoundOperator?
+	given: Given
+	failure: SourceSpan?
+): Attempt<Value> mutates checker.state, body => {
+	let wants = if place is none { Wants.Value } else { Wants.Type { valueType = place.valueType } }
+	if given is Given.Value {
+		mutable value = copy given.value
+		return if expressions.typed(checker, body, value, wants, false) {
+			Attempt.Found { value }
+		} else {
+			Attempt.Refused
+		}
+	}
+	if operator is none {
+		let value = expressions.value(checker, body, given.node, wants)
+		return if value is none { Attempt.Refused } else { Attempt.Found { value } }
+	}
+	-- `a += b` reads `a` before `b`.
+	let current = if place is none { none } else {
+		copy place.read ?? expressions.localValue(checker, body, place.local, checker.span(target))
+	}
+	let numeric = arithmetic.numericOperand(checker, wants)
+	let operandWants = fields.keySetWants(checker, given.node, wants, numeric)
+	let right = expressions.value(checker, body, given.node, operandWants) ?? return Attempt.Absent
+	let left = current ?? return Attempt.Absent
+	let operation = arithmeticOperator(operator)
+	mutable result = if failure is none {
+		arithmetic.binary(checker, body, operation, left, right, wants)
+	} else {
+		errors.tryOperator(
+			checker
+			body
+			failure
+			(checker, body): Value? =>
+				arithmetic.binary(checker, body, operation, left, right, wants)
+		)
+	}
+		?? return Attempt.Absent
+	if expressions.typed(checker, body, result, wants, false) {
+		Attempt.Found { value = result }
+	} else {
+		Attempt.Refused
+	}
+}
+
+-- A plain store through the last index of a map.
+function putEntry = (
+	checker: Checker
+	body: Body
+	place: AssignedPlace
+	key: Value
+	value: Value?
+	span: SourceSpan
+): Checked? mutates checker.state, body => {
+	let { local, path } = place
+	let map = copy place.read ?? return none
+	if not views.checkViewWrite(checker, body, local, path, span) {
+		return none
+	}
+	let change = Change.Table {
+		key = root.access.indices.keyed(checker.state.code, key)
+		removed = false
+	}
+	let valueType = map.valueType()
+	if not tableMethods.tableWrite(checker, body, local, path, valueType, span, change) {
+		return none
+	}
+	tableMethods.mapPut(checker, map, key, value ?? return none, span).intoStatement()
+}
+
+-- Gives a local the facts of its new value.
+function assignRoot = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	value: Value?
+): Boolean mutates checker.state, body => {
+	-- A union position determines which patterns are possible. A failed store
+	-- must leave every position possible on the next round of a loop.
+	let valueType = body.local(local).valueType ?? return false
+	let side = if value is not none {
+		value.saved(checker, body.facts, valueType)
+	} else if valueType is ValueType.Union {
+		Side.within(Interval.ofType(valueType) ?? return false)
+	} else {
+		return false
+	}
+	body.facts.assign(local, side)
+	references.syncAliases(checker, body, local, value)
+	if value is not none {
+		fresh.holdTask(checker, body, local, value.expression)
+	}
+	true
+}
+
+-- `target .= { field = value, … }`: each value checked as in a literal of the type of the
+-- target and held in an unnamed local, then each field assigned in the written order, as
+-- `target.field = value` assigns it.
+function update = (
+	checker: Checker
+	body: Body
+	place: AssignedPlace
+	value: NodeId
+	mark: Integer
+	span: SourceSpan
+): Checked? mutates checker.state, body => {
+	-- the parser refuses any other right side
+	let members = syntax.view(checker.tree, value)
+	let object = place.valueType
+	if members is not View.Object or object is not ValueType.Object {
+		return none
+	}
+	checker.nested(span, 1, (checker): Checked? => {
+		let given = objects.updatedFields(checker, body, object.id, members.items) ?? return none
+		if place.path.length > 0 or body.facts.references.contains(place.local) {
+			if not checkTarget(checker, body, place.local, place.path, mark, span) {
+				return none
+			}
+		}
+		let last = given.get(-1)
+		if last is not none and not last.value.effects.completes {
+			mutable effects = Effects.nothing()
+			for item in given {
+				effects = effects.followedBy(item.value.effects)
+			}
+			let operands = given.map((item) => item.value.expression)
+			return Value
+				.stoppedOperands(checker.state.code, operands, effects, span)
+				.intoStatement()
+		}
+		storedFields(checker, body, place, object.id, given, span)
+	})
+}
+
+function storedFields = (
+	checker: Checker
+	body: Body
+	place: AssignedPlace
+	object: ObjectId
+	given: Array<objects.GivenField>
+	span: SourceSpan
+): Checked? mutates checker.state, body => {
+	mutable paths: Array<FieldPath> = []
+	for item in given {
+		let path = updatedPath(checker, body, place, ValueType.Object { id = object }, item)
+		if path is not none {
+			paths.push(copy path)
+		}
+	}
+	if paths.length != given.length {
+		return none
+	}
+	mutable statements: Array<Statement> = []
+	mutable assignments: Array<Statement> = []
+	mutable effects = Effects.nothing()
+	for item, position in given {
+		let path = at(paths, position)
+		let valueType = at(checker.state.types.fields(object), item.field).valueType
+		let written = item.value.span()
+		let held = body.temporary(written, valueType)
+		let declared = initialize(checker, body, held, item.value, none)
+		statements.push(copy declared.statement)
+		effects = effects.followedBy(declared.effects)
+		if not relationChanges.endAllLinks(
+			checker
+			body
+			place.local
+			path
+			valueType
+			written
+			assignments
+		) {
+			return none
+		}
+		assignments.push(Statement.Assign {
+			local = place.local
+			path = copy path
+			value = checker.state.code.local(held, valueType, written)
+		})
+	}
+	append(statements, assignments)
+	Checked { statement = statementBlock(checker.state.code, statements, span), effects }
+}
+
+-- Checks the write of one field of an update and gives its path.
+function updatedPath = (
+	checker: Checker
+	body: Body
+	place: AssignedPlace
+	object: ValueType
+	item: objects.GivenField
+): FieldPath? mutates checker.state, body => {
+	let span = item.value.span()
+	let step = objects.writableField(checker, object, item.field, span) ?? return none
+	mutable path = copy place.path
+	path.push(copy step)
+	if not iteration.checkWrite(checker, body, place.local, path, span) {
+		return none
+	}
+	let change = FieldChange.Store { value = copy item.value }
+	fieldFacts.changeFields(checker, body, place.local, path, change, span)
+	ranges.writeStart(checker, body, place.local, path, item.value.valueType())
+	path
+}
+
+-- What an assignment changes: a `mutable` local, or a field or item below one.
+type AssignedPlace = {
+	local: LocalId
+	path: FieldPath = []
+	valueType: ValueType
+	-- A compound assignment reads the place before evaluating its right side.
+	read: Value? = none
+	-- A plain store through the last map index adds or replaces an entry.
+	mapKey: Value? = none
+}
+
+-- The operation of `a op= b`. `.=` is an update, which `storedPlace` checks first.
+function arithmeticOperator = (operator: CompoundOperator): ArithmeticOperator => when operator is {
+	CompoundOperator.add | CompoundOperator.update => ArithmeticOperator.add
+	CompoundOperator.subtract => ArithmeticOperator.subtract
+	CompoundOperator.multiply => ArithmeticOperator.multiply
+	CompoundOperator.integerDivide => ArithmeticOperator.floorDivide
+	CompoundOperator.remainder => ArithmeticOperator.floorRemainder
+	CompoundOperator.power => ArithmeticOperator.power
+	CompoundOperator.divide => ArithmeticOperator.divide
+}
+
+let immutableText = "A string is immutable: assign a new string instead"
+
+type AssignmentRead = { read: Value, mapKey: Value? }
+
+-- A string field or array item can be replaced, but its code units cannot.
+-- Reject the write before checking the bounds of a read that cannot happen.
+function assignmentRead = (
+	checker: Checker
+	body: Body
+	target: NodeId
+	isPlain: Boolean
+): AssignmentRead? mutates checker.state, body => {
+	let view = syntax.view(checker.tree, target)
+	if view is View.Index {
+		return checker.nested(
+			checker.span(target)
+			1
+			(checker): AssignmentRead? =>
+				indexedRead(checker, body, target, view.target, view.index, isPlain)
+		)
+	}
+	let written = syntax.view(checker.tree, syntax.ungrouped(checker.tree, target))
+	let last = if written is View.Access { written.items.get(-1) } else { none }
+	let saved = body.assignedField
+	body.assignedField = if last is none { none } else { checker.span(last) }
+	let value = expressions.value(checker, body, target, Wants.Operand)
+	body.assignedField = saved
+	AssignmentRead { read = value ?? return none, mapKey = none }
+}
+
+function indexedRead = (
+	checker: Checker
+	body: Body
+	target: NodeId
+	sequence: NodeId
+	index: NodeId
+	isPlain: Boolean
+): AssignmentRead? mutates checker.state, body => {
+	let span = checker.span(target)
+	let value = expressions.value(checker, body, sequence, Wants.Operand) ?? return none
+	let valueType = value.valueType()
+	if checker.state.types.accepts(ValueType.String, valueType) {
+		checker.error(codes.notMutable, immutableText, span)
+		return none
+	}
+	let pair = if isPlain and valueType is ValueType.Table {
+		checker.state.types.mapPair(valueType)
+	} else {
+		none
+	}
+	if pair is none {
+		let read = tuples.itemOf(checker, body, value, index, span, true) ?? return none
+		return AssignmentRead { read, mapKey = none }
+	}
+	let mark = iteration.written(body)
+	let key = expressions.value(checker, body, index, Wants.Type { valueType = pair.key })
+		?? return none
+	let place = iteration.optionalPlace(checker.state.code, value.expression)
+	if place is not none
+		and iteration.invalidated(body, checker.state.types, mark, place.root, place.path, false) {
+		tuples.changingIndex(checker, checker.span(index))
+		return none
+	}
+	AssignmentRead { read = value, mapKey = key }
+}
+
+-- The root of an assignment: its local, its name, and whether the target is below it.
+type AssignedRoot = { local: LocalId, name: String, isField: Boolean }
+
+-- The place that an assignment changes: a `mutable` local, or a field or item below one, since
+-- immutability is deep. An update assigns fields of its target. A local without type is
+-- silent.
+function assignedPlace = (
+	checker: Checker
+	body: Body
+	target: NodeId
+	operator: CompoundOperator?
+	declarations: Array<Statement>
+): AssignedPlace? mutates checker.state, body, declarations => {
+	let span = checker.span(target)
+	let isUpdate = operator == CompoundOperator.update
+	let { local, name, isField } = assignedRoot(checker, body, target, isUpdate) ?? return none
+	if body.facts.references.contains(local) {
+		body.markRead(local)
+		if not references.checkReference(checker, body, local, span) {
+			return none
+		}
+	}
+	-- The collection keeps what the code writes in its item.
+	if body.local(local).itemOf is not none {
+		body.markRead(local)
+	}
+	if not isField and body.facts.references.isView(local) {
+		checker.error(
+			codes.viewWrite
+			"A slice cannot be replaced. Write individual items or use `reuse`"
+			span
+		)
+		return none
+	}
+	let valueType = references.referenceDestination(checker, body, local, span) ?? return none
+	if refusesAssignment(checker, body, local, name, isField, valueType, span) {
+		return none
+	}
+	let isIndexed = syntax.view(checker.tree, target) is View.Index
+	if isIndexed and checker.state.types.accepts(ValueType.String, valueType) {
+		checker.error(codes.notMutable, immutableText, span)
+		return none
+	}
+	let kind = body.local(local).kind
+	if not kind.isMutable() {
+		refuseImmutable(checker, kind, name, isField, span)
+		return none
+	}
+	if not isField {
+		return AssignedPlace { local, valueType }
+	}
+	placeBelow(checker, body, local, target, operator, declarations)
+}
+
+-- A field or an item below a mutable local.
+function placeBelow = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	target: NodeId
+	operator: CompoundOperator?
+	declarations: Array<Statement>
+): AssignedPlace? mutates checker.state, body, declarations => {
+	let isUpdate = operator == CompoundOperator.update
+	let given = assignmentRead(checker, body, target, operator is none) ?? return none
+	mutable read = copy given.read
+	mutable path: FieldPath = []
+	if read.effects.completes {
+		if isUpdate and objects.objectOf(checker, read, ".=") is none {
+			return none
+		}
+		path = objects.writablePath(checker, body, read, declarations) ?? return none
+	}
+	let owner = read.valueType()
+	let valueType = if given.mapKey is not none and owner is ValueType.Table {
+		(checker.state.types.mapPair(owner) ?? return none).value
+	} else if isUpdate {
+		owner
+	} else {
+		fieldFacts.fieldType(checker, path) ?? owner
+	}
+	AssignedPlace { local, path, valueType, read, mapKey = copy given.mapKey }
+}
+
+function assignedRoot = (
+	checker: Checker
+	body: Body
+	target: NodeId
+	isUpdate: Boolean
+): AssignedRoot? mutates checker.state, body => {
+	let span = checker.span(target)
+	let owner = syntax.placeRoot(checker.tree, target)
+	mutable isField = isUpdate or owner != syntax.ungrouped(checker.tree, target)
+	let view = syntax.view(checker.tree, owner)
+	if view is View.Invalid {
+		return none
+	}
+	if view is not View.Name {
+		let message = if view is View.SafeAccess {
+			"`?.` gives a value, not a place: test the value with `is not none`, then assign through `.`"
+		} else {
+			"Only a variable, a field or an item can be assigned. Name the place with `use` first"
+		}
+		checker.error(codes.notMutable, message, span)
+		return none
+	}
+	let name = checker.text(view.name)
+	let known = body.lookup(name)
+	if known is not none {
+		return AssignedRoot { local = known, name, isField }
+	}
+	mutable global = startup.globalNamed(checker, body, name)
+	mutable path = target
+	while path != owner {
+		let step = syntax.view(checker.tree, path)
+		if step is View.Index {
+			path = step.target
+			continue
+		}
+		if step is not View.Access {
+			break
+		}
+		let named = paths.qualified(checker, body, step.items)
+		if named is Attempt.Refused {
+			return none
+		}
+		if named is Attempt.Found and named.value.reference is Reference.Value {
+			global = named.value.reference.name
+			isField = isUpdate or path != target or named.value.length < step.items.length
+			break
+		}
+		path = at(step.items, 0)
+	}
+	if global is none {
+		unknownTarget(checker, body, name, span)
+		return none
+	}
+	let local = moduleReferences.modulePlace(checker, body, global, span) ?? return none
+	AssignedRoot { local, name, isField }
+}
+
+function unknownTarget = (
+	checker: Checker
+	body: Body
+	name: String
+	span: SourceSpan
+) mutates checker.state => {
+	if functions.functionNamed(checker, name) is not none {
+		checker.error(codes.notMutable, "`{name}` is a function: it can't be assigned", span)
+	} else if compileTime.constantNamed(checker, name) is not none {
+		checker.error(
+			codes.notMutable
+			"`{name}` is computed while compiling, so it can't change: declare it with `mutable`"
+			span
+		)
+	} else {
+		checker.unknownName(body, name, span)
+	}
+}
+
+-- Whether what a local names forbids the assignment, whatever its kind.
+function refusesAssignment = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	name: String
+	isField: Boolean
+	valueType: ValueType
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	-- An alias of the whole parameter replaces it too.
+	let { root as owner, paths } = iteration.expandPaths(body, checker.state.types, local, [])
+	if not isField
+		and paths.some((path) => path.length == 0)
+		and (body.isParameter(owner) or body.access.requirement(owner) is not none)
+		and body.access.interface.dependent(Integer(owner)) is none {
+		let parameter = body.local(owner).name
+		checker.error(
+			codes.parameterAssignment
+			"`{parameter}` is a parameter. Assign its fields or declare a local mutable value"
+			span
+		)
+		return true
+	}
+	let state = body.local(local)
+	if state.captureFrom is not none and not state.kind.isMutable() {
+		checker.error(codes.captureWrite, "The captured value `{name}` is immutable", span)
+		return true
+	}
+	if isField
+		and valueType is not ValueType.String
+		and body.access.missingMutation(checker.state.types, local) {
+		checker.error(
+			codes.mutationNotDeclared
+			"Declare the write to `{name}` with `mutates`"
+			span
+		)
+		return true
+	}
+	if isField and valueType is ValueType.Cell {
+		checker.error(codes.notMutable, cells.closedContents(checker, valueType), span)
+		return true
+	}
+	false
+}
+
+function refuseImmutable = (
+	checker: Checker
+	kind: LocalKind
+	name: String
+	isField: Boolean
+	span: SourceSpan
+) mutates checker.state => {
+	if kind is LocalKind.ReadOnlyModule {
+		startup.refuseModuleWrite(checker, span)
+		return
+	}
+	if kind is LocalKind.Derived {
+		let message = "`{name}` is computed: change the values that it reads"
+		checker.error(codes.notMutable, message, span)
+		return
+	}
+	let isParameter = kind is LocalKind.Parameter
+	if isField {
+		let message = if isParameter {
+			"`{name}` is a parameter, whose fields can't be assigned: declare a `mutable` copy"
+		} else {
+			"`{name}` is declared with `let`, so its fields can't change either: declare it with `mutable`"
+		}
+		checker.error(codes.immutableField, message, span)
+	} else {
+		let message = if isParameter {
+			"`{name}` is a parameter, which can't be assigned: declare a `mutable` copy"
+		} else {
+			"`{name}` is declared with `let`, so it can't change: declare it with `mutable`"
+		}
+		checker.error(codes.notMutable, message, span)
+	}
+}
+
+-- `break`, with or without a value, leaves the innermost loop: a `loop` used as a value
+-- takes its value.
+function breakStatement = (
+	checker: Checker
+	body: Body
+	span: SourceSpan
+	value: NodeId?
+): Checked? mutates checker.state, body => {
+	let breakValue = innermostLoop(checker, body, span, "break") ?? return none
+	if breakValue is BreakValue.Parallel
+		and not rounds.staysInRound(checker, body, "`break`", span) {
+		return none
+	}
+	if value is not none and isLabel(checker, body, value) {
+		checker.error(
+			codes.labeledBreak
+			"Loops have no labels: `break` leaves the innermost loop. To leave several loops, put them in a function and `return`"
+			span
+		)
+		return none
+	}
+	let given = if value is none { none } else {
+		let read = givenValue(checker, body, value, breakValue, span) ?? return none
+		if not read.effects.completes {
+			return read.intoStatement()
+		}
+		read
+	}
+	if value is none and breakValue is BreakValue.Given {
+		checker.error(
+			codes.breakWithoutValue
+			"This `loop` is used as a value, so its `break` gives one: write the value after `break`"
+			span
+		)
+		return none
+	}
+	use jumps = body.jumps.get(-1)
+	if jumps is none {
+		return none
+	}
+	jumps.breaks.add(body.facts)
+	body.facts.neverReached()
+	let effects = given?.effects ?? Effects.nothing()
+	Checked {
+		statement = Statement.Break { value = given?.expression }
+		effects = effects.followedBy(Effects.effect(true, false))
+	}
+}
+
+-- The value of a `break`, which joins those of the others.
+function givenValue = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	breakValue: BreakValue
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	if breakValue is BreakValue.Refused {
+		checker.error(
+			codes.breakValueOutsideLoopValue
+			"A `for` or a `while` has no value, so its `break` takes none: remove the value, or use a `loop`"
+			span
+		)
+		return none
+	}
+	if breakValue is BreakValue.Dropped {
+		let value = expressions.value(checker, body, node, Wants.Discard) ?? return none
+		if value.effects.completes {
+			checker.warning(
+				codes.droppedBreakValue
+				"This `loop` is a statement, so the value of its `break` is dropped: use the loop as a value, or remove the value"
+				value.span()
+			)
+		}
+		return value
+	}
+	if breakValue is not BreakValue.Given {
+		return none
+	}
+	let wants = breakValue.wants
+	mutable value = expressions.value(checker, body, node, wants) ?? return none
+	if not value.effects.completes {
+		return value
+	}
+	fresh.keepFresh(checker, body, value.expression)
+	use jumps = body.jumps.get(-1)
+	if jumps is none {
+		return none
+	}
+	let way = Way.ofValue(checker.state.code, value)
+	let joined = jumps.value
+	jumps.value = if joined is none { way } else {
+		branches.join(checker, joined, way, wants) ?? return none
+	}
+	let destination = jumps.destination
+	if destination is not none and not recordStores.recordStore(checker, body, value, destination) {
+		return none
+	}
+	value
+}
+
+-- `continue` starts the next round of the innermost loop.
+function continueStatement = (
+	checker: Checker
+	body: Body
+	span: SourceSpan
+): Checked? mutates checker.state, body => {
+	let _loop = innermostLoop(checker, body, span, "continue") ?? return none
+	use jumps = body.jumps.get(-1)
+	if jumps is none {
+		return none
+	}
+	jumps.continues.add(body.facts)
+	body.facts.neverReached()
+	Checked { statement = Statement.Continue, effects = Effects.effect(false, false) }
+}
+
+-- What a `break` of the innermost loop does with a value, or an error outside a loop.
+function innermostLoop = (
+	checker: Checker
+	body: Body
+	span: SourceSpan
+	keyword: String
+): BreakValue? mutates checker.state => {
+	let breakValue = body.jumps.get(-1)?.breakValue
+	if breakValue is none {
+		checker.error(
+			codes.outsideLoop
+			"`{keyword}` is only valid inside a loop: use `return` to leave a function"
+			span
+		)
+		return none
+	}
+	let left = when breakValue is {
+		BreakValue.Unavailable => "the `for` of a list: choose its items with an `if`"
+		BreakValue.Unrolled => "an `@for`, which only repeats its code: write an `@if`"
+		else => return breakValue
+	}
+	checker.error(codes.outsideLoop, "`{keyword}` can't leave {left}", span)
+	none
+}
+
+-- Whether the name after `break` names nothing that is a value: then it is a label.
+function isLabel = (checker: Checker, body: Body, node: NodeId): Boolean => {
+	let view = syntax.view(checker.tree, node)
+	if view is not View.Name {
+		return false
+	}
+	let text = checker.text(view.name)
+	body.lookup(text) is none
+		and functions.functionNamed(checker, text) is none
+		and checker.topLevelValue(text) is none
+		and check.preludeLevel(text) is none
+}
+
+-- `assert condition`: it stops the program when its condition is false, so the code after it
+-- knows the condition true.
+function assertion = (
+	checker: Checker
+	body: Body
+	span: SourceSpan
+	node: NodeId
+): Checked? mutates checker.state, body => {
+	let text = checker.tree.text(node)
+	let tested = logic.condition(checker, body, node, ConditionOf.assertion)
+	body.facts = copy tested.whenTrue
+	let condition = tested.condition ?? return none
+	if not condition.effects.completes {
+		return condition.intoStatement()
+	}
+	Checked {
+		statement = Statement.Assert { condition = condition.expression, text, span }
+		effects = condition.effects.followedBy(Effects.effect(false, true))
+	}
+}
+
+function returnStatement = (
+	checker: Checker
+	body: Body
+	span: SourceSpan
+	value: NodeId?
+): Checked? mutates checker.state, body => {
+	let rule = body.returnRule
+	let wants = if rule is ReturnRule.Written and rule.valueType.hasValues() {
+		Wants.Result { valueType = rule.valueType }
+	} else {
+		Wants.Value
+	}
+	let given = if value is none { none } else { expressions.value(checker, body, value, wants) }
+	if not rounds.staysInRound(checker, body, "`return`", span) {
+		return none
+	}
+	-- a function with a result proves its guarantees at the value returned
+	if value is none and wants is Wants.Value {
+		contracts.proveGuarantees(checker, body, none, span)
+	}
+	body.facts.neverReached()
+	if rule is not ReturnRule.Written | ReturnRule.NotWritten | ReturnRule.Watch {
+		checker.error(codes.returnOutsideFunction, "`return` is only valid in a function", span)
+		return none
+	}
+	if given is not none and not given.effects.completes {
+		return given.intoStatement()
+	}
+	if value is none {
+		return bareReturn(checker, body, rule, span)
+	}
+	if refusesResult(checker, rule, given, span) or given is none {
+		return none
+	}
+	if not fresh.isFresh(checker, body, given.expression) {
+		body.returnsReceived = true
+	}
+	Checked {
+		statement = Statement.Return { value = given.expression }
+		effects = given.effects.followedBy(Effects.effect(false, false))
+	}
+}
+
+function neverCompletes = (checker: Checker, span: SourceSpan) mutates checker.state =>
+	checker.error(
+		codes.neverCompletes
+		"This `return` leaves a function of type `Never`, which always stops the program or loops forever: remove it, or change the result type"
+		span
+	)
+
+-- A `return` without a value.
+function bareReturn = (
+	checker: Checker
+	body: Body
+	rule: ReturnRule
+	span: SourceSpan
+): Checked? mutates checker.state, body => {
+	let leaves = Effects.effect(false, false)
+	if rule is ReturnRule.Watch {
+		let nothing = observers.noCleanup(checker, body, span) ?? return none
+		return Checked {
+			statement = Statement.Return { value = nothing.expression }
+			effects = leaves
+		}
+	}
+	if rule is ReturnRule.Written {
+		let expected = rule.valueType
+		if expected is ValueType.Never {
+			neverCompletes(checker, span)
+			return none
+		}
+		if expected is not ValueType.Void {
+			let given = expressions.describe(checker, expected)
+			checker.error(
+				codes.missingResult
+				"This function gives {given}: write the value after `return`"
+				span
+			)
+			return none
+		}
+	} else if body.bareReturn is none {
+		body.bareReturn = span
+	}
+	Checked { statement = Statement.Return { value = none }, effects = leaves }
+}
+
+-- Whether the function has no place for the value of a `return`.
+function refusesResult = (
+	checker: Checker
+	rule: ReturnRule
+	given: Value?
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	if rule is ReturnRule.NotWritten {
+		checker.error(
+			codes.returnWithoutType
+			"This function has no result type, so `return` gives no value: write the result type, like `(…): Integer =>`"
+			span
+		)
+		return true
+	}
+	if rule is ReturnRule.Watch {
+		checker.error(
+			codes.typeMismatch
+			"A `watch` or a `mount` block gives no value: end it with `return`, or with a lambda that cleans up"
+			span
+		)
+		return true
+	}
+	if rule is not ReturnRule.Written {
+		return true
+	}
+	if rule.valueType is ValueType.Never {
+		neverCompletes(checker, span)
+		return true
+	}
+	if rule.valueType is ValueType.Void and given is not none {
+		checker.error(
+			codes.typeMismatch
+			"This function gives no value: remove the value after `return`"
+			given.span()
+		)
+		return true
+	}
+	false
+}

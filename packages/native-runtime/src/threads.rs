@@ -81,12 +81,18 @@ impl<T: Fresh> Global<T> {
 
 	/// Lends the state to `change`, which must not reach the same state again.
 	pub fn with<R>(&self, change: impl FnOnce(&mut T) -> R) -> R {
-		let state = match Thread::current() {
-			None => self.0.get(),
-			Some(thread) => thread.state(self),
+		let state = match are_running() {
+			false => self.0.get(),
+			true => self.of_thread(),
 		};
 		// SAFETY: one thread, and no function of the runtime calls generated code from here.
 		change(unsafe { &mut *state })
+	}
+
+	/// The state of the running thread, when there can be several.
+	#[inline(never)]
+	fn of_thread(&self) -> *mut T {
+		Thread::current().map_or(self.0.get(), |thread| thread.state(self))
 	}
 
 	/// Takes the state, and leaves that of a new thread.

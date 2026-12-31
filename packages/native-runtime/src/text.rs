@@ -7,7 +7,11 @@ use core::cmp::Ordering;
 use core::ptr::NonNull;
 use core::slice;
 
-use crate::memory::{ALIGNMENT, Owners, allocate, fa_resize, give_back, share, size_with_header};
+use crate::memory::{
+	ALIGNMENT, Owners, allocate, fa_release, fa_resize, forget_owner, share, size_with_header,
+};
+use crate::strings::forget_cursor;
+use crate::threads::are_running;
 
 /// What stands before the bytes. A constant of the program has the same form.
 #[repr(C)]
@@ -183,8 +187,17 @@ pub unsafe extern "C" fn fa_text_copy(text: Text) -> Text {
 /// `text` is null or the string of a live slot, which is empty afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_text_release(text: Text) {
-	// SAFETY: the block starts with its owners.
-	unsafe { give_back(text) }
+	// Another thread can release the block as soon as this one forgets it.
+	if are_running() {
+		forget_cursor(text);
+	}
+	// SAFETY: the block starts with its owners, and the last one gives it.
+	unsafe {
+		if forget_owner(text) {
+			forget_cursor(text);
+			fa_release(text.cast());
+		}
+	}
 }
 
 /// # Safety
@@ -209,13 +222,16 @@ pub unsafe extern "C" fn fa_text_append(slot: *mut Text, right: Text) {
 		let (old, added) = (bytes(left).len(), bytes(right).len());
 		if !(*left).owners.is_one() || surrogate_halves(bytes(left), bytes(right)).is_some() {
 			*slot = join_counted([bytes(left), bytes(right)], units);
-			give_back(left);
+			fa_text_release(left);
 			return;
 		}
 		let size = block_size(size_with_header(old, added));
 		let block: Text = match size == block_size(old) {
 			true => left,
-			false => fa_resize(left.cast(), size).cast(),
+			false => {
+				forget_cursor(left);
+				fa_resize(left.cast(), size).cast()
+			}
 		};
 		let source = if right == left { block } else { right };
 		let start: *mut u8 = block.add(1).cast();

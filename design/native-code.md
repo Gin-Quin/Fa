@@ -161,7 +161,7 @@ The loop still asks for the page and tests the slot of each item, so LLVM comput
 
 Each entry has a block of its own, which never moves: a [reference to a value](../documentation/collections/maps.md) survives the insertion and the removal of other keys. The table keeps the addresses of its entries in insertion order, as an array does, so a position finds an entry directly and a removal shifts addresses only. The hash and the equality of a key are type functions.
 
-The index belongs to the runtime. Its slots, at most half of them used, each hold a hash and the position of its entry. A hash takes the first free slot from the one that its low bits give, so a lookup compares few keys. A removal goes through the whole index to lower the positions after its own.
+The index belongs to the runtime. It keeps 32 bits of the hash of each entry. Up to eight entries, a lookup reads them one by one. Beyond, slots, at most half of them used, hold the positions of the entries. A hash takes the first free slot from the one that its low bits give, so a lookup compares few keys. The removal of the last entry only empties its slot. Any other one also goes through the slots to lower the positions after its own.
 
 ### Unions
 

@@ -561,6 +561,39 @@ A [function of the platform](platform.md) comes from a JavaScript file of the li
 
 An async one goes through `$external`. This helper calls the function with an `AbortSignal`, and leaves the turn. The end of the promise wakes the task, like an [event of a page](#39-a-page). Leaving the generator aborts the signal.
 
+### 3.12 Workers
+
+The [workers](threads.md#threads-in-javascript) run on other threads of the host. The [runtime](../packages/codegen-js/src/workers.rs) is the same in a page and on Bun, except for the lines that open a thread. A program without actions holds none of it.
+
+```js
+const $lane = $ownLane();
+const $actions = [reserve];
+const $shared = new Map([[0, value => () => (value)]]);
+const $mail = $mailbox();
+…
+if ($lane > 0) {
+	$serve();
+} else {
+	$run(main);
+}
+```
+
+**Each lane runs the text of the program.** Lane 0 is the program. On Bun, `new Worker(import.meta.url)` receives its number as the last argument of the process. In a page, the script is a function, `$page($lane)`, whose text goes in a `Blob`: a page opened from a file can't load a worker from another file. There, the files of the elements are left out, since they need the document.
+
+**An action is a position in `$actions`**, the functions that some `act` gives to a worker. Every lane has the same list.
+
+**`$shared` holds the module values that actions read.** No action can use one that changes, so each lane receives them once, as soon as the entry has exposed them. A function of the list copies the value at each read, as the getter of the entry does.
+
+**A handle is a `$Worker`.** It holds the contents until something sends the worker to a lane, then a number. A number is unique in the program, because it holds the lane that gave it. So a worker that nobody calls costs one object.
+
+**The mailbox of the program knows everything.** `$route` receives the messages of every lane, its own included. It counts the actions, for the end of the program, and the handles that each lane received. `FinalizationRegistry` tells a lane that its object for a worker is gone. The lane then says how many handles this object stood for, so one that is still on its way keeps the worker.
+
+**`$pack` looks at every value that crosses.** `postMessage` copies an ordinary value itself. It refuses a function, which a [hidden field](#record-sharing) can hold, and a value a few thousand levels deep. It would also copy a handle. A value with one of these travels as the list of its objects, with the links between them. Looking costs about a third of the copy for records, and little for an array of numbers.
+
+**`$post` sends the messages at the end of each turn**, after the pending `watch` blocks. In a lane, it also says whether detached tasks still run there and, in a program with tickets, whether nothing but a message can wake it. The program reports a deadlock when all of its lanes said so after their last message.
+
+**A stop in a lane** writes its message there. On Bun, the status of the thread that closes becomes the one of the program. In a page, the error of the lane ends the turns.
+
 ## 4. Presentation
 
 Each rewrite works on the JavaScript tree and keeps the order in which the calls and the checks run.
@@ -627,7 +660,7 @@ A different root or prefix, a different absent value or a copy such as `{...user
 | Presentation off | The same runs with the direct translation only: both forms behave the same |
 | Limits (`tests/limits.rs`) | The conditions for the `try` around the entry, the rethrow of other errors by `$limit`, the folds and merges bounded in depth, and console calls of 256 arguments or with every byte of a string |
 | Tasks (`tests/tasks.rs`) | Async tests, the limits of the host in a later turn, the names that the runtime reads, and a timer that rings early |
-| Pages ([driver](../packages/driver/tests/page.rs)) | Applications that run with a small document written for the tests: events, sleeps, the order of the start, a stop |
+| Pages ([driver](../packages/driver/tests/page.rs)) | Applications that run with a small document written for the tests: events, sleeps, the order of the start, a stop, a worker that computes |
 | Refusals (`tests/refusals.rs`) | Native integer ranges and enumeration members outside `Int53`, and exact wide constants |
 
 The [level 2 IR programs](../conformance/ir/level-2/) exercise the operations directly. The driver also runs [Fa programs](../conformance/level-2/) through the interpreter and both JavaScript styles.
@@ -785,6 +818,8 @@ A [pool](pools.md) is a JavaScript array whose index is the slot. An element tha
 ### Cells
 
 A [cell](threads.md) is an object with one field, `{ contents: … }`. A copy of a handle is the same object, and a change of the contents is a store in its field. The [parked tasks](../packages/codegen-js/src/tasks.rs) stand in a `Map`, by ticket. A copy of a record inside the contents is always a real one, since any other handle can change them.
+
+The handle of a [worker](#312-workers) is a `$Worker`, and its contents belong to another lane. `$look` reads what it shows, for the observer that runs.
 
 ### Array operations
 

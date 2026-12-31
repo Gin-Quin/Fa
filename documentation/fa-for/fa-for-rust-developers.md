@@ -257,7 +257,7 @@ let task = start fetch(url)       -- spawned
 
 Calling synchronously a primitive that is only asynchronous on a target (like network access on `web`) is a compile error.
 
-There are no `Send`/`Sync` bounds to write either: worker boundaries require an independent copy, a common Mutex or proven exclusive transfer invalidating the source and aliases; a Task never crosses, references cannot cross, and the compiler knows which types (mutexes, atomics, channels) can be shared mutably between threads.
+There are no `Send`/`Sync` bounds to write either: what a [worker](/advanced/concurrency#2-workers) receives is copied or moved, functions, tasks and references can't cross, and the compiler knows which types (mutexes, atomics, channels) can be shared mutably between threads.
 
 Tasks run on one thread, like in JavaScript: threads only come from workers and `for parallel`. Native builds use Fa's own runtime: one single-threaded executor per thread, and threads that share the iterations of a `for parallel`.
 

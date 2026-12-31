@@ -10,13 +10,13 @@ Fa gives you three tools, each suited to a different kind of work:
 
 - **async functions**, for work that waits (network, file system, timers),
 - **parallel iterations**, for work that computes,
-- **workers**, for long-running background tasks with their own state.
+- **workers**, for a state that several tasks use, one call at a time.
 
-Async functions, tasks and cancellation work today, on Bun, in a page and in native executables, with `sleep` of `std.time`, [files](/operations/files) and [HTTP](/operations/http) to wait for. So do [channels](#channels), [mutexes and atomics](#shared-values). [Parallel iterations](#1-parallel-iterations) work in native executables. Workers arrive next.
+Async functions, tasks and cancellation work today, on Bun, in a page and in native executables, with `sleep` of `std.time`, [files](/operations/files) and [HTTP](/operations/http) to wait for. So do [channels](#channels), [mutexes and atomics](#shared-values). [Parallel iterations](#1-parallel-iterations) work in native executables. [Workers](#2-workers) work on every target, on several threads.
 
 Since Fa compiles to native code, WebAssembly and JavaScript, some of these tools are only available on specific targets (see [what each target supports](#what-each-target-supports)).
 
-Tasks started with `start` all run on the thread that started them, one at a time, as in JavaScript: they take turns at each `await`. Threads only come from [workers](#2-workers) and [parallel iterations](#1-parallel-iterations).
+Tasks started with `start` all run on the thread that started them, one at a time, as in JavaScript: they take turns at each `await`. Threads only come from [workers](#2-workers), and from [parallel iterations](#1-parallel-iterations) in native executables.
 
 ## Async programming
 
@@ -188,7 +188,7 @@ if userCancelled {
 
 - Cancellation is cooperative: a task stops at a suspension point (an `await`). The values it owns are destroyed as at the end of a scope, and the tasks it owns are cancelled in turn.
 - `cancel()` waits for the task to stop. Since tasks share one thread, a task that is cancelled is usually not running: it stops at the `await` where it is suspended, immediately. A task cancelled while it runs (by code it calls) runs on to its next wait (an `await` that suspends it) or to its end, and stops there.
-- Awaiting a cancelled task throws `Cancelled`. The compiler adds `Cancelled` to the errors of an `await` unless its task is fresh: made in the function's own flow (a `start`, a `let` of one, the value of a block, of both branches of an `if` or of a loop, a direct call of a function whose every returned task is fresh, the result of a `Task.` function or of a worker pool's `submit`) and reached by no `cancel()` of that flow, made directly or by code that may run before the `await` (a `watch` block, a `derived` value, a started block, a function that cancels it and may have been called or given as a value). Every other task is received: a parameter or a binding of its pattern, a task read from a place (`workers.pop()`, a field), a `mutable` variable, the result of a function value, the value of a task of a task. Code the function doesn't see may have cancelled it, so its `await` may throw `Cancelled`.
+- Awaiting a cancelled task throws `Cancelled`. The compiler adds `Cancelled` to the errors of an `await` unless its task is fresh: made in the function's own flow (a `start`, a `let` of one, the value of a block, of both branches of an `if` or of a loop, a direct call of a function whose every returned task is fresh, the result of a `Task.` function) and reached by no `cancel()` of that flow, made directly or by code that may run before the `await` (a `watch` block, a `derived` value, a started block, a function that cancels it and may have been called or given as a value). Every other task is received: a parameter or a binding of its pattern, a task read from a place (`workers.pop()`, a field), a `mutable` variable, the result of a function value, the value of a task of a task. Code the function doesn't see may have cancelled it, so its `await` may throw `Cancelled`.
 
 ### Tasks and references
 
@@ -301,7 +301,7 @@ A task that uses no local value, because it only receives copies or owns its dat
 
 At each `await`, other tasks may run and modify the module-level values. So after an `await`, the references into module-level `mutable` values must be declared again, and what the compiler knew about them ([narrowing](/control-flow/conditionals#when-narrowing-ends), ranges) is forgotten. The same goes at each new iteration of a loop of an `async` function or of a `start do` block, which may let other tasks run (see [letting other tasks run](#letting-other-tasks-run)).
 
-A function keeps what it knows about its parameters while it waits, so a module-level value that can change can't be given to code that waits, an awaited `async` call (a method's receiver too) or a kept task: other tasks could change it meanwhile (`REF013`). Give it a copy (`copy names`), keep the value in a local or a `Mutex`, or read the module-level value in the function. Not lent: a value given by copy (a number, the arguments of a detached `start` or of a worker's call), a `Mutex`, `Channel`, `AtomicInteger` or `AtomicBoolean` (a copy is the same object), and a value of the top level of a program that no function nor [`watch` block](/advanced/reactivity#watch-blocks) of its file changes, given by the top level. Likewise a loop over such a value can't wait in its body ([`REF012`](/advanced/reference-checking#iteration)).
+A function keeps what it knows about its parameters while it waits, so a module-level value that can change can't be given to code that waits, an awaited `async` call (a method's receiver too) or a kept task: other tasks could change it meanwhile (`REF013`). Give it a copy (`copy names`), keep the value in a local or a `Mutex`, or read the module-level value in the function. Not lent: a value given by copy (a number, the arguments of a detached `start` or of an action), a worker, a `Mutex`, `Channel`, `AtomicInteger` or `AtomicBoolean` (a copy is the same object), and a value of the top level of a program that no function nor [`watch` block](/advanced/reactivity#watch-blocks) of its file changes, given by the top level. Likewise a loop over such a value can't wait in its body ([`REF012`](/advanced/reference-checking#iteration)).
 
 ### Letting other tasks run
 
@@ -317,7 +317,7 @@ async function handleReport = (rows: Array<Row>): Report => {
 }
 ```
 
-A loop of a function that isn't `async`, and every loop of a blocking call, never lets other tasks run: synchronous code runs at full speed, and keeps the thread until it ends. To let other tasks run from such code, `await Task.yield()` from an `async` function, or move the work to a [worker](#2-workers) or a [parallel iteration](#1-parallel-iterations). A loop over a module-level `mutable` or `state` value that other tasks may change keeps the thread too, with the loops inside it: nothing changes the collection while it iterates (loop over a copy, `for name in copy names`, to let the other tasks run).
+A loop of a function that isn't `async`, and every loop of a blocking call, never lets other tasks run: synchronous code runs at full speed, and keeps the thread until it ends. To let other tasks run from such code, `await Task.yield()` from an `async` function, move the work to a [worker](#2-workers), or use a [parallel iteration](#1-parallel-iterations) in a native executable. A loop over a module-level `mutable` or `state` value that other tasks may change keeps the thread too, with the loops inside it: nothing changes the collection while it iterates (loop over a copy, `for name in copy names`, to let the other tasks run).
 
 | Member | |
 | --- | --- |
@@ -486,129 +486,236 @@ For another collection, take its values first: `map(ages.values().toArray(), ...
 
 ### 2. Workers
 
-Workers are instantiable threads with their own state, defined in files with the `.worker.fa` extension. Like every Fa file, a worker file has a [single export](/architecture/modules): a type, whose methods run on the worker's thread.
+A **worker** owns a state and runs one call at a time. Everything else sends it calls and waits for the answers, so its state never changes under anyone.
 
 #### Defining a worker
 
+Declare a worker like an object, with `Worker` before its fields:
+
 ```fa
--- MathWorker.worker.fa
-export type = {
-	numbers: Array<Integer>
+-- Stock.fa
+export type = Worker {
+	available: Integer
 
-	function sum = (self): Integer => self.numbers.reduce((total, number) => total + number, 0)
-
-	function average = (self): Float => {
-		let count = self.numbers.length
-		if count != 0 { self.sum() / count } else { 0 }
+	function reserve = (self): Boolean mutates self => {
+		if self.available == 0 { return false }
+		self.available -= 1
+		true
 	}
-
-	function processLarge = (self, data: Array<Integer>): Array<Integer> => data.map((x) => x * x)
 }
 ```
+
+It is an ordinary type in an ordinary file. A literal creates a worker with its own state, and `Worker { … }` can only be written in a declaration (`TY007`).
 
 #### Using workers
 
-Creating a value of a worker type starts a new thread. From the caller's side, every method of a worker behaves like an `async` function: it can be called, awaited, or started.
-
-```fa planned
-use MathWorker = folder.MathWorker
-
-async function main = () => {
-	-- Create worker instances: each one runs in its own thread
-	mutable worker1 = MathWorker { numbers = [1, 2, 3, 4, 5] }
-	mutable worker2 = MathWorker { numbers = [6, 7, 8, 9, 10] }
-
-	-- Call worker methods: they run in parallel, in separate threads
-	let firstSum = start worker1.sum()
-	let secondSum = start worker2.sum()
-	let total = (await firstSum) + (await secondSum)
-
-	let result1 = await worker1.processLarge([100, 200, 300])
-	let result2 = await worker2.processLarge([400, 500, 600])
-
-	console.log("Total sum: {total}")
-	console.log("Processed results: {result1} {result2}")
-
-	-- Stop the workers' threads
-	worker1.stop()
-	worker2.stop()
-}
-```
-
-The rules:
-
-- The value the caller holds is a **unique handle** to the worker. It moves, `copy` is `MEM003`, and a parameter borrows it (unlike a Task-consuming parameter). WorkerPool, socket/listener and subscription owners follow the same unique lifetime rule. Only Mutex, Channel and atomics share identity when copied.
-- **Calls are queued**: a worker runs one call at a time, in the order the calls were made, so its state is never accessed by two threads at once. A method declared with `mutates self` modifies the worker's state, and needs a `mutable` handle.
-- The caller can't read or write the fields of a worker: it only calls its methods. The fields are given when the worker is created.
-- A started call uses the handle, like any started call uses its arguments: the worker can't be stopped or moved until the task is awaited or cancelled.
-- `stop()` waits for the call in progress, cancels the queued ones (their tasks fail with `Cancelled`) and stops the thread; the handle can't be used afterwards. A worker is also stopped when its handle is destroyed, at the end of its scope. A worker type can't declare a method named `stop`.
-- The code of a worker can't use a module-level `mutable` value; shared values and immutable module-level values are available.
-- Methods of a worker type can't declare `requires`: requirements don't cross threads.
-- A method's errors reach the caller like those of any `async` function.
-
-#### Values are copied across threads
-
-Arguments and results crossing a worker boundary require an independent value, a common `Mutex` protecting shared state, or a proven exclusive transfer invalidating the source and its aliases. Keeping a collection usable on both sides requires `copy` at the visible transfer site. Unique resources can transfer only with an exclusivity proof; a Task never crosses, even inside a resource, a shared payload or a closure (`CONC008`). There is no automatic field locking. A value borrowed from `Guard.value` cannot escape its protection, nor can an older unprotected alias bypass that protection. See [memory management](/advanced/memory-management#closures).
-
-Individual [references](/advanced/owned-references) and [relations](/advanced/relations) cannot cross a worker boundary. A value that owns linked collections can cross with their links, as a copy or a transfer. [Requirements](/advanced/requirements) do not cross worker boundaries either.
-
-[Shared values](#shared-values) are the only ones that both sides keep: a mutex, an atomic or a channel passed to a worker is the same mutex, atomic or channel on both sides.
-
-### 3. Worker pools
-
-To manage multiple workers efficiently, Fa provides a built-in worker pool:
+A public method with `self` is an **action**. Call it, await it or start it like any [async function](#calling-async-functions), even when the method isn't `async`:
 
 ```fa
-use { WorkerPool, WorkerTimeout } = std.concurrency
+use Stock = folder.Stock
 
-async function main = () => {
-	-- Create a pool of 4 workers, each one starting from a copy of `state`
-	mutable workers = WorkerPool<DataProcessor> {
-		count = 4
-		state = DataProcessor { factor = 2 }
-	}
-
-	let inputs = [
-		[1, 2, 3]
-		[4, 5, 6]
-		[7, 8, 9]
-		[10, 11, 12]
-	]
-
-	-- Submit the tasks to the pool
-	mutable pending: Array<Task<Array<Integer>> throws WorkerTimeout> = []
-	for data in inputs {
-		let snapshot = copy data
-		pending.push(await workers.submit((worker) => await worker.process(snapshot)))
-	}
-
-	-- Wait for all the tasks to complete
-	let results = await Task.all(pending) catch error => []
-	console.log("All results: {results}")
-
-	-- Stop all the workers
-	workers.shutdown()
-}
+let stock = Stock { available = 1 }
+let first = start stock.reserve()
+let second = start stock.reserve()
+console.log(await second) -- false
+console.log(await first) -- true
 ```
 
-`state` is the initial state of each worker: every worker of the pool starts with its own independent copy of it. This is a repeated-copy operation, including after a restart: unique state is forbidden (`MEM003`). An existing collection-valued state needs an explicit `copy` at construction (`MEM004`); the pool's documented per-worker copies are then part of that operation, never a one-time transfer. It may be left out when every field of the worker type has a default value, and the workers then start from `DataProcessor {}`.
+- **The actions of a worker run one after the other**, in the order in which each caller sent them. Two callers can arrive in either order.
+- **An action keeps its turn until it ends**, even while it waits. The next one never sees a state half changed.
+- **`let` is enough.** `mutates self` says what the action does inside the worker. The handle stays the same, so several actions can be pending.
+- **The errors of the method** reach the caller through `await`, like those of any task. What the action changed before it failed stays changed.
+- **Only the worker reaches its state.** The others can give the fields to the literal, and can't read them (`E-OBJ-5`) nor assign them afterwards. Public [`state` fields](#observing-a-worker) are an exception for reading.
+- **A method with `#`** stays private. Inside, `self.f()` is an ordinary call: it doesn't wait for a turn.
+- **The caller computes the default** of an argument that it leaves out. It can't when this default uses `self` or computes a value from another parameter: give the argument (`FN024`). A call inside the worker can always leave it out.
 
-`submit` takes an async function that receives a free worker of the pool, and gives its task. It is `async`: it waits while the pool's queue is full (`maxQueueSize`), so `await workers.submit(…)` gives the task, not its result; called without `await`, it waits on the calling thread. The function is stored until a worker is free, so it owns immutable captures under the [escaping-closure rules](/functions/defining-functions#closures), with explicit copies for borrowed structure data and no unique captures.
-
-A pool accepts more options:
+The type is a handle, like a [shared value](#shared-values). A copy designates the same worker, so two objects can share one:
 
 ```fa
-mutable pool = WorkerPool<DataProcessor> {
-	count = 8
-	state = DataProcessor { factor = 3 }
-	maxQueueSize = 1000 -- `submit` waits while 1000 calls are queued
-	timeout = 30000 -- milliseconds
+type Shop = Worker {
+	stock: Stock
+	state sold: Integer = 0
+
+	async function sell = (self) mutates self => {
+		if await self.stock.reserve() { self.sold += 1 }
+	}
+}
+
+let stock = Stock { available = 1 }
+let left = Shop { stock }
+let right = Shop { stock }
+await Task.all([start left.sell(), start right.sell()])
+console.log(left.sold + right.sold) -- 1
+```
+
+#### Cancelling an action
+
+A cancellation of the task of an action depends on the turn of this action:
+
+- **Before its turn**, the action leaves the queue and never runs. Its arguments are destroyed.
+- **After its turn began**, only the wait ends. The action goes on to its end, and nobody receives its answer.
+
+Neither a cancellation nor an error undoes a change. To stop waiting after some time, use [`Task.any`](#awaiting-several-tasks) with a `sleep`.
+
+A worker lives as long as one of its handles or one of its actions. The program waits for the actions that it sent, then ends. There is no `stop()`: a worker that has to close declares an action for it, with its own errors.
+
+#### What crosses the boundary
+
+A worker can run on another thread. So the fields that you give it, the arguments and the results follow the [storage rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles). Ordinary values are copied. A collection moves at its last use, or `copy` keeps it:
+
+```fa
+type Report = Worker {
+	rows: Array<Integer>
+
+	function add = (self, rows: Array<Integer>) mutates self => {
+		for row in rows { self.rows.push(row) }
+	}
+}
+
+let report = Report { rows = [] }
+let rows = [1, 2, 3]
+await report.add(copy rows)
+await report.add(rows) -- the last use: `rows` moves
+```
+
+These values stay where they are (`CONC024`):
+
+- a function, a [task](#tasks) and a [subscription](/advanced/reactivity#watch-blocks), which use the values of the code that made them,
+- a [unique value](/advanced/memory-management#copies-moves-unique-values-and-shared-handles), whose owner has to destroy it,
+- a [pointer](/advanced/foreign-code) and a [reference](/advanced/owned-references),
+- a [shared value](#shared-values) on JavaScript, whose threads share no memory. On native, both sides use the same one,
+- the inside of a worker, like `self` in the result of an action. Give a handle or a copy of some fields.
+
+An action has its own copy of an argument, so it can't change that of the caller: a parameter with `mutates` is refused in the call (`CONC024`). Give the new value as the result.
+
+An action can't use a module value that can change, even through the functions that it calls (`CONC025`). Give it the value as an argument. It can't declare [requirements](/advanced/requirements#requirements-and-concurrency) either.
+
+#### Workers that wait for each other
+
+A worker that waits for an action of another one keeps its own turn. If the other one waits for it too, neither can go on. The compiler refuses the types of workers that could (`CONC026`):
+
+```fa
+type Buyer = Worker {
+	seller: Seller
+	async function buy = (self) => { await self.seller.sell() }
+}
+
+type Seller = Worker {
+	buyer: Buyer? = none
+	function meet = (self, buyer: Buyer) mutates self => { self.buyer = buyer }
+	-- error: `sell` and `buy` could wait for each other
+	async function sell = (self) => { await self.buyer?.buy() }
 }
 ```
 
-With a `timeout`, a call that takes longer is cancelled, its worker is restarted from a fresh copy of `state`, and its task fails with `WorkerTimeout` (from `std.concurrency`). Without one, `submit` never fails with `WorkerTimeout`. `shutdown()` waits for the queued calls, then stops the workers.
+**Waiting for an older worker is always safe.** Without `meet`, nothing changes `Seller.buyer` after the creation. So each worker only waits for one that existed before it, and no cycle is possible. The compiler then accepts both types. In the same way, the nodes of a tree can wait for each other:
 
-The task returned by `submit` also fails with the errors of its submitted function. A local pool initialized without `timeout` and never replaced gives tasks without `WorkerTimeout`; these still satisfy a task type that lists `WorkerTimeout`.
+```fa
+type Node = Worker {
+	value: Integer
+	children: Array<Node> = []
+
+	async function sum = (self): Integer => {
+		mutable total = self.value
+		for child in self.children { total += await child.sum() }
+		total
+	}
+}
+```
+
+The compiler accepts such a wait when the action reads the other worker from a field of its own, directly or in a loop, and when no method of the type changes this field. A worker received as an argument, as a result or as the parameter of a lambda can be a newer one, so a cycle of types that needs it is refused.
+
+To break a cycle, start one of the actions without keeping its task, or let the caller do both. A `Mutex`, a semaphore or a channel can still make two workers wait for each other.
+
+#### Limiting the calls
+
+The queue of a worker has no limit. A caller that awaits each action has only one in the queue. A caller that starts them without waiting can be faster than the worker, and the queue then takes more and more memory. Take a permit of a [`Semaphore`](#semaphores) before each action:
+
+```fa
+use { Permit, Semaphore } = std.concurrency
+
+let places = Semaphore { limit = 10 }
+
+async function write = (line: String, _place: Permit) => { await log.write(line) }
+
+for line in lines {
+	let place = await places.acquire() -- waits while ten lines are on their way
+	start write(line, place)
+}
+```
+
+The permit moves into the task, which gives it back once the worker has answered.
+
+#### Where workers run
+
+The runtime places the workers. It opens up to one thread for each core of the processor as the workers get actions. You can create thousands of workers: each one costs its state and a queue.
+
+- **An action that waits** leaves the thread to the other workers.
+- **An action that computes for a long time** delays the workers of the same thread. An async one lets the other workers run at each iteration of its loops, [as any task](#letting-other-tasks-run).
+- **A blocking call to an action** works on native only (`CONC020` elsewhere). The other workers of the thread still run while it waits.
+
+A worker without any action takes no thread from the others. On native, its next action goes to a thread that is free. On JavaScript, a worker keeps the thread of its first action, chosen among those with the fewest actions at this moment.
+
+In a page and on Bun, each thread is a `Worker` of the platform, which runs the script of the program again. An action never keeps the thread of the page, so the page still answers while a worker computes. Three things differ from native:
+
+- **Everything that crosses is copied**, even a collection that moves. Give a large value once, and let the worker keep it.
+- **An action leaves at the next wait of its caller.** `start` alone doesn't send it: a function that starts an action and then computes for a long time delays it.
+- **An action has no document.** It can compute, wait and use the network, and gives its result to the page.
+
+A page with a [content security policy](https://developer.mozilla.org/docs/Web/HTTP/Guides/CSP) has to accept `worker-src blob:`.
+
+#### Observing a worker
+
+The others can read a public `state` field, and follow it like any [reactive value](/advanced/reactivity):
+
+```fa
+type Stock = Worker {
+	state available: Integer
+
+	function reserve = (self): Boolean mutates self => {
+		if self.available == 0 { return false }
+		self.available -= 1
+		true
+	}
+}
+
+let stock = Stock { available = 2 }
+derived isSoldOut = stock.available == 0
+watch { console.log(stock.available, isSoldOut) } -- 2 false
+await stock.reserve() -- 1 false
+await stock.reserve() -- 0 true
+```
+
+A read gives what the last action known here left in the field. It never waits.
+
+- **An action shows its changes together, at its end**, even when it fails. The states between two waits stay in the worker.
+- **After `await stock.reserve()`**, the field is at least as recent as this action. After an action of another worker that used the stock, nothing is promised.
+- **The value can be out of date** as soon as you read it, and an observer can miss some of the values. Let the action check what matters, as `reserve` does.
+- **The field must hold a simple value** (`CONC024`): a number, a text, a Boolean, a member of an enumeration, or a choice between them. Give anything else with a method.
+- **A `watch` block inside an action** ends with it. A worker can't keep a subscription.
+
+Two observers that send actions to the worker that they follow can go on without an end. No error reports it.
+
+#### Many workers of one type
+
+There is no pool of workers. Several calls to one worker always reach the same state. To share independent jobs between several workers, keep them in an array and give each one its part:
+
+```fa
+type Resizer = Worker {
+	function resize = (self, image: Image): Image => reduce(image, 0.5)
+}
+
+async function resizeAll = (images: Array<Image>): Array<Image> => {
+	let resizers = [Resizer {}, Resizer {}, Resizer {}, Resizer {}]
+	mutable tasks: Array<Task<Image>> = []
+	for image, index in images {
+		tasks.push(start resizers[index %% 4].resize(copy image))
+	}
+	await Task.all(tasks)
+}
+```
+
+On native, a [parallel iteration](#1-parallel-iterations) is simpler when the program only has to compute.
 
 ## Channels
 
@@ -715,9 +822,9 @@ The jobs are sent by a task of their own. If `main` sent them all before it read
 
 ## Shared values
 
-The **shared types** of `std.concurrency` are `Mutex<T>`, `AtomicInteger`, `AtomicBoolean` and `Channel<T>`. Several tasks can change the same shared value, which is a compile error for any other value.
+The **shared types** of `std.concurrency` are `Mutex<T>`, `Semaphore`, `AtomicInteger`, `AtomicBoolean` and `Channel<T>`. Several tasks can change the same shared value, which is a compile error for any other value.
 
-- **They are handles.** A copy of a shared value designates the same mutex, atomic or channel, which lives as long as one of its handles does. An object that contains one can be copied too: both objects then share it.
+- **They are handles.** A copy of a shared value designates the same mutex, semaphore, atomic or channel, which lives as long as one of its handles does. An object that contains one can be copied too: both objects then share it.
 - **Their methods don't declare `mutates self`.** So `let` is enough to declare one, a function that receives one declares no effect, and a function that is kept, like the handler of a server, can use one of the module.
 - **Only their methods reach their contents.** `mutex.value` is an error outside a lock (`E-OBJ-5`). A shared value has no equality (`E-CMP-1`), no text (`E-STR-12`) and can't be a key (`CL020`). In a union, its only companion is `none` (`TY040`).
 - **Nothing follows their changes.** A `watch` block or a component that reads one doesn't run again when it changes. Copy what you read into a `state`. A `derived` value can read one, and can't change it (`REA002`).
@@ -780,6 +887,29 @@ async function renew = (token: Mutex<Token>): String throws HttpError => {
 
 A function that asks for the lock that it already has waits for itself. When every task waits like this, the program stops with an error. Keep the function short, and take several locks in the same order everywhere.
 
+### Semaphores
+
+A `Semaphore` lets a limited number of tasks go on at once. `acquire` waits for a place and gives a permit. The place is free again when the permit ends:
+
+```fa
+use { Semaphore } = std.concurrency
+
+let downloads = Semaphore { limit = 4 } -- at most four downloads at once
+
+async function download = (url: String): Response throws HttpError => {
+	let _permit = await downloads.acquire()
+	try await fetchData(url)
+}
+```
+
+| Member | |
+| --- | --- |
+| `Semaphore { limit = 4 }` | creates a semaphore that gives four permits |
+| `acquire()` | async: waits until a permit is free, in the order of the calls, then gives it |
+
+- A `Permit` is a [unique value](/advanced/memory-management#copies-moves-unique-values-and-shared-handles). It ends with the scope that holds it, or with the task that receives it, whichever way they end.
+- A task that is cancelled while it waits takes no permit.
+
 ### Atomics
 
 An atomic is a shared number or boolean:
@@ -826,11 +956,11 @@ The same rules apply to a task a function returns. If the function uses a requir
 
 The body of a parallel loop can read the requirements, but not modify them unless they are [shared values](#shared-values).
 
-Requirements do **not** cross worker boundaries. A worker only receives copies of the arguments it is given: to give it a value, pass it as an argument.
+Requirements do **not** cross worker boundaries. An [action](#using-workers) can't declare any (`CONC024`): to give it a value, pass it as an argument. Its code can `provide` one for the functions that it calls.
 
 ## Reactivity and concurrency
 
-[Reactive values](/advanced/reactivity) belong to the thread that declares them. Tasks of that thread can read and write them; pending `watch` blocks run before a task suspends at an `await`. A parallel loop can't change a `state` value nor read a `derived` one, and a worker only receives a plain copy of it.
+[Reactive values](/advanced/reactivity) belong to the thread that declares them. Tasks of that thread can read and write them; pending `watch` blocks run before a task suspends at an `await`. A parallel loop can't change a `state` value nor read a `derived` one. A worker receives a plain copy of it. The others can [follow the public `state` fields](#observing-a-worker) of a worker, each on its own thread.
 
 ## What each target supports
 
@@ -838,15 +968,16 @@ Requirements do **not** cross worker boundaries. A worker only receives copies o
 | --- | --- | --- | --- |
 | `async` / `await` / `start` | yes | yes | yes |
 | Blocking calls | see [the primitives](#blocking-calls-and-targets) | see [the primitives](#blocking-calls-and-targets) | see [the primitives](#blocking-calls-and-targets) |
-| Workers, worker pools | yes | no (`CONC010`) until wasm threads are implemented | yes (Web Workers) |
+| Workers | yes | planned with this target | yes |
+| Blocking calls to an action | yes | planned with this target | no (`CONC020`) |
 | Channels between tasks | yes | yes | yes |
 | `for parallel` | yes | no (`CONC010`) | no (`CONC010`) |
 | `std.parallel` | yes | no (`MOD020`) | no (`MOD020`) |
-| `Mutex`, atomics between tasks | yes | yes | yes |
-| `Mutex`, atomics, channels in a parallel loop | yes | — | — |
-| `Mutex`, atomics, channels shared with a worker | yes | no workers yet; with shared memory, flat values only | with `SharedArrayBuffer`, flat values only |
+| `Mutex`, `Semaphore`, atomics between tasks | yes | yes | yes |
+| `Mutex`, `Semaphore`, atomics, channels in a parallel loop | yes | — | — |
+| `Mutex`, `Semaphore`, atomics, channels shared with a worker | yes | planned with this target | no (`CONC024`) |
 
-A flat value contains no collection, string or recursive union: on JavaScript and WebAssembly, only such a value can live in memory shared between threads.
+The threads of JavaScript share nothing but bytes, so a mutex can't go to a worker there.
 
 Code using a feature that is not available on a target fails to compile for this target, rather than silently degrading. To branch on the target, use a [compile-time](/advanced/metaprogramming) `@if`:
 
@@ -862,14 +993,12 @@ Code using a feature that is not available on a target fails to compile for this
 }
 ```
 
-On the web, sharing these handles with a worker requires cross-origin isolation: serve `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Without it, passing a shared handle stops the program and names the required headers.
-
 ## Best practices
 
 1. **Use the right tool for the job**:
 	- `async` / `await` for I/O-bound operations,
 	- parallel iterations for CPU-bound data processing,
-	- workers for long-running background tasks.
+	- workers for a state that several tasks use.
 
 2. **Send messages rather than sharing state**:
 	- prefer channels over shared memory,
@@ -879,7 +1008,7 @@ On the web, sharing these handles with a worker requires cross-origin isolation:
 3. **Handle errors explicitly**: errors of async functions are typed like any other error, and are propagated with `try await` or handled with `catch`.
 
 4. **Bound your concurrency**:
-	- use a worker pool rather than creating an unlimited number of workers,
+	- await the actions of a worker, or limit how many are pending: its queue has no limit,
 	- give channels a capacity, so that a slow consumer applies back-pressure,
 	- set appropriate timeouts for operations.
 
@@ -918,10 +1047,11 @@ Blocking is a mode of the thread. A blocking call runs the same function while t
 
 ### Threads
 
-The shared types and the parallel functions are written in Fa in the [library](../../packages/std/library/), over one type of the compiler and one kind of loop: see [threads](../../design/threads.md). Workers are planned.
+The shared types and the parallel functions are written in Fa in the [library](../../packages/std/library/), over one type of the compiler and one kind of loop: see [threads](../../design/threads.md).
 
 - `for parallel` compiles its body into a function of its own, which receives a group of iterations. The [loans pass](../../design/lowering.md#rounds-of-a-parallel-loop) proves that no iteration touches what another one changes. The [conformance programs](../../conformance/level-7/parallel/) show the rules.
-- A worker runs one call at a time, even while this call waits. A message copies its values or takes them from the sender. The state of a pool must be copyable, even with one worker.
+- An action is a task of its worker. A [message](../../design/threads.md#workers) gives it to the thread of the worker, with values that belong to it. The end of the action sends its result back the same way.
+- A thread knows what a worker shows by a copy of its own, which a message brings up to date.
 - A shared handle has an atomic count.
 - A task never crosses a thread.
 - A target can lack a blocking version of a primitive. The checker will follow the calls that block to report it.

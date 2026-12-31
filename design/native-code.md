@@ -168,7 +168,13 @@ The entry lends a borrowed place as the caller lends an argument, at each call. 
 
 A [cell](threads.md) is a pointer to a block of the same form: a number of references, the function that releases the contents, then the contents. So a copy and a release of a cell are those of an environment.
 
-In a program with a parallel loop, a [lock](../packages/native-runtime/src/locks.rs) of 8 bytes follows the contents. A function that opens the contents of a parameter takes the lock first and leaves it at each exit, unless it is a coroutine. The [rule of the library](threads.md#with-several-threads) makes this enough. A thread that finds the lock taken looks at it again for about a microsecond, then sleeps until it is free.
+In a program with a parallel loop or a worker, a [lock](../packages/native-runtime/src/locks.rs) of 8 bytes follows the contents. A function that opens the contents of a parameter takes the lock first and leaves it at each exit, unless it is a coroutine. The [rule of the library](threads.md#with-several-threads) makes this enough. A thread that finds the lock taken looks at it again for about a microsecond, then sleeps until it is free.
+
+### Workers
+
+A [worker](threads.md#threads-of-a-native-program) is a cell followed by 16 bytes of the runtime instead of a lock: the place of the worker, then what it shows. `act` calls the same small coroutine as `start`, and gives its frame to the runtime with the handle of the worker.
+
+For a worker that shows some fields, the [generator](../packages/codegen-native/src/workers.rs) writes three functions. One gathers these fields in a new environment, one tells which of them differ in two environments, and one ends the worker. The runtime calls them, so it knows nothing of the types. `worker.read` receives an environment and copies one field out of it.
 
 ### Rounds on several threads
 
@@ -308,7 +314,7 @@ A stop calls a runtime function that never returns: it writes what the program p
 
 | Limit | How it is reached |
 | --- | --- |
-| Stack | The guard page of the system. A signal handler on its own stack recognizes the address and reports `stop: stack overflow`. |
+| Stack | The guard page of the system. A signal handler on its own stack recognizes the address and reports `stop: stack overflow`. The [stacks of the blocking calls](threads.md#threads-of-a-native-program) have a guard of their own. |
 | Memory | An allocation that the system refuses. The runtime limits its data to the physical memory at the start, so that the system refuses before it has to kill. |
 
 An optimized build can turn a recursion into a loop, as LLVM does in every language. `deep(depth + 1) + 1` then needs no stack, and [a call without end](../conformance/level-0/stops/stack-overflow.fa) runs forever once the overflow checks are off.

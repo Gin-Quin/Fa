@@ -307,7 +307,9 @@ derived loggedTotal = do { -- error: a derived value must be pure
 
 ## Reactivity and concurrency
 
-`state` values, `derived` values and `watch` blocks belong to the thread that declares them. The [tasks](/advanced/concurrency#tasks) of that thread can read and write them, and the pending `watch` blocks run before a task suspends. A parallel loop can't change a `state` value nor read a `derived` one, and a worker only receives a plain copy of it. So does a detached `start`: its callee has a copy of each argument, which has no dependents, so a `watch` block of the callee doesn't run again when the caller's `state` value changes (a kept `start` borrows the place, and its callee's blocks follow it).
+`state` values, `derived` values and `watch` blocks belong to the thread that declares them. The [tasks](/advanced/concurrency#tasks) of that thread can read and write them, and the pending `watch` blocks run before a task suspends. A parallel loop can't change a `state` value nor read a `derived` one. A worker only receives a plain copy of it. So does a detached `start`: its callee has a copy of each argument, which has no dependents, so a `watch` block of the callee doesn't run again when the caller's `state` value changes (a kept `start` borrows the place, and its callee's blocks follow it).
+
+A worker shows its public `state` fields to the others. An observer that reads `stock.available` runs again on its own thread, after an action of the worker changed it. See [observing a worker](/advanced/concurrency#observing-a-worker).
 
 ## Where to use it
 

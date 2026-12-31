@@ -361,11 +361,27 @@ Lead, 2026-12-30.
 
 The end of a lock is also visible in the code, as the end of the function. With a guard, a program had to open a block to release a lock early.
 
-### WorkerPool state must survive a restart
+### A worker is a type whose handle everyone can share
 
-Lead, November 2026. Worker ownership review, 2026-12-06.
+Design agreed with the owner, 2026-12-30. See [workers](../documentation/advanced/concurrency.md#2-workers).
 
-A [worker pool](../documentation/advanced/concurrency.md#3-worker-pools) keeps the initial state and copies it into each worker, including a replacement after timeout. Even a pool of one needs a copyable state. Shared handles retain their identity. A worker boundary otherwise requires an independent value or an exclusive transfer. References into the sender's live storage cannot cross it.
+`type Stock = Worker { … }` replaces the files `*.worker.fa`. Its handle is shared, so two shops can use one stock. The handle that `let` holds never changes: an action changes the worker, not its caller. This replaces a unique handle with a `stop()` and a `mutable` declaration.
+
+An action keeps its turn while it waits. If the next one could start meanwhile, each `await` inside a worker would let its state change, which is what a worker protects from. A started action goes to its end for the same reason: a cancellation in the middle would leave half of its changes. The price is that workers which wait for each other never go on, so the compiler refuses their types.
+
+There is no pool, no `stop()`, no limit of the queue and no time limit. The [design](threads.md#rejected) says why.
+
+The owner relaxed this rule on 31 December 2026: a worker can wait for an older one, which it holds since its creation. The types can then form a cycle, and the instances never do. The first rule refused every chain and tree of nodes.
+
+The owner confirmed the same day that the queue has no limit. `Semaphore` becomes a public type instead: a [permit taken before each action](../documentation/advanced/concurrency.md#limiting-the-calls) limits how many of them wait.
+
+### An action shows its changes at its end
+
+Implementation, 2026-12-30. Reported to the owner on 31 December 2026, who had no objection.
+
+The observers of a worker see the fields together, when the action ends. Showing each change would let them see a state between two waits, and would cost a message each time. A field must hold a value compared as a whole. For a record or an array, the runtime would have to follow the changes of each part through the messages, or send all of it again.
+
+A read never waits, so it can give an old value. The [documentation](../documentation/advanced/concurrency.md#observing-a-worker) promises one thing: after `await stock.reserve()`, the fields are at least as recent as this action.
 
 ## Reactivity and components
 

@@ -501,7 +501,7 @@ console.log(readCount()) -- 3
 
 An escaping closure takes a snapshot when created. Ordinary values copy. A structure moves at its last use and otherwise requires an explicit snapshot (`MEM004`). A borrowed parameter, [`use`](/advanced/memory-management#aliases) alias or loop item cannot surrender its owner. First create `let snapshot = copy input`, then capture `snapshot` at its last use.
 
-An escaping closure cannot retain a reference into storage that may disappear before the call (`MEM004`). Capture data with `let name = holder.name` or keep the owner alive. The same restriction on writes applies to captured references and loop items. Worker transfer also obeys the rules of [workers](/advanced/concurrency#values-are-copied-across-threads).
+An escaping closure cannot retain a reference into storage that may disappear before the call (`MEM004`). Capture data with `let name = holder.name` or keep the owner alive. The same restriction on writes applies to captured references and loop items. A function can't cross to a [worker](/advanced/concurrency#what-crosses-the-boundary) (`CONC024`).
 
 ```fa
 function main = () => {
@@ -551,7 +551,7 @@ The compiler infers whether a function **stores** a callback. It can store one i
 
 The compiler treats a callback as stored unless every use calls it or forwards it to another parameter that only uses it during the call. Forwarding can use positional or named arguments. Storing it even in a local variable, list or object counts as an escape. So does capturing it in another escaping closure. An indirect call or a union constructor can retain any argument. A detached task stores the callbacks that it uses.
 
-Callbacks of `map`, `filter`, `reduce`, `find`, `every`, `some`, `sort` and `deleteWhere` on collections may read the current captures. Other built-ins such as `push`, `insert`, `add` and `getOrInsert` can store a callback. So can the steps of an [iterator](/control-flow/loops#element-by-element-with-values). A callback given to `send` or `submit` of a worker pool escapes. See [closures](#closures).
+Callbacks of `map`, `filter`, `reduce`, `find`, `every`, `some`, `sort` and `deleteWhere` on collections may read the current captures. Other built-ins such as `push`, `insert`, `add` and `getOrInsert` can store a callback. So can the steps of an [iterator](/control-flow/loops#element-by-element-with-values). A callback given to `send` escapes. See [closures](#closures).
 
 The effect of a callback depends on how the function uses it.
 

@@ -116,6 +116,7 @@ The word `live`, as in `live items: Array<Int53>`, is `followed` for a place tha
 | Observer | `Observer` | The only handle of a [derived value or a `watch` block](#36-reactivity) |
 | Source | `Source` | A handle on [who depends on a place](#36-reactivity) |
 | Cell | `Cell<Int53>`, `Cell<{ count: Int53 }>` | A counted handle on contents that all its copies share |
+| Worker | `Worker<"Stock@1f", { state available: Int53 }>` | A cell whose contents only its [actions](#actions-of-a-worker) open. The text names its declaration. |
 | Tagged | `Shape.Point`, `Shape.Labelled(String)`, `Shape.Circle({ radius: Float64 })` | One named union member, with its data if any |
 | Transparent tag | `Greeting.Hello(= String)` | A distinct alternative whose printed form is its data |
 | Union | `Int53 \| String`, `Float64 \| { x: Int53 } \| None`, `Int53?` | The values of any one alternative |
@@ -154,7 +155,7 @@ A **function type** describes a call after capture. Its parameters with their ty
 
 A **task type** must match exactly on a store too. A handle moves and is never copied. A task has no equality. It prints as `<Task>`, in another value only. An **observer** follows the same rules and prints as `<Subscription>`.
 
-A **cell** holds what several names [share](threads.md). `record(x)` into a cell creates the contents and their first handle, and a copy of a cell is one more handle. The path `cell[contents]` goes [through the handle](../conformance/ir/level-7/cells.ir), so a store or a loan below it changes what every handle reads. The contents end with the last handle. Cells match exactly on a store, have no equality, and print as `<shared>`, in another value only. A move can't take a part of the contents, and a union that holds a cell has `None` as its only other alternative.
+A **cell** holds what several names [share](threads.md). `record(x)` into a cell creates the contents and their first handle, and a copy of a cell is one more handle. The path `cell[contents]` goes [through the handle](../conformance/ir/level-7/cells.ir), so a store or a loan below it changes what every handle reads. The contents end with the last handle. Cells match exactly on a store, have no equality, and print as `<shared>`, in another value only. A move can't take a part of the contents, and a union that holds a cell has `None` as its only other alternative. A **worker** is a cell that also names the type of the source, so two workers with the same contents are two types.
 
 A **pointer** is an [address in the memory of C](foreign-code.md), written `Pointer`. It is a scalar: a store copies it, and nothing destroys what it designates. It has an equality but no order, and prints as `<pointer>`, in another value only. A union that holds one has `None` as its only other alternative.
 
@@ -507,6 +508,7 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 | Call | `call name(a, b)`, `call @op(a, b)` | Call a function returning `Void` or `Never`. A call returning `Never` ends the path. |
 | Blocking call | `block name(a, b)`, `block @op(a, b)` | Call a function that can wait, and [keep the thread](#blocking-calls) until it ends. Also a value. |
 | Detached start | `start name(a, b)` | [Start a task](#35-tasks) without a handle. Its function returns nothing and cannot fail. |
+| Detached action | `act name(copy(w), b)` | [Give the call to a worker](#actions-of-a-worker), without a handle. Its outcome is dropped. |
 | Read | `read(people, items, item(0), "name")` | The observer that runs depends on this part of the [source](#sources). |
 | Change | `change(people, length)` | What depends on this part of the source is out of date. |
 | Register drain | `defer_drain()` | At each exit of the outer block of an entry, run the [pending blocks](#when-pending-blocks-run) and wait for the [detached tasks](#the-end-of-a-program) before the drops registered earlier. |
@@ -559,6 +561,7 @@ A direct call names a function of the program or a **built-in**. An indirect cal
 | Derive | `call observer.derive(d, move(f))` | The same place, and a `Function<(): Boolean>` | Gives the observer the code that computes a derived value |
 | Refresh | `call observer.refresh(d)` | The place of the observer of a derived value | Brings the value up to date. The observer that runs depends on it. |
 | End | `call observer.end(w)` | The place of an observer | [Ends](#observers) it |
+| Worker read | `call worker.read(w, "available")` | A worker and a field that it [shows](#actions-of-a-worker) | Gives what the last action known here left in the field. The observer that runs depends on it. |
 
 `task.wait`, `task.first`, `task.first_failed`, `task.yield`, `task.park`, `task.turn` and `time.sleep` can wait, as an async function can. The operations on tasks go through a place and leave the handle in it, so its owner still drops it on every exit. The same holds for an observer.
 
@@ -628,7 +631,7 @@ value      = operand
            | ( "call" | "block" ) callee "(" [ operand { "," operand } ] ")"
            | start
 source_path = "(" place { "," ( string | "length" | "items" | "item" "(" operand ")" | "present" ) } ")"
-start      = "start" function_name "(" [ operand { "," operand } ] ")" [ "finalize" function_name ]
+start      = ( "start" | "act" ) function_name "(" [ operand { "," operand } ] ")" [ "finalize" function_name ]
 overflow   = "or" ( "stop" string location | "wrap" | "saturate" | "none" | "round" )
 location   = "at" [ string ] number ":" number
 place      = name { "." field_name | "[" ( index | "byte:" index | "contents" | tag ) "]" | shared
@@ -658,7 +661,7 @@ array_type = ( "Array" | "GrowingArray" | "Pool" ) "<" type ">" | "InlineArray" 
 table_type = "Set" "<" type ">" | "Map" "<" type "," type ">"
 function_type = "Function" "<" [ "async" ] "(" [ input_type { "," input_type } ] ")" ":" type [ "throws" type ] ">"
 task_type  = "Task" "<" type [ "throws" type ] ">"
-cell_type  = "Cell" "<" type ">"
+cell_type  = "Cell" "<" type ">" | "Worker" "<" string "," type ">"
 input_type = [ mode ] [ "followed" ] type
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
@@ -676,7 +679,7 @@ callee     = function_name | "@" name | "console.log" | "console.error"
            | "task.wait" | "task.is_cancelled" | "task.result" | "task.cancel" | "task.first"
            | "task.first_failed" | "task.begin" | "task.yield" | "task.ticket" | "task.park" | "task.wake"
            | "task.turn" | "task.is_closing" | "time.sleep"
-           | "observer.watch" | "observer.derive" | "observer.refresh" | "observer.end"
+           | "observer.watch" | "observer.derive" | "observer.refresh" | "observer.end" | "worker.read"
 ```
 
 An `identifier` is ASCII letters, digits and `_`, not starting with a digit. A `number` is decimal digits, an `integer` a number with an optional `-` before it. A `string` stands on one line, with the escapes of [constants](#24-operands-and-constants).
@@ -827,11 +830,21 @@ The last row looks at who started whom, through tasks that have ended too, becau
 
 - `start` runs the new task to its end at once.
 - `task.yield` and `task.turn` do nothing, and `time.sleep` keeps the thread.
-- A wait for a task that has not ended, or `task.park`, can never end: `stop: a blocking call waits for a task that cannot run`, on one line with the status 101.
+- A wait for a task that has not ended, or `task.park`, can never end: `stop: a blocking call waits for a task that cannot run`, on one line with the status 101. The task of an [action](#actions-of-a-worker) is the exception: the actions of its worker run until this one ends.
 
-`block time.sleep(ms)` keeps the thread for this time only.
+`block time.sleep(ms)` keeps the thread for this time only, and `block task.wait(t)` until the end of an action.
 
 The end of a blocking call, of a task that it starts or of a wait inside it is not the end of a turn.
+
+#### Actions of a worker
+
+`act f(copy(w), a)` gives a call to a [worker](threads.md#workers), its first argument. The function owns each parameter, or the parameter is a scalar. As a value, it gives a `Task` with the outcome of `f`. An engine can run `f` on another thread.
+
+- **The actions of a worker run in the order of their `act`.** The first turn of one comes after the end of the one before it, whatever this one waits for.
+- **`task.cancel` before the first turn** removes the action and drops its arguments, as for a task that never ran. Afterwards, the task becomes cancelled at once. The action goes on, and its outcome is dropped with its destructor.
+- **The [drain](#the-end-of-a-program) of the entry** waits for every action.
+
+**A worker shows** the fields of its contents that are `state`, have no `#`, and hold a scalar without places, an enumeration or a union of these. `worker.read` gives their values at the end of the last action, or those of the `record` before the first one. The end of an action makes the observers of the fields that differ out of date, even when the action fails, and before the task of its caller is ready. An engine with several threads can skip values between two reads, but never gives an older one after a newer one.
 
 #### The end of a program
 
@@ -939,7 +952,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `AlwaysReturns` | ends every path of a function that returns a value with a `return`, a `stop` or a `throw`, and never reaches the end of a function that returns `Never`. |
 | `ErrorTypes` | gives an error type with values (never `Void` nor `Never`), and sends the error of each `throw` and of each call of a function that has an error type where the [rule of types](#23-types) accepts it: into the `error` of the innermost `do … catch` whose first block holds the statement, else into the error type of the function. A function without an error type holds no failure that leaves it. |
 | `ValidParallel` | gives a parallel loop a counter, an end and a number of threads that are ordinary integers of the target. Its body has no `return`, no jump outside, no wait and no start of a task. |
-| `ValidWait` | makes a call that can wait in an async function only, unless it is a `block`. A `block` names an async callee or `time.sleep`. `defer_drain` stands in the outer block of an entry or test. |
+| `ValidWait` | makes a call that can wait in an async function only, unless it is a `block`. A `block` names an async callee, `time.sleep` or `task.wait`. `defer_drain` stands in the outer block of an entry or test. |
 
 ## 5. The crate
 

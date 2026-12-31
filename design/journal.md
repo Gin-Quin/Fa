@@ -4,7 +4,87 @@
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
 
+## 2026-12-31
+
+### Waiting for an older worker
+
+Rust formatting and Clippy passed · 1,116 tests passed
+
+The owner answered the last questions about the [workers](tasks/Run%20code%20on%20several%20threads.md#answers-of-the-owner).
+
+- **A worker can wait for an older one, even of its own type.** The chains and the trees of workers were refused (`CONC026`), although their waits can never form a circle. The compiler now accepts a wait [through a field that nothing changes](threads.md#a-cell-with-a-name-and-an-action): the other worker was there first. An action that changes the field, or a worker received as an argument, still makes the cycle an error.
+- Only the literal of a worker creates its contents. An action could also build them with `{ … }` or from a record with the same fields, which would have defeated this rule. This is now an ordinary error of type.
+- **`Semaphore` is a public type.** The library already had it for `Mutex` and `Channel`. Its limit is now a field, since two calls of `acquire` with different limits would have broken the order of the tasks. Its [documentation](../documentation/advanced/concurrency.md#limiting-the-calls) shows how to limit the calls that wait for a worker, whose queue has no limit.
+
+### Review of the workers
+
+Rust formatting and Clippy passed · 1,115 tests passed
+
+Two agents that didn't write the workers looked for programs with a wrong result. They proved eight defects, all corrected.
+
+On native:
+
+- **Blocking calls of one thread had to end in the opposite order.** Forty stages that pass values stopped as if nothing could go on. Each call now [keeps its stack](threads.md#threads-of-a-native-program). It costs 12 KB in a program with tasks, and a call to another worker takes 1.2 µs instead of 0.8 on two cores.
+- The pending blocks of the other workers of the thread waited for the end of a blocking call.
+- An observer missed the fields after the 64th.
+- A nested loop took threads of its own when the loop outside had a single round.
+
+Elsewhere:
+
+- **A computed default stopped the compiler** when a call of an action left the argument out. The caller now computes it. When it needs `self` or another parameter, the call is refused (`FN024`).
+- **An action could give the inside of its worker** in a tuple, an optional or another worker (`CONC024`).
+- On Bun, a program could end with status 1 after its success, when a thread that nobody had used was still starting.
+- Three refusals of an argument gave the code and the advice of a detached task.
+
+### Parallel loops after an action
+
+Rust formatting and Clippy passed · 1,115 tests passed
+
+On native, every `for parallel` ran on a single thread once a worker had run. Rounds that wait for each other then stopped the program, although [each one should have its own thread](../documentation/advanced/concurrency.md#1-parallel-iterations). The runtime took any other thread for a loop outside this one. Each thread now knows whether it runs a round, so a loop has its threads after an action and inside one, and a nested loop keeps the thread of its round.
+
+A computation in 800 rounds after an action takes 0.42 s instead of 1.86 s on eight cores. New programs cover [both](../conformance/level-7/parallel/waiting-rounds-after-an-action.fa) [places](../conformance/level-7/workers/rounds-in-actions.fa), and ran hundreds of times on one, two and eight cores.
+
+The suite also showed that a [project of level 6](../conformance/modules/level-6/tasks-of-components/screen.fa) can print its lines in another order on a loaded machine, with or without this change: 5 times out of 949 before it, 9 out of 931 after. Its loops wait for a number of turns, which a slow machine changes. It passes alone, and remains to correct.
+
+### Resting workers take no thread
+
+Rust formatting and Clippy passed · 1,115 tests passed
+
+In JavaScript, a new worker went to the thread with the fewest workers, even when these had nothing to do. Two long computations could then share a thread while the seven others were free. The program now counts the actions first. On Bun, two counts of prime numbers beside seven resting workers take 1.10 s instead of 2.01 s.
+
 ## 2026-12-30
+
+### Workers on several threads in JavaScript
+
+Rust formatting and Clippy passed · 1,114 tests passed
+
+The workers of a page and of Bun now run on [threads of the host](threads.md#threads-in-javascript), up to one for each core. Before, they took turns on the thread of the program. The language doesn't change.
+
+- Each thread runs the script of the program again, and only its actions. A build still gives one script.
+- The messages go through the program, at the end of each turn. So an action cancelled in the turn that sent it never begins.
+- The program forgets a worker that nothing holds: after 5,000 workers made one after the other, it still knew 65.
+- What `postMessage` refuses crosses too: a long chain, a table, an object with a hidden function.
+- An action of `conformance/ir` read the contents of a worker from outside, which the IR never allowed. It is corrected.
+
+Four counts of prime numbers up to 1,500,000 took 0.26 s instead of 0.68 s on Bun. The interpreter and Bun gave the same result on 550 random programs with workers. Pages were tried in Chromium, also from a file, and in Firefox. WebKit doesn't start on this machine, so Safari is not verified.
+
+### Workers
+
+Rust formatting and Clippy passed · 1,113 tests passed
+
+This is the third and last part of the [threads](tasks/Run%20code%20on%20several%20threads.md): [the workers](../documentation/advanced/concurrency.md#2-workers). `Worker { … }` declares a type in an ordinary file, and its public methods become actions. They run one at a time, in the order of the calls, on the three engines. The owner still has [five choices to confirm](tasks/Run%20code%20on%20several%20threads.md#answers-of-the-owner), and no other model has reviewed this part yet.
+
+- An action uses the ordinary `start`, `await` and `Task`. The compiler has one new operation, which sends a call to the queue of its worker.
+- A worker keeps its turn while its action waits. Two workers that could wait for each other are therefore refused (`CONC026`).
+- A cancelled action never runs if it was still in the queue. Otherwise it goes on without its caller. The program waits for every action that it accepted.
+- The others read the public `state` fields of a worker directly, and observers follow them. They change together at the end of each action.
+- Native runs the workers on several threads. JavaScript runs them in turns on one, so a long computation still blocks a page.
+- The documentation no longer describes `WorkerPool`, `.worker.fa` files and `stop()`.
+
+Besides the conformance programs, 950 random programs gave the same result on the interpreter and Bun, and 310 on the interpreter and native. A server whose handlers share a worker answered 120 clients at once on Bun and native. The main defects found on the way, all corrected:
+
+- In JavaScript, a cancelled action that had not begun showed what the current one was still changing.
+- A cancelled receiver could change the place of the next value of a channel. The semaphore of the library now counts and waits in one operation.
 
 ### Parallel loops
 

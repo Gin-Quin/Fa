@@ -215,7 +215,7 @@ See [modules](/architecture/modules).
 
 ## Concurrency without data races
 
-Worker boundaries require an independent copy, a common Mutex or proven exclusive transfer; a Task never crosses, references cannot cross at all, and only shared types (mutexes, atomics, channels) can be shared mutably — so a data race does not typecheck:
+What a [worker](/advanced/concurrency#2-workers) receives is copied or moved, functions, tasks and references can't cross, and only shared types (mutexes, atomics, channels) can be shared mutably — so a data race does not typecheck:
 
 ```fa
 for parallel item, index in items {

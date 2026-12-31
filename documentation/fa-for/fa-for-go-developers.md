@@ -187,7 +187,7 @@ while let item = await channel.receive() {
 }
 ```
 
-Data races are impossible by construction: worker boundaries require an independent copy, a common Mutex or proven exclusive transfer; a Task never crosses, references cannot cross at all, and only shared types (channels, mutexes, atomics) can be shared mutably. `go vet` has nothing left to find.
+Data races are impossible by construction: what a [worker](/advanced/concurrency#2-workers) receives is copied or moved, functions, tasks and references can't cross, and only shared types (channels, mutexes, atomics) can be shared mutably. `go vet` has nothing left to find.
 
 For CPU-bound work, `for parallel` beats hand-rolled worker goroutines:
 

@@ -203,17 +203,16 @@ A unique resource field cannot be copied as a fix (`MEM003`); transfer its compl
 
 ### Unique values
 
-A `Task`, a type declaring `destroy` (a resource), and every composite owning one are unique. Built-in lifetime owners are unique too; the only shared identity types are the synchronization handles listed below. Except for the Task-consuming contract below, its parameter borrows; it has no counted shared-owner exception. Assignment transfers ownership; using the old owner is `MEM002`. Like any operation that invalidates, the move invalidates the references into the value (`REF001`) and is refused while a loop iterates over it (`REF012`). A unique value also can't move while code that runs later still reads it: a started block or call not awaited yet (`REF013`), a `watch` block or a `derived` value that reads the moved place and may still run (its scope is open, or it was given to a subscription), a function reading a module-level value (`MEM002`); a function used as a value is checked where it runs (`MEM002` at a call after the move). Such code uses the whole value that it names, even to read one field: `let count = shelf.count` before it lets another field of `shelf` move. A copyable value is copied there instead. `copy` is `MEM003`. A second resource requires a new instance, such as `open`, `create` or a constructor.
+A `Task`, a type declaring `destroy` (a resource), and every composite owning one are unique. Built-in lifetime owners are unique too; the only shared identity types are the synchronization handles and the workers listed below. Except for the Task-consuming contract below, its parameter borrows; it has no counted shared-owner exception. Assignment transfers ownership; using the old owner is `MEM002`. Like any operation that invalidates, the move invalidates the references into the value (`REF001`) and is refused while a loop iterates over it (`REF012`). A unique value also can't move while code that runs later still reads it: a started block or call not awaited yet (`REF013`), a `watch` block or a `derived` value that reads the moved place and may still run (its scope is open, or it was given to a subscription), a function reading a module-level value (`MEM002`); a function used as a value is checked where it runs (`MEM002` at a call after the move). Such code uses the whole value that it names, even to read one field: `let count = shelf.count` before it lets another field of `shelf` move. A copyable value is copied there instead. `copy` is `MEM003`. A second resource requires a new instance, such as `open`, `create` or a constructor.
 
 | Built-in value | Category and lifetime |
 | --- | --- |
 | `Task<Result>` (with its declared errors) | unique; await/Task-consuming calls consume its owner; cancellation ends its computation; executor-local |
-| Worker handle of a `*.worker.fa` type | unique; `stop()` or scope exit ends the worker |
-| `WorkerPool<Worker>` | unique; `shutdown()` or scope exit ends its pool |
 | `std.net.TcpListener` | unique; `close()` or destruction ends the listener |
 | `std.net.TcpStream` | unique; `close()` or destruction ends the socket |
 | `Subscription` | unique; `stop()` or scope exit ends the subscription |
-| `Mutex<Value>`, `Channel<Value>`, `AtomicInteger`, `AtomicBoolean` | shared; a copy designates the same contents, which end with the last handle |
+| `Mutex<Value>`, `Semaphore`, `Channel<Value>`, `AtomicInteger`, `AtomicBoolean` | shared; a copy designates the same contents, which end with the last handle |
+| A [worker](/advanced/concurrency#2-workers) | shared; a copy designates the same worker, which ends with its last handle and its last action |
 
 Any further built-in lifetime owner, including a library server resource with close/stop/dispose, follows the unique rule; the explicit synchronization handles retain their sharing contract. A method name alone does not make an ordinary user type unique: its `destroy` does. Foreign `Pointer` and `CString` are addresses, not automatic allocation owners; foreign code wraps an owned C lifetime in a resource with `destroy`.
 
@@ -258,7 +257,7 @@ An implicit function adapter cannot copy a resource result into a plain data res
 
 ### Shared handles
 
-`Mutex`, `AtomicInteger`, `AtomicBoolean` and `Channel` handles share identity: assignment or `copy` gives access to the same state. An object, tuple, optional or union containing only ordinary values and these handles has ordinary value semantics: its data copies as values and its handles keep their identity. An explicit copy of a composite containing both a handle and a structure duplicates its owned data independently and retains the handle; keeping both composites requires `copy`. Only the methods of a shared value reach its contents.
+`Mutex`, `Semaphore`, `AtomicInteger`, `AtomicBoolean` and `Channel` handles share identity: assignment or `copy` gives access to the same state. An object, tuple, optional or union containing only ordinary values and these handles has ordinary value semantics: its data copies as values and its handles keep their identity. An explicit copy of a composite containing both a handle and a structure duplicates its owned data independently and retains the handle; keeping both composites requires `copy`. Only the methods of a shared value reach its contents.
 
 ```fa
 use { Mutex } = std.concurrency
@@ -398,7 +397,7 @@ function reader = (input: Array<Integer>): Reader => {
 console.log(reader([1, 2])())
 ```
 
-Across workers, use an independent copy, a common `Mutex`, or a proven exclusive transfer invalidating the source and all its aliases. An unprotected alias or a value borrowed from `Guard.value` cannot escape its protection. A Task never crosses a worker boundary, including inside another value. See [shared values](/advanced/concurrency#shared-values).
+Between a [worker](/advanced/concurrency#what-crosses-the-boundary) and the others, an ordinary value is copied, and a collection moves at its last use or needs `copy`. A function, a task, a reference and a unique value never cross, including inside another value (`CONC024`). On native targets, a common `Mutex` can. See [shared values](/advanced/concurrency#shared-values).
 
 ## Diagnostics and fixes
 

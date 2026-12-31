@@ -567,6 +567,7 @@ For a page and for Bun, a [check of the whole program](../packages/lowering/src/
 - The check says nothing of a plain function that comes from a field, a collection or a value of a module. The page then stops when it has to wait.
 - The end of a value runs its destructor, which can start a task.
 - A test never runs in a page, so its file has no such error.
+- A blocking call of an [action](threads.md#workers) is a `block task.wait`, which this check refuses like the others. An action that waits is another worker's code, so it is no part of the way of its caller.
 - On Bun, `sleep` can keep the thread, but not a function of the platform. So the check only runs there for a program that has one.
 
 ## 6. Tests

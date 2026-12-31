@@ -283,7 +283,7 @@ Requirements follow the code started with [`start`](/advanced/concurrency#callin
 
 The body of a [parallel loop](/advanced/concurrency#1-parallel-iterations) can read the requirements, but can't modify them unless they are [shared values](/advanced/concurrency#shared-values).
 
-Requirements do **not** cross worker boundaries. A [worker](/advanced/concurrency#multithreading) runs on another thread, and only receives copies of the arguments it is given: a value it needs has to be passed explicitly. The methods of a worker type can't declare requirements.
+Requirements do **not** cross worker boundaries. A [worker](/advanced/concurrency#2-workers) can run on another thread, and only receives its arguments: pass it explicitly a value that it needs. Its [actions](/advanced/concurrency#using-workers) can't declare requirements (`CONC024`). They can `provide` a value for the functions that they call.
 
 ## When to use them
 

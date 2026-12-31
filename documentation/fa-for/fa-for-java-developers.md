@@ -242,7 +242,7 @@ for parallel item, index in items {
 }
 ```
 
-An `async` function can also be called synchronously, so there is no `CompletableFuture` plumbing and no reactive-streams library. Data races are impossible: worker boundaries require an independent copy, a common Mutex or proven exclusive transfer; a Task never crosses, references cannot cross, and only shared types (mutexes, atomics, channels) can be shared mutably. See [concurrency](/advanced/concurrency).
+An `async` function can also be called synchronously, so there is no `CompletableFuture` plumbing and no reactive-streams library. Data races are impossible: what a [worker](/advanced/concurrency#2-workers) receives is copied or moved, functions, tasks and references can't cross, and only shared types (mutexes, atomics, channels) can be shared mutably. See [concurrency](/advanced/concurrency).
 
 ## Modules
 

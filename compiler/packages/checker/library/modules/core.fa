@@ -165,20 +165,22 @@ export namespace = {
 		function project = (
 			codebase: Codebase
 			loaded: Array<Integer>
+			requested: Array<AtomicBoolean>
 			sources: SourceMap
 			target: Target
 		): Self => {
 			mutable positions: Array<Integer?> = codebase.files.map((_file): Integer? => none)
 			mutable scopes: Array<Scope> = []
 			for position, file in loaded {
-				at(positions, position) = file
+				use place = at(positions, position)
+				place = file
 				scopes.push({ identity = identity.ofText(sources.fileName(file)), file })
 			}
 			Self {
 				codebase = copy codebase
 				loaded = copy loaded
 				positions
-				requested = codebase.files.map((_file) => AtomicBoolean {})
+				requested = copy requested
 				exports = loaded.map((_file): Name? => none)
 				scopes
 				target
@@ -458,7 +460,8 @@ export namespace = {
 			if known is none or known is not Symbol.Local or known.valueType == valueType {
 				return false
 			}
-			at(self.scopes, self.current).names[name] = Symbol.Local { valueType }
+			use scope = at(self.scopes, self.current)
+			scope.names[name] = Symbol.Local { valueType }
 			true
 		}
 
@@ -504,7 +507,8 @@ export namespace = {
 			bindings: Bindings
 		): Integer mutates self.scopes => {
 			let scope = self.addScope(bounds, identity)
-			at(self.scopes, scope).block = Block { bindings = copy bindings }
+			use added = at(self.scopes, scope)
+			added.block = Block { bindings = copy bindings }
 			scope
 		}
 
@@ -546,7 +550,7 @@ export namespace = {
 			while position is not none {
 				use scope = at(self.scopes, position)
 				if scope.isTurn {
-					for _, symbol in scope.names {
+					for (_, symbol) in scope.names {
 						if symbol is Symbol.Declaration {
 							found.push({ scope = position, name = symbol.name })
 						}
@@ -559,7 +563,7 @@ export namespace = {
 
 		function namesOf = (self, scope: Integer): Array<String> => {
 			mutable names: Array<String> = []
-			for name, symbol in at(self.scopes, scope).names {
+			for (name, symbol) in at(self.scopes, scope).names {
 				if symbol is not Symbol.Local { names.push(name) }
 			}
 			names
@@ -628,8 +632,8 @@ export namespace = {
 			Symbol.Refused | Symbol.Local | Symbol.Missing | Symbol.Sleep => none
 			Symbol.Time => {
 				if name == "sleep" { return Symbol.Sleep }
-				let library = self.codebase.standard() ?? return none
-				let time = self.codebase.member(library, "time")
+				let standard = self.codebase.standard() ?? return none
+				let time = self.codebase.member(standard, "time")
 				if time is none or time is not Entry.Folder { return none }
 				self.entrySymbol(self.codebase.member(time.id, name) ?? return none)
 			}
@@ -639,12 +643,12 @@ export namespace = {
 					let file = self.codebase.settings(at(self.loaded, self.file())) ?? return none
 					return self.entrySymbol(Entry.File { file })
 				}
-				let library = self.codebase.standard() ?? return none
-				self.entrySymbol(self.codebase.member(library, name) ?? return none)
+				let standard = self.codebase.standard() ?? return none
+				self.entrySymbol(self.codebase.member(standard, name) ?? return none)
 			}
 			Symbol.Folder as { id } =>
 				self.entrySymbol(self.codebase.member(id, name) ?? return none)
-			Symbol.Declaration as { name = owner } => {
+			Symbol.Declaration as { name as owner } => {
 				let scope = self.namespaceScope(owner) ?? return none
 				if name.startsWith("#") and not self.isInside(scope) { return none }
 				self.declared(scope, name)
@@ -871,7 +875,8 @@ function declareExport = (checker: Checker, node: NodeId): Boolean mutates check
 		checker.error(codes.exportCount, message, name.span())
 		return false
 	}
-	at(checker.state.modules.exports, file) = name
+	use place = at(checker.state.modules.exports, file)
+	place = name
 	true
 }
 

@@ -78,7 +78,7 @@ use compileTime = root.compileTime.core
 use { Components, Computation } = root.components.core
 use derived = root.derived.core
 use { Role } = root.entry
-use { ErrorTypes } = root.errors
+use { ErrorShape, ErrorTypes } = root.errors
 use { Callbacks } = root.functions.effects
 use { FunctionEntry } = root.functions.core
 use foreign = root.functions.foreign
@@ -701,19 +701,21 @@ export namespace = {
 		mutable checker = Checker {
 			tree = copy files.tree
 			target
-			state = { modules = Modules.project(codebase, loaded, requested, files.tree, target) }
+			state = {
+				modules = Modules.project(codebase, loaded, requested, files.tree.sourceMap, target)
+			}
 		}
 		-- Alternative positions are part of the proof of a match. If specialization added members to
 		-- `Error`, check again with their positions reserved up front.
-		mutable expected: Array<TaggedId> = []
+		mutable expected: Array<ErrorShape> = []
 		mutable executable: Checked? = none
 		mutable effects: Callbacks = {}
 		mutable early: Set<Name> = []
 		mutable result: CheckResult? = none
 		for 0..checked.maximumDepth {
 			checker.state = State {
-				modules = Modules.project(codebase, loaded, requested, files.tree, target)
-				errorTypes = ErrorTypes.new(expected)
+				modules = Modules.project(codebase, loaded, requested, files.tree.sourceMap, target)
+				errorTypes = { expected = copy expected }
 				callbacks = effects
 				compileTime = { answers = copy answers }
 				globals = { early = copy early }
@@ -722,7 +724,7 @@ export namespace = {
 			let replays = functionEffects.resolveCallbacks(checker)
 			effects = copy checker.state.callbacks
 			expected = copy checker.state.errorTypes.found
-			if replays or executable is none and not checker.state.errorTypes.complete() {
+			if replays or executable is none and not checker.state.errorTypes.isComplete() {
 				continue
 			}
 			if compileTime.asks(checker) and checker.state.modules.isComplete() {
@@ -772,7 +774,7 @@ export namespace = {
 				early = copy checker.state.globals.early
 				continue
 			}
-			if checker.state.errorTypes.complete() {
+			if checker.state.errorTypes.isComplete() {
 				modules.reportFolderConflicts(checker, files.roots)
 				let last = executable ?? candidate
 				result = CheckResult.Checked(validated(checker, last))

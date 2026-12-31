@@ -1,0 +1,629 @@
+-- Errors: the type after `throws`, failures of calls and `throw`, what `try` and `catch` cover and
+-- what leaves a body.
+use { at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use events = root.access.events
+use branches = root.branches
+use { Checker } = root.check
+use {
+	DeclaredMember
+	ExpressionKind
+	Field
+	LocalId
+	ObjectPart
+	Payload
+	TaggedId
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use { Facts } = root.facts
+use genericDeclarations = root.generics.declarations
+use identity = root.identity
+use namedUnions = root.namedUnions
+use objects = root.objects.core
+use recordStores = root.recordStores
+use { Body, Cover, LocalKind, ReturnRule } = root.scopes
+use statements = root.statements
+use { BlockValue, Effects, Value, Wants, Way } = root.values
+use {
+	builtinError
+	Covered
+	covered
+	ErrorMember
+	ErrorShape
+	fails
+	includesErrorFamily
+	misplacedStoreTry
+	thrown
+} = errors
+
+export namespace = {
+	-- Only declarations encountered after the first use of `Error` need reservations. The same
+	-- template can supply several distinct groups of tags.
+	type ErrorShape = {
+		declaration: UInt64
+		name: Name
+		members: Array<ErrorMember>
+	}
+
+	-- The decisions a use of `Error` can need before the data of a specialized member is known. A
+	-- literal is read in the current table of types on each pass.
+	type ErrorMember = {
+		name: Name
+		literal: NodeId?
+		lacksEquality: Boolean
+	}
+
+	type ErrorTypes = {
+		all: ValueType? = none
+
+		-- Whether the check of a body declares or specializes an error.
+		isSpecialized: Boolean = false
+
+		builtins: Map<String, TaggedId> = []
+		withoutEquality: Set<ValueType> = []
+		expected: Array<ErrorShape> = []
+		found: Array<ErrorShape> = []
+		reserved: Array<ValueType> = []
+		remainders: Array<ValueType> = []
+
+		function lacksEquality = (self, valueType: ValueType): Boolean =>
+			self.withoutEquality.includes(valueType)
+
+		-- Whether every reservation was used, in the same order.
+		function isComplete = (self): Boolean => self.expected == self.found
+	}
+
+	-- What a covered operand gives.
+	type Covered<Result> = {
+		result: Result
+		errors: ValueType
+
+		-- What is known where the operand can fail, for a `catch`.
+		failures: Facts?
+	}
+
+	-- Removing specific errors still leaves room for new specializations. The remaining type may
+	-- itself appear inside another union or optional.
+	function includesErrorFamily = (checker: Checker, valueType: ValueType): Boolean => {
+		use types = checker.state.types
+		let all = checker.state.errorTypes.all
+		if all is not none and types.accepts(valueType, all) { return true }
+		checker.state.errorTypes.remainders.some((errors) => types.accepts(valueType, errors))
+	}
+
+	function recordErrorDifference = (
+		checker: Checker
+		left: ValueType
+		right: ValueType
+		remaining: ValueType
+	) mutates checker.state.errorTypes => {
+		if remaining is ValueType.Never
+			or not includesErrorFamily(checker, left)
+			or includesErrorFamily(checker, right)
+			or checker.state.errorTypes.remainders.includes(remaining) { return }
+		checker.state.errorTypes.remainders.push(remaining)
+	}
+
+	-- An error declared or specialized after the first use of `Error`.
+	function lateError = (
+		checker: Checker
+		name: Name
+		members: Array<DeclaredMember>
+		shape: Array<ErrorMember>
+	): ValueType? mutates checker.state => {
+		-- Its own arguments can hold every error, and this one with them.
+		let position = checker.state.errorTypes.found.length
+		let declaration = identity.pair(identity.nameIdentity(checker, name), position)
+		let found = ErrorShape { declaration, name, members = copy shape }
+		let isReserved = checker.state.errorTypes.expected.get(position) == found
+		checker.state.errorTypes.found.push(found)
+		if not isReserved {
+			return checker.state.types.addNamedUnion(name.text, declaration, members, true)
+		}
+		let union = at(checker.state.errorTypes.reserved, position)
+		if not checker.state.types.defineMembers(union, members) {
+			checker.error(codes.infiniteType, "This error has no finite payload", name.span())
+			return none
+		}
+		checker.state.types.markRecursive(union, name.text)
+		union
+	}
+
+	-- The prelude uses the same nominal alternatives and ordinary object data as `Errors`.
+	function builtinError = (checker: Checker, name: String): TaggedId? mutates checker.state => {
+		let known = checker.state.errorTypes.builtins.get(name)
+		if known is not none { return known }
+		let fields = fieldsOf(name) ?? return none
+		let payload = if fields.length == 0 { none } else {
+			let object = checker.state.types.addObject(
+				fields.map(
+					(field) => Field.new(
+						field
+						if field is "index" | "length" | "position" {
+							ValueType.Integer(checker.target.integer())
+						} else {
+							ValueType.String
+						}
+					)
+				)
+			)
+			Payload.Record { id = object }
+		}
+		let isCapacity = name == "CapacityError"
+		let union = checker.state.types.addNamedUnion(
+			if isCapacity { name } else { "" }
+			0
+			[{ name = if isCapacity { "InlineFull" } else { name }, payload }]
+			true
+		)
+		-- The union of a single member is this member.
+		if union is not ValueType.Tagged { return none }
+		checker.state.errorTypes.builtins[name] = union.id
+		union.id
+	}
+
+	-- In a single compilation `Error` is the union of all its error members.
+	function errorType = (checker: Checker, span: SourceSpan): ValueType? mutates checker.state => {
+		let known = checker.state.errorTypes.all
+		if known is not none { return known }
+		mutable errors: Array<ValueType> = []
+		for name in builtinNames {
+			errors.push(ValueType.Tagged { id = builtinError(checker, name) ?? return none })
+		}
+		mutable position = 0
+		while position < checker.state.declaredTypes.length {
+			if objects.declaredErrorsAt(checker, position) {
+				errors.push(objects.resolved(checker, position, span) ?? return none)
+			}
+			position += 1
+		}
+		for index in 0..checker.state.errorTypes.expected.length {
+			errors.push(reserveError(checker, index) ?? return none)
+		}
+		let all = checker.state.types.union(errors)
+		checker.state.errorTypes.all = all
+		all
+	}
+
+	-- A failing path of an operation of the language, which has already evaluated its inputs. Only
+	-- the failure path constructs the error and its data.
+	function operationFailure = (
+		checker: Checker
+		body: Body
+		operation: String
+		error: String
+		fields: Array<Value>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let id = builtinError(checker, error) ?? return none
+		if not fails(checker, body, ValueType.Tagged { id }, operation, span) { return none }
+		let valueType = checker.state.types.tagged(id).data()
+		let data = if valueType is none { none } else {
+			mutable parts: Array<ObjectPart> = []
+			for value, field in fields {
+				parts.push(ObjectPart.Value { field, value = value.expression })
+			}
+			checker.state.code.add(ExpressionKind.Object { parts }, valueType, span)
+		}
+		let kind = ExpressionKind.Tag { tag = id, data }
+		let failure = Value.new(checker.state.code, kind, ValueType.Tagged { id }, span)
+		thrown(checker, failure, span)
+	}
+
+	-- The successful result can carry a record of past errors, but an error itself leaves through
+	-- `throws`. Check the alternatives after resolving aliases.
+	function successType = (
+		checker: Checker
+		result: ValueType
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		-- The code that the compiler writes reads the records too.
+		if checker.state.modules.derivedScope() == checker.state.modules.current { return result }
+		let members = checker.state.types.members(result)
+		let error = members.find((member) => checker.state.types.isError(member))
+		if error is none { return result }
+		let name = checker.typeName(error)
+		let message = "`{name}` is an error. Remove it from the result and declare `throws {name}` to propagate it"
+		checker.error(codes.errorInResult, message, span)
+		none
+	}
+
+	-- The type written after `throws`: errors only.
+	function declaredErrors = (
+		checker: Checker
+		node: NodeId
+	): ValueType? mutates checker.state => {
+		let errors = checker.writtenType(node, false) ?? return none
+		-- The generic parameter of the errors of a function that has none gives `Never`.
+		let areErrors = errors is ValueType.Never
+			or checker.state.types.everyMember(
+				errors
+				(error) =>
+					checker.state.types.isError(error)
+						or genericDeclarations.abstractParameter(checker, error) is not none
+			)
+		if areErrors { return errors }
+		let written = expressions.describe(checker, errors)
+		let message = "`throws` takes errors, and {written} is not one: declare an `Errors` type, like `type Failure = Errors {{ Missing }}`"
+		checker.error(codes.notAnErrorType, message, checker.span(node))
+		none
+	}
+
+	-- `throw error`: the code after it is never reached.
+	function throwError = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable error = expressions.value(checker, body, node, Wants.Value) ?? return none
+		if not error.effects.completes {
+			error.at(checker.state.code, span)
+			return error
+		}
+		let errors = error.valueType()
+		if not checker.state.types.isError(errors) {
+			let written = expressions.describe(checker, errors)
+			let message = "`throw` takes an error, and this is {written}: declare an `Errors` type and throw one of its members"
+			checker.error(codes.notAnError, message, error.span())
+			return none
+		}
+		if not fails(checker, body, errors, none, span) { return none }
+		body.facts.neverReached()
+		thrown(checker, error, span)
+	}
+
+	-- Collects failures only while checking the operand, even when checking fails.
+	function covered = <Result>(
+		checker: Checker
+		body: Body
+		cover: Cover
+		check: (checker: Checker, body: Body) => Result? mutates checker.state, body
+	): Covered<Result>? mutates checker.state, body => {
+		let enclosing = copy body.cover
+		body.cover = copy cover
+		let result = check(checker, body)
+		let collected = copy body.cover
+		body.cover = enclosing
+		if result is none or collected is none { return none }
+		when collected is {
+			Cover.Try as { errors } => Covered { result, errors, failures = none }
+			Cover.Catch as { errors, failures } => Covered { result, errors, failures }
+		}
+	}
+
+	-- A generated wrapper of an operation forwards every failure of its operation. There is no
+	-- written `try` to diagnose when the operation cannot fail.
+	function wrapperOperation = (
+		checker: Checker
+		body: Body
+		operation: (checker: Checker, body: Body) => Value? mutates checker.state, body
+	): Value? mutates checker.state, body => {
+		let { result, errors } = covered(checker, body, uncovered, operation) ?? return none
+		body.errors = errors
+		result
+	}
+
+	-- The errors that a `try` covers leave the body.
+	function propagating = <Result>(
+		checker: Checker
+		body: Body
+		span: SourceSpan
+		check: (checker: Checker, body: Body) => Result? mutates checker.state, body
+	): Result? mutates checker.state, body => {
+		if body.cover is Cover.Catch {
+			let message = "This `catch` handles the errors that `try` would propagate: remove `try`"
+			checker.error(codes.tryInsideCatch, message, span)
+			return none
+		}
+		let { result, errors } = covered(checker, body, uncovered, check) ?? return none
+		if errors is ValueType.Never {
+			needless(checker, codes.needlessTry, "This code can't fail: remove `try`", span)
+		} else if not leave(checker, body, errors, codes.undeclaredPropagation, span) {
+			return none
+		}
+		result
+	}
+
+	-- A failure in the assigned value alone belongs to a `try` on that value.
+	function misplacedStoreTry = (checker: Checker, span: SourceSpan) mutates checker.state => {
+		let message = "The assignment itself can't fail. Remove `try` or put it before the value that can fail"
+		checker.error(codes.tryOnStore, message, span)
+	}
+
+	-- When the target is safe, only the operation can justify the prefix. Collect its failures
+	-- separately, even if the right operand can fail with the same error.
+	function tryOperator = (
+		checker: Checker
+		body: Body
+		span: SourceSpan
+		operation: (checker: Checker, body: Body) => Value? mutates checker.state, body
+	): Value? mutates checker.state, body => {
+		let { result, errors } = covered(checker, body, uncovered, operation) ?? return none
+		if errors is ValueType.Never {
+			misplacedStoreTry(checker, span)
+			return none
+		}
+		if fails(checker, body, errors, none, span) { result } else { none }
+	}
+
+	-- `left catch name => handler`. The handler is the second branch. It starts where the first one
+	-- can fail.
+	function catchError = (
+		checker: Checker
+		body: Body
+		left: NodeId
+		name: Name
+		handler: NodeId
+		span: SourceSpan
+		given: Wants
+	): Value? mutates checker.state, body => {
+		let wants = given.branch()
+		let cover = Cover.Catch { errors = ValueType.Never, failures = none }
+		let declared = body.locals.length
+		let first = covered(
+			checker
+			body
+			cover
+			(checker, body) => statements.expressionBlock(checker, body, left, wants)
+		)
+			?? return none
+		let failures = first.failures
+		if failures is none {
+			needless(checker, codes.needlessCatch, "This code can't fail: remove `catch`", span)
+			mutable dead = copy body
+			dead.facts.neverReached()
+			-- There is no error type to check uses of the binding against.
+			checkHandler(checker, dead, name, none, handler, Wants.Any)
+			return branches.intoValue(checker, first.result, span)
+		}
+		let success = copy body.facts
+		body.facts = failures
+		if not events.localsEnd(checker, body, declared, span) { return none }
+		let handled = checkHandler(checker, body, name, first.errors, handler, wants)
+		body.facts.join(success)
+		let { error, block } = handled ?? return none
+		let operand = first.result
+		let joined = branches.join(
+			checker
+			Way.ofBranch(checker.state.code, operand, checker.span(left))
+			Way.ofBranch(checker.state.code, block, checker.span(handler))
+			wants
+		)
+			?? return none
+		let valueType = joined.valueType()
+		if not recordStores.joinedBlock(checker, body, operand.block, valueType)
+			or not recordStores.joinedBlock(checker, body, block.block, valueType) { return none }
+		let kind = ExpressionKind.Catch { body = operand.block, error, handler = block.block }
+		let effects = operand.effects.either(block.effects)
+		Value.new(
+			checker.state.code
+			kind
+			valueType
+			span
+			interval = joined.interval
+			effects = effects
+		)
+	}
+
+	-- A failure of a call or an explicit `throw` goes to the innermost cover. Gives `false` when
+	-- nothing handles it.
+	function fails = (
+		checker: Checker
+		body: Body
+		errors: ValueType
+		operation: String?
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		let started = body.started
+		if started is not none and started.span == span {
+			let all = checker.state.types.union([started.errors, errors])
+			if body.started is not none { body.started.errors = all }
+			return true
+		}
+		let cover = body.cover
+		if cover is none {
+			if operation is none {
+				return leave(checker, body, errors, codes.undeclaredThrow, span)
+			}
+			let name = checker.typeName(errors)
+			let message = "`{operation}` can fail with `{name}`. Use `try` to propagate the error, or `catch` to handle it."
+			checker.error(codes.unhandledError, message, span)
+			return false
+		}
+		let all = checker.state.types.union([cover.errors, errors])
+		body.cover = when cover is {
+			Cover.Try => Cover.Try { errors = all }
+			Cover.Catch as { failures } => Cover.Catch {
+				errors = all
+				failures = gathered(failures, body.facts)
+			}
+		}
+		true
+	}
+
+	-- The errors of a function whose body is checked: those that leave it. Written ones must all
+	-- leave, down to each member.
+	function exactErrors = (
+		checker: Checker
+		name: String
+		body: Body
+		written: NodeId?
+	): ValueType? mutates checker.state => {
+		let declared = body.declaredErrors ?? return body.errors
+		if written is none { return body.errors }
+		let remaining = checker.state.types
+			.members(declared)
+			.filter((error) => not checker.state.types.accepts(body.errors, error))
+		if remaining.length == 0 { return body.errors }
+		-- The code that an `@if` drops can throw them for another constant, with the same signature.
+		if body.dropsCode { return declared }
+		let message = if body.errors is ValueType.Never {
+			"`{name}` never fails: remove `throws {checker.typeName(declared)}`"
+		} else {
+			let missing = checker.typeName(checker.state.types.union(remaining))
+			"`{name}` never fails with `{missing}`: remove it from `throws`"
+		}
+		checker.error(codes.errorNeverLeaves, message, checker.span(written))
+		none
+	}
+
+	-- The expression that throws a value.
+	function thrown = (
+		checker: Checker
+		error: Value
+		span: SourceSpan
+	): Value mutates checker.state.code => {
+		let kind = ExpressionKind.Throw { operand = error.expression }
+		let effects = error.effects.followedBy(Effects.effect(false, false))
+		Value.new(checker.state.code, kind, ValueType.Never, span, effects = effects)
+	}
+
+	-- The two paths of an operation. Their type is determined by the operation.
+	function choice = (
+		checker: Checker
+		condition: Value
+		yes: Value
+		no: Value
+		valueType: ValueType
+		span: SourceSpan
+	): Value mutates checker.state.code => {
+		let kind = ExpressionKind.If {
+			condition = condition.expression
+			thenBlock = yes.intoBlock(checker.state.code).block
+			elseBlock = no.intoBlock(checker.state.code).block
+		}
+		let effects = condition.effects.followedBy(yes.effects.either(no.effects))
+		Value.new(checker.state.code, kind, valueType, span, effects = effects)
+	}
+}
+
+-- A `try` that covers no failure yet.
+let uncovered = Cover.Try { errors = ValueType.Never }
+
+let builtinNames = [
+	"IndexError"
+	"CapacityError"
+	"KeyNotFound"
+	"DivisionByZero"
+	"ArithmeticError"
+	"ParseError"
+	"Utf8Error"
+	"Cancelled"
+]
+
+-- The fields of the single member of an error of the prelude, in display order.
+function fieldsOf = (name: String): Array<String>? => when name is {
+	"IndexError" => ["index", "length"]
+	"KeyNotFound" => ["key"]
+	"ArithmeticError" => ["message"]
+	"ParseError" => ["input", "message"]
+	"Utf8Error" => ["position"]
+	"CapacityError" | "DivisionByZero" | "Cancelled" => []
+	else => none
+}
+
+function reserveError = (checker: Checker, position: Integer): ValueType? mutates checker.state => {
+	let shape = copy at(checker.state.errorTypes.expected, position)
+	mutable members: Array<DeclaredMember> = []
+	for { name, literal } in shape.members {
+		let payload = if literal is none { none } else {
+			let value = namedUnions.memberLiteral(checker, literal) ?? return none
+			let valueType = checker.state.code.expression(value).valueType
+			Payload.Literal { value, valueType }
+		}
+		members.push({ name = name.text, payload })
+	}
+	let union = checker.state.types.addNamedUnion(shape.name.text, shape.declaration, members, true)
+	for tag, index in checker.state.types.members(union) {
+		if at(shape.members, index).lacksEquality {
+			checker.state.errorTypes.withoutEquality.add(tag)
+		}
+	}
+	checker.state.errorTypes.reserved.push(union)
+	union
+}
+
+-- Warns about code that can't fail. Another use of a generic function can have errors where this
+-- one has none.
+function needless = (
+	checker: Checker
+	code: String
+	message: String
+	span: SourceSpan
+) mutates checker.state => {
+	let types = checker.state.generics.active.types()
+	if types.some((valueType) => valueType is ValueType.Never) { return }
+	checker.warning(code, message, span)
+}
+
+function checkHandler = (
+	checker: Checker
+	body: Body
+	name: Name
+	errors: ValueType?
+	handler: NodeId
+	wants: Wants
+): { error: LocalId, block: BlockValue }? mutates checker.state, body => {
+	body.openScope()
+	let error = checker.declare(body, name, LocalKind.Parameter, errors)
+	if error is not none { body.markRead(error) }
+	let block = statements.branchBody(checker, body, handler, wants, none)
+	body.closeScope()
+	if error is none or block is none { return none }
+	{ error, block }
+}
+
+-- What is known where the operand fails, with one more place.
+function gathered = (known: Facts?, facts: Facts): Facts => {
+	if known is none { return copy facts }
+	mutable joined = copy known
+	joined.join(facts)
+	joined
+}
+
+-- Errors that leave the body: the function must declare them, unless they are inferred.
+function leave = (
+	checker: Checker
+	body: Body
+	errors: ValueType
+	code: String
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	let subject = when body.returnRule is {
+		ReturnRule.Watch => "a `watch` block"
+		ReturnRule.Derived => "a `derived` value"
+		ReturnRule.Property => "the property of an element"
+		ReturnRule.Component => "a component"
+		else => none
+	}
+	if subject is not none {
+		let name = checker.typeName(errors)
+		let message = "Nothing receives the error of {subject}, and this one can fail with `{name}`: handle it with `catch`"
+		checker.error(codes.observerError, message, span)
+		return false
+	}
+	let declared = body.declaredErrors
+	if declared is not none {
+		let missing = checker.state.types
+			.members(errors)
+			.filter((error) => not checker.state.types.accepts(declared, error))
+		if missing.length > 0 {
+			let name = checker.typeName(checker.state.types.union(missing))
+			let message = "`{functionName(checker, body)}` does not declare `{name}`: add it after `throws`"
+			checker.error(code, message, span)
+			return false
+		}
+	}
+	body.errors = checker.state.types.union([body.errors, errors])
+	true
+}
+
+function functionName = (checker: Checker, body: Body): String => {
+	if body.lambda is not none { return "lambda" }
+	let caller = checker.state.caller
+	if caller is none { "" } else { at(checker.state.functions, caller).name }
+}

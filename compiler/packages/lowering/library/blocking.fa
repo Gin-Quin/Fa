@@ -45,7 +45,7 @@ export namespace = {
 			let refused = refusedCalls(calls, program, nextSteps, small(index))
 			if refused.length == 0 { continue }
 			let points = numbers(owner.body)
-			let written = at(sites, index)
+			use written = at(sites, index)
 			assert written is not none
 			for { position, names } in refused {
 				errors.push(
@@ -197,7 +197,7 @@ type Calls = {
 		Callee.Function as { functionId } => [Called.Function { functionId }]
 		Callee.Indirect as { local } => {
 			let held = self.held(program, [{ functionId, local }])
-			let owner = program.functionAt(functionId)
+			use owner = program.functionAt(functionId)
 			let unknown = held.unknown
 			if unknown is not none and signature(program.types, owner, local).isAsync {
 				[Called.Value { functionId = unknown.functionId, local = unknown.local }]

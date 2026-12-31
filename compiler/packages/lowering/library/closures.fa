@@ -299,7 +299,7 @@ export namespace = {
 				else => build(program, builder, value, Destination.Temporary)
 			})
 		}
-		[...given, ...arguments]
+		[...given, ...(copy arguments)]
 	}
 }
 

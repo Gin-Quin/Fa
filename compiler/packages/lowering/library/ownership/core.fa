@@ -343,7 +343,7 @@ function isStructure = (types: Types, valueType: TypeId): Boolean =>
 	types
 		.alternatives(valueType)
 		.some((alternative) => {
-			let kind = types.kind(alternative)
+			use kind = types.kind(alternative)
 			when kind is {
 				TypeKind.Array | TypeKind.Set | TypeKind.Map | TypeKind.Bytes | TypeKind.Recursive =>
 					true
@@ -446,7 +446,7 @@ function isStoredAgain = (
 	use step = analysis.step(here)
 	let inputs = statementInputs(step)
 	for later in index + 1..inputs.length {
-		let input = at(inputs, later)
+		use input = at(inputs, later)
 		if input is not Operand.Place
 			or not overlap(unit, input.place)
 			or not stores(program, analysis, step, later) { continue }

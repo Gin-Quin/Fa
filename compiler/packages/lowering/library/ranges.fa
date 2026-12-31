@@ -74,7 +74,9 @@ export namespace = {
 		let result = hold(program, builder, resultType, miss)
 		let number = wholeInteger(builder)
 		let index = hold(program, builder, number, Value.Use { operand = integer(0n) })
-		let length = unary(lengthOf(checked.LengthUse.walk), Operand.Place { place = collection })
+		let length = unary(lengthOf(checked.LengthUse.walk), Operand.Place {
+			place = copy collection
+		})
 		let end = write(program, builder, Destination.Temporary, number, length)
 		let counter = Counter {
 			local = index.local
@@ -82,7 +84,7 @@ export namespace = {
 			codePoint = none
 			span = searched.span
 		}
-		let walked = if searched.valueType.isPool() { collection } else { none }
+		let walked = if searched.valueType.isPool() { copy collection } else { none }
 		mutable element = copy collection
 		element.path.push(PathStep.Index { index = Operand.Place { place = copy index } })
 		let label = openLoop(builder)
@@ -138,7 +140,7 @@ export namespace = {
 		let label = openLoop(builder)
 		testLoop(program, builder, label, counter)
 		let live = openLive(program, builder, walked, counter)
-		loopBody(program, builder, { label, counter }, loop_.body)
+		loopBody(program, builder, { label, counter = copy counter }, loop_.body)
 		if live is not none { closeWhen(builder, live) }
 		if loop_.bodyCompletes { advance(program, builder, label, counter) }
 		closeLoop(builder, label, parallelism)

@@ -51,9 +51,9 @@ export namespace = {
 	): Operand mutates builder => {
 		let result = expression(program, builder, left, destination.stored())
 		if result is Operand.Place {
-			let condition = if isInverted { invert(program, builder, result) } else { result }
+			let condition = if isInverted { invert(program, builder, result) } else { copy result }
 			builder.open()
-			let target = Destination.Assign { place = result.place }
+			let target = Destination.Assign { place = copy result.place }
 			expression(program, builder, right, target)
 			closeWhen(builder, condition)
 		}
@@ -136,7 +136,7 @@ export namespace = {
 		let isNegated = kind is ExpressionKind.Not
 		let tested = if kind is ExpressionKind.Not { kind.operand } else { condition }
 		let result = operand(program, builder, tested)
-		let fails = if isNegated { result } else { invert(program, builder, result) }
+		let fails = if isNegated { copy result } else { invert(program, builder, result) }
 		use subject = program.code.expression(tested).kind
 		let value = if subject is ExpressionKind.Is {
 			Operand.Place { place = binding(builder, subject.local) }
@@ -351,7 +351,7 @@ function compare = (
 	let next = position + 1
 	if next < rest.length and result is Operand.Place {
 		builder.open()
-		let target = Destination.Assign { place = result.place }
+		let target = Destination.Assign { place = copy result.place }
 		let rightType = program.code.expression(link.right).valueType
 		compare(program, builder, given.right, rightType, rest, compared, next, target)
 		closeWhen(builder, result)

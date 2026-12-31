@@ -8,8 +8,11 @@ export namespace = {
 			let start = Integer(first.span.start) - second.span.start
 			if start == 0 { Integer(first.span.end) - second.span.end } else { start }
 		})
-		ordered.filter(
-			(error, position) => position == 0 or at(ordered, position - 1).span != error.span
-		)
+		mutable kept: Array<Diagnostic> = []
+		for error in ordered {
+			let last = kept.length - 1
+			if last < 0 or at(kept, last).span != error.span { kept.push(copy error) }
+		}
+		kept
 	}
 }

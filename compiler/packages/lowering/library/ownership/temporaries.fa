@@ -33,7 +33,7 @@ export namespace = {
 		types
 			.alternatives(valueType)
 			.some((alternative) => {
-				let kind = types.kind(alternative)
+				use kind = types.kind(alternative)
 				kind is TypeKind.Task | TypeKind.Observer or types.isAggregate(alternative)
 			})
 

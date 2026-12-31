@@ -107,7 +107,7 @@ export namespace = {
 -- The errors in the order of the source, once each.
 function onePerPlace = (errors: Array<Diagnostic>): Array<Diagnostic> => {
 	mutable seen: Set<String> = []
-	errors
+	(copy errors)
 		.filter((error) => {
 			let { start, end } = error.span
 			seen.add("{start} {end} {error.code ?? ""}")

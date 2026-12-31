@@ -449,8 +449,8 @@ function keepProvided = (
 		let value = valueOf(statement)
 		if value is not Value.Use { continue }
 		let source = when value.operand is {
-			Operand.Place as { place } => place
-			Operand.Copy as { place } => place
+			Operand.Place as { place } => copy place
+			Operand.Copy as { place } => copy place
 			else => { continue }
 		}
 		let owner = places.resolve(source).local

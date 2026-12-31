@@ -112,11 +112,11 @@ export namespace = {
 			if call is none { continue }
 			mutable captured: Array<Capture> = []
 			if call.callee is Callee.Indirect {
-				append(captured, captures.get(call.callee.local) ?? [])
+				appendKnown(captured, captures, call.callee.local)
 			}
 			for argument in call.arguments {
 				let place = operandPlace(argument)
-				if place is not none { append(captured, captures.get(place.local) ?? []) }
+				if place is not none { appendKnown(captured, captures, place.local) }
 			}
 			use access = at(accesses, here)
 			append(access.captured, captured)
@@ -143,10 +143,10 @@ function closurePaths = (
 	for read in reads {
 		let input = copy given.get(read.local)
 		if input is not Operand.Place { continue }
-		mutable path = input.place
+		mutable path = copy input.place
 		append(path.path, read.path)
 		paths.push({ place = places.resolve(path), point = here })
-		append(paths, captures.get(input.place.local) ?? [])
+		appendKnown(paths, captures, input.place.local)
 	}
 	paths
 }
@@ -155,7 +155,7 @@ function heldPaths = (captures: Map<LocalId, Array<Capture>>, value: Value): Arr
 	mutable paths: Array<Capture> = []
 	for operand in valueInputs(value) {
 		let place = operandPlace(operand)
-		if place is not none { append(paths, captures.get(place.local) ?? []) }
+		if place is not none { appendKnown(paths, captures, place.local) }
 	}
 	paths
 }
@@ -176,4 +176,13 @@ function parameterReads = (program: Program, functionId: FunctionId): Array<Plac
 		}
 	}
 	paths
+}
+
+function appendKnown = (
+	paths: Array<Capture>
+	captures: Map<LocalId, Array<Capture>>
+	local: LocalId
+) mutates paths => {
+	use known = captures.get(local)
+	if known is not none { append(paths, known) }
 }

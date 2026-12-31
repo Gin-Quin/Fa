@@ -554,7 +554,7 @@ function fillTable = (
 	for value, position in values {
 		let put = Value.Call({
 			callee = Callee.Builtin { builtin = Builtin.tablePut }
-			arguments = [target, value]
+			arguments = [copy target, copy value]
 		})
 		write(program, builder, Destination.Temporary, ValueType.Boolean, put)
 		use source = program.code.expression(at(items, position))

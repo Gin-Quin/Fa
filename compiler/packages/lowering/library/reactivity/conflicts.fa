@@ -54,7 +54,7 @@ export namespace = {
 		for block in declare(program, observers, closures) {
 			let run = runBlock(program, observers, closures, block)
 			for change in run.changes {
-				let read = run.reads.find((read) => reaches(change, read))
+				use read = run.reads.find((read) => reaches(change, read))
 				if read is not none { errors.push(refusal(program, sites, change, read)) }
 			}
 		}
@@ -96,7 +96,7 @@ function spanOf = (
 	sites: Array<Array<Site>?>
 	cause: Cause
 ): deps.parser.source.SourceSpan => {
-	let written = at(sites, cause.functionId)
+	use written = at(sites, cause.functionId)
 	assert written is not none
 	let points = numbers(program.functionAt(cause.functionId).body)
 	at(written, at(points, cause.position)).span()

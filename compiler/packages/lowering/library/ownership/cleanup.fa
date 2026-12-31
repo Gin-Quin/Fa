@@ -577,7 +577,7 @@ function dropItems = (
 	let live = if isPool { addLocal(owner.locals, booleanType) } else { none }
 	let length = unary(lengthOf(checked.LengthUse.walk), read(0))
 	let zero = Value.Use { operand = integer(0n) }
-	owner.body.statements.push(declare(index, if isRecursive { length } else { zero }))
+	owner.body.statements.push(declare(index, if isRecursive { copy length } else { copy zero }))
 	owner.body.statements.push(declare(limit, if isRecursive { zero } else { length }))
 	mutable body: Array<Statement> = [
 		declare(end, binary(BinaryOperator.equal, read(index), read(limit)))

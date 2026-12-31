@@ -236,7 +236,7 @@ function isOwnerOfLater = (
 	position: Integer
 ): Boolean => {
 	for later in position + 1..count {
-		let dependent = at(expected, later).dependent
+		use dependent = at(expected, later).dependent
 		if dependent is none { continue }
 		let owner = dependent.owner
 		if owner is Owner.Parameter and owner.position == position { return true }

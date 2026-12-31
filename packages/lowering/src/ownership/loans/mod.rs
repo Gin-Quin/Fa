@@ -116,6 +116,15 @@ struct Summary {
 }
 
 impl Summary {
+	/// Whether both say the same to a call that doesn't know which function a value holds.
+	fn is_same_by_value(&self, other: &Self) -> bool {
+		self.started == other.started
+			&& self.shared == other.shared
+			&& self.in_rounds == other.in_rounds
+			&& self.copies == other.copies
+			&& self.effects == other.effects
+	}
+
 	/// How it changes one of these parts.
 	fn act(&self, changed: &Spot) -> Act {
 		match self.copies.contains(changed) {
@@ -256,6 +265,7 @@ pub(crate) fn check(
 	let values: Vec<_> = (codes.iter().zip(0..))
 		.filter_map(|(code, id)| code.is_value.then_some(FunctionId(id)))
 		.collect();
+	let mut askers = vec![BTreeSet::new(); codes.len()];
 	let mut changes = BTreeSet::new();
 	let mut wants_changes = BTreeSet::new();
 	let mut round: BTreeSet<_> = (0..order.len()).collect();
@@ -274,10 +284,13 @@ pub(crate) fn check(
 			let (summary, found, asked) = Walk::run(known, sites[function].as_deref(), function);
 			refusals[function] = found;
 			for callee in asked.functions {
-				callers[callee.index()].insert(function);
+				askers[callee.index()].insert(rank);
 			}
 			wants_changes.extend(asked.changes.then_some(rank));
 			let mut changed = Vec::new();
+			if !summary.is_same_by_value(&summaries[function]) {
+				changed.extend(&askers[function]);
+			}
 			if summary != summaries[function] {
 				let count = changes.len();
 				changes.extend(summary.changes.iter().filter_map(|spot| match spot.root {

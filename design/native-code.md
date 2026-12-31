@@ -386,21 +386,34 @@ In tests a second build of the runtime counts the live blocks and overwrites wha
 
 ## 8. Units
 
-A unit holds the functions of one file. Each one gives an object, generated [without reading the body of a function of another file](../packages/codegen-native/tests/corpus.rs):
+A unit of a development build holds the functions of one file, those of an optimized build can hold [several](#optimized-builds). Each one gives an object, generated [without reading the body of a function of another unit](../packages/codegen-native/tests/corpus.rs):
 
 - **A function** has the same symbol in every unit, from its name in the IR, which is unique in the program. Two functions of the same name are `run` and `run.1` in the IR, and `run#1` in a symbol: LLVM ends with a point and a number the copies that it makes for another unit, and took one [for the other](../conformance/ir/level-2/same-names.ir). A unit declares the functions of the others from their signatures: the modes and the types of the parameters give the whole calling convention.
-- **A type function and a module value** stand in each unit that needs them. The symbol of a type function comes from the text of its types, and the linker keeps one of each. To write each function in a single unit was measured on 2026-12-31: `opt` works 77 s less on the compiler written in Fa, but the linker 102 s more, because it copies the small ones back into each unit.
+- **A type function and a module value** stand in each unit that needs them. The symbol of a type function comes from the text of its types, which each type gives once, and the linker keeps one of each. To write each function in a single unit was measured on 2026-12-31: `opt` works 77 s less on the compiler written in Fa, but the linker 102 s more, because it copies the small ones back into each unit.
 - **The function that the runtime calls** stands in the unit of the entry.
 
-A development build generates and compiles its units at the same time, each one in a single task so that their texts never stand together in memory, and links them. An optimized build has the same units and the same text. It uses the [ThinLTO](https://clang.llvm.org/docs/ThinLTO.html) of LLVM:
+A build generates and compiles its units at the same time, each one in a single task so that their texts never stand together in memory, and links them.
+
+A [`Linker`](../packages/codegen-native/src/toolchain.rs) keeps the objects of its last links by the text of their units. After [an edit](incremental-compilation.md), only the units with another text are compiled. An edit that gives other names to the functions of a unit costs one compilation more, never a wrong object.
+
+### Optimized builds
+
+A program with hundreds of files would write and optimize hundreds of times the functions of the types that they share. An optimized build therefore joins neighbouring files, up to about one thirty-second of the locals of the program in each unit. A file larger than this share stays alone, so a small program keeps one unit per file. Measured on 2026-12-31 on the compiler written in Fa, on 4 cores:
+
+| Units | Text | Processor time of the build |
+| ---: | ---: | ---: |
+| 450, one per file | 123 MB | 225 s |
+| 32 | 75 MB | 172 s |
+
+Fewer units would share more, but a machine with more cores would then wait for the last ones. The number does not depend on the machine: two of them give the same executable.
+
+The units use the [ThinLTO](https://clang.llvm.org/docs/ThinLTO.html) of LLVM:
 
 1. `opt` optimizes each unit alone and adds a summary of its functions.
 2. `ld.lld` reads the summaries and decides which small functions each unit needs from the others.
 3. It copies them, then optimizes and assembles all the units at the same time.
 
-A call to a small function of another file is then inlined, as in a single unit. The executable does not depend on the number of cores. A program of one file has one unit, on one core.
-
-A [`Linker`](../packages/codegen-native/src/toolchain.rs) keeps the objects of its last links by the text of their units. After [an edit](incremental-compilation.md), only the units with another text are compiled. An edit that gives other names to the functions of a unit costs one compilation more, never a wrong object.
+A call to a small function of another unit is then inlined, as in a single one. A program of one file has one unit, on one core.
 
 ## 9. Tests
 

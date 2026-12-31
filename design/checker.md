@@ -1741,7 +1741,7 @@ Nothing new. A clause leaves no trace in the checked program, and a predicate is
 
 A value has a number that no other value of the body takes, on any path, so that two paths that meet never confuse two values.
 
-**Prove** searches. The tightest `a − b` is the smaller of what the two intervals give and of the shortest chain of stated bounds from `a` to `b`. A bound can be negative, so the search visits a value again when a shorter chain reaches it; it ends because learning refuses the bound that would close a chain below zero. A question costs the bounds linked to its values, and a body states few: a copy and an offset state none.
+**Prove** searches. The tightest `a − b` is the smaller of what the two intervals give and of the shortest chain of stated bounds from `a` to `b`. The search visits first the value whose distance, plus the least that a chain adds from there to `b`, is the smallest. The two intervals give this least, so the first visit of a value has its shortest chain, and the search stops at `b`. It also leaves out what exceeds the bound to prove: most questions visit a few values. It ends because learning refuses the bound that would close a chain below zero. A copy and an offset state no bound.
 
 **Join.** Two paths meet with three rules.
 
@@ -1753,20 +1753,22 @@ A chain through the old values gives most of what the place knew, so a join stat
 
 A value that both paths know stays, even when no place names it any more: a chain can pass through it. A value that only one path knows goes away with its bounds. A relation that neither path states is not invented: after `if ready { a = 1; b = 1 } else { a = 2; b = 2 }`, `a` and `b` are each between 1 and 2 and nothing says that they are equal. The closed set of the documentation would know it, at the cost of every pair of values written in a branch.
 
-**Cost.** A write costs nothing. An `if` copies the facts and joins them, which costs the values and the bounds of the body, plus a search for each bound that differs and for each place rewritten. Learning a bound moves the intervals along its chains. So a body costs the square of its size at worst, and no more: nothing is stored for a pair that the code does not state.
+**Cost.** A write costs nothing. An `if` copies the facts and joins them, which costs the values and the bounds of the body, plus a search for each bound that differs and for each place rewritten. Learning a bound moves the intervals along its chains. So a body whose statements all state a relation costs the square of its size, and no more: nothing is stored for a pair that the code does not state.
 
 | Body, checked by a release build | Closed set | Stated bounds |
 | --- | --- | --- |
 | 1,000 values `x + k`, each tested against `n` | 39.8 s | 0.05 s |
-| 10,000 of them | Beyond 60 s | 3.3 s, 51 MB |
-| 10,000 literals, each tested against `n` | 1.6 s | 3.5 s, 46 MB |
+| 10,000 of them | Beyond 60 s | 3.9 s, 90 MB |
+| 10,000 literals, each tested against `n` | 1.6 s | 3.4 s, 83 MB |
 | 999 `assert a < b` in a chain | 7.8 s, 82 MB | 0.06 s |
-| 10,000 of them | | 7.2 s, 37 MB |
-| One condition of 250 `a < b` joined by `and` | 0.7 s | 0.3 s |
-| 600 times `if value > best { best = value }` | | 0.3 s |
-| 300 compare-and-swaps in a row | | 0.2 s |
+| 10,000 of them | | 6.8 s, 80 MB |
+| One condition of 250 `a < b` joined by `and` | 0.7 s | 0.03 s |
+| 600 times `if value > best { best = value }` | | 0.24 s |
+| 300 compare-and-swaps in a row | | 0.15 s |
 
-The places, the intervals and the bounds are [lists sorted by number](../packages/checker/src/facts.rs). Two paths share them until one of them changes a list, and joining two lists is one walk. A function of 1,000 statements takes a few hundredths of a second. A loop that shifts a chain of copies (`a = b`, `b = c`, and so on) takes one pass for each copy, and each pass compares every pair of its places: 100 copies take a second.
+The compiler written in Fa takes 2 to 4 times as long on these bodies, which are nothing but questions to the facts.
+
+The places, the intervals and the bounds are [tables in the order of their keys](../packages/checker/src/facts.rs), with the keys and the values in two lists: a search reads the keys alone. Two paths share a table until one of them changes it. A join and a bound that moves many intervals each write their changes in one walk of the table. A function of 1,000 statements takes a few hundredths of a second. A loop that shifts a chain of copies (`a = b`, `b = c`, and so on) takes one pass for each copy, and each pass compares every pair of its places: 100 copies take 0.2 s.
 
 ### 6.10 Slices
 

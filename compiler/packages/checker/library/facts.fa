@@ -3,15 +3,26 @@
 -- state nothing and a write forgets nothing. The interval of each value is kept tight as the
 -- bounds are learned. A bound between two values is stored as stated, and a question searches
 -- the chains.
+use {
+	Chains
+	Changes
+	chainsFrom
+	Edges
+	edgesFrom
+	pairKey
+	sourceOf
+	Table
+	targetOf
+	turned
+	ValueId
+} = root.chains
 use { LocalId, maximumDepth } = root.checked.core
-use { Interval } = root.intervals
+use { Interval, greatest, least } = root.intervals
 use { References } = root.references.core
 use { at, small } = deps.foundation
 use { AtomicInteger } = std.concurrency
 
 use { Condition, Facts, Origin, Side } = facts
-
-type ValueId = Integer
 
 function boolean = (): Interval => Interval { minimum = 0, maximum = 1 }
 
@@ -23,96 +34,8 @@ type Place = {
 	origin: Origin
 }
 
-type Entry<Item> = { key: Integer, value: Item }
-
--- A table in the order of its keys. The paths of a body copy it often and change it little.
--- The number of a value grows along a path, so a new entry goes near the end.
-type Table<Item> = {
-	entries: Array<Entry<Item>> = []
-
-	-- The first entry whose key is not smaller.
-	function place = (self, key: Integer): (Integer where self >= 0) => {
-		mutable low: Integer where self >= 0 = 0
-		mutable high: Integer where self >= 0 = self.entries.length
-		while low < high {
-			let middle = (low + high) // 2
-			if at(self.entries, middle).key < key {
-				low = middle + 1
-			} else {
-				high = middle
-			}
-		}
-		low
-	}
-
-	function get = (self, key: Integer): Item? => {
-		let entry = self.entries.get(self.place(key))
-		if entry is not none and entry.key == key { entry.value } else { none }
-	}
-
-	function contains = (self, key: Integer): Boolean => {
-		use entry = self.entries.get(self.place(key))
-		entry is not none and entry.key == key
-	}
-
-	function set = (self, key: Integer, value: Item) mutates self => {
-		let place = self.place(key)
-		if place >= self.entries.length {
-			self.entries.push({ key, value })
-		} else if self.entries[place].key == key {
-			self.entries[place].value = value
-		} else {
-			self.entries.insert(place, { key, value })
-		}
-	}
-}
-
--- The stated bounds, ordered by the value that a search starts from: the pair `(a, b)` holds the
--- tightest `k` stated for `a − b <= k`, or for `b − a <= k` in the index that reads backward.
-type Edges = Table<BigInt>
-
-static valuesOfPair = 4294967296
-
-function pairKey = (source: ValueId, target: ValueId): Integer => source * valuesOfPair + target
-
-function edgesFrom = (edges: Edges, source: ValueId): Array<Entry<BigInt>> => {
-	mutable found: Array<Entry<BigInt>> = []
-	mutable place = edges.place(pairKey(source, 0))
-	let end = pairKey(source + 1, 0)
-	while place < edges.entries.length and edges.entries[place].key < end {
-		use entry = edges.entries[place]
-		found.push({ key = entry.key %% valuesOfPair, value = entry.value })
-		place += 1
-	}
-	found
-}
-
--- The shortest chain from `source` to each value that its chains reach, itself included.
--- A bound can be negative, so a value is visited again when a shorter chain reaches it.
--- This ends because no chain of stated bounds comes back to its start below zero: `learn`
--- refuses the bound that would close one, and a join or the start of a loop states only
--- bounds that hold on a path.
-function chains = (edges: Edges, source: ValueId): Table<BigInt> => {
-	mutable shortest: Table<BigInt> = { entries = [{ key = source, value = 0 }] }
-	mutable pending: Array<Entry<BigInt>> = [{ key = source, value = 0 }]
-	mutable next = 0
-	while next < pending.length {
-		let current = pending[next]
-		next += 1
-		-- A shorter chain that was found since has its own visit.
-		if shortest.get(current.key) == current.value {
-			for edge in edgesFrom(edges, current.key) {
-				let candidate = current.value + edge.value
-				let known = shortest.get(edge.key)
-				if known is none or candidate < known {
-					shortest.set(edge.key, candidate)
-					pending.push({ key = edge.key, value = candidate })
-				}
-			}
-		}
-	}
-	shortest
-}
+-- What a value that a bound links to another one can be at most: `tighten` visits it.
+type Limit = { value: ValueId, interval: Interval }
 
 -- A remembered test (design/checker.md, section 5.9): a Boolean value that is 1 exactly when
 -- its condition holds. Both are about values, so this never becomes false.
@@ -153,7 +76,13 @@ type Key = { text: String = "", weight: Integer = 0 }
 
 type Pair = { left: LocalId, right: LocalId }
 
+-- `left − right <= maximum` between two values plus their constants.
+type Relation = { left: Origin, right: Origin, maximum: BigInt }
+
 type Difference = { pair: Pair, maximum: BigInt, linked: Boolean }
+
+-- The value that a place names, with the chains from it and to it.
+type Reach = { place: LocalId, origin: Origin, after: Chains, before: Chains }
 
 function anyBetween = (tests: Array<Condition>, start: Integer, end: Integer): Condition => {
 	if start >= end {
@@ -168,17 +97,17 @@ function anyBetween = (tests: Array<Condition>, start: Integer, end: Integer): C
 
 -- The intervals of the values that both paths know, each wide enough for both.
 function sharedIntervals = (first: Table<Interval>, second: Table<Interval>): Table<Interval> => {
-	mutable shared: Array<Entry<Interval>> = []
+	mutable shared: Table<Interval> = {}
 	mutable place = 0
-	for entry in first.entries {
-		while place < second.entries.length and second.entries[place].key < entry.key {
+	for key, index in first.keys {
+		while place < second.keys.length and second.keys[place] < key {
 			place += 1
 		}
-		if place < second.entries.length and second.entries[place].key == entry.key {
-			shared.push({ key = entry.key, value = entry.value.hull(second.entries[place].value) })
+		if place < second.keys.length and second.keys[place] == key {
+			shared.push(key, at(first.values, index).hull(at(second.values, place)))
 		}
 	}
-	{ entries = shared }
+	shared
 }
 
 function joinPaths = (first: Facts, second: Facts): Facts => {
@@ -269,38 +198,41 @@ function joinPlaces = (
 	rewritten
 }
 
--- Every retained bound holds on both paths, so the hulls are already tight.
+-- Keeps the bounds that both paths prove. The hulls of the intervals are already tight.
 function joinBounds = (joined: Facts, first: Facts, second: Facts) mutates joined => {
-	for entry in first.forward.entries {
-		joinBound(joined, first, second, entry.key)
-	}
-	for entry in second.forward.entries {
-		if not first.forward.contains(entry.key) {
-			joinBound(joined, first, second, entry.key)
+	mutable changes: Changes = {}
+	mutable one = 0
+	mutable other = 0
+	while one < first.forward.keys.length or other < second.forward.keys.length {
+		let pair = leastKey(first.forward.keys.get(one), second.forward.keys.get(other))
+		let stated = statedAt(first.forward, one, pair)
+		let opposite = statedAt(second.forward, other, pair)
+		if stated is not none { one += 1 }
+		if opposite is not none { other += 1 }
+		let left = sourceOf(pair)
+		let right = targetOf(pair)
+		let throughZero = joined.throughZero(left, right)
+		mutable kept: BigInt? = none
+		if throughZero is not none {
+			let maximum = if stated is not none and stated == opposite { stated } else {
+				greatest(first.betweenValues(left, right), second.betweenValues(left, right))
+			}
+			if maximum < throughZero { kept = maximum }
 		}
+		if kept != stated { changes.push(pair, kept) }
 	}
+	joined.forward = copy first.forward
+	joined.backward = copy first.backward
+	joined.change(changes)
 }
 
-function joinBound = (joined: Facts, first: Facts, second: Facts, pair: Integer) mutates joined => {
-	let left = pair // valuesOfPair
-	let right = pair %% valuesOfPair
-	if not joined.hasValue(left) or not joined.hasValue(right) {
-		return
+function leastKey = (first: Integer?, second: Integer?): Integer =>
+	if first is none { second ?? 0 } else if second is none or first < second { first } else {
+		second
 	}
-	let one = first.forward.get(pair)
-	if one is not none and one == second.forward.get(pair) {
-		joined.store(left, right, one)
-	} else {
-		joined.store(
-			left
-			right
-			larger(first.betweenValues(left, right), second.betweenValues(left, right))
-		)
-	}
-}
 
-function larger = (first: BigInt, second: BigInt): BigInt =>
-	if second > first { second } else { first }
+function statedAt = (edges: Edges, place: Integer, pair: Integer): BigInt? =>
+	if edges.keys.get(place) == pair { edges.values.get(place) } else { none }
 
 function joinRewritten = (
 	joined: Facts
@@ -320,24 +252,30 @@ function joinRewritten = (
 		joinNamed(joined, place, other, first, one)
 		-- Then each other place that a chain links on one path at least, for what the
 		-- joined facts do not prove yet.
+		let firstReach = first.reach(place)
+		let secondReach = second.reach(place)
 		mutable linked: Set<LocalId> = []
-		addLinked(linked, joined, first, one.value, firstNames)
-		addLinked(linked, joined, second, other.value, secondNames)
+		addLinked(linked, joined, firstReach.after, firstNames)
+		addLinked(linked, joined, firstReach.before, firstNames)
+		addLinked(linked, joined, secondReach.after, secondNames)
+		addLinked(linked, joined, secondReach.before, secondNames)
 		let places = linked.values().toArray().sort()
-		let known = joined.differences(place, places)
-		let ones = first.differences(place, places)
-		let others = second.differences(place, places)
+		let known = joined.differences(joined.reach(place), places)
+		let ones = first.differences(firstReach, places)
+		let others = second.differences(secondReach, places)
+		mutable bounds: Array<Relation> = []
 		for bound, index in ones {
 			use opposite = at(others, index)
-			let maximum = larger(bound.maximum, opposite.maximum)
+			let maximum = greatest(bound.maximum, opposite.maximum)
 			if (bound.linked or opposite.linked) and maximum < at(known, index).maximum {
-				joined.relate(
-					joined.knownPlace(bound.pair.left).origin
-					joined.knownPlace(bound.pair.right).origin
+				bounds.push({
+					left = joined.knownPlace(bound.pair.left).origin
+					right = joined.knownPlace(bound.pair.right).origin
 					maximum
-				)
+				})
 			}
 		}
+		joined.relate(bounds)
 	}
 }
 
@@ -352,27 +290,26 @@ function joinNamed = (
 ) mutates joined => {
 	if joined.hasValue(old.value) {
 		let new = joined.knownPlace(place).origin
-		joined.relate(new, old, larger(path.between(named, old), 0))
-		joined.relate(old, new, larger(path.between(old, named), 0))
+		joined.relate([
+			{ left = new, right = old, maximum = greatest(path.between(named, old), 0) }
+			{ left = old, right = new, maximum = greatest(path.between(old, named), 0) }
+		])
 	}
 }
 
--- The places whose values a chain links to a value, in either direction.
+-- The places that name the values which chains reach.
 function addLinked = (
 	linked: Set<LocalId>
 	joined: Facts
-	path: Facts
-	value: ValueId
+	chains: Chains
 	names: Map<ValueId, Array<LocalId>>
 ) mutates linked => {
-	for edges in [chains(path.forward, value), chains(path.backward, value)] {
-		for entry in edges.entries {
-			use places = names.get(entry.key)
-			if places is not none {
-				for place in places {
-					if joined.place(place) is not none {
-						linked.add(place)
-					}
+	for value in chains.keys() {
+		use places = names.get(value)
+		if places is not none {
+			for place in places {
+				if joined.place(place) is not none {
+					linked.add(place)
 				}
 			}
 		}
@@ -925,65 +862,90 @@ export namespace = {
 			Side.within(output.interval)
 		}
 
-		-- Chains through zero are already accounted for by the intervals.
-		function difference = (self, left: ValueId, right: ValueId, chain: BigInt?): BigInt => {
-			let throughZero = self.intervalValue(left).maximum - self.intervalValue(right).minimum
-			if chain is not none and chain < throughZero { chain } else { throughZero }
+		-- The bound between two known values that their intervals give, through zero.
+		function throughZero = (self, left: ValueId, right: ValueId): BigInt? => {
+			let first = self.intervals.get(left)
+			let second = self.intervals.get(right)
+			if first is none or second is none { none } else { first.maximum - second.minimum }
 		}
 
-		function betweenValues = (self, left: ValueId, right: ValueId): BigInt =>
-			self.difference(left, right, chains(self.forward, left).get(right))
+		-- The shortest chain between two values, when it is below the limit. The intervals tell
+		-- the least that a chain adds between a value and the end.
+		function chain = (self, left: ValueId, right: ValueId, limit: BigInt): BigInt? => {
+			let end = self.intervalValue(right)
+			function rest = (value: ValueId): BigInt => {
+				let { minimum, maximum } = self.intervalValue(value)
+				greatest(minimum - end.minimum, maximum - end.maximum)
+			}
+			if rest(left) >= limit {
+				return none
+			}
+			chainsFrom(left, self.forward, rest, { value = right, limit }).get(right)
+		}
+
+		function betweenValues = (self, left: ValueId, right: ValueId): BigInt => {
+			let throughZero = self.intervalValue(left).maximum - self.intervalValue(right).minimum
+			self.chain(left, right, throughZero) ?? throughZero
+		}
 
 		function between = (self, left: Origin, right: Origin): BigInt =>
 			self.betweenValues(left.value, right.value) + left.offset - right.offset
 
-		function tightest = (self, left: Side, right: Side): BigInt => {
-			let first = left.origin
-			let second = right.origin
-			if first is not none and second is not none {
-				return self.between(first, second)
+		-- Whether the facts prove a bound between two resolved sides.
+		function holds = (self, bound: Bound): Boolean => {
+			if bound.left.interval.maximum - bound.right.interval.minimum <= bound.maximum {
+				return true
 			}
-			left.interval.maximum - right.interval.minimum
+			let left = bound.left.origin
+			let right = bound.right.origin
+			if left is none or right is none {
+				return false
+			}
+			let limit = bound.maximum - left.offset + right.offset + 1
+			self.chain(left.value, right.value, limit) is not none
 		}
 
 		function prove = (self, bound: Bound): Proof => {
-			let left = self.resolve(bound.left)
-			let right = self.resolve(bound.right)
-			if self.tightest(left, right) <= bound.maximum {
+			let resolved = Bound {
+				left = self.resolve(bound.left)
+				right = self.resolve(bound.right)
+				maximum = bound.maximum
+			}
+			if self.holds(resolved) {
 				Proof.always
-			} else if -self.tightest(right, left) > bound.maximum {
+			} else if self.holds(resolved.negation()) {
 				Proof.never
 			} else {
 				Proof.unknown
 			}
 		}
 
-		-- Store only information not already given by the intervals.
-		function store = (
-			self
-			left: ValueId
-			right: ValueId
-			maximum: BigInt
-		) mutates self.forward, self.backward => {
-			if left == right
-				or maximum >= self.intervalValue(left).maximum - self.intervalValue(right).minimum {
-				return
+		-- States bounds between values plus their constants. Only information that the intervals
+		-- do not give is stored.
+		function relate = (self, bounds: Array<Relation>) mutates self.forward, self.backward => {
+			mutable changes: Changes = {}
+			for { left, right, maximum as written } in bounds {
+				let pair = pairKey(left.value, right.value)
+				let maximum = written - left.offset + right.offset
+				let throughZero = self.throughZero(left.value, right.value)
+				let known = changes.get(pair) ?? self.forward.get(pair)
+				if left.value != right.value
+					and throughZero is not none
+					and maximum < throughZero
+					and (known is none or maximum < known) {
+					changes.set(pair, maximum)
+				}
 			}
-			let known = self.forward.get(pairKey(left, right))
-			if known is none or maximum < known {
-				self.forward.set(pairKey(left, right), maximum)
-				self.backward.set(pairKey(right, left), maximum)
-			}
+			self.change(changes)
 		}
 
-		-- States `left − right <= maximum` between two values plus their constants.
-		function relate = (
-			self
-			left: Origin
-			right: Origin
-			maximum: BigInt
-		) mutates self.forward, self.backward =>
-			self.store(left.value, right.value, maximum - left.offset + right.offset)
+		-- Changes the stated bounds.
+		function change = (self, changes: Changes) mutates self.forward, self.backward => {
+			if changes.keys.length > 0 {
+				self.forward = self.forward.changed(changes)
+				self.backward = self.backward.changed(turned(changes))
+			}
+		}
 
 		-- A bound that the facts already prove states nothing, and one that they refute leaves
 		-- the code never reached.
@@ -1001,7 +963,7 @@ export namespace = {
 			let first = left.origin
 			let second = right.origin
 			if first is not none and second is not none {
-				self.relate(first, second, bound.maximum)
+				self.relate([{ left = first, right = second, maximum = bound.maximum }])
 			}
 			if first is not none {
 				self.tighten(first.value, {
@@ -1024,34 +986,32 @@ export namespace = {
 			first: ValueId
 			limit: Interval
 		) mutates self.intervals, self.reached => {
-			mutable pending: Array<Entry<Interval>> = [{ key = first, value = limit }]
+			mutable pending: Array<Limit> = [{ value = first, interval = limit }]
 			mutable next = 0
 			while next < pending.length {
-				let { key as value, value as limit } = pending[next]
+				let { value, interval as limit } = pending[next]
 				next += 1
 				let old = self.intervalValue(value)
-				let minimum = if limit.minimum > old.minimum { limit.minimum } else { old.minimum }
-				let maximum = if limit.maximum < old.maximum { limit.maximum } else { old.maximum }
+				let minimum = greatest(limit.minimum, old.minimum)
+				let maximum = least(limit.maximum, old.maximum)
 				if minimum > maximum {
 					self.neverReached()
 					return
 				}
 				if minimum > old.minimum {
-					for edge in edgesFrom(self.forward, value) {
-						let known = self.intervalValue(edge.key)
-						pending.push({
-							key = edge.key
-							value = { minimum = minimum - edge.value, maximum = known.maximum }
-						})
+					for place in edgesFrom(self.forward, value) {
+						let linked = targetOf(at(self.forward.keys, place))
+						let maximum = self.intervalValue(linked).maximum
+						let minimum = minimum - at(self.forward.values, place)
+						pending.push({ value = linked, interval = { minimum, maximum } })
 					}
 				}
 				if maximum < old.maximum {
-					for edge in edgesFrom(self.backward, value) {
-						let known = self.intervalValue(edge.key)
-						pending.push({
-							key = edge.key
-							value = { minimum = known.minimum, maximum = maximum + edge.value }
-						})
+					for place in edgesFrom(self.backward, value) {
+						let linked = targetOf(at(self.backward.keys, place))
+						let minimum = self.intervalValue(linked).minimum
+						let maximum = maximum + at(self.backward.values, place)
+						pending.push({ value = linked, interval = { minimum, maximum } })
 					}
 				}
 				self.setInterval(value, { minimum, maximum })
@@ -1083,38 +1043,48 @@ export namespace = {
 			names
 		}
 
-		-- The tightest bound between the value of `place` and the value of each other place of
-		-- `others`, in their order: the pair `(place, other)`, then the pair `(other, place)`.
-		-- One search in each direction answers for all of them.
-		function differences = (
-			self
-			place: LocalId
-			others: Array<LocalId>
-		): Array<Difference> => {
+		-- The chains from the value of a place and to it: one search in each direction.
+		function reach = (self, place: LocalId): Reach => {
 			let origin = self.knownPlace(place).origin
-			let forward = chains(self.forward, origin.value)
-			let backward = chains(self.backward, origin.value)
+			function minimum = (value: ValueId): BigInt => self.intervalValue(value).minimum
+			function maximum = (value: ValueId): BigInt => -self.intervalValue(value).maximum
+			{
+				place
+				origin
+				after = chainsFrom(origin.value, self.forward, minimum, none)
+				before = chainsFrom(origin.value, self.backward, maximum, none)
+			}
+		}
+
+		-- The tightest bound between the value of a place and the value of each other place of
+		-- `others`, in their order: the pair `(place, other)`, then the pair `(other, place)`.
+		function differences = (self, reach: Reach, others: Array<LocalId>): Array<Difference> => {
 			mutable found: Array<Difference> = []
 			for other in others {
-				if other != place {
+				if other != reach.place {
 					let target = self.knownPlace(other).origin
-					let after = forward.get(target.value)
-					let before = backward.get(target.value)
+					let after = reach.after.get(target.value)
+					let before = reach.before.get(target.value)
 					found.push({
-						pair = { left = place, right = other }
-						maximum = self.difference(origin.value, target.value, after)
-							+ origin.offset - target.offset
+						pair = { left = reach.place, right = other }
+						maximum = self.difference(reach.origin, target, after)
 						linked = after is not none
 					})
 					found.push({
-						pair = { left = other, right = place }
-						maximum = self.difference(target.value, origin.value, before)
-							+ target.offset - origin.offset
+						pair = { left = other, right = reach.place }
+						maximum = self.difference(target, reach.origin, before)
 						linked = before is not none
 					})
 				}
 			}
 			found
+		}
+
+		-- The bound between two values plus their constants, by their intervals and by a chain.
+		function difference = (self, left: Origin, right: Origin, chain: BigInt?): BigInt => {
+			let maximum = self.intervalValue(left.value).maximum
+			let throughZero = maximum - self.intervalValue(right.value).minimum
+			least(chain ?? throughZero, throughZero) + left.offset - right.offset
 		}
 
 		-- The value can be the payload of an optional, without a place of its own.
@@ -1500,7 +1470,7 @@ export namespace = {
 			mutable kept: Map<Pair, BigInt> = []
 			for place in rewritten {
 				if start.place(place) is not none {
-					for bound in start.differences(place, places) {
+					for bound in start.differences(start.reach(place), places) {
 						if bound.linked {
 							self.candidates.add(bound.pair)
 						}
@@ -1566,8 +1536,8 @@ export namespace = {
 						changed = true
 					}
 					if self.updateBounds(
-						start.differences(place, places)
-						back.differences(place, places)
+						start.differences(start.reach(place), places)
+						back.differences(back.reach(place), places)
 					) {
 						changed = true
 					}

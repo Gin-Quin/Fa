@@ -1,0 +1,223 @@
+-- The tables of the facts and the search of their chains (design/checker.md, section 6.9).
+use { at } = deps.foundation
+
+use { Chains, Changes, Edges, edgesFrom, End, pairKey, sourceOf, Table, targetOf, ValueId } = chains
+
+static valuesOfPair = 4294967296
+
+-- The nearest place of a table of this length, or its end.
+function clamped = (place: Integer, length: Integer where self >= 0): Integer
+	ensures 0 <= result <= length
+=> if place < 0 { 0 } else if place > length { length } else { place }
+
+-- A step that a search has not taken: a value at a distance from the source, with the least that
+-- a chain through it gives in all.
+type Step = { total: BigInt, value: ValueId, distance: BigInt }
+
+function isBefore = (first: Step, second: Step): Boolean =>
+	first.total < second.total or first.total == second.total and first.value < second.value
+
+-- The pending steps are a binary heap: no step comes before the one at half its position.
+function add = (pending: Array<Step>, step: Step) mutates pending => {
+	mutable place = pending.length
+	pending.push(step)
+	while place > 0 {
+		let parent = (place - 1) // 2
+		if not isBefore(step, at(pending, parent)) {
+			break
+		}
+		place = move(pending, parent, place)
+	}
+	set(pending, place, step)
+}
+
+-- Takes the first step of all.
+function takeFirst = (pending: Array<Step>): Step? mutates pending => {
+	let last = pending.pop()
+	if last is none or pending.length == 0 {
+		return last
+	}
+	let first = copy at(pending, 0)
+	mutable place = 0
+	loop {
+		mutable child = 2 * place + 1
+		if child + 1 < pending.length and isBefore(at(pending, child + 1), at(pending, child)) {
+			child += 1
+		}
+		if child >= pending.length or not isBefore(at(pending, child), last) {
+			break
+		}
+		place = move(pending, child, place)
+	}
+	set(pending, place, last)
+	first
+}
+
+-- Copies a step to another place, and gives the place that it leaves.
+function move = (pending: Array<Step>, from: Integer, to: Integer): Integer mutates pending => {
+	set(pending, to, copy at(pending, from))
+	from
+}
+
+function set = (pending: Array<Step>, place: Integer, step: Step) mutates pending => {
+	assert 0 <= place < pending.length
+	pending[place] = step
+}
+
+export namespace = {
+	type ValueId = Integer
+
+	-- A table in the order of its keys, which a search reads without the values. The paths of a
+	-- body copy it often and change it little. The number of a value grows along a path, so a new
+	-- entry goes near the end.
+	type Table<Item> = {
+		keys: Array<Integer> = []
+		values: Array<Item> = []
+
+		-- The first entry whose key is not smaller. The keys are all different, so the
+		-- difference of two of them is at least that of their places. The numbers of the values
+		-- follow each other, and this gives the place of most of them at once.
+		function place = (self, key: Integer): (Integer where self >= 0) => {
+			let count = self.keys.length
+			let first = self.keys.get(0) ?? key
+			let last = self.keys.get(count - 1) ?? key
+			mutable low: Integer where self >= 0 = clamped(count - 1 - (last - key), count)
+			mutable high: Integer where self >= 0 = clamped(key - first, count)
+			while low < high {
+				let middle = (low + high) // 2
+				if at(self.keys, middle) < key {
+					low = middle + 1
+				} else {
+					high = middle
+				}
+			}
+			low
+		}
+
+		function get = (self, key: Integer): Item? => {
+			let place = self.place(key)
+			if self.keys.get(place) == key { self.values.get(place) } else { none }
+		}
+
+		function contains = (self, key: Integer): Boolean => self.keys.get(self.place(key)) == key
+
+		-- Adds an entry whose key follows all the others.
+		function push = (self, key: Integer, value: Item) mutates self => {
+			self.keys.push(key)
+			self.values.push(value)
+		}
+
+		function set = (self, key: Integer, value: Item) mutates self => {
+			let place = self.place(key)
+			if place >= self.keys.length or place >= self.values.length {
+				self.push(key, value)
+			} else if self.keys[place] == key {
+				self.values[place] = value
+			} else {
+				self.keys.insert(place, key)
+				self.values.insert(place, value)
+			}
+		}
+
+		-- Adds the entries of a table between two of its places. Their keys follow all the others.
+		function addPart = (self, other: Self, start: Integer, end: Integer) mutates self => {
+			mutable place = start
+			while place < end {
+				self.push(at(other.keys, place), copy at(other.values, place))
+				place += 1
+			}
+		}
+
+		-- The table after changes. `none` removes an entry.
+		function changed = (self, changes: Table<Item?>): Self => {
+			mutable changed: Self = {}
+			mutable start = 0
+			for key, index in changes.keys {
+				let end = self.place(key)
+				changed.addPart(self, start, end)
+				let value = at(changes.values, index)
+				if value is not none {
+					changed.push(key, value)
+				}
+				start = if self.keys.get(end) == key { end + 1 } else { end }
+			}
+			changed.addPart(self, start, self.keys.length)
+			changed
+		}
+	}
+
+	-- The stated bounds, ordered by the value that a search starts from: the pair `(a, b)` holds
+	-- the tightest `k` stated for `a − b <= k`, or for `b − a <= k` in the index that reads
+	-- backward.
+	type Edges = Table<BigInt>
+
+	-- The bounds to state or to remove.
+	type Changes = Table<BigInt?>
+
+	-- A pair of values as a key, and the two values of this key.
+	function pairKey = (source: ValueId, target: ValueId): Integer => source * valuesOfPair + target
+
+	function sourceOf = (pair: Integer): ValueId => pair // valuesOfPair
+
+	function targetOf = (pair: Integer): ValueId => pair %% valuesOfPair
+
+	-- The places of the bounds that a search follows from a value.
+	function edgesFrom = (edges: Edges, source: ValueId): Range =>
+		edges.place(pairKey(source, 0))..edges.place(pairKey(source + 1, 0))
+
+	-- The same changes for the index that reads the other way.
+	function turned = (changes: Changes): Changes => {
+		function turn = (pair: Integer): Integer => pairKey(targetOf(pair), sourceOf(pair))
+		let keys = changes.keys.map((pair) => turn(pair)).sort()
+		{
+			values = keys.map((pair) => changes.get(turn(pair)) ?? none)
+			keys
+		}
+	}
+
+	-- The distance from one value to those that its chains reach.
+	type Chains = Map<ValueId, BigInt>
+
+	-- The only value that a search looks for, below a limit.
+	type End = { value: ValueId, limit: BigInt }
+
+	-- The shortest chain from `source` to each value that its chains reach, itself included.
+	-- The search visits first the value of the smallest distance plus `rest`, which the intervals
+	-- give, and which no bound lowers: so the first visit of a value has its shortest chain. A
+	-- value is visited again if a shorter one reaches it, in code never reached, where the
+	-- intervals can be those of a contradiction. With an `end`, only the chain to this value
+	-- counts, and only below its limit.
+	function chainsFrom = (
+		source: ValueId
+		edges: Edges
+		rest: (value: ValueId) => BigInt
+		end: End?
+	): Chains => {
+		mutable shortest: Chains = []
+		mutable pending: Array<Step> = []
+		mutable next: Step? = { total = 0, value = source, distance = 0 }
+		while next is not none {
+			let { value, distance } = next
+			let known = shortest.get(value)
+			if known is none or distance < known {
+				shortest[value] = distance
+				if end is not none and end.value == value {
+					break
+				}
+				for place in edgesFrom(edges, value) {
+					let target = targetOf(at(edges.keys, place))
+					let further = distance + at(edges.values, place)
+					let total = further + rest(target)
+					if end is none or total < end.limit {
+						let found = shortest.get(target)
+						if found is none or further < found {
+							add(pending, { total, value = target, distance = further })
+						}
+					}
+				}
+			}
+			next = takeFirst(pending)
+		}
+		shortest
+	}
+}

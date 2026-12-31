@@ -55,6 +55,14 @@ function atMost = (left: Side, right: Side, maximum: BigInt): Bound => Bound {
 	maximum
 }
 
+function tightest = (facts: Facts, left: Side, right: Side): BigInt => {
+	let first = left.origin
+	let second = right.origin
+	if first is none or second is none { left.interval.maximum - right.interval.minimum } else {
+		facts.between(first, second)
+	}
+}
+
 -- The first place is smaller than the second one.
 function learnLess = (facts: Facts, left: LocalId, right: LocalId) mutates facts => {
 	let bound = atMost(read(facts, left), read(facts, right), -1n)
@@ -193,9 +201,9 @@ test "an outcome that contradicts the facts is never reached" {
 test "a bound between two places is kept only when it says more than their intervals" {
 	mutable facts = twoPlaces()
 	facts.learn(atMost(read(facts, second), read(facts, first), 5n))
-	assert facts.forward.entries.length == 0
+	assert facts.forward.keys.length == 0
 	learnLess(facts, first, second)
-	assert facts.forward.entries.length == 1
+	assert facts.forward.keys.length == 1
 	assert proveAtMost(facts, first, second, -1n) == Proof.always
 	assert proveAtMost(facts, second, first, 0n) == Proof.never
 }
@@ -340,8 +348,8 @@ test "copies and offsets share a value without stating a bound" {
 	facts.assign(second, plus(facts, second, 1n))
 	assert read(facts, second).origin == source.origin?.plus(1n)
 	assert proveAtMost(facts, third, second, 2n) == Proof.always
-	assert facts.forward.entries.length == 0
-	assert facts.intervals.entries.length == 3
+	assert facts.forward.keys.length == 0
+	assert facts.intervals.keys.length == 3
 }
 
 test "a write leaves the old value and its copies bound to the limit" {
@@ -362,7 +370,7 @@ test "a search revisits a value reached later by a shorter chain" {
 	learnLess(facts, first, third)
 	learnLess(facts, third, second)
 	assert proveAtMost(facts, first, fourth, -3n) == Proof.always
-	assert facts.forward.entries.length == 4
+	assert facts.forward.keys.length == 4
 }
 
 test "a join keeps identical origins and replaces different offsets" {
@@ -461,7 +469,7 @@ test "a place rewritten by every join states a few bounds each time" {
 	for place in 0..count {
 		assert facts.prove(atMost(read(facts, index(place)), best, 0n)) == Proof.always
 	}
-	assert facts.forward.entries.length <= 2 * count
+	assert facts.forward.keys.length <= 2 * count
 }
 
 test "a join binds the new value to the values that the place named" {
@@ -478,7 +486,7 @@ test "a join binds the new value to the values that the place named" {
 	assert proveAtMost(moves, first, second, 0n) == Proof.always
 	assert proveAtMost(moves, first, second, -1n) == Proof.unknown
 	-- the chain through the old value gives the relation between the two places
-	assert moves.forward.entries.length == 3
+	assert moves.forward.keys.length == 3
 }
 
 test "an equal condition gives the same test and another condition another" {
@@ -560,9 +568,9 @@ test "learning what a chain already gives states nothing" {
 	mutable facts = unbounded(3)
 	learnLess(facts, first, second)
 	learnLess(facts, second, third)
-	let stated = facts.forward.entries.length
+	let stated = facts.forward.keys.length
 	facts.learn(atMost(read(facts, first), read(facts, third), -1n))
-	assert facts.forward.entries.length == stated
+	assert facts.forward.keys.length == stated
 }
 
 -- The reference: every pair of terms in a matrix, zero first, closed by all the shortest paths
@@ -723,7 +731,7 @@ function compareBounds = (facts: Facts, dense: Dense, forks: Boolean) => {
 			let reverse = dense.bound(right, left)
 			let one = term(facts, left, 0n)
 			let other = term(facts, right, 0n)
-			let tightest = facts.tightest(one, other)
+			let tightest = tightest(facts, one, other)
 			assert tightest == expected or forks and tightest > expected
 			for maximum in [expected - 1n, expected, -reverse - 1n] {
 				let wanted = if expected <= maximum { Proof.always } else if -reverse > maximum {

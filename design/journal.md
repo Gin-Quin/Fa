@@ -17,16 +17,16 @@ Both compilers, the runtime and the generated code lost the copies, the repeated
 | Complete optimized build | Rust | 83 to 86 s, 1.7 GB | 20 s, 0.94 GB |
 | | Fa | 202 to 207 s, 1.8 GB | 24 s, 1.06 GB |
 | `fa check`, two targets | Rust | 25 s, 1.7 GB | 4.4 s, 1.3 GB |
-| | Fa | 191 s, 2 GB | 11.4 s, 1.07 GB |
+| | Fa | 191 s, 2 GB | 7.0 s, 1.9 GB |
 
-The compiler in Fa now takes less processor time than the Rust one: 7.0 s instead of 7.4 s for the LLVM IR of its own sources, on one core. The Rust one still ends first, because it checks a large program in parts.
+The compiler in Fa now takes less processor time than the Rust one: 7.0 s instead of 7.4 s for the LLVM IR of its own sources, on one core. The Rust one still ends first, because it checks a large program in parts. The one in Fa checks the targets of a package at the same time: it took 11.4 s and 1.07 GB one after the other.
 
 What changed the most:
 
 - **An optimized build joins its files in about 32 [units](native-code.md#optimized-builds)** instead of one for each file. They held 450 times the functions of the types that they share.
 - **[A search in the facts](checker.md#69-storage-and-cost)** visits the nearest value first and stops at the bound to prove.
 - **Native code** gives the last read of a local its value, grows arrays and texts in place, keeps a small `BigInt` in its slot, and tests before the calls of the runtime that most often do nothing. Every program gains from it.
-- **The Rust compiler checks in parts** a program [that uses values of the compiler](incremental-compilation.md#a-clean-build-in-parts), as the compiler in Fa does.
+- **The Rust compiler checks in parts** a program [that uses values of the compiler](incremental-compilation.md#a-clean-build-in-parts), like the compiler in Fa.
 - The bounds of an integer type and the notes of a statement are shared. A type of the checker takes 16 bytes instead of 80, and a note 144 instead of 336.
 - The answers about a type (what it owns, its text, its size, the functions that it can hold) are kept in the table of types.
 
@@ -54,7 +54,7 @@ Rust formatting and Clippy passed · 1,130 tests passed
 - Of 6,244 conformance files, 6,243 give the same IR as Rust, or are refused with the same messages. The other one holds the time of its compilation.
 - The JavaScript and the LLVM IR are the same bytes as those of Rust on 6,824 IR programs.
 - The parser gives the same tokens and the same trees on the 8,046 Fa files of the repository and on 4,261 examples of the documentation.
-- It builds itself. Stage 1 comes from the Rust compiler, stage 2 from stage 1 and stage 3 from stage 2: the last two are the same file, byte for byte. It is slower than the Rust one, and [its task](tasks/Self-host%20the%20Fa%20compiler.md#results) says why.
+- It builds itself. Stage 1 comes from the Rust compiler, stage 2 from stage 1 and stage 3 from stage 2: the last two are the same file, byte for byte. It was 2.4 times as slow as the Rust one, until the [pass on speed](#faster-compilers).
 
 Compiling a program of 160,000 lines showed two costs in the Rust compiler:
 

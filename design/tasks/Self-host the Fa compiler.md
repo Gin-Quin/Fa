@@ -57,7 +57,7 @@ A [pass on speed](../journal.md#faster-compilers) followed the port. On the sour
 | Compiler | Complete optimized build | `fa check`, two targets |
 | --- | --- | --- |
 | Rust | 20 s, 0.94 GB (83 to 86 s, 1.7 GB before) | 4.4 s, 1.3 GB |
-| Fa | 24 s, 1.06 GB (202 to 207 s, 1.8 GB before) | 11.4 s, 1.07 GB |
+| Fa | 24 s, 1.06 GB (202 to 207 s, 1.8 GB before) | 7.0 s, 1.9 GB |
 
 The compiler in Fa takes less processor time than the Rust one, whether it builds or checks. It ends later because it checks a target on one core, while the Rust one checks the [parts of a large program](../incremental-compilation.md#a-clean-build-in-parts) at the same time. After several builds in a row, the processor slows down and the same build takes up to 37 s.
 

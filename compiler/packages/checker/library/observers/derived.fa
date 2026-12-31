@@ -1,0 +1,496 @@
+-- A `derived` value is another one as soon as something that it reads changes. What the body knows
+-- of it goes with each such change.
+use { Checker } = root.check
+use {
+	Callee
+	Comparison
+	ComparisonOperator
+	ExpressionId
+	ExpressionKind
+	Field
+	Function
+	FunctionId
+	FunctionType
+	Local
+	LocalId
+	ModuleId
+	observerField
+	PathStep
+	Statement
+	ValueType
+} = root.checked.core
+use walk = root.checked.walk
+use { Visit } = root.checked.walk
+use codes = root.codes
+use comparisons = root.comparisons
+use { Computation } = root.components.core
+use { Side } = root.facts
+use functions = root.functions.core
+use environment = root.functions.environment
+use lambdas = root.functions.lambdas
+use localFunctions = root.functions.local
+use identity = root.identity
+use iteration = root.iteration
+use observers = root.observers.core
+use ranges = root.ranges
+use { Body, LocalKind } = root.scopes
+use statements = root.statements
+use syntax = root.syntax
+use { View } = root.syntax
+use waits = root.tasks.waits
+use signatures = root.typeFunctions.signatures
+use { Checked, Effects } = root.values
+use { append, at, small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { Derivation, Reads } = derived
+use derived = derived
+
+export namespace = {
+	-- What a value is made from. That of a `derived` value includes what the other ones read.
+	type Reads = {
+		-- The places of the body that declares it.
+		places: Set<LocalId> = []
+		modules: Set<ModuleId> = []
+
+		-- It calls functions of the program, which can read any module value.
+		anyModule: Boolean = false
+
+		-- Whether this module value can be among them.
+		function reaches = (self, module: ModuleId): Boolean =>
+			self.anyModule or self.modules.includes(module)
+
+		function include = (self, other: Reads) mutates self => {
+			for place in other.places { self.places.add(place) }
+			for module in other.modules { self.modules.add(module) }
+			if other.anyModule { self.anyModule = true }
+		}
+	}
+
+	-- How a `derived` value is computed.
+	type Derivation = {
+		compute: FunctionId
+
+		-- The type of the object that keeps it: see `Local.isDerived`.
+		place: ValueType
+
+		reads: Reads
+	}
+
+	-- A `derived` declaration.
+	type Derived = {
+		compute: ExpressionId
+		valueType: ValueType
+		derivation: Derivation
+	}
+
+	function derivedStatement = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		name: Name
+	): Checked? mutates checker.state, body => {
+		let derived = derivedValue(checker, body, node)
+		let local = checker.declare(body, name, LocalKind.Derived, derived?.valueType)
+			?? return none
+		if derived is none { return none }
+		let statement = derive(checker, body, local, derived)
+		Checked { statement, effects = Effects.effect(false, true) }
+	}
+
+	function derive = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		derived: Derived
+	): Statement mutates body => {
+		body.derived[local] = copy derived.derivation
+		let range = ranges.factRange(checker, derived.valueType)
+		if range is not none {
+			let isUnion = derived.valueType is ValueType.Union
+			body.facts.declare(local, range, Side.within(range), isUnion)
+		}
+		Statement.Derive { local, compute = derived.compute }
+	}
+
+	-- A property, which this generated function reads from the element. It can be made from any
+	-- value of the program.
+	function derivedProperty = (
+		checker: Checker
+		compute: ExpressionId
+		functionId: FunctionId
+		name: Name
+		valueType: ValueType
+	): Derived mutates checker.state => {
+		let place = derivedPlace(checker, valueType)
+		let derivation = Derivation { compute = functionId, place, reads = { anyModule = true } }
+		storeComputed(checker, compute, name, valueType, derivation)
+		functions.needsProgram(checker)
+		Derived { compute, valueType, derivation }
+	}
+
+	-- The value of this declaration.
+	function derivedValue = (
+		checker: Checker
+		body: Body
+		node: NodeId
+	): Derived? mutates checker.state, body => {
+		let view = syntax.view(checker.tree, node)
+		if view is not View.Declaration { return none }
+		let name = view.name
+		let typeExpression = view.typeExpression
+		let written = if typeExpression is none { none } else {
+			signatures.writtenIn(checker, body, typeExpression, false)
+		}
+		if view.value is none {
+			let message = "`derived {name.text}` needs a value: write `derived {name.text} = …`"
+			checker.error(codes.noInitializer, message, name.span())
+			return none
+		}
+		if statements.declaresLambda(checker, name, view.value) { return none }
+		if typeExpression is not none and written is none { return none }
+		let expected = FunctionType { result = written ?? ValueType.Void }
+		let infersResult = typeExpression is none
+		let given = localFunctions.lending(
+			checker
+			body
+			node
+			(checker, body) => lambdas.lambda(checker, body, node, expected, infersResult)
+		)
+			?? return none
+		let functionType = given.valueType()
+		if functionType is not ValueType.Function { return none }
+		let signature = copy checker.state.types.signature(functionType.id)
+		let isPure = signature.requirements().length == 0
+			and signature.contract.access.changesNothing()
+			and body.access.captures.called(checker.state.code, given.expression).length == 0
+		if not isPure {
+			checker.error(codes.impureDerived, impureDerived(name), name.span())
+			return none
+		}
+		let valueType = statements.namedType(
+			checker
+			signature.result
+			checker.span(view.value)
+			written
+			"`{name.text}`"
+			"derived {name.text}: Integer? = none"
+		)
+			?? return none
+		let compute = given.expression
+		let closure = copy checker.state.code.expression(compute).kind
+		if closure is not ExpressionKind.Closure { return none }
+		let derivation = Derivation {
+			compute = closure.functionId
+			place = derivedPlace(checker, valueType)
+			reads = readsOf(checker, body, compute)
+		}
+		storeComputed(checker, compute, name, valueType, derivation)
+		if checker.state.loops.rehearsing is none {
+			checker.state.computations.push({
+				functionId = derivation.compute
+				code = codes.impureDerived
+				message = impureDerived(name)
+				span = name.span()
+			})
+		}
+		if derivation.reads.anyModule { functions.needsProgram(checker) }
+		Derived { compute, valueType, derivation }
+	}
+
+	-- The program can compute a derived value or a property again, skip it, or compute it earlier.
+	-- The signatures of the functions have already said what they change. What a function kept in a
+	-- value does is not known here.
+	function checkComputations = (checker: Checker) mutates checker.state => {
+		let computations = copy checker.state.computations
+		checker.state.computations = []
+		mutable others: Set<Integer> = []
+		for { functionId } in computations { others.add(Integer(functionId)) }
+		for { functionId, code, message, span } in computations {
+			if not isPure(checker, Integer(functionId), others) {
+				checker.error(code, message, span)
+			}
+		}
+	}
+
+	-- The same derived value, in the code of a closure that reads it.
+	function shareDerivation = (
+		checker: Checker
+		body: Body
+		outer: Body
+		capture: LocalId
+		source: LocalId
+	): Boolean mutates checker.state, body => {
+		mutable derivation = copy outer.derived.get(source)
+		if derivation is none { return true }
+		let places = derivation.reads.places.values().toArray().sort()
+		derivation.reads.places = []
+		for place in places {
+			let inner = environment.environment(checker, body, outer, place) ?? return false
+			derivation.reads.places.add(inner)
+		}
+		body.derived[capture] = derivation
+		true
+	}
+
+	-- The derived values that read this place are other ones from now on.
+	function changeDerived = (
+		checker: Checker
+		body: Body
+		place: LocalId
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		for local in body.derived.keys().toArray().sort() {
+			if not computesFrom(body, local, place) { continue }
+			if body.iterations.some((iteration) => iteration.root == local) {
+				let message = "Cannot change what a `derived` value reads while iterating over it. Iterate over a copy"
+				checker.error(codes.iterationWrite, message, span)
+				return false
+			}
+			if not waits.forget(checker, body, local, span) { return false }
+		}
+		true
+	}
+
+	-- The value of the modules that this local names.
+	function moduleOf = (body: Body, local: LocalId): ModuleId? =>
+		body.modules.find((slot) => slot.local == local)?.module
+
+	-- Whether this local is a derived value that reads the other one.
+	function computesFrom = (body: Body, local: LocalId, read: LocalId): Boolean => {
+		use derivation = body.derived.get(local)
+		if derivation is none { return false }
+		if derivation.reads.places.includes(read) { return true }
+		let module = moduleOf(body, read)
+		module is not none and derivation.reads.reaches(module)
+	}
+}
+
+function impureDerived = (name: Name): String =>
+	"`{name.text}` can only compute a value. Its code, or a function that it calls, prints, changes something outside, starts a task, uses `requires` or reads a `mutable` module value: do this in a `watch` block"
+
+function derivedPlace = (checker: Checker, value: ValueType): ValueType mutates checker.state => {
+	let fields = [
+		Field { name = "value", valueType = checker.optional(value) }
+		Field { name = observerField, valueType = observers.subscription(checker) }
+	]
+	ValueType.Object { id = checker.state.types.addObject(fields) }
+}
+
+-- Completes the function of a derived value: it stores the value in the object that keeps it, its
+-- last capture, and says whether this value differs from the one before.
+function storeComputed = (
+	checker: Checker
+	compute: ExpressionId
+	name: Name
+	valueType: ValueType
+	derivation: Derivation
+) mutates checker.state => {
+	let signature = FunctionType { result = ValueType.Boolean }
+	let computation = identity.addSignature(checker, signature)
+	checker.state.types.computationType = computation
+	use expression = checker.state.code.expression(compute)
+	expression.valueType = computation
+	expression.span = name.span()
+	-- A rehearsal keeps no function.
+	let found = copy checker.state.functions.get(Integer(derivation.compute))?.checked
+	if found is none { return }
+	mutable known: Function = found
+	known.result = ValueType.Boolean
+	let result = checker.state.code.block(known.body.block).result
+	if result is not none {
+		function add = (local: Local): LocalId => {
+			known.body.locals.push(local)
+			small(known.body.locals.length - 1)
+		}
+		let kept = add({
+			name = name.text
+			isCapture = true
+			writesThrough = true
+			valueType = derivation.place
+		})
+		let next = add({ valueType })
+		let changed = add({ valueType = ValueType.Boolean })
+		let isOther = differs(checker, valueType, derivation.place, kept, next, result)
+		let span = checker.state.code.expression(result).span
+		let given = checker.state.code
+			.add(ExpressionKind.Local { local = changed }, ValueType.Boolean, span)
+		let stored = checker.state.code
+			.add(ExpressionKind.Local { local = next }, valueType, span)
+		use block = checker.state.code.block(known.body.block)
+		block.result = given
+		block.statements.push(Statement.Declare { local = next, value = result })
+		block.statements.push(Statement.Declare { local = changed, value = isOther })
+		block.statements.push(Statement.Assign {
+			local = kept
+			path = [PathStep.Field { object = derivation.place, field = 0 }]
+			value = stored
+		})
+	}
+	use entry = at(checker.state.functions, Integer(derivation.compute))
+	entry.checked = known
+}
+
+-- Whether the next value differs from the kept one. Only a value that has no parts can be the
+-- same, and a function that handles an event only counts by its presence.
+function differs = (
+	checker: Checker
+	valueType: ValueType
+	place: ValueType
+	kept: LocalId
+	next: LocalId
+	result: ExpressionId
+): ExpressionId mutates checker.state => {
+	let span = checker.state.code.expression(result).span
+	let optional = checker.optional(valueType)
+	let isFlat = checker.state.types.isFlat(valueType)
+		and comparisons.comparable(checker, valueType, valueType)
+	let isEvent = checker.state.types
+		.members(valueType)
+		.every((member) => member is ValueType.None or checker.state.types.isHandler(member))
+	use code = checker.state.code
+	if not isFlat and not isEvent {
+		return code.add(ExpressionKind.Boolean { value = true }, ValueType.Boolean, span)
+	}
+	let object = code.add(ExpressionKind.Local { local = kept }, place, span)
+	mutable first = code.add(ExpressionKind.Field { object, field = 0 }, optional, span)
+	let nextType = if isFlat { valueType } else { optional }
+	mutable second = code.add(ExpressionKind.Local { local = next }, nextType, span)
+	function compare = (
+		left: ExpressionId
+		operator: ComparisonOperator
+		right: ExpressionId
+	): ExpressionId => {
+		let kind = ExpressionKind.Comparison { first = left, rest = [{ operator, right }] }
+		code.add(kind, ValueType.Boolean, span)
+	}
+	function isNone = (value: ExpressionId): ExpressionId =>
+		compare(
+			value
+			ComparisonOperator.equal
+			code.add(ExpressionKind.None, ValueType.None, span)
+		)
+	if not isFlat {
+		first = isNone(first)
+		second = isNone(second)
+	}
+	compare(first, ComparisonOperator.notEqual, second)
+}
+
+function isPure = (checker: Checker, functionId: Integer, others: Set<Integer>): Boolean => {
+	mutable pending = [functionId]
+	mutable seen = copy others
+	loop {
+		let position = pending.pop() ?? return true
+		use node = checker.state.graph.get(position)
+		if node is none { return true }
+		if node.acts { return false }
+		for called in [...node.calls, ...node.destroys] {
+			if seen.includes(called) { continue }
+			seen.add(called)
+			pending.push(called)
+		}
+	}
+}
+
+-- What this function reads around it and in the modules.
+function readsOf = (checker: Checker, body: Body, compute: ExpressionId): Reads => {
+	mutable reads = Reads {}
+	mutable pending = [compute]
+	mutable seen: Set<FunctionId> = []
+	loop {
+		let closure = pending.pop() ?? break
+		use kind = checker.state.code.expression(closure).kind
+		if kind is not ExpressionKind.Closure {
+			reads.anyModule = true
+			continue
+		}
+		if seen.includes(kind.functionId) { continue }
+		seen.add(kind.functionId)
+		readCode(checker, kind.functionId, reads)
+		for id in kind.captures {
+			use capture = checker.state.code.expression(id)
+			use captured = capture.kind
+			-- A copied value never changes again.
+			let source = if captured is ExpressionKind.Local { captured.local } else { none }
+			let inner = if source is none { none } else { body.closure(source) }
+			if inner is not none {
+				pending.push(inner)
+			} else if capture.valueType is ValueType.Function {
+				reads.anyModule = true
+			} else if source is not none {
+				readPlace(checker, body, source, reads)
+			}
+		}
+	}
+	reads
+}
+
+function readPlace = (checker: Checker, body: Body, local: LocalId, reads: Reads) mutates reads => {
+	let owner = iteration.expandPaths(body, checker.state.types, local, []).root
+	use known = body.derived.get(owner)
+	let module = derived.moduleOf(body, owner)
+	if known is not none {
+		reads.include(known.reads)
+	} else if module is not none {
+		reads.modules.add(module)
+	} else {
+		reads.places.add(owner)
+	}
+}
+
+-- The module values that this code reads. A function of the program can read any of them: its own
+-- body may not be checked yet.
+function readCode = (checker: Checker, functionId: FunctionId, reads: Reads) mutates reads => {
+	mutable pending = [functionId]
+	mutable seen: Set<FunctionId> = []
+	loop {
+		let position = pending.pop() ?? break
+		use entry = checker.state.functions.get(Integer(position))
+		if entry is none or entry.signature is not none {
+			reads.anyModule = true
+			continue
+		}
+		use known = entry.checked
+		if known is none {
+			reads.anyModule = true
+			continue
+		}
+		for { module } in known.body.modules {
+			let derivation = checker.state.globals.derivation(module)
+			if derivation is none {
+				reads.modules.add(module)
+			} else {
+				reads.include(derivation.reads)
+			}
+		}
+		mutable holdsOthers = false
+		mutable named: Array<FunctionId> = []
+		walk.anyInBlock(checker.state.code, known.body.block, (visit) => {
+			if visit is not Visit.Expression { return false }
+			use expression = checker.state.code.expression(visit.expression)
+			use kind = expression.kind
+			if kind is ExpressionKind.Closure { named.push(kind.functionId) }
+			if kind is ExpressionKind.Call and kind.callee is Callee.Function {
+				named.push(kind.callee.functionId)
+			}
+			if checker.state.types.holdsFunction(expression.valueType)
+				and not holdsKnownCode(kind, known.parameterCount) { holdsOthers = true }
+			false
+		})
+		if holdsOthers { reads.anyModule = true }
+		for id in named {
+			if seen.includes(id) { continue }
+			seen.add(id)
+			pending.push(id)
+		}
+	}
+}
+
+-- Whether the functions that this value holds are written in the code, or captured by it.
+function holdsKnownCode = (kind: ExpressionKind, parameterCount: Integer): Boolean => when kind is {
+	ExpressionKind.Local as { local } => local >= parameterCount
+	ExpressionKind.Closure | ExpressionKind.None | ExpressionKind.If | ExpressionKind.Do | ExpressionKind.Sequence | ExpressionKind.Loop | ExpressionKind.Catch | ExpressionKind.Fallback =>
+		true
+	else => false
+}

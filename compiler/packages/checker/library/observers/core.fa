@@ -1,0 +1,311 @@
+-- A `watch` block and a `derived` value are functions that run again after a change of what they
+-- read. They follow the places that observers can see change, and copy the other values.
+use captures = root.access.captures
+use { Write } = root.access.captures
+use events = root.access.events
+use requirements = root.access.requirements
+use { Checker } = root.check
+use { Category, ExpressionId, ExpressionKind, FunctionType, LocalId, ValueType } = root.checked.core
+use codes = root.codes
+use display = root.components.display
+use places = root.components.places
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use lambdas = root.functions.lambdas
+use localFunctions = root.functions.local
+use { LocalDeclaration } = root.functions.local
+use functionValues = root.functions.values
+use identity = root.identity
+use iteration = root.iteration
+use rounds = root.parallel
+use { Body, LocalKind, ReturnRule } = root.scopes
+use startup = root.startup.core
+use statements = root.statements
+use syntax = root.syntax
+use { BlockValue, Checked, Effects, Value, Wants } = root.values
+use { append, at, small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use observers = core
+
+export namespace = {
+	function subscription = (checker: Checker): ValueType mutates checker.state.types => {
+		checker.state.types.hasSubscriptions = true
+		ValueType.Subscription
+	}
+
+	-- The block runs where it is written, so the code around it has its effects. It runs again at a
+	-- wait, as long as its scope is open or as other code can hold its subscription.
+	function watchBlock = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		span: SourceSpan
+		isHeld: Boolean
+	): Value? mutates checker.state, body => {
+		let endsSeen = not isHeld and (body.lasts() or body.returnRule is ReturnRule.Component)
+		let run = blockRun(checker, body, node, span, endsSeen) ?? return none
+		let kind = copy checker.state.code.expression(run.expression).kind
+		if kind is not ExpressionKind.IndirectCall { return none }
+		use callee = checker.state.code.expression(kind.callee)
+		callee.span = syntax.watchName(checker.tree, node).span()
+		let blockType = callee.valueType
+		if blockType is not ValueType.Function { return none }
+		mutable writes = body.access.captures.called(checker.state.code, kind.callee)
+		let changed = checker.state.types.signature(blockType.id).contract.access.changedModules()
+		-- The captures do not hold what the block changes through the functions that it calls.
+		for name in changed {
+			let local = startup.moduleLocal(checker, body, name) ?? return none
+			writes.push(Write.whole(local, span))
+		}
+		if isHeld {
+			holdWrites(checker, body, writes)
+		} else {
+			body.watchWrites(writes, body.lasts())
+		}
+		Value.new(
+			checker.state.code
+			ExpressionKind.Watch { operand = kind.callee }
+			subscription(checker)
+			span
+			none
+			run.effects
+		)
+	}
+
+	-- The first run of a `watch` or a `mount` block, which gives its cleanup function.
+	function blockRun = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		span: SourceSpan
+		endsSeen: Boolean
+	): Value? mutates checker.state, body => {
+		let expected = FunctionType { result = checker.optional(cleanupType(checker)) }
+		mutable block = localFunctions.lending(checker, body, node, (checker, body): Value? => {
+			mutable declaration = LocalDeclaration { endsSeen }
+			lambdas.withDeclaration(checker, body, node, expected, false, declaration)
+		}) ?? return none
+		if not requirements.bindCallbackRequirements(checker, body, block) { return none }
+		let blockType = block.valueType()
+		if blockType is not ValueType.Function { return none }
+		let signature = copy checker.state.types.signature(blockType.id)
+		functionValues.invoke(checker, body, signature, block, "watch", [], {}, span)
+	}
+
+	-- Other code can hold the `watch` blocks that make these changes: they can run at each wait
+	-- until the end of the body, and in an earlier round of its loops.
+	function holdWrites = (
+		checker: Checker
+		body: Body
+		writes: Array<Write>
+	) mutates checker.state.loops, body => {
+		body.watchWrites(writes, true)
+		if checker.state.loops.isWalking() {
+			let known = checker.state.loops.watched.length
+			Write.includeRepeated(checker.state.loops.watched, writes)
+			if checker.state.loops.watched.length > known { checker.state.loops.changed = true }
+		}
+	}
+
+	-- The scope around the statement holds the block, which has no name.
+	function watchStatement = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		span: SourceSpan
+	): Checked? mutates checker.state, body => {
+		if not rounds.staysInRound(checker, body, "`watch`", span) { return none }
+		let value = watchBlock(checker, body, node, span, false) ?? return none
+		let local = body.temporary(span, value.valueType())
+		statements.initialize(checker, body, local, value, none)
+	}
+
+	-- `subscription.stop()` moves the subscription into a block, whose end destroys it.
+	function subscriptionMethod = (
+		checker: Checker
+		body: Body
+		subscription: Value
+		name: Name
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		if name.text != "stop" {
+			let message = "A subscription has no member `{name.text}`: `stop()` ends its `watch` block"
+			checker.error(codes.unknownMember, message, name.span())
+			return none
+		}
+		if not functionArguments.argumentCount(checker, "stop", span, arguments, []) { return none }
+		if events.canDisplay(checker, ValueType.Subscription) { body.endsTask = true }
+		let ended = body.temporary(span, ValueType.Subscription)
+		use state = body.local(ended)
+		state.isProvider = true
+		let moved = statements.initialize(checker, body, ended, subscription, none)
+		let block = checker.state.code.addBlock({ statements = [moved.statement] })
+		let kind = ExpressionKind.Do { block }
+		Value.new(checker.state.code, kind, ValueType.Void, span, none, moved.effects)
+	}
+
+	-- What the cleanup function changes counts as changed by its block. Code can follow the end of
+	-- the block without seeing these changes, unless the block ends with the program or with the
+	-- call that creates an instance.
+	function cleanupChanges = (
+		checker: Checker
+		block: Body
+		cleanup: Body
+		isSeen: Boolean
+		span: SourceSpan
+	): Boolean mutates checker.state, block => {
+		let changes = cleanup.access.interface
+		if not isSeen and not changes.changesNothing() and not display.displays(checker) {
+			let message = "The cleanup function of a `watch` block can change something outside only when the block is a statement of the top level or of a component"
+			checker.error(codes.mutationNotDeclared, message, span)
+			return false
+		}
+		block.access.interface.includeChanges(changes)
+		true
+	}
+
+	-- The end of a `watch` block without a cleanup function.
+	function withoutCleanup = (
+		checker: Checker
+		body: Body
+		block: BlockValue
+		span: SourceSpan
+	): Boolean mutates checker.state, body, block => {
+		if not block.effects.completes or block.valueType is not ValueType.Void { return true }
+		let given = noCleanup(checker, body, span) ?? return false
+		block.valueType = given.valueType()
+		use code = checker.state.code.block(block.block)
+		code.result = given.expression
+		true
+	}
+
+	function noCleanup = (
+		checker: Checker
+		body: Body
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let wants = Wants.Result { valueType = checker.optional(cleanupType(checker)) }
+		mutable given = Value.new(checker.state.code, ExpressionKind.None, ValueType.None, span)
+		if expressions.typed(checker, body, given, wants, false) { given } else { none }
+	}
+
+	-- What an observer holds between its runs: the places that it follows, and copies of the other
+	-- values. The name of an item would not follow a change of the collection.
+	function observed = (
+		checker: Checker
+		body: Body
+		outer: Body
+		given: Array<ExpressionId>
+	): Array<ExpressionId>? mutates checker.state => {
+		mutable captures: Array<ExpressionId> = []
+		for local in body.locals {
+			let source = local.captureFrom
+			if not local.isRead or source is none { continue }
+			let capture = given.get(captures.length) ?? break
+			if body.isLent {
+				if local.isSnapshot
+					and not places.copiedByElement(checker, outer, source, local.nameSpan) {
+					return none
+				}
+			} else {
+				use called = outer.borrowedCaptures.get(source)
+				let found = if called is none { [] } else { called.keys().toArray().sort() }
+				for place in [...found, source] {
+					if not lasts(checker, body, outer, place, local.nameSpan) { return none }
+				}
+			}
+			if local.isSnapshot {
+				let { valueType, span } = checker.state.code.expression(capture)
+				let kind = ExpressionKind.Copy { operand = capture }
+				captures.push(checker.state.code.add(kind, valueType, span))
+			} else {
+				captures.push(capture)
+			}
+		}
+		captures
+	}
+
+	-- A function gives its observers the place of a captured `state` value, even when its own code
+	-- only needs the value. An observer also needs the places of the functions that it calls.
+	-- Returns these places, with those that the observers of other functions follow.
+	function followCaptures = (
+		checker: Checker
+		body: Body
+		outer: Body
+	): Array<LocalId> mutates outer => {
+		let observes = body.isLent or body.returnRule.observes()
+		mutable followed: Array<LocalId> = []
+		for local, position in body.locals {
+			let source = local.captureFrom
+			if source is none or local.isSnapshot { continue }
+			let valueType = local.valueType
+			let isNumber = valueType is not none
+				and not checker.state.types.mayHavePlaces(valueType)
+			if (isNumber or body.isLent) and (local.isFollowed or observes) {
+				use state = outer.local(source)
+				state.isFollowed = true
+				if local.localFunction is none { followed.push(source) }
+			}
+			if not local.isRead { continue }
+			use used = body.borrowedCaptures.get(small(position))
+			if used is none { continue }
+			for place in used.keys().toArray().sort() {
+				if used.get(place) != true { continue }
+				let origin = body.local(place).captureFrom
+				if origin is not none { followed.push(origin) }
+			}
+		}
+		followed
+	}
+
+	-- Whether an observer reads this place itself when it runs. A parameter with parts is the place
+	-- that a caller gave, which can be reactive.
+	function follows = (checker: Checker, body: Body, local: LocalId): Boolean => {
+		use types = checker.state.types
+		let owner = iteration.expandPaths(body, types, local, []).root
+		use state = body.local(owner)
+		let valueType = state.valueType
+		if valueType is none { return false }
+		state.kind.isReactive()
+			or state.kind is LocalKind.Mutable and types.holdsState(valueType)
+			or body.isGiven(owner) and types.mayHavePlaces(valueType)
+			or state.directFunction
+			or types.ownership(valueType) == Category.unique
+			or types.holdsLent(valueType)
+	}
+}
+
+function cleanupType = (checker: Checker): ValueType mutates checker.state.types =>
+	identity.addSignature(checker, FunctionType { result = ValueType.Void })
+
+function lasts = (
+	checker: Checker
+	body: Body
+	outer: Body
+	place: LocalId
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	use state = outer.local(place)
+	use references = outer.facts.references
+	let collection = if references.contains(place) { references.ownerOfItem(place) } else {
+		state.itemOf
+	}
+	if collection is not none and not iteration.keeps(outer, collection) {
+		let message = "`{state.name}` names an item of a value that can change before this code runs again: take the item inside the code"
+		checker.error(codes.moduleReference, message, span)
+		return false
+	}
+	let valueType = state.valueType
+	if body.returnRule is ReturnRule.Derived
+		and state.kind is LocalKind.Mutable
+		and not outer.isGiven(place)
+		and valueType is not none
+		and checker.state.types.ownership(valueType) == Category.unique {
+		let message = "A `derived` value does not see the changes of `{state.name}`, which can't be copied: declare it with `let` or `state`"
+		checker.error(codes.impureDerived, message, span)
+		return false
+	}
+	true
+}

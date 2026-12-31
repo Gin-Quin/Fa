@@ -1,0 +1,87 @@
+-- `for parallel`: a loop whose rounds several threads share. The ownership pass checks what the
+-- rounds change: see `design/lowering.md`.
+use { Checker } = root.check
+use { IntegerBase, IntegerRange, LocalId, Target, ValueType } = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use { Count } = root.iteration
+use { Body } = root.scopes
+use statements = root.statements
+use syntax = root.syntax
+use { Value, Wants } = root.values
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	type Threads = { number: Value? }
+
+	-- The number of threads that `parallel(threads = …)` asks for, if it does.
+	function threads = (
+		checker: Checker
+		body: Body
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Threads? mutates checker.state, body => {
+		if checker.target != Target.native {
+			let message = "A JavaScript program has a single thread for this loop: `for parallel` needs the native target. Write `for`"
+			checker.error(codes.nativeOnly, message, span)
+			return none
+		}
+		mutable number: Value? = none
+		for argument in arguments {
+			let supplied = syntax.suppliedArgument(checker.tree, argument)
+			if supplied is none or supplied.name.text != "threads" or number is not none {
+				let message = "`parallel` only takes a number of threads: write `parallel(threads = 4)`"
+				checker.error(codes.unknownArgument, message, checker.span(argument))
+				return none
+			}
+			let valueType = ValueType.Integer(IntegerBase.integer.whole(checker.target))
+			let wants = Wants.Type { valueType }
+			number = expressions.value(checker, body, supplied.value, wants) ?? return none
+		}
+		{ number }
+	}
+
+	-- Lets the threads share the rounds of a loop that knows their number.
+	function shareRounds = (
+		checker: Checker
+		body: Body
+		count: Count
+		threads: Threads
+	): Boolean mutates checker.state, body, count => {
+		let range = count.counter.range
+		let isKnown = range is IntegerRange.Direct and range.end is not none
+		if not isKnown or count.counter.codePoint is not none or count.stages is not none {
+			let message = "The threads share the rounds before they run: give `for parallel` a collection, or a range written with its end"
+			let span = when range is {
+				IntegerRange.Direct as { span } => span
+				IntegerRange.Stored as { value } => checker.state.code.expression(value).span
+			}
+			checker.error(codes.notIterable, message, span)
+			return false
+		}
+		let number = threads.number
+		if number is not none {
+			let local = body.temporary(number.span(), number.valueType())
+			let declared = statements.initialize(checker, body, local, number, none)
+			count.prefix.insert(0, declared.statement)
+			count.counter.effects = number.effects.followedBy(count.counter.effects)
+			count.threads = local
+		}
+		count.isParallel = true
+		true
+	}
+
+	-- Reports what would leave a round for something else than the next one.
+	function staysInRound = (
+		checker: Checker
+		body: Body
+		construct: String
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		if not body.inRounds { return true }
+		let message = "{construct} can't be used in a `for parallel`, whose rounds run at the same time"
+		checker.error(codes.parallelRound, message, span)
+		false
+	}
+}

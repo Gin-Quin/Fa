@@ -1,0 +1,414 @@
+-- An array local names its length in the facts (design/checker.md, section 5.24).
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use accessIndices = root.access.indices
+use { IndexFacts } = root.access.indices
+use callbacks = root.callbacks.core
+use { Traversal } = root.callbacks.core
+use { Checker } = root.check
+use {
+	ArrayId
+	ArrayStorage
+	ExpressionKind
+	IndexInput
+	IntegerBase
+	LengthUse
+	LocalId
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use constants = root.constants
+use { ConstantError } = root.constants
+use errors = root.errors
+use expressions = root.expressions
+use { Proof, Side } = root.facts
+use fieldFacts = root.fieldFacts
+use functionArguments = root.functions.arguments
+use indices = root.indices
+use { Bounds } = root.indices
+use { Interval } = root.intervals
+use iteration = root.iteration
+use { Chain } = root.iterators
+use listItems = root.listItems
+use { ListItems } = root.listItems
+use { Body } = root.scopes
+use { Effects, Value, Wants } = root.values
+use whens = root.whenExpressions
+
+export namespace = {
+	function inlineArray = (
+		checker: Checker
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		if arguments.length != 2 {
+			let message = "Write an item type and a capacity, as in `InlineArray<Integer, 4>`"
+			checker.error(codes.inlineCapacity, message, span)
+			return none
+		}
+		let bound = arguments[1]
+		let item = checker.writtenType(arguments[0], false) ?? return none
+		let limit = constants.constantInteger(
+			checker
+			bound
+			IntegerBase.integer
+		) catch error => when error is {
+			ConstantError.Reported => return none
+			ConstantError.Invalid => -1n
+		}
+		let capacity = UInt32(limit) catch _ => {
+			checker.error(
+				codes.inlineCapacity
+				"An inline capacity must be a constant integer from 0 to 4294967295"
+				checker.span(bound)
+			)
+			return none
+		}
+		checker.state.types.arrayWithStorage(item, ArrayStorage.Inline { limit = capacity })
+	}
+
+	-- A collection of these items. A columnar stores one column for each field.
+	function checkedArray = (
+		checker: Checker
+		item: ValueType
+		storage: ArrayStorage
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		let pool: ArrayStorage? = when storage is {
+			ArrayStorage.Columnar => ArrayStorage.Pool
+			ArrayStorage.GrowingColumnar => ArrayStorage.GrowingPool
+			else => none
+		}
+		if pool is not none and item is not ValueType.Object {
+			let found = expressions.describe(checker, item)
+			let message = "A `{storage.name()}` stores the fields of objects apart, and {found} has none: use a `{pool.name()}`"
+			checker.error(codes.itemWithoutFields, message, span)
+			return none
+		}
+		checker.state.types.arrayWithStorage(item, storage)
+	}
+
+	-- Each item goes into the expected item type. Without one the items join like branches.
+	function arrayLiteral = (
+		checker: Checker
+		body: Body
+		items: ListItems
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		let wanted = wants.value()
+		mutable target: ValueType? = none
+		if wanted is Wants.Type {
+			let id = checker.state.types.arrayId(wanted.valueType)
+			if id is not none {
+				target = ValueType.Array(id)
+			} else {
+				let tables = checker.state.types
+					.members(wanted.valueType)
+					.filter((member) => member is ValueType.Table)
+				if tables.length > 1 {
+					checker.error(
+						codes.ambiguousCollection
+						"Several collections are possible here. Choose one with Set.from or Map.from"
+						span
+					)
+					return none
+				}
+				target = tables.get(0)
+			}
+		} else if wanted is Wants.ArraySource {
+			target = wanted.valueType
+		}
+		listItems.listLiteral(checker, body, items, span, target, none)
+	}
+
+	function spreadType = (checker: Checker, value: Value): ValueType? mutates checker.state => {
+		let item = checker.state.types.collectionItem(value.valueType())
+		if item is none {
+			checker.error(codes.invalidSpread, "A spread requires a collection", value.span())
+		}
+		item
+	}
+
+	-- A declaration must give every array a known item type after joining its ways.
+	function inferredType = (
+		checker: Checker
+		valueType: ValueType
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		if checker.state.types.needsItemType(valueType) {
+			let message = "An empty array needs a type: write `let items: Array<Integer> = []`"
+			checker.error(codes.emptyArray, message, span)
+			return none
+		}
+		valueType
+	}
+
+	function length = (
+		checker: Checker
+		array: Value
+		span: SourceSpan
+	): Value mutates checker.state => lengthFor(checker, LengthUse.value, array, span)
+
+	function lengthFor = (
+		checker: Checker
+		purpose: LengthUse
+		array: Value
+		span: SourceSpan
+	): Value mutates checker.state => {
+		-- A pool walks its free slots too, and nothing says how many it has.
+		let isWalk = array.valueType().isPool() and purpose == LengthUse.walk
+		let side = if isWalk { Side.within(Interval.lengths()) } else { array.side() }
+		let kind = ExpressionKind.Length { collection = array.expression, purpose }
+		let integer = ValueType.Integer(expressions.integer(checker))
+		mutable value = Value.new(
+			checker.state.code
+			kind
+			integer
+			span
+			side.interval
+			array.effects
+		)
+		value.origin = side.origin
+		value
+	}
+
+	function arrayItem = (
+		checker: Checker
+		body: Body
+		array: Value
+		id: ArrayId
+		index: Value
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let bounds = Bounds.between(body, array.side(), index.side(), false)
+		mutable local: LocalId? = none
+		mutable length = arrays.length(checker, array, array.span())
+		if bounds.needsLength(index) {
+			let integer = length.valueType()
+			let named = body.temporary(span, integer)
+			let { interval, origin } = length
+			let read = ExpressionKind.Local { local = named }
+			length = Value.new(checker.state.code, read, integer, array.span(), interval)
+			length.origin = origin
+			local = named
+		}
+		let facts = accessIndices.selected(body, checker.state.code, index, array.side())
+		let position = indices.checkedPosition(checker, body, length, index, bounds, "[]")
+			?? return none
+		let input = if local is none { none } else { IndexInput.Length { local } }
+		let item = checker.state.types.itemType(id)
+		indexed(checker, array, input, position, item, span, facts)
+	}
+
+	-- Whether an index grew or shrank the array in which it then selects an
+	-- item. The value takes the new length.
+	function measureAgain = (
+		checker: Checker
+		body: Body
+		mark: Integer
+		array: Value
+	): Boolean mutates body, array => {
+		let place = iteration.place(checker.state.code, array.expression) ?? return false
+		let { root as owner, path } = place
+		use types = checker.state.types
+		let isChanged = iteration.invalidated(body, types, mark, owner, path, true)
+			and not iteration.invalidated(body, types, mark, owner, path, false)
+		if isChanged { measure(checker, body, array) }
+		isChanged
+	}
+
+	-- The length that a held collection has now, after code that may have changed it.
+	function measure = (
+		checker: Checker
+		body: Body
+		collection: Value
+	) mutates body, collection => {
+		let valueType = collection.valueType()
+		if valueType is not ValueType.Array | ValueType.Table { return }
+		let given = checker.state.types.given(checker.state.code, collection.expression)
+		let place = iteration.place(checker.state.code, given)
+		if place is none { return }
+		mutable side: Side? = none
+		if given == collection.expression {
+			let slot = fieldFacts.lengthSlot(
+				checker
+				body
+				place.root
+				place.path
+				valueType
+				collection.span()
+			)
+			if slot is not none { side = body.facts.read(slot) }
+		}
+		collection.interval = side?.interval
+		collection.origin = side?.origin
+	}
+
+	-- Find the item after its index has run, in the array as it is then.
+	function changedArrayItem = (
+		checker: Checker
+		body: Body
+		array: Value
+		id: ArrayId
+		index: Value
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let facts = accessIndices.selected(body, checker.state.code, index, array.side())
+		let indexSpan = index.span()
+		let { source, length } = foundLength(checker, body, array)
+		let position = whens.held(checker, body, index, span, (checker, body, local): Value? => {
+			let index = expressions.localValue(checker, body, local, indexSpan) ?? return none
+			let bounds = Bounds.between(body, array.side(), index.side(), false)
+			indices.checkedPosition(checker, body, length, index, bounds, "[]")
+		})
+			?? return none
+		let input = IndexInput.Within { local = source }
+		let item = checker.state.types.itemType(id)
+		indexed(checker, array, input, position, item, span, facts)
+	}
+
+	-- Reuse the callback traversal, recording the first matching position.
+	-- The search and the borrow share a receiver on arrays and sets.
+	function findItem = (
+		checker: Checker
+		body: Body
+		collection: Value
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let source = body.searched(checker.state.code, collection)
+		let valueType = collection.valueType()
+		let read = ExpressionKind.Local { local = source }
+		let saved = Value.new(checker.state.code, read, valueType, collection.span())
+		let position = callbacks.traverseCollection(
+			checker
+			body
+			Chain.held(saved, collection)
+			Traversal.findIndex
+			arguments
+			span
+		)
+			?? return none
+		let item = checker.state.types.collectionItem(valueType) ?? return none
+		let result = checker.optional(item)
+		indexed(checker, collection, IndexInput.Find { local = source }, position, result, span)
+	}
+
+	-- Keep the receiver as a place. Capture the argument once and use
+	-- the same bounds and negative-index rules as a value lookup.
+	function arrayLookup = (
+		checker: Checker
+		body: Body
+		given: Value
+		id: ArrayId
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable array = copy given
+		let index = askedIndex(checker, body, arguments, span) ?? return none
+		let integer = ValueType.Integer(expressions.integer(checker))
+		measure(checker, body, array)
+		let bounds = Bounds.between(body, array.side(), index.side(), false)
+		let facts = accessIndices.selected(body, checker.state.code, index, array.side())
+		let { source, length } = foundLength(checker, body, array)
+		let offset = whens.held(checker, body, index, span, (checker, body, input): Value? => {
+			let index = expressions.localValue(checker, body, input, span) ?? return none
+			let valid = bounds.test(checker, index, length) ?? return none
+			let position = indices.normalized(checker, length, index) ?? return none
+			let missing = Value.integer(checker.state.code, -1n, integer, span)
+			when bounds.proof() is {
+				Proof.always => position
+				Proof.never => missing
+				Proof.unknown => errors.choice(checker, valid, position, missing, integer, span)
+			}
+		})
+			?? return none
+		let result = checker.optional(checker.state.types.itemType(id))
+		indexed(checker, array, IndexInput.Find { local = source }, offset, result, span, facts)
+	}
+
+	function arrayGet = (
+		checker: Checker
+		body: Body
+		array: Value
+		id: ArrayId
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let index = askedIndex(checker, body, arguments, span) ?? return none
+		let item = checker.state.types.itemType(id)
+		indices.readAt(
+			checker
+			body
+			array
+			index
+			none
+			span
+			(checker, array, position, span) =>
+				arrayRead(checker, array, none, position, item, span)
+		)
+	}
+
+	function arrayRead = (
+		checker: Checker
+		array: Value
+		length: LocalId?
+		index: Value
+		item: ValueType
+		span: SourceSpan
+	): Value mutates checker.state.code => {
+		let input = if length is none { none } else { IndexInput.Length { local = length } }
+		indexed(checker, array, input, index, item, span)
+	}
+
+	-- The item at a position. Without `known`, the position says which one it is.
+	function indexed = (
+		checker: Checker
+		array: Value
+		input: IndexInput?
+		index: Value
+		item: ValueType
+		span: SourceSpan
+		known: IndexFacts? = none
+	): Value mutates checker.state.code => {
+		let isPool = array.valueType().isPool()
+		let facts = known
+			?? if isPool { accessIndices.any() } else { accessIndices.at(index.side()) }
+		let kind = ExpressionKind.Index {
+			array = array.expression
+			input = copy input
+			index = accessIndices.withFacts(checker.state.code, index.expression, facts)
+		}
+		let effects = array.effects.followedBy(index.effects)
+		Value.new(checker.state.code, kind, item, span, none, effects)
+	}
+}
+
+-- The length of an array when its index has run. The array itself is found
+-- once, before the index, and named by the local.
+function foundLength = (
+	checker: Checker
+	body: Body
+	array: Value
+): { source: LocalId, length: Value } mutates checker.state, body => {
+	let source = body.searched(checker.state.code, array)
+	let read = ExpressionKind.Local { local = source }
+	let { interval, origin } = array
+	mutable found = Value.new(checker.state.code, read, array.valueType(), array.span(), interval)
+	found.origin = origin
+	{ source, length = arrays.lengthFor(checker, LengthUse.bound, found, array.span()) }
+}
+
+-- The index given to `get`.
+function askedIndex = (
+	checker: Checker
+	body: Body
+	arguments: Array<NodeId>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let argument = functionArguments.singleArgument(checker, "get", span, arguments, "index")
+		?? return none
+	let integer = ValueType.Integer(expressions.integer(checker))
+	expressions.value(checker, body, argument, Wants.Type { valueType = integer })
+}

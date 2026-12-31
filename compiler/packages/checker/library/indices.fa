@@ -1,5 +1,27 @@
--- An index counts from the start, or from the end when it is negative.
-use { Proof } = root.facts
+-- An index counts from the beginning when nonnegative and from the end otherwise.
+-- Check the original index, so even a failure reports the value the program supplied.
+use { SourceSpan, textBetween } = deps.parser.source
+use arrays = root.arrays
+use branches = root.branches
+use { Checker } = root.check
+use {
+	ArithmeticOperator
+	ComparisonOperator
+	ExpressionKind
+	LengthUse
+	Overflow
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use errors = root.errors
+use expressions = root.expressions
+use { Bound, Proof, Side } = root.facts
+use { Interval } = root.intervals
+use { Body } = root.scopes
+use { Value } = root.values
+use whens = root.whenExpressions
+use { Bounds } = indices
 
 export namespace = {
 	-- The original index must be in `-length..length`. Insertion and an exclusive
@@ -8,5 +30,268 @@ export namespace = {
 		lower: Proof
 		upper: Proof
 		endAllowed: Boolean
+
+		-- A field of a stored Range can be absent, even when every present
+		-- value would fail the check. Test it only on the present branch.
+		function stored = (endAllowed: Boolean): Self => Self {
+			lower = Proof.unknown
+			upper = Proof.unknown
+			endAllowed
+		}
+
+		function between = (body: Body, length: Side, index: Side, endAllowed: Boolean): Self => {
+			let { minimum, maximum } = length.interval
+			let start = Side.within(Interval { minimum = -maximum, maximum = -minimum })
+			let lower = body.facts.prove(Bound { left = start, right = index, maximum = 0n })
+			mutable upper = body.facts.prove(Bound {
+				left = index
+				right = length
+				maximum = if endAllowed { 0n } else { -1n }
+			})
+			if not endAllowed and maximum == 0n { upper = Proof.never }
+			Self { lower, upper, endAllowed }
+		}
+
+		function proof = (self): Proof =>
+			if self.lower == Proof.never or self.upper == Proof.never {
+				Proof.never
+			} else if self.lower == Proof.always and self.upper == Proof.always {
+				Proof.always
+			} else {
+				Proof.unknown
+			}
+
+		function needsLength = (self, index: Value): Boolean =>
+			self.proof() != Proof.always or index.side().interval.minimum < 0n
+
+		-- Only the bounds that facts have not settled are compared at run time.
+		function test = (
+			self
+			checker: Checker
+			index: Value
+			length: Value
+		): Value? mutates checker.state => {
+			let span = index.span()
+			let proof = self.proof()
+			if proof != Proof.unknown {
+				return Value.boolean(checker.state.code, proof == Proof.always, span)
+			}
+			mutable values: Array<Value> = []
+			mutable operators: Array<ComparisonOperator> = []
+			if self.lower == Proof.unknown {
+				let kind = ExpressionKind.Negate {
+					operand = length.expression
+					overflow = Overflow.impossible
+				}
+				values.push(Value.new(checker.state.code, kind, length.valueType(), span))
+				operators.push(ComparisonOperator.lessOrEqual)
+			}
+			values.push(copy index)
+			if self.upper == Proof.unknown {
+				values.push(copy length)
+				operators.push(self.end())
+			}
+			comparisons.compared(checker, values, operators, span)
+		}
+
+		function end = (self): ComparisonOperator => if self.endAllowed {
+			ComparisonOperator.lessOrEqual
+		} else {
+			ComparisonOperator.less
+		}
 	}
+
+	-- Only negative offsets take the addition path. A sum of integers of opposite signs fits.
+	function normalized = (
+		checker: Checker
+		length: Value
+		index: Value
+	): Value? mutates checker.state => {
+		let bounds = index.side().interval
+		if bounds.minimum >= 0n { return copy index }
+		let span = index.span()
+		let integer = ValueType.Integer(expressions.integer(checker))
+		let interval = length.side().interval
+		let sum = Interval {
+			minimum = interval.minimum + bounds.minimum
+			maximum = interval.maximum + bounds.maximum
+		}
+		let kind = ExpressionKind.Arithmetic {
+			operator = ArithmeticOperator.add
+			left = length.expression
+			right = index.expression
+			overflow = Overflow.impossible
+		}
+		let fromEnd = Value.new(checker.state.code, kind, integer, span, sum, index.effects)
+		if bounds.maximum < 0n { return fromEnd }
+		let zero = Value.integer(checker.state.code, 0n, integer, span)
+		let operators = [ComparisonOperator.less]
+		let negative = comparisons.compared(checker, [index, zero], operators, span) ?? return none
+		errors.choice(checker, negative, fromEnd, index, integer, span)
+	}
+
+	function checkedPosition = (
+		checker: Checker
+		body: Body
+		length: Value
+		index: Value
+		bounds: Bounds
+		operation: String
+	): Value? mutates checker.state, body => {
+		let span = index.span()
+		let proof = bounds.proof()
+		if proof == Proof.never {
+			-- The next rounds of a loop can find another length.
+			if checker.state.loops.isRehearsal() { return normalized(checker, length, index) }
+			let number = length.constant()
+			let message = if number is none {
+				"The index is out of bounds"
+			} else {
+				"The index is out of bounds for a length of {number}"
+			}
+			checker.error(codes.arrayIndexOutside, message, span)
+			return none
+		}
+		let interval = index.side().interval
+		if proof == Proof.always and (interval.minimum >= 0n or interval.maximum < 0n) {
+			return normalized(checker, length, index)
+		}
+		if proof == Proof.unknown and body.cover is none {
+			unhandledIndex(checker, length, index, bounds, operation)
+			return none
+		}
+		whens.held(checker, body, index, span, (checker, body, local): Value? => {
+			let index = expressions.localValue(checker, body, local, span) ?? return none
+			let position = normalized(checker, length, index) ?? return none
+			if proof == Proof.always { return position }
+			let valid = bounds.test(checker, index, length) ?? return none
+			let failure = errors.operationFailure(
+				checker
+				body
+				operation
+				"IndexError"
+				[index, length]
+				span
+			)
+				?? return none
+			let integer = ValueType.Integer(expressions.integer(checker))
+			errors.choice(checker, valid, position, failure, integer, span)
+		})
+	}
+
+	-- `get` and the string operations give values. Keep the receiver even when
+	-- evaluating the index reassigns it, and do not read an item on a miss.
+	-- A named operation throws on a miss. An optional read returns none.
+	function readAt = (
+		checker: Checker
+		body: Body
+		given: Value
+		index: Value
+		operation: String?
+		span: SourceSpan
+		read: (
+			checker: Checker
+			sequence: Value
+			position: Value
+			span: SourceSpan
+		) => Value mutates checker.state
+	): Value? mutates checker.state, body => {
+		if not index.effects.completes {
+			mutable stopped = copy index
+			stopped.after(checker.state.code, given)
+			stopped.at(checker.state.code, span)
+			return stopped
+		}
+		mutable sequence = copy given
+		arrays.measure(checker, body, sequence)
+		let bounds = Bounds.between(body, sequence.side(), index.side(), false)
+		if operation is not none and not bounds.needsLength(index) {
+			return read(checker, sequence, index, span)
+		}
+		let source = sequence.span()
+		let isLater = index.effects.hasEffect
+		whens.heldOperand(
+			checker
+			body
+			sequence
+			span
+			isLater
+			(checker, body, local): Value? => {
+				let held = expressions.localValue(checker, body, local, source) ?? return none
+				let length = arrays.lengthFor(checker, LengthUse.bound, held, source)
+				if operation is not none {
+					let position = checkedPosition(checker, body, length, index, bounds, operation)
+						?? return none
+					return read(checker, held, position, span)
+				}
+				let indexSpan = index.span()
+				whens.held(checker, body, index, span, (checker, body, local): Value? => {
+					let index = expressions.localValue(checker, body, local, indexSpan)
+						?? return none
+					let valid = bounds.test(checker, index, length) ?? return none
+					let position = normalized(checker, length, index) ?? return none
+					let item = read(checker, held, position, span)
+					optionalItem(checker, bounds.proof(), valid, item, span)
+				})
+			}
+		)
+	}
+}
+
+-- The item when the index selects one, or else `none`.
+function optionalItem = (
+	checker: Checker
+	proof: Proof
+	valid: Value
+	item: Value
+	span: SourceSpan
+): Value mutates checker.state => {
+	let result = checker.optional(item.valueType())
+	let missing = Value.new(checker.state.code, ExpressionKind.None, ValueType.None, span)
+	mutable value = when proof is {
+		Proof.always => {
+			let block = item.intoBlock(checker.state.code).block
+			Value.new(checker.state.code, ExpressionKind.Sequence { block }, result, span)
+		}
+		Proof.never => Value.new(checker.state.code, ExpressionKind.None, result, span)
+		Proof.unknown => errors.choice(checker, valid, item, missing, result, span)
+	}
+	value.effects = item.effects
+	value
+}
+
+function unhandledIndex = (
+	checker: Checker
+	length: Value
+	index: Value
+	bounds: Bounds
+	operation: String
+) mutates checker.state => {
+	let name = writtenOnLine(checker, index.span()) ?? "index"
+	let items = writtenOnLine(checker, length.span()) ?? "items"
+	-- The length of an item or of a computed list has no storage of its own, so a
+	-- test of it proves nothing at the next read. A name gives it one.
+	let isNamed = length.origin is not none
+	let naming = if isNamed { "Test" } else { "Give `{items}` a name, like `items`, then test" }
+	let tested = if isNamed { items } else { "items" }
+	let upper = if bounds.endAllowed { "<=" } else { "<" }
+	let guard = if bounds.lower == Proof.always {
+		"{name} {upper} {tested}.length"
+	} else if bounds.upper == Proof.always {
+		"-{tested}.length <= {name}"
+	} else {
+		"-{tested}.length <= {name} {upper} {tested}.length"
+	}
+	let others = if operation == "[]" { "`get`, `try` or `catch`" } else { "`try` or `catch`" }
+	checker.error(
+		codes.unhandledError
+		"`{operation}` can fail with `IndexError`. {naming} the index with `if {guard}`, or use {others}."
+		index.span()
+	)
+}
+
+-- The text of the program there, when it stays on one line.
+function writtenOnLine = (checker: Checker, span: SourceSpan): String? => {
+	let text = textBetween(checker.tree.source, span.start, span.end)
+	if text.includes("\n") { none } else { text }
 }

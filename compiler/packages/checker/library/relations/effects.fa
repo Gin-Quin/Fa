@@ -1,6 +1,6 @@
 -- The declared effects on the sides of a relation. The checker follows the links as a whole, so a
 -- path that names a side stands for them.
-use { append, at } = deps.foundation
+use { append, itemsBetween } = deps.foundation
 use { Name } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { EffectPath, Root, Step } = root.access.core
@@ -63,7 +63,7 @@ export namespace = {
 		valueType: ValueType
 		name: String
 		span: SourceSpan
-	): EffectPath? mutates checker.state, start => {
+	): EffectPath? mutates checker.state => {
 		let side = links.sideNamed(checker, valueType, name) ?? return none
 		-- The path still has a meaning after this error.
 		links.writableSide(checker, side, span)
@@ -123,7 +123,7 @@ function namesElement = (place: EffectPath): Boolean => {
 function collectionOf = (checker: Checker, start: Body, place: EffectPath): EffectPath? => {
 	use last = place.path.get(-1)
 	if last is Step.Item {
-		return EffectPath { root = copy place.root, path = [...place.path[..-1]] }
+		return EffectPath { root = copy place.root, path = itemsBetween(place.path, 0, place.path.length - 1) }
 	}
 	let first = place.root
 	if last is not none or first is not Root.Parameter { return none }
@@ -141,7 +141,7 @@ function linksPath = (
 		return EffectPath { root = Root.Module { name }, path = [] }
 	}
 	if collection.path.length == 0 { return none }
-	let owner = collection.path[..-1]
+	let owner = itemsBetween(collection.path, 0, collection.path.length - 1)
 	{
 		root = copy collection.root
 		path = [...owner, Step.Field { name = relation.links }]

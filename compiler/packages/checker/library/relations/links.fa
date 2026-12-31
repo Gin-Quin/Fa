@@ -1,12 +1,12 @@
 -- Reads and writes of a side of a relation. The code names an element, its slot finds its links.
-use { append, at } = deps.foundation
+use { at, itemsBetween } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use arrays = root.arrays
 use { Attempt } = root.attempt
 use traversals = root.callbacks.core
 use { Traversal } = root.callbacks.core
-use { Checked, Checker } = root.check
+use { Checker } = root.check
 use {
 	ComparisonOperator
 	ExpressionId
@@ -43,7 +43,7 @@ use startup = root.startup.core
 use statements = root.statements
 use syntax = root.syntax
 use { SideShape, View } = root.syntax
-use { Effects, Value, Wants } = root.values
+use { Checked, Effects, Value, Wants } = root.values
 use tests = root.whenExpressions
 use {
 	Links
@@ -140,7 +140,7 @@ export namespace = {
 		checker: Checker
 		body: Body
 		relation: Relation
-		root: LocalId
+		first: LocalId
 		steps: Array<PathStep>
 		span: SourceSpan
 	): Links? mutates checker.state, body => {
@@ -150,7 +150,7 @@ export namespace = {
 			let value = expressions.localValue(checker, body, local, span) ?? return none
 			return Links { value, owner = none }
 		}
-		let collection = elements.placeAt(checker, body, root, steps, span) ?? return none
+		let collection = elements.placeAt(checker, body, first, steps, span) ?? return none
 		let kind = collection.kind(checker.state.code)
 		if kind is not ExpressionKind.Field { return none }
 		let owner = valueOf(checker, kind.object)
@@ -189,7 +189,7 @@ export namespace = {
 	): Value? mutates checker.state, body => {
 		mutable receiver = copy links.value
 		receiver.at(checker.state.code, span)
-		functions.writtenCall(checker, body, receiver, method, arguments, span)
+		functionArguments.writtenCall(checker, body, receiver, method, arguments, span)
 	}
 
 	-- `element.side = target`.
@@ -529,7 +529,7 @@ function collectionSteps = (
 			Attempt.Refused
 		}
 	}
-	let steps = copy path[..-1]
+	let steps = itemsBetween(path, 0, path.length - 1)
 	if relation.owner is none {
 		if steps.length > 0 { return Attempt.Absent }
 		if isModuleValue(checker, body, first, collection.name) {

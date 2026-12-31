@@ -262,7 +262,7 @@ let shapes = "The reverse side of `field: (Item in items)?` is `Pool<items->fiel
 -- of its holders, and a one-way side the name of their type.
 function linksName = (holders: String, field: String): String =>
 	if field.startsWith("#") {
-		"#{holders}#{field[1..]}#private"
+		"#{holders}#{field[1..] catch _ => ""}#private"
 	} else {
 		"#{holders}#{field}"
 	}

@@ -1,5 +1,5 @@
 -- What a change of a linked collection does to the links.
-use { append, at } = deps.foundation
+use { at, itemsBetween } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { Changed } = root.access.calls
@@ -251,7 +251,7 @@ export namespace = {
 				}
 				let last = copy place.get(-1)
 				if last is not PathStep.Index { continue }
-				let path = copy place[..-1]
+				let path = itemsBetween(place, 0, place.length - 1)
 				let pool = last.collection
 				if not poolLinksFollow(checker, body, changed, one.root, path, pool, span) {
 					return false
@@ -315,7 +315,7 @@ function poolLinksFollow = (
 			assert object is ValueType.Object
 			let fields = checker.state.types.fields(object.id)
 			let field = fieldNamed(fields, relation.links) ?? return false
-			place = [...path[..-1], PathStep.Field { object, field }]
+			place = [...itemsBetween(path, 0, path.length - 1), PathStep.Field { object, field }]
 		}
 		let isSeen = changed.some(
 			(one) => one.root == origin and one.places.some((seen) => starts(place, seen))

@@ -1,6 +1,6 @@
 -- A function given to a method of a collection reads the sides of the elements. It receives the
 -- slot of each element, and its parameter designates the element there, like the name of a `for`.
-use { at, small } = deps.foundation
+use { at, itemsBetween, small } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use indices = root.access.indices
@@ -73,7 +73,7 @@ export namespace = {
 		let named = references.nameOnWay(outer, first, path)
 		if named is not none {
 			first = named.local
-			path = [...path[named.length..]]
+			path = itemsBetween(path, named.length, path.length)
 		}
 		checker.state.relations.elements[lambda] = { root = first, path, pool, position }
 		links.slotType(checker)
@@ -166,7 +166,7 @@ export namespace = {
 			?? { local = first, length = 0 }
 		followPlace(body, local)
 		mutable found = expressions.localValue(checker, body, local, span) ?? return none
-		for step in steps[length..] {
+		for step in itemsBetween(steps, length, steps.length) {
 			if step is PathStep.Field {
 				let object = objectWithin(checker, step.object)
 				if object is not none {
@@ -213,7 +213,7 @@ export namespace = {
 -- The object that a type is, or that a member of a union carries.
 function objectWithin = (checker: Checker, valueType: ValueType): ObjectId? => when valueType is {
 	ValueType.Object as { id } => id
-	ValueType.Tagged as member => checker.state.types.objectPayload(member)
+	ValueType.Tagged as { id } => checker.state.types.objectPayload(id)
 	else => none
 }
 

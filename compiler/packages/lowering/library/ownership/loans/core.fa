@@ -102,7 +102,7 @@ function settle = (
 	known: Known
 	callers: Array<Set<Integer>>
 	order: Array<Integer>
-): Array<Array<Refusal>> mutates known.summaries, known.changed, callers => {
+): Array<Array<Refusal>> mutates known.summaries, known.changed => {
 	mutable refusals = order.map((_functionId): Array<Refusal> => [])
 	mutable ranks = order.map((_functionId) => 0)
 	for functionId, rank in order {
@@ -111,6 +111,8 @@ function settle = (
 	}
 	mutable isWaiting = order.map((_functionId) => true)
 	mutable isSettled = false
+	-- The functions that call each one by value: they ask what it does without knowing its name.
+	mutable askers = order.map((_functionId): Set<Integer> => [])
 	-- The functions that depend on the values of the modules that some function changes.
 	mutable wantsChanges: Set<Integer> = []
 	-- A function waits for the next round only when it comes before the one that changes.
@@ -122,10 +124,13 @@ function settle = (
 			let found = walkFunction(program, known, small(functionId))
 			assert 0 <= functionId < refusals.length
 			refusals[functionId] = found.refusals
-			for callee in found.asked.functions { at(callers, callee).add(functionId) }
+			for callee in found.asked.functions { at(askers, callee).add(rank) }
 			if found.asked.changes { wantsChanges.add(rank) }
 			if found.summary == at(known.summaries, functionId) { continue }
 			mutable changed: Set<Integer> = []
+			if not found.summary.isSameByValue(at(known.summaries, functionId)) {
+				for asker in at(askers, functionId) { changed.add(asker) }
+			}
 			let count = known.changed.size
 			for spot in found.summary.changes {
 				if spot.root is Root.Module { known.changed.add(spot.root.module) }

@@ -135,9 +135,7 @@ impl Checker<'_> {
 	}
 
 	fn read_integer(&self, code: &mut Code, range: IntegerType) {
-		let IntegerType {
-			minimum, maximum, ..
-		} = range;
+		let (minimum, maximum) = range.range();
 		let whole = IntegerBase::Integer.whole(self.target);
 		code.line("let start = reader.start()");
 		let is_wide = minimum < whole.minimum || maximum > whole.maximum;

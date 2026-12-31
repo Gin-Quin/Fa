@@ -135,9 +135,7 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let mut size = self.integer();
-		size.minimum = Integer::ZERO;
-		let params = [("length", Type::Integer(size)), ("value", self.byte())];
+		let params = [("length", self.count_type()), ("value", self.byte())];
 		let positions = self.positions("Bytes.filled", span, arguments, &params, |i| i == 1)?;
 		let mut statements = Vec::new();
 		let mut effects = Effects::NONE;

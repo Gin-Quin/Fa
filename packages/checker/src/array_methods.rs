@@ -58,7 +58,7 @@ impl Change {
 				let minimum = Integer::ZERO;
 				vec![(
 					"additional",
-					Type::Integer(IntegerType { minimum, ..integer }),
+					Type::Integer(integer.base.within(minimum, integer.maximum)),
 				)]
 			}
 			Self::Pop | Self::Clear | Self::Sort | Self::Reverse => vec![],

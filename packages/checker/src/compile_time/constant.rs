@@ -7,8 +7,7 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, FieldMode, Integer, IntegerBase, IntegerType, ObjectPart, Type,
-	Types,
+	Expression, ExpressionKind, FieldMode, Integer, IntegerBase, ObjectPart, Type, Types,
 };
 use crate::identity::identity;
 use crate::intervals::Interval;
@@ -305,7 +304,7 @@ impl Types {
 		let found = members.find_map(|member| match member {
 			Type::Integer(range) if Interval::of(*range).contains(Interval::of(exact)) => {
 				let base = range.base;
-				Some(Type::Integer(IntegerType { base, ..exact }))
+				Some(Type::Integer(base.within(exact.minimum, exact.maximum)))
 			}
 			_ => None,
 		});
@@ -375,11 +374,7 @@ impl Checker<'_> {
 					Type::Integer(integer) => integer.base,
 					_ => IntegerBase::Integer,
 				};
-				Type::Integer(IntegerType {
-					base,
-					minimum: *number,
-					maximum: *number,
-				})
+				Type::Integer(base.within(*number, *number))
 			}
 			(Data::String(text), _) => self.types.add_literal(text),
 			(Data::Boolean(value), _) => Type::BooleanLiteral(*value),

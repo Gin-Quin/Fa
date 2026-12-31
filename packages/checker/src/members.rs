@@ -741,12 +741,10 @@ impl<'tree> Checker<'tree> {
 				}
 				// Both engines observe the length. Portable facts only guarantee
 				// nonnegative capacity and room for the initialized items.
-				let mut size = self.integer();
-				size.minimum = Integer::ZERO;
 				let mut value = self.length(*array, span);
 				value.origin = None;
-				value.expression.value_type = Type::Integer(size);
-				value.interval.as_mut()?.maximum = size.maximum;
+				value.expression.value_type = self.count_type();
+				value.interval.as_mut()?.maximum = self.integer().maximum;
 				value
 			}
 			(BuiltinMember::Length, Receiver::Value(array), None) => self.length(*array, span),

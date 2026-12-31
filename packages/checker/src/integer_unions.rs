@@ -136,11 +136,7 @@ impl Types {
 				} else {
 					IntegerBase::Integer
 				};
-				IntegerType {
-					base,
-					minimum,
-					maximum,
-				}
+				base.within(minimum, maximum)
 			})
 	}
 }

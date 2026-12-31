@@ -113,11 +113,7 @@ fn remaining_ranges(
 			remaining.remove(interval);
 		}
 	}
-	remaining.into_intervals().map(move |range| {
-		Type::Integer(IntegerType {
-			minimum: range.minimum,
-			maximum: range.maximum,
-			..integer
-		})
-	})
+	remaining
+		.into_intervals()
+		.map(move |range| Type::Integer(integer.base.within(range.minimum, range.maximum)))
 }

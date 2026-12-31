@@ -18,8 +18,10 @@ use crate::contracts::Contract;
 use crate::intervals::Interval;
 
 mod cleanup;
+mod integer_type;
 mod walk;
 pub use cleanup::Cleanup;
+pub use integer_type::{IntegerRange, IntegerType};
 pub use walk::Visit;
 
 /// No block and no expression of a checked program nests deeper than this. A chain counts one
@@ -2396,15 +2398,6 @@ mod tests {
 	}
 }
 
-/// An integer type: a range, and the type it refines. Two integer types are the same type when
-/// they have the same base and the same range.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct IntegerType {
-	pub base: IntegerBase,
-	pub minimum: Integer,
-	pub maximum: Integer,
-}
-
 /// The integer types that a range refines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum IntegerBase {
@@ -2477,37 +2470,16 @@ impl IntegerBase {
 			IntegerBase::UInt16 => (Integer::ZERO, u16::MAX.into()),
 			IntegerBase::UInt32 => (Integer::ZERO, u32::MAX.into()),
 		};
-		IntegerType {
+		self.within(minimum, maximum)
+	}
+
+	/// The integers of the type between these bounds.
+	pub fn within(self, minimum: Integer, maximum: Integer) -> IntegerType {
+		IntegerType::new(IntegerRange {
 			base: self,
 			minimum,
 			maximum,
-		}
-	}
-}
-
-impl IntegerType {
-	/// Every integer of the type, bounds included.
-	pub fn range(self) -> (Integer, Integer) {
-		(self.minimum, self.maximum)
-	}
-
-	/// The name a stop prints, as the documentation writes the type: `Int8`,
-	/// `Integer where self is in 0..=200`. A bound of the base is not written.
-	pub fn name(self, target: Target) -> String {
-		if self.minimum == self.maximum {
-			return self.minimum.to_string();
-		}
-		let whole = self.base.whole(target);
-		let name = self.base.name();
-		let IntegerType {
-			minimum, maximum, ..
-		} = self;
-		match (minimum == whole.minimum, maximum == whole.maximum) {
-			(true, true) => name.to_string(),
-			(false, true) => format!("{name} where self >= {minimum}"),
-			(true, false) => format!("{name} where self <= {maximum}"),
-			(false, false) => format!("{name} where self is in {minimum}..={maximum}"),
-		}
+		})
 	}
 }
 

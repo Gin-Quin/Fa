@@ -656,14 +656,9 @@ impl<'tree> Checker<'tree> {
 				)
 			}
 			(_, "toArray") => {
-				let mut count = self.integer();
-				count.minimum = 0.into();
+				let count = self.count_type();
 				let array = self.types.array(target);
-				(
-					ForeignCode::Copy,
-					vec![("count", Type::Integer(count))],
-					array,
-				)
+				(ForeignCode::Copy, vec![("count", count)], array)
 			}
 			_ => return None,
 		})

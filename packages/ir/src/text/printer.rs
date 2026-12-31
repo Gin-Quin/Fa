@@ -327,7 +327,7 @@ impl<'program> ShortNames<'program> {
 				let position = self.layouts.position(edge.key());
 				*ty = (self.layouts).reference(position.map_or(edge.key(), |index| index as u64));
 			}
-			Type::Tagged(member) => member.tag = self.tag(&member.tag).to_owned(),
+			Type::Tagged(member) => member.rename(self.tag(&member.tag).to_owned()),
 			_ => {}
 		}
 		ty.each_part(&mut |part| self.rename(part));

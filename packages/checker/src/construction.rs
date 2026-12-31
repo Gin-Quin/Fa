@@ -4,9 +4,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{
-	ArrayStorage, Block, ExpressionKind, Integer, Kind, Statement, TableKind, Type,
-};
+use crate::checked::{ArrayStorage, Block, ExpressionKind, Kind, Statement, TableKind, Type};
 use crate::codes;
 use crate::list_items::ListItems;
 use crate::scopes::Body;
@@ -201,10 +199,9 @@ impl<'tree> Checker<'tree> {
 			&mut statements,
 		)?;
 		if let Some(index) = capacity {
-			let mut size = self.integer();
-			size.minimum = Integer::ZERO;
+			let size = self.count_type();
 			let hint = self.after_arguments(body, [&held], |checker, body| {
-				checker.value(body, index, Wants::Type(Type::Integer(size)))
+				checker.value(body, index, Wants::Type(size))
 			})?;
 			effects = effects.then(hint.effects);
 			statements.push(Statement::Expression(hint.expression));

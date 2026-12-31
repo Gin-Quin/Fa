@@ -10,8 +10,8 @@ use super::constant::member_name;
 use super::reflection::BASES;
 use crate::check::Checker;
 use crate::checked::{
-	ArrayStorage, Enumeration, Field, FieldDefault, FieldMode, FunctionType, Integer, IntegerType,
-	Member, ObjectOrigin, Payload, TableKind, Type, UnionSource,
+	ArrayStorage, Enumeration, Field, FieldDefault, FieldMode, FunctionType, Integer, Member,
+	ObjectOrigin, Payload, TableKind, Type, UnionSource,
 };
 use crate::codes;
 use crate::identity::identity;
@@ -194,11 +194,7 @@ impl Checker<'_> {
 				if minimum < whole.minimum || maximum > whole.maximum || minimum > maximum {
 					return invalid("A bound of this integer is out of its range");
 				}
-				Type::Integer(IntegerType {
-					base,
-					minimum,
-					maximum,
-				})
+				Type::Integer(base.within(minimum, maximum))
 			}
 			"BooleanLiteral" => Type::BooleanLiteral(get("value") == Some(&Data::Boolean(true))),
 			"FloatLiteral" => match get("value") {
@@ -212,11 +208,7 @@ impl Checker<'_> {
 				let value = number(get("value"));
 				let whole = Interval::of(self.integer());
 				match value.filter(|&value| whole.contains(Interval::exact(value))) {
-					Some(value) => Type::Integer(IntegerType {
-						minimum: value,
-						maximum: value,
-						..self.integer()
-					}),
+					Some(value) => Type::Integer(self.integer().base.within(value, value)),
 					None => return invalid("This literal is out of the range of `Integer`"),
 				}
 			}

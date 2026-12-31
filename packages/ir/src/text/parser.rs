@@ -524,10 +524,9 @@ impl<'text> Parser<'text> {
 				self.require(",")?;
 				let maximum = self.integer()?;
 				self.require(">")?;
-				Ok(Type::Integer(Range {
-					minimum,
-					maximum,
-					wide: token.text == "WideInteger",
+				Ok(Type::Integer(match token.text == "WideInteger" {
+					true => Range::wide(minimum, maximum),
+					false => Range::new(minimum, maximum),
 				}))
 			}
 			tag if is_tag(tag) => {

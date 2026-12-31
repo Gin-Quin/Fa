@@ -5,7 +5,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ComparisonOperator, IntegerBase, IntegerType, Target, Type};
+use crate::checked::{ComparisonOperator, IntegerBase, Target, Type};
 use crate::codes;
 use crate::constants::{Constant, ConstantError};
 use crate::integer_set::IntegerSet;
@@ -50,13 +50,9 @@ impl<'tree> Checker<'tree> {
 			self.error(codes::INVALID_RANGE, message, self.span(condition));
 			return None;
 		}
-		let ranges = ranges.into_intervals().map(|range| {
-			Type::Integer(IntegerType {
-				base: limited.base,
-				minimum: range.minimum,
-				maximum: range.maximum,
-			})
-		});
+		let ranges = ranges
+			.into_intervals()
+			.map(|range| Type::Integer(limited.base.within(range.minimum, range.maximum)));
 		Some(self.types.union(ranges))
 	}
 

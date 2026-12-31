@@ -250,6 +250,12 @@ impl<'tree> Checker<'tree> {
 		IntegerBase::Integer.whole(self.target)
 	}
 
+	/// The type of a length or of a position.
+	pub(crate) fn count_type(&self) -> Type {
+		let whole = self.integer();
+		Type::Integer(whole.base.within(Integer::ZERO, whole.maximum))
+	}
+
 	/// Checks an expression, one level deeper, and its type when one is expected.
 	pub fn value(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
 		self.checked_value(body, index, wants, false)

@@ -4,7 +4,7 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	ExpressionKind, Integer, IntegerBase, StringOperation, StringRead, StringSearch, Type,
+	ExpressionKind, IntegerBase, StringOperation, StringRead, StringSearch, Type,
 };
 use crate::intervals::Interval;
 use crate::scopes::Body;
@@ -96,12 +96,11 @@ impl<'tree> Checker<'tree> {
 		omit_filler: bool,
 	) -> Vec<(&'static str, Type)> {
 		use StringOperation::*;
-		let mut size = self.integer();
-		size.minimum = Integer::ZERO;
+		let size = self.count_type();
 		match operation {
 			Replace | ReplaceAll => vec![("search", Type::String), ("replacement", Type::String)],
 			Join | Split => vec![("separator", Type::String)],
-			Repeat => vec![("count", Type::Integer(size))],
+			Repeat => vec![("count", size)],
 			PadStart | PadEnd if omit_filler => {
 				vec![("length", Type::Integer(self.integer()))]
 			}
@@ -121,8 +120,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Value {
 		use StringOperation::*;
-		let mut size = self.integer();
-		size.minimum = Integer::ZERO;
+		let size = self.count_type();
 		let pad = matches!(operation, PadStart | PadEnd) && values.len() == 1;
 		let effects = values.iter().fold(receiver.effects, |effects, value| {
 			effects.then(value.effects)
@@ -135,7 +133,7 @@ impl<'tree> Checker<'tree> {
 			operands.push(space.expression);
 		}
 		let result = match operation {
-			Utf8Length => Type::Integer(size),
+			Utf8Length => size,
 			WellFormed => Type::Boolean,
 			Characters | Split => self.types.array(Type::String),
 			CodePoints => self

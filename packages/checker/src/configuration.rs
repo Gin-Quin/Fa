@@ -4,7 +4,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Field, FieldDefault, ObjectPart, Type};
+use crate::checked::{ExpressionKind, Field, FieldDefault, IntegerBase, ObjectPart, Type};
 use crate::values::Value;
 
 pub const TARGETS: &[&str] = &[
@@ -127,10 +127,7 @@ impl Checker<'_> {
 				Shape::Text => Type::String,
 				Shape::Boolean => Type::Boolean,
 				Shape::Positive(limit) => {
-					let mut number = self.integer();
-					number.minimum = 1.into();
-					number.maximum = limit.into();
-					Type::Integer(number)
+					Type::Integer(IntegerBase::Integer.within(1.into(), limit.into()))
 				}
 				Shape::Strings => self.types.array(Type::String),
 				Shape::Targets => {

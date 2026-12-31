@@ -142,10 +142,9 @@ impl Shapes<'_> {
 		match value_type {
 			Type::Integer(integer) => {
 				let (minimum, maximum) = integer.range();
-				fa_ir::Type::Integer(Range {
-					minimum,
-					maximum,
-					wide: integer.base.is_wide(),
+				fa_ir::Type::Integer(match integer.base.is_wide() {
+					true => Range::wide(minimum, maximum),
+					false => Range::new(minimum, maximum),
 				})
 			}
 			Type::Fields(id) => fa_ir::Type::Fields(self.types.flags(id).to_vec()),

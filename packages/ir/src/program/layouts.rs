@@ -289,7 +289,9 @@ impl Type {
 				.iter_mut()
 				.for_each(|f| visit(&mut f.value_type)),
 			Self::Union(items) => Arc::make_mut(items).iter_mut().for_each(visit),
-			Self::Tagged(tag) => tag.data.iter_mut().for_each(|f| visit(&mut f.value_type)),
+			Self::Tagged(tag) => {
+				(Arc::make_mut(&mut tag.0).data.iter_mut()).for_each(|f| visit(&mut f.value_type))
+			}
 			Self::Array(item, _) | Self::Set(item) | Self::Map(item) => visit(item),
 			Self::Cell(cell) => visit(&mut Arc::make_mut(cell).contents.value_type),
 			Self::Function(signature) => {

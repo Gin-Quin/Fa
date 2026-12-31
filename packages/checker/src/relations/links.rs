@@ -326,9 +326,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub(super) fn slot_type(&self) -> Type {
-		let mut slot = self.integer();
-		slot.minimum = 0.into();
-		Type::Integer(slot)
+		self.count_type()
 	}
 
 	/// Calls a function of the library on the links.

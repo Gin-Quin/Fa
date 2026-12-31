@@ -66,9 +66,7 @@ impl<'tree> Checker<'tree> {
 		let key = self.types.table_key(id);
 		Some(match name {
 			"reserve" => {
-				let mut size = self.integer();
-				size.minimum = Integer::ZERO;
-				vec![("additional", Type::Integer(size))]
+				vec![("additional", self.count_type())]
 			}
 			"clear" => vec![],
 			"getOrInsert" => vec![("key", key), ("value", self.types.map_pair(id)?.1)],

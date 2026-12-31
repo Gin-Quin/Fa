@@ -57,9 +57,11 @@ impl Operation {
 	fn range(&self) -> Range {
 		let (left, right) = (self.left.range, self.right.range);
 		let ends = |apply: fn(Integer, Integer) -> Integer| {
-			hull([left.minimum, left.maximum].into_iter().flat_map(|left| {
-				[right.minimum, right.maximum].map(|right| single(apply(left, right)))
-			}))
+			let ends = [left.minimum, left.maximum].map(|left| {
+				let ends = [right.minimum, right.maximum].map(|right| apply(left, right));
+				(ends[0].min(ends[1]), ends[0].max(ends[1]))
+			});
+			Range::wide(ends[0].0.min(ends[1].0), ends[0].1.max(ends[1].1))
 		};
 		match self.operator {
 			Operator::Add => ends(Integer::saturating_add),

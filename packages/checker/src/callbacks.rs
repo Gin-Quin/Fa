@@ -62,9 +62,8 @@ impl Inputs {
 		match source {
 			Type::Array(id) if id.is_pool() => Self::Set(checker.types.item_type(id)),
 			Type::Array(id) => {
-				let mut index = checker.integer();
-				index.minimum = 0.into();
-				Self::Array(checker.types.item_type(id), Type::Integer(index))
+				let index = checker.count_type();
+				Self::Array(checker.types.item_type(id), index)
 			}
 			Type::Table(id) if let Some((key, value)) = checker.types.map_pair(id) => {
 				Self::Map(key, value)

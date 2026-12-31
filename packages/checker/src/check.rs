@@ -12,8 +12,8 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::access::Exclusive;
 use crate::checked::{
-	ArithmeticOperator, ArrayStorage, Block, Body as CheckedBody, IntegerBase, IntegerType, Kind,
-	Local, LocalId, MAXIMUM_DEPTH, Program, TableKind, Target, Test, Type, Types, UnionSource,
+	ArithmeticOperator, ArrayStorage, Block, Body as CheckedBody, IntegerBase, Kind, Local,
+	LocalId, MAXIMUM_DEPTH, Program, TableKind, Target, Test, Type, Types, UnionSource,
 };
 use crate::codes;
 use crate::compile_time::{Answers, CompileTime};
@@ -1213,11 +1213,7 @@ impl<'tree> Checker<'tree> {
 					self.default_integer(number, span)?;
 					return None;
 				};
-				return Some(Type::Integer(IntegerType {
-					base,
-					minimum: number,
-					maximum: number,
-				}));
+				return Some(Type::Integer(base.within(number, number)));
 			}
 			View::Invalid => return None,
 			View::Tuple { .. } => {

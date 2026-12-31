@@ -3,12 +3,15 @@
 
 mod layouts;
 mod locals;
+mod ranges;
 mod references;
 pub use layouts::{Layouts, Recursive};
+pub use ranges::Range;
 pub use references::Reference;
 
 use std::hash::{Hash, Hasher};
 use std::mem::discriminant;
+use std::ops::Deref;
 use std::sync::Arc;
 
 use fa_operations::integers::Operator;
@@ -428,28 +431,45 @@ pub fn values_are_positions(members: &[Member]) -> bool {
 
 /// A named union member. Its data occupies one field, when present.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Tagged {
+pub struct Tagged(Arc<Contents>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Contents {
 	pub tag: String,
-	data: Option<Box<Field>>,
+	data: Option<Field>,
 	transparent: bool,
+}
+
+impl Deref for Tagged {
+	type Target = Contents;
+
+	fn deref(&self) -> &Contents {
+		&self.0
+	}
 }
 
 impl Tagged {
 	pub fn new(tag: String, data: Option<Type>) -> Self {
-		Self {
+		Self::of(tag, data, false)
+	}
+
+	fn of(tag: String, data: Option<Type>, transparent: bool) -> Self {
+		Self(Arc::new(Contents {
 			tag,
-			transparent: false,
-			data: data.map(|value_type| Box::new(Field::new("value", value_type))),
-		}
+			transparent,
+			data: data.map(|value_type| Field::new("value", value_type)),
+		}))
 	}
 
 	/// The tag still distinguishes this value in tests and equality. Printing
 	/// the value shows only its data, in the surrounding text context.
 	pub fn transparent(tag: String, data: Type) -> Self {
-		Self {
-			transparent: true,
-			..Self::new(tag, Some(data))
-		}
+		Self::of(tag, Some(data), true)
+	}
+
+	/// The same member with a shorter tag, for the text form.
+	pub(crate) fn rename(&mut self, tag: String) {
+		Arc::make_mut(&mut self.0).tag = tag;
 	}
 
 	pub fn is_transparent(&self) -> bool {
@@ -880,7 +900,7 @@ impl Type {
 		match self.unfold() {
 			Type::Record(fields) => Some(fields),
 			Type::Array(..) | Type::Set(_) | Type::Map(_) | Type::Bytes => Some(&[]),
-			Type::Tagged(member) => Some(member.data.as_deref().map_or(&[], std::slice::from_ref)),
+			Type::Tagged(member) => Some(member.data.as_slice()),
 			_ => None,
 		}
 	}
@@ -1181,97 +1201,6 @@ impl Type {
 	}
 }
 
-/// The integers from `minimum` to `maximum`, bounds included.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Range {
-	pub minimum: Integer,
-	pub maximum: Integer,
-	/// An explicit 64- or 128-bit type keeps its representation through refinement.
-	pub wide: bool,
-}
-
-impl Range {
-	pub const INT8: Range = Range::signed(i8::MIN as i128, i8::MAX as i128, false);
-	pub const INT16: Range = Range::signed(i16::MIN as i128, i16::MAX as i128, false);
-	pub const INT32: Range = Range::signed(i32::MIN as i128, i32::MAX as i128, false);
-	/// The integers a JavaScript number holds exactly: the `Integer` of the JavaScript targets.
-	pub const INT53: Range = Range::signed(-((1 << 53) - 1), (1 << 53) - 1, false);
-	pub const NATIVE_INTEGER: Range = Range::signed(i64::MIN as i128, i64::MAX as i128, false);
-	pub const INT64: Range = Range::signed(i64::MIN as i128, i64::MAX as i128, true);
-	pub const INT128: Range = Range::signed(i128::MIN, i128::MAX, true);
-	pub const UINT8: Range = Range::signed(0, u8::MAX as i128, false);
-	pub const UINT16: Range = Range::signed(0, u16::MAX as i128, false);
-	pub const UINT32: Range = Range::signed(0, u32::MAX as i128, false);
-	pub const UINT64: Range = Range::signed(0, u64::MAX as i128, true);
-	pub const UINT128: Range = Range {
-		minimum: Integer::ZERO,
-		maximum: Integer::from_words(0, -1),
-		wide: true,
-	};
-
-	/// The ranges that have a name in the text form.
-	pub const NAMED: [(&'static str, Range); 12] = [
-		("Int8", Range::INT8),
-		("Int16", Range::INT16),
-		("Int32", Range::INT32),
-		("Int53", Range::INT53),
-		("NativeInteger", Range::NATIVE_INTEGER),
-		("Int64", Range::INT64),
-		("Int128", Range::INT128),
-		("UInt8", Range::UINT8),
-		("UInt16", Range::UINT16),
-		("UInt32", Range::UINT32),
-		("UInt64", Range::UINT64),
-		("UInt128", Range::UINT128),
-	];
-
-	const fn signed(minimum: i128, maximum: i128, wide: bool) -> Range {
-		Range {
-			minimum: Integer::new(minimum),
-			maximum: Integer::new(maximum),
-			wide,
-		}
-	}
-
-	pub fn new(minimum: impl Into<Integer>, maximum: impl Into<Integer>) -> Range {
-		Range {
-			minimum: minimum.into(),
-			maximum: maximum.into(),
-			wide: false,
-		}
-	}
-
-	pub fn wide(minimum: Integer, maximum: Integer) -> Range {
-		Range {
-			minimum,
-			maximum,
-			wide: true,
-		}
-	}
-
-	/// Bit operations use the full machine word of the destination. The JavaScript
-	/// bound on Integer applies after the signed 64-bit operation.
-	pub fn bit_width(self) -> Option<u32> {
-		match self {
-			Self::INT8 | Self::UINT8 => Some(8),
-			Self::INT16 | Self::UINT16 => Some(16),
-			Self::INT32 | Self::UINT32 => Some(32),
-			Self::INT53 | Self::NATIVE_INTEGER | Self::INT64 | Self::UINT64 => Some(64),
-			Self::INT128 | Self::UINT128 => Some(128),
-			_ => None,
-		}
-	}
-
-	pub fn contains(self, value: Integer) -> bool {
-		self.minimum <= value && value <= self.maximum
-	}
-
-	/// Whether every integer of `other` is in this range.
-	pub fn includes(self, other: Range) -> bool {
-		self.minimum <= other.minimum && other.maximum <= self.maximum
-	}
-}
-
 /// A fixed position in a record or a proven index into an array.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PathStep {
@@ -1481,10 +1410,9 @@ pub enum Constant {
 impl Constant {
 	pub fn value_type(&self) -> Type {
 		match self {
-			Self::Integer(value) => Type::Integer(Range {
-				minimum: *value,
-				maximum: *value,
-				wide: !Range::INT53.contains(*value),
+			Self::Integer(value) => Type::Integer(match Range::INT53.contains(*value) {
+				true => Range::new(*value, *value),
+				false => Range::wide(*value, *value),
 			}),
 			Self::BigInt(_) => Type::BigInt,
 			Self::Float64(_) => Type::Float64,

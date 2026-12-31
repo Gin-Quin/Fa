@@ -6,7 +6,7 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	Category, Expression, ExpressionKind, IntegerType, LocalId, ObjectId, Payload, TaggedId, Type,
+	Category, Expression, ExpressionKind, LocalId, ObjectId, Payload, TaggedId, Type,
 };
 use crate::codes;
 use crate::errors::ErrorMember;
@@ -141,11 +141,9 @@ impl Checker<'_> {
 			ExpressionKind::Float(bits) if literal.value_type == Type::Float => {
 				Type::float_literal(f64::from_bits(*bits))
 			}
-			ExpressionKind::Integer(number) => Type::Integer(IntegerType {
-				minimum: *number,
-				maximum: *number,
-				..self.integer()
-			}),
+			ExpressionKind::Integer(number) => {
+				Type::Integer(self.integer().base.within(*number, *number))
+			}
 			_ => literal.value_type,
 		};
 		Some(literal)

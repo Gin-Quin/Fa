@@ -1,9 +1,13 @@
-//! Shares the work of a stage of the compiler between the cores of the machine.
+//! Shares the work of a stage of the compiler between the cores of the machine, and the large values
+//! that these cores read.
 
 use std::num::NonZero;
 use std::panic::resume_unwind;
 use std::sync::Mutex;
 use std::thread;
+
+mod kept;
+pub use kept::kept;
 
 /// The compiler is recursive: a worker has the stack that the main thread has.
 const STACK_SIZE: usize = 8 * 1024 * 1024;

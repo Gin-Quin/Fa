@@ -148,11 +148,11 @@ export namespace = {
 					}
 					Statement.Resolve as { local, owner, selection } =>
 						self.resolve(program, local, owner, selection)
-					Statement.Assign as { place } => self.replaceFunction(program, place)
+					Statement.Assign as { place } => self.replaceFunction(place)
 					else => {}
 				}
 				for place in lentToChange(program, self, point) {
-					self.replaceFunction(program, place)
+					self.replaceFunction(place)
 				}
 			}
 		}
@@ -325,11 +325,7 @@ export namespace = {
 		}
 
 		-- Nothing shows any more which function the place holds.
-		function replaceFunction = (
-			self
-			program: Program
-			place: Place
-		) mutates self.closures, self.replaced => {
+		function replaceFunction = (self, place: Place) mutates self.closures, self.replaced => {
 			let owner = copy self.ownerOf(place)
 			if owner is not Root.Local { return }
 			let local = owner.local
@@ -783,7 +779,7 @@ function endTransfers = (types: Types, owner: Function, code: Code) mutates code
 			else => {}
 		}
 	}
-	for step, point in code.flow.steps {
+	for _step, point in code.flow.steps {
 		for input in code.flow.inputs(point) {
 			if input is not Operand.Move or input.place.path.length > 0 { continue }
 			let local = input.place.local

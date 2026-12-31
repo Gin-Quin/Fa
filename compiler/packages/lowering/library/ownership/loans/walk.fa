@@ -112,7 +112,7 @@ export namespace = {
 			walk.accesses.push(accesses(program, known, code, walk.asked, point))
 		}
 		findChanges(program, known, code, walk)
-		findReads(program, known, code, walk)
+		findReads(known, code, walk)
 		startedCallbacks(program, known, code, walk)
 		checkRounds(program, known, code, walk)
 		if code.hasHandles(program) or receivesHandles(known, code) {
@@ -269,12 +269,7 @@ function findChanges = (program: Program, known: Known, code: Code, walk: Walk) 
 	}
 }
 
-function findReads = (
-	program: Program
-	known: Known
-	code: Code
-	walk: Walk
-) mutates walk.summary => {
+function findReads = (known: Known, code: Code, walk: Walk) mutates walk.summary => {
 	for reference in at(known.references, code.functionId) {
 		when reference is {
 			Reference.Module as { module } => {

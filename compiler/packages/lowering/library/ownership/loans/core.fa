@@ -225,7 +225,7 @@ function isCertain = (
 -- Whether a function other than the entry and the tests names the value of the module.
 function isNamed = (program: Program, known: Known, module: ModuleId): Boolean =>
 	program.functions.some(
-		(owner, index) =>
+		(_owner, index) =>
 			not at(known.codes, index).exposesModules()
 				and at(known.references, index).some(
 					(name) => name is Reference.Module and name.module == module

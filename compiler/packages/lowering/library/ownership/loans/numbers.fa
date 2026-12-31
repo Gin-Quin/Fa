@@ -10,7 +10,6 @@ export namespace = {
 		function add = (self, number: UInt32) mutates self => {
 			let position = number // 32
 			while self.words.length <= position { self.words.push(0) }
-			assert position < self.words.length
 			self.words[position] = self.words[position].bitOr(bitOf(number))
 		}
 

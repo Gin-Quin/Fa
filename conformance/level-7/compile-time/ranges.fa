@@ -1,7 +1,7 @@
 -- A range chooses the branch that stays, where the constant is known to be inside.
-type Storage<size: Integer<min = 0>> = if size is in 0..=255 { UInt8 } else { Integer }
+type Storage<size: (Integer where self >= 0)> = if size is in 0..=255 { UInt8 } else { Integer }
 
-function width = <size: Integer<min = 0>>(): String => {
+function width = <size: (Integer where self >= 0)>(): String => {
 	@if size is in 1 | 8..256 {
 		let byte: Storage<size> = size
 		"{byte}: one byte"

@@ -8,7 +8,7 @@ let extra = byte.bitNot(2) -- error: FN025
 let wrong = byte.bitXor("x") -- error: E-TYPE-1
 let tooLarge = byte.bitAnd(256) -- error: E-NUM-6
 
-function outside = (byte: UInt8, count: Integer<min = 8>) => byte.shiftLeft(count) -- error: E-NUM-20
+function outside = (byte: UInt8, count: Integer where self >= 8) => byte.shiftLeft(count) -- error: E-NUM-20
 function dynamic = (value: Int32, count: Integer) => value.shiftRight(count) -- error: E-ERR-3
 function known = (value: Int32, count: Integer) => {
 	if 0 <= count < 32 {

@@ -118,6 +118,14 @@ impl Interval {
 		self.minimum <= other.minimum && other.maximum <= self.maximum
 	}
 
+	/// The integers that both hold.
+	pub fn overlap(self, other: Interval) -> Option<Self> {
+		(!self.is_disjoint(other)).then(|| Interval {
+			minimum: self.minimum.max(other.minimum),
+			maximum: self.maximum.min(other.maximum),
+		})
+	}
+
 	pub fn is_disjoint(self, other: Interval) -> bool {
 		self.maximum < other.minimum || other.maximum < self.minimum
 	}

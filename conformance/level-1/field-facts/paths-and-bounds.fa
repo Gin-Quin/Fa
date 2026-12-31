@@ -13,7 +13,7 @@ function total = (points: Array<Point>): Integer => {
 	mutable sum = 0
 	for point in points {
 		if point.x < 0 { break }
-		let key: Integer<min = 0> = point.x
+		let key: Integer where self >= 0 = point.x
 		sum += key
 	}
 	sum

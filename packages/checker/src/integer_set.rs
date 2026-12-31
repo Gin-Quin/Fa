@@ -3,6 +3,7 @@
 use crate::checked::Integer;
 use crate::intervals::Interval;
 
+#[derive(Clone)]
 pub struct IntegerSet(Vec<Interval>);
 
 impl IntegerSet {
@@ -10,15 +11,23 @@ impl IntegerSet {
 		Self(vec![range])
 	}
 
-	/// Distinct values, in any order.
-	pub fn from_values(values: impl Iterator<Item = Integer>) -> Self {
-		let mut parts: Vec<_> = values.map(Interval::exact).collect();
+	/// The members of values, in any order.
+	pub fn from_values(values: impl IntoIterator<Item = Integer>) -> Self {
+		Self::from_intervals(values.into_iter().map(Interval::exact))
+	}
+
+	/// The members of intervals in any order, which can touch, overlap or be empty.
+	pub fn from_intervals(intervals: impl IntoIterator<Item = Interval>) -> Self {
+		let mut parts: Vec<_> = intervals
+			.into_iter()
+			.filter(|part| part.minimum <= part.maximum)
+			.collect();
 		parts.sort_unstable_by_key(|part| part.minimum);
 		parts.dedup_by(|next, previous| {
-			if previous.maximum.checked_add(Integer::ONE) != Some(next.minimum) {
+			if next.minimum > previous.maximum + 1 {
 				return false;
 			}
-			previous.maximum = next.maximum;
+			previous.maximum = previous.maximum.max(next.maximum);
 			true
 		});
 		Self(parts)
@@ -34,11 +43,21 @@ impl IntegerSet {
 
 	/// The first run of consecutive members inside the given interval.
 	pub fn first_in(&self, range: Interval) -> Option<Interval> {
-		let first = self.0.iter().find(|part| !part.is_disjoint(range))?;
-		Some(Interval {
-			minimum: first.minimum.max(range.minimum),
-			maximum: first.maximum.min(range.maximum),
-		})
+		self.0.iter().find_map(|part| part.overlap(range))
+	}
+
+	pub fn intersection(&self, other: &Self) -> Self {
+		let shared = |part: Interval| other.0.iter().filter_map(move |&range| part.overlap(range));
+		Self(self.0.iter().copied().flat_map(shared).collect())
+	}
+
+	/// The other integers of a range.
+	pub fn complement(self, range: Interval) -> Self {
+		let mut others = Self::new(range);
+		for part in self.0 {
+			others.remove(part);
+		}
+		others
 	}
 
 	/// Remove an interval and say whether the set changed. Only the two ends of

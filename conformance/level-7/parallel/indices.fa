@@ -1,6 +1,6 @@
 -- target: native
 -- The end and the number of threads can have a smaller type, and a round tests its own index.
-function count = (end: UInt8, last: Int64, limit: Integer<min = 0, max = 9>, threads: UInt8) => {
+function count = (end: UInt8, last: Int64, limit: Integer where self is in 0..=9, threads: UInt8) => {
 	mutable numbers: Array<Integer> = []
 	for _i in 0..10 { numbers.push(0) }
 	for parallel(threads = threads) i in 0..end { if i < numbers.length { numbers[i] += 1 } }

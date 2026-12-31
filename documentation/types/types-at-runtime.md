@@ -32,7 +32,7 @@ assert @typeToString({ x: Integer, y: Integer }) == "{{ x: Integer, y: Integer }
 
 Inside another type, and for `Type<value>`, the name is that of the declaration of the type: an object type, a `Union`, an `Enum` or a set of fields. When several declarations give the same type, one of them names it: the first that is not an alias of another. Any other alias is replaced by its type: with `type Id = Integer | String`, `@typeToString(Array<Id>)` is `"Array<Integer | String>"`.
 
-A type without a name is written out: the fields of an object in declaration order, the members of a union in an order that the compiler chooses, a ranged integer with the bounds that differ from its base type (`Integer<min = 0>`), and a function type with its parameter names, its result and its errors.
+A type without a name is written out: the fields of an object in declaration order, the members of a union in an order that the compiler chooses, a [ranged integer](/values/numbers#limiting-the-values-of-an-integer) with its condition (`Integer where self >= 0`), and a function type with its parameter names, its result and its errors.
 
 ## `@typeToSchema(Type): Schema`
 
@@ -94,7 +94,7 @@ let json = Json.stringify(schema)
 | `Schema.Fields` | `flags: Array<SchemaFlag>` | a `Fields` type |
 | `Schema.Tuple` | `items: Array<Schema>` | a tuple |
 | `Schema.Collection` | `kind: String`, `key: Schema?`, `item: Schema` | a collection: `kind` is its name (`"Array"`, `"Map"`, ...), and `key` is set for maps |
-| `Schema.InlineArray` | `item: Schema`, `capacity: Integer<min = 0>` | an inline array, including its fixed capacity |
+| `Schema.InlineArray` | `item: Schema`, `capacity: Integer where self >= 0` | an inline array, including its fixed capacity |
 | `Schema.Function` | `parameters: Array<SchemaProperty>`, `returns: Schema`, `errors: Schema?`, `isAsync: Boolean` | a function type |
 
 `Schema.InlineArray` retains both the item type and the capacity. `TypeFromSchema` reconstructs the same `InlineArray<Item, capacity>` and rejects a capacity outside 0…4,294,967,295 or a non-integer capacity. The capacity is a count, not a map key.

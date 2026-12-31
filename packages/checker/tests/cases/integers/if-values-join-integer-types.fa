@@ -1,7 +1,7 @@
 function readInt8 = (): Int8 => 1
 function readInt16 = (): Int16 => 1
-function readLow = (): Integer<min = 0, max = 5> => 1
-function readHigh = (): Integer<min = 10, max = 20> => 10
+function readLow = (): (Integer where self is in 0..=5) => 1
+function readHigh = (): (Integer where self is in 10..=20) => 10
 
 let level = readInt8()
 let other = readInt16()

@@ -18,7 +18,7 @@ function check = (state: State) => {
 	}
 	when state.step is {
 		0..2 => {
-			let step: Integer<min = 0, max = 1> = state.step
+			let step: Integer where self is in 0..=1 = state.step
 			console.log(step)
 		}
 		else => console.log("other")

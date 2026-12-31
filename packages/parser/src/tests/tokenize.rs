@@ -672,7 +672,7 @@ fn generic_lists() {
 		"Map<String, Array<Integer>>",
 		"Map < String , Array < Integer > >",
 	);
-	assert_short_tokens("Integer<min = 0, max = 9>", "Integer < min = 0 , max = 9 >");
+	assert_short_tokens("Page<size = 0, count = 9>", "Page < size = 0 , count = 9 >");
 	assert_short_tokens("first<Integer>(items)", "first < Integer > ( items )");
 	assert_short_tokens("Pair<A, B> { left = a }", "Pair < A , B > { left = a }");
 	assert_short_tokens("Set<Float>.from(values)", "Set < Float > . from ( values )");

@@ -1,12 +1,12 @@
 function grade = (score: Integer) => {
 	if score is in 0..60 {
-		let failing: Integer<min = 0, max = 59> = score
+		let failing: Integer where self is in 0..=59 = score
 		console.log(failing)
 	} else if score is not in ..=100 {
-		let above: Integer<min = 101> = score
+		let above: Integer where self >= 101 = score
 		console.log(above)
 	} else {
-		let wide: Integer<min = 0, max = 59> = score -- error: E-NUM-14
+		let wide: Integer where self is in 0..=59 = score -- error: E-NUM-14
 	}
 }
 function percent = (value: Integer) => {
@@ -18,7 +18,7 @@ function percent = (value: Integer) => {
 }
 function single = (value: Integer) => {
 	if value is 7 {
-		let seven: Integer<min = 7, max = 7> = value
+		let seven: Integer where self == 7 = value
 		console.log(seven)
 	}
 }

@@ -14,6 +14,6 @@ let sum: Integer = x.wrappingAdd(10)
 let product: Int128 = x.saturatingMul(y)
 console.log(sum, product, x.wrappingAdd(y).saturatingSub(5))
 -- prints: 4 255 0
-let percent: Integer<min = 1, max = 100> = 100
+let percent: Integer where self is in 1..=100 = 100
 console.log(percent.wrappingAdd(3), percent.saturatingMul(2), percent.checkedAdd(1) catch error => 35)
 -- prints: 3 100 35

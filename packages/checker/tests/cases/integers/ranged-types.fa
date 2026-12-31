@@ -1,8 +1,8 @@
-let positive: Integer<min = 0> = 12
-let small: Integer<min = 0, max = 200> = 200
-let byte: UInt8<max = 100> = 100
-let negative: Integer<max = -1> = -5
-let level: Int8<min = -10, max = 10> = -10
-let grouped: (Integer)<min = 1> = 1
-let single: Integer<min = 7, max = 7> = 7
+let positive: Integer where self >= 0 = 12
+let small: Integer where self is in 0..=200 = 200
+let byte: UInt8 where self <= 100 = 100
+let negative: Integer where self <= -1 = -5
+let level: Int8 where self is in -10..=10 = -10
+let grouped: Integer where self >= 1 = 1
+let single: Integer where self == 7 = 7
 console.log(positive, small, byte, negative, level, grouped, single)

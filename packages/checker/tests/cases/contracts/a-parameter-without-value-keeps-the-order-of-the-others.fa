@@ -7,9 +7,9 @@ function pick = (low: Integer, label: String, high: Integer): Integer
 	low
 }
 
-function caller = (a: Integer<min = 0, max = 10>, b: Integer<min = 0, max = 10>) => {
+function caller = (a: Integer where self is in 0..=10, b: Integer where self is in 0..=10) => {
 	if a < b {
-		let value: Integer<min = 0, max = 9> = pick(a, "x", b)
+		let value: Integer where self is in 0..=9 = pick(a, "x", b)
 		console.log(value)
 	}
 }

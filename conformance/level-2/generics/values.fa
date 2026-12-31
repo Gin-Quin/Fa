@@ -2,8 +2,8 @@ type Window<Item, size: Integer> = {
 	items: Array<Item>
 	function limit = (self): Integer => size + self.items.length
 }
-type Offset<size: Integer> = Integer<min = 0, max = size - 1>
-function repeatText = <times: Integer<min = 0>>(text: String): String => {
+type Offset<size: Integer> = Integer where self is in 0..size
+function repeatText = <times: (Integer where self >= 0)>(text: String): String => {
 	mutable joined = ""
 	for 0..times { joined += text }
 	joined

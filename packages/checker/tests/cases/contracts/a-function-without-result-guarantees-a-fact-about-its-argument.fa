@@ -19,7 +19,7 @@ function early = (value: Integer)
 
 function show = (value: Integer) => {
 	checkPositive(value)
-	let positive: Integer<min = 1> = value
+	let positive: Integer where self >= 1 = value
 	console.log(positive)
 }
 

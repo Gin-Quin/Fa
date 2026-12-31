@@ -10,10 +10,10 @@ function change = (p: State, fail: Boolean) throws Problem mutates p.n
 
 mutable state = State { n = 0 }
 change(state, true) catch _ => {
-	let wrong: Integer<min = 1, max = 1> = state.n -- error: E-NUM-14
+	let wrong: Integer where self == 1 = state.n -- error: E-NUM-14
 	console.log(wrong)
 }
-let after: Integer<min = 1, max = 1> = state.n -- error: E-NUM-14
+let after: Integer where self == 1 = state.n -- error: E-NUM-14
 console.log(after)
 
 function reset = (xs: Array<Integer>) mutates xs

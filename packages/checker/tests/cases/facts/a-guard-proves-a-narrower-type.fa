@@ -13,9 +13,9 @@ function oneBound = (value: Int16) => {
 	}
 }
 
-function notZero = (value: Integer<min = 0, max = 10>) => {
+function notZero = (value: Integer where self is in 0..=10) => {
 	if value != 0 {
-		let positive: Integer<min = 1> = value
+		let positive: Integer where self >= 1 = value
 		console.log(positive)
 	}
 }

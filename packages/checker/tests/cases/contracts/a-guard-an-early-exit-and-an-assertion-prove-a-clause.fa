@@ -1,4 +1,4 @@
-function natural = (value: Integer): Integer<min = 0> where value >= 0 => value
+function natural = (value: Integer): (Integer where self >= 0) where value >= 0 => value
 
 function guarded = (number: Integer) => {
 	if number >= 0 {

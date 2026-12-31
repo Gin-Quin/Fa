@@ -15,7 +15,7 @@ function keep = (p: Count, n: Integer = bump(p)): Integer mutates p.value
 }
 mutable count = Count { value = 3 }
 console.log(keep(count)) -- prints: 4
-let four: Integer<min = 4, max = 4> = count.value
+let four: Integer where self == 4 = count.value
 console.log(keep(count, 7)) -- prints: 7
-let same: Integer<min = 4, max = 4> = count.value
+let same: Integer where self == 4 = count.value
 console.log(four, same) -- prints: 4 4

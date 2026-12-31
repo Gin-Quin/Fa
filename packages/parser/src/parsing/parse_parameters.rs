@@ -1,7 +1,7 @@
 use crate::context::Context;
 use crate::nodes::Node;
 use crate::parsing::parse_delimited::parse_delimited;
-use crate::parsing::parse_expression::{ExpressionContext, parse_expression};
+use crate::parsing::parse_expression::{ExpressionContext, parse_expression, parse_refinement};
 use crate::parsing::parse_pattern::{is_pattern_start, parse_pattern};
 use crate::priority::Priority;
 use crate::tokens::TokenKind;
@@ -59,12 +59,17 @@ fn parse_parameter(context: &mut Context<'_>) -> usize {
 	}
 
 	// a named parameter, `self`, a variadic parameter, or an anonymous structure parameter
-	parse_expression(
+	let parameter = parse_expression(
 		context,
 		Priority::Comma,
 		ExpressionContext::expression(),
 		&PARAMETER_STOP_TOKENS,
-	)
+	);
+	// the type of a parameter without a name, like `(Integer where self >= 0) => Integer`
+	match context.kind() {
+		TokenKind::Where => parse_refinement(context, parameter, &PARAMETER_STOP_TOKENS),
+		_ => parameter,
+	}
 }
 
 /// Return the kind of the token that follows the group opened at the current token.

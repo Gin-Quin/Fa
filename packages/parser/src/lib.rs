@@ -34,6 +34,7 @@ mod tests {
 	mod members;
 	mod precedence;
 	mod recovery;
+	mod refinements;
 	mod source_map;
 	mod spans;
 	mod tokenize;

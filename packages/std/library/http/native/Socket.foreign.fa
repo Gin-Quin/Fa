@@ -1,7 +1,7 @@
 use { SocketError } = std.http.native
 
 -- The functions of `packages/native-runtime/src/sockets.rs`.
-type Opened = { socket: Integer, port: Integer<min = 0, max = 65535>, message: String }
+type Opened = { socket: Integer, port: Integer where self is in 0..=65535, message: String }
 type Answer = { status: Integer, message: String, content: Bytes }
 
 function openListener: (host: String, port: Integer) => Opened = @platform("openListener")
@@ -31,7 +31,7 @@ An end of a connection, or what receives them. Its owner closes it.
 ---
 export type = {
 	#number: Integer
-	port: Integer<min = 0, max = 65535> = 0
+	port: Integer where self is in 0..=65535 = 0
 	-- How long the other side can stay silent, in milliseconds.
 	patience: Integer = 60_000
 

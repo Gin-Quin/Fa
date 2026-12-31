@@ -1,4 +1,4 @@
-function run = (n: Integer<min = 0, max = 30>) => {
+function run = (n: Integer where self is in 0..=30) => {
 	mutable a = 0
 	while a < n {
 		mutable b = 0

@@ -1,4 +1,4 @@
-function lastMultiple = (limit: Integer, divisor: Integer<min = 1>): Integer? => {
+function lastMultiple = (limit: Integer, divisor: Integer where self >= 1): Integer? => {
 	mutable last: Integer? = none
 	for value in 1..limit {
 		if value %% divisor == 0 {

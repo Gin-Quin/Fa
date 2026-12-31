@@ -11,5 +11,5 @@ loop {
 	value = 7
 	break
 }
-let seven: Integer<min = 7, max = 7> = value
+let seven: Integer where self == 7 = value
 console.log(seven)

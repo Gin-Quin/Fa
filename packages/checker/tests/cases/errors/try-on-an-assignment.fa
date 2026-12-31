@@ -22,7 +22,7 @@ function divide = (n: Integer) throws DivisionByZero | Failure => {
 }
 console.log(x, row, items)
 function divisor = (): Integer throws DivisionByZero => throw DivisionByZero
-function positive = (): Integer<min = 1> throws DivisionByZero => throw DivisionByZero
+function positive = (): (Integer where self >= 1) throws DivisionByZero => throw DivisionByZero
 function shareFailure = () throws DivisionByZero => {
 	mutable result = 2
 	try result //= divisor()

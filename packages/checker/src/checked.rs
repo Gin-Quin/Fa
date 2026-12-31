@@ -2392,24 +2392,21 @@ impl IntegerType {
 	}
 
 	/// The name a stop prints, as the documentation writes the type: `Int8`,
-	/// `Integer<min = 0, max = 200>`. A bound of the base is not written.
+	/// `Integer where self is in 0..=200`. A bound of the base is not written.
 	pub fn name(self, target: Target) -> String {
 		if self.minimum == self.maximum {
 			return self.minimum.to_string();
 		}
 		let whole = self.base.whole(target);
-		let bounds: Vec<String> = [
-			("min", self.minimum, whole.minimum),
-			("max", self.maximum, whole.maximum),
-		]
-		.into_iter()
-		.filter(|(_, bound, base)| bound != base)
-		.map(|(name, bound, _)| format!("{name} = {bound}"))
-		.collect();
-		if bounds.is_empty() {
-			self.base.name().to_string()
-		} else {
-			format!("{}<{}>", self.base.name(), bounds.join(", "))
+		let name = self.base.name();
+		let IntegerType {
+			minimum, maximum, ..
+		} = self;
+		match (minimum == whole.minimum, maximum == whole.maximum) {
+			(true, true) => name.to_string(),
+			(false, true) => format!("{name} where self >= {minimum}"),
+			(true, false) => format!("{name} where self <= {maximum}"),
+			(false, false) => format!("{name} where self is in {minimum}..={maximum}"),
 		}
 	}
 }

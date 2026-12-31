@@ -4,7 +4,7 @@ use { JsonError, JsonProblem, Reader, errorAt } = std.json
 -- are the values of a field in all of them.
 type Place = {
 	-- Where the first of them is, or the array that would hold them.
-	start: Integer<min = 0>
+	start: Integer where self >= 0
 	isNone: Boolean = false
 	isBoolean: Boolean = false
 	isInteger: Boolean = false

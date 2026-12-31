@@ -1,0 +1,14 @@
+-- target: native
+type Highest = Integer where self >= 9223372036854775807
+type AllButLowest = Integer where self > -9223372036854775808
+type AllButHighest = Integer where self < 9223372036854775807
+type Wide = Int128 where self != 0
+type Unsigned = UInt128 where self >= 340282366920938463463374607431768211455
+
+let highest: Highest = 9223372036854775807
+let low: AllButLowest = -9223372036854775807
+let high: AllButHighest = 9223372036854775806
+let unsigned: Unsigned = 340282366920938463463374607431768211455
+function wide = (n: Int128): Wide => if n != 0 { n } else { 1 }
+console.log(highest, low, high, unsigned, wide(0), wide(-170141183460469231731687303715884105728))
+-- prints: 9223372036854775807 -9223372036854775807 9223372036854775806 340282366920938463463374607431768211455 1 -170141183460469231731687303715884105728

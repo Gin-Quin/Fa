@@ -10,7 +10,7 @@ let items: Array<Int64> = [maximum, widen(maximum), 9007199254740993]
 let first = items[0]
 console.log(items, first == maximum, safe(first), safe(items[1]))
 -- prints: [9007199254740991, 9007199254740992, 9007199254740993] true 9007199254740991 0
-let limited: Int64<min = 0, max = 9> = 5
+let limited: Int64 where self is in 0..=9 = 5
 let ordinary: Integer = limited
 console.log(ordinary + 1, widen(ordinary), items[2] - 2)
 -- prints: 6 6 9007199254740991

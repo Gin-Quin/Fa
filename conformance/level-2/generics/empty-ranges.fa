@@ -1,4 +1,4 @@
-type Index<size: Integer> = Integer<min = 0, max = size - 1>
+type Index<size: Integer> = Integer where self is in 0..size
 type Zero = Index<0>
 type One = Index<1>
 type Maybe = Zero | String

@@ -1,6 +1,6 @@
 function positive = (value: Integer) where value > 0 => value
 
-function repeat = (limit: Integer<min = 0, max = 10>) => {
+function repeat = (limit: Integer where self is in 0..=10) => {
 	mutable total = 0
 	mutable index = 0
 	while index < limit {

@@ -1,9 +1,9 @@
 function sign = (value: Int16) => {
 	if value >= 0 {
-		let positive: Integer<min = 0> = value
+		let positive: Integer where self >= 0 = value
 		console.log(positive)
 	} else {
-		let negative: Integer<max = -1> = value
+		let negative: Integer where self <= -1 = value
 		console.log(negative)
 	}
 }
@@ -22,7 +22,7 @@ function wrongSide = (value: Int16) => {
 	if value >= 0 {
 		console.log(value)
 	} else {
-		let positive: Integer<min = 0> = value -- error: E-NUM-14
+		let positive: Integer where self >= 0 = value -- error: E-NUM-14
 		console.log(positive)
 	}
 }

@@ -156,7 +156,7 @@ let label = when score is {
 }
 ```
 
-Like an `is` check, matching a range written in place narrows the type of the value: inside the `0..60` branch, `score` is an `Integer<min = 0, max = 59>`. See [numbers](/values/numbers#minimum-and-maximum-values) and [conditionals](/control-flow/conditionals).
+Like an `is` check, matching a range written in place narrows the type of the value: inside the `0..60` branch, `score` is an `Integer where self is in 0..=59`. See [numbers](/values/numbers#limiting-the-values-of-an-integer) and [conditionals](/control-flow/conditionals).
 
 Alternatives can hold ranges beside literals, types and `none`. The operator is written once, for the whole group:
 

@@ -64,7 +64,7 @@ function maximum = (a: Integer, b: Integer): Integer
 	ensures result == a or result == b
 => if a < b { b } else { a }
 
-function count = (input: Integer): Integer<min = 0> => maximum(0, input)
+function count = (input: Integer): (Integer where self >= 0) => maximum(0, input)
 ```
 
 The first two clauses give lower bounds. The last rules out returning a third, larger value. Swapping the two branches violates the contract even though both branches still return an `Integer`.
@@ -160,8 +160,8 @@ In executable code, a predicate is an ordinary call. Arguments are evaluated onc
 
 ```fa
 type Stock = {
-	available: Integer<min = 0>
-	reserved: Integer<min = 0>
+	available: Integer where self >= 0
+	reserved: Integer where self >= 0
 }
 
 function takeOne = (stock: Stock) mutates stock.available
@@ -173,7 +173,7 @@ function takeOne = (stock: Stock) mutates stock.available
 
 mutable stock = Stock { available = 3, reserved = 2 }
 takeOne(stock)
-let remaining: Integer<min = 2, max = 2> = stock.available
+let remaining: Integer where self == 2 = stock.available
 ```
 
 The call preserves facts about `reserved` because its effect covers only `available`. The caller learns the new count from the postcondition. The compiler never copies the stock or saves a counter at runtime for a clause.
@@ -314,7 +314,7 @@ Storing `read` in `(Array<Integer>, Integer) => Integer` fails with `E-CONTRACT-
 2. Apply `f`'s effects. On success, learn its result type and guarantees, keeping facts about unchanged places.
 3. Prove `T`'s guarantees on the result visible through `T`. Only the published contract of `f` is available. An identical guarantee on the same observations can always be forwarded, even when joining its alternatives would lose precision.
 
-For example, `(n: Integer<min = 0>) => Integer` can accept a function taking `Integer` with `where n >= 0`. Its callers already supply the proof.
+For example, `(n: Integer where self >= 0) => Integer` can accept a function taking `Integer` with `where n >= 0`. Its callers already supply the proof.
 
 Inferred function values and aliases keep the clauses. An explicit type can forget guarantees. A predicate passed as an ordinary Boolean function loses its connection to the tested places. A lambda checked against a function type starts with its required conditions and must prove its guarantees.
 

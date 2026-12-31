@@ -68,7 +68,7 @@ A method that changes its object says so with `mutates self`, and can only be ca
 type Account = {
 	balance: Integer = 0
 
-	function deposit = (self, amount: Integer<min = 0>) mutates self => {
+	function deposit = (self, amount: Integer where self >= 0) mutates self => {
 		self.balance += amount
 	}
 }

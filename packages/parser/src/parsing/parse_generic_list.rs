@@ -60,17 +60,8 @@ pub(crate) fn parse_generic_list<'source>(
 
 		let before = context.token_index;
 		let item = parse_item(context, stop_at);
-		if !recovers && let Node::Comparison { operators, .. } = context.at(item) {
-			// rule 3: `Storage<size < 256>` reads, but a comparison holding `>` can't
-			let symbol = operators.first().map_or("<", |operator| operator.symbol());
-			let span = context.span(item);
-			context.error(
-				format!(
-					"A comparison inside a generic list goes in parentheses, like `Storage<(size {symbol} 256)>`"
-				),
-				span.start,
-				span.end,
-			);
+		if !recovers {
+			check_comparison(context, item);
 		}
 		items.push(item);
 
@@ -99,6 +90,44 @@ pub(crate) fn parse_generic_list<'source>(
 	}
 }
 
+/// Report a comparison written without parentheses inside a generic list: `Storage<size < 256>`
+/// reads, but a comparison holding `>` can't.
+fn check_comparison(context: &mut Context<'_>, item: usize) {
+	let message = match context.at(item) {
+		Node::Comparison { operators, .. } => {
+			let symbol = operators.first().map_or("<", |operator| operator.symbol());
+			format!(
+				"A comparison inside a generic list goes in parentheses, like `Storage<(size {symbol} 256)>`"
+			)
+		}
+		Node::Refinement { condition, .. } if holds_comparison(context, *condition) => {
+			"A comparison inside a generic list goes in parentheses, like `Array<(Integer where self > 0)>`"
+				.to_string()
+		}
+		// `<count: Integer where self > 0>`, a parameter of a declaration
+		Node::Assignment {
+			type_expression: Some(ty),
+			..
+		} => return check_comparison(context, *ty),
+		_ => return,
+	};
+	let span = context.span(item);
+	context.error(message, span.start, span.end);
+}
+
+/// Whether the condition of a type holds a comparison out of parentheses. The list ends at the
+/// first `>`, so `Array<Integer where self > 0>` leaves `self` alone.
+fn holds_comparison(context: &Context<'_>, condition: usize) -> bool {
+	match context.at(condition) {
+		Node::Comparison { .. } | Node::Identifier { .. } => true,
+		Node::And { operands } | Node::Or { operands } => operands
+			.iter()
+			.any(|operand| holds_comparison(context, *operand)),
+		Node::Not { right } => holds_comparison(context, *right),
+		_ => false,
+	}
+}
+
 /// The message of a generic list that is never closed. After an expression, like in
 /// `if count<limit { … }`, it gives the comparison to write: `count < limit`.
 fn unclosed_list_message(context: &Context<'_>, target: Option<usize>, items: &[usize]) -> String {
@@ -124,7 +153,7 @@ fn unclosed_list_message(context: &Context<'_>, target: Option<usize>, items: &[
 }
 
 /// Parse the arguments of the generic application of `target`, from `<` to `>`: types and
-/// compile-time values, positional or named, like `<String, Integer>` or `<min = 0, max = 9>`.
+/// compile-time values, positional or named, like `<String, Integer>` or `<size = 10>`.
 /// Before a block, like in `if count<limit { … }`, a list left open leaves the block out:
 /// `stop_at` ends its items.
 pub(crate) fn parse_generic_arguments(

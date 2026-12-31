@@ -1,6 +1,6 @@
 -- A search returns `none` when it finds nothing. Each way to use its result: a test with both
 -- branches, an early return, `and`, `assert`, a saved test and `??`.
-function firstMultiple = (factor: Integer<min = 1>, limit: Integer): Integer? => {
+function firstMultiple = (factor: Integer where self >= 1, limit: Integer): Integer? => {
 	for candidate in 1..limit {
 		if candidate %% factor == 0 {
 			return candidate
@@ -8,7 +8,7 @@ function firstMultiple = (factor: Integer<min = 1>, limit: Integer): Integer? =>
 	}
 	return none
 }
-function describe = (factor: Integer<min = 1>) => {
+function describe = (factor: Integer where self >= 1) => {
 	let found = firstMultiple(factor, 10)
 	if found is not none {
 		console.log("found", found * 10)
@@ -16,23 +16,23 @@ function describe = (factor: Integer<min = 1>) => {
 		console.log("nothing for", factor)
 	}
 }
-function double = (factor: Integer<min = 1>): Integer => {
+function double = (factor: Integer where self >= 1): Integer => {
 	let found = firstMultiple(factor, 10)
 	if found == none {
 		return -1
 	}
 	found * 2
 }
-function large = (factor: Integer<min = 1>): Boolean => {
+function large = (factor: Integer where self >= 1): Boolean => {
 	let found = firstMultiple(factor, 10)
 	found is not none and found > 5
 }
-function surely = (factor: Integer<min = 1>): Integer => {
+function surely = (factor: Integer where self >= 1): Integer => {
 	let found = firstMultiple(factor, 10)
 	assert found is not none
 	found + 100
 }
-function saved = (factor: Integer<min = 1>): Integer => {
+function saved = (factor: Integer where self >= 1): Integer => {
 	let found = firstMultiple(factor, 10)
 	let missing = found is none
 	if missing {

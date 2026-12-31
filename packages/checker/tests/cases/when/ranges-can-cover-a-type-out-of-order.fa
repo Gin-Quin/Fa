@@ -1,4 +1,4 @@
-function classify = (number: Integer<min = 0, max = 10>) => when number is {
+function classify = (number: Integer where self is in 0..=10) => when number is {
 	5 => 1
 	0..5 => 2
 	6..=10 => 3

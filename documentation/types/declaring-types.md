@@ -20,7 +20,7 @@ mutable type MyType = { -- error: a type cannot be mutable
 
 ## What a type is
 
-A type is a **constraint on values**. `Integer` accepts signed 64-bit integers within the [target's bounds](/values/numbers#compatibility-with-javascript). `Integer<min = 0>` also requires a nonnegative value.
+A type is a **constraint on values**. `Integer` accepts signed 64-bit integers within the [target's bounds](/values/numbers#compatibility-with-javascript). `Integer where self >= 0` also requires a nonnegative value.
 
 Writing `value: Type` means that `value` **satisfies** `Type`. A **literal type** accepts a single value. You can use string, integer, Boolean and floating-point literals as types.
 
@@ -65,7 +65,7 @@ The compiler also tracks **facts** about a value, including its exact literal, i
 
 ```fa
 let five = 5
-let small: Integer<min = 0, max = 10> = five
+let small: Integer where self is in 0..=10 = five
 
 let known = 0.5
 let half: 0.5 = known

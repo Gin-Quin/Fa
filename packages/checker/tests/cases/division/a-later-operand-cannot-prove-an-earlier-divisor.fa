@@ -1,4 +1,4 @@
-function prove = (value: Integer): Integer<min = 1> ensures value != 0 => {
+function prove = (value: Integer): (Integer where self >= 1) ensures value != 0 => {
 	assert value != 0
 	1
 }

@@ -67,7 +67,7 @@ function lookup = () => {
 	function late = () => { row.push(1) } -- error: REF022
 }
 
-function index = (values: Array<Integer>, i: Integer<min = 0>) throws IndexError mutates values[i] => {
+function index = (values: Array<Integer>, i: Integer where self >= 0) throws IndexError mutates values[i] => {
 	function write = () throws IndexError => {
 		try values[i] = 1
 		try values[i + 1] = 1

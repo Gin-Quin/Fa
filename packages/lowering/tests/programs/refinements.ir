@@ -1,0 +1,39 @@
+file "refinements.fa"
+entry %entry
+
+function asMonth(input: Int53): Integer<1, 12>? {
+	local %0: Boolean = less_or_equal(1, input)
+	if %0 {
+		%0 = less_or_equal(input, 12)
+	}
+	local %1: Integer<1, 12>?
+	if %0 {
+		%1 = input
+	} else {
+		%1 = none
+	}
+	return %1
+}
+
+function divide(total: Int53, parts: Int53): Int53 {
+	local %0: Int53 = floor_divide(total, parts)
+	return %0
+}
+
+function guarded(total: Int53, parts: Int53): Int53 {
+	local %0: Boolean = equal(parts, 0)
+	if %0 {
+		return 0
+	}
+	local known: Int53 = parts
+	local %1: Int53 = call divide(total, known)
+	return %1
+}
+
+function %entry(): Void {
+	local month: Integer<1, 12> = 12
+	local same: Int53 = month
+	local %0: Integer<1, 12>? = call asMonth(month)
+	local %1: Int53 = call guarded(1, 2)
+	call console.log(same, %0, %1)
+}

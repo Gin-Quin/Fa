@@ -6,7 +6,7 @@ numbers.deleteWhere(() => false)
 console.log(numbers.length) -- prints: 0
 
 mutable groups: Array<Set<Integer>> = [[1, 2, 3], [4]]
-function index = (): Integer<min = 0, max = 1> => {
+function index = (): (Integer where self is in 0..=1) => {
 	console.log("index")
 	0
 }

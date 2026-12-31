@@ -1,6 +1,6 @@
-function get20OrMore = (): Integer<min = 20> => 20
+function get20OrMore = (): (Integer where self >= 20) => 20
 
-let value: Integer<min = 20> = get20OrMore()
+let value: Integer where self >= 20 = get20OrMore()
 if value < 20 { -- warning: W-BOOL-1
 	console.log("Value is less than 20")
 }

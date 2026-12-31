@@ -21,8 +21,8 @@ points[0].x = 4
 points[0] .= { x = points[0].y, y = points[0].x }
 mutable pairs = [(1, 2)]
 pairs[0][1] += 2
-function fromEnd = (offset: Integer<min = -3, max = -1>) => [1, 2, 3][offset]
-function lastTwo = (items: Array<Integer>, offset: Integer<min = -2, max = -1>): Integer
+function fromEnd = (offset: Integer where self is in -3..=-1) => [1, 2, 3][offset]
+function lastTwo = (items: Array<Integer>, offset: Integer where self is in -2..=-1): Integer
 	where items.length >= 2
 => items[offset]
 function lastOfEither = (flag: Boolean) => (if flag { [1] } else { [1, 2] })[-1]

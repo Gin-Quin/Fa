@@ -1,0 +1,66 @@
+type NonZero = Integer where self != 0
+type Outside = Integer where self < 0 or self > 9
+type Sparse = Integer where self is in 1..=3 | 8..=9
+type SmallNonZero = Int8 where self != 0
+
+function divide = (total: Integer, parts: NonZero): Integer => total // parts
+function guarded = (total: Integer, parts: Integer): Integer => {
+	if parts != 0 { divide(total, parts) } else { 0 }
+}
+function matched = (total: Integer, parts: Integer): Integer? => {
+	if parts is NonZero { divide(total, parts) } else { none }
+}
+console.log(guarded(7, 0), guarded(7, 2), guarded(7, -2), matched(9, 3) ?? 100, matched(9, 0) ?? 100)
+-- prints: 0 3 -4 3 100
+
+function place = (n: Integer): String => {
+	if n < 0 or n > 9 {
+		let far: Outside = n
+		return "outside {far}"
+	}
+	if n is in 1..=3 | 8..=9 {
+		let sparse: Sparse = n
+		return "sparse {sparse}"
+	}
+	"inside {n}"
+}
+console.log(place(-1), place(0), place(1), place(3), place(4), place(8), place(9), place(10))
+-- prints: outside -1 inside 0 sparse 1 sparse 3 inside 4 sparse 8 sparse 9 outside 10
+
+-- One integer keeps its place in a union, an optional, an array and an object.
+type Entry = {
+	step: NonZero
+	maybe: NonZero?
+	either: String | NonZero
+}
+function entry = (n: Integer): Entry => {
+	if n == 0 { return { step = 1, maybe = none, either = "zero" } }
+	{ step = n, maybe = n, either = n }
+}
+for n in -1..=1 {
+	let made = entry(n)
+	let either = when made.either is {
+		String => "text"
+		(Integer where self > 0) => "positive"
+		NonZero => "negative"
+	}
+	console.log(made.step, made.maybe ?? 100, either)
+}
+-- prints: -1 -1 negative
+-- prints: 1 100 text
+-- prints: 1 1 positive
+
+mutable steps: Array<NonZero> = [3, -2, 1]
+steps.push(-7)
+mutable product = 1
+for step in steps { product *= step }
+console.log(steps, product, steps.filter((step) => step > 0))
+-- prints: [3, -2, 1, -7] 42 [3, 1]
+
+function small = (n: Integer): SmallNonZero => if n is SmallNonZero { n } else { 1 }
+console.log(small(0), small(-128), small(127), small(128))
+-- prints: 1 -128 127 1
+
+let converted = (Integer where self is in 0..=9)(4)
+console.log(converted)
+-- prints: 4

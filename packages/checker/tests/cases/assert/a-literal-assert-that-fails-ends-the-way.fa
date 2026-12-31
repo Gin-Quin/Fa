@@ -1,5 +1,5 @@
 -- `assert false` always stops: the way through it does not count where the ways meet.
-function natural = (value: Integer): Integer<min = 0> => {
+function natural = (value: Integer): (Integer where self >= 0) => {
 	if value < 0 {
 		assert false -- warning: W-BOOL-1
 	}

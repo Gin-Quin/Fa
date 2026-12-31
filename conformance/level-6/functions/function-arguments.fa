@@ -8,7 +8,7 @@ function track = (name: String, read: Read): Subscription => watch {
 	console.log("{name}: {read()}")
 }
 -- Writes over the memory of the calls that have ended.
-function fill = (depth: Integer<min = 0>, text: String): Integer => {
+function fill = (depth: Integer where self >= 0, text: String): Integer => {
 	let longer = "{text}{depth}"
 	if depth is 0 { longer.length } else { fill(depth - 1, longer) + longer.length }
 }

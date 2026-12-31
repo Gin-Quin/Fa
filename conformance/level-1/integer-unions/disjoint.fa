@@ -1,5 +1,5 @@
-type Low = Integer<min = 0, max = 9>
-type High = Integer<min = 20, max = 29>
+type Low = Integer where self is in 0..=9
+type High = Integer where self is in 20..=29
 type Level = Low | High
 function level = (value: Level): String => if value is in 0..10 { "low" } else { "high" }
 function low = (value: Low): Integer => value
@@ -30,15 +30,15 @@ function selection = (value: Level): Integer => {
 	if value is not in 0..10 { return high(value) }
 	low(value)
 }
-function narrow = (value: Level | String): Integer<min = 2, max = 24> => if value is in 2..25 { value } else { 10 }
+function narrow = (value: Level | String): (Integer where self is in 2..=24) => if value is in 2..25 { value } else { 10 }
 console.log(selection(4), selection(21), narrow(0), narrow(9), narrow(20), narrow(25), narrow("x"))
 -- prints: 4 21 10 9 20 10 10
-type FirstPart = Integer<max = 23>
+type FirstPart = Integer where self <= 23
 function firstPart = (n: Level): FirstPart => {
 	let fits = n is FirstPart
 	if fits { n } else { 23 }
 }
-function remainder = (n: Level): Integer<min = 24, max = 29> => if n is FirstPart { 24 } else { n }
+function remainder = (n: Level): (Integer where self is in 24..=29) => if n is FirstPart { 24 } else { n }
 function portion = (n: Level | String): FirstPart => if n is in 0..=23 { n } else { 23 }
 console.log(firstPart(8), firstPart(21), firstPart(28), remainder(28), portion(22), portion("a"))
 -- prints: 8 21 23 28 22 23

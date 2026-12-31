@@ -100,13 +100,13 @@ Every integer type is a **range of integers** with a storage width:
 | `UInt32` | `0..=4_294_967_295` | 32 bits |
 | `UInt64` | 0 to 2^64 − 1 | 64 bits |
 | `UInt128` | 0 to 2^128 − 1 | 128 bits |
-| `Integer<min = a, max = b>` | `a..=b` | 64 bits |
-| `Int8<min = a, max = b>`, ... | `a..=b`, within the range of the type | the width of the type |
+| `Integer where self is in a..=b` | `a..=b` | 64 bits |
+| `Int8 where self is in a..=b`, ... | `a..=b`, within the range of the type | the width of the type |
 
-An `Int8` is an `Integer<min = -128, max = 127>` stored in 8 bits. So integer types compare by range:
+An `Int8` is an `Integer where self is in -128..=127` stored in 8 bits. So integer types compare by range:
 
-- An integer value is accepted wherever its range fits the expected range, with no conversion: an `Int8` is accepted as an `Int16`, an `Integer<min = 0, max = 100>` as a `UInt8`.
-- Going to a smaller range needs a conversion call, like `Int8(value)`. It can't fail when the compiler proves that the value fits, and `throws ArithmeticError` otherwise. A [narrowing](/control-flow/conditionals#narrowing) is also a proof.
+- An integer value is accepted wherever its range fits the expected range, with no conversion: an `Int8` is accepted as an `Int16`, an `Integer where self is in 0..=100` as a `UInt8`.
+- Going to a smaller range needs a conversion call, like `Int8(value)`. It can't fail when the compiler proves that the value fits, and `throws ArithmeticError` otherwise. A [narrowing](/control-flow/conditionals#narrowing) is also a proof. The type called must be one range: test a type like `Integer where self != 0` with `is`.
 - Conversions between kinds (`Integer`, `Float`, `BigInt`, `Percentage`) are always explicit.
 - `Integer` and `Int64` are two types with the same range: a value of one is accepted as the other. They differ on JavaScript only (see [compatibility with JavaScript](#compatibility-with-javascript)), so collections don't mix them: an `Array<Int64>` is not an `Array<Integer>`, convert it with `map((value) => Integer(value))`.
 
@@ -123,32 +123,74 @@ if a >= 0 {
 }
 ```
 
-### Minimum and maximum values
+### Limiting the values of an integer
 
-You can statically indicate a minimum and a maximum value. `min` and `max` are compile-time value parameters of the integer types (see [generics](/types/generics)):
-
-```fa
-let myPositiveInteger: Integer<min = 0> = 12
-let mySmallInteger: Integer<min = 0, max = 200> = 200
-```
-
-Indicating a minimum or a maximum value restricts the range of the integer at compile time, which means you won't be able to assign values outside of the specified range.
-
-To declare a non-negative integer, prefer `Integer<min = 0>` over an unsigned type: unsigned types are meant for binary data and fixed-size formats.
-
-Some examples:
+A **ranged integer** is an integer type followed by `where` and a condition that each value meets. In this condition, `self` is the value:
 
 ```fa
-mutable value: Integer<min = 20> = 20
+type Month = Integer where self is in 1..=12
+type Hour = Integer where self is in 0..24
+type NonZero = Integer where self != 0
+type Natural = Integer where self >= 0
 
--- compiler error: 10 is less than the minimum value of 20
-value = 10
+let december: Month = 12
+let midnight: Hour = 0
 ```
+
+The compiler checks the condition when it compiles the program. Nothing is added to the value, and assigning it never runs a test. A value that the condition excludes is refused, and so is a value that the compiler can't prove:
+
+```fa
+let month: Month = 13 -- error: 13 is not in 1..=12
+
+function start = (input: Integer) => {
+	let month: Month = input -- error: `input` may not be in 1..=12
+}
+```
+
+Test an unknown value first, with the name of the type or with a comparison. Both branches keep what the test proved:
+
+```fa
+function asMonth = (input: Integer): Month? =>
+	if input is Month { input } else { none }
+
+function share = (total: Integer, parts: Integer): Integer => {
+	if parts == 0 { return 0 }
+	let known: NonZero = parts -- valid: `parts` is not zero here
+	total // known
+}
+```
+
+A condition compares `self` with constant integers:
+
+| Condition | Values |
+| --- | --- |
+| `self >= 0`, `0 <= self < 10` | a comparison, or a chain |
+| `self == 4`, `self != 0` | one value, or every other one |
+| `self is in 1..=12`, `self is in ..0 \| 10..` | one [range](/values/ranges), or several |
+| `self is 1 \| 2 \| 4` | a few values |
+| `self > 0 and self != 5`, `not self < 0` | conditions joined with `and`, `or` and `not` |
+
+Each limit is a literal, a [generic value parameter](/types/generics), a [`static`](/values/declaring-values#compile-time-values) value or an operation on them. A condition can't read a value of the running program, even from a `let`, and can't call a function.
+
+The condition extends to the end of the type. Put it in parentheses inside another type, before a `?` and as the result of a function:
+
+```fa
+type Reading = {
+	month: Integer where self is in 1..=12
+	score: (Integer where self is in 0..=100)?
+	source: String | (Integer where self > 0)
+}
+function count = (): (Integer where self >= 0) => 0
+```
+
+Without parentheses, a `where` after a result is a [precondition](/functions/contracts) of the function, which limits its caller: `(n: Integer): Integer where n >= 0 => n`.
+
+To declare a non-negative integer, prefer `Integer where self >= 0` over an unsigned type: unsigned types are meant for binary data and fixed-size formats.
 
 The compiler propagates the range through your program, which lets it reject impossible code and remove redundant checks:
 
 ```fa
-let value: Integer<min = 20> = get20OrMore()
+let value: Integer where self >= 20 = get20OrMore()
 
 -- compiler warning: the condition is always false
 if value < 20 {
@@ -157,7 +199,7 @@ if value < 20 {
 ```
 
 ```fa
-let value: Integer<min = 4> = get4OrMore()
+let value: Integer where self >= 4 = get4OrMore()
 
 let array = [1, 2, 3]
 
@@ -168,10 +210,10 @@ let item = array[value]
 Assigning a wider range into a narrower one is rejected until you narrow it:
 
 ```fa
-mutable foo: Integer<max = 100> = getIntegerLowerThan(100)
-mutable bar: Integer<max = 200> = getIntegerLowerThan(200)
+mutable foo: Integer where self <= 100 = getIntegerLowerThan(100)
+mutable bar: Integer where self <= 200 = getIntegerLowerThan(200)
 
--- compiler error: bar may exceed the maximum value of 100
+-- compiler error: bar may not fit in an `Integer where self <= 100`
 foo = bar
 
 -- you first have to check that bar is lower than 100
@@ -185,8 +227,8 @@ Ranged integers are the mechanism behind Fa's [smart bound checks](/collections/
 Ranges propagate through arithmetic: the result of an operation has a range computed from the ranges of its operands.
 
 ```fa
-let a: Integer<min = 0, max = 10> = getSmallNumber()
-let b: Integer<min = 1, max = 5> = getTinyNumber()
+let a: Integer where self is in 0..=10 = getSmallNumber()
+let b: Integer where self is in 1..=5 = getTinyNumber()
 
 let sum = a + b -- an Integer, known to be between 1 and 15
 let product = a * b -- an Integer, known to be between 0 and 50
@@ -195,7 +237,7 @@ let product = a * b -- an Integer, known to be between 0 and 50
 The range of a result is checked against the type it goes to:
 
 - When the result is assigned to an annotated value, or passed where a type is expected, its range is checked against that type, as described in [overflow](#overflow).
-- An unannotated value gets the **base type** of its operands: `let s = x + y` with two `Int8` operands is an `Int8`, checked at runtime when the result range doesn't fit. The base type of a ranged integer is the type it refines (`Integer` for `Integer<min = 0>`). When the operands have different base types, the result gets the one whose range contains the other (`Int8 + Int32` is an `Int32`, `Int64 + Integer` an `Int64`); when neither does (`Int8 + UInt8`), annotate the result. A comparison, a `/`, a printed value or a value written in a template uses the exact result and needs no annotation.
+- An unannotated value gets the **base type** of its operands: `let s = x + y` with two `Int8` operands is an `Int8`, checked at runtime when the result range doesn't fit. The base type of a ranged integer is the type before `where` (`Integer` for `Integer where self >= 0`). When the operands have different base types, the result gets the one whose range contains the other (`Int8 + Int32` is an `Int32`, `Int64 + Integer` an `Int64`); when neither does (`Int8 + UInt8`), annotate the result. A comparison, a `/`, a printed value or a value written in a template uses the exact result and needs no annotation.
 - A literal operand contributes its exact value, even when it doesn't fit the other operand's type: `a + 1000` with `a: Int8` is valid in `let total: Integer = a + 1000`.
 - The value also keeps the computed range as a fact (see [inferred types](/values/declaring-values#inferred-types)), as long as it isn't mutated.
 
@@ -270,7 +312,7 @@ The `wrapping` and `saturating` variants on an `Integer` compute with 64 bits on
 `Integer.jsMaxSafeInteger` is 2^53 − 1. If you want the same behavior on every target, use a ranged integer:
 
 ```fa
-type JsInteger = Integer<min = -Integer.jsMaxSafeInteger, max = Integer.jsMaxSafeInteger>
+type JsInteger = Integer where self is in -Integer.jsMaxSafeInteger..=Integer.jsMaxSafeInteger
 ```
 
 The 64-bit and wider types written explicitly (`Int64`, `UInt64`, `Int128`, `UInt128`) and `BigInt` are exact on JavaScript too, but slower: they compile to JavaScript `BigInt` values.

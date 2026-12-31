@@ -4,17 +4,17 @@ use { Json } = std.json
 What a server answers. The names of the headers are in lower case.
 ---
 export type = {
-	status: Integer<min = 200, max = 599> = 200
+	status: Integer where self is in 200..=599 = 200
 	headers: Map<String, String> = []
 	body: Bytes = Bytes.from([])
 
-	function text = (text: String, status: Integer<min = 200, max = 599> = 200): Response =>
+	function text = (text: String, status: Integer where self is in 200..=599 = 200): Response =>
 		typed("text/plain; charset=utf-8", text, status)
 
-	function html = (text: String, status: Integer<min = 200, max = 599> = 200): Response =>
+	function html = (text: String, status: Integer where self is in 200..=599 = 200): Response =>
 		typed("text/html; charset=utf-8", text, status)
 
-	function json = <Value>(value: Value, status: Integer<min = 200, max = 599> = 200): Response =>
+	function json = <Value>(value: Value, status: Integer where self is in 200..=599 = 200): Response =>
 		typed("application/json", Json.stringify(value), status)
 
 	function badRequest = (message: String): Response => Response.text(message, 400)
@@ -29,5 +29,5 @@ export type = {
 function typed = (
 	type: String
 	text: String
-	status: Integer<min = 200, max = 599>
+	status: Integer where self is in 200..=599
 ): Response => Response { status, headers = [("content-type", type)], body = text.toUtf8() }

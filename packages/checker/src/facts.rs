@@ -1079,6 +1079,61 @@ impl Facts {
 		self.when_true(condition).is_reached
 	}
 
+	/// Whether the value can be in the range. An earlier test can leave a hole between the two
+	/// ends that the facts know, like `n < 0 or n > 9`: supposing the value in this hole
+	/// contradicts the answer of that test. Several tests can each leave out a part of the range,
+	/// like `n != 3 and n != 4`: they are read again as long as one of them narrows the value.
+	pub fn may_be_in(&self, side: Side, range: Interval) -> bool {
+		if !self.is_reached {
+			return self.revived().may_be_in(side, range);
+		}
+		let [start, end] =
+			[range.minimum, range.maximum].map(|end| Side::within(Interval::exact(end)));
+		let mut inside = self
+			.when_true(&Condition::at_most(side, end, 0))
+			.when_true(&Condition::at_most(start, side, 0));
+		let mut tests: Vec<_> = self.tests.by_value.iter().collect();
+		tests.sort_unstable_by_key(|&(value, _)| value);
+		loop {
+			let before = inside.resolve(side).interval;
+			for (value, test) in &tests {
+				let answer = inside.interval_value(**value);
+				if inside.is_reached && answer.minimum == answer.maximum {
+					inside = inside.recall(&test.condition, answer.minimum == 1);
+				}
+			}
+			if !inside.is_reached || inside.resolve(side).interval == before {
+				return inside.is_reached;
+			}
+		}
+	}
+
+	/// What the answer of an earlier test says with the facts learned since. When `a and b` is
+	/// false and `a` is now certain, `b` is false.
+	fn recall(&self, condition: &Condition, answer: bool) -> Facts {
+		let (left, right, both) = match condition {
+			Condition::Bound(_) => {
+				let (when_true, when_false) = self.outcomes(condition);
+				return if answer { when_true } else { when_false };
+			}
+			Condition::Not(condition) => return self.recall(condition, !answer),
+			Condition::Covers(test, _) => return self.recall(test, answer),
+			Condition::And(left, right) => (left, right, true),
+			Condition::Or(left, right) => (left, right, false),
+		};
+		if answer == both {
+			return self.recall(left, answer).recall(right, answer);
+		}
+		let leaves_it_open = if both { Proof::Always } else { Proof::Never };
+		if self.prove_condition(left) == leaves_it_open {
+			self.recall(right, answer)
+		} else if self.prove_condition(right) == leaves_it_open {
+			self.recall(left, answer)
+		} else {
+			self.clone()
+		}
+	}
+
 	/// Dead code is still checked, and its constants still go through IR validation.
 	fn revived(&self) -> Facts {
 		let mut facts = self.clone();

@@ -1,15 +1,15 @@
 -- Static values of a namespace, and those that `std` gives for the configuration.
 use { develop } = std
 
-namespace inner = { static port: Integer<min = 1, max = 100> = 40 }
-type Size = { count: Integer<max = inner.port> }
+namespace inner = { static port: Integer where self is in 1..=100 = 40 }
+type Size = { count: Integer where self <= inner.port }
 let size: Size = { count = 40 }
 
-function measure = (x: Integer<min = 0, max = 40>): Integer => x * 2
-type Other = { count: Integer<max = @measure(4) + inner.port - 1> }
+function measure = (x: Integer where self is in 0..=40): Integer => x * 2
+type Other = { count: Integer where self <= @measure(4) + inner.port - 1 }
 let other: Other = { count = 47 }
 
-type Port = { number: Integer<max = develop.port> }
+type Port = { number: Integer where self <= develop.port }
 let port: Port = { number = 40 }
 console.log(size.count, other.count, port.number, inner.port)
 console.log("[{std.package.name}]", std.package.version, std.build.cLibrary)

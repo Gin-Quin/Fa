@@ -45,7 +45,7 @@ A type function can call itself with different arguments. The compiler rejects a
 A capitalized parameter receives a type. A lowercase parameter receives a compile-time value, and its annotation is the type of that value:
 
 ```fa
-type Score<maximum: Integer<min = 1>> = Integer<min = 0, max = maximum>
+type Score<maximum: (Integer where self >= 1)> = Integer where self is in 0..=maximum
 
 type Grade = Score<20>
 type Percent = Score<100>
@@ -74,7 +74,7 @@ On types, `is` tests whether the type satisfies the pattern: `Value is None` is 
 Branch on a compile-time value with `if`:
 
 ```fa
-type Storage<size: Integer<min = 0>> = if size <= 255 { UInt8 } else { UInt64 }
+type Storage<size: (Integer where self >= 0)> = if size <= 255 { UInt8 } else { UInt64 }
 
 type Small = Storage<100> -- UInt8
 ```
@@ -82,9 +82,9 @@ type Small = Storage<100> -- UInt8
 A `do` block can compute local constants before choosing its result type. The last expression gives that type.
 
 ```fa
-type Offset<size: Integer<min = 0>> = do {
+type Offset<size: (Integer where self >= 0)> = do {
 	let last = size - 1
-	Integer<min = 0, max = last>
+	(Integer where self is in 0..=last)
 }
 
 let end: Offset<4> = 3

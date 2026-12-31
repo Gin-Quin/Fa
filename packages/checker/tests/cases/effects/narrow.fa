@@ -1,5 +1,5 @@
 type Score = { score: Integer }
-type Player = { score: Integer<min = 0, max = 10>, name: String }
+type Player = { score: Integer where self is in 0..=10, name: String }
 function change = (p: Score) mutates p.score => { p.score = -1 }
 function insert = (data: Array<Score>) mutates data => { data.push({ score = -1 }) }
 

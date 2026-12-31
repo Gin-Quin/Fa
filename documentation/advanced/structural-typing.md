@@ -199,11 +199,11 @@ keepNamed(heroes) -- Item is Hero
 
 ## Mutating through a narrower type
 
-A field can have a more precise type when read. For example, an `Integer<min = 0, max = 10>` is an `Integer`. With `mutates`, a function can only receive a value whose written fields have **exactly** the types it writes.
+A field can have a more precise type when read. For example, an `Integer where self is in 0..=10` is an `Integer`. With `mutates`, a function can only receive a value whose written fields have **exactly** the types it writes.
 
 ```fa
 type Scored = { score: Integer }
-type Player = { name: String, score: Integer<min = 0, max = 10> }
+type Player = { name: String, score: Integer where self is in 0..=10 }
 
 function penalize = (scored: Scored) mutates scored => {
 	scored.score = -5

@@ -13,11 +13,11 @@ console.log(describe(none), describe(9), describe(10), describe("zero"), describ
 -- prints: small small large small large
 
 -- A saved test and an early return narrow like a condition.
-function digit = (value: Integer?): Integer<min = 0, max = 9> => {
+function digit = (value: Integer?): (Integer where self is in 0..=9) => {
 	if value is not in 0..10 { return 0 }
 	value
 }
-function saved = (value: Integer | String): Integer<min = 5, max = 7> => {
+function saved = (value: Integer | String): (Integer where self is in 5..=7) => {
 	let matches = value is in 5..=7
 	if matches { value } else { 5 }
 }

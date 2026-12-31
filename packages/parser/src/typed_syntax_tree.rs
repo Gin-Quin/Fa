@@ -783,6 +783,11 @@ impl TypedSyntaxTree {
 			Node::ContractClause { kind, condition } => {
 				format!("{} {}", kind.keyword(), self.node_to_string(*condition))
 			}
+			Node::Refinement { base, condition } => format!(
+				"({} where {})",
+				self.node_to_string(*base),
+				self.node_to_string(*condition)
+			),
 			Node::ArrowFunction { signature, body } => {
 				let FunctionSignature {
 					is_async,

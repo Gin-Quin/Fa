@@ -1,8 +1,8 @@
 -- An integer keeps its exact value, however the text writes it. The name of a field is only digits.
 use { Json } = std.json
 
-type Exact = Integer<min = -9007199254740991, max = 9007199254740991>
-type Small = Integer<min = -100000, max = 100000>
+type Exact = Integer where self is in -9007199254740991..=9007199254740991
+type Small = Integer where self is in -100000..=100000
 
 function exact = (text: String): String => {
 	let number: Exact = Json.parse(text) catch _ => return "refused"

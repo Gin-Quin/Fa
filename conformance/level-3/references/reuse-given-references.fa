@@ -42,7 +42,7 @@ function f = () => {
 f()
 
 -- Each round of a loop starts again from the name that has no place yet.
-function lastOf = (count: Integer<min = 0>) => {
+function lastOf = (count: Integer where self >= 0) => {
 	mutable numbers: Array<Integer> = [1, 2]
 	mutable use last = numbers.find((number) => number > 0)
 	reuse last = none

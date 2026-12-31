@@ -23,6 +23,6 @@ growing.push(growing[0]) -- error: EF030
 for row in matrix {
 	try matrix[0].push(row[0]) -- error: EF030
 }
-mutable counts: Array<Integer<min = 0>> = [1]
+mutable counts: Array<(Integer where self >= 0)> = [1]
 counts.reserve(counts[0]) -- error: EF030
 counts.reserve(counts.length)

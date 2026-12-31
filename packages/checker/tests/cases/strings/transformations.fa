@@ -1,6 +1,6 @@
 let item = "  text  "
 let good: Boolean = item.isWellFormed()
-let size: Integer<min = 0> = item.utf8Length()
+let size: Integer where self >= 0 = item.utf8Length()
 let units: Array<String> = item.split("")
 let letters: Array<String> = item.characters()
 let points: Array<UInt32> = item.codePoints()

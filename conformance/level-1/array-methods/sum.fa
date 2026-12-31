@@ -1,4 +1,4 @@
-type Digit = UInt8<max = 9>
+type Digit = UInt8 where self <= 9
 let digits: Array<Digit> = [8, 8, 9]
 let total: UInt8 = digits.sum()
 let bytes: Array<UInt8> = []

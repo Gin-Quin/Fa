@@ -16,7 +16,7 @@ function report = (number: Integer, maybe: Integer?, text: String, passing: Rang
 	console.log(number is in ..) -- warning: W-CMP-1
 	-- After the error, the test narrows as if the word was there.
 	if number is 0..10 { -- error: E-CMP-5
-		let digit: Integer<min = 0, max = 9> = number
+		let digit: Integer where self is in 0..=9 = number
 		console.log(digit)
 	}
 	when number is {

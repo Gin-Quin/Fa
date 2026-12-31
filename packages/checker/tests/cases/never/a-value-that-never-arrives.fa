@@ -24,7 +24,7 @@ function choose = (x: Integer?): Integer => {
 	if a { x } else { 0 } -- warning: W-BOOL-1
 }
 function join = (ready: Boolean) => {
-	let exact: Integer<min = 2, max = 2> = if ready { 2 } else { 5 + fail() }
+	let exact: Integer where self == 2 = if ready { 2 } else { 5 + fail() }
 	console.log(exact)
 }
 type Known = { item: Integer = fail() }

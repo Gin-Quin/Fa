@@ -55,8 +55,8 @@ The length never changes: there is no `push`, `reserve`, `capacity` property or 
 | Operation | Returns |
 | --- | --- |
 | `Bytes.from(items: Array<Byte>)` | `Bytes`, a copy of the items |
-| `Bytes.filled(length: Integer<min = 0>, value: Byte = 0)` | `Bytes` of `length` times `value` |
-| `length` (a property) | `Integer<min = 0>` |
+| `Bytes.filled(length: Integer where self >= 0, value: Byte = 0)` | `Bytes` of `length` times `value` |
+| `length` (a property) | `Integer where self >= 0` |
 | `isEmpty()` | `Boolean` |
 | `get(index: Integer)` | `Byte?` |
 | `toArray()` | `Array<Byte>` |

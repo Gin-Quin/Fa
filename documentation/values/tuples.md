@@ -19,7 +19,7 @@ Use an [object](/values/objects) for anything that is passed around, stored, or 
 
 ```fa
 -- fine as a tuple
-function divide = (a: Integer, b: Integer<min = 1>): Tuple<Integer, Integer> => (a // b, a %% b)
+function divide = (a: Integer, b: Integer where self >= 1): Tuple<Integer, Integer> => (a // b, a %% b)
 
 -- better as an object
 type Measurement = { value: Float, unit: String }

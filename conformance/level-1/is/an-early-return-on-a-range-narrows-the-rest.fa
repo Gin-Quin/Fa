@@ -1,6 +1,6 @@
-function g = (score: Integer<min = 0, max = 100>) => {
+function g = (score: Integer where self is in 0..=100) => {
 	if score is in 0..60 { return }
-	let s: Integer<min = 60, max = 100> = score
+	let s: Integer where self is in 60..=100 = score
 	console.log(s)
 }
 g(75)

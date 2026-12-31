@@ -284,8 +284,8 @@ function stable = (elements: Array<Integer>, previous: Array<Integer>): Array<In
 ---
 The number of lists whose last position is before this one.
 ---
-function rank = (ends: Array<End>, position: Integer): Integer<min = 0> => {
-	mutable low: Integer<min = 0> = 0
+function rank = (ends: Array<End>, position: Integer): (Integer where self >= 0) => {
+	mutable low: Integer where self >= 0 = 0
 	mutable high = ends.length
 	while low < high {
 		let middle = low + (high - low) // 2

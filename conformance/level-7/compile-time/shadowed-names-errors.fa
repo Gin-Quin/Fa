@@ -16,7 +16,7 @@ function condition = (a: Integer): Integer => {
 	1
 }
 function bound = (a: Integer): Integer => {
-	let x: Integer<max = a> = 3 -- error: E-NUM-13
+	let x: Integer where self <= a = 3 -- error: E-NUM-13
 	x
 }
 function later = (): Integer => {

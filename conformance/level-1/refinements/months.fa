@@ -1,0 +1,44 @@
+type Month = Integer where self is in 1..=12
+
+function asMonth = (input: Integer): Month? => if input is Month { input } else { none }
+function show = (month: Month?): String => if month is none { "none" } else { "month {month}" }
+console.log(show(asMonth(0)), show(asMonth(1)), show(asMonth(12)), show(asMonth(13)))
+-- prints: none month 1 month 12 none
+
+-- Four patterns cover the twelve months.
+function quarter = (month: Month): Integer => when month is {
+	1..=3 => 1
+	4..=6 => 2
+	7..=9 => 3
+	10..=12 => 4
+}
+function season = (month: Month): String => when month is {
+	(Integer where self is 12 | 1 | 2) => "winter"
+	(Integer where self is in 3..6) => "spring"
+	(Integer where self is in 6..9) => "summer"
+	(Integer where self is in 9..12) => "autumn"
+}
+for month in 1..=12 { console.log(month, quarter(month), season(month)) }
+-- prints: 1 1 winter
+-- prints: 2 1 winter
+-- prints: 3 1 spring
+-- prints: 4 2 spring
+-- prints: 5 2 spring
+-- prints: 6 2 summer
+-- prints: 7 3 summer
+-- prints: 8 3 summer
+-- prints: 9 3 autumn
+-- prints: 10 4 autumn
+-- prints: 11 4 autumn
+-- prints: 12 4 winter
+
+-- The negative test narrows the other way, and a write ends what the test proved.
+function next = (start: Integer): Integer => {
+	mutable month = start
+	if month is not Month { return -1 }
+	let current: Month = month
+	month = if current == 12 { 1 } else { current + 1 }
+	month
+}
+console.log(next(0), next(1), next(12), next(13))
+-- prints: -1 2 1 -1

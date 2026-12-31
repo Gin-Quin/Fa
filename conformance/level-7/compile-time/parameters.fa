@@ -3,7 +3,7 @@ function square = (x: Integer): Integer => x * x
 static size = @square(2) + 1
 type Row = InlineArray<Integer, size>
 
-function repeat = <count: Integer<min = 0>>(text: String): String => {
+function repeat = <count: (Integer where self >= 0)>(text: String): String => {
 	static last = count - 1
 	mutable result = ""
 	@for index in 0..count {

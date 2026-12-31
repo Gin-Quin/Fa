@@ -13,7 +13,7 @@ console.log(more, more.sum(), more[0..1])
 -- prints: [4, 5] 9 [4]
 
 type HintError = Errors { Failed }
-function fail = (): Integer<min = 0> throws HintError => throw HintError.Failed
+function fail = (): (Integer where self >= 0) throws HintError => throw HintError.Failed
 let fallback = GrowingArray<String>.from(["x".repeat(200)], capacity = fail()) catch error => []
 console.log(fallback.length)
 -- prints: 0

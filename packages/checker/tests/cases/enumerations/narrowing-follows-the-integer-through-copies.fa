@@ -13,6 +13,6 @@ function offset = (status: Status) => {
 }
 function tested = (status: Status) => {
 	if status != .active { return }
-	let number: Integer<min = 200, max = 200> = Integer(status)
+	let number: Integer where self == 200 = Integer(status)
 	console.log(number)
 }

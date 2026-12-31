@@ -208,7 +208,9 @@ type UserRow = Row<User>
 A type function can also branch on values, which TypeScript can't do, since it can't compare two numbers in a type:
 
 ```fa
-type Storage<size: Integer<min = 0>> = if size <= 255 { UInt8 } else { UInt64 }
+type Size = Integer where self >= 0
+
+type Storage<size: Size> = if size <= 255 { UInt8 } else { UInt64 }
 
 type Small = Storage<100> -- UInt8
 ```
@@ -258,8 +260,8 @@ type Matrix<Element, rows: Integer, columns: Integer> = {
 
 	function get = (
 		self
-		row: Integer<min = 0, max = rows - 1>
-		column: Integer<min = 0, max = columns - 1>
+		row: Integer where self is in 0..rows
+		column: Integer where self is in 0..columns
 	) => self.values[row * columns + column]
 }
 

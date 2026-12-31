@@ -2,4 +2,4 @@ predicate nonnegative = (value: Integer) => value >= 0
 function clamp = (n: Integer): Integer ensures nonnegative(result) =>
 	if nonnegative(n) { n } else { 0 }
 
-function count = (n: Integer): Integer<min = 0> => clamp(n)
+function count = (n: Integer): (Integer where self >= 0) => clamp(n)

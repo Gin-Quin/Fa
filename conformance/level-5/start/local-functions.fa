@@ -9,7 +9,7 @@ function each = (callback: (Integer) => String): String => "{callback(1)}{callba
 function both = (show: <U>(other: U) => String): String => "{show(1)} {show(true)}"
 
 -- a direct call
-async function direct = (count: Integer<min = 0>): String => {
+async function direct = (count: Integer where self >= 0): String => {
 	let text = "b".repeat(count)
 	function read = (item: Integer): String => "{text}{item}"
 	let third = start do { read(5) }
@@ -18,7 +18,7 @@ async function direct = (count: Integer<min = 0>): String => {
 console.log(await direct(2))
 
 -- given to an async function inside the block
-async function given = (count: Integer<min = 0>): String => {
+async function given = (count: Integer where self >= 0): String => {
 	let text = "c".repeat(count)
 	function read = (item: Integer): String => "{text}{item}"
 	let task = start do { await eachLater(read) }
@@ -27,7 +27,7 @@ async function given = (count: Integer<min = 0>): String => {
 console.log(await given(2))
 
 -- an instance of a capturing local generic function
-async function instance = (count: Integer<min = 0>): String => {
+async function instance = (count: Integer where self >= 0): String => {
 	let text = "d".repeat(count)
 	function read = <U>(item: U): String => "{text}{item}"
 	let task = start do { await eachLater(read) }
@@ -36,7 +36,7 @@ async function instance = (count: Integer<min = 0>): String => {
 console.log(await instance(2))
 
 -- a synchronous callee, a generic function value and a direct call
-async function synchronous = (count: Integer<min = 0>): String => {
+async function synchronous = (count: Integer where self >= 0): String => {
 	let text = "e".repeat(count)
 	function read = <U>(item: U): String => "{text}{item}"
 	let task = start do { each(read) }
@@ -47,7 +47,7 @@ async function synchronous = (count: Integer<min = 0>): String => {
 console.log(await synchronous(2))
 
 -- a detached started block calling a capturing local function
-async function detachedCall = (count: Integer<min = 0>): String => {
+async function detachedCall = (count: Integer where self >= 0): String => {
 	let text = "d".repeat(count)
 	function read = (item: Integer): String => "{text}{item}"
 	start do { console.log(read(1)) }
@@ -55,7 +55,7 @@ async function detachedCall = (count: Integer<min = 0>): String => {
 }
 console.log(await detachedCall(2))
 -- a local function calling another capturing one
-async function nested = (count: Integer<min = 0>): String => {
+async function nested = (count: Integer where self >= 0): String => {
 	let text = "n".repeat(count)
 	function inner = (item: Integer): String => "{text}{item}"
 	function outer = (item: Integer): String => "<{inner(item)}>"
@@ -74,7 +74,7 @@ async function mutated = (): String => {
 console.log(await mutated())
 -- an escaping local function (copies where declared) called in a kept block
 type Reader = (item: Integer) => String
-async function escaping = (count: Integer<min = 0>): Reader => {
+async function escaping = (count: Integer where self >= 0): Reader => {
 	let text = "e".repeat(count)
 	function read = (item: Integer): String => "{text}{item}"
 	let task = start do { read(4) }

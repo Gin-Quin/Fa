@@ -13,7 +13,7 @@ let notInt8: Int8 = mixed -- error: E-NUM-14
 let unsignedAndSigned = a + u -- error: E-NUM-15
 let widest = a + u + w
 let annotated: Int16 = a + u
-let ranged: Integer<min = 0, max = 10> = 5
+let ranged: Integer where self is in 0..=10 = 5
 let refined = ranged * ranged
 let nextOne: UInt8 = increment(a) -- error: E-NUM-14
 console.log(small, notByte, mixed, notInt8, unsignedAndSigned, widest, annotated, refined, nextOne)

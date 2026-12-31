@@ -113,14 +113,14 @@ let b = array[3]          -- compile error
 let c = try array[i]      -- throws IndexError: propagate it, or `catch` it
 let d = array.get(i)      -- Integer?: `none` when out of bounds
 
-let index: Integer<min = 0, max = 2> = readIndex()
+let index: Integer where self is in 0..=2 = readIndex()
 let e = array[index]      -- Integer: the range proves it, no check emitted
 ```
 
 Ranged integers are the mechanism. They also cover division:
 
 ```fa
-function averageOf = (total: Integer, count: Integer<min = 1>): Integer =>
+function averageOf = (total: Integer, count: Integer where self >= 1): Integer =>
 	total // count -- no zero check: the type rules it out
 ```
 

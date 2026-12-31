@@ -1,4 +1,4 @@
-function increment = (n: Integer<min = 0>): Integer
+function increment = (n: Integer where self >= 0): Integer
 	where n < Integer.maxValue
 	ensures result >= 1
 => n + 1

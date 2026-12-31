@@ -561,7 +561,7 @@ type Tree = {
 		left: (Node in nodes)?
 		right: (Node in nodes)?
 	}
-	function build = (self, depth: Integer<min = 0>, seed: UInt64): Node in self.nodes
+	function build = (self, depth: Integer where self >= 0, seed: UInt64): Node in self.nodes
 		mutates self.nodes.size, self.nodes[..].left, self.nodes[..].right => {
 		if depth == 0 {
 			return self.nodes.add({ value = Int32(seed %% 1000) })

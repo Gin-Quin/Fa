@@ -6,7 +6,7 @@ Generics let a type or function work with any type that satisfies its constraint
 type User = { name: String }
 let values: Array<Integer> = [2, 4]
 let users: Map<String, User> = [("ada", { name = "Ada" })]
-type Score = Integer<min = 0, max = 200>
+type Score = Integer where self is in 0..=200
 ```
 
 In `first<Float>([1, 2])`, angle brackets supply a type and parentheses supply the values for the call. See [angle brackets and comparisons](#angle-brackets-and-comparisons) for the spacing rule.
@@ -68,8 +68,8 @@ type Matrix<Element, rows: Integer, columns: Integer> = {
 
 	function get = (
 		self
-		row: Integer<min = 0, max = rows - 1>
-		column: Integer<min = 0, max = columns - 1>
+		row: Integer where self is in 0..rows
+		column: Integer where self is in 0..columns
 	) => self.values.get(row * columns + column)
 }
 
@@ -82,9 +82,9 @@ console.log(matrix.get(1, 0)) -- 30
 
 A compile-time value must support exact equality. The compiler accepts Booleans, integers, strings, enumeration members, `Fields` values such as [key sets](/types/fields#key-sets), and arrays, tuples or objects made of them. The language also allows characters once available. Floats and functions cannot be compile-time parameters.
 
-Equal values give the same type. For example, `Matrix<Float, 4, 4>` and `Matrix<Float, 2 + 2, 4>` denote the same type. If substitution makes the minimum of a range greater than its maximum, the result is `Never`. No value can satisfy the row parameter when `rows` is zero.
+Equal values give the same type. For example, `Matrix<Float, 4, 4>` and `Matrix<Float, 2 + 2, 4>` denote the same type. If substitution leaves no value that meets the condition of an integer type, the result is `Never`. No value can satisfy the row parameter when `rows` is zero.
 
-[Ranged integers](/values/numbers) use this rule too. In `Integer<min = 0, max = 200>`, `min` and `max` receive values.
+A limit in the condition of an [integer type](/values/numbers#limiting-the-values-of-an-integer) can be one of these values, like `rows` in `Integer where self is in 0..rows`.
 
 Generic parameter lists are the only place where capitalization carries a meaning. Everywhere else, `PascalCase` for types and `camelCase` for values is a convention. See [naming](/types/declaring-types#naming).
 
@@ -92,7 +92,7 @@ Generic parameter lists are the only place where capitalization carries a meanin
 
 A generic parameter can be constrained with `:`, followed by the constraint the argument must satisfy. Without a constraint, any type is accepted.
 
-A **union** means "one of these types": the parameter is bound to exactly one member. An argument whose type satisfies exactly one member binds that member, so an `Array<Integer<min = 0>>` gives `Value = Integer`, and is passed as a read-only `Array<Integer>`.
+A **union** means "one of these types": the parameter is bound to exactly one member. An argument whose type satisfies exactly one member binds that member, so an `Array<(Integer where self >= 0)>` gives `Value = Integer`, and is passed as a read-only `Array<Integer>`.
 
 ```fa
 type Point<NumberType: Integer | Float> = {
@@ -275,7 +275,7 @@ On a built-in scalar type, parentheses are a [conversion](/types/type-conversion
 
 ```fa
 function narrow = (reading: Integer) => Int8(reading) catch _ => 0
-type Small = Integer<min = 0, max = 100>
+type Small = Integer where self is in 0..=100
 let small: Small = 5
 console.log(narrow(300), small) -- 0 5
 ```
@@ -293,7 +293,7 @@ let bad = double<String>("Ada") -- error: GN010
 
 1. `<` followed by whitespace (a space, a tab or a line break) is the comparison operator. Any other `<` opens a generic list, whatever comes before it.
 2. Inside an open generic list, `>` always closes it. Outside one, `>` is the comparison operator.
-3. A comparison inside a generic list goes in parentheses: `Choose<(count > 255), UInt16, UInt8>`. Parentheses, brackets and braces opened inside a generic list suspend it until they close, so `>` is the comparison operator again inside them.
+3. A comparison inside a generic list goes in parentheses: `Choose<(count > 255), UInt16, UInt8>`, `Array<(Integer where self >= 0)>`. Parentheses, brackets and braces opened inside a generic list suspend it until they close, so `>` is the comparison operator again inside them.
 4. `<=`, `>=`, `=>` and `->` are tokens of their own, so they are never generic brackets: in `Pool<people->bestFriend>`, `->` doesn't close the list.
 
 ```fa

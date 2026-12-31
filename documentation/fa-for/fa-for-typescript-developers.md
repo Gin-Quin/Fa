@@ -178,7 +178,7 @@ There is no single `number`. `Integer` and `Float` are different types, with no 
 ```fa
 let count: Integer = 42
 let ratio: Float = 0.5
-let percent: Integer<min = 0, max = 100> = 50
+let percent: Integer where self is in 0..=100 = 50
 
 let scaled = Float(count) * ratio
 ```

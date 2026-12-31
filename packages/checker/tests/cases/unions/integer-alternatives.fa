@@ -1,6 +1,6 @@
 type Answer = 42
 type Answers = 1 | 2
-type Ranges = Integer<max = 0> | Integer<min = 1>
+type Ranges = (Integer where self <= 0) | (Integer where self >= 1)
 let answer: Answer = 42
 let first: Answers = 1
 let second: Answers = 2

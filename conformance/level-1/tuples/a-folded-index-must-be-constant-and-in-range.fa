@@ -1,6 +1,6 @@
 mutable pair = (1, 2)
 let bad = pair[4 // 2] -- error: E-TUP-3
-function zero = (): Integer<min = 0, max = 0> => {
+function zero = (): (Integer where self == 0) => {
 	console.log("effect")
 	0
 }

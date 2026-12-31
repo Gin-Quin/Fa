@@ -10,6 +10,6 @@ if value >= (if again() {
 } else {
 	0
 }) {
-	let positive: Integer<min = 0> = value -- error: E-NUM-14
+	let positive: Integer where self >= 0 = value -- error: E-NUM-14
 	console.log(positive)
 }

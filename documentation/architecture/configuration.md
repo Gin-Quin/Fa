@@ -84,14 +84,14 @@ type CLibraryOptions = {
 }
 
 type DevelopOptions = {
-	port: Integer<min = 1, max = 65535> = 3000
+	port: Integer where self is in 1..=65535 = 3000
 	open: Boolean = false
 	hotReload: Boolean = true
 }
 
 type TestOptions = {
 	include: Array<String> = ["**/*.test.fa"]
-	timeout: Integer<min = 1> = 5000
+	timeout: Integer where self >= 1 = 5000
 }
 
 type TargetOverride = {

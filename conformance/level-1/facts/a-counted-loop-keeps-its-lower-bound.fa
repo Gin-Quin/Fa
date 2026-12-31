@@ -6,6 +6,6 @@ while index < 5 {
 	total += byte
 	index += 1
 }
-let done: Integer<min = 5> = index
+let done: Integer where self >= 5 = index
 console.log(total, done)
 -- prints: 10 5

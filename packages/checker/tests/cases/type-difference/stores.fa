@@ -1,7 +1,7 @@
 type Shape = Union { Point, Other }
 type Remaining = Shape - Shape.Point
-type Digit = Integer<min = 0, max = 9>
-type Ends = Digit - Integer<min = 3, max = 6>
+type Digit = Integer where self is in 0..=9
+type Ends = Digit - (Integer where self is in 3..=6)
 type NeverAgain = String - String
 type Color = Enum { red, green, blue }
 type Cool = Color - Color.red

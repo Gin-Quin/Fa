@@ -147,7 +147,7 @@ type Matrix<Element, rows: Integer, columns: Integer> = {
 }
 
 let identity: Matrix<Float, 4, 4> = ...
-let percentage: Integer<min = 0, max = 100> = 50
+let percentage: Integer where self is in 0..=100 = 50
 ```
 
 See [generics](/types/generics).

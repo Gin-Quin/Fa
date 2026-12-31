@@ -1,0 +1,12 @@
+type Month = Integer where self is in 1..=12
+type NonZero = Integer where self != 0
+function asMonth = (input: Integer): Month? => if input is Month { input } else { none }
+function divide = (total: Integer, parts: NonZero): Integer => total // parts
+function guarded = (total: Integer, parts: Integer): Integer => {
+	if parts == 0 { return 0 }
+	let known: NonZero = parts
+	divide(total, known)
+}
+let month: Month = 12
+let same: Integer = month
+console.log(same, asMonth(month), guarded(1, 2))

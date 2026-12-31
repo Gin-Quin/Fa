@@ -1,6 +1,6 @@
 -- A tuple is a value like an object: a parameter, a result, the value of an `if`, of a `do` and
 -- of a `loop`, an optional, and a local that a loop changes.
-function divide = (a: Integer, b: Integer<min = 1>): Tuple<Integer, Integer> => (a // b, a %% b)
+function divide = (a: Integer, b: Integer where self >= 1): Tuple<Integer, Integer> => (a // b, a %% b)
 function swapped = (pair: Tuple<Integer, Integer>): Tuple<Integer, Integer> => (pair[1], pair[0])
 mutable counts = (0, 0)
 while counts[0] < 10 {

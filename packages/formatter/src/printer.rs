@@ -206,6 +206,7 @@ impl<'a> Printer<'a> {
 				start: Some(start), ..
 			} => self.leftmost(*start),
 			Node::Percentage { value } | Node::Optional { value } => self.leftmost(*value),
+			Node::Refinement { base, .. } => self.leftmost(*base),
 			Node::Catch { expression, .. } => self.leftmost(*expression),
 			Node::PartialApplication { function, .. } => self.leftmost(*function),
 			Node::Assignment { name, .. } => self.leftmost(*name),
@@ -1045,6 +1046,9 @@ impl<'a> Printer<'a> {
 				],
 				None => concat!["export predicate = ", self.value_node(*expression)],
 			},
+			Node::Refinement { base, condition } => {
+				concat![self.node(*base), " where ", self.value_node(*condition)]
+			}
 			Node::ContractClause { kind, condition } => {
 				concat![kind.keyword(), " ", self.value_node(*condition)]
 			}

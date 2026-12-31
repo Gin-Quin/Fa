@@ -1,4 +1,4 @@
-type Count = { n: Integer<min = 0>, spare: Integer }
+type Count = { n: Integer where self >= 0, spare: Integer }
 function spend = (p: Count, early: Boolean): Integer mutates p.n
 	where p.n > 0
 	ensures new(p.n) == old(p.n) - 1
@@ -20,7 +20,7 @@ type Debit = (counter: Count, shortcut: Boolean) => Integer mutates counter.n
 
 mutable stock = Count { n = 3, spare = 2 }
 let debit: Debit = spend
-let first: Integer<min = 2, max = 2> = debit(stock, true)
-let other: Integer<min = 2, max = 2> = stock.spare
-let second: Integer<min = 1, max = 1> = debit(stock, false)
+let first: Integer where self == 2 = debit(stock, true)
+let other: Integer where self == 2 = stock.spare
+let second: Integer where self == 1 = debit(stock, false)
 console.log(first, second, other) -- prints: 2 1 2

@@ -1,5 +1,5 @@
-function next = (level: Integer<min = 0, max = 200>) => {
-	let following: Integer<min = 0, max = 200> = level + 1
+function next = (level: Integer where self is in 0..=200) => {
+	let following: Integer where self is in 0..=200 = level + 1
 	console.log(following)
 }
 
@@ -7,5 +7,5 @@ next(199)
 -- prints: 200
 next(200)
 -- exit: 101
--- stderr: stop: integer overflow: 201 doesn't fit in Integer<min = 0, max = 200>
--- stderr:   at a-stop-names-the-ranged-type.fa:2:47
+-- stderr: stop: integer overflow: 201 doesn't fit in Integer where self is in 0..=200
+-- stderr:   at a-stop-names-the-ranged-type.fa:2:52

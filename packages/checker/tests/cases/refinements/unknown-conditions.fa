@@ -1,0 +1,27 @@
+function valid = (n: Integer): Boolean => n > 0
+type Text = String where self != "" -- error: E-NUM-13
+type Either = String | Integer where self != 0 -- error: E-NUM-13
+type Mixed = (Integer where self < 0) | UInt8 where self != 0 -- error: E-NUM-13
+type Called = Integer where valid(self) -- error: E-NUM-13
+type Moved = Integer where self + 1 > 0 -- error: E-NUM-13
+type Itself = Integer where self < self -- error: E-NUM-13
+type NoSelf = Integer where 1 < 2 -- error: E-NUM-13
+type Always = Integer where true -- error: E-NUM-13
+type Listed = Integer where self is in [1, 2] -- error: E-NUM-13
+type Kind = Integer where self is Int8 -- error: E-NUM-13
+type NoIn = Integer where self is 1..=12 -- error: E-CMP-5
+type Real = Integer where self < 1.5 -- error: E-NUM-13
+type Empty = Integer where self > 5 and self < 3 -- error: E-NUM-13
+type NoRange = Integer where self is in 5..5 -- error: E-NUM-13
+type HalfEmpty = Integer where self is in 1..=2 | 9..=8 -- error: E-NUM-13
+type Wide = UInt8 where self <= 256 -- error: E-NUM-13
+type Below = UInt8 where self != -1 -- error: E-NUM-13
+type End = UInt8 where self is in 0..256
+type Below256 = UInt8 where self < 256
+-- A value known only when the program runs is no limit.
+function local = (size: Integer) => {
+	let fixed = 4
+	let a: Integer where self < size = 1 -- error: E-NUM-13
+	let b: Integer where self < fixed = 1 -- error: E-NUM-13
+	console.log(a, b)
+}

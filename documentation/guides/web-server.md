@@ -49,7 +49,7 @@ use { Json } = std.json
 type CreateUser = {
 	name: String
 	email: String
-	age: Integer<min = 0, max = 150>?
+	age: (Integer where self is in 0..=150)?
 }
 
 export async function = (request: Request): Response => {

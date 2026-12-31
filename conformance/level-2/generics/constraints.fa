@@ -20,6 +20,6 @@ function sum = <N: Integer | Float>(items: Array<N>): N => {
 	for item in items { total += item }
 	total
 }
-let natural: Array<Integer<min = 1>> = [1, 2, 3]
+let natural: Array<(Integer where self >= 1)> = [1, 2, 3]
 let real: Float = sum([1, 2, 3])
 console.log(sum(natural), real, sum([1.5, 0.75])) -- prints: 6 6 2.25

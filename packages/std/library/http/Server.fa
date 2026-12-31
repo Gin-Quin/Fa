@@ -16,11 +16,11 @@ Answers to the requests of a port with the handler of the first route that fits.
 ---
 export type = {
 	-- Zero lets the system choose a free port.
-	port: Integer<min = 0, max = 65535> = 3000
+	port: Integer where self is in 0..=65535 = 3000
 	-- The address of the machine that receives the clients. This one receives all of them.
 	host: String = "0.0.0.0"
 	-- How many bytes a request can hold.
-	maximumBody: Integer<min = 0> = 16_777_216
+	maximumBody: Integer where self >= 0 = 16_777_216
 	routes: Array<Route> = []
 
 	function on = (self, method: Method, pattern: String, handler: Handler) mutates self =>
@@ -58,7 +58,7 @@ export type = {
 	-- Answers to the clients until its task is cancelled. `onStart` receives the port.
 	async function listen = (
 		self
-		onStart: (port: Integer<min = 0, max = 65535>) => Void = (_port) => {}
+		onStart: (port: Integer where self is in 0..=65535) => Void = (_port) => {}
 	) throws ServerError => {
 		let listener = try Listener.open(self.host, self.port, self.maximumBody)
 		onStart(listener.port())

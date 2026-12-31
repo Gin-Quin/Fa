@@ -81,7 +81,7 @@ An initializer like `none` or an empty `[]` needs a type. For example, write `mu
 ```fa
 let five = 5 -- an Integer, known to be 5
 
-let score: Integer<min = 0, max = 10> = five -- five is known to be 5
+let score: Integer where self is in 0..=10 = five -- five is known to be 5
 let items = [10, 20, 30]
 let last = items[2] -- the array has three elements
 ```

@@ -1,4 +1,4 @@
-function capacity = (): Integer<min = 0> => {
+function capacity = (): (Integer where self >= 0) => {
 	console.log("additional")
 	100
 }
@@ -11,7 +11,7 @@ console.log(values.capacity, values.length, values)
 -- prints: 1 1 [1]
 mutable text = "😀"
 text.reserve(capacity())
-let count: Integer<min = 0> = text.capacity
+let count: Integer where self >= 0 = text.capacity
 console.log(count)
 -- prints: additional
 -- prints: 2

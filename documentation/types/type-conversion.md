@@ -122,13 +122,13 @@ Where an optional or a union is expected, a number literal keeps its own type if
 
 ### Integers compare by range
 
-Every integer type is a range of integers with a storage width: an `Int8` is an `Integer<min = -128, max = 127>` stored in 8 bits. So an integer is accepted, with no conversion, wherever its range fits the expected range:
+Every integer type is a range of integers with a storage width: an `Int8` is an `Integer where self is in -128..=127` stored in 8 bits. So an integer is accepted, with no conversion, wherever its range fits the expected range:
 
 ```fa
 let small: Int8 = 100
 let big: Int64 = small -- valid: every Int8 fits in an Int64
 
-let bounded: Integer<min = 0, max = 100> = 100
+let bounded: Integer where self is in 0..=100 = 100
 let byte: Byte = bounded -- valid: 0 to 100 fits in a Byte
 let total: Integer = bounded -- valid: a ranged integer is an Integer
 ```
@@ -140,7 +140,7 @@ function toByte = (value: Integer): Byte? => {
 	if value < 0 or value > 255 {
 		return none
 	}
-	value -- valid: `value` is narrowed to Integer<min = 0, max = 255>
+	value -- valid: `value` is narrowed to Integer where self is in 0..=255
 }
 
 function asSmall = (value: Integer) => Int8(value) catch _ => 0
@@ -228,7 +228,7 @@ type PortError = Errors {
 	OutOfRange = { port: Integer }
 }
 
-function readPort = (text: String): Integer<min = 1, max = 65535>
+function readPort = (text: String): (Integer where self is in 1..=65535)
 	throws ParseError | PortError
 => {
 	let port = try Integer.parse(text)
@@ -237,7 +237,7 @@ function readPort = (text: String): Integer<min = 1, max = 65535>
 		throw PortError.OutOfRange { port = port }
 	}
 
-	port -- narrowed to Integer<min = 1, max = 65535>
+	port -- narrowed to Integer where self is in 1..=65535
 }
 
 let port = readPort("8080") catch _ => 8080

@@ -6,5 +6,5 @@ function append = (items: Array<Integer>) mutates items
 }
 mutable numbers = [2, 4]
 append(numbers)
-let count: Integer<min = 3, max = 3> = numbers.length
+let count: Integer where self == 3 = numbers.length
 console.log(count, numbers[2]) -- prints: 3 3

@@ -13,6 +13,6 @@ function digit = (score: Integer) => {
 		console.log(saved)
 	}
 }
-function ranged = (score: Integer<min = 0, max = 9>) => {
+function ranged = (score: Integer where self is in 0..=9) => {
 	console.log(score is in 0..60) -- warning: W-CMP-1
 }

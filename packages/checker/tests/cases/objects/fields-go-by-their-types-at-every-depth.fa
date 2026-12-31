@@ -1,8 +1,8 @@
 type Scored = { score: Integer }
-type Player = { name: String, score: Integer<min = 0, max = 10> }
+type Player = { name: String, score: Integer where self is in 0..=10 }
 let player = Player { name = "Ana", score = 3 }
 let scored: Scored = player
-let small: { score: Integer<min = 0, max = 10> } = scored -- error: E-TYPE-1
+let small: { score: Integer where self is in 0..=10 } = scored -- error: E-TYPE-1
 let maybe: Player? = player
 let view: Scored? = maybe
 let wrong: Player? = view -- error: E-TYPE-1

@@ -39,7 +39,7 @@ console.log(@typeToSchema((name: String, Integer) => Boolean throws Failure))
 @for definition in [
 	@typeToSchema(Bytes)
 	@typeToSchema(Float32)
-	@typeToSchema(Integer<min = 0, max = 10>)
+	@typeToSchema((Integer where self is in 0..=10))
 	@typeToSchema(true)
 	@typeToSchema(1.5)
 	@typeToSchema(Tuple<Integer, String>)

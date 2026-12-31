@@ -23,7 +23,7 @@ export type = Union {
 	Fields = { flags: Array<SchemaFlag> }
 	Tuple = { items: Array<Schema> }
 	Collection = { kind: String, key: Schema?, item: Schema }
-	InlineArray = { item: Schema, capacity: Integer<min = 0> }
+	InlineArray = { item: Schema, capacity: Integer where self >= 0 }
 	Function = {
 		parameters: Array<SchemaProperty>
 		returns: Schema

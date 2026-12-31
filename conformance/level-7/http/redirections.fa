@@ -5,10 +5,10 @@ let methods: Array<Method> = ["GET", "POST", "PUT"]
 
 function redirection = (
 	location: String
-	status: Integer<min = 200, max = 599> = 302
+	status: Integer where self is in 200..=599 = 302
 ): Response => Response { status, headers = [("location", location)] }
 
-mutable port: Integer<min = 0, max = 65535> = 0
+mutable port: Integer where self is in 0..=65535 = 0
 let serving = start do {
 	mutable server = Server { port = 0, host = "127.0.0.1" }
 	for method in methods {

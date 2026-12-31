@@ -5,14 +5,14 @@ type Shower = { show: (other: String) => String }
 type Show = (Integer) => String
 
 -- returned
-function returned = (count: Integer<min = 0>): Show => {
+function returned = (count: Integer where self >= 0): Show => {
 	let text = "r".repeat(count)
 	function local = <U>(other: U): String => "{text}{other}"
 	local
 }
 
 -- stored in an object
-function stored = (count: Integer<min = 0>): Shower => {
+function stored = (count: Integer where self >= 0): Shower => {
 	let text = "s".repeat(count)
 	function local = <U>(other: U): String => "{text}{other}"
 	Shower { show = local }

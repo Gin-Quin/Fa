@@ -1,4 +1,4 @@
-function digit = (value: Integer): Integer<min = 0, max = 9>? => {
+function digit = (value: Integer): (Integer where self is in 0..=9)? => {
 	if 0 <= value <= 9 {
 		return value
 	}

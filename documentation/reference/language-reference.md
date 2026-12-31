@@ -78,7 +78,7 @@ Tuple<A, B>  Range  Task<T>  Optional<T>  T?
 ```
 
 - `Integer` has the range and native storage of `Int64` (two types, not interchangeable inside collections), and `Float` is `Float64`; `Byte` is `UInt8`. A `Float32` is accepted where a `Float` is expected, but arithmetic, comparisons and equality never mix the two. `T?` is `Optional<T>`, which is `T | None`, and `T??` is `T?`.
-- Every integer type is a range of `Integer` values with a storage width: `Int8` is `Integer<min = -128, max = 127>` stored in 8 bits.
+- Every integer type is a range of `Integer` values with a storage width: `Int8` is `Integer where self is in -128..=127` stored in 8 bits.
 - A `String` is a sequence of UTF-16 code units on every target, exactly like a JavaScript string: `length`, `text[i]` (a `String` of length 1), slices, `indexOf` and `<` work on code units. `for character in text` visits the code points, `text.characters()` gives the grapheme clusters, and there is no character type.
 - `Bytes` is a fixed-length sequence of bytes (a `Uint8Array` on JavaScript). `text.toUtf8()` encodes a string, `String.fromUtf8(bytes)` decodes one (`throws Utf8Error`), and `text.utf8Length()` counts the bytes without encoding. Input and output give and take `Bytes`; their `Text` variants (`File.readText`) decode UTF-8.
 - `String.from(text, capacity = n)`, the `capacity` property (in bytes natively) and `reserve(additional)` (`mutates self`) manage the room of a growing string.
@@ -134,13 +134,14 @@ let count = 42                                -- Integer
 let ratio = 12.5                              -- Float
 let big = 12n                                 -- BigInt
 let half = 50%                                -- Percentage
-let score: Integer<min = 0, max = 100> = 87   -- ranged integer
+let score: Integer where self is in 0..=100 = 87   -- ranged integer
 let precise: Float = 3                        -- literals adapt to the expected type
 let scaled = Float(count) * ratio             -- conversions are explicit calls
 ```
 
 - Integers are compared by range: an integer value is accepted wherever its range fits the expected one (`let c: Int16 = a + b` with `Int8` operands), with no conversion. A narrower range needs a conversion call (`Int8(x)`). Conversions between `Integer`, `Float`, `BigInt` and `Percentage` are always explicit. `as` never converts. An arithmetic expression is exact: only its result is checked, where it goes; any other value must be proven to fit, or converted. Integer equality compares exact values across widths.
-- Prefer `Integer<min = 0>` to an unsigned type for a non-negative value.
+- A ranged integer is an integer type with a condition on its value, called `self`: `type Month = Integer where self is in 1..=12`, `Integer where self != 0`. The condition joins comparisons, `is in` ranges and `is` alternatives of `self` with constants (literals, generic value parameters, `static` values) using `and`, `or`, `not`. It is checked at compile time and never at runtime: a value must be proven, by its type or by a test such as `if input is Month`. The condition extends to the end of the type, so a limited type goes in parentheses inside another one, before `?` and as a function result: `(): (Integer where self >= 0) => 0`. Without parentheses, `where` after a result is a precondition.
+- Prefer `Integer where self >= 0` to an unsigned type for a non-negative value.
 - Overflow: a certain overflow (like a divisor proven zero or an index proven out of bounds) is a compile error, an impossible one generates no check, a possible one is checked at runtime and stops the program in development builds (`fa run`, `fa test`, `fa develop`), and wraps around in release builds (`fa build`), like Rust; `overflowChecks` in the build options changes the default. Explicit variants: `wrappingAdd`, `saturatingAdd`, `checkedAdd` (and `Sub`, `Mul`, `Pow`); `checked*` methods `throws ArithmeticError`.
 - An integer divisor must be provably non-zero (a literal, a ranged type, or narrowed with `if divisor != 0`); otherwise `//` and `%%` `throws DivisionByZero`. Floats follow IEEE 754: `/` never throws, `NaN == NaN` is false.
 - Index and divisor proofs follow fixed rules (ranges of types and narrowing, loop bounds, `index < collection.length` guards): what they don't prove needs `try`. See [ranges and proofs](/values/numbers).
@@ -200,7 +201,7 @@ Generic parameters and arguments are written between angle brackets; parentheses
 ```fa
 Array<Integer>
 Map<String, User>
-Integer<min = 0, max = 200>
+(Integer where self is in 0..=200)
 Matrix<Float, 4, 4>
 
 first([1, 2, 3])                -- `Item` is inferred as `Integer`
@@ -213,8 +214,8 @@ Set<Float>.from([1, 2])
 - Constraints use `:`. A union means "one of these types"; an object type means "has at least these fields".
 - Parameters can have defaults: `Index = Integer`.
 - Generic arguments are inferred from the arguments and from the expected type. An ambiguity is an error. Compile-time value parameters are never inferred.
-- Explicit generic arguments come before the call: `repeatText<3>("ab")`, `sum<Float>([1, 2])`, `makeAdder<Float>(5)(3)`. On a built-in scalar type, parentheses convert (`Int8(x)`) and angle brackets refine (`Integer<min = 0>`).
-- `<` followed by whitespace (space, tab, line break) is the comparison operator; any other `<` opens a generic list. Inside an open generic list, `>` closes it; outside, `>` is the comparison operator. A comparison inside a generic list goes in parentheses (`Choose<(count > 255), UInt16, UInt8>`), which suspend the list until they close. `<=`, `>=`, `=>` and `->` are separate tokens, never generic brackets (`Pool<people->bestFriend>`). So `count<limit` is not a comparison: write `count < limit`.
+- Explicit generic arguments come before the call: `repeatText<3>("ab")`, `sum<Float>([1, 2])`, `makeAdder<Float>(5)(3)`. A built-in scalar type called with parentheses converts (`Int8(x)`).
+- `<` followed by whitespace (space, tab, line break) is the comparison operator; any other `<` opens a generic list. Inside an open generic list, `>` closes it; outside, `>` is the comparison operator. A comparison inside a generic list goes in parentheses (`Choose<(count > 255), UInt16, UInt8>`, `Array<(Integer where self >= 0)>`), which suspend the list until they close. `<=`, `>=`, `=>` and `->` are separate tokens, never generic brackets (`Pool<people->bestFriend>`). So `count<limit` is not a comparison: write `count < limit`.
 - A generic function type is permitted only as a parameter type of a declaration written with `function` (methods included). Pass a named function, a literal lambda, or a caller's such parameter; stored/returned generic function values, fields, collection elements, lambda parameters and nested function-type parameters are `GN030`. Generic copy/effect conditions are inferred and checked at instantiation (`MEM003`/`MEM004`); no `Copyable` bound is written.
 - A generic body is checked once, against the constraints; a union constraint binds the parameter to exactly one member. Only `@for`, `@if` and type functions are checked after substitution. A method called on a type parameter resolves on the actual type, and a constraint can require a method; a type that requires a method is only a constraint, an alias's right side or a spread, never the type of a value (`GN019`).
 - Deliberately left out: specialisation and overloading, higher-kinded types, variance annotations, implicit conversions to satisfy a constraint, overload resolution on the return type.

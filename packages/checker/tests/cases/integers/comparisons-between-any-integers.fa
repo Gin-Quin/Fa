@@ -3,5 +3,5 @@ function readUInt32 = (): UInt32 => 1
 
 let a: Int8 = readInt8()
 let u: UInt32 = readUInt32()
-let ranged: Integer<min = 0> = 3
+let ranged: Integer where self >= 0 = 3
 console.log(a < u, a == ranged, a + u > 0, a * u <= ranged, 0 <= a < ranged)

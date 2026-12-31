@@ -4,10 +4,10 @@ state items = [Item { name = "a", tags = [] }, Item { name = "b", tags = ["x"] }
 watch { console.log("name {items[1].name catch _ => "none"}") }
 watch { console.log("tags {items[1].tags.length catch _ => -1}") }
 watch { console.log("tag {items[1].tags[0] catch _ => "none"}") }
-function rename = (position: Integer<min = 0>, name: String) mutates items => {
+function rename = (position: Integer where self >= 0, name: String) mutates items => {
 	if position < items.length { items[position].name = name }
 }
-function tag = (position: Integer<min = 0>, name: String) mutates items => {
+function tag = (position: Integer where self >= 0, name: String) mutates items => {
 	if position < items.length { items[position].tags.push(name) }
 }
 

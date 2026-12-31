@@ -23,7 +23,7 @@ function smallerByPredicate = (a: Integer, b: Integer): Integer
 function caller = (a: Integer, b: Integer) where a > 0 or b > 0 => {
 	let first = larger(a, b)
 	let second = largerByPredicate(a, b)
-	let difference: Integer<min = 0> = first - a
+	let difference: Integer where self >= 0 = first - a
 	console.log(difference, second)
 }
 

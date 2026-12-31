@@ -20,7 +20,7 @@ export type = {
 		Self { socket, maximumBody }
 	}
 
-	function port = (self): Integer<min = 0, max = 65535> => self.socket.port
+	function port = (self): (Integer where self is in 0..=65535) => self.socket.port
 
 	-- Answers to each client in its own task.
 	async function serve = (self, handle: Handler): Never => loop {

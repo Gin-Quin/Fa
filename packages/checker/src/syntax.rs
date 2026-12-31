@@ -1384,12 +1384,20 @@ pub fn function_generics(tree: &TypedSyntaxTree, index: usize) -> &[usize] {
 	}
 }
 
-/// `Name<arguments>`, a generic type applied to its arguments, like `Integer<min = 0>`.
+/// `Name<arguments>`, a generic type applied to its arguments, like `Array<Integer>`.
 pub fn generic_type(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, &[usize])> {
 	let Node::GenericApplication { target, arguments } = node(tree, ungrouped(tree, index)) else {
 		return None;
 	};
 	Some((identifier(tree, ungrouped(tree, *target))?, arguments))
+}
+
+/// `base where condition`, a type limited to the values that meet a condition.
+pub fn refinement(tree: &TypedSyntaxTree, index: usize) -> Option<(usize, usize)> {
+	match node(tree, ungrouped(tree, index)) {
+		Node::Refinement { base, condition } => Some((*base, *condition)),
+		_ => None,
+	}
 }
 
 /// Whether an expression holds a test with `is` or `is in`.
@@ -2125,6 +2133,7 @@ pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
 		}
 		Node::Identifier { .. }
 		| Node::GenericApplication { .. }
+		| Node::Refinement { .. }
 		| Node::Optional { .. }
 		| Node::Error
 		| Node::Members { .. } => Pattern::Type,

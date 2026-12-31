@@ -94,9 +94,9 @@ console.log(shape, radius(circle))
 Subtracting integers keeps the remaining ranges, including both sides of a gap. Removing the last alternative gives `Never`.
 
 ```fa
-type Digit = Integer<min = 0, max = 9>
+type Digit = Integer where self is in 0..=9
 type Nonzero = Digit - 0 -- 1 through 9
-type Ends = Nonzero - Integer<min = 3, max = 7> -- 1, 2, 8 or 9
+type Ends = Nonzero - (Integer where self is in 3..=7) -- 1, 2, 8 or 9
 type Empty = Ends - Ends -- Never
 type Yes = Boolean - false -- true
 ```

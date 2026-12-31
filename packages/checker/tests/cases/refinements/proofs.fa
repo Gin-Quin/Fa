@@ -1,0 +1,110 @@
+type Month = Integer where self is in 1..=12
+type NonZero = Integer where self != 0
+type Outside = Integer where self < 0 or self > 9
+type Sparse = Integer where self is in 1..=3 | 8..=9
+
+function unproved = (n: Integer, x: NonZero, text: String | Integer) => {
+	let month: Month = n -- error: E-NUM-14
+	let divisor: NonZero = n -- error: E-NUM-14
+	let maybe: NonZero? = n -- error: E-NUM-14
+	let far: Outside = x -- error: E-NUM-14
+	let both: String | NonZero = text -- error: E-TYPE-1
+	console.log(month, divisor, maybe, far, both)
+}
+
+function compared = (n: Integer): Integer => {
+	if n != 0 {
+		let divisor: NonZero = n
+		return divisor
+	}
+	let divisor: NonZero = n -- error: E-NUM-14
+	divisor
+}
+
+function outside = (n: Integer): Integer => {
+	if n < 0 or n > 9 {
+		let far: Outside = n
+		return far
+	}
+	if not (n < 5 or n > 7) {
+		let middle: Integer where self is in 5..=7 = n
+		return middle
+	}
+	let far: Outside = n -- error: E-NUM-14
+	far
+}
+
+function ranges = (n: Integer): Integer => {
+	if n is not in 1..=3 | 8..=9 { return 0 }
+	let sparse: Sparse = n
+	let low: Integer where self is in 1..=3 = n -- error: E-NUM-14
+	sparse + low
+}
+
+function named = (n: Integer): Month? => if n is Month { n } else { none }
+function negated = (n: Integer): NonZero? => {
+	if n is not NonZero { return none }
+	n
+}
+function remaining = (n: Integer): Integer => {
+	if n is NonZero { return n }
+	let zero: Integer where self == 0 = n
+	zero
+}
+
+-- A test speaks of the value that it read.
+function written = (start: Integer): Integer => {
+	mutable n = start
+	if n == 0 { return 0 }
+	let before: NonZero = n
+	n = start - 1
+	let after: NonZero = n -- error: E-NUM-14
+	before + after
+}
+
+-- The type of a value and a test can each exclude some integers.
+function together = (x: NonZero): Integer => {
+	if x is in -3..=9 {
+		let kept: Integer where self is in -3..=-1 | 1..=9 = x
+		return kept
+	}
+	let far: Integer where self is not in -3..=9 = x
+	far
+}
+
+-- Several tests can each exclude a part of what the type excludes.
+type Safe = Integer where self is not in 3..=6
+function oneByOne = (n: Integer): Integer => {
+	if n == 6 or n == 4 { return 0 }
+	if n == 3 { return 0 }
+	let isFive = n == 5
+	let early: Safe = n -- error: E-NUM-14
+	if isFive { return early }
+	let safe: Safe = n
+	safe
+}
+function sameCondition = (n: Integer): (Integer where self != 3 and self != 4) =>
+	if n != 3 and n != 4 { n } else { 0 }
+function withAnother = (n: Integer, m: Integer): Integer => {
+	if n is in 3..=6 and m == 0 { return 0 }
+	let unknown: Safe = n -- error: E-NUM-14
+	if m != 0 { return unknown }
+	let safe: Safe = n
+	safe
+}
+
+function alternatives = (value: Integer | String): Integer => when value is {
+	NonZero => value
+	0 => 100
+	String => value.length
+}
+function quarter = (month: Month): Integer => when month is {
+	1..=3 => 1
+	4..=6 => 2
+	7..=9 => 3
+	10..=12 => 4
+}
+function incomplete = (month: Month): Integer => when month is { -- error: E-WHEN-1
+	(Integer where self is in 1..=6) => 1
+	(Integer where self is in 8..=12) => 2
+}

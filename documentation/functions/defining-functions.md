@@ -410,7 +410,7 @@ function main = () => {
 A function can call itself:
 
 ```fa
-function repeatText = (text: String, times: Integer<min = 0>): String =>
+function repeatText = (text: String, times: Integer where self >= 0): String =>
 	if times == 0 { "" } else { text + repeatText(text, times - 1) }
 
 repeatText("ab", 3) -- "ababab"

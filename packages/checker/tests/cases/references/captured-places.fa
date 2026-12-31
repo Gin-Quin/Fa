@@ -113,8 +113,8 @@ function declared = (point: Point) mutates point.x => {
 }
 
 -- A parameter of the inner function is not the outer one at the same position.
-function named = (index: Integer<min=0>, values: Array<Integer>) throws IndexError mutates values[index] => {
-	function set = (other: Integer<min=0>) throws IndexError => { try values[other] = index }
+function named = (index: Integer where self >= 0, values: Array<Integer>) throws IndexError mutates values[index] => {
+	function set = (other: Integer where self >= 0) throws IndexError => { try values[other] = index }
 	try set(3) -- error: EFF004
 }
 

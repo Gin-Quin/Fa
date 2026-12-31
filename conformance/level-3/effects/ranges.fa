@@ -15,7 +15,7 @@ mutable b = [4, 5]
 use start = b[0]
 pop(b)
 console.log(start, b) -- prints: 4 [4]
-function check = (i: Integer<min = 0, max = 2>) => {
+function check = (i: Integer where self is in 0..=2) => {
 	mutable numbers = [3, 5, 7, 9]
 	use value = numbers[i]
 	numbers.delete(i + 1)

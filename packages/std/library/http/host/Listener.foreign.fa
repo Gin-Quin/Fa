@@ -1,7 +1,7 @@
 use { Request, Response, ServerError, parts } = std.http
 
 type Handler = async (request: Request) => Response
-type Opened = { server: Integer, port: Integer<min = 0, max = 65535>, message: String }
+type Opened = { server: Integer, port: Integer where self is in 0..=65535, message: String }
 type Asked = {
 	number: Integer
 	method: String
@@ -33,7 +33,7 @@ Receives the requests of a port, from a server of the platform.
 ---
 export type = {
 	#server: Integer
-	#port: Integer<min = 0, max = 65535>
+	#port: Integer where self is in 0..=65535
 
 	function open = (
 		host: String
@@ -45,7 +45,7 @@ export type = {
 		Self { #server = opened.server, #port = opened.port }
 	}
 
-	function port = (self): Integer<min = 0, max = 65535> => self.#port
+	function port = (self): (Integer where self is in 0..=65535) => self.#port
 
 	-- Answers to each request in its own task.
 	async function serve = (self, handle: Handler): Never => loop {

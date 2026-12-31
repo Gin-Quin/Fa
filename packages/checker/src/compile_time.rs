@@ -490,7 +490,7 @@ impl<'tree> Checker<'tree> {
 			if let Data::Integer(number) = constant.data {
 				let (span, interval) = (self.span(index), Interval::exact(number));
 				let ty = Type::Integer(range);
-				let fits = self.fits(span, true, interval, range, OffsetRule::Exact);
+				let fits = self.fits(span, true, interval, ty, OffsetRule::Exact);
 				return fits.then(|| Rc::new(Constant { ty, ..constant }));
 			}
 		}

@@ -1,7 +1,7 @@
 type Status = Enum { archived = 70000, pending = 0, active = 200 }
-type ByteCode = Integer<min = 0, max = 200>
+type ByteCode = Integer where self is in 0..=200
 function code = (status: Status): Integer => {
-	if status == .active { return Integer<min = 200, max = 200>(status) }
+	if status == .active { return (Integer where self == 200)(status) }
 	if .archived == status { return Integer(status) }
 	UInt8(status)
 }

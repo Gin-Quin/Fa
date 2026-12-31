@@ -1,7 +1,7 @@
 mutable value = 0
 mutable i = 0
 while i < 10 {
-	let zero: Integer<max = 0> = value -- error: E-NUM-14
+	let zero: Integer where self <= 0 = value -- error: E-NUM-14
 	loop {
 		value = 1
 		break
@@ -9,5 +9,5 @@ while i < 10 {
 	console.log(zero)
 	i += 1
 }
-let positive: Integer<min = 0> = value
+let positive: Integer where self >= 0 = value
 console.log(positive)

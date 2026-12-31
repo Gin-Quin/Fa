@@ -18,12 +18,12 @@ function small = (value: Integer): Integer
 function test = (n: Integer): Integer => if isSmall(n) { small(n) } else { -1 }
 console.log(half(9), clamped(5), test(3), test(12))
 
-type Percent = Integer<min = 0, max = limit * 10>
+type Percent = Integer where self is in 0..=limit * 10
 let percent: Percent = 100
 type Exact = limit
 let exact: Exact = 10
 let same: Type<limit> = 12
-type Bounded = { count: Integer<max = limits.high> }
+type Bounded = { count: Integer where self <= limits.high }
 let bounded: Bounded = { count = 5 }
 console.log(percent, exact, same, bounded)
 

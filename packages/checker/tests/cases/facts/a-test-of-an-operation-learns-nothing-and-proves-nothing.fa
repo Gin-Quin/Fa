@@ -4,7 +4,7 @@ function products = (x: Int8, y: Int8) => {
 	let big = x * 2 > 5
 	if big {
 		let product = x * 2
-		let positive: Integer<min = 1> = product -- error: E-NUM-14
+		let positive: Integer where self >= 1 = product -- error: E-NUM-14
 		console.log(positive)
 	}
 	if big {

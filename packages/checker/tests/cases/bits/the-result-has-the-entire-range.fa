@@ -1,6 +1,6 @@
-function refine = (value: Integer<min = 0, max = 10>) => {
+function refine = (value: Integer where self is in 0..=10) => {
 	let wide: Integer = value.bitXor(15)
-	let narrow: Integer<min = 0, max = 10> = value.bitAnd(1) -- error: E-NUM-14
+	let narrow: Integer where self is in 0..=10 = value.bitAnd(1) -- error: E-NUM-14
 	console.log(wide)
 }
 function byte = (value: UInt8) => {

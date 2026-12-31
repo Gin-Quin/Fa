@@ -1,4 +1,4 @@
-function read = (): UInt8<min = 2> => {
+function read = (): (UInt8 where self >= 2) => {
 	console.log("read")
 	2
 }

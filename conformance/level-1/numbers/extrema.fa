@@ -1,7 +1,7 @@
 function bound = (x: Integer) => {
-	let a: Integer<min = 6> = Math.max(x, 6)
-	let b: Integer<max = 2> = Math.min(2, x)
-	let c: Integer<min = 1, max = 9> = x.clamp(1, 9)
+	let a: Integer where self >= 6 = Math.max(x, 6)
+	let b: Integer where self <= 2 = Math.min(2, x)
+	let c: Integer where self is in 1..=9 = x.clamp(1, 9)
 	console.log(a, b, c)
 }
 bound(-7)

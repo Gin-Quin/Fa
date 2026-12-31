@@ -49,13 +49,13 @@ fn applications_of_generic_types() {
 }
 
 #[test]
-fn ranged_integers_and_named_arguments() {
-	assert_statement("Integer<min = 0, max = 200>", "Integer<min = 0, max = 200>");
+fn named_arguments() {
+	assert_statement("Page<size = 0, count = 200>", "Page<size = 0, count = 200>");
 	assert_statement(
-		"Integer<min = 0, max = rows - 1>",
-		"Integer<min = 0, max = (rows - 1)>",
+		"Page<size = 0, count = rows - 1>",
+		"Page<size = 0, count = (rows - 1)>",
 	);
-	assert_statement("Integer<min = 0>", "Integer<min = 0>");
+	assert_statement("Page<size = 0>", "Page<size = 0>");
 }
 
 #[test]

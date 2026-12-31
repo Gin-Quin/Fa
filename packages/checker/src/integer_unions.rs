@@ -4,12 +4,14 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{Expression, ExpressionKind, IntegerBase, IntegerType, Target, Type, Types};
+use crate::checked::{
+	Expression, ExpressionKind, Integer, IntegerBase, IntegerType, Target, Type, Types,
+};
 use crate::codes;
-use crate::facts::{Condition, Side};
+use crate::facts::{Condition, Facts, Side};
 use crate::integer_set::IntegerSet;
 use crate::intervals::Interval;
-use crate::scopes::Body;
+use crate::scopes::{Body, OffsetRule};
 use crate::values::Value;
 
 impl Types {
@@ -38,6 +40,55 @@ impl Types {
 
 	pub(crate) fn multiple_integers(&self, value_type: Type) -> bool {
 		self.integers(value_type).nth(1).is_some()
+	}
+
+	/// The one condition of the separate ranges of a union, like `Integer where self != 0`.
+	/// Literals and ranges of several base types keep their own names.
+	pub(crate) fn integers_name(&self, value_type: Type, target: Target) -> Option<String> {
+		let integers: Vec<_> = self.integers(value_type).collect();
+		let first = integers.first()?;
+		if integers.len() == 1
+			|| integers
+				.iter()
+				.all(|integer| integer.minimum == integer.maximum)
+			|| integers.iter().any(|integer| integer.base != first.base)
+		{
+			return None;
+		}
+		let whole = Interval::of(first.base.whole(target));
+		let ranges = IntegerSet::from_intervals(integers.iter().copied().map(Interval::of));
+		let members: Vec<_> = ranges.clone().into_intervals().collect();
+		let gaps: Vec<_> = ranges.complement(whole).into_intervals().collect();
+		let (not, parts) = match gaps.len() < members.len() {
+			true => (" not", gaps),
+			false => ("", members),
+		};
+		let name = first.base.name();
+		if let [Interval { minimum, maximum }] = parts[..]
+			&& minimum == maximum
+		{
+			return Some(format!("{name} where self != {minimum}"));
+		}
+		let is_exact = parts.iter().all(|part| part.minimum == part.maximum);
+		let parts: Vec<_> = parts
+			.into_iter()
+			.map(|Interval { minimum, maximum }| {
+				if minimum == maximum {
+					minimum.to_string()
+				} else if minimum == whole.minimum {
+					format!("..={maximum}")
+				} else if maximum == whole.maximum {
+					format!("{minimum}..")
+				} else {
+					format!("{minimum}..={maximum}")
+				}
+			})
+			.collect();
+		let is = if is_exact { "" } else { " in" };
+		Some(format!(
+			"{name} where self is{not}{is} {}",
+			parts.join(" | ")
+		))
 	}
 
 	/// A numeric operation can read either representation. A type test may
@@ -233,36 +284,76 @@ impl Value {
 }
 
 impl Checker<'_> {
-	pub fn fits_union(
+	/// Whether each value that an integer can have is in one of the ranges expected. The type of
+	/// the integer and an earlier test can exclude the integers between two ranges.
+	pub(crate) fn is_in_ranges(&self, facts: &Facts, value: &Value, expected: Type) -> bool {
+		let side = value.numeric_side(&self.types);
+		let given = value.value_type();
+		let ranges = |ty| IntegerSet::from_intervals(self.types.integers(ty).map(Interval::of));
+		let mut outside = ranges(expected).complement(side.interval);
+		if matches!(given, Type::Union(_)) {
+			outside = outside.intersection(&ranges(given));
+		}
+		let is_mixed = [given, expected]
+			.into_iter()
+			.any(|ty| self.types.both_integer_kinds(ty));
+		match is_mixed {
+			true => self
+				.types
+				.integer_destination(expected, side.interval, false)
+				.is_some(),
+			false => outside
+				.into_intervals()
+				.all(|range| !facts.may_be_in(side, range)),
+		}
+	}
+
+	/// Whether an interval goes where `expected` is.
+	pub fn fits(
 		&mut self,
 		span: SourceSpan,
-		literal: bool,
-		range: Interval,
+		is_literal: bool,
+		interval: Interval,
 		expected: Type,
+		rule: OffsetRule,
 	) -> bool {
-		if self
-			.types
-			.integer_destination(expected, range, false)
-			.is_some()
-		{
-			return true;
+		let destination = self.types.integer_destination(expected, interval, false);
+		if destination.is_none() {
+			self.misfit(span, is_literal, interval, expected, rule);
 		}
-		let (code, subject) = if literal && range.minimum == range.maximum {
-			(
-				codes::LITERAL_DOES_NOT_FIT,
-				format!("{} doesn't fit", range.minimum),
-			)
-		} else {
-			(
-				codes::MAY_NOT_FIT,
-				format!("{} may not fit", self.subject(span)),
-			)
+		destination.is_some()
+	}
+
+	/// Reports an integer that may be outside the type expected. A literal of one value is named
+	/// by that value. `rule` chooses the advice: a clause holds no test.
+	pub fn misfit(
+		&mut self,
+		span: SourceSpan,
+		is_literal: bool,
+		interval: Interval,
+		expected: Type,
+		rule: OffsetRule,
+	) {
+		let name = self.describe(expected);
+		let minimum = interval.minimum;
+		if is_literal && minimum == interval.maximum {
+			let message = format!("{minimum} doesn't fit in {name}");
+			self.error(codes::LITERAL_DOES_NOT_FIT, message, span);
+			return;
+		}
+		let lowest = self.types.integer_hull(expected).map(|hull| hull.minimum);
+		let negative = match minimum < 0 && lowest == Some(Integer::ZERO) {
+			true => "may be negative, so it ",
+			false => "",
 		};
-		self.error(
-			code,
-			format!("{subject} in `{}`", self.type_name(expected)),
-			span,
+		let advice = match rule {
+			OffsetRule::Exact => "state its range in an earlier `where`",
+			OffsetRule::Checked | OffsetRule::MustFit => "narrow it with a test first",
+		};
+		let message = format!(
+			"{} {negative}may not fit in {name}: {advice}",
+			self.subject(span)
 		);
-		false
+		self.error(codes::MAY_NOT_FIT, message, span);
 	}
 }

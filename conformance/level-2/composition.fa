@@ -38,7 +38,7 @@ console.log(positive(twicePositive(7)))
 -- prints: 7
 type Step = (n: Integer) => Integer
 function typed: Step = increment then double
-function bounded = (n: Integer<min = 1>) => n
+function bounded = (n: Integer where self >= 1) => n
 function narrower = positive then bounded
 console.log(typed(4), narrower(5))
 -- prints: 10 5

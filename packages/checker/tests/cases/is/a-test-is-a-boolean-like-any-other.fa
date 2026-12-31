@@ -5,7 +5,7 @@ function small = (value: Integer) => {
 		console.log(byte)
 	}
 	assert value is not in ..0
-	let positive: Integer<min = 0> = value
+	let positive: Integer where self >= 0 = value
 	mutable step = value
 	while step is in 0..100 {
 		step += 1

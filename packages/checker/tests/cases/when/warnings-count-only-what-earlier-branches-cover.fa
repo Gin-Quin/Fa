@@ -1,4 +1,4 @@
-function check = (number: Integer<min = 0, max = 20>) => {
+function check = (number: Integer where self is in 0..=20) => {
 	if number > 10 { return }
 	when number is {
 		20 => console.log(20)

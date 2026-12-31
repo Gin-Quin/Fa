@@ -258,7 +258,7 @@ The string API is the JavaScript `String` API, with a few differences that don't
 
 A `mutable` string that grows, with `+=`, keeps room for more bytes: its **capacity**, like the capacity of a [collection](/collections/arrays#capacity-and-reservation). When you know how long a string will get, reserve the room up front.
 
-`String.from(text, capacity = n)` copies a string and requests room for at least `n` bytes natively. The source must be a `String`; this is not an implicit conversion. A string exposes a read-only `capacity: Integer<min = 0>` property and `reserve(additional: Integer<min = 0>)`, returning `Void`:
+`String.from(text, capacity = n)` copies a string and requests room for at least `n` bytes natively. The source must be a `String`; this is not an implicit conversion. A string exposes a read-only `capacity: Integer where self >= 0` property and `reserve(additional: Integer where self >= 0)`, returning `Void`:
 
 ```fa
 mutable output = String.from("", capacity = 4096) -- room for 4096 bytes

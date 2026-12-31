@@ -1,0 +1,14 @@
+type Counter = {
+	step: Integer where self > 0
+	total: Integer where self >= 0 = 0
+	function next = (self, times: Integer where self is in 1..=3): Integer => {
+		let twice: Integer where self is in 2..=6 = times * 2
+		function add = (n: Integer where self is in 0..=6): Integer => n + self.step
+		self.step * times + add(twice)
+	}
+	function half = (self): (Integer where self >= 0) where self.step < 100 => self.step // 2
+	function wide = (self): Boolean => self.step is (Integer where self > 10)
+}
+let counter = Counter { step = 7 }
+console.log(counter.next(1), counter.next(3), counter.half(), counter.wide())
+-- prints: 16 34 3 false

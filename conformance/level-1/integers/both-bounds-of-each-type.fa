@@ -24,6 +24,6 @@ unsigned(254, 65_534, 4_294_967_294)
 
 let int8: Int8 = 127
 let uint32: UInt32 = 4_294_967_295
-let ranged: Integer<min = -5, max = 5> = -5
+let ranged: Integer where self is in -5..=5 = -5
 console.log(int8, uint32, ranged)
 -- prints: 127 4294967295 -5

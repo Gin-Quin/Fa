@@ -6,11 +6,11 @@ type Name<Entity> = when Entity is {
 	{ name: String } => Pick<Entity, { name }>
 	else => String
 }
-type Storage<size: Integer<min = 0>> = if size <= 255 { UInt8 } else { UInt64 }
+type Storage<size: (Integer where self >= 0)> = if size <= 255 { UInt8 } else { UInt64 }
 type Choose<on: Boolean, label: String> = if on and label == "yes" { String } else { Integer }
 type Count<amount: Integer> = do {
 	let limit = amount + 1
-	Integer<min = 0, max = limit>
+	(Integer where self is in 0..=limit)
 }
 type Repeated<n: Integer, Item> = if n == 0 { Item } else { Repeated<n - 1, Array<Item>> }
 let optional: Optionalize<Integer> = none

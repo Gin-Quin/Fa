@@ -1,12 +1,12 @@
 -- target: bun
 -- Every path of `overflow` stops the program, so the `if` has the value of its other branch.
-function overflow = (start: Integer<min = 1>): Never => {
+function overflow = (start: Integer where self >= 1): Never => {
 	mutable total: Integer = start
 	loop {
 		total *= 2
 	}
 }
-function half = (value: Integer<min = 1>): Integer => {
+function half = (value: Integer where self >= 1): Integer => {
 	if value %% 2 == 0 { value // 2 } else { overflow(value) }
 }
 console.log(half(10))

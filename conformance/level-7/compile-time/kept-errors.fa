@@ -1,7 +1,7 @@
 -- The errors of the code that the compiler specializes, and of what it cannot compute.
 function limited = <n: Integer>(): Integer => {
 	@for i in 0..n {
-		let value: Integer<max = 3> = i -- error: E-NUM-6
+		let value: Integer where self <= 3 = i -- error: E-NUM-6
 		console.log(value)
 	}
 	n

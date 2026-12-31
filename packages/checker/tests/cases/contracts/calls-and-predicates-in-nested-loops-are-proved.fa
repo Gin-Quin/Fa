@@ -6,11 +6,11 @@ function step = (a: Integer, b: Integer): Integer
 	ensures result <= b
 => a + 1
 
-function half = (a: Integer<min = 0>): Integer<min = 0>
+function half = (a: Integer where self >= 0): (Integer where self >= 0)
 	ensures result <= a
 => if a > 1 { a - 1 } else { a }
 
-function run = (n: Integer<min = 1, max = 20>) => {
+function run = (n: Integer where self is in 1..=20) => {
 	mutable i = 0
 	mutable total = 0
 	while within(i, n) {

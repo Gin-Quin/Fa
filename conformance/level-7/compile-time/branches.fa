@@ -1,5 +1,5 @@
 -- What an `@if` tests of a constant holds in its branch, for the code that runs while compiling too.
-type Limit<n: Integer> = Integer<max = n>
+type Limit<n: Integer> = Integer where self <= n
 function next = (x: Integer): Integer => x + 1
 
 static items: Array<String | Integer | None> = ["ab", 1, none]

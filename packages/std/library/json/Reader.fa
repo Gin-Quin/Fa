@@ -8,7 +8,7 @@ static maximumDepth = 1000
 
 export type = {
 	bytes: Bytes
-	position: Integer<min = 0> = 0
+	position: Integer where self >= 0 = 0
 	-- How many arrays and objects are open.
 	depth: Integer = 0
 	-- No item was read since the last array or object began.
@@ -28,7 +28,7 @@ export type = {
 	}
 
 	-- The position of the next value.
-	function start = (self): Integer<min = 0> mutates self => {
+	function start = (self): (Integer where self >= 0) mutates self => {
 		self.next()
 		self.position
 	}
@@ -146,7 +146,7 @@ export type = {
 		result
 	}
 
-	function textFrom = (self, start: Integer<min = 0>): String throws JsonProblem => {
+	function textFrom = (self, start: Integer where self >= 0): String throws JsonProblem => {
 		String.fromUtf8(self.bytes[start..self.position] catch _ => Bytes.filled(0)) catch error => {
 			throw JsonProblem.Found { position = start + error.position, message = "invalid UTF-8" }
 		}
@@ -242,7 +242,7 @@ export type = {
 	}
 
 	-- Refuses the value that starts at this position.
-	function outside = (self, start: Integer<min = 0>, expected: String): Never throws JsonProblem => {
+	function outside = (self, start: Integer where self >= 0, expected: String): Never throws JsonProblem => {
 		let text = try self.textFrom(start)
 		let found = if text.length > 40 { "{text[..40]}…" } else { text }
 		let message = "expected {expected}, found {found}"
@@ -294,9 +294,9 @@ export type = {
 	}
 
 	-- Where the value of each field of the next object starts.
-	function fields = (self): Map<String, Integer<min = 0>> throws JsonProblem mutates self => {
+	function fields = (self): Map<String, (Integer where self >= 0)> throws JsonProblem mutates self => {
 		let start = self.start()
-		mutable fields: Map<String, Integer<min = 0>> = []
+		mutable fields: Map<String, (Integer where self >= 0)> = []
 		try self.open(123, "an object")
 		while try self.goesOn(125) {
 			let key = try self.key()
@@ -309,9 +309,9 @@ export type = {
 	}
 
 	-- Where the field `type` of the next object starts.
-	function tagStart = (self): Integer<min = 0>? throws JsonProblem mutates self => {
+	function tagStart = (self): (Integer where self >= 0)? throws JsonProblem mutates self => {
 		let (start, depth) = (self.start(), self.depth)
-		mutable found: Integer<min = 0>? = none
+		mutable found: (Integer where self >= 0)? = none
 		try self.open(123, "an object")
 		while found is none and try self.goesOn(125) {
 			if try self.key() == "type" { found = self.start() } else { try self.skip() }
@@ -339,7 +339,7 @@ export type = {
 	}
 
 	-- Whether an object has this field with a value that starts in one of these ways.
-	function starts = (self, fields: Map<String, Integer<min = 0>>, name: String, ways: String): Boolean => {
+	function starts = (self, fields: Map<String, (Integer where self >= 0)>, name: String, ways: String): Boolean => {
 		let position = fields.get(name) ?? return false
 		let way = when self.bytes.get(position) ?? 0 is {
 			34 => "s"
@@ -356,7 +356,7 @@ export type = {
 	-- Whether an object has this field with one of these texts.
 	function isText = (
 		self
-		fields: Map<String, Integer<min = 0>>
+		fields: Map<String, (Integer where self >= 0)>
 		name: String
 		texts: Array<String>
 	): Boolean throws JsonProblem mutates self => {
@@ -371,7 +371,7 @@ export type = {
 	-- The same with one of these numbers.
 	function isNumber = (
 		self
-		fields: Map<String, Integer<min = 0>>
+		fields: Map<String, (Integer where self >= 0)>
 		name: String
 		numbers: Array<Float>
 	): Boolean throws JsonProblem mutates self => {
@@ -413,7 +413,7 @@ function codeUnit = (unit: UInt16): String => {
 }
 
 -- The character of this code point.
-function encoded = (point: Integer<min = 0, max = 0x10FFFF>): String => {
+function encoded = (point: Integer where self is in 0..=0x10FFFF): String => {
 	let last = 0x80 + point %% 64
 	let bytes: Array<Byte> = if point < 0x80 {
 		[point]

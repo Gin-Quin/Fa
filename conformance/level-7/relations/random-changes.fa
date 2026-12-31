@@ -1,7 +1,7 @@
 -- Random changes of links give the same links as lists of texts.
 state people: Pool<Person> = []
 type Person = {
-	id: Integer<min = 0>
+	id: Integer where self >= 0
 	friends: Pool<Person in people>
 	friendOf: Pool<in people->friends>
 	mentor: (Person in people)?
@@ -11,13 +11,13 @@ type Person = {
 mutable friendLinks: Array<String> = []
 mutable mentorLinks: Array<String> = []
 mutable seed = 7
-function next = (limit: Integer<min = 1>): Integer<min = 0> mutates seed => {
+function next = (limit: Integer where self >= 1): (Integer where self >= 0) mutates seed => {
 	seed = (seed * 48271) %% 2147483647
 	seed %% limit
 }
 function sorted = (list: Array<String>): String => list.sort().join(",")
 
-mutable nextId: Integer<min = 0> = 0
+mutable nextId: Integer where self >= 0 = 0
 mutable failures = 0
 mutable operations = 0
 

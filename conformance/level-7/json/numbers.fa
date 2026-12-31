@@ -7,8 +7,8 @@ type Limits = {
 	wide: UInt64
 	widest: Int128
 	big: BigInt
-	bounded: Integer<min = 1, max = 100>
-	positive: Integer<min = 0>
+	bounded: Integer where self is in 1..=100
+	positive: Integer where self >= 0
 	float: Float
 	single: Float32
 }

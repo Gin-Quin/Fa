@@ -7,6 +7,6 @@ function generic = <Item>(items: Array<Item>): (Item in items)? => items.get(0)
 
 let people = [Person { name = "Ada", age = 36 }]
 console.log(pick(people, 0)) -- error: REF006
-let digits: Array<Integer<min = 0, max = 9>> = [4, 2]
+let digits: Array<Integer where self is in 0..=9> = [4, 2]
 use digit = first(digits) -- error: REF006
 console.log(digit, generic(people), generic(digits))

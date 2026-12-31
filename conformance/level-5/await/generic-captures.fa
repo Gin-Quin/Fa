@@ -32,7 +32,7 @@ console.log(asGenericValue("a"), asGenericValue(2))
 -- prints: a/1 a/true 2/1 2/true
 
 -- an owned capture (a string built at run time), read by every instance
-function owned = (count: Integer<min = 0>): String => {
+function owned = (count: Integer where self >= 0): String => {
 	let text = "x".repeat(count)
 	function local = <U>(other: U): String => "{text}{other}"
 	both(local)

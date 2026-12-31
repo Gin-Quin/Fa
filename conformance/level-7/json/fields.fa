@@ -4,7 +4,7 @@ use { Json } = std.json
 type Address = { city: String, zip: String = "00000" }
 type User = {
 	name: String
-	age: Integer<min = 0> = 18
+	age: Integer where self >= 0 = 18
 	email: String?
 	nickname: String? = "friend"
 	tags: Array<String> = ["new"]

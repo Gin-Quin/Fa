@@ -1,12 +1,12 @@
 mutable count = 0
 mutable limit = 10
 while count < limit {
-	let small: Integer<min = 0, max = 9> = count
+	let small: Integer where self is in 0..=9 = count
 	count += 1
 	console.log(small)
 }
-let size: Integer<min = 10, max = 10> = limit
-let done: Integer<min = 10> = count
+let size: Integer where self == 10 = limit
+let done: Integer where self >= 10 = count
 let after: UInt8 = count -- error: E-NUM-14
 
 mutable running = true
@@ -21,5 +21,5 @@ loop {
 		break
 	}
 }
-let counted: Integer<max = 3> = steps -- error: E-NUM-14
+let counted: Integer where self <= 3 = steps -- error: E-NUM-14
 console.log(size, done, after, counted)

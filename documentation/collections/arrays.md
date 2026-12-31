@@ -118,7 +118,7 @@ Using `from` where the context already gives the type, with no option passed, pr
 
 ## Capacity and reservation
 
-A resizable collection has a read-only `capacity: Integer<min = 0>` property and a method `reserve(additional: Integer<min = 0>)` returning `Void`. These apply to `Array`, `Set`, `Map`, `Pool`, `Columnar`, `OrderedColumnar` and their growing variants. A [`String`](/values/strings#capacity-and-reservation) measures native capacity in bytes.
+A resizable collection has a read-only `capacity: Integer where self >= 0` property and a method `reserve(additional: Integer where self >= 0)` returning `Void`. These apply to `Array`, `Set`, `Map`, `Pool`, `Columnar`, `OrderedColumnar` and their growing variants. A [`String`](/values/strings#capacity-and-reservation) measures native capacity in bytes.
 
 ```fa
 mutable buffer = Array<Integer>.from([], capacity = 1000)
@@ -445,10 +445,10 @@ let first = array[0]
 console.log(first) -- 1
 ```
 
-A [ranged integer](/values/numbers#minimum-and-maximum-values) can carry the same proof.
+A [ranged integer](/values/numbers#limiting-the-values-of-an-integer) can carry the same proof.
 
 ```fa
-function at = (index: Integer<min = 0, max = 2>): Integer => {
+function at = (index: Integer where self is in 0..=2): Integer => {
 	let array = [1, 2, 3]
 	array[index]
 }

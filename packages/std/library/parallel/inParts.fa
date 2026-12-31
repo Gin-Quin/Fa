@@ -25,9 +25,9 @@ export function = <Item, Result, Failure>(
 
 -- The position of the first item of a part.
 function startOf = (
-	part: Integer<min = 0>
-	count: Integer<min = 0>
-	length: Integer<min = 0>
-): Integer<min = 0> => {
+	part: Integer where self >= 0
+	count: Integer where self >= 0
+	length: Integer where self >= 0
+): (Integer where self >= 0) => {
 	if count == 0 { 0 } else { part * length // count }
 }

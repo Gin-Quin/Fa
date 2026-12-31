@@ -7,7 +7,7 @@ function seven = (): UInt8 => {
 }
 
 let five = 5
-let small: Integer<min = 0, max = 10> = five
+let small: Integer where self is in 0..=10 = five
 console.log(small)
 -- prints: 5
 show(five)

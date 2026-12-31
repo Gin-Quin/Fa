@@ -1,10 +1,10 @@
-type Tiny = Int32<min = 0, max = 10>
-type Huge = Int64<min = 0, max = 10>
+type Tiny = Int32 where self is in 0..=10
+type Huge = Int64 where self is in 0..=10
 type Both = Tiny | Huge
 function typed = (value: Both): String => when value is {
-	Int64<min = 4> => "wide high"
+	(Int64 where self >= 4) => "wide high"
 	Int64 => "wide low"
-	Int32<min = 4> => "narrow high"
+	(Int32 where self >= 4) => "narrow high"
 	Int32 => "narrow low"
 }
 function matches = (value: Both): Boolean => value is in 3..6
@@ -19,7 +19,7 @@ console.log(matches(n), matches(w), matches(z), literal(n), literal(w), literal(
 function low = (value: Both | String): Boolean => value is in 0..4
 console.log(low(n), low(w), low(z), low("0"))
 -- prints: false false true false
-type Three = Int32<min = 3, max = 3> | Int64<min = 3, max = 3>
+type Three = (Int32 where self == 3) | (Int64 where self == 3)
 function exact = (n: Three): String => when n is {
 	3 => "three"
 }
@@ -29,8 +29,8 @@ function outside = (n: Int8 | Int64): Boolean => n is Int64
 let high: Int32 = 32768
 console.log(outside(128), outside(high))
 -- prints: true true
-type Small = Int32<max = 2>
-type Large = Int32<min = 4>
+type Small = Int32 where self <= 2
+type Large = Int32 where self >= 4
 type Many = Small | Large | Int64
 function named = (n: Many): String => when n is {
 	Small => "small"
@@ -39,6 +39,6 @@ function named = (n: Many): String => when n is {
 }
 console.log(named(0), named(3), named(4), named(Int64(0)), named(Int64(4)))
 -- prints: small wide large wide wide
-function bounded = (n: Many): Int32<max = 7> => if n is Int32<max = 7> { n } else { 0 }
+function bounded = (n: Many): (Int32 where self <= 7) => if n is (Int32 where self <= 7) { n } else { 0 }
 console.log(bounded(0), bounded(7), bounded(8), bounded(Int64(7)))
 -- prints: 0 7 0 0

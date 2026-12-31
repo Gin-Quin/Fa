@@ -1,0 +1,24 @@
+type Month = Integer where self is in 1..=12
+type NonZero = Integer where self != 0
+
+function months = (input: Integer): Month => {
+	let low: Month = 0 -- error: E-NUM-6
+	let high: Month = 13 -- error: E-NUM-6
+	let unknown: Month = input -- error: E-NUM-14
+	if input is Month { return input }
+	input -- error: E-NUM-14
+}
+function divisors = (input: Integer): NonZero => {
+	let zero: NonZero = 0 -- error: E-NUM-6
+	mutable current = input
+	if current == 0 { return 1 }
+	current = input - 1
+	current -- error: E-NUM-14
+}
+function incomplete = (month: Month): Integer => when month is { -- error: E-WHEN-1
+	1..=3 => 1
+	4..=6 => 2
+	7..=9 => 3
+	10..=11 => 4
+}
+type Old = Integer<min = 1, max = 12> -- error: E-NUM-13

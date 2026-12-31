@@ -3,4 +3,4 @@ for i in 3..=3 {
 	result = i
 	continue
 }
-let three: Integer<min = 3, max = 3> = result
+let three: Integer where self == 3 = result

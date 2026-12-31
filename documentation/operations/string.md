@@ -107,10 +107,10 @@ No method changes the string it is called on, except `reserve`: a `mutable` stri
 
 | Method | Returns |
 | --- | --- |
-| `length` (a property) | `Integer<min = 0>`, the number of UTF-16 code units |
-| `utf8Length()` | `Integer<min = 0>`, the number of bytes of `toUtf8()`, without building it |
-| `capacity` (a property) | `Integer<min = 0>`, the bytes the string can hold without allocating (see [capacity and reservation](/values/strings#capacity-and-reservation)) |
-| `reserve(additional: Integer<min = 0>)` | nothing: makes room for `additional` more bytes; a `mutable` string only (`mutates self`) |
+| `length` (a property) | `Integer where self >= 0`, the number of UTF-16 code units |
+| `utf8Length()` | `Integer where self >= 0`, the number of bytes of `toUtf8()`, without building it |
+| `capacity` (a property) | `Integer where self >= 0`, the bytes the string can hold without allocating (see [capacity and reservation](/values/strings#capacity-and-reservation)) |
+| `reserve(additional: Integer where self >= 0)` | nothing: makes room for `additional` more bytes; a `mutable` string only (`mutates self`) |
 | `isEmpty()` | `Boolean` |
 | `get(index: Integer)` | `String?`, the code unit at `index` as a string of length 1 |
 | `codeUnitAt(index: Integer)` | `UInt16`, the code unit at `index` (JavaScript's `charCodeAt`); it throws `IndexError` like `text[index]` |
@@ -120,7 +120,7 @@ No method changes the string it is called on, except `reserve`: a `mutable` stri
 | `toUpperCase()`, `toLowerCase()` | `String`, with the Unicode rules, independent of the locale (`"ß".toUpperCase()` is `"SS"`) |
 | `trim()`, `trimStart()`, `trimEnd()` | `String`, without the leading or trailing ECMAScript white space and line terminators |
 | `padStart(length: Integer, filler: String = " ")`, `padEnd(...)` | `String`; `length` is in code units |
-| `repeat(count: Integer<min = 0>)` | `String` |
+| `repeat(count: Integer where self >= 0)` | `String` |
 | `replace(search: String, replacement: String)` | `String`, with the first match replaced |
 | `replaceAll(search: String, replacement: String)` | `String`, with every match replaced |
 | `split(separator: String)` | `Array<String>`; an empty separator splits into code units |

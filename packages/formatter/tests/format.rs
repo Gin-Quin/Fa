@@ -893,8 +893,8 @@ fn generic_lists_have_no_inner_padding() {
 		"function first = <Item>(items: Array<Item>): Item? => items.get(0)\nlet f = async <T, U>(x: T): U => g(x)\n",
 	);
 	assert_formats(
-		"type Small = Integer<min = 0,max = 9>\nlet n = first<Integer>([1])\nlet s = Set<Float>.from([1, 2])\n",
-		"type Small = Integer<min = 0, max = 9>\nlet n = first<Integer>([1])\nlet s = Set<Float>.from([1, 2])\n",
+		"type Small = Page<size = 0,count = 9>\nlet n = first<Integer>([1])\nlet s = Set<Float>.from([1, 2])\n",
+		"type Small = Page<size = 0, count = 9>\nlet n = first<Integer>([1])\nlet s = Set<Float>.from([1, 2])\n",
 	);
 	assert_formats(
 		"export type<First, Second> = { first: First }\n",
@@ -967,8 +967,8 @@ fn writes_generic_lists_on_the_line_of_their_angle_bracket() {
 		"type Lookup = Map<String, {\n\tid: Integer\n\tname: String\n}>\n",
 	);
 	assert_formats(
-		"let ranged: Integer<min = 0,max = 10> = 0\nlet pairs: Array<Tuple<Integer, String>> = []\n",
-		"let ranged: Integer<min = 0, max = 10> = 0\nlet pairs: Array<Tuple<Integer, String>> = []\n",
+		"let page: Page<size = 0,count = 10> = first\nlet pairs: Array<Tuple<Integer, String>> = []\n",
+		"let page: Page<size = 0, count = 10> = first\nlet pairs: Array<Tuple<Integer, String>> = []\n",
 	);
 	assert_formats(
 		"function apply = (transform: <Value>(value: Value) => Value) => transform(1)\nexport function = async <Item>(items: Array<Item>) => items\n",
@@ -1227,5 +1227,49 @@ export  component={ property value:String }
 
 export component = { property value: String }
 ",
+	);
+}
+
+/* --------------------------- Conditions of types --------------------------- */
+
+#[test]
+fn conditions_of_types() {
+	assert_formats(
+		"type Month=Integer   where self is in 1 ..= 12\ntype Safe = Integer where(self!=0)and not(self is in 3..5|8)\n",
+		"type Month = Integer where self is in 1..=12\ntype Safe = Integer where (self != 0) and not (self is in 3..5 | 8)\n",
+	);
+	assert_formats(
+		"let month: Integer where self>=1 and self<=12=3\n",
+		"let month: Integer where self >= 1 and self <= 12 = 3\n",
+	);
+}
+
+/// These parentheses change the type or the code around it.
+#[test]
+fn keeps_the_parentheses_of_a_condition_inside_another_type() {
+	for source in [
+		"type Maybe = (Integer where self >= 0)?\n",
+		"type Mixed = (Integer where self >= 0) | String\n",
+		"type Months = Array<(Integer where self is in 1..=12)>\n",
+		"type Counter = (Integer where self >= 0) => (Integer where self >= 1)\n",
+		"function next = (n: Integer where self >= 0): (Integer where self >= 1) => n + 1\n",
+		"function same = (n: Integer): Integer\n\twhere n >= 0\n=> n\n",
+	] {
+		assert_formats(source, source);
+	}
+}
+
+#[test]
+fn keeps_the_comments_of_a_condition() {
+	assert_keeps_comments(
+		"type Month = Integer -- a\n\twhere self >= 1 -- b\n\tand self <= 12 -- c\n",
+	);
+}
+
+#[test]
+fn breaks_a_long_condition_before_its_operators() {
+	assert_formats(
+		"type Code = Integer where self is in 100..=199 or self is in 200..=299 or self is in 300..=399 or self == 404\n",
+		"type Code = Integer where self is in 100..=199\n\tor self is in 200..=299\n\tor self is in 300..=399\n\tor self == 404\n",
 	);
 }

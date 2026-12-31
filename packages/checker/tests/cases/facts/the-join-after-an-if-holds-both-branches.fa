@@ -17,5 +17,5 @@ mutable kept = 1
 if read() {
 	kept = 2
 }
-let two: Integer<min = 1, max = 2> = kept
+let two: Integer where self is in 1..=2 = kept
 console.log(byte, small, signed, unsigned, two)

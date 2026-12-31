@@ -1,5 +1,5 @@
 for count in 0..10 {
-	let first: Integer<max = 0> = count -- error: E-NUM-14
+	let first: Integer where self <= 0 = count -- error: E-NUM-14
 	console.log(first)
 	continue
 }

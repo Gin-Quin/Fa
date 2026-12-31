@@ -3,7 +3,7 @@ use { limits, Row, describe, platform } = folder
 
 static doubled = limits.maximum * 2
 let row: Row = [1, 2, 3]
-type Count = Integer<min = 0, max = limits.maximum>
+type Count = Integer where self is in 0..=limits.maximum
 let count: Count = 3
 
 console.log(doubled, row.length, count, limits.names)

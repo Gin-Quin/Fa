@@ -215,7 +215,7 @@ Only a mutating method of the declaring type can change such a field.
 type Account = {
 	readonly balance: Integer = 0
 
-	function deposit = (self, amount: Integer<min = 0>)
+	function deposit = (self, amount: Integer where self >= 0)
 		mutates self.balance
 	=> {
 		self.balance += amount

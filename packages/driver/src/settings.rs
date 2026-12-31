@@ -177,7 +177,7 @@ fn written_type(shape: Shape) -> String {
 		Shape::Strings => "Array<String>".into(),
 		Shape::Targets => "Array<Target>".into(),
 		Shape::Boolean => "Boolean".into(),
-		Shape::Positive(limit) => format!("Integer<min = 1, max = {limit}>"),
+		Shape::Positive(limit) => format!("(Integer where self is in 1..={limit})"),
 		Shape::Object(name) => name.into(),
 	}
 }

@@ -41,7 +41,7 @@ function snapshots = () => {
 }
 snapshots()
 
-function removed = (n: Integer<min = 0, max = 2>) => {
+function removed = (n: Integer where self is in 0..=2) => {
 	mutable rows = [[1], [2], [3], [4]]
 	use row = rows[n]
 	function shorten = () => {
@@ -57,7 +57,7 @@ function changed = (
 	scores: Map<String, Integer>
 	key: String
 	items: Array<Integer>
-	at: Integer<min = 0>
+	at: Integer where self >= 0
 ) throws IndexError mutates scores[key], scores.size, items[at] => {
 	function write = () throws IndexError => {
 		scores[key] = 4

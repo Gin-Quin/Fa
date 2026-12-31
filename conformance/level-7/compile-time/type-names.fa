@@ -12,7 +12,7 @@ console.log(@typeToString(Point<Integer>), @typeToString(Array<Point<Float>>))
 console.log(@typeToString({ x: Integer, readonly y: String? }))
 console.log(@typeToString(Color), @typeToString(Access), @typeToString(Shape), @typeToString(Mode))
 console.log(@typeToString(Fields { read, nested { deep } }))
-console.log(@typeToString(Integer<min = 0>), @typeToString(UInt8), @typeToString(12))
+console.log(@typeToString((Integer where self >= 0)), @typeToString(UInt8), @typeToString(12))
 console.log(@typeToString((name: String, Integer) => Boolean))
 console.log(@typeToString(Map<String, Set<Integer>>), @typeToString(Tuple<Integer, String>))
 
@@ -30,7 +30,7 @@ console.log(describe("a", []), describe(point, [point]))
 -- prints: { x: Integer, readonly y: String? }
 -- prints: Color Access Shape Mode
 -- prints: Fields { read, nested { deep } }
--- prints: Integer<min = 0> UInt8 12
+-- prints: Integer where self >= 0 UInt8 12
 -- prints: (name: String, Integer) => Boolean
 -- prints: Map<String, Set<Integer>> Tuple<Integer, String>
 -- prints: Array<Integer> Float Point<Float>

@@ -4,7 +4,7 @@ function show = (score: Integer) => {
 		..0 => return
 		0..60 => console.log(small(score))
 		else => {
-			let high: Integer<min = 60> = score
+			let high: Integer where self >= 60 = score
 			console.log(high)
 		}
 	}

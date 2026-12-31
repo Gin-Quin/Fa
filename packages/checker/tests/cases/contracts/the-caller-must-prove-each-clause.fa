@@ -3,6 +3,6 @@ function byte = (value: Integer): UInt8
 	where value <= 255
 => value
 
-function show = (number: Integer<min = 0>) => {
+function show = (number: Integer where self >= 0) => {
 	console.log(byte(number)) -- error: E-CONTRACT-1
 }

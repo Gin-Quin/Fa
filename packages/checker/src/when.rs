@@ -282,20 +282,24 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		if self.tree.has_range(pattern) {
-			let operator = if negated { "is not in" } else { "is in" };
-			let (subject, range) = (self.tree.text(value), self.tree.text(pattern));
-			let advice = if subject.contains('\n') || range.contains('\n') {
-				"add `in` before it".to_string()
-			} else {
-				format!("write `{subject} {operator} {range}`")
-			};
-			self.error(
-				codes::RANGE_WITHOUT_IN,
-				format!("A range is tested with `{operator}`: {advice}"),
-				self.span(pattern),
-			);
+			self.range_without_in(value, pattern, negated);
 		}
 		self.pattern_expression(body, value, pattern, negated, span)
+	}
+
+	pub(crate) fn range_without_in(&mut self, value: usize, pattern: usize, negated: bool) {
+		let operator = if negated { "is not in" } else { "is in" };
+		let (subject, range) = (self.tree.text(value), self.tree.text(pattern));
+		let advice = if subject.contains('\n') || range.contains('\n') {
+			"add `in` before it".to_string()
+		} else {
+			format!("write `{subject} {operator} {range}`")
+		};
+		self.error(
+			codes::RANGE_WITHOUT_IN,
+			format!("A range is tested with `{operator}`: {advice}"),
+			self.span(pattern),
+		);
 	}
 
 	/// The test of a pattern, with `is` or, when it has a range, with `is in`. A pattern that the

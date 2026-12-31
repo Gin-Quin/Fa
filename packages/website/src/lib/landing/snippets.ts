@@ -276,7 +276,7 @@ derived doubled = count * 2`,
 	tests: `test "clamps to the range" {
 	assert clamp(12, 0, 10) == 10
 }`,
-	integers: `let age: Integer<min = 0> = 42
+	integers: `let age: Integer where self >= 0 = 42
 let days = age * 365 -- range tracked`,
 };
 

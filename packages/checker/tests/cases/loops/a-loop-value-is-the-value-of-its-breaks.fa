@@ -14,7 +14,7 @@ function sign = (value: Integer): String => loop {
 	}
 	break "positive"
 }
-function digit = (start: Integer): Integer<min = 0, max = 9> => {
+function digit = (start: Integer): (Integer where self is in 0..=9) => {
 	mutable value = start
 	let found = loop {
 		if value >= 0 and value <= 9 {
@@ -27,8 +27,8 @@ function digit = (start: Integer): Integer<min = 0, max = 9> => {
 	}
 	return found
 }
-function expected = (start: Int8): Integer<min = 0, max = 9> => {
-	let small: Integer<min = 0, max = 9> = loop {
+function expected = (start: Int8): (Integer where self is in 0..=9) => {
+	let small: Integer where self is in 0..=9 = loop {
 		if start == 1 {
 			break 3
 		}

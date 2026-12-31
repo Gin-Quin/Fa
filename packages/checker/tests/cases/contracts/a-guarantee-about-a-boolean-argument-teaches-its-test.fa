@@ -2,12 +2,12 @@ function require = (condition: Boolean) ensures condition => {
 	assert condition
 }
 
-function digit = (i: Integer): Integer<min = 0, max = 9> => {
+function digit = (i: Integer): (Integer where self is in 0..=9) => {
 	require(0 <= i < 10)
 	i
 }
 
-function other = (i: Integer, j: Integer): Integer<min = 0, max = 9> => {
+function other = (i: Integer, j: Integer): (Integer where self is in 0..=9) => {
 	require(0 <= j < 10)
 	i -- error: E-NUM-14
 }

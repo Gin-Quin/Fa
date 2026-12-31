@@ -1,0 +1,12 @@
+type Month = Integer<min = 1, max = 12> -- error: E-NUM-13
+type Natural = Integer<min = 0> -- error: E-NUM-13
+type Percent = Array<UInt8<max = 100>> -- error: E-NUM-13
+type Unknown = Integer<low = 0> -- error: E-NUM-13
+type Positional = Integer<0> -- error: E-NUM-13
+function first = (): Integer<min = 0> => 0 -- error: E-NUM-13
+let converted = Integer<min = 0>(4) -- error: E-NUM-13
+-- The parameters of another type keep these names.
+type Limits<min: Integer, max: Integer> = Integer where self is in min..=max
+let digit: Limits<min = 0, max = 9> = 9
+let wide: Limits<0, 9> = 10 -- error: E-NUM-6
+console.log(digit, wide)

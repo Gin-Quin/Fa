@@ -82,7 +82,7 @@ let names = ["Ada"]     -- Array<String>
 `Integer` and `Float` are separate types, with no implicit conversion between them: write `Float(count) * ratio`. As in Python 3, `/` always returns a `Float` and `//` is floor division. Integers can also carry a range that the compiler checks:
 
 ```fa
-let percent: Integer<min = 0, max = 100> = 50
+let percent: Integer where self is in 0..=100 = 50
 ```
 
 ## Errors are declared

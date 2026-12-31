@@ -1,4 +1,4 @@
-function safe = (value: UInt8, amount: Integer<min = 0, max = 7>): UInt16 => value.shiftRight(amount)
+function safe = (value: UInt8, amount: Integer where self is in 0..=7): UInt16 => value.shiftRight(amount)
 function dynamic = (value: Int32, amount: Integer): Int32 throws ArithmeticError => try value.shiftLeft(amount)
 
 let small: UInt8 = 12

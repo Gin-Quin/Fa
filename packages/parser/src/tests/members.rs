@@ -233,8 +233,8 @@ fn generic_applications() {
 	assert_statement("makeAdder<Float>(5)(3)", "makeAdder<Float>(5)(3)");
 	assert_statement("f(a)(b)", "f(a)(b)");
 	assert_statement(
-		"let ranged: Integer<min = 0, max = rows - 1> = 0",
-		"let ranged: Integer<min = 0, max = (rows - 1)> = 0",
+		"let page: Page<size = 0, count = rows - 1> = first",
+		"let page: Page<size = 0, count = (rows - 1)> = first",
 	);
 	assert_statement(
 		"let pairs: Array<Tuple<Integer, String>> = []",
@@ -261,8 +261,8 @@ fn generic_applications() {
 		"type Lookup = Map<String, {\n\tid: Integer\n}>",
 	);
 	assert_statement(
-		"type Score<maximum: Integer<min = 1>> = Integer<min = 0, max = maximum>",
-		"type Score<maximum: Integer<min = 1>> = Integer<min = 0, max = maximum>",
+		"type Score<maximum: Limit<low = 1>> = Limit<low = 0, high = maximum>",
+		"type Score<maximum: Limit<low = 1>> = Limit<low = 0, high = maximum>",
 	);
 	assert_statement("if count < limit { }", "if (count < limit) {\n\t\n}");
 }

@@ -1,0 +1,44 @@
+type Counter = {
+	step: Integer where self > 0
+	total: Integer where self >= 0 = 0
+	-- `self` is the receiver again after the condition.
+	function next = (self, times: Integer where self is in 1..=3): Integer => {
+		let twice: Integer where self is in 1..=100 = times
+		self.total + self.step * twice
+	}
+	function first = (self): (Integer where self > 0) where self.step < 10 => self.step
+}
+type Matrix<rows: (Integer where self >= 0), columns: (Integer where self >= 0)> = {
+	cells: Array<Float>
+	function at = (self, row: Integer where self is in 0..rows, column: Integer where self is in 0..columns): Float? =>
+		self.cells.get(row * columns + column)
+}
+type Reader = (index: Integer where self >= 0) => (Integer where self is in 0..=9)
+type Checked = (n: Integer where self < 10) => Integer where n >= 0
+type Unnamed = (Integer where self >= 0) => Integer
+type Entry = {
+	ages: Map<String, Integer where self is in 0..=150>
+	pair: Tuple<Integer where self is 0 | 1, (Integer where self < 0)>
+	maybe: (Integer where self != 0)?
+	either: String | (Integer where self != 0)
+}
+
+function read = (index: Integer where self >= 0): (Integer where self is in 0..=9) => index // 1 %% 10
+function guarded = (n: Integer): Integer where n >= 0 => n
+function calls = (counter: Counter, matrix: Matrix<2, 3>, n: Integer where self >= 0, any: Integer)
+where counter.step < 10 => {
+	let reader: Reader = read
+	console.log(counter.next(1), counter.first(), matrix.at(1, 2), reader(n), guarded(n))
+	console.log(counter.next(4)) -- error: E-NUM-6
+	console.log(matrix.at(2, 0)) -- error: E-NUM-6
+	console.log(reader(any)) -- error: E-NUM-14
+	console.log(guarded(any)) -- error: E-CONTRACT-1
+}
+function generic = <count: (Integer where self >= 1)>(): Integer => count
+console.log(generic<1>(), generic<0>()) -- error: GN010
+-- A parameter can leave no value.
+type Index<size: Integer> = Integer where self is in 0..size
+let first: Index<3> = 0
+let nothing: Index<0> = 0 -- error: E-TYPE-1
+let entry: Entry = { ages = [], pair = (1, -1), maybe = none, either = 4 }
+console.log(first, nothing, entry.maybe, (Integer where self >= 0)(4), (Integer where self >= 0)) -- error: TY008

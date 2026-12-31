@@ -5,7 +5,7 @@
 ```fa
 use { Json } = std.json
 
-type Person = { name: String, age: Integer<min = 0>, email: String? }
+type Person = { name: String, age: Integer where self >= 0, email: String? }
 
 function describe = (text: String): String => {
 	let person: Person = Json.parse(text) catch error => return error.message

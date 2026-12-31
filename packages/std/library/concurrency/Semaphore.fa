@@ -6,7 +6,7 @@ the first of them.
 ---
 export type = @Cell {
 	-- How many tasks can have a permit at once. With zero, only a `release` lets one through.
-	limit: Integer<min = 0>
+	limit: Integer where self >= 0
 	-- How many permits the tasks have. Those that nobody took first count in advance.
 	#taken = 0
 	-- The tickets of the tasks that wait.
@@ -29,7 +29,7 @@ export type = @Cell {
 
 	-- Takes a permit if there is one now, and gives the number of tasks that have one and have not run
 	-- yet. Otherwise, the ticket waits.
-	function tryAcquire = (self, ticket: Integer? = none): Integer<min = 0>? => {
+	function tryAcquire = (self, ticket: Integer? = none): (Integer where self >= 0)? => {
 		mutable use state = @contents(self)
 		if state.#isOpen or state.#taken < state.limit {
 			state.#taken += 1
@@ -75,7 +75,7 @@ export type = @Cell {
 	}
 
 	-- The task of this ticket runs. Gives the number of tasks that were called before it.
-	function arrive = (self, ticket: Integer): Integer<min = 0> => {
+	function arrive = (self, ticket: Integer): (Integer where self >= 0) => {
 		mutable use state = @contents(self)
 		let position = state.#called.indexOf(ticket) ?? -1
 		if not (0 <= position < state.#called.length) { return 0 }

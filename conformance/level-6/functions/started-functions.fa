@@ -9,7 +9,7 @@ function add = (items: Array<Integer>, tasks: Array<Task<Subscription>>) mutates
 	tasks.push(start follow(items, "added"))
 }
 -- Writes over the memory of the calls that have ended.
-function fill = (depth: Integer<min = 0>, text: String): Integer => {
+function fill = (depth: Integer where self >= 0, text: String): Integer => {
 	let items = [depth, depth * 2, depth * 3]
 	let longer = "{text}{depth}{items}"
 	if depth is 0 { longer.length } else { fill(depth - 1, longer) + items.length }

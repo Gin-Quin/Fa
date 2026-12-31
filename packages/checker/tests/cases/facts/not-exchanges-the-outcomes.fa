@@ -7,10 +7,10 @@ function positive = (value: Int8): UInt8 => {
 
 function negative = (value: Int8) => {
 	if not (value < 0 or value > 9) {
-		let digit: Integer<min = 0, max = 9> = value
+		let digit: Integer where self is in 0..=9 = value
 		console.log(digit)
 	} else {
-		let wide: Integer<min = 0> = value -- error: E-NUM-14
+		let wide: Integer where self >= 0 = value -- error: E-NUM-14
 		console.log(wide)
 	}
 }

@@ -2,5 +2,5 @@
 function read = (): Int8 => 1
 
 let a: Int8 = read() + 100
-let b: Integer<min = -50> = a -- error: E-NUM-14
+let b: Integer where self >= -50 = a -- error: E-NUM-14
 console.log(b)

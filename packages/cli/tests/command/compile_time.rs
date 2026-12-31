@@ -38,7 +38,7 @@ const WORKSPACE: [(&str, &str); 6] = [
 use { about } = deps.tools
 
 static label = package.name + "!"
-type Size = { count: Integer<max = std.develop.port> }
+type Size = { count: Integer where self <= std.develop.port }
 
 @if build.target is "native" {
 	function place = () => "native"

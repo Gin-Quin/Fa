@@ -14,10 +14,18 @@ use crate::entry::Role;
 use crate::generics::{MemberInput, Usage};
 use crate::intervals::Interval;
 use crate::list_items::ListItems;
-use crate::scopes::{Body, OffsetRule, ReturnRule};
+use crate::scopes::{Body, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, View};
-use crate::values::{Effects, Value, Wants, known};
+use crate::values::{Effects, Value, Wants};
+
+/// The name of a type inside another one, where a condition goes in parentheses.
+fn grouped(name: String) -> String {
+	match name.split_once(" where ") {
+		Some((base, _)) if base.chars().all(char::is_alphanumeric) => format!("({name})"),
+		_ => name,
+	}
+}
 
 impl<'tree> Checker<'tree> {
 	/// `an Integer`, `a UInt8`, `a Boolean`, …
@@ -38,6 +46,11 @@ impl<'tree> Checker<'tree> {
 			"a"
 		};
 		format!("{article} `{name}`")
+	}
+
+	/// The name of a type inside another one.
+	fn inner_name(&self, value_type: Type) -> String {
+		grouped(self.type_name(value_type))
 	}
 
 	pub fn type_name(&self, value_type: Type) -> String {
@@ -73,15 +86,26 @@ impl<'tree> Checker<'tree> {
 					format!("{name}?")
 				}
 				items if let Some(name) = self.types.union_name(items) => name.to_owned(),
-				[Type::None, inner] => format!("{}?", self.type_name(*inner)),
 				alternatives => {
-					let mut names = alternatives.to_vec();
-					names.sort_by_key(|item| *item == Type::None);
-					names
+					let integers = self.types.integers_name(value_type, self.target);
+					let mut names: Vec<_> = alternatives
 						.iter()
-						.map(|&item| self.type_name(item))
-						.collect::<Vec<_>>()
-						.join(" | ")
+						.filter(|item| **item != Type::None)
+						.map(|&item| match (item, &integers) {
+							(Type::Integer(_), Some(name)) => name.clone(),
+							_ => self.type_name(item),
+						})
+						.collect();
+					names.dedup();
+					match (names.as_slice(), value_type.may_be_none()) {
+						([only], true) => format!("{}?", grouped(only.clone())),
+						([only], false) => only.clone(),
+						(_, may_be_none) => {
+							names.extend(may_be_none.then(|| "None".to_owned()));
+							let names: Vec<_> = names.into_iter().map(grouped).collect();
+							names.join(" | ")
+						}
+					}
 				}
 			},
 			Type::Object(_) if self.is_range(value_type) => "Range".to_string(),
@@ -94,14 +118,14 @@ impl<'tree> Checker<'tree> {
 				match self.types.map_pair(id) {
 					Some((key, value)) => format!(
 						"{name:?}<{}, {}>",
-						self.type_name(key),
-						self.type_name(value)
+						self.inner_name(key),
+						self.inner_name(value)
 					),
-					None => format!("{name:?}<{}>", self.type_name(self.types.table_item(id))),
+					None => format!("{name:?}<{}>", self.inner_name(self.types.table_item(id))),
 				}
 			}
 			Type::Array(id) => {
-				let item = self.type_name(self.types.item_type(id));
+				let item = self.inner_name(self.types.item_type(id));
 				match id.storage {
 					ArrayStorage::Inline(limit) => format!("InlineArray<{item}, {limit}>"),
 					ArrayStorage::Bytes => "Bytes".to_string(),
@@ -122,34 +146,34 @@ impl<'tree> Checker<'tree> {
 							&& i + 1 == signature.parameters.len()
 							&& let Some(item) = self.types.array_item(ty)
 						{
-							format!("...{name}{}", self.type_name(item))
+							format!("...{name}{}", self.inner_name(item))
 						} else {
-							name + &self.type_name(ty)
+							name + &self.inner_name(ty)
 						}
 					})
 					.collect::<Vec<_>>()
 					.join(", ");
 				let errors = match signature.errors {
 					Type::Never => String::new(),
-					errors => format!(" throws {}", self.type_name(errors)),
+					errors => format!(" throws {}", self.inner_name(errors)),
 				};
 				let mode = if signature.is_async { "async " } else { "" };
 				format!(
 					"{mode}({parameters}) => {}{errors}",
-					self.type_name(signature.result)
+					self.inner_name(signature.result)
 				)
 			}
 			Type::Task(id) => {
 				let task = self.types.task(id);
-				let result = self.type_name(task.result);
+				let result = self.inner_name(task.result);
 				match task.errors {
 					Type::Never => format!("Task<{result}>"),
-					errors => format!("Task<{result}> throws {}", self.type_name(errors)),
+					errors => format!("Task<{result}> throws {}", self.inner_name(errors)),
 				}
 			}
 			Type::Pointer(id) => match self.types.pointer_target(id) {
 				Type::String => "CString".to_string(),
-				target => format!("Pointer<{}>", self.type_name(target)),
+				target => format!("Pointer<{}>", self.inner_name(target)),
 			},
 			Type::Subscription => "Subscription".to_string(),
 			Type::Void => "Void".to_string(),
@@ -157,14 +181,17 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// A literal or operation takes its expected type from its own kind.
+	/// A literal or operation takes its expected type from its own kind. Several ranges give the
+	/// one that holds them all: the result is then compared with each.
 	pub fn wanted(&self, wants: Wants, kind: Kind) -> Wants {
-		match wants.value() {
-			Wants::Type(expected) => {
-				Wants::Type(self.types.alternative(expected, kind).unwrap_or(expected))
-			}
-			wants => wants,
-		}
+		let Wants::Type(expected) = wants.value() else {
+			return wants.value();
+		};
+		let hull = (kind == Kind::Number && self.types.multiple_integers(expected))
+			.then(|| self.types.integer_hull(expected).map(Type::Integer))
+			.flatten();
+		let alternative = hull.or_else(|| self.types.alternative(expected, kind));
+		Wants::Type(alternative.unwrap_or(expected))
 	}
 
 	/// The value as an operation reads it: one alternative, which is not `none`. A string literal type,
@@ -359,6 +386,14 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		if let Wants::Type(expected) = wants.value()
+			&& matches!(value.value_type(), Type::Union(_))
+			&& self.types.only_integers(value.value_type())
+			&& !self.types.accepts(expected, value.value_type())
+		{
+			// A test proved each value: the ranges of the two types can still differ.
+			value = value.into_integer_value(&self.types);
+		}
+		if let Wants::Type(expected) = wants.value()
 			&& self.types.both_numeric_kinds(expected)
 		{
 			value = value.into_integer_alternative(&self.types, expected)?;
@@ -424,9 +459,17 @@ impl<'tree> Checker<'tree> {
 		if !self.check_object_choice(expected, actual, value.span()) {
 			return false;
 		}
-		if matches!(actual, Type::Integer(_)) && self.types.multiple_integers(expected) {
-			let literal = matches!(value.expression.kind, ExpressionKind::Integer(_));
-			return self.fits_union(value.span(), literal, value.side().interval, expected);
+		if self.types.only_integers(actual)
+			&& self.types.integer_hull(expected).is_some()
+			&& (matches!(actual, Type::Integer(_)) || !self.types.accepts(expected, actual))
+		{
+			let fits = self.is_in_ranges(&body.facts, value, expected);
+			if !fits {
+				let is_literal = matches!(value.expression.kind, ExpressionKind::Integer(_));
+				let interval = value.numeric_side(&self.types).interval;
+				self.misfit(value.span(), is_literal, interval, expected, body.offsets);
+			}
+			return fits;
 		}
 		let target = self
 			.types
@@ -452,11 +495,6 @@ impl<'tree> Checker<'tree> {
 				// alone at the join could include an excluded member.
 				value.expression.value_type = Type::Enumeration(target);
 				return true;
-			}
-			(Type::Integer(target), Type::Integer(_)) => {
-				let is_literal = matches!(value.expression.kind, ExpressionKind::Integer(_));
-				let interval = known(value.interval, actual);
-				return self.fits(value.span(), is_literal, interval, target, body.offsets);
 			}
 			(Type::Object(wanted), Type::Object(given))
 				if matches!(value.expression.kind, ExpressionKind::Object(_))
@@ -548,54 +586,6 @@ impl<'tree> Checker<'tree> {
 		false
 	}
 
-	/// Whether an integer value goes where `expected` is: its interval must be inside the range.
-	/// A literal of one value is named by that value. `rule` chooses the advice: a clause holds
-	/// no test.
-	pub fn fits(
-		&mut self,
-		span: SourceSpan,
-		is_literal: bool,
-		interval: Interval,
-		expected: IntegerType,
-		rule: OffsetRule,
-	) -> bool {
-		let range = Interval::of(expected);
-		if range.contains(interval) {
-			return true;
-		}
-		let (code, subject, [be, fit, exceed]) = match interval.minimum {
-			value if is_literal && value == interval.maximum => (
-				codes::LITERAL_DOES_NOT_FIT,
-				value.to_string(),
-				["is", "doesn't fit", "exceeds"],
-			),
-			_ => (
-				codes::MAY_NOT_FIT,
-				self.subject(span),
-				["may be", "may not fit", "may exceed"],
-			),
-		};
-		let is_below = interval.minimum < range.minimum;
-		// a value that may be negative says so; a whole type is named; a ranged one gives the
-		// bound it breaks
-		let is_ranged = expected != expected.base.whole(self.target);
-		let problem = match (is_below, is_ranged) {
-			(true, _) if expected.minimum == 0 && code == codes::MAY_NOT_FIT => {
-				format!("{be} negative")
-			}
-			(_, false) => format!("{fit} in {}", self.describe(Type::Integer(expected))),
-			(true, true) => format!("{be} less than the minimum value of {}", expected.minimum),
-			(false, true) => format!("{exceed} the maximum value of {}", expected.maximum),
-		};
-		let advice = match rule {
-			_ if code != codes::MAY_NOT_FIT => "",
-			OffsetRule::Exact => ": state its range in an earlier `where`",
-			_ => ": narrow it with a test first",
-		};
-		self.error(code, format!("{subject} {problem}{advice}"), span);
-		false
-	}
-
 	/// A constant expression: the checker computes some of them itself.
 	fn closed_expression(
 		&mut self,
@@ -664,6 +654,10 @@ impl<'tree> Checker<'tree> {
 				checker.applied_function(template, explicit, span, usage)
 			})?;
 			return self.function_value(id, span);
+		}
+		if syntax::refinement(self.tree, index).is_some() {
+			self.type_as_value(span);
+			return None;
 		}
 		if let Some((target, _)) = syntax::application(self.tree, index) {
 			if syntax::identifier(self.tree, target)

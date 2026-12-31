@@ -3,7 +3,7 @@ state numbers = [10, 20, 30]
 state index = 1
 watch { console.log("first {numbers[0] catch _ => -1}") }
 watch { console.log("chosen {numbers[index] catch _ => -1}") }
-function set = (position: Integer<min = 0>, value: Integer) mutates numbers => {
+function set = (position: Integer where self >= 0, value: Integer) mutates numbers => {
 	if position < numbers.length { numbers[position] = value }
 }
 

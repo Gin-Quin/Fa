@@ -38,9 +38,9 @@ function known = (role: "admin" | "moderator" | "guest") => {
 }
 console.log(1 is in ["a", "b"]) -- error: E-CMP-1
 console.log("a" is in [1]) -- error: E-CMP-1
-function mixed = (number: Integer<min = 0, max = 1>) => {
+function mixed = (number: Integer where self is in 0..=1) => {
 	if number is not in [true, 0] {
-		let zero: Integer<min = 0, max = 0> = number -- error: E-NUM-14
+		let zero: Integer where self == 0 = number -- error: E-NUM-14
 		console.log(zero)
 	}
 }

@@ -1,6 +1,6 @@
 function digit = (value: Integer) => {
 	if 0 <= value <= 9 {
-		let single: Integer<min = 0, max = 9> = value
+		let single: Integer where self is in 0..=9 = value
 		console.log(single)
 	}
 }
@@ -14,7 +14,7 @@ function between = (low: Int8, value: Integer, high: Int8) => {
 
 function equal = (value: Integer) => {
 	if value == 3 {
-		let three: Integer<min = 3, max = 3> = value
+		let three: Integer where self == 3 = value
 		console.log(three)
 	}
 }

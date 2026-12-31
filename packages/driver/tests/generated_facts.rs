@@ -118,7 +118,7 @@ impl Random {
 				("Int8", -128, 127),
 				("UInt8", 0, 255),
 				("Int16", -32768, 32767),
-				("Integer<min = -3, max = 10>", -3, 10),
+				("(Integer where self is in -3..=10)", -3, 10),
 			]);
 			let repetition = self.repetition(false);
 			let exit = self.pick(&[

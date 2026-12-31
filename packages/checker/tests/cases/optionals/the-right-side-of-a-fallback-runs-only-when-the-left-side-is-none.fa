@@ -9,7 +9,7 @@ function right = (key: Integer) => {
 		written = 5
 		1
 	}
-	let zero: Integer<min = 0, max = 0> = written -- error: E-NUM-14
+	let zero: Integer where self == 0 = written -- error: E-NUM-14
 	console.log(value, other, zero)
 }
 function leaves = (key: Integer): Integer => find(key) ?? return 0

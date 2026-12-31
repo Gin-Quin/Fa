@@ -4,7 +4,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{Block, ExpressionKind, Kind, Statement, Type, UnionSource};
+use crate::checked::{Block, ExpressionKind, Statement, Type, UnionSource};
 use crate::codes;
 use crate::facts::Facts;
 use crate::intervals::Interval;
@@ -304,18 +304,13 @@ impl<'tree> Checker<'tree> {
 		for (way, other) in [(first, second), (second, first)] {
 			if way.is_literal
 				&& matches!(way.value_type(), Type::Integer(_))
-				&& let Some(Type::Integer(integer)) =
-					self.types.alternative(other.value_type(), Kind::Number)
+				&& self.types.integer_hull(other.value_type()).is_some()
 			{
 				let interval = known(way.interval, way.value_type());
-				if self.types.multiple_integers(other.value_type()) {
-					return self
-						.fits_union(way.span, true, interval, other.value_type())
-						.then_some(other.value_type());
-				}
+				let expected = other.value_type();
 				return self
-					.fits(way.span, true, interval, integer, OffsetRule::Checked)
-					.then_some(other.value_type());
+					.fits(way.span, true, interval, expected, OffsetRule::Checked)
+					.then_some(expected);
 			}
 		}
 		self.union(

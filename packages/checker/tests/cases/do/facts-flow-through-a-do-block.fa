@@ -14,7 +14,7 @@ function count = (start: Int8): Int8 => {
 	do {
 		value = 5
 	}
-	let five: Integer<min = 5, max = 5> = value
+	let five: Integer where self == 5 = value
 	return five
 }
 store(3)

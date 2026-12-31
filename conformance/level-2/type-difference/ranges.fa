@@ -1,6 +1,6 @@
-type Digit = Integer<min = 0, max = 9>
+type Digit = Integer where self is in 0..=9
 type Nonzero = Digit - 0
-type Cut = Integer<min = 3, max = 6>
+type Cut = Integer where self is in 3..=6
 type Ends = Nonzero - Cut - 9
 type Wide = UInt128 - 340282366920938463463374607431768211455
 type Remaining<T, U> = T - U
@@ -19,7 +19,7 @@ console.log(identity(largest))
 
 type Kinds = Integer | Int64
 type Narrow = Kinds - Int64
-type Segments = (Digit - 5) - Integer<min = 2, max = 8>
+type Segments = (Digit - 5) - (Integer where self is in 2..=8)
 function first = (n: Narrow): Integer => n
 function edges = (n: Segments): Boolean => when n is {
 	0 | 1 => true

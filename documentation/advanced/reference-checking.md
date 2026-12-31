@@ -126,7 +126,7 @@ Other identity facts don't cross a user function: a reference returned by `pick(
 
 ```fa
 type Person = { name: String }
-function example = (index: Integer<min = 0, max = 2>) => {
+function example = (index: Integer where self is in 0..=2) => {
 	mutable people: Array<Person> = [
 		{ name = "Ana" }, { name = "Bao" },
 		{ name = "Cleo" }, { name = "Dan" }
@@ -456,8 +456,8 @@ for index in 0..10 {
 ```fa
 type Person = { name: String }
 function example = (
-	i: Integer<min = 1, max = 2>,
-	j: Integer<min = 0, max = 3>
+	i: Integer where self is in 1..=2,
+	j: Integer where self is in 0..=3
 ) => {
 	mutable people: Array<Person> = [
 		{ name = "Ana" }, { name = "Bao" },

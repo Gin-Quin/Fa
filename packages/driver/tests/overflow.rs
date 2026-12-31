@@ -60,7 +60,7 @@ fn the_checker_rejects_certain_overflow_in_both_modes() {
 #[test]
 fn release_wraps_full_widths_and_preserves_bounds_used_by_an_index_and_a_division() {
 	let source = r#"function next = (n: Integer): Integer => n + 1
-function step = (x: Integer): Integer<min = 1, max = 3> => x + 1
+function step = (x: Integer): (Integer where self is in 1..=3) => x + 1
 function square = (x: UInt128): UInt128 => x * x
 let items = [1, 2, 3]
 let p = step(3)
@@ -133,7 +133,7 @@ fn a_rounded_operand_cannot_enter_a_proven_singleton() {
 	let source = r#"function next = (n: Integer): Integer => n + 1
 let y = next(9007199254740991)
 if y >= 9007199254740991 {
-	let i: Integer<min = 9007199254740991> = y
+	let i: Integer where self >= 9007199254740991 = y
 	console.log(i)
 }
 "#;

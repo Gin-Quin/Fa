@@ -6,8 +6,8 @@ function show = (start: Integer, ready: Boolean) => {
 		i = 5
 		2
 	} else { 3 }) {
-		let earlier: Integer<max = 2> = start
-		let current: Integer<max = 2> = i -- error: E-NUM-14
+		let earlier: Integer where self <= 2 = start
+		let current: Integer where self <= 2 = i -- error: E-NUM-14
 		console.log(earlier, current)
 	}
 }

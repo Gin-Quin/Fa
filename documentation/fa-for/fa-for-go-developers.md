@@ -99,7 +99,7 @@ A value is always initialised. A field with a default declares it, and a field t
 ```fa
 type Config = {
 	host: String
-	port: Integer<min = 1, max = 65535> = 8080
+	port: Integer where self is in 1..=65535 = 8080
 	proxy: String?
 }
 ```

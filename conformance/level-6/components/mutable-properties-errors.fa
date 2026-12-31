@@ -56,7 +56,7 @@ component Items = {
 }
 
 component Ranged = {
-	state total: Integer<min = 0, max = 9> = 3
+	state total: Integer where self is in 0..=9 = 3
 
 	render { Total { total } } -- error: E-NUM-14
 }

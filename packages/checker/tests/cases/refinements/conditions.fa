@@ -1,0 +1,37 @@
+type Month = Integer where self is in 1..=12
+type Hour = Integer where self is in 0..24
+type NonZero = Integer where self != 0
+type Chain = Integer where 0 <= self < 10
+type Outside = Integer where not (0 <= self <= 9)
+type Spare = Integer where self is not in 3..=5 | 8
+type Choice = Integer where self is 1 | 4
+type Joined = UInt8 where self >= 10 and (self < 20 or self == 200)
+type Small = NonZero where self is in -2..=2
+static limit = 4
+type Named = Integer where self <= limit
+type Computed = Integer where self <= Int8.maxValue + limit * 2
+let months: Array<Month> = [1, 12]
+let badMonth: Month = 0 -- error: E-NUM-6
+let highMonth: Month = 13 -- error: E-NUM-6
+let hours: Array<Hour> = [0, 23]
+let badHour: Hour = 24 -- error: E-NUM-6
+let divisors: Array<NonZero> = [-1, 1]
+let zero: NonZero = 0 -- error: E-NUM-6
+let digits: Array<Chain> = [0, 9]
+let ten: Chain = 10 -- error: E-NUM-6
+let far: Array<Outside> = [-1, 10]
+let near: Outside = 9 -- error: E-NUM-6
+let spares: Array<Spare> = [2, 6, 7, 9]
+let eight: Spare = 8 -- error: E-NUM-6
+let picks: Array<Choice> = [1, 4]
+let two: Choice = 2 -- error: E-NUM-6
+let joined: Array<Joined> = [10, 19, 200]
+let twenty: Joined = 20 -- error: E-NUM-6
+let small: Array<Small> = [-2, -1, 1, 2]
+let smallZero: Small = 0 -- error: E-NUM-6
+let named: Named = 4
+let above: Named = 5 -- error: E-NUM-6
+let computed: Computed = 135
+let past: Computed = 136 -- error: E-NUM-6
+console.log(months, badMonth, highMonth, hours, badHour, divisors, zero, digits, ten, far, near)
+console.log(spares, eight, picks, two, joined, twenty, small, smallZero, named, above, computed, past)

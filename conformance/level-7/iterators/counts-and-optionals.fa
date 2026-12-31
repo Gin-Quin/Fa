@@ -4,7 +4,7 @@ function run = (k: 1 | 2) => {
 	for item in [4, 5, 6].values().firstValues(k) { console.log(item) }
 }
 run(2)
-function five = (k: Integer<min = 5>) => console.log([1, 2, 3].values().firstValues(k).toArray())
+function five = (k: Integer where self >= 5) => console.log([1, 2, 3].values().firstValues(k).toArray())
 five(7)
 type Box = { items: Array<Integer>? }
 function safe = (xs: Array<Integer>?, box: Box?, m: Map<String, Integer>?) => {

@@ -6,7 +6,7 @@ console.log("a" is in "abc") -- error: E-CMP-6
 
 function choose = (number: Integer) => {
 	if number is in 0..10 {
-		let digit: Integer<min = 0, max = 9> = number
+		let digit: Integer where self is in 0..=9 = number
 		console.log(digit)
 	}
 }

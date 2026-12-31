@@ -4,10 +4,10 @@ function maximum = (a: Integer, b: Integer): Integer
 	ensures result == a or result == b
 => if a < b { b } else { a }
 
-function count = (input: Integer): Integer<min = 0> => maximum(0, input)
+function count = (input: Integer): (Integer where self >= 0) => maximum(0, input)
 
 function declared = (input: Integer) => {
-	let count: Integer<min = 0> = maximum(0, input)
+	let count: Integer where self >= 0 = maximum(0, input)
 	console.log(count)
 }
 
@@ -19,7 +19,7 @@ function related = (input: Integer, other: Integer) => {
 }
 
 function unknown = (input: Integer) => {
-	let count: Integer<min = 0> = input -- error: E-NUM-14
+	let count: Integer where self >= 0 = input -- error: E-NUM-14
 	console.log(count)
 }
 

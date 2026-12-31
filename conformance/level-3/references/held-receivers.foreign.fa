@@ -2,7 +2,7 @@ type Handle = {
 	id: Integer
 	function destroy = (self) => console.log("close", self.id)
 }
-type Zero = Integer<min = 0, max = 0>
+type Zero = Integer where self == 0
 function grow = (items: Array<Integer>): Integer mutates items => {
 	items.push(9)
 	items.length

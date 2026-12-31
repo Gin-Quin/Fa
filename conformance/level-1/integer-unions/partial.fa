@@ -6,7 +6,7 @@ console.log(describe(127), describe(-128), describe(128), describe("x"))
 -- prints: byte 127 byte -128 other 128 other x
 console.log(optional(none), optional(-8), optional(8), optional(10), equal(42))
 -- prints: 0 -8 8 0 42
-type Part = Integer<min = 10, max = 20>
+type Part = Integer where self is in 10..=20
 function classify = (value: Integer | String): String => when value is {
 	Part => "middle"
 	Integer => "integer"

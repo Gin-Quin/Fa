@@ -349,7 +349,7 @@ function _run = () => {
 
 #[test]
 fn an_integer_type_is_named_as_the_documentation_writes_it() {
-	let source = "let a: Int8 = 1\nlet b: Integer<min = 0> = 1\nlet c: UInt8<max = 100> = 1\nlet d: Int16<min = -32768> = 1\nconsole.log(a, b, c, d)\n";
+	let source = "let a: Int8 = 1\nlet b: Integer where self >= 0 = 1\nlet c: UInt8 where self <= 100 = 1\nlet d: Int16 where self >= -32768 = 1\nconsole.log(a, b, c, d)\n";
 	for target in [Target::Bun, Target::Native] {
 		let program = program_for(source, target);
 		let names: Vec<String> = program
@@ -363,7 +363,12 @@ fn an_integer_type_is_named_as_the_documentation_writes_it() {
 			.collect();
 		assert_eq!(
 			names,
-			["Int8", "Integer<min = 0>", "UInt8<max = 100>", "Int16"]
+			[
+				"Int8",
+				"Integer where self >= 0",
+				"UInt8 where self <= 100",
+				"Int16"
+			]
 		);
 	}
 }
@@ -429,9 +434,9 @@ fn mixed_integer_types_ask_for_a_type_without_naming_one() {
 
 #[test]
 fn a_bound_beyond_the_javascript_integers_is_refused_only_on_javascript() {
-	let source = "let big: Integer<max = 9007199254740992> = 1\nconsole.log(big)\n";
+	let source = "let big: Integer where self <= 9007199254740992 = 1\nconsole.log(big)\n";
 	let (text, message) = pointed_text(source);
-	assert_eq!(text, "max = 9007199254740992");
+	assert_eq!(text, "9007199254740992");
 	assert!(
 		message.contains("outside the range of `Integer`"),
 		"{message}"
@@ -440,7 +445,10 @@ fn a_bound_beyond_the_javascript_integers_is_refused_only_on_javascript() {
 	let Type::Integer(big) = native.entry.locals[0].value_type else {
 		panic!("not an integer");
 	};
-	assert_eq!(big.name(Target::Native), "Integer<max = 9007199254740992>");
+	assert_eq!(
+		big.name(Target::Native),
+		"Integer where self <= 9007199254740992"
+	);
 }
 
 #[test]
@@ -953,7 +961,7 @@ let checked: Int16 = try x.checkedSub(255)",
 
 #[test]
 fn constant_integer_bounds_follow_the_target() {
-	let source = "let x: Integer<min = Integer.minValue + 1, max = Integer.maxValue - 1> = 0";
+	let source = "let x: Integer where Integer.minValue < self < Integer.maxValue = 0";
 	for target in [Target::Bun, Target::Native] {
 		let checked = program_for(source, target);
 		let Type::Integer(actual) = checked.entry.locals[0].value_type else {
@@ -962,7 +970,7 @@ fn constant_integer_bounds_follow_the_target() {
 		let (minimum, maximum) = target.integer_bounds();
 		assert_eq!(actual.range(), ((minimum + 1).into(), (maximum - 1).into()));
 	}
-	let narrow = "let x: Integer<max = Integer.jsMaxSafeInteger + 1> = 0";
+	let narrow = "let x: Integer where self <= Integer.jsMaxSafeInteger + 1 = 0";
 	program_for(narrow, Target::Native);
 	assert_eq!(
 		check(&fa_parser::parse(narrow), Target::Bun).diagnostics[0].code,

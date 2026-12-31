@@ -120,7 +120,7 @@ Ranged integers let the compiler prove an index is valid or a divisor is non-zer
 ```fa
 function averageOf = (
 	values: Array<Integer>
-	count: Integer<min = 1>
+	count: Integer where self >= 1
 ): Integer => {
 	values.sum() // count -- can't throw `DivisionByZero`: `count` is at least 1
 }

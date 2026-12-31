@@ -1,0 +1,33 @@
+type Matrix<rows: (Integer where self >= 0), columns: (Integer where self >= 0)> = {
+	cells: Array<Integer>
+	function at = (
+		self
+		row: Integer where self is in 0..rows
+		column: Integer where self is in 0..columns
+	): Integer? => self.cells.get(row * columns + column)
+}
+type Index<size: Integer> = Integer where self is in 0..size
+type Between<min: Integer, max: Integer> = Integer where self is in min..=max
+
+let matrix = Matrix<2, 3> { cells = [1, 2, 3, 4, 5, 6] }
+console.log(matrix.at(0, 0) ?? 0, matrix.at(1, 2) ?? 0)
+-- prints: 1 6
+function read = (row: Integer, column: Integer): Integer => {
+	if row is in 0..2 and column is Index<3> { matrix.at(row, column) ?? 0 } else { -1 }
+}
+console.log(read(1, 0), read(2, 0), read(0, 3), read(0, 2))
+-- prints: 4 -1 -1 3
+
+let digits: Array<Between<0, 9>> = [0, 9]
+let named: Between<min = -1, max = 1> = -1
+console.log(digits, named)
+-- prints: [0, 9] -1
+
+-- A size of zero leaves no index.
+function count = <size: (Integer where self >= 0)>(indexes: Array<Index<size>>): Integer => indexes.length
+console.log(count<0>([]), count<2>([0, 1, 1]))
+-- prints: 0 3
+
+function clamp = <limit: (Integer where self > 0)>(n: Integer): Index<limit> => if n is Index<limit> { n } else { 0 }
+console.log(clamp<5>(4), clamp<5>(5), clamp<5>(-1))
+-- prints: 4 0 0

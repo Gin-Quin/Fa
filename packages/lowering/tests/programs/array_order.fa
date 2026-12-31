@@ -4,7 +4,7 @@ let pair = [numbers[index], do {
 	index = 1
 	numbers[index]
 }]
-let position = { value: Integer<min = 0, max = 1> = 0 }
+let position = { value: Integer where self is in 0..=1 = 0 }
 console.log(numbers[position.value], numbers[do {
 	index = 0
 	0

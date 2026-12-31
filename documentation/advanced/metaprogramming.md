@@ -106,7 +106,7 @@ Compile-time evaluation is bounded, so that an endless computation is reported i
 A function or a type can take compile-time values as [generic parameters](/types/generics#type-parameters-and-compile-time-value-parameters). A lowercase generic parameter receives a value known at compile time, and is used like any other value:
 
 ```fa
-function repeatText = <count: Integer<min = 0>>(value: String): String => {
+function repeatText = <count: (Integer where self >= 0)>(value: String): String => {
 	mutable result = ""
 	@for 0..count {
 		result += value

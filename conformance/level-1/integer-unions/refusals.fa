@@ -1,7 +1,7 @@
 type One = 1
 type Odd = 1 | 3 | 5
-type Overlap = Int8<max = 3> | Int8<min = 3> -- error: TY040
-type MoreOverlap = 12 | Int8<max = 0> | Int8<min = -1, max = 6> -- error: TY040
+type Overlap = (Int8 where self <= 3) | (Int8 where self >= 3) -- error: TY040
+type MoreOverlap = 12 | (Int8 where self <= 0) | (Int8 where self is in -1..=6) -- error: TY040
 let one: One = 2 -- error: E-NUM-6
 let gap: Odd = 2 -- error: E-NUM-6
 function supply = (n: Integer): Odd => n -- error: E-NUM-14

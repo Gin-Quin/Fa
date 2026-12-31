@@ -15,6 +15,6 @@ function valid = (n: Integer): Integer
 	where n >= 0
 	ensures result >= n
 => n
-let natural: (Integer<min = 0>) => Integer = valid
+let natural: (Integer where self >= 0) => Integer = valid
 console.log(natural(8))
 -- prints: 8

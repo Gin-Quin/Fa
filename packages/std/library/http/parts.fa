@@ -4,7 +4,7 @@ The parts of an address, shared by the server and the client.
 
 export namespace = {
 	-- The value of a digit, in base 16.
-	function digit = (byte: Byte?): Integer<min = 0, max = 15>? => when byte is {
+	function digit = (byte: Byte?): (Integer where self is in 0..=15)? => when byte is {
 		none => none
 		48..=57 as digit => digit - 48
 		65..=70 as digit => digit - 55
@@ -34,7 +34,7 @@ export namespace = {
 		if not text.includes("%") { return text }
 		let bytes = text.toUtf8()
 		mutable read: Array<Byte> = []
-		mutable position: Integer<min = 0> = 0
+		mutable position: Integer where self >= 0 = 0
 		while position < bytes.length {
 			let byte = bytes.get(position) ?? 0
 			let high = digit(bytes.get(position + 1))
@@ -146,7 +146,7 @@ export namespace = {
 type Address = { isSecure: Boolean, place: String, host: String, port: Integer, target: String }
 
 -- Writes a digit in base 16.
-function digitOf = (value: Integer<min = 0, max = 15>): Byte =>
+function digitOf = (value: Integer where self is in 0..=15): Byte =>
 	if value < 10 { value + 48 } else { value + 55 }
 
 -- A text on one line. The end of a line would begin another header.

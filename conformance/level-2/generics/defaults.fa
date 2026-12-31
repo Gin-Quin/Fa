@@ -16,6 +16,6 @@ let map: Mapper<String> = {}
 console.log(map.apply("value")) -- prints: value
 
 function step = <first: Integer, last: Integer = first + 1>() => last
-type Next<low: Integer, high: Integer<min = low> = low + 1> = { value: Integer = high }
+type Next<low: Integer, high: (Integer where self >= low) = low + 1> = { value: Integer = high }
 let point: Next<8> = {}
 console.log(step<2>(), point.value) -- prints: 3 9

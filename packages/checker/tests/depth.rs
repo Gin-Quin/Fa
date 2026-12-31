@@ -470,7 +470,7 @@ fn nested_handlers_fit_the_test_thread() {
 #[test]
 fn constant_expressions_share_the_depth_limit() {
 	for (head, tail) in [
-		("let x: Integer<max = ", "1> = 0"),
+		("let x: Integer where self <= ", "1 = 0"),
 		("let y: InlineArray<Integer, ", "1> = []"),
 		("let pair = (1, 2)\nlet z = pair[", "1]"),
 	] {

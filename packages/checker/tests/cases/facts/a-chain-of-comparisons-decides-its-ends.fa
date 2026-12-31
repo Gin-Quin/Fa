@@ -18,7 +18,7 @@ function order = (a: Integer, b: Integer, c: Integer) => {
 function small = (i: Integer, n: Integer) => {
 	if i < n {
 		if n <= 10 {
-			let below: Integer<max = 9> = i
+			let below: Integer where self <= 9 = i
 			console.log(below)
 		}
 	}

@@ -95,12 +95,21 @@ fn parse_expression_inner<'source>(
 	// one level deeper
 	let mut links = 0;
 	while !context.done() {
-		// Only a parameter list can take clauses before the arrow. Leave a
-		// clause after a body for the enclosing function to diagnose.
+		// Only a parameter list can take clauses before the arrow. After a type, `where` limits
+		// its values, unless the clauses of a function end the type. Leave a clause after a
+		// body for the enclosing function to diagnose.
 		if matches!(context.kind(), TokenKind::Where | TokenKind::Ensures)
 			&& !starts_with_parameters
 		{
-			break;
+			if !expression_context.is_type
+				|| context.kind() != TokenKind::Where
+				|| is_stop_token(stop_at, TokenKind::Where)
+				|| matches!(context.at(left), Node::Refinement { .. })
+			{
+				break;
+			}
+			left = parse_refinement(context, left, stop_at);
+			continue;
 		}
 		match parse_expression_right(context, priority, stop_at, left, expression_context.is_type) {
 			Stop => break,
@@ -363,9 +372,12 @@ fn parse_left_expression<'source>(
 		TokenKind::Watch => parse_keyword_block(context, "watch", |body| Node::Watch { body }),
 		TokenKind::BracesOpen => parse_members(context),
 		TokenKind::BracketsOpen => parse_list(context),
-		// In a clause or result type, the following `where`, `ensures` or `=>`
-		// belongs to the enclosing function. These parentheses group an expression.
-		TokenKind::ParenthesisOpenFunctionDeclaration if !stop_at.contains(&TokenKind::Where) => {
+		// In a clause or result type, the following `where`, `ensures` or `=>` belongs to the
+		// enclosing function, and in a pattern the `=>` belongs to the branch. These
+		// parentheses group an expression.
+		TokenKind::ParenthesisOpenFunctionDeclaration
+			if !stop_at.contains(&TokenKind::Where) && !stop_at.contains(&TokenKind::FatArrow) =>
+		{
 			parse_parameters(context)
 		}
 		// a group or a tuple (function calls are parsed in `parse_expression_right`)
@@ -418,7 +430,28 @@ pub(crate) fn parse_range_end(
 	}
 }
 
-/// `( expression )`, `(a, b)` or `()`
+/// `type where condition`, from the `where`. The condition reads the value as `self`, and extends
+/// up to the end of the type: a limited type inside another one goes in parentheses, like
+/// `(Integer where self >= 0)?`.
+pub(crate) fn parse_refinement(
+	context: &mut Context<'_>,
+	base: usize,
+	stop_at: &[TokenKind],
+) -> usize {
+	let start = context.span(base).start;
+	context.go_to_next_token();
+	let condition = parse_expression(
+		context,
+		Priority::TypeAssignment,
+		ExpressionContext::expression(),
+		stop_at,
+	);
+	let end = context.span(condition).end;
+	context.insert(Node::Refinement { base, condition }, start, end)
+}
+
+/// `( expression )`, `(a, b)` or `()`. In parentheses, `where` always limits a type: a function
+/// takes its clauses before its `=>`.
 fn parse_group(context: &mut Context<'_>, is_type: bool) -> usize {
 	let open = context.token();
 	context.go_to_next_token();
@@ -430,15 +463,20 @@ fn parse_group(context: &mut Context<'_>, is_type: bool) -> usize {
 		return context.insert(Node::EmptyGroup, open.start, end);
 	}
 
-	let expression = parse_expression(
+	let stop_at = [TokenKind::ParenthesisClose];
+	let mut expression = parse_expression(
 		context,
 		Priority::None,
 		ExpressionContext {
 			is_type,
 			..ExpressionContext::expression()
 		},
-		&[TokenKind::ParenthesisClose],
+		&stop_at,
 	);
+	// a type outside an annotation, like the pattern of `value is (Integer where self >= 0)`
+	if !is_type && context.kind() == TokenKind::Where {
+		expression = parse_refinement(context, expression, &stop_at);
+	}
 
 	if context.kind() != TokenKind::ParenthesisClose {
 		let found = context.describe_token();

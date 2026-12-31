@@ -1,7 +1,7 @@
 -- Numeric keys are told apart like array indices: by their ranges, or by
 -- different offsets of one value.
 type Groups = Map<Integer, Array<Integer>>
-function around = (key: Integer<min = 0, max = 5>, far: Integer<min = 10, max = 20>) => {
+function around = (key: Integer where self is in 0..=5, far: Integer where self is in 10..=20) => {
 	mutable groups: Groups = [(key, [1]), (key + 1, [2]), (far, [3])]
 	use group = groups.get(key)
 	groups.delete(far)
@@ -15,7 +15,7 @@ around(1, 12) -- prints: [1, 5] [(1, [1, 5])]
 function append = (from: Array<Integer>, to: Array<Integer>) mutates to => { to.push(from.length) }
 function move = (
 	groups: Groups
-	key: Integer<min = 0, max = 5>
+	key: Integer where self is in 0..=5
 ) mutates groups[key] invalidates groups[key + 1] => {
 	use from = groups.get(key + 1)
 	use to = groups.get(key)

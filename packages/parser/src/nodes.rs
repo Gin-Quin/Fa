@@ -625,6 +625,12 @@ pub enum Node {
 		kind: ContractKind,
 		condition: usize,
 	},
+	Refinement {
+		// a type limited to the values that meet a condition, where `self` is the value, ex:
+		// `Integer where self is in 1..=12`
+		base: usize,
+		condition: usize,
+	},
 	Parameters {
 		// the parameters of a function, ex: `(a: Integer, self, { x, y }: Point)`
 		items: Vec<usize>,
@@ -706,8 +712,8 @@ pub enum Node {
 	},
 	GenericApplication {
 		// the arguments of a generic type or function, ex: `Map<String, Array<Integer>>`,
-		// `Integer<min = 0, max = 9>`, `first<Integer>` in `first<Integer>(items)`. The
-		// parenthesized spelling of the transition, `Array(Integer)`, is a `FunctionCall`
+		// `Page<size = 10>`, `first<Integer>` in `first<Integer>(items)`. The parenthesized
+		// spelling of the transition, `Array(Integer)`, is a `FunctionCall`
 		target: usize,
 		arguments: Vec<usize>,
 	},
@@ -795,6 +801,10 @@ impl Node {
 			| Node::Readonly { right } => visit(*right),
 			Node::Percentage { value } | Node::Optional { value } => visit(*value),
 			Node::ContractClause { condition, .. } => visit(*condition),
+			Node::Refinement { base, condition } => {
+				visit(*base);
+				visit(*condition);
+			}
 			Node::Group { expression }
 			| Node::Predicate { expression, .. }
 			| Node::ExportNamespace { expression }
@@ -1161,6 +1171,7 @@ impl Node {
 			Node::Function { .. } => "Function",
 			Node::Predicate { .. } => "Predicate",
 			Node::ContractClause { .. } => "ContractClause",
+			Node::Refinement { .. } => "Refinement",
 			Node::Parameters { .. } => "Parameters",
 			Node::DestructuredParameter { .. } => "DestructuredParameter",
 			Node::ArrowFunction { .. } => "ArrowFunction",

@@ -22,7 +22,7 @@ function nonnegative = (n: Integer): Integer
 	where n >= 0
 	ensures result >= 0
 => n
-let naturals: Array<Integer<min = 0>> = [0, 5]
+let naturals: Array<(Integer where self >= 0)> = [0, 5]
 let saved = nonnegative
 console.log(naturals.map(saved))
 -- prints: [0, 5]

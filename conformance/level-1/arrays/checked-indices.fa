@@ -14,7 +14,7 @@ console.log(get(values, -2), get(values, 1), get(values, 2), get([], -1))
 let empty: Array<Integer> = []
 console.log(empty.get(0), empty.get(-1), empty.get(1) ?? 33)
 -- prints: none none 33
-function inside = (index: Integer<min = -2, max = 1>): Integer => [10, 20][index]
+function inside = (index: Integer where self is in -2..=1): Integer => [10, 20][index]
 console.log(inside(-1), inside(0))
 -- prints: 20 10
 let optional: Array<Integer?> = [none, 3]

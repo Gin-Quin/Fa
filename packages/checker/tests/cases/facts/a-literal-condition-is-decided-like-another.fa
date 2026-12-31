@@ -17,5 +17,5 @@ while true { -- warning: W-BOOL-1
 	count = 7
 	break
 }
-let seven: Integer<min = 7, max = 7> = count
+let seven: Integer where self == 7 = count
 console.log(small, same, seven)

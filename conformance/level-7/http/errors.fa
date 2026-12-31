@@ -1,7 +1,7 @@
 -- Why a client or a server fails.
 use { HttpError, Response, Server, ServerError } = std.http
 
-mutable port: Integer<min = 0, max = 65535> = 0
+mutable port: Integer where self is in 0..=65535 = 0
 let serving = start do {
 	mutable server = Server { port = 0, host = "127.0.0.1", maximumBody = 10 }
 	server.get("/slow", (_request) => {

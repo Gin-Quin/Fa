@@ -5,7 +5,7 @@ A queue between tasks: each value goes to one receiver, in the order of the call
 ---
 export type<Item> = @Cell {
 	-- How many values can wait for a receiver. Without it, there is no limit.
-	capacity: Integer<min = 1>? = none
+	capacity: (Integer where self >= 1)? = none
 	-- The values of the queue, then those that wait for a place.
 	#items: Array<Item> = []
 	-- The tickets of the tasks whose value waits for a place.
@@ -114,7 +114,7 @@ export type<Item> = @Cell {
 	}
 
 	-- The values before this position belong to tasks that have not run yet.
-	function #take = (self, position: Integer<min = 0>): Item? => {
+	function #take = (self, position: Integer where self >= 0): Item? => {
 		mutable use state = @contents(self)
 		if position >= state.#items.length { return none }
 		let item = state.#items.take(position)

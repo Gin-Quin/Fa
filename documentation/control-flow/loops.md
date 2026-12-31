@@ -32,7 +32,7 @@ for fruit in fruits {
 }
 ```
 
-The [range](/values/ranges) `0..10` runs ten times with `count` going from 0 to 9. Use `0..=10` for eleven. A range variable is an immutable copy. The compiler knows its bounds, so `count` fits `Integer<min = 0, max = 9>`.
+The [range](/values/ranges) `0..10` runs ten times with `count` going from 0 to 9. Use `0..=10` for eleven. A range variable is an immutable copy. The compiler knows its bounds, so `count` fits `Integer where self is in 0..=9`.
 
 An open-ended range like `0..` runs until an exit such as `break` or `return`. The program [stops](/values/errors#stops) if the counter would exceed the largest `Integer`. An inclusive range ending at the maximum, such as `0..=Int8.maxValue` over `Int8`, ends normally. A range without a start such as `..10` cannot be iterated.
 

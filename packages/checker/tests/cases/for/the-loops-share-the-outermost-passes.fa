@@ -7,4 +7,4 @@ while total < 10 {
 		total += 1
 	}
 }
-let result: Integer<min = 10> = total
+let result: Integer where self >= 10 = total

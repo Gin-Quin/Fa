@@ -24,7 +24,7 @@ function show = (items: Array<Integer>, index: Integer) => {
 	}
 }
 
-function at = (index: Integer<min = 0, max = 2>) => [1, 2, 3][index]
+function at = (index: Integer where self is in 0..=2) => [1, 2, 3][index]
 let size: UInt8 = [1, 2].length
 mutable items = [1, 2]
 let original = items

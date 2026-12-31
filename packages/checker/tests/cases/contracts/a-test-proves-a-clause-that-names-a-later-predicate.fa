@@ -1,4 +1,4 @@
-function at = (length: Integer, i: Integer): Integer<min = 0>
+function at = (length: Integer, i: Integer): (Integer where self >= 0)
 	where isPosition(length, i)
 => i
 

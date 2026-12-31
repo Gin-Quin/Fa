@@ -4,8 +4,8 @@ each relation, and writes the calls. A `Link` of -1 means that there is none. An
 first link reaches a slot, so a pool can grow without its relations.
 ---
 
-type Slot = Integer<min = 0>
-type Link = Integer<min = -1>
+type Slot = Integer where self >= 0
+type Link = Integer where self >= -1
 type Links = GrowingArray<Link>
 -- The list of a slot is one place further: the first one stays empty, for the slots without a list.
 type Lists = GrowingArray<Array<Slot>>

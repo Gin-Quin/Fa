@@ -1,4 +1,4 @@
-function at = (): Integer<min = 0, max = 0> => {
+function at = (): (Integer where self == 0) => {
 	console.log("index")
 	0
 }

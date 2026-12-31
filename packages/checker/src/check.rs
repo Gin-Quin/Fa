@@ -18,7 +18,6 @@ use crate::checked::{
 use crate::codes;
 use crate::compile_time::{Answers, Asked, CompileTime};
 use crate::components::{Components, Computation};
-use crate::constants::ConstantError;
 use crate::derived;
 use crate::entry::Role;
 use crate::errors::ErrorTypes;
@@ -924,6 +923,9 @@ impl<'tree> Checker<'tree> {
 
 	/// Whether an expression names a type.
 	pub(crate) fn names_type(&self, index: usize) -> bool {
+		if syntax::refinement(self.tree, index).is_some() {
+			return true;
+		}
 		let name = match syntax::view(self.tree, index) {
 			View::Name(name) => name,
 			_ => match syntax::generic_type(self.tree, index) {
@@ -938,8 +940,11 @@ impl<'tree> Checker<'tree> {
 			|| prelude_level(text).is_some() && !self.modules.has_binding(text)
 	}
 
-	/// A call can name a prelude conversion, a ranged integer or a declared type.
+	/// A call can name a prelude conversion, a limited integer or a declared type.
 	pub fn called_type(&self, body: &Body, index: usize) -> Option<&'tree str> {
+		if let Some((base, _)) = syntax::refinement(self.tree, index) {
+			return Some(self.tree.text(base));
+		}
 		if let Some((name, _)) = syntax::generic_type(self.tree, index) {
 			let name = self.text(name);
 			return self
@@ -1027,6 +1032,9 @@ impl<'tree> Checker<'tree> {
 		if let Some((template, arguments)) = self.generic_at(None, index) {
 			return self.applied_type(template, arguments.unwrap_or_default(), span);
 		}
+		if let Some((base, condition)) = syntax::refinement(self.tree, index) {
+			return self.refinement(base, condition);
+		}
 		if syntax::is_arrow(self.tree, index) {
 			return self.nested(span, 1, |checker| checker.function_type(index));
 		}
@@ -1044,7 +1052,8 @@ impl<'tree> Checker<'tree> {
 		{
 			let name = self.text(name);
 			if let Some(base) = integer_base(name) {
-				return self.ranged(base, arguments, span);
+				self.retired_bounds(base, arguments, span);
+				return None;
 			}
 			if let ("Optional", [inner]) = (name, arguments) {
 				return self.written_optional(*inner, span);
@@ -1434,83 +1443,6 @@ impl<'tree> Checker<'tree> {
 			Type::None => None,
 			_ => Some(value_type),
 		}
-	}
-
-	/// `Base<min = a, max = b>`: each bound is an optional integer constant
-	/// inside the base range. A parameter can make a range uninhabited.
-	fn ranged(&mut self, base: IntegerBase, arguments: &[usize], span: SourceSpan) -> Option<Type> {
-		let whole = base.whole(self.target);
-		let mut parameterized = false;
-		let (mut minimum, mut maximum) = (None, None);
-		for &index in arguments {
-			let argument = syntax::supplied_argument(self.tree, index);
-			let argument_span = self.span(index);
-			let bound = match argument.map(|(name, _)| self.text(name)) {
-				Some("min") if minimum.is_none() => &mut minimum,
-				Some("max") if maximum.is_none() => &mut maximum,
-				_ => {
-					let message = format!(
-						"A ranged integer takes `min = …` and `max = …`, once each, like `{}<min = 0, max = 9>`",
-						base.name()
-					);
-					self.error(codes::INVALID_RANGE, message, argument_span);
-					return None;
-				}
-			};
-			let (_, expression) = argument?;
-			let value = match self.constant_expression(expression, base) {
-				Ok(bound) => {
-					parameterized |= bound.from_parameter;
-					bound.value
-				}
-				Err(ConstantError::Reported) => return None,
-				Err(ConstantError::Invalid) => {
-					self.error(
-						codes::INVALID_RANGE,
-						"An integer bound must be a constant integer",
-						self.span(expression),
-					);
-					return None;
-				}
-			};
-			*bound = (whole.minimum..=whole.maximum)
-				.contains(&value)
-				.then_some(value);
-			if bound.is_none() {
-				// only `Integer` has other bounds on JavaScript
-				let (code, host) = match (base, i64::try_from(value)) {
-					(IntegerBase::Integer, Ok(_)) => {
-						(codes::OUTSIDE_JAVASCRIPT_BOUNDS, " on JavaScript")
-					}
-					_ => (codes::INVALID_RANGE, ""),
-				};
-				let message = format!(
-					"{value} is outside the range of `{}`, which holds {} to {}{host}",
-					base.name(),
-					whole.minimum,
-					whole.maximum
-				);
-				self.error(code, message, argument_span);
-				return None;
-			}
-		}
-		let ranged = IntegerType {
-			base,
-			minimum: minimum.unwrap_or(whole.minimum),
-			maximum: maximum.unwrap_or(whole.maximum),
-		};
-		if ranged.minimum > ranged.maximum {
-			if parameterized {
-				return Some(Type::Never);
-			}
-			let message = format!(
-				"This range is empty: its minimum {} is above its maximum {}",
-				ranged.minimum, ranged.maximum
-			);
-			self.error(codes::INVALID_RANGE, message, span);
-			return None;
-		}
-		Some(Type::Integer(ranged))
 	}
 
 	/// Reports the parameters and the local values never read. Called only for a body checked

@@ -300,7 +300,11 @@ impl<'a> Body<'_, 'a> {
 		self.each_target(&selected.place, |body, designated| match designated {
 			Target::Place(place, source) => {
 				let place = body.narrow(place, source, item)?;
-				let place = body.relative(&place, &owner, Layout::of(&selection.owner).size);
+				let place = match stands_in_block(selection) || goes_through_block(selected) {
+					true => (body.writer)
+						.result(SELECTED, format_args!("ptrtoint {place} to {SELECTED}")),
+					false => body.relative(&place, &owner, Layout::of(&selection.owner).size),
+				};
 				body.writer.store(&place, target);
 				Ok(())
 			}
@@ -346,7 +350,7 @@ impl<'a> Body<'_, 'a> {
 		let machine = self.writer.module.selected_machine(selection_type);
 		self.holds_address_of(local, machine);
 		let selected_place = self.writer.load(SELECTED, &selected);
-		let designated = self.absolute(&selected_place, &owner, stored);
+		let designated = self.absolute(&selected_place, &owner, selection_type, stored);
 		let Some(slot) = view else {
 			self.writer.store(&designated, &address);
 			return Ok(());
@@ -365,22 +369,51 @@ impl<'a> Body<'_, 'a> {
 	}
 
 	/// The address of a selected place, from that of its owner.
-	fn absolute(&mut self, selected: &Word, owner: &Word, stored: &Type) -> Word {
+	fn absolute(
+		&mut self,
+		selected: &Word,
+		owner: &Word,
+		selection: &Selection,
+		stored: &Type,
+	) -> Word {
 		let nowhere = self.nowhere(stored);
 		let writer = &mut self.writer;
-		let offset = writer.result(SELECTED, format_args!("xor {selected}, -1"));
-		let inside = writer.result(
-			Machine::Pointer,
-			format_args!("getelementptr i8, {owner}, {offset}"),
-		);
-		let outside = writer.result(Machine::Pointer, format_args!("inttoptr {selected} to ptr"));
-		let is_inside = writer.result(BOOLEAN, format_args!("icmp slt {selected}, 0"));
-		let place = format!("select {is_inside}, {inside}, {outside}");
-		let place = writer.result(Machine::Pointer, place);
-		let is_nothing = writer.result(BOOLEAN, format_args!("icmp eq {selected}, 0"));
-		let place = format!("select {is_nothing}, {nowhere}, {place}");
-		writer.result(Machine::Pointer, place)
+		let mut place = writer.result(Machine::Pointer, format_args!("inttoptr {selected} to ptr"));
+		if !stands_in_block(selection) {
+			let offset = writer.result(SELECTED, format_args!("xor {selected}, -1"));
+			let inside = writer.result(
+				Machine::Pointer,
+				format_args!("getelementptr i8, {owner}, {offset}"),
+			);
+			let is_inside = writer.result(BOOLEAN, format_args!("icmp slt {selected}, 0"));
+			let chosen = format!("select {is_inside}, {inside}, {place}");
+			place = writer.result(Machine::Pointer, chosen);
+		}
+		if selection.optional {
+			let is_nothing = writer.result(BOOLEAN, format_args!("icmp eq {selected}, 0"));
+			let chosen = format!("select {is_nothing}, {nowhere}, {place}");
+			place = writer.result(Machine::Pointer, chosen);
+		}
+		place
 	}
+}
+
+/// Whether the type of the owner says that a selected place is never inside the owner itself: the
+/// items of a collection and the contents of a recursive value stand in a block.
+fn stands_in_block(selection: &Selection) -> bool {
+	let Selection { owner, item, .. } = selection;
+	let has_block = matches!(
+		owner,
+		Type::Array(..) | Type::Set(_) | Type::Map(_) | Type::Recursive(_)
+	);
+	has_block && item.unfold() != owner.unfold()
+}
+
+/// Whether the path from the owner to a selected place goes through an item.
+fn goes_through_block(selected: &Selected) -> bool {
+	let Selected { owner, place, .. } = selected;
+	place.local == owner.local
+		&& (place.path.iter().skip(owner.path.len())).any(|step| matches!(step, PathStep::Index(_)))
 }
 
 impl Writer<'_, '_> {

@@ -243,7 +243,7 @@ export namespace = {
 			folder.columnars.machineOfSelected(module, selectionType.owner, selectionType.item)
 		)
 		let mark = module.code.load(selectedMachine, selected)
-		let designated = absolute(module, mark, ownerPlace, stored)
+		let designated = absolute(module, mark, ownerPlace, selectionType, stored)
 		if view is none {
 			module.code.store(designated, address)
 			return
@@ -466,9 +466,13 @@ function selectPlace = (
 		when designated is {
 			Target.Place as { valueType, address } => {
 				let place = narrow(module, address, valueType, selection.item)
-				let bytes = module.table.layout(selection.owner).size
-				let distance = relative(module, place, owner, bytes)
-				module.code.store(distance, target)
+				let position = if standsInBlock(module, selection) or goesThroughBlock(selected) {
+					module.code.result(selectedMachine, "ptrtoint {place.text()} to i64")
+				} else {
+					let bytes = module.table.layout(selection.owner).size
+					relative(module, place, owner, bytes)
+				}
+				module.code.store(position, target)
 			}
 			Target.View as { address } => {
 				let view = address
@@ -518,23 +522,48 @@ function absolute = (
 	module: Module
 	selected: Word
 	owner: Word
+	selection: Selection
 	stored: TypeId
 ): Word mutates module => {
 	let missing = nowhere(module, stored)
-	let offset = module.code.result(selectedMachine, "xor {selected.text()}, -1")
-	let inside = module.code.result(
-		Machine.pointer
-		"getelementptr i8, {owner.text()}, {offset.text()}"
-	)
-	let outside = module.code.result(Machine.pointer, "inttoptr {selected.text()} to ptr")
-	let isInside = module.code.result(Machine.i1, "icmp slt {selected.text()}, 0")
-	let place = module.code.result(
-		Machine.pointer
-		"select {isInside.text()}, {inside.text()}, {outside.text()}"
-	)
-	let isNothing = module.code.result(Machine.i1, "icmp eq {selected.text()}, 0")
-	module.code.result(
-		Machine.pointer
-		"select {isNothing.text()}, {missing.text()}, {place.text()}"
-	)
+	mutable place = module.code.result(Machine.pointer, "inttoptr {selected.text()} to ptr")
+	if not standsInBlock(module, selection) {
+		let offset = module.code.result(selectedMachine, "xor {selected.text()}, -1")
+		let inside = module.code.result(
+			Machine.pointer
+			"getelementptr i8, {owner.text()}, {offset.text()}"
+		)
+		let isInside = module.code.result(Machine.i1, "icmp slt {selected.text()}, 0")
+		place = module.code.result(
+			Machine.pointer
+			"select {isInside.text()}, {inside.text()}, {place.text()}"
+		)
+	}
+	if selection.optional {
+		let isNothing = module.code.result(Machine.i1, "icmp eq {selected.text()}, 0")
+		place = module.code.result(
+			Machine.pointer
+			"select {isNothing.text()}, {missing.text()}, {place.text()}"
+		)
+	}
+	place
+}
+
+-- Whether the type of the owner says that a selected place is never inside the owner itself: the
+-- items of a collection and the contents of a recursive value stand in a block.
+function standsInBlock = (module: Module, selection: Selection): Boolean => {
+	use owner = module.types.kind(selection.owner)
+	owner is TypeKind.Array | TypeKind.Set | TypeKind.Map | TypeKind.Recursive
+		and not module.types.same(
+			module.types.unfold(selection.item)
+			module.types.unfold(selection.owner)
+		)
+}
+
+-- Whether the path from the owner to a selected place goes through an item.
+function goesThroughBlock = (selected: Selected): Boolean => {
+	use owner = selected.owner
+	use place = selected.place
+	place.local == owner.local
+		and place.path.some((step, index) => index >= owner.path.length and step is PathStep.Index)
 }

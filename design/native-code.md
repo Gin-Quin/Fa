@@ -341,7 +341,7 @@ A [selection](intermediate-representation.md#references-returned-by-a-function) 
 | Negative | The complement of its offset inside the owner itself |
 | The smallest one | A view, which follows |
 
-The caller adds an offset to the address of its own value.
+The caller adds an offset to the address of its own value. Neither side tests what the program already says: an item of a collection always stands in a block, and a selection that is not optional always selects something. A small function such as `at(items, index)` then costs no more than the access that it writes.
 
 ### Type functions
 

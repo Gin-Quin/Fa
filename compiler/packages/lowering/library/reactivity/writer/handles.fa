@@ -1,0 +1,271 @@
+use {
+	Callee
+	LocalId
+	Operand
+	Place
+	Program
+	SourcePath
+	Statement
+	Value
+	placeOf
+	read
+} = deps.ir.program.core
+use { small } = deps.foundation
+use { missing } = root.operands
+use {
+	Argument
+	argumentOf
+	isName
+	parameterOf
+	selected
+	Taking
+} = root.reactivity.code.core
+use { Part } = root.reactivity.parts
+use { write } = root.reactivity.signatures
+use { noSource, Pass } = root.reactivity.writer.core
+
+-- The sources that the names of a function and the arguments of its calls receive.
+export namespace = {
+	function writeAlias = (
+		program: Program
+		pass: Pass
+		handle: LocalId
+		part: Part
+		statement: Statement
+	) mutates pass.writer => {
+		let { isNew, guard } = bindingOf(statement)
+		-- The function makes the source of the owner when its caller gives none.
+		let owner = selected(program, pass.code(), statement)
+		let isOwn = owner is not none
+			and pass.sources.ownsSource(pass.writer.functionId, owner.root)
+		let source = if guard is not none {
+			none
+		} else if owner is not none and isOwn {
+			among(pass, [copy part, owner])
+		} else {
+			sourceOf(pass, part)
+		}
+		if isNew {
+			pass.writer.declare(handle, source ?? noSource())
+		} else {
+			storeSource(pass, handle, source ?? noSource())
+		}
+		if guard is not none {
+			pass.writer.open()
+			let guarded = sourceOf(pass, part)
+			if guarded is not none {
+				storeSource(pass, handle, guarded)
+			}
+			pass.writer.closeWhen(guard)
+		}
+	}
+
+	function storeSource = (
+		pass: Pass
+		local: LocalId
+		value: Value
+	) mutates pass.writer.blocks[..] => {
+		pass.writer.push(Statement.Assign { place = placeOf(local), value = copy value })
+	}
+
+	-- The source of a part, or what stands for the part when nothing says which one it is.
+	function sourceOf = (pass: Pass, part: Part): Value? mutates pass.writer => {
+		if not part.isExact {
+			return among(pass, [copy part])
+		}
+		let path = pathOf(pass, part)
+		if path is none { none } else { Value.Source { path } }
+	}
+
+	function pathOf = (pass: Pass, part: Part): SourcePath? => {
+		let handle = pass.writer.handle(part.root)
+		if handle is none or not pass.sources.follows(pass.writer.functionId, part) { none } else {
+			SourcePath { source = placeOf(handle), steps = copy part.steps }
+		}
+	}
+
+	-- The statement with a source before each argument that needs one.
+	function withArguments = (
+		program: Program
+		pass: Pass
+		statement: Statement
+	): Statement mutates pass.signatures, pass.writer => {
+		mutable written = copy statement
+		when written is {
+			Statement.Declare => {
+				if written.value is not none {
+					writeValue(program, pass, written.value)
+				}
+			}
+			Statement.Assign => writeValue(program, pass, written.value)
+			Statement.Call => {
+				if written.callee is not Callee.Builtin {
+					written.arguments = writeArguments(
+						program
+						pass
+						written.callee
+						written.arguments
+						Taking.call
+					)
+				}
+			}
+			Statement.Start => {
+				written.arguments = writeArguments(
+					program
+					pass
+					Callee.Function { functionId = written.functionId }
+					written.arguments
+					Taking.detached
+				)
+			}
+			else => {}
+		}
+		written
+	}
+}
+
+use { pathOf, sourceOf } = handles
+
+type Binding = { isNew: Boolean, guard: Operand? }
+
+-- Whether the statement declares the alias, and the condition for it to name a place.
+function bindingOf = (statement: Statement): Binding => {
+	when statement is {
+		Statement.Borrow as { guard } => Binding { isNew = true, guard = copy guard }
+		Statement.Reborrow as { guard } => Binding { isNew = false, guard = copy guard }
+		Statement.Resolve as { rebind } => Binding { isNew = not rebind, guard = none }
+		Statement.Declare as { value } => {
+			let guard = if value is Value.Select { copy value.selected?.guard } else { none }
+			Binding { isNew = true, guard }
+		}
+		Statement.Assign as { value } => {
+			if value is Value.Select and value.selected is not none {
+				Binding { isNew = false, guard = copy value.selected.guard }
+			} else {
+				Binding { isNew = true, guard = none }
+			}
+		}
+		else => Binding { isNew = true, guard = none }
+	}
+}
+
+function among = (pass: Pass, parts: Array<Part>): Value? mutates pass.writer => {
+	mutable places: Array<Place> = []
+	for part in parts {
+		let path = pathOf(pass, part)
+		if path is not none {
+			places.push(
+				if path.steps.length == 0 {
+					path.source
+				} else {
+					placeOf(
+						pass.writer.temporary(pass.signatures.optionalSource, Value.Source { path })
+					)
+				}
+			)
+		}
+	}
+	if places.length == 0 { none } else { Value.SourceAmong { places } }
+}
+
+function writeValue = (
+	program: Program
+	pass: Pass
+	value: Value
+) mutates pass.signatures, pass.writer, value => {
+	when value is {
+		Value.Is => value.member = write(pass.signatures, pass.sources, value.member)
+		Value.Closure => {
+			value.captures = writeArguments(
+				program
+				pass
+				Callee.Function { functionId = value.functionId }
+				value.captures
+				Taking.closure
+			)
+		}
+		Value.Call => {
+			if value.callee is not Callee.Builtin {
+				value.arguments = writeArguments(
+					program
+					pass
+					value.callee
+					value.arguments
+					Taking.call
+				)
+			}
+		}
+		Value.Start => {
+			value.arguments = writeArguments(
+				program
+				pass
+				Callee.Function { functionId = value.functionId }
+				value.arguments
+				Taking.start
+			)
+		}
+		else => {}
+	}
+}
+
+function writeArguments = (
+	program: Program
+	pass: Pass
+	callee: Callee
+	operands: Array<Operand>
+	taking: Taking
+): Array<Operand> mutates pass.writer => {
+	mutable written: Array<Operand> = []
+	for operand, position in operands {
+		let { ownership, valueType } = parameterOf(program, pass.code(), callee, position)
+		let hasSource = when callee is {
+			Callee.Function as { functionId } =>
+				isName(program.types, ownership, valueType)
+					and pass.sources.hasSource(functionId, small(position))
+			Callee.Indirect as { local } => {
+				let functionType = program
+					.functionAt(pass.writer.functionId)
+					.local(local)
+					.valueType
+				pass.sources.ofSignature(functionType, position).hasSource
+			}
+			Callee.Builtin => false
+		}
+		if hasSource {
+			let argument = argumentOf(program, pass.code(), operand, taking, valueType)
+			written.push(givenSource(pass, argument, taking))
+		}
+		written.push(copy operand)
+	}
+	written
+}
+
+-- The source to give with an argument: none for a value, which nothing else can change.
+function givenSource = (
+	pass: Pass
+	argument: Argument
+	taking: Taking
+): Operand mutates pass.writer => {
+	let source = when argument is {
+		Argument.Value => none
+		Argument.Part as { part } => sourceOf(pass, part)
+		Argument.Gathered as { parts } => among(pass, parts)
+	}
+	if source is none {
+		return missing()
+	}
+	let place = if source is Value.Source
+		and source.path is not none
+		and source.path.steps.length == 0
+		and taking != Taking.closure {
+		copy source.path.source
+	} else {
+		placeOf(pass.writer.temporary(pass.signatures.optionalSource, source))
+	}
+	when taking is {
+		Taking.call => Operand.Place { place }
+		Taking.closure => Operand.Move { place }
+		-- The task can outlive the block that starts it.
+		Taking.start | Taking.detached => Operand.Copy { place }
+	}
+}

@@ -1,0 +1,89 @@
+use { Block, LocalId, Operand, SourceStep, Statement, statementInputs } = deps.ir.program.core
+use { Part } = root.reactivity.parts
+
+-- What is certain at a point of a function, whatever the path that led there.
+export namespace = {
+	type Known = {
+		-- The parts that the code has already read.
+		read: Array<Part> = []
+
+		-- The locals that may hold no value.
+		empty: Set<LocalId> = []
+
+		function hasRead = (self, part: Part): Boolean =>
+			self.read.some((read) => read.contains(part))
+
+		function addRead = (self, part: Part) mutates self.read => {
+			self.read.push(copy part)
+		}
+
+		function isEmpty = (self, local: LocalId): Boolean => self.empty.includes(local)
+
+		-- Goes past a statement that holds no block.
+		function pass = (self, statement: Statement) mutates self => {
+			self.#forget(statement)
+			when statement is {
+				Statement.Declare as { local, value } => {
+					if value is not none {
+						self.empty.delete(local)
+					}
+				}
+				Statement.Assign as { place } => {
+					if place.path.length == 0 {
+						self.empty.delete(place.local)
+					}
+				}
+				else => {}
+			}
+		}
+
+		-- Goes to a point that the code can reach again, or leave, anywhere in the block.
+		function passAny = (self, block: Block) mutates self => {
+			block.eachStatement((statement) => self.#forget(statement))
+		}
+
+		function #forget = (self, statement: Statement) mutates self => {
+			for input in statementInputs(statement) {
+				if input is Operand.Move and input.place.path.length == 0 {
+					self.empty.add(input.place.local)
+				}
+			}
+			when statement is {
+				Statement.Assign as { place } =>
+					self.read.deleteWhere((part) => names(part, place.local))
+				Statement.Declare as { local, value } => {
+					self.#forgetLocal(local)
+					if value is none {
+						self.empty.add(local)
+					}
+				}
+				Statement.Borrow as { local } => self.#forgetLocal(local)
+				Statement.Reborrow as { local } => self.#forgetLocal(local)
+				Statement.Resolve as { local } => self.#forgetLocal(local)
+				Statement.ClearReference as { local } => self.#forgetLocal(local)
+				Statement.Drop as { local } => self.empty.add(local)
+				else => {}
+			}
+		}
+
+		function #forgetLocal = (self, local: LocalId) mutates self.read => {
+			self.read.deleteWhere((part) => part.root == local or names(part, local))
+		}
+
+		-- Keeps what is also certain on another path that comes here.
+		function meet = (self, other: Known) mutates self => {
+			self.read.deleteWhere((part) => not other.hasRead(part))
+			for local in other.empty {
+				self.empty.add(local)
+			}
+		}
+	}
+}
+
+function names = (part: Part, local: LocalId): Boolean =>
+	part.steps.some(
+		(step) =>
+			step is SourceStep.Item
+				and step.item is Operand.Place
+				and step.item.place.local == local
+	)

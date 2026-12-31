@@ -1,0 +1,648 @@
+use {
+	Callee
+	Function
+	FunctionId
+	LocalId
+	ModuleId
+	Program
+	Statement
+	Value
+	observation
+	placeOf
+	signature
+	statementCall
+	statementStart
+} = deps.ir.program.core
+use { functionReferences, Reference, statementReferences } = deps.ir.program.references
+use { FunctionType, Ownership, TypeId, TypeKind, Types, mapParts } = deps.ir.types
+use { at, small } = deps.foundation
+use { Access, accesses, Receiver } = root.reactivity.code.accesses
+use { Code, isName, newCode, partOf, selections } = root.reactivity.code.core
+use { Edge, follows, Level, Node, settle, Way } = root.reactivity.sources.levels
+use { Part, Reach } = root.reactivity.parts
+
+-- Which places have a source, and which functions receive the source of a place of their caller.
+export namespace = {
+	type Sources = {
+		-- One for each function.
+		codes: Array<Code>
+
+		nodes: Array<Node>
+
+		-- The first node of each function: one for each local. Then come those of the modules.
+		functions: Array<Integer>
+
+		modules: Integer
+
+		-- The number of the values of the modules.
+		moduleCount: Integer
+
+		-- The last local that gives its place to each module value.
+		owners: Array<Integer?>
+
+		-- The types of the program without the errors of the functions, which `classes` name.
+		types: Types
+
+		-- What the functions that one call can run have in common, for each type of a function. A call
+		-- can lend a function that fails to a parameter that does not say so.
+		classes: Map<TypeId, TypeId> = []
+
+		-- The first node of each class: one for each parameter.
+		signatures: Map<TypeId, Integer> = []
+
+		-- Whether the part of a local of the function has a source.
+		function follows = (self, functionId: FunctionId, part: Part): Boolean => {
+			use node = self.node(functionId, part.root)
+			node.hasSource() and follows(node.level, part.reach)
+		}
+
+		function hasSource = (self, functionId: FunctionId, local: LocalId): Boolean =>
+			self.node(functionId, local).hasSource()
+
+		-- Whether the function has a source, gives one, or follows a parameter.
+		function usesSource = (self, program: Program, functionId: FunctionId): Boolean => {
+			use owner = program.functionAt(functionId)
+			self.#hasSources(functionId, owner.locals.length)
+				or functionReferences(owner).some(
+					(name) =>
+						name is Reference.Function
+							and self.#hasSources(
+								name.functionId
+								program.functionAt(name.functionId).parameterCount
+							)
+				)
+		}
+
+		function #hasSources = (self, functionId: FunctionId, count: Integer): Boolean => {
+			let first = at(self.functions, functionId)
+			for index in first..first + count {
+				use node = at(self.nodes, index)
+				if node.hasSource() or node.isFollowed {
+					return true
+				}
+			}
+			false
+		}
+
+		-- Whether the function follows its parameter whatever the caller gives.
+		function ownsSource = (self, functionId: FunctionId, parameter: LocalId): Boolean =>
+			self.node(functionId, parameter).isOwn
+
+		-- Whether an observer that the call leaves can look at the place of the parameter.
+		function isFollowed = (self, functionId: FunctionId, parameter: LocalId): Boolean =>
+			self.node(functionId, parameter).isFollowed
+
+		function moduleHasSource = (self, module: ModuleId): Boolean =>
+			at(self.nodes, self.modules + module).hasSource()
+
+		-- Whether the type of a function changes.
+		function changesSignatures = (self): Boolean => {
+			let first = self.modules + self.moduleCount
+			for index in first..self.nodes.length {
+				use node = at(self.nodes, index)
+				if node.hasSource() or node.isFollowed {
+					return true
+				}
+			}
+			false
+		}
+
+		-- Whether the functions of this type receive a source for the parameter, and whether an
+		-- observer can look at its place after the call.
+		function ofSignature = (self, functionType: TypeId, parameter: Integer): Given => {
+			let class = self.classes.get(functionType)
+			let first = if class is none { none } else { self.signatures.get(class) }
+			if first is none {
+				return Given { hasSource = false, isFollowed = false }
+			}
+			use node = at(self.nodes, first + parameter)
+			Given { hasSource = node.hasSource(), isFollowed = node.isFollowed }
+		}
+
+		function local = (self, functionId: FunctionId, local: LocalId): Integer =>
+			at(self.functions, functionId) + local
+
+		function node = (self, functionId: FunctionId, local: LocalId): Node in self.nodes =>
+			at(self.nodes, self.local(functionId, local))
+
+		function reset = (self, node: Integer) mutates self.nodes => {
+			assert 0 <= node < self.nodes.length
+			self.nodes[node] = {}
+		}
+
+		-- The first node of the functions that a value of this type can call. Each type has one, even
+		-- without parameters.
+		function signature = (
+			self
+			functionType: TypeId
+		): Integer mutates self.types, self.classes, self.signatures, self.nodes => {
+			let class = self.classes.get(functionType) ?? classOf(self.types, functionType)
+			self.classes[functionType] = class
+			let known = self.signatures.get(class)
+			if known is not none {
+				return known
+			}
+			let next = self.nodes.length
+			self.signatures[class] = next
+			use kind = self.types.kind(class)
+			assert kind is TypeKind.Function
+			let count = if kind.parameters.length == 0 { 1 } else { kind.parameters.length }
+			for 0..count {
+				self.nodes.push({})
+			}
+			next
+		}
+	}
+
+	type Given = { hasSource: Boolean, isFollowed: Boolean }
+
+	function newSources = (program: Program): Sources => {
+		let selections = selections(program)
+		mutable first = 0
+		mutable functions: Array<Integer> = []
+		for owner in program.functions {
+			functions.push(first)
+			first += owner.locals.length
+		}
+		mutable nodes: Array<Node> = []
+		for 0..first + program.modules.length {
+			nodes.push({})
+		}
+		mutable sources = Sources {
+			codes = program.functions.map(
+				(_owner, index) => newCode(program, small(index), selections)
+			)
+			nodes
+			functions
+			modules = first
+			moduleCount = program.modules.length
+			owners = program.modules.map((_module) => none)
+			types = copy program.types
+		}
+		let observed = observedFunctions(program, sources)
+		for code, index in sources.codes {
+			code.isObserved = at(observed, index)
+		}
+		settleSources(program, sources)
+		for kind, index in program.types.kinds {
+			let functionType: TypeId = small(index)
+			if kind is TypeKind.Function and not sources.classes.includes(functionType) {
+				sources.classes[functionType] = classOf(sources.types, functionType)
+			}
+		}
+		sources
+	}
+
+	-- Which functions have such a statement, themselves or through what they name.
+	function reaching = (
+		program: Program
+		isWanted: (statement: Statement) => Boolean
+	): Array<Boolean> => {
+		mutable callers = noFunctions(program)
+		mutable pending: Array<FunctionId> = []
+		for owner, index in program.functions {
+			let functionId = small(index)
+			for name in functionReferences(owner) {
+				if name is Reference.Function {
+					at(callers, name.functionId).push(functionId)
+				}
+			}
+			if owner.body.someStatement(isWanted) {
+				pending.push(functionId)
+			}
+		}
+		mutable reaching = program.functions.map((_owner) => false)
+		while let functionId = pending.pop() {
+			assert functionId < reaching.length
+			if not reaching[functionId] {
+				reaching[functionId] = true
+				for caller in at(callers, functionId) {
+					pending.push(caller)
+				}
+			}
+		}
+		reaching
+	}
+
+	-- A local that has a value of a module in its function.
+	type Import = { local: LocalId, module: ModuleId }
+
+	function importOf = (statement: Statement): Import? => {
+		if statement is not Statement.Declare {
+			return none
+		}
+		use value = statement.value
+		if value is Value.Module {
+			Import { local = statement.local, module = value.module }
+		} else {
+			none
+		}
+	}
+}
+
+use { importOf, reaching, Sources } = core
+
+-- An empty list for each function.
+function noFunctions = (program: Program): Array<Array<FunctionId>> => {
+	mutable lists: Array<Array<FunctionId>> = []
+	for 0..program.functions.length {
+		lists.push([])
+	}
+	lists
+}
+
+-- The function of a closure, how many of its parameters the closure binds, and the type of the
+-- closure.
+type MadeClosure = { functionId: FunctionId, captured: Integer, functionType: TypeId }
+
+function madeClosure = (types: Types, owner: Function, statement: Statement): MadeClosure? => {
+	when statement is {
+		Statement.Declare as { local, value } => {
+			if value is not Value.Closure {
+				return none
+			}
+			closureOf(types, owner.local(local).valueType, value.functionId, value.captures.length)
+		}
+		Statement.Assign as { place, value } => {
+			let target = place.valueType(types, owner)
+			if value is not Value.Closure or target is none {
+				return none
+			}
+			closureOf(types, target, value.functionId, value.captures.length)
+		}
+		else => none
+	}
+}
+
+function closureOf = (
+	types: Types
+	target: TypeId
+	functionId: FunctionId
+	captured: Integer
+): MadeClosure? => {
+	let functionType = types.alternative(target, deps.ir.types.Kind.Function)
+	if functionType is none { none } else { MadeClosure { functionId, captured, functionType } }
+}
+
+function classOf = (types: Types, functionType: TypeId): TypeId mutates types =>
+	types.canonical(withoutErrors(types, functionType))
+
+-- The type with functions that never fail, at any depth.
+function withoutErrors = (types: Types, id: TypeId): TypeId mutates types => {
+	mutable kind = copy types.kind(id)
+	if kind is TypeKind.Function {
+		kind.errors = none
+	}
+	types.intern(mapParts(kind, (part) => withoutErrors(types, part)))
+}
+
+function parametersOf = (types: Types, functionType: TypeId): Integer => {
+	use kind = types.kind(functionType)
+	assert kind is TypeKind.Function
+	kind.parameters.length
+}
+
+-- The functions that the code of an observer runs, at any depth. A task that it starts reads for
+-- nobody, as the cleanup function that it returns.
+function observedFunctions = (
+	program: Program
+	sources: Sources
+): Array<Boolean> mutates sources.types, sources.classes, sources.signatures, sources.nodes => {
+	mutable members: Map<Integer, Array<FunctionId>> = []
+	-- What each function calls through a value, and gives to an observer.
+	mutable indirect: Array<Array<Integer>> = []
+	for 0..program.functions.length {
+		indirect.push([])
+	}
+	mutable pending: Array<FunctionId> = []
+	mutable unknown: Array<Integer> = []
+	for owner, index in program.functions {
+		owner.body.eachStatement((statement) => {
+			let made = madeClosure(program.types, owner, statement)
+			if made is not none {
+				let first = sources.signature(made.functionType)
+				members.getOrInsert(first, []).push(made.functionId)
+				return
+			}
+			let observed = observation(statement)
+			if observed is not none {
+				let run = at(sources.codes, index).closure(observed.code)
+				if run is not none {
+					pending.push(run)
+				} else {
+					unknown.push(sources.signature(owner.local(observed.code).valueType))
+				}
+				return
+			}
+			let callee = statementCall(statement)?.callee
+			if callee is not none and callee is Callee.Indirect {
+				at(indirect, index).push(sources.signature(owner.local(callee.local).valueType))
+			}
+		})
+	}
+	for first in unknown {
+		addMembers(members, first, pending)
+	}
+	mutable observed = program.functions.map((_owner) => false)
+	while let functionId = pending.pop() {
+		assert functionId < observed.length
+		if observed[functionId] {
+			continue
+		}
+		observed[functionId] = true
+		for first in at(indirect, functionId) {
+			addMembers(members, first, pending)
+		}
+		use owner = program.functionAt(functionId)
+		owner.body.eachStatement((statement) => {
+			if statementStart(statement) is not none
+				or madeClosure(program.types, owner, statement) is not none {
+				return
+			}
+			for name in statementReferences(statement) {
+				if name is Reference.Function {
+					pending.push(name.functionId)
+				}
+			}
+		})
+	}
+	observed
+}
+
+function addMembers = (
+	members: Map<Integer, Array<FunctionId>>
+	first: Integer
+	pending: Array<FunctionId>
+) mutates pending => {
+	use found = members.get(first)
+	if found is not none {
+		for functionId in found {
+			pending.push(functionId)
+		}
+	}
+}
+
+function settleSources = (program: Program, sources: Sources) mutates sources => {
+	mutable edges: Array<Edge> = []
+	for owner, index in program.functions {
+		let functionId = small(index)
+		ownLocals(program, sources, functionId)
+		nameShared(program, sources, functionId, edges)
+		owner.body.eachStatement((statement) => {
+			for access in accesses(program, at(sources.codes, index), statement) {
+				follow(program, sources, functionId, access, edges)
+			}
+		})
+	}
+	settle(sources.nodes, edges, Way.up, (nodes, edge) => {
+		let name = copy at(nodes, edge.name)
+		use owner = at(nodes, edge.owner)
+		let isRead = owner.raiseRead(edge.giveBack(name.read))
+		owner.raiseChange(edge.giveBack(name.change)) or isRead
+	})
+	ownParameters(program, sources)
+	followParameters(program, sources)
+	settle(sources.nodes, edges, Way.down, (nodes, edge) => {
+		let level = edge.lend(at(nodes, edge.owner).level)
+		at(nodes, edge.name).raiseLevel(level)
+	})
+	for node in sources.nodes {
+		node.isLive = node.isLive
+			and follows(node.level, node.read)
+			and follows(node.level, node.change)
+	}
+	settle(sources.nodes, edges, Way.down, (nodes, edge) => {
+		let owner = copy at(nodes, edge.owner)
+		let isLive = owner.isLive and edge.lend(owner.level) != Level.nothing
+		at(nodes, edge.name).enliven(isLive)
+	})
+}
+
+-- A parameter that an observer of the call reads and that the call changes is a place of its own
+-- when the place of the caller has no source.
+function ownParameters = (program: Program, sources: Sources) mutates sources.nodes => {
+	let observes = reaching(program, (statement) => observation(statement) is not none)
+	for owner, index in program.functions {
+		if at(observes, index) {
+			let first = at(sources.functions, index)
+			for position in 0..owner.parameterCount {
+				use node = at(sources.nodes, first + position)
+				if at(owner.locals, position).ownership == Ownership.mutated
+					and not node.isDerived
+					and node.read is not none
+					and node.change is not none {
+					node.level = Level.full
+					node.isLive = true
+					node.isOwn = true
+				}
+			}
+		}
+	}
+}
+
+-- Two parameters that receive the same thing.
+type SharedParameter = { ofType: Integer, own: Integer }
+
+-- The parameters that an observer reads, when the function can leave this observer to its caller: in
+-- its result or in what it changes.
+function followParameters = (
+	program: Program
+	sources: Sources
+) mutates sources.nodes, sources.types, sources.classes, sources.signatures => {
+	mutable shared: Array<SharedParameter> = []
+	for owner, index in program.functions {
+		if leavesObserver(program, sources, small(index)) {
+			for position in 0..owner.parameterCount {
+				use parameter = at(owner.locals, position)
+				let canBeFollowed = when parameter.ownership is {
+					Ownership.mutated => true
+					Ownership.borrowed => not program.types.isScalar(parameter.valueType)
+					Ownership.view | Ownership.owned => false
+				}
+				use node = at(sources.nodes, at(sources.functions, index) + position)
+				node.isFollowed = canBeFollowed and node.read is not none
+			}
+		}
+		owner.body.eachStatement((statement) => {
+			let made = madeClosure(program.types, owner, statement)
+			if made is not none {
+				let first = sources.signature(made.functionType)
+				let own = at(sources.functions, made.functionId) + made.captured
+				for position in 0..parametersOf(program.types, made.functionType) {
+					shared.push({ ofType = first + position, own = own + position })
+				}
+			}
+		})
+	}
+	-- All the functions of one type receive the same thing.
+	mutable isSettled = false
+	while not isSettled {
+		isSettled = true
+		for pair in shared {
+			let isFollowed = at(sources.nodes, pair.ofType).isFollowed
+				or at(sources.nodes, pair.own).isFollowed
+			if at(sources.nodes, pair.ofType).follow(isFollowed) {
+				isSettled = false
+			}
+			if at(sources.nodes, pair.own).follow(isFollowed) {
+				isSettled = false
+			}
+		}
+	}
+}
+
+function leavesObserver = (program: Program, sources: Sources, functionId: FunctionId): Boolean => {
+	use owner = program.functionAt(functionId)
+	if program.types.holdsObserver(owner.result) {
+		return true
+	}
+	for position in 0..owner.parameterCount {
+		use node = sources.node(functionId, small(position))
+		if node.change is not none
+			and not node.isDerived
+			and program.types.holdsObserver(at(owner.locals, position).valueType) {
+			return true
+		}
+	}
+	false
+}
+
+-- The locals that are places of their own.
+function ownLocals = (
+	program: Program
+	sources: Sources
+	functionId: FunctionId
+) mutates sources.nodes => {
+	for declared, index in program.functionAt(functionId).locals {
+		if not isName(program.types, declared.ownership, declared.valueType) {
+			let local: LocalId = small(index)
+			let part = partOf(program, at(sources.codes, functionId), placeOf(local))
+			use node = sources.node(functionId, local)
+			node.level = if declared.isState {
+				Level.full
+			} else if part.reach == Reach.around {
+				Level.marked
+			} else {
+				Level.nothing
+			}
+			node.isLive = true
+		}
+	}
+}
+
+-- The whole place, under another name.
+function addName = (edges: Array<Edge>, owner: Integer, name: Integer) mutates edges => {
+	edges.push({ owner, name, reach = Reach.around })
+}
+
+-- The names that a function shares with the others: those of the modules, of its `derived` values,
+-- and the parameters of its closures.
+function nameShared = (
+	program: Program
+	sources: Sources
+	functionId: FunctionId
+	edges: Array<Edge>
+) mutates sources, edges => {
+	use caller = program.functionAt(functionId)
+	caller.body.eachStatement((statement) => {
+		if statement is Statement.Expose {
+			let owner = sources.local(functionId, statement.local)
+			addName(edges, owner, sources.modules + statement.module)
+			-- The functions that read the value are the same for each test.
+			assert statement.module < sources.owners.length
+			let other = sources.owners[statement.module]
+			sources.owners[statement.module] = owner
+			if other is not none {
+				addName(edges, other, owner)
+				addName(edges, owner, other)
+			}
+			return
+		}
+		let imported = importOf(statement)
+		if imported is not none {
+			let node = sources.local(functionId, imported.local)
+			sources.reset(node)
+			addName(edges, sources.modules + imported.module, node)
+			return
+		}
+		let observed = observation(statement)
+		if observed is not none {
+			if observed.isDerived {
+				nameDerived(program, sources, functionId, observed.observer.local, observed.code)
+			}
+			return
+		}
+		let made = madeClosure(program.types, caller, statement)
+		if made is not none {
+			let first = sources.signature(made.functionType)
+			let remaining = at(sources.functions, made.functionId) + made.captured
+			use kind = program.types.kind(made.functionType)
+			assert kind is TypeKind.Function
+			for parameter, position in kind.parameters {
+				-- The function that owns a value makes its source itself.
+				if isName(program.types, parameter.ownership, parameter.valueType) {
+					addName(edges, first + position, remaining + position)
+					addName(edges, remaining + position, first + position)
+				}
+			}
+		}
+	})
+}
+
+-- The computation stores the value in its last capture.
+function nameDerived = (
+	program: Program
+	sources: Sources
+	functionId: FunctionId
+	observer: LocalId
+	code: LocalId
+) mutates sources.nodes => {
+	sources.reset(sources.local(functionId, observer))
+	let compute = at(sources.codes, functionId).closure(code)
+	if compute is not none {
+		let parameterCount = program.functionAt(compute).parameterCount
+		use stored = at(sources.nodes, at(sources.functions, compute) + parameterCount - 1)
+		stored.isDerived = true
+	}
+}
+
+function follow = (
+	program: Program
+	sources: Sources
+	functionId: FunctionId
+	access: Access
+	edges: Array<Edge>
+) mutates sources.nodes, sources.types, sources.classes, sources.signatures, edges => {
+	when access is {
+		Access.Read as { part } => sources.node(functionId, part.root).raiseRead(part.reach)
+		Access.ReadFromEnd as { part } => sources.node(functionId, part.root).raiseRead(part.reach)
+		Access.Store as { part } => sources.node(functionId, part.root).raiseChange(part.reach)
+		Access.Lend as { part, receiver } => {
+			let name = when receiver is {
+				Receiver.Alias as { local } => sources.local(functionId, local)
+				Receiver.Parameter as { callee, position } =>
+					firstParameter(program, sources, functionId, callee) + position
+			}
+			edges.push({
+				owner = sources.local(functionId, part.root)
+				name
+				reach = part.reach
+			})
+		}
+	}
+}
+
+function firstParameter = (
+	program: Program
+	sources: Sources
+	functionId: FunctionId
+	callee: Callee
+): Integer mutates sources.types, sources.classes, sources.signatures, sources.nodes => {
+	-- A built-in has no source.
+	assert callee is not Callee.Builtin
+	when callee is {
+		Callee.Function as { functionId as called } => at(sources.functions, called)
+		Callee.Indirect as { local } =>
+			sources.signature(program.functionAt(functionId).local(local).valueType)
+	}
+}

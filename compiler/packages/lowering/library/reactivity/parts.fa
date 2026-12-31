@@ -1,0 +1,131 @@
+use { LocalId, Operand, SourceStep } = deps.ir.program.core
+use { TypeId, Types } = deps.ir.types
+
+-- The parts of the places that can have a source.
+export namespace = {
+	-- Where a part is among the `state` fields of the types on its way.
+	type Reach = Enum {
+		-- Neither in one, nor around one.
+		beside
+
+		around
+		inside
+	}
+
+	-- A place or a part of it, from the local that has the source.
+	type Part = {
+		root: LocalId
+		steps: Array<SourceStep> = []
+		reach: Reach = Reach.beside
+
+		-- Whether the steps lead to the part itself, and not to something that contains it.
+		isExact: Boolean = true
+
+		function contains = (self, other: Part): Boolean =>
+			self.root == other.root and commonSteps(self.steps, other.steps) == self.steps.length
+
+		function push = (self, step: SourceStep) mutates self.steps => {
+			if self.isExact {
+				self.steps.push(copy step)
+			}
+		}
+
+		-- The part of this one that a name of it leads to.
+		function join = (self, named: Part): Part => {
+			mutable part = copy self
+			if self.reach == Reach.around {
+				part.reach = named.reach
+			}
+			if self.isExact {
+				for step in named.steps {
+					part.steps.push(copy step)
+				}
+				part.isExact = named.isExact
+			}
+			part
+		}
+
+		-- What leads to this part from another one that contains it, for a function that does not
+		-- see the locals of this one.
+		function below = (self, owner: Part): Part => {
+			let isBelow = owner.isExact and owner.contains(self)
+			mutable part = Part { root = self.root, reach = self.reach }
+			part.isExact = self.isExact and isBelow
+			if isBelow {
+				for step, index in self.steps {
+					if index < owner.steps.length {
+						continue
+					}
+					if not isFixed(step) {
+						part.isExact = false
+						break
+					}
+					part.steps.push(copy step)
+				}
+			}
+			part
+		}
+
+		-- What contains both parts of one place.
+		function common = (self, other: Part): Part => {
+			let count = commonSteps(self.steps, other.steps)
+			assert 0 <= count <= self.steps.length
+			let isSame = count == self.steps.length and count == other.steps.length
+			Part {
+				root = self.root
+				steps = (copy self.steps)[..count]
+				reach = furthest(self.reach, other.reach)
+				isExact = self.isExact and other.isExact and isSame
+			}
+		}
+
+		-- A part of this collection or of this value which is no place.
+		function at = (self, step: SourceStep): Part => {
+			mutable part = copy self
+			if step is SourceStep.Length and part.reach == Reach.around {
+				part.reach = Reach.beside
+			}
+			part.push(step)
+			part
+		}
+
+		-- The items of this collection, or the one with this name when there is one.
+		function item = (self, item: Operand?): Part => {
+			mutable part = self.at(SourceStep.Items)
+			if item is none {
+				part.isExact = false
+			} else {
+				part.push(SourceStep.Item { item = copy item })
+			}
+			part
+		}
+
+		-- The same part for a reader that sees it in another type. The type can hide which fields
+		-- are `state` fields, so all of them count.
+		function seeAs = (self, types: Types, given: TypeId, seen: TypeId) mutates self.reach => {
+			if self.reach == Reach.around and not types.hasStatesOf(seen, given) {
+				self.reach = Reach.inside
+			}
+		}
+	}
+
+	function furthest = (first: Reach, second: Reach): Reach =>
+		if Integer(first) >= Integer(second) { first } else { second }
+
+	-- Something in this place.
+	function within = (place: LocalId): Part => Part { root = place, isExact = false }
+}
+
+function isFixed = (step: SourceStep): Boolean => when step is {
+	SourceStep.Item as { item } => item is not Operand.Place
+	else => true
+}
+
+-- How many steps two ways share from their start.
+function commonSteps = (first: Array<SourceStep>, second: Array<SourceStep>): Integer => {
+	mutable count = 0
+	while count < first.length and count < second.length and first[count] == second[count] {
+		count += 1
+	}
+	count
+}

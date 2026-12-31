@@ -1,0 +1,28 @@
+use { Constant, Operand, Place, Value } = deps.ir.program.core
+
+-- Short names for the operands and the values that several files write.
+export namespace = {
+	function constantOf = (operand: Operand): Constant? => when operand is {
+		Operand.Constant as constant => copy constant
+		else => none
+	}
+
+	function constant = (value: Constant): Operand => Operand.Constant(copy value)
+
+	function integer = (value: BigInt): Operand => Operand.Constant(Constant.Integer(value))
+
+	function boolean = (value: Boolean): Operand => Operand.Constant(Constant.Boolean(value))
+
+	function text = (value: String): Operand => Operand.Constant(Constant.String(value))
+
+	function missing = (): Operand => Operand.Constant(Constant.None)
+
+	-- A field of a place.
+	function fieldOf = (place: Place, position: Integer): Place => {
+		mutable field = copy place
+		field.path.push(deps.ir.program.core.PathStep.Position { position })
+		field
+	}
+
+	function useOf = (operand: Operand): Value => Value.Use { operand = copy operand }
+}

@@ -1,0 +1,214 @@
+use {
+	BinaryOperator
+	Builtin
+	Call
+	constantType
+	LengthUse
+	Operand
+	Overflow
+	Place
+	Program
+	SourceStep
+	Statement
+	UnaryOperator
+	Value
+	operandPlace
+	placeOf
+	read
+} = deps.ir.program.core
+use { TypeId, booleanType, int53Type } = deps.ir.types
+use { at } = deps.foundation
+use { constantOf, integer } = root.operands
+use { changesPool } = root.reactivity.code.accesses
+use { entryKey, entryPart, entryValues, partOf, taken } = root.reactivity.code.core
+use { Part } = root.reactivity.parts
+use { change, Pass, writeFinalize } = root.reactivity.writer.core
+use { pathOf } = root.reactivity.writer.handles
+
+-- What a store and a change of a collection tell their observers.
+export namespace = {
+	-- Stores the value, then tells it. One that is compared and equals the one before changes
+	-- nothing.
+	function assign = (
+		program: Program
+		pass: Pass
+		place: Place
+		value: Value
+	) mutates pass.signatures.types, pass.writer => {
+		let part = partOf(program, pass.code(), place)
+		let valueType = place.valueType(program.types, program.functionAt(pass.writer.functionId))
+		assert valueType is not none
+		use known = pass.writer.known
+		let isEmpty = place.path.length == 0 and known is not none and known.isEmpty(place.local)
+		writeFinalize(pass)
+		if pathOf(pass, part) is none or isEmpty or not program.types.isCompared(valueType) {
+			pass.writer.push(Statement.Assign { place = copy place, value = copy value })
+			change(pass, part)
+			return
+		}
+		let new = if value is Value.Use and isComparable(program, pass, valueType, value.operand) {
+			copy value.operand
+		} else {
+			let stored = placeOf(pass.writer.temporary(valueType, value))
+			if program.types.isImmediate(valueType) {
+				Operand.Place { place = stored }
+			} else {
+				Operand.Move { place = stored }
+			}
+		}
+		let isDifferent = differ(pass, place, new)
+		pass.writer.open()
+		pass.writer.push(Statement.Assign {
+			place = copy place
+			value = Value.Use { operand = copy new }
+		})
+		change(pass, part)
+		pass.writer.closeWhen(isDifferent)
+	}
+
+	-- Tells what a built-in is about to change in a collection.
+	function changeCollection = (program: Program, pass: Pass, call: Call) mutates pass.writer => {
+		let changed = call.arrayChange()
+		if changed is none {
+			return
+		}
+		let collection = partOf(program, pass.code(), changed.place)
+		let length = collection.at(SourceStep.Length)
+		let items = collection.at(SourceStep.Items)
+		if pathOf(pass, items) is none {
+			return
+		}
+		when changed.method is {
+			Builtin.arraySort | Builtin.arrayReverse => change(pass, items)
+			Builtin.arraySwap => {
+				for index in changed.indices {
+					change(pass, collection.item(index))
+				}
+			}
+			Builtin.arrayPush => {
+				let next = lengthOf(pass, changed.place)
+				change(pass, length)
+				change(pass, collection.item(next))
+			}
+			-- Nothing has read the place of the item yet.
+			Builtin.poolAdd => change(pass, length)
+			Builtin.arrayPop => changeLast(pass, changed.place, collection)
+			Builtin.tablePut => {
+				assert changed.value is not none
+				changeEntry(program, pass, changed.place, changed.value)
+			}
+			Builtin.tableTake => {
+				change(pass, length)
+				change(pass, taken(program, pass.code(), changed.place, at(changed.indices, 0)))
+			}
+			else => {
+				let isTaken = changed.method is Builtin.arrayDelete | Builtin.arrayTake
+				change(pass, length)
+				if isTaken and changesPool(program, pass.code(), changed.place) {
+					change(pass, collection.item(at(changed.indices, 0)))
+				} else {
+					change(pass, items)
+				}
+			}
+		}
+	}
+}
+
+function changeLast = (pass: Pass, place: Place, collection: Part) mutates pass.writer => {
+	let count = lengthOf(pass, place)
+	let isFilled = pass.writer.compute(booleanType, BinaryOperator.greater, count, integer(0n))
+	pass.writer.open()
+	let last = pass.writer.compute(int53Type, BinaryOperator.subtract, count, integer(1n))
+	change(pass, collection.at(SourceStep.Length))
+	change(pass, collection.item(last))
+	pass.writer.closeWhen(isFilled)
+}
+
+-- Whether an equality accepts the operand beside a place of this type.
+function isComparable = (
+	program: Program
+	pass: Pass
+	valueType: TypeId
+	operand: Operand
+): Boolean mutates pass.signatures.types => {
+	let constant = constantOf(operand)
+	if constant is not none {
+		let given = constantType(pass.signatures.types, constant)
+		return pass.signatures.types.acceptsForEquality(valueType, given)
+	}
+	let other = operandPlace(operand)?.valueType(
+		program.types
+		program.functionAt(pass.writer.functionId)
+	)
+	other is not none and program.types.same(other, valueType)
+}
+
+function differ = (pass: Pass, place: Place, value: Operand): Operand mutates pass.writer => {
+	let given = operandPlace(value)
+	pass.writer.compute(
+		booleanType
+		BinaryOperator.notEqual
+		Operand.Place { place = copy place }
+		if given is none { copy value } else { Operand.Place { place = given } }
+	)
+}
+
+function lengthOf = (pass: Pass, place: Place): Operand mutates pass.writer => read(
+	pass.writer.temporary(int53Type, Value.Unary {
+		operator = UnaryOperator.Length { reason = LengthUse.value }
+		operand = Operand.Place { place = copy place }
+		overflow = Overflow.Impossible
+	})
+)
+
+-- A new entry changes the length. One that replaces another changes its value only.
+function changeEntry = (
+	program: Program
+	pass: Pass
+	table: Place
+	entry: Operand
+) mutates pass.writer => {
+	let item = entryPart(program, pass.code(), table, entry)
+	let key = entryKey(program, pass.code(), table, entry)
+	let found = pass.writer.compute(
+		int53Type
+		BinaryOperator.keyIndex
+		Operand.Place { place = copy table }
+		key
+	)
+	let isNew = pass.writer.compute(booleanType, BinaryOperator.less, found, integer(0n))
+	pass.writer.open()
+	change(pass, partOf(program, pass.code(), table).at(SourceStep.Length))
+	change(pass, item)
+	pass.writer.open()
+	replaceValue(program, pass, table, found, entry, item)
+	pass.writer.closeIf(isNew)
+}
+
+function replaceValue = (
+	program: Program
+	pass: Pass
+	table: Place
+	found: Operand
+	entry: Operand
+	item: Part
+) mutates pass.writer => {
+	let replaced = entryValues(program, pass.code(), table, found, entry)
+	if replaced is none {
+		return
+	}
+	let value = item.at(SourceStep.Field { name = "1" })
+	let valueType = replaced.new.valueType(
+		program.types
+		program.functionAt(pass.writer.functionId)
+	)
+	assert valueType is not none
+	if not program.types.isCompared(valueType) {
+		change(pass, value)
+		return
+	}
+	let isDifferent = differ(pass, replaced.old, Operand.Place { place = copy replaced.new })
+	pass.writer.open()
+	change(pass, value)
+	pass.writer.closeWhen(isDifferent)
+}

@@ -1,0 +1,59 @@
+use { Function, FunctionId, ModuleId, Program } = deps.ir.program.core
+use { observerType } = deps.ir.types
+use { small } = deps.foundation
+use { newSignatures, write, writeLayouts } = root.reactivity.signatures
+use { newSources } = root.reactivity.sources.core
+use { newWriter, Pass, writeFunction } = root.reactivity.writer.core
+
+-- Adds to a whole program the sources of the places that an observer can follow, what each observer
+-- reads and what the program changes. `design/lowering.md` gives the rules.
+export namespace = {
+	-- The program for the engines, or none when nothing in it can observe a place. A function that
+	-- the pass does not change is the same in both.
+	function observe = (program: Program): Program? => {
+		if not hasObservers(program) {
+			return none
+		}
+		let sources = newSources(program)
+		let signatures = newSignatures(program.types, sources)
+		mutable modules = copy program.modules
+		mutable moduleSources: Array<ModuleId?> = []
+		for module, index in program.modules {
+			if sources.moduleHasSource(small(index)) {
+				moduleSources.push(small(modules.length))
+				modules.push(signatures.sourceOf(module))
+			} else {
+				moduleSources.push(none)
+			}
+		}
+		let changesTypes = sources.changesSignatures()
+		mutable pass = Pass {
+			sources
+			signatures
+			modules = moduleSources
+			writer = newWriter(program, program.entry)
+		}
+		let functions = program.functions.map((owner, index): Function => {
+			let functionId: FunctionId = small(index)
+			if not changesTypes and not pass.sources.usesSource(program, functionId) {
+				return copy owner
+			}
+			pass.writer = newWriter(program, functionId)
+			writeFunction(program, pass)
+		})
+		writeLayouts(pass.signatures, pass.sources)
+		Program {
+			modules = modules.map((module) => write(pass.signatures, pass.sources, module))
+			functions
+			types = copy pass.signatures.types
+			entry = program.entry
+			tests = copy program.tests
+			libraries = copy program.libraries
+		}
+	}
+
+	function hasObservers = (program: Program): Boolean =>
+		program.functions.some(
+			(owner) => owner.locals.some((local) => local.valueType == observerType)
+		)
+}

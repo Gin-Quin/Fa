@@ -1,0 +1,165 @@
+use { Reach, furthest } = root.reactivity.parts
+
+-- How far each place is followed, and how the places that name each other settle it.
+export namespace = {
+	-- Which parts of a place an observer can follow.
+	type Level = Enum {
+		nothing
+
+		-- What is in a `state` field or holds one: the place itself is not declared with `state`.
+		marked
+
+		full
+	}
+
+	function follows = (level: Level, reach: Reach?): Boolean => {
+		if reach is none { return false }
+		when level is {
+			Level.nothing => false
+			Level.marked => reach != Reach.beside
+			Level.full => true
+		}
+	}
+
+	-- A place that a name of the program designates: a local, a module value, or a parameter of the
+	-- functions of one signature.
+	type Node = {
+		level: Level = Level.nothing
+
+		-- The part nearest to a `state` field that an observer reads.
+		read: Reach? = none
+
+		-- The same for what the program changes.
+		change: Reach? = none
+
+		-- Whether something follows a change of the place.
+		isLive: Boolean = false
+
+		-- Whether the function makes the source of its parameter when its caller gives none.
+		isOwn: Boolean = false
+
+		-- Whether an observer can look at the place of the parameter after the call.
+		isFollowed: Boolean = false
+
+		-- Whether the parameter is the place where a computation stores its `derived` value.
+		isDerived: Boolean = false
+
+		-- Whether the program reads or changes a part that this level follows.
+		function uses = (self, level: Level): Boolean => {
+			let { read, change } = self
+			follows(
+				level
+				if read is none { change } else if change is none { read } else {
+					furthest(read, change)
+				}
+			)
+		}
+
+		function hasSource = (self): Boolean => self.isLive and self.uses(self.level)
+
+		-- Each of these raises a value when the other one is greater, and says whether it did.
+		function raiseLevel = (self, level: Level): Boolean mutates self.level => {
+			let isRaised = Integer(level) > Integer(self.level)
+			if isRaised { self.level = level }
+			isRaised
+		}
+
+		function raiseRead = (self, reach: Reach?): Boolean mutates self.read => {
+			let isRaised = rank(reach) > rank(self.read)
+			if isRaised { self.read = reach }
+			isRaised
+		}
+
+		function raiseChange = (self, reach: Reach?): Boolean mutates self.change => {
+			let isRaised = rank(reach) > rank(self.change)
+			if isRaised { self.change = reach }
+			isRaised
+		}
+
+		function follow = (self, isFollowed: Boolean): Boolean mutates self.isFollowed => {
+			let isRaised = isFollowed and not self.isFollowed
+			if isRaised { self.isFollowed = true }
+			isRaised
+		}
+
+		function enliven = (self, isLive: Boolean): Boolean mutates self.isLive => {
+			let isRaised = isLive and not self.isLive
+			if isRaised { self.isLive = true }
+			isRaised
+		}
+	}
+
+	-- A part of the first place is what the second one designates.
+	type Edge = {
+		owner: Integer
+		name: Integer
+		reach: Reach
+
+		-- The level of the name, from the one of the owner.
+		function lend = (self, owner: Level): Level =>
+			if not follows(owner, self.reach) {
+				Level.nothing
+			} else if self.reach == Reach.inside {
+				Level.full
+			} else {
+				owner
+			}
+
+		-- The part of the owner that a use of this part of the name is.
+		function giveBack = (self, used: Reach?): Reach? =>
+			if used is not none and self.reach == Reach.inside { Reach.inside } else { used }
+	}
+
+	-- In which direction something goes along the edges: from the owner to the name, or back.
+	type Way = Enum { down, up }
+
+	-- Follows each edge, then again those that leave a place which moved.
+	function settle = (
+		nodes: Array<Node>
+		edges: Array<Edge>
+		way: Way
+		follow: (nodes: Array<Node>, edge: Edge) => Boolean mutates nodes[..]
+	) mutates nodes[..], edges => {
+		let isDown = way == Way.down
+		edges.sortInPlace((first, second) => start(first, isDown) - start(second, isDown))
+		mutable pending = edges.map((_edge, index) => index)
+		pending.reverseInPlace()
+		while let index = pending.pop() {
+			use edge = deps.foundation.at(edges, index)
+			if follow(nodes, edge) {
+				let place = if isDown { edge.name } else { edge.owner }
+				mutable leaving = firstFrom(edges, place, isDown)
+				while 0 <= leaving < edges.length and start(edges[leaving], isDown) == place {
+					pending.push(leaving)
+					leaving += 1
+				}
+			}
+		}
+	}
+}
+
+use { Edge } = levels
+
+function rank = (reach: Reach?): Integer => if reach is none { -1 } else { Integer(reach) }
+
+function start = (edge: Edge, isDown: Boolean): Integer =>
+	if isDown { edge.owner } else { edge.name }
+
+-- The first edge that leaves this place or one after it.
+function firstFrom = (
+	edges: Array<Edge>
+	place: Integer
+	isDown: Boolean
+): (Integer where self >= 0) => {
+	mutable low: Integer where self >= 0 = 0
+	mutable high = edges.length
+	while low < high {
+		let middle = (low + high) // 2
+		if start(deps.foundation.at(edges, middle), isDown) < place {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	low
+}

@@ -1,0 +1,573 @@
+use {
+	BinaryOperator
+	Block
+	Callee
+	Constant
+	Function
+	FunctionId
+	Local
+	LocalId
+	ModuleId
+	Operand
+	Overflow
+	Program
+	SourcePath
+	Statement
+	Value
+	calleeResult
+	placeOf
+	read
+	statementCall
+} = deps.ir.program.core
+use { orderLocals } = deps.ir.program.locals
+use { Ownership, TypeId, booleanType, neverType, noneType, sourceType } = deps.ir.types
+use { at, small } = deps.foundation
+use { integer, missing } = root.operands
+use { accesses, Access } = root.reactivity.code.accesses
+use {
+	alias
+	changedByC
+	Code
+	isName
+	isSelection
+	returnedSelection
+} = root.reactivity.code.core
+use { Known } = root.reactivity.known
+use { Part } = root.reactivity.parts
+use { Signatures, write } = root.reactivity.signatures
+use { importOf, Sources } = root.reactivity.sources.core
+use { assign, changeCollection } = root.reactivity.writer.changes
+use { pathOf, sourceOf, storeSource, withArguments, writeAlias } = root.reactivity.writer.handles
+
+-- Writes a function again, with its sources, its reads and its changes.
+export namespace = {
+	-- The pass on a whole program.
+	type Pass = {
+		sources: Sources
+		signatures: Signatures
+
+		-- The value of the modules that holds the source of each one.
+		modules: Array<ModuleId?>
+
+		writer: Writer
+
+		-- The code of the function in progress.
+		function code = (self): Code in self.sources.codes =>
+			at(self.sources.codes, self.writer.functionId)
+	}
+
+	-- What is known of the function in progress.
+	type Writer = {
+		functionId: FunctionId
+		names: Set<String>
+		locals: Array<Local>
+
+		-- The local that holds the source of each local.
+		handles: Array<LocalId?>
+
+		-- The blocks in progress, from the body to the innermost one.
+		blocks: Array<Block> = [{}]
+
+		-- It stays just before the assignment that it prepares.
+		finalize: Statement? = none
+
+		-- None after a statement that never completes.
+		known: Known? = {}
+
+		function top = (self): Block in self.blocks => {
+			let last = self.blocks.length - 1
+			assert 0 <= last < self.blocks.length
+			self.blocks[last]
+		}
+
+		function push = (self, statement: Statement) mutates self.blocks[..] => {
+			self.top().statements.push(copy statement)
+		}
+
+		function open = (self) mutates self.blocks => {
+			self.blocks.push({})
+		}
+
+		function close = (self): Block mutates self.blocks => {
+			let block = self.blocks.pop()
+			assert block is not none
+			block
+		}
+
+		-- The handle of a local, which has a source.
+		function handle = (self, local: LocalId): LocalId? => at(self.handles, local)
+
+		function add = (
+			self
+			name: String
+			ownership: Ownership
+			valueType: TypeId
+		): LocalId mutates self.locals => {
+			self.locals.push({ name, ownership, valueType })
+			small(self.locals.length - 1)
+		}
+
+		function local = (
+			self
+			ownership: Ownership
+			valueType: TypeId
+		): LocalId mutates self.locals, self.names => {
+			mutable number = self.locals.length
+			while self.names.includes("%{number}") {
+				number += 1
+			}
+			self.names.add("%{number}")
+			self.add("%{number}", ownership, valueType)
+		}
+
+		function declare = (self, local: LocalId, value: Value) mutates self.blocks[..] => {
+			self.top().statements.push(Statement.Declare { local, value = copy value })
+		}
+
+		function temporary = (
+			self
+			valueType: TypeId
+			value: Value
+		): LocalId mutates self.locals, self.names, self.blocks[..] => {
+			let local = self.local(Ownership.owned, valueType)
+			self.declare(local, value)
+			local
+		}
+
+		function compute = (
+			self
+			valueType: TypeId
+			operator: BinaryOperator
+			left: Operand
+			right: Operand
+		): Operand mutates self.locals, self.names, self.blocks[..] => read(
+			self.temporary(valueType, Value.Binary {
+				operator
+				left = copy left
+				right = copy right
+				overflow = Overflow.Impossible
+			})
+		)
+
+		-- Closes two blocks: the one that runs in some cases only, then the one of the other cases.
+		function closeIf = (self, condition: Operand) mutates self.blocks => {
+			let elseBlock = self.close()
+			let thenBlock = self.close()
+			self
+				.top()
+				.statements
+				.push(Statement.If { condition = copy condition, thenBlock, elseBlock })
+		}
+
+		-- Closes a block that runs in some cases only.
+		function closeWhen = (self, condition: Operand) mutates self.blocks => {
+			self.open()
+			self.closeIf(condition)
+		}
+	}
+
+	function newWriter = (program: Program, functionId: FunctionId): Writer => {
+		use owner = program.functionAt(functionId)
+		Writer {
+			functionId
+			names = Set.from(owner.locals.map((local) => local.name))
+			locals = copy owner.locals
+			handles = owner.locals.map((_local) => none)
+		}
+	}
+
+	-- The function of the writer, with its sources.
+	function writeFunction = (
+		program: Program
+		pass: Pass
+	): Function mutates pass.signatures, pass.writer => {
+		let functionId = pass.writer.functionId
+		use owner = program.functionAt(functionId)
+		mutable imports: Set<LocalId> = []
+		for statement in owner.body.statements {
+			let imported = importOf(statement)
+			if imported is not none {
+				imports.add(imported.local)
+			}
+		}
+		mutable parameters: Array<LocalId> = []
+		for declared, index in owner.locals {
+			let local: LocalId = small(index)
+			let isParameter = index < owner.parameterCount
+			if pass.sources.hasSource(functionId, local) {
+				let handle = addHandle(
+					program
+					pass
+					declared
+					isParameter
+					imports.includes(local)
+				)
+				assert local < pass.writer.handles.length
+				pass.writer.handles[local] = handle
+				if isParameter
+					and not isName(program.types, declared.ownership, declared.valueType) {
+					pass.writer.declare(handle, Value.Source { path = none })
+				} else if isParameter {
+					parameters.push(handle)
+					if pass.sources.ownsSource(functionId, local) {
+						let own = ownSource(pass, handle)
+						assert local < pass.writer.handles.length
+						pass.writer.handles[local] = own
+					}
+				}
+			}
+			if isParameter {
+				use written = at(pass.writer.locals, local)
+				written.isFollowed = written.isFollowed
+					or pass.sources.isFollowed(functionId, local)
+				parameters.push(local)
+			}
+		}
+		writeStatements(program, pass, owner.body)
+		let body = pass.writer.close()
+		mutable locals = copy pass.writer.locals
+		for local in locals {
+			local.valueType = write(pass.signatures, pass.sources, local.valueType)
+		}
+		mutable written = Function {
+			name = owner.name
+			file = owner.file
+			parameterCount = owner.parameterCount
+			result = write(pass.signatures, pass.sources, owner.result)
+			errors = if owner.errors is none { none } else {
+				write(pass.signatures, pass.sources, owner.errors)
+			}
+			isAsync = owner.isAsync
+			locals
+			body
+			outside = copy owner.outside
+		}
+		orderLocals(written, parameters)
+		written
+	}
+
+	-- Writes the statements of a block at the end of the block in progress.
+	function writeStatements = (
+		program: Program
+		pass: Pass
+		block: Block
+	) mutates pass.signatures, pass.writer => {
+		for statement in block.statements {
+			if statement is not Statement.Assign {
+				writeFinalize(pass)
+			}
+			writeStatement(program, pass, statement)
+		}
+		writeFinalize(pass)
+	}
+
+	function writeFinalize = (pass: Pass) mutates pass.writer.blocks[..], pass.writer.finalize => {
+		if pass.writer.finalize is not none {
+			pass.writer.push(pass.writer.finalize)
+			pass.writer.finalize = none
+		}
+	}
+
+	-- Tells the observers that the part changes.
+	function change = (pass: Pass, part: Part) mutates pass.writer.blocks[..] => {
+		let path = pathOf(pass, part)
+		if path is none {
+			return
+		}
+		let change = Statement.Change { path }
+		use statements = pass.writer.top().statements
+		if statements.length == 0 or statements[-1] != change {
+			statements.push(change)
+		}
+	}
+
+	function noSource = (): Value => Value.Use { operand = missing() }
+}
+
+use { change, noSource, Pass, writeStatements } = core
+
+-- The source that the caller gives, or a new one.
+function ownSource = (pass: Pass, given: LocalId): LocalId mutates pass.writer => {
+	let own = pass.writer.temporary(pass.signatures.optionalSource, Value.Source {
+		path = SourcePath { source = placeOf(given) }
+	})
+	let isAbsent = pass.writer.temporary(booleanType, Value.Is {
+		operand = read(own)
+		member = noneType
+	})
+	pass.writer.open()
+	storeSource(pass, own, Value.Source { path = none })
+	pass.writer.closeWhen(read(isAbsent))
+	own
+}
+
+-- The local for the source of this one.
+function addHandle = (
+	program: Program
+	pass: Pass
+	declared: Local
+	isParameter: Boolean
+	isImport: Boolean
+): LocalId mutates pass.writer.locals, pass.writer.names => {
+	let isNamed = isName(program.types, declared.ownership, declared.valueType)
+	let ownership = if isImport {
+		Ownership.mutated
+	} else if isNamed and isParameter {
+		Ownership.borrowed
+	} else {
+		Ownership.owned
+	}
+	let valueType = if isImport {
+		pass.signatures.sourceOf(declared.valueType)
+	} else if isNamed {
+		pass.signatures.optionalSource
+	} else {
+		sourceType
+	}
+	let name = "%{declared.name}"
+	if declared.isTemporary() or not pass.writer.names.add(name) {
+		pass.writer.local(ownership, valueType)
+	} else {
+		pass.writer.add(name, ownership, valueType)
+	}
+}
+
+function writeStatement = (
+	program: Program
+	pass: Pass
+	statement: Statement
+) mutates pass.signatures, pass.writer => {
+	for access in accesses(program, pass.code(), statement) {
+		when access is {
+			Access.Read as { part } => writeRead(pass, part)
+			Access.ReadFromEnd as { part, index } => writeReadFromEnd(pass, part, index)
+			Access.Store | Access.Lend => {}
+		}
+	}
+	when statement is {
+		Statement.If as { condition, thenBlock, elseBlock } => {
+			let known = copy pass.writer.known
+			pass.writer.open()
+			writeStatements(program, pass, thenBlock)
+			let afterThen = copy pass.writer.known
+			pass.writer.known = known
+			pass.writer.open()
+			writeStatements(program, pass, elseBlock)
+			meet(pass, afterThen)
+			pass.writer.closeIf(condition)
+		}
+		Statement.Loop as { label, parallelism, body } => {
+			if pass.writer.known is not none {
+				pass.writer.known.passAny(body)
+			}
+			let known = copy pass.writer.known
+			pass.writer.open()
+			writeStatements(program, pass, body)
+			let written = pass.writer.close()
+			pass.writer.known = known
+			pass.writer
+				.top()
+				.statements
+				.push(Statement.Loop { label, parallelism = copy parallelism, body = written })
+		}
+		Statement.Catch as { body, error, handler } => {
+			mutable known = copy pass.writer.known
+			pass.writer.open()
+			writeStatements(program, pass, body)
+			let written = pass.writer.close()
+			if known is not none {
+				known.passAny(body)
+			}
+			let afterBody = copy pass.writer.known
+			pass.writer.known = known
+			pass.writer.open()
+			let handle = pass.writer.handle(error)
+			if handle is not none {
+				pass.writer.declare(handle, Value.Source { path = none })
+			}
+			writeStatements(program, pass, handler)
+			let writtenHandler = pass.writer.close()
+			meet(pass, afterBody)
+			pass.writer
+				.top()
+				.statements
+				.push(Statement.Catch { body = written, error, handler = writtenHandler })
+		}
+		else => {
+			writeSimple(program, pass, statement)
+			if neverCompletes(program, pass, statement) {
+				pass.writer.known = none
+			} else if pass.writer.known is not none {
+				pass.writer.known.pass(statement)
+			}
+		}
+	}
+}
+
+-- What two paths have in common where they meet. None is a path that does not get there.
+function meet = (pass: Pass, other: Known?) mutates pass.writer.known => {
+	if other is none {
+		return
+	}
+	if pass.writer.known is none {
+		pass.writer.known = copy other
+	} else {
+		mutable common = copy other
+		common.meet(pass.writer.known)
+		pass.writer.known = common
+	}
+}
+
+function neverCompletes = (
+	program: Program
+	pass: Pass
+	statement: Statement
+): Boolean => when statement is {
+	Statement.Return | Statement.Throw | Statement.Break | Statement.Continue => true
+	Statement.Stop | Statement.AssertionFailed => true
+	Statement.Call as { callee } => {
+		if callee is Callee.Builtin { false } else {
+			let caller = pass.writer.functionId
+			calleeResult(program, program.functionAt(caller), callee) == neverType
+		}
+	}
+	else => false
+}
+
+-- A statement that holds no block.
+function writeSimple = (
+	program: Program
+	pass: Pass
+	statement: Statement
+) mutates pass.signatures, pass.writer => {
+	if statement is Statement.Finalize {
+		pass.writer.finalize = copy statement
+		return
+	}
+	let call = statementCall(statement)
+	if call is not none {
+		changeCollection(program, pass, call)
+	}
+	let written = withArguments(program, pass, statement)
+	if statement is Statement.Declare {
+		writeRoot(program, pass, statement.local, statement)
+	}
+	if written is Statement.Assign and written.value is not Value.Select {
+		assign(program, pass, written.place, written.value)
+	} else {
+		pass.writer.push(written)
+	}
+	if call is not none {
+		for part in changedByC(program, pass.code(), call) {
+			change(pass, part)
+		}
+	}
+	writeName(program, pass, statement)
+}
+
+-- The source of a place starts before the place.
+function writeRoot = (
+	program: Program
+	pass: Pass
+	local: LocalId
+	statement: Statement
+) mutates pass.writer.blocks[..] => {
+	let handle = pass.writer.handle(local)
+	use declared = program.functionAt(pass.writer.functionId).local(local)
+	if handle is not none
+		and declared.ownership == Ownership.owned
+		and alias(program, pass.code(), statement) is none
+		and importOf(statement) is none {
+		let isNamed = isSelection(program.types, declared.valueType)
+		pass.writer.declare(handle, if isNamed { noSource() } else { Value.Source { path = none } })
+	}
+}
+
+-- The source of a name follows the statement that says what it names.
+function writeName = (program: Program, pass: Pass, statement: Statement) mutates pass.writer => {
+	let imported = importOf(statement)
+	if imported is not none {
+		let handle = pass.writer.handle(imported.local)
+		let module = at(pass.modules, imported.module)
+		if handle is not none and module is not none {
+			pass.writer.declare(handle, Value.Module { module })
+		}
+		return
+	}
+	when statement is {
+		Statement.Expose as { local, module } => {
+			let handle = pass.writer.handle(local)
+			let source = at(pass.modules, module)
+			if handle is not none and source is not none {
+				pass.writer.push(Statement.Expose { local = handle, module = source })
+			}
+			return
+		}
+		Statement.ClearReference as { local } => {
+			clearSource(pass, local)
+			return
+		}
+		Statement.Assign as { place, value } => {
+			if value is Value.Select and value.selected is none {
+				clearSource(pass, place.local)
+				return
+			}
+		}
+		else => {}
+	}
+	let named = alias(program, pass.code(), statement)
+	if named is none {
+		return
+	}
+	let selection = returnedSelection(pass.code(), statement)
+	if selection is not none {
+		let handle = pass.writer.handle(selection)
+		if handle is not none {
+			let source = sourceOf(pass, named.part)
+			if source is not none {
+				storeSource(pass, handle, source)
+			}
+		}
+	}
+	let handle = pass.writer.handle(named.local)
+	if handle is not none {
+		writeAlias(program, pass, handle, named.part, statement)
+	}
+}
+
+function clearSource = (pass: Pass, local: LocalId) mutates pass.writer.blocks[..] => {
+	let handle = pass.writer.handle(local)
+	if handle is not none {
+		storeSource(pass, handle, noSource())
+	}
+}
+
+-- The path of the part to look at, unless a statement before always does.
+function readPath = (pass: Pass, part: Part): SourcePath? => {
+	use known = pass.writer.known
+	if known is none or not pass.code().isObserved or known.hasRead(part) { none } else {
+		pathOf(pass, part)
+	}
+}
+
+function writeRead = (pass: Pass, part: Part) mutates pass.writer.blocks[..], pass.writer.known => {
+	let path = readPath(pass, part)
+	if path is none {
+		return
+	}
+	pass.writer.push(Statement.Read { path })
+	if pass.writer.known is not none and pass.code().isLasting(part) {
+		pass.writer.known.addRead(part)
+	}
+}
+
+function writeReadFromEnd = (pass: Pass, part: Part, index: Operand) mutates pass.writer => {
+	let path = readPath(pass, part)
+	if path is none {
+		return
+	}
+	let isFromEnd = pass.writer.compute(booleanType, BinaryOperator.less, index, integer(0n))
+	pass.writer.open()
+	pass.writer.push(Statement.Read { path })
+	pass.writer.closeWhen(isFromEnd)
+}

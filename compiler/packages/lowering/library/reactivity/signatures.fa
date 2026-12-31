@@ -1,0 +1,86 @@
+use {
+	Ownership
+	Parameter
+	TypeId
+	TypeKind
+	Types
+	mapParts
+	noneType
+	sourceType
+} = deps.ir.types
+use { isSelection } = root.reactivity.code.core
+use { Sources } = root.reactivity.sources.core
+
+-- The types of the functions that receive the source of a parameter.
+export namespace = {
+	type Signatures = {
+		-- Those of the program, then the new ones.
+		types: Types
+
+		-- Whether a type of the program changes.
+		isNeeded: Boolean
+
+		-- What each type of the program becomes.
+		written: Map<TypeId, TypeId> = []
+
+		-- The type of a source that a place can lack.
+		optionalSource: TypeId
+
+		-- The type of the source of a module value of this type. What a reference leads to can have
+		-- none.
+		function sourceOf = (self, module: TypeId): TypeId =>
+			if isSelection(self.types, module) { self.optionalSource } else { sourceType }
+	}
+
+	function newSignatures = (types: Types, sources: Sources): Signatures => {
+		mutable written = copy types
+		let optionalSource = written.union([sourceType, noneType])
+		Signatures { types = written, isNeeded = sources.changesSignatures(), optionalSource }
+	}
+
+	-- The type in the program with sources.
+	function write = (
+		signatures: Signatures
+		sources: Sources
+		id: TypeId
+	): TypeId mutates signatures.types, signatures.written => {
+		if not signatures.isNeeded or signatures.types.kind(id) is TypeKind.Recursive {
+			return id
+		}
+		let known = signatures.written.get(id)
+		if known is not none {
+			return known
+		}
+		let kind = copy signatures.types.kind(id)
+		mutable changed = mapParts(kind, (part) => write(signatures, sources, part))
+		if changed is TypeKind.Function {
+			mutable parameters: Array<Parameter> = []
+			for parameter, position in changed.parameters {
+				let { hasSource, isFollowed } = sources.ofSignature(id, position)
+				if hasSource {
+					parameters.push({
+						ownership = Ownership.borrowed
+						valueType = signatures.optionalSource
+					})
+				}
+				parameters.push({ ...parameter, isFollowed })
+			}
+			changed.parameters = parameters
+		}
+		let written = signatures.types.intern(changed)
+		signatures.written[id] = written
+		written
+	}
+
+	-- Gives the definitions of the recursive types their new parts.
+	function writeLayouts = (
+		signatures: Signatures
+		sources: Sources
+	) mutates signatures.types, signatures.written => {
+		mutable definitions = copy signatures.types.layouts.definitions
+		for layout in definitions {
+			layout.definition = write(signatures, sources, layout.definition)
+		}
+		signatures.types.layouts = { definitions }
+	}
+}

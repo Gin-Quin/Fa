@@ -1,0 +1,571 @@
+use {
+	BinaryOperator
+	Builtin
+	Call
+	Callee
+	LengthUse
+	LocalId
+	Operand
+	Place
+	Program
+	SourceStep
+	Statement
+	UnaryOperator
+	Value
+	changesFirstArgument
+	observes
+	operandPlace
+	read
+	valueInputs
+} = deps.ir.program.core
+use { stringType } = deps.ir.types
+use {
+	alias
+	Argument
+	argumentOf
+	changedByC
+	Code
+	compares
+	entryPart
+	isForeign
+	keyed
+	parameterOf
+	partOf
+	returnedSelection
+	selected
+	Taking
+	taken
+} = root.reactivity.code.core
+use { Part } = root.reactivity.parts
+use { constantOf } = root.operands
+
+-- What each statement looks at and changes.
+export namespace = {
+	type Access = Union {
+		Read = { part: Part }
+
+		-- The statement looks at the part when this index counts from the end.
+		ReadFromEnd = { part: Part, index: Operand }
+
+		-- The statement itself changes the part.
+		Store = { part: Part }
+
+		-- Something else names the part from now on, or during a call.
+		Lend = { part: Part, receiver: Receiver }
+	}
+
+	type Receiver = Union {
+		-- An alias in the same function.
+		Alias = { local: LocalId }
+
+		Parameter = { callee: Callee, position: Integer }
+	}
+
+	function accesses = (program: Program, code: Code, statement: Statement): Array<Access> => {
+		mutable found: Array<Access> = []
+		visitStatement(program, code, statement, found)
+		found
+	}
+
+	-- Whether the items of the collection keep their places.
+	function changesPool = (program: Program, code: Code, collection: Place): Boolean => {
+		let given = collection.valueType(program.types, program.functionAt(code.functionId))
+		given is not none and program.types.isPool(given)
+	}
+}
+
+use { Access, changesPool, Receiver } = accesses
+
+function look = (code: Code, part: Part, found: Array<Access>) mutates found => {
+	if code.isObserved {
+		found.push(Access.Read { part = copy part })
+	}
+}
+
+function store = (part: Part, found: Array<Access>) mutates found => {
+	found.push(Access.Store { part = copy part })
+}
+
+function lend = (part: Part, receiver: Receiver, found: Array<Access>) mutates found => {
+	found.push(Access.Lend { part = copy part, receiver = copy receiver })
+}
+
+-- The indices that lead to a place.
+function visitWay = (
+	program: Program
+	code: Code
+	place: Place
+	found: Array<Access>
+) mutates found => {
+	if code.isObserved {
+		place.eachIndex((index) => visitRead(program, code, index, found))
+	}
+}
+
+function visitRead = (
+	program: Program
+	code: Code
+	operand: Operand
+	found: Array<Access>
+) mutates found => {
+	if not code.isObserved {
+		return
+	}
+	let place = operandPlace(operand)
+	if place is not none {
+		visitWay(program, code, place, found)
+		look(code, partOf(program, code, place), found)
+	}
+}
+
+function visitAll = (
+	program: Program
+	code: Code
+	operands: Array<Operand>
+	found: Array<Access>
+) mutates found => {
+	for operand in operands {
+		visitRead(program, code, operand, found)
+	}
+}
+
+-- Looks at which kind of value the operand holds, not at what is in it.
+function visitTest = (
+	program: Program
+	code: Code
+	operand: Operand
+	found: Array<Access>
+) mutates found => {
+	let place = operandPlace(operand)
+	if place is none {
+		return
+	}
+	visitWay(program, code, place, found)
+	let part = partOf(program, code, place)
+	let given = place.valueType(program.types, program.functionAt(code.functionId))
+	if given is not none and program.types.isScalar(given) {
+		look(code, part, found)
+	} else {
+		look(code, part.at(SourceStep.Present), found)
+	}
+}
+
+function visitStatement = (
+	program: Program
+	code: Code
+	statement: Statement
+	found: Array<Access>
+) mutates found => {
+	let named = alias(program, code, statement)
+	if named is not none {
+		visitAlias(program, code, statement, named.local, named.part, found)
+		return
+	}
+	when statement is {
+		Statement.Declare as { local, value } => {
+			if value is not none {
+				visitValue(program, code, value, local, found)
+			}
+		}
+		Statement.Assign as { place, value } => {
+			if value is not Value.Select {
+				visitValue(program, code, value, none, found)
+				visitWay(program, code, place, found)
+				store(partOf(program, code, place), found)
+			}
+		}
+		Statement.Call as call => visitCall(program, code, call, none, found)
+		Statement.Start as start => {
+			let callee = Callee.Function { functionId = start.functionId }
+			visitArguments(program, code, callee, start.arguments, Taking.detached, found)
+		}
+		Statement.If as { condition } => visitRead(program, code, condition, found)
+		Statement.Return as { operand } => {
+			if operand is not none {
+				visitRead(program, code, operand, found)
+			}
+		}
+		Statement.Throw as { operand } => visitRead(program, code, operand, found)
+		Statement.AssertionFailed as { operands } => visitAll(program, code, operands, found)
+		else => {}
+	}
+}
+
+function visitAlias = (
+	program: Program
+	code: Code
+	statement: Statement
+	local: LocalId
+	part: Part
+	found: Array<Access>
+) mutates found => {
+	let returned = returnedSelection(code, statement)
+	if returned is not none {
+		lend(part, Receiver.Alias { local = returned }, found)
+	}
+	if deps.foundation.at(code.names, local) is none {
+		lend(part, Receiver.Alias { local }, found)
+		let owner = selected(program, code, statement)
+		if owner is not none {
+			lend(owner, Receiver.Alias { local }, found)
+		}
+	}
+	when statement is {
+		Statement.Borrow as { place, guard } => visitGuarded(program, code, place, guard, found)
+		Statement.Reborrow as { place, guard } => visitGuarded(program, code, place, guard, found)
+		Statement.Declare as { value } => {
+			if value is Value.Select and value.selected is not none {
+				use chosen = value.selected
+				visitGuarded(program, code, chosen.place, chosen.guard, found)
+			}
+		}
+		Statement.Assign as { value } => {
+			if value is Value.Select and value.selected is not none {
+				use chosen = value.selected
+				visitGuarded(program, code, chosen.place, chosen.guard, found)
+			}
+		}
+		else => {}
+	}
+}
+
+function visitGuarded = (
+	program: Program
+	code: Code
+	place: Place
+	guard: Operand?
+	found: Array<Access>
+) mutates found => {
+	visitWay(program, code, place, found)
+	if guard is not none {
+		visitRead(program, code, guard, found)
+	}
+}
+
+function visitValue = (
+	program: Program
+	code: Code
+	value: Value
+	target: LocalId?
+	found: Array<Access>
+) mutates found => {
+	when value is {
+		Value.Use as { operand } => visitRead(program, code, operand, found)
+		Value.Is as { operand } => visitTest(program, code, operand, found)
+		Value.Closure as { functionId, captures } =>
+			visitArguments(
+				program
+				code
+				Callee.Function { functionId }
+				captures
+				Taking.closure
+				found
+			)
+		Value.Slice as { source, start, end } => {
+			visitRead(program, code, source, found)
+			visitRead(program, code, start, found)
+			visitRead(program, code, end, found)
+		}
+		Value.Transform as { operands } => visitAll(program, code, operands, found)
+		Value.Unary as { operator, operand } => {
+			if operator is UnaryOperator.Length {
+				visitLength(program, code, operator.reason, operand, target, found)
+			} else {
+				visitRead(program, code, operand, found)
+			}
+		}
+		Value.Binary as { operator, left, right } =>
+			visitBinary(program, code, operator, left, right, found)
+		Value.Call as call => visitCall(program, code, call, target, found)
+		Value.Start as start => {
+			let callee = Callee.Function { functionId = start.functionId }
+			visitArguments(program, code, callee, start.arguments, Taking.start, found)
+		}
+		Value.Record | Value.Array | Value.Tag => {
+			let inputs = valueInputs(value)
+			visitAll(program, code, inputs, found)
+			if target is none or not code.ignored.includes(target) {
+				for input in inputs {
+					visitCount(program, code, input, found)
+				}
+			}
+		}
+		Value.Select | Value.Arguments | Value.Module | Value.Observer => {}
+		Value.Source | Value.SourceAmong => {}
+	}
+}
+
+function visitLength = (
+	program: Program
+	code: Code
+	purpose: LengthUse
+	operand: Operand
+	target: LocalId?
+	found: Array<Access>
+) mutates found => {
+	let place = operandPlace(operand)
+	if place is none {
+		return
+	}
+	let given = place.valueType(program.types, program.functionAt(code.functionId))
+	if given == stringType or purpose == LengthUse.walk {
+		visitRead(program, code, operand, found)
+		return
+	}
+	visitWay(program, code, place, found)
+	-- The test of an index reads the item instead, and what counts with the length reads it.
+	let isGiven = target is none or code.given.includes(target)
+	if purpose == LengthUse.value or isGiven {
+		look(code, partOf(program, code, place).at(SourceStep.Length), found)
+	}
+}
+
+-- Looks at the length that the operand holds for the test of an index.
+function visitCount = (
+	program: Program
+	code: Code
+	operand: Operand
+	found: Array<Access>
+) mutates found => {
+	let place = operandPlace(operand)
+	if place is none {
+		return
+	}
+	use collection = code.bounds.get(place.local)
+	if collection is not none {
+		look(code, partOf(program, code, collection).at(SourceStep.Length), found)
+	}
+}
+
+-- The test of an index looks at the item, and at the length for an index that counts from the end.
+function visitTestedIndex = (
+	program: Program
+	code: Code
+	bound: Operand
+	index: Operand
+	found: Array<Access>
+) mutates found => {
+	let place = operandPlace(bound)
+	if place is none or place.path.length > 0 {
+		return
+	}
+	use collection = code.bounds.get(place.local)
+	if collection is not none {
+		let item = partOf(program, code, collection).item(index)
+		look(code, item.at(SourceStep.Present), found)
+		return
+	}
+	let length = code.lowest.get(place.local)
+	if length is none {
+		return
+	}
+	if constantOf(index) is not none {
+		visitCount(program, code, read(length), found)
+	} else if code.isObserved {
+		use counted = code.bounds.get(length)
+		if counted is not none {
+			let part = partOf(program, code, counted).at(SourceStep.Length)
+			found.push(Access.ReadFromEnd { part, index = copy index })
+		}
+	}
+}
+
+function visitBinary = (
+	program: Program
+	code: Code
+	operator: BinaryOperator
+	left: Operand
+	right: Operand
+	found: Array<Access>
+) mutates found => {
+	when operator is {
+		BinaryOperator.keyIndex => {
+			let table = operandPlace(left)
+			assert table is not none
+			visitWay(program, code, table, found)
+			look(code, keyed(program, code, table, right).at(SourceStep.Present), found)
+			visitRead(program, code, right, found)
+			return
+		}
+		BinaryOperator.isLive | BinaryOperator.departures => {
+			let pool = operandPlace(left)
+			assert pool is not none
+			visitWay(program, code, pool, found)
+			let item = partOf(program, code, pool).item(right)
+			look(code, item.at(SourceStep.Present), found)
+			visitRead(program, code, right, found)
+			return
+		}
+		BinaryOperator.slotOf => {
+			for operand in [copy left, copy right] {
+				let place = operandPlace(operand)
+				assert place is not none
+				visitWay(program, code, place, found)
+			}
+			return
+		}
+		else => {}
+	}
+	if constantOf(left) is deps.ir.program.core.Constant.None
+		or constantOf(right) is deps.ir.program.core.Constant.None {
+		visitTest(program, code, left, found)
+		visitTest(program, code, right, found)
+		return
+	}
+	if compares(operator) {
+		visitTestedIndex(program, code, left, right, found)
+		visitTestedIndex(program, code, right, left, found)
+	} else {
+		visitUntested(program, code, left, found)
+		visitUntested(program, code, right, found)
+	}
+	visitRead(program, code, left, found)
+	visitRead(program, code, right, found)
+}
+
+-- The test of an index that counts from the end has looked at the length.
+function visitUntested = (
+	program: Program
+	code: Code
+	operand: Operand
+	found: Array<Access>
+) mutates found => {
+	let local = operandPlace(operand)?.local
+	for (_opposite, length) in code.lowest {
+		if length == local {
+			return
+		}
+	}
+	visitCount(program, code, operand, found)
+}
+
+function visitCall = (
+	program: Program
+	code: Code
+	call: Call
+	target: LocalId?
+	found: Array<Access>
+) mutates found => {
+	when call.callee is {
+		Callee.Builtin as { builtin } => {
+			if observes(builtin) {
+				return
+			}
+			if changesFirstArgument(builtin) {
+				visitCollection(program, code, builtin, call, target, found)
+			} else {
+				visitAll(program, code, call.arguments, found)
+			}
+			return
+		}
+		Callee.Function as { functionId } => {
+			if isForeign(program, functionId) {
+				visitAll(program, code, call.arguments, found)
+				for part in changedByC(program, code, call) {
+					store(part, found)
+				}
+				return
+			}
+		}
+		Callee.Indirect as { local } => visitRead(program, code, read(local), found)
+	}
+	visitArguments(program, code, call.callee, call.arguments, Taking.call, found)
+}
+
+function visitArguments = (
+	program: Program
+	code: Code
+	callee: Callee
+	operands: Array<Operand>
+	taking: Taking
+	found: Array<Access>
+) mutates found => {
+	for operand, position in operands {
+		let seen = parameterOf(program, code, callee, position).valueType
+		let receiver = Receiver.Parameter { callee = copy callee, position }
+		let argument = argumentOf(program, code, operand, taking, seen)
+		when argument is {
+			Argument.Value => visitRead(program, code, operand, found)
+			Argument.Part as { part } => {
+				let place = operandPlace(operand)
+				assert place is not none
+				visitWay(program, code, place, found)
+				lend(part, receiver, found)
+			}
+			Argument.Gathered as { parts } => {
+				for part in parts {
+					lend(part, receiver, found)
+				}
+			}
+		}
+	}
+}
+
+-- A built-in that changes a collection. It reads what it gives back, when the code uses it, and the
+-- items that it puts in another order.
+function visitCollection = (
+	program: Program
+	code: Code
+	method: Builtin
+	call: Call
+	target: LocalId?
+	found: Array<Access>
+) mutates found => {
+	let change = call.arrayChange()
+	assert change is not none
+	let collection = partOf(program, code, change.place)
+	visitWay(program, code, change.place, found)
+	for argument, position in call.arguments {
+		if position > 0 {
+			visitRead(program, code, argument, found)
+		}
+	}
+	let isUsed = target is not none and code.isUsed(target)
+	let items = collection.at(SourceStep.Items)
+	let length = collection.at(SourceStep.Length)
+	let isPool = changesPool(program, code, change.place)
+	when method is {
+		Builtin.arraySort | Builtin.arrayReverse => {
+			look(code, items, found)
+			store(items, found)
+		}
+		Builtin.arraySwap => {
+			for index in change.indices {
+				let item = collection.item(index)
+				look(code, item, found)
+				store(item, found)
+			}
+		}
+		Builtin.poolAdd => store(length, found)
+		Builtin.tablePut => {
+			assert change.value is not none
+			let item = entryPart(program, code, change.place, change.value)
+			if isUsed {
+				look(code, item.at(SourceStep.Present), found)
+			}
+			store(item, found)
+			store(length, found)
+		}
+		Builtin.tableTake => {
+			let item = taken(program, code, change.place, deps.foundation.at(change.indices, 0))
+			if isUsed {
+				look(code, item, found)
+			}
+			store(item, found)
+			store(length, found)
+		}
+		else => {
+			let isTaken = method is Builtin.arrayDelete | Builtin.arrayTake
+			let changed = if isTaken and isPool {
+				collection.item(deps.foundation.at(change.indices, 0))
+			} else {
+				items
+			}
+			if isUsed {
+				look(code, changed, found)
+			}
+			store(changed, found)
+			store(length, found)
+		}
+	}
+}

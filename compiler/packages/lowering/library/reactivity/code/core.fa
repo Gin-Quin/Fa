@@ -1,0 +1,893 @@
+use {
+	BinaryOperator
+	Block
+	Call
+	Callee
+	Constant
+	Function
+	FunctionId
+	LengthUse
+	LocalId
+	Operand
+	Outside
+	PathStep
+	Place
+	Program
+	SourceStep
+	Statement
+	UnaryOperator
+	Value
+	calleeParameter
+	changesFirstArgument
+	operandPlace
+	placeOf
+	statementInputs
+	valueInputs
+} = deps.ir.program.core
+use {
+	Kind
+	Ownership
+	fieldPosition
+	Parameter
+	TypeId
+	TypeKind
+	Types
+	stringType
+} = deps.ir.types
+use { blockLocals, renameLocals } = deps.ir.program.locals
+use { at } = deps.foundation
+use { constantOf, fieldOf } = root.operands
+use { Part, Reach, within } = root.reactivity.parts
+
+-- What the names of a function stand for, as parts of the places that can have a source.
+export namespace = {
+	-- How the function of a call, a closure or a task takes its arguments.
+	type Taking = Enum {
+		-- A number is read before the call.
+		call
+
+		-- A task has its own copy of a scalar.
+		start
+
+		-- A task without a handle has its own copy of everything.
+		detached
+
+		-- Only `borrow` lends a place.
+		closure
+	}
+
+	type Argument = Union {
+		Value
+		Part = { part: Part }
+
+		-- The function receives a collection of parts.
+		Gathered = { parts: Array<Part> }
+	}
+
+	-- What the code writes in a local.
+	type Definition = Union {
+		Nothing
+		Use = { operand: Operand }
+		Record = { operands: Array<Operand> }
+		Closure = { functionId: FunctionId }
+
+		-- The position of this key in a table.
+		Search = { key: Operand }
+
+		-- A tagged value with this data.
+		Tag = { data: Operand }
+
+		Other
+		Several
+	}
+
+	-- What the functions that return a selection select, as a part of its owner.
+	type Selections = Map<FunctionId, Part>
+
+	-- The code of a function, with what its names stand for.
+	type Code = {
+		functionId: FunctionId
+
+		-- Whether an observer can run the function: what it reads counts only then.
+		isObserved: Boolean = true
+
+		-- The part that an alias names. One that moves, or whose index can change, has a source of its
+		-- own instead.
+		names: Array<Part?>
+
+		-- The collections whose length tests an index, by the local that holds this length.
+		bounds: Map<LocalId, Place> = []
+
+		-- The lengths that test an index counted from the end, by the local with the opposite number.
+		lowest: Map<LocalId, LocalId> = []
+
+		-- The locals that the code gives to something else than a comparison or a calculation.
+		given: Set<LocalId> = []
+
+		-- The data of the errors that no handler looks at.
+		ignored: Set<LocalId> = []
+
+		definitions: Array<Definition>
+
+		-- How many times the code names what a built-in that changes a collection gives back.
+		results: Map<LocalId, Integer> = []
+
+		-- The locals that something else can write.
+		shared: Set<LocalId> = []
+
+		-- Whether a value of the local can hold a `state` field.
+		holdsState: Array<Boolean>
+
+		-- The selections that a function returns, each with the part of its owner that it leads to.
+		returned: Map<LocalId, Part> = []
+
+		-- Whether the code names the local after its declaration.
+		function isUsed = (self, result: LocalId): Boolean => (self.results.get(result) ?? 0) > 1
+
+		-- What the code writes in the local, when it does so once.
+		function definition = (self, local: LocalId): Definition in self.definitions =>
+			at(self.definitions, local)
+
+		-- The function of the only closure that the local receives.
+		function closure = (self, local: LocalId): FunctionId? => {
+			use definition = self.definition(local)
+			if definition is Definition.Closure { definition.functionId } else { none }
+		}
+
+		-- The value that the operand always has, when the code says it.
+		function constant = (self, operand: Operand): Constant? => {
+			let place = operandPlace(operand)
+			if place is none {
+				return constantOf(operand)
+			}
+			let count = place.path.length
+			if count >= 2 {
+				use last = at(place.path, count - 1)
+				use before = at(place.path, count - 2)
+				if before is PathStep.Index and last is PathStep.Position and last.position == 0 {
+					let key = self.#searched(before.index)
+					return if key is none { none } else { self.constant(key) }
+				}
+			}
+			if self.shared.includes(place.local) or count > 1 {
+				return none
+			}
+			use definition = self.definition(place.local)
+			if count == 0 {
+				return if definition is Definition.Use { self.constant(definition.operand) } else {
+					none
+				}
+			}
+			use step = at(place.path, 0)
+			if step is PathStep.Position and definition is Definition.Record {
+				let operand = copy definition.operands.get(step.position)
+				return if operand is none { none } else { self.constant(operand) }
+			}
+			none
+		}
+
+		-- The key whose search in a table gave this index.
+		function #searched = (self, index: Operand): Operand? => {
+			let place = operandPlace(index)
+			if place is none or place.path.length > 0 {
+				return none
+			}
+			use definition = self.definition(place.local)
+			when definition is {
+				Definition.Use as { operand } => self.#searched(operand)
+				Definition.Search as { key } => copy key
+				else => none
+			}
+		}
+
+		-- Whether the steps lead to the same part until the function writes one of their locals.
+		function isLasting = (self, part: Part): Boolean =>
+			part.steps.every((step) => {
+				if step is SourceStep.Item and step.item is Operand.Place {
+					use place = step.item.place
+					place.path.length == 0 and not self.shared.includes(place.local)
+				} else {
+					true
+				}
+			})
+	}
+
+	-- Whether a local or a parameter names a place, which something else holds.
+	function isName = (types: Types, ownership: Ownership, valueType: TypeId): Boolean =>
+		ownership != Ownership.owned or isSelection(types, valueType)
+
+	-- A selection leads to a part of its owner, or to nothing.
+	function isSelection = (types: Types, valueType: TypeId): Boolean =>
+		types.kind(valueType) is TypeKind.Selection
+
+	function selections = (program: Program): Selections => {
+		mutable selections: Selections = []
+		for owner, index in program.functions {
+			if isSelection(program.types, owner.result) {
+				let functionId = deps.foundation.small(index)
+				let selected = selects(program, newCode(program, functionId, []))
+				if selected is not none {
+					selections[functionId] = selected
+				}
+			}
+		}
+		selections
+	}
+
+	function newCode = (program: Program, functionId: FunctionId, selections: Selections): Code => {
+		use owner = program.functionAt(functionId)
+		use types = program.types
+		mutable code = Code {
+			functionId
+			names = owner.locals.map((_local) => none)
+			definitions = owner.locals.map((_local) => Definition.Nothing)
+			holdsState = owner.locals.map(
+				(local) => types.holdsState(designated(types, local.valueType))
+			)
+		}
+		mutable moved: Set<LocalId> = []
+		owner.body.eachStatement((statement) => {
+			noteName(program, owner, code, statement, selections, moved)
+		})
+		for parameter, index in owner.locals {
+			if index >= owner.parameterCount {
+				break
+			}
+			let isLent = parameter.ownership != Ownership.owned
+				and not types.isImmediate(parameter.valueType)
+			if isLent or parameter.ownership == Ownership.mutated or parameter.isFollowed {
+				code.shared.add(deps.foundation.small(index))
+			}
+		}
+		owner.body.eachStatement((statement) => note(program, owner, code, statement, moved))
+		countResults(owner, code)
+		if code.bounds.size > 0 {
+			noteIgnored(code, owner.body, false)
+		}
+		code
+	}
+
+	-- An alias that a statement binds, with what it names.
+	type Alias = { local: LocalId, part: Part }
+
+	function alias = (program: Program, code: Code, statement: Statement): Alias? => {
+		use owner = program.functionAt(code.functionId)
+		mutable returned: Part? = none
+		mutable place: Place? = none
+		mutable local: LocalId = 0
+		when statement is {
+			Statement.Borrow as borrow => {
+				local = borrow.local
+				place = copy borrow.place
+			}
+			Statement.Reborrow as reborrow => {
+				local = reborrow.local
+				place = copy reborrow.place
+			}
+			Statement.Resolve as resolve => {
+				let selection = operandPlace(resolve.selection)
+				if selection is none {
+					return none
+				}
+				use selected = code.returned.get(selection.local)
+				if selected is not none {
+					returned = ownerOf(program, code, resolve.owner, selection).join(selected)
+				}
+				local = resolve.local
+				place = selection
+			}
+			Statement.Declare as declare => {
+				local = declare.local
+				use value = declare.value
+				if value is Value.Select and value.selected is not none {
+					place = copy value.selected.place
+				} else if value is Value.Use
+					and value.operand is Operand.Place
+					and owner.local(local).ownership == Ownership.view {
+					place = copy value.operand.place
+				}
+			}
+			Statement.Assign as assign => {
+				local = assign.place.local
+				if assign.value is Value.Select and assign.value.selected is not none {
+					place = copy assign.value.selected.place
+				}
+			}
+			else => {}
+		}
+		if place is none {
+			return none
+		}
+		mutable part = returned ?? partOf(program, code, place)
+		let given = place.valueType(program.types, owner)
+		if given is not none {
+			let seen = owner.local(local).valueType
+			part.seeAs(
+				program.types
+				designated(program.types, given)
+				designated(program.types, seen)
+			)
+		}
+		Alias { local, part }
+	}
+
+	-- The selection that a function has returned, when the statement says what its owner is.
+	function returnedSelection = (code: Code, statement: Statement): LocalId? => {
+		if statement is not Statement.Resolve {
+			return none
+		}
+		let selection = operandPlace(statement.selection)?.local
+		if selection is not none and code.returned.includes(selection) { selection } else { none }
+	}
+
+	-- What the statement names through a selection that a caller gives, as a part of its owner.
+	function selected = (program: Program, code: Code, statement: Statement): Part? => {
+		if statement is not Statement.Resolve {
+			return none
+		}
+		let selection = operandPlace(statement.selection)?.local
+		if selection is none or selection >= program.functionAt(code.functionId).parameterCount {
+			return none
+		}
+		mutable part = partOf(program, code, statement.owner)
+		part.isExact = false
+		part
+	}
+
+	function partOf = (program: Program, code: Code, place: Place): Part => {
+		use owner = program.functionAt(code.functionId)
+		use types = program.types
+		mutable part = copy at(code.names, place.local) ?? Part { root = place.local }
+		let steps = place.resolve(types, owner)
+		assert steps is not none
+		mutable isEntry = false
+		for step, position in place.path {
+			let wasEntry = isEntry
+			isEntry = false
+			let shape = at(steps, position).shape
+			when step is {
+				PathStep.Position as { position as index } => {
+					let kind = types.alternativeKind(shape.valueType)
+					let field = index - shape.offset
+					if kind is not Kind.Tagged {
+						if wasEntry and field == 0 {
+							-- The key of an entry never changes.
+							part.push(SourceStep.Present)
+						} else {
+							enterField(types, part, shape.valueType, field)
+						}
+					}
+				}
+				PathStep.Shared as { tags, name } => {
+					let field = fieldPosition(types.fields(shape.valueType), name, 0)
+					assert field is not none
+					enterField(types, part, shape.valueType, field)
+					let before = if position == 0 {
+						owner.local(place.local).valueType
+					} else {
+						at(steps, position - 1).selected
+					}
+					if isSharedState(types, types.unfold(before), tags, name) {
+						part.reach = Reach.inside
+					}
+				}
+				-- Nothing follows what a cell holds.
+				PathStep.AsArray | PathStep.AsSet | PathStep.AsMap | PathStep.Contents => {}
+				PathStep.Index as { index } => {
+					part = part.item(
+						itemName(types, shape.valueType, firstSteps(place, position + 1), index)
+					)
+					isEntry = types.kind(shape.valueType) is TypeKind.Map
+				}
+				PathStep.Byte as { index } => {
+					part = part.item(
+						itemName(types, shape.valueType, firstSteps(place, position + 1), index)
+					)
+				}
+				PathStep.View => {
+					if shape.valueType != stringType {
+						part.push(SourceStep.Items)
+					}
+					part.isExact = false
+				}
+			}
+		}
+		if part.reach != Reach.inside {
+			let holdsState = at(code.holdsState, place.local)
+				and (steps.length == 0 or types.holdsState(at(steps, steps.length - 1).selected))
+			part.reach = if holdsState { Reach.around } else { Reach.beside }
+		}
+		part
+	}
+
+	-- The places that the call of a C function changes. No code of the program tells it.
+	function changedByC = (program: Program, code: Code, call: Call): Array<Part> => {
+		mutable changed: Array<Part> = []
+		if call.callee is Callee.Function and isForeign(program, call.callee.functionId) {
+			for argument in call.arguments {
+				if argument is Operand.Borrow {
+					changed.push(partOf(program, code, argument.place))
+				}
+			}
+		}
+		changed
+	}
+
+	function isForeign = (program: Program, functionId: FunctionId): Boolean =>
+		program.functionAt(functionId).outside is Outside.Foreign
+
+	-- A parameter of a function or of a function value.
+	function parameterOf = (
+		program: Program
+		code: Code
+		callee: Callee
+		position: Integer
+	): Parameter => {
+		let parameter = calleeParameter(
+			program
+			program.functionAt(code.functionId)
+			callee
+			position
+		)
+		assert parameter is not none
+		parameter
+	}
+
+	-- What a parameter of this type receives.
+	function argumentOf = (
+		program: Program
+		code: Code
+		operand: Operand
+		taking: Taking
+		seen: TypeId
+	): Argument => {
+		use owner = program.functionAt(code.functionId)
+		use types = program.types
+		if operand is Operand.Gather {
+			let item = types.arrayPart(seen)?.item
+			assert item is not none
+			let parts = operand.items.map((gathered) => {
+				let given = gathered.place.valueType(types, owner)
+				assert given is not none
+				let spread = if gathered.spread { types.sequence(given)?.item } else { given }
+				assert spread is not none
+				mutable part = partOf(program, code, gathered.place)
+				part.seeAs(types, spread, item)
+				part
+			})
+			return Argument.Gathered { parts }
+		}
+		let place = operandPlace(operand)
+		if place is none {
+			return Argument.Value
+		}
+		let given = place.valueType(types, owner)
+		assert given is not none
+		let isLent = when operand is {
+			Operand.Borrow | Operand.Forward => taking != Taking.detached
+			Operand.Place => when taking is {
+				Taking.call => not types.isImmediate(given)
+				Taking.start => not types.isScalar(given)
+				Taking.detached | Taking.closure => false
+			}
+			else => false
+		}
+		if not isLent {
+			return Argument.Value
+		}
+		mutable part = partOf(program, code, place)
+		part.seeAs(types, designated(types, given), designated(types, seen))
+		Argument.Part { part }
+	}
+
+	-- The item of a table with this key.
+	function keyed = (program: Program, code: Code, table: Place, key: Operand): Part => {
+		let constant = constantOf(key)
+		let isNamed = if constant is not none {
+			constant is Constant.Integer | Constant.String
+		} else {
+			let given = operandPlace(key)?.valueType(
+				program.types
+				program.functionAt(code.functionId)
+			)
+			given is not none and namesItem(program.types, given)
+		}
+		partOf(program, code, table).item(if isNamed { copy key } else { none })
+	}
+
+	-- The item of a table that this entry goes to.
+	function entryPart = (program: Program, code: Code, table: Place, entry: Operand): Part =>
+		keyed(program, code, table, entryKey(program, code, table, entry))
+
+	-- The item of a table at this index.
+	function taken = (program: Program, code: Code, table: Place, index: Operand): Part => {
+		let collection = collectionOf(program, code, table)
+		assert collection is not none
+		mutable item = copy table
+		item.path.push(PathStep.Index { index = copy index })
+		partOf(program, code, table).item(itemName(program.types, collection, item, index))
+	}
+
+	-- The value of the item of a map at this index, and the one of the entry that replaces it.
+	type ReplacedValue = { old: Place, new: Place }
+
+	-- The items of a set have no value.
+	function entryValues = (
+		program: Program
+		code: Code
+		table: Place
+		index: Operand
+		entry: Operand
+	): ReplacedValue? => {
+		let new = operandPlace(entry)
+		if new is none or not isMap(program, code, table) {
+			return none
+		}
+		mutable old = copy table
+		old.path.push(PathStep.Index { index = copy index })
+		ReplacedValue { old = fieldOf(old, 1), new = fieldOf(new, 1) }
+	}
+
+	-- The key of an entry: the whole item of a set, the first part of the one of a map.
+	function entryKey = (program: Program, code: Code, table: Place, entry: Operand): Operand => {
+		let key = operandPlace(entry)
+		if key is none {
+			return copy entry
+		}
+		Operand.Place { place = if isMap(program, code, table) { fieldOf(key, 0) } else { key } }
+	}
+
+	function compares = (operator: BinaryOperator): Boolean => when operator is {
+		BinaryOperator.equal | BinaryOperator.notEqual | BinaryOperator.less => true
+		BinaryOperator.lessOrEqual | BinaryOperator.greater | BinaryOperator.greaterOrEqual => true
+		else => false
+	}
+}
+
+use { alias, Code, Definition, isSelection, partOf, selected, Selections } = core
+
+-- The type of the part that a name of this type leads to.
+function designated = (types: Types, valueType: TypeId): TypeId => {
+	use kind = types.kind(valueType)
+	if kind is TypeKind.Selection { kind.item } else { valueType }
+}
+
+function noteIgnored = (code: Code, block: Block, isIgnored: Boolean) mutates code.ignored => {
+	for statement in block.statements {
+		when statement is {
+			Statement.If as { thenBlock, elseBlock } => {
+				noteIgnored(code, thenBlock, isIgnored)
+				noteIgnored(code, elseBlock, isIgnored)
+			}
+			Statement.Loop as { body } => noteIgnored(code, body, isIgnored)
+			Statement.Catch as { body, error, handler } => {
+				noteIgnored(code, body, not blockLocals(handler).includes(error))
+				noteIgnored(code, handler, isIgnored)
+			}
+			Statement.Throw as { operand } => {
+				let error = operandPlace(operand)?.local
+				if isIgnored and error is not none {
+					use definition = code.definition(error)
+					if definition is Definition.Tag {
+						let data = operandPlace(definition.data)?.local
+						if data is not none {
+							code.ignored.add(data)
+						}
+					}
+				}
+			}
+			else => {}
+		}
+	}
+}
+
+function countResults = (owner: Function, code: Code) mutates code.results => {
+	if code.results.size == 0 {
+		return
+	}
+	mutable body = copy owner.body
+	renameLocals(body, (local) => {
+		let count = code.results.get(local)
+		if count is not none {
+			code.results[local] = count + 1
+		}
+		local
+	})
+}
+
+-- Notes a name that moves, and a selection that a function returns.
+function noteName = (
+	program: Program
+	owner: Function
+	code: Code
+	statement: Statement
+	selections: Selections
+	moved: Set<LocalId>
+) mutates code.returned, moved => {
+	when statement is {
+		Statement.Expose as { local } => {
+			if isSelection(program.types, owner.local(local).valueType) {
+				moved.add(local)
+			}
+		}
+		Statement.Reborrow as { local } => moved.add(local)
+		Statement.ClearReference as { local } => moved.add(local)
+		Statement.Resolve as { local, rebind } => {
+			if rebind {
+				moved.add(local)
+			}
+		}
+		Statement.Assign as { place, value } => {
+			let local = place.local
+			if isSelection(program.types, owner.local(local).valueType) {
+				let isKnown = value is Value.Select
+				if isKnown {
+					moved.add(local)
+				}
+				-- Nothing says which of the values leads to the place.
+				if not isKnown or code.returned.includes(local) {
+					code.returned[local] = within(local)
+				}
+			}
+		}
+		Statement.Declare as { local, value } => {
+			if value is none
+				or value is Value.Select
+				or value is Value.Module
+				or not isSelection(program.types, owner.local(local).valueType) {
+				return
+			}
+			let selected = if value is Value.Call and value.callee is Callee.Function {
+				copy selections.get(value.callee.functionId)
+			} else {
+				none
+			}
+			code.returned[local] = selected ?? within(local)
+		}
+		else => {}
+	}
+}
+
+function note = (
+	program: Program
+	owner: Function
+	code: Code
+	statement: Statement
+	moved: Set<LocalId>
+) mutates code => {
+	noteShared(code, statement)
+	let result = changeResult(statement)
+	if result is not none {
+		code.results[result] = 0
+	}
+	let named = alias(program, code, statement)
+	if named is not none {
+		let local = named.local
+		use part = named.part
+		let isMoved = moved.includes(local) or moved.includes(part.root)
+		-- What a caller selects is also a part of the owner that it gives.
+		let hasOwner = selected(program, code, statement) is not none
+		if not isMoved and not hasOwner and part.steps.every(isConstantStep) {
+			assert local < code.names.length
+			code.names[local] = copy part
+		}
+	}
+	when statement is {
+		Statement.Declare as { local, value } => {
+			if value is not none {
+				noteValue(program, owner, code, local, value)
+			}
+		}
+		Statement.Assign as { place, value } => noteValue(program, owner, code, place.local, value)
+		else => {}
+	}
+}
+
+function isConstantStep = (step: SourceStep): Boolean =>
+	step is not SourceStep.Item or step.item is Operand.Constant
+
+function noteValue = (
+	program: Program
+	owner: Function
+	code: Code
+	target: LocalId
+	value: Value
+) mutates code.definitions, code.bounds, code.lowest, code.given => {
+	assert target < code.definitions.length
+	code.definitions[target] = if code.definitions[target] is Definition.Nothing {
+		define(value)
+	} else {
+		Definition.Several
+	}
+	if value is Value.Record {
+		return
+	}
+	if value is Value.Unary and value.operand is Operand.Place {
+		use place = value.operand.place
+		if value.operator is UnaryOperator.Length
+			and value.operator.reason == LengthUse.bound
+			and place.valueType(program.types, owner) != stringType {
+			code.bounds[target] = copy place
+			return
+		}
+		if value.operator is UnaryOperator.Negate and code.bounds.includes(place.local) {
+			code.lowest[target] = place.local
+			return
+		}
+	}
+	for input in valueInputs(value) {
+		let given = operandPlace(input)?.local
+		if given is not none {
+			code.given.add(given)
+		}
+	}
+}
+
+function define = (value: Value): Definition => when value is {
+	Value.Use as { operand } => Definition.Use { operand = copy operand }
+	Value.Record => Definition.Record { operands = valueInputs(value) }
+	Value.Closure as { functionId } => Definition.Closure { functionId }
+	Value.Binary as { operator, right } =>
+		if operator == BinaryOperator.keyIndex {
+			Definition.Search { key = copy right }
+		} else {
+			Definition.Other
+		}
+	Value.Tag as { data } =>
+		if data is none { Definition.Other } else { Definition.Tag { data = copy data } }
+	else => Definition.Other
+}
+
+function noteShared = (code: Code, statement: Statement) mutates code.shared => {
+	for input in statementInputs(statement) {
+		if input is Operand.Borrow {
+			code.shared.add(input.place.local)
+		}
+	}
+	when statement is {
+		Statement.Borrow as { local, place } => {
+			code.shared.add(local)
+			code.shared.add(place.local)
+		}
+		Statement.Reborrow as { place } => code.shared.add(place.local)
+		Statement.Resolve as { local, owner } => {
+			code.shared.add(local)
+			code.shared.add(owner.local)
+		}
+		Statement.Expose as { local } => code.shared.add(local)
+		Statement.Declare as { local, value } => {
+			if value is Value.Module {
+				code.shared.add(local)
+			}
+		}
+		else => {}
+	}
+}
+
+-- The owner of a selection, as the function that selected a part of it sees it.
+function ownerOf = (program: Program, code: Code, owner: Place, selection: Place): Part => {
+	use caller = program.functionAt(code.functionId)
+	use types = program.types
+	mutable part = partOf(program, code, owner)
+	let given = owner.valueType(types, caller)
+	let seen = selection.valueType(types, caller)
+	if given is not none and seen is not none {
+		use kind = types.kind(seen)
+		if kind is TypeKind.Selection {
+			part.seeAs(types, given, kind.owner)
+		}
+	}
+	part
+}
+
+-- The part of its owner that the function selects, for a caller, which has other locals. None when
+-- something else gives the selection.
+function selects = (program: Program, code: Code): Part? => {
+	use owner = program.functionAt(code.functionId)
+	mutable found: Part? = none
+	mutable isGiven = false
+	owner.body.eachStatement((statement) => {
+		when statement is {
+			Statement.Declare as { value } => {
+				if value is Value.Select and value.selected is not none {
+					use { owner as whole, place } = value.selected
+					found = commonPart(program, code, found, whole, place)
+				}
+			}
+			Statement.Assign as { value } => {
+				if value is Value.Select and value.selected is not none {
+					use { owner as whole, place } = value.selected
+					found = commonPart(program, code, found, whole, place)
+				}
+			}
+			Statement.Return as { operand } => {
+				if operand is not none {
+					let local = operandPlace(operand)?.local
+					isGiven = isGiven
+						or local is none
+						or local < owner.parameterCount
+						or code.returned.includes(local)
+				}
+			}
+			else => {}
+		}
+	})
+	if isGiven { none } else { found }
+}
+
+-- What contains the part of an owner and those found before.
+function commonPart = (
+	program: Program
+	code: Code
+	found: Part?
+	owner: Place
+	place: Place
+): Part => {
+	let part = partOf(program, code, place).below(partOf(program, code, owner))
+	if found is none { part } else { found.common(part) }
+}
+
+function enterField = (types: Types, part: Part, record: TypeId, index: Integer) mutates part => {
+	use field = at(types.fields(record), index)
+	part.push(SourceStep.Field { name = field.name })
+	if field.isState {
+		part.reach = Reach.inside
+	}
+}
+
+-- Whether one of the objects that have this field declares it with `state`.
+function isSharedState = (
+	types: Types
+	owner: TypeId
+	tags: Array<String>
+	name: String
+): Boolean =>
+	tags.some((tag) => {
+		let found = types.taggedField(owner, tag, name)
+		found is not none and at(types.fields(found.shape.valueType), found.index).isState
+	})
+
+-- The place that the first steps lead to.
+function firstSteps = (place: Place, count: Integer): Place => {
+	assert 0 <= count <= place.path.length
+	Place { local = place.local, path = (copy place.path)[..count] }
+}
+
+-- The local that receives the result of a built-in that changes a collection.
+function changeResult = (statement: Statement): LocalId? => {
+	if statement is not Statement.Declare {
+		return none
+	}
+	use value = statement.value
+	if value is not Value.Call or value.callee is not Callee.Builtin {
+		return none
+	}
+	if changesFirstArgument(value.callee.builtin) { statement.local } else { none }
+}
+
+-- How the source of a table or of an array names the item at an index. A key of another type has
+-- no name.
+function itemName = (types: Types, collection: TypeId, item: Place, index: Operand): Operand? => {
+	let key = types.key(collection)
+	if key is none {
+		return copy index
+	}
+	if not namesItem(types, key) {
+		return none
+	}
+	let isMap = types.kind(collection) is TypeKind.Map
+	Operand.Place { place = if isMap { fieldOf(item, 0) } else { copy item } }
+}
+
+function namesItem = (types: Types, key: TypeId): Boolean =>
+	key == stringType or types.isInteger(key)
+
+function collectionOf = (program: Program, code: Code, table: Place): TypeId? => {
+	let given = table.valueType(program.types, program.functionAt(code.functionId))
+	if given is none { none } else { program.types.sequence(given)?.shape.valueType }
+}
+
+function isMap = (program: Program, code: Code, table: Place): Boolean => {
+	let collection = collectionOf(program, code, table)
+	collection is not none and program.types.kind(collection) is TypeKind.Map
+}

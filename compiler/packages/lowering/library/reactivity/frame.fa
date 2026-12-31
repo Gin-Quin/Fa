@@ -1,0 +1,200 @@
+use {
+	Function
+	FunctionId
+	LocalId
+	ModuleId
+	Operand
+	Program
+	SourceStep
+	Statement
+	Value
+	operandPlace
+} = deps.ir.program.core
+use { at } = deps.foundation
+use { constant, constantOf } = root.operands
+use { Access, Receiver } = root.reactivity.code.accesses
+use { alias, Code, isName } = root.reactivity.code.core
+use { Part, Reach } = root.reactivity.parts
+use { importOf } = root.reactivity.sources.core
+
+-- What the names of a function stand for while the code of an observer runs it.
+export namespace = {
+	-- A part of a place that exists before the run.
+	type Spot = {
+		-- The function that declares the place, also for a value of a module.
+		functionId: FunctionId
+
+		part: Part
+	}
+
+	-- What a name leads to says if it is in a `state` field.
+	function spotOf = (functionId: FunctionId, local: LocalId): Spot => Spot {
+		functionId
+		part = Part { root = local, reach = Reach.around }
+	}
+
+	-- The position of a closure in the closures of the run.
+	type ClosureId = Integer
+
+	-- What a name stands for: nothing when the run itself creates the value. Two closures are the
+	-- same when one statement made them once.
+	type Meaning = {
+		spots: Array<Spot> = []
+		closure: ClosureId? = none
+	}
+
+	-- A function, with what its first parameters stand for.
+	type Closure = {
+		functionId: FunctionId
+		given: Array<Meaning>
+
+		-- Whether no parameter leads to something that exists before the run.
+		function isAlone = (self): Boolean =>
+			self.given.every((name) => name.spots.length == 0 and name.closure is none)
+	}
+
+	-- Every closure that was made, once each.
+	type Closures = {
+		items: Array<Closure> = []
+
+		function closure = (self, id: ClosureId): Closure in self.items => at(self.items, id)
+
+		function add = (
+			self
+			functionId: FunctionId
+			given: Array<Meaning>
+		): ClosureId mutates self.items => {
+			self.items.push({ functionId, given = copy given })
+			self.items.length - 1
+		}
+	}
+
+	-- The local that holds each value of the modules, or the places that it designates.
+	type ModuleSpots = Map<ModuleId, Array<Spot>>
+
+	type Frame = {
+		functionId: FunctionId
+		names: Array<Meaning>
+
+		function owners = (self, local: LocalId): Array<Spot> in self.names =>
+			at(self.names, local).spots
+
+		function spots = (self, code: Code, part: Part): Array<Spot> => {
+			mutable named = copy part
+			for step in named.steps {
+				if step is SourceStep.Item {
+					let value = code.constant(step.item)
+					if value is not none {
+						step.item = constant(value)
+					}
+				}
+			}
+			self
+				.owners(part.root)
+				.map(
+					(owner) => Spot { functionId = owner.functionId, part = owner.part.join(named) }
+				)
+		}
+
+		function closure = (self, operand: Operand): ClosureId? => {
+			let place = operandPlace(operand)
+			if place is none or place.path.length > 0 { none } else {
+				at(self.names, place.local).closure
+			}
+		}
+
+		-- What the parameters that receive the operands stand for.
+		function given = (
+			self
+			code: Code
+			operands: Array<Operand>
+			accesses: Array<Access>
+		): Array<Meaning> => {
+			mutable given = operands.map((operand) => Meaning { closure = self.closure(operand) })
+			for access in accesses {
+				if access is Access.Lend and access.receiver is Receiver.Parameter {
+					use meaning = at(given, access.receiver.position)
+					for spot in self.spots(code, access.part) {
+						meaning.spots.push(copy spot)
+					}
+				}
+			}
+			given
+		}
+
+		-- Follows what the statement names.
+		function name = (
+			self
+			program: Program
+			code: Code
+			modules: ModuleSpots
+			closures: Closures
+			statement: Statement
+			accesses: Array<Access>
+		) mutates self.names, closures => {
+			let named = alias(program, code, statement)
+			if named is not none {
+				let spots = self.spots(code, named.part)
+				use known = at(self.names, named.local).spots
+				for spot in spots {
+					if known.length < maximumPlaces {
+						known.push(copy spot)
+					}
+				}
+			}
+			let imported = importOf(statement)
+			if imported is not none {
+				use meaning = at(self.names, imported.local)
+				meaning.spots = copy modules.get(imported.module) ?? []
+			}
+			if statement is Statement.Expose {
+				use meaning = at(self.names, statement.local)
+				meaning.spots = copy modules.get(statement.module) ?? []
+			}
+			if statement is Statement.Declare {
+				use value = statement.value
+				if value is Value.Closure {
+					let given = self.given(code, value.captures, accesses)
+					use meaning = at(self.names, statement.local)
+					meaning.closure = closures.add(value.functionId, given)
+				} else if value is Value.Use {
+					let closure = self.closure(value.operand)
+					use meaning = at(self.names, statement.local)
+					meaning.closure = closure
+				}
+			}
+		}
+	}
+
+	-- The names of a function that the code of an observer runs.
+	function newFrame = (owner: Function, functionId: FunctionId, given: Array<Meaning>): Frame => {
+		mutable names = copy given
+		while names.length < owner.locals.length {
+			names.push({})
+		}
+		Frame { functionId, names }
+	}
+
+	-- Those of a function that declares observers: its places exist before their runs. The first
+	-- parameters are what the function captured.
+	function declaring = (
+		program: Program
+		functionId: FunctionId
+		captured: Array<Meaning>
+	): Frame => {
+		use owner = program.functionAt(functionId)
+		mutable frame = newFrame(owner, functionId, captured)
+		for declared, index in owner.locals {
+			let isPlace = index < owner.parameterCount
+				or not isName(program.types, declared.ownership, declared.valueType)
+			use name = at(frame.names, index)
+			if name.spots.length == 0 and isPlace {
+				name.spots.push(spotOf(functionId, deps.foundation.small(index)))
+			}
+		}
+		frame
+	}
+}
+
+-- How many places a name that moves can stand for.
+let maximumPlaces = 8

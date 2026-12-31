@@ -36,7 +36,6 @@ use { DefaultArgument } = root.functions.arguments
 use functions = root.functions.core
 use { ResultState } = root.functions.core
 use environment = root.functions.environment
-use lambdas = root.functions.lambdas
 use { LocalDeclaration, LocalFunction, PropertyCode } = root.functions.local
 use recursion = root.functions.recursion
 use functionValues = root.functions.values
@@ -496,7 +495,7 @@ function readInterface = (
 	outer: Body
 	code: WrittenLambda
 	declaration: LocalDeclaration
-): LambdaInterface? mutates checker.state, body, outer, declaration => {
+): LambdaInterface? mutates checker.state, body, declaration => {
 	let signature = code.signature
 	let isVariadic = variadics.checkVariadic(checker, signature.parameters) ?? return none
 	mutable read = lambdaParameters(checker, body, outer, code, declaration) ?? return none
@@ -1064,7 +1063,7 @@ function lambdaParameters = (
 	outer: Body
 	code: WrittenLambda
 	declaration: LocalDeclaration
-): LambdaParameters? mutates checker.state, body, outer, declaration => {
+): LambdaParameters? mutates checker.state, body, declaration => {
 	let expected = code.expected
 	mutable read: LambdaParameters = {}
 	for index, position in code.signature.parameters {
@@ -1102,7 +1101,7 @@ function readParameter = (
 	index: NodeId
 	offered: ValueType?
 	read: LambdaParameters
-): Boolean mutates checker.state, body, outer, declaration, read => {
+): Boolean mutates checker.state, body, declaration, read => {
 	let parameter = functions.definitionParameter(checker, index, false) ?? return false
 	when parameter is {
 		Parameter.Typed as { name, typeExpression, default } => {
@@ -1176,7 +1175,7 @@ function localDefault = (
 	declaration: LocalDeclaration
 	default: NodeId
 	valueType: ValueType
-): { default: DefaultArgument? }? mutates checker.state, body, outer, declaration => {
+): { default: DefaultArgument? }? mutates checker.state, body, declaration => {
 	let span = checker.span(default)
 	let parameters = code.signature.parameters
 	if code.name is none {

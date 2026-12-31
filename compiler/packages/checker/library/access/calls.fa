@@ -415,7 +415,7 @@ function applyChange = (
 	mutable given = ValueType.Void
 	when effect.root is {
 		Root.Events => return events.eventsRun(checker, body, values, span)
-		-- requirements have been bound at the call
+		-- The requirements have been bound at the call.
 		Root.Requirement => return false
 		Root.Parameter as { position } => {
 			use value = values.get(position)

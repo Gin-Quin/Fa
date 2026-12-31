@@ -173,7 +173,7 @@ export namespace = {
 		if cell is not ValueType.Cell { return none }
 		let contents = ValueType.Object { id = cell.id }
 		let method = methods.valueMethod(checker, contents, name.text) ?? return none
-		let function_ = methods.methodFunction(checker, body, method, call) ?? return none
+		let function_ = method.function_(checker, body, call) ?? return none
 		let handle = body.temporary(worker.span(), cell)
 		let declared = statements.initialize(checker, body, handle, worker, none)
 

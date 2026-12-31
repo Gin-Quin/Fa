@@ -1,6 +1,7 @@
 -- What the compiler computes: `static` values, calls with `@`, `@if` and `@for`. The check asks for a
 -- value that only a run gives, and starts again with the answer: `design/compile-time.md` gives the
 -- rules.
+use { Attempt } = root.attempt
 use { Checker, checkedBody } = root.check
 use {
 	Block
@@ -649,7 +650,7 @@ function readStatic = (checker: Checker, name: Name, node: NodeId): Known mutate
 		checker
 		known.constant.valueType
 		checker.span(view.value)
-		written
+		if written is none { Attempt.Absent } else { Attempt.Found { value = written } }
 		"`{text}`"
 		"{text}: Integer? = none"
 	)

@@ -38,6 +38,7 @@ use genericDeclarations = root.generics.declarations
 use inference = root.generics.inference
 use identities = root.identity
 use { Hasher } = root.identity
+use modules = root.modules.core
 use { Body, LocalKind, ReturnRule } = root.scopes
 use syntax = root.syntax
 use { Parameter, View } = root.syntax
@@ -45,7 +46,7 @@ use { Wants } = root.values
 use { at, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
-use { checkCType, ForeignCall, Given, PointerOperation, Symbol } = foreign
+use { checkCType, ForeignCall, Given, PassedValue, PointerOperation, Symbol } = foreign
 
 export namespace = {
 	-- What gives the function of a declaration.
@@ -120,7 +121,7 @@ export namespace = {
 		span: SourceSpan
 	): Boolean mutates checker.state => {
 		if not checker.state.types.hasPointers()
-			or checker.state.foreign.harmless.contains(valueType) { return true }
+			or checker.state.foreign.harmless.includes(valueType) { return true }
 		let pointer = publicPointer(checker, valueType)
 		if pointer is none {
 			checker.state.foreign.harmless.add(valueType)
@@ -392,7 +393,7 @@ export namespace = {
 		}
 		let { result } = entry.outcome() ?? return none
 		{
-			name = functions.functionLabel(checker, position)
+			name = modules.functionLabel(checker, position)
 			identity = entry.identity
 			span = entry.declaration.span()
 			parameterCount = count
@@ -445,7 +446,7 @@ function publicPointer = (checker: Checker, valueType: ValueType): ValueType? =>
 	while pending.length > 0 {
 		let held = pending.pop() ?? return none
 		if held is ValueType.Pointer { return held }
-		if seen.contains(held) { continue }
+		if seen.includes(held) { continue }
 		seen.add(held)
 		for part in checker.state.types.publicParts(held) { pending.push(part) }
 	}
@@ -480,7 +481,7 @@ function isCType = (checker: Checker, valueType: ValueType): Boolean => when val
 		origin is ObjectOrigin.Declaration
 			and syntax.isCStructure(
 				checker.tree
-				at(checker.state.declaredTypes, origin.declaration).value()
+				at(checker.state.declaredTypes, origin.declaration).value
 			)
 	}
 	else => pointed(checker, valueType) is not none
@@ -671,7 +672,7 @@ function designating = (
 	if valueType is ValueType.Function and given is ValueType.Function {
 		mutable signature = copy checker.state.types.signature(valueType.id)
 		let other = copy checker.state.types.signature(given.id)
-		signature.parameters = signature.parameters.map((parameter, position) => {
+		signature.parameters = signature.parameters.map((parameter, position): ValueType => {
 			let read = other.parameters.get(position) ?? return parameter
 			designating(checker, parameter, read)
 		})
@@ -710,7 +711,7 @@ function changedValue = (checker: Checker, id: Integer): Name? => {
 	mutable seen: Set<Integer> = []
 	while pending.length > 0 {
 		let position = pending.pop() ?? return none
-		if seen.contains(position) { continue }
+		if seen.includes(position) { continue }
 		seen.add(position)
 		use node = at(checker.state.graph, position)
 		for modules in [node.reads, node.writes] {
@@ -794,8 +795,8 @@ function pointerCode = (
 		return { code = ForeignCode.Text, result = ValueType.String }
 	}
 	when name is {
-		"read" => { code = ForeignCode.Read, result = target }
-		"write" => {
+		"read" => PointerCode { code = ForeignCode.Read, result = target }
+		"write" => PointerCode {
 			code = ForeignCode.Write
 			parameters = [{ name = "value", valueType = target }]
 			result = ValueType.Void

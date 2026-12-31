@@ -1,7 +1,7 @@
 use { IntegerSet } = root.integerSet
 use { Interval } = root.intervals
 
-function range = (minimum: BigInt, maximum: BigInt): Interval => { minimum, maximum }
+function range = (minimum: BigInt, maximum: BigInt): Interval => Interval { minimum, maximum }
 
 test "consecutive values form one run" {
 	mutable numbers = IntegerSet.fromValues([9n, 2n, 0n, 1n])
@@ -11,7 +11,7 @@ test "consecutive values form one run" {
 }
 
 test "removing a middle then both ends leaves nothing" {
-	mutable numbers = IntegerSet.new(range(0n, 10n))
+	mutable numbers = IntegerSet.of(range(0n, 10n))
 	assert numbers.remove(Interval.exact(5n))
 	assert not numbers.remove(Interval.exact(5n))
 	assert numbers.firstIn(range(2n, 8n)) == range(2n, 4n)
@@ -25,7 +25,7 @@ test "removing a middle then both ends leaves nothing" {
 
 test "one removal can cut across several runs" {
 	let whole = range(-1000n, 1000n)
-	mutable numbers = IntegerSet.new(whole)
+	mutable numbers = IntegerSet.of(whole)
 	numbers.remove(range(1n, 3n))
 	numbers.remove(range(7n, 9n))
 	assert numbers.remove(range(-1n, 10n))

@@ -242,7 +242,7 @@ function roundKey = (checker: Checker, count: Count): ExpressionId? mutates chec
 	let kind = ExpressionKind.Local { local = count.counter.local }
 	let position = checker.state.code.add(kind, integer, span)
 	let site = hexadecimal(identity.generatedIdentity(checker), 1).toLowerCase()
-	mutable parts = [TemplatePart.Text { text = "{site}:" }]
+	mutable parts: Array<TemplatePart> = [TemplatePart.Text { text = "{site}:" }]
 	let item = count.item
 	let key = if item is none { none } else { itemKey(checker, item) }
 	if key is none and item is not none {

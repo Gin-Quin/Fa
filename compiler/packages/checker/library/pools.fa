@@ -322,7 +322,7 @@ function poolResized = (
 	place: Place
 	pool: Value
 	difference: BigInt
-) mutates checker.state, body => {
+) mutates checker.state, body, pool => {
 	let { root as local, path } = place
 	let span = pool.span()
 	arrays.measure(checker, body, pool)

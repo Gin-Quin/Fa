@@ -362,7 +362,8 @@ function aliasesIn = (
 ) mutates checker.state => {
 	for { scope, node } in waiting {
 		for name in namesOfAlias(checker, node) {
-			at(checker.state.modules.scopes, scope).aliasNames[name.text] = node
+			use holder = at(checker.state.modules.scopes, scope)
+			holder.aliasNames[name.text] = node
 		}
 	}
 	mutable left = copy waiting
@@ -645,8 +646,9 @@ function enterDeclarations = (
 	let scope = checker.state.modules.addBlock({ start, end }, generated, bindings)
 	checker.state.modules.blocks[key] = scope
 	checker.state.modules.current = scope
-	checker.once(none, (checker) => {
+	checker.once(none, (checker): Boolean => {
 		declareInBlock(checker, body, statements, declarations, locals)
+		true
 	})
 }
 
@@ -686,7 +688,9 @@ function declareInBlock = (
 				.inspected(checker, node)
 				.some((name) => checker.state.modules.waitsFor(name))
 	)
-	if not isWaiting { compileTime.checkStatics(checker, (checker, declared) => declared == scope) }
+	if not isWaiting {
+		compileTime.checkStatics(checker, (_checker, declared) => declared == scope)
+	}
 }
 
 -- Refuses the locals of a block that have the name of one of its declarations.

@@ -197,7 +197,7 @@ function appendPrinted = (
 		source
 		initial
 		(checker, _body, _local, result, item, _position): Block? => {
-			let text = consoleLine(checker, [copy item], span) ?? return none
+			let text = consoleLines.consoleLine(checker, [copy item], span) ?? return none
 			let push = arrayMethods.changeCall(
 				checker.state.code
 				ArrayChange.push

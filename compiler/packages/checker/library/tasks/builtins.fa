@@ -16,7 +16,7 @@ use {
 } = root.checked.core
 use codes = root.codes
 use expressions = root.expressions
-use functions = root.functions.core
+use functionArguments = root.functions.arguments
 use functionValues = root.functions.values
 use identity = root.identity
 use iteration = root.iteration
@@ -58,7 +58,9 @@ export namespace = {
 			checker.error(codes.unknownMember, message, name.span())
 			return none
 		}
-		if not functions.argumentCount(checker, "cancel", span, arguments, []) { return none }
+		if not functionArguments.argumentCount(checker, "cancel", span, arguments, []) {
+			return none
+		}
 		if events.canDisplay(checker, task.valueType()) { body.endsTask = true }
 		let place = iteration.place(checker.state.code, task.expression)
 		if place is none {
@@ -104,7 +106,7 @@ export namespace = {
 		span: SourceSpan
 	): Value? mutates checker.state, body => {
 		if name.text == "yield" {
-			if not functions.argumentCount(checker, "Task.yield", span, arguments, []) {
+			if not functionArguments.argumentCount(checker, "Task.yield", span, arguments, []) {
 				return none
 			}
 			return call(checker, Builtin.taskYield, [], ValueType.Void, span)
@@ -129,7 +131,9 @@ export namespace = {
 		if not cells.libraryMark(checker, name, span) { return none }
 		let integer = ValueType.Integer(expressions.integer(checker))
 		let parameters: Array<String> = if name == "@taskTicket" { [] } else { ["ticket"] }
-		if not functions.argumentCount(checker, name, span, arguments, parameters) { return none }
+		if not functionArguments.argumentCount(checker, name, span, arguments, parameters) {
+			return none
+		}
 		mutable values: Array<ExpressionId> = []
 		for argument in arguments {
 			let wants = Wants.Type { valueType = integer }

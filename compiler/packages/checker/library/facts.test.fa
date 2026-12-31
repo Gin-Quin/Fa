@@ -7,7 +7,7 @@ let second: LocalId = 1
 let third: LocalId = 2
 let fourth: LocalId = 3
 
-function between = (minimum: BigInt, maximum: BigInt): Interval => { minimum, maximum }
+function between = (minimum: BigInt, maximum: BigInt): Interval => Interval { minimum, maximum }
 
 function parameter = (facts: Facts, place: LocalId, range: Interval) mutates facts =>
 	facts.declare(place, range, Side.within(range), false)
@@ -49,7 +49,11 @@ function read = (facts: Facts, place: LocalId): Side => plus(facts, place, 0n)
 
 function exact = (value: BigInt): Side => Side.within(Interval.exact(value))
 
-function atMost = (left: Side, right: Side, maximum: BigInt): Bound => { left, right, maximum }
+function atMost = (left: Side, right: Side, maximum: BigInt): Bound => Bound {
+	left
+	right
+	maximum
+}
 
 -- The first place is smaller than the second one.
 function learnLess = (facts: Facts, left: LocalId, right: LocalId) mutates facts => {
@@ -637,6 +641,7 @@ type Random = {
 	state: Integer
 
 	function below = (self, count: Integer): Integer mutates self => {
+		assert count != 0
 		self.state = (self.state * 1103515245 + 12345) %% 2147483648
 		(self.state // 65536) %% count
 	}

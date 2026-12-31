@@ -175,9 +175,9 @@ export namespace = {
 		if view is not View.Block {
 			return tree
 		}
-		let only = view.statements.get(0)
+		let only = view.items.get(0)
 		if only is not none
-			and view.statements.length == 1
+			and view.items.length == 1
 			and not syntax.isStatement(checker.tree, only) {
 			return only
 		}

@@ -47,11 +47,12 @@ export namespace = {
 			if block.effects.completes { continueWith(checker, block.block, shown.block) }
 			return true
 		}
-		for given, entry in checker.state.functions {
-			if given.declaration == exported and not given.isPredicate {
-				return callEntry(checker, body, block, entry, span)
-			}
+		mutable entry: Integer? = none
+		for given, position in checker.state.functions {
+			let isExported = given.declaration == exported and not given.isPredicate
+			if entry is none and isExported { entry = position }
 		}
+		if entry is not none { return callEntry(checker, body, block, entry, span) }
 		if role != Role.application { return true }
 		let message = "An application needs an entry: write `export function = () => {{ … }}`, or `export component = {{ … }}`"
 		checker.error(codes.entrySignature, message, span)
@@ -110,19 +111,21 @@ function callEntry = (
 		return false
 	}
 	let values = if takesArguments { [given] } else { [] }
-	if functions.callClauses(checker, entry, body, values, span, false) is none { return false }
+	let id = small(entry)
+	if functions.callClauses(checker, id, body, values, span, false) is none { return false }
 	if not block.effects.completes { return true }
 	body.errors = checker.state.types.union([body.errors, failures])
 	let isAsync = declared.isAsync()
 	body.isAsync = isAsync
 	body.waits = isAsync
 	let kind = ExpressionKind.Call {
-		callee = Callee.Function { functionId = small(entry) }
+		callee = Callee.Function { functionId = id }
 		arguments = values.map((value) => value.expression)
 	}
 	mutable call = Value.new(checker.state.code, kind, result, span)
 	call.effects.completes = result is not ValueType.Never
-	let invocation = tasks.awaited(checker, call).intoBlock(checker.state.code)
+	tasks.awaited(checker, call)
+	let invocation = call.intoBlock(checker.state.code)
 	continueWith(checker, block.block, invocation.block)
 	true
 }

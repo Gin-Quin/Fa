@@ -14,6 +14,7 @@ use { Hasher } = root.identity
 use { Interval } = root.intervals
 use logic = root.logic
 use modules = root.modules.core
+use paths = root.modules.paths
 use ranges = root.ranges
 use { Body, BreakValue, Jumps, ReturnRule } = root.scopes
 use statements = root.statements
@@ -132,7 +133,7 @@ export namespace = {
 				true
 			})
 			append(checker.state.modules.pending, waiting[1..])
-			modules.resolveAliases(checker)
+			paths.resolveAliases(checker)
 		}
 	}
 

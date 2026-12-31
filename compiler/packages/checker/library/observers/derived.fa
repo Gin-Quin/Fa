@@ -1,5 +1,6 @@
 -- A `derived` value is another one as soon as something that it reads changes. What the body knows
 -- of it goes with each such change.
+use { Attempt } = root.attempt
 use { Checker } = root.check
 use {
 	Callee
@@ -25,7 +26,6 @@ use codes = root.codes
 use comparisons = root.comparisons
 use { Computation } = root.components.core
 use { Side } = root.facts
-use functions = root.functions.core
 use environment = root.functions.environment
 use lambdas = root.functions.lambdas
 use localFunctions = root.functions.local
@@ -128,7 +128,6 @@ export namespace = {
 		let place = derivedPlace(checker, valueType)
 		let derivation = Derivation { compute = functionId, place, reads = { anyModule = true } }
 		storeComputed(checker, compute, name, valueType, derivation)
-		functions.needsProgram(checker)
 		Derived { compute, valueType, derivation }
 	}
 
@@ -175,7 +174,7 @@ export namespace = {
 			checker
 			signature.result
 			checker.span(view.value)
-			written
+			if written is none { Attempt.Absent } else { Attempt.Found { value = written } }
 			"`{name.text}`"
 			"derived {name.text}: Integer? = none"
 		)
@@ -197,7 +196,6 @@ export namespace = {
 				span = name.span()
 			})
 		}
-		if derivation.reads.anyModule { functions.needsProgram(checker) }
 		Derived { compute, valueType, derivation }
 	}
 

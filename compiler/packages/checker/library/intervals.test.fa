@@ -4,7 +4,7 @@ use { arithmetic, Interval, negate, Verdict, verdict } = root.intervals
 let largestJavascript = 9007199254740991n
 let smallestNative = -9223372036854775808n
 
-function between = (minimum: BigInt, maximum: BigInt): Interval => { minimum, maximum }
+function between = (minimum: BigInt, maximum: BigInt): Interval => Interval { minimum, maximum }
 
 test "the sum of two literals is exact" {
 	let sum = arithmetic(ArithmeticOperator.add, Interval.exact(1n), Interval.exact(2n))
@@ -99,11 +99,13 @@ function smallIntervals = (minimum: Integer): Array<Interval> => {
 	intervals
 }
 
+function whole = (number: BigInt): Integer => Integer(number) catch _ => 0
+
 -- The interval of the results of every pair of numbers.
 function tried = (operator: ArithmeticOperator, left: Interval, right: Interval): Interval? => {
 	mutable found: Interval? = none
-	for number in Integer(left.minimum)..=Integer(left.maximum) {
-		for operand in Integer(right.minimum)..=Integer(right.maximum) {
+	for number in whole(left.minimum)..=whole(left.maximum) {
+		for operand in whole(right.minimum)..=whole(right.maximum) {
 			let result = resultOf(operator, number, operand) ?? continue
 			let exact = Interval.exact(BigInt(result))
 			found = if found is none { exact } else { found.hull(exact) }
@@ -119,7 +121,7 @@ function resultOf = (operator: ArithmeticOperator, number: Integer, operand: Int
 		return product
 	}
 	if operand == 0 { return none }
-	let quotient = Integer((Float(number) / Float(operand)).floor())
+	let quotient = (Float(number) / Float(operand)).floor()
 	if operator == ArithmeticOperator.floorDivide { quotient } else {
 		number - quotient * operand
 	}

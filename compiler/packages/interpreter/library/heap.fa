@@ -1,6 +1,8 @@
 use { FunctionId } = deps.ir.program.core
 use { TypeId } = deps.ir.types
 use { small } = deps.operations.integers
+use { Flow } = root.machine
+use { Started, State } = root.tasks
 
 export namespace = {
 	-- A value while the program runs. What takes room is in the heap, by its position in the table of
@@ -33,6 +35,10 @@ export namespace = {
 		Live = { id: Integer }
 		-- The place of the contents, which each copy of the handle shares.
 		Cell = { id: Integer, shape: TypeId }
+		Task = { id: Integer }
+		-- The handle of an observer, and one of those of a source.
+		Observer = { id: Integer }
+		Source = { id: Integer }
 		-- The locals of an activation, or a place of its own. Only a reference designates it.
 		Storage = { id: Integer }
 	}
@@ -93,6 +99,10 @@ export namespace = {
 	-- The bytes that a local, a field or an item counts for.
 	static slotBytes = 48
 
+	-- The bytes that a task counts for, and those of a handle of a source.
+	static taskBytes = 432
+	static handleBytes = 104
+
 	-- The bytes of the live values that a run can hold.
 	static maximumMemory = 134_217_728
 
@@ -111,6 +121,13 @@ export namespace = {
 		records: Table<Slots> = {}
 		references: Table<Reference> = {}
 		selections: Table<Selected> = {}
+		tasks: Table<Started> = {}
+		-- The numbers of what the handles designate in the graph.
+		observers: Table<Integer> = {}
+		sources: Table<Integer> = {}
+		-- What the graph has not forgotten yet, although no handle designates it.
+		droppedObservers: Array<Integer> = []
+		droppedSources: Array<Integer> = []
 		-- Every value without a holder is here.
 		released: Array<Datum> = []
 		used: Integer = 0
@@ -314,6 +331,30 @@ export namespace = {
 			added
 		}
 
+		-- A task holds what it refers to.
+		function addTask = (self, task: Started): Integer throws Halt mutates self => {
+			try self.take(taskBytes)
+			let id = self.tasks.add(task, taskBytes)
+			self.released.push(Datum.Task { id })
+			for held in heldBy(task) {
+				self.hold(held)
+			}
+			id
+		}
+
+		function addObserver = (self, number: Integer): Datum mutates self => {
+			let added = Datum.Observer { id = self.observers.add(number, 0) }
+			self.released.push(copy added)
+			added
+		}
+
+		function addSource = (self, number: Integer): Datum throws Halt mutates self => {
+			try self.take(handleBytes)
+			let added = Datum.Source { id = self.sources.add(number, handleBytes) }
+			self.released.push(copy added)
+			added
+		}
+
 		function #holdKeys = (self, path: Array<Step>): Void mutates self => {
 			for step in path {
 				if step.key is not none {
@@ -338,6 +379,9 @@ export namespace = {
 				Datum.Selection as { id } => {
 					if id is not none { self.selections.hold(id) }
 				}
+				Datum.Task as { id } => self.tasks.hold(id)
+				Datum.Observer as { id } => self.observers.hold(id)
+				Datum.Source as { id } => self.sources.hold(id)
 				else => {}
 			}
 		}
@@ -356,6 +400,9 @@ export namespace = {
 				Datum.Live as { id } => self.references.leave(id)
 				Datum.Cell as { id } => self.references.leave(id)
 				Datum.Selection as { id } => id is not none and self.selections.leave(id)
+				Datum.Task as { id } => self.tasks.leave(id)
+				Datum.Observer as { id } => self.observers.leave(id)
+				Datum.Source as { id } => self.sources.leave(id)
 				else => false
 			}
 			if isReleased {
@@ -383,6 +430,19 @@ export namespace = {
 					Datum.Cell as { id } => self.#freeReference(id)
 					Datum.Selection as { id } => {
 						if id is not none { self.#freeSelection(id) }
+					}
+					Datum.Task as { id } => self.#freeTask(id)
+					Datum.Observer as { id } => {
+						if self.observers.isReleased(id) {
+							self.droppedObservers.push(copy self.observers.at(id))
+							self.observers.remove(id, 0)
+						}
+					}
+					Datum.Source as { id } => {
+						if self.sources.isReleased(id) {
+							self.droppedSources.push(copy self.sources.at(id))
+							self.used -= self.sources.remove(id, 0)
+						}
 					}
 					else => {}
 				}
@@ -441,6 +501,17 @@ export namespace = {
 			}
 			self.selections.remove(id, { path = [], view = none })
 		}
+
+		function #freeTask = (self, id: Integer): Void mutates self => {
+			if not self.tasks.isReleased(id) {
+				return
+			}
+			let held = heldBy(self.tasks.at(id))
+			for value in held {
+				self.leave(value)
+			}
+			self.used -= self.tasks.remove(id, {})
+		}
 	}
 
 	-- The values of one kind, with the number of their holders. A place that a value leaves goes to the
@@ -496,4 +567,30 @@ export namespace = {
 
 	-- The count of a free place is -1.
 	type Entry<Item> = { item: Item, bytes: Integer, count: Integer }
+}
+
+use { Datum } = heap
+
+-- What a task keeps, besides the calls that it has when it waits.
+function heldBy = (task: Started): Array<Datum> => {
+	mutable held: Array<Datum> = []
+	if task.starter is not none {
+		held.push(Datum.Task { id = task.starter })
+	}
+	if task.action is not none {
+		held.push(Datum.Task { id = task.action.task })
+	}
+	if task.worker is not none {
+		held.push(Datum.Live { id = task.worker })
+	}
+	if task.state is State.Ended {
+		let outcome = copy task.state.outcome
+		if outcome is Flow.Return and outcome.value is not none {
+			held.push(outcome.value)
+		}
+		if outcome is Flow.Throw {
+			held.push(outcome.value)
+		}
+	}
+	held
 }

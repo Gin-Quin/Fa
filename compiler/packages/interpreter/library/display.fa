@@ -41,6 +41,9 @@ export namespace = {
 			Datum.Forward | Datum.Closure => Kind.Function
 			Datum.Cell => Kind.Cell
 			Datum.Selection => Kind.Selection
+			Datum.Task => Kind.Task
+			Datum.Observer => Kind.Observer
+			Datum.Source => Kind.Source
 			Datum.None => Kind.None
 			-- They are read through or skipped.
 			Datum.Live | Datum.Free | Datum.Storage => none
@@ -111,6 +114,9 @@ function print = (
 		Datum.Forward | Datum.Closure => try output.write("<function>")
 		Datum.Cell => try output.write("<shared>")
 		Datum.Selection => try output.write("<selection>")
+		Datum.Task => try output.write("<Task>")
+		Datum.Observer => try output.write("<Subscription>")
+		Datum.Source => try output.write("<source>")
 		Datum.None => try output.write("none")
 		-- They are read through or skipped.
 		Datum.Live | Datum.Free | Datum.Storage => {}

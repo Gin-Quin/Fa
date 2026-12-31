@@ -4,8 +4,12 @@ use { int53 } = deps.ir.ranges
 use { typeText } = deps.ir.text.printer
 use { small } = deps.operations.integers
 use { Code, Step } = root.code
-use { Datum, Halt, Heap } = root.heap
+use { Graph } = deps.operations.observers
 use { printable, quoted } = root.display
+use { Datum, Halt, Heap } = root.heap
+use { ObserverCode, Shown } = root.observers
+use { Scheduler } = root.tasks
+use { Work } = root.works
 
 export namespace = {
 	-- The state of a run. Calls and blocks are on lists rather than on the stack of the host: a program
@@ -16,6 +20,16 @@ export namespace = {
 		activations: Array<Activation> = []
 		-- The blocks that they have open, in the same order.
 		blocks: Array<OpenBlock> = []
+		-- What the interpreter goes on with, once the code above has ended. The next one is the last.
+		works: Array<Work> = []
+		-- The number of calls under the code of the last work.
+		base: Integer = 0
+		scheduler: Scheduler = {}
+		graph: Graph = {}
+		-- What each observer runs, by its number.
+		codes: Map<Integer, ObserverCode> = []
+		-- What the workers show, by the places of their contents.
+		shown: Map<Integer, Shown> = []
 		-- The place of each module value, once the entry exposed it.
 		modules: Map<ModuleId, Integer> = []
 		-- The bounds of the types that hold only integers, by the positions of the types.
@@ -26,6 +40,12 @@ export namespace = {
 		isTest: Boolean = false
 		-- Whether a call keeps the thread until it ends.
 		keepsThread: Boolean = false
+		-- Whether the statement that follows made its task wait, and runs again.
+		isResumed: Boolean = false
+		-- Whether an observer that has code was dropped without its end.
+		hasLostObserver: Boolean = false
+		-- The parts of sources that the memory counts.
+		countedParts: Integer = 0
 		-- What it wrote, which the caller of the interpreter has not received yet.
 		written: Array<Line> = []
 
@@ -96,8 +116,8 @@ export namespace = {
 		Destructor
 		-- The call under it goes on with the children that this destructor leaves.
 		Child
-		-- The code of the interpreter that runs the call.
-		Outside
+		-- The work under it.
+		Work
 	}
 
 	-- A value to destroy, with its destructor.

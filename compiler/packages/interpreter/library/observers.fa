@@ -1,30 +1,532 @@
-use { Builtin, Call, Place, Program, SourcePath } = deps.ir.program.core
+use { Builtin, Call, Place, Program, SourcePath, SourceStep, stringConstant } = deps.ir.program.core
+use { TypeId, TypeKind } = deps.ir.types
+use { Endless, Pull } = deps.operations.observers
+use { activate, enterFunction } = root.calls
 use { Code } = root.code
-use { Datum } = root.heap
-use { Flow, Machine } = root.machine
+use { equal, exactInteger } = root.equality
+use { Datum, Halt, stop } = root.heap
+use { Flow, internalError, Machine, Role } = root.machine
+use { follow, load, releaseMoves } = root.places
+use { cancel, current } = root.tasks
+use { read } = root.values
+use { Job, lastJob, pop, push, Stage } = root.works
 
+-- Who depends on what, and the code that runs again after a change: section 3.6 of
+-- `design/intermediate-representation.md`.
+--
+-- The graph says which observer must run next. Its code then runs as a work of the machine.
 export namespace = {
-	function newObserver = (_machine: Machine): Datum => Datum.None
+	-- What an observer runs, and what its last run left.
+	type ObserverCode = {
+		-- The task that declared the observer. The code reads what this task lends to it.
+		task: Integer
+		-- There is none before `observer.watch` or `observer.derive`, nor after the end.
+		body: Datum? = none
+		cleanup: Datum? = none
+		-- The detached tasks that the run started.
+		tasks: Array<Integer> = []
+		-- The number of works under way for the observer, and whether its handle is dropped meanwhile.
+		works: Integer = 0
+		isDropped: Boolean = false
+	}
 
-	function newSource = (_machine: Machine): Datum => Datum.None
+	-- What a worker shows to the others.
+	type Shown = { source: Integer, fields: Array<ShownField> }
 
-	function partOfSource = (_machine: Machine, _program: Program, _path: SourcePath): Datum =>
-		Datum.None
+	-- A field, by its position in the contents of the worker, as the last action left it.
+	type ShownField = { position: Integer, name: String, value: Datum }
 
-	function sourceAmong = (_machine: Machine, _program: Program, _places: Array<Place>): Datum =>
-		Datum.None
+	-- Begins to run the next pending `watch` block. The answer is whether there was one.
+	function refreshPending = (machine: Machine): Boolean throws Halt mutates machine => {
+		forgetDropped(machine)
+		if machine.hasLostObserver {
+			throw Halt.Halted {
+				status = 70
+				message = "internal error: an observer dropped before its end"
+			}
+		}
+		let next = machine.graph.nextPending() catch _ => {
+			try stop("the watch blocks keep running each other")
+		}
+		if next is not none {
+			refresh(machine, next, none)
+		}
+		next is not none
+	}
 
-	function readSource = (_machine: Machine, _program: Program, _path: SourcePath): Void => {}
+	-- Runs the next observer that the one to refresh needs.
+	function refreshNext = (machine: Machine): Flow mutates machine => {
+		use job = lastJob(machine)
+		assert job is Job.Refresh
+		let stale = machine.graph.next(job.pulls)
+		if stale is not none {
+			return runCode(machine, stale)
+		}
+		let derived = job.derived
+		pop(machine)
+		if derived is not none and machine.codes.includes(derived) {
+			machine.graph.readDerived(derived)
+		}
+		Flow.Completed
+	}
 
-	function changeSource = (_machine: Machine, _program: Program, _path: SourcePath): Void => {}
+	-- Goes on with the run of an observer, after its code or after what the last run left.
+	function runObserver = (
+		machine: Machine
+		program: Program
+		code: Code
+		number: Integer
+		stage: Stage
+		flow: Flow
+	): Flow throws Halt mutates machine => {
+		when stage is {
+			Stage.begins => {
+				-- A cleanup function can end its own observer.
+				let observed = codeOf(machine, number).body
+				if observed is none {
+					endWork(machine, number)
+					return Flow.Completed
+				}
+				setStage(machine, Stage.runs)
+				machine.graph.begin(number)
+				try callCode(machine, program, code, number, observed)
+			}
+			Stage.runs => {
+				machine.scheduler.running.pop()
+				let result = if flow is Flow.Return { flow.value } else { none }
+				let hasChanged = result is Datum.Boolean and result.value
+				use left = codeOf(machine, number)
+				left.cleanup = if result is Datum.Closure { result } else { none }
+				if not machine.graph.finish(hasChanged) {
+					endWork(machine, number)
+					return Flow.Completed
+				}
+				setStage(machine, Stage.ends)
+				endRun(machine, number)
+			}
+			Stage.ends => {
+				use ended = codeOf(machine, number)
+				let observed = ended.body
+				ended.body = none
+				if observed is not none {
+					machine.heap.leave(observed)
+				}
+				endWork(machine, number)
+				Flow.Completed
+			}
+		}
+	}
+
+	-- The cleanup function has ended, or a task that the run had started: cancels the next one.
+	function cancelRest = (
+		machine: Machine
+		program: Program
+		code: Code
+		number: Integer
+		flow: Flow
+	): Flow throws Halt mutates machine => {
+		use job = lastJob(machine)
+		assert job is Job.Leavings
+		if job.isCleaning {
+			let cleanup = codeOf(machine, number).cleanup
+			if cleanup is not none {
+				use left = codeOf(machine, number)
+				left.cleanup = none
+				machine.graph.beginCleanup(number)
+				let entered = try callCode(machine, program, code, number, cleanup)
+				machine.heap.leave(cleanup)
+				return entered
+			}
+			job.isCleaning = false
+			machine.scheduler.running.pop()
+			machine.graph.finish(false)
+			if flow is Flow.Return and flow.value is not none {
+				machine.heap.leave(flow.value)
+			}
+		}
+		if job.tasks.length == 0 {
+			endWork(machine, number)
+			return Flow.Completed
+		}
+		let id = job.tasks.take(0)
+		let cancelled = try cancel(machine, program, code, id)
+		machine.heap.leave(Datum.Task { id })
+		cancelled
+	}
 
 	function observe = (
-		_machine: Machine
-		_program: Program
-		_code: Code
-		_builtin: Builtin
-		_call: Call
-	): Flow => Flow.Completed
+		machine: Machine
+		program: Program
+		operation: Builtin
+		call: Call
+	): Flow throws Halt mutates machine => {
+		let handle = try read(machine, program, deps.foundation.at(call.arguments, 0))
+		assert handle is Datum.Observer
+		let number = copy machine.heap.observers.at(handle.id)
+		if machine.graph.observer(number).hasEnded {
+			try internalError(machine, program, "an observer that has ended")
+		}
+		when operation is {
+			Builtin.observerEnd => {
+				if not machine.graph.end(number) {
+					return Flow.Completed
+				}
+				addWork(machine, number, Job.Code { observer = number, stage = Stage.ends })
+				endRun(machine, number)
+			}
+			Builtin.observerRefresh => {
+				if not machine.graph.observer(number).isDerived {
+					try internalError(machine, program, "an observer without a derived value")
+				}
+				refresh(machine, number, number)
+				Flow.Entered
+			}
+			else => {
+				let given = try read(machine, program, deps.foundation.at(call.arguments, 1))
+				machine.heap.hold(given)
+				try releaseMoves(machine, program, call.arguments)
+				use observed = codeOf(machine, number)
+				if observed.body is not none {
+					try internalError(machine, program, "an observer that already has code")
+				}
+				observed.body = given
+				if operation == Builtin.observerWatch {
+					return runCode(machine, number)
+				}
+				machine.graph.derive(number)
+				Flow.Completed
+			}
+		}
+	}
 
-	function readWorker = (_machine: Machine, _program: Program, _call: Call): Datum => Datum.None
+	-- The observer that runs cancels this detached task at the end of what its run leaves.
+	function keepForRun = (machine: Machine, task: Integer): Void mutates machine => {
+		let number = machine.graph.observing()
+		if number is not none {
+			machine.heap.hold(Datum.Task { id = task })
+			codeOf(machine, number).tasks.push(task)
+		}
+	}
+
+	function newObserver = (machine: Machine): Datum throws Halt mutates machine => {
+		forgetDropped(machine)
+		try machine.heap.take(observerBytes)
+		let task = current(machine)
+		machine.heap.hold(Datum.Task { id = task })
+		let number = machine.graph.addObserver()
+		machine.codes[number] = { task }
+		machine.heap.addObserver(number)
+	}
+
+	function newSource = (machine: Machine): Datum throws Halt mutates machine => {
+		let source = machine.graph.addSource()
+		try handleOn(machine, source)
+	}
+
+	function partOfSource = (
+		machine: Machine
+		program: Program
+		path: SourcePath
+	): Datum throws Halt mutates machine => {
+		let way = try followSource(machine, program, path)
+		if way is none {
+			return Datum.None
+		}
+		mutable part = way.source
+		for step in way.steps {
+			part = machine.graph.part(part, step)
+		}
+		let handle = try handleOn(machine, part)
+		try countParts(machine)
+		handle
+	}
+
+	function sourceAmong = (
+		machine: Machine
+		program: Program
+		places: Array<Place>
+	): Datum throws Halt mutates machine => {
+		mutable sources: Array<Integer> = []
+		for place in places {
+			let value = try load(machine, program, place)
+			if value is Datum.Source {
+				sources.push(copy machine.heap.sources.at(value.id))
+			}
+		}
+		let among = machine.graph.among(sources)
+		try handleOn(machine, among)
+	}
+
+	function readSource = (
+		machine: Machine
+		program: Program
+		path: SourcePath
+	): Void throws Halt mutates machine => {
+		let way = try followSource(machine, program, path)
+		if way is not none {
+			machine.graph.read(way.source, way.steps)
+			try countParts(machine)
+		}
+	}
+
+	function changeSource = (
+		machine: Machine
+		program: Program
+		path: SourcePath
+	): Void throws Halt mutates machine => {
+		let way = try followSource(machine, program, path)
+		if way is not none {
+			machine.graph.change(way.source, way.steps)
+		}
+	}
+
+	-- Shows the first contents of a worker. It can take the place of another one, which is no more.
+	function openWorker = (
+		machine: Machine
+		program: Program
+		cell: TypeId
+		worker: Integer
+	): Void throws Halt mutates machine => {
+		let earlier = machine.shown.take(worker)
+		if earlier is not none {
+			machine.graph.leave(earlier.source)
+			for field in earlier.fields {
+				machine.heap.leave(field.value)
+			}
+		}
+		use kind = program.types.kind(program.types.unfold(cell))
+		assert kind is TypeKind.Cell
+		let positions = program.types.shown(kind)
+		if positions.length == 0 {
+			return
+		}
+		let source = machine.graph.addSource()
+		machine.graph.hold(source)
+		let names = program.types.fields(kind.contents).map((field) => field.name)
+		mutable fields: Array<ShownField> = []
+		for position in positions {
+			let value = try shownValue(machine, program, worker, position)
+			machine.heap.hold(value)
+			let name = names.get(position) ?? ""
+			fields.push({ position, name, value })
+		}
+		machine.shown[worker] = { source, fields }
+	}
+
+	-- Shows together what an action that ends has changed.
+	function show = (
+		machine: Machine
+		program: Program
+		worker: Integer
+	): Void throws Halt mutates machine => {
+		let shown = copy machine.shown.get(worker)
+		if shown is none {
+			return
+		}
+		for field, index in shown.fields {
+			let last = try shownValue(machine, program, worker, field.position)
+			if not equal(machine.heap, program.types, field.value, last, false, false) {
+				machine.heap.hold(last)
+				machine.heap.leave(field.value)
+				use now = machine.shown.get(worker)
+				assert now is not none and index < now.fields.length
+				use kept = now.fields[index]
+				kept.value = last
+				machine.graph.change(shown.source, [fieldStep(field.name)])
+			}
+		}
+	}
+
+	-- A field that a worker shows.
+	function readWorker = (
+		machine: Machine
+		program: Program
+		call: Call
+	): Datum throws Halt mutates machine => {
+		let worker = try read(machine, program, deps.foundation.at(call.arguments, 0))
+		let name = stringConstant(deps.foundation.at(call.arguments, 1))
+		assert worker is Datum.Cell and name is not none
+		use shown = machine.shown.get(worker.id)
+		assert shown is not none
+		let field = shown.fields.find((field) => field.name == name)
+		assert field is not none
+		machine.graph.read(shown.source, [fieldStep(name)])
+		try countParts(machine)
+		field.value
+	}
+}
+
+use { ObserverCode, ShownField } = observers
+
+-- The bytes that an observer takes, and those of the source of a part, with its first reader and its
+-- entries in the maps of the graph.
+static observerBytes = 288
+static partBytes = 560
+
+function codeOf = (machine: Machine, number: Integer): ObserverCode in machine.codes => {
+	use code = machine.codes.get(number)
+	assert code is not none
+	code
+}
+
+function setStage = (machine: Machine, stage: Stage): Void mutates machine.works => {
+	use job = lastJob(machine)
+	assert job is Job.Code
+	job.stage = stage
+}
+
+-- A work that needs the observer until its end.
+function addWork = (machine: Machine, number: Integer, job: Job): Void mutates machine => {
+	use code = codeOf(machine, number)
+	code.works += 1
+	push(machine, job)
+}
+
+function endWork = (machine: Machine, number: Integer): Void mutates machine => {
+	pop(machine)
+	use code = codeOf(machine, number)
+	code.works -= 1
+	if code.works == 0 and code.isDropped {
+		forget(machine, number)
+	}
+}
+
+-- Forgets the observers and the sources that no handle designates any more. The program promises to end
+-- each observer that has code.
+function forgetDropped = (machine: Machine): Void mutates machine => {
+	loop {
+		let number = machine.heap.droppedObservers.pop()
+		if number is none {
+			break
+		}
+		use code = codeOf(machine, number)
+		if code.body is not none and not machine.graph.observer(number).hasEnded {
+			machine.hasLostObserver = true
+		} else if code.works > 0 {
+			code.isDropped = true
+		} else {
+			forget(machine, number)
+		}
+	}
+	loop {
+		let source = machine.heap.droppedSources.pop()
+		if source is none {
+			return
+		}
+		machine.graph.leave(source)
+	}
+}
+
+function forget = (machine: Machine, number: Integer): Void mutates machine => {
+	let task = codeOf(machine, number).task
+	machine.codes.delete(number)
+	machine.graph.forget(number)
+	machine.heap.leave(Datum.Task { id = task })
+	machine.heap.used -= observerBytes
+}
+
+-- Counts the parts that the graph has made or forgotten.
+function countParts = (machine: Machine): Void throws Halt mutates machine => {
+	forgetDropped(machine)
+	let parts = machine.graph.parts
+	try machine.heap.resize(machine.countedParts * partBytes, parts * partBytes)
+	machine.countedParts = parts
+}
+
+-- Brings an observer up to date. The one that runs then depends on this derived value.
+function refresh = (machine: Machine, number: Integer, derived: Integer?): Void mutates machine =>
+	push(machine, Job.Refresh { pulls = [{ observer = number }], derived })
+
+-- Runs the code of an observer once more, after the end of what its last run left.
+function runCode = (machine: Machine, number: Integer): Flow mutates machine => {
+	addWork(machine, number, Job.Code { observer = number, stage = Stage.begins })
+	endRun(machine, number)
+}
+
+-- Ends what the last run left. The cleanup function can end its own observer: the tasks still wait for
+-- the end of this function.
+function endRun = (machine: Machine, number: Integer): Flow mutates machine => {
+	use code = codeOf(machine, number)
+	let isCleaning = code.cleanup is not none
+	let tasks = copy code.tasks
+	code.tasks = []
+	if isCleaning or tasks.length > 0 {
+		addWork(machine, number, Job.Leavings { observer = number, tasks, isCleaning })
+	}
+	Flow.Entered
+}
+
+-- Calls a function without parameters, in the name of the task that declared the observer.
+function callCode = (
+	machine: Machine
+	program: Program
+	code: Code
+	number: Integer
+	called: Datum
+): Flow throws Halt mutates machine => {
+	assert called is Datum.Closure
+	machine.scheduler.running.push(codeOf(machine, number).task)
+	let storage = try activate(machine, program, called.functionId, called.id, [])
+	try enterFunction(machine, program, code, called.functionId, storage, Role.Work)
+}
+
+-- A handle on a source counts as much as this source: it can be the only one to need it.
+function handleOn = (machine: Machine, source: Integer): Datum throws Halt mutates machine => {
+	machine.graph.hold(source)
+	try machine.heap.addSource(source)
+}
+
+-- A source, then the steps from it to a part.
+type Way = { source: Integer, steps: Array<String> }
+
+-- There is none for a place that nothing can observe.
+function followSource = (
+	machine: Machine
+	program: Program
+	path: SourcePath
+): Way? throws Halt mutates machine => {
+	forgetDropped(machine)
+	mutable steps: Array<String> = []
+	for step in path.steps {
+		try machine.heap.takeSteps(partBytes // 64)
+		steps.push(try sourceStep(machine, program, step))
+	}
+	let value = try load(machine, program, path.source)
+	if value is not Datum.Source {
+		return none
+	}
+	{ source = copy machine.heap.sources.at(value.id), steps }
+}
+
+-- The first character tells the steps of one kind from those of the others.
+function sourceStep = (
+	machine: Machine
+	program: Program
+	step: SourceStep
+): String throws Halt mutates machine.heap => {
+	when step is {
+		SourceStep.Field as { name } => fieldStep(name)
+		SourceStep.Length => "length"
+		SourceStep.Items => "items"
+		SourceStep.Item as { item } => {
+			let key = try read(machine, program, item)
+			if key is Datum.Text { "\"{machine.heap.text(key.id)}" } else {
+				"#{exactInteger(machine.heap, key)}"
+			}
+		}
+		SourceStep.Present => "present"
+	}
+}
+
+function fieldStep = (name: String): String => ".{name}"
+
+function shownValue = (
+	machine: Machine
+	program: Program
+	worker: Integer
+	position: Integer
+): Datum throws Halt => {
+	let contents = try follow(machine, program, worker)
+	assert contents is Datum.Record
+	machine.heap.value(contents.id, position)
 }

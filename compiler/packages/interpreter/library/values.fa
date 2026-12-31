@@ -28,7 +28,7 @@ use {
 use { addValue, project } = root.projection
 use { transform } = root.strings
 use { unary } = root.conversions
-use { newObserver, newSource, partOfSource, sourceAmong } = root.observers
+use { newObserver, newSource, openWorker, partOfSource, sourceAmong } = root.observers
 
 export namespace = {
 	-- Reading a place shares its value. Reading a string constant creates a string.
@@ -184,12 +184,12 @@ export namespace = {
 			}
 			Value.Transform as { operation, operands } =>
 				try transform(machine, program, target, operation, operands)
-			Value.Observer => newObserver(machine)
+			Value.Observer => try newObserver(machine)
 			Value.Source as { path } =>
-				if path is none { newSource(machine) } else {
-					partOfSource(machine, program, path)
+				if path is none { try newSource(machine) } else {
+					try partOfSource(machine, program, path)
 				}
-			Value.SourceAmong as { places } => sourceAmong(machine, program, places)
+			Value.SourceAmong as { places } => try sourceAmong(machine, program, places)
 			-- The statement calls.
 			Value.Call | Value.Start => Datum.None
 		}
@@ -233,6 +233,7 @@ function construct = (
 		let expected = types.slot(shape, 0).valueType
 		let projected = try project(machine, program, contents, expected)
 		let place = machine.heap.addPlace(projected)
+		try openWorker(machine, program, shape.valueType, place)
 		return Datum.Cell { id = place, shape = shape.valueType }
 	}
 	let count = when value is {

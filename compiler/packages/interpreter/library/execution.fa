@@ -2,33 +2,34 @@ use { FunctionId, Program, Statement } = deps.ir.program.core
 use { callFunction, endBody, endCall } = root.calls
 use { Code, Span, Step } = root.code
 use { Halt, stackOverflow, stop } = root.heap
-use { BlockRole, Flow, Machine } = root.machine
+use { BlockRole, Flow, Machine, OpenBlock } = root.machine
 use { project } = root.projection
-use { drain } = root.tasks
 use { dropLocal, execute } = root.statements
+use { drain, suspend } = root.tasks
 use { readBoolean } = root.values
+use { advance } = root.works
 
 -- The loop that runs the steps of a program, one after the other.
 export namespace = {
-	-- Runs the innermost call until this number of others are left. Gives how it ended, or `Flow.Waits`
-	-- when its task gives the thread back.
+	-- Runs the works of the machine until none is left. Gives how the last one ended.
 	function run = (
 		machine: Machine
 		program: Program
 		code: Code
-		base: Integer
 	): Flow throws Halt mutates machine => {
 		mutable flow: Flow = Flow.Entered
 		loop {
-			flow = when flow is {
-				Flow.Completed | Flow.Entered => try next(machine, program, code)
-				Flow.Waits => {
+			if machine.activations.length == machine.base {
+				if machine.works.length == 0 {
 					return flow
 				}
-				else => try endBlock(machine, program, code, flow)
+				flow = try advance(machine, program, code, flow)
+				continue
 			}
-			if machine.activations.length == base {
-				return flow
+			flow = when flow is {
+				Flow.Completed | Flow.Entered => try next(machine, program, code)
+				Flow.Waits => suspend(machine)
+				else => try endBlock(machine, program, code, flow)
 			}
 		}
 	}
@@ -40,13 +41,22 @@ export namespace = {
 		block: Integer
 		role: BlockRole
 	): Flow throws Halt mutates machine => {
+		try addBlock(machine, code, { block, role = copy role })
+		Flow.Entered
+	}
+
+	-- Adds a new block, or one of a task that waited.
+	function addBlock = (
+		machine: Machine
+		code: Code
+		open: OpenBlock
+	): Void throws Halt mutates machine => {
 		if machine.blocks.length >= maximumDepth {
 			try stop(stackOverflow)
 		}
 		-- An empty loop still takes one step per iteration.
-		try machine.heap.takeSteps(Math.max(code.block(block).count, 1))
-		machine.blocks.push({ block, role = copy role })
-		Flow.Entered
+		try machine.heap.takeSteps(Math.max(code.block(open.block).count, 1))
+		machine.blocks.push(copy open)
 	}
 }
 
@@ -132,7 +142,16 @@ function cleanUp = (
 	when statement is {
 		Statement.Defer as { local, destructor } =>
 			try dropLocal(machine, program, code, local, destructor, true)
-		else => try drain(machine, program, code)
+		else => {
+			let flow = try drain(machine, program)
+			if flow is not Flow.Completed {
+				-- The entry drains again after the tasks that it waits for.
+				use again = machine.blocks.get(-1)
+				assert again is not none
+				again.registered += 1
+			}
+			flow
+		}
 	}
 }
 

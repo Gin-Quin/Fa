@@ -99,17 +99,16 @@ export namespace = {
 		storage
 	}
 
-	-- Begins a call: the next statement is the first of its body.
-	function enterFunction = (
+	-- Begins a call, before its body runs.
+	function prepareCall = (
 		machine: Machine
 		program: Program
-		code: Code
 		functionId: FunctionId
 		storage: Integer
 		role: Role
 		scope: Integer? = none
 		keepsThread: Boolean = false
-	): Flow throws Halt mutates machine => {
+	): Void throws Halt mutates machine => {
 		machine.heap.hold(Datum.Storage { id = storage })
 		machine.activations.push({
 			functionId
@@ -129,6 +128,20 @@ export namespace = {
 				machine.heap.put(storage, index, projected)
 			}
 		}
+	}
+
+	-- Begins a call: the next statement is the first of its body.
+	function enterFunction = (
+		machine: Machine
+		program: Program
+		code: Code
+		functionId: FunctionId
+		storage: Integer
+		role: Role
+		scope: Integer? = none
+		keepsThread: Boolean = false
+	): Flow throws Halt mutates machine => {
+		try prepareCall(machine, program, functionId, storage, role, scope, keepsThread)
 		try openBlock(machine, code, code.body(functionId), BlockRole.Body)
 	}
 
@@ -205,7 +218,7 @@ export namespace = {
 		}
 		let flow = ended.outcome ?? Flow.Completed
 		when ended.role is {
-			Role.Outside => flow
+			Role.Work => flow
 			Role.Destructor | Role.Child => {
 				if flow is Flow.Return and flow.value is not none {
 					machine.heap.leave(flow.value)
@@ -377,10 +390,17 @@ function callBuiltin = (
 		return if result is none { Flow.Completed } else { give(machine, result) }
 	}
 	if waits(builtin) {
-		return try wait(machine, program, code, builtin, call)
+		let flow = try wait(machine, program, builtin, call)
+		if flow is Flow.Waits {
+			-- The statement runs again when the task is resumed.
+			use open = machine.blocks.get(-1)
+			assert open is not none
+			open.next -= 1
+		}
+		return flow
 	}
 	if observes(builtin) {
-		return try observe(machine, program, code, builtin, call)
+		return try observe(machine, program, builtin, call)
 	}
 	when builtin is {
 		Builtin.consoleLog | Builtin.consoleError => {

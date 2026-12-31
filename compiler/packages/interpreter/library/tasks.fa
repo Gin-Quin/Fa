@@ -1,46 +1,926 @@
-use { Builtin, Call, FunctionId, Program, Start } = deps.ir.program.core
-use { Code } = root.code
-use { activate, enterFunction } = root.calls
-use { run } = root.execution
-use { Datum, Halt } = root.heap
-use { Flow, Machine, Role } = root.machine
+use {
+	Builtin
+	Call
+	FunctionId
+	Operand
+	Program
+	Start
+	Statement
+} = deps.ir.program.core
+use { small } = deps.foundation
+use { Turns, Waiting } = deps.operations.turns
+use { activate, destroy, give, prepareCall } = root.calls
+use { Code, Step } = root.code
+use { exactInteger } = root.equality
+use { addBlock, openBlock, run } = root.execution
+use { Datum, Halt, stop } = root.heap
+use { Activation, BlockRole, Flow, internalError, Machine, OpenBlock, Role } = root.machine
+use { keepForRun, refreshPending, show } = root.observers
+use { read } = root.values
+use { Job, lastJob, pop, push } = root.works
 
+-- The tasks of a run, the order of their turns and their cancellation: section 3.5 of
+-- `design/intermediate-representation.md`.
+--
+-- A task is the activation of its function. Where it waits, its calls and blocks leave the lists of the
+-- machine without ending, and come back with its next turn.
 export namespace = {
-	-- Runs the entry or a test until it ends.
+	-- A started call. Its handle is the only owner of its outcome.
+	type Started = {
+		-- No other task of the run has it.
+		number: Integer = 0
+		-- The task can read what its starter lent.
+		starter: Integer? = none
+		-- Whether no handle designates the task.
+		isDetached: Boolean = false
+		destructor: FunctionId? = none
+		state: State = State.Waits
+		-- Where the task waits for its turn.
+		waiting: Waiting? = none
+		-- The worker whose queue holds this action.
+		worker: Integer? = none
+		-- Tells the task, where it waits, to leave its calls.
+		isCancelled: Boolean = false
+		-- The task that waits for the end of this one, and the number of its wait.
+		waiter: Link? = none
+		-- What the task waits for.
+		wait: Wait? = none
+		-- The action whose outcome this task gives. It has no code of its own.
+		action: Action? = none
+		-- The task that gives the outcome of this action.
+		answers: Link? = none
+		-- The calls and the blocks of a task that waits, the innermost first. It has no block before its
+		-- first turn.
+		activations: Array<Activation> = []
+		blocks: Array<OpenBlock> = []
+	}
+
+	type State = Union {
+		-- Before its first turn too.
+		Waits
+		Runs
+		Ended = {
+			-- The place of this end among all of them.
+			rank: Integer
+			way: Way
+			-- What the task gives, until it is taken or destroyed.
+			outcome: Flow?
+		}
+	}
+
+	type Way = Enum { succeeded, failed, cancelled }
+
+	-- A task that can have left its place in the table to another one since: the number says it.
+	type Link = { task: Integer, number: Integer }
+
+	-- A wait for other tasks. The first answer ends it, and the ends that follow count for nothing.
+	type Wait = {
+		number: Integer
+		-- The successes still to come. A failure or a cancellation ends the wait at once.
+		successes: Integer
+	}
+
+	-- A call in the queue of a worker, which the place of its contents names.
+	type Action = { worker: Integer, task: Integer }
+
+	-- Who runs, who comes next, and the time. The interpreter has no clock: the time only advances when a
+	-- task lets it.
+	type Scheduler = {
+		turns: Turns = {}
+		-- The actions of each worker that has some. The first one keeps the worker until its end, and
+		-- only this one can be ready.
+		queues: Map<Integer, Array<Integer>> = []
+		-- The task of this turn, then those that it runs to their end before it goes on, and those that
+		-- declared an observer whose code runs.
+		running: Array<Integer> = []
+		starts: Integer = 0
+		waits: Integer = 0
+		-- The cancellations that wait for the end of the turn.
+		cancellations: Array<Integer> = []
+		time: Integer = 0
+		turnStart: Integer = 0
+		ends: Integer = 0
+		detached: Integer = 0
+		-- The entry, while it waits for the detached tasks.
+		draining: Integer? = none
+		isClosing: Boolean = false
+	}
+
+	-- Runs the entry or a test, which is the root of the tasks, until it ends.
 	function runRoot = (
 		machine: Machine
 		program: Program
 		code: Code
 		functionId: FunctionId
 	): Flow throws Halt mutates machine => {
-		let storage = try activate(machine, program, functionId, none, [])
-		try enterFunction(machine, program, code, functionId, storage, Role.Outside)
-		try run(machine, program, code, 0)
+		let task = try newTask(machine, program, functionId, [], none, false)
+		machine.heap.hold(Datum.Task { id = task })
+		makeReady(machine, task)
+		push(machine, Job.Turns { task })
+		try run(machine, program, code)
 	}
 
-	function drain = (_machine: Machine, _program: Program, _code: Code): Flow => Flow.Completed
+	-- Runs the pending blocks and carries out the cancellations that wait, then gives the next turn.
+	function nextTurn = (
+		machine: Machine
+		program: Program
+		code: Code
+		entry: Integer
+	): Flow throws Halt mutates machine => {
+		if try refreshPending(machine) {
+			return Flow.Entered
+		}
+		if machine.scheduler.cancellations.length > 0 {
+			let id = machine.scheduler.cancellations.take(0)
+			let flow = try cancel(machine, program, code, id)
+			machine.heap.leave(Datum.Task { id })
+			return flow
+		}
+		let outcome = takeOutcome(machine, entry)
+		if outcome is not none {
+			pop(machine)
+			return outcome
+		}
+		let next = nextTask(machine)
+		if next is none {
+			try stop("every task waits, and nothing can wake one")
+		}
+		machine.scheduler.turnStart = machine.scheduler.time
+		try resume(machine, program, code, next)
+	}
 
+	-- The turn of a task ends, and maybe the task.
+	function endTurn = (
+		machine: Machine
+		program: Program
+		id: Integer
+		flow: Flow
+	): Flow throws Halt mutates machine => {
+		leaveTurn(machine)
+		settle(machine, id, flow)
+		let worker = task(machine, id).worker
+		if worker is not none {
+			leaveWorker(machine, worker)
+			try show(machine, program, worker)
+		}
+		machine.heap.leave(Datum.Task { id })
+		Flow.Completed
+	}
+
+	-- The task of this turn waits: its calls and blocks leave the lists.
+	function suspend = (machine: Machine): Flow mutates machine => {
+		use job = lastJob(machine)
+		assert job is Job.Turn
+		let blocks = job.blocks
+		use suspended = task(machine, job.task)
+		suspended.state = State.Waits
+		while machine.activations.length > machine.base {
+			let activation = machine.activations.pop()
+			assert activation is not none
+			suspended.activations.push(activation)
+		}
+		while machine.blocks.length > blocks {
+			let block = machine.blocks.pop()
+			assert block is not none
+			suspended.blocks.push(block)
+		}
+		leaveTurn(machine)
+		Flow.Completed
+	}
+
+	-- A cancelled task had ended: what it gave is destroyed.
+	function endCancellation = (machine: Machine, id: Integer): Flow mutates machine => {
+		pop(machine)
+		machine.graph.finish(false)
+		notify(machine, id, Way.cancelled)
+		machine.heap.leave(Datum.Task { id })
+		Flow.Completed
+	}
+
+	-- Runs the next action of the worker, unless the one that the call waits for has ended.
+	function runActions = (
+		machine: Machine
+		program: Program
+		code: Code
+		worker: Integer
+		action: Integer
+		endsBlocking: Boolean
+	): Flow throws Halt mutates machine => {
+		if hasEnded(machine, action) {
+			pop(machine)
+			machine.heap.leave(Datum.Task { id = action })
+			if endsBlocking {
+				machine.keepsThread = false
+			}
+			return Flow.Completed
+		}
+		let next = machine.scheduler.queues.get(worker)?.get(0)
+		assert next is not none
+		if hasBegun(machine, next) {
+			try stop(blocked)
+		}
+		leaveQueue(machine, next)
+		try resume(machine, program, code, next)
+	}
+
+	-- The arguments are read or lent now. The body runs from the first turn of the task, or as soon as the
+	-- statement ends inside a blocking call: `runNow`.
 	function start = (
-		_machine: Machine
-		_program: Program
-		_code: Code
-		_start: Start
-		_isDetached: Boolean
-	): Datum => Datum.None
+		machine: Machine
+		program: Program
+		start: Start
+		isDetached: Boolean
+	): Integer throws Halt mutates machine => {
+		if start.isAction {
+			return try send(machine, program, start)
+		}
+		let id = try newTask(
+			machine
+			program
+			start.functionId
+			start.arguments
+			start.destructor
+			isDetached
+		)
+		if isDetached {
+			keepForRun(machine, id)
+			machine.scheduler.detached += 1
+		}
+		if not machine.keepsThread {
+			makeReady(machine, id)
+		}
+		id
+	}
 
+	-- A call that keeps the thread runs the task that it has just started.
+	function runNow = (
+		machine: Machine
+		program: Program
+		code: Code
+		id: Integer
+	): Flow throws Halt mutates machine => {
+		if not machine.keepsThread {
+			return Flow.Completed
+		}
+		let action = task(machine, id).action
+		if action is none {
+			return try resume(machine, program, code, id)
+		}
+		finishAction(machine, action, false)
+	}
+
+	-- Whether the entry has to wait for the detached tasks. An attached task can start a detached one
+	-- before the entry gets its turn, so each turn looks again.
+	function drain = (machine: Machine, program: Program): Flow throws Halt mutates machine => {
+		machine.isResumed = false
+		if try refreshPending(machine) {
+			return Flow.Entered
+		}
+		let isAsync = program.functionAt(machine.activation().functionId).isAsync
+		if isAsync and machine.scheduler.detached > 0 {
+			machine.scheduler.draining = current(machine)
+			return Flow.Waits
+		}
+		machine.scheduler.isClosing = true
+		Flow.Completed
+	}
+
+	-- The operations that can let other tasks run before they end. They run again when the task is
+	-- resumed.
 	function wait = (
-		_machine: Machine
-		_program: Program
-		_code: Code
-		_builtin: Builtin
-		_call: Call
-	): Flow => Flow.Completed
+		machine: Machine
+		program: Program
+		operation: Builtin
+		call: Call
+	): Flow throws Halt mutates machine => {
+		let isResumed = machine.isResumed
+		machine.isResumed = false
+		if isResumed and task(machine, current(machine)).isCancelled {
+			return Flow.Cancelled
+		}
+		let waits = when operation is {
+			Builtin.taskWait | Builtin.taskFirst | Builtin.taskFirstFailed => {
+				let waited = try handles(machine, program, call.arguments)
+				let countsFailures = operation == Builtin.taskFirstFailed
+				let position = answer(machine, waited, countsFailures)
+				if position is not none {
+					return give(machine, Datum.Integer { value = position, storage = none })
+				}
+				let action = if waited.length == 1 { task(machine, waited[0]).action } else { none }
+				if call.blocks and action is not none {
+					let endsBlocking = not machine.keepsThread
+					machine.keepsThread = true
+					return finishAction(machine, action, endsBlocking)
+				}
+				if waited.length == 0 {
+					try internalError(machine, program, "a wait for the first of no task")
+				}
+				try waitFor(machine, waited, countsFailures)
+				true
+			}
+			else => not isResumed and try leaveThread(machine, program, operation, call)
+		}
+		if waits { Flow.Waits } else { Flow.Completed }
+	}
 
 	function taskOperation = (
-		_machine: Machine
-		_program: Program
-		_code: Code
-		_builtin: Builtin
-		_call: Call
-	): Flow => Flow.Completed
+		machine: Machine
+		program: Program
+		code: Code
+		operation: Builtin
+		call: Call
+	): Flow throws Halt mutates machine => {
+		when operation is {
+			Builtin.taskTicket => {
+				let ticket = machine.scheduler.turns.ticket()
+				return give(machine, Datum.Integer { value = ticket, storage = none })
+			}
+			Builtin.taskIsClosing => {
+				return give(machine, Datum.Boolean { value = machine.scheduler.isClosing })
+			}
+			Builtin.taskWake => {
+				let ticket = try integerOf(machine, program, call.arguments)
+				let woken = machine.scheduler.turns.takeParked(ticket)
+				if woken is not none {
+					makeReady(machine, woken)
+				}
+				return Flow.Completed
+			}
+			else => {}
+		}
+		let designated = try handles(machine, program, call.arguments)
+		let id = deps.foundation.at(designated, 0)
+		when operation is {
+			Builtin.taskIsCancelled => {
+				let value = endOf(machine, id)?.way == Way.cancelled
+				give(machine, Datum.Boolean { value })
+			}
+			Builtin.taskCancel => try cancel(machine, program, code, id)
+			Builtin.taskBegin => {
+				if task(machine, id).waiting is none {
+					return Flow.Completed
+				}
+				leaveQueue(machine, id)
+				try resume(machine, program, code, id)
+			}
+			else => {
+				let outcome = takeOutcome(machine, id)
+				if outcome is none {
+					try internalError(machine, program, "a task without an outcome")
+				}
+				outcome
+			}
+		}
+	}
+
+	-- The task of this turn, or the one that runs inside it.
+	function current = (machine: Machine): Integer => {
+		assert machine.scheduler.running.length > 0
+		machine.scheduler.running[-1]
+	}
+
+	-- Ends a task without an outcome.
+	function cancel = (
+		machine: Machine
+		program: Program
+		code: Code
+		id: Integer
+	): Flow throws Halt mutates machine => {
+		if hasEnded(machine, id) {
+			return try destroyOutcome(machine, program, code, id)
+		}
+		let action = task(machine, id).action
+		if action is not none {
+			return try cancelAction(machine, program, code, id, action)
+		}
+		if isBusy(machine, id) {
+			machine.heap.hold(Datum.Task { id })
+			machine.scheduler.cancellations.push(id)
+			return Flow.Completed
+		}
+		leaveQueue(machine, id)
+		use cancelled = task(machine, id)
+		cancelled.isCancelled = true
+		try resume(machine, program, code, id)
+	}
+}
+
+use { Action, cancel, current, Started, State, Way } = tasks
+
+-- The microseconds after which `task.turn` yields.
+static longTurn = 4_000
+
+static greatest = 9_007_199_254_740_991
+
+static blocked = "a blocking call waits for a task that cannot run"
+
+function task = (machine: Machine, id: Integer): Started in machine.heap.tasks.entries =>
+	machine.heap.tasks.at(id)
+
+type End = { rank: Integer, way: Way }
+
+function endOf = (machine: Machine, id: Integer): End? => {
+	use state = task(machine, id).state
+	if state is State.Ended { { rank = state.rank, way = state.way } } else { none }
+}
+
+function hasEnded = (machine: Machine, id: Integer): Boolean =>
+	task(machine, id).state is State.Ended
+
+-- Whether a task runs, has run or has ended. A task without a block has not had its first turn.
+function hasBegun = (machine: Machine, id: Integer): Boolean =>
+	task(machine, id).state is not State.Waits or task(machine, id).blocks.length > 0
+
+-- A new task, which its table holds until its end.
+function newTask = (
+	machine: Machine
+	program: Program
+	functionId: FunctionId
+	arguments: Array<Operand>
+	destructor: FunctionId?
+	isDetached: Boolean
+): Integer throws Halt mutates machine => {
+	let storage = try activate(machine, program, functionId, none, arguments)
+	try prepareCall(machine, program, functionId, storage, Role.Work)
+	let id = try addTask(machine, destructor, isDetached)
+	machine.heap.hold(Datum.Task { id })
+	let activation = machine.activations.pop()
+	assert activation is not none
+	task(machine, id).activations.push(activation)
+	id
+}
+
+function addTask = (
+	machine: Machine
+	destructor: FunctionId?
+	isDetached: Boolean
+	action: Action? = none
+): Integer throws Halt mutates machine => {
+	-- A detached task reads nothing of its starter.
+	let starter = if isDetached { none } else { machine.scheduler.running.get(-1) }
+	-- The starters that ended are left out here too: a task that starts the next one and ends, again and
+	-- again, would keep them all.
+	if starter is not none {
+		livingStarter(machine, starter)
+	}
+	machine.scheduler.starts += 1
+	let number = machine.scheduler.starts
+	try machine.heap.addTask({ number, starter, destructor, isDetached, action })
+}
+
+-- The nearest starter that has not ended. A task that ended has nothing left to cancel.
+function livingStarter = (machine: Machine, id: Integer): Integer? mutates machine.heap => {
+	let first = task(machine, id).starter
+	mutable starter = first
+	while starter is not none and hasEnded(machine, starter) {
+		starter = task(machine, starter).starter
+	}
+	if starter != first and first is not none {
+		if starter is not none {
+			machine.heap.hold(Datum.Task { id = starter })
+		}
+		use started = task(machine, id)
+		started.starter = starter
+		machine.heap.leave(Datum.Task { id = first })
+	}
+	starter
+}
+
+function makeReady = (machine: Machine, id: Integer): Void mutates machine => {
+	let waiting = machine.scheduler.turns.makeReady(id)
+	use ready = task(machine, id)
+	ready.waiting = waiting
+}
+
+-- The task does not wait for its turn any more.
+function leaveQueue = (machine: Machine, id: Integer): Void mutates machine => {
+	use left = task(machine, id)
+	if left.waiting is not none {
+		machine.scheduler.turns.remove(left.waiting)
+		left.waiting = none
+	}
+}
+
+-- The task of the next turn. There is none when every task waits for another one.
+function nextTask = (machine: Machine): Integer? mutates machine => {
+	loop {
+		loop {
+			let sleeper = machine.scheduler.turns.wake(machine.scheduler.time)
+			if sleeper is none {
+				break
+			}
+			makeReady(machine, sleeper)
+		}
+		let next = machine.scheduler.turns.nextTurn()
+		if next is not none {
+			use ready = task(machine, next)
+			ready.waiting = none
+			return next
+		}
+		let end = machine.scheduler.turns.firstEnd()
+		if end is none {
+			return none
+		}
+		machine.scheduler.time = end
+	}
+}
+
+-- Gives the thread to a task until it waits or ends.
+function resume = (
+	machine: Machine
+	program: Program
+	code: Code
+	id: Integer
+): Flow throws Halt mutates machine => {
+	let isFirst = task(machine, id).blocks.length == 0
+	machine.scheduler.running.push(id)
+	machine.graph.begin(none)
+	push(machine, Job.Turn { task = id, blocks = machine.blocks.length })
+	use resumed = task(machine, id)
+	resumed.state = State.Runs
+	loop {
+		let activation = resumed.activations.pop()
+		if activation is none {
+			break
+		}
+		machine.activations.push(activation)
+	}
+	if isFirst {
+		let isCancelled = resumed.isCancelled
+		return try begin(machine, program, code, isCancelled)
+	}
+	loop {
+		let block = task(machine, id).blocks.pop()
+		if block is none {
+			break
+		}
+		try addBlock(machine, code, block)
+	}
+	machine.isResumed = true
+	Flow.Entered
+}
+
+-- The first turn of a task. When it was cancelled before, its body never runs: the registrations that open
+-- it say what the task owned.
+function begin = (
+	machine: Machine
+	program: Program
+	code: Code
+	isCancelled: Boolean
+): Flow throws Halt mutates machine => {
+	let functionId = machine.activation().functionId
+	let block = code.body(functionId)
+	if not isCancelled {
+		return try openBlock(machine, code, block, BlockRole.Body)
+	}
+	let span = code.block(block)
+	let count = program.functionAt(functionId).parameterCount
+	mutable registered = 0
+	while registered < span.count {
+		use step = code.step(span.first + registered)
+		if step is not Step.Cleanup or step.statement is not Statement.Defer {
+			break
+		}
+		if step.statement.local >= small(count) {
+			break
+		}
+		registered += 1
+	}
+	machine.blocks.push({ block, role = BlockRole.Body, registered, ending = Flow.Cancelled })
+	Flow.Entered
+}
+
+function leaveTurn = (machine: Machine): Void mutates machine => {
+	pop(machine)
+	machine.graph.finish(false)
+	machine.scheduler.running.pop()
+}
+
+-- The task has ended this way, and so has the wait for it.
+function settle = (machine: Machine, id: Integer, flow: Flow): Void mutates machine => {
+	let way = when flow is {
+		Flow.Cancelled => Way.cancelled
+		Flow.Throw => Way.failed
+		else => Way.succeeded
+	}
+	let outcome = if flow is Flow.Cancelled { none } else { copy flow }
+	let rank = machine.scheduler.ends
+	machine.scheduler.ends += 1
+	use ended = task(machine, id)
+	let answers = ended.answers
+	let waited = if answers is not none and isLiving(machine, answers.task, answers.number) {
+		answers.task
+	} else {
+		id
+	}
+	ended.state = State.Ended { rank, way, outcome = none }
+	use answered = task(machine, waited)
+	answered.state = State.Ended { rank, way, outcome }
+	notify(machine, waited, way)
+	if not task(machine, id).isDetached {
+		return
+	}
+	machine.scheduler.detached -= 1
+	let entry = machine.scheduler.draining
+	if machine.scheduler.detached == 0 and entry is not none {
+		machine.scheduler.draining = none
+		makeReady(machine, entry)
+	}
+}
+
+-- Whether this place of the table still holds this task, and the task has not ended.
+function isLiving = (machine: Machine, id: Integer, number: Integer): Boolean =>
+	task(machine, id).number == number and not hasEnded(machine, id)
+
+-- Tells the task that waits for this one how it ended.
+function notify = (machine: Machine, id: Integer, way: Way): Void mutates machine => {
+	let waiter = task(machine, id).waiter
+	if waiter is none {
+		return
+	}
+	use waiting = task(machine, waiter.task)
+	if waiting.wait is none or waiting.wait.number != waiter.number {
+		return
+	}
+	waiting.wait.successes -= 1
+	if way == Way.succeeded and waiting.wait.successes > 0 {
+		return
+	}
+	waiting.wait = none
+	-- A cancelled task leaves its wait, and its drops can end the tasks that it waited for.
+	if waiting.state is State.Waits {
+		makeReady(machine, waiter.task)
+	}
+}
+
+-- What the task gives. Nobody else can take it then.
+function takeOutcome = (machine: Machine, id: Integer): Flow? mutates machine.heap => {
+	use ended = task(machine, id)
+	if ended.state is not State.Ended {
+		return none
+	}
+	let outcome = copy ended.state.outcome
+	ended.state.outcome = none
+	outcome
+}
+
+-- The next action of the worker can begin.
+function leaveWorker = (machine: Machine, worker: Integer): Void mutates machine => {
+	use queue = machine.scheduler.queues.get(worker)
+	if queue is none or queue.length == 0 {
+		return
+	}
+	queue.delete(0)
+	let next = queue.get(0)
+	if next is none {
+		machine.scheduler.queues.delete(worker)
+	} else {
+		makeReady(machine, next)
+	}
+}
+
+-- Whether the task runs or can have lent to code that runs, that of another task or of an observer. Each
+-- walk over the starters ends at a task that runs, which has its own walk.
+function isBusy = (machine: Machine, id: Integer): Boolean mutates machine.heap => {
+	mutable index = machine.scheduler.running.length
+	while index > 0 {
+		index -= 1
+		let running = machine.scheduler.running[index]
+		if running == id {
+			return true
+		}
+		mutable starter = livingStarter(machine, running)
+		while starter is not none and task(machine, starter).state is not State.Runs {
+			if starter == id {
+				return true
+			}
+			starter = livingStarter(machine, starter)
+		}
+	}
+	false
+}
+
+-- The code that destroys what an ended task gave, if nobody took it.
+function destroyOutcome = (
+	machine: Machine
+	program: Program
+	code: Code
+	id: Integer
+): Flow throws Halt mutates machine => {
+	let outcome = takeOutcome(machine, id)
+	if outcome is none {
+		return Flow.Completed
+	}
+	use cancelled = task(machine, id)
+	if cancelled.state is State.Ended {
+		cancelled.state.way = Way.cancelled
+	}
+	let destructor = cancelled.destructor
+	let value = if outcome is Flow.Return { outcome.value } else { none }
+	if destructor is not none and value is not none {
+		machine.heap.hold(Datum.Task { id })
+		machine.graph.begin(none)
+		push(machine, Job.Cancellation { task = id })
+		let flow = try destroy(machine, program, code, destructor, value)
+		machine.heap.leave(value)
+		return flow
+	}
+	if value is not none {
+		machine.heap.leave(value)
+	}
+	if outcome is Flow.Throw {
+		machine.heap.leave(outcome.value)
+	}
+	notify(machine, id, Way.cancelled)
+	Flow.Completed
+}
+
+-- An action that has not begun leaves the queue. Any other one goes on, and nothing waits for what it
+-- gives.
+function cancelAction = (
+	machine: Machine
+	program: Program
+	code: Code
+	waited: Integer
+	action: Action
+): Flow throws Halt mutates machine => {
+	let begun = hasBegun(machine, action.task)
+	settle(machine, waited, Flow.Cancelled)
+	if begun {
+		return Flow.Completed
+	}
+	if task(machine, action.task).waiting is none {
+		-- Another action has the worker, and this one doesn't make the next one ready.
+		machine.scheduler.queues.get(action.worker)?.deleteWhere((other) => other == action.task)
+		use left = task(machine, action.task)
+		left.worker = none
+		machine.heap.leave(Datum.Live { id = action.worker })
+	}
+	leaveQueue(machine, action.task)
+	use cancelled = task(machine, action.task)
+	cancelled.isCancelled = true
+	try resume(machine, program, code, action.task)
+}
+
+-- Puts the call at the end of the queue of its worker. The task given waits for it.
+function send = (
+	machine: Machine
+	program: Program
+	start: Start
+): Integer throws Halt mutates machine => {
+	let receiver = try read(machine, program, deps.foundation.at(start.arguments, 0))
+	if receiver is not Datum.Cell {
+		try internalError(machine, program, "an action without a worker")
+	}
+	let worker = receiver.id
+	let id = try newTask(
+		machine
+		program
+		start.functionId
+		start.arguments
+		start.destructor
+		true
+	)
+	machine.heap.hold(Datum.Live { id = worker })
+	let waited = try addTask(machine, start.destructor, false, { worker, task = id })
+	let number = task(machine, waited).number
+	use action = task(machine, id)
+	action.worker = worker
+	action.answers = { task = waited, number }
+	machine.scheduler.detached += 1
+	use queue = machine.scheduler.queues.getOrInsert(worker, [])
+	queue.push(id)
+	if queue.length == 1 {
+		makeReady(machine, id)
+	}
+	waited
+}
+
+function finishAction = (
+	machine: Machine
+	action: Action
+	endsBlocking: Boolean
+): Flow mutates machine => {
+	machine.heap.hold(Datum.Task { id = action.task })
+	push(machine, Job.Actions { worker = action.worker, task = action.task, endsBlocking })
+	Flow.Entered
+}
+
+-- The tasks of a handle or of an array of handles.
+function handles = (
+	machine: Machine
+	program: Program
+	operands: Array<Operand>
+): Array<Integer> throws Halt mutates machine.heap => {
+	let value = try read(machine, program, deps.foundation.at(operands, 0))
+	if value is Datum.Task {
+		return [value.id]
+	}
+	assert value is Datum.Record
+	mutable ids: Array<Integer> = []
+	for handle in machine.heap.values(value.id) {
+		assert handle is Datum.Task
+		ids.push(handle.id)
+	}
+	ids
+}
+
+function integerOf = (
+	machine: Machine
+	program: Program
+	operands: Array<Operand>
+): Integer throws Halt mutates machine.heap => {
+	let value = try read(machine, program, deps.foundation.at(operands, 0))
+	let exact = deps.operations.integers.small(exactInteger(machine.heap, value))
+	exact ?? greatest
+}
+
+-- The position of the task whose end answers a wait: the first one, or the first failure or cancellation.
+-- It is -1 when every task succeeded, and there is no answer yet otherwise.
+function answer = (machine: Machine, waited: Array<Integer>, countsFailures: Boolean): Integer? => {
+	mutable first: Integer? = none
+	mutable rank = greatest
+	mutable haveEnded = true
+	for id, position in waited {
+		let end = endOf(machine, id)
+		if end is none {
+			haveEnded = false
+		} else if end.rank < rank and (not countsFailures or end.way != Way.succeeded) {
+			first = position
+			rank = end.rank
+		}
+	}
+	first ?? (if countsFailures and haveEnded { -1 } else { none })
+}
+
+function waitFor = (
+	machine: Machine
+	waited: Array<Integer>
+	countsFailures: Boolean
+): Void throws Halt mutates machine => {
+	if machine.keepsThread {
+		try stop(blocked)
+	}
+	mutable living = 0
+	machine.scheduler.waits += 1
+	let link = { task = current(machine), number = machine.scheduler.waits }
+	for id in waited {
+		use other = task(machine, id)
+		other.waiter = link
+		if other.state is not State.Ended {
+			living += 1
+		}
+	}
+	use waiting = task(machine, link.task)
+	waiting.wait = { number = link.number, successes = if countsFailures { living } else { 1 } }
+}
+
+-- Whether the current task gives the thread back.
+function leaveThread = (
+	machine: Machine
+	program: Program
+	operation: Builtin
+	call: Call
+): Boolean throws Halt mutates machine => {
+	let id = current(machine)
+	let waiting = when operation is {
+		Builtin.taskPark => {
+			let ticket = try integerOf(machine, program, call.arguments)
+			if machine.keepsThread {
+				try stop(blocked)
+			}
+			machine.scheduler.turns.park(ticket, id)
+		}
+		Builtin.sleep => {
+			let milliseconds = try integerOf(machine, program, call.arguments)
+			let end = sleepEnd(machine.scheduler.time, milliseconds)
+			-- A blocking call keeps the thread for this time.
+			if call.blocks or machine.keepsThread {
+				machine.scheduler.time = end
+				return false
+			}
+			machine.scheduler.turns.sleepUntil(end, id)
+		}
+		else => {
+			if machine.keepsThread {
+				return false
+			}
+			-- `task.turn` only yields after a long turn.
+			if operation == Builtin.taskTurn {
+				machine.scheduler.time += 1
+				if machine.scheduler.time - machine.scheduler.turnStart <= longTurn {
+					return false
+				}
+			}
+			machine.scheduler.turns.giveTurn(id)
+		}
+	}
+	use left = task(machine, id)
+	left.waiting = waiting
+	true
+}
+
+function sleepEnd = (time: Integer, milliseconds: Integer): Integer => {
+	let longest = (greatest - time) // 1_000
+	if milliseconds > longest { greatest } else { time + Math.max(milliseconds, 0) * 1_000 }
 }

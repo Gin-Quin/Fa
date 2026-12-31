@@ -1,0 +1,80 @@
+use { Pull } = deps.operations.observers
+use { Program } = deps.ir.program.core
+use { Code } = root.code
+use { Halt } = root.heap
+use { Flow, Machine } = root.machine
+use { cancelRest, refreshNext, runObserver } = root.observers
+use { endCancellation, endTurn, nextTurn, runActions } = root.tasks
+
+-- What the interpreter does between the calls of the program: it goes from one task to the next one and
+-- runs the code of observers. It waits on a list for the end of the code that it runs, as calls do.
+export namespace = {
+	type Work = {
+		-- The number of calls under the code of this work.
+		base: Integer
+		job: Job
+	}
+
+	type Job = Union {
+		-- Gives turns to the tasks until this one ends, the root of the others.
+		Turns = { task: Integer }
+		-- The turn of a task. The blocks after this number of them are its own.
+		Turn = { task: Integer, blocks: Integer }
+		-- Destroys what a cancelled task had given.
+		Cancellation = { task: Integer }
+		-- Runs the actions of a worker up to this one, inside a call that keeps the thread.
+		Actions = { worker: Integer, task: Integer, endsBlocking: Boolean }
+		-- Brings an observer up to date, then notes that the current one read it.
+		Refresh = { pulls: Array<Pull>, derived: Integer? }
+		-- Runs the code of an observer once more.
+		Code = { observer: Integer, stage: Stage }
+		-- Cancels what the last run of an observer left, after its cleanup function.
+		Leavings = { observer: Integer, tasks: Array<Integer>, isCleaning: Boolean }
+	}
+
+	type Stage = Enum {
+		-- What the last run left has ended.
+		begins
+		runs
+		-- The observer has ended, and so has what its last run left.
+		ends
+	}
+
+	function push = (machine: Machine, job: Job): Void mutates machine => {
+		machine.base = machine.activations.length
+		machine.works.push({ base = machine.base, job = copy job })
+	}
+
+	function lastJob = (machine: Machine): Job in machine.works => {
+		assert machine.works.length > 0
+		machine.works[-1].job
+	}
+
+	-- The last work is over.
+	function pop = (machine: Machine): Void mutates machine => {
+		machine.works.pop()
+		machine.base = machine.works.get(-1)?.base ?? 0
+	}
+
+	-- Goes on with the last work, after the end of the code that it ran. Gives `Flow.Completed` when the
+	-- work is over, or how the root of the tasks ended when it was the first one.
+	function advance = (
+		machine: Machine
+		program: Program
+		code: Code
+		flow: Flow
+	): Flow throws Halt mutates machine => {
+		use job = lastJob(machine)
+		when job is {
+			Job.Turns as { task } => try nextTurn(machine, program, code, task)
+			Job.Turn as { task } => try endTurn(machine, program, task, flow)
+			Job.Cancellation as { task } => endCancellation(machine, task)
+			Job.Actions as { worker, task, endsBlocking } =>
+				try runActions(machine, program, code, worker, task, endsBlocking)
+			Job.Refresh => refreshNext(machine)
+			Job.Code as { observer, stage } =>
+				try runObserver(machine, program, code, observer, stage, flow)
+			Job.Leavings as { observer } => try cancelRest(machine, program, code, observer, flow)
+		}
+	}
+}

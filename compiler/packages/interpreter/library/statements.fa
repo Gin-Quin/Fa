@@ -30,7 +30,7 @@ use {
 	typeOf
 } = root.places
 use { project } = root.projection
-use { start } = root.tasks
+use { runNow, start } = root.tasks
 use { evaluate, read, readBoolean } = root.values
 
 export namespace = {
@@ -42,9 +42,12 @@ export namespace = {
 		statement: Statement
 	): Flow throws Halt mutates machine => {
 		when statement is {
-			Statement.Declare as { local, value } =>
-				try declare(machine, program, code, local, value)
-			Statement.Assign as { place, value } => try store(machine, program, code, place, value)
+			Statement.Declare as { local, value } => {
+				return try declare(machine, program, code, local, value)
+			}
+			Statement.Assign as { place, value } => {
+				return try store(machine, program, code, place, value)
+			}
 			Statement.Break as { label } => {
 				return Flow.Break { label }
 			}
@@ -90,8 +93,9 @@ export namespace = {
 			Statement.Resolve as { local, owner, selection } =>
 				try resolveSelection(machine, program, local, owner, selection)
 			Statement.Start as call => {
-				try start(machine, program, code, call, true)
+				let task = try start(machine, program, call, true)
 				try releaseMoves(machine, program, call.arguments)
+				return try runNow(machine, program, code, task)
 			}
 			Statement.Read as { path } => try readSource(machine, program, path)
 			Statement.Change as { path } => try changeSource(machine, program, path)
@@ -132,22 +136,23 @@ function declare = (
 	code: Code
 	local: LocalId
 	value: Value?
-): Void throws Halt mutates machine => {
+): Flow throws Halt mutates machine => {
 	if value is none {
 		machine.setLocal(local, Datum.Free)
-		return
+		return Flow.Completed
 	}
 	use declared = program.functionAt(machine.activation().functionId).local(local)
 	if value is Value.Module and declared.ownership == Ownership.mutated {
 		let place = try moduleValue(machine, value.module)
 		machine.setLocal(local, Datum.Live { id = place })
-		return
+		return Flow.Completed
 	}
-	try store(machine, program, code, placeOf(local), value)
+	let flow = try store(machine, program, code, placeOf(local), value)
 	if declared.isStatic {
 		let place = machine.heap.addPlace(machine.local(local))
 		machine.setLocal(local, Datum.Live { id = place })
 	}
+	flow
 }
 
 function store = (
@@ -156,12 +161,17 @@ function store = (
 	code: Code
 	place: Place
 	value: Value
-): Void throws Halt mutates machine => {
-	let result = if value is Value.Start { try start(machine, program, code, value, false) } else {
-		try evaluate(machine, program, typeOf(machine, program, place), value)
+): Flow throws Halt mutates machine => {
+	if value is Value.Start {
+		let task = try start(machine, program, value, false)
+		try releaseMoves(machine, program, value.arguments)
+		try commit(machine, program, place, Datum.Task { id = task })
+		return try runNow(machine, program, code, task)
 	}
+	let result = try evaluate(machine, program, typeOf(machine, program, place), value)
 	try releaseInputs(machine, program, value)
 	try commit(machine, program, place, result)
+	Flow.Completed
 }
 
 -- What the value takes from its operands leaves their places.
@@ -172,7 +182,6 @@ function releaseInputs = (
 ): Void throws Halt mutates machine.heap => {
 	when value is {
 		Value.Use as { operand } => try releaseMove(machine, program, operand)
-		Value.Start as { arguments } => try releaseMoves(machine, program, arguments)
 		Value.Array as { items } => try releaseMoves(machine, program, items)
 		Value.Closure as { captures } => try releaseMoves(machine, program, captures)
 		Value.Record as { fields } => {

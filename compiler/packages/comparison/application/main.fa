@@ -1,15 +1,26 @@
-use { tree } = root
-use { File } = std.fs
+use { measure, tree } = root
+use { File, FileError } = std.fs
 
--- Prints what the compiler reads in files, in the text that the tools of the other compiler print
--- too: the two agree when the outputs are equal.
+-- Reads files with the compiler: `tree <file>...` prints what it reads, in the text that the tools
+-- of the other compiler print too, and `measure <file>...` the time that it takes.
 export function = (texts: Array<String>): Integer => {
-	for path in texts {
-		let source = File.read(path) catch error => {
-			console.error("{path}: {error}")
-			return 1
-		}
-		console.log(tree(path, source))
+	let command = texts.get(0) ?? ""
+	for path, index in texts {
+		if index == 0 { continue }
+		console.log(
+			output(command, path) catch error => {
+				console.error("{path}: {error}")
+				return 1
+			}
+		)
 	}
 	0
+}
+
+function output = (command: String, path: String): String throws FileError => {
+	let source = try File.read(path)
+	when command is {
+		"measure" => measure(source)
+		else => tree(path, source)
+	}
 }

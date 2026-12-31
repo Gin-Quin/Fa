@@ -1,0 +1,26 @@
+use { parser, tokenize } = deps.parser
+use { now } = std.time
+
+-- How long a source takes, the best of five times.
+export function = (source: Bytes): String => {
+	let tokenizing = shortest(() => {
+		let { tokens } = tokenize.tokenize(source)
+		tokens.length
+	})
+	let parsing = shortest(() => {
+		let { nodes } = parser.parse(source)
+		nodes.length
+	})
+	"{source.length} bytes, tokenized in {tokenizing} ms, tokenized and parsed in {parsing} ms"
+}
+
+function shortest = (work: () => Integer): Integer => {
+	mutable shortest: Integer? = none
+	for 0..5 {
+		let start = now()
+		assert work() >= 0
+		let time = now() - start
+		if shortest is none or time < shortest { shortest = time }
+	}
+	shortest ?? 0
+}

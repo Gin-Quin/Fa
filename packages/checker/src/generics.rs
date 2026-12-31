@@ -550,7 +550,8 @@ impl<'tree> Checker<'tree> {
 			return known;
 		}
 		// A type counts its depth during resolution, after reserving its
-		// members. A new function enters its declaration and body now.
+		// members. A new function enters its declaration and body now, and takes the
+		// stack of three levels.
 		if !template.is_function() {
 			return Some(self.instantiate(template, key));
 		}
@@ -558,7 +559,7 @@ impl<'tree> Checker<'tree> {
 		if self.depth_errors > 0 {
 			return None;
 		}
-		self.nested(template.name.span(), 2, |checker| {
+		self.nested(template.name.span(), 3, |checker| {
 			if let Some(adapter) = checker.generics.adapters.get(&template.name).cloned() {
 				return checker.instantiate_adapter(adapter, key);
 			}

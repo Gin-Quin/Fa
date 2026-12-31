@@ -1,0 +1,134 @@
+use checked = deps.checker.checked.core
+use { BlockId, Callee, Code, ExpressionId, ExpressionKind, ValueType } = deps.checker.checked.core
+use { Visit, anyInBlock, anyInExpression } = deps.checker.checked.walk
+use { at, small } = deps.foundation
+use { Builder } = root.builder
+
+-- A local operand is read when its instruction runs. Preserve its earlier value if evaluating
+-- another operand can assign it before then.
+export namespace = {
+	-- Tells whether a write of this local matters, or of a module value that the body does not
+	-- name.
+	type Written = (local: checked.LocalId?) => Boolean
+
+	function writes = (
+		program: checked.Program
+		builder: Builder
+		expression: ExpressionId
+		isWritten: Written
+	): Boolean =>
+		anyInExpression(
+			program.code
+			expression
+			(visit) => writesHere(program, builder, visit, isWritten)
+		)
+
+	function blockWrites = (
+		program: checked.Program
+		builder: Builder
+		block: BlockId
+		isWritten: Written
+	): Boolean =>
+		anyInBlock(program.code, block, (visit) => writesHere(program, builder, visit, isWritten))
+
+	-- Whether one of these expressions, from this position, can change what a read of the local
+	-- gives.
+	function anyWrites = (
+		program: checked.Program
+		builder: Builder
+		later: Array<ExpressionId>
+		local: checked.LocalId
+	): Boolean =>
+		later.some(
+			(next) => writes(program, builder, next, (other) => sameRoot(builder, local, other))
+		)
+
+	-- A write through an item can change a read of its array and vice versa. Any write can change
+	-- a derived value.
+	function sameRoot = (
+		builder: Builder
+		local: checked.LocalId
+		other: checked.LocalId?
+	): Boolean => {
+		let owner = rootOf(builder, local)
+		builder.declared(owner).isDerived or other is not none and rootOf(builder, other) == owner
+	}
+
+	-- A place depends on its root local and on any local it uses as an index.
+	function dependsOn = (
+		code: Code
+		expression: ExpressionId
+		isWritten: (local: checked.LocalId) => Boolean
+	): Boolean => when code.expression(expression).kind is {
+		ExpressionKind.Local as { local } => isWritten(local)
+		ExpressionKind.Field as { object } => dependsOn(code, object, isWritten)
+		ExpressionKind.SharedField as { object } => dependsOn(code, object, isWritten)
+		ExpressionKind.Index as { array, index } =>
+			dependsOn(code, array, isWritten) or dependsOn(code, index.operand, isWritten)
+		ExpressionKind.Do | ExpressionKind.Sequence as { block } => {
+			let result = code.block(block).result
+			result is not none and dependsOn(code, result, isWritten)
+		}
+		else => false
+	}
+}
+
+use { dependsOn, Written } = order
+
+function rootOf = (builder: Builder, local: checked.LocalId): checked.LocalId =>
+	builder.declared(local).itemOf ?? local
+
+function writesHere = (
+	program: checked.Program
+	builder: Builder
+	visit: Visit
+	isWritten: Written
+): Boolean => {
+	if visit is Visit.Statement {
+		return when visit.statement is {
+			checked.Statement.Assign as { local } => isWritten(local)
+			checked.Statement.Reuse as { local } => isWritten(local)
+			else => false
+		}
+	}
+	when program.code.expression(visit.expression).kind is {
+		ExpressionKind.Call as { callee, arguments } => when callee is {
+			Callee.Function as { functionId } =>
+				callWrites(program, builder, functionId, arguments, isWritten)
+			Callee.Builtin as { builtin } =>
+				builtin.changesArray() and dependsOn(program.code, at(arguments, 0), isWritten)
+		}
+		ExpressionKind.IndirectCall => true
+		-- Another task can change any module value, and the places of the component.
+		ExpressionKind.Await | ExpressionKind.Join => {
+			if isWritten(none) or builder.modules.some((slot) => isWritten(slot.local)) {
+				return true
+			}
+			for place, position in builder.source {
+				if place.isLive and isWritten(small(position)) { return true }
+			}
+			false
+		}
+		else => false
+	}
+}
+
+function callWrites = (
+	program: checked.Program
+	builder: Builder
+	functionId: checked.FunctionId
+	arguments: Array<ExpressionId>
+	isWritten: Written
+): Boolean => {
+	use called = at(program.functions, functionId)
+	for input, position in called.inputs() {
+		if position >= arguments.length { break }
+		let argument = at(arguments, position)
+		if called.body.local(input).writesThrough and dependsOn(program.code, argument, isWritten)
+			or program.code.expression(argument).valueType is ValueType.Function { return true }
+	}
+	called.body.modules.some((slot) => {
+		if not called.body.local(slot.local).writesThrough { return false }
+		isWritten(builder.modules.find((named) => named.module == slot.module)?.local)
+	})
+}

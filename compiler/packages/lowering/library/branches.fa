@@ -1,0 +1,159 @@
+use checked = deps.checker.checked.core
+use { BlockId, Category, ExpressionId, ExpressionKind, ValueType } = deps.checker.checked.core
+use { anyBreak, anyOperand } = deps.checker.checked.walk
+use { LocalId, Place, Statement, Value, placeOf } = deps.ir.program.core
+use { Builder, Destination, emit, resultOf } = root.builder
+use { expression } = root.expressions
+
+-- The result of a branch can show data of a resource created for it. This temporary is declared
+-- before the conditional: it lives to the end of the statement, as outside a branch.
+export namespace = {
+	type Reserved = {
+		local: LocalId
+
+		-- The result of the loop around the declaration. A `break` gives a value to another one.
+		enclosing: LocalId?
+	}
+
+	function reserveTemporaries = (
+		program: checked.Program
+		builder: Builder
+		id: ExpressionId
+	) mutates builder => {
+		mutable found: Array<ExpressionId> = []
+		let isMoved = createsResource(program, id)
+		when program.code.expression(id).kind is {
+			ExpressionKind.If | ExpressionKind.Catch | ExpressionKind.Do | ExpressionKind.Loop =>
+				findInParts(program, id, isMoved, found)
+			ExpressionKind.Fallback as { right } => find(program, right, isMoved, found)
+			ExpressionKind.OptionalField as { field } => find(program, field, isMoved, found)
+			else => { return }
+		}
+		for created in found {
+			if builder.reserved.includes(created) { continue }
+			let valueType = program.code.expression(created).valueType
+			let local = resultOf(program, builder, Destination.Temporary, valueType)
+			builder.reserved[created] = { local, enclosing = builder.enclosing.result }
+		}
+	}
+
+	-- Create the resource of a branch in the temporary declared for it.
+	function reservedTemporary = (
+		program: checked.Program
+		builder: Builder
+		id: ExpressionId
+	): Place? mutates builder => {
+		let reserved = builder.reserved.take(id)
+		if reserved is none { return none }
+		-- A `continue` can leave the value of an earlier round.
+		let replaced = if reserved.enclosing == builder.enclosing.result { none } else {
+			program.code.expression(id).valueType
+		}
+		let place = placeOf(reserved.local)
+		storeResource(program, builder, place, id, replaced)
+		place
+	}
+
+	-- The old value survives a failing right side, including one that reads the place before
+	-- replacing it.
+	function storeResource = (
+		program: checked.Program
+		builder: Builder
+		place: Place
+		value: ExpressionId
+		replaced: ValueType?
+	) mutates builder => {
+		builder.notes.enter(program, value)
+		let stored = expression(program, builder, value, Destination.Temporary)
+		emit(builder, Statement.Assign {
+			place = copy place
+			value = Value.Use { operand = stored }
+		})
+		if replaced is not none { builder.notes.replacement(replaced) }
+		builder.notes.leave()
+	}
+}
+
+function createsResource = (program: checked.Program, id: ExpressionId): Boolean => {
+	use created = program.code.expression(id)
+	when created.kind is {
+		ExpressionKind.Local | ExpressionKind.ReadView | ExpressionKind.Field | ExpressionKind.SharedField | ExpressionKind.Index | ExpressionKind.OptionalField =>
+			false
+		ExpressionKind.Sequence as { block } => {
+			let result = program.code.block(block).result
+			result is not none and createsResource(program, result)
+		}
+		else => program.types.ownership(created.valueType) == Category.unique
+	}
+}
+
+-- Finds the resources that a result only reads, in the order of their creation. A part that moves
+-- into the result of the branch needs no other owner.
+function find = (
+	program: checked.Program
+	id: ExpressionId
+	isMoved: Boolean
+	found: Array<ExpressionId>
+) mutates found => {
+	use part = program.code.expression(id)
+	if not part.valueType.hasValues() { return }
+	let isCreated = createsResource(program, id)
+	let isCall = part.kind
+		is ExpressionKind.Call | ExpressionKind.IndirectCall | ExpressionKind.Await
+	findInParts(program, id, isCreated and not isCall, found)
+	-- Nothing shows the inside of a task: its handle ends with the branch.
+	if isCreated and not isMoved and part.valueType is not ValueType.Task { found.push(id) }
+}
+
+function findInResult = (
+	program: checked.Program
+	block: BlockId
+	isMoved: Boolean
+	found: Array<ExpressionId>
+) mutates found => {
+	let result = program.code.block(block).result
+	if result is not none { find(program, result, isMoved, found) }
+}
+
+function findInParts = (
+	program: checked.Program
+	id: ExpressionId
+	isMoved: Boolean
+	found: Array<ExpressionId>
+) mutates found => {
+	when program.code.expression(id).kind is {
+		ExpressionKind.If as { thenBlock, elseBlock } => {
+			findInResult(program, thenBlock, isMoved, found)
+			if elseBlock is not none { findInResult(program, elseBlock, isMoved, found) }
+		}
+		ExpressionKind.Catch as { body, handler } => {
+			findInResult(program, body, isMoved, found)
+			findInResult(program, handler, isMoved, found)
+		}
+		ExpressionKind.Do as { block } => findInResult(program, block, isMoved, found)
+		-- The awaited call and its `await` are one operation, which gives one value.
+		ExpressionKind.Await as { operand } => findInParts(program, operand, isMoved, found)
+		ExpressionKind.Sequence as { block } => {
+			for statement in program.code.block(block).statements {
+				when statement is {
+					checked.Statement.Declare as { value } => find(program, value, false, found)
+					checked.Statement.Borrow as { value } => find(program, value, false, found)
+					else => {}
+				}
+			}
+			findInResult(program, block, isMoved, found)
+		}
+		ExpressionKind.Loop as { block } => {
+			anyBreak(program.code, block, (value) => {
+				find(program, value, isMoved, found)
+				false
+			})
+		}
+		else => {
+			anyOperand(program.code, id, (operand) => {
+				find(program, operand, isMoved, found)
+				false
+			})
+		}
+	}
+}

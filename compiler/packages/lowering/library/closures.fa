@@ -1,0 +1,592 @@
+use checked = deps.checker.checked.core
+use {
+	Body
+	Category
+	ExpressionId
+	ExpressionKind
+	ObjectPart
+	ValueType
+} = deps.checker.checked.core
+use {
+	FunctionId
+	LocalId
+	Operand
+	Place
+	RecordField
+	Statement
+	Value
+	operandPlace
+	placeOf
+} = deps.ir.program.core
+use { at, small } = deps.foundation
+use {
+	addParameter
+	Builder
+	Destination
+	lendFrom
+	ownershipOf
+	push
+	unique
+	write
+} = root.builder
+use { operand } = root.expressions
+use { missing } = root.operands
+use { Root } = root.ownership.loans.code
+use { borrowAt } = root.statements
+
+-- Closures: what a function takes from the code around it. A function that uses a local function
+-- does not receive its closure: it receives the places that this one needs, and builds it again.
+-- The arguments of each call then tell what it reads and what it changes.
+export namespace = {
+	-- What the code around a function gives it.
+	type Environment = {
+		-- The places that the function names itself come first.
+		names: Array<checked.LocalId> = []
+
+		captures: Array<Capture> = []
+
+		-- The functions that it builds again from these captures.
+		functions: Array<LentFunction> = []
+
+		function isEmpty = (self): Boolean =>
+			self.captures.length == 0 and self.functions.length == 0
+	}
+
+	type LentFunction = {
+		name: checked.LocalId
+		lent: Lent
+	}
+
+	-- A value that the code builds each time that it uses it, or the operand that stands for it.
+	type Lent = Union {
+		Value = Capture
+		Closure = Closure
+
+		-- The closures of a generic callback.
+		Object = {
+			valueType: ValueType
+			parts: Array<Lent>
+		}
+
+		function type_ = (self): ValueType => when self is {
+			Self.Value as { valueType } => valueType
+			Self.Closure as { valueType } => valueType
+			Self.Object as { valueType } => valueType
+		}
+	}
+
+	type Closure = {
+		functionId: FunctionId
+		valueType: ValueType
+
+		-- What it captured, then the first arguments of an adapter or of a partial application.
+		values: Array<Lent>
+	}
+
+	type Capture = {
+		-- The place or the value, for the code that builds the closure.
+		given: Operand
+
+		-- The name of the place in this code, for the checker. A generated function has none.
+		known: checked.LocalId? = none
+
+		name: String = ""
+		valueType: ValueType
+		isChanged: Boolean = false
+		isFollowed: Boolean = false
+		isLive: Boolean = false
+
+		-- The function has its own copy of the value.
+		isSnapshot: Boolean = false
+
+		-- Observers follow the place.
+		isState: Boolean = false
+
+		-- The owner of the place, when the function can also change it by this other name.
+		shared: Root? = none
+	}
+
+	-- What a function receives when no code creates it.
+	function unknownEnvironment = (body: Body): Environment => {
+		mutable environment: Environment = {}
+		for name in body.captures() {
+			environment.names.push(name)
+			environment.captures.push(captureOf(missing(), none, body.local(name)))
+		}
+		environment
+	}
+
+	-- The code receives what the code around it gives.
+	function enter = (
+		program: checked.Program
+		builder: Builder
+		environment: Environment
+	) mutates builder => {
+		for given, position in environment.captures {
+			mutable capture = copy given
+			let name = environment.names.get(position)
+			let local = if name is none {
+				receive(program, builder, capture)
+			} else {
+				addParameter(program, builder, name)
+			}
+			lendFrom(builder, local, ownershipOf(capture.isChanged))
+			use parameter = builder.local(local)
+			parameter.isFollowed = capture.isFollowed
+			parameter.isLive = capture.isLive and capture.isFollowed
+			parameter.isShared = capture.shared is not none
+			if capture.shared is not none { builder.owners[local] = capture.shared }
+			capture.known = name ?? knownIn(capture, builder.source)
+			capture.given = Operand.Place { place = placeOf(local) }
+			builder.received.push(capture)
+		}
+		for built in environment.functions { builder.lent[built.name] = copy built.lent }
+	}
+
+	-- Lends the `state` values to a call: an observer that makes it follows those that the
+	-- function reads, and not all that it receives.
+	function lendState = (closure: Closure) mutates closure.values => {
+		for value in closure.values {
+			changeCaptures(value, (capture) => { if capture.isState { follow(capture) } })
+		}
+	}
+
+	-- The value of a name or of an expression that a closure captures.
+	function lend = (
+		program: checked.Program
+		builder: Builder
+		value: ExpressionId
+		isObserved: Boolean
+	): Lent mutates builder => {
+		use expression = program.code.expression(value)
+		let valueType = expression.valueType
+		when expression.kind is {
+			ExpressionKind.Local as { local } =>
+				lendLocal(program, builder, local, valueType, isObserved)
+			ExpressionKind.Closure as { functionId, captures } => {
+				let follows = isObserved or program.types.isLent(valueType)
+				let values = firstValues(program, builder, functionId, captures, follows)
+				Lent.Closure(closureOf(program, builder, functionId, values, valueType))
+			}
+			ExpressionKind.Object as { parts } => {
+				if not program.code.isLentClosure(value) {
+					return lendValue(program, builder, value)
+				}
+				mutable fields: Map<Integer, Lent> = []
+				for part in parts {
+					-- A generic callback gives each closure.
+					assert part is ObjectPart.Value
+					fields[part.field] = lend(program, builder, part.value, isObserved)
+				}
+				mutable lent: Array<Lent> = []
+				for field in Array.from(fields.keys()).sort((first, second) => first - second) {
+					let part = fields.take(field)
+					if part is not none { lent.push(part) }
+				}
+				Lent.Object { valueType, parts = lent }
+			}
+			ExpressionKind.Copy as { operand } =>
+				if isObserved { Lent.Value(snapshot(program, builder, operand)) } else {
+					lendValue(program, builder, value)
+				}
+			else => lendValue(program, builder, value)
+		}
+	}
+
+	-- The code of an observer. That of a derived value also receives the place that keeps it.
+	function observerCode = (
+		program: checked.Program
+		builder: Builder
+		code: ExpressionId
+		kept: Place?
+	): Operand mutates builder => {
+		use expression = program.code.expression(code)
+		use kind = expression.kind
+		-- The checker gives an observer its own function.
+		assert kind is ExpressionKind.Closure
+		mutable values = firstValues(program, builder, kind.functionId, kind.captures, true)
+		if kept is not none {
+			let given = Operand.Borrow { place = copy kept }
+			values.push(Lent.Value({ given, valueType = expression.valueType }))
+		}
+		let closure = closureOf(program, builder, kind.functionId, values, expression.valueType)
+		build(program, builder, Lent.Closure(closure), Destination.Temporary)
+	}
+
+	-- Notes the place that a local of this statement names.
+	function followOwner = (builder: Builder, statement: Statement) mutates builder.owners => {
+		when statement is {
+			Statement.Borrow as { local, place } =>
+				builder.owners[local] = ownerOf(builder, place.local)
+			Statement.Resolve as { local, owner } =>
+				builder.owners[local] = ownerOf(builder, owner.local)
+			Statement.Declare as { local, value } => {
+				if value is Value.Module {
+					builder.owners[local] = Root.Module { module = value.module }
+				}
+			}
+			Statement.Expose as { local, module } => builder.owners[local] = Root.Module { module }
+			else => {}
+		}
+	}
+
+	function build = (
+		program: checked.Program
+		builder: Builder
+		lent: Lent
+		destination: Destination
+	): Operand mutates builder => {
+		let inputs = when lent is {
+			Lent.Value => []
+			Lent.Closure as { values } => values.map((value) => value.type_())
+			Lent.Object as { parts } => parts.map((part) => part.type_())
+		}
+		builder.notes.enterCaptures(inputs)
+		let value = when lent is {
+			Lent.Value as { given } => Value.Use { operand = copy given }
+			Lent.Closure as { functionId, values } => {
+				mutable captures: Array<Operand> = []
+				for value in values {
+					captures.push(when value is {
+						Lent.Value as capture => namedCapture(program, builder, capture)
+						else => build(program, builder, value, Destination.Temporary)
+					})
+				}
+				Value.Closure { functionId, captures }
+			}
+			Lent.Object as { parts } => {
+				mutable fields: Array<RecordField> = []
+				for part in parts {
+					let field = build(program, builder, part, Destination.Temporary)
+					fields.push({ operand = field })
+				}
+				Value.Record { fields }
+			}
+		}
+		let built = write(program, builder, destination, lent.type_(), value)
+		builder.notes.leave()
+		built
+	}
+
+	-- The arguments of a call or of a task that runs the closure, which nothing else holds.
+	function enterCall = (
+		program: checked.Program
+		builder: Builder
+		closure: Closure
+		arguments: Array<Operand>
+	): Array<Operand> mutates builder => {
+		builder.notes.capture(closure.values.map((value) => value.type_()))
+		mutable given: Array<Operand> = []
+		for value in closure.values {
+			given.push(when value is {
+				Lent.Value as capture => captureOperand(capture)
+				else => build(program, builder, value, Destination.Temporary)
+			})
+		}
+		[...given, ...arguments]
+	}
+}
+
+use { build, Capture, Closure, Environment, lend, Lent } = closures
+
+function captureOf = (
+	given: Operand
+	known: checked.LocalId?
+	local: checked.Local
+): Capture => Capture {
+	given = copy given
+	known
+	name = local.name
+	valueType = local.valueType
+	isChanged = local.isChanged()
+	isFollowed = local.isFollowed
+	isLive = local.isLive
+	isSnapshot = local.isSnapshot
+	isState = local.isState
+}
+
+-- The name of the place in a function that receives it, when the checker read its code.
+function knownIn = (capture: Capture, locals: Array<checked.Local>): checked.LocalId? => {
+	if capture.known is none { return none }
+	for local, position in locals { if local.names == capture.known { return small(position) } }
+	none
+}
+
+-- The same place among those that a function receives, which gain what this one needs. The checker
+-- knows what the function changes, by any name. A generated one calls all that it uses.
+function enterCapture = (
+	capture: Capture
+	received: Array<Capture>
+	locals: Array<checked.Local>
+	isFollowed: Boolean
+) mutates capture, received => {
+	let known = knownIn(capture, locals)
+	let isChanged = if known is none { capture.isChanged } else { at(locals, known).isChanged() }
+	mutable position = 0
+	while position < received.length and at(received, position).given != capture.given {
+		position += 1
+	}
+	if position == received.length {
+		mutable added = copy capture
+		added.isChanged = isChanged
+		received.push(added)
+	}
+	use entered = at(received, position)
+	entered.isChanged = entered.isChanged or isChanged
+	entered.isFollowed = entered.isFollowed or capture.isFollowed or isFollowed
+	entered.isLive = entered.isLive or capture.isLive
+	capture.given = Operand.Place { place = placeOf(small(position)) }
+	capture.known = known
+}
+
+-- The function reads the place each time that an observer runs it.
+function follow = (capture: Capture) mutates capture.given => {
+	if capture.given is Operand.Place {
+		let place = copy capture.given.place
+		capture.given = Operand.Borrow { place }
+	}
+}
+
+function captureOperand = (capture: Capture): Operand => when capture.given is {
+	Operand.Place as { place } => if capture.isChanged or capture.isFollowed {
+		Operand.Borrow { place = copy place }
+	} else {
+		Operand.Place { place = copy place }
+	}
+	else => copy capture.given
+}
+
+function changeCaptures = (
+	lent: Lent
+	change: (capture: Capture) => Void mutates capture
+) mutates lent => {
+	when lent is {
+		Lent.Value => change(lent)
+		Lent.Closure => { for value in lent.values { changeCaptures(value, change) } }
+		Lent.Object => { for part in lent.parts { changeCaptures(part, change) } }
+	}
+}
+
+-- A place that only the functions built here need.
+function receive = (
+	program: checked.Program
+	builder: Builder
+	capture: Capture
+): LocalId mutates builder => {
+	let name = unique(builder, capture.name)
+	push(program, builder, name, capture.valueType, false, false)
+}
+
+function lendLocal = (
+	program: checked.Program
+	builder: Builder
+	local: checked.LocalId
+	valueType: ValueType
+	isObserved: Boolean
+): Lent => {
+	let built = copy builder.lent.get(local)
+	-- A component calls a function of its code where the places are.
+	let isLent = built is not none and program.types.isLent(valueType)
+	mutable lent = built
+		?? Lent.Value(
+			captureOf(
+				Operand.Place { place = builder.named(local) }
+				local
+				builder.declared(local)
+			)
+		)
+	if isObserved or isLent {
+		changeCaptures(lent, (capture) => {
+			if not isConstant(program, capture) { follow(capture) }
+		})
+	}
+	lent
+}
+
+function lendValue = (
+	program: checked.Program
+	builder: Builder
+	value: ExpressionId
+): Lent mutates builder => {
+	let given = operand(program, builder, value)
+	Lent.Value({ given, valueType = program.code.expression(value).valueType })
+}
+
+-- The function that holds this number never changes it, so a value does for its place, which can
+-- end first.
+function isConstant = (program: checked.Program, capture: Capture): Boolean =>
+	capture.isSnapshot and not program.types.mayHavePlaces(capture.valueType)
+
+-- A copy that an observer keeps, which never changes.
+function snapshot = (
+	program: checked.Program
+	builder: Builder
+	source: ExpressionId
+): Capture mutates builder => {
+	let valueType = program.code.expression(source).valueType
+	let value = operand(program, builder, source)
+	let given = if value is Operand.Place
+		and program.types.ownership(valueType) != Category.ordinary {
+		Operand.Copy { place = copy value.place }
+	} else {
+		value
+	}
+	Capture { given, valueType }
+}
+
+-- What the code gives to a function that it creates.
+function firstValues = (
+	program: checked.Program
+	builder: Builder
+	functionId: checked.FunctionId
+	captures: Array<ExpressionId>
+	isObserved: Boolean
+): Array<Lent> mutates builder => {
+	use created = at(program.functions, functionId)
+	mutable values: Array<Lent> = []
+	for input, position in created.inputs() {
+		if position >= captures.length { break }
+		let value = at(captures, position)
+		use kind = program.code.expression(value).kind
+		let isRead = kind is ExpressionKind.Local
+			and builder.declared(kind.local).isDerived
+			and not created.body.local(input).isDerived
+		values.push(
+			if isRead { lendValue(program, builder, value) } else {
+				lend(program, builder, value, isObserved)
+			}
+		)
+	}
+	values
+}
+
+-- The closure of a function, given its first values.
+function closureOf = (
+	program: checked.Program
+	builder: Builder
+	functionId: checked.FunctionId
+	values: Array<Lent>
+	valueType: ValueType
+): Closure mutates builder => {
+	if functionId == builder.functionId {
+		return Closure {
+			functionId
+			valueType
+			values = builder.received.map((capture) => Lent.Value(copy capture))
+		}
+	}
+	use created = at(program.functions, functionId)
+	use locals = created.body.locals
+	let isLent = program.types.isLent(valueType)
+	mutable environment: Environment = {}
+	let names = created.body.captures()
+	for name, position in names {
+		if position >= values.length { break }
+		use local = created.body.local(name)
+		use value = at(values, position)
+		if value is not Lent.Value and not local.isSnapshot {
+			environment.functions.push({ name, lent = copy value })
+			continue
+		}
+		let capture = when value is {
+			Lent.Value as { given, known } => captureOf(given, known, local)
+			else => captureOf(build(program, builder, value, Destination.Temporary), none, local)
+		}
+		environment.names.push(name)
+		environment.captures.push(capture)
+	}
+	for built in environment.functions {
+		let isObserved = at(locals, built.name).isFollowed
+		changeCaptures(built.lent, (capture) => {
+			-- The value of a number would be that of the call which declares the observer.
+			let isNumber = not program.types.mayHavePlaces(capture.valueType)
+			let isFollowed = (isLent or isObserved and isNumber)
+				and not isConstant(program, capture)
+			enterCapture(capture, environment.captures, locals, isFollowed)
+		})
+	}
+	share(builder, environment.captures)
+	mutable first = environment.captures.map((capture) => Lent.Value(copy capture))
+	for parameter, index in created.body.parameters(created.parameterCount) {
+		let position = names.length + index
+		if position >= values.length { break }
+		use argument = at(values, position)
+		first.push(when argument is {
+			Lent.Value as { given, known } =>
+				Lent.Value(captureOf(given, known, at(locals, parameter)))
+			else => copy argument
+		})
+	}
+	if not environment.isEmpty() { builder.pending.push({ functionId, environment }) }
+	Closure { functionId, valueType, values = first }
+}
+
+-- Finds the places that the function can change by two names, which its own code can't see. It
+-- receives their owner too.
+function share = (builder: Builder, captures: Array<Capture>) mutates captures => {
+	let owners = captures.map((capture): Root? => {
+		let place = operandPlace(capture.given)
+		if place is none or not capture.isChanged { none } else { ownerOf(builder, place.local) }
+	})
+	for owner, position in owners {
+		if owner is not Root.Local {
+			use capture = at(captures, position)
+			capture.shared = owner
+			continue
+		}
+		let whole = placeOf(owner.local)
+		let isShared = owners.filter((other) => other == owner).length > 1
+		if not isShared or operandPlace(at(captures, position).given) == whole { continue }
+		mutable received = 0
+		while received < captures.length and operandPlace(at(captures, received).given) != whole {
+			received += 1
+		}
+		if received == captures.length { captures.push(wholeCapture(builder, owner.local)) }
+		use capture = at(captures, position)
+		capture.shared = Root.Local { local = small(received) }
+	}
+}
+
+-- The owner of a place, which the function changes by the names of its parts.
+function wholeCapture = (builder: Builder, local: LocalId): Capture => {
+	let place = placeOf(local)
+	mutable known: checked.LocalId? = none
+	for { key as name, value as named } in builder.bindings {
+		if named == place and (known is none or name < known) { known = name }
+	}
+	Capture {
+		given = Operand.Place { place }
+		known
+		name = if known is none { "" } else { builder.declared(known).name }
+		valueType = builder.notes.valueType(local)
+		isChanged = true
+	}
+}
+
+-- The owner of the place that the local names.
+function ownerOf = (builder: Builder, local: LocalId): Root =>
+	builder.owners.get(local) ?? Root.Local { local }
+
+-- An item of a loop is a place inside its collection. The closure needs a name for it, to read and
+-- change it when it runs.
+function namedCapture = (
+	program: checked.Program
+	builder: Builder
+	capture: Capture
+): Operand mutates builder => {
+	let operand = captureOperand(capture)
+	let place = when operand is {
+		Operand.Place as { place } => copy place
+		Operand.Borrow as { place } => copy place
+		else => { return operand }
+	}
+	if place.path.length == 0 { return operand }
+	let named = placeOf(
+		borrowAt(program, builder, Destination.Temporary, capture.valueType, place, none)
+	)
+	if operand is Operand.Borrow {
+		Operand.Borrow { place = named }
+	} else {
+		Operand.Place { place = named }
+	}
+}

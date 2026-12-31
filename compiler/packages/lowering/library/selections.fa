@@ -1,0 +1,251 @@
+use checked = deps.checker.checked.core
+use {
+	Dependent
+	ExpressionId
+	ExpressionKind
+	Owner
+	Selection
+	ValueType
+} = deps.checker.checked.core
+use {
+	Call
+	LocalId
+	Operand
+	Place
+	Selected
+	Statement
+	Value
+	operandPlace
+	placeOf
+	read
+} = deps.ir.program.core
+use { Ownership } = deps.ir.types
+use { at, small } = deps.foundation
+use { addLocal, Builder, Destination, emit, nameOf, selectionOf } = root.builder
+use { call, indirectCall } = root.calls
+use { operand } = root.expressions
+use { binding } = root.observers
+use { project, Projection, selectField } = root.projections
+use {
+	catchError
+	conditional
+	expose
+	leadingStatements
+	reference
+	repetition
+	writeBlock
+} = root.statements
+
+-- A reference result crosses control-flow joins as a relative selection. The caller resolves the
+-- selection against the already bound argument.
+export namespace = {
+	function dependentArgument = (
+		program: checked.Program
+		builder: Builder
+		dependency: Dependent
+		operands: Array<Operand>
+		argument: ExpressionId
+	): Operand mutates builder => {
+		let value = if program.code.expression(argument).kind is ExpressionKind.None {
+			Value.Select { selected = none }
+		} else {
+			let start = when dependency.owner is {
+				Owner.Parameter as { position } => operandPlace(at(operands, position))
+				Owner.Module as { module } => moduleOwner(builder, module)
+			}
+			assert start is not none
+			let owner = selectionOwner(program, builder, dependency, start)
+			let { place, guard } = reference(program, builder, argument)
+			Value.Select { selected = Selected { owner, place, guard } }
+		}
+		read(selectionLocal(program, builder, dependency.input(), value))
+	}
+
+	function resolveParameters = (
+		program: checked.Program
+		builder: Builder
+		count: Integer
+	) mutates builder => {
+		for position in 0..count {
+			let name: checked.LocalId = small(position)
+			let source = copy builder.declared(name)
+			let dependency = source.dependent
+			if dependency is none { continue }
+			let start = when dependency.owner is {
+				Owner.Parameter as { position } => builder.named(small(position))
+				Owner.Module as { module } => moduleOwner(builder, module)
+			}
+			let owner = selectionOwner(program, builder, dependency, start)
+			let selection = Operand.Place { place = builder.named(name) }
+			let local = resolveIn(program, builder, source.valueType, owner, selection)
+			builder.bindings[name] = placeOf(local)
+		}
+	}
+
+	function selectionLocal = (
+		program: checked.Program
+		builder: Builder
+		selection: Selection
+		value: Value?
+	): LocalId mutates builder => {
+		let local = addLocal(program, builder, Destination.Temporary, ValueType.None)
+		let valueType = selectionOf(program, builder, selection)
+		use key = builder.local(local)
+		key.valueType = valueType
+		emit(builder, Statement.Declare { local, value = copy value })
+		local
+	}
+
+	-- All reachable exits have already been checked against the same owner. Each arm evaluates only
+	-- its own indices and lookup guards.
+	function selectResult = (
+		program: checked.Program
+		builder: Builder
+		id: ExpressionId
+		result: LocalId
+	) mutates builder => {
+		let value = when program.code.expression(id).kind is {
+			ExpressionKind.If as { condition, thenBlock, elseBlock } => {
+				let test = operand(program, builder, condition)
+				return conditional(program, builder, test, thenBlock, elseBlock, result)
+			}
+			ExpressionKind.Catch as { body, error, handler } => {
+				return catchError(program, builder, body, error, handler, result)
+			}
+			ExpressionKind.Loop as { block } => {
+				return repetition(program, builder, none, block, result)
+			}
+			ExpressionKind.Do | ExpressionKind.Sequence as { block } => {
+				let destination = Destination.Assign { place = placeOf(result) }
+				writeBlock(program, builder, block, destination)
+				return
+			}
+			ExpressionKind.None => Value.Select { selected = none }
+			else => {
+				let returned = copy builder.returned
+				assert returned is not none
+				let owner = project(program, builder, returned.owner, Projection.place)
+				let { place, guard } = reference(program, builder, id)
+				Value.Select { selected = Selected { owner, place, guard } }
+			}
+		}
+		emit(builder, Statement.Assign { place = placeOf(result), value })
+	}
+
+	-- Fixed projections need only saved indices. A changing projection uses the same relative path
+	-- representation as a returned reference. Gives whether the name has one.
+	function projectReference = (
+		program: checked.Program
+		builder: Builder
+		alias: checked.LocalId
+		value: ExpressionId
+		rebind: Boolean
+	): Boolean mutates builder => {
+		let source = copy builder.declared(alias)
+		let selection = source.projection
+		if selection is none { return false }
+		let { place, guard } = reference(program, builder, value)
+		assert source.itemOf is not none
+		let owner = binding(builder, source.itemOf)
+		let selected = Value.Select { selected = Selected { owner = copy owner, place, guard } }
+		let key = selectionLocal(program, builder, selection, selected)
+		let local = if rebind { binding(builder, alias).local } else {
+			let local = addLocal(program, builder, nameOf(builder, alias), source.valueType)
+			use reference = builder.local(local)
+			reference.ownership = Ownership.borrowed
+			expose(builder, alias, key)
+			local
+		}
+		emit(builder, Statement.Resolve { local, owner, selection = read(key), rebind })
+		true
+	}
+
+	-- The place that a call selects, in the evaluated owner.
+	function returnedPlace = (
+		program: checked.Program
+		builder: Builder
+		array: ExpressionId
+		index: ExpressionId
+		selection: Selection
+	): Place mutates builder => {
+		mutable called = index
+		loop {
+			use kind = program.code.expression(called).kind
+			if kind is not ExpressionKind.Sequence { break }
+			leadingStatements(program, builder, kind.block)
+			let result = program.code.block(kind.block).result
+			assert result is not none
+			called = result
+		}
+		use awaited = program.code.expression(called).kind
+		if awaited is ExpressionKind.Await {
+			builder.awaits = true
+			called = awaited.operand
+		}
+		let key = selectionLocal(
+			program
+			builder
+			selection
+			Value.Call(selectingCall(program, builder, called))
+		)
+		let owner = project(program, builder, array, Projection.place)
+		let valueType = program.code.expression(called).valueType
+		placeOf(resolveIn(program, builder, valueType, owner, read(key)))
+	}
+}
+
+use { selectionLocal } = selections
+
+-- A selection comes from a call.
+function selectingCall = (
+	program: checked.Program
+	builder: Builder
+	called: ExpressionId
+): Call mutates builder => {
+	use kind = program.code.expression(called).kind
+	if kind is ExpressionKind.Call {
+		return call(program, builder, kind.callee, kind.arguments)
+	}
+	assert kind is ExpressionKind.IndirectCall
+	indirectCall(program, builder, kind.callee, kind.arguments)
+}
+
+function moduleOwner = (builder: Builder, module: checked.ModuleId): Place => {
+	let slot = copy builder.modules.find((slot) => slot.module == module)
+	assert slot is not none
+	builder.named(slot.local)
+}
+
+-- The part of an owner that the selections of a parameter go through.
+function selectionOwner = (
+	program: checked.Program
+	builder: Builder
+	dependency: Dependent
+	start: Place
+): Place mutates builder.table, builder.known => {
+	mutable owner = copy start
+	for step in dependency.fields {
+		selectField(program, builder, owner, step.object, step.field)
+	}
+	owner
+}
+
+-- A new name for the selected place.
+function resolveIn = (
+	program: checked.Program
+	builder: Builder
+	valueType: ValueType
+	owner: Place
+	selection: Operand
+): LocalId mutates builder => {
+	let local = addLocal(program, builder, Destination.Temporary, valueType)
+	use alias = builder.local(local)
+	alias.ownership = Ownership.borrowed
+	emit(builder, Statement.Resolve {
+		local
+		owner = copy owner
+		selection = copy selection
+		rebind = false
+	})
+	local
+}

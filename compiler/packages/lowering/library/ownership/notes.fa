@@ -209,9 +209,13 @@ export namespace = {
 
 		-- A name declared to order operands lasts to the end of the source statement, just like
 		-- a temporary declared during lowering.
-		function prepare = (self, statements: Array<Statement>) mutates self.short => {
-			for statement in statements {
-				let local = declared(statement)
+		function prepare = (
+			self
+			statements: Array<Statement>
+			start: Integer
+		) mutates self.short => {
+			for position in start..statements.length {
+				let local = declared(at(statements, position))
 				if local is not none and at(self.temporary, local) {
 					assert local < self.short.length
 					self.short[local] = true
@@ -224,11 +228,12 @@ export namespace = {
 		function end = (
 			self
 			statements: Array<Statement>
+			start: Integer
 			scope: Boolean
 			keep: LocalId?
 		) mutates self.ends => {
-			for statement in statements {
-				let local = declared(statement)
+			for position in start..statements.length {
+				let local = declared(at(statements, position))
 				if local is none or keep == local { continue }
 				if (scope or at(self.short, local)) and at(self.ends, local) is none {
 					assert local < self.ends.length

@@ -1,0 +1,526 @@
+use checked = deps.checker.checked.core
+use {
+	BlockId
+	Category
+	ExpressionId
+	ExpressionKind
+	ValueType
+} = deps.checker.checked.core
+use {
+	BinaryOperator
+	Constant
+	Label
+	LocalId
+	Operand
+	Place
+	Statement
+	Value
+	operandPlace
+	placeOf
+	read
+} = deps.ir.program.core
+use { Ownership, TypeKind } = deps.ir.types
+use { optionalPlace } = root.borrows
+use { reservedTemporary, storeResource } = root.branches
+use {
+	addLocal
+	Builder
+	closeCatch
+	closeIf
+	closeLoop
+	closeWhen
+	Destination
+	emit
+	Enclosing
+	hold
+	invert
+	locationOf
+	nameOf
+	openLoop
+	placeType
+	test
+	typeOf
+	write
+} = root.builder
+use { lend } = root.closures
+use { assertion } = root.comparisons
+use { evaluate, expression, operand } = root.expressions
+use { binding, derive } = root.observers
+use { constantOf, integer, missing } = root.operands
+use { blockWrites, dependsOn, sameRoot, writes } = root.order
+use { path, placeOfValue, project, Projection, sequenceStorage, slotType } = root.projections
+use { advance, writeFor } = root.ranges
+use { projectReference, selectionLocal, selectResult } = root.selections
+
+-- The statements of a function, in their order.
+export namespace = {
+	-- The statements of a block, then its result: written to `destination`, or returned by the
+	-- function when there is none.
+	function writeBlock = (
+		program: checked.Program
+		builder: Builder
+		block: BlockId
+		destination: Destination?
+	): Operand? mutates builder => {
+		leadingStatements(program, builder, block)
+		let result = program.code.block(block).result
+		if result is none { return none }
+		if destination is none {
+			returnValue(program, builder, result)
+			return none
+		}
+		expression(program, builder, result, destination)
+	}
+
+	function leadingStatements = (
+		program: checked.Program
+		builder: Builder
+		block: BlockId
+	) mutates builder => prefix(program, builder, block, false)
+
+	-- The temporaries of a sequence last as long as the statement around it.
+	function prefix = (
+		program: checked.Program
+		builder: Builder
+		block: BlockId
+		isSequence: Boolean
+	) mutates builder => {
+		for statement in program.code.block(block).statements {
+			let start = builder.count()
+			if not bindPlace(program, builder, block, statement) {
+				writeStatement(program, builder, statement)
+				when statement is {
+					checked.Statement.Declare as { local } => expose(builder, local, none)
+					checked.Statement.Derive as { local } => expose(builder, local, none)
+					else => {}
+				}
+			}
+			if isSequence {
+				builder.notes.prepare(builder.top().statements, start)
+			} else {
+				endLifetime(builder, start, false, none)
+			}
+		}
+	}
+
+	-- Functions can read a value of the entry once its statement has run.
+	function expose = (
+		builder: Builder
+		name: checked.LocalId
+		local: LocalId?
+	) mutates builder => {
+		let slot = copy builder.modules.find((slot) => slot.local == name)
+		if slot is none { return }
+		let shown = local ?? builder.named(name).local
+		emit(builder, Statement.Expose { local = shown, module = slot.module })
+	}
+
+	-- The statements from this one leave their source block or their statement.
+	function endLifetime = (
+		builder: Builder
+		start: Integer
+		scope: Boolean
+		keep: LocalId?
+	) mutates builder.notes => builder.notes.end(builder.top().statements, start, scope, keep)
+
+	type Reference = {
+		place: Place
+		guard: Operand?
+	}
+
+	-- The checked position is already normalized. A miss is -1, so a guard can describe presence
+	-- without reading the item or its value.
+	function reference = (
+		program: checked.Program
+		builder: Builder
+		value: ExpressionId
+	): Reference mutates builder => {
+		let place = project(program, builder, value, Projection.place)
+		if program.code.guardedReceiver(value) is none { return { place, guard = none } }
+		mutable index: Operand? = none
+		place.eachIndex((operand) => { index = copy operand })
+		assert index is not none
+		let guard = test(program, builder, BinaryOperator.greaterOrEqual, index, integer(0n))
+		{ place, guard }
+	}
+
+	function borrowAt = (
+		program: checked.Program
+		builder: Builder
+		destination: Destination
+		valueType: ValueType
+		place: Place
+		guard: Operand?
+	): LocalId mutates builder => {
+		let local = addLocal(program, builder, destination, valueType)
+		let selected = placeType(builder, place)
+		let isUnion = builder.table.kind(selected) is TypeKind.Union
+		use alias = builder.local(local)
+		-- A branch binding stands for the union, whose alternative each read selects.
+		if isUnion and valueType is ValueType.Object | ValueType.Tagged {
+			alias.valueType = selected
+		}
+		alias.ownership = Ownership.borrowed
+		emit(builder, Statement.Borrow { local, place = copy place, guard = copy guard })
+		local
+	}
+
+	function returnValue = (
+		program: checked.Program
+		builder: Builder
+		value: ExpressionId?
+	) mutates builder => {
+		if value is none {
+			emit(builder, Statement.Return { operand = none })
+			return
+		}
+		let returned = copy builder.returned
+		if returned is not none and program.code.expression(value).valueType.hasValues() {
+			let local = selectionLocal(program, builder, returned.selection, none)
+			selectResult(program, builder, value, local)
+			emit(builder, Statement.Return { operand = read(local) })
+			return
+		}
+		let result = evaluate(program, builder, value)
+		builder.notes.enter(program, value)
+		emit(builder, Statement.Return { operand = result })
+		builder.notes.leave()
+	}
+
+	-- Opens the code that runs a loop again, with what its jumps need. A jump in a condition or a
+	-- bound belongs to the surrounding loop.
+	function loopBody = (
+		program: checked.Program
+		builder: Builder
+		enclosing: Enclosing
+		body: BlockId
+	) mutates builder => {
+		let outer = copy builder.enclosing
+		builder.enclosing = copy enclosing
+		writeBlock(program, builder, body, none)
+		builder.enclosing = outer
+	}
+
+	function leaveUnless = (
+		program: checked.Program
+		builder: Builder
+		label: Label
+		condition: Operand
+	) mutates builder => {
+		let leaves = invert(program, builder, condition)
+		breakWhen(builder, leaves, label)
+	}
+
+	function breakWhen = (builder: Builder, condition: Operand, label: Label) mutates builder => {
+		builder.open()
+		emit(builder, Statement.Break { label })
+		closeWhen(builder, condition)
+	}
+
+	type Condition = {
+		value: ExpressionId
+		binding: checked.LocalId?
+	}
+
+	function repetition = (
+		program: checked.Program
+		builder: Builder
+		condition: Condition?
+		body: BlockId
+		result: LocalId?
+	) mutates builder => {
+		let label = openLoop(builder)
+		if condition is not none { writeCondition(program, builder, condition, label) }
+		loopBody(program, builder, { label, result }, body)
+		closeLoop(builder, label, none)
+	}
+
+	function conditional = (
+		program: checked.Program
+		builder: Builder
+		condition: Operand
+		thenBlock: BlockId
+		elseBlock: BlockId?
+		result: LocalId?
+	) mutates builder => {
+		branch(program, builder, thenBlock, result)
+		if elseBlock is none { builder.open() } else {
+			branch(program, builder, elseBlock, result)
+		}
+		closeIf(builder, condition)
+	}
+
+	function catchError = (
+		program: checked.Program
+		builder: Builder
+		body: BlockId
+		error: checked.LocalId
+		handler: BlockId
+		result: LocalId?
+	) mutates builder => {
+		branch(program, builder, body, result)
+		let valueType = builder.declared(error).valueType
+		let received = addLocal(program, builder, nameOf(builder, error), valueType)
+		branch(program, builder, handler, result)
+		closeCatch(builder, received)
+	}
+}
+
+use {
+	borrowAt
+	breakWhen
+	Condition
+	expose
+	Reference
+	reference
+	repetition
+	returnValue
+	writeBlock
+} = statements
+
+-- Opens a block with the code, whose value goes to the result.
+function branch = (
+	program: checked.Program
+	builder: Builder
+	block: BlockId
+	result: LocalId?
+) mutates builder => {
+	builder.open()
+	let destination = if result is none { none } else {
+		Destination.Assign { place = placeOf(result) }
+	}
+	writeBlock(program, builder, block, destination)
+}
+
+function writeCondition = (
+	program: checked.Program
+	builder: Builder
+	condition: Condition
+	label: Label
+) mutates builder => {
+	let value = operand(program, builder, condition.value)
+	let local = condition.binding
+	if local is none {
+		let leaves = invert(program, builder, value)
+		breakWhen(builder, leaves, label)
+		return
+	}
+	builder.notes.enter(program, condition.value)
+	let absent = test(program, builder, BinaryOperator.equal, value, missing())
+	breakWhen(builder, absent, label)
+	let destination = nameOf(builder, local)
+	let valueType = builder.declared(local).valueType
+	write(program, builder, destination, valueType, Value.Use { operand = value })
+	builder.notes.leave()
+}
+
+-- Gives the declared name to a place that already exists, when it can. Gives whether it did.
+function bindPlace = (
+	program: checked.Program
+	builder: Builder
+	block: BlockId
+	statement: checked.Statement
+): Boolean mutates builder => {
+	if statement is not checked.Statement.Declare { return false }
+	builder.notes.enter(program, statement.value)
+	let place = boundPlace(program, builder, block, statement.local, statement.value)
+	builder.notes.leave()
+	if place is none { return false }
+	builder.bindings[statement.local] = place
+	true
+}
+
+-- A loop binding always names the indexed place, including through a narrowed array. A branch
+-- binding instead saves a copy before a write.
+function boundPlace = (
+	program: checked.Program
+	builder: Builder
+	block: BlockId
+	local: checked.LocalId
+	value: ExpressionId
+): Place? mutates builder => {
+	let binding = copy builder.declared(local)
+	let valueType = program.code.expression(value).valueType
+	-- Nothing can replace a place before the last use of a name for it.
+	if binding.isBinding
+		and (binding.itemOf is not none
+			or not dependsOn(
+				program.code
+				value
+				(subject) => canChange(program, builder, block, binding.valueType, subject)
+			)) {
+		let place = placeOfValue(program, builder, value)
+		-- A scalar operation needs its narrowed operand type. Keep a union place for record
+		-- access, as for an ordinary narrowed read.
+		if valueType is ValueType.Object | ValueType.Tagged { return place }
+		let read = typeOf(program, builder, valueType)
+		if builder.table.same(placeType(builder, place), read) { return place }
+	}
+	if binding.itemOf is none { return none }
+	let place = project(program, builder, value, Projection.place)
+	-- A borrowed iteration item cannot give up its collection's storage, even if this iteration
+	-- returns from the function.
+	if program.types.ownership(binding.valueType) == Category.ordinary { return place }
+	placeOf(borrowAt(program, builder, nameOf(builder, local), valueType, place, none))
+}
+
+-- Whether the block can write the subject of a binding of this type. The functions that a call runs
+-- cannot reach the owner that it takes: only the evaluation of the other arguments comes before the
+-- move.
+function canChange = (
+	program: checked.Program
+	builder: Builder
+	block: BlockId
+	valueType: ValueType
+	subject: checked.LocalId
+): Boolean => {
+	if isFixed(builder, subject) { return false }
+	if program.types.ownership(valueType) != Category.unique {
+		return blockWrites(program, builder, block, (other) => sameRoot(builder, subject, other))
+	}
+	program.code
+		.block(block)
+		.statements
+		.some(
+			(statement) =>
+				statement is checked.Statement.Declare
+					and writes(
+						program
+						builder
+						statement.value
+						(other) => sameRoot(builder, subject, other)
+					)
+		)
+}
+
+-- No code of a function can write a parameter it only reads, whatever it calls, nor a subject held
+-- for a match.
+function isFixed = (builder: Builder, local: checked.LocalId): Boolean => {
+	use source = builder.declared(local)
+	source.isTemporary and source.itemOf is none
+		or local < builder.parameterCount and not source.writesThrough
+}
+
+function writeStatement = (
+	program: checked.Program
+	builder: Builder
+	statement: checked.Statement
+) mutates builder => {
+	when statement is {
+		checked.Statement.Reuse as { local, value } => {
+			builder.notes.enter(program, value)
+			reuseName(program, builder, local, value)
+			builder.notes.leave()
+		}
+		checked.Statement.Borrow as { local, value } => borrow(program, builder, local, value)
+		checked.Statement.Declare as { local, value } => declare(program, builder, local, value)
+		checked.Statement.Derive as { local, compute } => derive(program, builder, local, compute)
+		checked.Statement.Assign as { local, path, value } =>
+			assign(program, builder, local, path, value)
+		checked.Statement.Expression as { value } => { evaluate(program, builder, value) }
+		checked.Statement.While as { binding, condition, body } =>
+			repetition(program, builder, { value = condition, binding }, body, none)
+		checked.Statement.For as loop_ => writeFor(program, builder, loop_)
+		checked.Statement.Break as { value } => {
+			if value is not none {
+				let result = builder.enclosing.result
+				if result is none { evaluate(program, builder, value) } else {
+					let destination = Destination.Assign { place = placeOf(result) }
+					expression(program, builder, value, destination)
+				}
+			}
+			emit(builder, Statement.Break { label = builder.enclosing.label })
+		}
+		checked.Statement.Continue => {
+			let enclosing = copy builder.enclosing
+			if enclosing.counter is not none {
+				advance(program, builder, enclosing.label, enclosing.counter)
+			}
+			emit(builder, Statement.Continue { label = enclosing.label })
+		}
+		checked.Statement.Return as { value } => returnValue(program, builder, value)
+		checked.Statement.Assert as { condition, text, span } => {
+			builder.notes.enter(program, condition)
+			assertion(program, builder, condition, text, locationOf(builder, span))
+			builder.notes.leave()
+		}
+	}
+}
+
+function borrow = (
+	program: checked.Program
+	builder: Builder
+	local: checked.LocalId
+	value: ExpressionId
+) mutates builder => {
+	if projectReference(program, builder, local, value, false) { return }
+	let place = optionalPlace(program, builder, value)
+	let found = if place is none { reference(program, builder, value) } else {
+		Reference { place, guard = none }
+	}
+	let valueType = program.code.expression(value).valueType
+	let name = nameOf(builder, local)
+	borrowAt(program, builder, name, valueType, found.place, found.guard)
+}
+
+function declare = (
+	program: checked.Program
+	builder: Builder
+	local: checked.LocalId
+	value: ExpressionId
+) mutates builder => {
+	let source = copy builder.declared(local)
+	if source.directFunction {
+		builder.lent[local] = lend(program, builder, value, false)
+		return
+	}
+	if source.isTemporary and source.valueType == program.code.expression(value).valueType {
+		let place = reservedTemporary(program, builder, value)
+		if place is not none {
+			builder.bindings[local] = place
+			return
+		}
+	}
+	expression(program, builder, value, nameOf(builder, local))
+}
+
+function assign = (
+	program: checked.Program
+	builder: Builder
+	local: checked.LocalId
+	steps: checked.FieldPath
+	value: ExpressionId
+) mutates builder => {
+	let given = program.code.expression(value).valueType
+	let valueType = slotType(program, builder.declared(local).valueType, steps)
+	mutable place = path(program, builder, binding(builder, local), steps)
+	if program.code.expression(value).kind is ExpressionKind.Cleared
+		and builder.local(place.local).ownership != Ownership.owned {
+		-- A lent place still has its value: the very collection that it holds is emptied.
+		sequenceStorage(program, builder, place, given)
+		expression(program, builder, value, Destination.Assign { place })
+		builder.notes.replacement(given)
+	} else if program.types.ownership(valueType) == Category.unique {
+		storeResource(program, builder, place, value, valueType)
+	} else {
+		expression(program, builder, value, Destination.Assign { place })
+	}
+}
+
+-- Gives another place to a reference.
+function reuseName = (
+	program: checked.Program
+	builder: Builder
+	name: checked.LocalId
+	value: ExpressionId
+) mutates builder => {
+	let isCleared = program.code.expression(value).kind is ExpressionKind.None
+	if not isCleared and projectReference(program, builder, name, value, true) { return }
+	let local = binding(builder, name).local
+	if isCleared {
+		emit(builder, Statement.ClearReference { local })
+		return
+	}
+	let { place, guard } = reference(program, builder, value)
+	emit(builder, Statement.Reborrow { local, place, guard })
+}

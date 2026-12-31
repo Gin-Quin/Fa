@@ -1,0 +1,109 @@
+use checked = deps.checker.checked.core
+use { ExpressionId, ValueType } = deps.checker.checked.core
+use { Builtin, Call, Callee, Operand, Place, Statement, Value, operandPlace } = deps.ir.program.core
+use { Builder, Destination, emit, nameOf, write } = root.builder
+use { observerCode } = root.closures
+use { fieldOf, missing } = root.operands
+
+-- Observers: the code of a `watch` block and that of a `derived` value run again. This code keeps
+-- the places that it follows, so nothing here says what makes it run: a later pass does.
+export namespace = {
+	-- The place that a name stands for. That of a derived value is up to date.
+	function binding = (builder: Builder, local: checked.LocalId): Place mutates builder => {
+		let place = builder.named(local)
+		if not builder.declared(local).isDerived { return place }
+		refresh(builder, place)
+		fieldOf(place, derivedValue)
+	}
+
+	-- Names a place that an expression selects. The name can be that of the expression itself: a
+	-- derived value keeps its own place, which holds its observer too.
+	function namePlace = (
+		builder: Builder
+		local: checked.LocalId
+		place: Place
+	) mutates builder.bindings => {
+		if not builder.declared(local).isDerived { builder.bindings[local] = copy place }
+	}
+
+	-- The observer is in its place before the block runs.
+	function watchBlock = (
+		program: checked.Program
+		builder: Builder
+		block: ExpressionId
+		destination: Destination
+	): Operand mutates builder => {
+		let valueType = ValueType.Subscription
+		let isOwn = destination is Destination.Declare
+			and builder.declared(destination.local).valueType == valueType
+		let own = if isOwn { copy destination } else { Destination.Temporary }
+		let observer = write(program, builder, own, valueType, Value.Observer)
+		observe(program, builder, Builtin.observerWatch, observer, block, none)
+		let rest = if isOwn or destination is Destination.Operand | Destination.Temporary {
+			Destination.Operand
+		} else {
+			copy destination
+		}
+		write(program, builder, rest, valueType, Value.Use { operand = observer })
+	}
+
+	-- The value is `none` until something reads it.
+	function derive = (
+		program: checked.Program
+		builder: Builder
+		local: checked.LocalId
+		compute: ExpressionId
+	) mutates builder => {
+		let observer = write(
+			program
+			builder
+			Destination.Temporary
+			ValueType.Subscription
+			Value.Observer
+		)
+		let record = Value.Record { fields = [{ operand = missing() }, { operand = observer }] }
+		let destination = nameOf(builder, local)
+		write(program, builder, destination, builder.declared(local).valueType, record)
+		let place = builder.named(local)
+		let kept = Operand.Place { place = fieldOf(place, derivedObserver) }
+		observe(program, builder, Builtin.observerDerive, kept, compute, place)
+	}
+}
+
+-- The fields of the object that keeps a derived value.
+let derivedValue = 0
+let derivedObserver = 1
+
+function refresh = (builder: Builder, derived: Place) mutates builder => {
+	let observer = Operand.Place { place = fieldOf(derived, derivedObserver) }
+	let statement = Statement.Call({
+		callee = Callee.Builtin { builtin = Builtin.observerRefresh }
+		arguments = [observer]
+	})
+	-- Nothing has changed since the statement before.
+	use statements = builder.top().statements
+	if statements.length > 0 and statements[-1] == statement { return }
+	emit(builder, statement)
+}
+
+-- Gives its code to an observer.
+function observe = (
+	program: checked.Program
+	builder: Builder
+	operation: Builtin
+	observer: Operand
+	code: ExpressionId
+	kept: Place?
+) mutates builder => {
+	builder.notes.enter(program, code)
+	let place = operandPlace(observerCode(program, builder, code, kept))
+	assert place is not none
+	emit(
+		builder
+		Statement.Call({
+			callee = Callee.Builtin { builtin = operation }
+			arguments = [copy observer, Operand.Move { place }]
+		})
+	)
+	builder.notes.leave()
+}

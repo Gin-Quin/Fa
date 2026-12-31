@@ -1,0 +1,556 @@
+use checked = deps.checker.checked.core
+use { Category, ModuleSlot, Returned, Target, ValueType } = deps.checker.checked.core
+use {
+	BinaryOperator
+	Block
+	Constant
+	FunctionId
+	Label
+	Local
+	LocalId
+	Location
+	Operand
+	Parallel
+	Place
+	Statement
+	UnaryOperator
+	Value
+	constantType
+	operandPlace
+	placeOf
+	resolveStep
+} = deps.ir.program.core
+use { Ownership, TypeId, TypeKind, Types, noneType } = deps.ir.types
+use { SourceMap, SourceSpan } = deps.parser.source
+use { at, small } = deps.foundation
+use { Reserved } = root.branches
+use { Capture, Environment, Lent, followOwner } = root.closures
+use { boolean, missing, useOf } = root.operands
+use { binary, unary } = root.operators
+use { withoutBlocks } = root.ownership.flow
+use { Root } = root.ownership.loans.code
+use { Notes } = root.ownership.notes
+use { Limit } = root.ranges
+use types = root.types
+use { Known } = root.types
+
+-- The state of the lowering, and how it writes the statements and the locals of a function.
+export namespace = {
+	-- A function that the code creates, with what this code gives it.
+	type Pending = {
+		functionId: FunctionId
+		environment: Environment
+	}
+
+	type Builder = {
+		sourceMap: SourceMap
+		target: Target
+		overflowChecks: Boolean
+
+		-- The types of the program.
+		table: Types
+
+		known: Known = {}
+
+		-- The functions that are left to write. One that captures something comes after the code
+		-- that creates it, which knows what it receives.
+		pending: Array<Pending> = []
+
+		notes: Notes = {}
+		functionId: FunctionId = 0
+		file: String = ""
+
+		-- The locals of the checked body.
+		source: Array<checked.Local> = []
+
+		parameterCount: Integer = 0
+		modules: Array<ModuleSlot> = []
+		returned: Returned? = none
+		names: Map<String, Integer> = []
+		locals: Array<Local> = []
+		bindings: Map<checked.LocalId, Place> = []
+
+		-- The functions that no value keeps: each use builds them from the current locals.
+		lent: Map<checked.LocalId, Lent> = []
+
+		-- What the code around this function gives it, for a recursive call.
+		received: Array<Capture> = []
+
+		-- The owner of the place that each other name designates.
+		owners: Map<LocalId, Root> = []
+
+		temporaryCount: Integer = 0
+		labelCount: UInt32 = 0
+		enclosing: Enclosing = {}
+
+		-- The temporaries of the branches of the current expressions.
+		reserved: Map<checked.ExpressionId, Reserved> = []
+
+		-- The blocks in progress, from the body to the innermost one.
+		blocks: Array<Block> = [{}]
+
+		-- The function can wait.
+		isAsync: Boolean = false
+
+		-- The next call is awaited.
+		awaits: Boolean = false
+
+		function declared = (self, local: checked.LocalId): checked.Local in self.source => {
+			assert local < self.source.length
+			self.source[local]
+		}
+
+		function local = (self, local: LocalId): Local in self.locals => {
+			assert local < self.locals.length
+			self.locals[local]
+		}
+
+		-- The place that a name stands for, before the observer of a derived value.
+		function named = (self, local: checked.LocalId): Place => {
+			let place = copy self.bindings.get(local)
+			assert place is not none
+			place
+		}
+
+		function top = (self): Block in self.blocks => {
+			let last = self.blocks.length - 1
+			assert 0 <= last < self.blocks.length
+			self.blocks[last]
+		}
+
+		-- How many statements the block in progress has.
+		function count = (self): Integer => self.top().statements.length
+
+		function open = (self) mutates self.blocks => {
+			self.blocks.push({})
+		}
+
+		function close = (self): Block mutates self.blocks => {
+			let block = self.blocks.pop()
+			assert block is not none
+			block
+		}
+	}
+
+	-- The loop that a `break` leaves and that a `continue` starts again.
+	type Enclosing = {
+		label: Label = 0
+
+		-- The counter of a `for`, which a `continue` advances first.
+		counter: Counter? = none
+
+		-- The value of a `loop` used as a value, which a `break` assigns before leaving.
+		result: LocalId? = none
+	}
+
+	-- The counter of a `for` and the end of its range, read once before the loop.
+	type Counter = {
+		local: LocalId
+		limit: Limit
+		codePoint: checked.LocalId?
+		span: SourceSpan
+	}
+
+	type Destination = Union {
+		Operand
+		Temporary
+		Declare = {
+			local: checked.LocalId
+			name: String
+		}
+		Assign = { place: Place }
+
+		-- Even an operand needs a place when its store gives the value its type or holds it across
+		-- a branch.
+		function stored = (self): Destination =>
+			if self is Self.Operand { Self.Temporary } else { copy self }
+	}
+
+	-- The first character of the span, its line and its column counted from 1.
+	function locationIn = (sourceMap: SourceMap, file: String, span: SourceSpan): Location => {
+		let position = sourceMap.filePosition(file, span.start)
+		Location {
+			file = if position.name == file { none } else { position.name }
+			line = small(position.line + 1)
+			column = small(position.column + 1)
+		}
+	}
+
+	function locationOf = (builder: Builder, span: SourceSpan): Location =>
+		locationIn(builder.sourceMap, builder.file, span)
+
+	function storageOf = (
+		program: checked.Program
+		builder: Builder
+		valueType: ValueType
+	): TypeId mutates builder.table, builder.known =>
+		types.storageType(program.types, builder.table, builder.known, valueType)
+
+	function typeOf = (
+		program: checked.Program
+		builder: Builder
+		valueType: ValueType
+	): TypeId mutates builder.table, builder.known =>
+		types.typeOf(program.types, builder.table, builder.known, valueType)
+
+	function selectionOf = (
+		program: checked.Program
+		builder: Builder
+		selection: checked.Selection
+	): TypeId mutates builder.table, builder.known =>
+		types.selectionType(program.types, builder.table, builder.known, selection)
+
+	-- Declares the local with its name.
+	function nameOf = (
+		builder: Builder
+		local: checked.LocalId
+	): Destination mutates builder.names, builder.temporaryCount => Destination.Declare {
+		local
+		name = unique(builder, builder.declared(local).name)
+	}
+
+	function unique = (
+		builder: Builder
+		name: String
+	): String mutates builder.names, builder.temporaryCount => {
+		if name == "" { return temporaryName(builder) }
+		let count = builder.names.get(name) ?? 0
+		builder.names[name] = count + 1
+		if count == 0 { name } else { "{name}.{count}" }
+	}
+
+	-- A function or handler receives this local from its caller.
+	function addParameter = (
+		program: checked.Program
+		builder: Builder
+		local: checked.LocalId
+	): LocalId mutates builder => {
+		let source = copy builder.declared(local)
+		let id = addLocal(program, builder, nameOf(builder, local), source.valueType)
+		if source.dependent is not none {
+			let valueType = selectionOf(program, builder, source.dependent.input())
+			use parameter = builder.local(id)
+			parameter.valueType = valueType
+		}
+		if source.isTaken { return id }
+		lendFrom(builder, id, ownershipOf(source.isChanged()))
+		use parameter = builder.local(id)
+		parameter.isFollowed = source.isFollowed
+		id
+	}
+
+	-- How a function receives a place that it can change or not.
+	function ownershipOf = (isChanged: Boolean): Ownership =>
+		if isChanged { Ownership.mutated } else { Ownership.borrowed }
+
+	-- The local names a place of other code, which declares it.
+	function lendFrom = (
+		builder: Builder
+		local: LocalId
+		ownership: Ownership
+	) mutates builder.locals[..] => {
+		use lent = builder.local(local)
+		lent.ownership = ownership
+		lent.isState = false
+	}
+
+	-- Only emitted declarations get a local. Dead declarations can still have checked identifiers.
+	-- A declared local has the type of its declaration, which may be wider than its value.
+	function addLocal = (
+		program: checked.Program
+		builder: Builder
+		destination: Destination
+		valueType: ValueType
+	): LocalId mutates builder => {
+		if destination is not Destination.Declare {
+			let name = temporaryName(builder)
+			return push(program, builder, name, valueType, true, true)
+		}
+		let source = copy builder.declared(destination.local)
+		let local = push(
+			program
+			builder
+			destination.name
+			source.valueType
+			source.isTemporary
+			false
+		)
+		use declared = builder.local(local)
+		declared.isState = source.isState
+		builder.bindings[destination.local] = placeOf(local)
+		if source.isLasting { builder.notes.lasting.add(local) }
+		if not source.isTemporary and destination.name.startsWith("%") {
+			builder.notes.providers.push(local)
+		}
+		local
+	}
+
+	-- Adds a local that owns its value, for the ownership pass too.
+	function push = (
+		program: checked.Program
+		builder: Builder
+		name: String
+		valueType: ValueType
+		isTemporary: Boolean
+		isShort: Boolean
+	): LocalId mutates builder => {
+		let local = small(builder.locals.length)
+		builder.notes.add(local, valueType, isTemporary, isShort)
+		let storage = storageOf(program, builder, valueType)
+		builder.locals.push({ name, ownership = Ownership.owned, valueType = storage })
+		local
+	}
+
+	function emit = (builder: Builder, statement: Statement) mutates builder => {
+		note(builder, statement)
+		builder.top().statements.push(copy statement)
+	}
+
+	-- Closes two blocks: the one that runs when the condition is true, then the other one.
+	function closeIf = (builder: Builder, condition: Operand) mutates builder => {
+		note(builder, Statement.If { condition = copy condition, thenBlock = {}, elseBlock = {} })
+		let elseBlock = builder.close()
+		let thenBlock = builder.close()
+		builder
+			.top()
+			.statements
+			.push(Statement.If { condition = copy condition, thenBlock, elseBlock })
+	}
+
+	-- Closes a block that runs when the condition is true.
+	function closeWhen = (builder: Builder, condition: Operand) mutates builder => {
+		builder.open()
+		closeIf(builder, condition)
+	}
+
+	-- Opens the block of a loop, which `closeLoop` closes.
+	function openLoop = (builder: Builder): Label mutates builder => {
+		let label = builder.labelCount
+		builder.labelCount = small(label + 1)
+		builder.open()
+		label
+	}
+
+	-- Several threads can share the rounds of a parallel loop.
+	function closeLoop = (
+		builder: Builder
+		label: Label
+		parallelism: Parallel?
+	) mutates builder => {
+		note(builder, Statement.Loop { label, parallelism = none, body = {} })
+		let body = builder.close()
+		builder
+			.top()
+			.statements
+			.push(Statement.Loop { label, parallelism = copy parallelism, body })
+	}
+
+	-- Closes two blocks: the one that can fail, then the handler of its error.
+	function closeCatch = (builder: Builder, error: LocalId) mutates builder => {
+		note(builder, Statement.Catch { body = {}, error, handler = {} })
+		let handler = builder.close()
+		let body = builder.close()
+		builder.top().statements.push(Statement.Catch { body, error, handler })
+	}
+
+	function write = (
+		program: checked.Program
+		builder: Builder
+		destination: Destination
+		valueType: ValueType
+		value: Value
+	): Operand mutates builder => {
+		if needsTemporary(program, builder, destination, valueType, value) {
+			let result = write(program, builder, Destination.Temporary, valueType, value)
+			return write(program, builder, destination, valueType, Value.Use { operand = result })
+		}
+		if destination is Destination.Operand and value is Value.Use { return copy value.operand }
+		if destination is Destination.Assign {
+			emit(builder, Statement.Assign { place = copy destination.place, value = copy value })
+			return Operand.Place { place = copy destination.place }
+		}
+		-- Nothing changes the function of an operand, which no function has to keep.
+		let isStatic = destination is Destination.Operand
+			and value is Value.Closure
+			and value.captures.length == 0
+		let local = addLocal(program, builder, destination, valueType)
+		if isStatic {
+			use added = builder.local(local)
+			added.isStatic = true
+		}
+		emit(builder, Statement.Declare { local, value = copy value })
+		Operand.Place { place = placeOf(local) }
+	}
+
+	-- The place of a new temporary with this value.
+	function hold = (
+		program: checked.Program
+		builder: Builder
+		valueType: ValueType
+		value: Value
+	): Place mutates builder => {
+		let written = write(program, builder, Destination.Temporary, valueType, value)
+		let place = operandPlace(written)
+		assert place is not none
+		place
+	}
+
+	-- A new Boolean, read at once.
+	function test = (
+		program: checked.Program
+		builder: Builder
+		operator: BinaryOperator
+		left: Operand
+		right: Operand
+	): Operand mutates builder => {
+		let value = binary(operator, left, right)
+		write(program, builder, Destination.Temporary, ValueType.Boolean, value)
+	}
+
+	function invert = (
+		program: checked.Program
+		builder: Builder
+		operand: Operand
+	): Operand mutates builder => {
+		let value = unary(UnaryOperator.Not, operand)
+		write(program, builder, Destination.Temporary, ValueType.Boolean, value)
+	}
+
+	-- The local that each way of an `if`, a `catch` or a `loop` assigns, declared without a value.
+	function resultOf = (
+		program: checked.Program
+		builder: Builder
+		destination: Destination
+		valueType: ValueType
+	): LocalId mutates builder => {
+		let local = addLocal(program, builder, destination, valueType)
+		emit(builder, Statement.Declare { local, value = none })
+		local
+	}
+
+	-- The type of a place: the type of its local, then of each field it selects.
+	function placeType = (builder: Builder, place: Place): TypeId => {
+		mutable current = builder.local(place.local).valueType
+		for step in place.path {
+			current = resolveStep(builder.table, step, current)?.selected ?? current
+		}
+		current
+	}
+}
+
+use {
+	addLocal
+	Builder
+	Destination
+	emit
+	nameOf
+	placeType
+	storageOf
+	typeOf
+} = builder
+
+function note = (builder: Builder, statement: Statement) mutates builder.notes, builder.owners => {
+	builder.notes.emit(statement)
+	followOwner(builder, statement)
+}
+
+function temporaryName = (builder: Builder): String mutates builder.temporaryCount => {
+	let name = "%{builder.temporaryCount}"
+	builder.temporaryCount += 1
+	name
+}
+
+-- Integer arithmetic needs an integer destination for its range check, and a float operation a
+-- destination of its own float type, which says where it rounds. A record constructor needs its own
+-- fields in order before a store can select them by name.
+function needsTemporary = (
+	program: checked.Program
+	builder: Builder
+	destination: Destination
+	valueType: ValueType
+	value: Value
+): Boolean mutates builder.table, builder.known => {
+	let declared = when destination is {
+		Destination.Operand | Destination.Temporary => { return false }
+		Destination.Declare as { local } => builder.declared(local).valueType
+		Destination.Assign => none
+	}
+	-- A projected call result must acquire its original owner before a narrower destination can
+	-- select fields from it.
+	if value is Value.Call | Value.Record
+		and declared != valueType
+		and program.types.ownership(valueType) == Category.unique { return true }
+	let isConversion = convertsInteger(builder, valueType, value)
+	let isArithmetic = value is Value.Binary | Value.Unary and valueType.isNumber()
+	let isByteArray = value is Value.Unary and value.operator is UnaryOperator.BytesToArray
+	let isFlags = valueType is ValueType.Fields
+		and value is Value.Use
+		and value.operand is Operand.Constant
+	let isLiteral = value is Value.Record | Value.Array
+	if not isConversion and not isArithmetic and not isByteArray and not isFlags and not isLiteral {
+		return false
+	}
+	let target = if destination is Destination.Assign {
+		placeType(builder, destination.place)
+	} else if declared is not none {
+		typeOf(program, builder, declared)
+	} else {
+		noneType
+	}
+	if value is Value.Array { return builder.table.sequence(target) is none }
+	if isConversion or isFlags {
+		-- A dual numeric destination preserves the incoming kind, so the conversion must first
+		-- acquire a place of its own.
+		return builder.table.bothNumericKinds(target)
+	}
+	let given = typeOf(program, builder, valueType)
+	if valueType.isFloat() { return builder.table.float(target) != given }
+	-- Widening the store cannot change the width of the operation. A method computes against its
+	-- receiver's bounds, even if a later assignment stores its result in a wider destination.
+	if value is not Value.Record {
+		return isArithmetic
+			and not isBitOperation(value)
+			and not isByteArray
+			and builder.table.kind(target) is TypeKind.Union
+			or not builder.table.same(target, given)
+	}
+	not hasFieldsOf(builder.table, target, given)
+}
+
+-- Whether the value is an integer with another representation than the type.
+function convertsInteger = (
+	builder: Builder
+	valueType: ValueType
+	value: Value
+): Boolean mutates builder.table => {
+	if valueType is not ValueType.Integer or value is not Value.Use { return false }
+	let source = when value.operand is {
+		Operand.Constant as constant => constantType(builder.table, constant)
+		Operand.Gather => { return false }
+		else => {
+			let place = operandPlace(value.operand)
+			assert place is not none
+			placeType(builder, place)
+		}
+	}
+	if builder.table.bothIntegerKinds(source) { return true }
+	let range = builder.table.integerRange(source)
+	range is not none and range.wide != valueType.base.isWide()
+}
+
+function isBitOperation = (value: Value): Boolean => when value is {
+	Value.Unary as { operator } => operator is UnaryOperator.BitNot
+	Value.Binary as { operator } => when operator is {
+		BinaryOperator.bitAnd | BinaryOperator.bitOr | BinaryOperator.bitXor | BinaryOperator.shiftLeft | BinaryOperator.shiftRight =>
+			true
+		else => false
+	}
+	else => false
+}
+
+function hasFieldsOf = (table: Types, target: TypeId, literal: TypeId): Boolean => {
+	let wanted = table.record(target)
+	let given = table.record(literal)
+	if wanted is none or given is none { return wanted is none and given is none }
+	table.same(wanted.valueType, given.valueType)
+}

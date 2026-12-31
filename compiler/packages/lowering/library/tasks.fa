@@ -1,0 +1,102 @@
+use checked = deps.checker.checked.core
+use { ExpressionId, ExpressionKind, ValueType } = deps.checker.checked.core
+use {
+	Builtin
+	Call
+	Callee
+	Operand
+	Place
+	Start
+	Statement
+	Value
+} = deps.ir.program.core
+use { at } = deps.foundation
+use { Builder, closeWhen, Destination, emit, write } = root.builder
+use { functionArguments } = root.calls
+use { enterCall, lend, Lent } = root.closures
+use { operand } = root.expressions
+use { text } = root.operands
+use { project, Projection } = root.projections
+
+-- Tasks: the operations on a handle, which stays in its place until its scope ends.
+export namespace = {
+	-- The task receives what a call of the function would.
+	function startCall = (
+		program: checked.Program
+		builder: Builder
+		call: ExpressionId
+		isAction: Boolean
+	): Start mutates builder => {
+		use kind = program.code.expression(call).kind
+		if kind is ExpressionKind.Call and kind.callee is checked.Callee.Function {
+			let functionId = kind.callee.functionId
+			let arguments = functionArguments(program, builder, functionId, kind.arguments)
+			return Start { functionId, arguments, isAction }
+		}
+		-- The checker names the function of a task.
+		assert kind is ExpressionKind.IndirectCall
+		use callee = program.code.expression(kind.callee).kind
+		assert callee is ExpressionKind.Closure
+		let closure = lend(program, builder, kind.callee, false)
+		assert closure is Lent.Closure
+		let given = functionArguments(program, builder, callee.functionId, kind.arguments)
+		let arguments = enterCall(program, builder, closure, given)
+		Start { functionId = closure.functionId, arguments, isAction }
+	}
+
+	function throwError = (
+		program: checked.Program
+		builder: Builder
+		error: ExpressionId
+	) mutates builder => {
+		let thrown = operand(program, builder, error)
+		emit(builder, Statement.Throw { operand = thrown })
+	}
+
+	-- The read of a field that a worker shows.
+	function shownField = (
+		program: checked.Program
+		builder: Builder
+		worker: ExpressionId
+		field: Integer
+	): Call mutates builder => {
+		let valueType = program.code.expression(worker).valueType
+		assert valueType is ValueType.Cell
+		let name = at(program.types.fields(valueType.id), field).name
+		let handle = operand(program, builder, worker)
+		Call {
+			callee = Callee.Builtin { builtin = Builtin.workerRead }
+			arguments = [handle, text(name)]
+		}
+	}
+
+	-- Waits for the task, then gives the call that takes its outcome.
+	function joinTask = (
+		program: checked.Program
+		builder: Builder
+		task: ExpressionId
+		cancelled: ExpressionId?
+		blocks: Boolean
+	): Call mutates builder => {
+		let place = project(program, builder, task, Projection.place)
+		emit(builder, Statement.Call({ ...callOn(Builtin.taskWait, place), blocks }))
+		if cancelled is not none {
+			let isCancelled = write(
+				program
+				builder
+				Destination.Temporary
+				ValueType.Boolean
+				Value.Call(callOn(Builtin.taskIsCancelled, place))
+			)
+			builder.open()
+			throwError(program, builder, cancelled)
+			closeWhen(builder, isCancelled)
+		}
+		callOn(Builtin.taskResult, place)
+	}
+}
+
+function callOn = (builtin: Builtin, task: Place): Call => Call {
+	callee = Callee.Builtin { builtin }
+	arguments = [Operand.Place { place = copy task }]
+}

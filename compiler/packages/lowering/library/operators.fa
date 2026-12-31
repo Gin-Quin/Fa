@@ -1,0 +1,175 @@
+use checked = deps.checker.checked.core
+use { ExpressionKind } = deps.checker.checked.core
+use {
+	BinaryOperator
+	Builtin
+	FloatFunction
+	LengthUse
+	Operand
+	Overflow
+	StringOperation
+	UnaryOperator
+	Value
+} = deps.ir.program.core
+
+-- The operations of the IR that stand for those of the source.
+export namespace = {
+	function unary = (operator: UnaryOperator, operand: Operand): Value => Value.Unary {
+		operator = copy operator
+		operand = copy operand
+		overflow = Overflow.Impossible
+	}
+
+	function binary = (operator: BinaryOperator, left: Operand, right: Operand): Value => {
+		Value.Binary {
+			operator
+			left = copy left
+			right = copy right
+			overflow = Overflow.Impossible
+		}
+	}
+
+	-- The operation of an expression of one operand.
+	function unaryOperator = (kind: ExpressionKind): UnaryOperator? => when kind is {
+		ExpressionKind.FlagNames => UnaryOperator.FlagNames
+		ExpressionKind.ToFloat => UnaryOperator.ToFloat
+		ExpressionKind.ToPercentage => UnaryOperator.ToPercentage
+		ExpressionKind.Not => UnaryOperator.Not
+		ExpressionKind.EncodeUtf8 => UnaryOperator.EncodeUtf8
+		ExpressionKind.DecodeUtf8 => UnaryOperator.DecodeUtf8
+		ExpressionKind.DecodeUtf8Lossy => UnaryOperator.DecodeUtf8Lossy
+		ExpressionKind.ToBytes => UnaryOperator.ToBytes
+		ExpressionKind.BytesToArray => UnaryOperator.BytesToArray
+		ExpressionKind.ParseInteger => UnaryOperator.ParseInteger
+		ExpressionKind.ParseFloat => UnaryOperator.ParseFloat
+		ExpressionKind.ToBigInt => UnaryOperator.ToBigInt
+		else => none
+	}
+
+	function floatFunction = (operation: checked.FloatFunction): UnaryOperator => {
+		let name = when operation is {
+			checked.FloatFunction.floor => FloatFunction.floor
+			checked.FloatFunction.ceiling => FloatFunction.ceiling
+			checked.FloatFunction.truncate => FloatFunction.truncate
+			checked.FloatFunction.round => FloatFunction.round
+			checked.FloatFunction.squareRoot => FloatFunction.squareRoot
+			checked.FloatFunction.absolute => FloatFunction.absolute
+			checked.FloatFunction.isNan => FloatFunction.isNan
+			checked.FloatFunction.isFinite => FloatFunction.isFinite
+		}
+		UnaryOperator.FloatFunction { name }
+	}
+
+	function lengthOf = (purpose: checked.LengthUse): UnaryOperator => {
+		let reason = when purpose is {
+			checked.LengthUse.value => LengthUse.value
+			checked.LengthUse.bound => LengthUse.bound
+			checked.LengthUse.walk => LengthUse.walk
+		}
+		UnaryOperator.Length { reason }
+	}
+
+	function comparisonOperator = (
+		operator: checked.ComparisonOperator
+	): BinaryOperator => when operator is {
+		checked.ComparisonOperator.equal => BinaryOperator.equal
+		checked.ComparisonOperator.notEqual => BinaryOperator.notEqual
+		checked.ComparisonOperator.less => BinaryOperator.less
+		checked.ComparisonOperator.lessOrEqual => BinaryOperator.lessOrEqual
+		checked.ComparisonOperator.greater => BinaryOperator.greater
+		checked.ComparisonOperator.greaterOrEqual => BinaryOperator.greaterOrEqual
+	}
+
+	function arithmeticOperator = (
+		operator: checked.ArithmeticOperator
+	): BinaryOperator => when operator is {
+		checked.ArithmeticOperator.add => BinaryOperator.add
+		checked.ArithmeticOperator.subtract => BinaryOperator.subtract
+		checked.ArithmeticOperator.multiply => BinaryOperator.multiply
+		checked.ArithmeticOperator.divide => BinaryOperator.divide
+		checked.ArithmeticOperator.floorDivide => BinaryOperator.floorDivide
+		checked.ArithmeticOperator.floorRemainder => BinaryOperator.floorRemainder
+		checked.ArithmeticOperator.power => BinaryOperator.power
+	}
+
+	-- None for the complement, which has one operand.
+	function bitOperator = (operator: checked.BitOperator): BinaryOperator? => when operator is {
+		checked.BitOperator.bitAnd => BinaryOperator.bitAnd
+		checked.BitOperator.bitOr => BinaryOperator.bitOr
+		checked.BitOperator.bitXor => BinaryOperator.bitXor
+		checked.BitOperator.shiftLeft => BinaryOperator.shiftLeft
+		checked.BitOperator.shiftRight => BinaryOperator.shiftRight
+		checked.BitOperator.bitNot => none
+	}
+
+	function flagOperator = (operator: checked.FlagOperator): BinaryOperator => when operator is {
+		checked.FlagOperator.union => BinaryOperator.flagUnion
+		checked.FlagOperator.difference => BinaryOperator.flagDifference
+		checked.FlagOperator.subset => BinaryOperator.flagSubset
+	}
+
+	function readOperator = (operation: checked.StringRead): BinaryOperator => when operation is {
+		checked.StringRead.unit => BinaryOperator.unitAt
+		checked.StringRead.codeUnit => BinaryOperator.codeUnitAt
+		checked.StringRead.codePoint => BinaryOperator.codePointAt
+	}
+
+	function searchOperator = (
+		operation: checked.StringSearch
+	): BinaryOperator => when operation is {
+		checked.StringSearch.includes => BinaryOperator.includes
+		checked.StringSearch.startsWith => BinaryOperator.startsWith
+		checked.StringSearch.endsWith => BinaryOperator.endsWith
+		checked.StringSearch.indexOf => BinaryOperator.indexOf
+		checked.StringSearch.lastIndexOf => BinaryOperator.lastIndexOf
+	}
+
+	function stringOperation = (
+		operation: checked.StringOperation
+	): StringOperation => when operation is {
+		checked.StringOperation.upperCase => StringOperation.upperCase
+		checked.StringOperation.lowerCase => StringOperation.lowerCase
+		checked.StringOperation.trim => StringOperation.trim
+		checked.StringOperation.trimStart => StringOperation.trimStart
+		checked.StringOperation.trimEnd => StringOperation.trimEnd
+		checked.StringOperation.utf8Length => StringOperation.utf8Length
+		checked.StringOperation.wellFormed => StringOperation.wellFormed
+		checked.StringOperation.codePoints => StringOperation.codePoints
+		checked.StringOperation.characters => StringOperation.characters
+		checked.StringOperation.split => StringOperation.split
+		checked.StringOperation.join => StringOperation.join
+		checked.StringOperation.replace => StringOperation.replace
+		checked.StringOperation.replaceAll => StringOperation.replaceAll
+		checked.StringOperation.repeat => StringOperation.repeat
+		checked.StringOperation.padStart => StringOperation.padStart
+		checked.StringOperation.padEnd => StringOperation.padEnd
+	}
+
+	-- None for a check, which has its own statements.
+	function builtinOf = (builtin: checked.Builtin): Builtin? => when builtin is {
+		checked.Builtin.consoleLog => Builtin.consoleLog
+		checked.Builtin.consoleError => Builtin.consoleError
+		checked.Builtin.arrayPush => Builtin.arrayPush
+		checked.Builtin.poolAdd => Builtin.poolAdd
+		checked.Builtin.arrayInsert => Builtin.arrayInsert
+		checked.Builtin.arrayDelete => Builtin.arrayDelete
+		checked.Builtin.arrayTake => Builtin.arrayTake
+		checked.Builtin.arrayPop => Builtin.arrayPop
+		checked.Builtin.arraySort => Builtin.arraySort
+		checked.Builtin.arraySwap => Builtin.arraySwap
+		checked.Builtin.arrayReverse => Builtin.arrayReverse
+		checked.Builtin.tablePut => Builtin.tablePut
+		checked.Builtin.tableTake => Builtin.tableTake
+		checked.Builtin.taskCancel => Builtin.taskCancel
+		checked.Builtin.taskFirst => Builtin.taskFirst
+		checked.Builtin.taskFirstFailed => Builtin.taskFirstFailed
+		checked.Builtin.taskYield => Builtin.taskYield
+		checked.Builtin.taskTurn => Builtin.taskTurn
+		checked.Builtin.taskBegin => Builtin.taskBegin
+		checked.Builtin.taskTicket => Builtin.taskTicket
+		checked.Builtin.taskPark => Builtin.taskPark
+		checked.Builtin.taskWake => Builtin.taskWake
+		checked.Builtin.sleep => Builtin.sleep
+		checked.Builtin.taskDetach => none
+	}
+}

@@ -1,0 +1,62 @@
+use checked = deps.checker.checked.core
+use { ExpressionId, ExpressionKind } = deps.checker.checked.core
+use { Place, operandPlace, placeOf } = deps.ir.program.core
+use { Builder, Destination, invert } = root.builder
+use { operand } = root.expressions
+use { namePlace } = root.observers
+use { project, Projection } = root.projections
+use { borrowAt } = root.statements
+
+-- Reading through `?.` borrows each receiver until the end of the statement. A store of the same
+-- expression can take the field on the present branch, in which case ownership analysis releases its
+-- siblings.
+export namespace = {
+	function optionalPlace = (
+		program: checked.Program
+		builder: Builder
+		value: ExpressionId
+	): Place? mutates builder => {
+		use first = program.code.expression(value).kind
+		if first is not ExpressionKind.OptionalField { return none }
+		mutable owner = optionalPlace(program, builder, first.receiver)
+			?? optionalOwner(program, builder, first.receiver)
+		mutable step = value
+		loop {
+			use link = program.code.expression(step)
+			use kind = link.kind
+			if kind is not ExpressionKind.OptionalField { break }
+			namePlace(builder, kind.local, owner)
+			let absent = operand(program, builder, kind.absent)
+			let guard = invert(program, builder, absent)
+			-- In `x?.y?.z` the first guarded borrow selects the optional receiver `y`. The next
+			-- presence test reads that borrow.
+			use field = program.code.expression(kind.field).kind
+			let isChain = field is ExpressionKind.OptionalField
+			let selected = if field is ExpressionKind.OptionalField { field.receiver } else {
+				kind.field
+			}
+			let valueType = if isChain {
+				program.code.expression(selected).valueType
+			} else {
+				link.valueType
+			}
+			let place = project(program, builder, selected, Projection.place)
+			owner = placeOf(
+				borrowAt(program, builder, Destination.Temporary, valueType, place, guard)
+			)
+			step = kind.field
+		}
+		owner
+	}
+
+	-- The place of a receiver, which always has one.
+	function optionalOwner = (
+		program: checked.Program
+		builder: Builder
+		receiver: ExpressionId
+	): Place mutates builder => {
+		let place = operandPlace(operand(program, builder, receiver))
+		assert place is not none
+		place
+	}
+}

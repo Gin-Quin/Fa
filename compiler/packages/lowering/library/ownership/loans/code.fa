@@ -1,0 +1,9 @@
+use { LocalId, ModuleId } = deps.ir.program.core
+
+export namespace = {
+	-- The owner of a place.
+	type Root = Union {
+		Local = { local: LocalId }
+		Module = { module: ModuleId }
+	}
+}

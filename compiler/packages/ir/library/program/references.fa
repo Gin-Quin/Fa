@@ -20,36 +20,39 @@ export namespace = {
 		Module = { module: ModuleId }
 	}
 
-	-- What the statement names, without the blocks inside it.
-	function statementReferences = (statement: Statement): Array<Reference> => {
-		mutable found: Array<Reference> = []
-		mutable walked = copy statement
-		renameStatement(
-			walked
-			(functionId) => {
-				found.push(Reference.Function { functionId })
-				functionId
+	-- Visits what the statement names, without the blocks inside it.
+	function eachReference = (
+		statement: Statement
+		visit: (reference: Reference) => Void
+	): Void => {
+		when statement is {
+			Statement.Expose as { module } => visit(Reference.Module { module })
+			Statement.Defer as { destructor } => visit(functionOf(destructor))
+			Statement.DeferChild as { destructor } => visit(functionOf(destructor))
+			Statement.Finalize as { destructor } => visit(functionOf(destructor))
+			Statement.Drop as { destructor } => {
+				if destructor is not none { visit(functionOf(destructor)) }
 			}
-			(module) => {
-				found.push(Reference.Module { module })
-				module
+			Statement.Declare as { value } => {
+				if value is not none { eachValueReference(value, visit) }
 			}
-		)
-		found
+			Statement.Assign as { value } => eachValueReference(value, visit)
+			Statement.Call as { callee } => {
+				if callee is Callee.Function { visit(functionOf(callee.functionId)) }
+			}
+			Statement.Start as start => eachStartReference(start, visit)
+			else => {}
+		}
 	}
 
 	-- What a function names: what its code gives to C, then what its statements name, in their order.
 	function functionReferences = (owner: Function): Array<Reference> => {
 		mutable found: Array<Reference> = []
 		if owner.outside is Outside.Foreign {
-			for functionId in owner.outside.callbacks() {
-				found.push(Reference.Function { functionId })
-			}
+			for functionId in owner.outside.callbacks() { found.push(functionOf(functionId)) }
 		}
 		owner.body.eachStatement((statement) => {
-			for reference in statementReferences(statement) {
-				found.push(reference)
-			}
+			eachReference(statement, (reference) => found.push(reference))
 		})
 		found
 	}
@@ -88,34 +91,49 @@ export namespace = {
 		functions: Array<Function>
 		modules: Array<TypeId>
 	): Array<Layout> => {
-		mutable needed: Set<UInt64> = []
+		mutable used: Set<TypeId> = []
 		for owner in functions {
-			for local in owner.locals {
-				addLayouts(types, local.valueType, needed)
-			}
-			addLayouts(types, owner.result, needed)
-			if owner.errors is not none {
-				addLayouts(types, owner.errors, needed)
-			}
+			for local in owner.locals { addUsed(types, local.valueType, used) }
+			addUsed(types, owner.result, used)
+			if owner.errors is not none { addUsed(types, owner.errors, used) }
 		}
-		for module in modules {
-			addLayouts(types, module, needed)
+		for module in modules { addUsed(types, module, used) }
+		mutable needed: Set<UInt64> = []
+		for id in used {
+			use kind = types.kind(id)
+			if kind is TypeKind.Recursive { needed.add(kind.key) }
 		}
-		(copy types.layouts.definitions).filter((layout) => needed.includes(layout.key))
+		types.layouts.definitions.filter((layout) => needed.includes(layout.key))
 	}
 }
 
-function addLayouts = (types: Types, id: TypeId, needed: Set<UInt64>): Void mutates needed => {
-	use kind = types.kind(id)
-	if kind is TypeKind.Recursive {
-		if needed.add(kind.key) {
-			addLayouts(types, types.unfold(id), needed)
+use { eachReference, Reference } = references
+
+-- Adds the type and those inside it, with the definitions of its references.
+function addUsed = (types: Types, id: TypeId, used: Set<TypeId>): Void mutates used => {
+	if not used.add(id) { return }
+	let definition = types.unfold(id)
+	if definition != id { addUsed(types, definition, used) }
+	for part in types.parts(id) { addUsed(types, part, used) }
+}
+
+function functionOf = (functionId: FunctionId): Reference => Reference.Function { functionId }
+
+function eachValueReference = (value: Value, visit: (reference: Reference) => Void): Void => {
+	when value is {
+		Value.Module as { module } => visit(Reference.Module { module })
+		Value.Closure as { functionId } => visit(functionOf(functionId))
+		Value.Call as { callee } => {
+			if callee is Callee.Function { visit(functionOf(callee.functionId)) }
 		}
-		return
+		Value.Start as start => eachStartReference(start, visit)
+		else => {}
 	}
-	for part in types.parts(id) {
-		addLayouts(types, part, needed)
-	}
+}
+
+function eachStartReference = (start: Start, visit: (reference: Reference) => Void): Void => {
+	visit(functionOf(start.functionId))
+	if start.destructor is not none { visit(functionOf(start.destructor)) }
 }
 
 function relocateBlock = (

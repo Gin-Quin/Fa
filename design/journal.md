@@ -32,14 +32,16 @@ What changed the most:
 
 Both compilers now give the same executable of the compiler, byte for byte: stage 1, which the Rust one builds, is stages 2 and 3. The linker chose another order for some functions, because the objects had other names.
 
-Four older defects came out, all corrected:
+Six older defects came out, all corrected:
 
 - In an optimized build, a call to the second of two [functions with the same name](../conformance/ir/level-2/same-names.ir) could run the first one. LLVM gives this form of name to its own copies.
 - A program checked in parts could take the [local functions](../conformance/modules/level-2/local-functions/main.fa) of a file from a part that had not lowered the code around them. The build then stopped with an internal error.
 - On native, the closure [of an element that a component returns](../conformance/ir/level-6/returned-closure.ir) could stay in the frame of the component, which had ended when it ran.
+- A build in parts, or after an edit, could refuse a [parallel loop](../conformance/modules/level-7/calls-of-files/main.fa) that a build at once accepts: a function taken from another build forgot which of its calls only change their arguments.
+- The pass on loans did not walk the callers through a value again when it learned that a closure [changes what it captured](../conformance/level-7/parallel/captured-changes.fa). The answer depended on the order of the functions.
 - A comment after code on its line, with characters outside ASCII before it, could stop the parser or document the next declaration.
 
-Fa has no good answer yet to twelve needs of its compiler. Each one has [its note](tasks.base), like [a large value that nobody changes](tasks/Share%20a%20large%20value%20that%20nobody%20changes.md) or [stored functions in a parallel loop](tasks/Call%20stored%20functions%20in%20a%20parallel%20loop.md).
+Fa has no good answer yet to twelve needs of its compiler. Each one has [its note](tasks.base), like [a large value that nobody changes](tasks/Share%20a%20large%20value%20that%20nobody%20changes.md) or [stored functions in a parallel loop](tasks/Change%20an%20array%20while%20stored%20functions%20read%20their%20captures.md).
 
 ### A compiler written in Fa
 

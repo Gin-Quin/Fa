@@ -65,6 +65,6 @@ The compiler in Fa takes less processor time than the Rust one, whether it build
 
 What remains before it is the default for development:
 
-- Give the driver sessions and builds in parts, then compare incremental and clean builds. Without them, each edit compiles the whole program again. A parallel loop [can't call the checker yet](Call%20stored%20functions%20in%20a%20parallel%20loop.md).
+- Give the driver sessions and builds in parts, then compare incremental and clean builds. Without them, each edit compiles the whole program again.
 - Let `std.process` tell which signal ended a program. `fa run` can't say yet that a program crashed.
 - Push the branch `ci/bootstrap`, which builds the compiler with itself on GitHub, and read its first run. A push that changes a workflow needs a token with the `workflow` scope. How to rebuild after a broken change is already [documented](../../compiler/README.md#building-the-compiler-with-itself).

@@ -1,0 +1,445 @@
+-- A primitive on the display: the functions of the renderer create the element, then follow each
+-- property.
+use branches = root.branches
+use { Checker } = root.check
+use {
+	ExpressionKind
+	FunctionId
+	Kind
+	LocalId
+	Statement
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use components = root.components.core
+use { Instance } = root.components.core
+use display = root.components.display
+use displayed = root.components.displayed
+use { number } = root.components.displayed
+use setters = root.components.mutable
+use platform = root.components.platform
+use primitives = root.components.primitives
+use renderers = root.components.renderers
+use errors = root.errors
+use expressions = root.expressions
+use instances = root.functions.instances
+use functionValues = root.functions.values
+use { Home } = root.names
+use objects = root.objects.core
+use objectUnions = root.objectUnions
+use derivations = root.observers.derived
+use { Body, LocalKind } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use tableMethods = root.tableMethods
+use tables = root.tables
+use { BlockValue, Effects, Value, Wants } = root.values
+use whenExpressions = root.whenExpressions
+use { at, small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+-- A property of a primitive on the display.
+type Property = {
+	instance: Instance
+	position: Integer
+	name: Name
+
+	-- What the component receives.
+	valueType: ValueType
+
+	-- The field is the function that writes a mutable property, and not one that computes it.
+	isSetter: Boolean = false
+}
+
+export namespace = {
+	-- The functions of the renderer create the element, then follow each property.
+	function primitiveDisplay = (
+		checker: Checker
+		body: Body
+		instance: Instance
+		statements: Array<NodeId>
+	): BlockValue? mutates checker.state, body => {
+		let { name as primitive, scope } = at(checker.state.declaredTypes, instance.component)
+		let span = primitive.span()
+		let renderer = copy checker.state.components.display ?? return none
+		let file = primitives.primitiveFile(checker, primitive, scope, renderer) ?? return none
+		let integer = ValueType.Integer(expressions.integer(checker))
+		let destroy = if lacksFunction(checker, file, "destroy") {
+			display.managerFunction(checker, "nothing") ?? return none
+		} else {
+			platformFunction(checker, file, "destroy", [integer]) ?? return none
+		}
+		let key = expressions.localValue(checker, body, number, span) ?? return none
+		let register = display.callManager(checker, body, "register", [key, destroy], span)
+			?? return none
+		mutable block = branches.empty(checker)
+		block.push(checker.state.code, register.intoStatement().statement)
+		let create = platformFunction(checker, file, "create", [integer]) ?? return none
+		let created = display.callFunction(checker, body, create, [key], span) ?? return none
+		block.push(checker.state.code, created.intoStatement().statement)
+		for index, position in statements {
+			let view = syntax.view(checker.tree, index)
+			if view is not View.Property { return none }
+			let valueType = propertyOf(checker, instance.component, position) ?? return none
+			let property = Property { instance, position, name = view.name, valueType }
+			if not followProperty(checker, body, file, property, view.isMutable, block) {
+				return none
+			}
+		}
+		block
+	}
+}
+
+-- Gives a property to the platform, then each of its values. Gives `false` after an error.
+function followProperty = (
+	checker: Checker
+	body: Body
+	file: Integer
+	property: Property
+	isMutable: Boolean
+	block: BlockValue
+): Boolean mutates checker.state, body, block => {
+	let { instance, position, name, valueType } = property
+	let text = name.text
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let handler = checker.state.types.alternative(valueType, Kind.Function)
+	if handler is not none {
+		let set = platformFunction(checker, file, text, [integer, valueType]) ?? return false
+		return followHandler(checker, body, property, set, handler, block)
+	}
+	let declared = instances.propertyStatement(
+		checker
+		body
+		instance
+		position
+		name
+		(_checker, _body, _outer, value): Value? => copy value
+	)
+		?? return false
+	block.push(checker.state.code, declared)
+	let local = small(body.locals.length - 1)
+	if text == "children" { return followChildren(checker, body, file, local, block) }
+	mutable parameters: Array<ValueType> = [integer, valueType]
+	mutable setter: Property? = none
+	if isMutable {
+		let place = setters.setterOf(checker, instance.component, name) ?? return false
+		parameters.push(place.setter)
+		setter = Property {
+			instance
+			position = place.field
+			name
+			valueType = place.setter
+			isSetter = true
+		}
+	}
+	let set = platformFunction(checker, file, text, parameters) ?? return false
+	mutable writes: LocalId? = none
+	if setter is not none {
+		writes = followWrites(checker, body, setter, block) ?? return false
+	}
+	let span = at(checker.state.declaredTypes, instance.component).name.span()
+	let watch = display.writtenWatch(checker, body, name.span(), (checker, body, outer): BlockValue? => {
+		let key = display.captured(checker, body, outer, number, span) ?? return none
+		mutable value = display.captured(checker, body, outer, local, span) ?? return none
+		-- The function can change what the property is computed from.
+		value.copied(checker.state.code)
+		mutable values = [copy key, value]
+		if setter is not none {
+			values.push(
+				platformHandler(checker, setter, setter.valueType, key) ?? return none
+			)
+		}
+		let call = display.callFunction(checker, body, set, values, span) ?? return none
+		mutable given = call.intoBlock(checker.state.code)
+		if writes is not none {
+			let read = display.captured(checker, body, outer, writes, span) ?? return none
+			let statement = Statement.Expression { value = read.expression }
+			branches.prepend(checker, given, statement, Effects.nothing())
+		}
+		given
+	})
+		?? return false
+	block.push(checker.state.code, watch)
+	true
+}
+
+-- A derived value that changes each time that the platform writes a mutable property.
+function followWrites = (
+	checker: Checker
+	body: Body
+	property: Property
+	block: BlockValue
+): LocalId? mutates checker.state, body, block => {
+	let { instance, position, name } = property
+	let span = name.span()
+	let computed = instances.computedProperty(
+		checker
+		body
+		instance
+		position
+		name
+		(checker, body, outer, _value): Value? => {
+			let key = display.captured(checker, body, outer, number, span) ?? return none
+			let written = writtenPosition(checker, position, span)
+			display.callManager(checker, body, "writesOf", [key, written], span)
+		}
+	)
+		?? return none
+	let { local } = body.declare("", span, LocalKind.Derived, computed.valueType)
+	body.markRead(local)
+	block.push(checker.state.code, derivations.derive(checker, body, local, computed.derived))
+	local
+}
+
+function writtenPosition = (
+	checker: Checker
+	position: Integer
+	span: SourceSpan
+): Value mutates checker.state.code => {
+	let kind = ExpressionKind.Integer { value = BigInt(position) }
+	let valueType = ValueType.Integer(expressions.integer(checker))
+	Value.new(checker.state.code, kind, valueType, span)
+}
+
+-- The type of what a component receives for the property at this position.
+function propertyOf = (checker: Checker, component: Integer, position: Integer): ValueType? => {
+	let element = at(checker.state.declaredTypes, component).known() ?? return none
+	if element is not ValueType.Object { return none }
+	let computed = at(checker.state.types.fields(element.id), position).valueType
+	if computed is not ValueType.Function { return none }
+	checker.state.types.signature(computed.id).result
+}
+
+-- The property of the instance with this number, as its element gives it now.
+function displayedProperty = (
+	checker: Checker
+	body: Body
+	property: Property
+	key: Value
+): Value? mutates checker.state, body => {
+	let component = property.instance.component
+	let element = displayed.displayedElement(checker, body, component, key) ?? return none
+	let valueType = element.valueType()
+	if valueType is not ValueType.Object { return none }
+	let value = objects.fieldAt(checker, element, valueType.id, property.position, key.span())
+	if property.isSetter { value } else { components.readProperty(checker, body, value) }
+}
+
+-- The function that the platform receives in place of an event handler, or of another function.
+-- It stays the same, and calls the present one. An event of an ended instance does nothing, and
+-- a function that has to give a value stops the program.
+function platformHandler = (
+	checker: Checker
+	property: Property
+	handler: ValueType
+	key: Value
+): Value? mutates checker.state => {
+	let span = key.span()
+	if handler is not ValueType.Function { return none }
+	use signature = checker.state.types.signature(handler.id)
+	let count = signature.parameters.length
+	let givesValue = signature.result.hasValues()
+	let function_ = renderers.elementFunction(checker, key, handler, (checker, body, key): Value? => {
+		let component = property.instance.component
+		let table = displayed.displayedElements(checker, body, component, span) ?? return none
+		let index = tables.keyIndex(checker, table, key, false, span)
+		let isDisplayed = tableMethods.keyFound(checker, index, span) ?? return none
+		let called = callPresent(checker, body, property, handler, count, key) ?? return none
+		if givesValue {
+			mutable block = called.intoBlock(checker.state.code)
+			let shown = Statement.Assert {
+				condition = isDisplayed.expression
+				text = "the element is on the display"
+				span
+			}
+			branches.prepend(checker, block, shown, Effects.nothing())
+			return branches.intoValue(checker, block, span)
+		}
+		let nothing = nothingAt(checker, span)
+		errors.choice(checker, isDisplayed, called, nothing, ValueType.Void, span)
+	})
+		?? return none
+	Value { expression = function_, type = handler, written = span }
+}
+
+-- Calls the function that the element gives now, if there is one.
+function callPresent = (
+	checker: Checker
+	body: Body
+	property: Property
+	handler: ValueType
+	count: Integer
+	key: Value
+): Value? mutates checker.state, body => {
+	let span = key.span()
+	let given = displayedProperty(checker, body, property, key) ?? return none
+	let valueType = given.valueType()
+	whenExpressions.held(checker, body, given, span, (checker, body, local): Value? => {
+		mutable arguments: Array<Value> = []
+		for position in 0..count {
+			arguments.push(
+				expressions.localValue(checker, body, small(position), span) ?? return none
+			)
+		}
+		let kind = ExpressionKind.Local { local }
+		let present = Value.new(checker.state.code, kind, handler, span)
+		mutable called = display.callFunction(checker, body, present, arguments, span)
+			?? return none
+		if property.isSetter {
+			let written = writtenPosition(checker, property.position, span)
+			let wrote = display.callManager(checker, body, "wrote", [copy key, written], span)
+				?? return none
+			mutable both = called.intoBlock(checker.state.code)
+			both.push(checker.state.code, wrote.intoStatement().statement)
+			called = branches.intoValue(checker, both, span)
+		}
+		if valueType == handler { return called }
+		let choices = [
+			{ member = handler, value = called }
+			{ member = ValueType.None, value = nothingAt(checker, span) }
+		]
+		objectUnions.selectAlternative(checker, body, local, choices, ValueType.Void, span)
+	})
+}
+
+function nothingAt = (checker: Checker, span: SourceSpan): Value mutates checker.state.code =>
+	branches.intoValue(checker, branches.empty(checker), span)
+
+-- Gives the function to the platform, once, or each time that an optional one comes or goes.
+function followHandler = (
+	checker: Checker
+	body: Body
+	property: Property
+	set: Value
+	handler: ValueType
+	block: BlockValue
+): Boolean mutates checker.state, body, block => {
+	let { instance, position, name, valueType } = property
+	let span = name.span()
+	if not valueType.mayBeNone() {
+		let key = expressions.localValue(checker, body, number, span) ?? return false
+		let given = platformHandler(checker, property, handler, key) ?? return false
+		let call = display.callFunction(checker, body, set, [key, given], span) ?? return false
+		block.push(checker.state.code, call.intoStatement().statement)
+		return true
+	}
+	let declared = instances.propertyStatement(
+		checker
+		body
+		instance
+		position
+		name
+		(checker, body, _outer, value): Value? => setters.isPresent(checker, body, value, span)
+	)
+		?? return false
+	block.push(checker.state.code, declared)
+	let isGiven = small(body.locals.length - 1)
+	let watch = display.writtenWatch(checker, body, span, (checker, body, outer): BlockValue? => {
+		let key = display.captured(checker, body, outer, number, span) ?? return none
+		let test = display.captured(checker, body, outer, isGiven, span) ?? return none
+		let handled = platformHandler(checker, property, handler, key) ?? return none
+		let absent = Value.new(checker.state.code, ExpressionKind.None, ValueType.None, span)
+		let given = errors.choice(checker, test, handled, absent, valueType, span)
+		let call = display.callFunction(checker, body, set, [key, given], span) ?? return none
+		call.intoBlock(checker.state.code)
+	})
+		?? return false
+	block.push(checker.state.code, watch)
+	true
+}
+
+-- The instances of the children, then their elements in that of the primitive.
+function followChildren = (
+	checker: Checker
+	body: Body
+	file: Integer
+	children: LocalId
+	block: BlockValue
+): Boolean mutates checker.state, body, block => {
+	let span = body.local(children).nameSpan
+	let element = renderers.element(checker) ?? return false
+	let elements = checker.state.types.array(element)
+	let sync = display.writtenWatch(checker, body, span, (checker, body, outer): BlockValue? => {
+		mutable given = display.captured(checker, body, outer, children, span) ?? return none
+		if not expressions.typed(checker, body, given, Wants.Type { valueType = elements }, false) {
+			return none
+		}
+		-- The new instances can report events, which change it.
+		given.copied(checker.state.code)
+		displayed.giveChildren(checker, body, outer, given)
+	})
+		?? return false
+	block.push(checker.state.code, sync)
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let before = checker.optional(integer)
+	let insert = platformFunction(checker, file, "insert", [integer, integer, before])
+		?? return false
+	let remove = platformFunction(checker, file, "remove", [integer, integer]) ?? return false
+	let place = display.writtenWatch(checker, body, span, (checker, body, outer): BlockValue? => {
+		let key = display.captured(checker, body, outer, number, span) ?? return none
+		let values = [key, copy insert, copy remove]
+		let placed = display.callManager(checker, body, "place", values, span) ?? return none
+		placed.intoBlock(checker.state.code)
+	})
+		?? return false
+	block.push(checker.state.code, place)
+	true
+}
+
+-- Whether the file of a primitive, written in Fa, exports no function with this name.
+function lacksFunction = (checker: Checker, file: Integer, name: String): Boolean => {
+	let exported = checker.state.modules.exportedBy(file)
+	not checker.state.modules.isPlatform(file)
+		and exported is not none
+		and exportedFunction(checker, exported, name) is none
+}
+
+function exportedFunction = (checker: Checker, exported: Name, name: String): FunctionId? => {
+	let scope = checker.state.modules.namespaceScope(exported) ?? return none
+	let position = checker.state.names.functionAt(Home.Scope { id = scope }, name) ?? return none
+	small(position)
+}
+
+-- A function that the file of a primitive exports, with these parameters.
+function platformFunction = (
+	checker: Checker
+	file: Integer
+	name: String
+	parameters: Array<ValueType>
+): Value? mutates checker.state => {
+	if checker.state.modules.isPlatform(file) {
+		return platform.functionOfPlatform(checker, file, name, parameters)
+	}
+	let exported = checker.state.modules.exportedBy(file) ?? return none
+	let id = exportedFunction(checker, exported, name)
+	if id is not none {
+		let value = functionValues.valueOfFunction(checker, id, exported.span()) ?? return none
+		if receives(checker, value.valueType(), parameters) { return value }
+	}
+	let types = parameters.map((valueType) => checker.typeName(valueType)).join(", ")
+	let message = "The file of a primitive, for a renderer that displays, exports a namespace with a function `{name}` that receives ({types}) and gives nothing"
+	let written = if id is none { exported } else {
+		at(checker.state.functions, id).declaration
+	}
+	checker.error(codes.rendererShape, message, written.span())
+	none
+}
+
+-- Whether a function receives these types, and gives nothing.
+function receives = (
+	checker: Checker
+	valueType: ValueType
+	parameters: Array<ValueType>
+): Boolean => {
+	if valueType is not ValueType.Function { return false }
+	use types = checker.state.types
+	use signature = types.signature(valueType.id)
+	signature.parameters.length == parameters.length
+		and parameters.every(
+			(given, position) => types.accepts(at(signature.parameters, position), given)
+		)
+		and signature.result is ValueType.Void
+		and signature.errors is ValueType.Never
+		and not signature.isAsync
+}

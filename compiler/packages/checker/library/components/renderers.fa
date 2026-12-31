@@ -1,0 +1,363 @@
+-- The renderers that give a value. A renderer is a file whose function gives `@render(element)`:
+-- its folder names it, and the files that implement the primitives for it.
+use events = root.access.events
+use arrayMethods = root.arrayMethods.core
+use { ArrayChange } = root.arrayMethods.core
+use { checkedBody, Checker } = root.check
+use {
+	Block
+	ExpressionId
+	ExpressionKind
+	Field
+	FieldMode
+	FunctionType
+	ObjectPart
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use turns = root.compileTime.turns
+use components = root.components.core
+use { Renderer } = root.components.core
+use display = root.components.display
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use instances = root.functions.instances
+use recursion = root.functions.recursion
+use functionValues = root.functions.values
+use identity = root.identity
+use modules = root.modules.core
+use objects = root.objects.core
+use objectUnions = root.objectUnions
+use { Body, LocalKind, ReturnRule } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use { Value, Wants } = root.values
+use whenExpressions = root.whenExpressions
+use { at, small } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use renderers = renderers
+
+export namespace = {
+	-- Finds the renderers of the program, once its files are declared. Those of the standard library
+	-- are the last files, and keep their names.
+	function declareRenderers = (checker: Checker, roots: Array<NodeId>) mutates checker.state => {
+		mutable file = roots.length - 1
+		while file >= 0 {
+			let found = checker.state.modules.renderer(file)
+			if found is not none {
+				for index in turns.kept(checker, syntax.module(checker.tree, at(roots, file))) {
+					declareRenderer(checker, file, found, index)
+				}
+			}
+			file -= 1
+		}
+	}
+
+	-- The type of what a renderer gives for each element.
+	function rendererOutput = (
+		checker: Checker
+		renderer: Integer
+	): ValueType? mutates checker.state => {
+		let { file, output, declaration } = at(checker.state.components.renderers, renderer)
+		if output is none {
+			let message = "Write what this renderer gives, like `(element: Element): String => @render(element)`"
+			checker.error(codes.rendererShape, message, declaration.span())
+			return none
+		}
+		modules.inScope(checker, file, (checker): ValueType? => checker.writtenType(output, false))
+	}
+
+	-- The type `Element` of the standard library, which stands for the elements of any component.
+	function element = (checker: Checker): ValueType? mutates checker.state => {
+		let name = checker.state.modules.standardExport(["ui", "Element"]) ?? return none
+		let position = objects.typeNamed(checker, name) ?? return none
+		objects.resolved(checker, position, name.span())
+	}
+
+	function isAnyElement = (checker: Checker, component: Integer): Boolean => {
+		let { scope } = at(checker.state.declaredTypes, component)
+		checker.state.modules.isStandard(scope, "ui/Element")
+	}
+
+	-- An `Element` has one function for each renderer that gives a value, which creates an instance,
+	-- then what the display needs.
+	function anyElement = (checker: Checker): Array<Field>? mutates checker.state => {
+		mutable fields: Array<Field> = []
+		for renderer in 0..checker.state.components.renderers.length {
+			let output = renderers.rendererOutput(checker, renderer) ?? return none
+			mutable signature = FunctionType { isLent = true, result = output }
+			signature.contract.access.handleEvents()
+			fields.push({
+				name = at(checker.state.components.renderers, renderer).field()
+				valueType = identity.addSignature(checker, signature)
+				mode = FieldMode.isReadonly
+			})
+		}
+		for field in display.displayFields(checker) { fields.push(copy field) }
+		fields
+	}
+
+	-- Makes an element of a known component one of any component, where such a one is wanted. Gives
+	-- `false` after an error.
+	function asAnyElement = (
+		checker: Checker
+		body: Body
+		value: Value
+		expected: ValueType
+	): Boolean mutates checker.state, body, value => {
+		let given = value.valueType()
+		if wantsElements(checker, given, expected) {
+			let wanted = checker.state.types.arrayId(expected) ?? return false
+			let elements = anyElements(checker, body, value, ValueType.Array(wanted))
+				?? return false
+			value.become(elements)
+			return true
+		}
+		let any = checker.state.types.findMember(expected, (member) => isAny(checker, member))
+			?? return true
+		if any == given or not isElementOrNone(checker, given) { return true }
+		if checker.state.types.accepts(expected, given) { return true }
+		let members = checker.state.types.members(given)
+		let span = value.span()
+		let converted = whenExpressions.held(
+			checker
+			body
+			value
+			span
+			(checker, body, local): Value? => {
+				mutable choices: Array<{ member: ValueType, value: Value }> = []
+				for member in members {
+					let kind = ExpressionKind.Local { local }
+					let element = Value.new(checker.state.code, kind, member, span)
+					let component = checker.state.types.component(member)
+					if component is none or member == any {
+						choices.push({ member, value = element })
+						continue
+					}
+					let erasure = erased(checker, element, component, any) ?? return none
+					choices.push({ member, value = erasure })
+				}
+				let hasNone = members.includes(ValueType.None)
+				let result = if hasNone { checker.optional(any) } else { any }
+				objectUnions.selectAlternative(checker, body, local, choices, result, span)
+			}
+		)
+			?? return false
+		value.become(converted)
+		true
+	}
+
+	-- A function of an `Element`, which holds a copy of the element of a known component.
+	function elementFunction = (
+		checker: Checker
+		element: Value
+		function_: ValueType
+		write: (checker: Checker, body: Body, kept: Value) => Value? mutates checker.state, body
+	): ExpressionId? mutates checker.state => {
+		if function_ is not ValueType.Function { return none }
+		let span = element.span()
+		mutable body = Body.new(ReturnRule.Property)
+		let parameters = copy checker.state.types.signature(function_.id).parameters
+		body.receive(parameters, span)
+		let { local } = body.declare("", span, LocalKind.Parameter, element.valueType())
+		use state = body.local(local)
+		state.captureFrom = 0
+		state.isSnapshot = true
+		let kept = expressions.localValue(checker, body, local, span) ?? return none
+		let result = write(checker, body, kept) ?? return none
+		let block = result.intoBlock(checker.state.code).block
+		let checked = checkedBody(body, block) ?? return none
+		let functionId = functionValues.generatedFunction(
+			checker
+			"element"
+			span
+			parameters.length
+			result.valueType()
+			checked
+		)
+		mutable captured = copy element
+		captured.copied(checker.state.code)
+		let kind = ExpressionKind.Closure { functionId, captures = [captured.expression] }
+		checker.state.code.add(kind, function_, span)
+	}
+
+	-- What a renderer makes of an element.
+	function rendered = (
+		checker: Checker
+		body: Body
+		element: Value
+		renderer: Integer
+	): Value? mutates checker.state, body => {
+		let any = renderers.element(checker) ?? return none
+		let span = element.span()
+		let given = element.valueType()
+		let component = checker.state.types.component(given)
+		if component is not none and given != any {
+			return instances.instanceCall(checker, body, element, component, renderer, span)
+		}
+		mutable erasure = copy element
+		if not expressions.typed(checker, body, erasure, Wants.Type { valueType = any }, false) {
+			return none
+		}
+		if any is not ValueType.Object { return none }
+		let create = objects.fieldAt(checker, erasure, any.id, renderer, span)
+		components.readProperty(checker, body, create)
+	}
+
+	-- A call of a function that belongs to the renderers.
+	function rendererCall = (
+		checker: Checker
+		body: Body
+		name: String
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		if name == syntax.renderFunction { return renderCall(checker, body, arguments, span) }
+		if name == syntax.displayFunction {
+			return display.displayCall(checker, body, arguments, span)
+		}
+		display.managerCall(checker, body, name, arguments, span)
+	}
+}
+
+-- Declares the renderer that a statement of its file exports.
+function declareRenderer = (
+	checker: Checker
+	file: Integer
+	found: { name: String, folder: Integer }
+	index: NodeId
+) mutates checker.state => {
+	let declaration = syntax.exportName(checker.tree, index) ?? return
+	let marks = [syntax.renderFunction, syntax.displayFunction]
+	let mark = recursion.names(checker, index).find((name) => marks.includes(name.text)) ?? return
+	if syntax.view(checker.tree, index) is not View.Function { return }
+	let { name, folder } = found
+	let output = syntax.specializedSignature(checker.tree, index)?.resultType
+	let renderer = Renderer { name, folder, file, output, declaration }
+	if mark.text == syntax.displayFunction {
+		display.declareDisplay(checker, renderer)
+		return
+	}
+	if checker.state.components.renderers.some((known) => known.field() == renderer.field()) {
+		let message = "Another renderer of the program is named `{name}`, so a file like `Text.{name}.fa` would serve both: rename this folder"
+		checker.error(codes.rendererShape, message, declaration.span())
+		return
+	}
+	checker.state.components.renderers.push(renderer)
+}
+
+function isAny = (checker: Checker, valueType: ValueType): Boolean => {
+	let component = checker.state.types.component(valueType)
+	component is not none and renderers.isAnyElement(checker, component)
+}
+
+-- Whether an array of elements goes where one with other elements is wanted.
+function wantsElements = (checker: Checker, given: ValueType, expected: ValueType): Boolean => {
+	use types = checker.state.types
+	if given is not ValueType.Array { return false }
+	let wanted = types.arrayId(expected)
+	wanted is not none
+		and ValueType.Array(wanted) != given
+		and types.everyMember(types.itemType(given), (member) => types.isElement(member))
+}
+
+function isElementOrNone = (checker: Checker, given: ValueType): Boolean => {
+	use types = checker.state.types
+	given is not ValueType.None
+		and types.everyMember(
+			given
+			(member) => types.isElement(member) or member is ValueType.None
+		)
+}
+
+-- The same elements, each one as an element of any component.
+function anyElements = (
+	checker: Checker
+	body: Body
+	elements: Value
+	wanted: ValueType
+): Value? mutates checker.state, body => {
+	let span = elements.span()
+	let item = checker.state.types.collectionItem(wanted) ?? return none
+	let kind = ExpressionKind.Array { items = [] }
+	let empty = Value.new(checker.state.code, kind, wanted, span)
+	arrayMethods.foldCollection(
+		checker
+		body
+		elements
+		empty
+		(checker, body, _local, output, given, _position): Block? => {
+			mutable element = copy given
+			if not expressions.typed(
+				checker
+				body
+				element
+				Wants.Type { valueType = item }
+				false
+			) {
+				return none
+			}
+			let push = arrayMethods.changeCall(
+				checker.state.code
+				ArrayChange.push
+				[copy output, element]
+				ValueType.Void
+				span
+			)
+			{ statements = [push.intoStatement().statement], result = none }
+		}
+	)
+}
+
+-- The functions that create the instances of an element, one for each renderer.
+function erased = (
+	checker: Checker
+	element: Value
+	component: Integer
+	any: ValueType
+): Value? mutates checker.state => {
+	if any is not ValueType.Object { return none }
+	let span = element.span()
+	mutable parts: Array<ObjectPart> = []
+	for renderer in 0..checker.state.components.renderers.length {
+		let function_ = at(checker.state.types.fields(any.id), renderer).valueType
+		let value = renderers.elementFunction(
+			checker
+			element
+			function_
+			(checker, body, kept): Value? =>
+				instances.instanceCall(checker, body, kept, component, renderer, span)
+		)
+			?? return none
+		parts.push(ObjectPart.Value { field = renderer, value })
+	}
+	if checker.state.components.display is not none
+		and not display.displayParts(checker, element, component, any.id, parts) {
+		return none
+	}
+	Value.new(checker.state.code, ExpressionKind.Object { parts }, any, span)
+}
+
+-- `@render(element)`, which only the function of a renderer can write.
+function renderCall = (
+	checker: Checker
+	body: Body
+	arguments: Array<NodeId>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let name = syntax.renderFunction
+	let argument = functionArguments.singleArgument(checker, name, span, arguments, "element")
+		?? return none
+	let file = checker.state.modules.file()
+	let renderer = checker.state.components.renderers.findIndex((known) => known.file == file)
+	if renderer is none {
+		let message = "Only the exported function of `render.fa`, in the folder of a renderer, can write `@render`"
+		checker.error(codes.rendererShape, message, span)
+		return none
+	}
+	let any = renderers.element(checker) ?? return none
+	let element = expressions.value(checker, body, argument, Wants.Type { valueType = any })
+		?? return none
+	renderers.rendered(checker, body, element, renderer)
+}

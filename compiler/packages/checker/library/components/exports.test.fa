@@ -1,0 +1,44 @@
+use { read } = root.components.exports
+
+function names = (text: String): Array<String> => read(text.toUtf8()).names
+
+test "a file exports the names that start a line" {
+	let text = "const own = 1;\nexport const create = () => {{}};\nexport function text(a) {{}}\n// export const other = 1;\n\texport const inner = 1;\nimportant();\nimport(\"x\");\n"
+	assert names(text) == ["create", "text"]
+	assert names("\u{FEFF}export const create = 1;") == ["create"]
+	assert names("export let é = 1;") == ["é"]
+}
+
+test "the word leaves the text" {
+	let { text } = read("\u{FEFF}export const a = 1;\n`\nexport const b`".toUtf8())
+	assert text == "const a = 1;\n`\nexport const b`"
+}
+
+test "a comment, a template and a quote inside a text export nothing" {
+	for text in [
+		"/* an example:\nexport const create = 1;\nimport x\n*/"
+		"/** `it's` */ /*\nexport const create = 1;\n*/"
+		"const text = `\nexport const create = ${{name}}\nexport const other`;"
+		"const text = `${{{{ a: `${{1}}` }}}}\nexport const create`;"
+		"const text = `${{[1].map((a) => {{\nexport const create = 1;\n}})}}`;"
+		"const quotes = /[/`\"]/g, slash = \"/*\", tick = '`\\'`';"
+		"const half = width / 2; // it's `half`"
+		"return /`/.test(text) ? a[0] / 2 : \"\\\\\";"
+		"const end = \"`\\"
+	] {
+		assert names("{text}\nexport const last = 1;\n") == ["last"]
+	}
+}
+
+test "a line that needs another file is found" {
+	for line in [
+		"import x from \"y\";"
+		"import{{x}} from \"y\";"
+		"import \"y\";"
+		"export {{ x }};"
+		"export default 1;"
+		"export * from \"y\";"
+	] {
+		assert read("let a;\n{line}\n".toUtf8()).refused == { start = 7, end = 7 + line.length }
+	}
+}

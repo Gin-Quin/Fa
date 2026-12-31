@@ -1,0 +1,461 @@
+-- The renderer that displays. An instance on the display is a task, which ends when the instance
+-- goes away. `Element.display.fa`, in the standard library, gives each one a number, starts them
+-- and orders their elements. See `design/components.md`.
+use captures = root.access.captures
+use arrayMethods = root.arrayMethods.core
+use { ArrayChange } = root.arrayMethods.core
+use branches = root.branches
+use { Checker } = root.check
+use {
+	Block
+	BlockId
+	Builtin
+	Callee
+	ExpressionId
+	ExpressionKind
+	Field
+	FieldMode
+	FunctionId
+	FunctionType
+	LocalId
+	ObjectId
+	ObjectPart
+	Statement
+	ValueType
+	fieldNamed
+} = root.checked.core
+use codes = root.codes
+use { Renderer, Written } = root.components.core
+use displayed = root.components.displayed
+use renderers = root.components.renderers
+use expressions = root.expressions
+use environment = root.functions.environment
+use lambdas = root.functions.lambdas
+use functionValues = root.functions.values
+use identity = root.identity
+use { Home } = root.names
+use objects = root.objects.core
+use objectUnions = root.objectUnions
+use observers = root.observers.core
+use { Body, ReturnRule } = root.scopes
+use statements = root.statements
+use builtins = root.tasks.builtins
+use tasks = root.tasks.core
+use { Effects, Value, Wants } = root.values
+use whenExpressions = root.whenExpressions
+use { append, at, hexadecimal, small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use display = display
+
+export namespace = {
+	function declareDisplay = (checker: Checker, renderer: Renderer) mutates checker.state => {
+		let known = checker.state.components.display?.name
+		if known is not none {
+			let message = "The renderer `{known}` already displays the components of this program: only one can"
+			checker.error(codes.rendererShape, message, renderer.declaration.span())
+			return
+		}
+		checker.state.components.display = copy renderer
+	}
+
+	-- Whether this code is a part of what displays the components: it keeps their event handlers and
+	-- their elements, and drops them with the instances.
+	function displays = (checker: Checker): Boolean =>
+		belongsToDisplay(checker, checker.state.modules.current)
+
+	-- Refuses a function of the renderer that receives handlers or elements, in other code: it can
+	-- keep them for longer than the component that gives them.
+	function staysInRenderer = (
+		checker: Checker
+		id: FunctionId
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		if checker.state.components.display is none { return true }
+		use entry = at(checker.state.functions, id)
+		if not belongsToDisplay(checker, entry.scope) or displays(checker) { return true }
+		let receives = entry.parameters().some((parameter) => {
+			let valueType = parameter.valueType
+			valueType is not none and checker.state.types.holdsLent(valueType)
+		})
+		if not receives { return true }
+		let message = "Only the files of the renderer can use `{entry.name}`, which receives functions or elements: it could keep them for longer than the component that gives them"
+		checker.error(codes.lentValueKept, message, span)
+		false
+	}
+
+	function elementKey = (): Field => Field {
+		name = keyField
+		valueType = ValueType.String
+		mode = FieldMode.isReadonly
+	}
+
+	-- The fields of an `Element` when the program displays some.
+	function displayFields = (checker: Checker): Array<Field> mutates checker.state.types => {
+		if checker.state.components.display is none { return [] }
+		mutable fields = [elementKey()]
+		for name in [createField, updateField] {
+			mutable signature = FunctionType {
+				isLent = true
+				parameters = [ValueType.Integer(expressions.integer(checker))]
+				names = [Name { start = 0, end = 0, text = "" }]
+				result = ValueType.Void
+			}
+			signature.contract.access.handleEvents()
+			fields.push({
+				name
+				valueType = identity.addSignature(checker, signature)
+				mode = FieldMode.isReadonly
+			})
+		}
+		fields
+	}
+
+	-- The key of an element that the code writes here.
+	function writtenKey = (
+		checker: Checker
+		field: Field
+		span: SourceSpan
+	): Value? mutates checker.state =>
+		if field.name == keyField { newKey(checker, "", span) } else { none }
+
+	function elementKeyOf = (
+		checker: Checker
+		element: Value
+		id: ObjectId
+	): Value? mutates checker.state.code => {
+		let key = fieldNamed(checker.state.types.fields(id), keyField) ?? return none
+		objects.fieldAt(checker, element, id, key, element.span())
+	}
+
+	-- The elements that a call gives, or that a list takes from a name, belong to this place of the
+	-- source: the same ones can stand elsewhere. Gives `false` after an error.
+	function placedElements = (
+		checker: Checker
+		body: Body
+		value: Value
+	): Boolean mutates checker.state, body, value => {
+		let valueType = value.valueType()
+		let isList = givesElements(checker, valueType)
+		if not value.effects.completes
+			or not isList and not isAnElement(checker, valueType)
+			or canWait(checker, value.expression) {
+			return true
+		}
+		let site = newKey(checker, "/", value.span()).expression
+		value.expression = if isList {
+			keyElements(checker, body, value.expression, site) ?? return false
+		} else {
+			keyElement(checker, body, value.expression, site) ?? return false
+		}
+		true
+	}
+
+	-- The same element, or an optional one, whose key begins with this text.
+	function keyElement = (
+		checker: Checker
+		body: Body
+		element: ExpressionId
+		start: ExpressionId
+	): ExpressionId? mutates checker.state, body => {
+		let { valueType, span } = checker.state.code.expression(element)
+		if not isAnElement(checker, valueType) { return element }
+		let members = checker.state.types.members(valueType)
+		let source = Value { expression = element, type = valueType, written = span }
+		let keyed = whenExpressions.held(checker, body, source, span, (checker, body, local): Value? => {
+			mutable choices: Array<{ member: ValueType, value: Value }> = []
+			for member in members {
+				let kind = ExpressionKind.Local { local }
+				let given = Value.new(checker.state.code, kind, member, span)
+				if member is ValueType.Object {
+					let value = withKey(checker, given, member.id, start) ?? return none
+					choices.push({ member, value })
+				} else {
+					choices.push({ member, value = given })
+				}
+			}
+			objectUnions.selectAlternative(checker, body, local, choices, valueType, span)
+		})
+		keyed?.expression
+	}
+
+	-- The same elements, whose keys begin with this text.
+	function keyElements = (
+		checker: Checker
+		body: Body
+		elements: ExpressionId
+		start: ExpressionId
+	): ExpressionId? mutates checker.state, body => {
+		let { valueType, span } = checker.state.code.expression(elements)
+		if not givesElements(checker, valueType) { return elements }
+		let source = Value { expression = elements, type = valueType, written = span }
+		let kind = ExpressionKind.Array { items = [] }
+		let initial = Value.new(checker.state.code, kind, valueType, span)
+		let keyed = arrayMethods.foldCollection(
+			checker
+			body
+			source
+			initial
+			(checker, body, _local, list, element, _position): Block? => {
+				mutable item = copy element
+				item.expression = display.keyElement(checker, body, item.expression, start)
+					?? return none
+				let push = arrayMethods.changeCall(
+					checker.state.code
+					ArrayChange.push
+					[copy list, item]
+					ValueType.Void
+					span
+				)
+				{ statements = [push.intoStatement().statement], result = none }
+			}
+		)
+		keyed?.expression
+	}
+
+	-- The fields that the display needs, for an element of a known component. Gives `false` after an
+	-- error.
+	function displayParts = (
+		checker: Checker
+		element: Value
+		component: Integer
+		any: ObjectId
+		parts: Array<ObjectPart>
+	): Boolean mutates checker.state, parts => {
+		let valueType = element.valueType()
+		if valueType is not ValueType.Object { return false }
+		let first = parts.length
+		let key = elementKeyOf(checker, element, valueType.id) ?? return false
+		parts.push(ObjectPart.Value { field = first, value = key.expression })
+		let create = at(checker.state.types.fields(any), first + 1).valueType
+		let created = renderers.elementFunction(
+			checker
+			element
+			create
+			(checker, body, kept): Value? =>
+				displayed.createInstance(checker, body, component, kept)
+		)
+			?? return false
+		parts.push(ObjectPart.Value { field = first + 1, value = created })
+		let update = at(checker.state.types.fields(any), first + 2).valueType
+		let updated = renderers.elementFunction(
+			checker
+			element
+			update
+			(checker, body, kept): Value? =>
+				displayed.giveElement(checker, body, component, kept)
+		)
+			?? return false
+		parts.push(ObjectPart.Value { field = first + 2, value = updated })
+		true
+	}
+
+	-- A function of `Element.display.fa`.
+	function managerFunction = (checker: Checker, name: String): Value? mutates checker.state => {
+		let exported = checker.state.modules.displayManager() ?? return none
+		let scope = checker.state.modules.namespaceScope(exported) ?? return none
+		let id = checker.state.names.functionAt(Home.Scope { id = scope }, name) ?? return none
+		functionValues.valueOfFunction(checker, small(id), exported.span())
+	}
+
+	function callManager = (
+		checker: Checker
+		body: Body
+		name: String
+		values: Array<Value>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let called = managerFunction(checker, name) ?? return none
+		callFunction(checker, body, called, values, span)
+	}
+
+	function callFunction = (
+		checker: Checker
+		body: Body
+		called: Value
+		values: Array<Value>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let valueType = called.valueType()
+		if valueType is not ValueType.Function { return none }
+		let signature = copy checker.state.types.signature(valueType.id)
+		mutable effects = copy called.effects
+		mutable arguments: Array<Value> = []
+		for given, position in values {
+			let expected = signature.parameters.get(position) ?? break
+			mutable value = copy given
+			effects = effects.followedBy(value.effects)
+			if not expressions.typed(checker, body, value, Wants.Type { valueType = expected }, false) {
+				return none
+			}
+			arguments.push(value)
+		}
+		functionValues.invoke(checker, body, signature, called, none, arguments, effects, span)
+	}
+
+	-- A value of the body around a block that the compiler writes.
+	function captured = (
+		checker: Checker
+		body: Body
+		outer: Body
+		source: LocalId
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let known = body.locals.length
+		let local = environment.environment(checker, body, outer, source) ?? return none
+		if not environment.shareEnvironment(checker, body, outer, known) { return none }
+		expressions.localValue(checker, body, local, span)
+	}
+
+	-- A `watch` block that the compiler writes, held by the scope around it.
+	function writtenWatch = (
+		checker: Checker
+		body: Body
+		span: SourceSpan
+		code: Written
+	): Statement? mutates checker.state, body => {
+		let block = lambdas.writtenClosure(checker, body, ReturnRule.Watch, "watch", [], span, code)
+			?? return none
+		let valueType = observers.subscription(checker)
+		let kind = ExpressionKind.Watch { operand = block.expression }
+		let local = body.temporary(span, valueType)
+		let watch = Value.new(checker.state.code, kind, valueType, span)
+		statements.initialize(checker, body, local, watch, none).statement
+	}
+
+	-- `@display(element, show)`, which only the function of the renderer that displays can write.
+	function displayCall = (
+		checker: Checker
+		body: Body
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		if checker.state.components.display?.file != checker.state.modules.file() {
+			let message = "Only the exported function of `render.fa`, in the folder of a renderer, can write `@display`"
+			checker.error(codes.rendererShape, message, span)
+			return none
+		}
+		let run = managerFunction(checker, "run") ?? return none
+		functionValues.indirectCall(checker, body, run, arguments, span)
+	}
+
+	-- What `Element.display.fa` does with an element or with a task.
+	function managerCall = (
+		checker: Checker
+		body: Body
+		name: String
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		use modules = checker.state.modules
+		if not modules.isStandard(modules.file(), "ui/Element.display") {
+			let message = "Only the standard library can write `{name}`"
+			checker.error(codes.rendererShape, message, span)
+			return none
+		}
+		mutable values: Array<Value> = []
+		for argument in arguments {
+			values.push(expressions.value(checker, body, argument, Wants.Value) ?? return none)
+		}
+		if name == "@displayBegin" {
+			let operands = values.map((value) => value.expression)
+			return builtins.call(checker, Builtin.taskBegin, operands, ValueType.Void, span)
+		}
+		let element = copy values.get(0) ?? return none
+		let valueType = element.valueType()
+		if valueType is not ValueType.Object { return none }
+		let held = when name is {
+			"@displayKey" => keyField
+			"@displayCreate" => createField
+			else => updateField
+		}
+		let position = fieldNamed(checker.state.types.fields(valueType.id), held) ?? return none
+		let field = objects.fieldAt(checker, element, valueType.id, position, span)
+		if held == keyField { return field }
+		callFunction(checker, body, field, values.slice(1), span)
+	}
+}
+
+-- The hidden fields of an element: what tells it apart from the others of its list, then, once it
+-- stands for any component, the functions that create its instance and give it to one. Their names
+-- are keywords, so no property has them.
+static keyField = "for"
+static createField = "start"
+static updateField = "state"
+
+function belongsToDisplay = (checker: Checker, scope: Integer): Boolean => {
+	use renderer = checker.state.components.display
+	renderer is not none and checker.state.modules.displays(scope, renderer)
+}
+
+-- A text that no other place of the source has.
+function newKey = (checker: Checker, end: String, span: SourceSpan): Value mutates checker.state => {
+	let key = hexadecimal(identity.generatedIdentity(checker), 1).toLowerCase()
+	let kind = ExpressionKind.String { value = key + end }
+	Value.new(checker.state.code, kind, ValueType.String, span)
+}
+
+-- Whether the value is an element, or can be one.
+function isAnElement = (checker: Checker, valueType: ValueType): Boolean => {
+	use types = checker.state.types
+	types.someMember(valueType, (member) => types.isElement(member))
+}
+
+function givesElements = (checker: Checker, valueType: ValueType): Boolean => {
+	let item = checker.state.types.collectionItem(valueType)
+	item is not none and isAnElement(checker, item)
+}
+
+-- The fields of an element, with a text before its key.
+function withKey = (
+	checker: Checker
+	element: Value
+	id: ObjectId
+	start: ExpressionId
+): Value? mutates checker.state.code => {
+	let span = element.span()
+	let own = display.elementKeyOf(checker, element, id) ?? return none
+	let kind = ExpressionKind.Concatenate { left = start, right = own.expression }
+	let key = checker.state.code.add(kind, ValueType.String, span)
+	mutable parts: Array<ObjectPart> = []
+	for position in 0..checker.state.types.fields(id).length {
+		let isKey = at(checker.state.types.fields(id), position).name == keyField
+		let value = if isKey { key } else {
+			objects.fieldAt(checker, element, id, position, span).expression
+		}
+		parts.push(ObjectPart.Value { field = position, value })
+	}
+	Value.new(checker.state.code, ExpressionKind.Object { parts }, element.valueType(), span)
+}
+
+-- Whether `await` can take this call, as `tasks.markAwaited` does.
+function canWait = (checker: Checker, id: ExpressionId): Boolean => {
+	use code = checker.state.code
+	use expression = code.expression(id)
+	when expression.kind is {
+		ExpressionKind.Do | ExpressionKind.Sequence as { block } => endCanWait(checker, block)
+		ExpressionKind.If as { thenBlock, elseBlock } =>
+			endCanWait(checker, thenBlock)
+				or elseBlock is not none and endCanWait(checker, elseBlock)
+		ExpressionKind.Join as { blocks } => blocks
+		ExpressionKind.Index as { index } => canWait(checker, index.operand)
+		ExpressionKind.Call as { callee } => when callee is {
+			Callee.Builtin as { builtin } => builtin.canWait()
+			Callee.Function as { functionId } => tasks.isAsyncFunction(checker, functionId)
+		}
+		ExpressionKind.IndirectCall as { callee } => {
+			let calleeType = code.expression(callee).valueType
+			calleeType is ValueType.Function
+				and checker.state.types.signature(calleeType.id).isAsync
+		}
+		else => false
+	}
+}
+
+function endCanWait = (checker: Checker, id: BlockId): Boolean => {
+	use block = checker.state.code.block(id)
+	let result = block.result
+	if result is not none { return canWait(checker, result) }
+	use last = block.statements.get(-1)
+	last is Statement.Expression and canWait(checker, last.value)
+}

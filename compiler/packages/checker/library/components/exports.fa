@@ -1,0 +1,181 @@
+-- The names that a JavaScript file exports, without a parser of the language: each one is declared
+-- at the start of a line.
+use { textBetween } = deps.parser.source
+use { isDigit, isLetter } = deps.parser.characters
+
+export namespace = {
+	type Exports = {
+		names: Array<String> = []
+
+		-- The file without the word `export`.
+		text: String = ""
+
+		-- A line that can't stay in the file of the program.
+		refused: { start: Integer, end: Integer }? = none
+	}
+
+	-- Reads the file, up to a line that can't stay in the file of the program.
+	function read = (text: Bytes): Exports => {
+		mutable exports = Exports {}
+		mutable code = Code {}
+		mutable start = 0
+		while start < text.length {
+			let end = endOfLine(text, start)
+			-- The first character of a file can say how it is encoded.
+			mutable kept = if startsWith(text, start, "\u{FEFF}") { start + 3 } else { start }
+			let wordEnd = endOfWord(text, kept)
+			let word = textBetween(text, kept, wordEnd)
+			let isImport = word == "import" and text.get(wordEnd) is not 40 | 46
+			if code.isPlain() and (word == "export" or isImport) {
+				let name = declaredName(text, kept)
+				if name is none {
+					exports.refused = { start, end = withoutSpaces(text, start, end) }
+					return exports
+				}
+				exports.names.push(name)
+				kept += "export ".length
+			}
+			code.follow(text, kept, end)
+			exports.text += textBetween(text, kept, end)
+			start = end
+		}
+		exports
+	}
+}
+
+-- What an exported function starts with.
+static declarations = [
+	"export const "
+	"export let "
+	"export function "
+	"export async function "
+]
+
+-- The name that a line starting with `export` declares.
+function declaredName = (text: Bytes, start: Integer): String? => {
+	for declaration in declarations {
+		if startsWith(text, start, declaration) {
+			let name = start + declaration.length
+			let end = endOfWord(text, name)
+			if end > name { return textBetween(text, name, end) }
+		}
+	}
+	none
+}
+
+-- What the start of a line is inside: a comment, a template, or the code of a template.
+type Code = {
+	isComment: Boolean = false
+	isTemplate: Boolean = false
+
+	-- The braces open in the code of each template around.
+	templates: Array<Integer> = []
+
+	function isPlain = (self): Boolean =>
+		not self.isComment and not self.isTemplate and self.templates.length == 0
+
+	function follow = (self, text: Bytes, start: Integer, end: Integer) mutates self => {
+		mutable position = start
+		while position < end {
+			let byte = text.get(position) ?? 0
+			if self.isComment {
+				self.isComment = not startsWith(text, position, "*/")
+				position += if self.isComment { 1 } else { 2 }
+			} else if self.isTemplate {
+				position = self.followTemplate(text, position)
+			} else if startsWith(text, position, "//") {
+				return
+			} else if startsWith(text, position, "/*") {
+				self.isComment = true
+				position += 2
+			} else if byte is 34 | 39 or byte == 47 and not endsValue(text, start, position) {
+				position = endOfQuoted(text, position, end)
+			} else {
+				self.followCode(byte)
+				position += 1
+			}
+		}
+	}
+
+	-- The position after a character of a template, or after what begins its code.
+	function followTemplate = (self, text: Bytes, position: Integer): Integer mutates self => {
+		let byte = text.get(position)
+		if byte == 92 { return position + 2 }
+		let isCode = startsWith(text, position, "${{")
+		self.isTemplate = byte != 96 and not isCode
+		if isCode { self.templates.push(0) }
+		position + if isCode { 2 } else { 1 }
+	}
+
+	function followCode = (self, byte: Integer) mutates self => {
+		self.isTemplate = byte == 96
+		let last = self.templates.length - 1
+		if last < 0 { return }
+		if byte == 123 { self.templates[last] += 1 }
+		if byte != 125 { return }
+		if self.templates[last] == 0 {
+			self.templates.pop()
+			self.isTemplate = true
+		} else {
+			self.templates[last] -= 1
+		}
+	}
+}
+
+-- A `/` divides after a value, and begins a regular expression elsewhere.
+function endsValue = (text: Bytes, start: Integer, position: Integer): Boolean => {
+	let end = withoutSpaces(text, start, position)
+	if end == start { return false }
+	let last = text.get(end - 1) ?? 0
+	-- `)`, `]`, `}`, and the ends of a text
+	(isWordByte(last) or last is 41 | 93 | 125 | 34 | 39 | 96)
+		and not textBetween(text, start, end).endsWith("return")
+}
+
+-- The end of a text or of a regular expression, which ends with its line at the latest.
+function endOfQuoted = (text: Bytes, start: Integer, end: Integer): Integer => {
+	let quote = text.get(start)
+	mutable position = start + 1
+	mutable isClass = false
+	while position < end {
+		let byte = text.get(position)
+		if byte == 92 {
+			position += 2
+			continue
+		}
+		position += 1
+		if byte == quote and not isClass { break }
+		-- A `/` between brackets does not end a regular expression.
+		isClass = quote == 47 and (byte == 91 or isClass and byte != 93)
+	}
+	Math.min(position, end)
+}
+
+function startsWith = (text: Bytes, position: Integer, start: String): Boolean => {
+	let bytes = start.toUtf8()
+	for byte, index in bytes { if text.get(position + index) != byte { return false } }
+	true
+}
+
+-- The position after the new line that ends a line.
+function endOfLine = (text: Bytes, start: Integer): Integer => {
+	mutable end = start
+	while end < text.length and text.get(end) != 10 { end += 1 }
+	Math.min(end + 1, text.length)
+}
+
+function endOfWord = (text: Bytes, start: Integer): Integer => {
+	mutable end = start
+	while isWordByte(text.get(end) ?? 0) { end += 1 }
+	end
+}
+
+-- A letter of an identifier of JavaScript. Every character outside of ASCII counts as one.
+function isWordByte = (byte: Integer): Boolean =>
+	isLetter(byte) or isDigit(byte) or byte is 95 | 36 or byte >= 128
+
+function withoutSpaces = (text: Bytes, start: Integer, end: Integer): Integer => {
+	mutable last = end
+	while last > start and text.get(last - 1) is 32 | 9 | 10 | 13 { last -= 1 }
+	last
+}

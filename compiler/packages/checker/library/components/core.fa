@@ -1,0 +1,375 @@
+-- Components. A component declares the type of its elements: an object with one function for each
+-- property, which computes its value in the code that wrote the element. See `design/checker.md`.
+use { Attempt } = root.attempt
+use { checkedBody, Checker } = root.check
+use {
+	ExpressionKind
+	Field
+	FieldMode
+	FunctionId
+	FunctionType
+	ObjectOrigin
+	PlatformFile
+	ValueType
+	fieldNamed
+} = root.checked.core
+use codes = root.codes
+use display = root.components.display
+use setters = root.components.mutable
+use places = root.components.places
+use renderers = root.components.renderers
+use { DefaultArgument } = root.functions.arguments
+use lambdas = root.functions.lambdas
+use { LocalDeclaration, PropertyCode } = root.functions.local
+use functionValues = root.functions.values
+use identity = root.identity
+use objects = root.objects.core
+use recordStores = root.recordStores
+use { Body, ReturnRule } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use { BlockValue, Value } = root.values
+use { FolderId } = deps.codebase.codebase
+use { append, at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use components = core
+
+export namespace = {
+	-- The components of the program.
+	type Components = {
+		-- The defaults of the properties of each one, by the position of its declaration.
+		defaults: Map<Integer, Array<NodeId?>> = []
+
+		-- Those that give a value.
+		renderers: Array<Renderer> = []
+
+		-- The one that displays.
+		display: Renderer? = none
+
+		-- The module value that keeps the elements of the instances of each component on the display.
+		displayed: Map<Integer, Name> = []
+
+		-- The files of its platform, by their positions.
+		platform: Map<Integer, PlatformRead> = []
+
+		-- The functions that create the instances.
+		functions: Map<Instance, Integer> = []
+		instances: Map<Integer, Instance> = []
+	}
+
+	-- What reading a file of the platform gives, or `none` for one that can't be used.
+	type PlatformRead = { file: PlatformFile? }
+
+	-- What creates an instance: a component, and what becomes of its tree.
+	type Instance = {
+		component: Integer
+		rendering: Rendering
+	}
+
+	type Rendering = Union {
+		-- The body is only checked, since the program can leave it out.
+		Checked
+
+		-- This renderer gives a value.
+		Value = { renderer: Integer }
+
+		-- It stays on the display.
+		Display
+	}
+
+	type Renderer = {
+		name: String
+
+		-- The folder of its files.
+		folder: FolderId
+
+		-- The position of its file among the loaded ones.
+		file: Integer
+
+		-- The type that its function gives, as written.
+		output: NodeId?
+
+		declaration: Name
+
+		-- The field of `Element` that holds its function. A package can have a hyphen in its name.
+		function field = (self): String => "#" + self.name.replaceAll("-", "_")
+	}
+
+	-- Code that can only compute a value, through all its calls.
+	type Computation = {
+		functionId: FunctionId
+		code: String
+		message: String
+		span: SourceSpan
+	}
+
+	-- The code of a block that the compiler writes, and the body around it.
+	type Written = (
+		checker: Checker
+		body: Body
+		outer: Body
+	) => BlockValue? mutates checker.state, body
+
+	-- The type of the elements of the component declared at this position.
+	function elementType = (
+		checker: Checker
+		position: Integer
+		statements: Array<NodeId>
+	): ValueType? mutates checker.state => {
+		checker.state.types.hasComponents = true
+		let isAny = renderers.isAnyElement(checker, position)
+		mutable fields = if isAny { renderers.anyElement(checker) ?? return none } else { [] }
+		mutable defaults: Array<NodeId?> = []
+		mutable written: Array<Field> = []
+		mutable isValid = true
+		for statement in statements {
+			let property = syntax.view(checker.tree, statement)
+			if property is not View.Property { continue }
+			let name = property.name.text
+			if fieldNamed(fields, name) is not none {
+				let message = "The property `{name}` is already declared"
+				checker.error(codes.declaredTwice, message, property.name.span())
+				isValid = false
+				continue
+			}
+			let declared = checker.writtenType(property.typeExpression, false)
+			if declared is none or not checker.validName(property.name) {
+				isValid = false
+				continue
+			}
+			let valueType = receivedType(checker, declared)
+			if property.isMutable {
+				let isOptional = property.default is not none
+				written.push(setters.setterField(checker, name, valueType, isOptional))
+			}
+			fields.push({
+				name
+				valueType = propertyType(checker, valueType)
+				mode = FieldMode.isReadonly
+			})
+			defaults.push(property.default)
+		}
+		for _ in written { defaults.push(none) }
+		append(fields, written)
+		checker.state.components.defaults[position] = defaults
+		if checker.state.components.display is not none and not isAny {
+			fields.push(display.elementKey())
+		}
+		if not isValid { return none }
+		let origin = ObjectOrigin.Component { declaration = position }
+		ValueType.Object { id = checker.state.types.objectWithOrigin(origin, fields) }
+	}
+
+	-- The type of the field that computes a property.
+	function propertyType = (
+		checker: Checker
+		valueType: ValueType
+	): ValueType mutates checker.state.types =>
+		identity.addSignature(checker, { isLent = true, result = valueType })
+
+	-- What a component receives for a type: a function that it is given stays in its code.
+	function receivedType = (
+		checker: Checker
+		valueType: ValueType
+	): ValueType mutates checker.state.types => {
+		if valueType is ValueType.Union {
+			mutable alternatives: Array<ValueType> = []
+			for alternative in checker.state.types.members(valueType) {
+				alternatives.push(components.receivedType(checker, alternative))
+			}
+			return checker.state.types.union(alternatives)
+		}
+		if valueType is not ValueType.Function { return valueType }
+		mutable signature = copy checker.state.types.signature(valueType.id)
+		if signature.isLent { return valueType }
+		signature.isLent = true
+		if not signature.result.hasValues() { signature.contract.access.handleEvents() }
+		identity.addSignature(checker, signature)
+	}
+
+	-- A function that gives elements receives functions as a component does, since it can give them
+	-- to these elements.
+	function receiveHandlers = (
+		checker: Checker
+		start: Body
+		defaults: Array<DefaultArgument?>
+		result: ValueType?
+	) mutates checker.state.types, start.locals => {
+		if result is none or not checker.state.types.holdsLent(result) { return }
+		for parameter, position in start.locals {
+			if position >= defaults.length { break }
+			let valueType = parameter.valueType
+			if valueType is not none and defaults.get(position) ?? none is none {
+				parameter.valueType = components.receivedType(checker, valueType)
+			}
+		}
+	}
+
+	-- The function that computes the property of an element, from the expression written there.
+	function propertyValue = (
+		checker: Checker
+		body: Body
+		index: NodeId
+		property: ValueType
+	): Value? mutates checker.state, body => {
+		if property is not ValueType.Function { return none }
+		let expected = copy checker.state.types.signature(property.id)
+		let known = checker.state.diagnostics.length
+		let value = checker.nested(checker.span(index), 1, (checker): Value? => {
+			mutable declaration = LocalDeclaration { property = PropertyCode.computes }
+			lambdas.withDeclaration(checker, body, index, expected, false, declaration)
+		})
+		if value is none {
+			places.explainNarrowed(checker, body, index, known)
+			return none
+		}
+		if givesValue(checker, body, value) { value } else { none }
+	}
+
+	-- A function that gives a value to a component runs at any time, so it changes nothing.
+	function givesValue = (
+		checker: Checker
+		body: Body
+		function_: Value
+	): Boolean mutates checker.state => {
+		let valueType = function_.valueType()
+		if valueType is not ValueType.Function { return false }
+		use access = checker.state.types.signature(valueType.id).contract.access
+		let isPure = access.changesNothing()
+			and not body.access.captures.isChanging(checker.state.code, function_.expression)
+		if access.requirements.length > 0 {
+			let message = "A component calls this code later, where nothing provides what it requires. Read the value before the element: `let value = …`"
+			checker.error(codes.storedRequirement, message, function_.span())
+			return false
+		}
+		if not isPure {
+			components.impureProperty(checker, function_.span())
+			return false
+		}
+		let kind = copy function_.kind(checker.state.code)
+		if kind is ExpressionKind.Closure {
+			onlyComputes(checker, kind.functionId, function_.span())
+		}
+		true
+	}
+
+	function impureProperty = (checker: Checker, span: SourceSpan) mutates checker.state =>
+		checker.error(codes.impureProperty, impurity, span)
+
+	-- Checks the defaults where the component declares them, whether an element uses them or not.
+	function checkPropertyDefaults = (
+		checker: Checker
+		component: Integer
+	): Boolean mutates checker.state => {
+		let element = at(checker.state.declaredTypes, component).known() ?? return false
+		if element is not ValueType.Object { return false }
+		let defaults = copy checker.state.components.defaults.get(component) ?? return false
+		for default, position in defaults {
+			if default is none { continue }
+			let property = at(checker.state.types.fields(element.id), position).valueType
+			mutable body = Body.new(ReturnRule.FieldDefault)
+			propertyValue(checker, body, default, property)
+		}
+		true
+	}
+
+	-- The default of a property reads nothing of the element, and its value is alive too.
+	function propertyDefault = (
+		checker: Checker
+		component: Integer
+		position: Integer
+		property: ValueType
+	): Attempt<Value> mutates checker.state => {
+		use known = checker.state.components.defaults.get(component) ?? return Attempt.Refused
+		let index = at(known, position) ?? return Attempt.Absent
+		let value = objects.elsewhere(checker, index, component, (checker): Value? => {
+			mutable body = Body.new(ReturnRule.FieldDefault)
+			components.propertyValue(checker, body, index, property)
+		})
+			?? return Attempt.Refused
+		Attempt.Found { value }
+	}
+
+	-- The value of `none`, for an optional property that an element leaves out.
+	function absentProperty = (
+		checker: Checker
+		property: ValueType
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		if property is not ValueType.Function { return none }
+		let expected = checker.state.types.signature(property.id).result
+		if not expected.mayBeNone() { return none }
+		mutable body = Body.new(ReturnRule.Property)
+		mutable value = Value.new(checker.state.code, ExpressionKind.None, ValueType.None, span)
+		if not recordStores.recordStore(checker, body, value, expected) { return none }
+		let block = value.intoBlock(checker.state.code).block
+		let checked = checkedBody(body, block) ?? return none
+		let functionId = functionValues.generatedFunction(
+			checker
+			"property"
+			span
+			0
+			expected
+			checked
+		)
+		let kind = ExpressionKind.Closure { functionId, captures = [] }
+		Value.new(checker.state.code, kind, property, span)
+	}
+
+	-- The program can run this function at any time, or skip it.
+	function onlyComputes = (
+		checker: Checker
+		functionId: FunctionId
+		span: SourceSpan
+	) mutates checker.state.computations => {
+		if checker.state.loops.rehearsing is not none { return }
+		checker.state.computations.push({
+			functionId
+			code = codes.impureProperty
+			message = impurity
+			span
+		})
+	}
+
+	-- An element gives its properties one by one.
+	function givesAllFields = (
+		checker: Checker
+		valueType: ValueType
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		use types = checker.state.types
+		if not types.someMember(valueType, (member) => types.isElement(member)) { return true }
+		let message = "An element computes each of its properties when it is read: name those that you need"
+		checker.error(codes.invalidSpread, message, span)
+		false
+	}
+
+	-- The value of a field. An element computes it.
+	function readProperty = (
+		checker: Checker
+		body: Body
+		property: Value
+	): Value? mutates checker.state, body => {
+		let valueType = property.valueType()
+		let kind = copy property.kind(checker.state.code)
+		if valueType is not ValueType.Function or kind is not ExpressionKind.Field {
+			return copy property
+		}
+		let owner = checker.state.code.expression(kind.object).valueType
+		if not checker.state.types.isElement(owner) { return copy property }
+		let signature = copy checker.state.types.signature(valueType.id)
+		functionValues.invoke(
+			checker
+			body
+			signature
+			property
+			none
+			[]
+			property.effects
+			property.span()
+		)
+	}
+}
+
+static impurity = "This code gives a value to a component, so it can only compute it. It, or a function that it calls, prints, changes something outside, starts a task or reads a `mutable` module value: do this in a function that gives no value, or in a `watch` block"

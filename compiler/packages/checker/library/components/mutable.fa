@@ -1,0 +1,302 @@
+-- The mutable properties of a component. An element has two functions for each of them: one
+-- computes its value, as for the other properties, and one writes the place that it stands for.
+-- In the component, it is a derived value that the code can change: each change then gives the
+-- whole value to the second function.
+use { Checker } = root.check
+use {
+	ExpressionKind
+	Field
+	FieldMode
+	FunctionType
+	Kind
+	LocalId
+	Statement
+	ValueType
+	fieldNamed
+} = root.checked.core
+use branches = root.branches
+use codes = root.codes
+use { Instance } = root.components.core
+use display = root.components.display
+use expressions = root.expressions
+use instances = root.functions.instances
+use lambdas = root.functions.lambdas
+use { LocalDeclaration, PropertyCode } = root.functions.local
+use identity = root.identity
+use iteration = root.iteration
+use logic = root.logic
+use objects = root.objects.core
+use objectUnions = root.objectUnions
+use recordStores = root.recordStores
+use { Body, LocalKind, ReturnRule } = root.scopes
+use { BlockValue, Value } = root.values
+use whenExpressions = root.whenExpressions
+use { at } = deps.foundation
+use { Diagnostic } = deps.parser.diagnostics
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- No code can write this name of a field.
+	function setterName = (property: String): String => "#" + property
+
+	function isSetter = (field: String): Boolean => field.startsWith("#")
+
+	-- The field with the function that writes the place. An element without a place has none.
+	function setterField = (
+		checker: Checker
+		property: String
+		valueType: ValueType
+		isOptional: Boolean
+	): Field mutates checker.state.types => {
+		mutable signature = FunctionType {
+			isLent = true
+			parameters = [valueType]
+			names = [Name { start = 0, end = 0, text = "" }]
+			result = ValueType.Void
+		}
+		signature.contract.access.handleEvents()
+		let setter = identity.addSignature(checker, signature)
+		Field {
+			name = setterName(property)
+			valueType = if isOptional { checker.optional(setter) } else { setter }
+			mode = FieldMode.isReadonly
+		}
+	}
+
+	-- The function that writes the place given here to a mutable property.
+	function propertySetter = (
+		checker: Checker
+		body: Body
+		place: NodeId
+		property: String
+		setter: ValueType
+	): Value? mutates checker.state, body => {
+		let writer = checker.state.types.alternative(setter, Kind.Function) ?? return none
+		if writer is not ValueType.Function { return none }
+		let expected = copy checker.state.types.signature(writer.id)
+		let known = checker.state.diagnostics.length
+		mutable value = checker.nested(checker.span(place), 1, (checker): Value? => {
+			mutable declaration = LocalDeclaration { property = PropertyCode.writes }
+			lambdas.withDeclaration(checker, body, place, expected, false, declaration)
+		})
+		if value is none {
+			for error, position in checker.state.diagnostics {
+				if position < known { continue }
+				explainPlace(error, property)
+				break
+			}
+			return none
+		}
+		if recordStores.recordStore(checker, body, value, setter) { value } else { none }
+	}
+
+	-- The function that writes a mutable property of the instance. When the element gives no place,
+	-- it writes `own`, the value that the instance keeps.
+	function instanceSetter = (
+		checker: Checker
+		body: Body
+		instance: Instance
+		name: Name
+		property: LocalId
+		own: LocalId?
+	): Statement? mutates checker.state, body => {
+		let span = name.span()
+		let valueType = body.local(property).valueType ?? return none
+		let { field, setter } = setterOf(checker, instance.component, name) ?? return none
+		let writer = checker.state.types.alternative(setter, Kind.Function) ?? return none
+		mutable closure = lambdas.writtenClosure(
+			checker
+			body
+			ReturnRule.NotWritten
+			"property"
+			[valueType]
+			span
+			(checker, body, outer): BlockValue? => {
+				let element = instances.givenElement(checker, body, outer, instance, span)
+					?? return none
+				let elementType = element.valueType()
+				if elementType is not ValueType.Object { return none }
+				let present = objects.fieldAt(checker, element, elementType.id, field, span)
+				let given = expressions.localValue(checker, body, 0, span) ?? return none
+				if own is none {
+					let call = display.callFunction(checker, body, present, [given], span)
+						?? return none
+					return call.intoBlock(checker.state.code)
+				}
+				let place = display.captured(checker, body, outer, own, span) ?? return none
+				let kind = copy place.kind(checker.state.code)
+				if kind is not ExpressionKind.Local { return none }
+				let written = writeOrKeep(checker, body, present, given, kind.local, writer)
+					?? return none
+				written.intoBlock(checker.state.code)
+			}
+		) ?? return none
+		closure.retype(checker.state.code, writer)
+		let local = body.temporary(span, writer)
+		body.setters[property] = local
+		Statement.Declare { local, value = closure.expression }
+	}
+
+	-- The field of the elements that writes this mutable property.
+	function setterOf = (
+		checker: Checker
+		component: Integer
+		name: Name
+	): { field: Integer, setter: ValueType }? => {
+		let element = at(checker.state.declaredTypes, component).known() ?? return none
+		if element is not ValueType.Object { return none }
+		use fields = checker.state.types.fields(element.id)
+		let field = fieldNamed(fields, setterName(name.text)) ?? return none
+		{ field, setter = at(fields, field).valueType }
+	}
+
+	-- Whether the element gives a place to the property whose setter is this field.
+	function hasPlace = (
+		checker: Checker
+		body: Body
+		element: Value
+		setter: Integer
+	): Value? mutates checker.state, body => {
+		let elementType = element.valueType()
+		if elementType is not ValueType.Object { return none }
+		let span = element.span()
+		let given = objects.fieldAt(checker, element, elementType.id, setter, span)
+		isPresent(checker, body, given, span)
+	}
+
+	-- Whether this optional value is there.
+	function isPresent = (
+		checker: Checker
+		body: Body
+		value: Value
+		span: SourceSpan
+	): Value? mutates checker.state, body =>
+		whenExpressions.held(checker, body, value, span, (checker, _body, local): Value? => {
+			let kind = ExpressionKind.Is { local, alternative = ValueType.None }
+			mutable test = Value.new(checker.state.code, kind, ValueType.Boolean, span)
+			logic.negation(checker, test)
+			test
+		})
+
+	-- Writes a new value in the place of a mutable property.
+	function setProperty = (
+		checker: Checker
+		body: Body
+		property: LocalId
+		value: Value
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let writer = setterIn(checker, body, property, span) ?? return none
+		body.setProperty = property
+		let set = display.callFunction(checker, body, writer, [value], span)
+		body.setProperty = none
+		set
+	}
+
+	-- After a change of a part of mutable properties, gives their values to their places.
+	function setChanged = (
+		checker: Checker
+		body: Body
+		known: Integer
+		span: SourceSpan
+	): Array<Statement>? mutates checker.state, body => {
+		mutable changed: Set<LocalId> = []
+		while body.changedProperties.length > known {
+			changed.add(body.changedProperties.pop() ?? break)
+		}
+		mutable statements: Array<Statement> = []
+		mutable properties = [for property in changed { property }]
+		for property in properties.sort() {
+			mutable value = expressions.localValue(checker, body, property, span) ?? return none
+			value.copied(checker.state.code)
+			let set = setProperty(checker, body, property, value, span) ?? return none
+			statements.push(Statement.Expression { value = set.expression })
+		}
+		statements
+	}
+
+	-- The value that an instance keeps when its element gives no place.
+	function ownValue = (
+		body: Body
+		value: Value
+	): { local: LocalId, declared: Statement } mutates body => {
+		let { local } = body.declare("", value.span(), LocalKind.State, value.valueType())
+		body.markRead(local)
+		{ local, declared = Statement.Declare { local, value = value.expression } }
+	}
+}
+
+-- Gives the value to the place of the element, or keeps it in the instance.
+function writeOrKeep = (
+	checker: Checker
+	body: Body
+	present: Value
+	given: Value
+	own: LocalId
+	writer: ValueType
+): Value? mutates checker.state, body => {
+	let span = present.span()
+	whenExpressions.held(checker, body, present, span, (checker, body, local): Value? => {
+		let kind = ExpressionKind.Local { local }
+		let held = Value.new(checker.state.code, kind, writer, span)
+		let call = display.callFunction(checker, body, held, [given], span) ?? return none
+		if not iteration.checkWrite(checker, body, own, [], span) { return none }
+		mutable value = copy given
+		value.copied(checker.state.code)
+		mutable keep = branches.empty(checker)
+		keep.push(checker.state.code, Statement.Assign {
+			local = own
+			path = []
+			value = value.expression
+		})
+		let kept = branches.intoValue(checker, keep, span)
+		let choices = [
+			{ member = writer, value = call }
+			{ member = ValueType.None, value = kept }
+		]
+		objectUnions.selectAlternative(checker, body, local, choices, ValueType.Void, span)
+	})
+}
+
+-- The function that writes this mutable property, in the instance or in a function inside it.
+function setterIn = (
+	checker: Checker
+	body: Body
+	property: LocalId
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let known = body.setters.get(property)
+	if known is not none { return expressions.localValue(checker, body, known, span) }
+	let source = body.local(property).captureFrom ?? return none
+	mutable outer = body.around.pop() ?? return none
+	let setter = setterIn(checker, outer, source, span)
+	let kind = if setter is none { ExpressionKind.None } else {
+		copy setter.kind(checker.state.code)
+	}
+	let captured = if kind is ExpressionKind.Local {
+		display.captured(checker, body, outer, kind.local, span)
+	} else {
+		none
+	}
+	body.around.push(outer)
+	if captured is none { return none }
+	let held = copy captured.kind(checker.state.code)
+	if held is ExpressionKind.Local { body.setters[property] = held.local }
+	captured
+}
+
+-- Says why a mutable property refuses what an element gives.
+function explainPlace = (error: Diagnostic, property: String) mutates error => {
+	let fixed = [
+		codes.captureWrite
+		codes.notMutable
+		codes.immutableField
+		codes.computedProperty
+	]
+	if error.code is not none and fixed.includes(error.code) {
+		error.message = "The component changes its property `{property}`, so it needs a place that can change: a `state` value, a `mutable` value of the component, or a field of one of them"
+	} else {
+		error.message += ". The component writes its property `{property}` in this place, which needs the same type"
+	}
+}

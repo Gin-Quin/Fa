@@ -1,0 +1,311 @@
+-- A primitive is a component without a `render` block. A function of each renderer implements it, in
+-- a file named after both.
+use arrayMethods = root.arrayMethods.core
+use { ArrayChange } = root.arrayMethods.core
+use branches = root.branches
+use { Checker } = root.check
+use {
+	Block
+	ExpressionKind
+	FunctionType
+	Kind
+	Types
+	ValueType
+	fieldNamed
+} = root.checked.core
+use codes = root.codes
+use components = root.components.core
+use { Instance, Renderer, Rendering } = root.components.core
+use renderers = root.components.renderers
+use expressions = root.expressions
+use instances = root.functions.instances
+use functionValues = root.functions.values
+use objects = root.objects.core
+use { literalType } = root.objectUnions
+use { Body } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use { BlockValue, Effects, Value } = root.values
+use { at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+
+export namespace = {
+	-- The function that implements a primitive for this renderer receives the element, then what the
+	-- renderer made of its children.
+	function primitiveBody = (
+		checker: Checker
+		body: Body
+		instance: Instance
+		statements: Array<NodeId>
+	): BlockValue? mutates checker.state, body => {
+		let { name, scope } = at(checker.state.declaredTypes, instance.component)
+		let rendering = instance.rendering
+		if rendering is not Rendering.Value {
+			let isValid = checkProperties(checker, instance.component, statements)
+			return if isValid { branches.empty(checker) } else { none }
+		}
+		let span = name.span()
+		let renderer = rendering.renderer
+		let known = copy at(checker.state.components.renderers, renderer)
+		let output = renderers.rendererOutput(checker, renderer) ?? return none
+		let file = primitiveFile(checker, name, scope, known) ?? return none
+		let exported = checker.state.modules.exportedBy(file) ?? return none
+		let implementation = instances.exportedFunction(checker, exported, exported.span())
+			?? return none
+		let element = expressions.localValue(checker, body, 0, span) ?? return none
+		body.markRead(0)
+		let elementType = element.valueType()
+		if elementType is not ValueType.Object { return none }
+		let children = fieldNamed(checker.state.types.fields(elementType.id), "children")
+		let rendered = checker.state.types.array(output)
+		mutable parameters: Array<ValueType> = [elementType]
+		if children is not none { parameters.push(rendered) }
+		let signature = implementationSignature(
+			checker
+			implementation
+			parameters
+			output
+			name.text
+		)
+			?? return none
+		mutable arguments = [copy element]
+		if children is not none {
+			let given = objects.fieldAt(checker, element, elementType.id, children, span)
+			let read = components.readProperty(checker, body, given) ?? return none
+			arguments.push(renderedChildren(checker, body, read, renderer, rendered) ?? return none)
+		}
+		mutable effects = Effects.nothing()
+		for argument in arguments { effects = effects.followedBy(argument.effects) }
+		let call = functionValues.invoke(
+			checker
+			body
+			signature
+			implementation
+			none
+			arguments
+			effects
+			span
+		)
+			?? return none
+		call.intoBlock(checker.state.code)
+	}
+
+	-- The file of a renderer for this primitive.
+	function primitiveFile = (
+		checker: Checker
+		name: Name
+		scope: Integer
+		renderer: Renderer
+	): Integer? mutates checker.state => {
+		let primitive = name.text
+		let file = checker.state.modules.implementation(scope, primitive, renderer)
+		if file is none {
+			let extension = if checker.state.modules.isPlatform(renderer.file) { "js" } else {
+				"fa"
+			}
+			let missing = "{primitive}.{renderer.name}.{extension}"
+			let message = "The program renders `{primitive}` with `{renderer.name}`, which has no file for it: add `{missing}` beside the component, or beside the `render.{extension}` of `{renderer.name}`"
+			checker.error(codes.missingPrimitiveFile, message, name.span())
+			return none
+		}
+		checker.state.modules.needed(file)
+	}
+}
+
+-- What the file of a renderer that displays exports beside one function for each property.
+static platformFunctions = ["create", "insert", "remove", "destroy"]
+
+-- The names that a file of JavaScript can't declare. The others are words of Fa too.
+static javascriptWords = [
+	"arguments"
+	"case"
+	"class"
+	"const"
+	"debugger"
+	"default"
+	"delete"
+	"enum"
+	"eval"
+	"extends"
+	"finally"
+	"implements"
+	"import"
+	"instanceof"
+	"interface"
+	"new"
+	"null"
+	"package"
+	"private"
+	"protected"
+	"public"
+	"super"
+	"switch"
+	"this"
+	"typeof"
+	"var"
+	"void"
+	"yield"
+]
+
+-- Whether the platform of a renderer can receive this value. A function stands alone, or with `none`
+-- when it gives nothing: the platform receives another one in its place.
+function crosses = (types: Types, valueType: ValueType): Boolean => {
+	let function_ = types.alternative(valueType, Kind.Function)
+	if function_ is none or function_ is not ValueType.Function {
+		return crossesInside(types, valueType)
+	}
+	use signature = types.signature(function_.id)
+	let isEvent = not signature.result.hasValues()
+	signature.parameters.every((parameter) => crossesInside(types, parameter))
+		and crossesInside(types, signature.result)
+		and types.everyMember(
+			valueType
+			(member) => member == function_ or isEvent and member is ValueType.None
+		)
+		and not signature.isAsync
+		and not signature.variadic
+		and signature.errors is ValueType.Never
+		and signature.contract.preconditions.length == 0
+}
+
+function crossesInside = (types: Types, valueType: ValueType): Boolean =>
+	not types.holdsData([valueType], (part) => staysInside(types, part))
+
+-- Whether the platform can't receive a value with this part.
+function staysInside = (types: Types, part: ValueType): Boolean => when part is {
+	ValueType.Function | ValueType.Pointer | ValueType.Task | ValueType.Subscription | ValueType.Cell | ValueType.Tagged | ValueType.Table =>
+		true
+	ValueType.Object => types.isElement(part)
+	ValueType.Union => {
+		let values = types.members(part).filter((value) => value is not ValueType.None)
+		values.length > 1 and not values.every((value) => literalType(value))
+	}
+	else => false
+}
+
+-- The properties of a primitive are its contract with the renderers.
+function checkProperties = (
+	checker: Checker
+	component: Integer
+	statements: Array<NodeId>
+): Boolean mutates checker.state => {
+	let element = at(checker.state.declaredTypes, component).known() ?? return false
+	if element is not ValueType.Object { return false }
+	mutable isValid = true
+	for index, position in statements {
+		let property = syntax.view(checker.tree, index)
+		if property is not View.Property {
+			let message = "This component has no `render` block, so it is a primitive, which only declares properties: add the block, or remove this"
+			checker.error(codes.componentStatement, message, checker.span(index))
+			return false
+		}
+		let computed = at(checker.state.types.fields(element.id), position).valueType
+		if computed is not ValueType.Function { return false }
+		let valueType = checker.state.types.signature(computed.id).result
+		let { name, isMutable, default } = property
+		let message = propertyError(
+			checker
+			name.text
+			valueType
+			isMutable
+			isMutable and default is not none
+		)
+		if message is not none {
+			checker.error(codes.primitiveProperty, message, name.span())
+			isValid = false
+		}
+	}
+	isValid
+}
+
+-- Why a primitive can't have this property.
+function propertyError = (
+	checker: Checker
+	name: String
+	valueType: ValueType
+	isMutable: Boolean
+	hasOwnValue: Boolean
+): String? => {
+	if platformFunctions.includes(name) {
+		return "The files of a renderer export a function `{name}`, so a primitive can't name a property `{name}`"
+	}
+	if javascriptWords.includes(name) {
+		return "The file of a renderer in JavaScript can't export a function `{name}`, a word of this language: give this property another name"
+	}
+	if hasOwnValue {
+		return "A primitive has no value of its own, so its mutable property `{name}` has no default: declare a component with a default, which gives its value to the primitive"
+	}
+	if name == "children" {
+		return if isMutable or not areChildren(checker, valueType) {
+			"The `children` of a primitive are an array of elements, like `Array<Element>`"
+		} else {
+			none
+		}
+	}
+	if crosses(checker.state.types, valueType) { return none }
+	"A renderer can't receive a value of type `{checker.typeName(valueType)}`: a primitive takes numbers, texts, booleans, enumerations, unions of literals, objects and arrays of these types, a function that only takes and gives them (an optional one gives nothing), and its elements in `children`"
+}
+
+function areChildren = (checker: Checker, valueType: ValueType): Boolean => {
+	use types = checker.state.types
+	if valueType is not ValueType.Array { return false }
+	types.everyMember(types.itemType(valueType), (member) => types.isElement(member))
+}
+
+-- The signature of the function that implements a primitive, once it is what the renderer needs.
+function implementationSignature = (
+	checker: Checker
+	implementation: Value
+	expected: Array<ValueType>
+	output: ValueType
+	primitive: String
+): FunctionType? mutates checker.state => {
+	let valueType = implementation.valueType()
+	if valueType is not ValueType.Function { return none }
+	let signature = copy checker.state.types.signature(valueType.id)
+	if signature.parameters != expected
+		or signature.result != output
+		or signature.errors is not ValueType.Never
+		or signature.isAsync {
+		let children = expected.get(1)
+		let rest = if children is none { "" } else { ", children: {checker.typeName(children)}" }
+		let result = checker.typeName(output)
+		let message = "The function that implements `{primitive}` is `(element: {primitive}{rest}): {result} =>`"
+		checker.error(codes.rendererShape, message, implementation.span())
+		return none
+	}
+	if signature.contract.access.handlesEvents() {
+		let message = "The function that implements `{primitive}` calls one of its event handlers, but no event happens to the value that it gives"
+		checker.error(codes.rendererShape, message, implementation.span())
+		return none
+	}
+	signature
+}
+
+function renderedChildren = (
+	checker: Checker
+	body: Body
+	children: Value
+	renderer: Integer
+	output: ValueType
+): Value? mutates checker.state, body => {
+	let kind = ExpressionKind.Array { items = [] }
+	let initial = Value.new(checker.state.code, kind, output, children.span())
+	arrayMethods.foldCollection(
+		checker
+		body
+		children
+		initial
+		(checker, body, _local, list, child, _position): Block? => {
+			let rendered = renderers.rendered(checker, body, child, renderer) ?? return none
+			let push = arrayMethods.changeCall(
+				checker.state.code
+				ArrayChange.push
+				[copy list, rendered]
+				ValueType.Void
+				child.span()
+			)
+			{ statements = [push.intoStatement().statement], result = none }
+		}
+	)
+}

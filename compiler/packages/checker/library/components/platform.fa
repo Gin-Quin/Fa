@@ -1,0 +1,214 @@
+-- The renderers written in the language of their platform. An engine gives their functions, which
+-- the program calls as any other. Only the names that a file exports are read.
+use { checkedBody, Checker } = root.check
+use {
+	ExpressionKind
+	FunctionType
+	Outside
+	Platform
+	PlatformFile
+	Target
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use { Renderer } = root.components.core
+use display = root.components.display
+use exports = root.components.exports
+use entry = root.entry
+use { Role } = root.entry
+use expressions = root.expressions
+use instances = root.functions.instances
+use functionValues = root.functions.values
+use identity = root.identity
+use objects = root.objects.core
+use { Body, ReturnRule } = root.scopes
+use syntax = root.syntax
+use tasks = root.tasks.core
+use { BlockValue, Value } = root.values
+use { at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan, textBetween } = deps.parser.source
+
+export namespace = {
+	-- Finds what displays an application that starts with a component: the renderer that its
+	-- configuration names, or that of its target. The entry is the current file.
+	function declareRoot = (checker: Checker, file: NodeId) mutates checker.state => {
+		let declaration = syntax.exportedComponent(checker.tree, file) ?? return
+		if checker.state.modules.role() is not Role.application | Role.standalone { return }
+		let span = declaration.span()
+		let default = if checker.target == Target.web { "dom" } else { none }
+		let name = checker.state.modules.codebase.renderer ?? default
+		if name is none {
+			let message = "This target has no renderer of its own to display a component: name one in the `renderer` field of `package.fa`, or build for `--target=web`"
+			checker.error(codes.rootRenderer, message, span)
+			return
+		}
+		let found = checker.state.modules.codebase.rendererNamed(name)
+		if found is none {
+			let message = "No renderer is named `{name}`: write `dom`, the key of a dependency that is a renderer, or the folder of one in `library`"
+			checker.error(codes.rootRenderer, message, span)
+			return
+		}
+		let position = checker.state.modules.needed(found.file) ?? return
+		let isPlatform = checker.state.modules.isPlatform(position)
+		if isPlatform and checker.target != Target.web {
+			let message = "The renderer `{name}` displays in a page: build this application for `--target=web`"
+			checker.error(codes.rootRenderer, message, span)
+		} else if isPlatform {
+			let folder = at(checker.state.modules.codebase.folders, found.folder)
+			let renderer = Renderer {
+				name = folder.name
+				folder = found.folder
+				file = position
+				output = none
+				declaration
+			}
+			display.declareDisplay(checker, renderer)
+		} else if checker.state.components.display?.file != position {
+			let message = "The renderer `{name}` gives a value, and an application needs one that displays its component"
+			checker.error(codes.rootRenderer, message, span)
+		}
+	}
+
+	-- The application displays its component until it ends.
+	function displayRoot = (
+		checker: Checker
+		body: Body
+		component: Integer
+		span: SourceSpan
+	): BlockValue? mutates checker.state, body => {
+		let file = checker.state.components.display?.file ?? return none
+		let element = objects.rootElement(checker, body, component, span) ?? return none
+		let shown = if checker.state.modules.isPlatform(file) {
+			let integer = ValueType.Integer(expressions.integer(checker))
+			let show = functionOfPlatform(checker, file, "display", [integer]) ?? return none
+			let read = platformFile(checker, file) ?? return none
+			-- The engine calls it to begin.
+			if not exportedBy(checker, read, file, "start") { return none }
+			display.callManager(checker, body, "run", [element, show], span) ?? return none
+		} else {
+			let exported = checker.state.modules.exportedBy(file) ?? return none
+			let run = instances.exportedFunction(checker, exported, span) ?? return none
+			display.callFunction(checker, body, run, [element], span) ?? return none
+		}
+		body.isAsync = true
+		body.waits = true
+		tasks.awaited(checker, shown)
+		shown.intoBlock(checker.state.code)
+	}
+
+	-- A function of the platform that receives these values, and gives nothing.
+	function functionOfPlatform = (
+		checker: Checker
+		file: Integer
+		name: String
+		parameters: Array<ValueType>
+	): Value? mutates checker.state => {
+		let read = platformFile(checker, file) ?? return none
+		-- Without this function, an element only leaves the display.
+		if name != "destroy" and not exportedBy(checker, read, file, name) { return none }
+		let span = startOf(checker, file)
+		mutable body = Body.new(ReturnRule.Property)
+		body.receive(parameters, span)
+		let block = checker.state.code.addBlock({})
+		let checked = checkedBody(body, block) ?? return none
+		let count = parameters.length
+		let functionId = functionValues.generatedFunction(
+			checker
+			"platform"
+			span
+			count
+			ValueType.Void
+			checked
+		)
+		use written = checker.state.functions.get(functionId)?.checked
+		if written is not none {
+			written.outside = Outside.Element(Platform { file = read, name })
+		}
+		let signature = FunctionType {
+			parameters = copy parameters
+			names = parameters.map((_parameter) => Name { start = 0, end = 0, text = "" })
+			result = ValueType.Void
+		}
+		let valueType = identity.addSignature(checker, signature)
+		let kind = ExpressionKind.Closure { functionId, captures = [] }
+		Value.new(checker.state.code, kind, valueType, span)
+	}
+
+	-- The command-line arguments, for a root that declares `property arguments: Array<String>`.
+	function rootArguments = (
+		checker: Checker
+		property: ValueType
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		if property is not ValueType.Function { return none }
+		let given = entry.programArguments(checker, span)
+		let result = given.valueType()
+		if checker.state.types.signature(property.id).result != result { return none }
+		let block = given.intoBlock(checker.state.code).block
+		let checked = checkedBody(Body.new(ReturnRule.Property), block) ?? return none
+		let functionId = functionValues.generatedFunction(
+			checker
+			"property"
+			span
+			0
+			result
+			checked
+		)
+		let kind = ExpressionKind.Closure { functionId, captures = [] }
+		Value.new(checker.state.code, kind, property, span)
+	}
+}
+
+-- Where an error in a file of the platform is shown.
+function startOf = (checker: Checker, file: Integer): SourceSpan => {
+	let { start } = checker.tree.sourceMap.fileRange(file)
+	spanOf(start, start)
+}
+
+function spanOf = (start: Integer, end: Integer): SourceSpan => {
+	start = deps.foundation.small(start)
+	end = deps.foundation.small(end)
+}
+
+-- Reads the names that a file of the platform exports, once.
+function platformFile = (checker: Checker, file: Integer): PlatformFile? mutates checker.state => {
+	let known = checker.state.components.platform.get(file)
+	if known is not none { return copy known.file }
+	let read = readFile(checker, file)
+	checker.state.components.platform[file] = { file = copy read }
+	read
+}
+
+function readFile = (checker: Checker, file: Integer): PlatformFile? mutates checker.state => {
+	use source = checker.tree.source
+	let { start, end } = checker.tree.sourceMap.fileRange(file)
+	let text = source[start..Math.max(start, Math.min(end ?? source.length, source.length) - 1)]
+	let { names, text as code, refused } = exports.read(text)
+	if refused is not none {
+		let message = "The compiler puts this file in the one of the program, so it imports nothing, and exports each function where it declares it: `export const create = …` or `export function create …`"
+		let span = spanOf(start + refused.start, start + refused.end)
+		checker.error(codes.rendererShape, message, span)
+		return none
+	}
+	let { package, path } = checker.state.modules.loadedFile(file)
+	PlatformFile {
+		package
+		path
+		text = code
+		exports = names
+		isRenderer = checker.state.components.display?.file == file
+	}
+}
+
+function exportedBy = (
+	checker: Checker
+	read: PlatformFile
+	file: Integer
+	name: String
+): Boolean mutates checker.state => {
+	if read.exports.includes(name) { return true }
+	let message = "This file needs a function `{name}`: write `export const {name} = …` at the start of a line"
+	checker.error(codes.rendererShape, message, startOf(checker, file))
+	false
+}

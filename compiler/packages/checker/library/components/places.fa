@@ -1,0 +1,138 @@
+-- The places that the elements of a component name. They last as long as the component.
+use captures = root.access.captures
+use { Checker } = root.check
+use { Category, LocalId, ValueType } = root.checked.core
+use codes = root.codes
+use components = root.components.core
+use display = root.components.display
+use expressions = root.expressions
+use environment = root.functions.environment
+use recursion = root.functions.recursion
+use { Interval } = root.intervals
+use { Body } = root.scopes
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- Refuses to keep a value that can hold the places of a component.
+	function keptType = (
+		checker: Checker
+		valueType: ValueType
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		if not checker.state.types.holdsLent(valueType) or display.displays(checker) { return true }
+		let given = expressions.describe(checker, valueType)
+		checker.error(
+			codes.lentValueKept
+			"{given} can use the values of a component, so nothing can keep it longer: declare it with `let`, inside a function or a component"
+			span
+		)
+		false
+	}
+
+	-- An element copies this value, which its code declares outside the top of a component.
+	function copiedByElement = (
+		checker: Checker
+		outer: Body
+		source: LocalId
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		use state = outer.local(source)
+		let name = environment.writtenName(checker, state)
+		let changes = outer.access.captures.changes(source)
+		if state.localFunction is not none and changes.length > 0 {
+			checker.error(
+				codes.observerEscape
+				"An element can last longer than the function `{name}`, which changes a value around it. Declare it at the top of the component, or write it in the element: `() => …`"
+				span
+			)
+			return false
+		}
+		-- The code that names an item runs again when its collection changes.
+		if state.kind.isReactive() and (state.itemOf is none or state.inComponent) {
+			checker.error(
+				codes.observerEscape
+				"An element can last longer than `{name}`. Declare it at the top of a component or of a file, or read it before the element: `let value = {name}`"
+				span
+			)
+			return false
+		}
+		let valueType = state.valueType ?? return false
+		if checker.state.types.ownership(valueType) == Category.unique {
+			checker.error(
+				codes.uniqueCopy
+				"The code that this element keeps would copy `{name}`, which can't be copied. Create it inside this code, or declare it at the top of the component"
+				span
+			)
+			return false
+		}
+		true
+	}
+
+	-- Completes the errors of a property, from `known`, about a value that the code around the
+	-- element knows to be there: it can be `none` when the component reads the property.
+	function explainNarrowed = (
+		checker: Checker
+		body: Body
+		property: NodeId
+		known: Integer
+	) mutates checker.state.diagnostics => {
+		let narrowed = recursion.names(checker, property).find((name) => isThere(body, name.text))
+			?? return
+		let name = narrowed.text
+		let advice = ". A component reads this property later, when `{name}` can have changed: name the value before the element, `let value = {name}`"
+		for error, position in checker.state.diagnostics {
+			if position < known or error.code != codes.mayBeNone { continue }
+			if not error.message.endsWith(advice) { error.message += advice }
+			break
+		}
+	}
+
+	-- The function that a component receives reads and changes the places around it, wherever it is
+	-- called.
+	function lendPlaces = (
+		checker: Checker
+		body: Body
+		outer: Body
+	) mutates body.locals, outer => {
+		for state in body.locals {
+			if state.captureFrom is not none and not state.isSnapshot { state.isFollowed = true }
+		}
+		captures.givePlaces(outer, checker.state.types, body)
+	}
+
+	-- Names a function that a component receives, without storing it apart from its places.
+	function lendsFunction = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		expected: ValueType
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		use types = checker.state.types
+		let lent = types.findMember(expected, (member) => types.isLent(member)) ?? return false
+		if lent is not ValueType.Function { return false }
+		let writes = body.access.captures.changes(local)
+		if types.signature(lent.id).result.hasValues() {
+			let code = body.local(local).localFunction?.code
+			if code is not none { components.onlyComputes(checker, code, span) }
+			if writes.length > 0 { components.impureProperty(checker, span) }
+		}
+		if not body.isLasting(local) { return false }
+		for write in writes {
+			let { root as origin, paths } = write.places(body, checker.state.types)
+			for path in paths { captures.shareWrite(body, checker.state.types, origin, path) }
+		}
+		true
+	}
+}
+
+-- Whether this name is that of a lasting value that can be `none`, and is not here.
+function isThere = (body: Body, name: String): Boolean => {
+	let local = body.lookup(name) ?? return false
+	let valueType = body.local(local).valueType ?? return false
+	if not valueType.mayBeNone() or not body.isLasting(local) { return false }
+	let range = Interval.tracked(valueType) ?? return false
+	let side = body.facts.read(local) ?? return false
+	side.interval.minimum > range.minimum
+}

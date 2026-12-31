@@ -1,0 +1,332 @@
+-- An instance on the display: its task, what the component declares there, and the blocks that keep
+-- its tree up to date.
+use events = root.access.events
+use arrays = root.arrays
+use branches = root.branches
+use { Checker } = root.check
+use {
+	Builtin
+	ExpressionId
+	ExpressionKind
+	Field
+	FunctionType
+	LocalId
+	Statement
+	TableKind
+	ValueType
+} = root.checked.core
+use components = root.components.core
+use { Instance, Rendering } = root.components.core
+use display = root.components.display
+use primitives = root.components.displayedPrimitives
+use renderers = root.components.renderers
+use expressions = root.expressions
+use functions = root.functions.core
+use instances = root.functions.instances
+use lambdas = root.functions.lambdas
+use callableLocals = root.generics.callables.locals
+use identity = root.identity
+use paths = root.modules.paths
+use objects = root.objects.core
+use { Body, LocalKind, ReturnRule } = root.scopes
+use startup = root.startup.core
+use syntax = root.syntax
+use { View } = root.syntax
+use tableMethods = root.tableMethods
+use tables = root.tables
+use builtins = root.tasks.builtins
+use tasks = root.tasks.core
+use waits = root.tasks.waits
+use { BlockValue, CallFact, Effects, Value, Wants } = root.values
+use { at, small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use displayed = displayed
+
+export namespace = {
+	-- The local that holds the number of an instance on the display.
+	static number: LocalId = 0
+
+	-- The instance with the number of this body receives an element, then begins.
+	function createInstance = (
+		checker: Checker
+		body: Body
+		component: Integer
+		element: Value
+	): Value? mutates checker.state, body => {
+		let span = element.span()
+		let given = giveElement(checker, body, component, element) ?? return none
+		let started = startInstance(checker, body, component, span) ?? return none
+		mutable block = started.intoBlock(checker.state.code)
+		let statement = Statement.Expression { value = given.expression }
+		branches.prepend(checker, block, statement, given.effects)
+		branches.intoValue(checker, block, span)
+	}
+
+	-- Keeps the element of the instance with this number.
+	function giveElement = (
+		checker: Checker
+		body: Body
+		component: Integer
+		element: Value
+	): Value? mutates checker.state, body => {
+		let span = element.span()
+		let table = displayedElements(checker, body, component, span) ?? return none
+		let key = expressions.localValue(checker, body, number, span) ?? return none
+		mutable kept = copy element
+		kept.copied(checker.state.code)
+		let put = tableMethods.mapPut(checker, table, key, kept, span)
+		mutable block = put.intoBlock(checker.state.code)
+		use written = checker.state.code.block(block.block)
+		let result = written.result
+		if result is not none {
+			written.result = none
+			written.statements.push(Statement.Expression { value = result })
+		}
+		block.valueType = ValueType.Void
+		branches.intoValue(checker, block, span)
+	}
+
+	-- The module value that keeps the elements of a component, by the numbers of the instances.
+	function displayedElements = (
+		checker: Checker
+		body: Body
+		component: Integer
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let name = checker.state.components.displayed.get(component)
+			?? declareElements(checker, component, span)
+			?? return none
+		let local = startup.moduleLocal(checker, body, name) ?? return none
+		expressions.localValue(checker, body, local, span)
+	}
+
+	-- The element of the instance with this number.
+	function displayedElement = (
+		checker: Checker
+		body: Body
+		component: Integer
+		key: Value
+	): Value? mutates checker.state, body => {
+		let span = key.span()
+		let table = displayedElements(checker, body, component, span) ?? return none
+		let valueType = table.valueType()
+		if valueType is not ValueType.Table { return none }
+		let element = (checker.state.types.mapPair(valueType) ?? return none).value
+		let index = tables.keyIndex(checker, table, key, false, span)
+		let item = checker.state.types.tableItem(valueType)
+		mutable entry = arrays.arrayRead(checker, table, none, index, item, span)
+		let kind = ExpressionKind.Field { object = entry.expression, field = 1 }
+		entry.wrap(checker.state.code, kind, element, span)
+		entry
+	}
+
+	-- The body of the task of an instance: what the component declares, then the blocks that keep
+	-- its tree up to date.
+	function displayedBody = (
+		checker: Checker
+		body: Body
+		component: Integer
+		statements: Array<NodeId>
+		tree: NodeId?
+	): BlockValue? mutates checker.state, body => {
+		let span = at(checker.state.declaredTypes, component).name.span()
+		let instance = Instance { component, rendering = Rendering.Display }
+		let forget = forgetAtTheEnd(checker, body, component, span) ?? return none
+		mutable block = paths.withDeclarations(
+			checker
+			body
+			statements
+			(checker, body): BlockValue? => if tree is none {
+				primitives.primitiveDisplay(checker, body, instance, statements)
+			} else {
+				displayedTree(checker, body, instance, statements, tree)
+			}
+		) ?? return none
+		checker.state.code.block(block.block).statements.insert(0, forget)
+		let ticketType = ValueType.Integer(expressions.integer(checker))
+		let ticket = builtins.call(checker, Builtin.taskTicket, [], ticketType, span)
+		block.push(
+			checker.state.code
+			waitFor(checker, body, Builtin.taskPark, [ticket.expression], span)
+		)
+		block.valueType = ValueType.Void
+		block
+	}
+
+	-- The instance has these children from now on.
+	function giveChildren = (
+		checker: Checker
+		body: Body
+		outer: Body
+		elements: Value
+	): BlockValue? mutates checker.state, body => {
+		let span = elements.span()
+		let key = display.captured(checker, body, outer, number, span) ?? return none
+		let sync = display.callManager(checker, body, "sync", [key, elements], span) ?? return none
+		sync.intoBlock(checker.state.code)
+	}
+}
+
+-- Begins the task of an instance, which has the element with its number.
+function startInstance = (
+	checker: Checker
+	body: Body
+	component: Integer
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let instance = Instance { component, rendering = Rendering.Display }
+	let functionId = small(instances.instanceFunction(checker, instance))
+	let callee = functions.recordCall(checker, functionId, span) ?? return none
+	if not events.eventsRun(checker, body, [], span) { return none }
+	let key = expressions.localValue(checker, body, number, span) ?? return none
+	let kind = ExpressionKind.Call { callee, arguments = [key.expression] }
+	let call = checker.state.code.add(kind, ValueType.Void, span)
+	let taskType = checker.state.types.taskType(ValueType.Void, ValueType.Never)
+	let start = ExpressionKind.Start { call, isAction = false }
+	mutable task = Value.new(checker.state.code, start, taskType, span)
+	task.called(CallFact.Result { side = none }, Effects.effect(false, true))
+	display.callManager(checker, body, "begin", [key, task], span)
+}
+
+function declareElements = (
+	checker: Checker
+	component: Integer
+	span: SourceSpan
+): Name? mutates checker.state => {
+	let element = objects.resolved(checker, component, span) ?? return none
+	let fields = [
+		Field { name = "0", valueType = ValueType.Integer(expressions.integer(checker)) }
+		Field { name = "1", valueType = element }
+	]
+	let pair = ValueType.Object { id = checker.state.types.addObject(fields) }
+	let valueType = checker.state.types.table(pair, TableKind.map)
+	let beside = at(checker.state.declaredTypes, component).name
+	let name = startup.hiddenValue(checker, beside, LocalKind.State, valueType) ?? return none
+	checker.state.components.displayed[component] = name
+	name
+}
+
+-- What a component declares, then its tree and its `mount` blocks.
+function displayedTree = (
+	checker: Checker
+	body: Body
+	instance: Instance
+	statements: Array<NodeId>
+	tree: NodeId
+): BlockValue? mutates checker.state, body => {
+	mutable block = instances.instanceDeclarations(checker, body, instance, statements)
+		?? return none
+	if not followTree(checker, body, tree, block) { return none }
+	if not mountAll(checker, body, statements, block) { return none }
+	mutable written = copy checker.state.code.block(block.block).statements
+	if not callableLocals.declareInstances(checker, body, written) { return none }
+	checker.state.code.block(block.block).statements = written
+	block
+}
+
+-- The `mount` blocks run at the next turn of the instance. Those of its children come first, and
+-- all the elements are in their places then.
+function mountAll = (
+	checker: Checker
+	body: Body
+	statements: Array<NodeId>
+	block: BlockValue
+): Boolean mutates checker.state, body, block => {
+	let mounts = statements.filter((index) => syntax.view(checker.tree, index) is View.Mount)
+	let first = mounts.get(0) ?? return true
+	let span = checker.span(first)
+	block.push(checker.state.code, waitFor(checker, body, Builtin.taskYield, [], span))
+	if not waits.waited(checker, body, span) { return false }
+	if not events.eventsRun(checker, body, [], span) { return false }
+	for index in mounts {
+		if not instances.mount(checker, body, index, block) { return false }
+	}
+	true
+}
+
+function waitFor = (
+	checker: Checker
+	body: Body
+	builtin: Builtin
+	arguments: Array<ExpressionId>
+	span: SourceSpan
+): Statement mutates checker.state.code, body.waits => {
+	body.waits = true
+	let wait = builtins.call(checker, builtin, arguments, ValueType.Void, span)
+	tasks.awaited(checker, wait)
+	Statement.Expression { value = wait.expression }
+}
+
+-- The first observer of the instance is the last one to end.
+function forgetAtTheEnd = (
+	checker: Checker
+	body: Body
+	component: Integer
+	span: SourceSpan
+): Statement? mutates checker.state, body =>
+	display.writtenWatch(checker, body, span, (checker, body, outer): BlockValue? => {
+		let key = display.captured(checker, body, outer, displayed.number, span) ?? return none
+		let held = copy key.kind(checker.state.code)
+		if held is not ExpressionKind.Local { return none }
+		mutable forget = lambdas.writtenClosure(
+			checker
+			body
+			ReturnRule.NotWritten
+			"forget"
+			[]
+			span
+			(checker, body, outer): BlockValue? =>
+				forgetInstance(checker, body, outer, component, held.local, span)
+		) ?? return none
+		let cleanup = identity.addSignature(checker, { result = ValueType.Void })
+		let wants = Wants.Result { valueType = checker.optional(cleanup) }
+		if not expressions.typed(checker, body, forget, wants, false) { return none }
+		forget.intoBlock(checker.state.code)
+	})
+
+function forgetInstance = (
+	checker: Checker
+	body: Body
+	outer: Body
+	component: Integer
+	source: LocalId
+	span: SourceSpan
+): BlockValue? mutates checker.state, body => {
+	let key = display.captured(checker, body, outer, source, span) ?? return none
+	let table = displayed.displayedElements(checker, body, component, span) ?? return none
+	let removed = tableMethods.tableLookup(checker, body, table, "delete", [copy key], span)
+		?? return none
+	let forgotten = display.callManager(checker, body, "forget", [key], span) ?? return none
+	mutable block = branches.empty(checker)
+	block.push(checker.state.code, Statement.Expression { value = removed.expression })
+	block.push(checker.state.code, Statement.Expression { value = forgotten.expression })
+	block
+}
+
+-- The tree is computed again when what chooses its elements changes.
+function followTree = (
+	checker: Checker
+	body: Body
+	tree: NodeId
+	block: BlockValue
+): Boolean mutates checker.state, body, block => {
+	let span = checker.span(tree)
+	let expression = instances.treeExpression(checker, tree) ?? return false
+	let element = renderers.element(checker) ?? return false
+	let computed = components.propertyType(checker, element)
+	let compute = components.propertyValue(checker, body, expression, computed) ?? return false
+	let local = body.temporary(span, compute.valueType())
+	block.push(checker.state.code, Statement.Declare { local, value = compute.expression })
+	let elements = checker.state.types.array(element)
+	let watch = display.writtenWatch(checker, body, span, (checker, body, outer): BlockValue? => {
+		let held = display.captured(checker, body, outer, local, span) ?? return none
+		let top = display.callFunction(checker, body, held, [], span) ?? return none
+		let kind = ExpressionKind.Array { items = [top.expression] }
+		let list = Value.new(checker.state.code, kind, elements, span)
+		displayed.giveChildren(checker, body, outer, list)
+	})
+		?? return false
+	block.push(checker.state.code, watch)
+	true
+}

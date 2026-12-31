@@ -225,6 +225,19 @@ export namespace = {
 		for local in found.declared { found.used.add(local) }
 		found.used.values().toArray()
 	}
+
+	-- How many times this code names each local, its declaration included.
+	function countLocals = (code: Code, id: BlockId): Map<LocalId, Integer> => {
+		mutable counts: Map<LocalId, Integer> = []
+		anyInBlock(code, id, (visit) => {
+			mutable found: Found = {}
+			addLocals(code, visit, found)
+			for local in found.used { counts[local] = (counts.get(local) ?? 0) + 1 }
+			for local in found.declared { counts[local] = (counts.get(local) ?? 0) + 1 }
+			false
+		})
+		counts
+	}
 }
 
 -- A declaration is outside the code that uses it, or before it.

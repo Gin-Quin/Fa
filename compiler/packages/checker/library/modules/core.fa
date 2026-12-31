@@ -233,6 +233,10 @@ export namespace = {
 		-- The loaded file of the code.
 		function file = (self): Integer => self.fileOf(self.current)
 
+		-- The file whose own declarations the current scope holds, or none in a block.
+		function declaringFile = (self): Integer? =>
+			if self.isBlock(self.current) { none } else { self.file() }
+
 		function fileOf = (self, scope: Integer): Integer => at(self.scopes, scope).file
 
 		function visitFolder = (self, id: FolderId) => {

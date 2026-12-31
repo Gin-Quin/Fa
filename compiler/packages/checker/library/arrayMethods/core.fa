@@ -1,4 +1,56 @@
--- The methods of an array, those of its order aside.
+-- Array methods. For a change, the receiver is a place, its indices
+-- are bound before the arguments, and the length changes only on success.
+use { append, at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use arithmetic = root.arithmetic
+use order = root.arrayMethods.order
+use arrays = root.arrays
+use bigIntegers = root.bigIntegers
+use branches = root.branches
+use { Checker } = root.check
+use {
+	ArithmeticOperator
+	ArrayId
+	Block
+	Builtin
+	Callee
+	Code
+	ComparisonOperator
+	ExpressionId
+	ExpressionKind
+	IntegerRange
+	IntegerType
+	LengthUse
+	LocalId
+	Statement
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use errors = root.errors
+use expressions = root.expressions
+use { Bound, Proof, Side } = root.facts
+use fieldFacts = root.fieldFacts
+use { FieldChange } = root.fieldFacts
+use functionArguments = root.functions.arguments
+use { FormalParameter, SuppliedPosition } = root.functions.arguments
+use indices = root.indices
+use { Bounds } = root.indices
+use integerUnions = root.integerUnions
+use { Interval } = root.intervals
+use iteration = root.iteration
+use objects = root.objects.core
+use references = root.references.core
+use { Change } = root.references.core
+use relationChanges = root.relations.changes
+use { Body } = root.scopes
+use strings = root.strings
+use fresh = root.tasks.fresh
+use { Effects, Value, Wants } = root.values
+use whens = root.whenExpressions
+use { ArrayChange, changeCall } = core
+
 export namespace = {
 	type ArrayChange = Enum {
 		push
@@ -10,5 +62,548 @@ export namespace = {
 		reserve
 		sort
 		reverse
+
+		function named = (name: String): Self? => when name is {
+			"push" => Self.push
+			"insert" => Self.insert
+			"delete" => Self.delete
+			"take" => Self.take
+			"pop" => Self.pop
+			"clear" => Self.clear
+			"reserve" => Self.reserve
+			"sortInPlace" => Self.sort
+			"reverseInPlace" => Self.reverse
+			else => none
+		}
 	}
+
+	function changeCall = (
+		code: Code
+		change: ArrayChange
+		arguments: Array<Value>
+		result: ValueType
+		span: SourceSpan
+	): Value mutates code => {
+		mutable effects = Effects.nothing()
+		for argument in arguments { effects = effects.followedBy(argument.effects) }
+		let operands = [for argument in arguments { argument.expression }]
+		if not effects.completes { return Value.stoppedOperands(code, operands, effects, span) }
+		let builtin = builtinOf(change)
+		-- The others are a store and a storage hint.
+		assert builtin is not none
+		let kind = ExpressionKind.Call {
+			callee = Callee.Builtin { builtin }
+			arguments = operands
+		}
+		let after = effects.followedBy(Effects.effect(false, true))
+		Value.new(code, kind, result, span, effects = after)
+	}
+
+	-- Hold the source once and visit each initialized item in order.
+	-- Both a converted copy and a sum write only their private accumulator.
+	function foldCollection = (
+		checker: Checker
+		body: Body
+		value: Value
+		initial: Value
+		step: (
+			checker: Checker
+			body: Body
+			local: LocalId
+			current: Value
+			item: Value
+			position: Value
+		) => Block? mutates checker.state, body
+	): Value? mutates checker.state, body => {
+		let span = initial.span()
+		let target = initial.valueType()
+		let from = value.valueType()
+		let itemType = checker.state.types.collectionItem(from) ?? return none
+		mutable folded = whens.held(checker, body, value, span, (checker, body, local): Value? => {
+			let integer = ValueType.Integer(expressions.integer(checker))
+			let index = body.temporary(span, integer)
+			let output = body.temporary(span, target)
+			let source = localRead(checker.state.code, local, from, span)
+			let start = Value.integer(checker.state.code, 0n, integer, span)
+			let end = arrays.lengthFor(checker, LengthUse.walk, source, span)
+			let position = localRead(checker.state.code, index, integer, span)
+			let item = arrays.arrayRead(checker, source, none, position, itemType, span)
+			let result = localRead(checker.state.code, output, target, span)
+			let next = step(checker, body, output, result, item, position) ?? return none
+			let visit = Statement.For {
+				local = index
+				codePoint = none
+				range = IntegerRange.Direct {
+					start = start.expression
+					end = end.expression
+					inclusive = false
+					span
+				}
+				body = checker.state.code.addBlock(next)
+				bodyCompletes = true
+				isParallel = false
+				threads = none
+			}
+			let declared = Statement.Declare { local = output, value = initial.expression }
+			let block = checker.state.code.addBlock({
+				statements = [declared, visit]
+				result = result.expression
+			})
+			Value.new(checker.state.code, ExpressionKind.Sequence { block }, target, span)
+		})
+			?? return none
+		folded.effects = value.effects
+		folded
+	}
+
+	-- Zero and each addition have the item's base type, independent
+	-- of the type expected at the call site.
+	function collectionSum = (
+		checker: Checker
+		body: Body
+		array: Value
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		arrays.inferredType(checker, array.valueType(), array.span()) ?? return none
+		let item = checker.state.types.collectionItem(array.valueType()) ?? return none
+		let zero = zeroOf(checker, item, span) ?? return none
+		foldCollection(
+			checker
+			body
+			array
+			zero
+			(checker, body, local, total, item, _position): Block? => {
+				let wants = Wants.Type { valueType = total.valueType() }
+				let operator = ArithmeticOperator.add
+				let value = arithmetic.binary(checker, body, operator, total, item, wants)
+					?? return none
+				let store = Statement.Assign { local, path = [], value = value.expression }
+				{ statements = [store], result = none }
+			}
+		)
+	}
+
+	-- A pure order operation mutates its own copy. Only evaluating the
+	-- receiver can affect the caller, and the length is preserved.
+	function orderedCopy = (
+		checker: Checker
+		body: Body
+		given: Value
+		id: ArrayId
+		method: ArrayChange
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable array = copy given
+		if checker.state.types.itemType(id) is ValueType.Never {
+			array.at(checker.state.code, span)
+			return array
+		}
+		if not checkOrder(checker, method, id, span) { return none }
+		let valueType = checker.state.types.orderedArray(array.valueType())
+		let local = body.temporary(span, valueType)
+		let result = localRead(checker.state.code, local, valueType, span)
+		let operation = changeCall(checker.state.code, method, [result], ValueType.Void, span)
+		array.storedCollection(checker)
+		let block = checker.state.code.addBlock({
+			statements = [
+				Statement.Declare { local, value = array.expression }
+				Statement.Expression { value = operation.expression }
+			]
+			result = result.expression
+		})
+		let kind = ExpressionKind.Sequence { block }
+		mutable ordered = Value.new(
+			checker.state.code
+			kind
+			valueType
+			span
+			array.interval
+			array.effects
+		)
+		ordered.origin = array.origin
+		ordered
+	}
+
+	function changeArray = (
+		checker: Checker
+		body: Body
+		given: Value
+		method: ArrayChange
+		name: String
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let valueType = given.valueType()
+		if method is ArrayChange.reserve | ArrayChange.insert
+			and valueType is ValueType.Array
+			and valueType.capacity() is not none {
+			checker.error(codes.unknownMember, "An inline array has no member `{name}`", span)
+			return none
+		}
+		mutable array = copy given
+		mutable statements: Array<Statement> = []
+		let local = iteration.mutableReceiver(checker, body, array, name, statements) ?? return none
+		let path = objects.writablePath(checker, body, array, statements) ?? return none
+		mutable effects = array.effects
+		mutable values: Array<Value> = []
+		let hasOrder = method == ArrayChange.sort and arguments.length > 0
+		if not hasOrder {
+			let parameters = changeParameters(checker, method, valueType)
+			let positions = functionArguments.positions(
+				checker
+				name
+				span
+				arguments
+				parameters
+				(_position) => false
+			)
+				?? return none
+			let ran = changeArguments(
+				checker
+				body
+				array.expression
+				name
+				parameters
+				positions
+				statements
+			)
+				?? return none
+			values = copy ran.values
+			effects = effects.followedBy(ran.effects)
+			if not effects.completes {
+				return Value.stopped(checker.state.code, statements, effects, span)
+			}
+			arrays.measure(checker, body, array)
+		}
+		let length = array.side()
+		mutable change = changeOf(method, valueType, length)
+		if method is ArrayChange.insert | ArrayChange.delete | ArrayChange.take {
+			let written = at(values, 0)
+			let given = arrays.length(checker, array, array.span())
+			let isInsert = method == ArrayChange.insert
+			let bounds = Bounds.between(body, given.side(), written.side(), isInsert)
+			let position = indices.checkedPosition(checker, body, given, written, bounds, name)
+				?? return none
+			if not isInsert { change = Change.removeFrom(written.side(), position.side()) }
+			values = [
+				for value, index in values {
+					if index == 0 { copy position } else { copy value }
+				}
+			]
+		}
+		let isFresh = values.every((value) => fresh.isFresh(checker, body, value.expression))
+			and fresh.holdsFresh(body, local)
+		mutable result: Value? = none
+		if method == ArrayChange.clear {
+			if not relationChanges.endAllLinks(
+				checker
+				body
+				local
+				path
+				valueType
+				span
+				statements
+			) {
+				return none
+			}
+			let empty = checker.state.code.add(ExpressionKind.Cleared, valueType, span)
+			statements.push(Statement.Assign { local, path = copy path, value = empty })
+		} else if hasOrder {
+			let compare = functionArguments.singleArgument(checker, name, span, arguments, "order")
+				?? return none
+			result = order.sortBy(checker, body, array, compare, span) ?? return none
+		} else if method != ArrayChange.reserve {
+			-- The active engines ignore a storage hint, once its argument has run.
+			assert valueType is ValueType.Array
+			result = arrayCall(checker, body, array, valueType, method, values, span) ?? return none
+		}
+		if result is not none and not result.effects.completes {
+			statements.push(Statement.Expression { value = result.expression })
+			return Value.stopped(checker.state.code, statements, result.effects, span)
+		}
+		if not iteration.checkChange(checker, body, local, path, span, change) { return none }
+		if isFresh { body.facts.setFresh(local, true) }
+		if method is not ArrayChange.reserve | ArrayChange.sort | ArrayChange.reverse {
+			fieldFacts.changeFields(checker, body, local, path, FieldChange.Contents, span)
+			let slot = fieldFacts.lengthSlot(checker, body, local, path, valueType, span)
+			if slot is not none {
+				updateLength(body, method, slot, length)
+				references.syncAliases(checker, body, slot, none)
+			}
+		}
+		if result is none { return voidBlock(checker.state.code, statements, effects, span) }
+		if statements.length == 0 { return result }
+		let block = result.intoBlock(checker.state.code)
+		use inside = checker.state.code.block(block.block)
+		append(statements, inside.statements)
+		inside.statements = statements
+		branches.intoValue(checker, block, span)
+	}
+
+	-- Evaluate the arguments in the order written. The operation then finds
+	-- its place in the receiver as they leave it.
+	function changeArguments = (
+		checker: Checker
+		body: Body
+		changed: ExpressionId?
+		name: String
+		parameters: Array<FormalParameter>
+		positions: Array<SuppliedPosition>
+		statements: Array<Statement>
+	): { values: Array<Value>, effects: Effects }? mutates checker.state, body, statements => {
+		mutable found: Map<Integer, Value> = []
+		mutable effects = Effects.nothing()
+		for { position, argument } in positions {
+			let expected = at(parameters, position).valueType
+			let wants = Wants.Type { valueType = expected }
+			mutable value = expressions.value(checker, body, argument, wants) ?? return none
+			if changed is not none
+				and not iteration.checkAlias(checker, body, changed, value.expression, name) {
+				return none
+			}
+			effects = effects.followedBy(value.effects)
+			if not effects.completes {
+				statements.push(Statement.Expression { value = value.expression })
+				return { values = [], effects }
+			}
+			if not checker.state.code.expression(value.expression).isConstant() {
+				let span = value.span()
+				let local = functionArguments.bindArgument(
+					checker
+					body
+					expected
+					value
+					statements
+				)
+					?? return none
+				value = functionArguments.wholeArgument(checker, body, local, expected, span)
+					?? return none
+			}
+			found[position] = value
+		}
+		mutable values: Array<Value> = []
+		for _parameter, position in parameters {
+			use value = found.get(position)
+			if value is none { return none }
+			values.push(copy value)
+		}
+		{ values, effects }
+	}
+
+	function voidBlock = (
+		code: Code
+		statements: Array<Statement>
+		effects: Effects
+		span: SourceSpan
+	): Value mutates code => {
+		let block = code.addBlock({ statements = copy statements })
+		let after = effects.followedBy(Effects.effect(false, true))
+		Value.new(code, ExpressionKind.Sequence { block }, ValueType.Void, span, effects = after)
+	}
+}
+
+function builtinOf = (change: ArrayChange): Builtin? => when change is {
+	ArrayChange.push => Builtin.arrayPush
+	ArrayChange.insert => Builtin.arrayInsert
+	ArrayChange.delete => Builtin.arrayDelete
+	ArrayChange.take => Builtin.arrayTake
+	ArrayChange.pop => Builtin.arrayPop
+	ArrayChange.sort => Builtin.arraySort
+	ArrayChange.reverse => Builtin.arrayReverse
+	ArrayChange.clear | ArrayChange.reserve => none
+}
+
+function localRead = (
+	code: Code
+	local: LocalId
+	valueType: ValueType
+	span: SourceSpan
+): Value mutates code => Value.new(code, ExpressionKind.Local { local }, valueType, span)
+
+function changeParameters = (
+	checker: Checker
+	change: ArrayChange
+	array: ValueType
+): Array<FormalParameter> => {
+	let integer = expressions.integer(checker)
+	let index = FormalParameter { name = "index", valueType = ValueType.Integer(integer) }
+	let item = FormalParameter {
+		name = "item"
+		valueType = checker.state.types.arrayItem(array) ?? ValueType.Never
+	}
+	when change is {
+		ArrayChange.push => [item]
+		ArrayChange.insert => [index, item]
+		ArrayChange.delete | ArrayChange.take => [index]
+		ArrayChange.reserve => {
+			let count = IntegerType { ...integer, minimum = 0n }
+			[{ name = "additional", valueType = ValueType.Integer(count) }]
+		}
+		ArrayChange.pop | ArrayChange.clear | ArrayChange.sort | ArrayChange.reverse => []
+	}
+}
+
+-- What the change does to the references to the items.
+function changeOf = (method: ArrayChange, valueType: ValueType, length: Side): Change => {
+	let isStable = valueType is ValueType.Array
+		and (valueType.onlyGrows() or valueType.isPool() or valueType.capacity() is not none)
+	when method is {
+		ArrayChange.reserve => if isStable { Change.Capacity } else { Change.Payload }
+		ArrayChange.push => if isStable { Change.RetainItems } else { Change.Payload }
+		ArrayChange.pop => Change.pop(length)
+		else => Change.Payload
+	}
+}
+
+-- Relate the new length to the old one whenever the change is exact.
+-- A pop of a possibly empty array changes the length by either zero or one.
+function updateLength = (
+	body: Body
+	change: ArrayChange
+	local: LocalId
+	given: Side
+) mutates body => {
+	if change is ArrayChange.reserve | ArrayChange.sort | ArrayChange.reverse { return }
+	if change == ArrayChange.clear {
+		body.facts.assign(local, Side.within(Interval.exact(0n)))
+		return
+	}
+	mutable length = body.facts.resolve(given)
+	let { minimum, maximum } = length.interval
+	if change is ArrayChange.push | ArrayChange.insert {
+		body.facts.assign(local, length.plus(1n))
+		return
+	}
+	if minimum == 0n {
+		if change == ArrayChange.pop {
+			let most = if maximum > 0n { maximum - 1n } else { 0n }
+			body.facts.assign(local, Side.within(Interval { minimum, maximum = most }))
+			return
+		}
+		let empty = Side.within(Interval.exact(0n))
+		body.facts.learn(Bound { left = empty, right = length, maximum = -1n })
+		length.interval.minimum = 1n
+	}
+	body.facts.assign(local, length.plus(-1n))
+}
+
+function zeroOf = (
+	checker: Checker
+	item: ValueType
+	span: SourceSpan
+): Value? mutates checker.state => {
+	if item is ValueType.BigInt { return bigIntegers.bigInteger(checker, 0n, span) }
+	if item is ValueType.Percentage {
+		let integer = ValueType.Integer(expressions.integer(checker))
+		let zero = Value.integer(checker.state.code, 0n, integer, span)
+		return arithmetic.percentage(checker, zero, span)
+	}
+	if checker.state.types.onlyFloatLiterals(item) {
+		return Value.float(checker.state.code, 0.0, ValueType.Float, span)
+	}
+	if item is ValueType.Float | ValueType.Float32 {
+		return Value.float(checker.state.code, 0.0, item, span)
+	}
+	if not integerUnions.onlyIntegers(checker.state.types, item) {
+		let found = checker.typeName(item)
+		let message = "`sum` needs numeric items, but this collection contains values of type `{found}`"
+		checker.error(codes.nonNumericSum, message, span)
+		return none
+	}
+	let number = integerUnions.integerHull(checker.state.types, item) ?? return none
+	let base = number.base.whole(checker.target)
+	if not Interval.of(base).contains(Interval.of(number)) {
+		checker.error(
+			codes.mixedIntegerTypes
+			"No fixed integer base can hold every item of this collection. Convert the items to BigInt before summing them"
+			span
+		)
+		return none
+	}
+	Value.integer(checker.state.code, 0n, ValueType.Integer(base), span)
+}
+
+function checkOrder = (
+	checker: Checker
+	method: ArrayChange
+	id: ArrayId
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	let item = checker.state.types.itemType(id)
+	if method != ArrayChange.sort
+		or item.isNumber()
+		or item is ValueType.String
+		or integerUnions.onlyIntegers(checker.state.types, item)
+		or strings.literalLength(checker, item) is not none {
+		return true
+	}
+	let found = checker.typeName(item)
+	let message = "The items of type `{found}` have no natural order. Sort numbers or strings"
+	checker.error(codes.unorderedItems, message, span)
+	false
+}
+
+function arrayCall = (
+	checker: Checker
+	body: Body
+	array: Value
+	id: ArrayId
+	method: ArrayChange
+	values: Array<Value>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	if not checkOrder(checker, method, id, span) { return none }
+	let item = checker.state.types.itemType(id)
+	let capacity = id.capacity()
+	if method == ArrayChange.push and capacity is not none {
+		return inlinePush(checker, body, array, capacity, at(values, 0), span)
+	}
+	let result = when method is {
+		ArrayChange.take => item
+		ArrayChange.pop => checker.optional(item)
+		else => ValueType.Void
+	}
+	mutable operands = [copy array]
+	append(operands, values)
+	changeCall(checker.state.code, method, operands, result, span)
+}
+
+function inlinePush = (
+	checker: Checker
+	body: Body
+	array: Value
+	capacity: UInt32
+	item: Value
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let limit = BigInt(capacity)
+	let room = Bound {
+		left = array.side()
+		right = Side.within(Interval.exact(limit))
+		maximum = -1n
+	}
+	let operands = [copy array, copy item]
+	let proof = body.facts.prove(room)
+	if proof == Proof.always {
+		return changeCall(checker.state.code, ArrayChange.push, operands, ValueType.Void, span)
+	}
+	if proof == Proof.never {
+		checker.error(
+			codes.inlineFull
+			"This inline array is full ({capacity} items). Remove an item or increase its capacity"
+			span
+		)
+		return none
+	}
+	-- The handler sees the previous length. Only the successful path learns room.
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let most = Value.integer(checker.state.code, limit, integer, span)
+	let length = arrays.length(checker, array, array.span())
+	let fits = comparisons.compared(checker, [length, most], [ComparisonOperator.less], span)
+		?? return none
+	let failure = errors.operationFailure(checker, body, "push", "CapacityError", [], span)
+		?? return none
+	body.facts.learn(room)
+	let push = changeCall(checker.state.code, ArrayChange.push, operands, ValueType.Void, span)
+	errors.choice(checker, fits, push, failure, ValueType.Void, span)
 }

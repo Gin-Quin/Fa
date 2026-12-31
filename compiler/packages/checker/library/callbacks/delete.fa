@@ -1,0 +1,181 @@
+-- Commit each deletion before the next predicate. On a throw the
+-- unvisited items and the item at which it failed are still present.
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use overlap = root.access.overlap
+use arithmetic = root.arithmetic
+use arrayMethods = root.arrayMethods.core
+use { ArrayChange } = root.arrayMethods.core
+use arrays = root.arrays
+use callbacks = root.callbacks.core
+use { CallbackUse, Inputs } = root.callbacks.core
+use { Checker } = root.check
+use {
+	ArithmeticOperator
+	Block
+	Builtin
+	Callee
+	ExpressionKind
+	Statement
+	TableKind
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use errors = root.errors
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use iteration = root.iteration
+use objects = root.objects.core
+use relationChanges = root.relations.changes
+use elements = root.relations.elements
+use { Body } = root.scopes
+use tableMethods = root.tableMethods
+use { Value, Wants } = root.values
+
+export namespace = {
+	function deleteWhere = (
+		checker: Checker
+		body: Body
+		given: Value
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let valueType = given.valueType()
+		if onlyGrows(valueType) {
+			let message = "A growing collection cannot remove entries"
+			checker.error(codes.growingChange, message, span)
+			return none
+		}
+		let argument = functionArguments.singleArgument(
+			checker
+			"deleteWhere"
+			span
+			arguments
+			"callback"
+		)
+			?? return none
+		mutable collection = copy given
+		mutable statements: Array<Statement> = []
+		let local = iteration.mutableReceiver(checker, body, collection, "deleteWhere", statements)
+			?? return none
+		let path = objects.writablePath(checker, body, collection, statements) ?? return none
+		let inputs = Inputs.of(checker, valueType)
+		let usage = CallbackUse {
+			parameters = predicateParameters(inputs)
+			result = ValueType.Boolean
+			elements = { collection = copy collection, parameter = 0 }
+		}
+		let predicate = callbacks.callback(checker, body, collection, argument, usage)
+			?? return none
+		let effects = collection.effects.followedBy(predicate.effects)
+		if not effects.completes {
+			statements.push(Statement.Expression { value = predicate.expression })
+			return Value.stopped(checker.state.code, statements, effects, span)
+		}
+		if not tableMethods.collectionWrite(checker, body, local, path, valueType, span) {
+			return none
+		}
+		if not overlap.exclusiveReceiver(checker, body, collection, predicate) { return none }
+		let linked = relationChanges.linkedBy(checker, body, local, path, valueType, span)
+			?? return none
+		let predicateType = predicate.valueType()
+		assert predicateType is ValueType.Function
+		let { parameters, errors as failures } = copy checker.state.types.signature(
+			predicateType.id
+		)
+		if failures is not ValueType.Never
+			and not errors.fails(checker, body, failures, "callback", span) {
+			return none
+		}
+		let held = functionArguments.bindArgument(
+			checker
+			body
+			predicateType
+			predicate
+			statements
+		)
+			?? return none
+		let function_ = expressions.localValue(checker, body, held, span) ?? return none
+
+		-- The range captures the original length. Each deletion shifts the
+		-- next entry into the same position, so only retained items advance it. The slots of a
+		-- pool stay where they are.
+		let integer = ValueType.Integer(expressions.integer(checker))
+		let zero = Value.integer(checker.state.code, 0n, integer, span)
+		let element = checker.state.types.collectionItem(valueType) ?? return none
+		let isPool = valueType.isPool()
+		let repeated = arrayMethods.foldCollection(
+			checker
+			body
+			collection
+			zero
+			(checker, body, local, kept, _item, position): Block? => {
+				let index = if isPool { copy position } else { copy kept }
+				let item = arrays.arrayRead(checker, collection, none, index, element, span)
+				let tested = elements.withSlots(
+					checker
+					function_
+					inputs.arguments(checker, item, position)
+				)
+				let test = callbacks.invokeCallback(
+					checker.state.code
+					function_
+					tested
+					parameters.length
+					ValueType.Boolean
+					span
+				)
+				let one = Value.integer(checker.state.code, 1n, integer, span)
+				let wants = Wants.Type { valueType = integer }
+				let operator = ArithmeticOperator.add
+				let next = arithmetic.binary(checker, body, operator, index, one, wants)
+					?? return none
+				mutable leaving: Array<Statement> = []
+				if not relationChanges.endLinks(checker, body, linked, index, leaving) {
+					return none
+				}
+				let removed = if valueType is ValueType.Table {
+					let take = ExpressionKind.Call {
+						callee = Callee.Builtin { builtin = Builtin.tableTake }
+						arguments = [collection.expression, index.expression]
+					}
+					checker.state.code.add(take, element, span)
+				} else {
+					arrayMethods.changeCall(
+						checker.state.code
+						ArrayChange.delete
+						[copy collection, index]
+						ValueType.Void
+						span
+					).expression
+				}
+				leaving.push(Statement.Expression { value = removed })
+				let advance = Statement.Assign { local, path = [], value = next.expression }
+				let kind = ExpressionKind.If {
+					condition = test.expression
+					thenBlock = checker.state.code.addBlock({ statements = leaving })
+					elseBlock = if isPool { none } else {
+						checker.state.code.addBlock({ statements = [advance] })
+					}
+				}
+				let step = checker.state.code.add(kind, ValueType.Void, span)
+				{ statements = [Statement.Expression { value = step }], result = none }
+			}
+		)
+			?? return none
+		statements.push(Statement.Expression { value = repeated.expression })
+		arrayMethods.voidBlock(checker.state.code, statements, effects, span)
+	}
+}
+
+function onlyGrows = (valueType: ValueType): Boolean => when valueType is {
+	ValueType.Table as id => id.kind is TableKind.growingMap | TableKind.growingSet
+	ValueType.Array as id => id.onlyGrows()
+	else => false
+}
+
+-- The predicate of an array doesn't receive the index.
+function predicateParameters = (inputs: Inputs): Array<ValueType> => when inputs is {
+	Inputs.Array | Inputs.Set as { item } => [item]
+	Inputs.Map as { key, value } => [key, value]
+}

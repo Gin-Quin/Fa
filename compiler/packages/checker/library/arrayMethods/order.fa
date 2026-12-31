@@ -1,0 +1,213 @@
+-- A comparator runs in the same order on every engine. Adjacent exchanges
+-- keep equivalent items in order. A failure leaves a permutation of the
+-- original array, including all exchanges completed before the failure.
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use overlap = root.access.overlap
+use arrayMethods = root.arrayMethods.core
+use arrays = root.arrays
+use callbacks = root.callbacks.core
+use { CallbackUse } = root.callbacks.core
+use { Checker } = root.check
+use {
+	ArithmeticOperator
+	Builtin
+	Callee
+	ComparisonOperator
+	ExpressionKind
+	IntegerRange
+	LengthUse
+	Overflow
+	Statement
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use errors = root.errors
+use expressions = root.expressions
+use integerUnions = root.integerUnions
+use { Body } = root.scopes
+use { Effects, Value } = root.values
+use whens = root.whenExpressions
+
+export namespace = {
+	-- The receiver is copied once the argument has run.
+	function sortedBy = (
+		checker: Checker
+		body: Body
+		given: Value
+		node: NodeId
+		span: SourceSpan
+	): Value? mutates checker.state, body =>
+		whens.heldOperand(checker, body, given, span, true, (checker, body, source): Value? => {
+			let array = expressions.localValue(checker, body, source, span) ?? return none
+			let { order, item } = orderFunction(checker, body, array, node) ?? return none
+			whens.capture(checker, body, order, span, true, (checker, body, order): Value? => {
+				mutable array = expressions.localValue(checker, body, source, span) ?? return none
+				let { interval, origin } = array.side()
+				array.storedCollection(checker)
+				let valueType = checker.state.types.orderedArray(array.valueType())
+				array.retype(checker.state.code, valueType)
+				mutable sorted = whens.capture(
+					checker
+					body
+					array
+					span
+					true
+					(checker, body, local): Value? => {
+						let compare = expressions.localValue(checker, body, order, span)
+							?? return none
+						let result = expressions.localValue(checker, body, local, span)
+							?? return none
+						let sort = insertionSort(checker, body, result, compare, item, span)
+							?? return none
+						let block = checker.state.code.addBlock({
+							statements = [Statement.Expression { value = sort.expression }]
+							result = result.expression
+						})
+						Value.new(
+							checker.state.code
+							ExpressionKind.Sequence { block }
+							result.valueType()
+							span
+							effects = sort.effects
+						)
+					}
+				)
+					?? return none
+				sorted.interval = interval
+				sorted.origin = origin
+				sorted
+			})
+		})
+
+	function sortBy = (
+		checker: Checker
+		body: Body
+		array: Value
+		node: NodeId
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let { order, item } = orderFunction(checker, body, array, node) ?? return none
+		if not overlap.exclusiveReceiver(checker, body, array, order) { return none }
+		mutable sorted = whens.capture(
+			checker
+			body
+			order
+			span
+			true
+			(checker, body, local): Value? => {
+				let compare = expressions.localValue(checker, body, local, span) ?? return none
+				insertionSort(checker, body, array, compare, item, span)
+			}
+		)
+			?? return none
+		sorted.effects = array.effects.followedBy(sorted.effects)
+		sorted
+	}
+}
+
+function orderFunction = (
+	checker: Checker
+	body: Body
+	array: Value
+	node: NodeId
+): { order: Value, item: ValueType }? mutates checker.state, body => {
+	arrays.inferredType(checker, array.valueType(), array.span()) ?? return none
+	let item = checker.state.types.arrayItem(array.valueType()) ?? return none
+	let usage = CallbackUse { parameters = [item, item] }
+	let order = callbacks.callback(checker, body, array, node, usage) ?? return none
+	{ order, item }
+}
+
+function insertionSort = (
+	checker: Checker
+	body: Body
+	array: Value
+	order: Value
+	item: ValueType
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let valueType = order.valueType()
+	if valueType is not ValueType.Function { return none }
+	let { parameters, result, errors as failures } = copy checker.state.types.signature(
+		valueType.id
+	)
+	if not result.isNumber() and not integerUnions.onlyIntegers(checker.state.types, result) {
+		checker.error(codes.typeMismatch, "An order function must return a number", span)
+		return none
+	}
+	if failures is not ValueType.Never
+		and not errors.fails(checker, body, failures, "order", span) {
+		return none
+	}
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let index = body.temporary(span, integer)
+	let cursor = body.temporary(span, integer)
+	let readCursor = ExpressionKind.Local { local = cursor }
+	let current = Value.new(checker.state.code, readCursor, integer, span)
+	let zero = Value.integer(checker.state.code, 0n, integer, span)
+	let one = Value.integer(checker.state.code, 1n, integer, span)
+	let greater = [ComparisonOperator.greater]
+	let within = comparisons.compared(checker, [current, zero], greater, span) ?? return none
+	-- In the inner loop 0 < cursor <= index < array.length.
+	let before = ExpressionKind.Arithmetic {
+		operator = ArithmeticOperator.subtract
+		left = current.expression
+		right = one.expression
+		overflow = Overflow.impossible
+	}
+	let previous = Value.new(checker.state.code, before, integer, span)
+	let left = arrays.arrayRead(checker, array, none, previous, item, span)
+	let right = arrays.arrayRead(checker, array, none, current, item, span)
+	let compared = callbacks.invokeCallback(
+		checker.state.code
+		order
+		[left, right]
+		parameters.length
+		result
+		span
+	)
+	let isInverted = comparisons.compared(checker, [compared, zero], greater, span) ?? return none
+	-- An exchange keeps both items live, including resources with a destructor.
+	let exchange = ExpressionKind.Call {
+		callee = Callee.Builtin { builtin = Builtin.arraySwap }
+		arguments = [array.expression, previous.expression, current.expression]
+	}
+	let swap = [
+		Statement.Expression { value = checker.state.code.add(exchange, ValueType.Void, span) }
+		Statement.Assign { local = cursor, path = [], value = previous.expression }
+	]
+	let step = ExpressionKind.If {
+		condition = isInverted.expression
+		thenBlock = checker.state.code.addBlock({ statements = swap })
+		elseBlock = checker.state.code.addBlock({
+			statements = [Statement.Break { value = none }]
+		})
+	}
+	let moved = Statement.Expression { value = checker.state.code.add(step, ValueType.Void, span) }
+	let insert = Statement.While {
+		binding = none
+		condition = within.expression
+		body = checker.state.code.addBlock({ statements = [moved] })
+	}
+	let end = arrays.lengthFor(checker, LengthUse.walk, array, span)
+	let first = checker.state.code.add(ExpressionKind.Local { local = index }, integer, span)
+	let visit = Statement.For {
+		local = index
+		codePoint = none
+		range = IntegerRange.Direct {
+			start = one.expression
+			end = end.expression
+			inclusive = false
+			span
+		}
+		body = checker.state.code.addBlock({
+			statements = [Statement.Declare { local = cursor, value = first }, insert]
+		})
+		bodyCompletes = true
+		isParallel = false
+		threads = none
+	}
+	arrayMethods.voidBlock(checker.state.code, [visit], Effects.nothing(), span)
+}

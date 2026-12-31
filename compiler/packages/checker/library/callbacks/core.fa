@@ -444,8 +444,8 @@ function foldCallback = (
 				else => item
 			}
 			append(arguments, inputs.arguments(checker, item, position))
-			let given = elements.withSlots(checker, function_, arguments)
-			let called = invokeCallback(checker.state.code, function_, given, count, output, span)
+			let passed = elements.withSlots(checker, function_, arguments)
+			let called = invokeCallback(checker.state.code, function_, passed, count, output, span)
 			mutable statements = copy round.statements
 			append(statements, step(checker, method, local, current, matched, called, span))
 			{ statements, result = none }

@@ -1,6 +1,31 @@
--- The literals and the reads of sets and maps.
-use { ExpressionId } = root.checked.core
-use { Origin, Side } = root.facts
+-- Sets hold their keys. Map items are pairs, compared only by their first field.
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use accessIndices = root.access.indices
+use { Checker } = root.check
+use {
+	Code
+	ExpressionId
+	ExpressionKind
+	IndexInput
+	ObjectPart
+	TableId
+	TableKind
+	TemplatePart
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use errors = root.errors
+use expressions = root.expressions
+use { Condition, Origin, Side } = root.facts
+use functionValues = root.functions.values
+use { Interval } = root.intervals
+use { Body } = root.scopes
+use tableMethods = root.tableMethods
+use tuples = root.tuples
+use { Value, Wants } = root.values
+use whens = root.whenExpressions
+use { keyIndex } = tables
 
 export namespace = {
 	type MapTest = {
@@ -8,4 +33,273 @@ export namespace = {
 		guard: Side?
 		key: ExpressionId
 	}
+
+	function tableType = (
+		checker: Checker
+		kind: TableKind
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		let isMap = kind is TableKind.map | TableKind.growingMap
+		if arguments.length != (if isMap { 2 } else { 1 }) {
+			let parameters = if isMap { "Key, Value" } else { "Item" }
+			let message = "Write the type parameters as `{kind.name()}<{parameters}>`"
+			checker.error(codes.unknownType, message, span)
+			return none
+		}
+		let item = if isMap {
+			tuples.tupleType(checker, arguments, span)
+		} else {
+			checker.writtenType(arguments[0], false)
+		}
+			?? return none
+		checkedTable(checker, item, kind, span)
+	}
+
+	function checkedTable = (
+		checker: Checker
+		item: ValueType
+		kind: TableKind
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		if kind is TableKind.map | TableKind.growingMap and not isPair(checker, item) {
+			let message = "A map needs a collection of (key, value) pairs"
+			checker.error(codes.typeMismatch, message, span)
+			return none
+		}
+		let valueType = checker.state.types.table(item, kind)
+		assert valueType is ValueType.Table
+		let key = checker.state.types.tableKey(valueType)
+		if functionValues.lacksEquality(checker, key) {
+			let found = expressions.describe(checker, key)
+			checker.error(
+				codes.incomparableKey
+				"A key needs equality, and {found} holds a function, a task, a subscription or a shared value"
+				span
+			)
+			return none
+		}
+		if checker.state.types.containsType([key], (part) => part.isPool()) {
+			let message = "A pool has no order, so it can't be in a key"
+			checker.error(codes.incomparableKey, message, span)
+			return none
+		}
+		valueType
+	}
+
+	-- The origin of a map literal, whose keys are known.
+	function mapLiteralKeys = (
+		checker: Checker
+		body: Body
+		entries: Array<ExpressionId>
+		id: TableId
+	): Origin? mutates checker.state, body => {
+		mutable keys: Array<ExpressionId> = []
+		for entry in entries {
+			let key = entryKey(checker.state.code, entry)
+			if key is none { continue }
+			if keys.some((previous) => sameLiteral(checker.state.code, previous, key)) {
+				let message = "This key already has a value in the map literal"
+				let place = checker.state.code.expression(key).span
+				checker.error(codes.duplicateKey, message, place)
+				return none
+			}
+			keys.push(key)
+		}
+		let lengths = Interval.ofType(ValueType.Table(id)) ?? return none
+		let source = body.facts.newValue(lengths).origin ?? return none
+		for key in keys {
+			if sameLiteral(checker.state.code, key, key) {
+				body.mapTests.push(MapTest { source, guard = none, key })
+			}
+		}
+		source
+	}
+
+	function tableMembership = (
+		checker: Checker
+		body: Body
+		table: Value
+		key: Value
+		keyFirst: Boolean
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		if not key.effects.completes { return stoppedKey(checker.state.code, table, key, span) }
+		let valueType = table.valueType()
+		let source = table.origin
+		mutable meaning: Condition? = none
+		if valueType is ValueType.Table
+			and valueType.isMap()
+			and source is not none
+			and isStableKey(body, checker.state.code, key.expression) {
+			let answers = Interval.ofType(ValueType.Boolean) ?? return none
+			let guard = body.facts.newValue(answers)
+			body.mapTests.push(MapTest { source, guard, key = key.expression })
+			meaning = Condition.holds(guard)
+		}
+		let index = keyIndex(checker, table, key, keyFirst, span)
+		mutable found = tableMethods.keyFound(checker, index, span) ?? return none
+		found.meaning = meaning
+		found
+	}
+
+	function keyIndex = (
+		checker: Checker
+		table: Value
+		key: Value
+		keyFirst: Boolean
+		span: SourceSpan
+	): Value mutates checker.state.code => {
+		let effects = if keyFirst {
+			key.effects.followedBy(table.effects)
+		} else {
+			table.effects.followedBy(key.effects)
+		}
+		let kind = ExpressionKind.KeyIndex {
+			table = table.expression
+			key = key.expression
+			keyFirst
+		}
+		let integer = ValueType.Integer(expressions.integer(checker))
+		Value.new(checker.state.code, kind, integer, span, none, effects)
+	}
+
+	-- The index belongs to the evaluated table. Keep the original place for
+	-- writes through a value, while the key lookup reads the saved receiver.
+	function mapItem = (
+		checker: Checker
+		body: Body
+		map: Value
+		id: TableId
+		index: NodeId
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let pair = checker.state.types.mapPair(id) ?? return none
+		let wants = Wants.Type { valueType = pair.key }
+		let key = expressions.value(checker, body, index, wants) ?? return none
+		if not key.effects.completes { return stoppedKey(checker.state.code, map, key, span) }
+		let source = body.searched(checker.state.code, map)
+		let read = ExpressionKind.Local { local = source }
+		let saved = Value.new(checker.state.code, read, ValueType.Table(id), map.span())
+		let identity = accessIndices.keyed(checker.state.code, key)
+		let position = if hasKey(body, checker.state.code, map, key) {
+			keyIndex(checker, saved, key, false, span)
+		} else {
+			checkedKey(checker, body, saved, key, span) ?? return none
+		}
+		let kind = ExpressionKind.Index {
+			array = map.expression
+			input = IndexInput.MapSlot { table = source, key = identity, optional = false }
+			index = accessIndices.plain(checker.state.code, position.expression)
+		}
+		let entry = checker.state.code.add(kind, checker.state.types.tableItem(id), span)
+		let effects = map.effects.followedBy(position.effects)
+		let field = ExpressionKind.Field { object = entry, field = 1 }
+		Value.new(checker.state.code, field, pair.value, span, none, effects)
+	}
 }
+
+function sameLiteral = (code: Code, left: ExpressionId, right: ExpressionId): Boolean => {
+	use first = code.expression(left).kind
+	use second = code.expression(right).kind
+	when first is {
+		ExpressionKind.Integer as { value } =>
+			second is ExpressionKind.Integer and value == second.value
+		ExpressionKind.BigInt as { value } =>
+			second is ExpressionKind.BigInt and value == second.value
+		ExpressionKind.String as { value } =>
+			second is ExpressionKind.String and value == second.value
+		ExpressionKind.Boolean as { value } =>
+			second is ExpressionKind.Boolean and value == second.value
+		ExpressionKind.None => second is ExpressionKind.None
+		ExpressionKind.Float as { value } =>
+			second is ExpressionKind.Float
+				and (value == second.value or value.isNaN() and second.value.isNaN())
+		ExpressionKind.Object as { parts } =>
+			second is ExpressionKind.Object and sameParts(code, parts, second.parts)
+		else => false
+	}
+}
+
+function isPair = (checker: Checker, item: ValueType): Boolean =>
+	item is ValueType.Object
+		and checker.state.types.isTuple(item.id)
+		and checker.state.types.fields(item.id).length == 2
+
+function stoppedKey = (
+	code: Code
+	table: Value
+	key: Value
+	span: SourceSpan
+): Value mutates code => {
+	mutable stopped = copy key
+	stopped.after(code, table)
+	stopped.at(code, span)
+	stopped
+}
+
+function entryKey = (code: Code, entry: ExpressionId): ExpressionId? => {
+	use kind = code.expression(entry).kind
+	if kind is not ExpressionKind.Object { return none }
+	use first = kind.parts.get(0)
+	if first is ObjectPart.Value and first.field == 0 { first.value } else { none }
+}
+
+function sameParts = (code: Code, first: Array<ObjectPart>, second: Array<ObjectPart>): Boolean =>
+	first.length == second.length and first.every((part) => {
+		if part is not ObjectPart.Value { return false }
+		let { field, value } = part
+		second.some(
+			(other) =>
+				other is ObjectPart.Value
+					and other.field == field
+					and sameLiteral(code, value, other.value)
+		)
+	})
+
+function isStableKey = (body: Body, code: Code, key: ExpressionId): Boolean => {
+	use kind = code.expression(key).kind
+	if kind is not ExpressionKind.Local { return sameLiteral(code, key, key) }
+	use state = body.local(kind.local)
+	not state.kind.isMutable() and state.itemOf is none
+}
+
+function hasKey = (body: Body, code: Code, map: Value, key: Value): Boolean => {
+	let source = map.origin
+	if source is none { return false }
+	use kind = code.expression(key.expression).kind
+	body.mapTests.some((test) => {
+		if test.source != source { return false }
+		let guard = test.guard
+		if guard is not none and body.facts.resolve(guard).interval.minimum != 1n { return false }
+		if sameLiteral(code, test.key, key.expression) { return true }
+		use tested = code.expression(test.key).kind
+		tested is ExpressionKind.Local
+			and kind is ExpressionKind.Local
+			and tested.local == kind.local
+	})
+}
+
+function checkedKey = (
+	checker: Checker
+	body: Body
+	map: Value
+	key: Value
+	span: SourceSpan
+): Value? mutates checker.state, body =>
+	whens.held(checker, body, key, span, (checker, body, local): Value? => {
+		let key = expressions.localValue(checker, body, local, span) ?? return none
+		let found = keyIndex(checker, map, key, false, span)
+		whens.held(checker, body, found, span, (checker, body, local): Value? => {
+			let position = expressions.localValue(checker, body, local, span) ?? return none
+			let isPresent = tableMethods.keyFound(checker, position, span) ?? return none
+			let text = ExpressionKind.Template {
+				parts = [TemplatePart.Expression { value = key.expression }]
+			}
+			let field = Value.new(checker.state.code, text, ValueType.String, span)
+			let failure = errors.operationFailure(checker, body, "[]", "KeyNotFound", [field], span)
+				?? return none
+			let integer = ValueType.Integer(expressions.integer(checker))
+			errors.choice(checker, isPresent, position, failure, integer, span)
+		})
+	})

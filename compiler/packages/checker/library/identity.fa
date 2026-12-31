@@ -1,0 +1,562 @@
+-- Numbers that name the same declaration, type or contract in every compilation. The positions of
+-- a table depend on what was checked before, so nothing that outlives a compilation uses them: an
+-- identity comes only from names, files and structure.
+use { Name } = deps.parser.nodes
+use { ordered, small } = deps.foundation
+use contracts = root.access.identity
+use { Checker } = root.check
+use {
+	ArrayStorage
+	Field
+	FieldMode
+	FunctionType
+	IntegerBase
+	IntegerType
+	ObjectOrigin
+	TableKind
+	Types
+	ValueType
+} = root.checked.core
+use { Hasher, identity as typeIdentity, storageIdentity } = identity
+
+export namespace = {
+	-- SipHash with one round for each word and three at the end. A list is its length and its
+	-- items, a text its bytes and 255.
+	type Hasher = {
+		first: UInt64 = 0x736F6D6570736575
+		second: UInt64 = 0x646F72616E646F6D
+		third: UInt64 = 0x6C7967656E657261
+		fourth: UInt64 = 0x7465646279746573
+
+		-- The bytes that wait for a whole word, and how many there are.
+		tail: UInt64 = 0
+		waiting: Integer where self is in 0..=7 = 0
+		length: UInt64 = 0
+
+		-- A 64-bit number, a count, or the position of a member in its declaration.
+		function number = (self, value: UInt64) mutates self => {
+			self.length = self.length.wrappingAdd(8)
+			if self.waiting == 0 {
+				self.compress(value)
+				return
+			}
+			let shift = 8 * self.waiting
+			self.compress(self.tail.bitOr(value.shiftLeft(shift)))
+			self.tail = value.shiftRight(64 - shift)
+		}
+
+		function count = (self, value: Integer) mutates self => {
+			assert value >= 0
+			self.number(value)
+		}
+
+		function byte = (self, value: UInt64) mutates self => {
+			self.length = self.length.wrappingAdd(1)
+			self.tail = self.tail.bitOr(value.shiftLeft(8 * self.waiting))
+			if self.waiting == 7 {
+				let word = self.tail
+				self.tail = 0
+				self.waiting = 0
+				self.compress(word)
+			} else {
+				self.waiting += 1
+			}
+		}
+
+		function boolean = (self, value: Boolean) mutates self => {
+			self.byte(if value { 1 } else { 0 })
+		}
+
+		-- A 32-bit number.
+		function shortNumber = (self, value: UInt32) mutates self => {
+			mutable rest: UInt64 = value
+			for 0..4 {
+				self.byte(rest.bitAnd(255))
+				rest = rest.shiftRight(8)
+			}
+		}
+
+		function text = (self, value: String) mutates self => {
+			for byte in value.toUtf8() { self.byte(byte) }
+			self.byte(255)
+		}
+
+		function numbers = (self, values: Array<UInt64>) mutates self => {
+			self.count(values.length)
+			for value in values { self.number(value) }
+		}
+
+		-- An integer of any type.
+		function integer = (self, value: BigInt) mutates self => {
+			self.count(2)
+			mutable rest = value
+			for 0..4 {
+				self.number(lowWord(rest))
+				rest = rest // wordCount
+			}
+		}
+
+		function finish = (self): UInt64 mutates self => {
+			self.compress(self.tail.bitOr(self.length.shiftLeft(56)))
+			self.third = self.third.bitXor(255)
+			for 0..3 { self.round() }
+			self.first.bitXor(self.second).bitXor(self.third).bitXor(self.fourth)
+		}
+
+		function compress = (self, word: UInt64) mutates self => {
+			self.fourth = self.fourth.bitXor(word)
+			self.round()
+			self.first = self.first.bitXor(word)
+		}
+
+		function round = (self) mutates self => {
+			mutable first = self.first.wrappingAdd(self.second)
+			mutable third = self.third.wrappingAdd(self.fourth)
+			mutable second = self.second.shiftLeft(13).bitOr(self.second.shiftRight(51))
+			mutable fourth = self.fourth.shiftLeft(16).bitOr(self.fourth.shiftRight(48))
+			second = second.bitXor(first)
+			fourth = fourth.bitXor(third)
+			first = first.shiftLeft(32).bitOr(first.shiftRight(32))
+			first = first.wrappingAdd(fourth)
+			third = third.wrappingAdd(second)
+			fourth = fourth.shiftLeft(21).bitOr(fourth.shiftRight(43)).bitXor(first)
+			second = second.shiftLeft(17).bitOr(second.shiftRight(47)).bitXor(third)
+			self.first = first
+			self.second = second
+			self.third = third.shiftLeft(32).bitOr(third.shiftRight(32))
+			self.fourth = fourth
+		}
+	}
+
+	function ofText = (text: String): UInt64 => {
+		mutable hasher: Hasher = {}
+		hasher.text(text)
+		hasher.finish()
+	}
+
+	function ofNumber = (number: UInt64): UInt64 => {
+		mutable hasher: Hasher = {}
+		hasher.number(number)
+		hasher.finish()
+	}
+
+	function pair = (first: UInt64, second: UInt64): UInt64 => {
+		mutable hasher: Hasher = {}
+		hasher.number(first)
+		hasher.number(second)
+		hasher.finish()
+	}
+
+	-- What has a name in a scope with an identity.
+	function named = (scope: UInt64, name: String): UInt64 => {
+		mutable hasher: Hasher = {}
+		hasher.number(scope)
+		hasher.text(name)
+		hasher.finish()
+	}
+
+	-- A number and what it is.
+	function labeled = (label: String, number: UInt64): UInt64 => {
+		mutable hasher: Hasher = {}
+		hasher.text(label)
+		hasher.number(number)
+		hasher.finish()
+	}
+
+	function ofList = (parts: Array<UInt64>): UInt64 => {
+		mutable hasher: Hasher = {}
+		hasher.numbers(parts)
+		hasher.finish()
+	}
+
+	-- A name of a file, a namespace or a block.
+	function nameIdentity = (checker: Checker, name: Name): UInt64 => {
+		use modules = checker.state.modules
+		named(modules.scopeIdentity(modules.scopeOf(name)), checker.text(name))
+	}
+
+	-- The declared type being read.
+	function typeDeclaration = (checker: Checker): UInt64 => {
+		let position = checker.state.typeScope
+		-- a type is read from its declaration
+		assert position is not none
+		deps.foundation.at(checker.state.types.declarations, position)
+	}
+
+	-- Runs `check` for the declaration with this identity: what it generates belongs to it.
+	function producing = <Result>(
+		checker: Checker
+		identity: UInt64
+		check: (checker: Checker) => Result mutates checker.state
+	): Result mutates checker.state => {
+		let producer = checker.state.producer
+		checker.state.producer = identity
+		let result = check(checker)
+		checker.state.producer = producer
+		result
+	}
+
+	-- The identity of the next thing that the declaration being checked generates.
+	function generatedIdentity = (checker: Checker): UInt64 mutates checker.state.generated => {
+		let count = small((checker.state.generated.get(checker.state.producer) ?? 0) + 1)
+		checker.state.generated[checker.state.producer] = count
+		mutable hasher: Hasher = {}
+		hasher.number(checker.state.producer)
+		hasher.shortNumber(count)
+		hasher.finish()
+	}
+
+	-- A type or a function, for the identity of its generic arguments.
+	function memberIdentity = (
+		checker: Checker
+		name: Name
+		owner: Integer?
+		arguments: UInt64
+	): UInt64 => {
+		use modules = checker.state.modules
+		let scope = if owner is none { modules.scopeIdentity(modules.current) } else {
+			deps.foundation.at(checker.state.types.declarations, owner)
+		}
+		mutable hasher: Hasher = {}
+		hasher.number(scope)
+		hasher.text(checker.text(name))
+		hasher.number(arguments)
+		hasher.finish()
+	}
+
+	function addSignature = (
+		checker: Checker
+		signature: FunctionType
+	): ValueType mutates checker.state.types => {
+		use types = checker.state.types
+		mutable hasher: Hasher = {}
+		hasher.count(signature.parameters.length)
+		for parameter in signature.parameters { hasher.number(typeIdentity(types, parameter)) }
+		hasher.count(2)
+		hasher.number(typeIdentity(types, signature.result))
+		hasher.number(typeIdentity(types, signature.errors))
+		hasher.boolean(signature.printsArguments)
+		hasher.boolean(signature.variadic)
+		hasher.boolean(signature.isAsync)
+		hasher.boolean(signature.isLent)
+		hasher.count(signature.names.length)
+		for name in signature.names { hasher.text(checker.text(name)) }
+		hasher.number(contracts.contractIdentity(checker, signature.contract))
+		let written = hasher.finish()
+		checker.state.types.functionType(signature, written)
+	}
+
+	-- A nominal type is its declaration, so that no cycle of types is ever followed.
+	function identity = (types: Types, valueType: ValueType): UInt64 =>
+		identityWith(types, valueType, true)
+
+	-- The identity that a type shares with those whose fields only differ by how the source declares
+	-- them: `state`, `readonly` or with a default.
+	function storageIdentity = (types: Types, valueType: ValueType): UInt64 =>
+		identityWith(types, valueType, false)
+
+	-- The order of the alternatives of a union: by kind, then by what the source writes.
+	function order = (types: Types, first: ValueType, second: ValueType): Integer => {
+		if first == second { return 0 }
+		if first is ValueType.Literal and second is ValueType.Literal {
+			return byText(types.literal(first.id), types.literal(second.id))
+		}
+		if first is ValueType.Tagged and second is ValueType.Tagged {
+			use left = types.tagged(first.id)
+			use right = types.tagged(second.id)
+			let name = byText(left.unionName, right.unionName)
+			if name != 0 { return name }
+			let declaration = byNumber(left.declaration, right.declaration)
+			return if declaration != 0 { declaration } else { first.id - second.id }
+		}
+		if first is ValueType.Enumeration and second is ValueType.Enumeration {
+			let name = byText(types.enumeration(first).name, types.enumeration(second).name)
+			return if name != 0 { name } else { byIdentity(types, first, second) }
+		}
+		if first is ValueType.Object and second is ValueType.Object {
+			let names = byFieldNames(types.fields(first.id), types.fields(second.id))
+			if names != 0 { return names }
+			-- Two unions with the same storage have their members at the same positions.
+			let storage = byNumber(storageIdentity(types, first), storageIdentity(types, second))
+			return if storage != 0 { storage } else { byIdentity(types, first, second) }
+		}
+		let kind = position(first)
+		if kind != position(second) { return kind - position(second) }
+		scalarOrder(types, first, second)
+	}
+}
+
+let wordCount = 2n ** 64
+
+-- The lowest 64 bits of an integer in two's complement.
+function lowWord = (value: BigInt): UInt64 => UInt64(value %% wordCount) catch _ => 0
+
+function identityWith = (types: Types, valueType: ValueType, hasMarks: Boolean): UInt64 => {
+	mutable hasher: Hasher = {}
+	when valueType is {
+		ValueType.Literal as { id } => {
+			hasher.text("literal")
+			hasher.text(types.literal(id))
+		}
+		ValueType.Fields as { id } => {
+			hasher.text("fields")
+			use flags = types.flags(id)
+			hasher.count(flags.length)
+			for flag in flags { hasher.text(flag) }
+		}
+		ValueType.Enumeration as id => {
+			hasher.text("enumeration")
+			hasher.number(types.enumeration(id).declaration)
+			let members = types.enumerationMembers(id)
+			hasher.count(members.length)
+			for member in members { hasher.integer(member.value) }
+		}
+		ValueType.Tagged as { id } => {
+			use member = types.tagged(id)
+			hasher.text("member")
+			hasher.number(member.declaration)
+			hasher.text(member.tag())
+		}
+		ValueType.Object as { id } => addObject(hasher, types, id, hasMarks)
+		ValueType.Array as id => {
+			let declaration = types.recursiveArray(id)
+			if declaration is not none {
+				hasher.text("recursive")
+				hasher.number(declaration)
+			} else {
+				hasher.text("array")
+				hasher.number(identityWith(types, types.itemType(id), hasMarks))
+				addStorage(hasher, id.storage)
+			}
+		}
+		ValueType.Table as id => {
+			hasher.text("table")
+			hasher.number(identityWith(types, types.tableItem(id), hasMarks))
+			hasher.number(tablePosition(id.kind))
+		}
+		ValueType.Union as id => {
+			hasher.text("union")
+			use alternatives = types.alternatives(id)
+			hasher.count(alternatives.length)
+			for member in alternatives { hasher.number(identityWith(types, member, hasMarks)) }
+		}
+		ValueType.Function as { id } => {
+			hasher.text("function")
+			hasher.number(types.functionIdentity(id))
+		}
+		ValueType.Task as { id } => {
+			let task = types.task(id)
+			hasher.text("task")
+			hasher.count(2)
+			hasher.number(identityWith(types, task.result, hasMarks))
+			hasher.number(identityWith(types, task.errors, hasMarks))
+		}
+		ValueType.Cell as { id } => {
+			hasher.text("cell")
+			hasher.number(identityWith(types, ValueType.Object { id }, hasMarks))
+		}
+		ValueType.Pointer as { id } => {
+			hasher.text("pointer")
+			hasher.number(identityWith(types, types.pointerTarget(id), hasMarks))
+		}
+		else => {
+			hasher.text("scalar")
+			addScalar(hasher, valueType)
+		}
+	}
+	hasher.finish()
+}
+
+function addObject = (
+	hasher: Hasher
+	types: Types
+	id: UInt32
+	hasMarks: Boolean
+) mutates hasher => when types.objectOrigin(id) is {
+	-- Its fields can still be unknown.
+	ObjectOrigin.Declaration as { declaration } => {
+		hasher.text("object")
+		hasher.number(deps.foundation.at(types.declarations, declaration))
+	}
+	ObjectOrigin.Component as { declaration } => {
+		hasher.text("element")
+		hasher.number(deps.foundation.at(types.declarations, declaration))
+	}
+	ObjectOrigin.Payload as { declaration } => {
+		hasher.number(deps.foundation.at(types.declarations, declaration))
+		addFields(hasher, types, types.fields(id), hasMarks)
+	}
+	ObjectOrigin.Structure => {
+		hasher.text("record")
+		addFields(hasher, types, types.fields(id), hasMarks)
+	}
+	ObjectOrigin.Callback as { identity } => {
+		hasher.text("closures")
+		hasher.number(identity)
+	}
+	ObjectOrigin.Rebuilt as { identity } => {
+		hasher.text("rebuilt")
+		hasher.number(identity)
+	}
+}
+
+function addFields = (
+	hasher: Hasher
+	types: Types
+	fields: Array<Field>
+	hasMarks: Boolean
+) mutates hasher => {
+	hasher.count(fields.length)
+	for field in fields {
+		hasher.text(field.name)
+		hasher.number(identityWith(types, field.valueType, hasMarks))
+		hasher.number(if hasMarks { 1 } else { 0 })
+		if hasMarks {
+			hasher.number(modePosition(field.mode))
+			hasher.boolean(field.requiredMethod)
+			hasher.boolean(field.default is not none)
+		}
+	}
+}
+
+function addStorage = (hasher: Hasher, storage: ArrayStorage) mutates hasher => {
+	hasher.number(storagePosition(storage))
+	if storage is ArrayStorage.Inline { hasher.shortNumber(storage.limit) }
+}
+
+function addScalar = (hasher: Hasher, valueType: ValueType) mutates hasher => {
+	hasher.number(position(valueType))
+	when valueType is {
+		ValueType.Integer as integer => {
+			hasher.number(basePosition(integer.base))
+			hasher.integer(integer.minimum)
+			hasher.integer(integer.maximum)
+		}
+		ValueType.FloatLiteral as { value } => hasher.number(literalBits(value))
+		ValueType.BooleanLiteral as { value } => hasher.boolean(value)
+		else => {}
+	}
+}
+
+-- Both signs of zero are the same type.
+function literalBits = (value: Float): UInt64 =>
+	if value == 0.0 { 0 } else { deps.foundation.floatBits(value) }
+
+-- The order of the kinds of types.
+function position = (valueType: ValueType): (Integer where self is in 0..25) => when valueType is {
+	ValueType.None => 0
+	ValueType.Integer => 1
+	ValueType.BigInt => 2
+	ValueType.Enumeration => 3
+	ValueType.Fields => 4
+	ValueType.Float => 5
+	ValueType.FloatLiteral => 6
+	ValueType.Float32 => 7
+	ValueType.Percentage => 8
+	ValueType.Boolean => 9
+	ValueType.BooleanLiteral => 10
+	ValueType.String => 11
+	ValueType.Literal => 12
+	ValueType.Union => 13
+	ValueType.Object => 14
+	ValueType.Array => 15
+	ValueType.Table => 16
+	ValueType.Function => 17
+	ValueType.Task => 18
+	ValueType.Pointer => 19
+	ValueType.Cell => 20
+	ValueType.Subscription => 21
+	ValueType.Tagged => 22
+	ValueType.Void => 23
+	ValueType.Never => 24
+}
+
+function basePosition = (base: IntegerBase): (Integer where self is in 0..11) => when base is {
+	IntegerBase.integer => 0
+	IntegerBase.int8 => 1
+	IntegerBase.int16 => 2
+	IntegerBase.int32 => 3
+	IntegerBase.int64 => 4
+	IntegerBase.int128 => 5
+	IntegerBase.uInt8 => 6
+	IntegerBase.uInt16 => 7
+	IntegerBase.uInt32 => 8
+	IntegerBase.uInt64 => 9
+	IntegerBase.uInt128 => 10
+}
+
+function storagePosition = (
+	storage: ArrayStorage
+): (Integer where self is in 0..8) => when storage is {
+	ArrayStorage.Dynamic => 0
+	ArrayStorage.Growing => 1
+	ArrayStorage.Inline => 2
+	ArrayStorage.Bytes => 3
+	ArrayStorage.Pool => 4
+	ArrayStorage.GrowingPool => 5
+	ArrayStorage.Columnar => 6
+	ArrayStorage.GrowingColumnar => 7
+}
+
+function tablePosition = (kind: TableKind): (Integer where self is in 0..4) => when kind is {
+	TableKind.map => 0
+	TableKind.set => 1
+	TableKind.growingMap => 2
+	TableKind.growingSet => 3
+}
+
+function modePosition = (mode: FieldMode): (Integer where self is in 0..3) => when mode is {
+	FieldMode.plain => 0
+	FieldMode.isReadonly => 1
+	FieldMode.followed => 2
+}
+
+function byNumber = (first: UInt64, second: UInt64): Integer =>
+	if first < second { -1 } else if first > second { 1 } else { 0 }
+
+function byInteger = (first: BigInt, second: BigInt): Integer =>
+	if first < second { -1 } else if first > second { 1 } else { 0 }
+
+function byIdentity = (types: Types, first: ValueType, second: ValueType): Integer =>
+	byNumber(typeIdentity(types, first), typeIdentity(types, second))
+
+-- The order of two texts by their characters.
+function byText = (first: String, second: String): Integer => {
+	if first == second { return 0 }
+	let left = first.toUtf8()
+	let right = second.toUtf8()
+	for byte, index in left {
+		let other = right.get(index) ?? return 1
+		if byte != other { return byte - other }
+	}
+	-1
+}
+
+function byFieldNames = (first: Array<Field>, second: Array<Field>): Integer => {
+	for field, index in first {
+		let other = second.get(index)?.name ?? return 1
+		let names = byText(field.name, other)
+		if names != 0 { return names }
+	}
+	if first.length < second.length { -1 } else { 0 }
+}
+
+-- The order of two types of one kind.
+function scalarOrder = (types: Types, first: ValueType, second: ValueType): Integer => {
+	if first is ValueType.Integer and second is ValueType.Integer {
+		return integerOrder(first, second)
+	}
+	if first is ValueType.FloatLiteral and second is ValueType.FloatLiteral {
+		return byNumber(literalBits(first.value), literalBits(second.value))
+	}
+	if first is ValueType.BooleanLiteral { return if first.value { 1 } else { -1 } }
+	if first is ValueType.Cell and second is ValueType.Cell { return first.id - second.id }
+	byIdentity(types, first, second)
+}
+
+function integerOrder = (first: IntegerType, second: IntegerType): Integer => {
+	let base = basePosition(first.base) - basePosition(second.base)
+	if base != 0 { return base }
+	let minimum = byInteger(first.minimum, second.minimum)
+	if minimum != 0 { minimum } else { byInteger(first.maximum, second.maximum) }
+}

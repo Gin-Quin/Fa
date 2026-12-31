@@ -1,0 +1,614 @@
+-- Effects are expressed in the caller's vocabulary at the call site.
+-- The signature keeps positions and field names, never a body-local id.
+use { SourceSpan } = deps.parser.source
+use { Name } = deps.parser.nodes
+use { at } = deps.foundation
+use checked = root.checked.core
+use {
+	ArithmeticOperator
+	Code
+	Dependent
+	ExpressionId
+	ExpressionKind
+	LocalId
+	PathStep
+	Returned
+	StoredCode
+	Types
+	ValueType
+} = root.checked.core
+use changes = root.access.changes
+use requirements = root.access.requirements
+use taken = root.access.taken
+use { Captures } = root.access.captures
+use { Known } = root.access.overlap
+use { Owner, Projection } = root.access.returns
+use { StructuralView } = root.access.views
+use { Checker } = root.check.core
+use check = root.check.core
+use codes = root.codes
+use { Moments } = root.contracts
+use relations = root.relations.core
+use { Body } = root.scopes
+use { Value } = root.values
+
+export namespace = {
+	type Access = {
+		requirements: Array<ValueType> = []
+		result: Owner? = none
+		projections: Array<Array<Projection>> = []
+		dependencies: Array<{ position: Integer, dependent: Dependent }> = []
+		changes: Array<Effect> = []
+
+		-- A module value the receiver lends to a callback for writing.
+		-- Check that callback's other accesses once its code is known.
+		loans: Array<{ position: Integer, name: Name }> = []
+
+		-- The parameters whose type makes them own their argument. Each other one borrows it.
+		taken: Array<Integer> = []
+
+		-- The access of a function that changes these parameters.
+		function changing = (
+			parameters: Array<{ position: Integer, declared: ValueType }>
+		): Self => Self { changes = [
+			for { position, declared } in parameters {
+				Effect { declared, root = Root.Parameter { position } }
+			}
+		] }
+
+		-- Whether the function changes nothing that its callers can see.
+		function changesNothing = (self): Boolean => self.changes.length == 0
+
+		function changedModules = (self): Array<Name> => [
+			for effect in self.changes {
+				if effect.root is Root.Module { copy effect.root.name }
+			}
+		]
+
+		-- Whether it is that of an event handler.
+		function handlesEvents = (self): Boolean =>
+			self.changes.some((effect) => effect.root is Root.Events)
+
+		-- Makes it the access of an event handler, which can change more than its type says.
+		function handleEvents = (self) mutates self.changes => {
+			self.changes.push(Effect.events())
+		}
+
+		-- A borrowed callback can lend additional effects to the particular
+		-- call that executes it. Stored functions use `compatibleAccess`.
+		function includeChanges = (self, actual: Self): Boolean mutates self.changes => {
+			let before = self.changes.length
+			for effect in actual.changes {
+				if not self.changes.some((known) => known.covers(effect)) {
+					self.changes.push(copy effect)
+				}
+			}
+			self.changes.length != before
+		}
+
+		-- Whether a call that assumed these effects saw all the actual ones.
+		function includes = (self, actual: Self): Boolean =>
+			actual.requirements.every((ty) => self.requirements.includes(ty))
+				and actual.changes.every(
+					(effect) => self.changes.some((known) => known.allows(effect))
+				)
+
+		-- What a recursive function can change if a pass over its body finds this when each of
+		-- its calls changes `known`. Every call computes its own indexes. A path can also go one
+		-- field deeper at each pass, so one that is not `exact` changes its whole root.
+		function repeated = (self, known: Self, exact: Boolean): Self => {
+			mutable access = copy self
+			access.changes = copy known.changes
+			for effect in self.changes {
+				if access.changes.some((known) => known.covers(effect)) {
+					continue
+				}
+				mutable repeated = copy effect
+				if not exact {
+					repeated.path.clear()
+					repeated.isInvalidating = false
+				}
+				for step in repeated.path {
+					if step is Step.Item and step.selection.bounds() is none {
+						step.selection = Selection.every()
+					}
+				}
+				access.changes.push(repeated)
+			}
+			access
+		}
+
+		-- Add what a callback changes in modules beyond its declared type. The
+		-- result is false if it also changes a value that its caller lends.
+		function includeShared = (
+			self
+			declared: Self
+			actual: Self
+		): Boolean mutates self.changes => {
+			for effect in actual.changes {
+				if declared.changes.some((known) => known.allows(effect)) {
+					continue
+				}
+				if effect.root is Root.Parameter {
+					return false
+				}
+				self.changes.push(copy effect)
+			}
+			true
+		}
+
+		function changesObservation = (
+			self
+			parameter: Integer
+			fields: Array<String>
+			count: Boolean
+		): Boolean => {
+			self.changes.some((effect) => {
+				mutable first = 0
+				if not effect.root.isParameter(parameter) {
+					use slot = self.dependent(parameter)
+					if slot is none {
+						return false
+					}
+					let owner = slot.owner
+					if owner is not checked.Owner.Parameter {
+						return false
+					}
+					if not effect.root.isParameter(owner.position) {
+						return false
+					}
+					if effect.path.length <= slot.fields.length {
+						return true
+					}
+					first = slot.fields.length + 1
+				}
+				observes(effect, first, fields, count)
+			})
+		}
+
+		function lendsModule = (self, position: Integer): Boolean =>
+			self.loans.some((loan) => loan.position == position)
+
+		-- Whether a declared change can reach this parameter, by its own name or
+		-- through the collection that owns it.
+		function mayChange = (self, types: Types, position: Integer): Boolean => {
+			use dependent = self.dependent(position)
+			self.changes.some((change) => {
+				-- The links of an element are beside its collection.
+				use last = change.path.get(-1)
+				let isLink = last is Step.Field and relations.isLinksName(last.name)
+				let owner = if dependent is none {
+					none
+				} else if isLink or dependent.changesWithOwner(types) {
+					dependent.owner
+				} else {
+					none
+				}
+				when change.root is {
+					Root.Parameter as { position as changed } =>
+						changed == position
+							or owner is checked.Owner.Parameter and changed == owner.position
+					Root.Module => owner is checked.Owner.Module
+					else => false
+				}
+			})
+		}
+
+		function changesOutside = (self): Boolean =>
+			self.changes.some((change) => change.root is Root.Module | Root.Events)
+
+		function mutatesParameter = (self, position: Integer): Boolean => {
+			if self.dependent(position) is not none {
+				return false
+			}
+			self.changes.some((change) => {
+				if change.root is not Root.Parameter {
+					return false
+				}
+				if change.root.position == position {
+					return true
+				}
+				let owner = self.dependent(change.root.position)?.owner
+				owner is checked.Owner.Parameter and owner.position == position
+			})
+		}
+
+		function dependent = (self, position: Integer): (Dependent in self.dependencies)? => {
+			for slot in self.dependencies {
+				if slot.position == position {
+					return slot.dependent
+				}
+			}
+			none
+		}
+	}
+
+	-- A place as a signature names it.
+	type EffectPath = {
+		root: Root
+		path: Array<Step>
+	}
+
+	type Effect = {
+		declared: ValueType
+		root: Root
+		path: Array<Step> = []
+		isInvalidating: Boolean = false
+
+		-- What a call of an event handler can change.
+		function events = (): Self => Self { declared = ValueType.Void, root = Root.Events }
+
+		-- Whether code that expects this effect accepts the actual one. An event handler can
+		-- change each module value, but a signature that names one still says more.
+		function allows = (self, actual: Self): Boolean =>
+			self.root is Root.Events and actual.root is Root.Module or self.covers(actual)
+
+		-- What the removal of an element of a collection changes besides.
+		function count = (self): Self? => {
+			use last = self.path.get(-1)
+			if not self.isInvalidating or last is not Step.Item {
+				return none
+			}
+			mutable path = copy self.path
+			path[path.length - 1] = Step.Count
+			Self { declared = self.declared, root = copy self.root, path }
+		}
+
+		function covers = (self, actual: Self): Boolean => {
+			if self.root != actual.root or self.path.length > actual.path.length {
+				return false
+			}
+			if actual.isInvalidating
+				and not self.isInvalidating
+				and self.path.length == actual.path.length {
+				return false
+			}
+			self.path.every((expected, index) => {
+				use step = at(actual.path, index)
+				expected == step
+					or expected is Step.Count and step is Step.Capacity
+					or expected is Step.Item
+						and step is Step.Item
+						and expected.selection.covers(step.selection)
+			})
+		}
+	}
+
+	type Root = Union {
+		Requirement = { valueType: ValueType }
+		Parameter = { position: Integer }
+		Module = { name: Name }
+		-- What the event handlers of the components can reach: each module value, and each place
+		-- that a component declares.
+		Events
+
+		function isParameter = (self, position: Integer): Boolean =>
+			self is Self.Parameter and self.position == position
+	}
+
+	type Step = Union {
+		Field = { name: String }
+		Count
+		Capacity
+		Item = { selection: Selection }
+	}
+
+	type Selection = Union {
+		One = { term: Term }
+		Range = {
+			start: Term?
+			end: Term?
+			inclusive: Boolean
+		}
+
+		-- The key a call gives to a table effect, when it names a single one.
+		function key = (self, body: Body, code: Code, values: Array<Value>): ExpressionKind? => {
+			if self is not Self.One {
+				return none
+			}
+			self.term.instantiate(body, (position) => {
+				use value = values.get(position)
+				if value is none { none } else { copy code.expression(value.expression).kind }
+			})
+		}
+
+		-- A negative index counts from the end, where it can only be compared
+		-- with the whole collection.
+		function covers = (self, other: Self): Boolean => {
+			let own = self.bounds()
+			if own is not none and own.first == 0n and own.end is none {
+				return true
+			}
+			let others = other.bounds()
+			if own is none or others is none {
+				return self == other
+			}
+			let end = own.end
+			let stop = others.end
+			own.first <= others.first and (end is none or stop is not none and stop <= end)
+		}
+
+		-- The first index and the one after the last, when both are written.
+		function bounds = (self): SelectionBounds? => when self is {
+			Self.One as { term } => {
+				let index = term.number() ?? return none
+				SelectionBounds { first = index, end = index + 1n }
+			}
+			Self.Range as { start, end, inclusive } => {
+				let first = if start is none { 0n } else { start.number() ?? return none }
+				if end is none {
+					return SelectionBounds { first, end = none }
+				}
+				let last = end.number() ?? return none
+				SelectionBounds { first, end = if inclusive { last + 1n } else { last } }
+			}
+		}
+
+		function every = (): Self => Self.Range { start = none, end = none, inclusive = false }
+	}
+
+	type SelectionBounds = {
+		first: BigInt
+		end: BigInt?
+	}
+
+	type Term = {
+		base: Base
+		offset: BigInt
+
+		-- Identities are captured when evaluating an argument or index, before
+		-- the call can change a length or reassign a source variable.
+		function of = (body: Body, code: Code, id: ExpressionId): Self? => {
+			when code.expression(id).kind is {
+				ExpressionKind.String as { value } => Self {
+					base = Base.Key { text = value }
+					offset = 0n
+				}
+				ExpressionKind.Integer as { value } => Self { base = Base.Zero, offset = value }
+				ExpressionKind.Local as { local } => {
+					if body.isParameter(local) {
+						return Self { base = Base.Parameter { position = local }, offset = 0n }
+					}
+					let saved = body.access.saved.get(local)
+					if saved is not none {
+						return saved
+					}
+					let side = body.facts.read(local) ?? return none
+					changes.symbolic(body, side)
+				}
+				ExpressionKind.Arithmetic as { operator, left, right } => {
+					let isAddition = operator == ArithmeticOperator.add
+					if not isAddition and operator != ArithmeticOperator.subtract {
+						return none
+					}
+					let term = Self.of(body, code, left) ?? return none
+					use delta = code.expression(right).kind
+					if delta is not ExpressionKind.Integer {
+						return none
+					}
+					let offset = if isAddition { delta.value } else { -delta.value }
+					Self { base = copy term.base, offset = term.offset + offset }
+				}
+				else => none
+			}
+		}
+
+		function instantiate = (
+			self
+			body: Body
+			argument: (position: Integer) => ExpressionKind?
+		): ExpressionKind? => when self.base is {
+			Base.Zero => ExpressionKind.Integer { value = self.offset }
+			Base.Key as { text } => ExpressionKind.String { value = text }
+			Base.Parameter as { position } => {
+				mutable value = argument(position) ?? return none
+				if value is ExpressionKind.Local {
+					use bound = body.access.saved.get(value.local)
+					if bound is not none {
+						when bound.base is {
+							Base.Zero => {
+								value = ExpressionKind.Integer { value = bound.offset }
+							}
+							Base.Key as { text } => {
+								value = ExpressionKind.String { value = text }
+							}
+							Base.Parameter as { position } => {
+								if bound.offset == 0n {
+									value = ExpressionKind.Local {
+										local = deps.foundation.small(position)
+									}
+								}
+							}
+							else => {}
+						}
+					}
+				}
+				if value is ExpressionKind.Integer {
+					return ExpressionKind.Integer { value = value.value + self.offset }
+				}
+				if self.offset == 0n { value } else { none }
+			}
+			Base.Count => none
+		}
+
+		-- A position written as a number, from the start.
+		function number = (self): BigInt? =>
+			if self.base is Base.Zero and self.offset >= 0n { self.offset } else { none }
+	}
+
+	type Base = Union {
+		Zero
+		Parameter = { position: Integer }
+		Count = { position: Integer }
+		Key = { text: String }
+	}
+
+	type AccessState = {
+		known: Known = {}
+		views: Map<LocalId, StructuralView> = []
+		variadic: LocalId? = none
+		storedCode: StoredCode = {}
+		requirements: Array<{ valueType: ValueType, local: LocalId }> = []
+		captures: Captures = {}
+		observations: Moments = {}
+		projections: Map<LocalId, checked.Selection> = []
+		saved: Map<LocalId, Term> = []
+
+		-- The place whose value a temporary argument holds until its call.
+		supplied: Map<LocalId, SuppliedPlace> = []
+
+		returned: Returned? = none
+		interface: Access = {}
+		parameters: Integer = 0
+		infer: Boolean = false
+
+		-- It can change what its signature has no word for: private values of other files, and what
+		-- event handlers change.
+		inferUnwritten: Boolean = false
+
+		inferRequirements: Boolean = false
+
+		-- The cleanup function of this `watch` block, and whether what it changes at the end of
+		-- the block is seen.
+		cleanup: CleanupFunction? = none
+
+		defaultNeeds: Array<{ valueType: ValueType, span: SourceSpan }> = []
+		declarations: Array<{ span: SourceSpan, used: Boolean }> = []
+		defaults: Array<{ effect: Effect, span: SourceSpan }> = []
+
+		-- Whether the callers need the body to know what the function changes.
+		function infersChanges = (self): Boolean => self.infer or self.inferUnwritten
+
+		-- Whether the signature lets nothing change this parameter, not even through an element
+		-- of it.
+		function isReadOnly = (self, local: LocalId): Boolean =>
+			local < self.parameters
+				and not self.infer
+				and self.interface.dependent(local) is none
+				and not self.interface.mutatesParameter(local)
+
+		function missingMutation = (self, types: Types, local: LocalId): Boolean =>
+			local < self.parameters
+				and not self.infer
+				and not self.interface.mayChange(types, local)
+
+		function defaultChanges = (
+			self
+			source: Access
+			span: SourceSpan
+		) mutates self.defaultNeeds, self.defaults => {
+			for valueType in source.requirements {
+				self.defaultNeeds.push({ valueType, span })
+			}
+			for effect in source.changes {
+				self.defaults.push({ effect = copy effect, span })
+			}
+		}
+	}
+
+	type SuppliedPlace = {
+		local: LocalId
+		paths: Array<Array<PathStep>>
+	}
+
+	type CleanupFunction = {
+		position: Integer
+		isSeen: Boolean
+	}
+
+	function remember = (
+		body: Body
+		code: Code
+		local: LocalId
+		value: ExpressionId
+	) mutates body => {
+		let term = Term.of(body, code, value)
+		if term is not none {
+			body.access.saved[local] = term
+		}
+	}
+
+	function compatibleAccess = (
+		checker: Checker
+		source: Access
+		target: Access
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		if source.requirements.some(
+			(ty) =>
+				not target.requirements.some(
+					(expected) => requirements.sameRequirement(checker, ty, expected)
+				)
+		) {
+			check.error(
+				checker
+				codes.storedRequirement
+				"The function type must declare every requirement of the stored function"
+				span
+			)
+			return false
+		}
+		if source.result != target.result or source.dependencies != target.dependencies {
+			check.error(
+				checker
+				codes.wrongOwner
+				"The function type names a different owner for a reference"
+				span
+			)
+			return false
+		}
+		if not taken.takesLike(source, target) {
+			check.error(
+				checker
+				codes.typeMismatch
+				"One function owns an argument that the other borrows. Give a function that borrows or owns the same ones"
+				span
+			)
+			return false
+		}
+		if source.changes.some((change) => {
+			let above = changes.ownerEffect(checker, target, change)
+			not target.changes.some(
+				(expected) =>
+					expected.allows(change) or above is not none and expected.covers(above)
+			)
+		}) {
+			check.error(
+				checker
+				codes.mutationNotCovered
+				"The function type must declare every effect of the stored function"
+				span
+			)
+			return false
+		}
+		true
+	}
+}
+
+-- Whether the effect, from this step of its path, changes what the fields lead to.
+function observes = (
+	effect: core.Effect
+	first: Integer
+	fields: Array<String>
+	count: Boolean
+): Boolean => {
+	mutable next = first
+	for field in fields {
+		use step = effect.path.get(next)
+		if step is none {
+			return true
+		}
+		if step is not core.Step.Field or step.name != field {
+			return false
+		}
+		next += 1
+	}
+	if next >= effect.path.length {
+		return true
+	}
+	if not count or next != effect.path.length - 1 {
+		return false
+	}
+	use last = effect.path[next]
+	last is core.Step.Count or effect.isInvalidating and last is core.Step.Item
+}

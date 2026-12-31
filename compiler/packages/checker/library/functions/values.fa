@@ -1,0 +1,990 @@
+-- A function value carries its visible contract. Conversions are checked
+-- as wrappers, including the argument and result conversions they perform.
+use access = root.access.core
+use calls = root.access.calls
+use captures = root.access.captures
+use accessDeclarations = root.access.declarations
+use dependent = root.access.dependent
+use overlap = root.access.overlap
+use { RunningCode } = root.access.overlap
+use requirements = root.access.requirements
+use returns = root.access.returns
+use taken = root.access.taken
+use arrays = root.arrays
+use branches = root.branches
+use { Checker } = root.check
+use check = root.check
+use {
+	Category
+	ExpressionId
+	ExpressionKind
+	Function
+	FunctionId
+	FunctionType
+	FunctionTypeId
+	Kind
+	LocalId
+	Statement
+	ValueType
+} = root.checked.core
+use checked = root.checked.core
+use codes = root.codes
+use components = root.components.core
+use display = root.components.display
+use contracts = root.contracts.core
+use { Contract, Failure } = root.contracts.core
+use contractFields = root.contracts.fields
+use errors = root.errors
+use expressions = root.expressions
+use { Side } = root.facts
+use functionArguments = root.functions.arguments
+use { FormalParameter } = root.functions.arguments
+use consoleLines = root.functions.consoleLines
+use functions = root.functions.core
+use { FunctionEntry, GivenValues, ResultState } = root.functions.core
+use foreign = root.functions.foreign
+use locals = root.functions.local
+use functionValues = root.functions.values
+use { CallSite } = root.functions.values
+use variadics = root.functions.variadic
+use genericStorage = root.generics.callables.core
+use identity = root.identity
+use { Interval } = root.intervals
+use iteration = root.iteration
+use { ListItems } = root.listItems
+use recordStores = root.recordStores
+use references = root.references.core
+use { Body, LocalKind, LocalState, Rehearsal, ReturnRule } = root.scopes
+use syntax = root.syntax
+use { Parameter } = root.syntax
+use tasks = root.tasks.core
+use waits = root.tasks.waits
+use { CallFact, ConditionOf, Effects, Value, Wants } = root.values
+use { at, small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- The function that a call of the source runs, and what its errors call it.
+	type CallSite = {
+		called: ExpressionId
+		name: String
+	}
+
+	function functionType = (checker: Checker, node: NodeId): ValueType? mutates checker.state => {
+		if syntax.functionGenerics(checker.tree, node).length > 0 {
+			genericStorage.genericStorage(checker, node)
+			return none
+		}
+		functionValues.concreteFunctionType(checker, node)
+	}
+
+	function concreteFunctionType = (
+		checker: Checker
+		node: NodeId
+	): ValueType? mutates checker.state => writtenSignature(checker, node, 0)
+
+	function requiredSignature = (
+		checker: Checker
+		node: NodeId
+	): ValueType? mutates checker.state =>
+		checker.nested(checker.span(node), 1, (checker) => writtenSignature(checker, node, 1))
+
+	-- The value of a function that the source names.
+	function functionValue = (
+		checker: Checker
+		id: FunctionId
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		let value = functionValues.valueOfFunction(checker, id, span) ?? return none
+		if display.staysInRenderer(checker, id, span) { value } else { none }
+	}
+
+	function valueOfFunction = (
+		checker: Checker
+		id: FunctionId
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		functions.readFunction(checker, id)
+		functions.inferSignature(checker, id, span)
+		use entry = at(checker.state.functions, id)
+		let isPending = entry.result is ResultState.Pending
+		if entry.signature is none {
+			if isPending {
+				checker.error(
+					codes.recursionWithoutType
+					"A function alias cannot refer to itself"
+					entry.declaration.span()
+				)
+			}
+			return none
+		}
+		let result = entry.result
+		let thrown = entry.errors
+		if result is not ResultState.Known or thrown is not ResultState.Known {
+			if isPending or thrown is ResultState.Pending {
+				checker.error(
+					codes.recursionWithoutType
+					"Write the result and effects before using this recursive function as a value"
+					span
+				)
+			}
+			return none
+		}
+		mutable parameters: Array<ValueType> = []
+		for parameter in entry.signature.parameters() {
+			parameters.push(parameter.valueType ?? return none)
+		}
+		if not foreign.checkFunctionValue(checker, id, span) {
+			return none
+		}
+		let signature = copy at(checker.state.functions, id).signature ?? return none
+		let forwarded = signature.forward?.valueType
+		let printsArguments = forwarded is ValueType.Function
+			and checker.state.types.signature(forwarded.id).printsArguments
+		let valueType = identity.addSignature(checker, {
+			isAsync = signature.start.isAsync
+			printsArguments
+			variadic = signature.variadic
+			names = functionValues.parameterNames(signature.parameters())
+			parameters
+			result = result.valueType
+			errors = thrown.valueType
+			contract = signature.contract
+		})
+		Value.new(
+			checker.state.code
+			ExpressionKind.Closure { functionId = id, captures = [] }
+			valueType
+			span
+		)
+	}
+
+	-- Whether the value has a text.
+	function printable = (checker: Checker, value: Value): Boolean mutates checker.state => {
+		let ty = value.valueType()
+		let isElement = checker.state.types.someMember(
+			ty
+			(member) => checker.state.types.isElement(member)
+		)
+		let message = if isElement {
+			"An element has no text. Render it, or print one of its properties"
+		} else {
+			missingText(checker, ty) ?? return true
+		}
+		checker.error(codes.printVoid, message, value.span())
+		false
+	}
+
+	-- Whether the type holds a function, a task, a subscription or a shared value, which are no
+	-- data.
+	function lacksEquality = (checker: Checker, valueType: ValueType): Boolean =>
+		checker.state.types.containsType(
+			[valueType]
+			(item) =>
+				item
+					is ValueType.Function | ValueType.Task | ValueType.Subscription | ValueType.Cell
+					or checker.state.errorTypes.lacksEquality(item)
+		)
+
+	function indirectCall = (
+		checker: Checker
+		body: Body
+		value: Value
+		given: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable called = copy value
+		if not called.effects.completes {
+			called.at(checker.state.code, span)
+			return called
+		}
+		if not expressions.present(checker, called, "()") {
+			return none
+		}
+		let ty = called.valueType()
+		if ty is not ValueType.Function {
+			let described = expressions.describe(checker, ty)
+			checker.error(codes.notCallable, "Cannot call {described}", called.span())
+			functions.arguments(checker, body, given, [], none)
+			return none
+		}
+		let named = given.find((node) => syntax.suppliedArgument(checker.tree, node) is not none)
+		if named is not none {
+			checker.error(
+				codes.namedIndirectArgument
+				"Pass arguments to a function value by position"
+				checker.span(named)
+			)
+			return none
+		}
+		let signature = copy checker.state.types.signature(ty.id)
+		-- The place of the function is read before the arguments run.
+		let read = iteration.selecting(body, (body, mark): GivenValues? => {
+			let read = indirectArguments(checker, body, signature, given, span) ?? return none
+			let last = read.values?.get(-1)?.span() ?? span
+			if references.checkHeld(checker, body, called.expression, mark, last) {
+				read
+			} else {
+				none
+			}
+		})
+			?? return none
+		let values = read.values ?? return none
+		let effects = called.effects.followedBy(read.effects)
+		if not effects.completes {
+			if signature.printsArguments {
+				-- No line will be formatted, but earlier arguments must still be printable.
+				for value in values {
+					if not consoleLines.consoleItem(checker, value) {
+						return none
+					}
+				}
+			}
+			let operands = [
+				called.expression
+				for value in values {
+					value.expression
+				}
+			]
+			return Value.stoppedOperands(checker.state.code, operands, effects, span)
+		}
+		functionValues.invoke(
+			checker
+			body
+			signature
+			called
+			"function value"
+			values
+			effects
+			span
+		)
+	}
+
+	-- Runs a function with these values. `site` names it in errors, or is `none` in the wrapper of
+	-- a conversion.
+	function invoke = (
+		checker: Checker
+		body: Body
+		signature: FunctionType
+		function_: Value
+		site: String?
+		given: Array<Value>
+		effects: Effects
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable values = if signature.printsArguments {
+			[consoleLines.consoleLine(checker, given, span) ?? return none]
+		} else {
+			copy given
+		}
+		let access = signature.contract.access
+		let fact = captures.leavesBlocks(
+			checker
+			body
+			signature.result
+			(checker, body): CallFact? => {
+				if not calls.checkArguments(checker, body, values, (_checker, _valueType) => true) {
+					return none
+				}
+				if site is none {
+					return functionValues.invocationFact(
+						checker
+						body
+						signature
+						values
+						span
+						none
+					)
+				}
+				if not captures.captureEffects(checker, body, function_, values, true, span) {
+					return none
+				}
+				functionValues.invocationFact(checker, body, signature, values, span, {
+					called = function_.expression
+					name = site
+				})
+			}
+		)
+			?? return none
+		if site is not none {
+			let running = RunningCode.of(
+				body
+				checker.state.types
+				checker.state.code
+				function_.expression
+			)
+			overlap.exclusiveCall(checker, body, access, values, running, span)
+		}
+		mutable statements: Array<Statement> = []
+		mutable arguments: Array<ExpressionId> = []
+		for value, position in values {
+			if not access.returnsFrom(position) or checker.state.code.isLocal(value.expression) {
+				arguments.push(value.expression)
+				continue
+			}
+			let isPlace = iteration.placeRoot(checker.state.code, value.expression) is not none
+			let local = if isPlace {
+				functionArguments.borrowArgument(checker, body, value, statements)
+			} else {
+				functionArguments.bindArgument(
+					checker
+					body
+					at(signature.parameters, position)
+					value
+					statements
+				)
+			}
+			let bound = expressions.localValue(checker, body, local ?? return none, span)
+				?? return none
+			arguments.push(bound.expression)
+		}
+		mutable call = Value.new(
+			checker.state.code
+			ExpressionKind.IndirectCall { callee = function_.expression, arguments }
+			signature.result
+			span
+		)
+		call.called(fact, effects)
+		if statements.length > 0 {
+			let block = call.intoBlock(checker.state.code)
+			functionArguments.prepend(checker.state.code, block.block, statements)
+			call = branches.intoValue(checker, block, span)
+		}
+		returns.returnedCall(checker, body, access, call)
+	}
+
+	-- What a call of this signature proves, asks for and changes. It adds the requirements to
+	-- `values`.
+	function invocationFact = (
+		checker: Checker
+		body: Body
+		signature: FunctionType
+		values: Array<Value>
+		span: SourceSpan
+		site: CallSite?
+	): CallFact? mutates checker.state, body, values => {
+		use contract = signature.contract
+		if not requirements.supplyRequirements(checker, body, contract.access, values, span) {
+			return none
+		}
+		mutable sides: Array<Side> = []
+		for value, position in values {
+			let ty = signature.parameters.get(position) ?? break
+			if Interval.tracked(ty) is not none {
+				sides.push(value.saved(checker, body.facts, ty))
+			}
+		}
+		if not contractFields.appendFields(contract, checker, body, values, sides) {
+			return none
+		}
+		let types: Array<ValueType?> = signature.parameters.map((ty): ValueType? => ty)
+		let failures = functionValues.require(contract, checker, body, values, types, sides)
+		let name = site?.name ?? "function value"
+		if not functionValues.reportCall(checker, failures, name, span) {
+			return none
+		}
+		if not calls.applyAccess(checker, body, contract.access, values, span) {
+			return none
+		}
+		if signature.isAsync and not waits.waitForCall(checker, body, site?.called, values, span) {
+			return none
+		}
+		if site is not none {
+			if not locals.forwardedErrors(checker, body, values, signature.parameters, span) {
+				return none
+			}
+			if signature.errors is not ValueType.Never
+				and not errors.fails(checker, body, signature.errors, site.name, span) {
+				return none
+			}
+		}
+		body.stopsAt(signature.result, span)
+		if body.isStarting(span) {
+			return CallFact.Result { side = none }
+		}
+		functionValues.success(contract, checker, body, values, sides, signature.result)
+	}
+
+	-- Whether a call proves all that the function asks for.
+	function reportCall = (
+		checker: Checker
+		failures: Array<Failure>
+		name: String
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		if failures.length > 0 {
+			contracts.report(checker, failures, name, ConditionOf.precondition, span)
+		}
+		failures.length == 0
+	}
+
+	-- Makes a function of the signature `given` a function of the signature `expected`, and leaves
+	-- it as it is when no wrapper can.
+	function adaptFunction = (
+		checker: Checker
+		value: Value
+		given: FunctionTypeId
+		expected: FunctionTypeId
+	): Boolean mutates checker.state, value => {
+		let source = copy checker.state.types.signature(given)
+		let target = copy checker.state.types.signature(expected)
+		let span = value.span()
+		if source.isAsync and not target.isAsync {
+			let described = expressions.describe(checker, ValueType.Function { id = expected })
+			checker.error(
+				codes.asyncFunction
+				"This function can wait, but {described} never does: call it in a lambda to keep the thread meanwhile, or write `async` before the type"
+				span
+			)
+			return false
+		}
+		if not isAdaptable(checker, source, target) {
+			return true
+		}
+		if not checkAdapter(checker, value, source, target) {
+			return false
+		}
+		mutable body = Body.new(ReturnRule.Written { valueType = target.result })
+		body.isAsync = target.isAsync
+		let result = adaptedCall(checker, body, value, source, target) ?? return false
+		let valueType = ValueType.Function { id = expected }
+		if isSameCode(source, target) {
+			value.retype(checker.state.code, valueType)
+			return true
+		}
+		let block = adaptedBlock(checker, body, result, target.result) ?? return false
+		body.errors = target.errors
+		mutable code = check.checkedBody(body, block) ?? return false
+		for position in 0..target.parameters.length {
+			use parameter = code.local(small(position + 1))
+			parameter.writesThrough = target.changes(position)
+		}
+		let functionId = functionValues.generatedFunction(
+			checker
+			"adapter"
+			span
+			target.parameters.length + 1
+			target.result
+			code
+		)
+		value.become(
+			Value.new(
+				checker.state.code
+				ExpressionKind.Closure { functionId, captures = [value.expression] }
+				valueType
+				span
+				effects = value.effects
+			)
+		)
+		true
+	}
+
+	function generatedFunction = (
+		checker: Checker
+		prefix: String
+		span: SourceSpan
+		parameterCount: Integer
+		result: ValueType
+		body: checked.Body
+	): FunctionId mutates checker.state => {
+		-- The body of a loop rehearsal is discarded together with its closures.
+		-- Their captures still need identifiers that no function shares.
+		if checker.state.loops.rehearsing == Rehearsal.repetition {
+			checker.state.discardedClosures += 1
+			return small(UInt32.maxValue - checker.state.discardedClosures)
+		}
+		let id = small(checker.state.functions.length)
+		let holder = checker.state.holder
+		let askedAt = if holder is none {
+			none
+		} else {
+			at(checker.state.functions, holder).askedAt
+		}
+		checker.state.functions.push(
+			FunctionEntry.generated({
+				name = "%{prefix}"
+				identity = identity.generatedIdentity(checker)
+				span
+				parameterCount
+				result
+				body = copy body
+				outside = none
+				askedAt
+			})
+		)
+		id
+	}
+
+	function parameterNames = (parameters: Array<LocalState>): Array<Name> => [
+		for parameter in parameters {
+			if parameter.name == "" {
+				Name { start = 0, end = 0, text = "" }
+			} else {
+				Name {
+					start = parameter.nameSpan.start
+					end = parameter.nameSpan.end
+					text = parameter.name
+				}
+			}
+		}
+	]
+
+	-- What a body that implements this signature knows of its parameters, which start at `start`.
+	function inputs = (
+		signature: FunctionType
+		body: Body
+		start: Integer
+	): Array<Side>? mutates body => {
+		mutable inputs: Array<Side> = []
+		for position in 0..signature.parameters.length {
+			let side = contractFields.parameterSide(body, small(start + position))
+			if side is not none {
+				inputs.push(side)
+			}
+		}
+		for field in signature.contract.fields {
+			inputs.push(field.input(body, start) ?? return none)
+		}
+		inputs
+	}
+
+	function assume = (contract: Contract, body: Body, sides: Array<Side>) mutates body.facts => {
+		for clause in contract.preconditions {
+			body.facts = clause.learned(body.facts, sides)
+		}
+	}
+
+	-- What a call does not prove of the preconditions. `types` has the type of each parameter.
+	function require = (
+		contract: Contract
+		checker: Checker
+		body: Body
+		values: Array<Value>
+		types: Array<ValueType?>
+		sides: Array<Side>
+	): Array<Failure> => {
+		-- Only parameters with an interval have a side.
+		mutable names: Array<String?> = []
+		for value, position in values {
+			let ty = types.get(position) ?? continue
+			if Interval.tracked(ty) is not none {
+				names.push(contracts.argumentName(checker.tree, checker.state.code, value, ty))
+			}
+		}
+		mutable failures: Array<Failure> = []
+		for clause in contract.preconditions {
+			let failure = clause.failure(
+				checker.tree
+				body.facts
+				sides
+				(position) => names.get(position)
+			)
+			if failure is not none {
+				failures.push(failure)
+			}
+		}
+		failures
+	}
+
+	-- Called only on the success edge, after recording any failure and
+	-- forgetting the observations the invocation may have changed.
+	function success = (
+		contract: Contract
+		checker: Checker
+		body: Body
+		values: Array<Value>
+		given: Array<Side>
+		result: ValueType
+	): CallFact mutates body => {
+		mutable sides = copy given
+		let offset = sides.length - contract.fields.length
+		for field, position in contract.fields {
+			if field.exit {
+				let slot = offset + position
+				assert 0 <= slot < sides.length
+				sides[slot] = field.argument(checker, body, at(values, field.parameter))
+			}
+		}
+		let range = Interval.ofType(result)
+		if contract.guarantees.length == 0 or range is none {
+			for clause in contract.guarantees {
+				body.facts = clause.learned(body.facts, sides)
+			}
+			return CallFact.Result { side = none }
+		}
+		let value = body.facts.newValue(range)
+		sides.push(value)
+		for clause in contract.guarantees {
+			body.facts = clause.learned(body.facts, sides)
+		}
+		CallFact.Result { side = body.facts.resolve(value) }
+	}
+}
+
+function writtenSignature = (
+	checker: Checker
+	node: NodeId
+	skip: Integer
+): ValueType? mutates checker.state => {
+	mutable signature = functions.arrowSignature(checker, node) ?? return none
+	if skip > signature.parameters.length {
+		return none
+	}
+	signature.parameters = [
+		for position in skip..signature.parameters.length {
+			at(signature.parameters, position)
+		}
+	]
+	let variadic = variadics.checkVariadic(checker, signature.parameters) ?? return none
+	mutable start = Body.new(ReturnRule.NotWritten)
+	mutable parameters: Array<ValueType> = []
+	for parameter in signature.parameters {
+		parameters.push(signatureParameter(checker, start, parameter) ?? return none)
+	}
+	-- The parser reads the function type of a union member as a lambda.
+	let written = signature.resultType ?? signature.body
+	start.access.parameters = parameters.length
+	if not dependent.dependentParameters(checker, start, signature.parameters)
+		or not requirements.declareRequirements(checker, start, signature.requirements) {
+		return none
+	}
+	let given = returns.returnType(checker, start, written) ?? return none
+	let result = errors.successType(checker, given, checker.span(written)) ?? return none
+	let thrown = if signature.errors is none {
+		ValueType.Never
+	} else {
+		errors.declaredErrors(checker, signature.errors) ?? return none
+	}
+	taken.declareTaken(checker, start, signature.parameters, none)
+	if not accessDeclarations.declareAccess(
+		checker
+		start
+		parameters.length
+		signature.mutations
+		signature.invalidations
+		false
+	) {
+		return none
+	}
+	let names = functionValues.parameterNames([
+		for position in 0..parameters.length {
+			copy at(start.locals, position)
+		}
+	])
+	let contract = functions.signatureContract(
+		checker
+		start
+		ResultState.Known { valueType = result }
+		signature.preconditions
+		signature.postconditions
+	)
+		?? return none
+	let valueType = identity.addSignature(checker, {
+		isAsync = signature.isAsync
+		variadic
+		names
+		parameters
+		result
+		errors = thrown
+		contract
+	})
+	if display.displays(checker) { components.receivedType(checker, valueType) } else { valueType }
+}
+
+-- Declares a parameter of a written function type, and gives its type.
+function signatureParameter = (
+	checker: Checker
+	start: Body
+	node: NodeId
+): ValueType? mutates checker.state, start => {
+	let parameter = syntax.parameter(checker.tree, node)
+	mutable name = ""
+	mutable span = checker.span(node)
+	mutable written = syntax.spread(checker.tree, node) ?? node
+	if parameter is Parameter.Typed {
+		if parameter.default is not none {
+			checker.error(
+				codes.functionTypeDefault
+				"A default belongs on a function declaration. Remove it from this type"
+				checker.span(parameter.default)
+			)
+			return none
+		}
+		checker.checkBinding(parameter.name)
+		name = checker.text(parameter.name)
+		span = parameter.name.span()
+		written = parameter.typeExpression
+	}
+	let declared = dependent.parameterType(checker, start, written) ?? return none
+	let valueType = variadics.formalType(checker, node, declared)
+	let { isDuplicate } = start.declare(name, span, LocalKind.Parameter, valueType)
+	if isDuplicate {
+		checker.error(codes.declaredTwice, "`{name}` is already a parameter", span)
+		return none
+	}
+	valueType
+}
+
+-- What a value of a type without text says, or none for a type that has one.
+function missingText = (checker: Checker, valueType: ValueType): String? => {
+	let types = checker.state.types
+	if types.alternative(valueType, Kind.Task) is not none {
+		"A task has no text. Await it and print its result"
+	} else if types.alternative(valueType, Kind.Function) is not none {
+		"A function has no text. Call it and print its result"
+	} else if types.alternative(valueType, Kind.Subscription) is not none {
+		"A subscription has no text"
+	} else if types.alternative(valueType, Kind.Cell) is not none {
+		"A shared value has no text. Print what its methods give"
+	} else if types.alternative(valueType, Kind.Pointer) is not none {
+		"A pointer has no text. Read what it designates"
+	} else {
+		none
+	}
+}
+
+function indirectArguments = (
+	checker: Checker
+	body: Body
+	signature: FunctionType
+	given: Array<NodeId>
+	span: SourceSpan
+): GivenValues? mutates checker.state, body => {
+	if signature.printsArguments {
+		return consoleLines.consoleArguments(checker, body, given, none, span)
+	}
+	let fixed = if signature.variadic {
+		signature.parameters.length - 1
+	} else {
+		signature.parameters.length
+	}
+	let parameters: Array<FormalParameter> = [
+		for position in 0..fixed {
+			{ name = "argument", valueType = at(signature.parameters, position) }
+		}
+	]
+	mutable prefix = copy given
+	mutable tail: Array<NodeId> = []
+	if signature.variadic {
+		let split = variadics.variadicArguments(checker, given, fixed, "") ?? return none
+		prefix = split.prefix
+		tail = split.tail
+	}
+	let read = functions.callArguments(checker, body, prefix, parameters, none, signature.contract)
+	let names = parameters.map((parameter) => parameter.name)
+	if not functionArguments.argumentCount(checker, "function value", span, prefix, names) {
+		return none
+	}
+	mutable values = read.values ?? return none
+	mutable effects = read.effects
+	if signature.variadic and effects.completes {
+		let expected = at(signature.parameters, fixed)
+		let isMutable = signature.changes(fixed)
+		let isTaken = signature.contract.access.takes(fixed)
+		let held = values.map((value) => value.expression)
+		let array = functions.afterArguments(checker, body, held, (checker, body): Value? => {
+			if isTaken {
+				let items = ListItems.Arguments { items = tail }
+				let wants = Wants.Type { valueType = expected }
+				return arrays.arrayLiteral(checker, body, items, span, wants)
+			}
+			mutable statements: Array<Statement> = []
+			variadics.variadicValue(
+				checker
+				body
+				tail
+				span
+				expected
+				isMutable
+				false
+				statements
+			)
+		})
+			?? return none
+		effects = effects.followedBy(array.effects)
+		values.push(array)
+	}
+	GivenValues { values, effects }
+}
+
+-- Whether a wrapper can give each argument and the result their types.
+function isAdaptable = (checker: Checker, source: FunctionType, target: FunctionType): Boolean => {
+	let types = checker.state.types
+	let hasSameInputs = source.printsArguments
+		or source.variadic == target.variadic
+			and (not source.variadic or source.parameters.get(-1) == target.parameters.get(-1))
+			and source.parameters.length == target.parameters.length
+			and acceptsAll(checker, source.parameters, target.parameters)
+	hasSameInputs
+		and (target.result is ValueType.Void or types.accepts(target.result, source.result))
+		and types.accepts(target.errors, source.errors)
+}
+
+function acceptsAll = (
+	checker: Checker
+	parameters: Array<ValueType>
+	offered: Array<ValueType>
+): Boolean => {
+	for parameter, position in parameters {
+		if not checker.state.types.accepts(parameter, at(offered, position)) {
+			return false
+		}
+	}
+	true
+}
+
+-- Whether a function can become this one, from what both promise around their arguments.
+function checkAdapter = (
+	checker: Checker
+	value: Value
+	source: FunctionType
+	target: FunctionType
+): Boolean mutates checker.state => {
+	let span = value.span()
+	if target.result is not ValueType.Void
+		and checker.state.types.ownership(source.result) == Category.unique
+		and checker.state.types.ownership(target.result) != Category.unique {
+		checker.error(
+			codes.uniqueCopy
+			"A function adapter cannot take data from a resource result. Select the data in the function body"
+			span
+		)
+		return false
+	}
+	if source.isLent and not target.isLent {
+		checker.error(
+			codes.lentValueKept
+			"A component receives this function, which can use the values of its parent: only another component can keep it. Write a lambda that calls it, or give it to a component"
+			span
+		)
+		return false
+	}
+	let kind = value.kind(checker.state.code)
+	if target.isLent
+		and not source.isLent
+		and target.result.hasValues()
+		and kind is ExpressionKind.Closure {
+		components.onlyComputes(checker, kind.functionId, span)
+	}
+	access.compatibleAccess(checker, source.contract.access, target.contract.access, span)
+}
+
+-- Checks the call of the source in the body of a wrapper, and gives its result.
+function adaptedCall = (
+	checker: Checker
+	body: Body
+	value: Value
+	source: FunctionType
+	target: FunctionType
+): Value? mutates checker.state, body => {
+	let span = value.span()
+	use contract = target.contract
+	body.declare("", span, LocalKind.Parameter, value.valueType())
+	for parameter, position in target.parameters {
+		let kind = if target.changes(position) { LocalKind.Mutable } else { LocalKind.Parameter }
+		body.declare("", span, kind, parameter)
+	}
+	requirements.wrapperRequirements(checker, body, contract.access, span)
+	body.access.interface = contract.access.bound(checker.state.code, [], [], 1)
+	if not returns.wrapperResult(checker, body, span) {
+		return none
+	}
+	mutable sides = functionValues.inputs(target, body, 1) ?? return none
+	functionValues.assume(contract, body, sides)
+	mutable arguments: Array<Value> = []
+	for position in 0..target.parameters.length {
+		mutable argument = expressions.localValue(checker, body, small(position + 1), span)
+			?? return none
+		if not source.printsArguments {
+			let parameter = at(source.parameters, position)
+			if not recordStores.recordStore(checker, body, argument, parameter) {
+				return none
+			}
+		}
+		arguments.push(argument)
+	}
+	if source.printsArguments and target.variadic {
+		let tail = arguments.length - 1
+		let parts = [
+			for value, position in arguments {
+				{ isSpread = position == tail, value = copy value }
+			}
+		]
+		arguments = [consoleLines.spreadLine(checker, body, parts, span) ?? return none]
+	}
+	let called = expressions.localValue(checker, body, 0, span) ?? return none
+	mutable result = functionValues.invoke(
+		checker
+		body
+		source
+		called
+		none
+		arguments
+		Effects.nothing()
+		span
+	)
+		?? return none
+	tasks.awaited(checker, result)
+	let offset = sides.length - contract.fields.length
+	for field, position in contract.fields {
+		if field.exit {
+			let slot = offset + position
+			assert 0 <= slot < sides.length
+			sides[slot] = field.input(body, 1) ?? return none
+		}
+	}
+	if Interval.ofType(target.result) is not none and result.effects.completes {
+		sides.push(result.saved(checker, body.facts, target.result))
+	}
+	mutable failures: Array<Failure> = []
+	for clause in contract.guarantees {
+		let failure = clause.failure(checker.tree, body.facts, sides, (_position) => none)
+		if failure is not none {
+			failures.push(failure)
+		}
+	}
+	contracts.report(checker, failures, "function type", ConditionOf.postcondition, span)
+	result
+}
+
+-- Whether the code of a function runs as it is under another signature.
+function isSameCode = (source: FunctionType, target: FunctionType): Boolean => {
+	let asked = source.requirements()
+	if source.parameters != target.parameters
+		or source.isAsync != target.isAsync
+		or source.result != target.result
+		or source.errors != target.errors
+		or asked != target.requirements() {
+		return false
+	}
+	let from = source.contract.access
+	let to = target.contract.access
+	if asked.some((ty) => from.writesRequirement(ty) != to.writesRequirement(ty)) {
+		return false
+	}
+	for position in 0..source.parameters.length {
+		if source.changes(position) != target.changes(position) {
+			return false
+		}
+	}
+	true
+}
+
+function adaptedBlock = (
+	checker: Checker
+	body: Body
+	given: Value
+	expected: ValueType
+): checked.BlockId? mutates checker.state, body => {
+	if expected is ValueType.Void {
+		return checker.state.code.addBlock({
+			statements = [Statement.Expression { value = given.expression }]
+		})
+	}
+	mutable result = copy given
+	if not recordStores.recordStore(checker, body, result, expected) {
+		return none
+	}
+	result.intoBlock(checker.state.code).block
+}

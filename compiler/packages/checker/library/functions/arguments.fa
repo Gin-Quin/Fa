@@ -1,16 +1,96 @@
 -- Direct calls bind the written arguments in source order. The caller then
 -- evaluates omitted defaults in parameter order. One that has to wait for a
 -- default inside a pattern runs at entry, in the function itself.
+use calls = root.access.calls
+use { Access } = root.access.core
+use access = root.access.core
+use captures = root.access.captures
+use dependent = root.access.dependent
+use inputs = root.access.inputs
+use requirements = root.access.requirements
+use returns = root.access.returns
 use { NamedPlace } = root.access.returns
-use { ExpressionId, FunctionId, LocalId, Statement, ValueType } = root.checked.core
+use taken = root.access.taken
+use arrays = root.arrays
+use branches = root.branches
+use { Checker } = root.check
+use check = root.check
+use {
+	BlockId
+	Callee
+	Category
+	Code
+	ExpressionId
+	ExpressionKind
+	Function
+	FunctionId
+	LocalId
+	ObjectPart
+	Statement
+	ValueType
+} = root.checked.core
+use checked = root.checked.core
+use walk = root.checked.walk
+use codes = root.codes
+use contracts = root.contracts.core
 use { Contract } = root.contracts.core
+use contractFields = root.contracts.fields
+use moments = root.contracts.moments
+use destructuring = root.destructuring
+use errors = root.errors
+use expressions = root.expressions
 use { Side } = root.facts
+use fieldFacts = root.fieldFacts
+use functionArguments = root.functions.arguments
+use {
+	CallTarget
+	DefaultArgument
+	FormalParameter
+	SuppliedPosition
+	Supplied
+	Tail
+} = root.functions.arguments
+use functions = root.functions.core
+use callbackEffects = root.functions.effects
+use { BoundType } = root.functions.effects
+use locals = root.functions.local
 use { LocalFunction } = root.functions.local
+use methods = root.functions.methods
+use recursion = root.functions.recursion
+use functionValues = root.functions.values
+use variadics = root.functions.variadic
+use callableLocals = root.generics.callables.locals
 use { Instances } = root.generics.callables.locals
-use { Effects, Value } = root.values
-use { NodeId } = deps.parser.nodes
+use { Interval } = root.intervals
+use iteration = root.iteration
+use { ListItems } = root.listItems
+use objectUnions = root.objectUnions
+use objects = root.objects.core
+use references = root.references.core
+use { Body, LocalKind, LocalState, OffsetRule, ReturnRule } = root.scopes
+use statements_ = root.statements
+use syntax = root.syntax
+use { Parameter } = root.syntax
+use tasks = root.tasks.core
+use actions = root.tasks.actions
+use { CallFact, Effects, Value, Wants } = root.values
+use { at, small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
 
 export namespace = {
+	-- A parameter as a call sees it.
+	type FormalParameter = {
+		name: String
+		valueType: ValueType
+	}
+
+	-- The parameter that a written argument supplies.
+	type SuppliedPosition = {
+		position: Integer
+		argument: NodeId
+	}
+
 	-- The code that receives the arguments of a call.
 	type CallTarget = Union {
 		-- Each alternative of a common method, or none for a built-in operation.
@@ -27,6 +107,15 @@ export namespace = {
 		statements: Array<Statement> = []
 		effects: Effects = {}
 	}
+
+	-- The written arguments that a variadic parameter receives, and the call.
+	type Tail = {
+		arguments: Array<NodeId>
+		span: SourceSpan
+	}
+
+	-- The function that runs the defaults after a pattern, once a parameter needs one.
+	type EntryPoint = { functionId: FunctionId? = none }
 
 	type DefaultArgument = Union {
 		-- The caller lends this place, like the same argument written in the call.
@@ -52,5 +141,1759 @@ export namespace = {
 		provided: ValueType
 
 		incoming: ValueType
+
+		function supply = (self, code: Code, value: ExpressionId): ExpressionId mutates code => {
+			let span = code.expression(value).span
+			let part = ObjectPart.Value { field = 0, value }
+			code.add(ExpressionKind.Object { parts = [part] }, self.provided, span)
+		}
 	}
+
+	-- The function that runs the defaults which wait for a pattern.
+	function implementation = (defaults: Array<DefaultArgument?>): FunctionId? => {
+		for default in defaults {
+			if default is DefaultArgument.Entry {
+				let implementation = default.default.implementation
+				if implementation is not none {
+					return implementation
+				}
+			}
+		}
+		none
+	}
+
+	-- A function that stores a parameter also stores the callback that its default lends.
+	function storeCallbacks = (body: Body, defaults: Array<DefaultArgument?>) mutates body => {
+		mutable position = defaults.length - 1
+		while 0 <= position < defaults.length {
+			let default = defaults[position]
+			if default is DefaultArgument.Place {
+				let source = default.place.parameter()
+				if source is not none
+					and body.local(small(source)).directFunction
+					and not body.local(small(position)).directFunction {
+					body.storeFunction(small(source))
+				}
+			}
+			position -= 1
+		}
+	}
+
+	function redirect = (
+		defaults: Array<DefaultArgument?>
+		target: FunctionId
+	) mutates defaults => {
+		for default in defaults {
+			if default is DefaultArgument.Entry {
+				default.default.implementation = target
+			}
+		}
+	}
+
+	-- Puts statements before those of a block.
+	function prepend = (code: Code, id: BlockId, statements: Array<Statement>) mutates code => {
+		use block = code.block(id)
+		block.statements = [...copy statements, ...copy block.statements]
+	}
+
+	-- Gives the constants that a call holds in temporaries to the call itself: they are the same when
+	-- it runs. One that something else reads keeps its temporary.
+	function giveConstants = (code: Code, id: BlockId) mutates code => {
+		let counts = walk.countLocals(code, id)
+		let constants = heldConstants(code, id, counts)
+		let call = calledExpression(code, id) ?? return
+		mutable arguments = when code.expression(call).kind is {
+			ExpressionKind.Call as { arguments } => copy arguments
+			ExpressionKind.IndirectCall as { arguments } => copy arguments
+			else => return
+		}
+		mutable given: Array<LocalId> = []
+		for { local, value } in constants {
+			let position = readingArgument(code, arguments, local)
+			if position is not none {
+				assert 0 <= position < arguments.length
+				arguments[position] = value
+				given.push(local)
+			}
+		}
+		use kind = code.expression(call).kind
+		if kind is ExpressionKind.Call {
+			kind.arguments = arguments
+		} else if kind is ExpressionKind.IndirectCall {
+			kind.arguments = arguments
+		}
+		use block = code.block(id)
+		block.statements.deleteWhere(
+			(statement) => statement is Statement.Declare and given.includes(statement.local)
+		)
+	}
+
+	-- Check once in the declaration's scope. A default is an ordinary function
+	-- of the preceding parameters, so neither engine has to bind arguments.
+	function defaultArgument = (
+		checker: Checker
+		isPredicate: Boolean
+		start: Body
+		earlier: Array<NodeId>
+		pending: Array<NodeId>
+		expression: NodeId
+		result: ValueType
+	): DefaultArgument? mutates checker.state, start => {
+		-- A default has the same owner contract as an explicit argument.
+		let parameter = syntax.parameter(checker.tree, at(pending, 0))
+		let written = if parameter is Parameter.Typed { parameter.typeExpression } else { none }
+		let owned = if written is none or dependent.dependentType(checker, written) is none {
+			none
+		} else {
+			written
+		}
+		mutable body = defaultBody(checker, start, expression, owned is not none)
+		let parameterCount = body.locals.length
+		let known = first(earlier, parameterCount)
+		body.isAsync = false
+		body.returnRule = ReturnRule.FieldDefault
+		body.pendingParameters = copy pending
+		body.errors = ValueType.Never
+		if not isPredicate {
+			body.access.infer = true
+			body.access.parameters = parameterCount
+			for local in body.locals {
+				local.kind = LocalKind.Mutable
+			}
+		}
+		let bindings = earlierNames(checker, body, known) ?? return none
+		if isPredicate {
+			if not contracts.validateCondition(checker, body, expression) {
+				return none
+			}
+			body.offsets = OffsetRule.mustFit
+		}
+		-- Earlier reference parameters are also passed by selection.
+		if not dependent.dependentParameters(checker, body, known) {
+			return none
+		}
+		mutable wants: Wants = Wants.Type { valueType = result }
+		if owned is not none {
+			returns.returnType(checker, body, owned) ?? return none
+			wants = Wants.Result { valueType = result }
+		}
+		let value = expressions.value(checker, body, expression, wants) ?? return none
+		let returnsPlace = body.access.returned is not none
+		let place = if value.effects.completes and not returnsPlace {
+			returns.defaultPlace(checker, body, value, bindings)
+		} else {
+			none
+		}
+		for parameter, position in start.locals {
+			if position >= body.locals.length {
+				break
+			}
+			use read = body.locals[position]
+			-- The call lends a named callback. The body tells whether it is stored.
+			parameter.directFunction = parameter.directFunction
+				and (read.directFunction or place is not none)
+			read.isRead = true
+		}
+		checker.reportUnused(body)
+		let span = checker.span(expression)
+		start.errors = checker.state.types.union([start.errors, body.errors])
+		start.access.defaultChanges(body.access.interface, span)
+		if place is not none {
+			if checker.state.types.takes(result)
+				and written is not none
+				and taken.takesAlways(checker, start, written) {
+				checker.error(
+					codes.movedValue
+					"The function takes this argument already, so a default can't give it again. Test the parameter in the body instead"
+					span
+				)
+				return none
+			}
+			return DefaultArgument.Place { place }
+		}
+		if checker.state.code.expression(value.expression).isConstant() {
+			return DefaultArgument.Constant { value }
+		}
+		helperDefault(checker, start, body, value, bindings, parameterCount, result, span)
+	}
+
+	-- Whether a default has to run after another one that only the function can run: the
+	-- default of a field in a pattern, or of a parameter that waits for one. A constant is the
+	-- same value at any time.
+	function waits = (
+		checker: Checker
+		expression: NodeId
+		valueType: ValueType
+		earlier: Array<NodeId>
+		defaults: Array<DefaultArgument?>
+	): Boolean mutates checker.state => {
+		if not runsInside(checker, earlier, defaults) {
+			return false
+		}
+		let value = recursion.rehearse(checker, (checker): Value? => {
+			mutable empty = Body.new(ReturnRule.FieldDefault)
+			expressions.value(checker, empty, expression, Wants.Type { valueType })
+		})
+		syntax.identifiers(checker.tree, expression).length > 0
+			or value is none
+			or value.effects.hasEffect
+	}
+
+	-- The default that the caller evaluates like the same argument written in the call, or
+	-- `none` when the function has to run it.
+	function callerDefault = (
+		checker: Checker
+		position: Integer?
+		start: Body
+		parameters: Array<NodeId>
+		defaults: Array<DefaultArgument?>
+		expression: NodeId
+		valueType: ValueType
+	): { default: DefaultArgument? }? mutates checker.state, start => {
+		let count = defaults.length
+		let earlier = first(parameters, count)
+		let pending = [for index in count..parameters.length { at(parameters, index) }]
+		if not functionArguments.waits(checker, expression, valueType, earlier, defaults) {
+			let isPredicate = position is not none
+				and at(checker.state.functions, position).isPredicate
+			let default = checker.once(
+				position
+				(checker): DefaultArgument? =>
+					functionArguments.defaultArgument(
+						checker
+						isPredicate
+						start
+						earlier
+						pending
+						expression
+						valueType
+					)
+			)
+				?? return none
+			return { default }
+		}
+		let default = recursion.rehearse(checker, (checker): DefaultArgument? => {
+			mutable apart = copy start
+			functionArguments.defaultArgument(
+				checker
+				false
+				apart
+				earlier
+				pending
+				expression
+				valueType
+			)
+		})
+		{
+			default = if default is not none and isSettled(checker, default, defaults, valueType) {
+				default
+			} else {
+				none
+			}
+		}
+	}
+
+	-- Give each omitted argument its default, in parameter order. The defaults of a started call
+	-- run before its task.
+	function bindDefaults = (
+		checker: Checker
+		body: Body
+		target: CallTarget
+		defaults: Array<DefaultArgument?>
+		parameters: Array<FormalParameter>
+		supplied: Supplied
+		span: SourceSpan
+	): Boolean mutates checker.state, body, supplied => {
+		let task = copy body.started
+		body.started = none
+		if task is not none {
+			let late = lateDefault(checker, task.isAction, defaults, parameters, supplied.locals)
+			if late is not none {
+				checker.error(codes.missingArgument, late, span)
+				return false
+			}
+		}
+		let isBound = runDefaults(checker, body, target, defaults, parameters, supplied, span)
+		body.started = task
+		isBound
+	}
+
+	-- Preserve the caller's spelling when a clause refers to an argument after the temporaries
+	-- have been reordered.
+	function boundArguments = (
+		checker: Checker
+		body: Body
+		types: Array<ValueType>
+		locals: Array<LocalId?>
+		gathered: Value?
+		span: SourceSpan
+	): Array<Value>? mutates checker.state, body => {
+		mutable values: Array<Value> = []
+		for local, position in locals {
+			let ty = types.get(position) ?? break
+			if local is none {
+				-- The function runs this default. It can give any value of the declared type.
+				values.push(Value.new(checker.state.code, ExpressionKind.None, ty, span))
+				continue
+			}
+			let named = body.local(local).nameSpan
+			values.push(
+				functionArguments.wholeArgument(checker, body, local, ty, named) ?? return none
+			)
+		}
+		if gathered is not none {
+			values.pop() ?? return none
+			values.push(gathered)
+		}
+		values
+	}
+
+	-- The parameter position and value expression of each supplied argument.
+	function positions = (
+		checker: Checker
+		name: String
+		span: SourceSpan
+		given: Array<NodeId>
+		parameters: Array<FormalParameter>
+		hasDefault: (position: Integer) => Boolean
+	): Array<SuppliedPosition>? mutates checker.state => {
+		let names = parameters.map((parameter) => parameter.name)
+		argumentPositions(checker, name, span, given, names, hasDefault)
+	}
+
+	-- Built-ins with one or two arguments use the ordinary rules for named
+	-- calls. The returned expressions stay in source order. The position
+	-- describes which parameter receives each value.
+	function builtinArguments = (
+		checker: Checker
+		name: String
+		span: SourceSpan
+		given: Array<NodeId>
+		parameters: Array<String>
+	): Array<SuppliedPosition>? mutates checker.state =>
+		argumentPositions(checker, name, span, given, parameters, (_position) => false)
+
+	function singleArgument = (
+		checker: Checker
+		name: String
+		span: SourceSpan
+		given: Array<NodeId>
+		parameter: String
+	): NodeId? mutates checker.state => {
+		let positions = functionArguments.builtinArguments(checker, name, span, given, [parameter])
+			?? return none
+		at(positions, 0).argument
+	}
+
+	function argumentCount = (
+		checker: Checker
+		name: String
+		span: SourceSpan
+		given: Array<NodeId>
+		parameters: Array<String>
+	): Boolean mutates checker.state => {
+		let count = parameters.length
+		let missing = parameters.get(given.length)
+		if given.length < count and missing is not none {
+			checker.error(
+				codes.missingArgument
+				"`{name}` needs an argument for `{missing}`: add it to the call"
+				span
+			)
+			return false
+		}
+		if given.length > count {
+			let noun = if count == 1 { "argument" } else { "arguments" }
+			checker.error(
+				codes.tooManyArguments
+				"`{name}` takes {count} {noun}: remove this one"
+				checker.span(at(given, count))
+			)
+			return false
+		}
+		true
+	}
+
+	-- Apply a typed built-in operation with the receiver evaluated first.
+	-- Out-of-order named arguments run once, in source order, before the
+	-- operation reads the values in parameter order.
+	function builtinOperation = (
+		checker: Checker
+		body: Body
+		receiver: Value
+		given: Array<NodeId>
+		name: String
+		parameters: Array<FormalParameter>
+		span: SourceSpan
+		apply: (
+			checker: Checker
+			body: Body
+			receiver: Value
+			values: Array<Value>
+		) => Value? mutates checker.state, body
+	): Value? mutates checker.state, body => {
+		let positions = functionArguments.positions(
+			checker
+			name
+			span
+			given
+			parameters
+			(_position) => false
+		)
+			?? return none
+		if isInOrder(positions) {
+			let nodes = positions.map((supplied) => supplied.argument)
+			let given = functions.arguments(checker, body, nodes, parameters, none)
+			let effects = receiver.effects.followedBy(given.effects)
+			let values = given.values ?? return none
+			if not effects.completes {
+				let operands = [
+					receiver.expression
+					for value in values {
+						value.expression
+					}
+				]
+				return Value.stoppedOperands(checker.state.code, operands, effects, span)
+			}
+			return apply(checker, body, receiver, values)
+		}
+		let slots = [
+			FormalParameter { name = "self", valueType = receiver.valueType() }
+			for parameter in parameters {
+				copy parameter
+			}
+		]
+		let supplied = functionArguments.bindSupplied(
+			checker
+			body
+			CallTarget.Functions { functions = [] }
+			slots
+			positions
+			receiver
+			none
+		)
+			?? return none
+		let effects = supplied.effects
+		if not effects.completes {
+			return Value.stopped(checker.state.code, supplied.statements, effects, span)
+		}
+		mutable values: Array<Value> = []
+		for local in supplied.locals {
+			values.push(
+				expressions.localValue(checker, body, local ?? return none, span) ?? return none
+			)
+		}
+		assert values.length > 0
+		let first = values.take(0)
+		let result = apply(checker, body, first, values) ?? return none
+		mutable block = result.intoBlock(checker.state.code)
+		block.effects = effects.followedBy(block.effects)
+		functionArguments.prepend(checker.state.code, block.block, supplied.statements)
+		branches.intoValue(checker, block, span)
+	}
+
+	function boundCall = (
+		checker: Checker
+		body: Body
+		id: FunctionId
+		span: SourceSpan
+		given: Array<NodeId>
+		parameters: Array<FormalParameter>
+		receiver: Value?
+	): Value? mutates checker.state, body => {
+		use entry = at(checker.state.functions, id)
+		let name = entry.name
+		let bound = entry.signature?.forward?.bound ?? []
+		for argument in given {
+			let named = syntax.suppliedArgument(checker.tree, argument) ?? continue
+			if bound.some((known) => known.text == named.name.text) {
+				checker.error(
+					codes.boundArgument
+					"This parameter is already bound"
+					named.name.span()
+				)
+				return none
+			}
+		}
+		let target = CallTarget.Functions { functions = [id] }
+		mutable supplied = functionArguments.bindWritten(
+			checker
+			body
+			target
+			name
+			span
+			given
+			parameters
+			receiver
+		)
+			?? return none
+		functionArguments.completeCall(checker, body, id, span, parameters, supplied)
+	}
+
+	-- Give each written argument its parameter, then evaluate them all.
+	function bindWritten = (
+		checker: Checker
+		body: Body
+		target: CallTarget
+		name: String
+		span: SourceSpan
+		given: Array<NodeId>
+		parameters: Array<FormalParameter>
+		receiver: Value?
+	): Supplied? mutates checker.state, body => {
+		let first = if receiver is none { 0 } else { 1 }
+		let isVariadic = isVariadic(checker, target)
+		let fixed = if isVariadic { parameters.length - 1 } else { parameters.length }
+		mutable prefix = copy given
+		mutable tail: Tail? = none
+		if isVariadic {
+			let split = variadics.variadicArguments(
+				checker
+				given
+				fixed - first
+				at(parameters, fixed).name
+			)
+				?? return none
+			prefix = split.prefix
+			tail = Tail { arguments = split.tail, span }
+		}
+		let written = [for position in first..fixed { copy at(parameters, position) }]
+		let optional = [for position in first..fixed { hasDefault(checker, target, position) }]
+		let positions = functionArguments.positions(
+			checker
+			name
+			span
+			prefix
+			written
+			(position) => at(optional, position)
+		)
+			?? return none
+		functionArguments.bindSupplied(checker, body, target, parameters, positions, receiver, tail)
+	}
+
+	-- Whether the declared access of any receiver passes the test.
+	function declares = (
+		checker: Checker
+		target: CallTarget
+		test: (access: Access) => Boolean
+	): Boolean => when target is {
+		CallTarget.Functions as { functions } => {
+			for id in functions {
+				use signature = at(checker.state.functions, id).signature
+				if signature is not none and test(signature.contract.access) {
+					return true
+				}
+			}
+			false
+		}
+		CallTarget.Local as { declaration } =>
+			test(checker.state.types.signature(declaration.interface()).contract.access)
+	}
+
+	-- Whether every receiver only calls or lends this callback.
+	function borrowsCallback = (
+		checker: Checker
+		target: CallTarget
+		position: Integer
+	): Boolean mutates checker.state => when target is {
+		CallTarget.Functions as { functions } => {
+			for id in functions {
+				if not callbackEffects.borrowsArgument(checker, id, position) {
+					return false
+				}
+			}
+			true
+		}
+		CallTarget.Local as { declaration } => declaration.borrows(position)
+	}
+
+	-- The position and the type of each argument that a local holds.
+	function boundTypes = (body: Body, locals: Array<LocalId?>): Array<BoundType> => {
+		mutable types: Array<BoundType> = []
+		for local, position in locals {
+			if local is not none {
+				let valueType = body.local(local).valueType
+				if valueType is not none {
+					types.push({ parameter = position, valueType })
+				}
+			}
+		}
+		types
+	}
+
+	-- Whether a call holds the place of this argument until it runs.
+	function lendsPlace = (checker: Checker, value: Value): Boolean => {
+		let code = checker.state.code
+		if checker.state.types.hasPlaces(value.valueType())
+			and iteration.placeRoot(code, value.expression) is not none {
+			return true
+		}
+		-- A lookup selects an item where it is, without a copy.
+		code.guardedReceiver(value.expression) is not none
+			and not references.isLoaded(checker, value.valueType())
+	}
+
+	-- Evaluate the receiver first, then the supplied arguments in source order.
+	function bindSupplied = (
+		checker: Checker
+		body: Body
+		target: CallTarget
+		parameters: Array<FormalParameter>
+		positions: Array<SuppliedPosition>
+		receiver: Value?
+		tail: Tail?
+	): Supplied? mutates checker.state, body => {
+		let first = if receiver is none { 0 } else { 1 }
+		mutable supplied = Supplied { locals = [for _ in parameters { none }] }
+		mutable held: Array<ExpressionId> = []
+		if receiver is not none {
+			if not references.isLoaded(checker, receiver.valueType()) {
+				held.push(receiver.expression)
+			}
+			supplied.effects = receiver.effects
+			let local = if lendsArgument(checker, target, 0, receiver) {
+				functionArguments.borrowArgument(checker, body, receiver, supplied.statements)
+			} else {
+				functionArguments.bindArgument(
+					checker
+					body
+					at(parameters, 0).valueType
+					receiver
+					supplied.statements
+				)
+			}
+			assert supplied.locals.length > 0
+			supplied.locals[0] = local ?? return none
+		}
+		mutable isValid = true
+		for { position as written, argument } in positions {
+			let position = first + written
+			let expected = at(parameters, position).valueType
+			let wants = Wants.Type { valueType = expected }
+			let value = functions.afterArguments(
+				checker
+				body
+				held
+				(checker, body) =>
+					locals.suppliedValue(checker, body, argument, wants, target, position)
+			)
+			if value is none {
+				isValid = false
+				continue
+			}
+			supplied.effects = supplied.effects.followedBy(value.effects)
+			if not supplied.effects.completes {
+				supplied.statements.push(Statement.Expression { value = value.expression })
+				break
+			}
+			if not references.isLoaded(checker, value.valueType()) {
+				held.push(value.expression)
+			}
+			assert 0 <= position < supplied.locals.length
+			supplied.locals[position] = bindSuppliedValue(
+				checker
+				body
+				target
+				position
+				expected
+				value
+				supplied.statements
+			)
+				?? return none
+		}
+		if tail is not none and supplied.effects.completes {
+			let expected = at(parameters, parameters.length - 1).valueType
+			if not bindTail(checker, body, target, expected, tail, held, supplied) {
+				return none
+			}
+		}
+		if isValid { supplied } else { none }
+	}
+
+	-- Each alternative of a common method shares the supplied arguments but
+	-- evaluates its own defaults and applies its own contract.
+	function completeCall = (
+		checker: Checker
+		body: Body
+		id: FunctionId
+		span: SourceSpan
+		parameters: Array<FormalParameter>
+		supplied: Supplied
+	): Value? mutates checker.state, body, supplied => {
+		if not supplied.effects.completes {
+			return stopped(checker, supplied, span)
+		}
+		if not keepsOwners(checker, id, parameters, supplied.locals, span) {
+			return none
+		}
+		let defaults = copy at(checker.state.functions, id).signature?.defaults ?? return none
+		let target = CallTarget.Functions { functions = [id] }
+		if not functionArguments.bindDefaults(
+			checker
+			body
+			target
+			defaults
+			parameters
+			supplied
+			span
+		) {
+			return none
+		}
+		let effects = supplied.effects
+		if not effects.completes {
+			return stopped(checker, supplied, span)
+		}
+		let types = parameters.map((parameter) => parameter.valueType)
+		mutable values = functionArguments.boundArguments(
+			checker
+			body
+			types
+			supplied.locals
+			supplied.gathered
+			span
+		)
+			?? return none
+		let called = callbackEffects.withCallbackEffects(checker, id, values, span) ?? return none
+		let signature = at(checker.state.functions, called).signature ?? return none
+		let entry = if omitsEntryDefault(defaults, supplied.locals) {
+			functionArguments.implementation(signature.defaults) ?? return none
+		} else {
+			called
+		}
+		let { result, fact } = functions.functionCall(checker, called, span, body, values)
+			?? return none
+		body.stopsAt(result, span)
+		let arguments = [
+			for value, position in values {
+				if entry == called {
+					value.expression
+				} else {
+					enteredArgument(
+						checker
+						defaults.get(position)
+						supplied.locals.get(position)
+						value.expression
+						span
+					)
+				}
+			}
+		]
+		let kind = ExpressionKind.Call {
+			callee = Callee.Function { functionId = entry }
+			arguments
+		}
+		mutable call = Value.new(checker.state.code, kind, result, span)
+		call.called(fact, effects)
+		mutable block: checked.Block = { statements = copy supplied.statements }
+		if result.hasValues() {
+			block.result = call.expression
+		} else {
+			block.statements.push(Statement.Expression { value = call.expression })
+		}
+		let held = checker.state.code.addBlock(block)
+		functionArguments.giveConstants(checker.state.code, held)
+		call.expression = checker.state.code.add(
+			ExpressionKind.Sequence { block = held }
+			result
+			span
+		)
+		let declared = copy at(checker.state.functions, called).signature?.contract.access
+			?? return none
+		returns.returnedCall(checker, body, declared, call)
+	}
+
+	-- Calls a method that the library declares for the compiler. The code around the call gives the
+	-- place of its receiver.
+	function writtenCall = (
+		checker: Checker
+		body: Body
+		receiver: Value
+		method: String
+		given: Array<Value>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let id = methods.methodId(checker, receiver.valueType(), method) ?? return none
+		functions.recordCall(checker, id, span) ?? return none
+		mutable parameters: Array<FormalParameter> = []
+		for parameter in at(checker.state.functions, id).parameters() {
+			parameters.push({
+				name = parameter.parameterName()
+				valueType = parameter.valueType ?? return none
+			})
+		}
+		mutable supplied = Supplied {}
+		supplied.locals.push(
+			functionArguments.borrowArgument(checker, body, receiver, supplied.statements)
+				?? return none
+		)
+		for value, position in given {
+			let parameter = parameters.get(position + 1) ?? break
+			supplied.effects = supplied.effects.followedBy(value.effects)
+			let local = functionArguments.bindArgument(
+				checker
+				body
+				parameter.valueType
+				value
+				supplied.statements
+			)
+				?? return none
+			supplied.locals.push(local)
+		}
+		functionArguments.completeCall(checker, body, id, span, parameters, supplied)
+	}
+
+	-- A fact can name the alternative of a bound argument, but its parameter receives the
+	-- layout of the whole union.
+	function wholeArgument = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		expected: ValueType
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable value = expressions.localValue(checker, body, local, span) ?? return none
+		if value.valueType() != expected
+			and objectUnions.hasObjectChoice(checker.state.types, expected)
+			and body.local(local).valueType == expected {
+			when expected is {
+				ValueType.Union as union => value.widened(checker, union)
+				else => {}
+			}
+		}
+		value
+	}
+
+	-- Hold a value until the call: a compound value is lent where it is.
+	function lendArgument = (
+		checker: Checker
+		body: Body
+		expected: ValueType
+		value: Value
+		statements: Array<Statement>
+	): LocalId? mutates checker.state, body, statements =>
+		if functionArguments.lendsPlace(checker, value) {
+			functionArguments.borrowArgument(checker, body, value, statements)
+		} else {
+			functionArguments.bindArgument(checker, body, expected, value, statements)
+		}
+
+	function borrowArgument = (
+		checker: Checker
+		body: Body
+		value: Value
+		statements: Array<Statement>
+	): LocalId? mutates checker.state, body, statements => {
+		if iteration.placeRoot(checker.state.code, value.expression) is not none {
+			return functionArguments.lendPlace(checker, body, value, statements)
+		}
+		if not inputs.freshInput(checker, body, value.expression) {
+			calls.refuseChange(checker, value)
+			return none
+		}
+		let local = functionArguments.bindArgument(
+			checker
+			body
+			value.valueType()
+			value
+			statements
+		)
+			?? return none
+		use state = body.local(local)
+		state.kind = LocalKind.Mutable
+		local
+	}
+
+	function lendPlace = (
+		checker: Checker
+		body: Body
+		value: Value
+		statements: Array<Statement>
+	): LocalId? mutates checker.state, body, statements => {
+		let { statement } = references.borrowPlace(checker, body, none, none, value, false)
+			?? return none
+		statements.push(statement)
+		assert statement is Statement.Borrow
+		statement.local
+	}
+
+	function bindArgument = (
+		checker: Checker
+		body: Body
+		expected: ValueType
+		value: Value
+		statements: Array<Statement>
+	): LocalId? mutates checker.state, body, statements => {
+		let local = body.temporary(value.span(), expected)
+		let code = checker.state.code
+		access.remember(body, code, local, value.expression)
+		body.access.captures.bind(code, local, value.expression)
+		if not references.isLoaded(checker, value.valueType()) {
+			let given = checker.state.types.given(code, value.expression)
+			let source = iteration.place(code, given)
+			if source is not none {
+				body.access.supplied[local] = iteration.expandPaths(
+					body
+					checker.state.types
+					source.root
+					source.path
+				)
+			}
+		}
+		for { fields, valueType, side } in value.converted {
+			let slot = fieldFacts.observe(body, local, fields, valueType, value.span())
+				?? return none
+			body.facts.assign(slot, side)
+		}
+		let { statement } = statements_.initialize(checker, body, local, value, none)
+		statements.push(statement)
+		local
+	}
+
+	-- Reserve the implementation's number before checking recursive calls.
+	-- All defaults after a pattern use that same entry point.
+	function entryDefault = (
+		checker: Checker
+		entry: EntryPoint
+		isAsync: Boolean
+		parameter: NodeId
+		valueType: ValueType
+	): DefaultArgument? mutates checker.state, entry => {
+		if entry.functionId is none {
+			let block = checker.state.code.addBlock({})
+			entry.functionId = functionValues.generatedFunction(
+				checker
+				"pattern"
+				checker.span(parameter)
+				0
+				ValueType.Void
+				checked.Body { isAsync, block }
+			)
+		}
+		functionArguments.optionalInput(checker, entry.functionId, parameter, valueType)
+	}
+
+	function optionalInput = (
+		checker: Checker
+		implementation: FunctionId?
+		parameter: NodeId
+		valueType: ValueType
+	): DefaultArgument? mutates checker.state => {
+		let written = syntax.parameter(checker.tree, parameter)
+		if written is not Parameter.Typed {
+			return none
+		}
+		let expression = written.default ?? return none
+		if dependent.dependentType(checker, written.typeExpression) is not none {
+			checker.error(
+				codes.dependentArgument
+				"This default can't designate a place. Give this reference in each call"
+				checker.span(expression)
+			)
+			return none
+		}
+		-- The function would have to choose between two places, or to store a lent closure.
+		if checker.state.types.ownership(valueType) != Category.ordinary
+			or implementation is none and checker.state.types.isCallback(valueType) {
+			checker.error(
+				codes.requiredCopy
+				"Only the function can run this default, so it can't replace a value that each call lends. Give this argument in each call"
+				checker.span(expression)
+			)
+			return none
+		}
+		let provided = ValueType.Object {
+			id = checker.state.types.addObject([{ name = "value", valueType }])
+		}
+		DefaultArgument.Entry {
+			default = {
+				implementation
+				expression
+				provided
+				incoming = checker.optional(provided)
+			}
+		}
+	}
+
+	-- A written argument skips its default. Bind the resulting value to the
+	-- source name, leaving the optional input itself inaccessible.
+	function bindEntryDefault = (
+		checker: Checker
+		body: Body
+		position: Integer
+		pending: Array<NodeId>
+		default: EntryDefault
+	): Statement? mutates checker.state, body => {
+		let slot = small(position)
+		let { name, isRead, nameSpan as span, valueType } = body.local(slot)
+		let declared = valueType ?? return none
+		let before = copy body.facts
+		body.hiddenParameters = { start = position, end = position + pending.length }
+		body.pendingParameters = copy pending
+		let rule = copy body.returnRule
+		body.returnRule = ReturnRule.FieldDefault
+		let isAsync = body.isAsync
+		body.isAsync = false
+		let wants = Wants.Type { valueType = declared }
+		let fallback = expressions.value(checker, body, default.expression, wants)
+		body.isAsync = isAsync
+		body.returnRule = rule
+		body.pendingParameters = []
+		body.hiddenParameters = { start = 0, end = 0 }
+		body.facts.join(before)
+		let missing = Value.new(
+			checker.state.code
+			ExpressionKind.Is { local = slot, alternative = ValueType.None }
+			ValueType.Boolean
+			span
+		)
+		let supplied = Value.new(
+			checker.state.code
+			ExpressionKind.Local { local = slot }
+			default.provided
+			span
+		)
+		let provided = objects.selectField(checker, supplied, 0, declared, span)
+		let given = fallback ?? return none
+		let value = errors.choice(checker, missing, given, provided, declared, span)
+		use input = body.local(slot)
+		input.name = ""
+		body.markRead(slot)
+		let { local, isDuplicate } = body.declare(name, span, LocalKind.Let, declared)
+		if isDuplicate {
+			return none
+		}
+		use state = body.local(local)
+		state.isRead = isRead
+		let { statement } = statements_.initialize(checker, body, local, value, none)
+		let side = body.facts.read(slot)
+		if side is not none {
+			body.facts.assign(local, side)
+		}
+		statement
+	}
+
+	-- Stored functions and full calls retain their declared parameter types.
+	-- The public function marks every argument present and calls the same body
+	-- as a direct call with omitted arguments.
+	function addEntryDefaults = (
+		checker: Checker
+		function_: Function
+		defaults: Array<DefaultArgument?>
+	) mutates checker.state, function_ => {
+		let target = functionArguments.implementation(defaults) ?? return
+		let span = function_.span
+		let count = function_.parameterCount
+		let locals = [for position in 0..count { copy at(function_.body.locals, position) }]
+		mutable arguments: Array<ExpressionId> = []
+		for { valueType }, position in locals {
+			let argument = checker.state.code.local(small(position), valueType, span)
+			let default = defaults.get(position)
+			if default is DefaultArgument.Entry {
+				use input = function_.body.local(small(position))
+				input.valueType = default.default.incoming
+				arguments.push(default.default.supply(checker.state.code, argument))
+			} else {
+				arguments.push(argument)
+			}
+		}
+		let kind = ExpressionKind.Call {
+			callee = Callee.Function { functionId = target }
+			arguments
+		}
+		let result = function_.result
+		mutable value = Value.new(checker.state.code, kind, result, span)
+		tasks.awaited(checker, value)
+		value.effects = Effects.effect(false, result is not ValueType.Never)
+		let wrapper = checked.Body {
+			isAsync = function_.body.isAsync
+			locals
+			block = value.intoBlock(checker.state.code).block
+			errors = function_.body.errors
+			givesFresh = function_.body.givesFresh
+		}
+		let body = copy function_.body
+		function_.body = wrapper
+		use implementation = at(checker.state.functions, target).checked
+		assert implementation is not none
+		implementation.span = span
+		implementation.parameterCount = count
+		implementation.result = result
+		implementation.body = body
+	}
+}
+
+type HeldConstant = {
+	local: LocalId
+	value: ExpressionId
+}
+
+-- The constants of the declarations that something reads once.
+function heldConstants = (
+	code: Code
+	id: BlockId
+	counts: Map<LocalId, Integer>
+): Array<HeldConstant> => [
+	for statement in code.block(id).statements {
+		if statement is Statement.Declare
+			and code.expression(statement.value).isConstant()
+			and counts.get(statement.local) == 2 {
+			{ local = statement.local, value = statement.value }
+		}
+	}
+]
+
+-- What a block gives, or its last statement when it gives nothing.
+function calledExpression = (code: Code, id: BlockId): ExpressionId? => {
+	use block = code.block(id)
+	if block.result is not none {
+		return block.result
+	}
+	let last = block.statements.get(-1)
+	if last is Statement.Expression { last.value } else { none }
+}
+
+function readingArgument = (
+	code: Code
+	arguments: Array<ExpressionId>
+	local: LocalId
+): Integer? => {
+	for argument, position in arguments {
+		use kind = code.expression(argument).kind
+		if kind is ExpressionKind.Local and kind.local == local {
+			return position
+		}
+	}
+	none
+}
+
+function first = (nodes: Array<NodeId>, count: Integer): Array<NodeId> => [
+	for index in 0..count {
+		at(nodes, index)
+	}
+]
+
+-- An expression that names nothing needs no argument, not even one that is not known. The
+-- caller of an action doesn't have the first one.
+function defaultBody = (
+	checker: Checker
+	start: Body
+	expression: NodeId
+	isDependent: Boolean
+): Body => {
+	let names = syntax.identifiers(checker.tree, expression)
+	-- A pattern has names of its own.
+	let isApart = actions.isAction(checker, start)
+		and not start.locals.some(
+			(parameter) => parameter.name == "" or names.some((name) => name.text == parameter.name)
+		)
+	if isDependent or not isApart and names.length > 0 {
+		return copy start
+	}
+	mutable body = Body.new(ReturnRule.FieldDefault)
+	body.declaredErrors = start.declaredErrors
+	body
+}
+
+function helperDefault = (
+	checker: Checker
+	start: Body
+	body: Body
+	value: Value
+	bindings: Array<Statement>
+	parameterCount: Integer
+	declared: ValueType
+	span: SourceSpan
+): DefaultArgument? mutates checker.state, body => {
+	let result = if value.effects.completes { declared } else { ValueType.Never }
+	let side = if Interval.ofType(result) is none {
+		none
+	} else {
+		value.saved(checker, body.facts, result)
+	}
+	let summary = moments.defaultArgument(start, body, side, span)
+	let { block } = value.intoBlock(checker.state.code)
+	functionArguments.prepend(checker.state.code, block, bindings)
+	let functionId = functionValues.generatedFunction(
+		checker
+		"default"
+		span
+		parameterCount
+		result
+		check.checkedBody(body, block) ?? return none
+	)
+	DefaultArgument.Helper { functionId, result = summary.result, summary = summary.contract }
+}
+
+-- Whether the function itself runs one of these defaults.
+function runsInside = (
+	checker: Checker
+	earlier: Array<NodeId>
+	defaults: Array<DefaultArgument?>
+): Boolean => {
+	for node, position in earlier {
+		let default = defaults.get(position) ?? break
+		let parameter = syntax.parameter(checker.tree, node)
+		if parameter is not Parameter.Destructured {
+			if default is DefaultArgument.Entry {
+				return true
+			}
+			continue
+		}
+		let bound = syntax.bindingNames(checker.tree, parameter.pattern)
+		let named = syntax.identifiers(checker.tree, parameter.pattern)
+		if named.some((name) => bound.every((known) => known.span() != name.span())) {
+			return true
+		}
+	}
+	false
+}
+
+-- Whether the value of this place can't change before the function reads it.
+function isSettled = (
+	checker: Checker
+	default: DefaultArgument
+	defaults: Array<DefaultArgument?>
+	valueType: ValueType
+): Boolean => {
+	if default is not DefaultArgument.Place {
+		return false
+	}
+	let position = default.place.parameter()
+	let source = if position is none { none } else { at(defaults, position) }
+	source is not DefaultArgument.Entry
+		and (checker.state.types.hasPlaces(valueType) or default.place.isParameter())
+}
+
+-- The names of the patterns before a default. The function binds them again for its body,
+-- and says there what is wrong with them.
+function earlierNames = (
+	checker: Checker
+	body: Body
+	earlier: Array<NodeId>
+): Array<Statement>? mutates checker.state, body => {
+	let said = checker.state.diagnostics.length
+	let first = body.locals.length
+	let bindings = destructuring.parameterBindings(checker, body, earlier, []) ?? return none
+	while checker.state.diagnostics.length > said {
+		checker.state.diagnostics.pop()
+	}
+	for local, position in body.locals {
+		if position >= first {
+			local.isRead = true
+		}
+	}
+	bindings
+}
+
+-- What is wrong with an omitted argument of a started call, if anything.
+function lateDefault = (
+	checker: Checker
+	isAction: Boolean
+	defaults: Array<DefaultArgument?>
+	parameters: Array<FormalParameter>
+	locals: Array<LocalId?>
+): String? => {
+	for default, position in defaults {
+		if position >= locals.length or position >= parameters.length {
+			break
+		}
+		if default is none or locals[position] is not none {
+			continue
+		}
+		let reason = if default is DefaultArgument.Entry {
+			"The function runs it, too late for `start`"
+		} else if isAction and receivesSelf(checker, default) {
+			"It uses `self` or another parameter, which only the worker has"
+		} else {
+			continue
+		}
+		let name = parameters[position].name
+		return "The call leaves out `{name}`, which has a default. {reason}: give this argument"
+	}
+	none
+}
+
+-- Whether a call needs its receiver for the default. A function that computes one receives all
+-- the parameters before it, or none.
+function receivesSelf = (checker: Checker, default: DefaultArgument): Boolean => when default is {
+	DefaultArgument.Place as { place } => place.parameter() == 0
+	DefaultArgument.Helper as { functionId } => {
+		let helper = checker.state.functions.get(functionId)
+		let count = helper?.checked?.parameterCount ?? 0
+		count > 0
+	}
+	else => false
+}
+
+-- A default sees just the arguments before it.
+function runDefaults = (
+	checker: Checker
+	body: Body
+	target: CallTarget
+	defaults: Array<DefaultArgument?>
+	parameters: Array<FormalParameter>
+	supplied: Supplied
+	span: SourceSpan
+): Boolean mutates checker.state, body, supplied => {
+	let types = parameters.map((parameter) => parameter.valueType)
+	let last = if supplied.gathered is none {
+		supplied.locals.length
+	} else {
+		supplied.locals.length - 1
+	}
+	for position in 0..last {
+		if at(supplied.locals, position) is not none {
+			continue
+		}
+		let default = defaults.get(position) ?? return false
+		if default is DefaultArgument.Entry {
+			continue
+		}
+		let earlier = [for index in 0..position { at(supplied.locals, index) }]
+		let expected = at(types, position)
+		let isBorrowed = checker.state.types.isCallback(expected)
+			and functionArguments.borrowsCallback(checker, target, position)
+		let value = defaultValue(checker, body, default, earlier, types, expected, isBorrowed, span)
+			?? return false
+		supplied.effects = supplied.effects.followedBy(value.effects)
+		if not value.effects.completes {
+			supplied.statements.push(Statement.Expression { value = value.expression })
+			break
+		}
+		assert 0 <= position < supplied.locals.length
+		supplied.locals[position] = if lendsArgument(checker, target, position, value) {
+			functionArguments.borrowArgument(checker, body, value, supplied.statements)
+				?? return false
+		} else {
+			locals.callInput(checker, body, expected, value, supplied.statements, isBorrowed)
+				?? return false
+		}
+	}
+	true
+}
+
+function defaultValue = (
+	checker: Checker
+	body: Body
+	default: DefaultArgument
+	earlier: Array<LocalId?>
+	types: Array<ValueType>
+	expected: ValueType
+	isBorrowed: Boolean
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let wants = Wants.Type { valueType = expected }
+	when default is {
+		DefaultArgument.Place as { place } => {
+			mutable value = returns.suppliedPlace(checker, body, place, earlier, span)
+				?? return none
+			if isBorrowed {
+				return locals.lentCallback(checker, body, value, wants)
+			}
+			let kind = value.kind(checker.state.code)
+			if kind is ExpressionKind.Local {
+				body.storeFunction(kind.local)
+			}
+			if not expressions.typed(checker, body, value, wants, false) {
+				return none
+			}
+			value
+		}
+		DefaultArgument.Helper as { functionId, result, summary } =>
+			runDefault(checker, body, functionId, result, summary, earlier, types, expected, span)
+		DefaultArgument.Constant as { value } => {
+			mutable constant = copy value
+			constant.at(checker.state.code, span)
+			constant
+		}
+		DefaultArgument.Closure as { instances } => {
+			let found = callableLocals.localInstance(checker, body, instances, none, span)
+				?? return none
+			locals.invokeLocal(
+				checker
+				body
+				found.value
+				found.declaration
+				"default argument"
+				earlier
+				none
+				Effects.nothing()
+				span
+			)
+		}
+		DefaultArgument.Entry => none
+	}
+}
+
+-- Call the function of a default with the arguments before it.
+function runDefault = (
+	checker: Checker
+	body: Body
+	functionId: FunctionId
+	result: Side?
+	summary: Contract
+	supplied: Array<LocalId?>
+	types: Array<ValueType>
+	expected: ValueType
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let entry = checker.state.functions.get(functionId) ?? return none
+	let helper = entry.checked ?? return none
+	let stops = helper.result is ValueType.Never
+	let thrown = helper.body.errors
+	let earlier = [for position in 0..helper.parameterCount { at(supplied, position) }]
+	mutable values = functionArguments.boundArguments(checker, body, types, earlier, none, span)
+		?? return none
+	mutable sides: Array<Side> = []
+	for value, position in values {
+		let ty = types.get(position) ?? break
+		if Interval.tracked(ty) is not none {
+			sides.push(value.saved(checker, body.facts, ty))
+		}
+	}
+	if not requirements.supplyRequirements(checker, body, summary.access, values, span) {
+		return none
+	}
+	let kind = ExpressionKind.Call {
+		callee = Callee.Function { functionId }
+		arguments = values.map((value) => value.expression)
+	}
+	if not contractFields.appendFields(summary, checker, body, values, sides) {
+		return none
+	}
+	captures.leavesBlocks(
+		checker
+		body
+		expected
+		(checker, body): Boolean? =>
+			if calls.applyAccess(checker, body, summary.access, values, span) { true } else {
+				none
+			}
+	)
+		?? return none
+	if thrown is not ValueType.Never
+		and not errors.fails(checker, body, thrown, "default argument", span) {
+		return none
+	}
+	if not locals.forwardedErrors(checker, body, values, types, span) {
+		return none
+	}
+	if stops {
+		body.facts.neverReached()
+		return Value.new(
+			checker.state.code
+			kind
+			ValueType.Never
+			span
+			effects = Effects.effect(false, false)
+		)
+	}
+	let given = if result is none { none } else { result.substitute(sides) }
+	functionValues.success(summary, checker, body, values, sides, ValueType.Void)
+	mutable value = Value.new(checker.state.code, kind, expected, span)
+	value.called(CallFact.Result { side = given }, Effects.nothing())
+	returns.returnedCall(checker, body, summary.access, value)
+}
+
+function argumentPositions = (
+	checker: Checker
+	name: String
+	span: SourceSpan
+	given: Array<NodeId>
+	parameters: Array<String>
+	hasDefault: (position: Integer) => Boolean
+): Array<SuppliedPosition>? mutates checker.state => {
+	mutable provided = [for _ in parameters { false }]
+	mutable isNamed = false
+	mutable positions: Array<SuppliedPosition> = []
+	for argument, index in given {
+		let named = syntax.suppliedArgument(checker.tree, argument)
+		if named is not none {
+			isNamed = true
+			let position = namedPosition(checker, name, named.name, parameters, provided)
+				?? return none
+			assert 0 <= position < provided.length
+			provided[position] = true
+			positions.push({ position, argument = named.value })
+			continue
+		}
+		if isNamed {
+			checker.error(
+				codes.positionalAfterNamed
+				"Give positional arguments before named arguments"
+				checker.span(argument)
+			)
+			return none
+		}
+		if index >= provided.length {
+			functionArguments.argumentCount(checker, name, span, given, parameters)
+			return none
+		}
+		provided[index] = true
+		positions.push({ position = index, argument })
+	}
+	for parameter, position in parameters {
+		if not at(provided, position) and not hasDefault(position) {
+			checker.error(
+				codes.missingArgument
+				"`{name}` needs an argument for `{parameter}`: add it to the call"
+				span
+			)
+			return none
+		}
+	}
+	positions
+}
+
+-- The parameter of a named argument that no other argument gives.
+function namedPosition = (
+	checker: Checker
+	name: String
+	key: Name
+	parameters: Array<String>
+	provided: Array<Boolean>
+): Integer? mutates checker.state => {
+	let text = checker.text(key)
+	let position = parameters.indexOf(text)
+	if position is none {
+		checker.error(codes.unknownArgument, "`{name}` has no parameter named `{text}`", key.span())
+		return none
+	}
+	if at(provided, position) {
+		checker.error(
+			codes.argumentGivenTwice
+			"The argument for `{text}` is already given"
+			key.span()
+		)
+		return none
+	}
+	position
+}
+
+function isInOrder = (positions: Array<SuppliedPosition>): Boolean => {
+	for { position }, index in positions {
+		if position != index {
+			return false
+		}
+	}
+	true
+}
+
+function isVariadic = (checker: Checker, target: CallTarget): Boolean => when target is {
+	CallTarget.Functions as { functions } =>
+		functions.some((id) => at(checker.state.functions, id).signature?.variadic ?? false)
+	CallTarget.Local as { declaration } =>
+		checker.state.types.signature(declaration.interface()).variadic
+}
+
+function hasDefault = (
+	checker: Checker
+	target: CallTarget
+	position: Integer
+): Boolean => when target is {
+	CallTarget.Functions as { functions } => {
+		for id in functions {
+			use signature = at(checker.state.functions, id).signature
+			if signature is not none and signature.defaults.get(position) is none {
+				return false
+			}
+		}
+		true
+	}
+	CallTarget.Local as { declaration } => declaration.defaults.get(position) is not none
+}
+
+-- A borrowed callback can change individual variadic arguments. Know this before
+-- deciding whether to build a value array.
+function changesItems = (
+	checker: Checker
+	body: Body
+	target: CallTarget
+	locals_: Array<LocalId?>
+	span: SourceSpan
+): Boolean? mutates checker.state, body => {
+	let last = locals_.length - 1
+	let types = functionArguments.boundTypes(body, locals_)
+	when target is {
+		CallTarget.Functions as { functions } => {
+			mutable changes = false
+			for id in functions {
+				let instance = callbackEffects.withCallbackTypes(checker, id, types, span)
+					?? return none
+				let instances = CallTarget.Functions { functions = [instance] }
+				if functionArguments.declares(
+					checker
+					instances
+					(access) => access.mutatesParameter(last)
+				) {
+					changes = true
+				}
+			}
+			changes
+		}
+		CallTarget.Local as { callee, declaration } => {
+			let called = locals.withCallbacks(checker, body, callee, declaration, types)
+				?? return none
+			called.interface.contract.access.mutatesParameter(last)
+		}
+	}
+}
+
+function lendsArgument = (
+	checker: Checker
+	target: CallTarget
+	position: Integer
+	value: Value
+): Boolean =>
+	functionArguments.lendsPlace(checker, value)
+		or functionArguments.declares(
+			checker
+			target
+			(access) => access.borrows(checker.state.code, position, value.expression)
+		)
+
+function bindSuppliedValue = (
+	checker: Checker
+	body: Body
+	target: CallTarget
+	position: Integer
+	expected: ValueType
+	value: Value
+	statements: Array<Statement>
+): LocalId? mutates checker.state, body, statements => {
+	if functionArguments.declares(checker, target, (access) => access.takes(position)) {
+		let local = functionArguments.bindArgument(checker, body, expected, value, statements)
+			?? return none
+		use state = body.local(local)
+		state.kind = LocalKind.Binding
+		return local
+	}
+	inputs.checkBorrowedInput(checker, body, value)
+	if lendsArgument(checker, target, position, value) {
+		return functionArguments.borrowArgument(checker, body, value, statements)
+	}
+	let isBorrowed = functionArguments.borrowsCallback(checker, target, position)
+	locals.callInput(checker, body, expected, value, statements, isBorrowed)
+}
+
+-- Gathers the trailing arguments into the array of a variadic parameter.
+function bindTail = (
+	checker: Checker
+	body: Body
+	target: CallTarget
+	expected: ValueType
+	tail: Tail
+	held: Array<ExpressionId>
+	supplied: Supplied
+): Boolean mutates checker.state, body, supplied => {
+	let fixed = supplied.locals.length - 1
+	let span = tail.span
+	let isMutable = changesItems(checker, body, target, supplied.locals, span) ?? return false
+	let isTaken = functionArguments.declares(checker, target, (access) => access.takes(fixed))
+	let array = functions.afterArguments(
+		checker
+		body
+		held
+		(checker, body) =>
+			if isTaken {
+				let items = ListItems.Arguments { items = tail.arguments }
+				arrays.arrayLiteral(checker, body, items, span, Wants.Type { valueType = expected })
+			} else {
+				variadics.variadicValue(
+					checker
+					body
+					tail.arguments
+					span
+					expected
+					isMutable
+					true
+					supplied.statements
+				)
+			}
+	)
+		?? return false
+	supplied.effects = supplied.effects.followedBy(array.effects)
+	if not supplied.effects.completes {
+		supplied.statements.push(Statement.Expression { value = array.expression })
+	} else if array.kind(checker.state.code) is ExpressionKind.Gather {
+		supplied.gathered = array
+	} else {
+		assert 0 <= fixed < supplied.locals.length
+		supplied.locals[fixed] = functionArguments.bindArgument(
+			checker
+			body
+			expected
+			array
+			supplied.statements
+		)
+			?? return false
+	}
+	true
+}
+
+-- A default ends with the call, so it can't own a resource that the result borrows.
+function keepsOwners = (
+	checker: Checker
+	id: FunctionId
+	parameters: Array<FormalParameter>
+	locals_: Array<LocalId?>
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	use signature = at(checker.state.functions, id).signature
+	if signature is none {
+		return false
+	}
+	for local, position in locals_ {
+		let parameter = at(parameters, position)
+		if local is none
+			and signature.contract.access.returnsFrom(position)
+			and checker.state.types.ownership(parameter.valueType) == Category.unique {
+			checker.error(
+				codes.expectedPlace
+				"Pass `{parameter.name}` explicitly. It owns a resource borrowed by the result"
+				span
+			)
+			return false
+		}
+	}
+	true
+}
+
+function stopped = (
+	checker: Checker
+	supplied: Supplied
+	span: SourceSpan
+): Value mutates checker.state.code =>
+	Value.stopped(checker.state.code, supplied.statements, supplied.effects, span)
+
+function omitsEntryDefault = (
+	defaults: Array<DefaultArgument?>
+	locals_: Array<LocalId?>
+): Boolean => {
+	for default, position in defaults {
+		if position >= locals_.length {
+			return false
+		}
+		if default is DefaultArgument.Entry and locals_[position] is none {
+			return true
+		}
+	}
+	false
+}
+
+-- An argument as the entry point receives it.
+function enteredArgument = (
+	checker: Checker
+	default: DefaultArgument?
+	local: LocalId?
+	value: ExpressionId
+	span: SourceSpan
+): ExpressionId mutates checker.state.code => {
+	if default is not DefaultArgument.Entry {
+		return value
+	}
+	if local is none {
+		return checker.state.code.add(ExpressionKind.None, ValueType.None, span)
+	}
+	default.default.supply(checker.state.code, value)
 }

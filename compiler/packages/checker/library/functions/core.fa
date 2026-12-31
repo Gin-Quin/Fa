@@ -576,7 +576,8 @@ export namespace = {
 		if signature.forward is not none {
 			let ty = signature.forward.valueType
 			let ready = copy signature.forward.value
-			let checked = declarations.forwarder(checker, position, ty, ready, signature.body, span)
+			let body = signature.body
+			let checked = declarations.forwarder(checker, position, ty, ready, body, span)
 			use forwarder = at(checker.state.functions, position)
 			forwarder.checked = checked
 			return
@@ -744,7 +745,7 @@ export namespace = {
 			}
 			ValueType.BigInt => Wants.NumericOperand { base = none }
 			ValueType.Integer as integer => if integer.base.isWide() {
-				arithmetic.numericOperand(Wants.Type { valueType = destination })
+				arithmetic.numericOperand(checker, Wants.Type { valueType = destination })
 			} else {
 				Wants.Operand
 			}
@@ -882,35 +883,6 @@ export namespace = {
 		none
 	}
 
-	function argumentCount = (
-		checker: Checker
-		name: String
-		span: SourceSpan
-		given: Array<NodeId>
-		parameters: Array<String>
-	): Boolean mutates checker.state => {
-		let count = parameters.length
-		let missing = parameters.get(given.length)
-		if given.length < count and missing is not none {
-			checker.error(
-				codes.missingArgument
-				"`{name}` needs an argument for `{missing}`: add it to the call"
-				span
-			)
-			return false
-		}
-		if given.length > count {
-			let noun = if count == 1 { "argument" } else { "arguments" }
-			checker.error(
-				codes.tooManyArguments
-				"`{name}` takes {count} {noun}: remove this one"
-				checker.span(at(given, count))
-			)
-			return false
-		}
-		true
-	}
-
 	-- Once defaults begin, their errors are covered by the same signature
 	-- as the body of the function.
 	function callErrors = (
@@ -923,9 +895,10 @@ export namespace = {
 		use entry = at(checker.state.functions, id)
 		-- errors still inferred are on a cycle of calls, which gets `EFF020` unless they are none
 		let thrown = entry.errors
+		let name = entry.name
 		if thrown is ResultState.Known {
 			thrown.valueType is ValueType.Never
-				or errors.fails(checker, body, thrown.valueType, entry.name, span)
+				or errors.fails(checker, body, thrown.valueType, name, span)
 		} else {
 			thrown is ResultState.Pending
 		}
@@ -1857,7 +1830,7 @@ function calledValue = (
 		return members.methodCall(
 			checker
 			body
-			MethodTarget.Path { items = operands }
+			MethodTarget.Path { path = operands }
 			applied?.items ?? []
 			given
 			wants
@@ -2120,7 +2093,7 @@ function functionCallOf = (
 	let callee = Callee.Function { functionId = id }
 	let { values, effects } = functions.arguments(checker, body, given, parameters, callee)
 	let written = parameters.map((parameter) => parameter.name)
-	if not isDeclared or not functions.argumentCount(checker, name, span, given, written) {
+	if not isDeclared or not functionArguments.argumentCount(checker, name, span, given, written) {
 		return none
 	}
 	if values is none {

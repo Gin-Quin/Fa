@@ -2,9 +2,44 @@
 -- environment. Direct calls may omit arguments. A stored reference
 -- supplies all of them through a wrapper with the written signature.
 use { Write } = root.access.captures
-use { FunctionId, LocalId, ValueType } = root.checked.core
-use { DefaultArgument } = root.functions.arguments
+use dependentPlaces = root.access.dependent
+use requirements = root.access.requirements
+use { Checker } = root.check
+use check = root.check
+use {
+	Code
+	ExpressionId
+	ExpressionKind
+	FunctionId
+	FunctionType
+	FunctionTypeId
+	LocalId
+	Statement
+	ValueType
+} = root.checked.core
+use { Contract } = root.contracts.core
+use errors = root.errors
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use { CallTarget, DefaultArgument, FormalParameter, Supplied } = root.functions.arguments
+use functions = root.functions.core
+use { BoundType } = root.functions.effects
+use locals = root.functions.local
+use { CalledLocal, LocalFunction } = root.functions.local
+use methods = root.functions.methods
+use functionValues = root.functions.values
+use callables = root.generics.callables.core
+use callableLocals = root.generics.callables.locals
 use { Instances } = root.generics.callables.locals
+use identity = root.identity
+use branches = root.branches
+use { Body, LocalKind, ReturnRule } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use { Effects, Value, Wants } = root.values
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
 
 export namespace = {
 	type LocalFunction = {
@@ -30,6 +65,77 @@ export namespace = {
 
 		-- The function again, for callbacks that change what it lends them.
 		instances: Instances? = none
+
+		-- A function held as a value.
+		function held = (body: Body, code: Code, value: ExpressionId, alias: FunctionId?): Self => {
+			use expression = code.expression(value)
+			let kind = expression.kind
+			Self {
+				alias
+				public = expression.valueType
+				writes = body.access.captures.called(code, value)
+				code = if kind is ExpressionKind.Closure { kind.functionId } else { none }
+			}
+		}
+
+		-- The signature that the declaration writes.
+		function interface = (self): FunctionTypeId => {
+			assert self.public is ValueType.Function
+			self.public.id
+		}
+
+		-- Whether it only calls or lends this callback. A function held as a value can store it.
+		function borrows = (self, position: Integer): Boolean =>
+			self.borrowed.get(position) ?? false
+
+		function hasDefaults = (self): Boolean =>
+			self.defaults.some((default) => default is not none)
+
+		-- Whether the function itself runs a default, for an input that it receives as absent.
+		function runsDefaults = (self): Boolean =>
+			self.defaults.some((default) => default is DefaultArgument.Entry)
+
+		function implementationType = (self, checker: Checker): ValueType mutates checker.state => {
+			if not self.runsDefaults() {
+				return self.public
+			}
+			mutable signature = copy checker.state.types.signature(self.interface())
+			signature.contract = Contract { access = copy signature.contract.access }
+			for default, position in self.defaults {
+				if default is DefaultArgument.Entry {
+					assert position < signature.parameters.length
+					signature.parameters[position] = default.default.incoming
+				}
+			}
+			identity.addSignature(checker, signature)
+		}
+
+		-- Marks the arguments that the call gives, for the defaults that the function runs.
+		function supply = (
+			self
+			code: Code
+			arguments: Array<ExpressionId>
+			isSupplied: (position: Integer) => Boolean
+			span: SourceSpan
+		) mutates code, arguments => {
+			for default, position in self.defaults {
+				if default is DefaultArgument.Entry {
+					assert position < arguments.length
+					arguments[position] = if isSupplied(position) {
+						default.default.supply(code, arguments[position])
+					} else {
+						code.add(ExpressionKind.None, ValueType.None, span)
+					}
+				}
+			}
+		}
+	}
+
+	-- A local function with the callbacks of one call.
+	type CalledLocal = {
+		function_: Value
+		declaration: LocalFunction
+		interface: FunctionType
 	}
 
 	-- A local function while its code is checked, once or more.
@@ -57,4 +163,458 @@ export namespace = {
 		-- The expression is a place, which receives the parameter.
 		writes
 	}
+
+	-- Check the receiver of a callback before deciding if a function
+	-- passed by name needs a creation-time snapshot. On recursive edges
+	-- `resolveCallbacks` checks the unfinished receiver at the end.
+	function suppliedValue = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+		target: CallTarget
+		position: Integer
+	): Value? mutates checker.state, body => {
+		let isCallback = wants is Wants.Type and checker.state.types.isCallback(wants.valueType)
+		if isCallback or locals.callbackCandidate(checker, body, node) {
+			if not checkReceivers(checker, target, checker.span(node)) {
+				return none
+			}
+			if functionArguments.borrowsCallback(checker, target, position) {
+				return locals.borrowedArgument(checker, body, node, wants)
+			}
+		}
+		if functionArguments.declares(
+			checker
+			target
+			(access) => access.dependent(position) is not none
+		) {
+			dependentPlaces.referenceArgument(checker, body, node, wants)
+		} else {
+			expressions.value(checker, body, node, wants)
+		}
+	}
+
+	function callbackCandidate = (checker: Checker, body: Body, node: NodeId): Boolean => {
+		if syntax.lambda(checker.tree, node) {
+			return true
+		}
+		let written = syntax.view(checker.tree, node)
+		if written is not View.Name {
+			return false
+		}
+		let local = body.lookup(checker.text(written.name)) ?? return false
+		body.local(local).directFunction
+	}
+
+	-- A borrowed callback can read changes made by later arguments. A
+	-- name needs no temporary and a lambda can be built at invocation.
+	function callInput = (
+		checker: Checker
+		body: Body
+		expected: ValueType
+		value: Value
+		statements: Array<Statement>
+		isBorrowed: Boolean
+	): LocalId? mutates checker.state, body, statements => {
+		let kind = value.kind(checker.state.code)
+		if isBorrowed and kind is ExpressionKind.Local and body.local(kind.local).directFunction {
+			return kind.local
+		}
+		let closure = if isBorrowed and checker.state.code.isLentClosure(value.expression) {
+			value.expression
+		} else {
+			none
+		}
+		let isFunction = isBorrowed and value.valueType() is ValueType.Function
+		let valueType = if isFunction { value.valueType() } else { expected }
+		let local = functionArguments.bindArgument(checker, body, valueType, value, statements)
+			?? return none
+		use state = body.local(local)
+		state.directFunction = closure is not none
+		if closure is not none {
+			body.closures[local] = closure
+		}
+		local
+	}
+
+	-- The call that receives this argument runs it before it returns.
+	function lending = <Result>(
+		checker: Checker
+		body: Body
+		node: NodeId
+		check: (checker: Checker, body: Body) => Result mutates checker.state, body
+	): Result mutates checker.state, body => {
+		let previous = body.access.captures.borrowed
+		body.access.captures.borrowed = node
+		let result = check(checker, body)
+		body.access.captures.borrowed = previous
+		result
+	}
+
+	function borrowedArgument = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		let span = checker.span(node)
+		let named = lentName(checker, body, node)
+		let value = if named is not none {
+			locals.localReference(checker, body, named, span)
+		} else {
+			locals.lending(checker, body, node, (checker, body): Value? => {
+				if not checker.enter(1, span) {
+					return none
+				}
+				let value = expressions.expression(checker, body, node, wants)
+				checker.leave(1)
+				value
+			})
+		}
+		locals.lentCallback(checker, body, value ?? return none, wants)
+	}
+
+	-- A callback that the call only runs or lends can do more than its parameter declares.
+	function lentCallback = (
+		checker: Checker
+		body: Body
+		given: Value
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		mutable value = copy given
+		let expected = if wants is Wants.Type and wants.valueType is ValueType.Function {
+			wants.valueType.id
+		} else {
+			none
+		}
+		if expected is not none
+			and checker.state.types.signature(expected).requirements().length == 0
+			and not requirements.bindCallbackRequirements(checker, body, value) {
+			return none
+		}
+		mutable target = wants
+		let source = value.valueType()
+		if expected is not none and source is ValueType.Function {
+			let lent = lentSignature(checker, expected, source.id)
+			if lent is not none {
+				target = Wants.Type { valueType = identity.addSignature(checker, lent) }
+			}
+		}
+		if expressions.typed(checker, body, value, target, false) { value } else { none }
+	}
+
+	-- The function that runs with these callbacks, and what the call does. It is checked again
+	-- for a callback that changes what the function lends it. A change that a callback makes to
+	-- a module is a change of the call.
+	function withCallbacks = (
+		checker: Checker
+		body: Body
+		function_: Value
+		declaration: LocalFunction
+		types: Array<BoundType>
+	): CalledLocal? mutates checker.state, body => {
+		mutable interface = copy checker.state.types.signature(declaration.interface())
+		mutable wanted = copy interface
+		for { parameter, valueType } in types {
+			let expected = at(interface.parameters, parameter)
+			if expected is not ValueType.Function
+				or valueType is not ValueType.Function
+				or not declaration.borrows(parameter) {
+				continue
+			}
+			mutable signature = copy checker.state.types.signature(expected.id)
+			let actual = copy checker.state.types.signature(valueType.id).contract.access
+			if not interface.contract.access.includeShared(signature.contract.access, actual) {
+				signature.contract.access.includeChanges(actual)
+				assert 0 <= parameter < wanted.parameters.length
+				wanted.parameters[parameter] = identity.addSignature(checker, signature)
+			}
+		}
+		if wanted.parameters == interface.parameters {
+			return CalledLocal {
+				function_ = copy function_
+				declaration = copy declaration
+				interface
+			}
+		}
+		let instances = declaration.instances
+		assert instances is not none
+		let found = callableLocals.localInstance(checker, body, instances, wanted, function_.span())
+			?? return none
+		locals.withCallbacks(checker, body, found.value, found.declaration, types)
+	}
+
+	-- An error absent from the borrowed callback type belongs to its
+	-- caller. Only errors explicitly offered to a receiver can be caught there.
+	function forwardedErrors = (
+		checker: Checker
+		body: Body
+		values: Array<Value>
+		expected: Array<ValueType>
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		for value, position in values {
+			let target = expected.get(position) ?? break
+			let source = value.valueType()
+			if source is not ValueType.Function or target is not ValueType.Function {
+				continue
+			}
+			let thrown = checker.state.types.signature(source.id).errors
+			if checker.state.types.signature(target.id).errors is ValueType.Never
+				and thrown is not ValueType.Never
+				and not errors.fails(checker, body, thrown, "callback", span) {
+				return false
+			}
+		}
+		true
+	}
+
+	function localReference = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable value = expressions.localValue(checker, body, local, span) ?? return none
+		let declaration = copy body.local(local).localFunction
+		if declaration is not none {
+			return locals.publicLocalReference(checker, value, declaration)
+		}
+		-- The function can change what the value is computed from while it runs.
+		if body.derived.includes(local) and value.valueType() is ValueType.Function {
+			value.copied(checker.state.code)
+		}
+		value
+	}
+
+	function publicLocalReference = (
+		checker: Checker
+		value: Value
+		declaration: LocalFunction
+	): Value? mutates checker.state => {
+		if not declaration.runsDefaults() {
+			return copy value
+		}
+		let span = value.span()
+		let interface = copy checker.state.types.signature(declaration.interface())
+		mutable wrapper = Body.new(ReturnRule.Written { valueType = interface.result })
+		wrapper.errors = interface.errors
+		let { local as called } = wrapper.declare("", span, LocalKind.Parameter, value.valueType())
+		mutable arguments: Array<ExpressionId> = []
+		for parameter in interface.parameters {
+			let { local } = wrapper.declare("", span, LocalKind.Parameter, parameter)
+			arguments.push(checker.state.code.local(local, parameter, span))
+		}
+		declaration.supply(checker.state.code, arguments, (_position) => true, span)
+		let kind = ExpressionKind.IndirectCall {
+			callee = checker.state.code.local(called, value.valueType(), span)
+			arguments
+		}
+		let result = Value.new(
+			checker.state.code
+			kind
+			interface.result
+			span
+			effects = Effects.effect(false, interface.result is not ValueType.Never)
+		)
+		let { block } = result.intoBlock(checker.state.code)
+		let functionId = functionValues.generatedFunction(
+			checker
+			"supplied"
+			span
+			interface.parameters.length + 1
+			interface.result
+			check.checkedBody(wrapper, block) ?? return none
+		)
+		Value.new(
+			checker.state.code
+			ExpressionKind.Closure { functionId, captures = [value.expression] }
+			declaration.public
+			span
+		)
+	}
+
+	-- Call a local function with the arguments that these locals hold.
+	function invokeLocal = (
+		checker: Checker
+		body: Body
+		function_: Value
+		declaration: LocalFunction
+		name: String?
+		arguments: Array<LocalId?>
+		gathered: Value?
+		effects: Effects
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let types = functionArguments.boundTypes(body, arguments)
+		let called = locals.withCallbacks(checker, body, function_, declaration, types)
+			?? return none
+		let values = functionArguments.boundArguments(
+			checker
+			body
+			called.interface.parameters
+			arguments
+			gathered
+			span
+		)
+			?? return none
+		let call = functionValues.invoke(
+			checker
+			body
+			called.interface
+			called.function_
+			name
+			values
+			effects
+			span
+		)
+			?? return none
+		let kind = copy call.kind(checker.state.code)
+		if kind is ExpressionKind.IndirectCall {
+			mutable given = copy kind.arguments
+			called.declaration.supply(
+				checker.state.code
+				given
+				(position) => arguments.get(position) is not none
+				span
+			)
+			use expression = checker.state.code.expression(call.expression)
+			expression.kind = ExpressionKind.IndirectCall {
+				callee = kind.callee
+				arguments = given
+			}
+		}
+		call
+	}
+
+	function localCall = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		given: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let called = expressions.localValue(checker, body, local, span) ?? return none
+		let { name, localFunction } = body.local(local)
+		let declaration = localFunction ?? return none
+		if declaration.alias is not none {
+			return methods.userCall(checker, body, declaration.alias, none, given, span)
+		}
+		locals.callLocalValue(checker, body, name, declaration, called, given, span)
+	}
+
+	function callLocalValue = (
+		checker: Checker
+		body: Body
+		name: String
+		declaration: LocalFunction
+		called: Value
+		given: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		if not declaration.hasDefaults()
+			and not declaration.borrowed.includes(true)
+			and given.every((node) => syntax.suppliedArgument(checker.tree, node) is none) {
+			return functionValues.indirectCall(checker, body, called, given, span)
+		}
+		let interface = checker.state.types.signature(declaration.interface())
+		let parameters: Array<FormalParameter> = [
+			for valueType, position in interface.parameters {
+				let written = interface.names.get(position)
+				{ name = if written is none { "" } else { checker.text(written) }, valueType }
+			}
+		]
+		let target = CallTarget.Local { callee = called, declaration }
+		mutable supplied = functionArguments.bindWritten(
+			checker
+			body
+			target
+			name
+			span
+			given
+			parameters
+			none
+		)
+			?? return none
+		if supplied.effects.completes
+			and not functionArguments.bindDefaults(
+				checker
+				body
+				target
+				declaration.defaults
+				parameters
+				supplied
+				span
+			) {
+			return none
+		}
+		let { gathered, locals as arguments, statements, effects } = supplied
+		if not effects.completes {
+			return Value.stopped(checker.state.code, statements, effects, span)
+		}
+		let call = locals.invokeLocal(
+			checker
+			body
+			called
+			declaration
+			name
+			arguments
+			gathered
+			effects
+			span
+		)
+			?? return none
+		let block = call.intoBlock(checker.state.code)
+		functionArguments.prepend(checker.state.code, block.block, statements)
+		functionArguments.giveConstants(checker.state.code, block.block)
+		branches.intoValue(checker, block, span)
+	}
+}
+
+-- Whether the functions that receive a callback could be checked first.
+function checkReceivers = (
+	checker: Checker
+	target: CallTarget
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	if not checker.enter(1, span) {
+		return false
+	}
+	if target is CallTarget.Functions {
+		for id in target.functions {
+			functions.checkFunction(checker, id)
+		}
+	}
+	checker.leave(1)
+	true
+}
+
+-- The local that an argument names, when it is lent where it is.
+function lentName = (checker: Checker, body: Body, node: NodeId): LocalId? => {
+	let written = syntax.view(checker.tree, node)
+	if written is not View.Name or callables.callbackAt(checker, body, node) is not none {
+		return none
+	}
+	body.lookup(checker.text(written.name))
+}
+
+-- The expected signature with what this callback does more, or none when it does nothing more.
+function lentSignature = (
+	checker: Checker
+	expected: FunctionTypeId
+	given: FunctionTypeId
+): FunctionType? => {
+	mutable signature = copy checker.state.types.signature(expected)
+	let actual = checker.state.types.signature(given)
+	let changes = signature.contract.access.includeChanges(actual.contract.access)
+	let forwards = actual.errors is not ValueType.Never and signature.errors is ValueType.Never
+	if forwards {
+		signature.errors = actual.errors
+	}
+	let lends = actual.isLent and not signature.isLent
+	if lends {
+		signature.isLent = true
+	}
+	if changes or forwards or lends { signature } else { none }
 }

@@ -1,7 +1,16 @@
 use { Function, FunctionId, Program } = deps.ir.program.core
 use { FunctionType, Ownership, TypeId, TypeKind, Types } = deps.ir.types
 use { LayoutTable } = folder.layout
-use { list, Machine, name as machineName, nullPointer, pointer, quoted, Word, word } = folder.llvm
+use {
+	functionSymbol
+	list
+	Machine
+	name as machineName
+	nullPointer
+	pointer
+	Word
+	word
+} = folder.llvm
 
 -- How functions call each other: `design/native-code.md`, section 4.
 export namespace = {
@@ -93,7 +102,7 @@ export namespace = {
 		}
 		let fails = isCrossed or called.errors is not none or called.isAsync
 		Convention {
-			symbol = quoted("@", "fa.{called.name}")
+			symbol = functionSymbol("fa.", called.name)
 			result = givingOf(types, table, called.result, fails)
 			fails
 			isCrossed
@@ -131,7 +140,7 @@ export namespace = {
 		called: Function
 	): Convention => {
 		mutable convention = conventionOf(types, table, called)
-		convention.symbol = quoted("@", "discard {called.name}")
+		convention.symbol = functionSymbol("discard ", called.name)
 		convention.result = Giving.Nothing
 		convention.fails = false
 		convention.isCrossed = false

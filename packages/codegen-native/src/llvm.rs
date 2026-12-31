@@ -298,6 +298,13 @@ pub fn quoted(scope: &str, name: &str) -> String {
 	format!("{scope}\"{}\"", escaped(name.as_bytes()))
 }
 
+/// The symbol of what stands for a function of the IR, whose name ends with a number when others
+/// have the same one, as in `run.1`. LLVM gives such a name to the copy of a function while it links
+/// two units, and would take one for the other: another sign comes before the number.
+pub fn function_symbol(role: &str, name: &str) -> String {
+	quoted("@", &format!("{role}{}", name.replace('.', "#")))
+}
+
 /// The symbol of a name that can hold the texts of types, which have no limit. Every call of the
 /// function repeats it, so a digest of the whole name replaces the end of a long one.
 pub fn symbol(name: &str) -> String {
@@ -356,6 +363,7 @@ mod tests {
 	#[test]
 	fn a_name_can_hold_any_character() {
 		assert_eq!(quoted("%", "%0"), "%\"%0\"");
+		assert_eq!(function_symbol("fa.", "run.1"), "@\"fa.run#1\"");
 		assert_eq!(quoted("@", "a\"b\\é"), "@\"a\\22b\\5C\\C3\\A9\"");
 	}
 }

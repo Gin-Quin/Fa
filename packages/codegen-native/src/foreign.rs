@@ -5,7 +5,7 @@ use fa_ir::{Foreign, ForeignCode, Function, FunctionId, Ownership, Passing, Type
 
 use crate::convention::{Convention, Return, Slots};
 use crate::layout::{Layout, Number, integers};
-use crate::llvm::{Machine, Word, list, quoted};
+use crate::llvm::{Machine, Word, function_symbol, list, quoted};
 use crate::module::{HIDDEN, Module, SHARED, Writer};
 use crate::runtime::{self, WORD, extension};
 use crate::unsupported::Result;
@@ -174,7 +174,7 @@ impl<'a> Writer<'_, 'a> {
 	fn callback(&mut self, id: FunctionId) -> Result<Word> {
 		let program = self.module.program;
 		let function: &'a Function = program.function(id);
-		let symbol = quoted("@", &format!("callback {}", function.name));
+		let symbol = function_symbol("callback ", &function.name);
 		if !self.module.adds_callback(id) {
 			return Ok(Word::pointer(symbol));
 		}

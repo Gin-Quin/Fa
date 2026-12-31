@@ -1,0 +1,53 @@
+-- Functions of the same name in several files stay apart when an optimized build copies them.
+-- prints: 3
+-- prints: 7
+-- prints: 1
+file "first.fa"
+entry main
+
+function run(value: Int53): Int53 {
+	local %0: Boolean = equal(value, 2)
+	if %0 {
+		local %1: Int53 = add(value, 1)
+		local %2: Int53 = call run.2(%1)
+		return %2
+	}
+	local %3: Boolean = equal(value, 3)
+	if %3 {
+		local %4: Int53 = add(value, 2)
+		local %5: Int53 = call run.2(%4)
+		return %5
+	}
+	local %6: Int53 = call run.1(value)
+	return %6
+}
+
+file "second.fa"
+
+function run.1(value: Int53): Int53 {
+	local %0: Int53 = bit_xor(value, 2)
+	return %0
+}
+
+file "third.fa"
+
+function run.2(value: Int53): Int53 {
+	local %0: Int53 = bit_xor(value, 4)
+	return %0
+}
+
+file "main.fa"
+
+function main(): Void {
+	local value: Int53 = 1
+	loop @0 {
+		local %0: Boolean = less(value, 4)
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		local %2: Int53 = call run(value)
+		call console.log(%2)
+		value = add(value, 1)
+	}
+}

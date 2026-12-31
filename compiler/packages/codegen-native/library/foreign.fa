@@ -10,6 +10,7 @@ use { Ownership, TypeId, TypeKind, Types } = deps.ir.types
 use { conventionOf, Giving, noSlots, resultSlot } = folder.convention
 use { integers, LayoutTable } = folder.layout
 use {
+	functionSymbol
 	Machine
 	name as machineName
 	pointer
@@ -223,7 +224,7 @@ function callSymbol = (
 -- The function that C calls to reach a function of the program.
 function callbackOf = (program: Program, module: Module, id: FunctionId): Word mutates module => {
 	use called = program.functionAt(id)
-	let symbol = quoted("@", "callback {called.name}")
+	let symbol = functionSymbol("callback ", called.name)
 	if not module.addsCallback(id) {
 		return pointer(symbol)
 	}

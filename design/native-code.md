@@ -388,7 +388,7 @@ In tests a second build of the runtime counts the live blocks and overwrites wha
 
 A unit holds the functions of one file. Each one gives an object, generated [without reading the body of a function of another file](../packages/codegen-native/tests/corpus.rs):
 
-- **A function** has the same symbol in every unit, from its name in the IR, which is unique in the program. A unit declares the functions of the others from their signatures: the modes and the types of the parameters give the whole calling convention.
+- **A function** has the same symbol in every unit, from its name in the IR, which is unique in the program. Two functions of the same name are `run` and `run.1` in the IR, and `run#1` in a symbol: LLVM ends with a point and a number the copies that it makes for another unit, and took one [for the other](../conformance/ir/level-2/same-names.ir). A unit declares the functions of the others from their signatures: the modes and the types of the parameters give the whole calling convention.
 - **A type function and a module value** stand in each unit that needs them. The symbol of a type function comes from the text of its types, and the linker keeps one of each. To write each function in a single unit was measured on 2026-12-31: `opt` works 77 s less on the compiler written in Fa, but the linker 102 s more, because it copies the small ones back into each unit.
 - **The function that the runtime calls** stands in the unit of the entry.
 

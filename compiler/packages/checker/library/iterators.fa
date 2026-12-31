@@ -199,7 +199,7 @@ export namespace = {
 					if isRight { collectChain(checker, body, chain, span) } else { none }
 				}
 				"reduce" | "find" | "some" | "every" => {
-					let method = traversalNamed(name.text)
+					let method = Traversal.named(ValueType.Never, name.text) ?? return none
 					callbacks.traverseCollection(checker, body, chain, method, arguments, span)
 				}
 				else => {
@@ -397,13 +397,6 @@ function stepNamed = (name: String): StepKind? => when name is {
 	"filter" => StepKind.filter
 	"firstValues" => StepKind.firstValues
 	else => none
-}
-
-function traversalNamed = (name: String): Traversal => when name is {
-	"reduce" => Traversal.reduce
-	"find" => Traversal.find
-	"some" => Traversal.some
-	else => Traversal.every
 }
 
 function itemsOf = (checker: Checker, collection: ValueType, items: Items): ValueType? => {

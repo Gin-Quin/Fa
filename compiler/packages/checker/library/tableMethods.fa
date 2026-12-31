@@ -1,0 +1,524 @@
+-- A table mutator names its receiver as a place. Bind the path and each argument before looking up
+-- a key, including an unused default value.
+use { append, at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use indices = root.access.indices
+use arrayMethods = root.arrayMethods.core
+use arrays = root.arrays
+use branches = root.branches
+use { Checker } = root.check
+use {
+	Block
+	Builtin
+	Callee
+	ComparisonOperator
+	ExpressionKind
+	IndexInput
+	LocalId
+	ObjectPart
+	PathStep
+	Statement
+	TableId
+	TableKind
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use construction = root.construction
+use errors = root.errors
+use expressions = root.expressions
+use { Side } = root.facts
+use fieldFacts = root.fieldFacts
+use { FieldChange } = root.fieldFacts
+use functionArguments = root.functions.arguments
+use { FormalParameter } = root.functions.arguments
+use { Interval } = root.intervals
+use iteration = root.iteration
+use { Place } = root.iteration
+use logic = root.logic
+use objects = root.objects.core
+use references = root.references.core
+use { Change } = root.references.core
+use { Body } = root.scopes
+use tables = root.tables
+use { Effects, Value, Wants } = root.values
+use tests = root.whenExpressions
+use { keyFound, mapPut, tableLookup, tablePut, tableWrite } = tableMethods
+
+export namespace = {
+	function collectionWrite = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		path: Array<PathStep>
+		valueType: ValueType
+		span: SourceSpan
+	): Boolean mutates checker.state, body =>
+		tableWrite(checker, body, local, path, valueType, span, Change.Payload)
+
+	function tableWrite = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		path: Array<PathStep>
+		valueType: ValueType
+		span: SourceSpan
+		change: Change
+	): Boolean mutates checker.state, body => {
+		if not iteration.checkChange(checker, body, local, path, span, change) { return false }
+		fieldFacts.changeFields(checker, body, local, path, FieldChange.Contents, span)
+		let slot = fieldFacts.lengthSlot(checker, body, local, path, valueType, span)
+		if slot is not none {
+			let lengths = Interval.ofType(valueType) ?? return false
+			body.facts.assign(slot, Side.within(lengths))
+			references.syncAliases(checker, body, slot, none)
+		}
+		true
+	}
+
+	-- A method that reads or changes the entries. `givesPlace` asks for the place of the value.
+	function tableMethod = (
+		checker: Checker
+		body: Body
+		given: Value
+		name: String
+		givesPlace: Boolean
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let valueType = given.valueType()
+		if valueType is not ValueType.Table { return none }
+		let parameters = tableParameters(checker, valueType, name, span) ?? return none
+		let positions = functionArguments.positions(
+			checker
+			name
+			span
+			arguments
+			parameters
+			(_position) => false
+		)
+			?? return none
+		let isPlace = givesPlace and name is "get" | "getOrInsert"
+		mutable table = copy given
+		mutable prefix: Array<Statement> = []
+		mutable destination: Place? = none
+		if name != "get" {
+			destination = changedPlace(checker, body, table, name, isPlace, prefix) ?? return none
+		} else if not isPlace {
+			let lent = functionArguments.lendArgument(checker, body, valueType, table, prefix)
+				?? return none
+			let kind = ExpressionKind.Local { local = lent }
+			table = Value.new(checker.state.code, kind, valueType, span)
+		}
+		let changed = if destination is none { none } else { table.expression }
+		let { values, effects as ran } = arrayMethods.changeArguments(
+			checker
+			body
+			changed
+			name
+			parameters
+			positions
+			prefix
+		)
+			?? return none
+		mutable effects = table.effects.followedBy(ran)
+		if not effects.completes {
+			return Value.stopped(checker.state.code, prefix, effects, span)
+		}
+		if destination is not none {
+			if not changesTable(
+				checker
+				body
+				destination
+				valueType
+				name
+				values.get(0)
+				span
+				prefix
+			) {
+				return none
+			}
+			effects = effects.followedBy(Effects.effect(false, true))
+		}
+		if isPlace {
+			return entryPlace(checker, body, table, valueType, name, values, prefix, effects, span)
+		}
+		let result = when name is {
+			"reserve" | "clear" => none
+			"add" => tablePut(checker, table, at(values, 0), span)
+			else => tableLookup(checker, body, table, name, values, span) ?? return none
+		}
+		let block = checker.state.code.addBlock({
+			statements = prefix
+			result = result?.expression
+		})
+		let kind = ExpressionKind.Sequence { block }
+		let given = result?.valueType() ?? ValueType.Void
+		Value.new(checker.state.code, kind, given, span, none, effects)
+	}
+
+	-- Reads or removes the entry of a key, which the table can lack.
+	function tableLookup = (
+		checker: Checker
+		body: Body
+		table: Value
+		name: String
+		arguments: Array<Value>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let id = table.valueType()
+		if id is not ValueType.Table { return none }
+		let key = at(arguments, 0)
+		let index = tables.keyIndex(checker, table, key, false, span)
+		tests.held(checker, body, index, span, (checker, body, local): Value? => {
+			let position = expressions.localValue(checker, body, local, span) ?? return none
+			let found = keyFound(checker, position, span) ?? return none
+			let item = checker.state.types.tableItem(id)
+			let entry = if name is "take" | "delete" {
+				let kind = ExpressionKind.Call {
+					callee = Callee.Builtin { builtin = Builtin.tableTake }
+					arguments = [table.expression, position.expression]
+				}
+				Value.new(checker.state.code, kind, item, span)
+			} else {
+				arrays.arrayRead(checker, table, none, position, item, span)
+			}
+			if name == "delete" {
+				let removed = endsWith(
+					checker
+					entry
+					Value.boolean(checker.state.code, true, span)
+				)
+				let missing = Value.boolean(checker.state.code, false, span)
+				return errors.choice(checker, found, removed, missing, ValueType.Boolean, span)
+			}
+			let present = presentValue(checker, entry, id)
+			let default = arguments.get(1)
+			if default is none {
+				let kind = ExpressionKind.None
+				let missing = Value.new(checker.state.code, kind, ValueType.None, span)
+				let result = checker.optional(present.valueType())
+				return errors.choice(checker, found, present, missing, result, span)
+			}
+			let insert = mapPut(checker, table, key, default, span)
+			let missing = endsWith(checker, insert, default)
+			errors.choice(checker, found, present, missing, present.valueType(), span)
+		})
+	}
+
+	function keyFound = (
+		checker: Checker
+		index: Value
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		let integer = ValueType.Integer(expressions.integer(checker))
+		let zero = Value.integer(checker.state.code, 0n, integer, span)
+		comparisons.compared(checker, [index, zero], [ComparisonOperator.greaterOrEqual], span)
+	}
+
+	function mapPut = (
+		checker: Checker
+		map: Value
+		key: Value
+		value: Value
+		span: SourceSpan
+	): Value mutates checker.state.code => {
+		let id = map.valueType()
+		if not key.effects.completes or id is not ValueType.Table {
+			mutable stopped = copy key
+			stopped.at(checker.state.code, span)
+			return stopped
+		}
+		if not value.effects.completes {
+			mutable stopped = copy value
+			stopped.after(checker.state.code, key)
+			stopped.at(checker.state.code, span)
+			return stopped
+		}
+		let kind = ExpressionKind.Object { parts = [
+			ObjectPart.Value { field = 0, value = key.expression }
+			ObjectPart.Value { field = 1, value = value.expression }
+		] }
+		let entry = checker.state.types.tableItem(id)
+		let effects = key.effects.followedBy(value.effects)
+		let pair = Value.new(checker.state.code, kind, entry, span, none, effects)
+		tablePut(checker, map, pair, span)
+	}
+
+	function tablePut = (
+		checker: Checker
+		table: Value
+		item: Value
+		span: SourceSpan
+	): Value mutates checker.state.code => {
+		let kind = ExpressionKind.Call {
+			callee = Callee.Builtin { builtin = Builtin.tablePut }
+			arguments = [table.expression, item.expression]
+		}
+		let effects = table.effects.followedBy(item.effects).followedBy(Effects.effect(false, true))
+		Value.new(checker.state.code, kind, ValueType.Boolean, span, none, effects)
+	}
+
+	-- What two sets have together, or whether one has all the items of the other.
+	function setOperation = (
+		checker: Checker
+		body: Body
+		first: Value
+		name: String
+		other: NodeId
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let valueType = first.valueType()
+		let second = expressions.value(checker, body, other, Wants.Type { valueType })
+			?? return none
+		if not second.effects.completes {
+			mutable stopped = second
+			stopped.after(checker.state.code, first)
+			stopped.at(checker.state.code, span)
+			return stopped
+		}
+		function named = (checker: Checker, local: LocalId): Value mutates checker.state.code =>
+			Value.new(checker.state.code, ExpressionKind.Local { local }, valueType, span)
+		mutable result = tests.heldOperand(
+			checker
+			body
+			first
+			span
+			second.effects.hasEffect
+			(checker, body, left): Value? => {
+				let one = named(checker, left)
+				tests.held(
+					checker
+					body
+					second
+					span
+					(checker, body, right): Value? =>
+						combineSets(checker, body, one, named(checker, right), name, span)
+				)
+			}
+		) ?? return none
+		result.effects = first.effects.followedBy(second.effects)
+		result
+	}
+}
+
+function tableParameters = (
+	checker: Checker
+	id: TableId
+	name: String
+	span: SourceSpan
+): Array<FormalParameter>? mutates checker.state => {
+	let isGrowing = id.kind is TableKind.growingMap | TableKind.growingSet
+	if isGrowing and name is "delete" | "take" | "clear" {
+		let message = "A growing collection cannot remove entries with `{name}`"
+		checker.error(codes.growingChange, message, span)
+		return none
+	}
+	let key = checker.state.types.tableKey(id)
+	when name is {
+		"reserve" => {
+			let { base, maximum } = expressions.integer(checker)
+			[{ name = "additional", valueType = ValueType.Integer { base, minimum = 0n, maximum } }]
+		}
+		"clear" => []
+		"getOrInsert" => {
+			let pair = checker.state.types.mapPair(id) ?? return none
+			[{ name = "key", valueType = key }, { name = "value", valueType = pair.value }]
+		}
+		else => [{ name = if id.isMap() { "key" } else { "item" }, valueType = key }]
+	}
+}
+
+-- The place of the table that a method changes.
+function changedPlace = (
+	checker: Checker
+	body: Body
+	table: Value
+	name: String
+	isPlace: Boolean
+	prefix: Array<Statement>
+): Place? mutates checker.state, body, table, prefix => {
+	if not isPlace {
+		let local = iteration.mutableReceiver(checker, body, table, name, prefix) ?? return none
+		let path = objects.writablePath(checker, body, table, prefix) ?? return none
+		return { root = local, path }
+	}
+	let place = iteration.place(checker.state.code, table.expression)
+	if place is none {
+		let message = "Bind the table before borrowing its entry"
+		checker.error(codes.expectedPlace, message, table.span())
+		return none
+	}
+	let local = iteration.mutableRoot(checker, body, table, name) ?? return none
+	{ root = local, path = place.path }
+}
+
+-- Checks that nothing uses what the method changes, and empties the table for `clear`.
+function changesTable = (
+	checker: Checker
+	body: Body
+	place: Place
+	table: TableId
+	name: String
+	key: Value?
+	span: SourceSpan
+	prefix: Array<Statement>
+): Boolean mutates checker.state, body, prefix => {
+	let { root as local, path } = place
+	let valueType = ValueType.Table(table)
+	-- A regular set can rehash on any structural operation.
+	let change = if table.kind == TableKind.set or name == "clear" {
+		Change.Payload
+	} else if name == "reserve" {
+		Change.Capacity
+	} else if name is "getOrInsert" | "add" {
+		Change.RetainItems
+	} else {
+		let index = indices.keyed(checker.state.code, key ?? return false)
+		Change.Table { key = index, removed = true }
+	}
+	if name == "reserve" {
+		return iteration.checkChange(checker, body, local, path, span, change)
+	}
+	if not tableWrite(checker, body, local, path, valueType, span, change) { return false }
+	if name == "clear" {
+		let value = checker.state.code.add(ExpressionKind.Cleared, valueType, span)
+		prefix.push(Statement.Assign { local, path = copy path, value })
+	}
+	true
+}
+
+-- The place of the value of a key, which `getOrInsert` puts there first.
+function entryPlace = (
+	checker: Checker
+	body: Body
+	table: Value
+	id: TableId
+	name: String
+	values: Array<Value>
+	prefix: Array<Statement>
+	effects: Effects
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let key = indices.keyed(checker.state.code, at(values, 0))
+	let source = body.searched(checker.state.code, table)
+	let kind = ExpressionKind.Local { local = source }
+	let saved = Value.new(checker.state.code, kind, table.valueType(), span)
+	let position = entryPosition(checker, body, saved, values, span) ?? return none
+	let block = position.intoBlock(checker.state.code)
+	mutable statements = copy prefix
+	use inside = checker.state.code.block(block.block)
+	append(statements, inside.statements)
+	inside.statements = statements
+	let index = branches.intoValue(checker, block, span)
+	let optional = name == "get"
+	let input = IndexInput.MapSlot { table = source, key, optional }
+	let item = checker.state.types.tableItem(id)
+	let entry = arrays.indexed(checker, table, input, index, item, span)
+	let present = checker.state.types.mapPair(id)?.value ?? return none
+	let valueType = if optional { checker.optional(present) } else { present }
+	let value = ExpressionKind.Field { object = entry.expression, field = 1 }
+	Value.new(checker.state.code, value, valueType, span, none, effects)
+}
+
+-- A borrowed lookup returns the position of the original slot, including one just inserted. The
+-- key and the default have already been bound.
+function entryPosition = (
+	checker: Checker
+	body: Body
+	table: Value
+	arguments: Array<Value>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let key = at(arguments, 0)
+	let index = tables.keyIndex(checker, table, key, false, span)
+	let default = arguments.get(1) ?? return index
+	tests.held(checker, body, index, span, (checker, body, local): Value? => {
+		let position = expressions.localValue(checker, body, local, span) ?? return none
+		let found = keyFound(checker, position, span) ?? return none
+		let insert = mapPut(checker, table, key, default, span)
+		let again = tables.keyIndex(checker, table, key, false, span)
+		let missing = endsWith(checker, insert, again)
+		let integer = ValueType.Integer(expressions.integer(checker))
+		errors.choice(checker, found, position, missing, integer, span)
+	})
+}
+
+-- The second value, once the first one has run.
+function endsWith = (
+	checker: Checker
+	first: Value
+	last: Value
+): Value mutates checker.state.code => {
+	mutable block = last.intoBlock(checker.state.code)
+	let statement = Statement.Expression { value = first.expression }
+	branches.prepend(checker, block, statement, first.effects)
+	branches.intoValue(checker, block, first.span())
+}
+
+-- The value of an entry of a map, or the item of a set.
+function presentValue = (
+	checker: Checker
+	entry: Value
+	id: TableId
+): Value mutates checker.state.code => {
+	let pair = checker.state.types.mapPair(id) ?? return entry
+	let kind = ExpressionKind.Field { object = entry.expression, field = 1 }
+	Value.new(checker.state.code, kind, pair.value, entry.span(), none, entry.effects)
+}
+
+function combineSets = (
+	checker: Checker
+	body: Body
+	first: Value
+	second: Value
+	name: String
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let item = checker.state.types.collectionItem(first.valueType()) ?? return none
+	let result = checker.state.types.table(item, TableKind.set)
+	mutable source = copy first
+	if name == "union" {
+		if first.valueType() == result {
+			source.storedCollection(checker)
+		} else {
+			source = construction.collectItems(checker, body, first, result) ?? return none
+		}
+		return construction.appendItems(checker, body, second, source)
+	}
+	let isTest = name == "isSubsetOf"
+	if not isTest { source.givingItems(checker, item) }
+	let initial = if isTest {
+		Value.boolean(checker.state.code, true, span)
+	} else {
+		Value.new(checker.state.code, ExpressionKind.Array { items = [] }, result, span)
+	}
+	arrayMethods.foldCollection(
+		checker
+		body
+		source
+		initial
+		(checker, _body, local, output, item, _position): Block? => {
+			let position = tables.keyIndex(checker, second, item, false, span)
+			mutable include = keyFound(checker, position, span) ?? return none
+			if name != "intersection" { logic.negation(checker, include) }
+			let statement = if isTest {
+				let value = Value.boolean(checker.state.code, false, span).expression
+				Statement.Assign { local, path = [], value }
+			} else {
+				mutable stored = copy item
+				stored.storedItem(checker)
+				let put = tablePut(checker, output, stored, span)
+				Statement.Expression { value = put.expression }
+			}
+			let kind = ExpressionKind.If {
+				condition = include.expression
+				thenBlock = checker.state.code.addBlock({ statements = [statement] })
+				elseBlock = none
+			}
+			let branch = checker.state.code.add(kind, ValueType.Void, span)
+			{ statements = [Statement.Expression { value = branch }] }
+		}
+	)
+}

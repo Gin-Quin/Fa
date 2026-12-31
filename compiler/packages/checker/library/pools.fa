@@ -1,0 +1,371 @@
+-- The methods of a pool that name its elements. An element has no position: `add` gives a place of
+-- it, and a place of it tells which one leaves.
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use dependents = root.access.dependent
+use arrayMethods = root.arrayMethods.core
+use { ArrayChange } = root.arrayMethods.core
+use arrays = root.arrays
+use { Checker } = root.check
+use {
+	Builtin
+	Callee
+	ExpressionKind
+	IndexInput
+	LocalId
+	PathStep
+	Statement
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use fieldFacts = root.fieldFacts
+use { FieldChange } = root.fieldFacts
+use functionArguments = root.functions.arguments
+use intervals = root.intervals
+use iteration = root.iteration
+use { Place } = root.iteration
+use objects = root.objects.core
+use ages = root.references.ages
+use references = root.references.core
+use { Change } = root.references.core
+use relationChanges = root.relations.changes
+use links = root.relations.links
+use { Body } = root.scopes
+use tableMethods = root.tableMethods
+use fresh = root.tasks.fresh
+use { Effects, Value, Wants } = root.values
+use { namesElement } = pools
+
+export namespace = {
+	-- Puts one more item in a collection that the compiler fills.
+	function putItem = (
+		checker: Checker
+		collection: Value
+		item: Value
+		span: SourceSpan
+	): Value mutates checker.state.code => {
+		let valueType = collection.valueType()
+		if valueType is ValueType.Table {
+			return tableMethods.tablePut(checker, collection, item, span)
+		}
+		if valueType.isPool() { return poolPut(checker, collection, item, span) }
+		arrayMethods.changeCall(
+			checker.state.code
+			ArrayChange.push
+			[copy collection, copy item]
+			ValueType.Void
+			span
+		)
+	}
+
+	-- `add` gives the place of the new element. Code that reads a value there copies it.
+	function poolAdd = (
+		checker: Checker
+		body: Body
+		given: Value
+		arguments: Array<NodeId>
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		mutable pool = copy given
+		let valueType = pool.valueType()
+		let item = checker.state.types.collectionItem(valueType) ?? return none
+		let named = iteration.place(checker.state.code, pool.expression)
+		if wants is Wants.Reference and named is none {
+			let message = "Bind the pool before borrowing its new element"
+			checker.error(codes.expectedPlace, message, pool.span())
+			return none
+		}
+		let parameters = [{ name = "value", valueType = item }]
+		let positions = functionArguments.positions(
+			checker
+			"add"
+			span
+			arguments
+			parameters
+			(_position) => false
+		)
+			?? return none
+		let sides = if positions.length == 1 {
+			relationChanges.givenSides(checker, item, at(positions, 0).argument) ?? return none
+		} else {
+			[]
+		}
+		mutable statements: Array<Statement> = []
+		let isDiscarded = wants is Wants.Discard
+		let place = if named is none or isDiscarded {
+			poolPlace(checker, body, pool, "add", statements) ?? return none
+		} else {
+			let local = iteration.mutableRoot(checker, body, pool, "add") ?? return none
+			Place { root = local, path = named.path }
+		}
+		mutable effects = pool.effects
+		let { values, effects as ran } = arrayMethods.changeArguments(
+			checker
+			body
+			pool.expression
+			"add"
+			parameters
+			positions
+			statements
+		)
+			?? return none
+		effects = effects.followedBy(ran)
+		if not effects.completes {
+			return Value.stopped(checker.state.code, statements, effects, span)
+		}
+		let { targets, effects as found } = relationChanges.givenTargets(
+			checker
+			body
+			pool
+			place
+			sides
+			statements
+		)
+			?? return none
+		effects = effects.followedBy(found)
+		if not effects.completes {
+			return Value.stopped(checker.state.code, statements, effects, span)
+		}
+		let value = at(values, 0)
+		let isFresh = fresh.isFresh(checker, body, value.expression)
+			and fresh.holdsFresh(body, place.root)
+		let { root as local, path } = place
+		if not iteration.checkChange(checker, body, local, path, span, Change.RetainItems) {
+			return none
+		}
+		if isFresh { body.facts.setFresh(local, true) }
+		poolResized(checker, body, place, pool, 1n)
+		effects = effects.followedBy(Effects.effect(false, true))
+		if isDiscarded and targets.length == 0 {
+			let put = poolPut(checker, pool, value, span)
+			statements.push(Statement.Expression { value = put.expression })
+			return blockOf(checker, statements, none, effects, span)
+		}
+		let source = body.searched(checker.state.code, pool)
+		let owner = if isDiscarded { copy pool } else {
+			let kind = ExpressionKind.Local { local = source }
+			Value.new(checker.state.code, kind, valueType, span)
+		}
+		mutable slot = poolPut(checker, owner, value, span)
+		if targets.length > 0 {
+			slot = heldSlot(checker, body, slot, statements)
+			if not relationChanges.linkGiven(checker, body, slot, targets, statements) {
+				return none
+			}
+			if isDiscarded { return blockOf(checker, statements, none, effects, span) }
+		}
+		let index = blockOf(checker, statements, slot, effects, span)
+		let input = IndexInput.Within { local = source }
+		let element = arrays.indexed(checker, pool, input, index, item, span)
+		let facts = ages.added(body.facts.references)
+		use kind = checker.state.code.expression(element.expression).kind
+		if kind is ExpressionKind.Index { kind.index.facts = facts }
+		element
+	}
+
+	-- `delete` and `take` receive a place of the element.
+	function poolRemove = (
+		checker: Checker
+		body: Body
+		given: Value
+		name: String
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable pool = copy given
+		let argument = functionArguments.singleArgument(checker, name, span, arguments, "element")
+			?? return none
+		mutable statements: Array<Statement> = []
+		let place = poolPlace(checker, body, pool, name, statements) ?? return none
+		let designated = references.placeValue(checker, body, argument) ?? return none
+		mutable effects = pool.effects.followedBy(designated.effects)
+		if not effects.completes {
+			return Value.stopped(checker.state.code, statements, effects, span)
+		}
+		let element = elementLocal(checker, body, designated, statements) ?? return none
+		let written = designated.span()
+		if not checksElement(checker, body, place, pool, element, written) { return none }
+		let item = checker.state.types.collectionItem(pool.valueType()) ?? return none
+		let linked = relationChanges.linkedBy(
+			checker
+			body
+			place.root
+			place.path
+			pool.valueType()
+			span
+		)
+			?? return none
+		if not iteration.checkChange(checker, body, element, [], span, Change.Element) {
+			return none
+		}
+		poolResized(checker, body, place, pool, -1n)
+		let read = ExpressionKind.Local { local = element }
+		let value = Value.new(checker.state.code, read, item, written)
+		let integer = ValueType.Integer(expressions.integer(checker))
+		mutable slot = links.slotOf(checker, pool, value, integer, span)
+		if linked.length > 0 {
+			slot = heldSlot(checker, body, slot, statements)
+			if not relationChanges.endLinks(checker, body, linked, slot, statements) {
+				return none
+			}
+		}
+		let isTaken = name == "take"
+		let change = if isTaken { ArrayChange.take } else { ArrayChange.delete }
+		let result = if isTaken { item } else { ValueType.Void }
+		let removed = arrayMethods.changeCall(
+			checker.state.code
+			change
+			[copy pool, slot]
+			result
+			span
+		)
+		effects = effects.followedBy(removed.effects)
+		if isTaken { return blockOf(checker, statements, removed, effects, span) }
+		statements.push(Statement.Expression { value = removed.expression })
+		blockOf(checker, statements, none, effects, span)
+	}
+
+	-- Whether the local designates whole elements of a pool.
+	function namesElement = (checker: Checker, body: Body, local: LocalId): Boolean =>
+		iteration
+			.expandPaths(body, checker.state.types, local, [])
+			.paths
+			.every((path) => path.get(-1) is PathStep.Index)
+}
+
+-- Gives the slot of the new item.
+function poolPut = (
+	checker: Checker
+	pool: Value
+	item: Value
+	span: SourceSpan
+): Value mutates checker.state.code => {
+	let kind = ExpressionKind.Call {
+		callee = Callee.Builtin { builtin = Builtin.poolAdd }
+		arguments = [pool.expression, item.expression]
+	}
+	let slot = ValueType.Integer(expressions.integer(checker))
+	let effects = pool.effects.followedBy(item.effects).followedBy(Effects.effect(false, true))
+	Value.new(checker.state.code, kind, slot, span, none, effects)
+}
+
+-- The local that designates the element that leaves.
+function elementLocal = (
+	checker: Checker
+	body: Body
+	element: Value
+	statements: Array<Statement>
+): LocalId? mutates checker.state, body, statements => {
+	let kind = element.kind(checker.state.code)
+	if kind is ExpressionKind.Local { return kind.local }
+	if iteration.place(checker.state.code, element.expression) is none {
+		noElement(checker, element.span())
+		return none
+	}
+	functionArguments.lendPlace(checker, body, element, statements)
+}
+
+-- Whether the local designates one element of this pool.
+function checksElement = (
+	checker: Checker
+	body: Body
+	place: Place
+	pool: Value
+	element: LocalId
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	if not references.checkReference(checker, body, element, span)
+		or not references.checkDesignation(checker, body, element, span) {
+		return false
+	}
+	let isOwned = references.provesOwner(
+		body
+		checker.state.types
+		place.root
+		place.path
+		element
+		[]
+	)
+	if not isOwned or not namesElement(checker, body, element) {
+		noElement(checker, span)
+		return false
+	}
+	-- The engines find an object again from its place alone.
+	checker.state.types.collectionItem(pool.valueType()) is ValueType.Object
+		or dependents.checkOwnElement(checker, body, { root = element, path = [] }, span)
+}
+
+function noElement = (checker: Checker, span: SourceSpan) mutates checker.state => {
+	let message = "Pass a reference to an element of this pool, such as the one that `add` or `find` gives"
+	checker.error(codes.dependentArgument, message, span)
+}
+
+-- The mutable place of the pool, whose indices are read once.
+function poolPlace = (
+	checker: Checker
+	body: Body
+	pool: Value
+	name: String
+	statements: Array<Statement>
+): Place? mutates checker.state, body, pool, statements => {
+	let local = iteration.mutableReceiver(checker, body, pool, name, statements) ?? return none
+	let path = objects.writablePath(checker, body, pool, statements) ?? return none
+	{ root = local, path }
+}
+
+function poolResized = (
+	checker: Checker
+	body: Body
+	place: Place
+	pool: Value
+	difference: BigInt
+) mutates checker.state, body, pool => {
+	let { root as local, path } = place
+	let span = pool.span()
+	arrays.measure(checker, body, pool)
+	mutable size = body.facts.resolve(pool.side())
+	fieldFacts.changeFields(checker, body, local, path, FieldChange.Contents, span)
+	let slot = fieldFacts.lengthSlot(checker, body, local, path, pool.valueType(), span) ?? return
+	-- The element that leaves was there.
+	size.interval.minimum = intervals.greatest(size.interval.minimum, -difference)
+	body.facts.assign(slot, size.plus(difference))
+	references.syncAliases(checker, body, slot, none)
+}
+
+function blockOf = (
+	checker: Checker
+	statements: Array<Statement>
+	result: Value?
+	effects: Effects
+	span: SourceSpan
+): Value mutates checker.state.code => {
+	if statements.length == 0 and result is not none {
+		mutable alone = copy result
+		alone.interval = none
+		alone.effects = effects
+		return alone
+	}
+	let block = checker.state.code.addBlock({
+		statements = copy statements
+		result = result?.expression
+	})
+	let valueType = result?.valueType() ?? ValueType.Void
+	let kind = ExpressionKind.Sequence { block }
+	Value.new(checker.state.code, kind, valueType, span, none, effects)
+}
+
+-- Computes a slot once, for the calls that need it.
+function heldSlot = (
+	checker: Checker
+	body: Body
+	slot: Value
+	statements: Array<Statement>
+): Value mutates checker.state.code, body, statements => {
+	let valueType = slot.valueType()
+	let local = body.temporary(slot.span(), valueType)
+	statements.push(Statement.Declare { local, value = slot.expression })
+	Value.new(checker.state.code, ExpressionKind.Local { local }, valueType, slot.span())
+}

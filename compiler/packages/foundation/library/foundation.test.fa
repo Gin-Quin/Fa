@@ -1,0 +1,13 @@
+use { at, small, ordered } = folder
+
+test "an accessor gives the place of an item" {
+	mutable items = [1, 2]
+	use last = at(items, 1)
+	last = 5
+	assert items == [1, 5]
+	assert small(items.length) == 2
+}
+
+test "texts have an order" {
+	assert ["b", "", "ab", "a"].sort(ordered) == ["", "a", "ab", "b"]
+}

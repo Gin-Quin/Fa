@@ -1,0 +1,5 @@
+-- A position as the programs store it. No table of the compiler holds four billion items.
+export function = (position: Integer): UInt32 => {
+	assert 0 <= position <= 4294967295
+	position
+}

@@ -1,0 +1,5 @@
+-- The item at an index that the caller knows to be valid.
+export function = <Item>(items: Array<Item>, index: Integer): Item in items => {
+	assert 0 <= index < items.length
+	items[index]
+}

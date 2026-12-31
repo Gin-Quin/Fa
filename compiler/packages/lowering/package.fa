@@ -1,0 +1,4 @@
+export = {
+	name = "lowering"
+	version = "0.1.0"
+}

@@ -1,0 +1,5 @@
+export = {
+	foundation = "../foundation"
+	operations = "../operations"
+	ir = "../ir"
+}

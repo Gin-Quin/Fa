@@ -1,0 +1,4 @@
+export = {
+	name = "codegen-native"
+	version = "0.1.0"
+}

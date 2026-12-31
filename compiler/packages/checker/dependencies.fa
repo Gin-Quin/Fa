@@ -1,0 +1,6 @@
+export = {
+	foundation = "../foundation"
+	parser = "../parser"
+	codebase = "../codebase"
+	operations = "../operations"
+}

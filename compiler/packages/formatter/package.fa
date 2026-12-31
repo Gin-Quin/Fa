@@ -1,0 +1,4 @@
+export = {
+	name = "formatter"
+	version = "0.1.0"
+}

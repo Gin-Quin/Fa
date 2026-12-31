@@ -1,0 +1,12 @@
+export = {
+	foundation = "../foundation"
+	parser = "../parser"
+	codebase = "../codebase"
+	checker = "../checker"
+	lowering = "../lowering"
+	ir = "../ir"
+	interpreter = "../interpreter"
+	codegenJs = "../codegen-js"
+	codegenNative = "../codegen-native"
+	formatter = "../formatter"
+}

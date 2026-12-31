@@ -1,0 +1,102 @@
+use { Target } = deps.checker.checked.core
+use { part } = deps.foundation
+use { Severity } = deps.parser.diagnostics
+use { parse } = deps.parser.parser
+use { textBetween } = deps.parser.source
+
+-- What a program announces in its comments. `conformance/README.md` lists the expectations.
+export namespace = {
+	type ExpectedDiagnostic = {
+		file: String
+
+		-- The line of the comment, counted from 1.
+		line: Integer
+
+		severity: Severity
+		code: String
+	}
+
+	type Expectations = {
+		-- The only target of the program, when another one gives another result.
+		target: Target? = none
+
+		-- Whether some rounds of a parallel loop wait for others. The interpreter runs them in order.
+		needsThreads: Boolean = false
+
+		-- The lines of the standard output, then those of the standard error.
+		prints: Array<String> = []
+		errors: Array<String> = []
+
+		exit: Integer = 0
+
+		-- The diagnostics of the checker, in the order of the source.
+		diagnostics: Array<ExpectedDiagnostic> = []
+
+		function announcesError = (self): Boolean =>
+			self.diagnostics.some((diagnostic) => diagnostic.severity == Severity.error)
+	}
+
+	-- A comment that looks like an expectation and is not one: a misspelled key never hides a check.
+	type Unreadable = Errors { Expectation = { file: String, line: Integer, text: String } }
+
+	function read = (file: String, source: Bytes): Expectations throws Unreadable => {
+		let tree = parse(source)
+		mutable expectations: Expectations = {}
+		for span in tree.comments {
+			let text = textBetween(tree.source, span.start, span.end)
+			let { key, value } = keyAndValue(text) ?? continue
+			let line = tree.sourceMap.position(span.start).line + 1
+			if not record(expectations, file, line, key, value) {
+				throw Unreadable.Expectation { file, line, text }
+			}
+		}
+		expectations
+	}
+}
+
+function record = (
+	expectations: expectations.Expectations
+	file: String
+	line: Integer
+	key: String
+	value: String
+): Boolean mutates expectations => {
+	when key is {
+		"target" => {
+			expectations.target = when value.trim() is {
+				"bun" => Target.bun
+				"native" => Target.native
+				else => return false
+			}
+		}
+		"needs" => {
+			expectations.needsThreads = true
+			return value.trim() == "threads"
+		}
+		"prints" => expectations.prints.push(value)
+		"stderr" => expectations.errors.push(value)
+		"exit" => {
+			expectations.exit = Integer.parse(value.trim()) catch _error => return false
+		}
+		"error" | "warning" => {
+			let severity = if key == "error" { Severity.error } else { Severity.warning }
+			for code in value.split(",") {
+				expectations.diagnostics.push({ file, line, severity, code = code.trim() })
+			}
+		}
+		else => return false
+	}
+	true
+}
+
+-- Splits `-- key: value`. The key is one word of lowercase letters and hyphens, which tells an
+-- expectation from a sentence.
+function keyAndValue = (comment: String): { key: String, value: String }? => {
+	let text = part(comment, 2).trimStart()
+	let end = text.indexOf(":") ?? return none
+	let key = part(text, 0, end)
+	let letters = "abcdefghijklmnopqrstuvwxyz-"
+	if key == "" or not key.split("").every((letter) => letters.includes(letter)) { return none }
+	let value = part(text, end + 1)
+	{ key, value = if value.startsWith(" ") { part(value, 1) } else { value } }
+}

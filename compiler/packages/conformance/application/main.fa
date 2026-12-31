@@ -1,0 +1,65 @@
+use { Target } = deps.checker.checked.core
+use { at, paths } = deps.foundation
+use { failureOf } = root.verification
+use { Case, Engine } = root.verification
+use { Directory, File } = std.fs
+
+let usage = "usage: conformance <engines> <file or folder>...
+The engines are `all`, or some of `check,interpreter,bun,native`.
+A folder that holds `main.fa` is one program. The others hold programs."
+
+-- Compiles programs in this process, runs them on each engine, and compares what they do with what
+-- they announce.
+export function = (texts: Array<String>): Integer => {
+	let engines = Engine.named(texts.get(0) ?? "")
+	if engines is none or texts.length < 2 {
+		console.error(usage)
+		return 2
+	}
+	mutable cases: Array<Case> = []
+	for path, index in texts {
+		if index > 0 { addCases(path, cases) }
+	}
+	let positions = [for index in 0..cases.length { index }]
+	function verify = (index: Integer): String? => failureOf(at(cases, index), engines)
+	let failures = @if std.build.target is "native" {
+		std.parallel.map(positions, verify)
+	} @else {
+		positions.map(verify)
+	}
+	mutable count = 0
+	for failure, index in failures {
+		if failure is none { continue }
+		console.log("{at(cases, index).entry}: {failure}\n")
+		count += 1
+	}
+	console.log("{count} of {cases.length} programs differ")
+	if count == 0 { 0 } else { 1 }
+}
+
+function addCases = (path: String, cases: Array<Case>) mutates cases => {
+	if not Directory.exists(path) {
+		cases.push({ entry = path, files = [path] })
+		return
+	}
+	let entry = paths.join(path, "main.fa")
+	if File.exists(entry) {
+		cases.push({ entry, files = filesOf(path) })
+		return
+	}
+	for child in (Directory.read(path) catch _error => []) {
+		if child.isDirectory or child.name.endsWith(".fa") { addCases(child.path, cases) }
+	}
+}
+
+function filesOf = (directory: String): Array<String> => {
+	mutable files: Array<String> = []
+	for child in (Directory.read(directory) catch _error => []) {
+		if child.isDirectory {
+			for file in filesOf(child.path) { files.push(file) }
+		} else if child.name.endsWith(".fa") {
+			files.push(child.path)
+		}
+	}
+	files
+}

@@ -1,0 +1,72 @@
+use { at, part } = deps.foundation
+
+-- What a run of a program did, against what it announced.
+export namespace = {
+	type Run = { status: Integer, output: String, errors: String }
+
+	-- Every difference with these lines and this exit status: nothing when there is none.
+	function differences = (
+		run: Run
+		prints: Array<String>
+		errors: Array<String>
+		status: Integer
+	): String => {
+		mutable problems: Array<String> = []
+		let outputs = difference(prints, linesOf(run.output))
+		if outputs is not none { problems.push("standard output differs:\n{outputs}") }
+		let messages = difference(errors, linesOf(run.errors))
+		if messages is not none { problems.push("standard error differs:\n{messages}") }
+		if run.status != status { problems.push("exit status {run.status}, expected {status}") }
+		problems.join("\n")
+	}
+}
+
+-- The lines of a text. One without the end of its last line has a line more, which no program
+-- announces.
+function linesOf = (text: String): Array<String> => {
+	if text == "" { return [] }
+	if not text.endsWith("\n") { return [...text.split("\n"), "(without the end of the line)"] }
+	part(text, 0, text.length - 1).split("\n")
+}
+
+-- The lines that are missing (`-`) and those that nothing announced (`+`), around the longest
+-- common part.
+function difference = (expected: Array<String>, actual: Array<String>): String? => {
+	if expected == actual { return none }
+	mutable common = [for _ in 0..=expected.length { [for _ in 0..=actual.length { 0 }] }]
+	function shared = (left: Integer, right: Integer): Integer => at(at(common, left), right)
+	for fromLeft in 1..=expected.length {
+		let left = expected.length - fromLeft
+		for fromRight in 1..=actual.length {
+			let right = actual.length - fromRight
+			let length = if at(expected, left) == at(actual, right) {
+				shared(left + 1, right + 1) + 1
+			} else {
+				Math.max(shared(left + 1, right), shared(left, right + 1))
+			}
+			use row = at(common, left)
+			use cell = at(row, right)
+			cell = length
+		}
+	}
+	mutable lines: Array<String> = []
+	mutable left = 0
+	mutable right = 0
+	while left < expected.length or right < actual.length {
+		let missing = expected.get(left)
+		let added = actual.get(right)
+		if missing is not none and missing == added {
+			lines.push("  {missing}")
+			left += 1
+			right += 1
+		} else if missing is not none
+			and (added is none or shared(left + 1, right) >= shared(left, right + 1)) {
+			lines.push("- {missing}")
+			left += 1
+		} else {
+			lines.push("+ {added ?? ""}")
+			right += 1
+		}
+	}
+	lines.join("\n")
+}

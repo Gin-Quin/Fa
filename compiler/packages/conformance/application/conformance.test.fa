@@ -1,0 +1,68 @@
+use { Target } = deps.checker.checked.core
+use { Severity } = deps.parser.diagnostics
+use { expectations, run } = root
+
+function read = (source: String): expectations.Expectations => {
+	let found = expectations.read("a.fa", source.toUtf8()) catch _error => none
+	assert found is not none
+	found
+}
+
+function isRefused = (source: String): Boolean => {
+	let _expected = expectations.read("a.fa", source.toUtf8()) catch _error => return true
+	false
+}
+
+test "a program without comment announces nothing" {
+	assert read("let a = 1\n") == {}
+}
+
+test "the lines of an output keep their order and their spaces" {
+	assert read("-- prints: one\n-- prints:   two  \n-- prints:\n").prints == ["one", "  two  ", ""]
+}
+
+test "an exit status and the standard error" {
+	let expected = read("-- exit: 101\n-- stderr: stop: integer overflow\n")
+	assert expected.exit == 101
+	assert expected.errors == ["stop: integer overflow"]
+}
+
+test "the diagnostics have the line of their comment" {
+	let expected = read(
+		"let a = 1\nlet a = 2 -- error: E-ONE, E-TWO\nlet b = a -- warning: W-ONE\n"
+	)
+	assert expected.diagnostics.map((diagnostic) => diagnostic.line) == [2, 2, 3]
+	assert expected.diagnostics.map((diagnostic) => diagnostic.code) == ["E-ONE", "E-TWO", "W-ONE"]
+	assert expected.diagnostics.map((diagnostic) => diagnostic.severity)
+		== [Severity.error, Severity.error, Severity.warning]
+}
+
+test "a sentence and a string announce nothing" {
+	assert read("-- Note: this is prose\n-- the result is: 4\n-- no colon here\n") == {}
+	assert read("let text = \"-- prints: no\"\n") == {}
+}
+
+test "one target" {
+	assert read("-- target: native\n").target == Target.native
+	assert isRefused("-- target: web\n")
+}
+
+test "a misspelled expectation is refused" {
+	assert isRefused("let a = 1\n-- print: typo\n")
+	assert isRefused("-- exit: later\n")
+	assert isRefused("-- needs: time\n")
+}
+
+test "a run that does what is announced has no difference" {
+	assert run.differences({ status = 1, output = "a\nb\n", errors = "" }, ["a", "b"], [], 1) == ""
+}
+
+test "every difference is given" {
+	let actual: run.Run = { status = 0, output = "two\none\n", errors = "stop\n" }
+	assert run.differences(actual, ["one", "two"], [], 2)
+		== "standard output differs:\n- one\n  two\n+ one\nstandard error differs:\n+ stop\nexit status 0, expected 2"
+}
+
+test "an output that does not end its last line differs" {
+	assert run.differences({ status = 0, output = "a", errors = "" }, ["a"], [], 0) != ""
+}

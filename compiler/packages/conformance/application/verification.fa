@@ -1,0 +1,202 @@
+use { Target } = deps.checker.checked.core
+use { generation, problem, project, targetName, toolchain } = deps.driver
+use { Compilation } = deps.driver.compilation
+use { part, paths } = deps.foundation
+use { interpreter } = deps.interpreter
+use { expectations, run } = root
+use { ExpectedDiagnostic, Expectations } = root.expectations
+use { Run } = root.run
+use { Engine } = root.verification
+use { Directory, File } = std.fs
+use { Process } = std.process
+
+export namespace = {
+	type Engine = Enum {
+		check
+		interpreter
+		bun
+		native
+
+		-- Those of a list, or none when it names another one.
+		function named = (names: String): Array<Engine>? => {
+			if names == "all" { return [Self.check, Self.interpreter, Self.bun, Self.native] }
+			mutable engines: Array<Engine> = []
+			for name in names.split(",") {
+				engines.push(when name is {
+					"check" => Self.check
+					"interpreter" => Self.interpreter
+					"bun" => Self.bun
+					"native" => Self.native
+					else => return none
+				})
+			}
+			engines
+		}
+	}
+
+	-- A program: its entry, and the files that can announce something.
+	type Case = { entry: String, files: Array<String> }
+
+	-- What a program does and did not announce, or announces and did not do.
+	function failureOf = (case: Case, engines: Array<Engine>): String? => {
+		let directory = Directory.createTemporary() catch error => return problem(error)
+		mutable failure: String? = none
+		verify(case, engines, directory) catch error => {
+			failure = error.message
+		}
+		for file in (Directory.read(directory) catch _error => []) {
+			File.delete(file.path) catch _error => {}
+		}
+		Directory.delete(directory) catch _error => {}
+		failure
+	}
+}
+
+type Failed = Errors { Difference = { message: String } }
+
+function verify = (
+	case: verification.Case
+	engines: Array<verification.Engine>
+	directory: String
+) throws Failed => {
+	let expected = try expectationsOf(case)
+	for target in [Target.bun, Target.native] {
+		if expected.target is not none and expected.target != target { continue }
+		verifyOn(case.entry, expected, engines, target, directory) catch error => {
+			throw Failed.Difference { message = "target {targetName(target)}: {error.message}" }
+		}
+	}
+}
+
+-- Those of the entry, with the diagnostics of every file.
+function expectationsOf = (case: verification.Case): Expectations throws Failed => {
+	mutable all: Expectations = {}
+	mutable diagnostics: Array<ExpectedDiagnostic> = []
+	for file in case.files {
+		let source = File.read(file) catch error =>
+			throw Failed.Difference { message = "{file}: {problem(error)}" }
+		let expected = expectations.read(file, source) catch error =>
+			throw Failed.Difference {
+				message = "{error.file}:{error.line}: unknown expectation `{error.text}`"
+			}
+		for diagnostic in expected.diagnostics { diagnostics.push(copy diagnostic) }
+		if file == case.entry { all = expected }
+	}
+	-- A stop names its file from the directory of the program.
+	let directory = paths.parent(case.entry) ?? ""
+	let place = "  at "
+	all.errors = all.errors.map(
+		(line) =>
+			if line.startsWith(place) {
+				place + paths.join(directory, part(line, place.length))
+			} else {
+				line
+			}
+	)
+	all.diagnostics = diagnostics
+	all
+}
+
+function verifyOn = (
+	entry: String
+	expected: Expectations
+	engines: Array<verification.Engine>
+	target: Target
+	directory: String
+) throws Failed => {
+	mutable sources = project.standalone(entry) catch error =>
+		throw Failed.Difference { message = "{error}" }
+	let compiled = project.compile(sources, target, true) catch error =>
+		throw Failed.Difference { message = error.message }
+	try checkDiagnostics(compiled, expected)
+	if expected.announcesError() { return }
+	assert compiled.program is not none
+	use program = compiled.program
+	if engines.includes(Engine.interpreter) and program.isWhole() and not expected.needsThreads {
+		mutable output = ""
+		mutable errors = ""
+		let status = interpreter.run(program, [], (text) => { output += text }, (text) => {
+			errors += text
+		})
+		try compare("interpreter", { status, output, errors }, expected)
+	}
+	if target == Target.bun and engines.includes(Engine.bun) {
+		try runScript(compiled, expected, paths.join(directory, "program.mjs"))
+	}
+	if target == Target.native and engines.includes(Engine.native) {
+		for isOptimized in [false, true] {
+			try runExecutable(compiled, expected, isOptimized, paths.join(directory, "program"))
+		}
+	}
+}
+
+function checkDiagnostics = (compiled: Compilation, expected: Expectations) throws Failed => {
+	mutable announced = copy expected.diagnostics
+	for diagnostic in compiled.diagnostics {
+		let { name, line } = compiled.sourceMap.filePosition(compiled.file, diagnostic.span.start)
+		let found: ExpectedDiagnostic = {
+			file = name
+			line = line + 1
+			severity = diagnostic.severity
+			code = diagnostic.code ?? "syntax"
+		}
+		let position = announced.indexOf(found)
+		if position is none {
+			throw Failed.Difference { message = "unexpected {found}\n{compiled.text()}" }
+		}
+		announced.delete(position) catch _error => break
+	}
+	if announced.length > 0 {
+		throw Failed.Difference { message = "missing {announced}\n{compiled.text()}" }
+	}
+}
+
+function compare = (engine: String, actual: Run, expected: Expectations) throws Failed => {
+	let differences = run.differences(actual, expected.prints, expected.errors, expected.exit)
+	if differences != "" { throw Failed.Difference { message = "{engine}: {differences}" } }
+}
+
+function runScript = (
+	compiled: Compilation
+	expected: Expectations
+	path: String
+) throws Failed => {
+	let script = generation.javascript(compiled, Target.bun) catch error =>
+		throw Failed.Difference { message = error.message }
+	-- A loop gives its turn when the turn lasts, so a slow start of Bun would change the order of the
+	-- tasks. The programs of a busy machine keep the order they announce.
+	let text = script.replaceAll("$tasks.turnStart > 4)", "$tasks.turnStart > 1000)")
+	File.writeText(path, text) catch error => throw Failed.Difference { message = problem(error) }
+	-- A terminal or `FORCE_COLOR` would make Bun color what the console writes.
+	let command = "unset FORCE_COLOR; export NO_COLOR=1 PATH=\"$PATH:$HOME/.bun/bin\"; exec timeout 60 bun \"$0\""
+	try compare("JavaScript", try captured(command, path), expected)
+}
+
+function runExecutable = (
+	compiled: Compilation
+	expected: Expectations
+	isOptimized: Boolean
+	path: String
+) throws Failed => {
+	mutable linker = toolchain.open() catch error => throw Failed.Difference { message = "{error}" }
+	-- The run without optimization finds the blocks that are never released.
+	let options: toolchain.Options = { isOptimized, isChecked = not isOptimized }
+	mutable message: String? = none
+	generation.executable(linker, compiled, options, path) catch error => {
+		message = "{error}"
+	}
+	toolchain.close(linker)
+	if message is not none { throw Failed.Difference { message } }
+	let engine = if isOptimized { "optimized native code" } else { "native code" }
+	try compare(engine, try captured("ulimit -v 4000000; exec timeout 60 \"$0\"", path), expected)
+}
+
+function captured = (command: String, path: String): Run throws Failed => {
+	let result = Process.capture("bash", ["-c", command, path]) catch error =>
+		throw Failed.Difference { message = "{error}" }
+	{
+		status = result.status
+		output = String.fromUtf8Lossy(result.output)
+		errors = String.fromUtf8Lossy(result.errors)
+	}
+}

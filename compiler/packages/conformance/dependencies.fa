@@ -1,0 +1,7 @@
+export = {
+	checker = "../checker"
+	driver = "../driver"
+	foundation = "../foundation"
+	interpreter = "../interpreter"
+	parser = "../parser"
+}

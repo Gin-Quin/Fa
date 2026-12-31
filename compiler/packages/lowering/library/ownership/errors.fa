@@ -5,7 +5,7 @@ use { Diagnostic, error } = deps.parser.diagnostics
 use { SourceSpan } = deps.parser.source
 use { at } = deps.foundation
 use { Analysis } = root.ownership.analysis
-use { Point, valueOf } = root.ownership.flow
+use { Point, createdFunction } = root.ownership.flow
 use places = root.ownership.places
 
 -- The errors of a value that cannot leave its place.
@@ -83,7 +83,7 @@ export namespace = {
 			}
 			return error(message, span, codes.movedValue)
 		}
-		let isCaptured = here is not none and valueOf(analysis.step(here)) is Value.Closure
+		let isCaptured = here is not none and createdFunction(analysis.step(here)) is not none
 		let message = if isUnnamed {
 			"This store needs an independent structure. Write `copy` before the value that it takes, as in `(copy rows).filter(…)`"
 		} else if isCaptured {

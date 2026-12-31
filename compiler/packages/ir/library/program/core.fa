@@ -19,6 +19,7 @@ use {
 	utf8LengthType
 } = root.types
 use { int53 } = root.ranges
+use { at, itemsBetween } = deps.foundation
 
 export namespace = {
 	-- The position of a function in the functions of the program.
@@ -259,9 +260,12 @@ export namespace = {
 		local: LocalId
 		path: Array<PathStep> = []
 
+		-- The local, when the place is all of it.
+		function whole = (self): LocalId? => if self.path.length == 0 { self.local } else { none }
+
 		-- The type of the place in a function.
 		function valueType = (self, types: Types, owner: Function): TypeId? => {
-			let local = owner.locals.get(self.local)
+			use local = owner.locals.get(self.local)
 			if local is none { none } else { self.typeFrom(types, local.valueType) }
 		}
 
@@ -578,25 +582,29 @@ export namespace = {
 		-- such a callee makes its caller wait too.
 		blocks: Boolean = false
 
+		-- The built-in function that changes the place of the first argument, when the call runs one.
+		function change = (self): Builtin? => {
+			if self.callee is not Callee.Builtin { return none }
+			let builtin = self.callee.builtin
+			let count = 1 + arrayIndexCount(builtin) + (if storesValue(builtin) { 1 } else { 0 })
+			let isChange = changesFirstArgument(builtin)
+				and self.arguments.length == count
+				and self.arguments.get(0) is Operand.Place
+			if isChange { builtin } else { none }
+		}
+
 		-- The arguments of a change, in their roles after checking the arity.
 		function arrayChange = (self): ArrayChange? => {
-			if self.callee is not Callee.Builtin or not changesFirstArgument(self.callee.builtin) {
-				return none
-			}
-			let first = copy self.arguments.get(0)
-			let indexCount = arrayIndexCount(self.callee.builtin)
-			let hasValue = arrayChangeHasValue(self.callee.builtin)
-			let count = 1 + indexCount + (if hasValue { 1 } else { 0 })
-			if first is not Operand.Place or self.arguments.length != count {
-				return none
-			}
+			let builtin = self.change()
+			if builtin is none { return none }
+			let first = operandPlace(at(self.arguments, 0))
+			assert first is not none
+			let end = 1 + arrayIndexCount(builtin)
 			ArrayChange {
-				method = self.callee.builtin
-				place = first.place
-				indices = (copy self.arguments).filter(
-					(_argument, position) => 1 <= position <= indexCount
-				)
-				value = if hasValue { copy self.arguments.get(count - 1) } else { none }
+				method = builtin
+				place = first
+				indices = itemsBetween(self.arguments, 1, end)
+				value = copy self.arguments.get(end)
 			}
 		}
 	}
@@ -883,6 +891,18 @@ export namespace = {
 		}
 	}
 
+	-- The local that the operand reads, lends or takes as a whole.
+	function operandLocal = (operand: Operand): LocalId? => {
+		when operand is {
+			Operand.Place as { place } => place.whole()
+			Operand.Copy as { place } => place.whole()
+			Operand.Move as { place } => place.whole()
+			Operand.Borrow as { place } => place.whole()
+			Operand.Forward as { place } => place.whole()
+			Operand.Constant | Operand.Gather => none
+		}
+	}
+
 	-- The value of a constant of this kind.
 	function integerConstant = (operand: Operand): BigInt? => {
 		when operand is {
@@ -1089,11 +1109,60 @@ export namespace = {
 
 	-- What the statement or its task runs.
 	function statementCallee = (statement: Statement): Callee? => {
-		let started = statementStart(statement)
-		if started is not none {
-			return Callee.Function { functionId = started.functionId }
+		when statement is {
+			Statement.Call as { callee } => callee
+			Statement.Start as { functionId } => Callee.Function { functionId }
+			Statement.Declare as { value } => if value is none { none } else { valueCallee(value) }
+			Statement.Assign as { value } => valueCallee(value)
+			else => none
 		}
-		statementCall(statement)?.callee
+	}
+
+	function valueCallee = (value: Value): Callee? => {
+		when value is {
+			Value.Call as { callee } => callee
+			Value.Start as { functionId } => Callee.Function { functionId }
+			else => none
+		}
+	}
+
+	-- Whether the statement starts a task.
+	function startsTask = (statement: Statement): Boolean => {
+		when statement is {
+			Statement.Start => true
+			Statement.Declare as { value } => value is Value.Start
+			Statement.Assign as { value } => value is Value.Start
+			else => false
+		}
+	}
+
+	-- Whether the statement keeps the thread until its call ends.
+	function keepsThread = (statement: Statement): Boolean => {
+		when statement is {
+			Statement.Call as { blocks } => blocks
+			Statement.Declare as { value } => value is Value.Call and value.blocks
+			Statement.Assign as { value } => value is Value.Call and value.blocks
+			else => false
+		}
+	}
+
+	-- The built-in function by which the statement changes the place of its first input.
+	function changeOf = (statement: Statement): Builtin? => {
+		when statement is {
+			Statement.Call as call => call.change()
+			Statement.Declare as { value } =>
+				if value is Value.Call { value.change() } else { none }
+			Statement.Assign as { value } => if value is Value.Call { value.change() } else { none }
+			else => none
+		}
+	}
+
+	-- Whether the change stores its last argument in the place.
+	function storesValue = (change: Builtin): Boolean => {
+		when change is {
+			Builtin.arrayPush | Builtin.poolAdd | Builtin.tablePut | Builtin.arrayInsert => true
+			else => false
+		}
 	}
 
 	-- The function that the statement or its task runs, with the arguments.
@@ -1178,27 +1247,41 @@ export namespace = {
 	}
 
 	function observation = (statement: Statement): Observation? => {
-		let call = statementCall(statement)
-		if call is none or call.arguments.length != 2 or call.callee is not Callee.Builtin {
-			return none
+		when statement is {
+			Statement.Call as call => observationOf(call)
+			Statement.Declare as { value } =>
+				if value is Value.Call { observationOf(value) } else { none }
+			Statement.Assign as { value } =>
+				if value is Value.Call { observationOf(value) } else { none }
+			else => none
 		}
-		let isDerived = when call.callee.builtin is {
-			Builtin.observerWatch => false
-			Builtin.observerDerive => true
-			else => {
-				return none
-			}
-		}
-		let observer = operandPlace(call.arguments[0])
-		let code = operandPlace(call.arguments[1])
-		if observer is none or code is none {
-			return none
-		}
-		Observation { observer, code = code.local, isDerived }
 	}
 }
 
-use { Builtin, Operand, PathStep, Resolved, resolveStep } = core
+use {
+	Builtin
+	Call
+	Callee
+	Observation
+	Operand
+	operandPlace
+	PathStep
+	Resolved
+	resolveStep
+} = core
+
+function observationOf = (call: Call): Observation? => {
+	if call.arguments.length != 2 or call.callee is not Callee.Builtin { return none }
+	let isDerived = when call.callee.builtin is {
+		Builtin.observerWatch => false
+		Builtin.observerDerive => true
+		else => { return none }
+	}
+	let observer = operandPlace(call.arguments[0])
+	let code = operandPlace(call.arguments[1])
+	if observer is none or code is none { return none }
+	Observation { observer, code = code.local, isDerived }
+}
 
 function replaceOperands = (
 	operands: Array<Operand>
@@ -1216,13 +1299,6 @@ function arrayIndexCount = (method: Builtin): Integer => {
 		Builtin.arrayInsert | Builtin.arrayDelete | Builtin.arrayTake | Builtin.tableTake => 1
 		Builtin.arraySwap => 2
 		else => 0
-	}
-}
-
-function arrayChangeHasValue = (method: Builtin): Boolean => {
-	when method is {
-		Builtin.arrayPush | Builtin.poolAdd | Builtin.tablePut | Builtin.arrayInsert => true
-		else => false
 	}
 }
 

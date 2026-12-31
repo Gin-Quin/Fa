@@ -1,19 +1,18 @@
 use {
+	Callee
 	FunctionId
-	KnownCall
 	LocalId
 	ModuleId
 	Operand
 	Program
 	Statement
-	Value
-	knownCall
 	observation
 	operandPlace
 	placeOf
+	statementCallee
 } = deps.ir.program.core
 use { at, small } = deps.foundation
-use { valueOf } = root.ownership.flow
+use { createdFunction } = root.ownership.flow
 use { Closure, Code } = root.ownership.loans.code
 use { byNumber, insert } = root.ownership.loans.sorted
 use { Root } = root.ownership.loans.spots
@@ -62,17 +61,16 @@ export namespace = {
 		}
 	}
 
-	-- The function that receives the operands of the statement as its first parameters.
-	function givenOperands = (statement: Statement): KnownCall? => {
-		let value = valueOf(statement)
-		if value is Value.Closure {
-			return { functionId = value.functionId, arguments = value.captures }
-		}
-		knownCall(statement)
+	-- The function that receives the inputs of the statement as its first parameters.
+	function receiverOf = (statement: Statement): FunctionId? => {
+		let created = createdFunction(statement)
+		if created is not none { return created }
+		let callee = statementCallee(statement)
+		if callee is Callee.Function { callee.functionId } else { none }
 	}
 }
 
-use { givenOperands } = derived
+use { receiverOf } = derived
 
 -- A derived value that the function declares, with the code that computes it.
 type Computation = { value: Root, closure: Closure }
@@ -84,7 +82,7 @@ function computations = (program: Program, code: Code): Array<Computation> => {
 		if declared is none or not declared.isDerived { continue }
 		let named = code.closure(program, placeOf(declared.code))
 		if named is not none {
-			let value = code.spot(program, declared.observer).root
+			let value = copy code.ownerOf(declared.observer)
 			found.push({ value, closure = named.closure })
 		}
 	}
@@ -103,13 +101,15 @@ function givenSources = (program: Program, code: Code): Array<Source> => {
 	)
 	if not hasDerived { return found }
 	let computed = computations(program, code)
-	for step in code.flow.steps {
-		let call = givenOperands(step)
-		if call is none { continue }
-		let roots = call.arguments.map((operand): Root? => {
-			let place = operandPlace(operand)
-			if place is none { none } else { code.spot(program, place).root }
-		})
+	for step, point in code.flow.steps {
+		let callee = receiverOf(step)
+		if callee is none { continue }
+		let roots = code.flow
+			.inputs(point)
+			.map((operand): Root? => {
+				let place = operandPlace(operand)
+				if place is none { none } else { copy code.ownerOf(place) }
+			})
 		for value, position in roots {
 			if value is none or not code.isDerived(program, value) { continue }
 			mutable read: Set<Root> = []
@@ -117,7 +117,7 @@ function givenSources = (program: Program, code: Code): Array<Source> => {
 			for source, index in roots {
 				if source is not none and read.includes(source) {
 					found.push({
-						callee = call.functionId
+						callee
 						value = small(position)
 						source = small(index)
 					})
@@ -148,7 +148,7 @@ function findRead = (
 	for capture in captures {
 		let place = operandPlace(capture)
 		if place is none { continue }
-		let owner = code.spot(program, place).root
+		let owner = copy code.ownerOf(place)
 		if owner != value and read.add(owner) and code.isDerived(program, owner) {
 			findRead(program, code, computed, owner, read)
 		}

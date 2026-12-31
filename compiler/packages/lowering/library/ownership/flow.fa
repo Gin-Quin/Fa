@@ -2,12 +2,16 @@ use {
 	Block
 	Callee
 	Function
+	FunctionId
 	Label
+	Operand
 	Program
 	Statement
 	Value
 	signature
-	statementCall
+	statementCallee
+	statementInputs
+	startsTask
 } = deps.ir.program.core
 use { declared } = deps.ir.program.locals
 use { neverType } = deps.ir.types
@@ -30,6 +34,9 @@ export namespace = {
 		-- The statements of the function, without the blocks inside them.
 		steps: Array<Statement> = []
 
+		-- What each statement takes, which every pass asks.
+		given: Array<Array<Operand>> = []
+
 		-- The statement that runs first.
 		first: Point? = none
 
@@ -39,6 +46,9 @@ export namespace = {
 		depth: Array<Integer> = []
 
 		function step = (self, point: Point): Statement in self.steps => at(self.steps, point)
+
+		function inputs = (self, point: Point): Array<Operand> in self.given =>
+			at(self.given, point)
 	}
 
 	function newFlow = (program: Program, owner: Function): Flow => {
@@ -80,6 +90,25 @@ export namespace = {
 		}
 		Statement.Catch as { error } => Statement.Catch { body = {}, error, handler = {} }
 		else => copy statement
+	}
+
+	-- The function that the statement makes a value of.
+	function createdFunction = (statement: Statement): FunctionId? => when statement is {
+		Statement.Declare as { value } =>
+			if value is Value.Closure { value.functionId } else { none }
+		Statement.Assign as { value } =>
+			if value is Value.Closure { value.functionId } else { none }
+		else => none
+	}
+
+	-- Whether the statement computes a value that satisfies the test.
+	function computes = (
+		statement: Statement
+		isWanted: (value: Value) => Boolean
+	): Boolean => when statement is {
+		Statement.Declare as { value } => value is not none and isWanted(value)
+		Statement.Assign as { value } => isWanted(value)
+		else => false
 	}
 
 	-- What a declaration or an assignment computes.
@@ -128,10 +157,11 @@ type Graph = {
 	next: Point
 	loops: Array<LoopTarget> = []
 
-	function target = (self, label: Label): LoopTarget => {
-		let target = (copy self.loops).reverse().find((target) => target.label == label)
-		assert target is not none
-		target
+	-- The innermost loop with this label.
+	function target = (self, label: Label): LoopTarget in self.loops => {
+		mutable position = self.loops.length - 1
+		while at(self.loops, position).label != label { position -= 1 }
+		at(self.loops, position)
 	}
 }
 
@@ -155,6 +185,7 @@ function collect = (block: Block, depth: Integer, flow: Flow) mutates flow => {
 				}
 			}
 		}
+		flow.given.push(statementInputs(statement))
 		flow.steps.push(withoutBlocks(statement))
 	}
 }
@@ -197,9 +228,9 @@ function connect = (
 			Statement.Throw => found.success = onFailure
 			Statement.Return | Statement.Stop | Statement.AssertionFailed => found.success = none
 			else => {
-				let call = statementCall(statement)
-				if call is not none {
-					let outcome = outcomeOf(program, owner, call.callee)
+				let callee = statementCallee(statement)
+				if callee is not none and not startsTask(statement) {
+					let outcome = outcomeOf(program, owner, callee)
 					if outcome.fails { found.other = onFailure }
 					if not outcome.returns { found.success = none }
 				}

@@ -12,17 +12,18 @@ use {
 	Program
 	Statement
 	Value
+	changeOf
+	operandLocal
 	operandPlace
 	placeOf
 	replaceInputs
-	statementCall
 	statementCallee
-	statementInputs
+	storesValue
 } = deps.ir.program.core
 use { Ownership, TypeId, TypeKind, Types } = deps.ir.types
 use { at } = deps.foundation
 use { Contracts } = root.ownership.contracts
-use { Flow, newFlow, valueOf } = root.ownership.flow
+use { computes, Flow, newFlow } = root.ownership.flow
 use { Notes } = root.ownership.notes
 
 -- A compiler-introduced name can stand for a receiver or a narrowed operand. Observing that name is
@@ -71,13 +72,8 @@ export namespace = {
 				positions.add(position)
 			}
 		}
-		mutable locals = copy owner.locals
-		mutable body = copy owner.body
-		mutable sources = locals.map((_local): Place? => none)
-		prepare(program.types, body, locals, uses, sources)
-		assert 0 <= index < program.functions.length
-		program.functions[index].locals = locals
-		program.functions[index].body = body
+		mutable sources = owner.locals.map((_local): Place? => none)
+		prepare(program.types, owner.body, owner.locals, uses, sources)
 		if positions.size > 0 { notes.expandLookups(positions) }
 	}
 }
@@ -120,25 +116,26 @@ function collect = (
 	uses: Array<Use>
 ) mutates uses[..] => {
 	mutable renamed: Array<Renamed> = []
-	for statement in flow.steps {
+	for statement, point in flow.steps {
 		if statement is Statement.Assign { setStored(uses, statement.place.local) }
+		use inputs = flow.inputs(point)
 		if statementCallee(statement) is not none {
-			collectCall(program, owner, contracts, statement, uses)
+			collectCall(program, owner, contracts, statement, inputs, uses)
 			continue
 		}
 		let target = targetOf(statement)
-		for input in statementInputs(statement) {
-			let place = operandPlace(input)
-			if place is none or place.path.length > 0 { continue }
+		for input in inputs {
+			let local = operandLocal(input)
+			if local is none { continue }
 			if input is Operand.Copy {
-				use used = at(uses, place.local)
+				use used = at(uses, local)
 				used.isCopied = true
 			} else if target is not none and at(uses, target).isPlain {
 				continue
 			} else if target is not none and isRenaming(statement) and at(uses, target).eligible {
-				renamed.push({ source = place.local, name = target })
+				renamed.push({ source = local, name = target })
 			} else {
-				setStored(uses, place.local)
+				setStored(uses, local)
 			}
 		}
 	}
@@ -158,22 +155,21 @@ function collectCall = (
 	owner: Function
 	contracts: Contracts
 	statement: Statement
+	inputs: Array<Operand>
 	uses: Array<Use>
 ) mutates uses[..] => {
-	for input, position in statementInputs(statement) {
-		let place = operandPlace(input)
-		if place is not none
-			and place.path.length == 0
-			and contracts.takes(program, owner, statement, position) {
-			setStored(uses, place.local)
+	for input, position in inputs {
+		let local = operandLocal(input)
+		if local is not none and contracts.takes(program, owner, statement, position) {
+			setStored(uses, local)
 		}
 	}
-	let change = statementCall(statement)?.arrayChange()
+	let change = changeOf(statement)
 	if change is none { return }
-	setStored(uses, change.place.local)
-	if change.value is none { return }
-	let item = operandPlace(change.value)
-	if item is not none and item.path.length == 0 { setStored(uses, item.local) }
+	let changed = operandPlace(at(inputs, 0))
+	if changed is not none { setStored(uses, changed.local) }
+	let item = operandLocal(at(inputs, inputs.length - 1))
+	if storesValue(change) and item is not none { setStored(uses, item) }
 }
 
 function prepare = (
@@ -205,7 +201,10 @@ function prepare = (
 		let used = at(uses, target)
 		if not used.eligible or not hasData(types, at(locals, target).valueType) { continue }
 		if used.isCopied
-			and valueOf(statement) is Value.Record | Value.Tag | Value.Array | Value.Use {
+			and computes(
+				statement
+				(value) => value is Value.Record | Value.Tag | Value.Array | Value.Use
+			) {
 			-- A copy around an aggregate or conditional covers its inputs.
 			replaceInputs(
 				statement

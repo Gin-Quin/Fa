@@ -329,7 +329,7 @@ function translate = (
 			if argument is none { return none }
 			let place = operandPlace(argument)
 			if place is none { return loans }
-			let value = code.spot(program, place).root
+			let value = copy code.ownerOf(place)
 			for source in sources(program, known, code, walk, value, state) {
 				lendOne(code, walk, here, source, loans)
 			}
@@ -405,7 +405,7 @@ function builtinLoans = (
 	let change = call.arrayChange()
 	if change is not none {
 		if change.value is none { return heldBy(program, code, walk, first, state) }
-		let holder = Destination.Holder { holder = code.spot(program, receiver).root }
+		let holder = Destination.Holder { holder = copy code.ownerOf(receiver) }
 		let loans = heldBy(program, code, walk, change.value, state)
 		keep(program, code, walk, here, holder, loans, state)
 		return {}
@@ -458,14 +458,14 @@ function observe = (
 	operand: Operand
 	state: State
 ) mutates walk, state => {
-	let holder = code.spot(program, observer).root
+	let holder = copy code.ownerOf(observer)
 	let place = operandPlace(operand)
 	let named = if place is none { none } else { code.closure(program, place) }
 	-- An observer runs a function of the program.
 	assert named is not none
 	mutable loans = lendClosure(program, known, code, walk, here, named, true, true, state)
 	loans.putAll(callback(program, known, code, walk, here, operand, state))
-	for module in known.summary(named.closure.functionId).reads {
+	for module in known.summary(named.closure.functionId).reads.items() {
 		let spot = whole(code.rootOf(Root.Module { module }))
 		loans.put(Loan.Place { spot, access = Access.follow, byName = true }, here)
 	}
@@ -529,7 +529,7 @@ function leave = (
 		let isKnown = own is not Root.Local or argument is not none
 		let place = if argument is none { none } else { operandPlace(argument) }
 		let holder = if own is none { none } else if own is Root.Module { code.rootOf(own) } else {
-			if place is none { none } else { code.spot(program, place).root }
+			if place is none { none } else { copy code.ownerOf(place) }
 		}
 		for loan in loans {
 			let given = translate(

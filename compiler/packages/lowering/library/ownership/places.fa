@@ -12,12 +12,11 @@ use {
 	operandPlace
 	placeOf
 	resolveStep
-	statementCall
-	statementInputs
+	statementCallee
 } = deps.ir.program.core
 use { Kind, Ownership, TypeId, TypeKind, Types } = deps.ir.types
 use { append, at, small } = deps.foundation
-use { Flow, Point, valueOf } = root.ownership.flow
+use { Flow, Point } = root.ownership.flow
 
 -- A field is independent of its siblings. A collection, in contrast, cannot be left with a hole.
 -- Treat a read across an index as keeping the containing collection live. Follow aliases to the
@@ -60,8 +59,9 @@ export namespace = {
 			place
 		}
 
-		function access = (self, statement: Statement): Access => {
+		function access = (self, flow: Flow, point: Point): Access => {
 			mutable access: Access = {}
+			use statement = flow.step(point)
 			when statement is {
 				Statement.Declare as { local } => access.writes = placeOf(local)
 				Statement.Assign as { place } => {
@@ -77,25 +77,16 @@ export namespace = {
 				Statement.Expose as { local } => addRead(self, placeOf(local), access)
 				else => {}
 			}
-			let call = statementCall(statement)
-			if call is not none and call.callee is Callee.Indirect {
-				addRead(self, placeOf(call.callee.local), access)
-			}
-			for operand in statementInputs(statement) {
+			let callee = statementCallee(statement)
+			if callee is Callee.Indirect { addRead(self, placeOf(callee.local), access) }
+			for operand in flow.inputs(point) {
 				if operand is Operand.Gather {
 					for part in operand.items { addRead(self, part.place, access) }
 				}
 				addOperand(self, operand, access)
 			}
-			let value = valueOf(statement)
-			if value is Value.Select {
-				let selected = value.selected
-				if selected is not none {
-					addRead(self, selected.owner, access)
-					addRead(self, selected.place, access)
-				}
-			}
-			for operand in reads(statement) { addOperand(self, operand, access) }
+			eachSelected(statement, (place) => addRead(self, place, access))
+			eachRead(statement, (operand) => addOperand(self, operand, access))
 			access
 		}
 	}
@@ -144,22 +135,20 @@ export namespace = {
 	}
 
 	-- What the statement reads besides its inputs.
-	function reads = (statement: Statement): Array<Operand> => when statement is {
-		Statement.If as { condition } => [copy condition]
-		Statement.AssertionFailed as { operands } => copy operands
-		Statement.Resolve as { selection } => [copy selection]
-		Statement.Borrow as { guard } => guarded(guard)
-		Statement.Reborrow as { guard } => guarded(guard)
-		else => when valueOf(statement) is {
-			Value.Select as { selected } => if selected is none { [] } else {
-				guarded(selected.guard)
+	function eachRead = (statement: Statement, visit: (operand: Operand) => Void): Void => {
+		when statement is {
+			Statement.If as { condition } => visit(condition)
+			Statement.AssertionFailed as { operands } => {
+				for operand in operands { visit(operand) }
 			}
-			Value.Binary as { left, right } => [copy left, copy right]
-			Value.Unary as { operand } => [copy operand]
-			Value.Is as { operand } => [copy operand]
-			Value.Slice as { source, start, end } => [copy source, copy start, copy end]
-			Value.Transform as { operands } => copy operands
-			else => []
+			Statement.Resolve as { selection } => visit(selection)
+			Statement.Borrow as { guard } => { if guard is not none { visit(guard) } }
+			Statement.Reborrow as { guard } => { if guard is not none { visit(guard) } }
+			Statement.Declare as { value } => {
+				if value is not none { eachValueRead(value, visit) }
+			}
+			Statement.Assign as { value } => eachValueRead(value, visit)
+			else => {}
 		}
 	}
 
@@ -252,8 +241,41 @@ function addAlias = (places: Places, local: LocalId, place: Place) mutates place
 	places.aliases[local] = places.resolve(place)
 }
 
-function guarded = (guard: Operand?): Array<Operand> =>
-	if guard is none { [] } else { [copy guard] }
+function eachValueRead = (value: Value, visit: (operand: Operand) => Void): Void => {
+	when value is {
+		Value.Select as { selected } => {
+			if selected is not none and selected.guard is not none { visit(selected.guard) }
+		}
+		Value.Binary as { left, right } => {
+			visit(left)
+			visit(right)
+		}
+		Value.Unary as { operand } => visit(operand)
+		Value.Is as { operand } => visit(operand)
+		Value.Slice as { source, start, end } => {
+			visit(source)
+			visit(start)
+			visit(end)
+		}
+		Value.Transform as { operands } => { for operand in operands { visit(operand) } }
+		else => {}
+	}
+}
+
+-- The places that a selection designates: the owner, then the part of it.
+function eachSelected = (statement: Statement, visit: (place: Place) => Void): Void => {
+	when statement is {
+		Statement.Declare as { value } => { if value is not none { eachSelectedIn(value, visit) } }
+		Statement.Assign as { value } => eachSelectedIn(value, visit)
+		else => {}
+	}
+}
+
+function eachSelectedIn = (value: Value, visit: (place: Place) => Void): Void => {
+	if value is not Value.Select or value.selected is none { return }
+	visit(value.selected.owner)
+	visit(value.selected.place)
+}
 
 function addRead = (places: Places, place: Place, access: Access) mutates access => {
 	let alias = if places.isAlias(place.local) { place.local } else { none }

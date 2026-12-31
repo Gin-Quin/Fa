@@ -12,12 +12,13 @@ use {
 	Program
 	Statement
 	Value
+	changeOf
+	operandLocal
 	operandPlace
 	replaceInputs
-	statementCall
+	startsTask
 	statementCallee
-	statementInputs
-	statementStart
+	storesValue
 	waits
 } = deps.ir.program.core
 use { Ownership, TypeId, TypeKind, Types } = deps.ir.types
@@ -36,7 +37,7 @@ use {
 	uniqueCopy
 	usedAfterMove
 } = root.ownership.errors
-use { newFlow, Point, valueOf } = root.ownership.flow
+use { createdFunction, newFlow, Point } = root.ownership.flow
 use { lifetimes, Notes, Site, Source } = root.ownership.notes
 use { contains, newPlaces, overlap, wholeCollection } = root.ownership.places
 use { destinationType, projected, slotOf, sourceType } = root.ownership.projection
@@ -105,7 +106,7 @@ function read = (
 	assert flow.steps.length == notes.statements.length
 	let places = newPlaces(owner, flow)
 	lifetimes(notes, types, program.types, owner, flow, places)
-	mutable accesses = flow.steps.map((step) => places.access(step))
+	mutable accesses = flow.steps.map((_step, point) => places.access(flow, point))
 	let escapes = escaping(types, flow, notes, analysis.contracts)
 	delayedReads(program, flow, places, escapes, accesses)
 	let uses = newUses(owner, flow, accesses)
@@ -194,18 +195,14 @@ function transferred = (
 	mutable start = 0
 	for step, here in analysis.flow.steps {
 		if step is Statement.Assign { assigned.add(step.place.local) }
-		let inputs = statementInputs(step)
 		for index in at(decisions, here).moves {
-			let place = operandPlace(at(inputs, index))
-			if place is not none and place.path.length == 0 and declared.get(place.local) == start {
-				moved.add(place.local)
-			}
+			let local = operandLocal(at(analysis.flow.inputs(here), index))
+			if local is not none and declared.get(local) == start { moved.add(local) }
 		}
 		let { success, other } = at(analysis.flow.edges, here)
-		let call = statementCall(step)
-		if success != here + 1 or other is not none or call is not none and canEnd(call.callee) {
-			start = here + 1
-		}
+		let callee = statementCallee(step)
+		let canStop = callee is not none and not startsTask(step) and canEnd(callee)
+		if success != here + 1 or other is not none or canStop { start = here + 1 }
 		if step is Statement.Declare and step.value is not none and success == here + 1 {
 			declared[step.local] = start
 		}
@@ -227,11 +224,11 @@ function decide = (
 	for step, here in analysis.flow.steps {
 		mutable decision: Decisions = {}
 		let isCall = statementCallee(step) is not none
-		let isClosure = valueOf(step) is Value.Closure
-		for input, index in statementInputs(step) {
+		let isClosure = createdFunction(step) is not none
+		for input, index in analysis.flow.inputs(here) {
 			let place = operandPlace(input)
 			if place is none { continue }
-			if stores(program, analysis, step, index) {
+			if stores(program, analysis, here, index) {
 				let refused = store(types, program, analysis, here, index, input, place, decision)
 				if refused is not none { diagnostics.push(refused) }
 				if isCall
@@ -254,11 +251,9 @@ function decide = (
 -- An `await` consumes the task of a place, whose handle stays there: its owner has no use left for
 -- it.
 function outcome = (program: Program, analysis: Analysis, here: Point): Diagnostic? => {
-	let call = statementCall(analysis.step(here))
-	if call is none
-		or call.callee is not Callee.Builtin
-		or call.callee.builtin != Builtin.taskResult { return none }
-	let handle = operandPlace(at(call.arguments, 0))
+	let callee = statementCallee(analysis.step(here))
+	if callee is not Callee.Builtin or callee.builtin != Builtin.taskResult { return none }
+	let handle = operandPlace(at(analysis.flow.inputs(here), 0))
 	if handle is none { return none }
 	let place = analysis.places.source(handle.local)
 	if place is none { return none }
@@ -353,12 +348,8 @@ function isStructure = (types: Types, valueType: TypeId): Boolean =>
 		})
 
 -- Whether the statement keeps the input.
-function stores = (
-	program: Program
-	analysis: Analysis
-	step: Statement
-	index: Integer
-): Boolean => {
+function stores = (program: Program, analysis: Analysis, here: Point, index: Integer): Boolean => {
+	use step = analysis.step(here)
 	use owner = program.functionAt(analysis.functionId)
 	if step is Statement.Declare and owner.local(step.local).ownership == Ownership.view {
 		return false
@@ -366,12 +357,10 @@ function stores = (
 	if statementCallee(step) is not none {
 		-- Ordinary and mutable parameters both borrow. An insertion stores its final argument in
 		-- the receiver.
-		let call = statementCall(step)
-		let change = call?.arrayChange()
+		let change = changeOf(step)
 		return change is not none
-			and change.value is not none
-			and call is not none
-			and index + 1 == call.arguments.length
+			and storesValue(change)
+			and index + 1 == analysis.flow.inputs(here).length
 			or analysis.contracts.takes(program, owner, step, index)
 	}
 	if step is Statement.Declare {
@@ -392,7 +381,7 @@ function transfer = (
 ): Diagnostic? => {
 	use step = analysis.step(here)
 	let isUnique = category == Category.unique
-	if isUnique and valueOf(step) is Value.Closure {
+	if isUnique and createdFunction(step) is not none {
 		return uniqueCopy(program, analysis, place, span)
 	}
 	let isOwned = program.functionAt(analysis.functionId).local(place.local).ownership
@@ -412,13 +401,15 @@ function transfer = (
 			return usedAfterMove(program, analysis, place, span, isUnique, capture.point, none)
 		}
 	}
-	let lent = lentWith(program, analysis, step, unit)
+	let lent = lentWith(program, analysis, here, unit)
 	if lent is not none {
 		let isResource = categoryOf(types, program, analysis, lent, none) == Category.unique
 		return takenWith(program, analysis, place, lent, isResource, span)
 	}
-	let receiving = statementCall(step)?.arrayChange()
-	if receiving is not none and overlap(receiving.place, unit)
+	let receiving = if changeOf(step) is none { none } else {
+		operandPlace(at(analysis.flow.inputs(here), 0))
+	}
+	if receiving is not none and overlap(receiving, unit)
 		or isStoredAgain(types, program, analysis, here, index, unit)
 		or entersItself(analysis, here, unit)
 		or mayBeShown(analysis, here, unit) {
@@ -443,13 +434,12 @@ function isStoredAgain = (
 	index: Integer
 	unit: Place
 ): Boolean => {
-	use step = analysis.step(here)
-	let inputs = statementInputs(step)
+	use inputs = analysis.flow.inputs(here)
 	for later in index + 1..inputs.length {
 		use input = at(inputs, later)
 		if input is not Operand.Place
 			or not overlap(unit, input.place)
-			or not stores(program, analysis, step, later) { continue }
+			or not stores(program, analysis, here, later) { continue }
 		let source = at(analysis.notes.statements, here).input(later)
 		let category = categoryOf(types, program, analysis, input.place, source)
 		if category != Category.ordinary { return true }
@@ -472,9 +462,9 @@ function mayBeShown = (analysis: Analysis, here: Point, owner: Place): Boolean =
 	if not analysis.notes.lasting.includes(owner.local) { return false }
 	for point in 0..here {
 		use step = analysis.step(point)
-		let inputs = statementInputs(step)
+		use inputs = analysis.flow.inputs(point)
 		let callee = statementCallee(step)
-		let captured = if valueOf(step) is Value.Closure { inputs.length } else if callee
+		let captured = if createdFunction(step) is not none { inputs.length } else if callee
 			is Callee.Function {
 			at(analysis.contracts.functions, callee.functionId).captured
 		} else {
@@ -490,16 +480,11 @@ function mayBeShown = (analysis: Analysis, here: Point, owner: Place): Boolean =
 }
 
 -- The part of the owner that a call reads while it takes the owner.
-function lentWith = (
-	program: Program
-	analysis: Analysis
-	step: Statement
-	owner: Place
-): Place? => {
-	if statementCallee(step) is none { return none }
+function lentWith = (program: Program, analysis: Analysis, here: Point, owner: Place): Place? => {
+	if statementCallee(analysis.step(here)) is none { return none }
 	use caller = program.functionAt(analysis.functionId)
-	for input, index in statementInputs(step) {
-		if stores(program, analysis, step, index) { continue }
+	for input, index in analysis.flow.inputs(here) {
+		if stores(program, analysis, here, index) { continue }
 		mutable lent: Array<Place> = []
 		if input is Operand.Gather { for part in input.items { lent.push(copy part.place) } } else {
 			let place = operandPlace(input)

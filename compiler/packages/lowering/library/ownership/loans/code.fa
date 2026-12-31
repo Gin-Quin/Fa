@@ -12,17 +12,16 @@ use {
 	Statement
 	Value
 	calleeParameter
+	changeOf
 	operandPlace
 	placeOf
-	statementCall
 	statementCallee
-	statementInputs
 } = deps.ir.program.core
 use { ArrayStorage, Kind, Ownership, Parameter, TypeId, TypeKind, Types } = deps.ir.types
-use { ascending, at, small } = deps.foundation
-use { Flow, newFlow, Point, valueOf } = root.ownership.flow
+use { append, ascending, at, small } = deps.foundation
+use { createdFunction, Flow, newFlow, Point, valueOf } = root.ownership.flow
 use { Conversions, newConversions } = root.ownership.loans.conversions
-use { givenOperands } = root.ownership.loans.derived
+use { receiverOf } = root.ownership.loans.derived
 use { hasAlternative, Root, Spot, Step, whole } = root.ownership.loans.spots
 use places = root.ownership.places
 use { Reach } = root.reactivity.parts
@@ -42,9 +41,8 @@ export namespace = {
 		closure: Closure
 	}
 
-	-- What a statement gives, for the code that receives it.
-	type Input = {
-		operand: Operand
+	-- How the code that a statement runs receives an input.
+	type Received = {
 		ownership: Ownership
 
 		-- The type of the parameter. Those of a built-in are not in the program.
@@ -117,6 +115,15 @@ export namespace = {
 		-- Whether the type of each local has a `state` field.
 		holdsState: Array<Boolean>
 
+		-- Whether a local can hold a task or an observer.
+		holdsHandle: Boolean
+
+		-- Whether a selection of a local depends on the functions that return a slice.
+		holdsSelection: Boolean
+
+		-- The calls of a value whose type says that it only changes its arguments.
+		changesArguments: Set<Point> = []
+
 		-- Finds what each local names, when these functions return a slice.
 		function followNames = (
 			self
@@ -124,7 +131,7 @@ export namespace = {
 			slicing: Set<FunctionId>
 		) mutates self.spots, self.stored, self.slices, self.exposed, self.modules, self.closures, self.replaced => {
 			for point in 0..self.flow.steps.length {
-				let statement = copy self.flow.step(point)
+				use statement = self.flow.step(point)
 				self.followSelection(program, statement, slicing)
 				when statement is {
 					Statement.Expose as { local, module } => {
@@ -144,7 +151,7 @@ export namespace = {
 					Statement.Assign as { place } => self.replaceFunction(program, place)
 					else => {}
 				}
-				for place in lentToChange(program, self, statement) {
+				for place in lentToChange(program, self, point) {
 					self.replaceFunction(program, place)
 				}
 			}
@@ -159,13 +166,14 @@ export namespace = {
 			let local = when statement is {
 				Statement.Declare as { local } => local
 				Statement.Assign as { place } => place.local
-				else => none
+				else => { return }
 			}
-			if local is none { return }
-			let value = valueOf(statement)
 			let valueType = program.functionAt(self.functionId).local(local).valueType
-			if value is none or program.types.kind(valueType) is not TypeKind.Selection { return }
-			if self.selectsSlice(program, value, slicing) { setSlice(self.slices, local, true) }
+			if program.types.kind(valueType) is not TypeKind.Selection { return }
+			let value = valueOf(statement)
+			if value is not none and self.selectsSlice(program, value, slicing) {
+				setSlice(self.slices, local, true)
+			}
 		}
 
 		function declare = (
@@ -256,16 +264,17 @@ export namespace = {
 		-- the parameters of that function.
 		function sharedPlaces = (self, program: Program): Array<SharedPlace> => {
 			mutable found: Array<SharedPlace> = []
-			for step in self.flow.steps {
-				let call = givenOperands(step)
-				if call is none { continue }
-				use called = program.functionAt(call.functionId)
-				let count = Math.min(call.arguments.length, called.parameterCount)
+			for step, point in self.flow.steps {
+				let callee = receiverOf(step)
+				if callee is none { continue }
+				use called = program.functionAt(callee)
+				use inputs = self.flow.inputs(point)
+				let count = Math.min(inputs.length, called.parameterCount)
 				if not called.locals.some((local, index) => index < count and local.isShared) {
 					continue
 				}
 				mutable given: Array<Spot?> = []
-				for operand, position in call.arguments {
+				for operand, position in inputs {
 					if position >= count { break }
 					let place = operandPlace(operand)
 					given.push(
@@ -283,7 +292,7 @@ export namespace = {
 					mutable shared = copy spot
 					shared.root = owner
 					found.push({
-						callee = call.functionId
+						callee
 						parameter = small(position)
 						spot = shared
 					})
@@ -321,7 +330,7 @@ export namespace = {
 			program: Program
 			place: Place
 		) mutates self.closures, self.replaced => {
-			let owner = self.spot(program, place).root
+			let owner = copy self.ownerOf(place)
 			if owner is not Root.Local { return }
 			let local = owner.local
 			assert local < self.closures.length
@@ -353,6 +362,10 @@ export namespace = {
 			}
 			at(self.slices, place.local)
 		}
+
+		-- The owner of the place, whatever the name that leads to it.
+		function ownerOf = (self, place: Place): Root in self.spots =>
+			at(self.spots, place.local).root
 
 		function spot = (self, program: Program, place: Place): Spot => {
 			use types = program.types
@@ -410,7 +423,7 @@ export namespace = {
 
 		-- The parameter that the place is a part of.
 		function parameterOf = (self, program: Program, place: Place): LocalId? => {
-			let owner = self.spot(program, place).root
+			use owner = self.ownerOf(place)
 			let count = program.functionAt(self.functionId).parameterCount
 			if owner is Root.Local and owner.local < count { owner.local } else { none }
 		}
@@ -456,11 +469,12 @@ export namespace = {
 
 		-- The closure that the operand names, with the local that holds it.
 		function closure = (self, program: Program, place: Place): Named? => {
-			let spot = self.spot(program, place)
-			if spot.root is not Root.Local { return none }
-			let local = spot.root.local
+			use owner = self.ownerOf(place)
+			if owner is not Root.Local { return none }
+			let local = owner.local
 			let closure = copy at(self.closures, local)
-			if closure is none or not spot.isWhole() { none } else { { local, closure } }
+			if closure is none or not self.spot(program, place).isWhole() { return none }
+			{ local, closure }
 		}
 
 		function rootType = (self, program: Program, owner: Root): TypeId => when owner is {
@@ -514,15 +528,33 @@ export namespace = {
 			self.isLent(program, local) or isBefore and holding.end <= used.end
 		}
 
-		-- The inputs of a statement with the ownership of each one for the code that receives it.
-		function inputs = (self, program: Program, statement: Statement): Array<Input> =>
-			inputsOf(program, self.functionId, statement)
+		-- How the code that the statement runs receives its input at this position.
+		function received = (
+			self
+			program: Program
+			statement: Statement
+			position: Integer
+		): Received => {
+			let callee = statementCallee(statement)
+			if callee is none { return { ownership = Ownership.owned } }
+			use caller = program.functionAt(self.functionId)
+			let parameter = calleeParameter(program, caller, callee, position)
+			if parameter is not none {
+				let { ownership, valueType } = parameter
+				return { ownership, expected = valueType }
+			}
+			let isChanged = position == 0 and changeOf(statement) is not none
+			{ ownership = if isChanged { Ownership.mutated } else { Ownership.borrowed } }
+		}
 
-		-- Whether the input lends a copy to its parameter, which gives back the changes when the
+		-- Whether an input lends a copy to its parameter, which gives back the changes when the
 		-- call ends: the parameter has another type, or gathers its items.
-		function isConverted = (self, program: Program, input: Input): Boolean =>
-			input.expected is not none
-				and not self.isLentItself(program, input.operand, input.expected)
+		function isConverted = (
+			self
+			program: Program
+			operand: Operand
+			expected: TypeId?
+		): Boolean => expected is not none and not self.isLentItself(program, operand, expected)
 
 		-- Whether a parameter of this type receives the place of the argument.
 		function isLentItself = (
@@ -559,11 +591,9 @@ export namespace = {
 			}
 		}
 
-		function hasHandles = (self, program: Program): Boolean => {
-			use code = program.functionAt(self.functionId)
-			code.locals.some((local) => program.types.handles(local.valueType) > 0)
-				or deps.ir.program.references.detaches(code)
-		}
+		function hasHandles = (self, program: Program): Boolean =>
+			self.holdsHandle
+				or deps.ir.program.references.detaches(program.functionAt(self.functionId))
 	}
 
 	function newCode = (program: Program, functionId: FunctionId, cycle: Integer?): Code => {
@@ -587,6 +617,10 @@ export namespace = {
 			scopes = scopesOf(owner)
 			renamed
 			holdsState = owner.locals.map((local) => types.holdsState(local.valueType))
+			holdsHandle = owner.locals.some((local) => types.handles(local.valueType) > 0)
+			holdsSelection = owner.locals.some(
+				(local) => types.kind(local.valueType) is TypeKind.Selection
+			)
 		}
 		endTransfers(types, owner, code)
 		code.counters = countersOf(program, code)
@@ -594,7 +628,7 @@ export namespace = {
 	}
 }
 
-use { Code, Input, Scope } = code
+use { Code, Scope } = code
 
 function setSlice = (slices: Array<Boolean>, local: LocalId, isSlice: Boolean) mutates slices => {
 	assert local < slices.length
@@ -606,51 +640,19 @@ function setStored = (stored: Array<TypeId>, local: LocalId, valueType: TypeId) 
 	stored[local] = valueType
 }
 
-function inputsOf = (
-	program: Program
-	functionId: FunctionId
-	statement: Statement
-): Array<Input> => {
-	let callee = statementCallee(statement)
-	let changesFirst = statementCall(statement)?.arrayChange() is not none
-	let isCall = statementCall(statement) is not none
-	statementInputs(statement).map((operand, position): Input => {
-		let parameter = if callee is none { none } else {
-			calleeParameter(program, program.functionAt(functionId), callee, position)
-		}
-		if parameter is not none {
-			return Input {
-				operand = copy operand
-				ownership = parameter.ownership
-				expected = parameter.valueType
-			}
-		}
-		let ownership = if not isCall { Ownership.owned } else if position == 0 and changesFirst {
-			Ownership.mutated
-		} else {
-			Ownership.borrowed
-		}
-		Input { operand = copy operand, ownership }
-	})
-}
-
 -- The places that a closure or a call can change.
-function lentToChange = (program: Program, code: Code, statement: Statement): Array<Place> => {
+function lentToChange = (program: Program, code: Code, point: Point): Array<Place> => {
 	mutable lent: Array<Place> = []
-	let value = valueOf(statement)
-	if value is Value.Closure {
-		use called = program.functionAt(value.functionId)
-		for capture, position in value.captures {
-			if at(called.locals, position).ownership == Ownership.mutated {
-				for place in code.lent(capture) { lent.push(copy place) }
-			}
+	use statement = code.flow.step(point)
+	let created = createdFunction(statement)
+	if created is none and statementCallee(statement) is none { return lent }
+	for input, position in code.flow.inputs(point) {
+		let ownership = if created is none {
+			code.received(program, statement, position).ownership
+		} else {
+			at(program.functionAt(created).locals, position).ownership
 		}
-	} else if statementCallee(statement) is not none {
-		for input in code.inputs(program, statement) {
-			if input.ownership == Ownership.mutated {
-				for place in code.lent(input.operand) { lent.push(copy place) }
-			}
-		}
+		if ownership == Ownership.mutated { append(lent, code.lent(input)) }
 	}
 	lent
 }
@@ -677,8 +679,8 @@ function countersOf = (program: Program, code: Code): Map<LocalId, LocalId> => {
 	if counters.size == 0 { return counters }
 	-- What each local receives, or none for any other value.
 	mutable sources: Map<LocalId, Array<LocalId?>> = []
-	for step in code.flow.steps {
-		for place in lentToChange(program, code, step) { addSource(sources, place.local, none) }
+	for step, point in code.flow.steps {
+		for place in lentToChange(program, code, point) { addSource(sources, place.local, none) }
 		if step is Statement.Borrow { addSource(sources, step.place.local, none) }
 		let local = when step is {
 			Statement.Declare as { local } => local
@@ -782,7 +784,7 @@ function endTransfers = (types: Types, owner: Function, code: Code) mutates code
 		}
 	}
 	for step, point in code.flow.steps {
-		for input in statementInputs(step) {
+		for input in code.flow.inputs(point) {
 			if input is not Operand.Move or input.place.path.length > 0 { continue }
 			let local = input.place.local
 			if not dropped.includes(local) and types.handles(owner.local(local).valueType) > 0 {

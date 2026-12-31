@@ -1,12 +1,14 @@
 use { FunctionId, LocalId, ModuleId, Program } = deps.ir.program.core
+use { Reference } = deps.ir.program.references
+use { TypeId } = deps.ir.types
 use { at } = deps.foundation
 use { Point } = root.ownership.flow
 use { Code } = root.ownership.loans.code
 use { Derivations } = root.ownership.loans.derived
 use { Access, compareHolders, compareLoans, Holder, Loan } = root.ownership.loans.lent
-use { byNumber, insert, insertAll, positionIn } = root.ownership.loans.sorted
+use { Numbers } = root.ownership.loans.numbers
+use { insert, positionIn } = root.ownership.loans.sorted
 use { compareSpots, Spot } = root.ownership.loans.spots
-use { Site } = root.ownership.notes
 
 -- What the pass knows about the functions of the program.
 export namespace = {
@@ -27,8 +29,8 @@ export namespace = {
 	-- What a function does to the values that every thread can reach.
 	type Effects = {
 		-- The values of the modules that it reads, and those that it changes.
-		reads: Array<ModuleId> = []
-		changes: Array<ModuleId> = []
+		reads: Numbers = {}
+		changes: Numbers = {}
 
 		-- Its parameters whose function it runs. Only the callers know what this function does.
 		runs: Array<LocalId> = []
@@ -45,8 +47,8 @@ export namespace = {
 
 		-- Adds what another function does. What its parameters do depends on the call.
 		function add = (self, other: Effects) mutates self => {
-			insertAll(self.reads, other.reads, byNumber)
-			insertAll(self.changes, other.changes, byNumber)
+			self.reads.addAll(other.reads)
+			self.changes.addAll(other.changes)
 			self.isTied = self.isTied or other.isTied
 			self.starts = self.starts or other.starts
 			self.readsCaptured = self.readsCaptured or other.readsCaptured
@@ -67,7 +69,7 @@ export namespace = {
 		copies: Array<Spot> = []
 
 		-- The values of the modules that it can read by their names.
-		reads: Array<ModuleId> = []
+		reads: Numbers = {}
 
 		result: Array<Loan> = []
 
@@ -188,11 +190,26 @@ export namespace = {
 
 	-- What a walk asked about the program. A change of these answers walks the function again.
 	type Asked = {
-		-- The functions that a call through a value could run.
-		functions: Set<FunctionId> = []
+		-- The lists of functions that a call through a value could run.
+		lists: Set<Integer> = []
 
 		-- Whether some function changes the value of a module.
 		changes: Boolean = false
+	}
+
+	-- A function used as a value, after the number of its captures.
+	type Candidate = { captured: Integer, functionId: FunctionId }
+
+	-- The functions that the program uses as values, by the types of the parameters that a call gives
+	-- them.
+	type Values = {
+		numbers: Map<Array<TypeId>, Integer> = []
+
+		-- The first list is that of the types that no value has.
+		lists: Array<Array<Candidate>> = [[]]
+
+		-- The lists that have each function of the program.
+		listsOf: Array<Array<Integer>> = []
 	}
 
 	-- What the pass knows about every function.
@@ -201,11 +218,10 @@ export namespace = {
 		derivations: Derivations = []
 		summaries: Array<Summary>
 
-		-- The source of each statement.
-		sites: Array<Array<Site>?>
+		-- The functions and the values of the modules that each function names.
+		references: Array<Array<Reference>>
 
-		-- The functions that the program uses as values.
-		values: Array<FunctionId> = []
+		values: Values
 
 		-- The values of the modules that some function changes.
 		changed: Set<ModuleId> = []
@@ -224,10 +240,10 @@ export namespace = {
 			}
 		}
 
-		-- The value of a module, then those that it is computed from.
-		function moduleReads = (self, module: ModuleId): Array<ModuleId> => {
+		-- The values that this one of a module is computed from.
+		function readBy = (self, module: ModuleId): Numbers => {
 			let compute = self.derivations.get(module)
-			if compute is none { [module] } else { [module, ...self.summary(compute).reads] }
+			if compute is none { {} } else { copy self.summary(compute).reads }
 		}
 	}
 }

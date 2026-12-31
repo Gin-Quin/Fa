@@ -9,13 +9,12 @@ use {
 	Value
 	operandPlace
 	statementCallee
-	statementInputs
 } = deps.ir.program.core
 use { declared } = deps.ir.program.locals
 use { Types } = deps.ir.types
 use { SourceSpan } = deps.parser.source
 use { append, ascending, at } = deps.foundation
-use { Flow, valueOf } = root.ownership.flow
+use { createdFunction, Flow, valueOf } = root.ownership.flow
 use { Places } = root.ownership.places
 
 -- The representation erases some source distinctions, including the capacity of an inline array.
@@ -409,10 +408,10 @@ function lentLocals = (
 ): Array<Boolean> => {
 	mutable lent = notes.locals.map((_local) => false)
 	if not notes.locals.some((valueType) => types.holdsTask(valueType)) { return lent }
-	for step in flow.steps {
-		let isClosure = valueOf(step) is Value.Closure
+	for step, here in flow.steps {
+		let isClosure = createdFunction(step) is not none
 		if not isClosure and statementCallee(step) is none { continue }
-		for input in statementInputs(step) {
+		for input in flow.inputs(here) {
 			let place = operandPlace(input)
 			if place is none { continue }
 			let local = places.resolve(place).local
@@ -436,6 +435,7 @@ function keepProvided = (
 	flow: Flow
 	places: Places
 ) mutates notes => {
+	if notes.providers.length == 0 { return }
 	mutable kept = Set.from(notes.providers)
 	mutable position = flow.steps.length
 	while position > 0 {

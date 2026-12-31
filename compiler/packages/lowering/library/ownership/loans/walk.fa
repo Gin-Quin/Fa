@@ -5,16 +5,14 @@ use {
 	Place
 	Program
 	Statement
-	Value
 	operandPlace
 	placeOf
 	statementCall
-	statementInputs
 	statementStart
 } = deps.ir.program.core
-use { Reference, functionReferences } = deps.ir.program.references
+use { Reference } = deps.ir.program.references
 use { at, small } = deps.foundation
-use { Point, valueOf } = root.ownership.flow
+use { createdFunction, Point } = root.ownership.flow
 use { startedCallbacks } = root.ownership.loans.callbacks
 use { callLoans, followsItself, runs, startLoans } = root.ownership.loans.calls
 use { Closure, Code } = root.ownership.loans.code
@@ -29,10 +27,10 @@ use {
 	Loans
 } = root.ownership.loans.lent
 use { checkRounds } = root.ownership.loans.rounds
-use { byNumber, insert, insertAll, positionIn } = root.ownership.loans.sorted
+use { insert, positionIn } = root.ownership.loans.sorted
 use { compareSpots, Root, Spot } = root.ownership.loans.spots
 use { Act, Asked, Known, Problem, Refusal, Summary } = root.ownership.loans.summary
-use { accesses, conflicts, handled, handlers, uses } = root.ownership.loans.uses
+use { accesses, conflicts, handled, handlers, Use, uses } = root.ownership.loans.uses
 
 -- Follows the tasks and the observers of a function through its statements.
 export namespace = {
@@ -56,6 +54,9 @@ export namespace = {
 		summary: Summary = {}
 		refusals: Array<Refusal> = []
 		changes: Array<Changed> = []
+
+		-- What each statement does with places, which several steps of the walk ask.
+		accesses: Array<Array<Use>> = []
 
 		-- What the walk asked about other functions than its callees.
 		asked: Asked = {}
@@ -107,11 +108,14 @@ export namespace = {
 	function walkFunction = (program: Program, known: Known, functionId: FunctionId): Found => {
 		use code = known.code(functionId)
 		mutable walk: Walk = {}
+		for point in 0..code.flow.steps.length {
+			walk.accesses.push(accesses(program, known, code, walk.asked, point))
+		}
 		findChanges(program, known, code, walk)
 		findReads(program, known, code, walk)
 		startedCallbacks(program, known, code, walk)
 		checkRounds(program, known, code, walk)
-		if code.hasHandles(program) or receivesHandles(program, known, code) {
+		if code.hasHandles(program) or receivesHandles(known, code) {
 			let refused = walk.refusals.length
 			let states = statesOf(program, known, code, walk)
 			while walk.refusals.length > refused { walk.refusals.pop() }
@@ -131,9 +135,10 @@ export namespace = {
 	-- The handles of the place end or leave it. Another one can stay in the same owner.
 	function release = (program: Program, code: Code, place: Place, state: State) mutates state => {
 		if placeHandles(program, code, place) == 0 { return }
-		let spot = code.spot(program, place)
-		if spot.isWhole() or program.types.handles(code.rootType(program, spot.root)) == 1 {
-			remove(state, spot.root)
+		use owner = code.ownerOf(place)
+		if program.types.handles(code.rootType(program, owner)) == 1
+			or code.spot(program, place).isWhole() {
+			remove(state, owner)
 		}
 	}
 
@@ -147,7 +152,7 @@ export namespace = {
 	): Loans => {
 		let place = operandPlace(operand)
 		if place is none or placeHandles(program, code, place) == 0 { return {} }
-		walk.held(state, code.spot(program, place).root)
+		walk.held(state, code.ownerOf(place))
 	}
 
 	-- Leaves handles with these loans in the destination. A refused loan has its error: nothing
@@ -233,7 +238,7 @@ function forget = (walk: Walk, state: State, loan: Loan) mutates walk.sets, stat
 function findChanges = (program: Program, known: Known, code: Code, walk: Walk) mutates walk => {
 	for statement, point in code.flow.steps {
 		if statement is Statement.Start { continue }
-		for { spot, act, input } in accesses(program, known, code, walk.asked, statement) {
+		for { spot, act, input } in at(walk.accesses, point) {
 			if act == Act.read { continue }
 			let isModule = code.module(spot.root) is not none
 			-- A function that names the value itself reports its own calls.
@@ -254,7 +259,7 @@ function findChanges = (program: Program, known: Known, code: Code, walk: Walk) 
 			}
 			walk.changes.push({ spot = copy spot, point })
 		}
-		for handler in handlers(program, code, statement) {
+		for handler in handlers(program, code, point) {
 			for spot in handled(program, known, code, handler) {
 				if code.isChangeable(program, spot.root) {
 					insert(walk.summary.changes, spot, compareSpots)
@@ -270,12 +275,14 @@ function findReads = (
 	code: Code
 	walk: Walk
 ) mutates walk.summary => {
-	for reference in functionReferences(program.functionAt(code.functionId)) {
+	for reference in at(known.references, code.functionId) {
 		when reference is {
-			Reference.Module as { module } =>
-				insertAll(walk.summary.reads, known.moduleReads(module), byNumber)
+			Reference.Module as { module } => {
+				walk.summary.reads.add(module)
+				walk.summary.reads.addAll(known.readBy(module))
+			}
 			Reference.Function as { functionId } =>
-				insertAll(walk.summary.reads, known.summary(functionId).reads, byNumber)
+				walk.summary.reads.addAll(known.summary(functionId).reads)
 		}
 	}
 }
@@ -319,8 +326,8 @@ function removal = (changes: Array<Changed>, part: Spot): Point? => {
 }
 
 -- Whether a callee can leave a handle in a value of a module.
-function receivesHandles = (program: Program, known: Known, code: Code): Boolean =>
-	functionReferences(program.functionAt(code.functionId)).some(
+function receivesHandles = (known: Known, code: Code): Boolean =>
+	at(known.references, code.functionId).some(
 		(reference) =>
 			reference is Reference.Function and known.summary(reference.functionId).kept.length > 0
 	)
@@ -338,7 +345,7 @@ function statesOf = (
 	for index in 0..owner.parameterCount {
 		let local = small(index)
 		if program.types.handles(owner.local(local).valueType) == 0 { continue }
-		let holder = code.spot(program, placeOf(local)).root
+		let holder = copy code.ownerOf(placeOf(local))
 		mutable loans = walk.held(first, holder)
 		loans.put(Loan.Held { parameter = local }, 0)
 		walk.give(first, holder, loans)
@@ -425,10 +432,9 @@ function step = (
 	mutable state = copy before
 	use statement = code.flow.step(here)
 	conflicts(program, known, code, walk, here, statement, state)
-	let value = valueOf(statement)
-	if value is Value.Closure {
-		followsItself(known, walk, here, value.functionId, value.captures.length)
-	}
+	use inputs = code.flow.inputs(here)
+	let created = createdFunction(statement)
+	if created is not none { followsItself(known, walk, here, created, inputs.length) }
 	let start = statementStart(statement)
 	let call = statementCall(statement)
 	mutable loans: Loans = {}
@@ -438,14 +444,14 @@ function step = (
 	} else if call is not none {
 		loans = callLoans(program, known, code, walk, here, call, state)
 	} else {
-		for input in statementInputs(statement) {
+		for input in inputs {
 			loans.putAll(heldBy(program, code, walk, input, state))
 		}
-		for handler in handlers(program, code, statement) {
+		for handler in handlers(program, code, here) {
 			handleEvents(program, known, code, walk, here, handler, state)
 		}
 	}
-	for input in statementInputs(statement) {
+	for input in inputs {
 		if input is Operand.Move { release(program, code, input.place, state) }
 	}
 	let failure = copy state
@@ -464,7 +470,7 @@ function step = (
 		Statement.Assign as { place } => {
 			release(program, code, place, state)
 			if placeHandles(program, code, place) > 0 {
-				let destination = Destination.Holder { holder = code.spot(program, place).root }
+				let destination = Destination.Holder { holder = copy code.ownerOf(place) }
 				keep(program, code, walk, here, destination, loans, state)
 			}
 		}

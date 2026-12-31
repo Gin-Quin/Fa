@@ -29,7 +29,6 @@ use data = deps.operations.data
 use { Data, DataField } = deps.operations.data
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
-use reflection = reflection
 
 -- A type around the one being described, by the name that a reference to it gives.
 type Named = { name: String, valueType: ValueType }

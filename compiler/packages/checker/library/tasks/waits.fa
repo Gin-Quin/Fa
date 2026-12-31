@@ -26,7 +26,6 @@ use { Value } = root.values
 use { small } = deps.foundation
 use { SourceSpan } = deps.parser.source
 use { Shared } = waits
-use waits = waits
 
 let changedByBlock = "A `watch` block could change this value while the function waits. Give a copy (`copy value`)"
 

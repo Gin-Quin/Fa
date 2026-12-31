@@ -12,7 +12,6 @@ use {
 } = root.checked.core
 use walk = root.checked.walk
 use functionNames = root.functionNames
-use fresh = fresh
 use { Body } = root.scopes
 
 export namespace = {

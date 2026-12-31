@@ -26,7 +26,6 @@ use { Data } = deps.operations.data
 use { Diagnostic } = deps.parser.diagnostics
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
-use turns = turns
 
 -- Each turn is new code: more of them would make a program that nobody wants.
 let maximumTurns = 10_000

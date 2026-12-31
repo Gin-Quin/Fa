@@ -44,7 +44,6 @@ use { append, at, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { Derivation, Reads } = derived
-use derived = derived
 
 export namespace = {
 	-- What a value is made from. That of a `derived` value includes what the other ones read.

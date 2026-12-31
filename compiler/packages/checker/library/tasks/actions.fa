@@ -36,7 +36,6 @@ use { Effects, Value } = root.values
 use { at } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
-use actions = actions
 
 -- The method that waits, and the one that it waits for.
 type Wait = {

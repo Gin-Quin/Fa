@@ -18,7 +18,6 @@ use errors = root.errors
 use expressions = root.expressions
 use functions = root.functions.core
 use { FunctionSignature, ResultState } = root.functions.core
-use instances = root.functions.instances
 use lambdas = root.functions.lambdas
 use recursion = root.functions.recursion
 use functionValues = root.functions.values

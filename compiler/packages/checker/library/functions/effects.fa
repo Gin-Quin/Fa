@@ -12,7 +12,6 @@ use { FunctionEntry } = root.functions.core
 use cycles = root.functions.cycles
 use { Cycles } = root.functions.cycles
 use functionValues = root.functions.values
-use effects = root.functions.effects
 use generics = root.generics.core
 use { EffectKey } = root.generics.core
 use graph = root.graph

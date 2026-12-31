@@ -13,7 +13,6 @@ use {
 	ExpressionId
 	ExpressionKind
 	IntegerRange
-	IntegerRange
 	ListItem
 	LocalId
 	Statement

@@ -47,7 +47,6 @@ use { at, small } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { Launch } = starts
-use starts = starts
 
 export namespace = {
 	-- A task under construction.

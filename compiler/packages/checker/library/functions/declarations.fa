@@ -12,7 +12,6 @@ use { DefaultArgument } = root.functions.arguments
 use compositions = root.functions.composition
 use { KnownStep } = root.functions.composition
 use { FunctionSignature, ResultState } = root.functions.core
-use declarations = root.functions.declarations
 use { Forward } = root.functions.declarations
 use factories = root.functions.factories
 use foreign = root.functions.foreign

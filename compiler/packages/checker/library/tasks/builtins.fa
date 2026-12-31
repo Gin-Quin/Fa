@@ -29,7 +29,6 @@ use { Effects, Value, Wants } = root.values
 use whenExpressions = root.whenExpressions
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
-use builtins = builtins
 
 export namespace = {
 	-- The call of an operation, which has an effect and completes.

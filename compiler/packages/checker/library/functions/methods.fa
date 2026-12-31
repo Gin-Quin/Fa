@@ -9,7 +9,6 @@ use { Facts } = root.facts
 use functionArguments = root.functions.arguments
 use { CallTarget, FormalParameter, Supplied } = root.functions.arguments
 use functions = root.functions.core
-use methods = root.functions.methods
 use { Method, MethodCall, MethodSource } = root.functions.methods
 use generics = root.generics.core
 use { Template } = root.generics.core

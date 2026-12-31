@@ -7,6 +7,7 @@ use expressions = root.expressions
 use intervals = root.intervals
 use { Interval } = root.intervals
 use { Value } = root.values
+use { digitValue } = deps.parser.characters
 use { SourceSpan } = deps.parser.source
 use { big, bigInteger, forBig } = bigIntegers
 
@@ -54,8 +55,8 @@ export namespace = {
 		if not text.endsWith("n") {
 			return none
 		}
-		let unsigned = text.replace("-", "").replace("n", "")
-		let magnitude = BigInt.parse(unsigned) catch _ => return none
+		let digits = text.replace("-", "").replace("n", "").replaceAll("_", "")
+		let magnitude = magnitudeOf(digits) ?? return none
 		bigInteger(checker, if isNegative { -magnitude } else { magnitude }, span)
 	}
 
@@ -115,3 +116,23 @@ let end = 1361129467683753853853498429727072845824n
 -- From `Int128.minValue` to `UInt128.maxValue`.
 let smallest = -170141183460469231731687303715884105728n
 let largest = 340282366920938463463374607431768211455n
+
+-- The number that these digits write, in decimal or after `0b`, `0o` or `0x`.
+function magnitudeOf = (digits: String): BigInt? => {
+	let base = if digits.startsWith("0b") {
+		2n
+	} else if digits.startsWith("0o") {
+		8n
+	} else if digits.startsWith("0x") {
+		16n
+	} else {
+		let decimal: BigInt? = BigInt.parse(digits) catch _ => none
+		return decimal
+	}
+	mutable magnitude = 0n
+	for byte, position in digits.toUtf8() {
+		if position < 2 { continue }
+		magnitude = magnitude * base + BigInt(digitValue(byte) ?? return none)
+	}
+	magnitude
+}

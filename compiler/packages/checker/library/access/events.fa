@@ -24,7 +24,7 @@ export namespace = {
 	): Boolean mutates checker.state, body => {
 		for local in reachedPlaces(body) {
 			let isComputed = body.derived.includes(local)
-			if isComputed or not body.local(local).kind.isMutable() {
+			if not isComputed and not body.local(local).kind.isMutable() {
 				continue
 			}
 			if body.iterations.some((iteration) => iteration.root == local) {

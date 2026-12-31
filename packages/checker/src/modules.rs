@@ -30,7 +30,12 @@ pub(crate) use paths::Reference;
 pub(crate) const DISPLAY_MANAGER: &str = "ui/Element.display";
 
 /// The parts of the standard library that need a system.
-const WITHOUT_PAGE: &[&str] = &["fs/File.fa", "fs/Directory.fa", "http/Server.fa"];
+const WITHOUT_PAGE: &[&str] = &[
+	"fs/File.fa",
+	"fs/Directory.fa",
+	"http/Server.fa",
+	"process/Process.fa",
+];
 /// The part that needs several threads with the same memory.
 const ONLY_NATIVE: &str = "parallel/";
 

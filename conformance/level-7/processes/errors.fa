@@ -1,0 +1,39 @@
+use { Process, ProcessError } = std.process
+
+function show = (command: String, directory: String? = none) => {
+	let result = Process.capture(command, [], directory) catch error => {
+		console.log("{error}")
+		return
+	}
+	console.log(result.status)
+}
+
+show("true")
+show("fa-missing-program")
+show("/fa/missing/program")
+show("/usr")
+show("")
+show("true", "/fa/missing/directory")
+show("true", "")
+show("tr\0ue")
+Process.run("true", ["a\0b"]) catch error => console.log("{error}")
+Process.run("fa-missing-program") catch error => console.log("{error}")
+
+-- A caller can answer to one reason.
+function statusOr = (command: String, fallback: Integer): Integer =>
+	Process.run(command) catch error => when error is {
+		ProcessError.NotFound => fallback
+		else => 1
+	}
+console.log(statusOr("fa-missing-program", 127), statusOr("false", 127))
+-- prints: 0
+-- prints: ProcessError.NotFound { command = "fa-missing-program" }
+-- prints: ProcessError.NotFound { command = "/fa/missing/program" }
+-- prints: ProcessError.PermissionDenied { command = "/usr" }
+-- prints: ProcessError.NotFound { command = "" }
+-- prints: ProcessError.NotFound { command = "true" }
+-- prints: ProcessError.NotFound { command = "true" }
+-- prints: ProcessError.Other { command = "tr\0ue", message = "a command cannot contain a zero character" }
+-- prints: ProcessError.Other { command = "true", message = "a command cannot contain a zero character" }
+-- prints: ProcessError.NotFound { command = "fa-missing-program" }
+-- prints: 127 1

@@ -24,6 +24,7 @@ pub mod numbers;
 pub mod observers;
 pub mod output;
 pub mod pools;
+pub mod processes;
 #[cfg(feature = "program")]
 mod program;
 pub mod recursive;

@@ -43,7 +43,7 @@ impl From<Outcome<Vec<u8>>> for Answer {
 }
 
 impl Problem {
-	fn status(&self) -> i64 {
+	pub fn status(&self) -> i64 {
 		match self {
 			Self::System(number) => status(*number),
 			Self::ZeroInPath => OTHER,
@@ -84,13 +84,13 @@ pub(crate) fn checked(result: c_int) -> Outcome<c_int> {
 
 /// # Safety
 /// `text` is a live string.
-unsafe fn path(text: Text) -> Outcome<CString> {
+pub(crate) unsafe fn path(text: Text) -> Outcome<CString> {
 	// SAFETY: the caller lends the string.
 	CString::new(encoded(unsafe { bytes(text) })).map_err(|_| Problem::ZeroInPath)
 }
 
 /// An open file, closed at the end of its scope.
-struct File(c_int);
+pub(crate) struct File(pub(crate) c_int);
 
 impl File {
 	fn open(path: &CStr, flags: c_int) -> Outcome<Self> {
@@ -100,15 +100,23 @@ impl File {
 
 	fn read(&self) -> Outcome<Vec<u8>> {
 		let mut content = Vec::new();
+		while self.read_part(&mut content)? != 0 {}
+		Ok(content)
+	}
+
+	/// Adds what the file has now. Gives the number of bytes, which is zero at the end.
+	pub(crate) fn read_part(&self, content: &mut Vec<u8>) -> Outcome<usize> {
+		content.reserve(1 << 16);
+		let room = content.spare_capacity_mut();
 		loop {
-			content.reserve(1 << 16);
-			let room = content.spare_capacity_mut();
 			// SAFETY: the room is writable for its length.
 			let count = unsafe { libc::read(self.0, room.as_mut_ptr().cast(), room.len()) };
 			match usize::try_from(count) {
-				Ok(0) => return Ok(content),
-				// SAFETY: the system wrote this many bytes.
-				Ok(count) => unsafe { content.set_len(content.len() + count) },
+				Ok(count) => {
+					// SAFETY: the system wrote this many bytes.
+					unsafe { content.set_len(content.len() + count) };
+					return Ok(count);
+				}
 				Err(_) if error_number() == libc::EINTR => {}
 				Err(_) => return Err(Problem::System(error_number())),
 			}

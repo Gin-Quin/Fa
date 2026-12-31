@@ -469,15 +469,20 @@ fn a_mutable_property_can_not_hold_the_arguments() {
 }
 
 #[test]
-fn a_page_has_no_files() {
+fn a_page_has_no_files_nor_processes() {
 	let main = "use { Directory, File } = std.fs
+use { Process } = std.process
 
 export component = { render { std.ui.Text { content = \"Hello\" } } }
 ";
 	let message = errors(&[CONFIGURATION, ("application/main.fa", main)], Target::Web);
-	for (place, name) in [("1:7", "Directory"), ("1:18", "File")] {
+	for (place, name) in [
+		("1:7", "fs.Directory"),
+		("1:18", "fs.File"),
+		("2:7", "process.Process"),
+	] {
 		let expected = format!(
-			"application/main.fa:{place}: error[MOD020]: A page has no `std.fs.{name}`: use another target"
+			"application/main.fa:{place}: error[MOD020]: A page has no `std.{name}`: use another target"
 		);
 		assert!(message.contains(&expected), "{message}");
 	}

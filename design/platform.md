@@ -1,6 +1,6 @@
-# Files, network and clock
+# Files, processes, network and clock
 
-How the standard library reaches the machine. The documentation gives the rules of [files](../documentation/operations/files.md), [HTTP](../documentation/operations/http.md) and [waiting](../documentation/advanced/concurrency.md#blocking-calls-and-targets). The lead decided this design on 29 December 2026. The conformance programs show [files](../conformance/level-7/files/), [HTTP](../conformance/level-7/http/) and the [clock](../conformance/level-7/time/) on Bun and native.
+How the standard library reaches the machine. The documentation gives the rules of [files](../documentation/operations/files.md), [processes](../documentation/operations/processes.md), [HTTP](../documentation/operations/http.md) and [waiting](../documentation/advanced/concurrency.md#blocking-calls-and-targets). The lead decided this design on 29 December 2026. The conformance programs show [files](../conformance/level-7/files/), [processes](../conformance/level-7/processes/), [HTTP](../conformance/level-7/http/) and the [clock](../conformance/level-7/time/) on Bun and native.
 
 ## The library is in Fa, over a few functions of the platform
 
@@ -55,14 +55,14 @@ On a machine of 8 cores, with a client on the same machine and 50 connections, t
 
 ## What a target lacks
 
-The names of a page exclude `std.fs.File`, `std.fs.Directory` and `std.http.Server` (`MOD020`), and those of any JavaScript program exclude `std.parallel`. The checker reports the name where the program writes it, before it reads the file, so no message mentions a function of the library.
+The names of a page exclude `std.fs.File`, `std.fs.Directory`, `std.process.Process` and `std.http.Server` (`MOD020`), and those of any JavaScript program exclude `std.parallel`. The checker reports the name where the program writes it, before it reads the file, so no message mentions a function of the library.
 
 A server chooses its implementation with `@if std.build.target is "native"`, the only place where the targets differ. Both give a `Listener` and an `exchange`.
 
 ## Limits
 
 - The interpreter and the compiler can't call a function of the platform. Such programs compare two engines instead of three.
-- [Files keep the thread](tasks/Read%20files%20without%20keeping%20the%20thread.md), on both targets, and so does the search of the address of a host on native.
+- [Files keep the thread](tasks/Read%20files%20without%20keeping%20the%20thread.md), on both targets, and so do the wait for another program and the search of the address of a host on native.
 - [A native program has no `https`](tasks/Use%20https%20in%20native%20programs.md).
 - [A header has one value](tasks/Send%20several%20headers%20of%20the%20same%20name.md), so a response can set one cookie.
 - [A body is whole in memory](tasks/Stream%20the%20bodies%20of%20HTTP.md), in both directions.

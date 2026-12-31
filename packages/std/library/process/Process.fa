@@ -1,0 +1,26 @@
+use { ProcessError, ProcessResult, system } = std.process
+
+export namespace = {
+	-- Runs a program, which reads and writes where this one does, and gives its exit code.
+	async function run = (
+		command: String
+		arguments: Array<String> = []
+		directory: String? = none
+	): Integer throws ProcessError => {
+		let result = try system.run(command, arguments, directory, false)
+		result.status
+	}
+
+	-- Runs a program that has nothing to read, and gives what it writes with its exit code.
+	async function capture = (
+		command: String
+		arguments: Array<String> = []
+		directory: String? = none
+	): ProcessResult throws ProcessError => try system.run(command, arguments, directory, true)
+
+	-- The value of an environment variable.
+	function variable = (name: String): String? => system.variable(name)
+
+	-- The path of the program that runs: the native executable, or the JavaScript file.
+	function path = (): String => system.path()
+}

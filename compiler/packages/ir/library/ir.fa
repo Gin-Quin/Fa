@@ -1,0 +1,8 @@
+export namespace = {
+	-- Display the source name without a root dot or the number of its declaration.
+	function tagLabel = (tag: String): String => {
+		let end = tag.indexOf("%") ?? tag.length
+		let start = if tag.startsWith(".") { 1 } else { 0 }
+		tag[start..end] catch _error => tag
+	}
+}

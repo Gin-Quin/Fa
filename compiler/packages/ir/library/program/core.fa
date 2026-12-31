@@ -1,0 +1,1232 @@
+use {
+	bigIntType
+	booleanType
+	codePointArrayType
+	Field
+	FunctionType
+	float64Type
+	isPoolStorage
+	Kind
+	noneType
+	Ownership
+	Parameter
+	Shape
+	stringArrayType
+	stringType
+	TypeId
+	TypeKind
+	Types
+	utf8LengthType
+} = root.types
+use { int53 } = root.ranges
+
+export namespace = {
+	-- The position of a function in the functions of the program.
+	type FunctionId = UInt32
+
+	-- The position of a module value in the modules of the program.
+	type ModuleId = UInt32
+
+	-- The position of a local in the locals of its function.
+	type LocalId = UInt32
+
+	-- The label of a loop, unique in its function.
+	type Label = UInt32
+
+	-- The most blocks a function nests inside one another, its body not counted. The engines walk
+	-- blocks recursively and rely on this bound.
+	let maximumNesting = 512
+
+	-- A program: its functions, and the one that runs first.
+	type Program = {
+		-- With the layouts of the recursive types.
+		types: Types
+		-- The types of the values that every function of the program can share.
+		modules: Array<TypeId>
+		functions: Array<Function>
+		-- The function that holds the top-level statements of the source.
+		entry: FunctionId
+		-- Independent entry points of a test file, in source order.
+		tests: Array<Test> = []
+		-- What the configuration links, which the text form leaves out.
+		libraries: Libraries = {}
+
+		-- The function of a valid program. Stops when the identifier is outside the program.
+		function functionAt = (self, id: FunctionId): Function in self.functions => {
+			assert id < self.functions.length
+			self.functions[id]
+		}
+
+		-- Whether it needs an engine that can call C.
+		function callsC = (self): Boolean =>
+			self.functions.some((item) => item.outside is Outside.Foreign)
+
+		-- Whether all its code is in Fa: the interpreter has neither C nor a platform.
+		function isWhole = (self): Boolean => self.functions.every((item) => item.outside is none)
+	}
+
+	-- The libraries of C that a program needs, in the order of the linker.
+	type Libraries = {
+		names: Array<String> = []
+		-- Where to look for them before the folders of the system.
+		folders: Array<String> = []
+	}
+
+	type Test = {
+		name: String
+		mode: TestMode
+		functionId: FunctionId
+		location: Location
+	}
+
+	type TestMode = Enum { run, skip, only }
+
+	type Function = {
+		name: String
+		-- The source file the function comes from, for the messages of the runtime checks.
+		file: String
+		-- The parameters are the first locals, in order.
+		parameterCount: Integer
+		result: TypeId
+		-- The type of the errors that leave the function, `none` when it cannot fail.
+		errors: TypeId?
+		-- Whether a call of it can wait, and let other tasks run meanwhile.
+		isAsync: Boolean = false
+		locals: Array<Local>
+		body: Block
+		-- The engine gives this function, and its body is empty.
+		outside: Outside? = none
+
+		-- The file of the platform that gives this function.
+		function platformFile = (self): PlatformFile? => {
+			when self.outside is {
+				Outside.Element as given => copy given.file
+				Outside.Platform as given => copy given.file
+				else => none
+			}
+		}
+
+		-- Imports that share the entry's slot for the duration of a call.
+		function mutableModules = (self): Array<MutableModule> => {
+			mutable found: Array<MutableModule> = []
+			for statement in self.body.statements {
+				if statement is Statement.Declare {
+					let value = copy statement.value
+					if value is Value.Module
+						and self.local(statement.local).ownership == Ownership.mutated {
+						found.push({ local = statement.local, module = value.module })
+					}
+				}
+			}
+			found
+		}
+
+		-- Parameters borrow an argument for a call. A local borrow is instead
+		-- a live alias within the function and writes through to its owner.
+		function isReference = (self, local: LocalId): Boolean =>
+			local >= self.parameterCount and self.local(local).ownership == Ownership.borrowed
+
+		-- The local of a valid function. Stops when the identifier is outside the function.
+		function local = (self, id: LocalId): Local in self.locals => {
+			assert id < self.locals.length
+			self.locals[id]
+		}
+	}
+
+	-- A local that holds a module value which the function can change.
+	type MutableModule = { local: LocalId, module: ModuleId }
+
+	-- Where the code of a function without a body comes from.
+	type Outside = Union {
+		-- What the program asks of an element on the display. The text of the IR leaves it out.
+		Element = Platform
+		-- The text of the IR leaves it out too.
+		Platform = Platform
+		Foreign = Foreign
+	}
+
+	-- A function that crosses the boundary with C: see `design/foreign-code.md`.
+	type Foreign = {
+		code: ForeignCode
+		-- What the code receives, in order.
+		arguments: Array<Passing>
+
+		-- The functions of the program that C receives.
+		function callbacks = (self): Array<FunctionId> => {
+			mutable callbacks: Array<FunctionId> = []
+			for passing in self.arguments {
+				if passing is Passing.Code {
+					callbacks.push(passing.functionId)
+				}
+			}
+			callbacks
+		}
+	}
+
+	type ForeignCode = Union {
+		-- The C function with this name.
+		Symbol = { name: String }
+		-- The value behind a pointer.
+		Read
+		-- Puts a value behind a pointer.
+		Write
+		-- The pointer to a later value of this type.
+		Offset = { item: TypeId }
+		-- An array of the values behind a pointer, given their number.
+		Copy
+		-- The string whose bytes end with a zero.
+		Text
+	}
+
+	-- How the next parameter of a foreign function reaches its code.
+	type Passing = Union {
+		Value
+		-- The address of the value.
+		Address
+		-- The address of the first item of the array.
+		Items
+		-- The address of the bytes of the string, followed by a zero.
+		Text
+		-- The address of this function of the program, which is no parameter.
+		Code = { functionId: FunctionId }
+	}
+
+	-- A function of a file written in the language of the platform. In native code, the runtime has a
+	-- function `fa_` with the same name.
+	type Platform = { file: PlatformFile, name: String }
+
+	-- Its functions are the exported ones. That of a renderer has a function `start`, which begins the
+	-- display.
+	type PlatformFile = {
+		-- Two packages can have the same path.
+		package: Integer
+		path: String
+		-- Without the word `export`.
+		text: String
+		exports: Array<String>
+		isRenderer: Boolean
+	}
+
+	type Local = {
+		name: String
+		ownership: Ownership
+		valueType: TypeId
+		-- Declared with `state`: the reactivity pass gives the local a source.
+		isState: Boolean = false
+		-- A parameter whose place an observer can look at after the call.
+		isFollowed: Boolean = false
+		-- A followed parameter whose place other code can change each time that the function waits. The
+		-- function expects it, so a task that has the place reserves nothing.
+		isLive: Boolean = false
+		-- A parameter of a local function that can also change the place by the name of its owner:
+		-- another parameter or a module value.
+		isShared: Boolean = false
+		-- A function without captures, whose place lasts as long as the program: an observer can look
+		-- at it after the end of the function that declares it.
+		isStatic: Boolean = false
+
+		-- Whether the compiler added the local: the source has no name for its value.
+		function isTemporary = (self): Boolean => self.name.startsWith("%")
+
+		function parameter = (self): Parameter => Parameter {
+			ownership = self.ownership
+			valueType = self.valueType
+			isFollowed = self.isFollowed
+		}
+	}
+
+	-- A fixed position in a record or a proven index into an array.
+	type PathStep = Union {
+		Position = { position: Integer }
+		-- A field with the same type on every listed object payload. Narrowing
+		-- can exclude other alternatives of the enclosing union.
+		Shared = { tags: Array<String>, name: String }
+		-- Select the storage of a narrowed collection without copying its items.
+		AsArray
+		AsSet
+		AsMap
+		-- From the handle of a cell to what it holds.
+		Contents
+		Index = { index: Operand }
+		-- A borrowed half-open range. Both bounds are saved at the borrow.
+		View = { start: Operand, end: Operand }
+		-- A union can have both a Bytes alternative and an array or tuple.
+		Byte = { index: Operand }
+	}
+
+	-- A local followed by field positions and array indices.
+	type Place = {
+		local: LocalId
+		path: Array<PathStep> = []
+
+		-- The type of the place in a function.
+		function valueType = (self, types: Types, owner: Function): TypeId? => {
+			let local = owner.locals.get(self.local)
+			if local is none { none } else { self.typeFrom(types, local.valueType) }
+		}
+
+		-- The selected data type only when the last step enters a tagged member.
+		function dataType = (self, types: Types, owner: Function): TypeId? => {
+			let steps = self.resolve(types, owner)
+			if steps is none or steps.length == 0 {
+				return none
+			}
+			let last = steps[-1]
+			if types.alternativeKind(last.shape.valueType) is Kind.Tagged { last.selected } else {
+				none
+			}
+		}
+
+		-- What each step of the path selects, in order.
+		function resolve = (self, types: Types, owner: Function): Array<Resolved>? => {
+			let local = owner.locals.get(self.local)
+			if local is none { none } else { self.resolveFrom(types, local.valueType) }
+		}
+
+		-- Walk the path given its root type, including in an engine's own scope.
+		function resolveFrom = (self, types: Types, start: TypeId): Array<Resolved>? => {
+			mutable current = start
+			mutable resolved: Array<Resolved> = []
+			for step in self.path {
+				let next = resolveStep(types, step, current)
+				if next is none {
+					return none
+				}
+				current = next.selected
+				resolved.push(next)
+			}
+			resolved
+		}
+
+		-- The type at the end of the path given its root type.
+		function typeFrom = (self, types: Types, start: TypeId): TypeId? => {
+			mutable current = start
+			for step in self.path {
+				let next = resolveStep(types, step, current)
+				if next is none {
+					return none
+				}
+				current = next.selected
+			}
+			current
+		}
+
+		-- The operands that select an item, in order.
+		function eachIndex = (self, visit: (index: Operand) => Void): Void => {
+			for step in self.path {
+				when step is {
+					PathStep.Index as { index } => visit(index)
+					PathStep.Byte as { index } => visit(index)
+					PathStep.View as { start, end } => {
+						visit(start)
+						visit(end)
+					}
+					else => {}
+				}
+			}
+		}
+	}
+
+	-- The part of a type that a step goes through, and the type that it gives.
+	type Resolved = { shape: Shape, selected: TypeId }
+
+	-- What an operation reads: a constant or a place.
+	type Operand = Union {
+		Constant = Constant
+		-- Reads a copy unless the callee changes this argument in place.
+		Place = { place: Place }
+		-- Request an independent value even when the source has later uses.
+		Copy = { place: Place }
+		-- Transfer a whole owned local, leaving its slot uninitialized.
+		Move = { place: Place }
+		-- Lend a place for the duration of a call.
+		Borrow = { place: Place }
+		-- A borrowed callback. Its extra failures go to this call's handler,
+		-- passing through the intervening functions and their handlers.
+		Forward = { place: Place }
+		-- A variadic argument lends each item separately. A spread lends
+		-- every element of its collection, in iteration order.
+		Gather = { items: Array<VariadicItem> }
+	}
+
+	type VariadicItem = { place: Place, spread: Boolean = false }
+
+	-- Equality of constants preserves the sign of zero and treats every NaN as one value.
+	type Constant = Union {
+		Integer = BigInt
+		BigInt = BigInt
+		Float64 = Float
+		Boolean = Boolean
+		String = String
+		None
+	}
+
+	-- Configuration evaluation distinguishes an explicit setting from the
+	-- same value supplied by its type. A spread copies that distinction.
+	type FieldOrigin = Enum { written, default, spread }
+
+	type RecordField = { operand: Operand, origin: FieldOrigin = FieldOrigin.written }
+
+	type Selected = { owner: Place, place: Place, guard: Operand? }
+
+	-- One operation: the right side of a declaration or of an assignment.
+	type Value = Union {
+		-- The path below an owner, or absence. An absent slot differs from a slot holding none.
+		Select = { selected: Selected? }
+		-- A new array of the strings supplied by the host.
+		Arguments
+		Use = { operand: Operand }
+		-- Read the live module value that the entry exposed.
+		Module = { module: ModuleId }
+		-- Bind a prefix of the function parameters once, in order.
+		Closure = { functionId: FunctionId, captures: Array<Operand> }
+		Is = { operand: Operand, member: TypeId }
+		Record = { fields: Array<RecordField> }
+		Array = { items: Array<Operand> }
+		-- Array or string, inclusive start and exclusive end. Strings count UTF-16 units.
+		Slice = { source: Operand, start: Operand, end: Operand }
+		-- A pure string operation. The receiver is always the first operand.
+		Transform = { operation: StringOperation, operands: Array<Operand> }
+		Tag = { tag: String, data: Operand? }
+		Unary = { operator: UnaryOperator, operand: Operand, overflow: Overflow }
+		Binary = { operator: BinaryOperator, left: Operand, right: Operand, overflow: Overflow }
+		-- A call of a function that returns a value.
+		Call = Call
+		-- A task that runs the call from its first turn. The arguments are read or lent now.
+		Start = Start
+		-- An observer that observes nothing yet.
+		Observer
+		-- A new source, or another handle on an existing one. The second gives none when the place
+		-- holds none.
+		Source = { path: SourcePath? }
+		-- What stands for a part of one of the places of these sources, when nothing says which part of
+		-- which one. The places that hold none do not count.
+		SourceAmong = { places: Array<Place> }
+	}
+
+	-- The place of a source, then the way from it to the source of a place below.
+	type SourcePath = {
+		-- It holds a source, or none for a place that nothing can observe.
+		source: Place
+		steps: Array<SourceStep> = []
+	}
+
+	-- The items of a collection have a source of their own beside that of its length, so what
+	-- changes one of them leaves alone who only reads the other.
+	type SourceStep = Union {
+		Field = { name: String }
+		Length
+		Items
+		-- One of the items: its position in an array, its key in a table.
+		Item = { item: Operand }
+		-- Whether an item is there, whatever it holds.
+		Present
+	}
+
+	type StringOperation = Enum {
+		upperCase
+		lowerCase
+		trim
+		trimStart
+		trimEnd
+		utf8Length
+		wellFormed
+		codePoints
+		characters
+		split
+		join
+		replace
+		replaceAll
+		repeat
+		padStart
+		padEnd
+	}
+
+	type UnaryOperator = Union {
+		EncodeUtf8
+		-- Strict decoding returns either text or the byte offset of the first invalid subpart.
+		DecodeUtf8
+		DecodeUtf8Lossy
+		ToBytes
+		BytesToArray
+		Length = { reason: LengthUse }
+		Negate
+		BitNot
+		Not
+		ToFloat
+		ToPercentage
+		-- Convert a fixed integer to an arbitrary precision integer.
+		ToBigInt
+		-- Its operand is a finite whole float or a big integer in the destination range.
+		ToInteger
+		ToText
+		-- Strict decimal text. Malformed input produces none.
+		ParseInteger
+		ParseFloat
+		FlagBits
+		FlagNames
+		FloatFunction = { name: FloatFunction }
+	}
+
+	-- Why the program reads a length. It is the same number for the engines, but what the code then
+	-- depends on differs. For a pool, a walk counts the slots and the others count the items.
+	type LengthUse = Enum {
+		value
+		-- To test a position: the code depends on the item that it looks for.
+		bound
+		-- To go over the items: the code depends on all of them.
+		walk
+	}
+
+	-- A function of one float. Each result is exact or correctly rounded, so every engine gives the
+	-- same bits.
+	type FloatFunction = Enum {
+		floor
+		ceiling
+		truncate
+		-- To the nearest integer, a half away from zero.
+		round
+		squareRoot
+		absolute
+		isNan
+		isFinite
+	}
+
+	type BinaryOperator = Enum {
+		-- The position of a key under structural SameValueZero, or -1 on a miss.
+		keyIndex
+		-- Whether a slot of a pool holds an item.
+		isLive
+		-- The slot of the item of a pool that a place designates.
+		slotOf
+		-- How many items have left a slot of a pool.
+		departures
+		filledBytes
+		add
+		subtract
+		multiply
+		divide
+		floorDivide
+		floorRemainder
+		power
+		-- Floating-point extrema propagate NaN and distinguish both zero signs.
+		minimum
+		maximum
+		equal
+		notEqual
+		less
+		lessOrEqual
+		greater
+		greaterOrEqual
+		concatenate
+		bitAnd
+		bitOr
+		bitXor
+		shiftLeft
+		shiftRight
+		flagUnion
+		flagDifference
+		flagSubset
+		-- The code unit of a string at a proven index, as a string of one unit.
+		unitAt
+		-- The code unit of a string at a proven index, as a number.
+		codeUnitAt
+		-- The code point that starts at a proven index of a string: two units for a surrogate pair,
+		-- else one.
+		codePointAt
+		-- Search for a contiguous sequence of UTF-16 code units.
+		includes
+		startsWith
+		endsWith
+		-- The first or last matching position, or none.
+		indexOf
+		lastIndexOf
+	}
+
+	-- What an arithmetic operation does when its exact result is outside the range of the place
+	-- that receives it.
+	type Overflow = Union {
+		-- It cannot happen: the lowering proved it, and no check is generated.
+		Impossible
+		-- Reduce the result modulo the size of the destination interval.
+		Wrap
+		-- Clamp to the nearer endpoint of the destination interval.
+		Saturate
+		-- Give `none` on overflow, for a checked method to turn into a failure.
+		None
+		-- Emit JavaScript number arithmetic, including its rounding outside Int53.
+		Round
+		-- The program stops. The message names the type as the source writes it.
+		Stop = { typeName: String, location: Location }
+	}
+
+	-- A source position, with both coordinates counted from 1.
+	type Location = {
+		-- Set for code expanded from another file, such as a field default.
+		file: String? = none
+		line: UInt32
+		column: UInt32
+
+		function inFile = (self, functionFile: String): String =>
+			"{self.file ?? functionFile}:{self.line}:{self.column}"
+	}
+
+	type Call = {
+		callee: Callee
+		arguments: Array<Operand>
+		-- Keep the thread until the call ends, although its callee can wait. Every other call of
+		-- such a callee makes its caller wait too.
+		blocks: Boolean = false
+
+		-- The arguments of a change, in their roles after checking the arity.
+		function arrayChange = (self): ArrayChange? => {
+			if self.callee is not Callee.Builtin or not changesFirstArgument(self.callee.builtin) {
+				return none
+			}
+			let first = copy self.arguments.get(0)
+			let indexCount = arrayIndexCount(self.callee.builtin)
+			let hasValue = arrayChangeHasValue(self.callee.builtin)
+			let count = 1 + indexCount + (if hasValue { 1 } else { 0 })
+			if first is not Operand.Place or self.arguments.length != count {
+				return none
+			}
+			ArrayChange {
+				method = self.callee.builtin
+				place = first.place
+				indices = (copy self.arguments).filter(
+					(_argument, position) => 1 <= position <= indexCount
+				)
+				value = if hasValue { copy self.arguments.get(count - 1) } else { none }
+			}
+		}
+	}
+
+	-- The call that a task runs. A lent argument stays lent until the task ends.
+	type Start = {
+		functionId: FunctionId
+		arguments: Array<Operand>
+		-- Whether the call is an action: it waits for its turn on the worker that its first argument
+		-- designates, and owns all its arguments.
+		isAction: Boolean = false
+		-- Destroys a result that nobody takes.
+		destructor: FunctionId? = none
+	}
+
+	type Callee = Union {
+		Function = { functionId: FunctionId }
+		Indirect = { local: LocalId }
+		Builtin = { builtin: Builtin }
+	}
+
+	-- The functions every engine provides. The list is closed: an engine matches on it.
+	type Builtin = Enum {
+		consoleLog
+		consoleError
+		arrayPush
+		arrayInsert
+		-- In a pool, the item leaves its slot free and moves no other one. So does a take.
+		arrayDelete
+		arrayTake
+		arrayPop
+		arraySort
+		arraySwap
+		arrayReverse
+		-- Add an item to a pool, in the slot freed last or in a new one, and give the slot.
+		poolAdd
+		tablePut
+		tableTake
+		-- Wait until the task has ended, for any reason.
+		taskWait
+		-- Whether a cancellation ended the task.
+		taskIsCancelled
+		-- Take the result of a task that has ended, or fail with its error.
+		taskResult
+		-- End the task at the place where it waits. A task that runs goes on to its next wait.
+		taskCancel
+		-- Wait for the first of these tasks to end, and give its position.
+		taskFirst
+		-- Wait for a task that fails or is cancelled, and give its position. It is -1 when every
+		-- task succeeds.
+		taskFirstFailed
+		-- Give its turn now to a task that stands in a queue, inside the current turn.
+		taskBegin
+		-- Let the other tasks that are ready run.
+		taskYield
+		-- A new ticket, for one wait of the current task.
+		taskTicket
+		-- Wait for `taskWake` with this ticket, or for a cancellation.
+		taskPark
+		-- Make ready the task that waits with this ticket, if there is one.
+		taskWake
+		-- Do it only when this turn has lasted too long.
+		taskTurn
+		-- Whether the values of the modules are being destroyed.
+		taskIsClosing
+		-- Wait for a number of milliseconds.
+		sleep
+		-- Give an observer the code of a `watch` block, and run it.
+		observerWatch
+		-- Give an observer the code that computes a derived value. It runs before the first read.
+		observerDerive
+		-- Bring a derived value up to date, for a read of it.
+		observerRefresh
+		-- End an observer: the cleanup of a `watch` block runs, and its tasks are cancelled.
+		observerEnd
+		-- What the last action known here left in a field that the worker shows. The observer that runs
+		-- depends on it.
+		workerRead
+	}
+
+	-- The arguments of a change, in their roles after checking the arity.
+	type ArrayChange = { method: Builtin, place: Place, indices: Array<Operand>, value: Operand? }
+
+	-- The code that a statement gives to an observer.
+	type Observation = {
+		observer: Place
+		-- The local that holds the code.
+		code: LocalId
+		-- Whether the code computes a `derived` value.
+		isDerived: Boolean
+	}
+
+	-- A scope: the locals declared in a block live until it ends.
+	type Block = {
+		statements: Array<Statement> = []
+
+		-- Every statement of the block and of the blocks inside it, in the order of the text.
+		function eachStatement = (self, visit: (statement: Statement) => Void): Void => {
+			for statement in self.statements {
+				visit(statement)
+				when statement is {
+					Statement.If as { thenBlock, elseBlock } => {
+						thenBlock.eachStatement(visit)
+						elseBlock.eachStatement(visit)
+					}
+					Statement.Loop as { body } => body.eachStatement(visit)
+					Statement.Catch as { body, handler } => {
+						body.eachStatement(visit)
+						handler.eachStatement(visit)
+					}
+					else => {}
+				}
+			}
+		}
+
+		-- Whether a statement of the block, or of a block inside it, satisfies the test.
+		function someStatement = (self, isWanted: (statement: Statement) => Boolean): Boolean =>
+			self.statements.some(
+				(statement) =>
+					isWanted(statement)
+						or when statement is {
+							Statement.If as { thenBlock, elseBlock } =>
+								thenBlock.someStatement(isWanted)
+									or elseBlock.someStatement(isWanted)
+							Statement.Loop as { body } => body.someStatement(isWanted)
+							Statement.Catch as { body, handler } =>
+								body.someStatement(isWanted) or handler.someStatement(isWanted)
+							else => false
+						}
+			)
+	}
+
+	type Statement = Union {
+		-- The entry gives every called function access to the current value of this local.
+		Expose = { local: LocalId, module: ModuleId }
+		-- The local starts to exist in the current block, with a value or without one.
+		Declare = { local: LocalId, value: Value? }
+		-- Apply a returned path to the caller's place.
+		Resolve = { local: LocalId, owner: Place, selection: Operand, rebind: Boolean }
+		-- Bind an alias. The path names its owner and captures each index now. A false guard binds no
+		-- place. The alias then reads as `none`.
+		Borrow = { local: LocalId, place: Place, guard: Operand? }
+		-- Select new indices on the same path. Earlier aliases keep their location.
+		Reborrow = { local: LocalId, place: Place, guard: Operand? }
+		-- An optional reference can be detached without touching its owner.
+		ClearReference = { local: LocalId }
+		-- Run a conditional drop at each exit of this block. A conditional
+		-- drop earlier in the block can end this lifetime sooner.
+		Defer = { local: LocalId, destructor: FunctionId }
+		-- At each exit of this block, run the pending observers and wait for the tasks that no handle
+		-- holds, before the drops registered earlier. From then on, the values of the modules are
+		-- being destroyed.
+		DeferDrain
+		-- Schedule a present child of this destructor's parameter for
+		-- destruction after the function, last scheduled first. Engines
+		-- drain children iteratively, even for arbitrarily deep values.
+		DeferChild = { place: Place, destructor: FunctionId }
+		-- Destroy a field or item still present in its enclosing value.
+		-- On an owned local, finalize the previous contents if live just
+		-- before installing an already evaluated replacement.
+		Finalize = { place: Place, destructor: FunctionId }
+		-- Consume a local, optionally calling a non-throwing destructor first.
+		Drop = { local: LocalId, destructor: FunctionId?, conditional: Boolean }
+		Assign = { place: Place, value: Value }
+		-- A call of a function that returns nothing.
+		Call = Call
+		-- A task without a handle, which runs to its end.
+		Start = Start
+		-- The observer that runs now depends on this source.
+		Read = { path: SourcePath }
+		-- The observers of this source, of those above it and of those below it are out of date.
+		Change = { path: SourcePath }
+		If = { condition: Operand, thenBlock: Block, elseBlock: Block }
+		-- With a parallelism, several threads can share the rounds.
+		Loop = { label: Label, parallelism: Parallel?, body: Block }
+		Break = { label: Label }
+		Continue = { label: Label }
+		Return = { operand: Operand? }
+		Stop = { reason: String, location: Location }
+		-- An assertion that was false, distinct from an unrecoverable runtime stop.
+		AssertionFailed = Assertion
+		-- Fail with the error: it goes to the innermost handler whose first block holds the
+		-- statement, else it leaves the function.
+		Throw = { operand: Operand }
+		-- Run `body`; when it fails, `error` receives the error and `handler` runs.
+		Catch = { body: Block, error: LocalId, handler: Block }
+	}
+
+	-- A function that a statement or its task runs, with the arguments.
+	type KnownCall = { functionId: FunctionId, arguments: Array<Operand> }
+
+	-- A loop that counts, whose rounds don't depend on each other. An engine can run it as any other
+	-- loop. It can also run it several times at once, each time with other values of these two locals.
+	type Parallel = {
+		-- The number of the round, which starts with that of the first one.
+		counter: LocalId
+		-- The number of the last round, or the one after it.
+		end: LocalId
+		isInclusive: Boolean
+		-- The number of threads that the program asks for.
+		threads: LocalId?
+
+		-- The locals that the loop reads before its first round.
+		function inputs = (self): Array<LocalId> =>
+			if self.threads is none { [self.counter, self.end] } else {
+				[self.counter, self.end, self.threads]
+			}
+	}
+
+	-- The condition as written, and its already evaluated value or pair of operands.
+	type Assertion = {
+		text: String
+		operands: Array<Operand>
+		location: Location
+
+		-- What the message calls the operand at this position.
+		function label = (self, index: Integer): String =>
+			if self.operands.length != 2 { "value" } else if index == 0 { "left" } else { "right" }
+	}
+
+	-- What a step gives in a type, or none when the type has no such part.
+	function resolveStep = (types: Types, step: PathStep, current: TypeId): Resolved? => {
+		when step is {
+			PathStep.Position as { position } => {
+				let found = types.fieldAt(current, position)
+				if found is none {
+					return none
+				}
+				Resolved {
+					shape = found.shape
+					selected = types.fieldType(found.shape.valueType, found.index)
+				}
+			}
+			PathStep.Shared as { tags, name } => resolveShared(types, tags, name, current)
+			PathStep.AsArray => resolveAlternative(types, current, (kind) => kind is TypeKind.Array)
+			PathStep.AsSet => resolveAlternative(types, current, (kind) => kind is TypeKind.Set)
+			PathStep.AsMap => resolveAlternative(types, current, (kind) => kind is TypeKind.Map)
+			PathStep.View => resolveAlternative(types, current, isViewed)
+			PathStep.Contents => {
+				let shape = types.contents(current)
+				if shape is none { none } else {
+					{ shape, selected = types.fieldType(shape.valueType, 0) }
+				}
+			}
+			PathStep.Index => {
+				let sequence = types.sequence(current) ?? types.bytes(current)
+				if sequence is none { none } else {
+					{ shape = sequence.shape, selected = sequence.item }
+				}
+			}
+			PathStep.Byte => {
+				let sequence = types.bytes(current)
+				if sequence is none { none } else {
+					{ shape = sequence.shape, selected = sequence.item }
+				}
+			}
+		}
+	}
+
+	-- Whether the step gives the same value as one alternative of its type.
+	function isNarrowing = (step: PathStep): Boolean =>
+		step is PathStep.AsArray or step is PathStep.AsSet or step is PathStep.AsMap
+
+	-- The narrowing step to the storage of a collection.
+	function stepForSequence = (types: Types, id: TypeId): PathStep? => {
+		use kind = types.kind(types.unfold(id))
+		when kind is {
+			TypeKind.Array => PathStep.AsArray
+			TypeKind.Set => PathStep.AsSet
+			TypeKind.Map => PathStep.AsMap
+			else => none
+		}
+	}
+
+	-- The place that the operand reads, lends or takes.
+	function operandPlace = (operand: Operand): Place? => {
+		when operand is {
+			Operand.Place as { place } => copy place
+			Operand.Copy as { place } => copy place
+			Operand.Move as { place } => copy place
+			Operand.Borrow as { place } => copy place
+			Operand.Forward as { place } => copy place
+			Operand.Constant | Operand.Gather => none
+		}
+	}
+
+	function placeOf = (local: LocalId): Place => Place { local }
+
+	-- Reads the whole local.
+	function read = (local: LocalId): Operand => Operand.Place { place = { local } }
+
+	function constantType = (types: Types, constant: Constant): TypeId mutates types => {
+		when constant is {
+			Constant.Integer as value =>
+				types.integer({
+					minimum = value
+					maximum = value
+					wide = not int53.contains(value)
+				})
+			Constant.BigInt => bigIntType
+			Constant.Float64 => float64Type
+			Constant.Boolean => booleanType
+			Constant.String => stringType
+			Constant.None => noneType
+		}
+	}
+
+	-- Whether the value is a value of `Float32`: rounding it to the nearest binary32 changes
+	-- nothing.
+	function isBinary32 = (value: Float): Boolean => value.isNaN() or Float(Float32(value)) == value
+
+	-- The operands that can transfer ownership into this value.
+	function valueInputs = (value: Value): Array<Operand> => {
+		when value is {
+			Value.Use as { operand } => [copy operand]
+			Value.Call as { arguments } => copy arguments
+			Value.Start as { arguments } => copy arguments
+			Value.Array as { items } => copy items
+			Value.Closure as { captures } => copy captures
+			Value.Record as { fields } => fields.map((field) => copy field.operand)
+			Value.Tag as { data } => if data is none { [] } else { [copy data] }
+			else => []
+		}
+	}
+
+	-- The destination supplies the layout of an aggregate.
+	function constructorShape = (types: Types, value: Value, target: TypeId): Shape? => {
+		when value is {
+			Value.Array => types.sequence(target)?.shape
+			Value.Record => types.record(target) ?? types.contents(target)
+			Value.Tag as { tag } => types.tagged(target, tag)
+			else => none
+		}
+	}
+
+	function stringOperationType = (operation: StringOperation): TypeId => {
+		when operation is {
+			StringOperation.utf8Length => utf8LengthType
+			StringOperation.wellFormed => booleanType
+			StringOperation.split | StringOperation.characters => stringArrayType
+			StringOperation.codePoints => codePointArrayType
+			else => stringType
+		}
+	}
+
+	-- Whether the function tests its operand and gives a Boolean, rather than a float of the
+	-- operand's type.
+	function isFloatTest = (name: FloatFunction): Boolean =>
+		name is FloatFunction.isNan or name is FloatFunction.isFinite
+
+	-- The validator checks a constant and the interpreter checks the value read.
+	function invalidRightOperand = (operator: BinaryOperator, value: BigInt): String? => {
+		when operator is {
+			BinaryOperator.floorDivide | BinaryOperator.floorRemainder =>
+				if value == 0n { "zero divisor" } else { none }
+			BinaryOperator.power => if value < 0n { "negative exponent" } else { none }
+			else => none
+		}
+	}
+
+	-- The type of the function that a local of a valid program holds.
+	function signature = (
+		types: Types
+		owner: Function
+		local: LocalId
+	): FunctionType in types.kinds => {
+		use kind = types.kind(owner.local(local).valueType)
+		assert kind is TypeKind.Function
+		kind
+	}
+
+	-- The result of a direct or indirect user call in a validated program.
+	function calleeResult = (program: Program, caller: Function, callee: Callee): TypeId => {
+		assert callee is not Callee.Builtin
+		when callee is {
+			Callee.Function as { functionId } => program.functionAt(functionId).result
+			Callee.Indirect as { local } => signature(program.types, caller, local).result
+		}
+	}
+
+	-- What receives an argument. The parameters of a built-in are not in the program.
+	function calleeParameter = (
+		program: Program
+		caller: Function
+		callee: Callee
+		position: Integer
+	): Parameter? => {
+		when callee is {
+			Callee.Function as { functionId } => {
+				use called = program.functionAt(functionId)
+				assert 0 <= position < called.parameterCount and position < called.locals.length
+				called.locals[position].parameter()
+			}
+			Callee.Indirect as { local } => {
+				use held = signature(program.types, caller, local)
+				assert 0 <= position < held.parameters.length
+				copy held.parameters[position]
+			}
+			Callee.Builtin => none
+		}
+	}
+
+	-- An operation on an observer, which is its first argument.
+	function observes = (builtin: Builtin): Boolean => {
+		when builtin is {
+			Builtin.observerWatch | Builtin.observerDerive | Builtin.observerRefresh | Builtin.observerEnd =>
+				true
+			else => false
+		}
+	}
+
+	-- Whether other tasks can run before the call ends.
+	function waits = (builtin: Builtin): Boolean => {
+		when builtin is {
+			Builtin.taskWait | Builtin.taskFirst | Builtin.taskFirstFailed | Builtin.taskYield | Builtin.taskPark | Builtin.taskTurn | Builtin.sleep =>
+				true
+			else => false
+		}
+	}
+
+	-- A write through the first argument, including when it names a whole local.
+	function changesFirstArgument = (builtin: Builtin): Boolean => {
+		when builtin is {
+			Builtin.arrayPush | Builtin.arrayInsert | Builtin.arrayDelete | Builtin.arrayTake | Builtin.arrayPop | Builtin.arraySort | Builtin.arraySwap | Builtin.arrayReverse | Builtin.poolAdd | Builtin.tablePut | Builtin.tableTake =>
+				true
+			else => false
+		}
+	}
+
+	-- The statement that calls, for a call that is a statement or the whole right side of one.
+	function statementCall = (statement: Statement): Call? => {
+		when statement is {
+			Statement.Call as call => copy call
+			Statement.Declare as { value } => if value is Value.Call { copy value } else { none }
+			Statement.Assign as { value } => if value is Value.Call { copy value } else { none }
+			else => none
+		}
+	}
+
+	-- Like a call, a start is a statement or the whole right side of one.
+	function statementStart = (statement: Statement): Start? => {
+		when statement is {
+			Statement.Start as start => copy start
+			Statement.Declare as { value } => if value is Value.Start { copy value } else { none }
+			Statement.Assign as { value } => if value is Value.Start { copy value } else { none }
+			else => none
+		}
+	}
+
+	-- What the statement or its task runs.
+	function statementCallee = (statement: Statement): Callee? => {
+		let started = statementStart(statement)
+		if started is not none {
+			return Callee.Function { functionId = started.functionId }
+		}
+		statementCall(statement)?.callee
+	}
+
+	-- The function that the statement or its task runs, with the arguments.
+	function knownCall = (statement: Statement): KnownCall? => {
+		let started = statementStart(statement)
+		if started is not none {
+			return { functionId = started.functionId, arguments = started.arguments }
+		}
+		let call = statementCall(statement)
+		if call is none or call.callee is not Callee.Function {
+			return none
+		}
+		KnownCall { functionId = call.callee.functionId, arguments = call.arguments }
+	}
+
+	-- A consuming call takes its arguments even on a failure edge.
+	function statementInputs = (statement: Statement): Array<Operand> => {
+		when statement is {
+			Statement.Declare as { value } => if value is none { [] } else { valueInputs(value) }
+			Statement.Assign as { value } => valueInputs(value)
+			Statement.Call as { arguments } => copy arguments
+			Statement.Start as { arguments } => copy arguments
+			Statement.Throw as { operand } => [copy operand]
+			Statement.Return as { operand } => if operand is none { [] } else { [copy operand] }
+			else => []
+		}
+	}
+
+	-- Changes each of the inputs in their order: the ownership pass annotates them.
+	function changeInputs = (
+		statement: Statement
+		change: (operand: Operand) => Void mutates operand
+	): Void mutates statement => {
+		when statement is {
+			Statement.Declare => {
+				if statement.value is not none {
+					changeValueInputs(statement.value, change)
+				}
+			}
+			Statement.Assign => changeValueInputs(statement.value, change)
+			Statement.Call | Statement.Start => {
+				for argument in statement.arguments {
+					change(argument)
+				}
+			}
+			Statement.Throw => change(statement.operand)
+			Statement.Return => {
+				if statement.operand is not none {
+					change(statement.operand)
+				}
+			}
+			else => {}
+		}
+	}
+
+	function changeValueInputs = (
+		value: Value
+		change: (operand: Operand) => Void mutates operand
+	): Void mutates value => {
+		when value is {
+			Value.Use => change(value.operand)
+			Value.Call | Value.Start => {
+				for argument in value.arguments {
+					change(argument)
+				}
+			}
+			Value.Array => {
+				for item in value.items {
+					change(item)
+				}
+			}
+			Value.Closure => {
+				for capture in value.captures {
+					change(capture)
+				}
+			}
+			Value.Record => {
+				for field in value.fields {
+					change(field.operand)
+				}
+			}
+			Value.Tag => {
+				if value.data is not none {
+					change(value.data)
+				}
+			}
+			else => {}
+		}
+	}
+
+	function observation = (statement: Statement): Observation? => {
+		let call = statementCall(statement)
+		if call is none or call.arguments.length != 2 or call.callee is not Callee.Builtin {
+			return none
+		}
+		let isDerived = when call.callee.builtin is {
+			Builtin.observerWatch => false
+			Builtin.observerDerive => true
+			else => {
+				return none
+			}
+		}
+		let observer = operandPlace(call.arguments[0])
+		let code = operandPlace(call.arguments[1])
+		if observer is none or code is none {
+			return none
+		}
+		Observation { observer, code = code.local, isDerived }
+	}
+}
+
+use { Builtin, PathStep, Resolved, resolveStep } = core
+
+-- The number of positions after the place of a change.
+function arrayIndexCount = (method: Builtin): Integer => {
+	when method is {
+		Builtin.arrayInsert | Builtin.arrayDelete | Builtin.arrayTake | Builtin.tableTake => 1
+		Builtin.arraySwap => 2
+		else => 0
+	}
+}
+
+function arrayChangeHasValue = (method: Builtin): Boolean => {
+	when method is {
+		Builtin.arrayPush | Builtin.poolAdd | Builtin.tablePut | Builtin.arrayInsert => true
+		else => false
+	}
+}
+
+function isViewed = (kind: TypeKind): Boolean => {
+	when kind is {
+		TypeKind.Array as { storage } => not isPoolStorage(storage)
+		TypeKind.Bytes | TypeKind.String => true
+		else => false
+	}
+}
+
+-- The first alternative with this storage.
+function resolveAlternative = (
+	types: Types
+	current: TypeId
+	isWanted: (kind: TypeKind) => Boolean
+): Resolved? => {
+	for alternative in types.alternatives(current) {
+		let valueType = types.unfold(alternative)
+		if isWanted(types.kind(valueType)) {
+			return { shape = { valueType }, selected = alternative }
+		}
+	}
+	none
+}
+
+function resolveShared = (
+	types: Types
+	tags: Array<String>
+	name: String
+	current: TypeId
+): Resolved? => {
+	if tags.length < 2 {
+		return none
+	}
+	let first = types.taggedField(current, tags[0], name)
+	if first is none {
+		return none
+	}
+	let selected = types.fieldType(first.shape.valueType, first.index)
+	for tag, position in tags {
+		let other = types.taggedField(current, tag, name)
+		if other is none or tags.indexOf(tag) != position {
+			return none
+		}
+		if not types.same(types.fieldType(other.shape.valueType, other.index), selected) {
+			return none
+		}
+	}
+	Resolved { shape = first.shape, selected }
+}

@@ -1,0 +1,265 @@
+use {
+	Block
+	Callee
+	Function
+	Local
+	LocalId
+	Operand
+	PathStep
+	Place
+	SourcePath
+	SourceStep
+	Statement
+	Value
+} = root.program.core
+
+-- The locals that a function names. A pass that declares more of them numbers them all again.
+export namespace = {
+	-- Puts these parameters first, then the other locals in the order of their declarations.
+	function orderLocals = (owner: Function, parameters: Array<LocalId>): Void mutates owner => {
+		owner.parameterCount = parameters.length
+		mutable order = copy parameters
+		addDeclared(owner.body, order)
+		mutable places: Map<LocalId, LocalId> = []
+		mutable ordered: Array<Local> = []
+		for local in order {
+			places[local] = deps.foundation.small(ordered.length)
+			ordered.push(copy owner.local(local))
+		}
+		assert ordered.length == owner.locals.length
+		owner.locals = ordered
+		renameLocals(owner.body, (local) => places.get(local) ?? local)
+	}
+
+	-- The local that starts to exist here.
+	function declared = (statement: Statement): LocalId? => {
+		when statement is {
+			Statement.Declare as { local } => local
+			Statement.Borrow as { local } => local
+			Statement.Resolve as { local, rebind } => if rebind { none } else { local }
+			else => none
+		}
+	}
+
+	-- The locals that the block names, once each, in their order.
+	function blockLocals = (block: Block): Array<LocalId> => {
+		mutable locals: Set<LocalId> = []
+		-- The only walk through the names can change them.
+		mutable walked = copy block
+		renameLocals(walked, (local) => {
+			locals.add(local)
+			local
+		})
+		Array.from(locals).sort((left, right) => left - right)
+	}
+
+	-- Replaces each local that the block names.
+	function renameLocals = (
+		block: Block
+		rename: (local: LocalId) => LocalId
+	): Void mutates block => {
+		for statement in block.statements {
+			renameStatement(statement, rename)
+		}
+	}
+}
+
+-- The locals in the order of their declarations.
+function addDeclared = (block: Block, order: Array<LocalId>): Void mutates order => {
+	for statement in block.statements {
+		let local = locals.declared(statement)
+		if local is not none {
+			order.push(local)
+		}
+		when statement is {
+			Statement.If as { thenBlock, elseBlock } => {
+				addDeclared(thenBlock, order)
+				addDeclared(elseBlock, order)
+			}
+			Statement.Loop as { body } => addDeclared(body, order)
+			Statement.Catch as { body, error, handler } => {
+				addDeclared(body, order)
+				order.push(error)
+				addDeclared(handler, order)
+			}
+			else => {}
+		}
+	}
+}
+
+function renameStatement = (
+	statement: Statement
+	rename: (local: LocalId) => LocalId
+): Void mutates statement => {
+	when statement is {
+		Statement.Expose | Statement.ClearReference | Statement.Defer | Statement.Drop =>
+			statement.local = rename(statement.local)
+		Statement.Declare => {
+			statement.local = rename(statement.local)
+			if statement.value is not none {
+				renameValue(statement.value, rename)
+			}
+		}
+		Statement.Resolve => {
+			statement.local = rename(statement.local)
+			renamePlace(statement.owner, rename)
+			renameOperand(statement.selection, rename)
+		}
+		Statement.Borrow | Statement.Reborrow => {
+			statement.local = rename(statement.local)
+			renamePlace(statement.place, rename)
+			renameOptional(statement.guard, rename)
+		}
+		Statement.DeferChild | Statement.Finalize => renamePlace(statement.place, rename)
+		Statement.Assign => {
+			renamePlace(statement.place, rename)
+			renameValue(statement.value, rename)
+		}
+		Statement.Call => {
+			renameCallee(statement.callee, rename)
+			renameOperands(statement.arguments, rename)
+		}
+		Statement.Start => renameOperands(statement.arguments, rename)
+		Statement.Read | Statement.Change => renameSource(statement.path, rename)
+		Statement.If => {
+			renameOperand(statement.condition, rename)
+			locals.renameLocals(statement.thenBlock, rename)
+			locals.renameLocals(statement.elseBlock, rename)
+		}
+		Statement.Loop => {
+			if statement.parallelism is not none {
+				statement.parallelism.counter = rename(statement.parallelism.counter)
+				statement.parallelism.end = rename(statement.parallelism.end)
+				if statement.parallelism.threads is not none {
+					statement.parallelism.threads = rename(statement.parallelism.threads)
+				}
+			}
+			locals.renameLocals(statement.body, rename)
+		}
+		Statement.Catch => {
+			locals.renameLocals(statement.body, rename)
+			statement.error = rename(statement.error)
+			locals.renameLocals(statement.handler, rename)
+		}
+		Statement.Return => renameOptional(statement.operand, rename)
+		Statement.Throw => renameOperand(statement.operand, rename)
+		Statement.AssertionFailed => renameOperands(statement.operands, rename)
+		Statement.DeferDrain | Statement.Break | Statement.Continue | Statement.Stop => {}
+	}
+}
+
+function renameValue = (value: Value, rename: (local: LocalId) => LocalId): Void mutates value => {
+	when value is {
+		Value.Select => {
+			if value.selected is not none {
+				renamePlace(value.selected.owner, rename)
+				renamePlace(value.selected.place, rename)
+				renameOptional(value.selected.guard, rename)
+			}
+		}
+		Value.Use | Value.Is | Value.Unary => renameOperand(value.operand, rename)
+		Value.Record => {
+			for field in value.fields {
+				renameOperand(field.operand, rename)
+			}
+		}
+		Value.Closure => renameOperands(value.captures, rename)
+		Value.Array => renameOperands(value.items, rename)
+		Value.Transform => renameOperands(value.operands, rename)
+		Value.Slice => {
+			renameOperand(value.source, rename)
+			renameOperand(value.start, rename)
+			renameOperand(value.end, rename)
+		}
+		Value.Tag => renameOptional(value.data, rename)
+		Value.Binary => {
+			renameOperand(value.left, rename)
+			renameOperand(value.right, rename)
+		}
+		Value.Call => {
+			renameCallee(value.callee, rename)
+			renameOperands(value.arguments, rename)
+		}
+		Value.Start => renameOperands(value.arguments, rename)
+		Value.Source => {
+			if value.path is not none {
+				renameSource(value.path, rename)
+			}
+		}
+		Value.SourceAmong => {
+			for place in value.places {
+				renamePlace(place, rename)
+			}
+		}
+		Value.Arguments | Value.Module | Value.Observer => {}
+	}
+}
+
+function renameCallee = (
+	callee: Callee
+	rename: (local: LocalId) => LocalId
+): Void mutates callee => {
+	if callee is Callee.Indirect {
+		callee.local = rename(callee.local)
+	}
+}
+
+function renameOptional = (
+	operand: Operand?
+	rename: (local: LocalId) => LocalId
+): Void mutates operand => {
+	if operand is not none {
+		renameOperand(operand, rename)
+	}
+}
+
+function renameOperands = (
+	operands: Array<Operand>
+	rename: (local: LocalId) => LocalId
+): Void mutates operands => {
+	for operand in operands {
+		renameOperand(operand, rename)
+	}
+}
+
+function renameOperand = (
+	operand: Operand
+	rename: (local: LocalId) => LocalId
+): Void mutates operand => {
+	when operand is {
+		Operand.Constant => {}
+		Operand.Place | Operand.Copy | Operand.Move | Operand.Borrow | Operand.Forward =>
+			renamePlace(operand.place, rename)
+		Operand.Gather => {
+			for item in operand.items {
+				renamePlace(item.place, rename)
+			}
+		}
+	}
+}
+
+function renamePlace = (place: Place, rename: (local: LocalId) => LocalId): Void mutates place => {
+	place.local = rename(place.local)
+	for step in place.path {
+		when step is {
+			PathStep.Index | PathStep.Byte => renameOperand(step.index, rename)
+			PathStep.View => {
+				renameOperand(step.start, rename)
+				renameOperand(step.end, rename)
+			}
+			else => {}
+		}
+	}
+}
+
+function renameSource = (
+	path: SourcePath
+	rename: (local: LocalId) => LocalId
+): Void mutates path => {
+	renamePlace(path.source, rename)
+	for step in path.steps {
+		if step is SourceStep.Item {
+			renameOperand(step.item, rename)
+		}
+	}
+}

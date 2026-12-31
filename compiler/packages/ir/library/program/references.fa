@@ -1,0 +1,200 @@
+use {
+	Block
+	Callee
+	Function
+	FunctionId
+	ModuleId
+	Outside
+	Passing
+	Start
+	Statement
+	Value
+} = root.program.core
+use { Layout, TypeId, TypeKind, Types } = root.types
+
+-- What a function names in its program. A pass that removes functions moves these names.
+export namespace = {
+	-- A function or a value of a module.
+	type Reference = Union {
+		Function = { functionId: FunctionId }
+		Module = { module: ModuleId }
+	}
+
+	-- What the statement names, without the blocks inside it.
+	function statementReferences = (statement: Statement): Array<Reference> => {
+		mutable found: Array<Reference> = []
+		mutable walked = copy statement
+		renameStatement(
+			walked
+			(functionId) => {
+				found.push(Reference.Function { functionId })
+				functionId
+			}
+			(module) => {
+				found.push(Reference.Module { module })
+				module
+			}
+		)
+		found
+	}
+
+	-- What a function names: what its code gives to C, then what its statements name, in their order.
+	function functionReferences = (owner: Function): Array<Reference> => {
+		mutable found: Array<Reference> = []
+		if owner.outside is Outside.Foreign {
+			for functionId in owner.outside.callbacks() {
+				found.push(Reference.Function { functionId })
+			}
+		}
+		owner.body.eachStatement((statement) => {
+			for reference in statementReferences(statement) {
+				found.push(reference)
+			}
+		})
+		found
+	}
+
+	-- Replaces the functions and the module values that the function names.
+	function relocate = (
+		owner: Function
+		renameFunction: (functionId: FunctionId) => FunctionId
+		renameModule: (module: ModuleId) => ModuleId
+	): Void mutates owner => {
+		if owner.outside is Outside.Foreign {
+			for passing in owner.outside.arguments {
+				if passing is Passing.Code {
+					passing.functionId = renameFunction(passing.functionId)
+				}
+			}
+		}
+		relocateBlock(owner.body, renameFunction, renameModule)
+	}
+
+	-- Whether its code starts a task that can end after every handle: one that no handle holds, or
+	-- an action, which its worker always finishes.
+	function detaches = (owner: Function): Boolean =>
+		owner.body.someStatement((statement) => {
+			when statement is {
+				Statement.Start => true
+				Statement.Declare as { value } => value is Value.Start and value.isAction
+				Statement.Assign as { value } => value is Value.Start and value.isAction
+				else => false
+			}
+		})
+
+	-- The layouts that a program needs, among those of its types.
+	function neededLayouts = (
+		types: Types
+		functions: Array<Function>
+		modules: Array<TypeId>
+	): Array<Layout> => {
+		mutable needed: Set<UInt64> = []
+		for owner in functions {
+			for local in owner.locals {
+				addLayouts(types, local.valueType, needed)
+			}
+			addLayouts(types, owner.result, needed)
+			if owner.errors is not none {
+				addLayouts(types, owner.errors, needed)
+			}
+		}
+		for module in modules {
+			addLayouts(types, module, needed)
+		}
+		(copy types.layouts.definitions).filter((layout) => needed.includes(layout.key))
+	}
+}
+
+function addLayouts = (types: Types, id: TypeId, needed: Set<UInt64>): Void mutates needed => {
+	use kind = types.kind(id)
+	if kind is TypeKind.Recursive {
+		if needed.add(kind.key) {
+			addLayouts(types, types.unfold(id), needed)
+		}
+		return
+	}
+	for part in types.parts(id) {
+		addLayouts(types, part, needed)
+	}
+}
+
+function relocateBlock = (
+	block: Block
+	renameFunction: (functionId: FunctionId) => FunctionId
+	renameModule: (module: ModuleId) => ModuleId
+): Void mutates block => {
+	for statement in block.statements {
+		renameStatement(statement, renameFunction, renameModule)
+		when statement is {
+			Statement.If => {
+				relocateBlock(statement.thenBlock, renameFunction, renameModule)
+				relocateBlock(statement.elseBlock, renameFunction, renameModule)
+			}
+			Statement.Catch => {
+				relocateBlock(statement.body, renameFunction, renameModule)
+				relocateBlock(statement.handler, renameFunction, renameModule)
+			}
+			Statement.Loop => relocateBlock(statement.body, renameFunction, renameModule)
+			else => {}
+		}
+	}
+}
+
+function renameStatement = (
+	statement: Statement
+	renameFunction: (functionId: FunctionId) => FunctionId
+	renameModule: (module: ModuleId) => ModuleId
+): Void mutates statement => {
+	when statement is {
+		Statement.Expose => statement.module = renameModule(statement.module)
+		Statement.Defer | Statement.DeferChild | Statement.Finalize =>
+			statement.destructor = renameFunction(statement.destructor)
+		Statement.Drop => {
+			if statement.destructor is not none {
+				statement.destructor = renameFunction(statement.destructor)
+			}
+		}
+		Statement.Declare => {
+			if statement.value is not none {
+				renameValue(statement.value, renameFunction, renameModule)
+			}
+		}
+		Statement.Assign => renameValue(statement.value, renameFunction, renameModule)
+		Statement.Call => renameCallee(statement.callee, renameFunction)
+		Statement.Start => renameStart(statement, renameFunction)
+		else => {}
+	}
+}
+
+function renameValue = (
+	value: Value
+	renameFunction: (functionId: FunctionId) => FunctionId
+	renameModule: (module: ModuleId) => ModuleId
+): Void mutates value => {
+	when value is {
+		Value.Module => value.module = renameModule(value.module)
+		Value.Closure => value.functionId = renameFunction(value.functionId)
+		Value.Call => renameCallee(value.callee, renameFunction)
+		Value.Start => renameStart(value, renameFunction)
+		else => {}
+	}
+}
+
+function renameCallee = (
+	callee: Callee
+	rename: (functionId: FunctionId) => FunctionId
+): Void mutates callee => {
+	if callee is Callee.Function {
+		callee.functionId = rename(callee.functionId)
+	}
+}
+
+function renameStart = (
+	start: Start
+	rename: (functionId: FunctionId) => FunctionId
+): Void mutates start => {
+	start.functionId = rename(start.functionId)
+	if start.destructor is not none {
+		start.destructor = rename(start.destructor)
+	}
+}

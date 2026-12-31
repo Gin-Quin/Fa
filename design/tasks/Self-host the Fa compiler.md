@@ -39,7 +39,7 @@ Write the compiler in Fa and use it to build the next version of itself. Keep [L
 - [x] Use the current Fa compiler written in Rust as stage 0 and record its revision. Pin the Fa sources, standard library, runtime archive, target, tool versions and build options for the comparison.
 - [x] Use stage 0 to build stage 1 from the Fa sources. Use stage 1 to build stage 2, then stage 2 to build stage 3 from the same sources, each with a fresh build directory.
 - [x] Compare the stage 2 and 3 executables byte for byte. If they differ, compare the Fa IR, LLVM IR and objects in order to locate the first difference.
-- [x] Automate the bootstrap in CI. Document how to rebuild from the last working compiler when a change breaks the build.
+- [ ] Automate the bootstrap in CI. Document how to rebuild from the last working compiler when a change breaks the build.
 
 ## 5. Switch everyday development to Fa
 
@@ -60,7 +60,7 @@ The compiler in Fa is right before it is fast. On its own sources, on a busy mac
 | Fa, stage 1 | 549 s | 1.8 GB |
 | Fa, stage 2 | 556 s | 1.7 GB |
 
-Stages 2 and 3 of the sources of `ad90f6d23` are the same file (SHA-256 `dbca4fd54ef6…`). Stage 1 has the same size, and 6,193 bytes of its 8.2 MB of code differ.
+Stages 2 and 3 of the sources of `c3a581f7f` are the same file (SHA-256 `dbca4fd54ef6…`). Stage 1 has the same size, and 6,193 bytes of its 8.2 MB of code differ.
 
 What makes it slower:
 
@@ -75,4 +75,4 @@ What remains before it is the default for development:
 - Build a seed from a clean checkout without the Rust compiler, with `just bootstrap --seed <folder>`.
 - Let `std.process` tell which signal ended a program. `fa run` can't say yet that a program crashed.
 - Look for the few bytes that differ between stages 1 and 2.
-- Run the bootstrap once on GitHub.
+- Push the branch `ci/bootstrap`, which builds the compiler with itself on GitHub, and read its first run. A push that changes a workflow needs a token with the `workflow` scope. How to rebuild after a broken change is already [documented](../../compiler/README.md#building-the-compiler-with-itself).

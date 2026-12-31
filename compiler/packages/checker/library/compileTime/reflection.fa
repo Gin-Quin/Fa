@@ -1,0 +1,577 @@
+-- `@typeToString` and `@typeToSchema`: a type as a value.
+use { Checker } = root.check
+use {
+	ArrayStorage
+	FieldDefault
+	FieldMode
+	FieldsId
+	FunctionType
+	IntegerBase
+	IntegerType
+	ValueType
+} = root.checked.core
+use checked = root.checked.core
+use codes = root.codes
+use { Constant } = root.compileTime.constant
+use constants = root.compileTime.constant
+use compileTime = root.compileTime.core
+use { Known } = root.compileTime.core
+use expressions = root.expressions
+use generics = root.generics.core
+use paths = root.modules.paths
+use objects = root.objects.core
+use ranges = root.ranges
+use syntax = root.syntax
+use { Pattern, View } = root.syntax
+use { Wants } = root.values
+use { append } = deps.foundation
+use data = deps.operations.data
+use { Data, DataField } = deps.operations.data
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use reflection = reflection
+
+-- A type around the one being described, by the name that a reference to it gives.
+type Named = { name: String, valueType: ValueType }
+
+type Description = {
+	span: SourceSpan
+	-- The tag of each member of the prelude type `Schema`, by its name.
+	tags: Map<String, String>
+	-- The names around the type, which their own definitions refer to.
+	within: Array<Named> = []
+}
+
+export namespace = {
+	-- The size in bits of each integer type, and whether it has negative values.
+	type Base = { base: IntegerBase, bits: BigInt, isSigned: Boolean }
+
+	-- `Integer` comes before the types of its size.
+	function bases = (): Array<Base> => [
+		{ base = IntegerBase.integer, bits = 64n, isSigned = true }
+		{ base = IntegerBase.int8, bits = 8n, isSigned = true }
+		{ base = IntegerBase.int16, bits = 16n, isSigned = true }
+		{ base = IntegerBase.int32, bits = 32n, isSigned = true }
+		{ base = IntegerBase.int64, bits = 64n, isSigned = true }
+		{ base = IntegerBase.int128, bits = 128n, isSigned = true }
+		{ base = IntegerBase.uInt8, bits = 8n, isSigned = false }
+		{ base = IntegerBase.uInt16, bits = 16n, isSigned = false }
+		{ base = IntegerBase.uInt32, bits = 32n, isSigned = false }
+		{ base = IntegerBase.uInt64, bits = 64n, isSigned = false }
+		{ base = IntegerBase.uInt128, bits = 128n, isSigned = false }
+	]
+
+	function fieldsName = (checker: Checker, id: FieldsId): String =>
+		"Fields {flagList(checker.state.types.flags(id))}"
+
+	-- A type that the library declares for the prelude.
+	function preludeType = (
+		checker: Checker
+		name: String
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		let declared = checker.state.modules.prelude(name) ?? return none
+		let position = objects.typeNamed(checker, declared) ?? return none
+		objects.resolved(checker, position, span)
+	}
+
+	-- The name of the type where it is written, or else its spelling.
+	function typeToString = (checker: Checker, node: NodeId): Constant? mutates checker.state => {
+		let valueType = checker.typeOrConstraint(node, true) ?? return none
+		let name = nameWritten(checker, node, valueType) ?? checker.typeName(valueType)
+		Constant { valueType = ValueType.String, data = text(name) }
+	}
+
+	function typeToSchema = (checker: Checker, node: NodeId): Constant? mutates checker.state => {
+		let valueType = checker.typeOrConstraint(node, true) ?? return none
+		let span = checker.span(node)
+		let result = preludeType(checker, "Schema", span) ?? return none
+		checker.state.compileTime.described = 0
+		mutable tags: Map<String, String> = []
+		for member in checker.state.types.members(result) {
+			if member is ValueType.Tagged {
+				use tagged = checker.state.types.tagged(member.id)
+				tags[tagged.name] = tagged.irTag()
+			}
+		}
+		mutable description = Description { span, tags }
+		let written = nameWritten(checker, node, valueType)
+		let found = if written is not none and declaredName(checker, valueType) is none {
+			named(checker, written, valueType, description)
+		} else {
+			schemaOf(checker, valueType, description)
+		}
+		if found is none { return none }
+		if nesting(found) > data.maximumNesting {
+			refuseLarge(checker, true, span)
+			return none
+		}
+		Constant { valueType = result, data = found }
+	}
+
+	-- The declaration that gives this type. A type keeps no trace of its aliases.
+	function declaredName = (checker: Checker, valueType: ValueType): String? => {
+		let hasName = when valueType is {
+			ValueType.Object as { id } =>
+				not checker.state.types.isTuple(id) and not ranges.isRange(checker, valueType)
+			ValueType.Fields | ValueType.Enumeration | ValueType.Cell => true
+			else => checker.state.types.unionOwner(valueType) == valueType
+		}
+		if not hasName { return none }
+		mutable found: Integer? = none
+		mutable isAlias = false
+		for declared, position in checker.state.declaredTypes {
+			let known = declared.known()
+			if known is none or not isType(known, valueType) { continue }
+			-- An alias comes after the declaration that it names.
+			let namesType = syntax.namesType(checker.tree, declared.value)
+			if found is none or isAlias and not namesType {
+				found = position
+				isAlias = namesType
+			}
+		}
+		if found is none { return none }
+		generics.specializationName(checker, found)
+			?? checker.state.declaredTypes.get(found)?.name.text
+	}
+}
+
+-- The contents of a shared value have the name of its type.
+function isType = (known: ValueType, valueType: ValueType): Boolean =>
+	if known is ValueType.Cell and valueType is ValueType.Object {
+		known.id == valueType.id
+	} else {
+		known == valueType
+	}
+
+-- A member of `Schema`.
+function schema = (description: Description, member: String, fields: Array<DataField>): Data => {
+	let tag = description.tags.get(member) ?? member
+	Data.Member { tag, data = if fields.length == 0 { none } else { Data.Fields { fields } } }
+}
+
+function record = (fields: Array<DataField>): Data => Data.Fields { fields }
+
+function text = (text: String): Data => Data.Text { text }
+
+function boolean = (value: Boolean): Data => Data.Boolean { value }
+
+function integer = (value: BigInt): Data => Data.Integer { value }
+
+-- The first name of a path like `nested.name`, and the paths inside it.
+type FlagGroup = { name: String, inside: Array<String> }
+
+-- The flags of a `Fields` type, whose paths are in order.
+function groups = (flagPaths: Array<String>): Array<FlagGroup> => {
+	mutable found: Array<FlagGroup> = []
+	for path in flagPaths {
+		let end = path.indexOf(".") ?? path.length
+		let name = path[..end] catch _error => path
+		let rest = path[(end + 1)..] catch _error => ""
+		use last = found.get(-1)
+		if last is not none and last.name == name {
+			last.inside.push(rest)
+		} else {
+			found.push({ name, inside = if end == path.length { [] } else { [rest] } })
+		}
+	}
+	found
+}
+
+function flags = (flagPaths: Array<String>): Data => {
+	let items = groups(flagPaths).map(
+		(group) => record([
+			{ name = "name", data = text(group.name) }
+			{ name = "flags", data = flags(group.inside) }
+		])
+	)
+	Data.Items { items }
+}
+
+function flagList = (flagPaths: Array<String>): String => {
+	if flagPaths.length == 0 { return "" }
+	let names = groups(flagPaths).map((group) => {
+		let inside = flagList(group.inside)
+		if inside == "" { group.name } else { "{group.name} {inside}" }
+	})
+	"{{ {names.join(", ")} }}"
+}
+
+function nesting = (value: Data): Integer => {
+	mutable inner = 0
+	function read = (value: Data) => {
+		let depth = nesting(value)
+		if depth > inner { inner = depth }
+	}
+	when value is {
+		Data.Items | Data.Set | Data.Map as { items } => { for item in items { read(item) } }
+		Data.Fields as { fields } => { for field in fields { read(field.data) } }
+		Data.Member as { data } => { if data is not none { read(data) } }
+		else => {}
+	}
+	inner + 1
+}
+
+function refuseLarge = (
+	checker: Checker
+	isNested: Boolean
+	span: SourceSpan
+) mutates checker.state => {
+	if checker.state.compileTime.isTooLarge { return }
+	checker.state.compileTime.isTooLarge = true
+	let message = "The schema passes a limit: {data.tooLarge(isNested)}"
+	checker.error(codes.evaluationLimit, message, span)
+}
+
+-- The name of the declaration that this expression names. A generic parameter stands for its
+-- argument.
+function nameWritten = (
+	checker: Checker
+	written: NodeId
+	valueType: ValueType
+): String? mutates checker.state => {
+	let node = syntax.ungrouped(checker.tree, written)
+	let view = syntax.view(checker.tree, node)
+	if view is View.Name and generics.boundType(checker, view.name.text) is not none {
+		return none
+	}
+	if generics.genericAt(checker, none, node) is not none {
+		return reflection.declaredName(checker, valueType)
+	}
+	let name = paths.referencedDeclaration(checker, none, node) ?? return none
+	if objects.typeNamed(checker, name) is none { none } else { name.text }
+}
+
+function schemaOf = (
+	checker: Checker
+	valueType: ValueType
+	description: Description
+): Data? mutates checker.state, description => {
+	let declared = reflection.declaredName(checker, valueType)
+		?? checker.state.types.recursiveName(valueType)
+	if declared is none { return structure(checker, valueType, description) }
+	use around = description.within.find((around) => around.valueType == valueType)
+	if around is not none {
+		return schema(description, "Reference", [{ name = "name", data = text(around.name) }])
+	}
+	-- Another type around this one can have the same name.
+	mutable name = declared
+	mutable number = 2
+	while description.within.some((around) => around.name == name) {
+		name = "{declared}{number}"
+		number += 1
+	}
+	named(checker, name, valueType, description)
+}
+
+function named = (
+	checker: Checker
+	name: String
+	valueType: ValueType
+	description: Description
+): Data? mutates checker.state, description => {
+	description.within.push({ name, valueType })
+	let definition = structure(checker, valueType, description)
+	description.within.pop()
+	if definition is none { return none }
+	schema(description, "Named", [
+		{ name = "name", data = text(name) }
+		{ name = "definition", data = definition }
+	])
+}
+
+function structure = (
+	checker: Checker
+	valueType: ValueType
+	description: Description
+): Data? mutates checker.state, description => {
+	-- Each one is about ten values of the schema.
+	checker.state.compileTime.described += 1
+	if checker.state.compileTime.described > data.maximumValues // 10 {
+		refuseLarge(checker, false, description.span)
+		return none
+	}
+	if not checker.enter(1, description.span) { return none }
+	let found = structureIn(checker, valueType, description)
+	checker.leave(1)
+	found
+}
+
+function structureIn = (
+	checker: Checker
+	valueType: ValueType
+	description: Description
+): Data? mutates checker.state, description => {
+	function simple = (member: String): Data => schema(description, member, [])
+	function value = (member: String, data: Data): Data =>
+		schema(description, member, [{ name = "value", data }])
+	function float = (bits: BigInt): Data =>
+		schema(description, "Float", [{ name = "bits", data = integer(bits) }])
+	when valueType is {
+		ValueType.None => simple("None")
+		ValueType.BigInt => simple("BigInt")
+		ValueType.Percentage => simple("Percentage")
+		ValueType.Boolean => simple("Boolean")
+		ValueType.String => simple("String")
+		ValueType.Void => simple("Void")
+		ValueType.Never => simple("Never")
+		ValueType.Float => float(64n)
+		ValueType.Float32 => float(32n)
+		ValueType.Integer => integerSchema(checker, valueType, description)
+		ValueType.FloatLiteral as { value as number } =>
+			value("FloatLiteral", Data.Float { bits = deps.foundation.floatBits(number) })
+		ValueType.BooleanLiteral as { value as isTrue } => value("BooleanLiteral", boolean(isTrue))
+		ValueType.Literal as { id } => value("StringLiteral", text(checker.state.types.literal(id)))
+		ValueType.Fields as { id } => {
+			let paths = flags(checker.state.types.flags(id))
+			schema(description, "Fields", [{ name = "flags", data = paths }])
+		}
+		ValueType.Enumeration => {
+			let items = checker.state.types
+				.enumerationMembers(valueType)
+				.map(
+					(member) => record([
+						{ name = "name", data = text(member.name) }
+						{ name = "value", data = integer(member.value) }
+					])
+				)
+			schema(description, "Enum", [{ name = "members", data = Data.Items { items } }])
+		}
+		ValueType.Tagged => unionSchema(checker, [valueType], description)
+		ValueType.Union => {
+			if checker.state.types.unionOwner(valueType) == valueType {
+				let members = checker.state.types.members(valueType)
+				return unionSchema(checker, members, description)
+			}
+			listSchema(checker, "Union", alternatives(checker, valueType), description)
+		}
+		ValueType.Array => arraySchema(checker, valueType, description)
+		ValueType.Table => {
+			let pair = checker.state.types.mapPair(valueType)
+			let item = pair?.value ?? checker.state.types.tableItem(valueType)
+			collectionSchema(checker, valueType.kind.name(), pair?.key, item, description)
+		}
+		ValueType.Object as { id } => {
+			if checker.state.types.isTuple(id) {
+				let items = checker.state.types.fields(id).map((field) => field.valueType)
+				return listSchema(checker, "Tuple", items, description)
+			}
+			let isOrdinary = not ranges.isRange(checker, valueType)
+				and checker.state.types.component(valueType) is none
+			if isOrdinary {
+				objectSchema(checker, valueType, description)
+			} else {
+				withoutSchema(checker, valueType, description)
+			}
+		}
+		ValueType.Function as { id } => functionSchema(checker, id, description)
+		ValueType.Task | ValueType.Subscription | ValueType.Pointer | ValueType.Cell =>
+			withoutSchema(checker, valueType, description)
+	}
+}
+
+function withoutSchema = (
+	checker: Checker
+	valueType: ValueType
+	description: Description
+): Data? mutates checker.state => {
+	let message = "{expressions.describe(checker, valueType)} has no schema"
+	checker.error(codes.noSchema, message, description.span)
+	none
+}
+
+-- The items of a union without a declaration, `none` last.
+function alternatives = (
+	checker: Checker
+	union: ValueType
+): Array<ValueType> mutates checker.state.types => {
+	let rest = checker.withoutNone(union)
+	mutable items: Array<ValueType> = []
+	if rest is not none {
+		-- The named union beside `none` keeps its name.
+		if reflection.declaredName(checker, rest) is not none {
+			items.push(rest)
+		} else {
+			append(items, checker.state.types.members(rest))
+		}
+	}
+	if union.mayBeNone() { items.push(ValueType.None) }
+	items
+}
+
+function listSchema = (
+	checker: Checker
+	member: String
+	types: Array<ValueType>
+	description: Description
+): Data? mutates checker.state, description => {
+	mutable items: Array<Data> = []
+	for valueType in types {
+		items.push(schemaOf(checker, valueType, description) ?? return none)
+	}
+	schema(description, member, [{ name = "items", data = Data.Items { items } }])
+}
+
+function integerSchema = (
+	checker: Checker
+	number: IntegerType
+	description: Description
+): Data => {
+	if number.minimum == number.maximum {
+		let value = Data.BigInteger { value = number.minimum }
+		return schema(description, "IntegerLiteral", [{ name = "value", data = value }])
+	}
+	let whole = number.base.whole(checker.target)
+	function bound = (bound: BigInt, whole: BigInt): Data =>
+		if bound == whole { Data.None } else { Data.BigInteger { value = bound } }
+	let base = reflection.bases().find((known) => known.base == number.base)
+	schema(description, "Integer", [
+		{ name = "bits", data = integer(base?.bits ?? 64n) }
+		{ name = "signed", data = boolean(base?.isSigned ?? true) }
+		{ name = "min", data = bound(number.minimum, whole.minimum) }
+		{ name = "max", data = bound(number.maximum, whole.maximum) }
+	])
+}
+
+function unionSchema = (
+	checker: Checker
+	members: Array<ValueType>
+	description: Description
+): Data? mutates checker.state, description => {
+	mutable items: Array<Data> = []
+	mutable areErrors = false
+	for member in members {
+		if member is not ValueType.Tagged { return none }
+		let tagged = copy checker.state.types.tagged(member.id)
+		areErrors = tagged.isError
+		let held = tagged.data()
+		let definition = if held is none { Data.None } else {
+			schemaOf(checker, held, description) ?? return none
+		}
+		items.push(
+			record([
+				{ name = "name", data = text(tagged.name) }
+				{ name = "definition", data = definition }
+			])
+		)
+	}
+	schema(description, "NamedUnion", [
+		{ name = "errors", data = boolean(areErrors) }
+		{ name = "members", data = Data.Items { items } }
+	])
+}
+
+function arraySchema = (
+	checker: Checker
+	array: checked.ArrayId
+	description: Description
+): Data? mutates checker.state, description => {
+	let item = checker.state.types.itemType(array)
+	let storage = array.storage
+	when storage is {
+		ArrayStorage.Bytes => schema(description, "Bytes", [])
+		ArrayStorage.Inline as { limit } => {
+			let definition = schemaOf(checker, item, description) ?? return none
+			schema(description, "InlineArray", [
+				{ name = "item", data = definition }
+				{ name = "capacity", data = integer(BigInt(limit)) }
+			])
+		}
+		else => collectionSchema(checker, storage.name(), none, item, description)
+	}
+}
+
+function collectionSchema = (
+	checker: Checker
+	kind: String
+	key: ValueType?
+	item: ValueType
+	description: Description
+): Data? mutates checker.state, description => {
+	let keys = if key is none { Data.None } else {
+		schemaOf(checker, key, description) ?? return none
+	}
+	let items = schemaOf(checker, item, description) ?? return none
+	schema(description, "Collection", [
+		{ name = "kind", data = text(kind) }
+		{ name = "key", data = keys }
+		{ name = "item", data = items }
+	])
+}
+
+function objectSchema = (
+	checker: Checker
+	object: ValueType
+	description: Description
+): Data? mutates checker.state, description => {
+	if object is not ValueType.Object { return none }
+	mutable properties: Array<Data> = []
+	for field in copy checker.state.types.fields(object.id) {
+		if field.name.startsWith("#") or field.requiredMethod { continue }
+		let definition = schemaOf(checker, field.valueType, description) ?? return none
+		let default = if field.default is none { Data.None } else {
+			defaultSchema(checker, field.default, field.valueType, description)
+		}
+		let isReadonly = field.mode == FieldMode.isReadonly
+		properties.push(property(field.name, definition, isReadonly, default))
+	}
+	schema(description, "Object", [
+		{ name = "properties", data = Data.Items { items = properties } }
+	])
+}
+
+function functionSchema = (
+	checker: Checker
+	id: checked.FunctionTypeId
+	description: Description
+): Data? mutates checker.state, description => {
+	let signature: FunctionType = copy checker.state.types.signature(id)
+	mutable parameters: Array<Data> = []
+	for valueType, position in signature.parameters {
+		let definition = schemaOf(checker, valueType, description) ?? return none
+		parameters.push(property("parameter{position + 1}", definition, false, Data.None))
+	}
+	let returns = schemaOf(checker, signature.result, description) ?? return none
+	let errors = if signature.errors is ValueType.Never { Data.None } else {
+		schemaOf(checker, signature.errors, description) ?? return none
+	}
+	schema(description, "Function", [
+		{ name = "parameters", data = Data.Items { items = parameters } }
+		{ name = "returns", data = returns }
+		{ name = "errors", data = errors }
+		{ name = "isAsync", data = boolean(signature.isAsync) }
+	])
+}
+
+-- The literal type of a default that is a literal.
+function defaultSchema = (
+	checker: Checker
+	default: FieldDefault
+	field: ValueType
+	description: Description
+): Data mutates checker.state => {
+	mutable valueType: ValueType? = none
+	if default is FieldDefault.Literal { valueType = default.valueType }
+	if default is FieldDefault.Expression and isLiteral(checker, default.node) {
+		let known = compileTime.computed(checker, none, default.node, Wants.Type {
+			valueType = field
+		})
+		if known is Known.Value { valueType = constants.exactType(checker, known.constant) }
+	}
+	if valueType is none or valueType is ValueType.Enumeration { return Data.None }
+	mutable alone = Description { span = { start = 0, end = 0 }, tags = copy description.tags }
+	structure(checker, valueType, alone) ?? Data.None
+}
+
+function property = (name: String, definition: Data, isReadonly: Boolean, default: Data): Data =>
+	record([
+		{ name = "name", data = text(name) }
+		{ name = "definition", data = definition }
+		{ name = "isReadonly", data = boolean(isReadonly) }
+		{ name = "default", data = default }
+	])
+
+function isLiteral = (checker: Checker, written: NodeId): Boolean => {
+	let node = syntax.ungrouped(checker.tree, written)
+	syntax.pattern(checker.tree, node) is Pattern.Literal | Pattern.None
+}

@@ -1,0 +1,200 @@
+-- What the check asks for: a program with one entry for each value that is ready, which means that
+-- all the code that it can run is checked and pure.
+use { Checker, checkedBody } = root.check
+use checked = root.checked.core
+use {
+	Builtin
+	Callee
+	ExpressionKind
+	Function
+	Outside
+	Test
+	TestMode
+	ValueType
+} = root.checked.core
+use walk = root.checked.walk
+use { Visit } = root.checked.walk
+use codes = root.codes
+use compileTime = root.compileTime.core
+use { Asked, needsItself, Question } = root.compileTime.core
+use { Body, LocalKind, ReturnRule } = root.scopes
+use order = root.startup.order
+use { append, at, small } = deps.foundation
+
+-- Gives nothing when no value is ready: then the errors of this check are the answer.
+export function = (checker: Checker): Asked? mutates checker.state => {
+	let questions = copy checker.state.compileTime.questions
+	checker.state.compileTime.questions = []
+	mutable needed: Set<Integer> = []
+	mutable ready: Array<Question> = []
+	for question in questions {
+		let functions = reached(checker, Integer(question.functionId))
+		if functions.some((position) => at(checker.state.functions, position).checked is none) {
+			continue
+		}
+		mutable reason: String? = none
+		for position in functions { if reason is none { reason = impurity(checker, position) } }
+		if reason is none {
+			for position in functions { needed.add(position) }
+			ready.push(copy question)
+		} else {
+			let message = "The compiler can't run this: {reason}"
+			checker.error(codes.impure, message, question.span)
+		}
+	}
+	let reads = copy checker.state.compileTime.reads
+	let written = copy checker.state.derived.missing
+	checker.state.compileTime.reads = []
+	checker.state.derived.missing = []
+	if ready.length > 0 {
+		return withProgram(checker, ready, needed, { reads, functions = written })
+	}
+	if reads.length > 0 or written.length > 0 {
+		return Asked { program = none, questions = [], reads, functions = written }
+	}
+	if not checker.state.diagnostics.some((diagnostic) => diagnostic.isError()) {
+		for question in questions { needsItself(checker, question.span) }
+	}
+	none
+}
+
+-- What the driver does without running anything.
+type Others = { reads: Array<compileTime.AskedRead>, functions: Array<compileTime.DerivedFunction> }
+
+function withProgram = (
+	checker: Checker
+	ready: Array<Question>
+	needed: Set<Integer>
+	others: Others
+): Asked? mutates checker.state => {
+	mutable tests: Array<Test> = []
+	for question in ready { tests.push(entryOf(checker, question) ?? continue) }
+	mutable entry = emptyBody(checker) ?? return none
+	order.startup(checker, entry, tests)
+	mutable functions: Array<Function> = []
+	for position in 0..checker.state.functions.length {
+		let known = copy at(checker.state.functions, position).checked
+		if known is not none and needed.includes(position) {
+			functions.push(known)
+		} else {
+			functions.push(unused(position, emptyBody(checker) ?? return none))
+		}
+	}
+	let program = checked.Program {
+		target = checker.target
+		types = checker.state.types
+		code = checker.state.code
+		modules = checker.state.globals.storage()
+		declared = functions.length
+		executable = functions.length
+		functions
+		entry
+		tests
+	}
+	Asked {
+		program
+		questions = ready.map((question) => question.identity)
+		reads = copy others.reads
+		functions = copy others.functions
+	}
+}
+
+function emptyBody = (checker: Checker): checked.Body? mutates checker.state.code =>
+	checkedBody(Body.new(ReturnRule.TopLevel), checker.state.code.addBlock({}))
+
+-- It takes the place of a function that the program does not run.
+function unused = (position: Integer, body: checked.Body): Function => Function {
+	name = "%unused{position}"
+	identity = 0
+	span = { start = 0, end = 0 }
+	parameterCount = 0
+	result = ValueType.Void
+	body
+	outside = none
+	askedAt = none
+}
+
+-- The call that gives the value of this question.
+function entryOf = (checker: Checker, question: Question): Test? mutates checker.state.code => {
+	use function_ = at(checker.state.functions, Integer(question.functionId)).checked
+	if function_ is none { return none }
+	let result = function_.result
+	let errors = function_.body.errors
+	let callee = Callee.Function { functionId = question.functionId }
+	let kind = ExpressionKind.Call { callee, arguments = [] }
+	let call = checker.state.code.add(kind, result, question.span)
+	let block = checker.state.code.addBlock({ result = call })
+	let empty = checkedBody(Body.new(ReturnRule.TopLevel), block) ?? return none
+	Test {
+		name = ""
+		mode = TestMode.run
+		span = question.span
+		body = checked.Body { ...empty, errors }
+	}
+}
+
+-- The functions that this one can run, itself included, in their order.
+function reached = (checker: Checker, function_: Integer): Array<Integer> => {
+	mutable reached: Set<Integer> = []
+	mutable pending = [function_]
+	loop {
+		let position = pending.pop() ?? break
+		use node = checker.state.graph.get(position)
+		if node is none or reached.includes(position) { continue }
+		reached.add(position)
+		append(pending, node.calls)
+		append(pending, node.handlers)
+		append(pending, node.destroys)
+		append(pending, node.ends)
+		for id in node.modules {
+			let initializer = checker.state.globals.module(id).initializer
+			if initializer is not none { pending.push(Integer(initializer)) }
+		}
+	}
+	reached.values().toArray().sort()
+}
+
+-- What the code of a function does beside giving its value.
+function impurity = (checker: Checker, position: Integer): String? => {
+	use node = at(checker.state.graph, position)
+	use entry = at(checker.state.functions, position)
+	use known = entry.checked
+	if known is none { return none }
+	let globals = checker.state.globals
+	let changing = node.reads.find((id) => globals.kind(id) is not LocalKind.Let)
+		?? node.writes.get(0)
+	if changing is not none { return "it uses `{globals.nameOf(changing).text}`, which can change" }
+	mutable found: String? = none
+	walk.anyInBlock(checker.state.code, known.body.block, (visit) => {
+		if visit is Visit.Expression {
+			found = outsideEffect(checker.state.code.expression(visit.expression).kind)
+		}
+		found is not none
+	})
+	if found is none and known.outside is not none {
+		found = if known.outside is Outside.Foreign { "calls C" } else {
+			"calls code of the platform"
+		}
+	}
+	if found is none and known.body.isAsync { found = "is `async`" }
+	if found is none { return none }
+	let subject = if entry.name == "" or entry.name.startsWith("%") { "it" } else {
+		"`{entry.name}`"
+	}
+	"{subject} {found}"
+}
+
+function outsideEffect = (kind: ExpressionKind): String? => when kind is {
+	ExpressionKind.Call as { callee } => {
+		if callee is not Callee.Builtin or callee.builtin.changesArray() { return none }
+		if callee.builtin is Builtin.consoleLog | Builtin.consoleError {
+			"writes to the console"
+		} else {
+			"waits for the clock or for a task"
+		}
+	}
+	ExpressionKind.Start => "starts a task"
+	ExpressionKind.Watch => "starts a `watch` block"
+	ExpressionKind.Arguments => "reads the arguments of the program"
+	else => none
+}

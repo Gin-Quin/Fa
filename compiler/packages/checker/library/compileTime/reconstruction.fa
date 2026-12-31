@@ -1,0 +1,549 @@
+-- `TypeFromSchema<schema>`: the type that a value of the prelude type `Schema` describes.
+use arrays = root.arrays
+use bytes = root.bytes
+use { Checker } = root.check
+use {
+	ArrayStorage
+	DeclaredMember
+	Field
+	FieldDefault
+	FieldMode
+	FunctionType
+	IntegerBase
+	Member
+	ObjectOrigin
+	Payload
+	TableKind
+	UnionSource
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use { addData, integerWithin, memberName } = root.compileTime.constant
+use { computed, Known } = root.compileTime.core
+use { bases, preludeType } = root.compileTime.reflection
+use generics = root.generics.core
+use identities = root.identity
+use { Hasher } = root.identity
+use recursion = root.objects.recursion
+use tables = root.tables
+use { Wants } = root.values
+use { small } = deps.foundation
+use { Data } = deps.operations.data
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { isName } = deps.parser.tokenize
+
+type Named = { name: String, valueType: ValueType }
+
+type Reading = {
+	-- Where the errors are reported.
+	span: SourceSpan
+	-- The named schemas around the one being read.
+	around: Array<Named> = []
+}
+
+export function = (
+	checker: Checker
+	arguments: Array<NodeId>
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	let schema = if arguments.length == 1 { arguments.get(0) } else { none }
+	if schema is none {
+		let message = "`TypeFromSchema` takes one schema that the compiler knows"
+		checker.error(codes.genericArity, message, span)
+		return none
+	}
+	let wanted = preludeType(checker, "Schema", span) ?? return none
+	let known = computed(checker, none, schema, Wants.Type { valueType = wanted })
+	if known is not Known.Value { return none }
+	-- The same declaration gives the same type for the same schema.
+	mutable hasher: Hasher = {}
+	hasher.number(checker.state.producer)
+	addData(hasher, known.constant.data)
+	let key = hasher.finish()
+	let built = checker.state.compileTime.rebuilt.get(key)
+	if built is not none { return built }
+	mutable reading = Reading { span }
+	let valueType = rebuilt(checker, known.constant.data, reading) ?? return none
+	checker.state.compileTime.rebuilt[key] = valueType
+	valueType
+}
+
+function refuse = (
+	checker: Checker
+	reading: Reading
+	code: String
+	message: String
+) mutates checker.state => checker.error(code, message, generics.askedAt(checker, reading.span))
+
+-- Reports why there is no type.
+function invalid = (
+	checker: Checker
+	reading: Reading
+	message: String
+): ValueType? mutates checker.state => {
+	refuse(checker, reading, codes.invalidSchema, message)
+	none
+}
+
+function part = (data: Data, name: String): Data? => {
+	if data is not Data.Fields { return none }
+	use field = data.fields.find((field) => field.name == name)
+	if field is none { none } else { copy field.data }
+}
+
+function text = (data: Data?): String =>
+	if data is not none and data is Data.Text { data.text } else { "" }
+
+function items = (data: Data?): Array<Data> =>
+	if data is not none and data is Data.Items { copy data.items } else { [] }
+
+function number = (data: Data?): BigInt? => {
+	if data is none { return none }
+	when data is {
+		Data.Integer | Data.BigInteger as { value } => value
+		else => none
+	}
+}
+
+function isTrue = (data: Data?): Boolean => data is not none and data is Data.Boolean and data.value
+
+-- The names of these members, which are public and different.
+function names = (
+	checker: Checker
+	reading: Reading
+	members: Array<Data>
+): Array<String>? mutates checker.state => {
+	mutable found: Set<String> = []
+	mutable names: Array<String> = []
+	for member in members {
+		let name = text(part(member, "name"))
+		if not isName(name) {
+			invalid(checker, reading, "`{name}` is not a name of Fa")
+			return none
+		}
+		if found.includes(name) {
+			let message = "The schema has two members named `{name}`"
+			refuse(checker, reading, codes.duplicateSchemaMember, message)
+			return none
+		}
+		found.add(name)
+		names.push(name)
+	}
+	names
+}
+
+function refersTo = (data: Data, name: String): Boolean => when data is {
+	Data.Member as { tag, data as held } => {
+		if held is none { return false }
+		if memberName(tag) == "Reference" { return text(part(held, "name")) == name }
+		refersTo(held, name)
+	}
+	Data.Items as { items } => items.some((item) => refersTo(item, name))
+	Data.Fields as { fields } => fields.some((field) => refersTo(field.data, name))
+	else => false
+}
+
+function rebuilt = (
+	checker: Checker
+	schema: Data
+	reading: Reading
+): ValueType? mutates checker.state, reading => {
+	if not checker.enter(1, reading.span) { return none }
+	let valueType = rebuiltIn(checker, schema, reading)
+	checker.leave(1)
+	valueType
+}
+
+function rebuiltIn = (
+	checker: Checker
+	schema: Data
+	reading: Reading
+): ValueType? mutates checker.state, reading => {
+	if schema is not Data.Member { return invalid(checker, reading, "This is not a schema") }
+	let held = schema.data ?? Data.None
+	let member = memberName(schema.tag)
+	when member is {
+		"Named" => {
+			let definition = part(held, "definition")
+			if definition is none {
+				return invalid(checker, reading, "A named schema needs a definition")
+			}
+			rebuiltNamed(checker, text(part(held, "name")), definition, reading)
+		}
+		"Reference" => {
+			let name = text(part(held, "name"))
+			let named = reading.around.reverse().find((known) => known.name == name)
+			if named is not none { return named.valueType }
+			let message = "No schema named `{name}` holds this reference"
+			refuse(checker, reading, codes.unknownSchemaReference, message)
+			none
+		}
+		"NamedUnion" | "Enum" => rebuiltNamed(checker, "Type", schema, reading)
+		"Boolean" => ValueType.Boolean
+		"String" => ValueType.String
+		"Bytes" => bytes.bytes(checker)
+		"Percentage" => ValueType.Percentage
+		"BigInt" => ValueType.BigInt
+		"None" => ValueType.None
+		"Never" => ValueType.Never
+		"Void" => ValueType.Void
+		"Float" => if number(part(held, "bits")) == 32n { ValueType.Float32 } else {
+			ValueType.Float
+		}
+		"Integer" => rebuiltInteger(checker, held, reading)
+		"BooleanLiteral" => ValueType.BooleanLiteral { value = isTrue(part(held, "value")) }
+		"FloatLiteral" => {
+			let value = part(held, "value")
+			let float = if value is not none and value is Data.Float {
+				deps.foundation.floatOf(value.bits)
+			} else {
+				Float.nan
+			}
+			if not float.isFinite() {
+				return invalid(checker, reading, "A literal type needs a finite number")
+			}
+			ValueType.floatLiteral(float)
+		}
+		"StringLiteral" => checker.state.types.addLiteral(text(part(held, "value")))
+		"IntegerLiteral" => {
+			let whole = IntegerBase.integer.whole(checker.target)
+			let value = number(part(held, "value"))
+			if value is none or not (whole.minimum <= value <= whole.maximum) {
+				let message = "This literal is out of the range of `Integer`"
+				return invalid(checker, reading, message)
+			}
+			ValueType.Integer { base = IntegerBase.integer, minimum = value, maximum = value }
+		}
+		"Object" => {
+			let fields = rebuiltFields(checker, items(part(held, "properties")), reading)
+				?? return none
+			ValueType.Object { id = checker.state.types.addObject(fields) }
+		}
+		"Tuple" => {
+			let written = items(part(held, "items"))
+			if written.length < 2 {
+				return invalid(checker, reading, "A tuple has at least two items")
+			}
+			let types = rebuiltAll(checker, written, reading) ?? return none
+			tuple(checker, types)
+		}
+		"Union" => {
+			let members = rebuiltAll(checker, items(part(held, "items")), reading) ?? return none
+			checker.union(members, UnionSource.written, reading.span)
+		}
+		"Fields" => {
+			mutable paths: Array<String> = []
+			if not addPaths(checker, "", items(part(held, "flags")), reading, paths) {
+				return none
+			}
+			checker.state.types.addFlags(paths)
+		}
+		"InlineArray" => {
+			let item = rebuiltValue(checker, part(held, "item"), reading) ?? return none
+			let capacity = number(part(held, "capacity"))
+			if capacity is none or not (0n <= capacity <= 4294967295n) {
+				let message = "The capacity of this array is out of its range"
+				return invalid(checker, reading, message)
+			}
+			let limit = UInt32(capacity) catch _error => 0
+			checker.state.types.arrayWithStorage(item, ArrayStorage.Inline { limit })
+		}
+		"Collection" => rebuiltCollection(checker, held, reading)
+		"Function" => rebuiltFunction(checker, held, reading)
+		else => invalid(checker, reading, "`{member}` is not a schema")
+	}
+}
+
+function rebuiltInteger = (
+	checker: Checker
+	held: Data
+	reading: Reading
+): ValueType? mutates checker.state => {
+	let signed = part(held, "signed")
+	let isSigned = signed is none or signed is not Data.Boolean or signed.value
+	let bits = number(part(held, "bits"))
+	let known = bases().find((base) => base.bits == bits and base.isSigned == isSigned)
+	if known is none { return invalid(checker, reading, "No integer type has this size") }
+	let whole = known.base.whole(checker.target)
+	function bound = (name: String, whole: BigInt): BigInt? => {
+		let written = part(held, name)
+		if written is none or written is Data.None { whole } else { number(written) }
+	}
+	let minimum = bound("min", whole.minimum)
+	let maximum = bound("max", whole.maximum)
+	if minimum is none
+		or maximum is none
+		or not (whole.minimum <= minimum <= maximum <= whole.maximum) {
+		return invalid(checker, reading, "A bound of this integer is out of its range")
+	}
+	ValueType.Integer { base = known.base, minimum, maximum }
+}
+
+function tuple = (
+	checker: Checker
+	types: Array<ValueType>
+): ValueType mutates checker.state.types => {
+	let fields = types.map((valueType, position) => Field { name = "{position}", valueType })
+	ValueType.Object { id = checker.state.types.addObject(fields) }
+}
+
+function rebuiltCollection = (
+	checker: Checker
+	held: Data
+	reading: Reading
+): ValueType? mutates checker.state, reading => {
+	let name = text(part(held, "kind"))
+	let item = rebuiltValue(checker, part(held, "item"), reading) ?? return none
+	let storage = ArrayStorage.named(name)
+	if storage is not none { return arrays.checkedArray(checker, item, storage, reading.span) }
+	let kind = TableKind.named(name)
+	if kind is none {
+		let message = "`{name}` is not a collection"
+		refuse(checker, reading, codes.unknownSchemaCollection, message)
+		return none
+	}
+	if kind is TableKind.set | TableKind.growingSet {
+		return tables.checkedTable(checker, item, kind, reading.span)
+	}
+	let key = rebuiltValue(checker, part(held, "key"), reading) ?? return none
+	tables.checkedTable(checker, tuple(checker, [key, item]), kind, reading.span)
+}
+
+function rebuiltFunction = (
+	checker: Checker
+	held: Data
+	reading: Reading
+): ValueType? mutates checker.state, reading => {
+	mutable parameters: Array<ValueType> = []
+	for parameter in items(part(held, "parameters")) {
+		let definition = part(parameter, "definition")
+		parameters.push(rebuiltValue(checker, definition, reading) ?? return none)
+	}
+	let result = rebuiltPart(checker, part(held, "returns"), reading) ?? return none
+	let written = part(held, "errors")
+	let errors = if written is none or written is Data.None { ValueType.Never } else {
+		rebuiltValue(checker, written, reading) ?? return none
+	}
+	let isAsync = isTrue(part(held, "isAsync"))
+	identities.addSignature(checker, FunctionType { isAsync, parameters, result, errors })
+}
+
+function rebuiltPart = (
+	checker: Checker
+	schema: Data?
+	reading: Reading
+): ValueType? mutates checker.state, reading => {
+	if schema is none or schema is Data.None {
+		return invalid(checker, reading, "A part of this schema is missing")
+	}
+	rebuilt(checker, schema, reading)
+}
+
+-- The type of something that holds a value.
+function rebuiltValue = (
+	checker: Checker
+	schema: Data?
+	reading: Reading
+): ValueType? mutates checker.state, reading => {
+	let valueType = rebuiltPart(checker, schema, reading) ?? return none
+	if valueType is not ValueType.Void { return valueType }
+	invalid(checker, reading, "`Void` is the type of no value")
+}
+
+function rebuiltAll = (
+	checker: Checker
+	schemas: Array<Data>
+	reading: Reading
+): Array<ValueType>? mutates checker.state, reading => {
+	mutable types: Array<ValueType> = []
+	for schema in schemas { types.push(rebuiltValue(checker, schema, reading) ?? return none) }
+	types
+}
+
+function rebuiltFields = (
+	checker: Checker
+	properties: Array<Data>
+	reading: Reading
+): Array<Field>? mutates checker.state, reading => {
+	let written = names(checker, reading, properties) ?? return none
+	mutable fields: Array<Field> = []
+	for property, position in properties {
+		let name = written.get(position) ?? break
+		let valueType = rebuiltValue(checker, part(property, "definition"), reading) ?? return none
+		let isReadonly = isTrue(part(property, "isReadonly"))
+		let mode = if isReadonly { FieldMode.isReadonly } else { FieldMode.plain }
+		mutable default: FieldDefault? = none
+		let schema = part(property, "default")
+		if schema is not none and schema is Data.Member {
+			let given = rebuilt(checker, schema, reading) ?? return none
+			let literal = integerWithin(checker.state.types, valueType, given)
+			let isLiteral = if literal is ValueType.Integer {
+				literal.minimum == literal.maximum
+			} else {
+				checker.state.types.hasOneValue(literal)
+			}
+			if not isLiteral or not checker.state.types.accepts(valueType, literal) {
+				let message = "The default of `{name}` is not a literal of its type"
+				invalid(checker, reading, message)
+				return none
+			}
+			default = FieldDefault.Literal { valueType = literal }
+		}
+		fields.push({ name, valueType, mode, default })
+	}
+	fields
+}
+
+-- An enumeration and a named union are types of their own. An object only needs its name to hold
+-- itself.
+function rebuiltNamed = (
+	checker: Checker
+	name: String
+	definition: Data
+	reading: Reading
+): ValueType? mutates checker.state, reading => {
+	if definition is not Data.Member {
+		return invalid(checker, reading, "A named schema needs a definition")
+	}
+	mutable hasher: Hasher = {}
+	hasher.number(checker.state.producer)
+	hasher.text(name)
+	addData(hasher, definition)
+	let declaration = hasher.finish()
+	let held = definition.data ?? Data.None
+	let members = items(part(held, "members"))
+	let isRecursive = refersTo(definition, name)
+	let kind = memberName(definition.tag)
+	if kind == "Enum" { return rebuiltEnumeration(checker, name, declaration, members, reading) }
+	if kind == "NamedUnion" {
+		if isTrue(part(held, "errors")) {
+			let message = "A schema can't declare errors: write them with `Errors`"
+			return invalid(checker, reading, message)
+		}
+		return rebuiltUnion(checker, name, declaration, members, isRecursive, reading)
+	}
+	if not isRecursive { return rebuilt(checker, definition, reading) }
+	if kind != "Object" {
+		let message = "Only an object or a named union can hold itself"
+		return invalid(checker, reading, message)
+	}
+	-- The fields of the reserved type tell it from any other until they are known.
+	let slot = Field { name, valueType = ValueType.Never }
+	let origin = ObjectOrigin.Rebuilt { identity = declaration }
+	let reserved = ValueType.Object {
+		id = checker.state.types.objectWithOrigin(origin, [slot])
+	}
+	reading.around.push({ name, valueType = reserved })
+	let object = rebuilt(checker, definition, reading)
+	reading.around.pop()
+	if object is none { return none }
+	checker.state.types.complete(reserved, object)
+	finished(checker, reserved, name, true, reading)
+}
+
+function rebuiltEnumeration = (
+	checker: Checker
+	name: String
+	declaration: UInt64
+	written: Array<Data>
+	reading: Reading
+): ValueType? mutates checker.state => {
+	let labels = names(checker, reading, written) ?? return none
+	mutable values: Set<BigInt> = []
+	mutable members: Array<Member> = []
+	for member, position in written {
+		let label = labels.get(position) ?? break
+		let value = number(part(member, "value"))
+		if value is none or not (0n <= value <= 9223372036854775807n) or values.includes(value) {
+			return invalid(checker, reading, "The value of `{label}` is not its own")
+		}
+		values.add(value)
+		members.push({ name = label, value })
+	}
+	if members.length == 0 {
+		return invalid(checker, reading, "An enumeration needs at least one member")
+	}
+	checker.state.types.addEnumeration({ declaration, name, members })
+}
+
+function rebuiltUnion = (
+	checker: Checker
+	name: String
+	declaration: UInt64
+	written: Array<Data>
+	isRecursive: Boolean
+	reading: Reading
+): ValueType? mutates checker.state, reading => {
+	let labels = names(checker, reading, written) ?? return none
+	if labels.length == 0 {
+		return invalid(checker, reading, "A named union needs at least one member")
+	}
+	mutable members = labels.map((label) => DeclaredMember { name = label, payload = none })
+	let union = checker.state.types.addNamedUnion(name, declaration, members, false)
+	reading.around.push({ name, valueType = union })
+	mutable isComplete = true
+	for member, position in written {
+		let definition = part(member, "definition")
+		if definition is none or definition is Data.None { continue }
+		let valueType = rebuiltValue(checker, definition, reading)
+		if valueType is none {
+			isComplete = false
+			break
+		}
+		use declared = members.get(position)
+		if declared is none { break }
+		let isRecord = valueType is ValueType.Object
+			and not checker.state.types.isTuple(valueType.id)
+		declared.payload = if isRecord and valueType is ValueType.Object {
+			Payload.Record { id = valueType.id }
+		} else {
+			Payload.Typed { valueType }
+		}
+	}
+	reading.around.pop()
+	if not isComplete { return none }
+	checker.state.types.defineMembers(union, members)
+	finished(checker, union, name, isRecursive, reading)
+}
+
+function finished = (
+	checker: Checker
+	valueType: ValueType
+	name: String
+	isRecursive: Boolean
+	reading: Reading
+): ValueType? mutates checker.state => {
+	if not recursion.finite(checker.state.types, valueType) {
+		let message = "This schema describes a type without a finite value"
+		refuse(checker, reading, codes.infiniteType, message)
+		return none
+	}
+	if isRecursive { checker.state.types.markRecursive(valueType, name) }
+	valueType
+}
+
+-- Adds the paths of these flags, whether they are all valid.
+function addPaths = (
+	checker: Checker
+	prefix: String
+	flags: Array<Data>
+	reading: Reading
+	paths: Array<String>
+): Boolean mutates checker.state, paths => {
+	let labels = names(checker, reading, flags) ?? return false
+	for flag, position in flags {
+		let path = "{prefix}{labels.get(position) ?? ""}"
+		let group = items(part(flag, "flags"))
+		if group.length > 0 {
+			if not addPaths(checker, "{path}.", group, reading, paths) { return false }
+		} else if paths.length == 128 {
+			let message = "A Fields type can have at most 128 flags"
+			refuse(checker, reading, codes.tooManyFlags, message)
+			return false
+		} else {
+			paths.push(path)
+		}
+	}
+	true
+}

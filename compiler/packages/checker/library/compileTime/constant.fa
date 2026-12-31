@@ -21,7 +21,7 @@ use { Value } = root.values
 use { floatBits, floatOf } = deps.foundation
 use { Data, DataField } = deps.operations.data
 use { SourceSpan } = deps.parser.source
-use { Constant, fitsData, literalOf, readData } = constant
+use { addData, Constant, fitsData, literalOf, readData } = constant
 
 -- The start of the tag of an object beside others in a union.
 let objectTag = "Fa.Object%"
@@ -327,6 +327,42 @@ export namespace = {
 		assert value is not none
 		value
 	}
+
+	function addData = (hasher: Hasher, data: Data) mutates hasher => {
+		hasher.number(position(data))
+		when data is {
+			Data.None => {}
+			Data.Boolean as { value } => hasher.boolean(value)
+			Data.Integer as { value } => hasher.integer(value)
+			Data.BigInteger as { value } => addBigInteger(hasher, value)
+			Data.Float as { bits } => hasher.number(bits)
+			Data.Text as { text } => hasher.text(text)
+			Data.Flags as { bits } => {
+				hasher.number(word(bits))
+				hasher.number(word(bits // wordCount))
+			}
+			Data.Bytes as { bytes } => {
+				hasher.count(bytes.length)
+				for byte in bytes { hasher.byte(byte) }
+			}
+			Data.Items | Data.Set | Data.Map as { items } => {
+				hasher.count(items.length)
+				for item in items { addData(hasher, item) }
+			}
+			Data.Fields as { fields } => {
+				hasher.count(fields.length)
+				for field in fields {
+					hasher.text(field.name)
+					addData(hasher, field.data)
+				}
+			}
+			Data.Member as { tag, data as held } => {
+				hasher.text(tag)
+				hasher.number(if held is none { 0 } else { 1 })
+				if held is not none { addData(hasher, held) }
+			}
+		}
+	}
 }
 
 -- Stops after about `limit` characters.
@@ -373,42 +409,6 @@ function quoted = (text: String): String => {
 		}
 	}
 	quoted + "\""
-}
-
-function addData = (hasher: Hasher, data: Data) mutates hasher => {
-	hasher.number(position(data))
-	when data is {
-		Data.None => {}
-		Data.Boolean as { value } => hasher.boolean(value)
-		Data.Integer as { value } => hasher.integer(value)
-		Data.BigInteger as { value } => addBigInteger(hasher, value)
-		Data.Float as { bits } => hasher.number(bits)
-		Data.Text as { text } => hasher.text(text)
-		Data.Flags as { bits } => {
-			hasher.number(word(bits))
-			hasher.number(word(bits // wordCount))
-		}
-		Data.Bytes as { bytes } => {
-			hasher.count(bytes.length)
-			for byte in bytes { hasher.byte(byte) }
-		}
-		Data.Items | Data.Set | Data.Map as { items } => {
-			hasher.count(items.length)
-			for item in items { addData(hasher, item) }
-		}
-		Data.Fields as { fields } => {
-			hasher.count(fields.length)
-			for field in fields {
-				hasher.text(field.name)
-				addData(hasher, field.data)
-			}
-		}
-		Data.Member as { tag, data as held } => {
-			hasher.text(tag)
-			hasher.number(if held is none { 0 } else { 1 })
-			if held is not none { addData(hasher, held) }
-		}
-	}
 }
 
 let wordCount = 2n ** 64

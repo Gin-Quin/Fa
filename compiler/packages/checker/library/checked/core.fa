@@ -462,6 +462,11 @@ export namespace = {
 			else => false
 		}
 
+		-- Zero has no sign.
+		function floatLiteral = (value: Float): ValueType => Self.FloatLiteral {
+			value = if value == 0.0 { 0.0 } else { value }
+		}
+
 		function scalarBase = (self): ValueType => when self is {
 			Self.FloatLiteral => Self.Float
 			Self.BooleanLiteral => Self.Boolean
@@ -692,7 +697,28 @@ export namespace = {
 		function isMap = (self): Boolean => self.kind is TableKind.map | TableKind.growingMap
 	}
 
-	type TableKind = Enum { map, set, growingMap, growingSet }
+	type TableKind = Enum {
+		map
+		set
+		growingMap
+		growingSet
+
+		-- The type with this name.
+		function named = (name: String): TableKind? => when name is {
+			"Map" => Self.map
+			"Set" => Self.set
+			"GrowingMap" => Self.growingMap
+			"GrowingSet" => Self.growingSet
+			else => none
+		}
+
+		function name = (self): String => when self is {
+			Self.map => "Map"
+			Self.set => "Set"
+			Self.growingMap => "GrowingMap"
+			Self.growingSet => "GrowingSet"
+		}
+	}
 
 	-- The position of an object type in `Types`.
 	type ObjectId = UInt32

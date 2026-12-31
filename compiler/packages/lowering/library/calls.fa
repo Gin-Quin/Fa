@@ -52,7 +52,7 @@ export namespace = {
 			(_argument, position) => Expected {
 				valueType = signature.parameter(position)
 				isChanged = signature.changes(position)
-				dependent = signature.dependent(position)
+				dependent = copy signature.dependent(position)
 			}
 		)
 		let lent = if called.kind is ExpressionKind.Local {

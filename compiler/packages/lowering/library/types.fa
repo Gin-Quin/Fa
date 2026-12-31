@@ -244,7 +244,7 @@ function defineFunction = (
 ): TypeId mutates table, known => {
 	mutable parameters: Array<Parameter> = []
 	for given, position in [...signature.parameters, ...signature.requirements()] {
-		let dependent = signature.dependent(position)
+		use dependent = signature.dependent(position)
 		let valueType = if dependent is none {
 			storageType(types, table, known, given)
 		} else {

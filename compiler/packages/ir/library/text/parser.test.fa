@@ -1,0 +1,100 @@
+use { Program, Statement } = root.program.core
+use { parse } = root.text.parser
+use { programText } = root.text.printer
+use { validate } = root.validation.core
+
+function parsed = (text: String): Program => {
+	let program = parse(text) catch _ => none
+	assert program is not none
+	program
+}
+
+-- The text that the parser gives back.
+function rewritten = (text: String): String => programText(parsed(text))
+
+function refusal = (text: String): String => {
+	parse(text) catch error => {
+		return "{error.line}:{error.column}: {error.message}"
+	}
+	""
+}
+
+let example = "file \"example.fa\"
+entry main
+
+function main(): Void {{
+	local x: Int8 = 0
+	call print(x)
+}}
+
+function print(number: Int8): Void {{
+	call console.log(number)
+}}
+"
+
+test "a program is written as it was read" {
+	assert rewritten(example) == example
+}
+
+test "comments and spacing do not change a program" {
+	let text = "-- start
+	entry main file\"example.fa\"
+	function main ( ) : Void {{ local x:Int8=0 -- call
+	call print ( x ) }}function print(number:Int8):Void{{call console.log(number)}}"
+	assert rewritten(text) == example
+}
+
+test "ranges and escapes have a single spelling" {
+	let text = rewritten("file \"x\" entry main function main(): Void {{
+		local x: Integer<-128,127> = 0
+		call console.log(\"\\u{{000041}}\\u{{1F31F}}\\u{{0A}}\")
+	}}")
+	assert text.includes("local x: Int8 = 0")
+	assert text.includes("\"A🌟\\n\"")
+}
+
+test "strings keep their control characters, their quotes and the files of their functions" {
+	let text = "file \"other \\\"file\\\"\\n1.fa\"
+entry main
+
+function main(): Void {{
+	local %0: String = \"a\\u{{1}}\\t\\\"\\\\\\u{{7f}}\\0🌟\"
+	local renamed.1: Int64 = -9223372036854775808
+	call console.log(%0, renamed.1, \"\\r\\n\")
+}}
+"
+	assert rewritten(text) == text
+	assert validate(parsed(text)).length == 0
+}
+
+test "the values of an enumeration equal to their positions are implicit" {
+	let text = rewritten("file \"x\" entry main function main(): Void {{
+			local color: Enum {{ red = 0, green = 1 }}
+		}}")
+	assert text.includes("Enum {{ red, green }}")
+	assert rewritten(text) == text
+}
+
+test "a return before a closing brace on its line has no operand" {
+	let text = "file \"x\" entry main function main(): Void {{ if true {{ return }} else {{ return }} }}"
+	let program = parsed(text)
+	assert validate(program).length == 0
+	use statement = deps.foundation.at(program.functionAt(0).body.statements, 0)
+	assert statement is Statement.If
+	use first = deps.foundation.at(statement.thenBlock.statements, 0)
+	assert first is Statement.Return and first.operand is none
+	assert rewritten(programText(program)) == programText(program)
+}
+
+function nestedLoops = (depth: UInt16): String => {
+	mutable text = "file \"x\" entry main function main(): Void {{\n"
+	for label in 0..depth {
+		text += "loop @{label} {{\n"
+	}
+	text + "}}".repeat(depth + 1)
+}
+
+test "the first block beyond 512 nested ones is refused at its opening brace" {
+	assert validate(parsed(nestedLoops(512))).length == 0
+	assert refusal(nestedLoops(513)) == "514:11: blocks are nested deeper than 512"
+}

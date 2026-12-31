@@ -1,0 +1,295 @@
+use {
+	Block
+	Call
+	Callee
+	FunctionId
+	LocalId
+	Operand
+	PathStep
+	Program
+	Statement
+	Value
+} = root.program.core
+use { int8 } = root.ranges
+use { parse } = root.text.parser
+use { programText } = root.text.printer
+use { booleanType, noneType, stringType, TypeKind } = root.types
+use { Rule, validate } = root.validation.core
+
+function parsed = (text: String): Program => {
+	let program = parse(text) catch _ => none
+	assert program is not none
+	program
+}
+
+-- A function that calls the next one.
+function example = (): Program => parsed("
+file \"example.fa\"
+entry main
+
+function main(): Void {{
+	local x: Int8 = 0
+	call print(x)
+}}
+
+function print(number: Int8): Void {{
+	call console.log(number)
+}}
+")
+
+function owners = (): Program => parsed("
+file \"main.fa\"
+entry main
+
+function main(): Void {{
+	local items: Array<Int53> = array(3, 5)
+	local index: Int53 = 1
+	borrow item: Int53 = items[index]
+	item = 8
+	drop(items, release)
+}}
+
+function release(values: Array<Int53>): Void {{
+}}
+")
+
+function rules = (program: Program): Array<Rule> => validate(program).map((error) => error.rule)
+
+function bodyOf = (program: Program, id: FunctionId): Block in program.functions =>
+	program.functionAt(id).body
+
+-- The call that is the second statement of the entry.
+function changeCall = (
+	program: Program
+	change: (call: Call) => Void mutates call
+): Void mutates program.functions => {
+	use statement = deps.foundation.at(bodyOf(program, 0).statements, 1)
+	assert statement is Statement.Call
+	change(statement)
+}
+
+test "the example is valid" {
+	assert rules(example()) == []
+	assert rules(owners()) == []
+}
+
+test "missing identifiers are printable and do not create type errors" {
+	mutable program = example()
+	program.entry = 7
+	changeCall(program, (call) => {
+		call.callee = Callee.Function { functionId = 8 }
+		call.arguments = [Operand.Place { place = { local = 9 } }]
+	})
+	assert rules(program) == [Rule.entryExists, Rule.knownCallee, Rule.usedInScope]
+	let text = programText(program)
+	assert text.includes("entry <function 7>")
+	assert text.includes("call <function 8>(<local 9>)")
+}
+
+test "a missing local has no argument type" {
+	mutable program = example()
+	changeCall(program, (call) => {
+		call.arguments = [Operand.Place { place = { local = 9 } }]
+	})
+	assert rules(program) == [Rule.usedInScope]
+}
+
+test "a path cannot enter an integer" {
+	mutable program = example()
+	changeCall(program, (call) => {
+		let path = [PathStep.Position { position = 0 }]
+		call.arguments = [Operand.Place { place = { local = 0, path } }]
+	})
+	assert rules(program) == [Rule.validPath]
+}
+
+test "unused locals still need a declaration" {
+	mutable program = example()
+	bodyOf(program, 0).statements.clear()
+	assert rules(program) == [Rule.declaredInOrder]
+}
+
+test "excess parameters do not require reading past the locals" {
+	mutable program = example()
+	use print = program.functionAt(1)
+	print.parameterCount = 9007199254740991
+	assert rules(program) == [Rule.declaredInOrder]
+	assert programText(program).includes("print(number: Int8)")
+}
+
+test "a local is declared once, in the order of the locals" {
+	mutable twice = example()
+	let first = copy deps.foundation.at(bodyOf(twice, 0).statements, 0)
+	bodyOf(twice, 0).statements.push(first)
+	assert rules(twice) == [Rule.declaredInOrder]
+	mutable late = example()
+	mutable second = copy late.functionAt(0).local(0)
+	second.name = "y"
+	late.functionAt(0).locals.push(second)
+	bodyOf(late, 0).statements.insert(0, Statement.Declare { local = 1, value = none })
+	assert rules(late) == [Rule.declaredInOrder]
+	mutable parameter = example()
+	bodyOf(parameter, 1).statements.insert(0, Statement.Declare { local = 0, value = none })
+	assert rules(parameter) == [Rule.declaredInOrder]
+}
+
+test "a name is one word that the text does not reserve" {
+	mutable reserved = example()
+	use local = reserved.functionAt(0).local(0)
+	local.name = "return"
+	assert rules(reserved) == [Rule.validNames]
+	mutable words = example()
+	use print = words.functionAt(1)
+	print.name = "print.first"
+	assert rules(words) == [Rule.validNames]
+}
+
+test "a union built in memory has two members or more, in their order" {
+	for members in [
+		[]
+		[booleanType]
+		[stringType, booleanType]
+	] {
+		mutable program = parsed(
+			"file \"main.fa\" entry main function main(): Void {{ local x: String }}"
+		)
+		let union = program.types.intern(TypeKind.Union { alternatives = copy members })
+		use local = program.functionAt(0).local(0)
+		local.valueType = union
+		assert rules(program) == [Rule.validUnion]
+	}
+}
+
+test "errors follow the functions and the statements in the order of the source" {
+	let program = parsed("file \"\" entry main
+		function main(): Void {{ if 7 {{}} break @2 return
+		}}
+		function convert(x: Void): Void {{ local text: String = to_text(x) }}")
+	let positions = validate(program).map((error) => (error.functionId ?? 9, error.rule))
+	let expected: Array<Tuple<FunctionId, Rule>> = [
+		(0, Rule.booleanCondition)
+		(0, Rule.labelInScope)
+		(0, Rule.nothingAfterExit)
+		(1, Rule.noVoidLocal)
+		(1, Rule.operandTypes)
+	]
+	assert positions == expected
+}
+
+test "duplicate names designate the first definition" {
+	let program = parsed("file \"names\" entry same
+	function same(): Void {{
+		local x: Int8 = 0 local x: Boolean = true x = 1 call same()
+	}}
+	function same(number: String): Void {{}}")
+	assert rules(program) == [Rule.uniqueLocalNames, Rule.uniqueFunctionNames]
+}
+
+test "an unknown operand does not invent a type" {
+	mutable program = parsed("file \"x\" entry main function main(): Void {{
+		local result: Boolean = less(\"a\", \"b\")
+	}}")
+	use statement = deps.foundation.at(bodyOf(program, 0).statements, 0)
+	assert statement is Statement.Declare
+	assert statement.value is Value.Binary
+	statement.value.right = Operand.Place { place = { local = 4294967295 } }
+	assert rules(program) == [Rule.usedInScope]
+}
+
+test "a local of type Void cannot be a value" {
+	let program = parsed("file \"x\" entry main function main(): Void {{}}
+	function convert(x: Void): Void {{ x = x local text: String = to_text(x) }}")
+	assert rules(program) == [Rule.noVoidLocal, Rule.operandTypes, Rule.operandTypes]
+}
+
+test "the errors of the locals follow the statements that declare them" {
+	let program = parsed("file \"x\" entry main function main(): Void {{
+		if \"condition\" {{}}
+		local x: Void
+		call console.log(y)
+		local y: Integer<4, 1>
+	}}")
+	assert rules(program)
+		== [
+			Rule.booleanCondition
+			Rule.noVoidLocal
+			Rule.usedInScope
+			Rule.validRange
+		]
+}
+
+test "blocks nest 512 times at most" {
+	mutable program = example()
+	mutable body = Block {}
+	for label in 0..512 {
+		body = { statements = [Statement.Loop { label, parallelism = none, body = copy body }] }
+	}
+	use print = program.functionAt(1)
+	print.body = copy body
+	assert rules(program) == []
+	print.body = { statements = [Statement.Loop { label = 512, parallelism = none, body }] }
+	assert rules(program) == [Rule.boundedNesting]
+}
+
+test "a missing destructor and an unknown owner are printable" {
+	mutable program = owners()
+	use borrow = deps.foundation.at(bodyOf(program, 0).statements, 2)
+	assert borrow is Statement.Borrow
+	borrow.place.local = 26
+	use drop = deps.foundation.at(bodyOf(program, 0).statements, 4)
+	assert drop is Statement.Drop
+	drop.destructor = 17
+	assert rules(program) == [Rule.usedInScope, Rule.knownCallee]
+	let text = programText(program)
+	assert text.includes("<local 26>")
+	assert text.includes("<function 17>")
+}
+
+test "an index cannot consume a local" {
+	mutable program = owners()
+	use borrow = deps.foundation.at(bodyOf(program, 0).statements, 2)
+	assert borrow is Statement.Borrow
+	borrow.place.path = [
+		PathStep.Index { index = Operand.Move { place = { local = 1 } } }
+	]
+	assert rules(program) == [Rule.validPath]
+}
+
+test "a tag is part of the kind and its data follows the fields that it accepts" {
+	mutable types = copy example().types
+	let small = types.integer(int8)
+	let integer = types.integer(root.ranges.int53)
+	let wide = types.intern(TypeKind.Tagged { tag = "Id.User", data = integer })
+	let narrow = types.intern(TypeKind.Tagged { tag = "Id.User", data = small })
+	let other = types.intern(TypeKind.Tagged { tag = "Id.Other", data = stringType })
+	assert types.accepts(wide, narrow)
+	assert not types.accepts(wide, other)
+	let union = types.union([wide, other])
+	assert root.text.printer.typeText(types, union) == "Id.Other(String) | Id.User(Int53)"
+	assert types.hasNone(types.union([union, noneType]))
+}
+
+test "a spread names a field" {
+	let text = "file \"settings.fa\" entry main function main(): Void {{
+		local first: {{ x: Int8, y: Int8 }} = record(default(1), 2)
+		local copy: {{ x: Int8 }} = record(spread(first.x))
+	}}"
+	assert rules(parsed(text)) == []
+	assert rules(parsed(text.replace("spread(first.x)", "spread(1)"))) == [Rule.operandTypes]
+}
+
+function isOwner = (program: Program, local: LocalId): Boolean =>
+	program.functionAt(0).local(local).ownership == root.types.Ownership.owned
+
+test "a local cannot claim another ownership" {
+	let locals: Array<LocalId> = [0, 2]
+	for local in locals {
+		mutable program = owners()
+		let ownership = if isOwner(program, local) { root.types.Ownership.borrowed } else {
+			root.types.Ownership.owned
+		}
+		use changed = program.functionAt(0).local(local)
+		changed.ownership = ownership
+		assert Rule.ownership is in rules(program)
+	}
+}

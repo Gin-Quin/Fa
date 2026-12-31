@@ -1,13 +1,15 @@
 use {
-	BinaryOperator
 	Builtin
 	Callee as CalledFunction
+	changesFirstArgument
 	FloatFunction
 	FunctionId
 	Label
 	LocalId
 	ModuleId
 	Operand
+	operandPlace
+	PathStep
 	Place
 	Selected
 	StringOperation
@@ -790,7 +792,6 @@ export namespace = {
 	}
 }
 
-use { changesFirstArgument, operandPlace, PathStep } = deps.ir.program.core
 use { Callee, growsString, readIndices } = tree
 
 function readPlace = (place: Place, found: Array<LocalId>): Void mutates found => {

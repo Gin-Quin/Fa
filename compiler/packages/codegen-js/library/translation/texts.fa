@@ -1,4 +1,4 @@
-use { PathStep, Place, stepForSequence } = deps.ir.program.core
+use { Place, stepForSequence } = deps.ir.program.core
 use { tagLabel } = deps.ir.ir
 use {
 	bytesType

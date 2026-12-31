@@ -1,5 +1,6 @@
 use {
 	Block
+	Label
 	LocalId
 	Operand
 	Place
@@ -120,8 +121,6 @@ export namespace = {
 					or blocksOf(statement).some((block) => schedulesChildren(tree, block))
 			})
 }
-
-use { Label } = deps.ir.program.core
 
 function reboundLocal = (statement: Statement): LocalId? => {
 	when statement is {

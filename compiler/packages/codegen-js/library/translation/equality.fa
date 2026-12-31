@@ -2,7 +2,6 @@ use { PathStep, Place } = deps.ir.program.core
 use { bytesType, fieldPosition, Kind, noneType, Shape, TypeId, TypeKind } = deps.ir.types
 use { Helper } = root.helpers
 use {
-	Callee
 	Expression
 	ExpressionId
 	fieldPlace
@@ -12,7 +11,7 @@ use {
 	peer as peerLocal
 	Tree
 } = root.tree
-use { helperCall, holdsRecords, isWide, represent } = root.translation.conversions
+use { helperCall, isWide, represent } = root.translation.conversions
 use { combine, kindTest, noneTest } = root.translation.tests
 
 -- The equality of two values, by their types.

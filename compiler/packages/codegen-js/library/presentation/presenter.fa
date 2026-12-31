@@ -10,7 +10,6 @@ use {
 	operandsOf
 	readIndices
 	Statement
-	StatementId
 	Tree
 } = root.tree
 

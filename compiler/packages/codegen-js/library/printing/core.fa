@@ -1,10 +1,19 @@
-use { Builtin, Function, FunctionId, ModuleId, Program, Statement } = deps.ir.program.core
+use {
+	Builtin
+	Callee
+	Function
+	FunctionId
+	ModuleId
+	Program
+	Statement
+	statementCall
+} = deps.ir.program.core
 use { Ownership } = deps.ir.types
 use { checksResult, failureClass, Helper, limit, overflow, stop } = root.helpers
 use { usesOf } = root.observers
 use { Helper as TaskHelper } = root.tasks
-use { Body, Module } = root.tree
-use { marksOf } = root.translation.marks
+use { Body, item as itemLocal, Module } = root.tree
+use { mark, marksOf } = root.translation.marks
 use { markAssigned, markLoans, schedulesChildren } = root.printing.assignments
 use { copyText } = root.printing.copies
 use { Printer, Reference, Scope } = root.printing.printer
@@ -85,8 +94,6 @@ function readsWorker = (statement: Statement): Boolean => {
 	let call = statementCall(statement)
 	call is not none and call.callee is Callee.Builtin and call.callee.builtin is Builtin.workerRead
 }
-
-use { Callee, statementCall } = deps.ir.program.core
 
 -- A blank line stands between two sections.
 function startSection = (printer: Printer): Void mutates printer.output => {
@@ -275,8 +282,6 @@ function enter = (program: Program, printer: Printer, body: Body): Void mutates 
 	}
 }
 
-use { mark } = root.translation.marks
-
 -- The declarations that the lanes share, when the program sends actions.
 type LaneState = { text: String, sharesValues: Boolean }
 
@@ -314,8 +319,6 @@ function sharedModule = (
 	}
 	"[{module}, value => {exposed}]"
 }
-
-use { item as itemLocal } = root.tree
 
 function printTrees = (program: Program, printer: Printer): Void mutates printer => {
 	if printer.needs.helpers.includes(Helper.treeText) {

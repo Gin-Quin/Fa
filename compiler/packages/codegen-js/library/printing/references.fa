@@ -1,6 +1,5 @@
 use {
 	Constant
-	integerConstant
 	LocalId
 	Operand
 	operandPlace

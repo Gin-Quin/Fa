@@ -1,4 +1,4 @@
-use { LocalId, Operand, PathStep, Place } = deps.ir.program.core
+use { integerConstant, LocalId, Operand, operandPlace, PathStep, Place } = deps.ir.program.core
 use { int53 } = deps.ir.ranges
 use { arePositions, Shape, TypeKind, Types } = deps.ir.types
 use { inlineData } = root.tree
@@ -208,7 +208,6 @@ export namespace = {
 	}
 }
 
-use { integerConstant, operandPlace } = deps.ir.program.core
 use { fieldText, isTable, viewText } = places
 
 -- The path of a reference, whose indices already have their texts. That of a table is a key.

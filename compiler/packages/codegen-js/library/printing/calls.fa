@@ -3,6 +3,7 @@ use {
 	FloatFunction
 	FunctionId
 	LocalId
+	ModuleId
 	Place
 	Program
 	Statement
@@ -18,14 +19,14 @@ use {
 	Expression
 	ExpressionId
 	isConstant
-	item as itemLocal
 } = root.tree
 use { quoted } = root.words
 use { copyText, pairPosition, writableView } = root.printing.copies
 use { expression } = root.printing.expressions
 use { bindingText, destination, isSlice, placeText } = root.printing.places
 use { conditional, primary } = root.printing.precedence
-use { Printer } = root.printing.printer
+use { Printer, SavedIndex } = root.printing.printer
+use { at } = deps.foundation
 
 -- The text of a call.
 export namespace = {
@@ -109,10 +110,6 @@ export namespace = {
 		"(({names}) => ({text}))({values})"
 	}
 }
-
-use { at } = deps.foundation
-use { SavedIndex } = root.printing.printer
-use { ModuleId } = deps.ir.program.core
 
 -- A call with the texts of its arguments.
 function applied = (

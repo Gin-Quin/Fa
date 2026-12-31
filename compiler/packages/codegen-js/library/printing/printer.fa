@@ -4,7 +4,7 @@ use { Helper } = root.helpers
 use { Names } = root.names
 use { Helper as Observed } = root.observers
 use { Helper as TaskHelper } = root.tasks
-use { Tree } = root.tree
+use { hasHiddenTag as hasTagAt, Tree } = root.tree
 
 -- What the text of a module is written with.
 export namespace = {
@@ -168,5 +168,3 @@ export namespace = {
 			deps.foundation.at(self.scope.assigned, local)
 	}
 }
-
-use { hasHiddenTag as hasTagAt } = root.tree

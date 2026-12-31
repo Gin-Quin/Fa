@@ -1,7 +1,7 @@
 use { Function, Program } = deps.ir.program.core
 use { int53 } = deps.ir.ranges
 use { typeText } = deps.ir.text.printer
-use { Member, TypeId, TypeKind, Types } = deps.ir.types
+use { TypeId, TypeKind, Types } = deps.ir.types
 
 -- A native `Integer` range or enumeration may exceed Int53. Explicit wide
 -- integers and large constants use BigInt and do not have this restriction.

@@ -1,4 +1,4 @@
-use { PathStep, Place, stepForSequence } = deps.ir.program.core
+use { PathStep, Place, Program, stepForSequence } = deps.ir.program.core
 use {
 	bytesType
 	Field
@@ -15,7 +15,6 @@ use {
 	copiedRecords
 	copiesRecords
 	Expression
-	ExpressionId
 	fieldPlace
 	inlineData
 	item as itemLocal
@@ -32,7 +31,7 @@ use {
 	disjunction as disjunctionLevel
 	primary
 } = root.printing.precedence
-use { Binding, Printer, TreePair } = root.printing.printer
+use { Printer, TreePair } = root.printing.printer
 use { Written } = root.printing.references
 
 -- What a receiver of another type gets from a place: a copy, or a view of its fields.
@@ -209,7 +208,6 @@ export namespace = {
 	}
 }
 
-use { Program } = deps.ir.program.core
 use { copyArray, copyText, sameItems, viewItems, writableView } = copies
 
 function copyFreeSlots = (

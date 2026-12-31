@@ -1,0 +1,30 @@
+-- A function called through a value can keep its arguments in the task that it gives. A smaller type
+-- or a variadic parameter lends copies that end with the call.
+type Node = { value: Integer, tags: Array<String> }
+type Tagged = { tags: Array<String> }
+async function read = (item: Tagged) => {
+	await Task.yield()
+	console.log(item.tags)
+}
+async function readAll = (items: Array<Tagged>) => {
+	await Task.yield()
+	console.log(items)
+}
+async function readNodes = (nodes: Array<Node>) => {
+	await Task.yield()
+	console.log(nodes)
+}
+function begin = (node: Node, act: (item: Tagged) => Task<Void>): Task<Void> => act(node) -- error: CONC018
+function beginAll = (nodes: Array<Node>, act: (items: Array<Tagged>) => Task<Void>): Task<Void> =>
+	act(nodes) -- error: CONC018
+function gather = (node: Node, act: (...nodes: Node) => Task<Void>): Task<Void> => act(node) -- error: CONC018
+function beginSame = (node: Node, act: (node: Node) => Task<Void>): Task<Void> => act(node)
+function size = (node: Node, measure: (item: Tagged) => Integer): Integer => measure(node)
+
+let node = Node { value = 1, tags = ["a"] }
+let nodes = [copy node]
+let _first = begin(node, (item) => start read(item))
+let _second = beginAll(nodes, (items) => start readAll(items))
+let _third = gather(node, (...nodes) => start readNodes(nodes))
+let _fourth = beginSame(node, (node) => start readNodes([copy node]))
+console.log(size(node, (item) => item.tags.length))

@@ -1,0 +1,24 @@
+-- A function called through a value can leave a block that follows its argument. With a smaller type,
+-- the block would follow a copy that ends with the call.
+type Node = { state value: Integer, name: String }
+type Valued = { state value: Integer }
+function follow = (node: Valued, act: (node: Valued) => Subscription): Subscription => act(node)
+function followNode = (node: Node, act: (node: Valued) => Subscription): Subscription => act(node)  -- error: REA006
+function followAll = (node: Node, act: (...nodes: Node) => Subscription): Subscription => act(node) -- error: REA006
+function keepNode = (
+	node: Node
+	kept: Array<Subscription>
+	act: (node: Valued, kept: Array<Subscription>) mutates kept => Void
+) mutates kept => {
+	act(node, kept) -- error: REA006
+}
+function read = (node: Node, act: (node: Valued) => Integer): Integer => act(node)
+
+state node: Node = { value = 1, name = "a" }
+state valued: Valued = { value = 1 }
+mutable kept: Array<Subscription> = []
+let _first = follow(valued, (node) => watch { console.log(node.value) })
+let _second = followNode(node, (node) => watch { console.log(node.value) })
+let _third = followAll(node, (...nodes) => watch { console.log(nodes.length) })
+keepNode(node, kept, (node, kept) => { kept.push(watch { console.log(node.value) }) })
+console.log(read(node, (node) => node.value))

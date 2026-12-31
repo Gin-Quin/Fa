@@ -180,24 +180,38 @@ impl<'ir> Walk<'_, 'ir> {
 			.function(callee)
 			.local(parameter)
 			.value_type;
-		let is_lent_itself = self.code.is_lent_itself(argument, expected);
 		let mut loans = Loans::new();
+		if self.refuses_copy(here, argument, expected, access) {
+			return Some(loans);
+		}
 		for place in self.code.lent(argument) {
-			if !is_lent_itself {
-				self.refusals.push(Refusal {
-					problem: Problem::Converted,
-					point: here,
-					input: None,
-					spot: Some(self.code.spot(place)),
-					access,
-					began: here,
-				});
-				continue;
-			}
 			let part = self.part(callee, self.code.given(place, expected), spot);
 			self.lend_part(here, place, part, access, state, &mut loans);
 		}
 		Some(loans)
+	}
+
+	/// A call that converts an argument lends a copy, which nothing can use after it.
+	fn refuses_copy(
+		&mut self,
+		here: Point,
+		argument: &Operand,
+		expected: &Type,
+		access: Access,
+	) -> bool {
+		if self.code.is_lent_itself(argument, expected) {
+			return false;
+		}
+		let places = self.code.lent(argument).into_iter();
+		self.refusals.extend(places.map(|place| Refusal {
+			problem: Problem::Converted,
+			point: here,
+			input: None,
+			spot: Some(self.code.spot(place)),
+			access,
+			began: here,
+		}));
+		true
 	}
 
 	/// Finds a value of a module that a task is given. Whether other tasks can change it is known
@@ -483,8 +497,8 @@ impl<'ir> Walk<'_, 'ir> {
 		let gives_handle = holders.iter().any(|ty| handles(ty) > 0);
 		let is_followed = !holders.iter().any(|ty| ty.holds_task());
 		let mut loans = Loans::new();
-		let used = (is_followed, Changes::None);
 		if gives_handle {
+			let used = (is_followed, Changes::None);
 			loans = self.lend(here, &Operand::Place(function.into()), used, state);
 		}
 		for (&argument, parameter) in arguments.iter().zip(parameters) {
@@ -495,10 +509,20 @@ impl<'ir> Walk<'_, 'ir> {
 				// Nothing uses the argument after the call.
 			} else if let Some(closure) = argument.place().and_then(|p| self.code.closure(p)) {
 				loans.extend(self.lend_closure(here, closure, (false, is_followed), state));
-			} else if parameter.ownership == Ownership::Mutable {
-				loans.extend(self.lend(here, argument, (is_followed, Changes::All), state));
-			} else if !parameter.value_type.is_scalar() {
-				loans.extend(self.lend(here, argument, used, state));
+			} else if parameter.ownership == Ownership::Mutable || !parameter.value_type.is_scalar()
+			{
+				let access = if is_followed {
+					Access::Follow
+				} else {
+					Access::Read
+				};
+				let changes = match parameter.ownership {
+					Ownership::Mutable => Changes::All,
+					_ => Changes::None,
+				};
+				if !self.refuses_copy(here, argument, &parameter.value_type, access) {
+					loans.extend(self.lend(here, argument, (is_followed, changes), state));
+				}
 			}
 			self.callback(here, argument, state);
 		}

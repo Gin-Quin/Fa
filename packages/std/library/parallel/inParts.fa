@@ -14,7 +14,10 @@ export function = <Item, Result, Failure>(
 	for parallel part, index in parts {
 		let start = startOf(index, count, length)
 		let end = startOf(index + 1, count, length)
-		if start < end <= length { part = try work(items[start..end]) }
+		if start < end <= length {
+			use read = items[start..end]
+			part = try work(read)
+		}
 	}
 	-- The results move out of the parts, which give their last item first.
 	mutable results: Array<Result> = []

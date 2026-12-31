@@ -501,6 +501,8 @@ function step = (reads: Reads, statement: Statement, later: Locals): Void mutate
 		}
 		else => {}
 	}
+	mutable read: Array<LocalId> = []
+	eachRead(reads.usages, statement, (local) => read.push(local))
 	mutable last: Array<LocalId> = []
 	mutable given = statementInputs(statement)
 	let grown = grownText(statement)
@@ -512,13 +514,13 @@ function step = (reads: Reads, statement: Statement, later: Locals): Void mutate
 			let { local } = input.place
 			if at(reads.usages, local).isMovable
 				and not later.includes(local)
-				and countReads(reads.usages, statement, local) == 1 {
+				and isOnce(read, local) {
 				last.push(local)
 			}
 		}
 	}
 	reads.lastReads.push(last)
-	eachRead(reads.usages, statement, (local) => later.put(local, true))
+	for local in read { later.put(local, true) }
 }
 
 -- The string at the start of a concatenation, which can grow in its own block.
@@ -545,14 +547,12 @@ function loopOf = (reads: Reads, label: Label): LoopReads in reads.loops => {
 function isReplaced = (usages: Array<Usage>, place: Place): Boolean =>
 	place.path.length == 0 and at(usages, place.local).owner is none
 
-function countReads = (usages: Array<Usage>, statement: Statement, counted: LocalId): Integer => {
+function isOnce = (read: Array<LocalId>, local: LocalId): Boolean => {
 	mutable count = 0
-	eachRead(usages, statement, (local) => {
-		if local == counted {
-			count += 1
-		}
-	})
-	count
+	for other in read {
+		if other == local { count += 1 }
+	}
+	count == 1
 }
 
 -- The locals that a statement reads, without its blocks. A reference reads what it designates.

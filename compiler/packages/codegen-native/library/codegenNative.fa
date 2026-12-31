@@ -4,6 +4,10 @@ use { wholeObjects } = folder.columnars
 use { LayoutTable } = folder.layout
 use { Module } = folder.module
 
+-- Fewer units write and optimize fewer times the functions of the types that they share, but a
+-- machine with more cores than units waits for the last ones.
+let optimizedUnits = 32
+
 -- The native engine of Fa. `design/native-code.md` specifies its output.
 export namespace = {
 	-- A construct of the IR without a native form.
@@ -36,11 +40,11 @@ export namespace = {
 		}
 	}
 
-	-- Generates the unit of a file of the program, from the signatures of the functions of the
-	-- others, or the whole program without a file.
+	-- Generates the unit of these files of the program, from the signatures of the functions of the
+	-- others, or the whole program without files.
 	function write = (
 		program: Program
-		file: String?
+		files: Set<String>?
 		overview: Overview
 	): String throws NativeError.Unsupported => {
 		mutable module = Module {
@@ -49,7 +53,7 @@ export namespace = {
 			hasThreads = overview.hasThreads
 			wholeObjects = copy overview.wholeObjects
 			present = copy overview.present
-			file
+			files = copy files
 		}
 		for index in 0..program.functions.length {
 			let id: FunctionId = deps.foundation.small(index)
@@ -68,16 +72,30 @@ export namespace = {
 		module.unitText()
 	}
 
-	-- The files that declare the functions of a program.
-	function files = (program: Program): Array<String> => {
-		mutable known: Set<String> = []
-		mutable files: Array<String> = []
-		for { file } in program.functions {
-			if known.add(file) {
-				files.push(file)
-			}
+	-- The files of each unit of a program: one, or the neighbours that a large optimized build joins
+	-- in about `optimizedUnits` units with as many locals.
+	function units = (program: Program, isOptimized: Boolean): Array<Set<String>> => {
+		mutable sizes: Map<String, Integer> = []
+		for { file, locals } in program.functions {
+			sizes[file] = (sizes.get(file) ?? 0) + 1 + locals.length
 		}
-		files
+		mutable whole = 0
+		for size in sizes.values() { whole += size }
+		let share = if isOptimized { whole // optimizedUnits } else { 0 }
+		mutable units: Array<Set<String>> = []
+		mutable unit: Set<String> = []
+		mutable room = share
+		for (file, size) in sizes {
+			if size > room and unit.size > 0 {
+				units.push(unit)
+				unit = []
+				room = share
+			}
+			unit.add(file)
+			room -= size
+		}
+		units.push(unit)
+		units
 	}
 }
 

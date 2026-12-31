@@ -1,0 +1,25 @@
+use { parser } = deps.ir.text
+use { TextError } = deps.ir.text.core
+use { units } = folder.codegenNative
+
+-- How many files each unit has, when one of them has twenty locals.
+function joined = (files: Integer, isOptimized: Boolean): Array<Integer> throws TextError => {
+	mutable text = "entry f0\n"
+	for index in 0..files {
+		text += "file \"{index}.fa\"\nfunction f{index}(): Void \x7B\n"
+		if index == 3 {
+			for local in 0..20 { text += "local %{local}: Boolean = false\n" }
+		}
+		text += "\x7D\n"
+	}
+	let program = try parser.parse(text)
+	units(program, isOptimized).map((unit: Set<String>) => unit.size)
+}
+
+test "an optimized build joins the files of a large program" {
+	assert (try joined(20, true)).every((size: Integer) => size == 1)
+	assert (try joined(300, false)).length == 300
+	let large = try joined(300, true)
+	assert (try large[0..3]) == [3, 1, 10]
+	assert large.reduce((sum: Integer, size: Integer) => sum + size, 0) == 300
+}

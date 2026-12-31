@@ -61,11 +61,11 @@ function build = (
 	let source = File.readText(file) catch error => return "{error}"
 	let program = parser.parse(source) catch error => return "{error}"
 	let overview = codegenNative.overviewOf(program)
-	function text = (unit: String): String throws InternalError =>
-		codegenNative.write(program, unit, overview) catch refusal => {
+	function text = (files: Set<String>): String throws InternalError =>
+		codegenNative.write(program, files, overview) catch refusal => {
 			throw InternalError.Bug { message = refusal.message }
 		}
-	let units = codegenNative.files(program)
+	let units = codegenNative.units(program, options.isOptimized)
 	let libraries: toolchain.Libraries = { names = [], directories = [] }
 	toolchain.link(linker, units, text, options, libraries, path) catch error => {
 		return when error is {

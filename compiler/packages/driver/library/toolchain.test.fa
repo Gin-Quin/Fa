@@ -43,9 +43,16 @@ function linked = (
 	options: toolchain.Options
 	executable: String
 ): String mutates linker => {
-	function text = (unit: String): String => "; {unit}\n"
+	function text = (files: Set<String>): String => "; {files.values().toArray().join(" ")}\n"
 	let libraries: toolchain.Libraries = { names = [], directories = [] }
-	toolchain.link(linker, ["first", "second"], text, options, libraries, executable) catch error =>
+	toolchain.link(
+		linker
+		[["first"], ["second"]]
+		text
+		options
+		libraries
+		executable
+	) catch error =>
 		return when error is {
 			toolchain.Failure.Missing as { advice } => "missing: {advice}"
 			toolchain.Failure.Tool as { name, message } => "{name} failed: {message}"

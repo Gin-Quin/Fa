@@ -38,8 +38,8 @@ export namespace = {
 		-- Each optional type of a parameter that its function changes, without `none`.
 		present: Map<TypeId, TypeId>
 
-		-- The file whose functions this unit contains. Without a file, it contains all of them.
-		file: String? = none
+		-- The files whose functions this unit contains. Without files, it contains all of them.
+		files: Set<String>? = none
 
 		-- Each constant once, by its definition.
 		constants: Map<String, Word> = []
@@ -99,7 +99,8 @@ export namespace = {
 			id
 		}
 
-		function contains = (self, file: String): Boolean => self.file is none or self.file == file
+		function contains = (self, file: String): Boolean =>
+			self.files is none or self.files.includes(file)
 
 		-- Declares a function that stands elsewhere, unless it is already.
 		function declare = (

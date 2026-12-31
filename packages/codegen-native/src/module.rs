@@ -22,8 +22,8 @@ pub const SHARED: &str = "linkonce_odr hidden";
 /// The functions of one unit, with what they share: `design/native-code.md`, section 8.
 pub struct Module<'a> {
 	pub program: &'a Program,
-	/// The file whose functions this unit contains. Without a file, it contains all of them.
-	file: Option<&'a str>,
+	/// The files whose functions this unit contains. Without files, it contains all of them.
+	files: Option<HashSet<&'a str>>,
 	pub overview: &'a Overview<'a>,
 	/// Each constant once, by its definition.
 	constants: HashMap<String, Word>,
@@ -45,10 +45,14 @@ pub struct Module<'a> {
 }
 
 impl<'a> Module<'a> {
-	pub fn new(program: &'a Program, file: Option<&'a str>, overview: &'a Overview<'a>) -> Self {
+	pub fn new(
+		program: &'a Program,
+		files: Option<HashSet<&'a str>>,
+		overview: &'a Overview<'a>,
+	) -> Self {
 		Self {
 			program,
-			file,
+			files,
 			overview,
 			constants: HashMap::new(),
 			globals: String::new(),
@@ -64,7 +68,7 @@ impl<'a> Module<'a> {
 	}
 
 	pub fn contains(&self, function: &Function) -> bool {
-		self.file.is_none_or(|file| file == function.file)
+		(self.files.as_ref()).is_none_or(|files| files.contains(&*function.file))
 	}
 
 	/// How to call a function of the program, which another unit can contain.

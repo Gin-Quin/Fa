@@ -1,6 +1,6 @@
 use { Target } = deps.checker.checked.core
 use { generate as generateJavascript, Host } = deps.codegenJs.codegenJs
-use { files, overviewOf, write } = deps.codegenNative.codegenNative
+use { overviewOf, units, write } = deps.codegenNative.codegenNative
 use { Compilation, InternalError } = root.compilation
 use { toolchain } = root
 
@@ -24,7 +24,7 @@ export namespace = {
 		}
 	}
 
-	-- Compiles each file of the program to an object, and links them.
+	-- Compiles each unit of the program to an object, and links them.
 	function executable = (
 		linker: toolchain.Linker
 		compiled: Compilation
@@ -34,13 +34,13 @@ export namespace = {
 		assert compiled.program is not none
 		use program = compiled.program
 		let overview = overviewOf(program)
-		function text = (file: String): String throws InternalError =>
-			write(program, file, overview) catch refusal => {
+		function text = (files: Set<String>): String throws InternalError =>
+			write(program, files, overview) catch refusal => {
 				throw InternalError.Bug { message = refusal.message }
 			}
 		toolchain.link(
 			linker
-			files(program)
+			units(program, options.isOptimized)
 			text
 			options
 			compiled.libraries

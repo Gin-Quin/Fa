@@ -50,6 +50,10 @@ use module::Module;
 pub use toolchain::{Failure, Linker, Options};
 pub use unsupported::Unsupported;
 
+/// Fewer units write and optimize fewer times the functions of the types that they share, but a
+/// machine with more cores than units waits for the last ones.
+const OPTIMIZED_UNITS: usize = 32;
+
 /// Generates the LLVM IR of a program that passed `fa_ir::validate`.
 pub fn generate(program: &Program) -> Result<String, Unsupported> {
 	write(program, None, &Overview::of(program))
@@ -59,20 +63,40 @@ pub fn generate(program: &Program) -> Result<String, Unsupported> {
 /// others.
 pub fn generate_units(program: &Program) -> Result<Vec<String>, Unsupported> {
 	let overview = Overview::of(program);
-	let write = |file| write(program, Some(file), &overview);
-	let units = in_parallel(files(program), write);
+	let write = |files| write(program, Some(files), &overview);
+	let units = in_parallel(units(program, false), write);
 	units.into_iter().collect()
 }
 
-/// The files that declare the functions of a program.
-fn files(program: &Program) -> Vec<&str> {
-	let mut files: Vec<&str> = Vec::new();
+/// The files of each unit of a program: one, or the neighbours that a large optimized build joins
+/// in about [`OPTIMIZED_UNITS`] units with as many locals.
+fn units(program: &Program, optimize: bool) -> Vec<HashSet<&str>> {
+	let mut places: HashMap<&str, usize> = HashMap::new();
+	let mut files: Vec<(&str, usize)> = Vec::new();
 	for function in &program.functions {
-		if !files.contains(&function.file.as_str()) {
-			files.push(&function.file);
+		let place = *places.entry(&function.file).or_insert(files.len());
+		if place == files.len() {
+			files.push((&function.file, 0));
+		}
+		files[place].1 += 1 + function.locals.len();
+	}
+	let whole: usize = files.iter().map(|(_, size)| size).sum();
+	let share = if optimize { whole / OPTIMIZED_UNITS } else { 0 };
+	let mut units: Vec<HashSet<&str>> = Vec::new();
+	let mut room = 0;
+	for (file, size) in files {
+		match units.last_mut() {
+			Some(unit) if size <= room => {
+				unit.insert(file);
+				room -= size;
+			}
+			_ => {
+				units.push(HashSet::from([file]));
+				room = share.saturating_sub(size);
+			}
 		}
 	}
-	files
+	units
 }
 
 /// What each unit knows about the whole program.
@@ -129,10 +153,10 @@ fn has_threads(program: &Program) -> bool {
 
 fn write<'a>(
 	program: &'a Program,
-	file: Option<&'a str>,
+	files: Option<HashSet<&'a str>>,
 	overview: &'a Overview<'a>,
 ) -> Result<String, Unsupported> {
-	let mut module = Module::new(program, file, overview);
+	let mut module = Module::new(program, files, overview);
 	for (index, function) in program.functions.iter().enumerate() {
 		if module.contains(function) {
 			let id = FunctionId(index as u32);
@@ -144,4 +168,32 @@ fn write<'a>(
 		entry::write(&mut module)?;
 	}
 	Ok(module.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// How many files each unit has, when one of them has twenty locals.
+	fn joined(files: usize, optimize: bool) -> Vec<usize> {
+		let functions = (0..files).map(|index| {
+			let locals = if index == 3 { 0..20 } else { 0..0 };
+			let locals = locals.map(|local| format!("local %{local}: Boolean = false\n"));
+			let locals: String = locals.collect();
+			format!("file \"{index}.fa\"\nfunction f{index}(): Void {{\n{locals}}}\n")
+		});
+		let text = format!("entry f0\n{}", functions.collect::<String>());
+		let program = fa_ir::parse(&text).unwrap();
+		let units = units(&program, optimize);
+		units.iter().map(HashSet::len).collect()
+	}
+
+	#[test]
+	fn an_optimized_build_joins_the_files_of_a_large_program() {
+		assert_eq!(joined(20, true), [1; 20]);
+		assert_eq!(joined(300, false), [1; 300]);
+		let large = joined(300, true);
+		assert_eq!(large[..3], [3, 1, 10]);
+		assert_eq!(large.iter().sum::<usize>(), 300);
+	}
 }

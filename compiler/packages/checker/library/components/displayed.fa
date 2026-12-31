@@ -278,7 +278,8 @@ function forgetAtTheEnd = (
 			span
 			(checker, body, outer): BlockValue? =>
 				forgetInstance(checker, body, outer, component, held.local, span)
-		) ?? return none
+		)
+			?? return none
 		let cleanup = identity.addSignature(checker, { result = ValueType.Void })
 		let wants = Wants.Result { valueType = checker.optional(cleanup) }
 		if not expressions.typed(checker, body, forget, wants, false) { return none }
@@ -319,14 +320,19 @@ function followTree = (
 	let local = body.temporary(span, compute.valueType())
 	block.push(checker.state.code, Statement.Declare { local, value = compute.expression })
 	let elements = checker.state.types.array(element)
-	let watch = display.writtenWatch(checker, body, span, (checker, body, outer): BlockValue? => {
-		let held = display.captured(checker, body, outer, local, span) ?? return none
-		let top = display.callFunction(checker, body, held, [], span) ?? return none
-		let kind = ExpressionKind.Array { items = [top.expression] }
-		let list = Value.new(checker.state.code, kind, elements, span)
-		displayed.giveChildren(checker, body, outer, list)
-	})
+	let observer = display.writtenWatch(
+		checker
+		body
+		span
+		(checker, body, outer): BlockValue? => {
+			let held = display.captured(checker, body, outer, local, span) ?? return none
+			let top = display.callFunction(checker, body, held, [], span) ?? return none
+			let kind = ExpressionKind.Array { items = [top.expression] }
+			let list = Value.new(checker.state.code, kind, elements, span)
+			displayed.giveChildren(checker, body, outer, list)
+		}
+	)
 		?? return false
-	block.push(checker.state.code, watch)
+	block.push(checker.state.code, observer)
 	true
 }

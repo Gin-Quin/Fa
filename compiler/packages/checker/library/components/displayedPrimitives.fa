@@ -139,28 +139,31 @@ function followProperty = (
 		writes = followWrites(checker, body, setter, block) ?? return false
 	}
 	let span = at(checker.state.declaredTypes, instance.component).name.span()
-	let watch = display.writtenWatch(checker, body, name.span(), (checker, body, outer): BlockValue? => {
-		let key = display.captured(checker, body, outer, number, span) ?? return none
-		mutable value = display.captured(checker, body, outer, local, span) ?? return none
-		-- The function can change what the property is computed from.
-		value.copied(checker.state.code)
-		mutable values = [copy key, value]
-		if setter is not none {
-			values.push(
-				platformHandler(checker, setter, setter.valueType, key) ?? return none
-			)
+	let observer = display.writtenWatch(
+		checker
+		body
+		name.span()
+		(checker, body, outer): BlockValue? => {
+			let key = display.captured(checker, body, outer, number, span) ?? return none
+			mutable value = display.captured(checker, body, outer, local, span) ?? return none
+			-- The function can change what the property is computed from.
+			value.copied(checker.state.code)
+			mutable values = [copy key, value]
+			if setter is not none {
+				values.push(platformHandler(checker, setter, setter.valueType, key) ?? return none)
+			}
+			let call = display.callFunction(checker, body, set, values, span) ?? return none
+			mutable given = call.intoBlock(checker.state.code)
+			if writes is not none {
+				let read = display.captured(checker, body, outer, writes, span) ?? return none
+				let statement = Statement.Expression { value = read.expression }
+				branches.prepend(checker, given, statement, Effects.nothing())
+			}
+			given
 		}
-		let call = display.callFunction(checker, body, set, values, span) ?? return none
-		mutable given = call.intoBlock(checker.state.code)
-		if writes is not none {
-			let read = display.captured(checker, body, outer, writes, span) ?? return none
-			let statement = Statement.Expression { value = read.expression }
-			branches.prepend(checker, given, statement, Effects.nothing())
-		}
-		given
-	})
+	)
 		?? return false
-	block.push(checker.state.code, watch)
+	block.push(checker.state.code, observer)
 	true
 }
 
@@ -240,25 +243,30 @@ function platformHandler = (
 	use signature = checker.state.types.signature(handler.id)
 	let count = signature.parameters.length
 	let givesValue = signature.result.hasValues()
-	let function_ = renderers.elementFunction(checker, key, handler, (checker, body, key): Value? => {
-		let component = property.instance.component
-		let table = displayed.displayedElements(checker, body, component, span) ?? return none
-		let index = tables.keyIndex(checker, table, key, false, span)
-		let isDisplayed = tableMethods.keyFound(checker, index, span) ?? return none
-		let called = callPresent(checker, body, property, handler, count, key) ?? return none
-		if givesValue {
-			mutable block = called.intoBlock(checker.state.code)
-			let shown = Statement.Assert {
-				condition = isDisplayed.expression
-				text = "the element is on the display"
-				span
+	let function_ = renderers.elementFunction(
+		checker
+		key
+		handler
+		(checker, body, key): Value? => {
+			let component = property.instance.component
+			let table = displayed.displayedElements(checker, body, component, span) ?? return none
+			let index = tables.keyIndex(checker, table, key, false, span)
+			let isDisplayed = tableMethods.keyFound(checker, index, span) ?? return none
+			let called = callPresent(checker, body, property, handler, count, key) ?? return none
+			if givesValue {
+				mutable block = called.intoBlock(checker.state.code)
+				let shown = Statement.Assert {
+					condition = isDisplayed.expression
+					text = "the element is on the display"
+					span
+				}
+				branches.prepend(checker, block, shown, Effects.nothing())
+				return branches.intoValue(checker, block, span)
 			}
-			branches.prepend(checker, block, shown, Effects.nothing())
-			return branches.intoValue(checker, block, span)
+			let nothing = nothingAt(checker, span)
+			errors.choice(checker, isDisplayed, called, nothing, ValueType.Void, span)
 		}
-		let nothing = nothingAt(checker, span)
-		errors.choice(checker, isDisplayed, called, nothing, ValueType.Void, span)
-	})
+	)
 		?? return none
 	Value { expression = function_, type = handler, written = span }
 }
@@ -335,17 +343,22 @@ function followHandler = (
 		?? return false
 	block.push(checker.state.code, declared)
 	let isGiven = small(body.locals.length - 1)
-	let watch = display.writtenWatch(checker, body, span, (checker, body, outer): BlockValue? => {
-		let key = display.captured(checker, body, outer, number, span) ?? return none
-		let test = display.captured(checker, body, outer, isGiven, span) ?? return none
-		let handled = platformHandler(checker, property, handler, key) ?? return none
-		let absent = Value.new(checker.state.code, ExpressionKind.None, ValueType.None, span)
-		let given = errors.choice(checker, test, handled, absent, valueType, span)
-		let call = display.callFunction(checker, body, set, [key, given], span) ?? return none
-		call.intoBlock(checker.state.code)
-	})
+	let observer = display.writtenWatch(
+		checker
+		body
+		span
+		(checker, body, outer): BlockValue? => {
+			let key = display.captured(checker, body, outer, number, span) ?? return none
+			let test = display.captured(checker, body, outer, isGiven, span) ?? return none
+			let handled = platformHandler(checker, property, handler, key) ?? return none
+			let absent = Value.new(checker.state.code, ExpressionKind.None, ValueType.None, span)
+			let given = errors.choice(checker, test, handled, absent, valueType, span)
+			let call = display.callFunction(checker, body, set, [key, given], span) ?? return none
+			call.intoBlock(checker.state.code)
+		}
+	)
 		?? return false
-	block.push(checker.state.code, watch)
+	block.push(checker.state.code, observer)
 	true
 }
 

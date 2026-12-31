@@ -74,10 +74,12 @@ export namespace = {
 		if checker.state.components.display is none { return true }
 		use entry = at(checker.state.functions, id)
 		if not belongsToDisplay(checker, entry.scope) or displays(checker) { return true }
-		let receives = entry.parameters().some((parameter) => {
-			let valueType = parameter.valueType
-			valueType is not none and checker.state.types.holdsLent(valueType)
-		})
+		let receives = entry
+			.parameters()
+			.some((parameter) => {
+				let valueType = parameter.valueType
+				valueType is not none and checker.state.types.holdsLent(valueType)
+			})
 		if not receives { return true }
 		let message = "Only the files of the renderer can use `{entry.name}`, which receives functions or elements: it could keep them for longer than the component that gives them"
 		checker.error(codes.lentValueKept, message, span)
@@ -162,20 +164,26 @@ export namespace = {
 		if not isAnElement(checker, valueType) { return element }
 		let members = checker.state.types.members(valueType)
 		let source = Value { expression = element, type = valueType, written = span }
-		let keyed = whenExpressions.held(checker, body, source, span, (checker, body, local): Value? => {
-			mutable choices: Array<{ member: ValueType, value: Value }> = []
-			for member in members {
-				let kind = ExpressionKind.Local { local }
-				let given = Value.new(checker.state.code, kind, member, span)
-				if member is ValueType.Object {
-					let value = withKey(checker, given, member.id, start) ?? return none
-					choices.push({ member, value })
-				} else {
-					choices.push({ member, value = given })
+		let keyed = whenExpressions.held(
+			checker
+			body
+			source
+			span
+			(checker, body, local): Value? => {
+				mutable choices: Array<{ member: ValueType, value: Value }> = []
+				for member in members {
+					let kind = ExpressionKind.Local { local }
+					let given = Value.new(checker.state.code, kind, member, span)
+					if member is ValueType.Object {
+						let value = withKey(checker, given, member.id, start) ?? return none
+						choices.push({ member, value })
+					} else {
+						choices.push({ member, value = given })
+					}
 				}
+				objectUnions.selectAlternative(checker, body, local, choices, valueType, span)
 			}
-			objectUnions.selectAlternative(checker, body, local, choices, valueType, span)
-		})
+		)
 		keyed?.expression
 	}
 
@@ -242,8 +250,7 @@ export namespace = {
 			checker
 			element
 			update
-			(checker, body, kept): Value? =>
-				displayed.giveElement(checker, body, component, kept)
+			(checker, body, kept): Value? => displayed.giveElement(checker, body, component, kept)
 		)
 			?? return false
 		parts.push(ObjectPart.Value { field = first + 2, value = updated })
@@ -285,7 +292,13 @@ export namespace = {
 			let expected = signature.parameters.get(position) ?? break
 			mutable value = copy given
 			effects = effects.followedBy(value.effects)
-			if not expressions.typed(checker, body, value, Wants.Type { valueType = expected }, false) {
+			if not expressions.typed(
+				checker
+				body
+				value
+				Wants.Type { valueType = expected }
+				false
+			) {
 				return none
 			}
 			arguments.push(value)
@@ -319,8 +332,8 @@ export namespace = {
 		let valueType = observers.subscription(checker)
 		let kind = ExpressionKind.Watch { operand = block.expression }
 		let local = body.temporary(span, valueType)
-		let watch = Value.new(checker.state.code, kind, valueType, span)
-		statements.initialize(checker, body, local, watch, none).statement
+		let observer = Value.new(checker.state.code, kind, valueType, span)
+		statements.initialize(checker, body, local, observer, none).statement
 	}
 
 	-- `@display(element, show)`, which only the function of the renderer that displays can write.
@@ -389,7 +402,11 @@ function belongsToDisplay = (checker: Checker, scope: Integer): Boolean => {
 }
 
 -- A text that no other place of the source has.
-function newKey = (checker: Checker, end: String, span: SourceSpan): Value mutates checker.state => {
+function newKey = (
+	checker: Checker
+	end: String
+	span: SourceSpan
+): Value mutates checker.state => {
 	let key = hexadecimal(identity.generatedIdentity(checker), 1).toLowerCase()
 	let kind = ExpressionKind.String { value = key + end }
 	Value.new(checker.state.code, kind, ValueType.String, span)

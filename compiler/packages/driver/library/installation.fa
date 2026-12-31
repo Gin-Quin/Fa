@@ -17,7 +17,8 @@ export namespace = {
 
 	function standard = (): String => paths.join(home(), "library/std")
 
-	function native = (): String => paths.join(home(), "library/native")
+	-- The folder of the runtime and that of the tools, in the home of a compiler.
+	function native = (home: String): String => paths.join(home, "library/native")
 
-	function tools = (): String => paths.join(home(), "libexec")
+	function tools = (home: String): String => paths.join(home, "libexec")
 }

@@ -1196,7 +1196,7 @@ function lossOf = (
 		let depth = iteration.unclear(path, target.path)
 		if depth is not none {
 			if edge is not none and edge >= depth and owns(checker, write, reference.storage) {
-				return Loss { invalid = true, forgets = false }
+				return Loss { invalid = true, forgets }
 			}
 			forgets = forgets or forgetsValue
 			continue
@@ -1217,7 +1217,7 @@ function lossOf = (
 			and write.replaces
 			and owns(checker, write, reference.storage)
 		if not keepsPayload and (write.change.endsReference(target, path.length) or replacesAbove) {
-			return Loss { invalid = false, forgets = false }
+			return Loss { invalid = false, forgets }
 		}
 		if forgetsValue and (remaining is none or write.replaces) {
 			forgets = true

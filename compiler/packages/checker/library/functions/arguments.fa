@@ -723,7 +723,7 @@ export namespace = {
 
 	-- Whether a call holds the place of this argument until it runs.
 	function lendsPlace = (checker: Checker, value: Value): Boolean => {
-		let code = checker.state.code
+		use code = checker.state.code
 		if checker.state.types.hasPlaces(value.valueType())
 			and iteration.placeRoot(code, value.expression) is not none {
 			return true
@@ -1024,7 +1024,7 @@ export namespace = {
 		statements: Array<Statement>
 	): LocalId? mutates checker.state, body, statements => {
 		let local = body.temporary(value.span(), expected)
-		let code = checker.state.code
+		use code = checker.state.code
 		access.remember(body, code, local, value.expression)
 		body.access.captures.bind(code, local, value.expression)
 		if not references.isLoaded(checker, value.valueType()) {
@@ -1446,13 +1446,13 @@ function runDefaults = (
 			continue
 		}
 		let default = defaults.get(position) ?? return false
-		if default is DefaultArgument.Entry {
-			continue
-		}
 		let earlier = [for index in 0..position { at(supplied.locals, index) }]
 		let expected = at(types, position)
 		let isBorrowed = checker.state.types.isCallback(expected)
 			and functionArguments.borrowsCallback(checker, target, position)
+		if default is DefaultArgument.Entry {
+			continue
+		}
 		let value = defaultValue(checker, body, default, earlier, types, expected, isBorrowed, span)
 			?? return false
 		supplied.effects = supplied.effects.followedBy(value.effects)

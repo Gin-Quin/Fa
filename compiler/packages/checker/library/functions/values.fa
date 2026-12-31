@@ -220,7 +220,8 @@ export namespace = {
 		-- The place of the function is read before the arguments run.
 		let read = iteration.selecting(body, (body, mark): GivenValues? => {
 			let read = indirectArguments(checker, body, signature, given, span) ?? return none
-			let last = read.values?.get(-1)?.span() ?? span
+			let values = read.values ?? return none
+			let last = values.get(-1)?.span() ?? span
 			if references.checkHeld(checker, body, called.expression, mark, last) {
 				read
 			} else {
@@ -726,7 +727,7 @@ function signatureParameter = (
 
 -- What a value of a type without text says, or none for a type that has one.
 function missingText = (checker: Checker, valueType: ValueType): String? => {
-	let types = checker.state.types
+	use types = checker.state.types
 	if types.alternative(valueType, Kind.Task) is not none {
 		"A task has no text. Await it and print its result"
 	} else if types.alternative(valueType, Kind.Function) is not none {
@@ -808,7 +809,7 @@ function indirectArguments = (
 
 -- Whether a wrapper can give each argument and the result their types.
 function isAdaptable = (checker: Checker, source: FunctionType, target: FunctionType): Boolean => {
-	let types = checker.state.types
+	use types = checker.state.types
 	let hasSameInputs = source.printsArguments
 		or source.variadic == target.variadic
 			and (not source.variadic or source.parameters.get(-1) == target.parameters.get(-1))

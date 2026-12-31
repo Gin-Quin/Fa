@@ -9,9 +9,6 @@ let coroutine = "@llvm.coro.id("
 
 -- From LLVM IR to an executable: `llc` or `opt`, then the linker.
 export namespace = {
-	-- The C compiler links a program, with the libraries of the system.
-	let linker = "cc"
-
 	type Options = {
 		-- Optimize the program, as `fa build` does.
 		isOptimized: Boolean = false
@@ -35,6 +32,10 @@ export namespace = {
 	compiled once.
 	---
 	type Linker = {
+		-- The folder of the compiler, with the runtime and the tools of LLVM.
+		home: String
+		-- The C compiler links a program, with the libraries of the system.
+		command = "cc"
 		-- A directory for the files of this command alone. `close` deletes it.
 		directory: String
 		-- The units that have an object, by their identity.
@@ -43,11 +44,11 @@ export namespace = {
 		compiled = 0
 	}
 
-	function open = (): Linker throws Failure.Files => {
+	function open = (home: String = installation.home()): Linker throws Failure.Files => {
 		let directory = Directory.createTemporary() catch error => {
 			throw Failure.Files { message = problem(error) }
 		}
-		{ directory }
+		{ home = copy home, directory }
 	}
 
 	function close = (linker: Linker) => {
@@ -59,7 +60,6 @@ export namespace = {
 	---
 	Compiles the units of a program at the same time and links them with the runtime, in this order.
 	`text` gives the LLVM IR of a unit from its name, when it is needed: together, they can take a lot of memory.
-	`executable` is an absolute path, because the linker runs in the directory of the objects.
 	---
 	function link = (
 		linker: Linker
@@ -69,14 +69,14 @@ export namespace = {
 		libraries: Libraries
 		executable: String
 	) throws Failure | InternalError mutates linker => {
-		let { directory } = linker
+		let { home, directory } = linker
 		use known = linker.known
 		function compile = (name: String): Compiled throws Failure | InternalError => {
 			let unit = try text(name)
 			let identity = identityOf(unit, options)
 			let isKnown = known.includes(identity)
 			if not isKnown {
-				try compileUnit(unit, options, paths.join(directory, objectOf(identity)))
+				try compileUnit(home, unit, options, paths.join(directory, objectOf(identity)))
 			}
 			{ identity, isKnown }
 		}
@@ -93,7 +93,7 @@ export namespace = {
 			}
 		}
 		try linkObjects(
-			directory
+			linker
 			objects.map((object) => objectOf(object.identity))
 			options
 			libraries
@@ -122,35 +122,43 @@ summary: the linker copies the small functions of a unit to those that call them
 units at the same time.
 ---
 function compileUnit = (
+	home: String
 	unit: String
 	options: toolchain.Options
 	object: String
 ) throws toolchain.Failure => {
+	let tools = installation.tools(home)
 	let text = "{object}.ll"
 	-- The target gives the alignments that the layouts rely on.
-	let triple = try target()
+	let triple = try target(home)
 	File.writeText(text, "target triple = \"{triple}\"\n{unit}") catch error => {
 		throw toolchain.Failure.Files { message = problem(error) }
 	}
 	if options.isOptimized {
-		try transform("opt", ["-passes=thinlto-pre-link<O2>", "-thinlto-bc"], options, text, object)
+		try transform(
+			paths.join(tools, "opt")
+			["-passes=thinlto-pre-link<O2>", "-thinlto-bc"]
+			options
+			text
+			object
+		)
 		return
 	}
 	let compilation = ["-O0", "-filetype=obj", "-relocation-model=pic", "-function-sections"]
 	if not unit.includes(coroutine) {
-		try transform("llc", compilation, options, text, object)
+		try transform(paths.join(tools, "llc"), compilation, options, text, object)
 		return
 	}
 	-- `llc` does not know coroutines.
 	let split = "{object}.bc"
 	let passes = "-passes=coro-early,cgscc(coro-split),coro-cleanup"
-	try transform("opt", [passes], options, text, split)
-	try transform("llc", compilation, options, split, object)
+	try transform(paths.join(tools, "opt"), [passes], options, text, split)
+	try transform(paths.join(tools, "llc"), compilation, options, split, object)
 }
 
 -- The machine that the runtime was compiled for, as LLVM names it.
-function target = (): String throws toolchain.Failure.Files => {
-	let path = paths.join(installation.native(), "target")
+function target = (home: String): String throws toolchain.Failure.Files => {
+	let path = paths.join(installation.native(home), "target")
 	let text = File.readText(path) catch error => {
 		throw toolchain.Failure.Files { message = "{path}: {problem(error)}" }
 	}
@@ -165,28 +173,26 @@ function transform = (
 	output: String
 ) throws toolchain.Failure => {
 	let verification = if isChecked { [] } else { ["-disable-verify"] }
-	try run(paths.join(installation.tools(), tool), [
-		...verification
-		...options
-		"-o"
-		output
-		input
-	])
+	let advice = "The native target needs `{paths.name(tool)}`. Install it with `rustup component add llvm-tools`"
+	try run(tool, [...verification, ...options, "-o", output, input], advice)
 }
 
 ---
-Links objects of this directory. The linker runs in it, so that the result does not depend on where
+Links objects of the directory. The linker runs in it, so that the result does not depend on where
 the directory is.
 ---
 function linkObjects = (
-	directory: String
+	{ home, command, directory }: toolchain.Linker
 	objects: Array<String>
 	options: toolchain.Options
 	libraries: toolchain.Libraries
 	executable: String
 ) throws toolchain.Failure => {
+	let current = File.resolve(".") catch error => {
+		throw toolchain.Failure.Files { message = problem(error) }
+	}
 	mutable texts: Array<String> = []
-	let lld = paths.join(installation.tools(), "gcc-ld")
+	let lld = paths.join(installation.tools(home), "gcc-ld")
 	if Directory.exists(lld) {
 		for text in ["-B{lld}", "-fuse-ld=lld"] { texts.push(text) }
 	} else if options.isOptimized {
@@ -198,34 +204,34 @@ function linkObjects = (
 	}
 	for object in objects { texts.push(object) }
 	let runtime = if options.isChecked { "checked-runtime.a" } else { "runtime.a" }
-	texts.push(paths.join(installation.native(), runtime))
+	texts.push(paths.join(installation.native(home), runtime))
 	for folderOfLibraries in libraries.directories {
 		texts.push("-L{folderOfLibraries}")
 		texts.push("-Wl,-rpath,{folderOfLibraries}")
 	}
 	for name in libraries.names { texts.push("-l{name}") }
-	for text in ["-lm", "-Wl,--gc-sections", "-o", executable] { texts.push(text) }
-	try run(toolchain.linker, texts, directory)
+	for text in ["-lm", "-Wl,--gc-sections", "-o", paths.join(current, executable)] {
+		texts.push(text)
+	}
+	let advice = "The native target needs a C compiler to link: `{command}` is not found"
+	try run(command, texts, advice, directory)
 }
 
+-- `advice` says what to do when the command is missing.
 function run = (
 	command: String
 	texts: Array<String>
+	advice: String
 	directory: String? = none
 ) throws toolchain.Failure => {
-	let name = paths.name(command)
-	let result = Process.capture(command, texts, directory) catch error => when error is {
-		ProcessError.NotFound => {
-			let advice = if name == toolchain.linker {
-				"The native target needs a C compiler to link: `cc` is not found"
-			} else {
-				"The native target needs `{name}`. Install it with `rustup component add llvm-tools`"
-			}
-			throw toolchain.Failure.Missing { advice }
-		}
-		else => throw toolchain.Failure.Files { message = "{command}: {error}" }
+	let result = Process.capture(command, texts, directory) catch error => {
+		if error is ProcessError.NotFound { throw toolchain.Failure.Missing { advice } }
+		throw toolchain.Failure.Files { message = "{command}: {error}" }
 	}
 	if result.status != 0 {
-		throw toolchain.Failure.Tool { name, message = String.fromUtf8Lossy(result.errors) }
+		throw toolchain.Failure.Tool {
+			name = paths.name(command)
+			message = String.fromUtf8Lossy(result.errors)
+		}
 	}
 }

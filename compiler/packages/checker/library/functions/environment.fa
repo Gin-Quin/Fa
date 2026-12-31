@@ -132,9 +132,9 @@ export namespace = {
 			}
 			body.access.captures.give(local, given)
 			let borrowed: Map<LocalId, Boolean> = copy outer.borrowedCaptures.get(source) ?? []
-			for (place, isFollowed) in borrowed {
+			for place in borrowed.keys().toArray().sort() {
 				let inner = captured.environment(checker, body, outer, place) ?? return false
-				body.borrowCapture(local, inner, isFollowed)
+				body.borrowCapture(local, inner, borrowed.get(place) ?? false)
 			}
 			if not overlap.shareCode(checker, body, outer, local, source)
 				or not computed.shareDerivation(checker, body, outer, local, source) {

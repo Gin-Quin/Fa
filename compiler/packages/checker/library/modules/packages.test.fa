@@ -1,0 +1,279 @@
+use checker = root.check
+use { Checked, CheckResult } = root.check
+use { Body, ExpressionKind, Program, Statement, Target, ValueType } = root.checked.core
+use { FileKind, fromPaths, Layout } = deps.codebase.codebase
+use { parse, ParsedFiles, parseFiles } = deps.parser.parser
+
+type File = { path: String, text: String }
+
+-- Checks the file at this path in a package of these files.
+function check = (files: Array<File>, path: String): Checked => {
+	mutable codebase = fromPaths(Layout.package, files.map((file) => file.path), none)
+	let entry = codebase.fileByPath(path)
+	assert entry is not none and 0 <= entry < codebase.files.length
+	if path.startsWith("application/") { codebase.files[entry].kind = FileKind.Program }
+	let sources = codebase.files.map((known) => {
+		let file = files.find((file) => file.path == known.path)
+		{ name = copy known.path, source = (file?.text ?? "").toUtf8() }
+	})
+	let parsed = parseFiles(sources)
+	assert not parsed.tree.hasErrors()
+	let loaded = [for position in 0..sources.length { position }]
+	let result = checker.check(parsed, codebase, loaded, entry, Target.bun, [])
+	assert result is CheckResult.Checked
+	copy result
+}
+
+function messages = (checked: Checked): Array<String> =>
+	checked.diagnostics.map((problem) => problem.message)
+
+-- The codes of the errors, without those of the warnings.
+function errors = (checked: Checked): Array<String> => [
+	for problem in checked.diagnostics { if problem.isError() { problem.code ?? "syntax" } }
+]
+
+function programOf = (checked: Checked): Program => {
+	assert messages(checked) == []
+	assert checked.program is not none
+	copy checked.program
+}
+
+function application = (text: String): Checked =>
+	check([{ path = "application/main.fa", text }], "application/main.fa")
+
+function module = (text: String): Checked =>
+	check([{ path = "library/read.fa", text }], "library/read.fa")
+
+test "an application receives its arguments and can give its status" {
+	let program = programOf(
+		application("export function = (arguments: Array<String>): Integer => arguments.length")
+	)
+	let result = program.code.block(program.entry.block).result
+	assert result is not none
+	let call = copy program.code.expression(result).kind
+	assert call is ExpressionKind.Call
+	let given = call.arguments.get(0)
+	assert given is not none
+	assert program.code.expression(given).kind is ExpressionKind.Arguments
+}
+
+test "an application exports a function that the system can call" {
+	for text in [
+		"export = 2"
+		"export function = (n: Integer) => n"
+		"export function = (): String => \"hello\""
+		"let only = 1"
+	] { assert errors(application(text)) == ["MOD015"] }
+	let mixed = "console.log(1)\nexport function = () => console.log(2)"
+	assert errors(application(mixed)) == ["MOD006"]
+}
+
+test "a configuration exports a value after its initialization" {
+	let text = "let name = \"tools\"\nexport = {{ name, version = \"1.0.0\" }}"
+	let program = programOf(check([{ path = "package.fa", text }], "package.fa"))
+	assert program.entry.modules.length == 2
+	let result = program.code.block(program.entry.block).result
+	assert result is not none
+	assert program.code.expression(result).valueType is ValueType.Object
+}
+
+test "the check of a library does not call its export" {
+	let program = programOf(module("export function = (name: String) => \"Hello {{name}}\""))
+	let block = program.code.block(program.entry.block)
+	assert block.statements.length == 0 and block.result is none
+}
+
+test "an error of the entry leaves the program" {
+	let failure = "type Failure = Errors {{ Lost }}"
+	let program = programOf(
+		application("{failure}\nexport function = (): Void throws Failure => throw Failure.Lost")
+	)
+	assert program.entry.errors is not ValueType.Never
+	let statements = copy program.code.block(program.entry.block).statements
+	assert statements.length == 1
+	assert statements.get(0) is Statement.Expression
+}
+
+test "an application uses the library of its package" {
+	let main = "use {{ format }} = library.utils
+use Numbers = library.numbers
+export function = () => console.log(format(Numbers.answer))"
+	let files: Array<File> = [
+		{ path = "library/utils/format.fa", text = "export function = (n: Integer) => \"{{n}}\"" }
+		{ path = "library/numbers.fa", text = "export namespace = {{ let answer = 42 }}" }
+		{ path = "application/main.fa", text = main }
+	]
+	assert programOf(check(files, "application/main.fa")).entry.modules.length == 1
+}
+
+test "groups of tests have helpers of their own and see the declarations around them" {
+	let text = "let value = 2
+namespace one = {{
+	function helper = () => value + 1
+	test \"sum\" {{ assert helper() == 3 }}
+}}
+namespace two = {{
+	let amount = 5
+	function helper = () => value + amount
+	test \"sum\" {{ assert helper() == 7 }}
+}}
+"
+	let path = "library/suite.test.fa"
+	let { tests } = programOf(check([{ path, text }], path))
+	assert tests.map((known) => "{known.name} {known.body.modules.length}")
+		== ["one.sum 1", "two.sum 2"]
+}
+
+test "an empty pattern is checked in its scope and is no statement" {
+	let program = programOf(
+		application(
+			"let {{}} = source()\nfunction source = () => ({{ n = 1 }})\nexport function = () => 0"
+		)
+	)
+	assert program.entry.modules.length == 0
+	assert program.code.block(program.entry.block).statements.length == 0
+	let missing = application("let {{}} = missing\nexport function = () => 0")
+	assert errors(missing) == ["E-DECL-1"]
+	assert not messages(missing).some((message) => message.includes("default"))
+}
+
+test "the names of the namespaces are reserved for them, but not for fields" {
+	for name in ["folder", "root", "library", "deps", "std"] {
+		let path = "library/{name}.fa"
+		let named = check([{ path, text = "export = 3" }], path)
+		let others = [
+			"let {name} = 3\nexport = {name}"
+			"export function = ({name}: Integer) => {name}"
+			"use {name} = folder\nexport = 1"
+			"export function = () => {{ let {name} = 1\n{name} }}"
+			"export function = <{name}: Integer>() => {name}"
+			"let {{ {name} }} = {{ {name} = 3 }}\nexport = {name}"
+		]
+		for checked in [named, ...others.map((text) => module(text))] {
+			assert errors(checked) == ["MOD019"]
+			assert not checked.diagnostics.some((problem) => problem.code == "W-DECL-1")
+		}
+		programOf(module("let item = {{ {name} = 1 }}\nexport = item.{name}"))
+	}
+}
+
+test "a name alone is not another file of the package" {
+	for { text, suggestion } in [
+		{ text = "export = total", suggestion = "folder.total" }
+		{ text = "export = count", suggestion = "root.count" }
+		{ text = "export = folder.count", suggestion = "no member named" }
+		{ text = "export = root.total", suggestion = "no member named" }
+	] {
+		let path = "library/reports/summary.fa"
+		let files: Array<File> = [
+			{ path = "library/count.fa", text = "export = 1" }
+			{ path = "library/reports/total.fa", text = "export = 2" }
+			{ path, text }
+		]
+		let checked = check(files, path)
+		assert errors(checked) == ["E-DECL-1"]
+		assert messages(checked).every((message) => message.includes(suggestion))
+	}
+}
+
+test "a missing member in a pattern is reported once, at the alias" {
+	for { pattern, value } in [
+		{ pattern = "missing", value = "missing" }
+		{ pattern = "missing as value", value = "value" }
+		{ pattern = "missing {{ value }}", value = "value" }
+	] {
+		let checked = module("use {{ {pattern} }} = folder\nexport = {value}")
+		assert errors(checked) == ["E-DECL-1"]
+		assert messages(checked).get(0)?.includes("no member named `missing`") ?? false
+	}
+}
+
+test "a type of another file is named by its path" {
+	for { valueType, message } in [
+		{ valueType = "Box<Integer>", message = "folder.Box" }
+		{ valueType = "models.Box<Integer>", message = "folder.models" }
+		{ valueType = "models.nested.Point", message = "folder.models" }
+		{ valueType = "folder.models.Missing<Integer>", message = "no member named `Missing`" }
+	] {
+		let path = "library/check.fa"
+		let files: Array<File> = [
+			{ path = "library/Box.fa", text = "export type<Item> = {{ value: Item }}" }
+			{ path = "library/models/Box.fa", text = "export type<Item> = {{ value: Item }}" }
+			{ path = "library/models/nested/Point.fa", text = "export type = {{ x: Integer }}" }
+			{ path, text = "export function = (item: {valueType}) => item" }
+		]
+		let checked = check(files, path)
+		assert errors(checked) == ["E-DECL-1"]
+		assert messages(checked).get(0)?.includes(message) ?? false
+	}
+}
+
+test "an alias in a block tells a missing path from a local value" {
+	for { binding, declaration } in [
+		{ binding = "use result = other", declaration = "let other = 1\n" }
+		{ binding = "use {{ result }} = other", declaration = "let other = {{ result = 1 }}\n" }
+	] {
+		for { local, isMissing } in [
+			{ local = "", isMissing = true }
+			{ local = declaration, isMissing = false }
+		] {
+			let path = "library/read.fa"
+			let text = "export function = (): Integer => {{\n{local}{binding}\nresult\n}}"
+			let checked = check(
+				[{ path = "library/other.fa", text = "export = 3" }, { path, text }]
+				path
+			)
+			assert errors(checked) == if isMissing { ["E-DECL-1"] } else { [] }
+			assert checked.program is none == isMissing
+			assert messages(checked).some((message) => message.includes("folder.other"))
+				== isMissing
+		}
+	}
+}
+
+test "an alias conflicts with a declaration, and a path does not" {
+	function read = (text: String): Checked => {
+		let path = "library/read.fa"
+		let count = "export function = (): Integer => 4"
+		check([{ path = "library/count.fa", text = count }, { path, text }], path)
+	}
+	programOf(read("function count = () => 1\nexport = count() + folder.count()"))
+	let conflict = read("function count = () => 1\nuse count = folder.count\nexport = count()")
+	assert errors(conflict) == ["E-DECL-2"]
+}
+
+test "a function that changes a private value of its file needs no word at its call" {
+	let clear = "export namespace = {{ function clear = () mutates names => names.clear() }}"
+	for body in ["{{ clear() }}", "do {{ clear() }}"] {
+		let path = "application/main.fa"
+		let main = "use {{ clear }} = library.store\nexport function = () => {body}"
+		programOf(
+			check(
+				[
+					{ path, text = main }
+					{ path = "library/store.fa", text = "mutable names = [\"Ada\"]\n{clear}" }
+				]
+				path
+			)
+		)
+	}
+}
+
+-- Checks a script outside any package.
+function script = (text: String): Checked => {
+	let tree = parse(text.toUtf8())
+	let files = ParsedFiles { tree = copy tree, roots = [tree.root] }
+	let codebase = fromPaths(Layout.standalone, ["total.fa"], "total.fa")
+	let result = checker.check(files, codebase, [0], 0, Target.bun, [])
+	assert result is CheckResult.Checked
+	copy result
+}
+
+test "a file outside a package has its own paths" {
+	let missing = script(
+		"use {{ total }} = root\nuse local = folder\nconsole.log(total, local.total)\n"
+	)
+	assert errors(missing) == ["E-DECL-1", "E-DECL-1"]
+	assert messages(missing).every((message) => message.includes("no member named `total`"))
+	assert messages(script("export = 1\nconsole.log(folder.total, root.total)\n")) == []
+}

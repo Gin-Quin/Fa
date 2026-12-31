@@ -48,7 +48,7 @@ export namespace = {
 		) catch error => {
 			when error is {
 				toolchain.Failure.Tool as { name, message } => {
-					if name != toolchain.linker or not program.callsC() { throw error }
+					if name != linker.command or not program.callsC() { throw error }
 					let advice = "The libraries of C can't be linked. Name each one in `build.link` of `package.fa`, and its folder in `build.libraryPaths`:\n{message.trimEnd()}"
 					throw toolchain.Failure.Missing { advice }
 				}

@@ -469,14 +469,12 @@ export namespace = {
 			none
 		}
 		let resultValue = if range is none { none } else { start.facts.newValue(range) }
-		mutable contract = Contract { access = copy start.access.interface }
-		contract.preconditions = contracts.clauses(
-			checker
-			start
-			preconditions
-			ConditionOf.precondition
-		)
+		let asked = contracts.clauses(checker, start, preconditions, ConditionOf.precondition)
 			?? return none
+		mutable contract = Contract {
+			access = copy start.access.interface
+			preconditions = asked
+		}
 		let published = if firstGuarantee is none {
 			clauseSpan is none
 				or contractFields.publish(contract, start, parameters, none) is not none

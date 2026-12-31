@@ -114,8 +114,8 @@ function main(): Void {{
 }}
 
 function deep(): Void {{
-{locals}	call deep()
-}}
+	call deep()
+{locals}}}
 ")
 	assert outcome(program)
 		== Outcome { status = 101, output = "", errors = "stop: out of memory\n" }

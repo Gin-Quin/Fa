@@ -580,7 +580,7 @@ function passedValue = (
 		}
 		Passing.Items => {
 			if given is not ValueType.Array { return none }
-			let valueType = passedItems(checker, given.id, target, span) ?? return none
+			let valueType = passedItems(checker, given, target, span) ?? return none
 			{ passing = Passing.Items, valueType }
 		}
 		Passing.Address => {
@@ -588,7 +588,10 @@ function passedValue = (
 			if not checkCType(checker, valueType, span) { return none }
 			{ passing = Passing.Address, valueType }
 		}
-		else => { passing = Passing.Value, valueType = designating(checker, parameter, given) }
+		else => PassedValue {
+			passing = Passing.Value
+			valueType = designating(checker, parameter, given)
+		}
 	}
 }
 

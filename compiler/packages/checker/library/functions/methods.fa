@@ -155,7 +155,7 @@ export namespace = {
 	}
 
 	function methodOwnerFor = (checker: Checker, valueType: ValueType): Integer? => {
-		let types = checker.state.types
+		use types = checker.state.types
 		let owner = when valueType is {
 			ValueType.Object | ValueType.Cell as { id } => return types.objectOwner(id)
 			ValueType.Enumeration as id => ValueType.Enumeration(types.wholeEnumeration(id))

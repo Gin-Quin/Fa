@@ -1,0 +1,302 @@
+use checker = root.check
+use { Checked, CheckResult } = root.check
+use { maximumDepth, Target } = root.checked.core
+use { fromPaths, Layout } = deps.codebase.codebase
+use { parse, ParsedFiles } = deps.parser.parser
+
+-- Deep code: the checker refuses what nests deeper than `maximumDepth` with `E-LIMIT-1`, accepts
+-- what stays under it, and never overflows the stack.
+function check = (source: String): Checked => {
+	let tree = parse(source.toUtf8())
+	assert not tree.hasErrors()
+	let files = ParsedFiles { tree = copy tree, roots = [tree.root] }
+	let codebase = fromPaths(Layout.standalone, ["main.fa"], "main.fa")
+	let result = checker.check(files, codebase, [0], 0, Target.bun, [])
+	assert result is CheckResult.Checked
+	copy result
+}
+
+function codes = (checked: Checked): Array<String> =>
+	checked.diagnostics.map((problem) => problem.code ?? "syntax")
+
+function isRefused = (source: String): Boolean => {
+	let checked = check(source)
+	let found = codes(checked)
+	checked.program is none
+		and found.filter((code) => code == "E-LIMIT-1").length == 1
+		and found.every((code) => code is "E-LIMIT-1" | "W-BOOL-1")
+}
+
+function isAccepted = (source: String): Boolean => check(source).program is not none
+
+function chain = (head: String, link: String, count: Integer, tail: String): String =>
+	"{head}{repeated(link, count)}{tail}\n"
+
+function repeated = (text: String, count: Integer): String => {
+	assert count >= 0
+	text.repeat(count)
+}
+
+-- `count` lines, each with its position.
+function lines = (count: Integer, line: (position: Integer) => String): String =>
+	[for position in 0..count { "{line(position)}\n" }].join("")
+
+-- Each call needs the next body for its inferred result or its condition.
+function callChain = (declaration: String, count: Integer): String =>
+	lines(count, (position) => "{declaration} f{position} = () => f{position + 1}()")
+		+ "{declaration} f{count} = () => true\nconsole.log(f0())\n"
+
+-- `count` blocks, each inside the one before, around `code`.
+function nestedBlocks = (count: Integer, code: String): String =>
+	"{repeated("if 1 < 2 {{\n", count)}{code}\n{repeated("}}\n", count)}"
+
+test "the first step of an inference names the function" {
+	let sum = repeated("1 + ", 254)
+	let checked = check("function f = () => {sum}g()\nfunction g = () => 1\n")
+	assert checked.diagnostics.map(
+		(problem) => problem.message.includes("write the result type of `g`")
+	)
+		== [true]
+}
+
+test "a chain of inferred functions" {
+	assert isAccepted(callChain("function", 126))
+	assert isAccepted(callChain("predicate", 126))
+	assert isRefused(callChain("predicate", 302))
+	let long = callChain("function", 302)
+	assert isRefused(long)
+	let first = check(long).diagnostics.map((problem) => problem.message).get(0) ?? ""
+	assert first.includes("write the result type of `f")
+}
+
+test "earlier predicates still nest in a later condition" {
+	let source = "predicate p0 = () => true\n"
+		+ lines(
+			maximumDepth - 1
+			(position) => "predicate p{position + 1} = () => not p{position}()"
+		)
+	assert isAccepted(source)
+	assert isRefused("{source}predicate last = () => not p{maximumDepth - 1}()\n")
+}
+
+test "a predicate cannot double its condition at each step" {
+	function doubling = (count: Integer): String =>
+		"predicate p0 = (x: Integer, y: Integer) => x < y\n"
+			+ lines(count, (previous) => {
+				let calls = "p{previous}(x, y) or p{previous}(y, x)"
+				"predicate p{previous + 1} = (x: Integer, y: Integer) => {calls}"
+			})
+	assert isAccepted(doubling(7))
+	assert isRefused(doubling(40))
+}
+
+-- Saved tests that each read the one before: following the last one walks the chain only as far as
+-- the weight limit lets a test be remembered, also from the deepest code.
+test "a long chain of saved tests is followed within the limit" {
+	let tests = lines(299, (previous) => "let t{previous + 1} = t{previous} and i > {previous + 1}")
+	let last = "if {repeated("true and ", 100)}t299 {{ console.log(i) }}\n"
+	let deep = "{repeated("if i < 5000 {{\n", 60)}{last}{repeated("}}\n", 60)}"
+	let first = "if t299 {{ console.log(i) }}\n"
+	assert isAccepted(
+		"function run = (i: Integer) => {{\nlet t0 = i < 10\n{tests}{first}{deep}}}\nrun(1)\n"
+	)
+}
+
+-- Each saved test reads the one before twice: its weight doubles, so it soon stops being
+-- remembered.
+test "saved tests that double stop being remembered" {
+	let tests = lines(40, (previous) => "let b{previous + 1} = b{previous} and b{previous}")
+	let uses = "if b40 {{ console.log(i) }}\nif b6 {{ console.log(i) }}\n"
+	assert isAccepted(
+		"function run = (i: Integer) => {{\nlet b0 = i < 10\n{tests}{uses}}}\nrun(1)\n"
+	)
+}
+
+-- Each body asks for two instances that no other body asked for, so a check that went on after the
+-- first refusal would never end.
+test "endless instances are refused at the first limit" {
+	assert isRefused(
+		"function grow = <T>(value: T): Integer => grow([value]) + grow({{ value }})\ngrow(1)\n"
+	)
+	let pair = "function pair = (callback: <T>(value: T) => Integer): Integer =>"
+	for body in [
+		"1 + pair(<T>(_value: T): Integer => 1)"
+		"callback(1) + pair(<T>(_value: T): Integer => pair(<T>(_value: T): Integer => 1))"
+	] { assert isRefused("{pair} {body}\npair(<T>(_value: T): Integer => 1)\n") }
+}
+
+test "recursion with an ever larger type counts towards the limit" {
+	assert isRefused(
+		"function grow = <T>(value: T): Integer => grow([value])\nconsole.log(grow(1))\n"
+	)
+	let grow = "function grow = (self): Integer => Cell {{ value = [self.value] }}.grow()"
+	assert isRefused(
+		"type Cell<T> = {{ value: T, {grow} }}\nconsole.log(Cell {{ value = 0 }}.grow())\n"
+	)
+}
+
+test "a long `else if` chain is refused" {
+	assert isRefused(chain("", "if true {{}} else ", 535, "{{}}"))
+	assert isRefused(chain("", "if true {{}} else ", 3000, "{{}}"))
+}
+
+test "code at the limit reports it once" {
+	for count in 250..260 {
+		for source in [
+			chain("let x = ", "1 + ", count, "1")
+			chain("let x = ", "1 < ", count, "1")
+			chain("let x = ", "true and ", count, "true")
+			chain("let b = true\n", "if b {{}} else ", count, "{{}}")
+			chain("let b = true\nlet x = ", "if b {{ 1 }} else ", count, "{{ 1 }}")
+		] {
+			assert codes(check(source)).filter((code) => code == "E-LIMIT-1").length <= 1
+		}
+	}
+}
+
+-- A chain counts one level per link and its operands one more, as the checked program nests: a
+-- top-level sum of `maximumDepth` operands is the deepest accepted.
+test "a chain at the limit is accepted and one link more is refused" {
+	for { head, link, tail } in [
+		{ head = "let x = ", link = "1 + ", tail = "1" }
+		{ head = "let x = ", link = "1 < ", tail = "1" }
+		{ head = "let x = ", link = "true and ", tail = "true" }
+	] {
+		assert isAccepted(chain(head, link, maximumDepth - 1, tail))
+		assert isRefused(chain(head, link, maximumDepth, tail))
+	}
+	-- each `if` is a link, the last block and its value two levels more
+	let head = "let b = true\nlet x = "
+	assert isAccepted(chain(head, "if b {{ 1 }} else ", maximumDepth - 2, "{{ 1 }}"))
+	assert isRefused(chain(head, "if b {{ 1 }} else ", maximumDepth - 1, "{{ 1 }}"))
+}
+
+test "a long sum is refused" {
+	assert isRefused(chain("", "1 + ", 16_258, "1"))
+	assert isRefused(chain("let x = ", "true and ", 50_000, "true"))
+}
+
+test "deep code under the limit is accepted" {
+	let depth = maximumDepth - 10
+	assert isAccepted(chain("let x = ", "1 + ", depth, "1"))
+	assert isAccepted(chain("let x = ", "if 1 < 2 {{ 1 }} else ", depth // 3, "{{ 2 }}"))
+	-- the deepest blocks that the parser accepts
+	assert isAccepted(nestedBlocks(124, "console.log(1)"))
+	assert isAccepted("let nested = {repeated("[", 100)}1{repeated("]", 100)}\n")
+}
+
+test "`do` blocks and loops nest down to what the parser accepts" {
+	for { start, open, middle, close } in [
+		{ start = "let x = ", open = "do {{\n", middle = "1", close = "\n}}" }
+		{ start = "", open = "do {{\n", middle = "console.log(1)", close = "\n}}" }
+		{ start = "let x = ", open = "loop {{\nbreak ", middle = "1", close = "\n}}" }
+		{ start = "", open = "loop {{\n", middle = "break", close = "\n}}" }
+	] {
+		assert isAccepted("{start}{repeated(open, 63)}{middle}{repeated(close, 63)}\n")
+	}
+}
+
+-- The body of 100 loops, each inside the one before, that count the rounds of a local.
+function nestedCounters = (beforeInner: String): String => {
+	let loops = repeated("mutable i = 0\nwhile i < 10 {{\ni += 1\n{beforeInner}\n", 100)
+	"function skip = (): Boolean => false\n{loops}{repeated("}}\n", 100)}"
+}
+
+test "nested loops share the passes of the outermost one" {
+	-- Each `continue` can reach its own loop start even on the first pass, when none of the inner
+	-- conditions can be false yet.
+	for beforeInner in ["if skip() {{ continue }}", ""] {
+		let checked = check(nestedCounters(beforeInner))
+		assert codes(checked) == []
+		assert checked.program is not none
+		assert checked.program.entry.locals.length == 100
+	}
+	let ranges = repeated("for 0..2 {{\n", 124)
+	assert isAccepted("{ranges}console.log(1)\n{repeated("}}\n", 124)}")
+	assert isRefused(chain("for 0..2 {{\n", "1 + ", maximumDepth - 1, "1\n}}"))
+}
+
+-- The deep call cannot infer the result of `later`, one level too deep: the rehearsal skips its
+-- statement, and the next call infers the result. The loop is rehearsed again with it.
+test "a result inferred during a rehearsal starts another pass" {
+	let deep = "value += {repeated("1 + ", 253)}later()\nlater()"
+	let loop_ = "mutable value = 0\nwhile value < 1 {{\n{deep}\n}}"
+	let run = "{loop_}\nlet small: UInt8 = value\nconsole.log(small)"
+	let source = "function run = () => {{\n{run}\n}}\nfunction later = () => 10\nrun()\n"
+	assert codes(check(source)) == ["E-NUM-14"]
+}
+
+test "a depth error survives the passes of a loop once" {
+	assert isRefused(chain("mutable i = 0\nwhile i < 10 {{\ni += 1\n", "1 + ", 300, "1\n}}"))
+}
+
+test "blocks and chains add up" {
+	assert isRefused(nestedBlocks(100, chain("console.log(", "1 + ", 100, "1)")))
+}
+
+test "patterns and branches count towards the limit" {
+	let count = maximumDepth + 1
+	assert isRefused(chain("let x = when 0 is {{ ", "0 => 1, ", count, "else => 2 }}"))
+	assert isRefused(chain("let x = when 0 is {{ ", "0 | ", count, "1 => 1, else => 2 }}"))
+}
+
+-- Each `?.` nests deeper than the one before it, through types that nest as deep.
+test "a chain of safe accesses" {
+	function accesses = (count: Integer): String =>
+		lines(count, (position) => "type T{position} = {{ next: T{position + 1}? }}")
+			+ "type T{count} = {{ value: Integer }}\nlet first: T0? = none\n"
+			+ "console.log(first{repeated("?.next", count)}?.value)\n"
+	assert isAccepted(accesses(30))
+	assert check(accesses(maximumDepth)).program is none
+}
+
+test "nested matches" {
+	for { open, close } in [
+		{ open = "when flag is {{ true => 1, false => ", close = " }}" }
+		{ open = "when true is {{ true => ", close = " }}" }
+		{ open = "when 1 is {{ (", close = ").. => 1, else => 2 }}" }
+		{ open = "when 1 is {{ 0..(", close = ") => 1, else => 2 }}" }
+		{ open = "when number is {{ 0..(", close = ") => 1, else => 2 }}" }
+		{ open = "when 1 is {{ 0 | (", close = ").. => 1, else => 2 }}" }
+		{ open = "when flag is {{ true => ", close = ", else => 2 }}" }
+	] {
+		let nested = "{repeated(open, 30)}2{repeated(close, 30)}"
+		assert isAccepted("let flag = true\nlet number: Integer? = none\nlet result = {nested}\n")
+	}
+}
+
+test "nested handlers" {
+	let types = "type E = Errors {{ Bad }}\nfunction load = (): Integer throws E => throw E.Bad"
+	let start = "{types}\nlet value = "
+	assert isAccepted(chain(start, "load() catch error => ", 60, "0"))
+	let handlers = repeated(" catch error => throw error)", 100)
+	assert isAccepted("{start}{repeated("(", 100)}load(){handlers} catch error => 0\n")
+}
+
+test "defaults count towards the limit" {
+	let box = "type Box = {{ value = 1 + 2 + 3 }}\nlet result = "
+	assert isRefused(chain(box, "1 + ", maximumDepth - 3, "Box {{}}.value"))
+	let types = lines(12, (previous) => {
+		let side = "T{previous} {{}}"
+		"type T{previous + 1} = {{ left = {side}, right = {side} }}"
+	})
+	assert isRefused("type T0 = {{ value = 0 }}\n{types}")
+	let functions = lines(
+		maximumDepth
+		(position) => "function f{position} = (x: {{ a = f{position + 1}({{}}) }}): Integer => x.a"
+	)
+	assert isRefused("{functions}function f{maximumDepth} = (_x: {{}}): Integer => 1\n")
+}
+
+test "constant expressions share the limit" {
+	for { head, tail } in [
+		{ head = "let x: Integer where self <= ", tail = "1 = 0" }
+		{ head = "let y: InlineArray<Integer, ", tail = "1> = []" }
+		{ head = "let pair = (1, 2)\nlet z = pair[", tail = "1]" }
+	] {
+		assert isAccepted(chain(head, "0 + ", maximumDepth - 8, tail))
+		assert isRefused(chain(head, "0 + ", maximumDepth, tail))
+	}
+	let printed = "let p = (1, 2)\nconsole.log("
+	assert isRefused(chain(printed, "1 + ", maximumDepth - 3, "p[0 + 1])"))
+}

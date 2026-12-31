@@ -195,7 +195,8 @@ impl<'ir> Walk<'_, 'ir> {
 			if let Some((function, captures)) = self.lasting_closure(&local.into()) {
 				add(function, 0, &mut captures.iter().chain(statement.inputs()));
 			} else {
-				for (captured, function) in self.functions_of(self.code.function.signature(local)) {
+				let signature = self.code.function.signature(local);
+				for &(captured, function) in &*self.functions_of(signature) {
 					add(function, captured, &mut statement.inputs().iter());
 				}
 			}

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use fa_ir::{FunctionId, LocalId, ModuleId, Operand, Place, Reference, Statement, Value};
 
 use super::super::{flow::Point, notes::Site, value};
+use super::callbacks::Values;
 use super::code::{Closure, Code, Root, Spot, handles};
 use super::derived::Derivations;
 use super::uses::Act;
@@ -40,8 +41,7 @@ pub(super) struct Walk<'a, 'ir> {
 #[derive(Clone, Copy)]
 pub(super) struct Known<'a, 'ir> {
 	pub codes: &'a [Code<'ir>],
-	/// The functions used as values.
-	pub values: &'a [FunctionId],
+	pub values: &'a Values<'ir>,
 	pub derivations: &'a Derivations,
 	pub summaries: &'a [Summary],
 	/// The values of the modules that some function changes.
@@ -140,7 +140,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			match reference {
 				Reference::Module(module) => {
 					let reads = self.module_reads(module);
-					self.summary.reads.extend(reads);
+					reads.for_each(|module| self.summary.reads.insert(module));
 				}
 				Reference::Function(id) => {
 					let reads = &self.known.summaries[id.index()].reads;
@@ -154,7 +154,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 	pub fn module_reads(&self, module: ModuleId) -> impl Iterator<Item = ModuleId> + use<'a> {
 		let summaries = self.known.summaries;
 		let compute = self.known.derivations.get(&module);
-		let reads = compute.map(|&compute| summaries[compute].reads.iter().copied());
+		let reads = compute.map(|&compute| summaries[compute].reads.iter());
 		std::iter::once(module).chain(reads.into_iter().flatten())
 	}
 

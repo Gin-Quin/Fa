@@ -32,8 +32,8 @@ pub(super) fn classify(
 	let function = &program.functions[index];
 	let mut uses = vec![Use::default(); function.locals.len()];
 	for (i, used) in uses.iter_mut().enumerate() {
-		used.plain = types.ownership(notes.locals[i]) == Category::Ordinary;
-		used.eligible = notes.temporary[i] && !used.plain;
+		used.eligible =
+			notes.temporary[i] && types.ownership(notes.locals[i]) != Category::Ordinary;
 	}
 	for source in &notes.item_sources {
 		uses[source.index()].stored = true;
@@ -41,11 +41,14 @@ pub(super) fn classify(
 	if !uses.iter().any(|u| u.eligible) {
 		return;
 	}
+	for (used, &ty) in uses.iter_mut().zip(&notes.locals) {
+		used.plain = types.ownership(ty) == Category::Ordinary;
+	}
 	let flow = Flow::new(program, function);
 	collect(function, contracts, &flow, &mut uses);
 	// A copy of a resource only takes the fields of a narrower type.
 	for (used, &ty) in uses.iter_mut().zip(&notes.locals) {
-		used.copied &= types.ownership(ty) != Category::Unique;
+		used.copied = used.copied && types.ownership(ty) != Category::Unique;
 	}
 	for &alias in &notes.lookups {
 		let usage = &mut uses[alias.index()];

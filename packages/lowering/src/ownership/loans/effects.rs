@@ -6,9 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use fa_ir::{
-	Builtin, Callee, FunctionId, FunctionType, LocalId, Operand, Ownership, Place, Statement, Type,
-};
+use fa_ir::{Builtin, Callee, FunctionId, LocalId, Operand, Ownership, Place, Statement, Type};
 
 use super::super::flow::Point;
 use super::super::places;
@@ -204,24 +202,8 @@ impl<'ir> Walk<'_, 'ir> {
 		(is_function && !can_change).then_some(parameter)
 	}
 
-	/// The functions that a value of this type can hold, each one after the number of its captures.
-	pub fn functions_of<'a>(
-		&'a self,
-		signature: &'a FunctionType,
-	) -> impl Iterator<Item = (usize, FunctionId)> + 'a {
-		let given = &signature.parameters;
-		let found = self.known.values.iter().filter_map(move |&id| {
-			let parameters = self.known.codes[id.index()].function.parameters();
-			let captured = parameters.len().checked_sub(given.len())?;
-			let mut types = parameters[captured..].iter().zip(given);
-			let has_type = types.all(|(own, given)| own.value_type == given.value_type);
-			has_type.then_some((captured, id))
-		});
-		found.inspect(|&(_, id)| _ = self.asked.borrow_mut().functions.insert(id))
-	}
-
 	/// Any function of this type runs, with captures that nothing here shows.
-	fn run_any<'a>(&'a self, ty: &'a Type, seen: &mut Vec<&'a Type>, found: &mut Effects) {
+	fn run_any(&self, ty: &'ir Type, seen: &mut Vec<&'ir Type>, found: &mut Effects) {
 		let Type::Function(signature) = ty else {
 			return;
 		};
@@ -229,7 +211,7 @@ impl<'ir> Walk<'_, 'ir> {
 			return;
 		}
 		seen.push(ty);
-		for (captured, id) in self.functions_of(signature) {
+		for &(captured, id) in &*self.functions_of(signature) {
 			let (code, summary) = (
 				&self.known.codes[id.index()],
 				&self.known.summaries[id.index()],

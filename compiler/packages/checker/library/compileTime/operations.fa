@@ -1,0 +1,110 @@
+-- The operations that only exist while compiling, like `@readFile("notes.txt")`.
+use { Checker } = root.check
+use { ValueType } = root.checked.core
+use codes = root.codes
+use { Constant } = root.compileTime.constant
+use compileTime = root.compileTime.core
+use { Known, Read } = root.compileTime.core
+use reflection = root.compileTime.reflection
+use derived = root.derived.core
+use { Argument } = root.generics.core
+use { Body, ReturnRule } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use { Wants } = root.values
+use { Data } = deps.operations.data
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+let names = ["readFile", "readDirectory", "typeToString", "typeToSchema", "parseJson"]
+
+export namespace = {
+	-- The value of the call when it names one of them, or else nothing. A declaration of the program
+	-- hides them.
+	function operation = (
+		checker: Checker
+		node: NodeId
+		wants: Wants
+		identity: UInt64
+	): Known? mutates checker.state => {
+		let call = syntax.view(checker.tree, node)
+		if call is not View.Call { return none }
+		let name = checker.text(syntax.identifier(checker.tree, call.callee) ?? return none)
+		if checker.state.modules.hasBinding(name) { return none }
+		let span = checker.span(node)
+		if name == "import" {
+			checker.later({ construct = "`@import`", level = 7 }, span)
+			return Known.Failed
+		}
+		if not names.includes(name) { return none }
+		checker.state.compileTime.isUsed = true
+		if call.arguments.length != 1 {
+			let code = if call.arguments.length == 0 { codes.missingArgument } else {
+				codes.tooManyArguments
+			}
+			checker.error(code, "`@{name}` takes one argument", span)
+			return Known.Failed
+		}
+		let argument = call.arguments[0]
+		let constant = when name is {
+			"typeToString" => reflection.typeToString(checker, argument)
+			"typeToSchema" => reflection.typeToSchema(checker, argument)
+			"parseJson" => parseJson(checker, argument, wants, span, identity)
+			else => readPath(checker, argument, name == "readDirectory", identity)
+		}
+		if constant is none { Known.Failed } else { Known.Value { constant } }
+	}
+}
+
+-- The text that the compiler knows here.
+function textAt = (checker: Checker, node: NodeId): String? mutates checker.state => {
+	let wants = Wants.Type { valueType = ValueType.String }
+	let known = compileTime.computed(checker, none, node, wants)
+	if known is not Known.Value { return none }
+	use data = known.constant.data
+	if data is Data.Text { data.text } else { none }
+}
+
+function readPath = (
+	checker: Checker
+	node: NodeId
+	isDirectory: Boolean
+	identity: UInt64
+): Constant? mutates checker.state => {
+	let path = textAt(checker, node) ?? return none
+	let span = checker.span(node)
+	mutable valueType = ValueType.String
+	if isDirectory {
+		let entry = reflection.preludeType(checker, "DirectoryEntry", span) ?? return none
+		valueType = checker.state.types.array(entry)
+	}
+	let file = checker.state.modules.position(checker.tree.sourceMap.fileIndex(span.start))
+	compileTime.answered(checker, valueType, span, identity, (checker) => {
+		let item = Read { file, path, isDirectory }
+		checker.state.compileTime.reads.push({ identity, item })
+	})
+}
+
+-- The library has the functions that read the text, with the expected type or with the one that the
+-- text shows.
+function parseJson = (
+	checker: Checker
+	node: NodeId
+	wants: Wants
+	span: SourceSpan
+	identity: UInt64
+): Constant? mutates checker.state => {
+	let known = compileTime.computed(checker, none, node, Wants.Type {
+		valueType = ValueType.String
+	})
+	if known is not Known.Value { return none }
+	let text = Argument.Constant { constant = copy known.constant }
+	let expected = wants.type()
+	let name = if expected is none { "parsed" } else { "parsedAs" }
+	let items = if expected is none { [text] } else {
+		[Argument.Type { valueType = expected }, text]
+	}
+	mutable body = Body.new(ReturnRule.Constant)
+	let value = derived.libraryCall(checker, body, name, items, [], span) ?? return none
+	compileTime.answer(checker, body, value, identity)
+}

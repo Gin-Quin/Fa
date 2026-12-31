@@ -1,0 +1,2 @@
+-- The order of two positions, for `sort`. The difference of two unsigned numbers can't be negative.
+export function = (first: Integer, second: Integer): Integer => first - second

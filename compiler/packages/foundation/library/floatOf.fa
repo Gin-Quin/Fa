@@ -7,9 +7,9 @@ export function = (bits: UInt64): Float => {
 		if fraction == 0 { Float.infinity } else { Float.nan }
 	} else if exponent == 0 {
 		-- below the smallest normal number
-		Float(fraction) * 2.0 ** -1074
+		Float(fraction) * 2.0 ** -1074.0
 	} else {
-		Float(fraction + 4503599627370496) * 2.0 ** (exponent - 1075)
+		Float(fraction + 4503599627370496) * 2.0 ** (Float(exponent) - 1075.0)
 	}
 	if isNegative { -size } else { size }
 }

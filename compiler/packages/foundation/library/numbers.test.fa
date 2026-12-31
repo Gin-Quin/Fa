@@ -1,3 +1,4 @@
+use { floatOf } = root
 use { floatBits, hexadecimal } = folder
 
 test "the bits of a float follow the binary64 format" {
@@ -18,4 +19,13 @@ test "a number in base 16 has the digits asked for" {
 	assert hexadecimal(255, 2) == "FF"
 	assert hexadecimal(0x7FF8000000000000, 16) == "7FF8000000000000"
 	assert hexadecimal(4096, 1) == "1000"
+}
+
+test "bits give back their number" {
+	for value in [0.0, 1.0, -1.5, 0.1, 5e-324, 2.2250738585072014e-308, 1.7976931348623157e308] {
+		assert floatOf(floatBits(value)) == value
+	}
+	assert floatOf(floatBits(Float.infinity)) == Float.infinity
+	assert floatOf(0x8000000000000000) == 0.0
+	assert floatOf(floatBits(Float.nan)).isNaN()
 }

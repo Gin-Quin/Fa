@@ -1,0 +1,815 @@
+-- What the compiler computes: `static` values, calls with `@`, `@if` and `@for`. The check asks for a
+-- value that only a run gives, and starts again with the answer: `design/compile-time.md` gives the
+-- rules.
+use { Checker, checkedBody } = root.check
+use {
+	Block
+	Callee
+	Code
+	ExpressionId
+	ExpressionKind
+	FunctionId
+	IntegerBase
+	Program
+	ValueType
+} = root.checked.core
+use checked = root.checked.core
+use walk = root.checked.walk
+use { Visit } = root.checked.walk
+use arithmetic = root.arithmetic
+use codes = root.codes
+use { Constant } = root.compileTime.constant
+use constants = root.compileTime.constant
+use { operation } = root.compileTime.operations
+use { ConstantError } = root.constants
+use errors = root.errors
+use expressions = root.expressions
+use fieldFacts = root.fieldFacts
+use functionValues = root.functions.values
+use genericConstants = root.generics.constants
+use generics = root.generics.core
+use identity = root.identity
+use { Hasher } = root.identity
+use integerUnions = root.integerUnions
+use { Interval } = root.intervals
+use modules = root.modules.core
+use paths = root.modules.paths
+use objects = root.objects.core
+use { Body, Cover, OffsetRule, ReturnRule } = root.scopes
+use startup = root.startup.core
+use { Initializer } = root.startup.core
+use statements = root.statements
+use syntax = root.syntax
+use { View } = root.syntax
+use signatures = root.typeFunctions.signatures
+use { Effects, Value, Wants } = root.values
+use { ascending, at, small } = deps.foundation
+use { Data } = deps.operations.data
+use { Diagnostic } = deps.parser.diagnostics
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { constantNamed, constantPath, Known, Question, refined, Static, StaticKey, StaticState } = core
+
+export namespace = {
+	type Answer = Union {
+		Value = { data: Data }
+		-- The code of the error, and what happened.
+		Failure = { code: String, message: String }
+	}
+
+	-- The values that the driver computed, by the identity of what the check asked.
+	type Answers = Map<UInt64, Answer>
+
+	-- A file or a directory to read.
+	type Read = {
+		-- The position in the codebase of the file that reads it: the path starts from its
+		-- directory.
+		file: Integer
+		path: String
+		isDirectory: Boolean
+	}
+
+	-- What to read, by the identity of its answer.
+	type AskedRead = { identity: UInt64, item: Read }
+
+	-- A function to add to the file of those that the compiler writes.
+	type DerivedFunction = { name: String, text: String }
+
+	-- What the driver does before the check starts again.
+	type Asked = {
+		-- The program to run. Each test gives the value of one question.
+		program: Program?
+		-- What each answer is for: see `Answers`.
+		questions: Array<UInt64>
+		reads: Array<AskedRead>
+		functions: Array<DerivedFunction>
+	}
+
+	-- A constant, or nothing after an error or a question.
+	type Known = Union {
+		Value = { constant: Constant }
+		Failed
+	}
+
+	type StaticState = Union {
+		Pending
+		Reading
+		Read = { known: Known }
+	}
+
+	-- A `static` declaration, by its scope and its name.
+	type StaticKey = { scope: Integer, name: Name }
+
+	type Static = {
+		node: NodeId
+		state: StaticState
+		-- Whether some code names it.
+		isRead: Boolean
+	}
+
+	-- What an `@if` keeps, and what it drops.
+	type Branches = { kept: NodeId?, dropped: NodeId? }
+
+	-- A constant that has a narrower type in the branch of an `@if`.
+	type Refined = {
+		branch: SourceSpan
+		text: String
+		from: Constant
+		to: Constant
+	}
+
+	-- A value to compute: what this function gives.
+	type Question = { identity: UInt64, functionId: FunctionId, span: SourceSpan }
+
+	type SharedConstant = { constant: Constant, initializer: Initializer }
+
+	type CompileTime = {
+		statics: Map<StaticKey, Static> = []
+		-- Those that the check is reading, the outermost first.
+		reading: Array<Name> = []
+		-- Each value read so far, or nothing after an error or a question.
+		values: Map<UInt64, Known> = []
+		-- What each `@if` around declarations leaves.
+		branches: Map<NodeId, Branches> = []
+		-- The storage of the constants that are not written again at each use, by the code that
+		-- names them: a test of one says nothing of another.
+		shared: Map<String, Array<SharedConstant>> = []
+		-- What the `@if` around the code say of the constants, the outermost first.
+		refined: Array<Refined> = []
+		answers: Answers = []
+		questions: Array<Question> = []
+		-- The types built from schemas, by the identities of the declaration and of the schema.
+		rebuilt: Map<UInt64, ValueType> = []
+		reads: Array<AskedRead> = []
+		-- How many times the code read a constant.
+		read: Integer = 0
+		-- The call with `@` whose own expression is about to be checked.
+		open: NodeId? = none
+		-- The constant expression that needs a run of the compiler.
+		unfolded: NodeId? = none
+		-- How many turns of `@for` the program has.
+		turns: Integer = 0
+		-- How many types the schema in progress describes.
+		described: Integer = 0
+		-- Whether an error already says that something is too large.
+		isTooLarge: Boolean = false
+		-- Whether the program asks the compiler to run something.
+		isUsed: Boolean = false
+	}
+
+	function declareStatic = (
+		checker: Checker
+		scope: Integer
+		name: Name
+		node: NodeId
+	) mutates checker.state.compileTime => {
+		checker.state.compileTime.isUsed = true
+		let declared = Static { node, state = StaticState.Pending, isRead = false }
+		checker.state.compileTime.statics.getOrInsert({ scope, name }, declared)
+	}
+
+	-- Reads every `static` value of these scopes, even those that nothing uses.
+	function checkStatics = (
+		checker: Checker
+		isThere: (checker: Checker, scope: Integer) => Boolean
+	) mutates checker.state => {
+		let found = checker.state.compileTime.statics
+			.keys()
+			.toArray()
+			.filter((key) => isThere(checker, key.scope))
+			.sort((first, second) => {
+				let order = ascending(first.name.start, second.name.start)
+				if order != 0 { order } else { first.scope - second.scope }
+			})
+		for key in found { staticValue(checker, key) }
+	}
+
+	-- Reads a `static` value of a body where it stands: it can inspect the type of the values that
+	-- its block declares above it.
+	function staticReached = (
+		checker: Checker
+		body: Body
+		node: NodeId
+	) mutates checker.state, body => {
+		let view = syntax.view(checker.tree, node)
+		if view is not View.Static { return }
+		let scope = checker.state.modules.current
+		let types = signatures.readReflected(checker, body, node)
+		mutable isNew = false
+		for text in signatures.inspected(checker, node) {
+			let local = body.lookup(text)
+			let valueType = if local is none { none } else { body.local(local).valueType }
+			if checker.state.modules.declareLocal(text, valueType) { isNew = true }
+		}
+		if isNew {
+			checker.state.modules.changeTurn(types)
+			for (key, declared) in checker.state.compileTime.statics {
+				if key.scope == scope and key.name.start >= view.name.start {
+					declared.state = StaticState.Pending
+				}
+			}
+		}
+		staticValue(checker, { scope, name = view.name })
+	}
+
+	-- The constant that this name reads here: a `static` value, a generic argument or the variable
+	-- of an `@for`.
+	function constantNamed = (checker: Checker, text: String): Known? mutates checker.state => {
+		let bound = genericConstants.boundConstant(checker, text)
+		if bound is not none { return Known.Value { constant = bound } }
+		if checker.state.compileTime.statics.size == 0 { return none }
+		staticDeclared(checker, checker.state.modules.lookup(text) ?? return none)
+	}
+
+	-- The storage of the constant that a name gives, once some code uses it.
+	function storageNamed = (checker: Checker, text: String): Initializer? => {
+		let bound = genericConstants.boundConstant(checker, text)
+		if bound is not none { return storage(checker, text, bound) }
+		let name = checker.state.modules.lookup(text) ?? return none
+		let scope = checker.state.modules.scopeOf(name)
+		use declared = checker.state.compileTime.statics.get({ scope, name })
+		if declared is none { return none }
+		use state = declared.state
+		if state is not StaticState.Read or state.known is not Known.Value { return none }
+		storage(checker, text, state.known.constant)
+	}
+
+	function staticDeclared = (checker: Checker, name: Name): Known? mutates checker.state => {
+		let key = StaticKey { scope = checker.state.modules.scopeOf(name), name }
+		use declared = checker.state.compileTime.statics.get(key)
+		if declared is none { return none }
+		declared.isRead = true
+		staticValue(checker, key)
+	}
+
+	-- The constants of the blocks that no code names. Each turn and each instance has its own.
+	function reportUnusedConstants = (checker: Checker) mutates checker.state => {
+		mutable found: Map<Name, Boolean> = []
+		for (key, declared) in checker.state.compileTime.statics {
+			let isFree = checker.text(key.name).startsWith("_")
+				or not checker.state.modules.isBlock(key.scope)
+			let isRead = found.get(key.name) ?? isFree
+			found[key.name] = isRead or declared.isRead
+		}
+		let names = found
+			.keys()
+			.toArray()
+			.filter((name) => not (found.get(name) ?? true))
+			.sort((first, second) => {
+				let order = ascending(first.start, second.start)
+				if order != 0 { order } else { ascending(first.end, second.end) }
+			})
+		for name in names {
+			let text = checker.text(name)
+			let message = "`{text}` is never used: remove it, or start its name with `_`"
+			checker.warning(codes.unusedValue, message, name.span())
+		}
+	}
+
+	-- The constant at the end of a path, like `settings.port`.
+	function constantPath = (
+		checker: Checker
+		body: Body?
+		node: NodeId
+	): Known? mutates checker.state => {
+		let view = syntax.view(checker.tree, node)
+		if view is View.Name {
+			let text = checker.text(view.name)
+			if body is not none and body.lookup(text) is not none { return none }
+			let known = constantNamed(checker, text) ?? return none
+			if known is not Known.Value { return known }
+			return Known.Value { constant = refined(checker, known.constant, view.name.span()) }
+		}
+		if view is View.Access { constantField(checker, body, view.items) } else { none }
+	}
+
+	-- The text of a constant used as a key.
+	type ConstantKey = Union {
+		-- The error is reported.
+		Failed
+		Text = { text: String }
+	}
+
+	function constantKeyOf = (
+		checker: Checker
+		body: Body
+		node: NodeId
+	): ConstantKey? mutates checker.state => {
+		let known = constantPath(checker, body, node) ?? return none
+		if known is not Known.Value { return ConstantKey.Failed }
+		use data = known.constant.data
+		if data is Data.Text { ConstantKey.Text { text = data.text } } else { none }
+	}
+
+	-- `value[key]`, where the key is a path of fields like `nested.name`.
+	function fieldNamed = (
+		checker: Checker
+		body: Body
+		value: Value
+		key: String
+		node: NodeId
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable read = copy value
+		for name in key.split(".") {
+			let object = read.valueType()
+			let position = if object is ValueType.Object and not name.startsWith("#") {
+				checked.fieldNamed(checker.state.types.fields(object.id), name)
+			} else {
+				none
+			}
+			if object is not ValueType.Object or position is none {
+				let message = "{expressions.describe(checker, object)} has no field `{key}`"
+				checker.error(codes.unknownMember, message, checker.span(node))
+				return none
+			}
+			mutable field = objects.fieldAt(checker, read, object.id, position, span)
+			fieldFacts.observedField(checker, body, field)
+			read = field
+		}
+		read
+	}
+
+	function constantField = (
+		checker: Checker
+		body: Body?
+		operands: Array<NodeId>
+	): Known? mutates checker.state => {
+		-- The code of a body asks for the file that it names when it finds nothing here.
+		let isPath = body is none or checker.state.compileTime.statics.size > 0
+		let path = if isPath { paths.staticPath(checker, body, operands) } else { none }
+		let known = if path is none {
+			constantPath(checker, body, at(operands, 0))
+		} else {
+			staticDeclared(checker, path.name)
+		}
+		if known is none or known is Known.Failed { return known }
+		mutable found = copy known.constant
+		let start = checker.span(at(operands, 0)).start
+		let read = path?.length ?? 1
+		for operand, position in operands {
+			if position < read { continue }
+			let name = checker.text(syntax.identifier(checker.tree, operand) ?? return none)
+			if not objects.seesField(checker, found.valueType, name) { return none }
+			let value = found.field(checker.state.types, name) ?? return none
+			let end = checker.span(operand).end
+			found = refined(checker, value, SourceSpan { start, end })
+		}
+		Known.Value { constant = found }
+	}
+
+	-- The constant that this code names, with the type that the `@if` around it leave.
+	function refined = (checker: Checker, constant: Constant, code: SourceSpan): Constant => {
+		mutable narrowed = copy constant
+		for { branch, text, from, to } in checker.state.compileTime.refined {
+			let isInside = branch.start <= code.start and code.end <= branch.end
+			if isInside and text == arithmetic.source(checker, code) and from == narrowed {
+				narrowed = copy to
+			}
+		}
+		narrowed
+	}
+
+	-- A use of a constant: it writes a number or a text again, and shares the storage of a
+	-- collection.
+	function constantValue = (
+		checker: Checker
+		body: Body
+		constant: Constant
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		checker.state.compileTime.read += 1
+		if constant.isScalar() { return constants.literalOf(checker, constant, span) }
+		let text = arithmetic.source(checker, span)
+		mutable initializer = storage(checker, text, constant)
+		if initializer is none {
+			let literal = constants.literalOf(checker, constant, span)
+			initializer = startup.sharedValue(checker, literal, constant) ?? return none
+			use shared = checker.state.compileTime.shared.getOrInsert(text, [])
+			shared.push({ constant = copy constant, initializer })
+		}
+		let local = startup.initializedLocal(checker, body, initializer, span) ?? return none
+		expressions.localValue(checker, body, local, span)
+	}
+
+	-- The value of an expression that the compiler computes. The names of the code around it have no
+	-- value yet.
+	function computed = (
+		checker: Checker
+		around: Body?
+		node: NodeId
+		wants: Wants
+	): Known mutates checker.state =>
+		signatures.reflecting(
+			checker
+			around
+			[node]
+			(checker) => computedHere(checker, node, wants)
+		)
+
+	-- The same for a place that explains itself what it needs.
+	function constantAt = (
+		checker: Checker
+		node: NodeId
+		wants: Wants
+	): Constant throws ConstantError mutates checker.state => {
+		let start = checker.state.diagnostics.length
+		let known = computedHere(checker, node, wants)
+		if known is Known.Value { return known.constant }
+		let found = checker.state.diagnostics.filter((_diagnostic, index) => index >= start)
+		function isUnknown = (diagnostic: Diagnostic): Boolean =>
+			diagnostic.code == codes.undeclared or diagnostic.code == codes.unknownValue
+		if found.length == 0 or not found.every(isUnknown) { throw ConstantError.Reported }
+		for _diagnostic in found { checker.state.diagnostics.pop() }
+		checker.state.compileTime.values.delete(constantIdentity(checker, node, wants))
+		throw ConstantError.Invalid
+	}
+
+	-- The file of an expression and its place there, which are the same in every round.
+	function addPlace = (checker: Checker, node: NodeId, hasher: Hasher) mutates hasher => {
+		let span = checker.span(node)
+		let file = checker.tree.sourceMap.fileIndex(span.start)
+		let start = checker.tree.sourceMap.fileRange(file).start
+		hasher.count(checker.state.modules.position(file))
+		hasher.shortNumber(small(span.start - start))
+		hasher.shortNumber(small(span.end - start))
+	}
+
+	function placeIdentity = (checker: Checker, node: NodeId): UInt64 => {
+		mutable hasher: Hasher = {}
+		addPlace(checker, node, hasher)
+		hasher.finish()
+	}
+
+	function answer = (
+		checker: Checker
+		body: Body
+		value: Value
+		identity: UInt64
+	): Constant? mutates checker.state => {
+		let valueType = value.valueType()
+		let span = value.span()
+		answered(checker, valueType, span, identity, (checker) => {
+			let { block } = value.intoBlock(checker.state.code)
+			let code = checkedBody(body, block)
+			if code is not none {
+				-- Code that never gives a value still fails with its error.
+				let result = if valueType is ValueType.Never { ValueType.Void } else { valueType }
+				ask(checker, identity, span, result, code)
+			}
+		})
+	}
+
+	-- A test written `@test`: the driver runs it, and its failure is an error at its name.
+	function compiledTest = (
+		checker: Checker
+		node: NodeId
+		written: NodeId
+		name: String
+		body: checked.Body
+	) mutates checker.state => {
+		let identity = constantIdentity(checker, node, Wants.Discard)
+		let span = checker.span(written)
+		let answer = checker.state.compileTime.answers.get(identity)
+		if answer is Answer.Failure and answer.code != codes.evaluationLimit {
+			let message = "The test `{name}` fails: {answer.message}"
+			checker.error(codes.compiledTest, message, span)
+			return
+		}
+		answered(checker, ValueType.Void, span, identity, (checker) => {
+			ask(checker, identity, span, ValueType.Void, body)
+		})
+	}
+
+	-- What the driver gave for this question, or nothing after it asks.
+	function answered = (
+		checker: Checker
+		valueType: ValueType
+		span: SourceSpan
+		identity: UInt64
+		ask: (checker: Checker) => Void mutates checker.state
+	): Constant? mutates checker.state => {
+		checker.state.compileTime.isUsed = true
+		let answer = checker.state.compileTime.answers.get(identity)
+		if answer is none {
+			ask(checker)
+			return none
+		}
+		when answer is {
+			Answer.Value as { data } => Constant { valueType, data = copy data }
+			Answer.Failure as { code, message } => {
+				let what = if code == codes.evaluationError {
+					"The code that the compiler runs throws an error: "
+				} else if code == codes.evaluationStop {
+					"The code that the compiler runs stops: "
+				} else if code == codes.evaluationLimit {
+					"The code that the compiler runs passes a limit: "
+				} else {
+					""
+				}
+				checker.error(code, "{what}{message}", generics.askedAt(checker, span))
+				none
+			}
+		}
+	}
+
+	function unknownValue = (
+		checker: Checker
+		name: String
+		span: SourceSpan
+	) mutates checker.state => {
+		let message = "`{name}` is not known while compiling: use a literal, a `static` value or another `@` call"
+		checker.error(codes.unknownValue, message, span)
+	}
+
+	-- A call with `@`, which stands for its result. The call itself is checked in its own body.
+	function evaluatedCall = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		checker.state.compileTime.isUsed = true
+		let span = checker.span(node)
+		signatures.readReflected(checker, body, node)
+		let known = computed(checker, body, node, wants)
+		if known is not Known.Value { return none }
+		if known.constant.valueType is ValueType.Void {
+			let block = checker.state.code.addBlock({ statements = [], result = none })
+			let ran = Effects { hasEffect = true }
+			return Value.new(
+				checker.state.code
+				ExpressionKind.Do { block }
+				ValueType.Void
+				span
+				none
+				ran
+			)
+		}
+		constantValue(checker, body, known.constant, span)
+	}
+
+	-- Whether something waits for a run of the compiler.
+	function asks = (checker: Checker): Boolean =>
+		checker.state.compileTime.questions.length > 0
+			or checker.state.compileTime.reads.length > 0
+			or checker.state.derived.missing.length > 0
+
+	-- Whether this call has the mark of the compiler, unless the compiler is running it.
+	function isEvaluated = (
+		checker: Checker
+		node: NodeId
+	): Boolean mutates checker.state.compileTime => {
+		if syntax.evaluated(checker.tree, node) is none { return false }
+		if checker.state.compileTime.open != node { return true }
+		checker.state.compileTime.open = none
+		false
+	}
+
+	-- `@` only marks calls.
+	function checkMarks = (checker: Checker) mutates checker.state => {
+		for node in syntax.misplacedMarks(checker.tree) {
+			misplacedMark(checker, checker.span(node))
+		}
+	}
+
+	-- Gives whether the name is valid.
+	function misplacedMark = (
+		checker: Checker
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		let message = "`@` marks a call that the compiler runs, like `@name(…)`: a `static` value is read without it"
+		checker.error(codes.misplacedMark, message, span)
+		false
+	}
+
+	function needsItself = (checker: Checker, span: SourceSpan) mutates checker.state => {
+		if checker.isReported(codes.compileTimeCycle, span) { return }
+		let message = "The compiler needs this value to compute it"
+		checker.error(codes.compileTimeCycle, message, span)
+	}
+}
+
+function storage = (checker: Checker, text: String, constant: Constant): Initializer? => {
+	use shared = checker.state.compileTime.shared.get(text)
+	if shared is none { return none }
+	mutable found: Initializer? = none
+	for known in shared { if known.constant == constant { found = known.initializer } }
+	found
+}
+
+function staticValue = (checker: Checker, key: StaticKey): Known mutates checker.state => {
+	use declared = checker.state.compileTime.statics.get(key)
+	if declared is none { return Known.Failed }
+	use state = declared.state
+	if state is StaticState.Read { return copy state.known }
+	if state is StaticState.Reading {
+		let reading = copy checker.state.compileTime.reading
+		let first = reading.indexOf(key.name) ?? return Known.Failed
+		for name, position in reading {
+			if position >= first { core.needsItself(checker, name.span()) }
+		}
+		return Known.Failed
+	}
+	declared.state = StaticState.Reading
+	let node = declared.node
+	checker.state.compileTime.reading.push(key.name)
+	-- The body of a method sees the private fields.
+	let method = if checker.state.modules.isBlock(key.scope) { checker.state.methodOwner } else {
+		none
+	}
+	let read = checker.nested(
+		key.name.span()
+		1
+		(checker): Known? =>
+			modules.inScope(checker, key.scope, (checker) => {
+				checker.state.methodOwner = method
+				readStatic(checker, key.name, node)
+			})
+	)
+	checker.state.compileTime.reading.pop()
+	let known = read ?? Known.Failed
+	use changed = checker.state.compileTime.statics.get(key)
+	if changed is not none { changed.state = StaticState.Read { known = copy known } }
+	known
+}
+
+function readStatic = (checker: Checker, name: Name, node: NodeId): Known mutates checker.state => {
+	let view = syntax.view(checker.tree, node)
+	if view is not View.Static { return Known.Failed }
+	mutable written: ValueType? = none
+	if view.typeExpression is not none {
+		written = checker.writtenType(view.typeExpression, false) ?? return Known.Failed
+	}
+	let wants = if written is none { Wants.Value } else { Wants.Type { valueType = written } }
+	let known = core.computed(checker, none, view.value, wants)
+	if known is not Known.Value { return known }
+	let text = checker.text(name)
+	let valueType = statements.namedType(
+		checker
+		known.constant.valueType
+		checker.span(view.value)
+		written
+		"`{text}`"
+		"{text}: Integer? = none"
+	)
+		?? return Known.Failed
+	Known.Value { constant = Constant { valueType, data = copy known.constant.data } }
+}
+
+function computedHere = (
+	checker: Checker
+	node: NodeId
+	wants: Wants
+): Known mutates checker.state => {
+	let key = constantIdentity(checker, node, wants)
+	let value = checker.state.compileTime.values.get(key)
+	if value is not none { return copy value }
+	let known = identity.producing(
+		checker
+		key
+		(checker) => checker.once(none, (checker) => compute(checker, node, wants, key))
+	)
+	if known is Known.Value { genericConstants.keepKeys(checker, known.constant, node) }
+	checker.state.compileTime.values[key] = copy known
+	known
+}
+
+-- Names the expression in every round.
+function constantIdentity = (checker: Checker, node: NodeId, wants: Wants): UInt64 => {
+	use types = checker.state.types
+	mutable hasher: Hasher = {}
+	core.addPlace(checker, node, hasher)
+	hasher.number(genericConstants.contextIdentity(checker))
+	mutable inspected: Array<UInt64> = []
+	for name in signatures.inspected(checker, node) {
+		let valueType = checker.state.modules.localType(name)
+		if valueType is not none { inspected.push(identity.identity(types, valueType)) }
+	}
+	hasher.numbers(inspected)
+	let expected = wants.type()
+	hasher.number(if expected is none { 0 } else { identity.identity(types, expected) })
+	hasher.finish()
+}
+
+function compute = (
+	checker: Checker
+	node: NodeId
+	wants: Wants
+	identity: UInt64
+): Known mutates checker.state => {
+	let expected = wants.type()
+	let known = constantPath(checker, none, node)
+	if known is not none and expected is none { return known }
+	-- Only the value has to fit in a range.
+	if expected is ValueType.Integer and not expected.base.isWide() {
+		let whole = ValueType.Integer(IntegerBase.integer.whole(checker.target))
+		let constant = evaluate(checker, node, Wants.Type { valueType = whole }, identity)
+		if constant is none { return Known.Failed }
+		use data = constant.data
+		if data is Data.Integer {
+			let interval = Interval.exact(data.value)
+			let span = checker.span(node)
+			if not integerUnions.fits(checker, span, true, interval, expected, OffsetRule.exact) {
+				return Known.Failed
+			}
+			return Known.Value { constant = Constant { valueType = expected, data = copy data } }
+		}
+	}
+	let constant = evaluate(checker, node, wants, identity)
+	if constant is none { Known.Failed } else { Known.Value { constant } }
+}
+
+function evaluate = (
+	checker: Checker
+	node: NodeId
+	wants: Wants
+	identity: UInt64
+): Constant? mutates checker.state => {
+	let isMarked = syntax.evaluated(checker.tree, node) is not none
+	if isMarked {
+		let found = operation(checker, node, wants, identity)
+		if found is not none {
+			if found is not Known.Value { return none }
+			let expected = wants.type()
+			if expected is not none {
+				let body = Body.new(ReturnRule.Constant)
+				mutable value = constants.literalOf(checker, found.constant, checker.span(node))
+				if not expressions.goesInto(checker, body, value, expected) { return none }
+			}
+			return found.constant
+		}
+	}
+	checker.state.compileTime.open = if isMarked { node } else { none }
+	mutable body = Body.new(ReturnRule.Constant)
+	-- An error stops the compiler there, so nothing has to handle it.
+	let covered = errors.covered(
+		checker
+		body
+		Cover.Try { errors = ValueType.Never }
+		(checker, body) => expressions.tail(checker, body, node, wants)
+	)
+	checker.state.compileTime.open = none
+	if covered is none { return none }
+	let value = covered.result
+	checker.reportUnused(body)
+	let constant = constants.readValue(checker, value)
+	if constant is not none { return constant }
+	let valueType = value.valueType()
+	if not constants.isData(checker.state.types, valueType) {
+		let message = "The compiler can only keep data, and this is {expressions.describe(checker, valueType)}"
+		checker.error(codes.notData, message, generics.askedAt(checker, value.span()))
+		return none
+	}
+	let call = unmarkedCall(checker, value.expression, node, isMarked)
+	if call is not none {
+		let message = "The compiler only runs a call written with `@`: write `@` before the name of the function"
+		checker.error(codes.unmarkedCall, message, call)
+		return none
+	}
+	body.errors = covered.errors
+	core.answer(checker, body, value, identity)
+}
+
+-- A call of a function of the program, written here without the mark that says when it runs. The
+-- default of a parameter stands elsewhere.
+function unmarkedCall = (
+	checker: Checker
+	expression: ExpressionId
+	node: NodeId
+	isMarked: Boolean
+): SourceSpan? => {
+	let written = checker.span(node)
+	use code = checker.state.code
+	function isWritten = (id: FunctionId): Boolean => {
+		use entry = checker.state.functions.get(id)
+		if entry is none or entry.file is none { return false }
+		not checker.state.modules.isLibrary(entry.file)
+	}
+	mutable found: SourceSpan? = none
+	walk.anyInExpression(code, expression, (visit) => {
+		if visit is not Visit.Expression { return false }
+		use call = code.expression(visit.expression)
+		use kind = call.kind
+		if kind is ExpressionKind.Call and kind.callee is Callee.Function {
+			let isHere = written.start <= call.span.start and call.span.start < written.end
+			let isMarkedCall = isMarked and call.span == written
+			if isHere and not isMarkedCall and isWritten(kind.callee.functionId) {
+				found = call.span
+			}
+		}
+		found is not none
+	})
+	found
+}
+
+function ask = (
+	checker: Checker
+	identity: UInt64
+	span: SourceSpan
+	valueType: ValueType
+	body: checked.Body
+) mutates checker.state => {
+	let functionId = functionValues.generatedFunction(checker, "value", span, 0, valueType, body)
+	checker.state.compileTime.questions.push(Question { identity, functionId, span })
+}

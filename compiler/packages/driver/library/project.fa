@@ -4,7 +4,7 @@ use { Target } = deps.checker.checked.core
 use { exportedComponent } = deps.checker.syntax
 use { Codebase, FileKind, Layout, Root, SourceFile } = deps.codebase.codebase
 use { fromPaths, scanStandalone } = deps.codebase.codebase
-use { at, paths, small } = deps.foundation
+use { ascending, at, paths, small } = deps.foundation
 use { lower } = deps.lowering.lowering
 use { parseFiles } = deps.parser.parser
 use { Diagnostic, error as diagnosticError } = deps.parser.diagnostics
@@ -232,7 +232,7 @@ function readFor = (project: project.Project, read: Read): Answer => {
 }
 
 function inOrder = (diagnostics: Array<Diagnostic>): Array<Diagnostic> =>
-	diagnostics.sort((first, second) => first.span.start - second.span.start)
+	diagnostics.sort((first, second) => ascending(first.span.start, second.span.start))
 
 function unreadable = (file: String, error: FileError): Compilation => {
 	let message = "cannot read module source: {problem(error)}"

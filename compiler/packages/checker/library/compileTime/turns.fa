@@ -1,0 +1,671 @@
+-- `@if` keeps one of its branches, and `@for` repeats its body for each item of a constant. Each
+-- turn checks the body again, in a scope that gives the value of the item.
+use arithmetic = root.arithmetic
+use branchBlocks = root.branches
+use { Checker } = root.check
+use { IntegerBase, Statement, ValueType } = root.checked.core
+use codes = root.codes
+use { Constant } = root.compileTime.constant
+use compileTime = root.compileTime.core
+use { Branches, Known, StaticState } = root.compileTime.core
+use expressions = root.expressions
+use genericConstants = root.generics.constants
+use { Hasher } = root.identity
+use { Interval } = root.intervals
+use logic = root.logic
+use modules = root.modules.core
+use ranges = root.ranges
+use { Body, BreakValue, Jumps, ReturnRule } = root.scopes
+use statements = root.statements
+use syntax = root.syntax
+use { BindingPattern, View, WrittenRange } = root.syntax
+use signatures = root.typeFunctions.signatures
+use { BlockValue, Checked, ConditionOf, Effects, Value, Wants } = root.values
+use { append, ascending, at, part } = deps.foundation
+use { Data } = deps.operations.data
+use { Diagnostic } = deps.parser.diagnostics
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use turns = turns
+
+-- Each turn is new code: more of them would make a program that nobody wants.
+let maximumTurns = 10_000
+
+-- The same for the whole program, where an `@for` can hold others.
+let maximumTotalTurns = 100_000
+
+-- The length of a value in a message.
+let maximumSpelling = 40
+
+-- A name of an `@for` and its value in one turn.
+type Bound = { name: Name, constant: Constant }
+
+type Turn = { identity: UInt64, names: Array<Bound> }
+
+export namespace = {
+	-- An `@if` used as a value.
+	function staticIf = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		let isStatement = wants is Wants.Discard | Wants.Any | Wants.Item
+		if not isStatement and not syntax.hasLastElse(checker.tree, node) {
+			let message = "An `@if` used as a value needs an `@else`, so that it always has a value"
+			checker.error(codes.ifWithoutElse, message, span)
+			return none
+		}
+		staticCode(checker, body, node, wants)
+	}
+
+	-- The code that an `@if` or an `@for` leaves in the program.
+	function staticCode = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		let block = staticBlock(checker, body, node, wants) ?? return none
+		branchBlocks.intoScope(checker, block, checker.span(node))
+	}
+
+	function staticStatement = (
+		checker: Checker
+		body: Body
+		node: NodeId
+	): Checked? mutates checker.state, body =>
+		staticCode(checker, body, node, Wants.Discard)?.intoStatement()
+
+	function staticBlock = (
+		checker: Checker
+		body: Body
+		node: NodeId
+		wants: Wants
+	): BlockValue? mutates checker.state, body => {
+		checker.state.compileTime.isUsed = true
+		let view = syntax.view(checker.tree, node)
+		if view is View.StaticFor { return staticTurns(checker, body, view, wants) }
+		if view is not View.StaticIf { return none }
+		signatures.readReflected(checker, body, view.condition)
+		let holds = staticCondition(checker, body, view.condition) ?? return none
+		let { kept, dropped } = branches(holds, view.thenBody, view.elseBody)
+		if dropped is not none {
+			body.dropsCode = true
+			markNames(checker, body, dropped)
+		}
+		if kept is none { return branchBlocks.empty(checker) }
+		let refined = checker.state.compileTime.refined.length
+		refine(checker, body, view.condition, holds, kept)
+		let block = statements.block(checker, body, kept, wants)
+		forgetRefined(checker, refined)
+		block
+	}
+
+	-- The statements of a file, where each `@if` gives those that it keeps.
+	function kept = (checker: Checker, written: Array<NodeId>): Array<NodeId> => {
+		mutable found: Array<NodeId> = []
+		for node in written {
+			let left = checker.state.compileTime.branches.get(node)
+			if left is none {
+				found.push(node)
+				continue
+			}
+			let branch = left.kept ?? continue
+			let view = syntax.view(checker.tree, branch)
+			let inside = if view is View.Block { view.items } else { [branch] }
+			append(found, kept(checker, inside))
+		}
+		found
+	}
+
+	-- Declares what each `@if` and `@for` of a file leaves there, in the order of the source.
+	-- Their constants use what stands outside, or in the ones before.
+	function declarePending = (checker: Checker) mutates checker.state => {
+		while checker.state.modules.pending.length > 0 {
+			checker.state.compileTime.isUsed = true
+			let waiting = copy checker.state.modules.pending
+			checker.state.modules.pending = []
+			let { scope, node, isModule } = at(waiting, 0)
+			modules.inScope(checker, scope, (checker) => declareBranches(checker, node, isModule))
+			append(checker.state.modules.pending, waiting[1..])
+			modules.resolveAliases(checker)
+		}
+	}
+
+	-- The names that an `@if` drops from the file can still be used for another constant.
+	function markDropped = (checker: Checker, body: Body) mutates checker.state, body => {
+		mutable found: Array<NodeId> = []
+		for (_node, left) in checker.state.compileTime.branches {
+			if left.dropped is not none { found.push(left.dropped) }
+		}
+		for dropped in found { markNames(checker, body, dropped) }
+	}
+
+	function staticCondition = (
+		checker: Checker
+		around: Body?
+		node: NodeId
+	): Boolean? mutates checker.state => {
+		let known = compileTime.computed(checker, around, node, Wants.Value)
+		if known is not Known.Value { return none }
+		use data = known.constant.data
+		if data is Data.Boolean { return data.value }
+		let given = expressions.describe(checker, known.constant.valueType)
+		let message = "The condition of an `@if` is a `Boolean`, and this is {given}"
+		checker.error(codes.staticCondition, message, checker.span(node))
+		none
+	}
+
+	-- The values of the generic parameters and of the `@for` around the code being checked.
+	function constantsAround = (checker: Checker): String? => {
+		-- Those of the library mean nothing to the program.
+		if checker.state.modules.isLibrary(checker.state.modules.file()) { return none }
+		mutable found: Array<Bound> = []
+		for { name, constant } in genericConstants.boundConstants(checker) {
+			found.push({ name, constant = copy constant })
+		}
+		for { scope, name } in checker.state.modules.turnNames() {
+			use declared = checker.state.compileTime.statics.get({ scope, name })
+			if declared is none { continue }
+			use state = declared.state
+			if state is StaticState.Read and state.known is Known.Value {
+				found.push({ name, constant = copy state.known.constant })
+			}
+		}
+		if found.length == 0 { return none }
+		found
+			.sort((first, second) => ascending(first.name.start, second.name.start))
+			.map((bound) => "`{bound.name.text}` = {spelled(checker, bound.constant)}")
+			.join(", ")
+	}
+}
+
+-- What an `@if` keeps, then what it drops.
+function branches = (holds: Boolean, thenBody: NodeId, elseBody: NodeId?): Branches =>
+	if holds {
+		{ kept = thenBody, dropped = elseBody }
+	} else {
+		{ kept = elseBody, dropped = thenBody }
+	}
+
+function forgetRefined = (checker: Checker, length: Integer) mutates checker.state.compileTime => {
+	while checker.state.compileTime.refined.length > length {
+		checker.state.compileTime.refined.pop()
+	}
+}
+
+-- What the tests of the condition say of the constants holds in the branch that stays.
+function refine = (
+	checker: Checker
+	around: Body
+	condition: NodeId
+	holds: Boolean
+	kept: NodeId
+) mutates checker.state => {
+	if not syntax.hasTest(checker.tree, condition) { return }
+	mutable body = copy around
+	-- The compiler already said what it has to say of the condition.
+	let said = checker.state.diagnostics.length
+	let tested = logic.condition(checker, body, condition, ConditionOf.ifBranch)
+	body.facts = if holds { tested.whenTrue } else { tested.whenFalse }
+	let branch = checker.span(kept)
+	mutable pending: Array<NodeId> = [condition]
+	loop {
+		let node = pending.pop() ?? break
+		append(pending, checker.tree.children(node))
+		if syntax.view(checker.tree, node) is not (View.Name | View.Access) { continue }
+		let known = compileTime.constantPath(checker, body, node)
+		if known is none or known is not Known.Value { continue }
+		let value = expressions.value(checker, body, node, Wants.Value) ?? continue
+		let from = known.constant
+		if value.valueType() == from.valueType { continue }
+		let text = arithmetic.source(checker, checker.span(node))
+		let to = from.narrowed(value.valueType())
+		checker.state.compileTime.refined.push({ branch, text, from, to })
+	}
+	while checker.state.diagnostics.length > said { checker.state.diagnostics.pop() }
+}
+
+-- Whether the constant of this `@if` or `@for` is known.
+function declareBranches = (
+	checker: Checker
+	node: NodeId
+	isModule: Boolean
+): Boolean mutates checker.state => {
+	let view = syntax.view(checker.tree, node)
+	if view is View.StaticFor {
+		let found = turnsOf(checker, none, view) ?? return false
+		for turn in found {
+			if not checkTurns(checker, checker.span(view.body)) { return false }
+			let around = enterTurn(checker, view.body, turn)
+			declareCode(checker, view.body, isModule)
+			checker.state.modules.current = around
+		}
+		return true
+	}
+	if view is not View.StaticIf { return false }
+	checker.state.compileTime.branches[node] = { kept = none, dropped = none }
+	let holds = turns.staticCondition(checker, none, view.condition) ?? return false
+	let left = branches(holds, view.thenBody, view.elseBody)
+	checker.state.compileTime.branches[node] = left
+	if left.kept is not none {
+		refine(checker, Body.new(ReturnRule.Constant), view.condition, holds, left.kept)
+		declareCode(checker, left.kept, isModule)
+	}
+	true
+}
+
+function declareCode = (
+	checker: Checker
+	node: NodeId
+	isModule: Boolean
+) mutates checker.state => {
+	let view = syntax.view(checker.tree, node)
+	if view is View.Block {
+		modules.declareScope(checker, view.items, isModule)
+	} else {
+		let scope = checker.state.modules.current
+		checker.state.modules.pending.push({ scope, node, isModule })
+	}
+}
+
+-- The code that an `@if` or an `@for` drops still uses its names for another constant.
+function markNames = (checker: Checker, body: Body, node: NodeId) mutates checker.state, body => {
+	for name in syntax.everyName(checker.tree, node) {
+		let local = body.lookup(name.text)
+		if local is not none {
+			body.markRead(local)
+			continue
+		}
+		let declared = checker.state.modules.lookup(name.text) ?? continue
+		let scope = checker.state.modules.scopeOf(declared)
+		use constant = checker.state.compileTime.statics.get({ scope, name = declared })
+		if constant is not none { constant.isRead = true }
+	}
+}
+
+function staticTurns = (
+	checker: Checker
+	body: Body
+	source: syntax.For
+	wants: Wants
+): BlockValue? mutates checker.state, body => {
+	if source.parallelArguments is not none {
+		let message = "An `@for` repeats its code while the program compiles: remove `parallel`"
+		checker.error(codes.parallelRound, message, checker.span(source.iterable))
+		return none
+	}
+	-- The scope of the turn, and that of its block.
+	let unrolled = if body.lasts() and wants is Wants.Discard { 2 } else { 0 }
+	body.unrolled += unrolled
+	let enclosing = copy body.jumps
+	body.jumps = Jumps { breakValue = BreakValue.Unrolled }
+	signatures.readReflected(checker, body, source.iterable)
+	let turns = turnsOf(checker, body, source)
+	if turns is not none and turns.length == 0 {
+		body.dropsCode = true
+		markNames(checker, body, source.body)
+	}
+	let whole = if turns is none { none } else {
+		repeated(checker, body, source.body, turns, wants, unrolled > 0)
+	}
+	body.jumps = enclosing
+	body.unrolled -= unrolled
+	whole
+}
+
+-- The code of all the turns. Those of a file declare their names in it.
+function repeated = (
+	checker: Checker
+	body: Body
+	code: NodeId
+	turns: Array<Turn>
+	wants: Wants
+	isFlat: Boolean
+): BlockValue? mutates checker.state, body => {
+	let span = checker.span(code)
+	mutable statementsOfAll: Array<Statement> = []
+	mutable effects = Effects.nothing()
+	mutable isValid = true
+	mutable warnings: Array<Diagnostic>? = none
+	for turn in turns {
+		if not checkTurns(checker, span) {
+			isValid = false
+			break
+		}
+		let start = checker.state.diagnostics.length
+		let block = if isValid and not effects.completes {
+			let passes = statements.deadCode(
+				checker
+				body
+				(checker, body) => turnBlock(checker, body, code, turn, wants)
+			)
+			if passes { branchBlocks.empty(checker) } else { none }
+		} else {
+			turnBlock(checker, body, code, turn, wants)
+		}
+		let found = takeWarnings(checker, start, span)
+		-- A warning counts when every turn has it.
+		warnings = if warnings is none { found } else {
+			warnings.filter((warning) => found.includes(warning))
+		}
+		if block is none {
+			isValid = false
+			continue
+		}
+		effects = effects.followedBy(block.effects)
+		if isFlat {
+			append(statementsOfAll, checker.state.code.block(block.block).statements)
+		} else {
+			let value = branchBlocks.intoScope(checker, block, span)
+			statementsOfAll.push(Statement.Expression { value = value.expression })
+		}
+	}
+	append(checker.state.diagnostics, warnings ?? [])
+	if not isValid { return none }
+	mutable whole = branchBlocks.empty(checker)
+	whole.effects = effects
+	use block = checker.state.code.block(whole.block)
+	block.statements = statementsOfAll
+	whole
+}
+
+function turnBlock = (
+	checker: Checker
+	body: Body
+	code: NodeId
+	turn: Turn
+	wants: Wants
+): BlockValue? mutates checker.state, body => {
+	let around = enterTurn(checker, code, turn)
+	body.openScope()
+	body.hideOuter(checker.state.modules.namesOf(checker.state.modules.current))
+	let block = statements.block(checker, body, code, wants)
+	body.closeScope()
+	checker.state.modules.current = around
+	block
+}
+
+function spelled = (checker: Checker, constant: Constant): String => {
+	let value = constant.shortSpelling(checker.state.types, 4 * maximumSpelling)
+	mutable end = 0
+	mutable count = 0
+	for character in value {
+		if count == maximumSpelling { return "{part(value, 0, end)}…" }
+		end += character.length
+		count += 1
+	}
+	value
+}
+
+function checkTurns = (checker: Checker, span: SourceSpan): Boolean mutates checker.state => {
+	if checker.state.compileTime.turns < maximumTotalTurns { return true }
+	if not checker.state.compileTime.isTooLarge {
+		checker.state.compileTime.isTooLarge = true
+		let message = "The `@for` of a program have at most {maximumTotalTurns} turns together"
+		checker.error(codes.evaluationLimit, message, span)
+	}
+	false
+}
+
+-- Removes the warnings of one turn.
+function takeWarnings = (
+	checker: Checker
+	start: Integer
+	code: SourceSpan
+): Array<Diagnostic> mutates checker.state.diagnostics => {
+	mutable kept: Array<Diagnostic> = []
+	mutable found: Array<Diagnostic> = []
+	for diagnostic, position in checker.state.diagnostics {
+		let { span } = diagnostic
+		let isInside = code.start <= span.start and span.end <= code.end
+		if position >= start and isInside and not diagnostic.isError() {
+			found.push(copy diagnostic)
+		} else {
+			kept.push(copy diagnostic)
+		}
+	}
+	if found.length > 0 { checker.state.diagnostics = kept }
+	found
+}
+
+-- Enters the scope of a turn, and gives the one around it.
+function enterTurn = (
+	checker: Checker
+	code: NodeId
+	turn: Turn
+): Integer mutates checker.state => {
+	let around = checker.state.modules.current
+	let { scope, isNew } = checker.state.modules.turnScope(
+		checker.state.caller
+		code
+		checker.span(code)
+		turn.identity
+		checker.state.generics.active
+	)
+	checker.state.modules.current = scope
+	if isNew {
+		checker.state.compileTime.turns += 1
+		for { name, constant } in turn.names {
+			checker.state.modules.bind(name)
+			checker.state.compileTime.statics[{ scope, name }] = {
+				node = code
+				state = StaticState.Read { known = Known.Value { constant = copy constant } }
+				isRead = false
+			}
+		}
+	}
+	around
+}
+
+-- The identity of each turn of an `@for`, with the values of its names.
+function turnsOf = (
+	checker: Checker
+	around: Body?
+	source: syntax.For
+): Array<Turn>? mutates checker.state => {
+	mutable written = if source.pattern is none { [] } else {
+		syntax.bindingNames(checker.tree, source.pattern)
+	}
+	if source.index is not none { written.push(source.index) }
+	for name in written {
+		if not checker.validName(name) { return none }
+		checker.checkBinding(name)
+	}
+	let items = staticItems(checker, around, source.iterable) ?? return none
+	mutable place: Hasher = {}
+	place.number(genericConstants.contextIdentity(checker))
+	compileTime.addPlace(checker, source.body, place)
+	let context = place.finish()
+	mutable turns: Array<Turn> = []
+	for item, position in items {
+		mutable names: Array<Bound> = []
+		if source.pattern is not none and not bindItem(checker, source.pattern, item, names) {
+			return none
+		}
+		if source.index is not none {
+			let constant = wholeNumber(checker, BigInt(position))
+			names.push({ name = source.index, constant })
+		}
+		mutable hasher: Hasher = {}
+		hasher.number(context)
+		hasher.count(position)
+		turns.push({ identity = hasher.finish(), names })
+	}
+	turns
+}
+
+function wholeNumber = (checker: Checker, value: BigInt): Constant => Constant {
+	valueType = ValueType.Integer(IntegerBase.integer.whole(checker.target))
+	data = Data.Integer { value }
+}
+
+function staticItems = (
+	checker: Checker
+	around: Body?
+	node: NodeId
+): Array<Constant>? mutates checker.state => {
+	let span = checker.span(node)
+	let range = syntax.range(checker.tree, node)
+	if range is not none { return limited(checker, staticRange(checker, around, range), span) }
+	let known = compileTime.computed(checker, around, node, Wants.Value)
+	if known is not Known.Value { return none }
+	let constant = known.constant
+	if ranges.isRange(checker, constant.valueType) {
+		function bound = (name: String): BigInt? => {
+			use data = constant.field(checker.state.types, name)?.data
+			if data is Data.Integer { data.value } else { none }
+		}
+		let inclusive = constant.field(checker.state.types, "includesEnd") ?? return none
+		let includesEnd = inclusive.data == Data.Boolean { value = true }
+		return numbersOf(checker, bound("start"), bound("end"), includesEnd, span)
+	}
+	let items = constantItems(checker, constant)
+	if items is none {
+		let given = expressions.describe(checker, constant.valueType)
+		let message = "An `@for` goes through a collection, a key set or a range, and this is {given}"
+		checker.error(codes.staticItems, message, span)
+		return none
+	}
+	limited(checker, items, span)
+}
+
+function limited = (
+	checker: Checker
+	items: Array<Constant>?
+	span: SourceSpan
+): Array<Constant>? mutates checker.state => {
+	if items is none or items.length <= maximumTurns { return items }
+	let message = "An `@for` has at most {maximumTurns} items: use a `for`"
+	checker.error(codes.evaluationLimit, message, span)
+	none
+}
+
+-- A bound of a range, which can have none.
+type RangeBound = Union {
+	Failed
+	Known = { number: BigInt? }
+}
+
+function staticRange = (
+	checker: Checker
+	around: Body?
+	range: WrittenRange
+): Array<Constant>? mutates checker.state => {
+	let start = rangeBound(checker, around, range.start)
+	let end = rangeBound(checker, around, range.end)
+	if start is not RangeBound.Known or end is not RangeBound.Known { return none }
+	numbersOf(checker, start.number, end.number, range.inclusive, range.span)
+}
+
+function rangeBound = (
+	checker: Checker
+	around: Body?
+	node: NodeId?
+): RangeBound mutates checker.state => {
+	if node is none { return RangeBound.Known { number = none } }
+	let known = compileTime.computed(checker, around, node, Wants.Value)
+	if known is not Known.Value { return RangeBound.Failed }
+	use data = known.constant.data
+	if data is Data.Integer { return RangeBound.Known { number = data.value } }
+	let message = "A bound of the range of an `@for` is an `Integer`"
+	checker.error(codes.staticItems, message, checker.span(node))
+	RangeBound.Failed
+}
+
+function numbersOf = (
+	checker: Checker
+	first: BigInt?
+	end: BigInt?
+	inclusive: Boolean
+	span: SourceSpan
+): Array<Constant>? mutates checker.state => {
+	if end is none {
+		checker.error(codes.staticItems, "An `@for` needs a range with an end", span)
+		return none
+	}
+	let start = first ?? 0n
+	let whole = Interval.bounds(checker.target)
+	if not whole.contains(Interval.exact(start)) or not whole.contains(Interval.exact(end)) {
+		let message = "The bounds of an `@for` are values of `Integer`"
+		checker.error(codes.staticItems, message, span)
+		return none
+	}
+	let last = if inclusive { end } else { end - 1n }
+	mutable items: Array<Constant> = []
+	mutable number = start
+	-- One more shows that there are too many.
+	while number <= last and items.length <= maximumTurns {
+		items.push(wholeNumber(checker, number))
+		number += 1n
+	}
+	limited(checker, items, span)
+}
+
+-- The items of a collection, or the keys of a set of fields.
+function constantItems = (
+	checker: Checker
+	constant: Constant
+): Array<Constant>? mutates checker.state.types => {
+	let names = constant.keys(checker.state.types)
+	if names is none { return constant.items(checker.state.types) }
+	mutable keys: Array<Constant> = []
+	for text in names {
+		let valueType = checker.state.types.addLiteral(text)
+		keys.push({ valueType, data = Data.Text { text } })
+	}
+	keys
+}
+
+-- Gives its part of the item to each name of the pattern. Whether the pattern fits the item.
+function bindItem = (
+	checker: Checker
+	pattern: NodeId
+	item: Constant
+	names: Array<Bound>
+): Boolean mutates checker.state, names => {
+	let written = syntax.bindingPattern(checker.tree, pattern)
+	if written is BindingPattern.Invalid { return false }
+	if written is BindingPattern.Name {
+		names.push({ name = written.name, constant = copy item })
+		return true
+	}
+	let parts = partsOf(checker, written, item)
+	if parts is none {
+		let given = expressions.describe(checker, item.valueType)
+		let message = "This pattern doesn't fit {given}: name the fields or the items that it has"
+		checker.error(codes.staticItems, message, checker.span(pattern))
+		return false
+	}
+	for { name, nested, constant } in parts {
+		if nested is not none {
+			if not bindItem(checker, nested, constant, names) { return false }
+		} else if name is not none {
+			names.push({ name, constant = copy constant })
+		}
+	}
+	true
+}
+
+-- A part of an item, with its name or the pattern that takes it apart.
+type Part = { name: Name?, nested: NodeId?, constant: Constant }
+
+function partsOf = (checker: Checker, pattern: BindingPattern, item: Constant): Array<Part>? => {
+	mutable parts: Array<Part> = []
+	if pattern is BindingPattern.Tuple {
+		for nested, position in pattern.items {
+			let constant = item.field(checker.state.types, "{position}") ?? return none
+			parts.push({ name = none, nested, constant })
+		}
+		return parts
+	}
+	if pattern is not BindingPattern.Object or pattern.rest is not none { return none }
+	for field in pattern.fields {
+		if field.default is not none { return none }
+		let constant = item.field(checker.state.types, field.name.text) ?? return none
+		parts.push({ name = field.alias ?? field.name, nested = field.nested, constant })
+	}
+	parts
+}

@@ -338,7 +338,7 @@ function spelled = (data: Data, limit: Integer?): String => when data is {
 	Data.Float as { bits } => "{floatOf(bits)}"
 	Data.Text as { text } => quoted(text)
 	Data.Flags as { bits } => "{bits}"
-	Data.Bytes as { bytes } => "[{bytes.toArray().join(", ")}]"
+	Data.Bytes as { bytes } => "[{bytes.toArray().map((byte) => "{byte}").join(", ")}]"
 	Data.Items | Data.Set | Data.Map as { items } => spelledList(items, limit)
 	Data.Fields as { fields } => spelledList(fields.map((field) => copy field.data), limit)
 	Data.Member as { tag, data as held } => {
@@ -483,7 +483,8 @@ function literalData = (
 		let member = types.findMember(valueType, (member) => fitsData(types, member, data))
 		if member is none { return none }
 		if member is ValueType.Object and data is Data.Member {
-			use held = data.data ?? return none
+			use held = data.data
+			if held is none { return none }
 			let value = partOf(checker, member, held, span) ?? return none
 			let kind = ExpressionKind.ObjectAlternative { object = member.id, value }
 			return Value.new(checker.state.code, kind, valueType, span)

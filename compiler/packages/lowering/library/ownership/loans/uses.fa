@@ -1,0 +1,479 @@
+use {
+	Builtin
+	Callee
+	FunctionId
+	LocalId
+	Operand
+	Place
+	Program
+	Statement
+	Value
+	operandPlace
+	placeOf
+	signature
+	statementCall
+	statementCallee
+	statementStart
+} = deps.ir.program.core
+use { ArrayStorage, Ownership, TypeKind } = deps.ir.types
+use { append, at, small } = deps.foundation
+use { Point, valueOf } = root.ownership.flow
+use { changesCopy } = root.ownership.loans.callbacks
+use { Closure, Code, Input } = root.ownership.loans.code
+use { Access, accessOf, given, Loan } = root.ownership.loans.lent
+use { Root, Spot, whole } = root.ownership.loans.spots
+use { Act, Known, Problem } = root.ownership.loans.summary
+use { State, Walk } = root.ownership.loans.walk
+use places = root.ownership.places
+
+-- The places that a statement uses, and those that a pending task or an observer forbids.
+export namespace = {
+	-- What a statement does with a part of a place.
+	type Change = { spot: Spot, act: Act }
+
+	-- A place, what the statement does with it, and the input that names it.
+	type Use = {
+		spot: Spot
+		act: Act
+		input: Integer? = none
+	}
+
+	-- The parts of a place that a call can change.
+	type Changes = Union {
+		Nothing
+		All
+
+		-- The value of a new key, or of one that the table has: the others stay in their place.
+		Item
+
+		-- A new item, when the others stay in their place.
+		Added
+
+		-- Those of the parameter that receives it.
+		Of = { functionId: FunctionId, position: Integer }
+	}
+
+	function changed = (
+		program: Program
+		known: Known
+		code: Code
+		place: Place
+		changes: Changes
+	): Array<Change> => when changes is {
+		Changes.Nothing => []
+		Changes.All => [{ spot = code.spot(program, place), act = Act.change }]
+		Changes.Item => [{ spot = code.spot(program, place).content(), act = Act.change }]
+		Changes.Added => [{ spot = code.spot(program, place).added(), act = Act.change }]
+		Changes.Of as { functionId, position } => {
+			use summary = known.summary(functionId)
+			lentParts(program, known, code, place, functionId, position, summary.changes)
+				.map((part) => Change { spot = copy part.spot, act = summary.act(part.named) })
+		}
+	}
+
+	-- A part of a place, as the function that lends it names it, then as its callee does.
+	type LentPart = { spot: Spot, named: Spot }
+
+	-- The parts of a place that a function names as these parts of its parameter, with each one.
+	function lentParts = (
+		program: Program
+		known: Known
+		code: Code
+		place: Place
+		functionId: FunctionId
+		position: Integer
+		parts: Array<Spot>
+	): Array<LentPart> => {
+		mutable found: Array<LentPart> = []
+		let parameter = Root.Local { local = small(position) }
+		mutable lent: Spot? = none
+		for part in parts {
+			if part.root != parameter { continue }
+			let whole = lent
+				?? code.given(
+					program
+					place
+					program.functionAt(functionId).local(small(position)).valueType
+				)
+			found.push({ spot = known.part(code, functionId, whole, part), named = copy part })
+			lent = whole
+		}
+		found
+	}
+
+	-- The uses that a pending task or an observer forbids.
+	function conflicts = (
+		program: Program
+		known: Known
+		code: Code
+		walk: Walk
+		here: Point
+		statement: Statement
+		state: State
+	) mutates walk.refusals => {
+		if state.length == 0 { return }
+		mutable found = accesses(program, known, code, statement)
+		if found.length == 0 { return }
+		-- Who has a derived value with its observer can compute it again.
+		mutable read: Array<Use> = []
+		for used in found {
+			if code.isComputed(program, used.spot) { continue }
+			for source in sources(program, known, code, walk, used.spot.root, state) {
+				when source is {
+					Loan.Place as { spot } => read.push({ spot = copy spot, act = Act.read })
+					Loan.Sources as { parameter } => {
+						for local in copy code.sources.get(parameter) ?? [] {
+							read.push({ spot = whole(Root.Local { local }), act = Act.read })
+						}
+					}
+					Loan.Held => {}
+				}
+			}
+		}
+		append(found, read)
+		-- Most statements do nothing that an observer refuses, whatever the number of observers.
+		let returns = statement is Statement.Return
+		let refused = [Access.read, Access.change, Access.follow, Access.rewrite].map(
+			(access) => (copy found).filter((used) => isRefused(access, used.act, returns))
+		)
+		if refused.every((uses) => uses.length == 0) { return }
+		for holding in state {
+			for { loan, began } in walk.set(holding.loans).items {
+				let access = accessOf(loan)
+				if access is none { continue }
+				use conflict = at(refused, Integer(access)).find(
+					(used) => uses(code, loan, used.spot)
+				)
+				if conflict is none { continue }
+				walk.refusals.push({
+					problem = problemOf(access, conflict.act)
+					point = here
+					input = conflict.input
+					spot = if loan is Loan.Place { copy loan.spot } else { copy conflict.spot }
+					access
+					began
+				})
+			}
+		}
+	}
+
+	-- Whether the task or the observer can use a part of the place.
+	function uses = (code: Code, loan: Loan, place: Spot): Boolean => when loan is {
+		Loan.Place as { spot } => spot.overlaps(place)
+		Loan.Sources as { parameter } => {
+			use owner = place.root
+			let sources = copy code.sources.get(parameter)
+			owner is Root.Local and sources is not none and sources.includes(owner.local)
+		}
+		Loan.Held => false
+	}
+
+	-- The loans of a task that uses the derived value: it reads what this value reads.
+	function sources = (
+		program: Program
+		known: Known
+		code: Code
+		walk: Walk
+		value: Root
+		state: State
+	): Array<Loan> => {
+		if not code.isDerived(program, value) { return [] }
+		mutable found: Array<Loan> = []
+		if value is Root.Module {
+			for module, position in known.moduleReads(value.module) {
+				if position > 0 { found.push(given(whole(Root.Module { module }), Access.read)) }
+			}
+			return found
+		}
+		for { loan } in walk.held(state, value).items {
+			found.push(when loan is {
+				Loan.Place as { spot } => given(spot, Access.read)
+				Loan.Held as { parameter } => Loan.Sources { parameter }
+				Loan.Sources as { parameter } => Loan.Sources { parameter }
+			})
+		}
+		found
+	}
+
+	-- The places that the statement uses, what it does with them, and the input that names each one.
+	-- A new name for a place does not use it.
+	function accesses = (
+		program: Program
+		known: Known
+		code: Code
+		statement: Statement
+	): Array<Use> => {
+		mutable found: Array<Use> = []
+		let renamed = when statement is {
+			Statement.Reborrow as { local } => local
+			Statement.Resolve as { local, rebind } => if rebind { local } else { none }
+			Statement.ClearReference as { local } => local
+			else => none
+		}
+		if renamed is not none and code.isSlice(placeOf(renamed)) {
+			found.push({ spot = whole(Root.Local { local = renamed }), act = Act.rename })
+		}
+		when statement is {
+			Statement.Defer | Statement.Drop | Statement.Finalize => return found
+			Statement.Declare as { local } => {
+				let ownership = program.functionAt(code.functionId).local(local).ownership
+				if ownership == Ownership.view { return found }
+			}
+			Statement.Assign as { place } => addUse(program, code, found, place, Act.change, none)
+			else => {}
+		}
+		for operand in places.reads(statement) {
+			let place = operandPlace(operand)
+			if place is not none { addUse(program, code, found, place, Act.read, none) }
+		}
+		let isClosure = valueOf(statement) is Value.Closure
+		let callee = statementCallee(statement)
+		let isWaiting = waits(program, code, statement)
+		mutable changes: Array<Use> = []
+		for input, position in code.inputs(program, statement) {
+			use operand = input.operand
+			if operand is Operand.Borrow and isClosure { continue }
+			if operand is Operand.Move {
+				addUse(program, code, found, operand.place, Act.move, position)
+				continue
+			}
+			let isChanged = callee is not none and input.ownership == Ownership.mutated
+			let parts = if callee is none or not isChanged { Changes.Nothing } else {
+				argumentChanges(program, code, callee, position, operand)
+			}
+			let lent = if operand is Operand.Copy { [copy operand.place] } else {
+				code.lent(operand)
+			}
+			let isInCopy = isWaiting
+				and (code.isConverted(program, input)
+					or callee is not none and changesCopy(program, known, code, callee, position))
+			for place in lent {
+				addUse(program, code, found, place, Act.read, position)
+				for change in changed(program, known, code, place, parts) {
+					changes.push({
+						spot = copy change.spot
+						act = if isInCopy { Act.changeCopy } else { change.act }
+						input = position
+					})
+				}
+			}
+		}
+		append(found, changes)
+		if callee is none { return found }
+		let arguments = deps.ir.program.core.statementInputs(statement)
+		for argument, position in arguments {
+			captured(program, known, code, operandPlace(argument), position, found)
+		}
+		if callee is Callee.Indirect {
+			captured(program, known, code, placeOf(callee.local), none, found)
+		}
+		for change in calleeChanges(program, known, code, callee, arguments) {
+			found.push({ spot = copy change.spot, act = change.act })
+		}
+		found
+	}
+
+	-- The functions that the statement puts in an element, or gives to the code that does. They are
+	-- the event handlers of a component: they run later, at any wait.
+	function handlers = (program: Program, code: Code, statement: Statement): Array<Closure> => {
+		if statement is Statement.Assign and statement.value is Value.Closure {
+			use value = statement.value
+			return [{ functionId = value.functionId, captures = copy value.captures }]
+		}
+		let isName = statement is Statement.Declare
+			and code.closure(program, placeOf(statement.local)) is not none
+		mutable found: Array<Closure> = []
+		if isName or statementCallee(statement) is not none { return found }
+		for operand in deps.ir.program.core.statementInputs(statement) {
+			let place = operandPlace(operand)
+			let named = if place is none { none } else { code.closure(program, place) }
+			if named is not none { found.push(named.closure) }
+		}
+		found
+	}
+
+	-- The places of this function that a handler changes.
+	function handled = (
+		program: Program
+		known: Known
+		code: Code
+		handler: Closure
+	): Array<Spot> => {
+		mutable found: Array<Use> = []
+		capturedBy(program, known, code, handler, none, found)
+		mutable spots: Array<Spot> = []
+		for used in found {
+			if code.module(used.spot.root) is none and used.act != Act.read {
+				spots.push(copy used.spot)
+			}
+		}
+		spots
+	}
+
+	-- The places that a function given to a call captured.
+	function captured = (
+		program: Program
+		known: Known
+		code: Code
+		holder: Place?
+		input: Integer?
+		found: Array<Use>
+	): Void mutates found => {
+		let named = if holder is none { none } else { code.closure(program, holder) }
+		if named is not none { capturedBy(program, known, code, named.closure, input, found) }
+	}
+
+	-- The values of the modules that a call changes, itself or through a function given to it.
+	function calleeChanges = (
+		program: Program
+		known: Known
+		code: Code
+		callee: Callee
+		arguments: Array<Operand>
+	): Array<Change> => {
+		mutable functions: Array<FunctionId> = []
+		mutable pending: Array<Place> = []
+		when callee is {
+			Callee.Function as { functionId } => functions.push(functionId)
+			Callee.Indirect as { local } => pending.push(placeOf(local))
+			Callee.Builtin => return []
+		}
+		addPlaces(pending, arguments)
+		while let place = pending.pop() {
+			let named = code.closure(program, place)
+			if named is none { continue }
+			functions.push(named.closure.functionId)
+			addPlaces(pending, named.closure.captures)
+		}
+		mutable changes: Array<Change> = []
+		for functionId in functions {
+			use summary = known.summary(functionId)
+			for spot in summary.changes {
+				if spot.root is not Root.Module { continue }
+				mutable own = copy spot
+				own.root = code.rootOf(spot.root)
+				changes.push({ spot = own, act = summary.act(spot) })
+			}
+		}
+		changes
+	}
+
+	function addPlaces = (places: Array<Place>, operands: Array<Operand>) mutates places => {
+		for operand in operands {
+			let place = operandPlace(operand)
+			if place is not none { places.push(place) }
+		}
+	}
+}
+
+use { captured, changed, Change, Changes, Use } = uses
+
+-- Whether a task or an observer that uses a place this way forbids the act.
+function isRefused = (access: Access, act: Act, returns: Boolean): Boolean => when access is {
+	Access.read => act != Act.read
+	Access.change => true
+	-- Nothing runs an observer of this function after its result.
+	Access.follow => when act is {
+		Act.read | Act.change => false
+		Act.changeCopy | Act.rename => true
+		Act.move => not returns
+	}
+	Access.rewrite => false
+}
+
+function problemOf = (access: Access, act: Act): Problem => {
+	if access != Access.follow { return Problem.used }
+	when act is {
+		Act.changeCopy => Problem.copied
+		Act.rename => Problem.renamed
+		else => Problem.used
+	}
+}
+
+function addUse = (
+	program: Program
+	code: Code
+	found: Array<Use>
+	place: Place
+	act: Act
+	input: Integer?
+) mutates found => {
+	found.push({ spot = code.spot(program, place), act, input })
+	place.eachIndex((index) => {
+		let key = operandPlace(index)
+		if key is not none {
+			found.push({ spot = code.spot(program, key), act = Act.read, input })
+		}
+	})
+}
+
+-- Whether other code can run before the end of what the statement calls or starts.
+function waits = (program: Program, code: Code, statement: Statement): Boolean => {
+	let call = statementCall(statement)
+	if call is none or call.blocks { return statementStart(statement) is not none }
+	when call.callee is {
+		Callee.Function as { functionId } => program.functionAt(functionId).isAsync
+		Callee.Indirect as { local } =>
+			signature(program.types, program.functionAt(code.functionId), local).isAsync
+		Callee.Builtin => false
+	}
+}
+
+-- Whether the array never moves its items when it receives another one.
+function keepsItems = (program: Program, code: Code, array: Operand): Boolean => {
+	let valueType = operandPlace(array)?.valueType(
+		program.types
+		program.functionAt(code.functionId)
+	)
+	if valueType is none { return false }
+	program.types
+		.alternatives(valueType)
+		.some((member) => {
+			use kind = program.types.kind(member)
+			kind is TypeKind.Array and kind.storage is not ArrayStorage.Dynamic
+		})
+}
+
+-- What the callee does to the place of an argument that it can change.
+function argumentChanges = (
+	program: Program
+	code: Code
+	callee: Callee
+	position: Integer
+	input: Operand
+): Changes => when callee is {
+	Callee.Function as { functionId } => Changes.Of { functionId, position }
+	Callee.Indirect as { local } => {
+		let named = code.closure(program, placeOf(local))
+		if named is none { Changes.All } else {
+			let { functionId, captures } = named.closure
+			Changes.Of { functionId, position = captures.length + position }
+		}
+	}
+	Callee.Builtin as { builtin } => when builtin is {
+		Builtin.tablePut => Changes.Item
+		Builtin.arrayPush | Builtin.poolAdd =>
+			if keepsItems(program, code, input) { Changes.Added } else { Changes.All }
+		else => Changes.All
+	}
+}
+
+function capturedBy = (
+	program: Program
+	known: Known
+	code: Code
+	closure: Closure
+	input: Integer?
+	found: Array<Use>
+): Void mutates found => {
+	for capture, position in closure.captures {
+		if capture is not Operand.Borrow { continue }
+		use place = capture.place
+		found.push({ spot = code.spot(program, place), act = Act.read, input })
+		let changes = Changes.Of { functionId = closure.functionId, position }
+		for change in changed(program, known, code, place, changes) {
+			found.push({ spot = copy change.spot, act = change.act, input })
+		}
+		captured(program, known, code, copy place, input, found)
+	}
+}

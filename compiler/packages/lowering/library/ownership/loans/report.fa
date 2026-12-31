@@ -1,0 +1,373 @@
+use codes = deps.checker.codes
+use {
+	Callee
+	LocalId
+	ModuleId
+	PathStep
+	Place
+	Program
+	observation
+	placeOf
+	statementCallee
+	statementStart
+} = deps.ir.program.core
+use { Diagnostic, error } = deps.parser.diagnostics
+use { SourceMap, SourceSpan } = deps.parser.source
+use { ascending, at, small } = deps.foundation
+use { Code } = root.ownership.loans.code
+use { Access } = root.ownership.loans.lent
+use { Root, Spot, Step } = root.ownership.loans.spots
+use { Known, Problem, Refusal } = root.ownership.loans.summary
+use { Site } = root.ownership.notes
+use places = root.ownership.places
+
+-- The errors about the places that tasks and observers use, where the source writes them.
+export namespace = {
+	function report = (
+		program: Program
+		known: Known
+		refusals: Array<Array<Refusal>>
+		sourceMap: SourceMap
+	): Array<Diagnostic> => {
+		mutable errors: Array<Diagnostic> = []
+		mutable seen: Set<String> = []
+		for refused, functionId in refusals {
+			if refused.length == 0 { continue }
+			use code = at(known.codes, functionId)
+			use sites = at(known.sites, functionId)
+			assert sites is not none
+			for refusal in refused {
+				let found = errorOf(program, known, code, refusal, sites, sourceMap)
+				if seen.add("{found.span.start} {found.code ?? ""}") { errors.push(found) }
+			}
+		}
+		errors.sort((first, second) => ascending(first.span.start, second.span.start))
+	}
+}
+
+-- What the message of an error says about the code.
+type Facts = {
+	problem: Problem
+
+	-- The name of the place between grave accents, when the source gives it one.
+	place: String?
+
+	temporary: Temporary
+
+	-- Whether an observer uses the place, and not a task.
+	isFollowed: Boolean
+
+	-- What observes the place.
+	observer: String
+
+	-- The line where the task or the observer began.
+	line: Integer
+
+	-- Whether the place belongs to the caller.
+	isParameter: Boolean
+
+	-- Whether the place is a derived value.
+	isDerived: Boolean
+
+	access: Access
+
+	-- What the call shows can come from another function than the one that runs.
+	ofType: String
+
+	-- What the message calls the place.
+	function named = (self, other: String): String => self.place ?? other
+}
+
+-- What a place without a name holds.
+type Temporary = Enum { ofFunction, ofSlice, ofValue }
+
+type Message = { code: String, text: String }
+
+function errorOf = (
+	program: Program
+	known: Known
+	code: Code
+	refusal: Refusal
+	sites: Array<Site>
+	sourceMap: SourceMap
+): Diagnostic => {
+	use site = at(sites, refusal.point)
+	let input = if refusal.input is none { none } else { site.input(refusal.input) }
+	let used = input?.span ?? site.span()
+	let began = at(sites, refusal.began).span()
+	let facts = factsOf(program, known, code, refusal, sourceMap, used, began)
+	let { code as number, text } = messageOf(facts)
+	-- The start is the code to change when the task leaves the scope of a place.
+	let isAtStart = refusal.problem is Problem.outlived | Problem.removed
+	let span = if isAtStart { began } else { used }
+	let other = if isAtStart { used } else { began }
+	mutable found = error(text, span, number)
+	if refusal.began != refusal.point and span != other {
+		found.related.push({ span = other, message = labelOf(refusal.problem, facts.isFollowed) })
+	}
+	found
+}
+
+function factsOf = (
+	program: Program
+	known: Known
+	code: Code
+	refusal: Refusal
+	sourceMap: SourceMap
+	used: SourceSpan
+	began: SourceSpan
+): Facts => {
+	-- The program doesn't write the names of the library.
+	let file = program.functionAt(code.functionId).file
+	let isWritten = sourceMap.filePosition(file, used.start).name == file
+	use spot = refusal.spot
+	let name = if spot is none or not isWritten { places.unnamed } else {
+		nameOf(program, known, code, spot)
+	}
+	use beganAt = code.flow.step(refusal.began)
+	-- The task of a component uses its places as an observer does.
+	let isFollowed = refusal.access.isObserver() and statementStart(beganAt) is none
+	let isDerived = observation(beganAt)?.isDerived == true
+	let callee = statementCallee(code.flow.step(refusal.point))
+	let isAnyFunction = callee is Callee.Indirect
+		and code.closure(program, placeOf(callee.local)) is none
+	{
+		problem = refusal.problem
+		place = if name == places.unnamed { none } else { "`{name}`" }
+		temporary = if spot is none { Temporary.ofValue } else { temporaryOf(program, code, spot) }
+		isFollowed
+		observer = if isDerived { "`derived` value" } else { "`watch` block" }
+		line = sourceMap.filePosition("", began.start).line + 1
+		isParameter = spot is not none
+			and spot.root is Root.Local
+			and code.isLent(program, spot.root.local)
+		isDerived = spot is not none and code.isDerived(program, spot.root)
+		access = refusal.access
+		ofType = if isAnyFunction {
+			". A function that is called through a value counts as any function with the same parameters"
+		} else {
+			""
+		}
+	}
+}
+
+function message = (code: String, text: String): Message => Message { code, text }
+
+function messageOf = (facts: Facts): Message => when facts.problem is {
+	Problem.used => if facts.isFollowed {
+		let place = facts.named("This value")
+		message(
+			codes.movedValue
+			"{place} moves, but the {facts.observer} of line {facts.line} still reads it. Give a copy of {place}"
+		)
+	} else {
+		let place = facts.named("This value")
+		let isChange = facts.access == Access.change
+		let verb = if isChange { "changed" } else { "read" }
+		let limit = if isChange { "you use it" } else { "you change it" }
+		message(
+			codes.argumentAlias
+			"{place} may be {verb} by the task of line {facts.line}. Await or cancel the task before {limit}"
+		)
+	}
+	Problem.renamed =>
+		message(
+			codes.observerEscape
+			"{facts.named("This name")} names another slice here, but the `watch` block of line {facts.line} still reads the first one. Give another name (`use`) to the new slice"
+		)
+	Problem.copied => {
+		let place = facts.named("This value")
+		message(
+			codes.argumentAlias
+			"The function changes {place} in a copy while it waits, and the {facts.observer} of line {facts.line} reads it meanwhile: the parameter has another type or is variadic. Give {place} to a parameter of its own, of the same type"
+		)
+	}
+	Problem.unseen => {
+		let place = facts.named("this value of a module")
+		message(
+			codes.argumentAlias
+			"The function changes {place} in a copy while it waits, and other tasks could read it meanwhile: the parameter has another type or is variadic. Give {place} to a parameter of its own, of the same type"
+		)
+	}
+	Problem.outlived => if facts.isFollowed {
+		message(codes.observerEscape, observerOutlives(facts))
+	} else {
+		message(codes.taskEscape, taskOutlives(facts))
+	}
+	Problem.removed => {
+		let place = facts.named("this value")
+		message(
+			codes.observerEscape
+			if facts.isDerived {
+				"This `watch` block would keep the present value of {place}, which is computed again after a change. Read {place} inside the block, or give a function that reads it"
+			} else {
+				"This `watch` block reads a part of {place}, which a change of {place} can take away. Give the whole value, and select the part inside the block"
+			}
+		)
+	}
+	Problem.rewritten =>
+		message(
+			codes.argumentAlias
+			"The `watch` block or the event handler of line {facts.line} could change {facts.named("this value")} while a task uses it. Give a copy (`copy value`) to the task"
+		)
+	Problem.hidden => if facts.isFollowed {
+		message(
+			codes.observerEscape
+			"This function leaves a `watch` block that reads one of its parameters, where the code that calls it can't see it. Read a value around the function instead"
+		)
+	} else {
+		message(
+			codes.taskEscape
+			"This function leaves a task that uses one of its parameters, where the code that calls it can't see it. Give the task a value that it owns"
+		)
+	}
+	Problem.converted => {
+		let user = if facts.isFollowed { "The `watch` block" } else { "The task" }
+		message(
+			if facts.isFollowed { codes.observerEscape } else { codes.taskEscape }
+			"{user} uses {facts.named("this value")} after the call, which only lends a copy: the parameter has another type or is variadic. Give a value of the same type to a parameter of its own"
+		)
+	}
+	Problem.shared =>
+		message(
+			codes.argumentAlias
+			"The task of this call uses {facts.named("a value of a module")}, which other tasks could change meanwhile. Give a copy, or let the task read the value itself"
+		)
+	Problem.failing =>
+		message(
+			codes.unhandledError
+			"This function can fail, and a task or a round of a `for parallel` calls it, where nothing receives the error. Handle the error inside this function, or declare it in the type of the parameter with `throws`"
+		)
+	Problem.detached =>
+		message(
+			codes.detachedLoan
+			"A task that nothing keeps can't use {facts.named("a value of this function")}. Keep the task and await it, or give it a value that it owns"
+		)
+	else => roundMessage(facts)
+}
+
+function observerOutlives = (facts: Facts): String => {
+	let observer = facts.observer
+	let place = facts.place
+	if place is none {
+		return when facts.temporary is {
+			Temporary.ofFunction =>
+				"This {observer} comes from a function that is only lent to a call. Create it where you keep it"
+			Temporary.ofSlice =>
+				"This {observer} reads a slice that ends with the statement. Name the slice first with `use`"
+			Temporary.ofValue =>
+				"This {observer} reads a value that ends with the statement. Declare the value first with `let`"
+		}
+	}
+	-- The element that a component receives has no name.
+	if place == "`%instance`" {
+		return "A `watch` block reads this property, and is kept where it can last longer than the component"
+	}
+	if facts.isParameter {
+		return "This {observer} reads {place}, which belongs to the caller, and is kept where the caller can't see it"
+	}
+	"This {observer} reads {place}, which can end before it. Declare {place} before the place that keeps the subscription"
+}
+
+function taskOutlives = (facts: Facts): String => {
+	let place = facts.place
+	if place is none {
+		return if facts.temporary == Temporary.ofFunction {
+			"The task calls a function that ends with this statement. Start a function declared outside, or await the call"
+		} else {
+			"The task uses a value that ends with this statement. Declare the value first with `let`"
+		}
+	}
+	if facts.isParameter {
+		"The task uses {place}, which belongs to the caller, and is kept where the caller can't see it. Give it a value that it owns"
+	} else {
+		"The task uses {place}, which can end before it. Declare {place} before the place that keeps the task"
+	}
+}
+
+-- What a round of a parallel loop does wrong.
+function roundMessage = (facts: Facts): Message => {
+	if facts.problem == Problem.roundThread {
+		return message(
+			codes.parallelRound
+			"The rounds of a `for parallel` run on several threads, and this uses the tasks, the `watch` blocks or the `derived` values of a single one. Do it before or after the loop"
+		)
+	}
+	let text = when facts.problem is {
+		Problem.roundChange =>
+			"The rounds of this `for parallel` run at the same time and share {facts.named("this value")}: a round only changes its own item, like `items[index]`, or a shared value, like an `AtomicInteger`"
+		Problem.roundCallee =>
+			"The rounds of this `for parallel` run at the same time, and what they call here can change {facts.named("a value of a module")}. A function that is called through a value counts as any function with the same parameters. Call a function that changes nothing"
+		Problem.roundRead =>
+			"Another round of this `for parallel` can change {facts.named("this value")} at the same time. Read a copy made before the loop, or write the results in another array{facts.ofType}"
+		Problem.roundName =>
+			"The rounds of this `for parallel` share this name, which `reuse` would change for all of them. Declare it inside the loop with `use`"
+		Problem.roundSignal =>
+			"A round of a `for parallel` can't change a `state` value, which `watch` blocks and `derived` values follow. Change it after the loop{facts.ofType}"
+		else =>
+			"This function changes {facts.named("a value outside")}, and a `for parallel` calls it from several rounds at the same time. Return a value instead, or change a shared value, like an `AtomicInteger`"
+	}
+	message(codes.parallelChange, text)
+}
+
+-- What the other place of the error shows.
+function labelOf = (problem: Problem, isFollowed: Boolean): String => when problem is {
+	Problem.copied | Problem.renamed => "It reads the value here"
+	Problem.used => if isFollowed { "It reads the value here" } else { "The task starts here" }
+	Problem.outlived => if isFollowed { "Its subscription leaves here" } else {
+		"The task leaves here"
+	}
+	Problem.removed => "This changes the value"
+	Problem.roundRead => "The other round changes it here"
+	Problem.rewritten => "This code runs while the task waits"
+	Problem.detached => "The task inside it starts here"
+	else => "The task starts here"
+}
+
+function temporaryOf = (program: Program, code: Code, spot: Spot): Temporary => {
+	use owner = spot.root
+	if owner is not Root.Local { return Temporary.ofValue }
+	let place = placeOf(owner.local)
+	if code.closure(program, place) is not none { Temporary.ofFunction } else if code.isSlice(
+		place
+	) {
+		Temporary.ofSlice
+	} else {
+		Temporary.ofValue
+	}
+}
+
+function nameOf = (program: Program, known: Known, code: Code, spot: Spot): String => {
+	mutable functionId = code.functionId
+	mutable place = placeOf(0)
+	when spot.root is {
+		Root.Local as { local } => place.local = local
+		Root.Module as { module } => {
+			mutable local = writtenIn(program, code, module)
+			for other in known.codes {
+				if local is not none { break }
+				functionId = other.functionId
+				local = writtenIn(program, other, module)
+			}
+			if local is none { return places.unnamed }
+			place.local = local
+		}
+	}
+	if not code.isDerived(program, spot.root) {
+		for step in spot.path {
+			if step is not Step.Field { break }
+			place.path.push(PathStep.Position { position = step.position })
+		}
+	}
+	places.name(program.types, program.functionAt(functionId), place)
+}
+
+-- The local of the function that has the value of the module under the name of the source.
+function writtenIn = (program: Program, code: Code, module: ModuleId): LocalId? => {
+	let local = code.nameOf(module)
+	if local is none or program.functionAt(code.functionId).local(local).isTemporary() {
+		none
+	} else {
+		local
+	}
+}

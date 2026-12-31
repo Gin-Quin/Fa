@@ -1,0 +1,560 @@
+use {
+	FunctionId
+	LocalId
+	Operand
+	Place
+	Program
+	Statement
+	Value
+	operandPlace
+	placeOf
+	statementCall
+	statementInputs
+	statementStart
+} = deps.ir.program.core
+use { Reference, functionReferences } = deps.ir.program.references
+use { at, small } = deps.foundation
+use { Point, valueOf } = root.ownership.flow
+use { startedCallbacks } = root.ownership.loans.callbacks
+use { callLoans, followsItself, runs, startLoans } = root.ownership.loans.calls
+use { Closure, Code, handles } = root.ownership.loans.code
+use {
+	Access
+	accessOf
+	compareHolders
+	compareLoans
+	given
+	Holder
+	Loan
+	Loans
+} = root.ownership.loans.lent
+use { checkRounds } = root.ownership.loans.rounds
+use { byNumber, insert, insertAll, positionIn } = root.ownership.loans.sorted
+use { compareSpots, Root, Spot } = root.ownership.loans.spots
+use { Act, Known, Problem, Refusal, Summary } = root.ownership.loans.summary
+use { accesses, conflicts, handled, handlers, uses } = root.ownership.loans.uses
+
+-- Follows the tasks and the observers of a function through its statements.
+export namespace = {
+	-- The loans of the handles that an owner can hold, as a position in the sets of the walk. The
+	-- statements that change none share the set.
+	type Holding = { holder: Holder, loans: Integer }
+
+	-- The handles that exist at a statement, in the order of their holders.
+	type State = Array<Holding>
+
+	-- Where the loans of a handle go.
+	type Destination = Union {
+		Holder = { holder: Holder }
+		Result
+	}
+
+	-- A place that the function changes, and where.
+	type Changed = { spot: Spot, point: Point }
+
+	type Walk = {
+		summary: Summary = {}
+		refusals: Array<Refusal> = []
+		changes: Array<Changed> = []
+
+		-- The loans that the states name. No set changes once a state has it.
+		sets: Array<Loans> = []
+
+		function set = (self, position: Integer): Loans in self.sets => at(self.sets, position)
+
+		-- The loans of the handles in this owner.
+		function held = (self, state: State, holder: Holder): Loans => {
+			let position = positionOf(state, holder)
+			if position is none { {} } else { copy self.set(at(state, position).loans) }
+		}
+
+		-- Gives other loans to an owner.
+		function give = (
+			self
+			state: State
+			holder: Holder
+			loans: Loans
+		) mutates self.sets, state => {
+			let loansId = self.sets.length
+			self.sets.push(copy loans)
+			let position = positionOf(state, holder)
+			if position is none {
+				insert(state, { holder = copy holder, loans = loansId }, compareHoldings)
+			} else {
+				use holding = at(state, position)
+				holding.loans = loansId
+			}
+		}
+
+		function refuse = (
+			self
+			problem: Problem
+			here: Point
+			spot: Spot?
+			access: Access
+			began: Point
+		) mutates self.refusals => {
+			self.refusals.push({ problem, point = here, spot = copy spot, access, began })
+		}
+	}
+
+	type Found = { summary: Summary, refusals: Array<Refusal> }
+
+	-- What the function does with handles, and its errors.
+	function walkFunction = (program: Program, known: Known, functionId: FunctionId): Found => {
+		use code = known.code(functionId)
+		mutable walk: Walk = {}
+		findChanges(program, known, code, walk)
+		findReads(program, known, code, walk)
+		startedCallbacks(program, known, code, walk)
+		checkRounds(program, known, code, walk)
+		if code.hasHandles(program) or receivesHandles(program, known, code) {
+			let refused = walk.refusals.length
+			let states = statesOf(program, known, code, walk)
+			while walk.refusals.length > refused { walk.refusals.pop() }
+			for state, point in states {
+				if state is not none { step(program, known, code, walk, point, state) }
+			}
+			removedPlaces(code, walk)
+		}
+		{ summary = walk.summary, refusals = walk.refusals }
+	}
+
+	function placeHandles = (program: Program, code: Code, place: Place): Integer => {
+		let valueType = place.valueType(program.types, program.functionAt(code.functionId))
+		if valueType is none { 0 } else { handles(program.types, valueType) }
+	}
+
+	-- The handles of the place end or leave it. Another one can stay in the same owner.
+	function release = (program: Program, code: Code, place: Place, state: State) mutates state => {
+		if placeHandles(program, code, place) == 0 { return }
+		let spot = code.spot(program, place)
+		if spot.isWhole() or handles(program.types, code.rootType(program, spot.root)) == 1 {
+			remove(state, spot.root)
+		}
+	}
+
+	-- The loans of the handles that the operand gives or lends.
+	function heldBy = (
+		program: Program
+		code: Code
+		walk: Walk
+		operand: Operand
+		state: State
+	): Loans => {
+		let place = operandPlace(operand)
+		if place is none or placeHandles(program, code, place) == 0 { return {} }
+		walk.held(state, code.spot(program, place).root)
+	}
+
+	-- Leaves handles with these loans in the destination. A refused loan has its error: nothing
+	-- follows it any more.
+	function keep = (
+		program: Program
+		code: Code
+		walk: Walk
+		here: Point
+		destination: Destination
+		loans: Loans
+		state: State
+	) mutates walk, state => {
+		for { loan, began } in loans.items {
+			if loan is Loan.Place {
+				use spot = loan.spot
+				if not loan.byName and canEndBefore(program, code, spot.root, destination) {
+					walk.refuse(Problem.outlived, here, spot, loan.access, began)
+					forget(walk, state, loan)
+					continue
+				}
+				if loan.access == Access.follow and spot.canBeRemoved() {
+					walk.refuse(Problem.removed, here, spot, Access.follow, began)
+				}
+			}
+			checkRewritten(code, walk, here, loan, began, state)
+			if destination is Destination.Result {
+				insert(walk.summary.result, loan, compareLoans)
+				continue
+			}
+			let holder = copy destination.holder
+			let isSeen = holder is not Root.Local or code.isLent(program, holder.local)
+			if isSeen { walk.summary.keep(holder, loan) }
+			mutable held = walk.held(state, holder)
+			held.add(loan, began)
+			walk.give(state, holder, held)
+		}
+	}
+}
+
+use {
+	Changed
+	Destination
+	heldBy
+	Holding
+	keep
+	placeHandles
+	release
+	State
+	Walk
+} = walk
+
+function compareHoldings = (first: Holding, second: Holding): Integer =>
+	compareHolders(first.holder, second.holder)
+
+function positionOf = (state: State, holder: Holder): Integer? => {
+	let holding = Holding { holder = copy holder, loans = 0 }
+	let position = positionIn(state, holding, compareHoldings)
+	use known = state.get(position)
+	if known is not none and compareHolders(known.holder, holder) == 0 { position } else { none }
+}
+
+function remove = (state: State, holder: Holder) mutates state => {
+	let position = positionOf(state, holder)
+	if position is none { return }
+	assert 0 <= position < state.length
+	state.delete(position)
+}
+
+-- No handle has this loan any more.
+function forget = (walk: Walk, state: State, loan: Loan) mutates walk.sets, state => {
+	for holding in state {
+		if not walk.set(holding.loans).includes(loan) { continue }
+		mutable loans = copy walk.set(holding.loans)
+		loans.remove(loan)
+		holding.loans = walk.sets.length
+		walk.sets.push(loans)
+	}
+}
+
+-- The places that the function changes, before any task that it starts and forgets. The callers see
+-- those that are not its own.
+function findChanges = (program: Program, known: Known, code: Code, walk: Walk) mutates walk => {
+	for statement, point in code.flow.steps {
+		if statement is Statement.Start { continue }
+		for { spot, act, input } in accesses(program, known, code, statement) {
+			if act == Act.read { continue }
+			let isModule = code.module(spot.root) is not none
+			-- A function that names the value itself reports its own calls.
+			if isModule and act == Act.changeCopy and input is not none {
+				walk.refusals.push({
+					problem = Problem.unseen
+					point
+					input
+					spot = copy spot
+					access = Access.change
+					began = point
+				})
+			}
+			if isModule or code.isChangeable(program, spot.root) {
+				let seen = spot.seenOutside()
+				insert(walk.summary.changes, seen, compareSpots)
+				if act == Act.changeCopy { insert(walk.summary.copies, seen, compareSpots) }
+			}
+			walk.changes.push({ spot = copy spot, point })
+		}
+		for handler in handlers(program, code, statement) {
+			for spot in handled(program, known, code, handler) {
+				if code.isChangeable(program, spot.root) {
+					insert(walk.summary.changes, spot, compareSpots)
+				}
+			}
+		}
+	}
+}
+
+function findReads = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+) mutates walk.summary => {
+	for reference in functionReferences(program.functionAt(code.functionId)) {
+		when reference is {
+			Reference.Module as { module } =>
+				insertAll(walk.summary.reads, known.moduleReads(module), byNumber)
+			Reference.Function as { functionId } =>
+				insertAll(walk.summary.reads, known.summary(functionId).reads, byNumber)
+		}
+	}
+}
+
+-- Keeps the refusals about a part that a change of this function takes away. Those about a part of
+-- a module value wait for the changes of the other functions. The callers don't repeat an error of
+-- this function.
+function removedPlaces = (code: Code, walk: Walk) mutates walk => {
+	mutable removed: Array<Loan> = []
+	mutable kept: Array<Refusal> = []
+	for refusal in walk.refusals {
+		use part = refusal.spot
+		if part is none or refusal.problem != Problem.removed {
+			kept.push(copy refusal)
+			continue
+		}
+		let change = removal(walk.changes, part)
+		if change is not none { removed.push(given(part, Access.follow)) }
+		if change is not none or code.module(part.root) is not none {
+			mutable moved = copy refusal
+			moved.point = change ?? refusal.began
+			kept.push(moved)
+		}
+	}
+	walk.refusals = kept
+	if removed.length == 0 { return }
+	let result = (copy walk.summary.result).filter((loan) => not removed.includes(loan))
+	walk.summary.result = result
+	for left in walk.summary.kept {
+		let loans = (copy left.loans).filter((loan) => not removed.includes(loan))
+		left.loans = loans
+	}
+}
+
+-- The first change that takes the part away.
+function removal = (changes: Array<Changed>, part: Spot): Point? => {
+	for { spot, point } in changes {
+		if spot.root == part.root and spot.removes(part) { return point }
+	}
+	none
+}
+
+-- Whether a callee can leave a handle in a value of a module.
+function receivesHandles = (program: Program, known: Known, code: Code): Boolean =>
+	functionReferences(program.functionAt(code.functionId)).some(
+		(reference) =>
+			reference is Reference.Function and known.summary(reference.functionId).kept.length > 0
+	)
+
+-- The handles that exist before each statement that can run.
+function statesOf = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+): Array<State?> mutates walk => {
+	mutable states = code.flow.steps.map((_step): State? => none)
+	use owner = program.functionAt(code.functionId)
+	mutable first: State = []
+	for index in 0..owner.parameterCount {
+		let local = small(index)
+		if handles(program.types, owner.local(local).valueType) == 0 { continue }
+		let holder = code.spot(program, placeOf(local)).root
+		mutable loans = walk.held(first, holder)
+		loans.put(Loan.Held { parameter = local }, 0)
+		walk.give(first, holder, loans)
+	}
+	let start = code.flow.first
+	if start is none { return states }
+	assert 0 <= start < states.length
+	states[start] = first
+	mutable pending: Array<Point> = [start]
+	while pending.length > 0 {
+		let point = pending[0]
+		pending.delete(0)
+		let state = copy at(states, point)
+		assert state is not none
+		let { success, failure } = step(program, known, code, walk, point, state)
+		let edges = copy at(code.flow.edges, point)
+		if edges.success is not none and join(code, walk, edges.success, states, success) {
+			insert(pending, edges.success, byPoint)
+		}
+		if edges.other is not none and join(code, walk, edges.other, states, failure) {
+			insert(pending, edges.other, byPoint)
+		}
+	}
+	states
+}
+
+function byPoint = (first: Point, second: Point): Integer => first - second
+
+-- Adds the handles that reach a statement, and tells whether it had not all of them. A local that
+-- its block drops holds none.
+function join = (
+	code: Code
+	walk: Walk
+	point: Point
+	states: Array<State?>
+	arriving: State
+): Boolean mutates walk.sets, states => {
+	let state = (copy arriving).filter((holding) => {
+		use holder = holding.holder
+		holder is not Root.Local or code.existsAt(holder.local, point)
+	})
+	assert 0 <= point < states.length
+	if states[point] is none {
+		states[point] = state
+		return true
+	}
+	mutable known = copy states[point]
+	assert known is not none
+	mutable isNew = false
+	for holding in state {
+		let position = positionOf(known, holding.holder)
+		if position is none {
+			-- An owner without any loan says nothing new.
+			if walk.set(holding.loans).items.length == 0 { continue }
+			insert(known, holding, compareHoldings)
+			isNew = true
+			continue
+		}
+		let present = at(known, position).loans
+		if present == holding.loans { continue }
+		mutable merged = copy walk.set(present)
+		let count = merged.items.length
+		for { loan, began } in walk.set(holding.loans).items { merged.add(loan, began) }
+		if merged.items.length > count {
+			walk.give(known, holding.holder, merged)
+			isNew = true
+		}
+	}
+	if isNew { states[point] = known }
+	isNew
+}
+
+type Outcome = { success: State, failure: State }
+
+-- The handles after the statement when it succeeds, then when it fails.
+function step = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	here: Point
+	before: State
+): Outcome mutates walk => {
+	mutable state = copy before
+	use statement = code.flow.step(here)
+	conflicts(program, known, code, walk, here, statement, state)
+	let value = valueOf(statement)
+	if value is Value.Closure {
+		followsItself(known, walk, here, value.functionId, value.captures.length)
+	}
+	let start = statementStart(statement)
+	let call = statementCall(statement)
+	mutable loans: Loans = {}
+	if start is not none {
+		let isDetached = statement is Statement.Start
+		loans = startLoans(program, known, code, walk, here, start, isDetached, state)
+	} else if call is not none {
+		loans = callLoans(program, known, code, walk, here, call, state)
+	} else {
+		for input in statementInputs(statement) {
+			loans.putAll(heldBy(program, code, walk, input, state))
+		}
+		for handler in handlers(program, code, statement) {
+			handleEvents(program, known, code, walk, here, handler, state)
+		}
+	}
+	for input in statementInputs(statement) {
+		if input is Operand.Move { release(program, code, input.place, state) }
+	}
+	let failure = copy state
+	use owner = program.functionAt(code.functionId)
+	when statement is {
+		Statement.Declare as { local } => {
+			if code.isOwner(local) {
+				let holder: Holder = Root.Local { local }
+				remove(state, holder)
+				if handles(program.types, owner.local(local).valueType) > 0 {
+					let destination = Destination.Holder { holder }
+					keep(program, code, walk, here, destination, loans, state)
+				}
+			}
+		}
+		Statement.Assign as { place } => {
+			release(program, code, place, state)
+			if placeHandles(program, code, place) > 0 {
+				let destination = Destination.Holder { holder = code.spot(program, place).root }
+				keep(program, code, walk, here, destination, loans, state)
+			}
+		}
+		Statement.Return as { operand } => {
+			if operand is not none and handles(program.types, owner.result) > 0 {
+				keep(program, code, walk, here, Destination.Result, loans, state)
+			}
+		}
+		Statement.Throw => {
+			let destination = Destination.Holder { holder = none }
+			keep(program, code, walk, here, destination, loans, state)
+		}
+		Statement.Drop as { local } => remove(state, Root.Local { local })
+		Statement.Finalize as { place } => release(program, code, place, state)
+		else => {}
+	}
+	{ success = state, failure }
+}
+
+-- The function runs at any wait from now on, as the blocks do. What it leaves in a module only uses
+-- the values of the modules, which the tasks read by their names.
+function handleEvents = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	here: Point
+	handler: Closure
+	state: State
+) mutates walk, state => {
+	mutable after = copy state
+	runs(program, known, code, walk, here, handler, after)
+	for { holder, loans } in after {
+		if holder is not none and code.module(holder) is none {
+			let left = copy walk.set(loans)
+			walk.give(state, holder, left)
+		}
+	}
+	for spot in handled(program, known, code, handler) {
+		let loan = given(spot, Access.rewrite)
+		checkRewritten(code, walk, here, loan, here, state)
+		mutable waiting = walk.held(state, none)
+		waiting.add(loan, here)
+		walk.give(state, none, waiting)
+	}
+}
+
+-- Refuses that a task uses a place while a block that can change it exists.
+function checkRewritten = (
+	code: Code
+	walk: Walk
+	here: Point
+	loan: Loan
+	began: Point
+	state: State
+) mutates walk.refusals => {
+	let access = accessOf(loan)
+	if access is none or access == Access.follow { return }
+	let isBlock = access == Access.rewrite
+	for holding in state {
+		for { loan as other, began as point } in walk.set(holding.loans).items {
+			let used = if isBlock { takenFrom(code, loan, other) } else {
+				takenFrom(code, other, loan)
+			}
+			if used is none { continue }
+			let spot = if isBlock { spotOf(loan) } else { spotOf(other) }
+			walk.refuse(Problem.rewritten, here, spot, used, if isBlock { began } else { point })
+			return
+		}
+	}
+}
+
+-- How a task uses the place that a block can change.
+function takenFrom = (code: Code, block: Loan, task: Loan): Access? => {
+	let access = accessOf(task)
+	if access is none or access.isObserver() { return none }
+	if block is not Loan.Place or block.access != Access.rewrite { return none }
+	if uses(code, task, block.spot) { access } else { none }
+}
+
+function spotOf = (loan: Loan): Spot? => if loan is Loan.Place { copy loan.spot } else { none }
+
+function canEndBefore = (
+	program: Program
+	code: Code
+	used: Root
+	destination: Destination
+): Boolean => {
+	if used is not Root.Local { return false }
+	if destination is Destination.Result { return not code.isLent(program, used.local) }
+	use holder = destination.holder
+	if holder is not Root.Local { return true }
+	if code.isLent(program, holder.local) { not code.isLent(program, used.local) } else {
+		not code.outlives(program, used.local, holder.local)
+	}
+}

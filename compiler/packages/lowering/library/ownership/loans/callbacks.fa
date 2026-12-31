@@ -1,0 +1,166 @@
+use {
+	Callee
+	FunctionId
+	LocalId
+	Operand
+	Program
+	Statement
+	placeOf
+	signature
+	statementCallee
+	statementInputs
+	statementStart
+} = deps.ir.program.core
+use { FunctionType } = deps.ir.types
+use { at, small } = deps.foundation
+use { Point } = root.ownership.flow
+use { Code } = root.ownership.loans.code
+use { givenOperands } = root.ownership.loans.derived
+use { Access } = root.ownership.loans.lent
+use { byNumber, insertAll } = root.ownership.loans.sorted
+use { Root } = root.ownership.loans.spots
+use { Known, Problem, Refusal, Summary } = root.ownership.loans.summary
+use { Walk } = root.ownership.loans.walk
+
+-- What the functions used as values do for the code that calls them.
+--
+-- A task can call one: the failure of a function given to a parameter that does not declare it
+-- crosses the functions up to the call that lent it, and a task has no such call. One can also
+-- change a copy of its argument.
+export namespace = {
+	-- Finds the parameters whose function a task can call. Refuses to lend them a function whose
+	-- failure they do not declare.
+	function startedCallbacks = (
+		program: Program
+		known: Known
+		code: Code
+		walk: Walk
+	) mutates walk => {
+		for statement, here in code.flow.steps {
+			let start = statementStart(statement)
+			let started = if start is none {
+				givenTo(
+					program
+					known
+					code
+					statement
+					(summary, parameter) => summary.started.includes(parameter)
+				)
+			} else {
+				start.arguments.map((operand, input) => Given { input, operand = copy operand })
+			}
+			for { input, operand } in started {
+				if operand is Operand.Forward { walk.refusals.push(failing(here, input)) } else {
+					let parameters = code.parameterFunctions(program, operand)
+					insertAll(walk.summary.started, parameters, byNumber)
+				}
+			}
+		}
+	}
+
+	-- An input of a statement.
+	type Given = { input: Integer, operand: Operand }
+
+	-- The inputs that the statement gives to some of the parameters of what it calls, starts or
+	-- captures.
+	function givenTo = (
+		program: Program
+		known: Known
+		code: Code
+		statement: Statement
+		has: (summary: Summary, parameter: LocalId) => Boolean
+	): Array<Given> => {
+		mutable given: Array<Given> = []
+		let call = givenOperands(statement)
+		let callee = statementCallee(statement)
+		if call is none and callee is not Callee.Indirect { return given }
+		for operand, input in statementInputs(statement) {
+			let receivers = if call is not none {
+				[Receiver { functionId = call.functionId, parameter = small(input) }]
+			} else {
+				receiversOf(program, known, code, callee, input)
+			}
+			let isGiven = receivers.some(
+				(receiver) => has(known.summary(receiver.functionId), receiver.parameter)
+			)
+			if isGiven { given.push({ input, operand = copy operand }) }
+		}
+		given
+	}
+
+	-- Whether a function that waits, called through a value, can change a copy of its argument.
+	function changesCopy = (
+		program: Program
+		known: Known
+		code: Code
+		callee: Callee
+		input: Integer
+	): Boolean => receiversOf(program, known, code, callee, input).some((receiver) => {
+		let parameter = Root.Local { local = receiver.parameter }
+		known.summary(receiver.functionId).copies.some((spot) => spot.root == parameter)
+	})
+
+	-- A function after the number of its captures.
+	type Candidate = { captured: Integer, functionId: FunctionId }
+
+	-- The functions that a value of this type can hold, each one after the number of its captures.
+	function functionsOf = (
+		program: Program
+		known: Known
+		held: FunctionType
+	): Array<Candidate> => {
+		mutable found: Array<Candidate> = []
+		for functionId in known.values {
+			use owner = program.functionAt(functionId)
+			let captured = owner.parameterCount - held.parameters.length
+			if captured < 0 { continue }
+			let hasType = held.parameters.every(
+				(parameter, position) =>
+					program.types.same(
+						at(owner.locals, captured + position).valueType
+						parameter.valueType
+					)
+			)
+			if hasType { found.push({ captured, functionId }) }
+		}
+		found
+	}
+}
+
+use { functionsOf } = callbacks
+
+-- A parameter of a function.
+type Receiver = { functionId: FunctionId, parameter: LocalId }
+
+-- The functions that a call through a value can run, each one with the parameter that receives the
+-- input: the one that the value names, or any function of this type.
+function receiversOf = (
+	program: Program
+	known: Known
+	code: Code
+	callee: Callee?
+	input: Integer
+): Array<Receiver> => {
+	if callee is not Callee.Indirect { return [] }
+	let named = code.closure(program, placeOf(callee.local))
+	if named is not none {
+		let { functionId, captures } = named.closure
+		return [{ functionId, parameter = small(captures.length + input) }]
+	}
+	use held = signature(program.types, program.functionAt(code.functionId), callee.local)
+	functionsOf(program, known, held)
+		.map(
+			(candidate) => Receiver {
+				functionId = candidate.functionId
+				parameter = small(candidate.captured + input)
+			}
+		)
+}
+
+function failing = (here: Point, input: Integer): Refusal => Refusal {
+	problem = Problem.failing
+	point = here
+	input
+	access = Access.read
+	began = here
+}

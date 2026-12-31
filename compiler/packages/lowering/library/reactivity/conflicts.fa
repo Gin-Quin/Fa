@@ -99,7 +99,7 @@ function spanOf = (
 	use written = at(sites, cause.functionId)
 	assert written is not none
 	let points = numbers(program.functionAt(cause.functionId).body)
-	at(written, at(points, cause.position)).span()
+	at(written, at(points, cause.position).point).span()
 }
 
 -- A local with a value that observers follow.

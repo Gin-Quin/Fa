@@ -12,10 +12,10 @@ use {
 	operandPlace
 	placeOf
 } = deps.ir.program.core
-use { ascending, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { valueOf } = root.ownership.flow
 use { Closure, Code } = root.ownership.loans.code
-use { insert } = root.ownership.loans.sorted
+use { byNumber, insert } = root.ownership.loans.sorted
 use { Root } = root.ownership.loans.spots
 
 -- What the derived values read, which the code that receives one does not see.
@@ -54,12 +54,7 @@ export namespace = {
 						called.sources[source.value] = []
 					}
 					use sources = called.sources.get(source.value)
-					if sources is not none
-						and insert(
-							sources
-							source.source
-							(first, second) => ascending(first, second)
-						) {
+					if sources is not none and insert(sources, source.source, byNumber) {
 						isSettled = false
 					}
 				}

@@ -1,0 +1,131 @@
+use { LocalId } = deps.ir.program.core
+use { at } = deps.foundation
+use { Point } = root.ownership.flow
+use { positionIn } = root.ownership.loans.sorted
+use { compareRoots, compareSpots, Root, Spot } = root.ownership.loans.spots
+
+-- What the handles of tasks and observers lend.
+export namespace = {
+	-- How a task or an observer uses a place.
+	type Access = Enum {
+		-- Nothing can change it meanwhile.
+		read
+
+		-- Nothing else can read it either.
+		change
+
+		-- An observer reads the place as it is when it runs.
+		follow
+
+		-- A block can change the place each time that the code waits.
+		rewrite
+
+		-- Whether an observer uses the place, and not a task.
+		function isObserver = (self): Boolean => self is Self.follow | Self.rewrite
+	}
+
+	-- A place that a task or an observer uses.
+	type Loan = Union {
+		Place = {
+			spot: Spot
+			access: Access
+
+			-- The code of the task names this value of a module: it does not come from its starter.
+			byName: Boolean
+		}
+
+		-- What the handles inside this parameter use. Only the caller knows it.
+		Held = { parameter: LocalId }
+
+		-- A task reads what the derived value of this parameter reads.
+		Sources = { parameter: LocalId }
+	}
+
+	-- The loan of a place that the code gives to the task or to the observer.
+	function given = (spot: Spot, access: Access): Loan => Loan.Place {
+		spot = copy spot
+		access
+		byName = false
+	}
+
+	-- What the task or the observer does with places that this function knows.
+	function accessOf = (loan: Loan): Access? => when loan is {
+		Loan.Place as { access } => access
+		Loan.Sources => Access.read
+		Loan.Held => none
+	}
+
+	function compareLoans = (first: Loan, second: Loan): Integer => when first is {
+		Loan.Place as { spot, access, byName } => {
+			if second is not Loan.Place { return -1 }
+			let spots = compareSpots(spot, second.spot)
+			if spots != 0 { return spots }
+			let accesses = Integer(access) - Integer(second.access)
+			if accesses != 0 or byName == second.byName { accesses } else if byName { 1 } else {
+				-1
+			}
+		}
+		Loan.Held as { parameter } => when second is {
+			Loan.Place => 1
+			Loan.Held as { parameter as other } => Integer(parameter) - other
+			Loan.Sources => -1
+		}
+		Loan.Sources as { parameter } =>
+			if second is Loan.Sources { Integer(parameter) - second.parameter } else { 1 }
+	}
+
+	-- A loan with the statement where it began.
+	type Lent = { loan: Loan, began: Point }
+
+	-- The loans of the handles in one place.
+	type Loans = {
+		-- In the order of the loans.
+		items: Array<Lent> = []
+
+		function position = (self, loan: Loan): Integer? => {
+			let lent = Lent { loan = copy loan, began = 0 }
+			let position = positionIn(self.items, lent, compareLent)
+			use known = self.items.get(position)
+			if known is not none and compareLoans(known.loan, loan) == 0 { position } else { none }
+		}
+
+		function includes = (self, loan: Loan): Boolean => self.position(loan) is not none
+
+		-- Adds the loan, or gives it this beginning.
+		function put = (self, loan: Loan, began: Point) mutates self.items => {
+			let known = self.position(loan)
+			if known is none { self.add(loan, began) } else {
+				use lent = at(self.items, known)
+				lent.began = began
+			}
+		}
+
+		-- Adds the loan, whose beginning stays the same when it is there.
+		function add = (self, loan: Loan, began: Point) mutates self.items => {
+			root.ownership.loans.sorted.insert(self.items, { loan = copy loan, began }, compareLent)
+		}
+
+		function putAll = (self, others: Loans) mutates self.items => {
+			for lent in others.items { self.put(lent.loan, lent.began) }
+		}
+
+		function remove = (self, loan: Loan) mutates self.items => {
+			let known = self.position(loan)
+			if known is none { return }
+			assert 0 <= known < self.items.length
+			self.items.delete(known)
+		}
+	}
+
+	-- The owner of a place with handles, or none for a place that the code cannot name.
+	type Holder = Root?
+
+	function compareHolders = (first: Holder, second: Holder): Integer => {
+		if first is none { return if second is none { 0 } else { -1 } }
+		if second is none { 1 } else { compareRoots(first, second) }
+	}
+}
+
+use { compareLoans, Lent } = lent
+
+function compareLent = (first: Lent, second: Lent): Integer => compareLoans(first.loan, second.loan)

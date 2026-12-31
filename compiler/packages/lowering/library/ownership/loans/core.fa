@@ -1,12 +1,223 @@
-use { Program } = deps.ir.program.core
+use graph = deps.checker.graph
+use {
+	ModuleId
+	Operand
+	Program
+	Statement
+	Value
+	observation
+	statementStart
+} = deps.ir.program.core
+use { Reference, functionReferences } = deps.ir.program.references
 use { Diagnostic } = deps.parser.diagnostics
 use { SourceMap } = deps.parser.source
+use { FunctionId } = deps.ir.program.core
+use { at, small } = deps.foundation
+use { valueOf } = root.ownership.flow
+use { Code, newCode } = root.ownership.loans.code
+use { derivationsOf, nameSources } = root.ownership.loans.derived
+use { report } = root.ownership.loans.report
+use { Root } = root.ownership.loans.spots
+use { Known, Problem, Refusal, Summary } = root.ownership.loans.summary
+use { walkFunction } = root.ownership.loans.walk
 use { Site } = root.ownership.notes
 
+-- A task uses the places that its start lends to it until it ends, and an observer those of its
+-- code. This pass follows who holds the handle of each one through the whole program, once every
+-- function has its final code: a place cannot change, move or end while a task reads it, nor be used
+-- while a task changes it. An observer only needs that the place stays.
 export namespace = {
+	-- Refuses the uses of a place that conflict with a task.
 	function check = (
-		_program: Program
-		_sites: Array<Array<Site>?>
-		_sourceMap: SourceMap
-	): Array<Diagnostic> => []
+		program: Program
+		sites: Array<Array<Site>?>
+		sourceMap: SourceMap
+	): Array<Diagnostic> => {
+		if not program.functions.some((owner) => owner.body.someStatement(needsCheck)) { return [] }
+		let calls = program.functions.map((owner) => {
+			mutable called: Array<Integer> = []
+			for name in functionReferences(owner) {
+				if name is Reference.Function { called.push(name.functionId) }
+			}
+			called
+		})
+		mutable callers = calls.map((_called): Array<Integer> => [])
+		for called, caller in calls { for callee in called { at(callers, callee).push(caller) } }
+		let cycles = graph.cycles(calls)
+		mutable codes = program.functions.map(
+			(_owner, index) => newCode(program, small(index), copy at(cycles.members, index))
+		)
+		if codes.some((code) => code.isParallel()) { for code in codes { code.hasRounds = true } }
+		noteValues(program, codes)
+		namePlaces(program, codes, cycles.order)
+		nameSources(program, codes, cycles.order)
+		let derivations = derivationsOf(program, codes)
+		for owner, caller in program.functions {
+			for name in functionReferences(owner) {
+				if name is not Reference.Module { continue }
+				let compute = derivations.get(name.module)
+				if compute is not none { at(callers, compute).push(caller) }
+			}
+		}
+		mutable values: Array<FunctionId> = []
+		for code, index in codes { if code.isValue { values.push(small(index)) } }
+		mutable known: Known = {
+			summaries = codes.map((_code) => Summary {})
+			codes
+			derivations
+			sites = copy sites
+			values
+		}
+		let found = settle(program, known, callers, cycles.order)
+		let refusals = found.map((refusals, index) => {
+			(copy refusals).filter((refusal) => isCertain(program, known, small(index), refusal))
+		})
+		report(program, known, refusals, sourceMap)
+	}
 }
+
+function needsCheck = (statement: Statement): Boolean => {
+	let isParallel = statement is Statement.Loop and statement.parallelism is not none
+	isParallel or statementStart(statement) is not none or observation(statement) is not none
+}
+
+-- Notes the functions used as values, with the parameters that they capture as places.
+function noteValues = (program: Program, codes: Array<Code>) mutates codes => {
+	for owner in program.functions {
+		owner.body.eachStatement((statement) => {
+			let value = valueOf(statement)
+			if value is not Value.Closure { return }
+			use code = at(codes, value.functionId)
+			code.isValue = true
+			for capture, position in value.captures {
+				if capture is Operand.Borrow { code.borrows.add(small(position)) }
+			}
+		})
+	}
+}
+
+-- What each function does with handles, which depends on its callees. Gives the refusals.
+function settle = (
+	program: Program
+	known: Known
+	callers: Array<Array<Integer>>
+	order: Array<Integer>
+): Array<Array<Refusal>> mutates known.summaries => {
+	mutable refusals = order.map((_functionId): Array<Refusal> => [])
+	mutable ranks = order.map((_functionId) => 0)
+	for functionId, rank in order {
+		assert 0 <= functionId < ranks.length
+		ranks[functionId] = rank
+	}
+	mutable isWaiting = order.map((_functionId) => true)
+	mutable isSettled = false
+	-- A function waits for the next round only when it comes before the one that changes.
+	while not isSettled {
+		isSettled = true
+		for functionId, rank in order {
+			if not isWaiting[rank] { continue }
+			isWaiting[rank] = false
+			let found = walkFunction(program, known, small(functionId))
+			assert 0 <= functionId < refusals.length
+			refusals[functionId] = found.refusals
+			mutable changed: Array<Integer> = []
+			use before = at(known.summaries, functionId)
+			let isSame = found.summary == before
+			let isSameValue = isSame or hasSameEffects(found.summary, before)
+			if at(known.codes, functionId).isValue and not isSameValue {
+				-- Nothing lists the callers of a function that is called through a value.
+				for _functionId, other in order { changed.push(other) }
+			}
+			if not isSame {
+				assert functionId < known.summaries.length
+				known.summaries[functionId] = found.summary
+				for caller in at(callers, functionId) { changed.push(at(ranks, caller)) }
+			}
+			for other in changed {
+				assert 0 <= other < isWaiting.length
+				isWaiting[other] = true
+				if other <= rank { isSettled = false }
+			}
+		}
+	}
+	refusals
+}
+
+-- Whether both say the same about a function called through a value.
+function hasSameEffects = (first: Summary, second: Summary): Boolean =>
+	first.started == second.started
+		and first.shared == second.shared
+		and first.inRounds == second.inRounds
+		and first.copies == second.copies
+		and first.effects == second.effects
+
+-- Finds the place that each name stands for, and those that name a slice given by a function.
+function namePlaces = (
+	program: Program
+	codes: Array<Code>
+	order: Array<Integer>
+) mutates codes => {
+	mutable slicing: Set<FunctionId> = []
+	loop {
+		let known = slicing.size
+		for functionId in order {
+			use code = at(codes, functionId)
+			code.followNames(program, slicing)
+			if code.returnsSlice(program) { slicing.add(small(functionId)) }
+		}
+		if slicing.size == known { break }
+	}
+	-- Only the code around a local function knows which of the places that it gives are the same.
+	mutable position = order.length
+	while position > 0 {
+		position -= 1
+		let functionId = at(order, position)
+		use owner = at(program.functions, functionId)
+		if owner.locals.some((local, index) => index < owner.parameterCount and local.isShared) {
+			use code = at(codes, functionId)
+			code.followNames(program, slicing)
+		}
+		let shared = at(codes, functionId).sharedPlaces(program)
+		for { callee, parameter, spot } in shared {
+			use called = at(codes, callee)
+			called.name(parameter, spot)
+		}
+	}
+}
+
+-- Whether some code reads or changes the value of a module that the refusal names. The entry runs
+-- once, so for a task its own uses are in the order of its statements.
+function isCertain = (
+	program: Program
+	known: Known
+	functionId: FunctionId
+	refusal: Refusal
+): Boolean => {
+	let depends = refusal.problem is Problem.shared | Problem.unseen | Problem.removed
+	use spot = refusal.spot
+	if not depends or spot is none { return true }
+	let module = known.code(functionId).module(spot.root)
+	if module is none { return true }
+	if refusal.problem == Problem.unseen { return isNamed(program, known, module) }
+	for summary, other in known.summaries {
+		use code = at(known.codes, other)
+		if refusal.problem == Problem.shared and other == functionId and code.exposesModules() {
+			continue
+		}
+		for change in summary.changes {
+			if code.module(change.root) != module { continue }
+			if refusal.problem == Problem.shared or change.removes(spot) { return true }
+		}
+	}
+	false
+}
+
+-- Whether a function other than the entry and the tests names the value of the module.
+function isNamed = (program: Program, known: Known, module: ModuleId): Boolean =>
+	program.functions.some(
+		(owner, index) =>
+			not at(known.codes, index).exposesModules()
+				and functionReferences(owner).some(
+					(name) => name is Reference.Module and name.module == module
+				)
+	)

@@ -23,12 +23,23 @@ export namespace = {
 		compare: (first: Item, second: Item) => Integer
 	): Boolean mutates items => {
 		let position = positionIn(items, item, compare)
-		let known = items.get(position)
+		use known = items.get(position)
 		if known is not none and compare(known, item) == 0 { return false }
 		assert 0 <= position <= items.length
 		items.insert(position, copy item)
 		true
 	}
+
+	function insertAll = <Item>(
+		items: Array<Item>
+		added: Array<Item>
+		compare: (first: Item, second: Item) => Integer
+	) mutates items => {
+		for item in added { insert(items, item, compare) }
+	}
+
+	-- The order of functions, modules and locals.
+	function byNumber = (first: UInt32, second: UInt32): Integer => Integer(first) - second
 }
 
-use { positionIn } = sorted
+use { insert, positionIn } = sorted

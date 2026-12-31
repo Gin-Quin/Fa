@@ -51,7 +51,7 @@ export namespace = {
 				errors.push(
 					error(
 						"This call can wait{writtenWay(names)}, and {place} has no other thread: `await` it, or `start` a task"
-						at(written, at(points, position)).span()
+						at(written, at(points, position).point).span()
 						codes.blockingWait
 					)
 				)

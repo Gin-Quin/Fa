@@ -1,0 +1,409 @@
+use {
+	BinaryOperator
+	Callee
+	FunctionId
+	LocalId
+	ModuleId
+	Operand
+	Parallel
+	Place
+	Program
+	Statement
+	UnaryOperator
+	Value
+	knownCall
+	operandPlace
+	placeOf
+	signature
+	statementCallee
+	statementInputs
+} = deps.ir.program.core
+use { declared } = deps.ir.program.locals
+use { append, at } = deps.foundation
+use { numbers, Point, valueOf } = root.ownership.flow
+use { functionsOf, givenTo } = root.ownership.loans.callbacks
+use { Code } = root.ownership.loans.code
+use {
+	effectsOf
+	effectsOfCalls
+	handledRoots
+	lastingClosure
+	runValue
+} = root.ownership.loans.effects
+use { Access } = root.ownership.loans.lent
+use { byNumber, insert, insertAll } = root.ownership.loans.sorted
+use { compareSpots, Root, Spot, Step, whole } = root.ownership.loans.spots
+use { Act, Effects, Known, Problem, Refusal } = root.ownership.loans.summary
+use { accesses, captured, lentParts, Use } = root.ownership.loans.uses
+use { Walk } = root.ownership.loans.walk
+
+-- The rounds of a `for parallel` run at the same time, on several threads. A round only changes what
+-- it declares and its own items, those at the position of its counter. The other rounds can't look
+-- at these items.
+--
+-- A round sees what the functions that it calls do, as any other caller. It knows nothing of a
+-- function that comes from a parameter: the call that gives this one answers for it.
+export namespace = {
+	function checkRounds = (
+		program: Program
+		known: Known
+		code: Code
+		walk: Walk
+	) mutates walk => {
+		if not code.hasRounds { return }
+		for statement, point in code.flow.steps {
+			let effects = effectsOf(program, known, code, point, statement)
+			walk.summary.effects.add(effects)
+			insertAll(walk.summary.effects.runs, effects.runs, byNumber)
+			for { spot, isOwn } in changedInRounds(program, known, code, statement) {
+				-- The callee has the error.
+				if isOwn { checkFollowed(program, known, code, walk, spot, point) } else {
+					insert(walk.summary.inRounds, spot, compareSpots)
+				}
+			}
+			checkFunctions(program, known, code, walk, point, statement)
+			if statement is Statement.Loop and statement.parallelism is not none {
+				let rounds = roundsOf(program, code, statement.parallelism, point)
+				checkBody(program, known, code, walk, rounds)
+			}
+		}
+	}
+}
+
+-- The statements of the rounds, with the locals that belong to each one.
+type Rounds = {
+	start: Point
+	end: Point
+	counter: LocalId
+	own: Set<LocalId>
+
+	function owns = (self, owner: Root): Boolean =>
+		owner is Root.Local and self.own.includes(owner.local)
+
+	-- The path to the item of the round that holds the place. A slice that the round declares can
+	-- start anywhere.
+	function item = (self, spot: Spot): Array<Step>? => {
+		let item = spot.round(self.counter)
+		if item is none { return none }
+		let last = copy item.get(item.length - 1)
+		let isMoving = last is Step.Round
+			and last.slice is not none
+			and self.own.includes(last.slice)
+		if isMoving { none } else { item }
+	}
+}
+
+-- The use of a place that several rounds can reach.
+type Shared = {
+	spot: Spot
+	point: Point
+	input: Integer? = none
+
+	-- It only asks how many items the place has, or whether one is there.
+	counts: Boolean = false
+}
+
+-- The rounds of the loop at this point, whose body comes just before it.
+function roundsOf = (program: Program, code: Code, parallelism: Parallel, point: Point): Rounds => {
+	let points = numbers(program.functionAt(code.functionId).body)
+	let start = points.find((numbered) => numbered.point == point)?.first ?? point
+	mutable own: Set<LocalId> = [parallelism.counter, parallelism.end]
+	for step, position in code.flow.steps {
+		if position < start or position >= point { continue }
+		let local = if step is Statement.Catch { step.error } else { declared(step) }
+		if local is not none { own.add(local) }
+	}
+	{ start, end = point, counter = parallelism.counter, own }
+}
+
+function checkBody = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	rounds: Rounds
+) mutates walk => {
+	mutable read: Array<Shared> = []
+	mutable changed: Array<Shared> = []
+	mutable unknown: Array<Shared> = []
+	for point in rounds.start..rounds.end {
+		use statement = code.flow.step(point)
+		let effects = effectsOfCalls(program, known, code, point, statement)
+		checkThread(program, code, walk, rounds, point, statement, effects)
+		let place = counted(statement)
+		let countedSpot = if place is none { none } else { code.spot(program, place) }
+		for used in accesses(program, known, code, statement) {
+			mutable spot = copy used.spot
+			spot.root = code.rootOf(used.spot.root)
+			let counts = countedSpot is not none and countedSpot == used.spot
+			let shared = Shared { spot, point, input = used.input, counts }
+			if used.act == Act.read { read.push(shared) } else { changed.push(shared) }
+		}
+		append(read, modulesOf(code, effects.reads, point))
+		append(unknown, modulesOf(code, effects.changes, point))
+		let conflicts = effects.changesCaptured
+			or effects.readsCaptured and changed.some((change) => not rounds.owns(change.spot.root))
+		if conflicts { walk.refusals.push(refusal(Problem.roundFunction, point, none, none)) }
+		insertAll(walk.summary.shared, effects.runs, byNumber)
+	}
+	let outside = changed.filter((change) => not rounds.owns(change.spot.root))
+	mutable refused: Array<Shared> = []
+	for change in outside {
+		checkFollowed(program, known, code, walk, change.spot, change.point)
+		let own = rounds.item(change.spot)
+		if own is none {
+			walk.refusals.push(sharedRefusal(Problem.roundChange, change, change.point))
+			refused.push(copy change)
+			continue
+		}
+		let other = rival(rounds, change, own, read) ?? rival(rounds, change, own, outside)
+		if other is not none {
+			walk.refusals.push(sharedRefusal(Problem.roundRead, other, change.point))
+		}
+	}
+	-- The call shows most changes of the functions that it names.
+	for change in unknown {
+		let isShown = refused.some(
+			(shown) => shown.point == change.point and shown.spot.root == change.spot.root
+		)
+		if not isShown {
+			walk.refusals.push(sharedRefusal(Problem.roundCallee, change, change.point))
+		}
+	}
+}
+
+function modulesOf = (code: Code, modules: Array<ModuleId>, point: Point): Array<Shared> =>
+	modules.map((module) => Shared { spot = whole(code.rootOf(Root.Module { module })), point })
+
+-- The first use of the place of a change in another round.
+function rival = (
+	rounds: Rounds
+	change: Shared
+	own: Array<Step>
+	others: Array<Shared>
+): Shared? => {
+	for other in others { if meets(rounds, change, own, other) { return copy other } }
+	none
+}
+
+-- Whether another round can use the place that this one changes in its own item.
+function meets = (rounds: Rounds, change: Shared, own: Array<Step>, other: Shared): Boolean => {
+	if not other.spot.overlaps(change.spot) { return false }
+	let item = rounds.item(other.spot)
+	if item is not none and item == own { return false }
+	not (other.counts and other.spot.isAbove(change.spot))
+}
+
+-- Refuses what belongs to one thread: tasks and observers. A reference declared outside would lead
+-- every round to another place.
+function checkThread = (
+	program: Program
+	code: Code
+	walk: Walk
+	rounds: Rounds
+	point: Point
+	statement: Statement
+	effects: Effects
+) mutates walk.refusals => {
+	let isTied = effects.isTied
+		or effects.starts
+		or handledRoots(program, code, statement).some((owner) => not rounds.owns(owner))
+	if isTied {
+		walk.refusals.push(refusal(Problem.roundThread, point, none, none))
+		return
+	}
+	let named = when statement is {
+		Statement.Reborrow as { local } => local
+		Statement.ClearReference as { local } => local
+		Statement.Resolve as { local, rebind } => if rebind { local } else { none }
+		else => none
+	}
+	if named is not none and not rounds.own.includes(named) {
+		walk.refusals.push(refusal(Problem.roundName, point, none, none))
+	}
+}
+
+-- A place that rounds change, and whether it belongs to the function.
+type ChangedInRounds = { spot: Spot, isOwn: Boolean }
+
+-- The places that the rounds of the functions called by the statement change, and whether each one
+-- belongs to this function. An unknown function can be any one of its type, and only changes the
+-- captured places that every thread can reach.
+function changedInRounds = (
+	program: Program
+	known: Known
+	code: Code
+	statement: Statement
+): Array<ChangedInRounds> => {
+	mutable changed: Array<ChangedInRounds> = []
+	let call = knownCall(statement)
+	if call is not none {
+		addChanged(program, known, code, call.functionId, 0, call.arguments, changed)
+	}
+	let inputs = statementInputs(statement)
+	let callee = statementCallee(statement)
+	if callee is Callee.Indirect {
+		let lasting = lastingClosure(program, known, code, placeOf(callee.local))
+		if lasting is not none {
+			let operands = [...lasting.captures, ...(copy inputs)]
+			addChanged(program, known, code, lasting.functionId, 0, operands, changed)
+		} else {
+			use owner = program.functionAt(code.functionId)
+			use held = signature(program.types, owner, callee.local)
+			for { captured as count, functionId } in functionsOf(program, known, held) {
+				addChanged(program, known, code, functionId, count, inputs, changed)
+			}
+		}
+	}
+	for input in inputs {
+		let place = operandPlace(input)
+		let named = if place is none { none } else { code.closure(program, place) }
+		if named is not none {
+			let { functionId, captures } = named.closure
+			addChanged(program, known, code, functionId, 0, captures, changed)
+		}
+	}
+	changed
+}
+
+function addChanged = (
+	program: Program
+	known: Known
+	code: Code
+	functionId: FunctionId
+	captured: Integer
+	operands: Array<Operand>
+	changed: Array<ChangedInRounds>
+) mutates changed => {
+	use parts = known.summary(functionId).inRounds
+	if parts.length == 0 { return }
+	for operand, index in operands {
+		let place = operandPlace(operand)
+		if place is none { continue }
+		let position = captured + index
+		for { spot } in lentParts(program, known, code, place, functionId, position, parts) {
+			changed.push({ spot = copy spot, isOwn = true })
+		}
+	}
+	for part in parts {
+		if part.root is Root.Module { changed.push({ spot = copy part, isOwn = false }) }
+	}
+}
+
+-- Refuses the change of a value that observers can follow, since they belong to one thread. The
+-- callers answer for a parameter.
+function checkFollowed = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	changed: Spot
+	point: Point
+) mutates walk => {
+	if code.isFollowed(program, changed, known.codes) {
+		walk.refusals.push(refusal(Problem.roundSignal, point, none, none))
+	} else if code.isChangeable(program, changed.root) {
+		insert(walk.summary.inRounds, changed.seenOutside(), compareSpots)
+	}
+}
+
+-- Checks the functions that the statement gives to the rounds of another function.
+function checkFunctions = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	point: Point
+	statement: Statement
+) mutates walk => {
+	let given = givenTo(
+		program
+		known
+		code
+		statement
+		(summary, parameter) => summary.shared.includes(parameter)
+	)
+	if given.length == 0 { return }
+	let shared = changedInRounds(program, known, code, statement)
+	for { input, operand } in given {
+		let place = operandPlace(operand)
+		if place is none { continue }
+		mutable effects: Effects = {}
+		runValue(program, known, code, place, [], effects)
+		mutable uses: Array<Use> = []
+		captured(program, known, code, place, none, uses)
+		let changed = firstChange(code, uses, effects)
+		let conflict = sharedRead(code, uses, effects, shared)
+		let isUnknown = effects.changesCaptured or effects.readsCaptured and shared.length > 0
+		let problem = if operand is Operand.Forward { Problem.failing } else if changed is not none
+			or isUnknown {
+			Problem.roundFunction
+		} else if effects.isTied or effects.starts {
+			Problem.roundThread
+		} else if conflict is not none {
+			Problem.roundRead
+		} else {
+			none
+		}
+		if problem is none { insertAll(walk.summary.shared, effects.runs, byNumber) } else {
+			walk.refusals.push(refusal(problem, point, input, changed ?? conflict))
+		}
+	}
+}
+
+-- The first place that the function changes.
+function firstChange = (code: Code, uses: Array<Use>, effects: Effects): Spot? => {
+	for used in uses { if used.act != Act.read { return copy used.spot } }
+	let module = effects.changes.get(0)
+	if module is none { none } else { whole(code.rootOf(Root.Module { module })) }
+}
+
+-- The first place that the function reads and that the rounds change.
+function sharedRead = (
+	code: Code
+	uses: Array<Use>
+	effects: Effects
+	shared: Array<ChangedInRounds>
+): Spot? => {
+	mutable reads = uses.map((used) => copy used.spot)
+	for module in effects.reads { reads.push(whole(code.rootOf(Root.Module { module }))) }
+	for { spot } in shared {
+		mutable changed = copy spot
+		changed.root = code.rootOf(spot.root)
+		use read = reads.find((read) => read.overlaps(changed))
+		if read is not none { return copy read }
+	}
+	none
+}
+
+function sharedRefusal = (problem: Problem, used: Shared, began: Point): Refusal => {
+	mutable refused = refusal(problem, used.point, used.input, used.spot)
+	refused.began = began
+	refused
+}
+
+function refusal = (
+	problem: Problem
+	point: Point
+	input: Integer?
+	spot: Spot?
+): Refusal => Refusal {
+	problem
+	point
+	input
+	spot = copy spot
+	access = Access.change
+	began = point
+}
+
+-- The collection whose items the statement only counts.
+function counted = (statement: Statement): Place? => {
+	let value = valueOf(statement)
+	when value is {
+		Value.Unary as { operator, operand } =>
+			if operator is UnaryOperator.Length { operandPlace(operand) } else { none }
+		Value.Binary as { operator, left } =>
+			if operator == BinaryOperator.isLive { operandPlace(left) } else { none }
+		else => none
+	}
+}

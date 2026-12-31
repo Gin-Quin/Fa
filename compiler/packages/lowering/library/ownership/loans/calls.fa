@@ -1,0 +1,628 @@
+use {
+	Builtin
+	Call
+	Callee
+	FunctionId
+	LocalId
+	Operand
+	Place
+	Program
+	Start
+	operandPlace
+	placeOf
+	signature
+} = deps.ir.program.core
+use { Ownership, TypeId, TypeKind } = deps.ir.types
+use { at, small } = deps.foundation
+use { Point } = root.ownership.flow
+use { Closure, Code, handles, Named } = root.ownership.loans.code
+use { Access, accessOf, given, Loan, Loans } = root.ownership.loans.lent
+use { Root, Spot, whole } = root.ownership.loans.spots
+use { Known, Problem } = root.ownership.loans.summary
+use { changed, Changes, sources } = root.ownership.loans.uses
+use {
+	Destination
+	heldBy
+	keep
+	placeHandles
+	release
+	State
+	Walk
+} = root.ownership.loans.walk
+
+-- What a call or a start lends to tasks and observers, and the handles that it gives or leaves.
+export namespace = {
+	-- The loans of a task.
+	function startLoans = (
+		program: Program
+		known: Known
+		code: Code
+		walk: Walk
+		here: Point
+		start: Start
+		isDetached: Boolean
+		state: State
+	): Loans mutates walk, state => {
+		let functionId = start.functionId
+		mutable loans = knownCall(
+			program
+			known
+			code
+			walk
+			here
+			functionId
+			start.arguments
+			state
+		)
+		use called = program.functionAt(functionId)
+		for argument, position in start.arguments {
+			use parameter = at(called.locals, position)
+			let place = operandPlace(argument)
+			let named = if place is none { none } else { code.closure(program, place) }
+			if named is not none {
+				let isOwned = parameter.ownership == Ownership.owned
+				loans.putAll(
+					lendClosure(program, known, code, walk, here, named, isOwned, false, state)
+				)
+				continue
+			}
+			-- The task owns the copy of a converted object. The object can't change meanwhile: the
+			-- task would not see it.
+			if parameter.ownership == Ownership.owned and code.converted(argument) is none {
+				loans.putAll(heldBy(program, code, walk, argument, state))
+				continue
+			}
+			let given = place?.valueType(program.types, program.functionAt(code.functionId))
+			let isRead = program.types.isScalar(parameter.valueType)
+				or given is not none and program.types.isScalar(given)
+			if parameter.ownership == Ownership.borrowed and not parameter.isFollowed and isRead {
+				continue
+			}
+			let changes = Changes.Of { functionId, position }
+			loans.putAll(
+				lend(program, known, code, walk, here, argument, parameter.isLive, changes, state)
+			)
+		}
+		if isDetached {
+			detach(walk, here, loans)
+			return {}
+		}
+		-- This task is now the one to wait for.
+		for lent in loans.items { lent.began = here }
+		loans
+	}
+
+	-- The loans of the handles that the call gives.
+	function callLoans = (
+		program: Program
+		known: Known
+		code: Code
+		walk: Walk
+		here: Point
+		call: Call
+		state: State
+	): Loans mutates walk, state => when call.callee is {
+		Callee.Function as { functionId } =>
+			knownCall(program, known, code, walk, here, functionId, call.arguments, state)
+		Callee.Indirect as { local } => {
+			let named = code.closure(program, placeOf(local))
+			if named is none {
+				unknownCall(program, known, code, walk, here, local, call.arguments, state)
+			} else {
+				let { functionId, captures } = copy named.closure
+				let arguments = [...captures, ...(copy call.arguments)]
+				knownCall(program, known, code, walk, here, functionId, arguments, state)
+			}
+		}
+		Callee.Builtin as { builtin } =>
+			builtinLoans(program, known, code, walk, here, builtin, call, state)
+	}
+
+	-- Adds the handles that a function given to a call leaves somewhere, and gives their loans.
+	function runs = (
+		program: Program
+		known: Known
+		code: Code
+		walk: Walk
+		here: Point
+		closure: Closure
+		state: State
+	): Loans mutates walk, state => {
+		mutable left = leave(
+			program
+			known
+			code
+			walk
+			here
+			closure.functionId
+			closure.captures
+			state
+		)
+		for capture in closure.captures {
+			left.putAll(callback(program, known, code, walk, here, capture, state))
+		}
+		left
+	}
+
+	-- Refuses to use as a value a function that leaves in a parameter an observer of this same
+	-- parameter: the code that calls an unknown function does not expect it.
+	function followsItself = (
+		known: Known
+		walk: Walk
+		here: Point
+		functionId: FunctionId
+		captured: Integer
+	) mutates walk.refusals => {
+		let isHidden = known
+			.summary(functionId)
+			.kept
+			.some((kept) => {
+				use holder = kept.holder
+				holder is Root.Local
+					and holder.local >= captured
+					and kept.loans.some((loan) => loan is Loan.Place and loan.spot.root == holder)
+			})
+		if isHidden { walk.refuse(Problem.hidden, here, none, Access.follow, here) }
+	}
+}
+
+use { runs } = calls
+
+-- The task or the observer uses the place of the operand, with the handles inside it. It can change
+-- some parts of it, and a task can compute a derived value again.
+function lend = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	here: Point
+	operand: Operand
+	isFollowed: Boolean
+	changes: Changes
+	state: State
+): Loans mutates walk => {
+	mutable loans = heldBy(program, code, walk, operand, state)
+	let access = if isFollowed { Access.follow } else { Access.read }
+	let change = if isFollowed { Access.rewrite } else { Access.change }
+	for place in code.lent(operand) {
+		let part = code.spot(program, place)
+		lendPart(program, known, code, walk, here, place, part, access, state, loans)
+		for { spot } in changed(program, known, code, place, changes) {
+			loans.put(given(spot, change), here)
+		}
+	}
+	loans
+}
+
+-- The task or the observer uses this part of a place that the code gives.
+function lendPart = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	here: Point
+	place: Place
+	part: Spot
+	access: Access
+	state: State
+	loans: Loans
+) mutates walk, loans => {
+	let isComputed = code.isComputed(program, part)
+	let isContent = access == Access.follow and isComputed
+	lendOne(
+		code
+		walk
+		here
+		given(if isContent { part.content() } else { copy part }, access)
+		loans
+	)
+	if access.isObserver() {
+		-- It reads the bounds of a slice in the local that has them. A task has its own.
+		if access == Access.follow and code.isSlice(place) {
+			let bounds = whole(Root.Local { local = place.local })
+			lendOne(code, walk, here, given(bounds, access), loans)
+		}
+		return
+	}
+	for source in sources(program, known, code, walk, part.root, state) {
+		-- The code that has the observer too computes it again after each wait.
+		let isShared = source is Loan.Place and code.module(source.spot.root) is not none
+		if isComputed or not isShared { lendOne(code, walk, here, source, loans) }
+	}
+}
+
+function lendOne = (
+	code: Code
+	walk: Walk
+	here: Point
+	loan: Loan
+	loans: Loans
+) mutates walk, loans => {
+	-- Finds a value of a module that a task is given. Whether other tasks can change it is known
+	-- once every function is.
+	if loan is Loan.Place
+		and not loan.access.isObserver()
+		and code.module(loan.spot.root) is not none {
+		walk.refuse(Problem.shared, here, loan.spot, loan.access, here)
+	}
+	loans.put(loan, here)
+}
+
+-- The task or the observer can call the function: it uses the places that the function captured.
+-- The values that it captured belong to the function itself, which the task can own.
+function lendClosure = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	here: Point
+	named: Named
+	isOwned: Boolean
+	isFollowed: Boolean
+	state: State
+): Loans mutates walk => {
+	mutable loans: Loans = {}
+	let { functionId, captures } = copy named.closure
+	use called = program.functionAt(functionId)
+	for capture, position in captures {
+		let isBorrowed = capture is Operand.Borrow
+		let place = operandPlace(capture)
+		let inner = if place is none { none } else { code.closure(program, place) }
+		if inner is not none {
+			loans.putAll(
+				lendClosure(
+					program
+					known
+					code
+					walk
+					here
+					inner
+					not isBorrowed
+					isFollowed
+					state
+				)
+			)
+		} else if isBorrowed {
+			let follows = isFollowed or at(called.locals, position).isLive
+			let changes = Changes.Of { functionId, position }
+			loans.putAll(lend(program, known, code, walk, here, capture, follows, changes, state))
+		}
+	}
+	-- A task takes the value of a function, and an observer looks at its place.
+	let isConstant = if isFollowed {
+		program.functionAt(code.functionId).local(named.local).isStatic
+	} else {
+		captures.length == 0
+	}
+	if not isOwned and not isConstant {
+		let operand = deps.ir.program.core.read(named.local)
+		let changes = Changes.Nothing
+		loans.putAll(lend(program, known, code, walk, here, operand, isFollowed, changes, state))
+	}
+	for loan in copy known.summary(functionId).result {
+		let given = translate(program, known, code, walk, here, loan, functionId, captures, state)
+		if given is not none { loans.putAll(given) }
+	}
+	loans
+}
+
+-- A loan of a callee in the places of its caller. None for one of an unknown argument.
+function translate = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	here: Point
+	loan: Loan
+	callee: FunctionId
+	arguments: Array<Operand>
+	state: State
+): Loans? mutates walk => {
+	mutable loans: Loans = {}
+	when loan is {
+		Loan.Held as { parameter } => {
+			use argument = arguments.get(parameter)
+			if argument is none { none } else { heldBy(program, code, walk, argument, state) }
+		}
+		Loan.Sources as { parameter } => {
+			use argument = arguments.get(parameter)
+			if argument is none { return none }
+			let place = operandPlace(argument)
+			if place is none { return loans }
+			let value = code.spot(program, place).root
+			for source in sources(program, known, code, walk, value, state) {
+				lendOne(code, walk, here, source, loans)
+			}
+			loans
+		}
+		Loan.Place as { spot, access, byName } => {
+			let owner = copy spot.root
+			if owner is not Root.Local {
+				mutable own = copy spot
+				own.root = code.rootOf(owner)
+				loans.put(Loan.Place { spot = own, access, byName }, here)
+				return loans
+			}
+			use argument = arguments.get(owner.local)
+			if argument is none { return none }
+			let place = operandPlace(argument)
+			let named = if place is none { none } else { code.closure(program, place) }
+			if named is not none {
+				let follows = access.isObserver()
+				return lendClosure(program, known, code, walk, here, named, false, follows, state)
+			}
+			let expected = program.functionAt(callee).local(owner.local).valueType
+			if refusesCopy(program, code, walk, here, argument, expected, access) { return loans }
+			for place in code.lent(argument) {
+				let part = known.part(code, callee, code.given(program, place, expected), spot)
+				lendPart(program, known, code, walk, here, place, part, access, state, loans)
+			}
+			loans
+		}
+	}
+}
+
+-- A call that converts an argument lends a copy, which nothing can use after it.
+function refusesCopy = (
+	program: Program
+	code: Code
+	walk: Walk
+	here: Point
+	argument: Operand
+	expected: TypeId
+	access: Access
+): Boolean mutates walk.refusals => {
+	if code.isLentItself(program, argument, expected) { return false }
+	for place in code.lent(argument) {
+		walk.refuse(Problem.converted, here, code.spot(program, place), access, here)
+	}
+	true
+}
+
+-- A task without a handle only uses what it owns and the values of the modules.
+function detach = (walk: Walk, here: Point, loans: Loans) mutates walk => {
+	for { loan, began } in loans.items {
+		if loan is Loan.Held { walk.summary.keep(none, loan) } else if loan is Loan.Place
+			and loan.spot.root is Root.Local {
+			walk.refuse(Problem.detached, here, loan.spot, loan.access, began)
+		}
+	}
+}
+
+function builtinLoans = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	here: Point
+	builtin: Builtin
+	call: Call
+	state: State
+): Loans mutates walk, state => {
+	let first = copy call.arguments.get(0)
+	let receiver = if first is none { none } else { operandPlace(first) }
+	if first is none or receiver is none { return {} }
+	let change = call.arrayChange()
+	if change is not none {
+		if change.value is none { return heldBy(program, code, walk, first, state) }
+		let holder = Destination.Holder { holder = code.spot(program, receiver).root }
+		let loans = heldBy(program, code, walk, change.value, state)
+		keep(program, code, walk, here, holder, loans, state)
+		return {}
+	}
+	let result = taskResult(program, code, receiver)
+	let givesHandle = result is not none and handles(program.types, result) > 0
+	when builtin is {
+		Builtin.observerWatch | Builtin.observerDerive =>
+			observe(program, known, code, walk, here, receiver, at(call.arguments, 1), state)
+		Builtin.taskWait | Builtin.taskCancel | Builtin.observerEnd => {
+			-- The task that it gives still uses what the first one was given.
+			if builtin != Builtin.taskWait or not givesHandle {
+				release(program, code, receiver, state)
+			}
+		}
+		Builtin.taskResult => {
+			if result is none or not givesHandle { return {} }
+			let loans = heldBy(program, code, walk, first, state)
+			release(program, code, receiver, state)
+			-- The task has ended: its places are free again, except those of its result.
+			if program.types.holdsTask(result) { return loans }
+			let left = (copy loans.items).filter((lent) => {
+				let access = accessOf(lent.loan)
+				access is none or access.isObserver()
+			})
+			return { items = left }
+		}
+		else => {}
+	}
+	return {}
+}
+
+-- What the task in this place gives.
+function taskResult = (program: Program, code: Code, receiver: Place): TypeId? => {
+	let valueType = receiver.valueType(program.types, program.functionAt(code.functionId))
+	if valueType is none { return none }
+	use kind = program.types.kind(program.types.unfold(valueType))
+	if kind is TypeKind.Task { kind.result } else { none }
+}
+
+-- The observer owns its code. That of a derived value stores the value beside the observer. Each run
+-- of a block can leave again elsewhere what the first one leaves.
+function observe = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	here: Point
+	observer: Place
+	operand: Operand
+	state: State
+) mutates walk, state => {
+	let holder = code.spot(program, observer).root
+	let place = operandPlace(operand)
+	let named = if place is none { none } else { code.closure(program, place) }
+	-- An observer runs a function of the program.
+	assert named is not none
+	mutable loans = lendClosure(program, known, code, walk, here, named, true, true, state)
+	loans.putAll(callback(program, known, code, walk, here, operand, state))
+	for module in known.summary(named.closure.functionId).reads {
+		let spot = whole(code.rootOf(Root.Module { module }))
+		loans.put(Loan.Place { spot, access = Access.follow, byName = true }, here)
+	}
+	let others = loans.items.filter(
+		(lent) => lent.loan is not Loan.Place or lent.loan.spot.root != holder
+	)
+	keep(program, code, walk, here, Destination.Holder { holder }, { items = others }, state)
+}
+
+function knownCall = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	here: Point
+	functionId: FunctionId
+	arguments: Array<Operand>
+	state: State
+): Loans mutates walk, state => {
+	leave(program, known, code, walk, here, functionId, arguments, state)
+	for argument in arguments { callback(program, known, code, walk, here, argument, state) }
+	mutable loans: Loans = {}
+	for loan in copy known.summary(functionId).result {
+		let given = translate(program, known, code, walk, here, loan, functionId, arguments, state)
+		if given is not none { loans.putAll(given) }
+	}
+	loans
+}
+
+-- A function given to a call can run during it. Gives the loans of what it leaves somewhere.
+function callback = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	here: Point
+	argument: Operand
+	state: State
+): Loans mutates walk, state => {
+	let place = operandPlace(argument)
+	let named = if place is none { none } else { code.closure(program, place) }
+	if named is none { {} } else {
+		runs(program, known, code, walk, here, named.closure, state)
+	}
+}
+
+-- Adds the handles that the callee leaves somewhere, and gives their loans.
+function leave = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	here: Point
+	functionId: FunctionId
+	arguments: Array<Operand>
+	state: State
+): Loans mutates walk, state => {
+	mutable left: Loans = {}
+	for { holder as own, loans } in copy known.summary(functionId).kept {
+		let argument = if own is Root.Local { copy arguments.get(own.local) } else { none }
+		let isKnown = own is not Root.Local or argument is not none
+		let place = if argument is none { none } else { operandPlace(argument) }
+		let holder = if own is none { none } else if own is Root.Module { code.rootOf(own) } else {
+			if place is none { none } else { code.spot(program, place).root }
+		}
+		for loan in loans {
+			let given = translate(
+				program
+				known
+				code
+				walk
+				here
+				loan
+				functionId
+				arguments
+				state
+			)
+			if given is not none {
+				left.putAll(given)
+				keep(program, code, walk, here, Destination.Holder { holder }, given, state)
+			} else if isKnown and loan is Loan.Place {
+				-- The code that gives both to an unknown function counts on it.
+				walk.refuse(Problem.hidden, here, none, loan.access, here)
+			}
+		}
+	}
+	left
+}
+
+-- A function that the code does not know can give each argument to the task or to the observer of
+-- its result, and keep each task that it receives.
+function unknownCall = (
+	program: Program
+	known: Known
+	code: Code
+	walk: Walk
+	here: Point
+	local: LocalId
+	arguments: Array<Operand>
+	state: State
+): Loans mutates walk, state => {
+	use types = program.types
+	let { parameters, result } = copy signature(types, program.functionAt(code.functionId), local)
+	mutable holders = [result]
+	for parameter in parameters {
+		if parameter.ownership == Ownership.mutated { holders.push(parameter.valueType) }
+	}
+	let givesHandle = holders.some((valueType) => handles(types, valueType) > 0)
+	let isFollowed = not holders.some((valueType) => types.holdsTask(valueType))
+	mutable loans: Loans = {}
+	if givesHandle {
+		let held = deps.ir.program.core.read(local)
+		let changes = Changes.Nothing
+		loans = lend(program, known, code, walk, here, held, isFollowed, changes, state)
+	}
+	for argument, position in arguments {
+		let { ownership, valueType } = at(parameters, position)
+		let place = operandPlace(argument)
+		let named = if place is none { none } else { code.closure(program, place) }
+		if ownership == Ownership.owned {
+			let given = heldBy(program, code, walk, argument, state)
+			keep(program, code, walk, here, Destination.Holder { holder = none }, given, state)
+		} else if not givesHandle {
+			-- Nothing uses the argument after the call.
+		} else if named is not none {
+			loans.putAll(
+				lendClosure(program, known, code, walk, here, named, false, isFollowed, state)
+			)
+		} else if ownership == Ownership.mutated or not types.isScalar(valueType) {
+			let access = if isFollowed { Access.follow } else { Access.read }
+			let changes = if ownership == Ownership.mutated { Changes.All } else { Changes.Nothing }
+			if not refusesCopy(program, code, walk, here, argument, valueType, access) {
+				loans.putAll(
+					lend(program, known, code, walk, here, argument, isFollowed, changes, state)
+				)
+			}
+		}
+		callback(program, known, code, walk, here, argument, state)
+	}
+	for argument, position in arguments {
+		let place = operandPlace(argument)
+		if at(parameters, position).ownership != Ownership.mutated
+			or place is none
+			or placeHandles(program, code, place) == 0 { continue }
+		let own = code.spot(program, place)
+		let kept = (copy loans.items).filter(
+			(lent) => lent.loan is not Loan.Place or not lent.loan.spot.overlaps(own)
+		)
+		keep(
+			program
+			code
+			walk
+			here
+			Destination.Holder { holder = own.root }
+			{ items = kept }
+			state
+		)
+	}
+	loans
+}

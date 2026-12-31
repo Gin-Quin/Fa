@@ -51,10 +51,17 @@ export namespace = {
 		flow
 	}
 
+	type Numbered = {
+		-- The point of the first statement inside this one, or its own point.
+		first: Point
+
+		point: Point
+	}
+
 	-- The point of each statement that `eachStatement` visits: this one gives a statement before those
 	-- of its blocks.
-	function numbers = (block: Block): Array<Point> => {
-		mutable numbers: Array<Point> = []
+	function numbers = (block: Block): Array<Numbered> => {
+		mutable numbers: Array<Numbered> = []
 		number(block, 0, numbers)
 		numbers
 	}
@@ -83,14 +90,15 @@ export namespace = {
 	}
 }
 
-use { Edges, Flow, Point, withoutBlocks } = flow
+use { Edges, Flow, Numbered, Point, withoutBlocks } = flow
 
 -- Gives the point after the block.
-function number = (block: Block, start: Point, numbers: Array<Point>): Point mutates numbers => {
+function number = (block: Block, start: Point, numbers: Array<Numbered>): Point mutates numbers => {
 	mutable next = start
 	for statement in block.statements {
 		let position = numbers.length
-		numbers.push(next)
+		let first = next
+		numbers.push({ first, point = first })
 		when statement is {
 			Statement.If as { thenBlock, elseBlock } => {
 				next = number(thenBlock, next, numbers)
@@ -104,7 +112,7 @@ function number = (block: Block, start: Point, numbers: Array<Point>): Point mut
 			else => {}
 		}
 		assert position < numbers.length
-		numbers[position] = next
+		numbers[position] = { first, point = next }
 		next += 1
 	}
 	next

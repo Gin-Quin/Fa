@@ -1,0 +1,278 @@
+use {
+	Builtin
+	Callee
+	FunctionId
+	LocalId
+	ModuleId
+	Operand
+	Place
+	Program
+	Statement
+	observes
+	operandPlace
+	placeOf
+	signature
+	statementCall
+	statementCallee
+	statementInputs
+	statementStart
+} = deps.ir.program.core
+use { Ownership, TypeId, TypeKind } = deps.ir.types
+use { at, small } = deps.foundation
+use { Point } = root.ownership.flow
+use { functionsOf } = root.ownership.loans.callbacks
+use { Closure, Code, handles } = root.ownership.loans.code
+use { byNumber, insert } = root.ownership.loans.sorted
+use { Root } = root.ownership.loans.spots
+use { Act, Effects, Known } = root.ownership.loans.summary
+use { accesses, addPlaces } = root.ownership.loans.uses
+use { placeHandles } = root.ownership.loans.walk
+use places = root.ownership.places
+
+-- What a function does to the values that every thread can reach, itself and through each function
+-- that it can run. The rounds of a parallel loop need all of it: one missed change is a race.
+--
+-- A call through a value runs the closure that this value names, when the function shows it. Any
+-- other one can be each function of the same type that the program uses as a value.
+export namespace = {
+	-- What the statement does, for the callers of the function.
+	function effectsOf = (
+		program: Program
+		known: Known
+		code: Code
+		point: Point
+		statement: Statement
+	): Effects => {
+		mutable found = effectsOfCalls(program, known, code, point, statement)
+		for { spot, act } in accesses(program, known, code, statement) {
+			let module = code.module(spot.root)
+			if module is none { continue }
+			if act == Act.read { insert(found.reads, module, byNumber) } else {
+				insert(found.changes, module, byNumber)
+			}
+		}
+		if handledRoots(program, code, statement).some((owner) => code.module(owner) is not none) {
+			found.isTied = true
+		}
+		found
+	}
+
+	-- What the functions that the statement runs do.
+	function effectsOfCalls = (
+		program: Program
+		known: Known
+		code: Code
+		point: Point
+		statement: Statement
+	): Effects => {
+		mutable found: Effects = {}
+		let destructor = when statement is {
+			Statement.Defer as { destructor } => destructor
+			Statement.Finalize as { destructor } => destructor
+			Statement.DeferChild as { destructor } => destructor
+			Statement.Drop as { destructor } => destructor
+			else => none
+		}
+		if destructor is not none { runFunction(program, known, code, destructor, [], found) }
+		-- Nobody waits for the end of this task.
+		if statement is Statement.Start { found.isTied = true }
+		let inputs = statementInputs(statement)
+		let callee = statementCallee(statement)
+		if callee is none { return found }
+		when callee is {
+			Callee.Function as { functionId } =>
+				runFunction(program, known, code, functionId, inputs, found)
+			Callee.Indirect as { local } => {
+				runValue(program, known, code, placeOf(local), inputs, found)
+				use sites = at(known.sites, code.functionId)
+				if sites is not none and at(sites, point).changesArguments {
+					found.changes = []
+					found.changesCaptured = false
+				}
+				runGiven(program, known, code, inputs, found)
+			}
+			Callee.Builtin as { builtin } => {
+				-- The end of an observer comes with its declaration.
+				if observes(builtin) and builtin != Builtin.observerEnd
+					or builtin == Builtin.workerRead {
+					found.isTied = true
+				}
+				runGiven(program, known, code, inputs, found)
+			}
+		}
+		if statementStart(statement) is not none { found.starts = true }
+		if blocks(program, code, statement) { found.starts = false }
+		found
+	}
+
+	-- The owners of the places with tasks or observers that the statement uses.
+	function handledRoots = (program: Program, code: Code, statement: Statement): Array<Root> => {
+		mutable pending: Array<Place> = []
+		addPlaces(pending, places.reads(statement))
+		addPlaces(pending, statementInputs(statement))
+		when statement is {
+			Statement.Assign as { place } => pending.push(copy place)
+			Statement.Finalize as { place } => pending.push(copy place)
+			else => {}
+		}
+		let callee = statementCallee(statement)
+		if callee is Callee.Indirect { pending.push(placeOf(callee.local)) }
+		mutable roots: Array<Root> = []
+		while let place = pending.pop() {
+			let named = code.closure(program, place)
+			if named is not none {
+				addPlaces(pending, named.closure.captures)
+			} else if placeHandles(program, code, place) > 0 {
+				roots.push(code.rootOf(code.spot(program, place).root))
+			}
+		}
+		roots
+	}
+
+	-- The function that a place holds runs with these arguments. The caller counts the functions
+	-- among them, which an unknown function can run.
+	function runValue = (
+		program: Program
+		known: Known
+		code: Code
+		place: Place
+		arguments: Array<Operand>
+		found: Effects
+	): Void mutates found => {
+		let lasting = lastingClosure(program, known, code, place)
+		if lasting is not none {
+			let given = [...lasting.captures, ...(copy arguments)]
+			runFunction(program, known, code, lasting.functionId, given, found)
+			return
+		}
+		let parameter = givenFunction(program, code, place)
+		if parameter is not none {
+			insert(found.runs, parameter, byNumber)
+			return
+		}
+		let valueType = place.valueType(program.types, program.functionAt(code.functionId))
+		if valueType is not none { runAny(program, known, valueType, found) }
+	}
+
+	-- The closure that the place holds all along.
+	function lastingClosure = (
+		program: Program
+		known: Known
+		code: Code
+		place: Place
+	): Closure? => {
+		let named = code.closure(program, place)
+		if named is none or canBeReplaced(known, code, named.local) { none } else {
+			copy named.closure
+		}
+	}
+}
+
+use { runValue } = effects
+
+-- Whether another function gives another value to this one of a module.
+function canBeReplaced = (known: Known, code: Code, local: LocalId): Boolean => {
+	let module = code.module(Root.Local { local })
+	if module is none { return false }
+	let owner = Root.Module { module }
+	known.summaries.some((summary) => summary.changes.some((spot) => spot.root == owner))
+}
+
+-- Whether the statement keeps the thread until a function that waits has ended.
+function blocks = (program: Program, code: Code, statement: Statement): Boolean => {
+	let call = statementCall(statement)
+	if call is none or not call.blocks { return false }
+	when call.callee is {
+		Callee.Function as { functionId } => program.functionAt(functionId).isAsync
+		Callee.Indirect as { local } =>
+			signature(program.types, program.functionAt(code.functionId), local).isAsync
+		Callee.Builtin => false
+	}
+}
+
+function runFunction = (
+	program: Program
+	known: Known
+	code: Code
+	functionId: FunctionId
+	arguments: Array<Operand>
+	found: Effects
+): Void mutates found => {
+	use effects = known.summary(functionId).effects
+	found.add(effects)
+	for parameter in effects.runs {
+		use argument = arguments.get(parameter)
+		let place = if argument is none { none } else { operandPlace(argument) }
+		if place is not none { runValue(program, known, code, place, [], found) } else {
+			let valueType = program.functionAt(functionId).local(parameter).valueType
+			runAny(program, known, valueType, found)
+		}
+	}
+}
+
+-- An unknown function can run those that it receives.
+function runGiven = (
+	program: Program
+	known: Known
+	code: Code
+	arguments: Array<Operand>
+	found: Effects
+) mutates found => {
+	for argument in arguments {
+		let place = operandPlace(argument)
+		if place is none { continue }
+		let valueType = place.valueType(program.types, program.functionAt(code.functionId))
+		if valueType is not none and program.types.kind(valueType) is TypeKind.Function {
+			runValue(program, known, code, place, [], found)
+		}
+	}
+}
+
+-- The parameter that gives the function in this place, when nothing replaces it.
+function givenFunction = (program: Program, code: Code, place: Place): LocalId? => {
+	let parameter = code.parameterOf(program, place)
+	if parameter is none { return none }
+	use declared = program.functionAt(code.functionId).local(parameter)
+	let isFunction = program.types.kind(declared.valueType) is TypeKind.Function
+	let canChange = declared.ownership == Ownership.mutated or code.replaced.includes(parameter)
+	if isFunction and not canChange { parameter } else { none }
+}
+
+-- Any function of this type runs, with captures that nothing here shows.
+function runAny = (
+	program: Program
+	known: Known
+	valueType: TypeId
+	found: Effects
+): Void mutates found => {
+	mutable pending = [valueType]
+	mutable done: Array<TypeId> = []
+	while let next = pending.pop() {
+		use kind = program.types.kind(next)
+		if kind is not TypeKind.Function { continue }
+		if done.some((known) => program.types.same(known, next)) { continue }
+		done.push(next)
+		for { captured, functionId } in functionsOf(program, known, kind) {
+			use summary = known.summary(functionId)
+			use code = known.code(functionId)
+			use owner = program.functionAt(functionId)
+			found.add(summary.effects)
+			for index in 0..captured {
+				let local = small(index)
+				let captureType = owner.local(local).valueType
+				if program.types.kind(captureType) is TypeKind.Function {
+					if summary.effects.runs.includes(local) { pending.push(captureType) }
+				} else if handles(program.types, captureType) > 0 {
+					found.isTied = true
+				} else if code.borrows
+					.includes(local) {
+					let place = Root.Local { local }
+					let isChanged = summary.changes.some((spot) => spot.root == place)
+					if isChanged { found.changesCaptured = true } else {
+						found.readsCaptured = true
+					}
+				}
+			}
+		}
+	}
+}

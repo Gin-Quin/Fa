@@ -1,0 +1,218 @@
+use { FunctionId, LocalId, ModuleId, Program } = deps.ir.program.core
+use { at } = deps.foundation
+use { Point } = root.ownership.flow
+use { Code } = root.ownership.loans.code
+use { Derivations } = root.ownership.loans.derived
+use { Access, compareHolders, compareLoans, Holder, Loan } = root.ownership.loans.lent
+use { byNumber, insert, insertAll, positionIn } = root.ownership.loans.sorted
+use { compareSpots, Spot } = root.ownership.loans.spots
+use { Site } = root.ownership.notes
+
+-- What the pass knows about the functions of the program.
+export namespace = {
+	-- What a statement does with a place.
+	type Act = Enum {
+		read
+		change
+
+		-- A call that waits changes its own copy, which the place takes back at the end.
+		changeCopy
+
+		-- The local names another slice.
+		rename
+
+		move
+	}
+
+	-- What a function does to the values that every thread can reach.
+	type Effects = {
+		-- The values of the modules that it reads, and those that it changes.
+		reads: Array<ModuleId> = []
+		changes: Array<ModuleId> = []
+
+		-- Its parameters whose function it runs. Only the callers know what this function does.
+		runs: Array<LocalId> = []
+
+		-- Whether it uses the observers of its thread, or a task that another function made.
+		isTied: Boolean = false
+
+		-- Whether it starts a task. A blocking call ends those that the caller doesn't see.
+		starts: Boolean = false
+
+		-- Whether a function that nothing names reads or changes the places that it captured.
+		readsCaptured: Boolean = false
+		changesCaptured: Boolean = false
+
+		-- Adds what another function does. What its parameters do depends on the call.
+		function add = (self, other: Effects) mutates self => {
+			insertAll(self.reads, other.reads, byNumber)
+			insertAll(self.changes, other.changes, byNumber)
+			self.isTied = self.isTied or other.isTied
+			self.starts = self.starts or other.starts
+			self.readsCaptured = self.readsCaptured or other.readsCaptured
+			self.changesCaptured = self.changesCaptured or other.changesCaptured
+		}
+	}
+
+	-- The loans of the handles that a function leaves in one place.
+	type Kept = { holder: Holder, loans: Array<Loan> }
+
+	-- What a call does with handles, and the places that it changes. Every list has its own order.
+	type Summary = {
+		-- The parts of the modules and of its mutable parameters that it changes. For the entry,
+		-- those of the modules are its own locals.
+		changes: Array<Spot> = []
+
+		-- Those that it changes in a copy while it waits.
+		copies: Array<Spot> = []
+
+		-- The values of the modules that it can read by their names.
+		reads: Array<ModuleId> = []
+
+		result: Array<Loan> = []
+
+		-- The loans of the handles that it leaves in a parameter, in a module or in an unknown place.
+		kept: Array<Kept> = []
+
+		-- Its parameters that hold a function which a task can call.
+		started: Array<LocalId> = []
+
+		-- Those that hold a function which the rounds of a parallel loop call.
+		shared: Array<LocalId> = []
+
+		-- The parts of its parameters and of the modules that the rounds of a parallel loop change.
+		inRounds: Array<Spot> = []
+
+		-- What it does to the values that every thread can reach.
+		effects: Effects = {}
+
+		-- How it changes one of these parts.
+		function act = (self, changed: Spot): Act => {
+			let position = positionIn(self.copies, changed, compareSpots)
+			use known = self.copies.get(position)
+			let isCopy = known is not none and compareSpots(known, changed) == 0
+			if isCopy { Act.changeCopy } else { Act.change }
+		}
+
+		function keep = (self, holder: Holder, loan: Loan) mutates self.kept => {
+			let kept = Kept { holder = copy holder, loans = [] }
+			insert(self.kept, kept, compareKept)
+			let position = positionIn(self.kept, kept, compareKept)
+			insert(at(self.kept, position).loans, loan, compareLoans)
+		}
+	}
+
+	type Problem = Enum {
+		-- The statement uses a place that a task changes, or changes a place that a task reads. It
+		-- can also move a place that an observer follows.
+		used
+
+		-- The name of a slice gets another one, and an observer reads the bounds there.
+		renamed
+
+		-- A block can change the place while the task uses it.
+		rewritten
+
+		-- The place does not show its changes before the end of the call, and an observer follows it.
+		copied
+
+		-- The same for a value of a module, which other tasks can read.
+		unseen
+
+		-- The task or the observer can last longer than the place.
+		outlived
+
+		-- A function used as a value keeps something that uses its own parameter. The code that calls
+		-- it does not see that.
+		hidden
+
+		-- A task without a handle can last longer than any place.
+		detached
+
+		-- The call lends its own copy of the value, with the type of the parameter.
+		converted
+
+		-- A task can call the function, whose failure would arrive nowhere.
+		failing
+
+		-- Other tasks can change this value of a module while the task uses it.
+		shared
+
+		-- A change above the place can take it away while an observer follows it.
+		removed
+
+		-- A round changes a place that does not belong to it.
+		roundChange
+
+		-- A function that a round calls, or a task that it starts, can change this value of a
+		-- module.
+		roundCallee
+
+		-- A round looks at a place that another one can change.
+		roundRead
+
+		-- A round gives another place to a reference that they share.
+		roundName
+
+		-- The rounds change a value that an observer can follow.
+		roundSignal
+
+		-- A round uses the tasks or the observers of one thread.
+		roundThread
+
+		-- The rounds of a callee call a function that changes this place.
+		roundFunction
+	}
+
+	type Refusal = {
+		problem: Problem
+		point: Point
+
+		-- The input that causes it, when it is one of them.
+		input: Integer? = none
+
+		-- The place of the loan. A callee does not tell which of its own places it is.
+		spot: Spot? = none
+
+		access: Access
+		began: Point
+	}
+
+	-- What the pass knows about every function.
+	type Known = {
+		codes: Array<Code>
+		derivations: Derivations = []
+		summaries: Array<Summary>
+
+		-- The source of each statement.
+		sites: Array<Array<Site>?>
+
+		-- The functions that the program uses as values.
+		values: Array<FunctionId> = []
+
+		function code = (self, functionId: FunctionId): Code in self.codes =>
+			at(self.codes, functionId)
+
+		function summary = (self, functionId: FunctionId): Summary in self.summaries =>
+			at(self.summaries, functionId)
+
+		-- The part of an argument that the function names by a part of its parameter.
+		function part = (self, code: Code, callee: FunctionId, given: Spot, part: Spot): Spot => {
+			let cycle = self.code(callee).cycle
+			if cycle is not none and cycle == code.cycle { given.joinAny(part) } else {
+				given.join(part)
+			}
+		}
+
+		-- The value of a module, then those that it is computed from.
+		function moduleReads = (self, module: ModuleId): Array<ModuleId> => {
+			let compute = self.derivations.get(module)
+			if compute is none { [module] } else { [module, ...self.summary(compute).reads] }
+		}
+	}
+}
+
+use { Kept } = summary
+
+function compareKept = (first: Kept, second: Kept): Integer =>
+	compareHolders(first.holder, second.holder)

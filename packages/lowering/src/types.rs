@@ -261,6 +261,9 @@ impl Shapes<'_> {
 					ArrayStorage::Inline(capacity) => fa_ir::ArrayStorage::Inline(capacity),
 					ArrayStorage::Bytes => return fa_ir::Type::Bytes,
 					ArrayStorage::Pool | ArrayStorage::GrowingPool => fa_ir::ArrayStorage::Pool,
+					ArrayStorage::Columnar | ArrayStorage::GrowingColumnar => {
+						fa_ir::ArrayStorage::Columnar
+					}
 				};
 				fa_ir::Type::Array(Box::new(item), storage)
 			}

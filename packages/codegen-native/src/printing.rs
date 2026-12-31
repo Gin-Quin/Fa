@@ -25,6 +25,7 @@ impl Writer<'_, '_> {
 			let value = self.load(machine, address);
 			return self.print_scalar(context, value_type, value);
 		}
+		let address = &self.whole(value_type, address)?;
 		let function = TypeFunction::Print(context, value_type.clone());
 		self.call_type_function(function, &[address])
 	}

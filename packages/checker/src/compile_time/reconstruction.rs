@@ -264,7 +264,7 @@ impl Checker<'_> {
 				let kind = text(get("kind"));
 				let mut item = self.rebuilt_value(get("item"), around, span)?;
 				if let Some(storage) = ArrayStorage::named(kind) {
-					return Ok(self.types.array_with_storage(item, storage));
+					return self.checked_array(item, storage, span).ok_or(None);
 				}
 				let Some(kind) = TableKind::named(kind) else {
 					let message = format!("`{kind}` is not a collection");

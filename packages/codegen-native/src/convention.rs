@@ -60,6 +60,20 @@ impl Convention {
 		}
 	}
 
+	/// The version of the function that receives other kinds of addresses at these positions.
+	pub fn version(mut self, symbol: impl Display, places: &[(usize, Machine)]) -> Self {
+		self.symbol = symbol.to_string();
+		for &(position, machine) in places {
+			self.parameters[position] = machine;
+		}
+		self
+	}
+
+	/// Whether an argument is a row.
+	pub fn receives_row(&self, position: usize) -> bool {
+		self.parameters.get(position) == Some(&Machine::Row)
+	}
+
 	/// The function that runs some rounds of a loop. It can fail and gives nothing.
 	pub fn rounds(symbol: String) -> Self {
 		Self {

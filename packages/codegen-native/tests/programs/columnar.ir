@@ -1,0 +1,37 @@
+-- prints: 4 { small = 1, value = 4 }
+file "columnar.fa"
+entry main
+
+function grow(mut node: { small: Int8, value: Int53 }): Void {
+	node.value = add(node.value, 1)
+}
+
+function total(nodes: Columnar<{ small: Int8, value: Int53 }>): Int53 {
+	local sum: Int53 = 0
+	local slot: Int53 = 0
+	local end: Int53 = walk(nodes)
+	loop @0 {
+		local done: Boolean = equal(slot, end)
+		if done {
+			break @0
+		}
+		local live: Boolean = is_live(nodes, slot)
+		if live {
+			sum = add(sum, nodes[slot].value)
+		}
+		slot = add(slot, 1)
+	}
+	return sum
+}
+
+function main(): Void {
+	local nodes: Columnar<{ small: Int8, value: Int53 }> = array()
+	local node: { small: Int8, value: Int53 } = record(1, 2)
+	local slot: Int53 = call pool.add(nodes, node)
+	call grow(borrow(nodes[slot]))
+	static action: Function<(mut { small: Int8, value: Int53 }): Void> = closure grow()
+	call @action(borrow(nodes[slot]))
+	local sum: Int53 = call total(nodes)
+	local whole: { small: Int8, value: Int53 } = copy(nodes[slot])
+	call console.log(sum, whole)
+}

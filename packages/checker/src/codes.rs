@@ -160,6 +160,8 @@ pub const DUPLICATE_KEY: &str = "CL006";
 pub const INEXACT_KEY: &str = "CL010";
 /// Every key must support structural equality.
 pub const INCOMPARABLE_KEY: &str = "CL020";
+/// A columnar stores objects only.
+pub const ITEM_WITHOUT_FIELDS: &str = "CL021";
 /// An empty list literal without an expected array type.
 pub const EMPTY_ARRAY: &str = "CL001";
 /// A list literal already has the type of the array expected here.

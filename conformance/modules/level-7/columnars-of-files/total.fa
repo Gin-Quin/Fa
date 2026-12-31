@@ -1,0 +1,7 @@
+use { Player } = folder
+
+export function = (players: Columnar<Player>): Integer => {
+	mutable sum = 0
+	for { score } in players { sum += score }
+	sum
+}

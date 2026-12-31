@@ -15,8 +15,8 @@ use crate::convention::{Convention, Return, passing};
 use crate::coroutines;
 use crate::foreign;
 use crate::layout::Layout;
-use crate::llvm::{Label, Word};
-use crate::module::{HIDDEN, Module, Writer};
+use crate::llvm::{Label, Machine, Word};
+use crate::module::{HIDDEN, Module, SHARED, Writer};
 use crate::platform;
 use crate::printing::Context;
 use crate::references::Reference;
@@ -74,8 +74,21 @@ pub fn write(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 		module,
 		id,
 		Convention::of(function),
+		HIDDEN,
 		&function.body.statements,
 	)
+}
+
+/// Writes the version of a function that receives these kinds of addresses.
+pub fn write_version(
+	module: &mut Module<'_>,
+	id: FunctionId,
+	symbol: impl Display,
+	places: &[(usize, Machine)],
+) -> Result<()> {
+	let function = module.program.function(id);
+	let convention = Convention::of(function).version(symbol, places);
+	write_body(module, id, convention, SHARED, &function.body.statements)
 }
 
 /// Writes a function that receives the parameters of a function of the program and runs these
@@ -84,6 +97,7 @@ pub fn write_body<'a>(
 	module: &mut Module<'a>,
 	id: FunctionId,
 	convention: Convention,
+	linkage: &str,
 	statements: &'a [Statement],
 ) -> Result<()> {
 	let function = module.program.function(id);
@@ -103,7 +117,7 @@ pub fn write_body<'a>(
 	}
 	body.prepare_destructors(id)?;
 	body.receive_parameters()?;
-	if body.writer.module.has_threads && !body.convention.waits {
+	if body.writer.module.overview.has_threads && !body.convention.waits {
 		body.hold_contents()?;
 	}
 	(statements.iter()).try_for_each(|statement| body.statement(statement))?;
@@ -114,7 +128,7 @@ pub fn write_body<'a>(
 	if body.convention.waits {
 		body.writer.close_coroutine();
 	}
-	let header = format!("{HIDDEN} {}", body.convention);
+	let header = format!("{linkage} {}", body.convention);
 	body.writer.finish(header);
 	Ok(())
 }
@@ -122,16 +136,24 @@ pub fn write_body<'a>(
 impl<'a> Body<'_, 'a> {
 	/// Every parameter gets a slot, as a local has. An address is already one.
 	fn receive_parameters(&mut self) -> Result<()> {
-		for (index, parameter) in self.function.parameters().iter().enumerate() {
+		let arguments: Vec<_> = self.convention.own_arguments().collect();
+		for ((index, argument), parameter) in arguments
+			.into_iter()
+			.enumerate()
+			.zip(self.function.parameters())
+		{
 			let local = LocalId(index as u32);
 			let value_type = &parameter.value_type;
+			if let Machine::Present(is_row) = argument.machine {
+				self.receive_present(local, &argument, is_row);
+				continue;
+			}
 			let layout = Layout::of(value_type);
-			let argument = Convention::argument(index);
-			let mut slot = Word::pointer(&argument);
+			let mut slot = argument.clone();
 			let ownership = passing(parameter.ownership, parameter.is_followed, value_type);
-			if let (Some(machine), true) = (layout.scalar, ownership != Ownership::Mutable) {
+			if layout.scalar.is_some() && ownership != Ownership::Mutable {
 				slot = self.reserve(local);
-				self.writer.store(&Word::new(machine, argument), &slot);
+				self.writer.store(&argument, &slot);
 			}
 			let lent = layout.managed || layout.scalar.is_none();
 			let rebound =
@@ -257,8 +279,7 @@ impl<'a> Body<'_, 'a> {
 				self.evaluate(value_type, value, &result)?;
 				let (address, _) = self.designate(place)?;
 				self.writer.release(value_type, &address)?;
-				let size = Layout::of(value_type).size;
-				self.writer.copy_bytes(&result, &address, size);
+				self.writer.move_bytes(value_type, &result, &address)?;
 				self.filled(place);
 				Ok(())
 			}

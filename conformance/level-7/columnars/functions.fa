@@ -1,0 +1,64 @@
+-- A function can read or change an object of a columnar where it stands.
+type Node = { value: Integer, name: String, tags: Array<String> }
+type Failure = Errors { TooLarge = Integer }
+
+function change = (node: Node, by: Integer) mutates node => {
+	node.value += by
+	node.name += "+"
+	node.tags.push("{by}")
+}
+function reset = (node: Node) mutates node => {
+	node.value = 0
+	node.name = "new"
+	node.tags = []
+}
+function twice = (node: Node) mutates node => {
+	change(node, 1)
+	change(node, 2)
+}
+function describe = (node: Node): String => "{node.name}:{node.value}:{node.tags.length}"
+function describeAny = (node: Node?): String => if node is none { "none" } else { describe(node) }
+function nameOf = (named: { name: String }): String => named.name
+function rename = (named: { name: String }) mutates named => { named.name += "?" }
+function exchange = (left: Node, right: Node) mutates left, right => {
+	let kept = left.value
+	left.value = right.value
+	right.value = kept
+}
+function deep = (node: Node, depth: Integer): Integer =>
+	if depth == 0 { node.value } else { deep(node, depth - 1) + 1 }
+function fail = (node: Node) throws Failure mutates node => {
+	node.value += 100
+	if node.value > 100 { throw Failure.TooLarge(100) }
+}
+
+mutable nodes: Columnar<Node> = []
+use first = nodes.add({ value = 1, name = "a", tags = [] })
+use second = nodes.add({ value = 2, name = "b", tags = ["x"] })
+change(first, 5)
+twice(second)
+console.log(describe(first), describe(second), describeAny(first), describeAny(none))
+exchange(first, second)
+console.log(first.value, second.value)
+rename(first)
+console.log(nameOf(first), nameOf(second), deep(second, 10))
+fail(first) catch failure => { console.log(failure) }
+console.log(first.value)
+reset(second)
+console.log(nodes)
+use third = nodes.find((node) => node.value == 0)
+console.log(describeAny(third))
+
+-- A plain object goes through the same functions.
+mutable node: Node = { value = 1, name = "alone", tags = [] }
+twice(node)
+exchange(node, first)
+console.log(describe(node), first.value)
+-- prints: a+:6:1 b++:5:3 a+:6:1 none
+-- prints: 5 6
+-- prints: a+? b++ 16
+-- prints: Failure.TooLarge(100)
+-- prints: 105
+-- prints: [{ value = 105, name = "a+?", tags = ["5"] }, { value = 0, name = "new", tags = [] }]
+-- prints: new:0:0
+-- prints: alone++:105:2 4

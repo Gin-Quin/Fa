@@ -9,9 +9,10 @@ declare void @fa_task_await(ptr) nounwind
 declare void @fa_task_return(ptr) nounwind
 declare ptr @fa_task_status() nounwind
 declare zeroext i1 @fa_task_yield(ptr) nounwind
+declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define linkonce_odr hidden void @"return Int53? as Int53"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"return Int53 | String as Int53"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -22,7 +23,7 @@ define linkonce_odr hidden void @"return Int53? as Int53"(ptr %.first, ptr %.sec
 	store i64 %.7, ptr %.second
 	br label %.3
 .5:
-	br label %.3
+	unreachable
 .3:
 	ret void
 }
@@ -31,7 +32,7 @@ define linkonce_odr hidden ptr @"closure 1 of (place of Int53)"(ptr %.environmen
 	%".caller" = alloca ptr, align 8
 	%.answer = alloca ptr, align 8, !coro.outside.frame !0
 	%".5" = alloca { i8, [1 x i64] }, align 8
-	%".14" = alloca ptr, align 8
+	%".10" = alloca ptr, align 8
 	%.id = call token @llvm.coro.id(i32 0, ptr %".caller", ptr null, ptr null)
 	%.1 = call i64 @llvm.coro.size.i64()
 	%.2 = call ptr @fa_allocate(i64 %.1)
@@ -40,50 +41,42 @@ define linkonce_odr hidden ptr @"closure 1 of (place of Int53)"(ptr %.environmen
 	store ptr inttoptr (i64 1 to ptr), ptr %.answer
 	%.3 = getelementptr inbounds i8, ptr %.environment, i64 16
 	%.4 = load ptr, ptr %.3
-	%.6 = icmp ne ptr %.4, null
-	br i1 %.6, label %.7, label %.8
-.7:
-	%.10 = load i64, ptr %.4
+	%.6 = load i64, ptr %.4
 	store i8 0, ptr %".5"
-	%.11 = getelementptr inbounds i8, ptr %".5", i64 8
-	store i64 %.10, ptr %.11
-	br label %.9
-.8:
-	store i8 1, ptr %".5"
-	br label %.9
-.9:
-	%.12 = call ptr @"fa.change"(ptr %.result, ptr %.error, ptr %".5", i64 %.argument0)
-	store ptr %.12, ptr %".14"
-	%.17 = icmp eq ptr %.12, inttoptr (i64 1 to ptr)
-	br i1 %.17, label %.15, label %.16
-.15:
+	%.7 = getelementptr inbounds i8, ptr %".5", i64 8
+	store i64 %.6, ptr %.7
+	%.8 = call ptr @"fa.change"(ptr %.result, ptr %.error, ptr %".5", i64 %.argument0)
+	store ptr %.8, ptr %".10"
+	%.13 = icmp eq ptr %.8, inttoptr (i64 1 to ptr)
+	br i1 %.13, label %.11, label %.12
+.11:
 	call void @fa_task_await(ptr %.frame)
-	%.18 = call i8 @llvm.coro.suspend(token none, i1 false)
-	switch i8 %.18, label %.suspended [ i8 0, label %.19 i8 1, label %.13 ]
-.19:
-	%.20 = call ptr @fa_task_status()
-	store ptr %.20, ptr %".14"
-	br label %.16
-.16:
-	%.21 = load ptr, ptr %".14"
-	call void @"return Int53? as Int53"(ptr %".5", ptr %.4)
-	store ptr %.21, ptr %.answer
+	%.14 = call i8 @llvm.coro.suspend(token none, i1 false)
+	switch i8 %.14, label %.suspended [ i8 0, label %.15 i8 1, label %.9 ]
+.15:
+	%.16 = call ptr @fa_task_status()
+	store ptr %.16, ptr %".10"
+	br label %.12
+.12:
+	%.17 = load ptr, ptr %".10"
+	call void @"return Int53 | String as Int53"(ptr %".5", ptr %.4)
+	store ptr %.17, ptr %.answer
 	br label %.return
-.13:
-	call void @"return Int53? as Int53"(ptr %".5", ptr %.4)
+.9:
+	call void @"return Int53 | String as Int53"(ptr %".5", ptr %.4)
 	br label %.free
 .return:
-	%.22 = load ptr, ptr %.answer
-	call void @fa_task_return(ptr %.22)
+	%.18 = load ptr, ptr %.answer
+	call void @fa_task_return(ptr %.18)
 	br label %.free
 .free:
-	%.23 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.23)
+	%.19 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
+	call void @fa_release(ptr %.19)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)
-	%.24 = load ptr, ptr %.answer
-	ret ptr %.24
+	%.20 = load ptr, ptr %.answer
+	ret ptr %.20
 }
 
 define linkonce_odr hidden void @"release Function<async (Int53): Void>"(ptr %.first) #0 {
@@ -155,6 +148,22 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	ret ptr %.23
 }
 
+define linkonce_odr hidden void @"release Int53 | String"(ptr %.first) #0 {
+	%.1 = load i8, ptr %.first
+	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
+	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
+.6:
+	unreachable
+.4:
+	br label %.3
+.5:
+	%.7 = load ptr, ptr %.2
+	call void @fa_text_release(ptr %.7)
+	br label %.3
+.3:
+	ret void
+}
+
 define hidden ptr @"fa.change"(ptr %.result, ptr %.error, ptr %.argument0, i64 %.argument1) #1 {
 	%".caller" = alloca ptr, align 8
 	%.answer = alloca ptr, align 8, !coro.outside.frame !0
@@ -181,6 +190,7 @@ define hidden ptr @"fa.change"(ptr %.result, ptr %.error, ptr %.argument0, i64 %
 	store i8 0, ptr %".9"
 	%.11 = getelementptr inbounds i8, ptr %".9", i64 8
 	store i64 %.10, ptr %.11
+	call void @"release Int53 | String"(ptr %.argument0)
 	call void @llvm.memcpy.p0.p0.i64(ptr %.argument0, ptr %".9", i64 16, i1 false)
 	store ptr null, ptr %.answer
 	br label %.return

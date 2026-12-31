@@ -46,6 +46,8 @@ struct Expected<'a> {
 
 /// The function that a call reaches.
 struct Target<'a> {
+	/// A function of the program, unless the call goes through a value.
+	function: Option<FunctionId>,
 	convention: Convention,
 	/// What a function value captured.
 	environment: Word,
@@ -68,6 +70,7 @@ impl<'a> Body<'_, 'a> {
 				let callee = self.writer.module.program.function(id);
 				let parameters = callee.parameters().iter();
 				Target {
+					function: Some(id),
 					convention: self.writer.module.convention(id),
 					environment: Word::null(),
 					parameters: parameters
@@ -91,6 +94,7 @@ impl<'a> Body<'_, 'a> {
 				let [code, environment] = self.writer.load_function(&address);
 				let parameters = signature.parameters.iter();
 				Target {
+					function: None,
 					convention: Convention::of_value(code.name, signature),
 					environment,
 					parameters: parameters
@@ -145,8 +149,9 @@ impl<'a> Body<'_, 'a> {
 		call: &Call,
 		slot: Option<&Word>,
 	) -> Result<Option<Word>> {
-		let convention = &callee.convention;
-		let waits = convention.waits && !call.blocks;
+		let waits = callee.convention.waits && !call.blocks;
+		let has_versions =
+			(callee.function).is_some_and(|function| self.writer.module.has_versions(function));
 		let mut endings = Vec::new();
 		// The errors that this call receives, with their places.
 		let mut failures = Vec::new();
@@ -162,10 +167,14 @@ impl<'a> Body<'_, 'a> {
 				}
 				_ => {
 					let expected = (parameter.ownership, parameter.value_type);
-					self.argument(operand, expected, waits, &mut endings)
+					self.argument(operand, expected, (waits, has_versions), &mut endings)
 				}
 			})
 			.collect::<Result<_>>()?;
+		let convention = match callee.function {
+			Some(function) => self.writer.callee(function, &arguments)?,
+			None => callee.convention,
+		};
 
 		// A register brings no result of a call that can fail.
 		let own_slot = (slot.is_none() && convention.result == Return::Slot)
@@ -219,7 +228,7 @@ impl<'a> Body<'_, 'a> {
 		&mut self,
 		operand: &Operand,
 		(ownership, value_type): (Ownership, &'a Type),
-		callee_waits: bool,
+		(callee_waits, has_versions): (bool, bool),
 		endings: &mut Vec<Ending<'a>>,
 	) -> Result<Word> {
 		let layout = Layout::of(value_type);
@@ -240,7 +249,8 @@ impl<'a> Body<'_, 'a> {
 				if !is_kept =>
 			{
 				let (address, stored) = self.designate(place)?;
-				(self.writer).lend_argument(address, stored, (ownership, value_type), endings)
+				let expected = (ownership, value_type);
+				(self.writer).lend_argument(address, stored, expected, has_versions, endings)
 			}
 			(_, Operand::Gather(parts)) => self.gather(parts, (ownership, value_type), endings),
 			(ownership, _) => {
@@ -359,16 +369,23 @@ impl<'a> Body<'_, 'a> {
 
 impl Writer<'_, '_> {
 	/// What a parameter receives for the value at an address, which is null for a reference to
-	/// nothing. A value of another type is lent in a slot.
+	/// nothing. A value of another type is lent in a slot. So is one that needs another version of a
+	/// function that has none.
 	pub fn lend_argument<'t>(
 		&mut self,
 		address: Word,
 		stored: &'t Type,
 		(ownership, value_type): (Ownership, &'t Type),
+		has_versions: bool,
 		endings: &mut Vec<Ending<'t>>,
 	) -> Result<Word> {
-		if let Some(address) = self.alternative(&address, stored, value_type) {
-			return Ok(address);
+		let place = self.alternative(&address, stored, value_type);
+		if let Some(place) = place.filter(|place| has_versions || !place.is_row()) {
+			return Ok(place);
+		}
+		let is_changed = ownership == Ownership::Mutable;
+		if has_versions && is_changed && self.module.overview.present(value_type) == Some(stored) {
+			return Ok(Word::new(Machine::Present(address.is_row()), address.name));
 		}
 		let slot = self.temporary(value_type);
 		self.lend_value(stored, &address, value_type, &slot)?;

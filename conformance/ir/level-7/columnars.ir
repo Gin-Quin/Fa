@@ -1,0 +1,78 @@
+-- prints: b++ 11 { value = 11, name = "b++" }
+-- prints: a+ 1102 { value = 1102, name = "a+" }
+-- prints: { value = 11, name = "a+" } { value = 1102, name = "b++!" }
+-- prints: true false { value = 11, name = "a+" } 1 [{ value = 1102, name = "b++!" }]
+-- prints: 0 [{ value = 11, name = "a+" }] [{ value = 11 }] [{ value = 11, name = "b++" }, { value = 1102, name = "b++!" }]
+file "columnars.fa"
+entry main
+
+function change(mut node: { value: Int53, name: String }, by: Int53): Void {
+	node.value = add(node.value, by)
+	node.name = concatenate(node.name, "+")
+}
+
+function exchange(mut left: { value: Int53, name: String }, mut right: { value: Int53, name: String }): Void {
+	local kept: String = copy(left.name)
+	left.name = copy(right.name)
+	right.name = move(kept)
+}
+
+function apply(mut node: { value: Int53, name: String }, action: Function<(mut { value: Int53, name: String }): Void>): Void {
+	call @action(borrow(node))
+}
+
+function describe(node: { value: Int53, name: String }): Void {
+	call console.log(node.name, node.value, node)
+}
+
+function each(nodes: Columnar<{ value: Int53, name: String }>): Void {
+	local slot: Int53 = 0
+	local end: Int53 = walk(nodes)
+	loop @0 {
+		local done: Boolean = equal(slot, end)
+		if done {
+			break @0
+		}
+		local live: Boolean = is_live(nodes, slot)
+		if live {
+			call describe(nodes[slot])
+		}
+		slot = add(slot, 1)
+	}
+}
+
+function main(): Void {
+	local nodes: Columnar<{ value: Int53, name: String }> = array()
+	local a: { value: Int53, name: String } = record(1, "a")
+	local first_slot: Int53 = call pool.add(nodes, move(a))
+	local b: { value: Int53, name: String } = record(2, "b")
+	local second_slot: Int53 = call pool.add(nodes, move(b))
+	borrow first: { value: Int53, name: String } = nodes[first_slot]
+	borrow second: { value: Int53, name: String } = nodes[second_slot]
+	call change(borrow(first), 10)
+	static action: Function<(mut { value: Int53, name: String }): Void> = closure change_more()
+	call apply(borrow(second), action)
+	call exchange(borrow(first), borrow(second))
+	call each(nodes)
+	local alone: { value: Int53, name: String } = copy(first)
+	call exchange(borrow(alone), borrow(second))
+	borrow name: String = second.name
+	name = concatenate(name, "!")
+	call console.log(alone, second)
+	local copied: Columnar<{ value: Int53, name: String }> = copy(nodes)
+	local same: Boolean = equal(copied, nodes)
+	first = move(alone)
+	local differs: Boolean = equal(copied, nodes)
+	local taken: { value: Int53, name: String } = call array.take(nodes, first_slot)
+	local count: Int53 = length(nodes)
+	call console.log(same, differs, taken, count, nodes)
+	local again: Int53 = call pool.add(nodes, move(taken))
+	call array.delete(nodes, second_slot)
+	local narrow: Columnar<{ value: Int53 }> = copy(nodes)
+	call console.log(again, nodes, narrow, copied)
+}
+
+function change_more(mut node: { value: Int53, name: String }): Void {
+	call change(borrow(node), 100)
+	call change(borrow(node), 1000)
+}

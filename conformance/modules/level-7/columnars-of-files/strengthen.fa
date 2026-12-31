@@ -1,0 +1,3 @@
+use { Shot } = folder
+
+export function = (shot: Shot) mutates shot => { shot.power += 1 }

@@ -1,0 +1,42 @@
+-- The end of a collection destroys the elements that remain, and nothing in the free slots.
+type Handle = {
+	id: Integer
+	name: String
+	function destroy = (self) => console.log("drop", self.id, self.name)
+}
+type Tree = {
+	name: String
+	children: Columnar<Tree>
+	function destroy = (self) => console.log("drop tree", self.name)
+}
+
+function handles = () => {
+	mutable handles: Columnar<Handle> = []
+	use first = handles.add(Handle { id = 1, name = "a" })
+	handles.add(Handle { id = 2, name = "b" })
+	use third = handles.add(Handle { id = 3, name = "c" })
+	handles.add(Handle { id = 4, name = "d" })
+	handles.delete(first)
+	handles.delete(third)
+	console.log("end")
+}
+function trees = () => {
+	mutable tree = Tree { name = "root", children = [] }
+	use first = tree.children.add(Tree { name = "first", children = [] })
+	use second = tree.children.add(Tree { name = "second", children = [] })
+	second.children.add(Tree { name = "leaf", children = [] })
+	tree.children.delete(first)
+	console.log("end")
+}
+handles()
+trees()
+-- prints: drop 1 a
+-- prints: drop 3 c
+-- prints: end
+-- prints: drop 2 b
+-- prints: drop 4 d
+-- prints: drop tree first
+-- prints: end
+-- prints: drop tree root
+-- prints: drop tree second
+-- prints: drop tree leaf

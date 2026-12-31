@@ -444,6 +444,14 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			if !item.has_values() {
 				self.report(Rule::ValidArray, format!("invalid array item type {item}"));
 			}
+			if matches!(value_type, Type::Array(_, ArrayStorage::Columnar))
+				&& !matches!(item.unfold(), Type::Record(_))
+			{
+				self.report(
+					Rule::ValidArray,
+					format!("{item} has no fields to store apart"),
+				);
+			}
 			self.part(Rule::ValidArray, item);
 		}
 		if let Type::Cell(cell) = value_type {

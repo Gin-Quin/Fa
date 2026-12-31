@@ -1,4 +1,4 @@
-let c: Columnar = 1 -- error: E-LEVEL-1
+let c: OrderedColumnar = 1 -- error: E-LEVEL-1
 let d: Task = 1 -- error: TY007
 let e: Fields = 1 -- error: TY007
 let f: Set<Integer> = 1 -- error: E-TYPE-1

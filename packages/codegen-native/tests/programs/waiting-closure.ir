@@ -9,7 +9,7 @@ async function main(): Void {
 	call console.log(count)
 }
 
-async function change(mut place: Int53?, value: Int53): Void {
+async function change(mut place: Int53 | String, value: Int53): Void {
 	call task.yield()
 	place = value
 }

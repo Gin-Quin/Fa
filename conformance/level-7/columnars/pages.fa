@@ -1,0 +1,74 @@
+-- Thousands of objects fill several pages. Their places stay the same while others come and leave.
+type Particle = {
+	id: Integer
+	small: Int8
+	alive: Boolean
+	mass: Float32
+	wide: Int128
+	name: String
+	speed: Float?
+	parts: Array<Integer>
+}
+let count = 10_000
+mutable particles: Columnar<Particle> = []
+function create = (id: Integer): Particle => ({
+	id
+	small = Int8(id %% 100)
+	alive = id %% 3 == 0
+	mass = Float32(id) / 2
+	wide = Int128(id) * 1_000_000_000_000_000_000_000
+	name = "p{id}"
+	speed = if id %% 2 == 0 { Float(id) } else { none }
+	parts = [id, id + 1]
+})
+use first = particles.add(create(0))
+for id in 1..count { particles.add(create(id)) }
+
+function verify = (particles: Columnar<Particle>): Integer => {
+	mutable wrong = 0
+	for particle in particles {
+		if particle != create(particle.id) { wrong += 1 }
+	}
+	wrong
+}
+console.log(particles.size, verify(particles), first)
+
+particles.deleteWhere((particle) => particle.id %% 5 != 0)
+console.log(particles.size, verify(particles))
+for id in 0..count {
+	if id %% 5 != 0 { particles.add(create(id)) }
+}
+console.log(particles.size, verify(particles))
+mutable ids = 0
+for { id } in particles { ids += id }
+mutable lives = 0
+for { alive } in particles { if alive { lives += 1 } }
+console.log(ids, lives)
+
+for particle in particles {
+	particle.name += "!"
+	particle.speed = 1
+	particle.parts.push(7)
+	particle.mass += 1
+}
+use found = particles.find((particle) => particle.id == 7_777)
+console.log(found)
+let copied = copy particles
+use last = particles.find((particle) => particle.id == 9_999)
+if last is not none { particles.delete(last) }
+console.log(copied.size, particles.size, copied == particles)
+particles.add({
+	...create(9_999)
+	name = "p9999!"
+	speed = 1
+	parts = [9_999, 10_000, 7]
+	mass = 5000.5
+})
+console.log(copied == particles)
+-- prints: 10000 0 { id = 0, small = 0, alive = true, mass = 0, wide = 0, name = "p0", speed = 0, parts = [0, 1] }
+-- prints: 2000 0
+-- prints: 10000 0
+-- prints: 49995000 3334
+-- prints: { id = 7777, small = 77, alive = false, mass = 3889.5, wide = 7777000000000000000000000, name = "p7777!", speed = 1, parts = [7777, 7778, 7] }
+-- prints: 10000 9999 false
+-- prints: true

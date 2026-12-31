@@ -1,0 +1,38 @@
+-- Code that follows an object of a columnar runs again when one of its fields changes.
+type Node = { state value: Integer, name: String }
+
+function follow = (node: Node): Subscription => watch { console.log("value", node.value) }
+function followWith = (node: Node, action: (node: Node) => Subscription): Subscription =>
+	action(node)
+
+state nodes: Columnar<Node> = []
+use first = nodes.add({ value = 1, name = "a" })
+use second = nodes.add({ value = 2, name = "b" })
+let _value = follow(first)
+let _other = followWith(second, (node) => watch { console.log("other", node.value) })
+watch { console.log("size", nodes.size) }
+watch { for { value } in nodes { console.log("seen", value) } }
+await Task.yield()
+console.log("-- change")
+first.value += 10
+await Task.yield()
+second.value += 10
+await Task.yield()
+nodes.add({ value = 3, name = "c" })
+await Task.yield()
+-- prints: value 1
+-- prints: other 2
+-- prints: size 2
+-- prints: seen 1
+-- prints: seen 2
+-- prints: -- change
+-- prints: value 11
+-- prints: seen 11
+-- prints: seen 2
+-- prints: other 12
+-- prints: seen 11
+-- prints: seen 12
+-- prints: size 3
+-- prints: seen 11
+-- prints: seen 12
+-- prints: seen 3

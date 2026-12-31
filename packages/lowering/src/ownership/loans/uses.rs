@@ -308,15 +308,8 @@ impl<'ir> Walk<'_, 'ir> {
 			.place()
 			.and_then(|place| place.value_type(self.code.function));
 		let mut alternatives = ty.into_iter().flat_map(Type::alternatives);
-		alternatives.any(|ty| {
-			matches!(
-				ty,
-				Type::Array(
-					_,
-					ArrayStorage::Growing | ArrayStorage::Inline(_) | ArrayStorage::Pool
-				)
-			)
-		})
+		alternatives
+			.any(|ty| matches!(ty, Type::Array(_, storage) if *storage != ArrayStorage::Dynamic))
 	}
 
 	/// What the callee does to the place of an argument that it can change.

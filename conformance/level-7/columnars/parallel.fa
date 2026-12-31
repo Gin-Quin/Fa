@@ -1,0 +1,19 @@
+-- target: native
+-- The rounds of a loop over a columnar share its pages.
+type Particle = { x: Integer, speed: Integer, name: String }
+mutable particles: Columnar<Particle> = []
+for speed in 0..5000 { particles.add({ x = 0, speed, name = "p{speed}" }) }
+particles.deleteWhere((particle) => particle.speed %% 7 == 0)
+function step = (particle: Particle) mutates particle => { particle.x += particle.speed }
+function all = (particle: Particle, others: Columnar<Particle>) => {
+	for parallel other in others { assert other.name.length > 1 or particle.x >= 0 }
+}
+for parallel particle in particles {
+	step(particle)
+	particle.name += "!"
+}
+for particle in particles { if particle.speed == 1 { all(particle, particles) } }
+mutable total = 0
+for { x, name } in particles { total += x + name.length }
+console.log(total, particles.size)
+-- prints: 10735475 4285

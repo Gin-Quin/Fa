@@ -92,6 +92,11 @@ pub const TABLE_RELEASE: Function = function("fa_table_release", None, &[POINTER
 pub const GROWING_EXTEND: Function = function("fa_growing_extend", None, &[POINTER, WORD, WORD]);
 pub const GROWING_RELEASE: Function = function("fa_growing_release", None, &[POINTER]);
 pub const POOL_OPEN: Function = function("fa_pool_open", Some(WORD), &[POINTER, WORD]);
+pub const COLUMNAR_EXTEND: Function =
+	function("fa_columnar_extend", None, &[POINTER, WORD, WORD, WORD]);
+pub const COLUMNAR_OPEN: Function =
+	function("fa_columnar_open", Some(WORD), &[POINTER, WORD, WORD]);
+pub const COLUMNAR_RELEASE: Function = function("fa_columnar_release", None, &[POINTER, WORD]);
 pub const POOL_CLOSE: Function = function("fa_pool_close", None, &[POINTER, WORD]);
 pub const POOL_SIZE: Function = function("fa_pool_size", Some(WORD), &[POINTER]);
 pub const POOL_IS_LIVE: Function = function("fa_pool_is_live", Some(BOOLEAN), &[POINTER, WORD]);

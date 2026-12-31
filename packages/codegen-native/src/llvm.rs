@@ -3,12 +3,17 @@
 use std::fmt::{self, Display, Formatter, Write};
 
 /// The type of a value that one register holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Machine {
 	Integer(u32),
 	Float,
 	Double,
 	Pointer,
+	/// The address of an item whose fields stand in columns: `columnars.rs`.
+	Row,
+	/// What a function receives for an optional parameter whose place can't hold `none`: the address
+	/// of this place, or null. That of a row when it is true.
+	Present(bool),
 }
 
 pub const BOOLEAN: Machine = Machine::Integer(1);
@@ -19,7 +24,7 @@ impl Display for Machine {
 			Self::Integer(bits) => write!(output, "i{bits}"),
 			Self::Float => output.write_str("float"),
 			Self::Double => output.write_str("double"),
-			Self::Pointer => output.write_str("ptr"),
+			Self::Pointer | Self::Row | Self::Present(_) => output.write_str("ptr"),
 		}
 	}
 }
@@ -47,6 +52,14 @@ impl Word {
 
 	pub fn pointer(name: impl Display) -> Self {
 		Self::new(Machine::Pointer, name)
+	}
+
+	pub fn is_row(&self) -> bool {
+		self.machine == Machine::Row
+	}
+
+	pub fn as_row(&self) -> Self {
+		Self::new(Machine::Row, &self.name)
 	}
 
 	pub fn null() -> Self {
@@ -148,15 +161,18 @@ impl Code {
 	}
 
 	pub fn load(&mut self, machine: Machine, address: &Word) -> Word {
+		debug_assert!(!address.is_row());
 		self.result(machine, format_args!("load {machine}, {address}"))
 	}
 
 	pub fn store(&mut self, value: &Word, address: &Word) {
+		debug_assert!(!address.is_row());
 		self.emit(format_args!("store {value}, {address}"));
 	}
 
 	/// The address `bytes` after another one, in the same value.
 	pub fn offset(&mut self, address: &Word, bytes: u64) -> Word {
+		debug_assert!(!address.is_row());
 		if bytes == 0 {
 			return address.clone();
 		}
@@ -166,6 +182,7 @@ impl Code {
 
 	/// Copies the bytes of a value to a place that does not overlap it.
 	pub fn copy_bytes(&mut self, source: &Word, target: &Word, bytes: u64) {
+		debug_assert!(!source.is_row() && !target.is_row());
 		if bytes > 0 {
 			self.emit(format_args!(
 				"call void @llvm.memcpy.p0.p0.i64({target}, {source}, i64 {bytes}, i1 false)"
@@ -175,6 +192,7 @@ impl Code {
 
 	/// Fills a place with zeros, which own nothing.
 	pub fn clear(&mut self, target: &Word, bytes: u64) {
+		debug_assert!(!target.is_row());
 		if bytes > 0 {
 			self.emit(format_args!(
 				"call void @llvm.memset.p0.i64({target}, i8 0, i64 {bytes}, i1 false)"

@@ -234,10 +234,11 @@ impl<'tree> Checker<'tree> {
 			return Some((source, Type::Never));
 		}
 		if let Type::Table(id) = source.value_type() {
-			let result = expected.unwrap_or_else(|| {
-				self.types
-					.array_with_storage(self.types.table_item(id), storage)
-			});
+			let item = self.types.table_item(id);
+			let result = match expected {
+				Some(expected) => expected,
+				None => self.checked_array(item, storage, source.span())?,
+			};
 			return Some((self.collect_items(body, source, result)?, result));
 		}
 		if !matches!(source.value_type(), Type::Array(id) if !id.is_bytes()) {
@@ -256,6 +257,7 @@ impl<'tree> Checker<'tree> {
 			let item = self.types.item_type(id);
 			let result = expected.unwrap_or_else(|| self.types.array_with_storage(item, storage));
 			self.inferred_type(result, source.span())?;
+			self.checked_array(self.types.array_item(result)?, storage, source.span())?;
 			return Some((self.collect_items(body, source, result)?, result));
 		}
 		let result = expected.unwrap_or_else(|| {

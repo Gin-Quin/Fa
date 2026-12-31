@@ -444,7 +444,7 @@ impl Validator<'_, '_> {
 			Type::Array(_, ArrayStorage::Growing) if method != ArrayPush => {
 				Some("would move or remove the items of a growing array")
 			}
-			Type::Array(_, ArrayStorage::Pool) => {
+			Type::Array(_, storage) if storage.is_pool() => {
 				(!matches!(method, PoolAdd | ArrayDelete | ArrayTake)).then_some("needs an array")
 			}
 			_ => (method == PoolAdd).then_some("needs a pool"),

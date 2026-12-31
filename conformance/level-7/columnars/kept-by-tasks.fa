@@ -1,0 +1,33 @@
+-- A function value starts a task that keeps an object of a columnar after the call.
+type Job = { name: String, steps: Integer }
+type Work = { task: Task<Void>, label: String }
+
+async function work = (job: Job) mutates job => {
+	for _ in 0..3 {
+		await Task.yield()
+		job.name += "!"
+		job.steps += 1
+	}
+}
+function pass = (job: Job, run: (job: Job) => Task<Void> mutates job): Task<Void> mutates job =>
+	run(job)
+function label = (job: Job, run: (job: Job) => Work mutates job): Work mutates job => run(job)
+
+async function main = (): Void => {
+	mutable jobs: Columnar<Job> = [
+		{ name = "a name that fills more than a few bytes", steps = 0 }
+		{ name = "b", steps = 10 }
+	]
+	for job in jobs {
+		await pass(job, (job) => start work(job)) catch _error => {}
+	}
+	console.log(jobs)
+	for job in jobs {
+		let work = label(job, (job) => ({ task = start work(job), label = "kept" }))
+		await work.task catch _error => {}
+	}
+	console.log(jobs)
+}
+await main()
+-- prints: [{ name = "a name that fills more than a few bytes!!!", steps = 3 }, { name = "b!!!", steps = 13 }]
+-- prints: [{ name = "a name that fills more than a few bytes!!!!!!", steps = 6 }, { name = "b!!!!!!", steps = 16 }]

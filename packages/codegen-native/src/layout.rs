@@ -62,7 +62,7 @@ impl Layout {
 		let size = match machine {
 			Machine::Integer(bits) => u64::from(bits.div_ceil(8)),
 			Machine::Float => 4,
-			Machine::Double | Machine::Pointer => 8,
+			Machine::Double | Machine::Pointer | Machine::Row | Machine::Present(_) => 8,
 		};
 		Self {
 			size,

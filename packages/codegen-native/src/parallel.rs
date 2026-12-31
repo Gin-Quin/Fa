@@ -26,7 +26,7 @@ enum Kind<'a> {
 	/// The address of a place: they have their own copy too.
 	Address,
 	/// They use the slot itself: a reference finds its view there, and the place of a source keeps
-	/// the node that a reader gives it.
+	/// the node that a reader gives it. A row is not a slot.
 	Same,
 }
 
@@ -136,7 +136,7 @@ impl<'a> Body<'_, 'a> {
 				}));
 			} else if let Some(slot) = self.declared_address(local) {
 				let ty = &self.function.local(local).value_type;
-				let kind = match holds_source(ty) {
+				let kind = match holds_source(ty) || slot.is_row() {
 					true => Kind::Same,
 					false => Kind::Value(ty),
 				};

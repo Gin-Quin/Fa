@@ -1,0 +1,23 @@
+-- The type of the objects of a columnar can come from a type parameter.
+type Bag<T> = { items: Columnar<T> = [] }
+type Named = { name: String }
+type Pair<T> = { left: T, right: T }
+
+function addAll = <T>(columnar: Columnar<T>, items: Array<T>) mutates columnar.size => {
+	for item in items { columnar.add(copy item) }
+}
+function removeOne = <T>(columnar: Columnar<T>, item: T in columnar) invalidates item => {
+	columnar.delete(item)
+}
+mutable names: Columnar<Named> = []
+addAll(names, [{ name = "a" }, { name = "b" }])
+use first = names.find((named) => named.name == "a")
+if first is not none { removeOne(names, first) }
+console.log(names)
+mutable bag: Bag<Pair<Integer>> = {}
+addAll<Pair<Integer>>(bag.items, [{ left = 1, right = 2 }])
+bag.items.add({ left = 3, right = 4 })
+for { left, right } in bag.items { console.log(left, right) }
+-- prints: [{ name = "b" }]
+-- prints: 1 2
+-- prints: 3 4

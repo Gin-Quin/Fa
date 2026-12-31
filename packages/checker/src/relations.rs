@@ -13,7 +13,7 @@ use fa_parser::{Name, SourceSpan};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::check::Checker;
-use crate::checked::{Field, FieldDefault, FieldMode, Type};
+use crate::checked::{ArrayStorage, Field, FieldDefault, FieldMode, Type};
 use crate::codes;
 use crate::names::Home;
 use crate::syntax::{self, Member, RelationSide, SideKind, SideShape, View};
@@ -451,8 +451,12 @@ impl<'tree> Checker<'tree> {
 		let other_way = match self.only_grows(owner, collection) {
 			true => "write an `Array` instead of the `Pool`".to_owned(),
 			false => format!(
-				"make `{}` a `GrowingPool`, which never removes its elements",
-				self.text(collection.name)
+				"make `{}` a `Growing{}`, which never removes its elements",
+				self.text(collection.name),
+				match self.owned_type(owner, collection) {
+					Some(Type::Array(id)) => id.storage.name(),
+					_ => ArrayStorage::Pool.name(),
+				}
 			),
 		};
 		let message = format!(

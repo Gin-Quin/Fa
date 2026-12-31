@@ -104,11 +104,8 @@ impl<'tree> Checker<'tree> {
 				let item = self.type_name(self.types.item_type(id));
 				match id.storage {
 					ArrayStorage::Inline(limit) => format!("InlineArray<{item}, {limit}>"),
-					ArrayStorage::Growing => format!("GrowingArray<{item}>"),
 					ArrayStorage::Bytes => "Bytes".to_string(),
-					ArrayStorage::Pool => format!("Pool<{item}>"),
-					ArrayStorage::GrowingPool => format!("GrowingPool<{item}>"),
-					ArrayStorage::Dynamic => format!("Array<{item}>"),
+					storage => format!("{}<{item}>", storage.name()),
 				}
 			}
 			Type::Function(id) => {

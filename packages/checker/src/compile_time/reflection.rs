@@ -292,19 +292,15 @@ impl Checker<'_> {
 			}
 			Type::Array(id) => {
 				let item = self.types.item_type(id);
-				let kind = match id.storage {
+				match id.storage {
 					ArrayStorage::Bytes => return Some(schema("Bytes", vec![])),
 					ArrayStorage::Inline(limit) => {
 						let capacity = ("capacity", Data::Integer(i128::from(limit).into()));
 						let item = self.schema_of(item, within, span)?;
 						return Some(schema("InlineArray", vec![("item", item), capacity]));
 					}
-					ArrayStorage::Growing => "GrowingArray",
-					ArrayStorage::Dynamic => "Array",
-					ArrayStorage::Pool => "Pool",
-					ArrayStorage::GrowingPool => "GrowingPool",
-				};
-				self.collection_schema(kind, None, item, within, span)?
+					storage => self.collection_schema(storage.name(), None, item, within, span)?,
+				}
 			}
 			Type::Table(id) => {
 				let kind = format!("{:?}", id.kind);

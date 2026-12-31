@@ -1,0 +1,44 @@
+-- An object that leaves a columnar ends there. The others end with the columnar.
+type Handle = {
+	id: Integer
+	name: String
+	function destroy = (self) => console.log("drop", self.id, self.name)
+}
+type Holder = { left: Handle, right: Handle }
+
+function f = () => {
+	mutable handles: Columnar<Handle> = []
+	use first = handles.add(Handle { id = 1, name = "a" })
+	use second = handles.add(Handle { id = 2, name = "b" })
+	handles.add(Handle { id = 3, name = "c" })
+	handles.delete(second)
+	console.log("deleted")
+	let taken = handles.take(first)
+	console.log("taken", taken.id)
+	handles.add(Handle { id = 4, name = "d" })
+	handles.deleteWhere((handle) => handle.id == 3)
+	console.log("end")
+}
+f()
+
+function g = () => {
+	mutable holders: Columnar<Holder> = []
+	use holder = holders.add({
+		left = Handle { id = 5, name = "e" }
+		right = Handle { id = 6, name = "f" }
+	})
+	holder.left = Handle { id = 7, name = "g" }
+	console.log("replaced", holder.right.id)
+}
+g()
+-- prints: drop 2 b
+-- prints: deleted
+-- prints: taken 1
+-- prints: drop 3 c
+-- prints: end
+-- prints: drop 1 a
+-- prints: drop 4 d
+-- prints: drop 5 e
+-- prints: replaced 6
+-- prints: drop 6 f
+-- prints: drop 7 g

@@ -1,0 +1,26 @@
+-- The objects of a columnar keep their places, whatever joins them or leaves.
+type Human = { name: String, age: Integer }
+
+mutable humans: Columnar<Human> = []
+use john = humans.add({ name = "John", age = 20 })
+use jane = humans.add({ name = "Jane", age = 21 })
+humans.add({ name = "John", age = 22 })
+john.age += 1
+console.log(john.age, jane.age, humans.size)
+for human in humans {
+	console.log(human.name, human.age)
+}
+humans.delete(john)
+console.log(jane.name, humans.size)
+let removed = humans.take(jane)
+console.log(removed.name, removed.age, humans)
+mutable total = 0
+for { age } in humans { total += age }
+console.log(total)
+-- prints: 21 21 3
+-- prints: John 21
+-- prints: Jane 21
+-- prints: John 22
+-- prints: Jane 2
+-- prints: Jane 21 [{ name = "John", age = 22 }]
+-- prints: 22

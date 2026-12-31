@@ -63,6 +63,7 @@ impl Display for Type {
 				ArrayStorage::Dynamic => write!(output, "Array<{item}>"),
 				ArrayStorage::Growing => write!(output, "GrowingArray<{item}>"),
 				ArrayStorage::Pool => write!(output, "Pool<{item}>"),
+				ArrayStorage::Columnar => write!(output, "Columnar<{item}>"),
 				ArrayStorage::Inline(capacity) => write!(output, "InlineArray<{item}, {capacity}>"),
 			},
 			Type::Set(item) => write!(output, "Set<{item}>"),

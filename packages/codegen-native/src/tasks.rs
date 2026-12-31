@@ -19,7 +19,7 @@ use crate::function::{Body, write_body};
 use crate::integers::{Bounded, Operation};
 use crate::layout::Layout;
 use crate::llvm::{BOOLEAN, Label, Machine, Word, list};
-use crate::module::{Module, Writer};
+use crate::module::{HIDDEN, Module, Writer};
 use crate::runtime;
 use crate::type_functions::{Transfer, TypeFunction};
 use crate::unsupported::Result;
@@ -38,7 +38,7 @@ pub fn write_discard(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 		.position(|statement| !matches!(statement, Statement::Defer { .. }))
 		.unwrap_or(statements.len());
 	let convention = Convention::discard(function);
-	write_body(module, id, convention, &statements[..registrations])
+	write_body(module, id, convention, HIDDEN, &statements[..registrations])
 }
 
 fn owns_arguments(function: &Function) -> bool {
@@ -74,12 +74,13 @@ impl<'a> Body<'_, 'a> {
 						|| !is_copied(value_type) && !is_copied(self.stored_type(place)) =>
 				{
 					let (address, stored) = self.designate(place)?;
+					let machine = address.machine;
 					arguments.push(address);
-					Capture::Place(stored.clone())
+					Capture::Place(stored.clone(), machine)
 				}
 				Operand::Constant(_) if parameter.is_followed => {
 					arguments.push(self.lasting_constant(operand, value_type)?);
-					Capture::Place(value_type.clone())
+					Capture::Place(value_type.clone(), Machine::Pointer)
 				}
 				_ => {
 					let slot = self.writer.temporary(value_type);
@@ -298,7 +299,10 @@ impl Writer<'_, '_> {
 			self.release_of(given[0])?,
 			self.release_of(given[1])?,
 			match start.destructor {
-				Some(destructor) => self.type_function(TypeFunction::Destroy(destructor))?,
+				Some(destructor) => {
+					let destroy = TypeFunction::Destroy(destructor, Machine::Pointer);
+					self.type_function(destroy)?
+				}
 				None => Word::null(),
 			},
 		];
@@ -318,13 +322,13 @@ impl Writer<'_, '_> {
 	/// Writes the coroutine of a task. Gives its parameters.
 	pub fn enter_task(&mut self, id: FunctionId, captures: &[Capture]) -> Result<String> {
 		let function = self.module.program.function(id);
-		let callee = self.module.convention(id);
 		self.open_coroutine(&frame());
 		let mut received = Vec::new();
 		let (mut arguments, mut endings) = (Vec::new(), Vec::new());
 		for (parameter, capture) in function.parameters().iter().zip(captures) {
 			arguments.push(self.keep_argument(parameter, capture, &mut received, &mut endings)?);
 		}
+		let callee = self.callee(id, &arguments)?;
 		let [never_runs, cancelled] = [(); 2].map(|()| self.label());
 		self.suspend(&never_runs);
 
@@ -383,12 +387,12 @@ impl Writer<'_, '_> {
 				Ok(layout.scalar.map_or(slot, |_| given))
 			}
 			// An observer that the task leaves keeps the address of the place.
-			Capture::Place(stored) if parameter.is_followed => {
-				let address = receive(Machine::Pointer);
-				self.lend_argument(address, stored, (ownership, value_type), endings)
+			Capture::Place(stored, machine) if parameter.is_followed => {
+				let address = receive(*machine);
+				self.lend_argument(address, stored, (ownership, value_type), true, endings)
 			}
-			Capture::Place(stored) if ownership == Ownership::Mutable => {
-				let mut address = receive(Machine::Pointer);
+			Capture::Place(stored, machine) if ownership == Ownership::Mutable => {
+				let mut address = receive(*machine);
 				// A view belongs to a function that can end before the task.
 				if let Type::Array(..) | Type::Bytes = stored.unfold() {
 					let (array, header) = self.open(stored, &address);
@@ -399,10 +403,10 @@ impl Writer<'_, '_> {
 					let place = format!("select {is_view}, {view}, {address}");
 					address = self.result(Machine::Pointer, place);
 				}
-				self.lend_argument(address, stored, (ownership, value_type), endings)
+				self.lend_argument(address, stored, (ownership, value_type), true, endings)
 			}
-			Capture::Place(stored) => {
-				let address = receive(Machine::Pointer);
+			Capture::Place(stored, machine) => {
+				let address = receive(*machine);
 				let slot = self.temporary(value_type);
 				self.lend_value(stored, &address, value_type, &slot)?;
 				endings.push(Ending::ReleaseLent(stored, value_type, slot.clone()));

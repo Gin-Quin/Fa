@@ -18,6 +18,9 @@ pub struct Reference<'a> {
 	/// The slot of the address, null for a reference to nothing. When the place itself can hold
 	/// `none`, a reference to nothing designates a constant `none`.
 	address: Word,
+	/// Whether the address is that of a row. A reference keeps to one collection, so its first place
+	/// tells it.
+	machine: Machine,
 	/// The type of what stands in the place. That of the local can add `none`, or leave out
 	/// alternatives that the value does not have.
 	stored: &'a Type,
@@ -42,7 +45,7 @@ impl<'a> Body<'_, 'a> {
 	pub fn storage(&mut self, local: LocalId) -> (Word, &'a Type) {
 		match self.references.get(&local) {
 			Some(reference) => {
-				let address = self.writer.load(Machine::Pointer, &reference.address);
+				let address = self.writer.load(reference.machine, &reference.address);
 				(address, reference.stored)
 			}
 			None => {
@@ -94,6 +97,19 @@ impl<'a> Body<'_, 'a> {
 		self.declare_reference(local, stored, can_view);
 	}
 
+	/// An optional parameter becomes a reference to the place that it receives.
+	pub fn receive_present(&mut self, local: LocalId, place: &Word, is_row: bool) {
+		let declared = &self.function.local(local).value_type;
+		let stored = self.writer.module.overview.present(declared);
+		self.declare_reference(local, stored.expect("a present place"), false);
+		self.writer.store(place, &self.references[&local].address);
+		let machine = match is_row {
+			true => Machine::Row,
+			false => Machine::Pointer,
+		};
+		self.holds_address_of(local, machine);
+	}
+
 	/// Declares a reference that a selection gives.
 	pub fn declare_selected(&mut self, local: LocalId, selection: &Operand) {
 		let selection = self.selection_type(selection);
@@ -121,6 +137,7 @@ impl<'a> Body<'_, 'a> {
 		let name = &self.function.local(local).name;
 		let reference = Reference {
 			address: (self.writer).pointer_slot(name),
+			machine: Machine::Pointer,
 			stored,
 			view,
 		};
@@ -164,6 +181,7 @@ impl<'a> Body<'_, 'a> {
 			address,
 			stored,
 			view: slot,
+			..
 		} = self.references[&local].clone();
 		self.each_target(place, |body, target| {
 			let designated = match (target, &slot) {
@@ -175,8 +193,17 @@ impl<'a> Body<'_, 'a> {
 				(Target::View(_), None) => return unsupported("a reference that becomes a view"),
 			};
 			body.writer.store(&designated, &address);
+			body.holds_address_of(local, designated.machine);
 			Ok(())
 		})
+	}
+
+	fn holds_address_of(&mut self, local: LocalId, machine: Machine) {
+		let reference = self
+			.references
+			.get_mut(&local)
+			.expect("a declared reference");
+		reference.machine = machine;
 	}
 
 	/// Runs `write` for what a place designates. The program decides whether a reference
@@ -314,7 +341,10 @@ impl<'a> Body<'_, 'a> {
 			address,
 			stored,
 			view,
+			..
 		} = self.references[&local].clone();
+		let machine = self.writer.module.selected_machine(selection_type);
+		self.holds_address_of(local, machine);
 		let selected_place = self.writer.load(SELECTED, &selected);
 		let designated = self.absolute(&selected_place, &owner, stored);
 		let Some(slot) = view else {

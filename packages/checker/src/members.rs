@@ -476,7 +476,7 @@ impl<'tree> Checker<'tree> {
 							codes::GROWING_CHANGE,
 							format!(
 								"A growing collection cannot remove or move items: only `{}` has `{name}`",
-								if id.is_pool() { "Pool" } else { "Array" }
+								id.storage.name().trim_start_matches("Growing")
 							),
 							span,
 						);

@@ -6,6 +6,7 @@ use std::ops::{Deref, DerefMut};
 
 use fa_ir::{BigInt, Function, FunctionId, Location, ModuleId, Program, Type};
 
+use crate::Overview;
 use crate::convention::Convention;
 use crate::layout::{Layout, nullable, stored, tag_type};
 use crate::llvm::{Code, Machine, Word, escaped, list, quoted};
@@ -23,7 +24,7 @@ pub struct Module<'a> {
 	pub program: &'a Program,
 	/// The file whose functions this unit contains. Without a file, it contains all of them.
 	file: Option<&'a str>,
-	pub has_threads: bool,
+	pub overview: &'a Overview<'a>,
 	/// Each constant once, by its definition.
 	constants: HashMap<String, Word>,
 	/// The module values, the constants and their places, then the functions, as they are written.
@@ -44,11 +45,11 @@ pub struct Module<'a> {
 }
 
 impl<'a> Module<'a> {
-	pub fn new(program: &'a Program, file: Option<&'a str>, has_threads: bool) -> Self {
+	pub fn new(program: &'a Program, file: Option<&'a str>, overview: &'a Overview<'a>) -> Self {
 		Self {
 			program,
 			file,
-			has_threads,
+			overview,
 			constants: HashMap::new(),
 			globals: String::new(),
 			functions: String::new(),

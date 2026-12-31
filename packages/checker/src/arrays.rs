@@ -49,6 +49,32 @@ impl<'tree> Checker<'tree> {
 		)
 	}
 
+	/// A collection of these items. A columnar stores one column for each field.
+	pub(crate) fn checked_array(
+		&mut self,
+		item: Type,
+		storage: ArrayStorage,
+		span: SourceSpan,
+	) -> Option<Type> {
+		use ArrayStorage::{Columnar, GrowingColumnar, GrowingPool, Pool};
+		let pool = match storage {
+			Columnar => Pool,
+			GrowingColumnar => GrowingPool,
+			_ => return Some(self.types.array_with_storage(item, storage)),
+		};
+		if !matches!(item, Type::Object(_)) {
+			let message = format!(
+				"A `{}` stores the fields of objects apart, and {} has none: use a `{}`",
+				storage.name(),
+				self.describe(item),
+				pool.name(),
+			);
+			self.error(codes::ITEM_WITHOUT_FIELDS, message, span);
+			return None;
+		}
+		Some(self.types.array_with_storage(item, storage))
+	}
+
 	/// Each item goes into the expected item type. Without one the items join like branches.
 	pub fn array_literal(
 		&mut self,

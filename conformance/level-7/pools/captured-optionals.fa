@@ -1,0 +1,38 @@
+-- A local function removes or changes the element that an optional reference designates.
+type Node = { value: Integer, name: String }
+
+function f = (which: Integer) => {
+	mutable nodes: Pool<Node> = [
+		{ value = 1, name = "a" }
+		{ value = 2, name = "b" }
+		{ value = 3, name = "c" }
+	]
+	use found = nodes.find((node) => node.value == which)
+	function change = () => {
+		if found is not none { found.name += "!" }
+		for node in nodes { node.value += 100 }
+		console.log(found, nodes)
+	}
+	change()
+	function remove = () => {
+		if found is not none { nodes.delete(found) }
+	}
+	remove()
+	console.log(nodes)
+}
+function take = (which: Integer) => {
+	mutable nodes: Pool<Node> = [{ value = 1, name = "a" }, { value = 2, name = "b" }]
+	use found = nodes.find((node) => node.value == which)
+	if found is not none {
+		function take = (): Node => nodes.take(found)
+		console.log(take(), nodes)
+	}
+}
+f(2)
+f(7)
+take(2)
+-- prints: { value = 102, name = "b!" } [{ value = 101, name = "a" }, { value = 102, name = "b!" }, { value = 103, name = "c" }]
+-- prints: [{ value = 101, name = "a" }, { value = 103, name = "c" }]
+-- prints: none [{ value = 101, name = "a" }, { value = 102, name = "b" }, { value = 103, name = "c" }]
+-- prints: [{ value = 101, name = "a" }, { value = 102, name = "b" }, { value = 103, name = "c" }]
+-- prints: { value = 2, name = "b" } [{ value = 1, name = "a" }]

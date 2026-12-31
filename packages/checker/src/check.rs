@@ -132,14 +132,22 @@ const PRELUDE: &[(u8, &str)] = &[
 	),
 	(
 		2,
-		"Capitalize DeepKeys DirectoryEntry GrowingMap GrowingPool GrowingSet KeyType Keys Lowercase Map Omit Parameters \
-		 Partial Pick Pool Record Required Return Schema SchemaFlag SchemaMember SchemaProperty Set Type \
+		"Capitalize Columnar DeepKeys DirectoryEntry GrowingColumnar GrowingMap GrowingPool \
+		 GrowingSet KeyType Keys Lowercase Map Omit Parameters Partial Pick Pool Record Required Return Schema SchemaFlag SchemaMember SchemaProperty Set Type \
 		 TypeFromSchema Uppercase Values arguments std",
 	),
 	(5, "Cancelled Task"),
 	(6, "Subscription"),
-	(7, "CArray CString CStruct Columnar GrowingColumnar Pointer"),
+	(7, "CArray CString CStruct OrderedColumnar Pointer"),
 ];
+
+/// An item type for the collection of this name, in a message.
+fn example_item(name: &str) -> &'static str {
+	match ArrayStorage::named(name) {
+		Some(ArrayStorage::Columnar | ArrayStorage::GrowingColumnar) => "Person",
+		_ => "Integer",
+	}
+}
 
 fn reserved_namespace(name: &str) -> bool {
 	matches!(name, "folder" | "root" | "library" | "deps" | "std")
@@ -1075,8 +1083,8 @@ impl<'tree> Checker<'tree> {
 				return self.nested(span, 1, |checker| checker.inline_array(arguments, span));
 			}
 			if let (Some(storage), [item]) = (ArrayStorage::named(name), arguments) {
-				let item = self.written_type(*item, false)?;
-				return Some(self.types.array_with_storage(item, storage));
+				let ty = self.written_type(*item, false)?;
+				return self.checked_array(ty, storage, self.span(*item));
 			}
 			if name == "Tuple" {
 				return self.tuple_type(arguments, span);
@@ -1085,11 +1093,9 @@ impl<'tree> Checker<'tree> {
 				return self.nested(span, 1, |checker| checker.pointer_type(arguments, span));
 			}
 			if name == "Optional" || ArrayStorage::named(name).is_some() {
-				self.error(
-					codes::UNKNOWN_TYPE,
-					format!("`{name}` needs one item type, as in `{name}<Integer>`"),
-					span,
-				);
+				let item = example_item(name);
+				let message = format!("`{name}` needs one item type, as in `{name}<{item}>`");
+				self.error(codes::UNKNOWN_TYPE, message, span);
 				return None;
 			}
 			if self.later_type(name, span) {
@@ -1275,8 +1281,9 @@ impl<'tree> Checker<'tree> {
 					return self.value_as_type(name, span);
 				}
 				let message = match name {
-					"Array" | "GrowingArray" | "Pool" | "GrowingPool" | "Optional" => {
-						format!("Give `{name}` an item type, for example `{name}<Integer>`")
+					name if name == "Optional" || ArrayStorage::named(name).is_some() => {
+						let item = example_item(name);
+						format!("Give `{name}` an item type, for example `{name}<{item}>`")
 					}
 					"Task" => "Write what the task gives, for example `Task<Integer>`".into(),
 					"Tuple" => "Write the item types in `Tuple<First, Second>`".into(),

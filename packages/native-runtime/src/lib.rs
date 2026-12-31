@@ -11,6 +11,7 @@ extern crate alloc;
 pub mod arrays;
 pub mod big_integers;
 pub mod bytes;
+pub mod columnars;
 pub mod destructors;
 pub mod environments;
 pub mod fields;

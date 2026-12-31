@@ -1,0 +1,6 @@
+use { Player } = folder
+
+export function = (
+	players: Columnar<Player>
+	name: String
+): Player in players mutates players.size => players.add({ name, score = 0 })

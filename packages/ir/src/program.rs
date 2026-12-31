@@ -503,17 +503,24 @@ pub enum ArrayStorage {
 	Inline(u32),
 	/// No item ever moves. One that leaves makes its slot free, for the next one that is added.
 	Pool,
+	/// A pool that can keep the values of each field together. No instruction depends on it.
+	Columnar,
 }
 
 impl ArrayStorage {
+	pub fn is_pool(self) -> bool {
+		matches!(self, Self::Pool | Self::Columnar)
+	}
+
 	/// The items of a pool have no order, and its free slots hold nothing. An array can give its
-	/// items to a pool, but no value of a pool is one of an array.
+	/// items to a pool, but no value of a pool is one of an array or of the other kind of pool.
 	fn takes_items_of(self, source: Self, agreement: Agreement) -> bool {
 		match agreement {
-			Agreement::Store => self == Self::Pool || source != Self::Pool,
 			Agreement::Loan => self == source,
-			Agreement::Equality => (self == Self::Pool) == (source == Self::Pool),
-			Agreement::Key => self != Self::Pool && source != Self::Pool,
+			Agreement::Key => !self.is_pool() && !source.is_pool(),
+			_ if source.is_pool() => self == source,
+			Agreement::Store => true,
+			Agreement::Equality => !self.is_pool(),
 		}
 	}
 }
@@ -708,7 +715,7 @@ impl Type {
 	}
 
 	pub fn is_pool(&self) -> bool {
-		matches!(self.unfold(), Self::Array(_, ArrayStorage::Pool))
+		matches!(self.unfold(), Self::Array(_, storage) if storage.is_pool())
 	}
 
 	pub fn kind(&self) -> Option<Kind<'_>> {
@@ -801,6 +808,18 @@ impl Type {
 				.iter()
 				.filter(|ty| **ty != Type::None)
 				.eq(payload.alternatives())
+	}
+
+	/// The type without `none`, for an optional one.
+	pub fn present(&self) -> Option<Type> {
+		let alternatives = self.alternatives().iter();
+		let present: Vec<_> = alternatives.filter(|ty| **ty != Type::None).collect();
+		match present[..] {
+			_ if !self.has_none() => None,
+			[] => None,
+			[only] => Some(only.clone()),
+			_ => Some(Type::Union(present.into_iter().cloned().collect())),
+		}
 	}
 
 	pub fn alternative(&self, kind: Kind<'_>) -> Option<&Type> {
@@ -2054,8 +2073,7 @@ pub struct ArrayChange<'a> {
 impl ArrayChange<'_> {
 	/// Whether the items keep their places.
 	pub fn is_pool(&self, function: &Function) -> bool {
-		let ty = self.place.value_type(function);
-		matches!(ty, Some(Type::Array(_, ArrayStorage::Pool)))
+		(self.place.value_type(function)).is_some_and(Type::is_pool)
 	}
 }
 

@@ -13,7 +13,7 @@ use fa_parallel::in_parallel;
 
 use crate::coroutines::COROUTINE;
 use crate::unsupported::Unsupported;
-use crate::{files, has_threads, write};
+use crate::{Overview, files, write};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
@@ -86,8 +86,8 @@ impl Linker {
 		options: Options,
 		executable: &Path,
 	) -> Result<(), Failure> {
-		let has_threads = has_threads(program);
-		let text = |file| write(program, Some(file), has_threads).map_err(Failure::Unsupported);
+		let overview = Overview::of(program);
+		let text = |file| write(program, Some(file), &overview).map_err(Failure::Unsupported);
 		let libraries = &program.libraries;
 		let linked = self.link(files(program), text, options, libraries, executable);
 		linked.map_err(|failure| match failure {

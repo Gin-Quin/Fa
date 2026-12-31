@@ -4,6 +4,8 @@
 //! the segments, and ends with the position of its first item, which only a view changes. A pool has
 //! the same segments, and ends with the address of its free slots, null until an item leaves.
 
+use std::slice;
+
 use fa_ir::{ArrayStorage, Type};
 
 use crate::arrays::{CAPACITY, VIEW, item_type, size};
@@ -19,12 +21,9 @@ use crate::unsupported::Result;
 const START: u64 = CAPACITY;
 const HOLES: u64 = CAPACITY;
 
-/// Whether the items stand in segments.
+/// Whether the items never move, in segments or in pages.
 pub fn is_growing(value_type: &Type) -> bool {
-	matches!(
-		value_type,
-		Type::Array(_, ArrayStorage::Growing | ArrayStorage::Pool)
-	)
+	value_type.is_pool() || matches!(value_type, Type::Array(_, ArrayStorage::Growing))
 }
 
 impl Writer<'_, '_> {
@@ -79,6 +78,9 @@ impl Writer<'_, '_> {
 
 	/// Makes room for more items at the end, which hold anything.
 	pub fn extend(&mut self, array_type: &Type, array: &Word, count: &Word) {
+		if let Some(page) = self.module.page(array_type) {
+			return self.extend_pages(page, array, count);
+		}
 		let arguments = [array.clone(), count.clone(), size(item_type(array_type))];
 		self.call(&runtime::GROWING_EXTEND, &arguments);
 	}
@@ -109,9 +111,17 @@ impl Writer<'_, '_> {
 		let [item, other] = [left, right].map(item_type);
 		let equal = TypeFunction::Equal(equality, item.clone(), other.clone());
 		let equal = self.type_function(equal)?;
-		let [first, second] = [first, second].map(Word::clone);
+		let lent = [
+			self.lend_as_pool(left, first)?,
+			self.lend_as_pool(right, second)?,
+		];
+		let [first, second] = [(first, &lent[0]), (second, &lent[1])]
+			.map(|(pool, lent)| lent.as_ref().unwrap_or(pool).clone());
 		let arguments = [first, size(item), second, size(other), equal];
 		let same = self.compute(&runtime::POOL_EQUAL, &arguments);
+		for pool in lent.iter().flatten() {
+			self.call(&runtime::POOL_RELEASE, slice::from_ref(pool));
+		}
 		self.close(format_args!("ret {same}"));
 		Ok(())
 	}

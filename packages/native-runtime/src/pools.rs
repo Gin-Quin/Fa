@@ -6,10 +6,12 @@ use alloc::vec::Vec;
 use crate::growing_arrays::Segments;
 use crate::recursive::apart;
 
-/// A pool, as the program stores it.
+/// A pool, as the program stores it. A columnar is one whose slots stand in pages: only the address
+/// of an item depends on them, so the other functions here receive both.
 #[repr(C)]
-pub struct Pool {
-	slots: Segments,
+pub struct Pool<Slots = Segments> {
+	/// The address of the blocks, then the number of slots.
+	pub(crate) slots: Slots,
 	/// Null until an item leaves.
 	holes: Option<Box<Holes>>,
 }
@@ -28,6 +30,25 @@ pub struct Holes {
 impl Holes {
 	fn holds(&self, slot: usize) -> bool {
 		(self.marks.get(slot / 64)).is_some_and(|marks| marks >> (slot % 64) & 1 == 1)
+	}
+}
+
+impl<Slots> Pool<Slots> {
+	#[cfg(test)]
+	pub(crate) const fn new(slots: Slots) -> Self {
+		Self { slots, holes: None }
+	}
+
+	/// The slot freed last, for a new item.
+	pub(crate) fn take_free_slot(&mut self) -> Option<usize> {
+		let holes = self.holes.as_mut()?;
+		let slot = holes.free.pop()?;
+		holes.marks[slot / 64] ^= 1 << (slot % 64);
+		Some(slot)
+	}
+
+	pub(crate) fn forget_free_slots(&mut self) {
+		self.holes = None;
 	}
 }
 
@@ -53,16 +74,12 @@ impl Pool {
 /// The pool is live and its items have this size.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_pool_open(pool: &mut Pool, item_size: usize) -> usize {
-	if let Some(holes) = &mut pool.holes
-		&& let Some(slot) = holes.free.pop()
-	{
-		holes.marks[slot / 64] ^= 1 << (slot % 64);
-		return slot;
-	}
-	let slot = pool.slots.length();
-	// SAFETY: the caller lends a live pool, with items of this size.
-	unsafe { pool.slots.extend(1, item_size) };
-	slot
+	pool.take_free_slot().unwrap_or_else(|| {
+		let slot = pool.slots.length();
+		// SAFETY: the caller lends a live pool, with items of this size.
+		unsafe { pool.slots.extend(1, item_size) };
+		slot
+	})
 }
 
 /// Frees the slot of an item that left.
@@ -158,7 +175,7 @@ pub unsafe extern "C" fn fa_pool_equal(
 /// The pool is live and is not used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_pool_release(pool: &mut Pool) {
-	pool.holes = None;
+	pool.forget_free_slots();
 	// SAFETY: the caller gives up the pool.
 	unsafe { pool.slots.release() };
 }
@@ -182,10 +199,7 @@ mod tests {
 	}
 
 	fn pool(items: impl IntoIterator<Item = u32>) -> Pool {
-		let mut pool = Pool {
-			slots: Segments::new(),
-			holes: None,
-		};
+		let mut pool = Pool::new(Segments::new());
 		for item in items {
 			add(&mut pool, item);
 		}

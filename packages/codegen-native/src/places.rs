@@ -22,10 +22,10 @@ impl<'a> Body<'_, 'a> {
 		if place.path.is_empty() && declared.has_none() && !stored.has_none() {
 			return Ok((self.read_optional(&address, stored, declared)?, declared));
 		}
-		Ok((address, stored))
+		Ok((self.writer.whole(stored, &address)?, stored))
 	}
 
-	/// The address of the storage of a place and the type of what stands there.
+	/// The address of the storage of a place, which can be a row, and the type of what stands there.
 	pub fn designate(&mut self, place: &Place) -> Result<(Word, &'a Type)> {
 		// The first step counts the fields of the declared type.
 		let mut current = &self.function.local(place.local).value_type;
@@ -51,8 +51,8 @@ impl<'a> Body<'_, 'a> {
 			}
 			address = match (step, record.value_type) {
 				(PathStep::Position(position), Type::Record(fields)) => {
-					let index = position - record.offset;
-					self.writer.offset(&address, field_offset(fields, index))
+					self.writer
+						.field(&address, fields, position - record.offset)
 				}
 				(PathStep::Position(_), _) => address,
 				(PathStep::Index(index) | PathStep::Byte(index), collection) => {

@@ -124,8 +124,18 @@ impl<'a> Body<'_, 'a> {
 			_ => {
 				let (pool, value_type) = self.sequence(pool)?;
 				let (item, _) = self.designate(place)?;
-				let arguments = [pool, item, size(item_type(value_type))];
-				self.writer.compute(&runtime::POOL_SLOT_OF, &arguments)
+				match self.writer.module.page(value_type) {
+					Some(page) if item.is_row() => self.writer.slot_of_row(page, &item),
+					// A version of the function that receives a row is called instead of this one.
+					Some(_) => {
+						self.writer.emit("call void @llvm.trap()");
+						Word::new(WORD, 0)
+					}
+					None => {
+						let arguments = [pool, item, size(item_type(value_type))];
+						self.writer.compute(&runtime::POOL_SLOT_OF, &arguments)
+					}
+				}
 			}
 		};
 		Ok((slot, Type::Integer(Range::new(0, 1_i64 << 48))))
@@ -216,9 +226,9 @@ impl<'a> Body<'_, 'a> {
 				writer.remove(collection, &array, index, result)?;
 			}
 			(Builtin::PoolAdd, [], Some(new)) => {
-				let slot = writer.compute(&runtime::POOL_OPEN, &[array.clone(), size(item)]);
+				let slot = writer.open_slot(collection, &array);
 				let place = writer.item(collection, &array, &slot);
-				writer.copy_bytes(&new, &place, Layout::of(item).size);
+				writer.move_bytes(item, &new, &place)?;
 				if let Some((to, target)) = result {
 					writer.store_as(slot, &POSITION, to, target)?;
 				}
@@ -322,6 +332,9 @@ impl Writer<'_, '_> {
 
 	/// The address of an item. A table holds the addresses of its entries.
 	pub fn item(&mut self, collection: &Type, address: &Word, position: &Word) -> Word {
+		if let Some(page) = self.module.page(collection) {
+			return self.row(page, address, position);
+		}
 		if is_growing(collection) {
 			return self.growing_item(collection, address, position);
 		}
@@ -357,9 +370,7 @@ impl Writer<'_, '_> {
 	/// Writes a new array whose items hold anything.
 	pub fn create_items(&mut self, array: &Type, length: &Word, target: &Word) {
 		let capacity = match array {
-			Type::Array(_, ArrayStorage::Growing | ArrayStorage::Pool) => {
-				return self.create_segments(array, length, target);
-			}
+			_ if is_growing(array) => return self.create_segments(array, length, target),
 			// An empty array takes its block with its first item.
 			Type::Array(_, ArrayStorage::Inline(capacity)) => {
 				let is_empty = self.result(BOOLEAN, format_args!("icmp eq {length}, 0"));
@@ -441,6 +452,7 @@ impl Writer<'_, '_> {
 	) -> Result<()> {
 		let item = item_type(collection);
 		let place = self.item(collection, array, position);
+		let place = self.whole(item, &place)?;
 		if let Some((to, target)) = result {
 			self.transfer(Transfer::Move, item, &place, to, target)?;
 		}
@@ -598,6 +610,9 @@ impl Writer<'_, '_> {
 	}
 
 	pub fn release_items_block(&mut self, array_type: &Type, array: &Word) {
+		if let Some(page) = self.module.page(array_type) {
+			return self.release_pages(page, array);
+		}
 		if is_growing(array_type) {
 			let release = match array_type.is_pool() {
 				true => &runtime::POOL_RELEASE,

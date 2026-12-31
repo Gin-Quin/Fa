@@ -1,0 +1,69 @@
+-- A local function changes what an optional reference designates, and sees the changes that go
+-- through the collection.
+type Node = { value: Integer, name: String }
+type Shape = Square | Circle
+type Square = { side: Integer, tag: String }
+type Circle = { radius: Integer }
+
+function objects = (which: Integer) => {
+	mutable nodes: Array<Node> = [{ value = 1, name = "a" }, { value = 2, name = "b" }]
+	use found = nodes.find((node) => node.value == which)
+	function change = () => {
+		if found is not none {
+			found.value += 1
+			found.name += "!"
+			console.log(nodes)
+		}
+		for node in nodes { node.value += 100 }
+		console.log(found)
+	}
+	change()
+	console.log(found, nodes)
+}
+function unions = (which: Integer) => {
+	mutable shapes: Array<Shape> = [
+		Square { side = 1, tag = "a" }
+		Circle { radius = 2 }
+		Square { side = 3, tag = "c" }
+	]
+	use found = shapes.find((shape) => shape is Square and shape.side == which)
+	function change = () => {
+		if found is Square { found.side += 10 }
+		for shape in shapes {
+			if shape is Circle { shape.radius += 1 } else { shape.tag += "?" }
+		}
+		console.log(found)
+	}
+	change()
+	console.log(found, shapes)
+}
+function texts = (which: String) => {
+	mutable texts: Array<String> = ["aa", "bb"]
+	use found = texts.find((text) => text == which)
+	function change = () => {
+		if found is not none { found += "z" }
+		for text in texts { text += "." }
+		console.log(found)
+	}
+	change()
+	console.log(found, texts)
+}
+objects(2)
+objects(7)
+unions(3)
+unions(4)
+texts("bb")
+texts("cc")
+-- prints: [{ value = 1, name = "a" }, { value = 3, name = "b!" }]
+-- prints: { value = 103, name = "b!" }
+-- prints: { value = 103, name = "b!" } [{ value = 101, name = "a" }, { value = 103, name = "b!" }]
+-- prints: none
+-- prints: none [{ value = 101, name = "a" }, { value = 102, name = "b" }]
+-- prints: { side = 13, tag = "c?" }
+-- prints: { side = 13, tag = "c?" } [{ side = 1, tag = "a?" }, { radius = 3 }, { side = 13, tag = "c?" }]
+-- prints: none
+-- prints: none [{ side = 1, tag = "a?" }, { radius = 3 }, { side = 3, tag = "c?" }]
+-- prints: bbz.
+-- prints: bbz. ["aa.", "bbz."]
+-- prints: none
+-- prints: none ["aa.", "bb."]

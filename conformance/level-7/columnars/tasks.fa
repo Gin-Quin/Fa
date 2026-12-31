@@ -1,0 +1,44 @@
+-- A task keeps the place of an object of a columnar while it waits.
+type Job = { name: String, steps: Integer }
+
+async function work = (job: Job) mutates job => {
+	for _ in 0..3 {
+		job.steps += 1
+		await Task.yield()
+	}
+}
+async function readLater = (job: Job): String => {
+	await Task.yield()
+	"{job.name} {job.steps}"
+}
+async function run = (): Void => {
+	mutable jobs: Columnar<Job> = []
+	use first = jobs.add({ name = "a", steps = 0 })
+	use second = jobs.add({ name = "b", steps = 10 })
+	await work(first)
+	console.log(await readLater(first))
+	let task = start work(second)
+	console.log("started")
+	await task
+	jobs.add({ name = "d", steps = 0 })
+	console.log(jobs)
+}
+await run()
+
+type Action = async (job: Job) => Void mutates job
+async function apply = (job: Job, action: Action) mutates job => {
+	await action(job)
+	job.steps *= 2
+}
+mutable jobs: Columnar<Job> = [{ name = "c", steps = 1 }]
+for job in jobs {
+	await apply(job, async (job: Job) => {
+		await Task.yield()
+		job.steps += 1
+	})
+}
+console.log(jobs)
+-- prints: a 3
+-- prints: started
+-- prints: [{ name = "a", steps = 3 }, { name = "b", steps = 13 }, { name = "d", steps = 0 }]
+-- prints: [{ name = "c", steps = 4 }]

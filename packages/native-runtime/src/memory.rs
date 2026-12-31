@@ -14,7 +14,18 @@ pub const ALIGNMENT: usize = 16;
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_allocate(size: usize) -> *mut u8 {
 	// SAFETY: `malloc` accepts any size, and one byte gives every block its own address.
-	let block = unsafe { libc::malloc(size.max(1)) };
+	new_block(unsafe { libc::malloc(size.max(1)) })
+}
+
+/// The same, at a multiple of `alignment`, a power of two of at least the size of an address.
+pub(crate) fn allocate_aligned(size: usize, alignment: usize) -> *mut u8 {
+	let mut block = null_mut();
+	// SAFETY: it writes an address, which stays null without memory. `free` takes it back.
+	unsafe { libc::posix_memalign(&mut block, alignment, size) };
+	new_block(block)
+}
+
+fn new_block(block: *mut libc::c_void) -> *mut u8 {
 	if block.is_null() {
 		crate::stop::out_of_memory();
 	}

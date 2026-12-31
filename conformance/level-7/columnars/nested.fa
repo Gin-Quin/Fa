@@ -1,0 +1,48 @@
+-- Columnars in the objects of a columnar, and objects that hold objects.
+type Point = { x: Integer, y: Integer }
+type Node = { name: String, at: Point, kind: Point | String }
+type Group = { name: String, nodes: Columnar<Node>, best: Node? }
+type Tree = { name: String, children: Columnar<Tree> }
+
+mutable groups: Columnar<Group> = []
+use first = groups.add({ name = "first", nodes = [], best = none })
+use second = groups.add({ name = "second", nodes = [], best = none })
+use node = first.nodes.add({ name = "a", at = { x = 1, y = 2 }, kind = "text" })
+second.nodes.add({ name = "b", at = { x = 3, y = 4 }, kind = { x = 5, y = 6 } })
+first.best = copy node
+node.at.x += 10
+node.at = { ...node.at, y = 20 }
+console.log(groups)
+use at = node.at
+at.y += 1
+groups.delete(second)
+console.log(node, first.best.at.x)
+for group in groups {
+	for { at, kind } in group.nodes { console.log(at, kind) }
+}
+let taken = groups.take(first)
+console.log(taken.nodes.size, groups.size)
+
+-- An object that contains itself
+mutable trees: Columnar<Tree> = []
+use base = trees.add({ name = "base", children = [] })
+use child = base.children.add({ name = "child", children = [] })
+child.children.add({ name = "leaf", children = [] })
+let kept = copy trees
+base.children.delete(child)
+console.log(trees, kept)
+
+-- Tuples and objects without a field
+mutable pairs: Columnar<Tuple<Integer, String>> = [(1, "a"), (2, "b")]
+for (number, text) in pairs { console.log(number, text) }
+mutable marks: Columnar<{}> = [{}, {}]
+marks.add({})
+console.log(pairs, marks.size)
+-- prints: [{ name = "first", nodes = [{ name = "a", at = { x = 11, y = 20 }, kind = "text" }], best = { name = "a", at = { x = 1, y = 2 }, kind = "text" } }, { name = "second", nodes = [{ name = "b", at = { x = 3, y = 4 }, kind = { x = 5, y = 6 } }], best = none }]
+-- prints: { name = "a", at = { x = 11, y = 21 }, kind = "text" } 1
+-- prints: { x = 11, y = 21 } text
+-- prints: 1 0
+-- prints: [{ name = "base", children = [] }] [{ name = "base", children = [{ name = "child", children = [{ name = "leaf", children = [] }] }] }]
+-- prints: 1 a
+-- prints: 2 b
+-- prints: [(1, "a"), (2, "b")] 3

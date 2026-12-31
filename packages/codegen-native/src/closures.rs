@@ -51,8 +51,8 @@ const ERROR: u64 = CAPTURED + 8;
 pub enum Capture {
 	/// A value, which it owns.
 	Value,
-	/// The address of a place, where a value of this type stands.
-	Place(Type),
+	/// The address of a place, where a value of this type stands, or a row of this type.
+	Place(Type, Machine),
 }
 
 /// Its part in the name of an entry.
@@ -60,7 +60,8 @@ impl Display for Capture {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		match self {
 			Self::Value => output.write_str("value"),
-			Self::Place(stored) => write!(output, "place of {stored}"),
+			Self::Place(stored, Machine::Row) => write!(output, "row of {stored}"),
+			Self::Place(stored, _) => write!(output, "place of {stored}"),
 		}
 	}
 }
@@ -96,7 +97,7 @@ impl Environment {
 					let position = positions.next().expect("a field for each value");
 					CAPTURED + field_offset(&fields, position)
 				}
-				Capture::Place(_) => {
+				Capture::Place(..) => {
 					size += 8;
 					CAPTURED + size - 8
 				}
@@ -118,13 +119,20 @@ impl<'a> Body<'_, 'a> {
 		arguments: &[Operand],
 		target: &Word,
 	) -> Result<()> {
-		let captures: Vec<_> = (arguments.iter())
-			.map(|argument| match argument {
-				Operand::Borrow(place) => Capture::Place(self.stored_type(place).clone()),
-				_ => Capture::Value,
+		let mut places = Vec::with_capacity(arguments.len());
+		for argument in arguments {
+			places.push(match argument {
+				Operand::Borrow(place) => Some(self.designate(place)?),
+				_ => None,
+			});
+		}
+		let captures: Vec<_> = (places.iter())
+			.map(|place| match place {
+				Some((address, stored)) => Capture::Place((*stored).clone(), address.machine),
+				None => Capture::Value,
 			})
 			.collect();
-		let environment = self.capture(id, arguments, &captures)?;
+		let environment = self.capture(id, arguments, &places, &captures)?;
 		let entry = (self.writer).type_function(TypeFunction::Closure(id, captures))?;
 		self.writer.store_function([&entry, &environment], target);
 		Ok(())
@@ -135,6 +143,7 @@ impl<'a> Body<'_, 'a> {
 		&mut self,
 		id: FunctionId,
 		arguments: &[Operand],
+		places: &[Option<(Word, &Type)>],
 		captures: &[Capture],
 	) -> Result<Word> {
 		if arguments.is_empty() {
@@ -145,9 +154,8 @@ impl<'a> Body<'_, 'a> {
 		let environment = (self.writer).create_environment(layout.size, &layout.values)?;
 		for (index, argument) in moves_last(arguments) {
 			let target = (self.writer).offset(&environment, layout.offsets[index]);
-			if let Operand::Borrow(place) = argument {
-				let (address, _) = self.designate(place)?;
-				self.writer.store(&address, &target);
+			if let Some((address, _)) = &places[index] {
+				self.writer.store(address, &target);
 			} else {
 				let value_type = &function.parameters()[index].value_type;
 				self.store_operand(argument, value_type, &target)?;
@@ -208,11 +216,11 @@ impl Writer<'_, '_> {
 			is_async: function.is_async,
 		};
 		let entry = Convention::of_value(symbol, &signature);
-		let callee = self.module.convention(id);
+		let waits = function.is_async;
 		// Without anything to do after the call, the answer of the function is that of the entry.
-		let waits = callee.waits
+		let waits = waits
 			&& (captured.iter().zip(captures)).any(|(parameter, capture)| {
-				matches!(capture, Capture::Place(stored) if *stored != parameter.value_type)
+				matches!(capture, Capture::Place(stored, _) if *stored != parameter.value_type)
 			});
 		if waits {
 			self.open_coroutine(&coroutines::waits());
@@ -225,6 +233,7 @@ impl Writer<'_, '_> {
 		}
 		arguments.extend(entry.own_arguments());
 
+		let callee = self.callee(id, &arguments)?;
 		let status = self.call_for_status(&callee, Convention::own_slots(), arguments);
 		if waits {
 			let cancelled = self.label();
@@ -272,9 +281,9 @@ impl Writer<'_, '_> {
 	) -> Result<Word> {
 		let value_type = &parameter.value_type;
 		let ownership = passing(parameter.ownership, parameter.is_followed, value_type);
-		if let Capture::Place(stored) = capture {
-			let address = self.load(Machine::Pointer, &place);
-			place = self.lend_argument(address, stored, (ownership, value_type), endings)?;
+		if let Capture::Place(stored, machine) = capture {
+			let address = self.load(*machine, &place);
+			place = self.lend_argument(address, stored, (ownership, value_type), true, endings)?;
 		}
 		Ok(match Layout::of(value_type).scalar {
 			Some(machine) if ownership != Ownership::Mutable => self.load(machine, &place),
@@ -314,7 +323,7 @@ impl Writer<'_, '_> {
 	/// value, which is not written yet. Those of a worker then need [`Writer::open_worker`].
 	pub fn create_cell(&mut self, cell: &Arc<Cell>, target: &Word) -> Result<Word> {
 		let contents = &cell.contents.value_type;
-		let is_held = self.module.has_threads && cell.worker.is_none();
+		let is_held = self.module.overview.has_threads && cell.worker.is_none();
 		let size = match cell.worker {
 			Some(_) => after_contents(contents) + WORKER_SIZE,
 			None if is_held => after_contents(contents) + HOLD_SIZE,

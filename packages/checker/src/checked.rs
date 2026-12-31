@@ -631,21 +631,49 @@ pub enum ArrayStorage {
 	Bytes,
 	Pool,
 	GrowingPool,
+	Columnar,
+	GrowingColumnar,
 }
 
 impl ArrayStorage {
+	/// The storage of a type that is written with its item type only.
 	pub fn named(name: &str) -> Option<Self> {
-		match name {
-			"Array" => Some(Self::Dynamic),
-			"GrowingArray" => Some(Self::Growing),
-			"Pool" => Some(Self::Pool),
-			"GrowingPool" => Some(Self::GrowingPool),
-			_ => None,
+		let mut storages = [
+			Self::Dynamic,
+			Self::Growing,
+			Self::Pool,
+			Self::GrowingPool,
+			Self::Columnar,
+			Self::GrowingColumnar,
+		]
+		.into_iter();
+		storages.find(|storage| storage.name() == name)
+	}
+
+	pub(crate) fn name(self) -> &'static str {
+		match self {
+			Self::Dynamic => "Array",
+			Self::Growing => "GrowingArray",
+			Self::Inline(_) => "InlineArray",
+			Self::Bytes => "Bytes",
+			Self::Pool => "Pool",
+			Self::GrowingPool => "GrowingPool",
+			Self::Columnar => "Columnar",
+			Self::GrowingColumnar => "GrowingColumnar",
 		}
 	}
 
 	pub(crate) fn is_pool(self) -> bool {
-		matches!(self, Self::Pool | Self::GrowingPool)
+		use ArrayStorage::*;
+		matches!(self, Pool | GrowingPool | Columnar | GrowingColumnar)
+	}
+
+	/// Whether nothing removes an item before the end of the whole collection.
+	fn only_grows(self) -> bool {
+		matches!(
+			self,
+			Self::Growing | Self::GrowingPool | Self::GrowingColumnar
+		)
 	}
 }
 
@@ -673,12 +701,8 @@ impl ArrayId {
 		self.storage.is_pool()
 	}
 
-	/// Whether nothing removes an item before the end of the whole collection.
 	pub(crate) fn only_grows(self) -> bool {
-		matches!(
-			self.storage,
-			ArrayStorage::Growing | ArrayStorage::GrowingPool
-		)
+		self.storage.only_grows()
 	}
 
 	/// The ordinary array of the same items.

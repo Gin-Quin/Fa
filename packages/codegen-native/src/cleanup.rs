@@ -36,7 +36,11 @@ impl<'a> Body<'_, 'a> {
 		self.prepare_lives(body);
 		let defers = |statement| matches!(statement, &Statement::DeferChild { .. });
 		if body.all_statements().any(defers) {
-			let destructor = self.writer.type_function(TypeFunction::Destroy(id))?;
+			let machine = match self.convention.receives_row(0) {
+				true => Machine::Row,
+				false => Machine::Pointer,
+			};
+			let destructor = (self.writer).type_function(TypeFunction::Destroy(id, machine))?;
 			let waiting = (self.writer).compute(&runtime::OPEN_DESTRUCTOR, &[destructor]);
 			self.at_exit(Ending::DestroyChildren(waiting));
 		}
@@ -147,7 +151,7 @@ impl<'a> Body<'_, 'a> {
 			let place = Place::from(local);
 			body.with_holes(&place, |body| {
 				let address = body.address(local);
-				(body.writer).call_type_function(TypeFunction::Destroy(destructor), &[&address])
+				body.writer.destroy(destructor, &address)
 			})
 		})
 	}
@@ -175,7 +179,7 @@ impl<'a> Body<'_, 'a> {
 		}
 		self.with_holes(place, |body| {
 			body.if_present(place, |body, address, _| {
-				(body.writer).call_type_function(TypeFunction::Destroy(destructor), &[address])
+				body.writer.destroy(destructor, address)
 			})
 		})
 	}
@@ -187,9 +191,8 @@ impl<'a> Body<'_, 'a> {
 			let Some(address) = body.writer.alternative(address, stored, expected) else {
 				return unsupported(format_args!("a child {expected} in {stored}"));
 			};
-			let destructor = body
-				.writer
-				.type_function(TypeFunction::Destroy(destructor))?;
+			let destructor = TypeFunction::Destroy(destructor, address.machine);
+			let destructor = body.writer.type_function(destructor)?;
 			(body.writer).call(&runtime::DEFER_CHILD, &[destructor, address]);
 			Ok(())
 		})
@@ -216,10 +219,15 @@ impl<'a> Body<'_, 'a> {
 }
 
 impl Writer<'_, '_> {
+	/// Runs a destructor for the value at an address.
+	fn destroy(&mut self, destructor: FunctionId, address: &Word) -> Result<()> {
+		let function = TypeFunction::Destroy(destructor, address.machine);
+		self.call_type_function(function, &[address])
+	}
+
 	/// The body of `TypeFunction::Destroy`: calls the destructor for the value at an address.
-	pub fn destroy_parts(&mut self, destructor: FunctionId, address: &Word) {
+	pub fn destroy_parts(&mut self, destructor: FunctionId, address: &Word) -> Result<()> {
 		let function = self.module.program.function(destructor);
-		let convention = self.module.convention(destructor);
 		let argument = match Layout::of(&function.locals[0].value_type).scalar {
 			Some(machine) => self.load(machine, address),
 			None => address.clone(),
@@ -230,7 +238,10 @@ impl Writer<'_, '_> {
 			result: Word::null(),
 			error: Word::null(),
 		};
-		self.emit(convention.call(slots, [argument]));
+		let arguments = [argument];
+		let convention = self.callee(destructor, &arguments)?;
+		self.emit(convention.call(slots, arguments));
+		Ok(())
 	}
 }
 

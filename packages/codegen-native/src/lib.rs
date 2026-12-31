@@ -5,6 +5,7 @@ mod big_integers;
 mod calls;
 mod cleanup;
 mod closures;
+mod columnars;
 mod comparison;
 mod convention;
 mod coroutines;
@@ -36,23 +37,26 @@ mod values;
 mod variadic;
 mod workers;
 
-use fa_ir::{FunctionId, Program, Statement};
+use std::collections::{HashMap, HashSet};
+
+use fa_ir::{FunctionId, Ownership, Program, Statement, Type};
 use fa_parallel::in_parallel;
 
+use columnars::whole_objects;
 use module::Module;
 pub use toolchain::{Failure, Linker, Options};
 pub use unsupported::Unsupported;
 
 /// Generates the LLVM IR of a program that passed `fa_ir::validate`.
 pub fn generate(program: &Program) -> Result<String, Unsupported> {
-	write(program, None, has_threads(program))
+	write(program, None, &Overview::of(program))
 }
 
 /// Generates the unit of each file of a program, from the signatures of the functions of the
 /// others.
 pub fn generate_units(program: &Program) -> Result<Vec<String>, Unsupported> {
-	let has_threads = has_threads(program);
-	let write = |file| write(program, Some(file), has_threads);
+	let overview = Overview::of(program);
+	let write = |file| write(program, Some(file), &overview);
 	let units = in_parallel(files(program), write);
 	units.into_iter().collect()
 }
@@ -66,6 +70,36 @@ fn files(program: &Program) -> Vec<&str> {
 		}
 	}
 	files
+}
+
+/// What each unit knows about the whole program.
+struct Overview<'a> {
+	has_threads: bool,
+	whole_objects: HashSet<&'a Type>,
+	/// Each optional type of a parameter that its function changes, without `none`.
+	present: HashMap<&'a Type, Type>,
+}
+
+impl<'a> Overview<'a> {
+	fn of(program: &'a Program) -> Self {
+		Self {
+			has_threads: has_threads(program),
+			whole_objects: whole_objects(program).collect(),
+			present: present_types(program).collect(),
+		}
+	}
+
+	/// The type of a place that can't hold `none`, for a parameter of this type.
+	fn present(&'a self, optional: &Type) -> Option<&'a Type> {
+		self.present.get(optional)
+	}
+}
+
+fn present_types(program: &Program) -> impl Iterator<Item = (&Type, Type)> {
+	let parameters = (program.functions.iter()).flat_map(|function| function.parameters());
+	parameters
+		.filter(|parameter| parameter.ownership == Ownership::Mutable)
+		.filter_map(|parameter| Some((&parameter.value_type, parameter.value_type.present()?)))
 }
 
 /// Whether several threads run a part of the program.
@@ -83,8 +117,12 @@ fn has_threads(program: &Program) -> bool {
 	})
 }
 
-fn write(program: &Program, file: Option<&str>, has_threads: bool) -> Result<String, Unsupported> {
-	let mut module = Module::new(program, file, has_threads);
+fn write<'a>(
+	program: &'a Program,
+	file: Option<&'a str>,
+	overview: &'a Overview<'a>,
+) -> Result<String, Unsupported> {
+	let mut module = Module::new(program, file, overview);
 	for (index, function) in program.functions.iter().enumerate() {
 		if module.contains(function) {
 			let id = FunctionId(index as u32);

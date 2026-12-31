@@ -1,0 +1,22 @@
+-- A columnar goes through several files. One of them gives its objects to a function that waits, so
+-- every file keeps these objects whole. The other objects stay in columns.
+use { Player, Shot, eachPlayer, join, strengthen, total } = folder
+
+mutable players: Columnar<Player> = []
+mutable shots: Columnar<Shot> = []
+for i in 0..3 {
+	join(players, "p{i}")
+	shots.add({ power = i, by = "p{i}" })
+}
+use first = join(players, "last")
+first.score += 5
+await eachPlayer(players, async (player: Player) => {
+	await Task.yield()
+	player.score *= 2
+	player.score += 1
+})
+for shot in shots { strengthen(shot) }
+console.log(players, total(players))
+console.log(shots)
+-- prints: [{ name = "p0", score = 1 }, { name = "p1", score = 1 }, { name = "p2", score = 1 }, { name = "last", score = 11 }] 14
+-- prints: [{ power = 1, by = "p0" }, { power = 2, by = "p1" }, { power = 3, by = "p2" }]

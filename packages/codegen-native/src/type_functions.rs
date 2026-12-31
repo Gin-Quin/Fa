@@ -10,6 +10,7 @@ use fa_ir::{Cell, FunctionId, FunctionType, Kind, Type};
 
 use crate::closures::Capture;
 use crate::comparison::Equality;
+use crate::function;
 use crate::integers::Bounded;
 use crate::layout::{
 	Layout, Number, VIEW_OFFSET, field_offset, integers, nullable, payload_offset, tag_type,
@@ -30,6 +31,10 @@ pub enum TypeFunction {
 	/// Gives back the blocks that a value of the first type needed when it was lent as the second
 	/// one. `void (ptr lent)`.
 	ReleaseLent(Type, Type),
+	/// Copies the bytes of a row to an ordinary place. `void (ptr row, ptr target)`.
+	Gather(Type),
+	/// Copies the bytes of an ordinary place to a row. `void (ptr source, ptr row)`.
+	Scatter(Type),
 	/// Negative, zero or positive, as an item comes before, with or after another one in a sorted
 	/// array. `i32 (ptr left, ptr right)`.
 	Order(Type),
@@ -44,8 +49,10 @@ pub enum TypeFunction {
 	/// The entry of a function value that captured the first parameters of a function: the
 	/// convention of a [`FunctionType`] with the others.
 	Closure(FunctionId, Vec<Capture>),
-	/// Calls a destructor for the value at an address. `void (ptr value)`.
-	Destroy(FunctionId),
+	/// The version of a function that receives another kind of address for these parameters.
+	Version(FunctionId, Vec<(usize, Machine)>),
+	/// Calls a destructor for the value at an address, which can be a row. `void (ptr value)`.
+	Destroy(FunctionId, Machine),
 	/// The entry of a forwarded callback, which has this type.
 	Forward(FunctionType),
 	/// The coroutine of the task that calls a function with these arguments. It answers its frame
@@ -86,6 +93,8 @@ impl Display for TypeFunction {
 			Self::Transfer(Transfer::Return, from, to) => format!("return {from} as {to}"),
 			Self::Release(value_type) => format!("release {value_type}"),
 			Self::ReleaseLent(from, to) => format!("release {from} lent as {to}"),
+			Self::Gather(value_type) => format!("gather {value_type}"),
+			Self::Scatter(value_type) => format!("scatter {value_type}"),
 			Self::Order(value_type) => format!("order {value_type}"),
 			Self::Equal(Equality::Values, left, right) => format!("equal {left} and {right}"),
 			Self::Equal(Equality::Keys, left, right) => format!("same key {left} and {right}"),
@@ -93,7 +102,19 @@ impl Display for TypeFunction {
 			Self::Put(value_type) => format!("put {value_type}"),
 			Self::Print(Context::Alone, value_type) => format!("print {value_type}"),
 			Self::Print(Context::Inside, value_type) => format!("print inside {value_type}"),
-			Self::Destroy(destructor) => format!("destroy {}", destructor.index()),
+			Self::Version(function, places) => {
+				let places = places.iter().map(|(position, machine)| match machine {
+					Machine::Row => format!("row {position}"),
+					Machine::Present(false) => format!("present {position}"),
+					_ => format!("present row {position}"),
+				});
+				let places: Vec<_> = places.collect();
+				format!("function {} for ({})", function.0, list(&places))
+			}
+			Self::Destroy(destructor, Machine::Row) => {
+				format!("destroy the row of {}", destructor.index())
+			}
+			Self::Destroy(destructor, _) => format!("destroy {}", destructor.index()),
 			Self::Closure(function, captures) => {
 				format!("closure {} of ({})", function.0, list(captures))
 			}
@@ -114,6 +135,9 @@ impl Display for TypeFunction {
 
 impl TypeFunction {
 	pub fn write(&self, module: &mut Module<'_>) -> Result<()> {
+		if let Self::Version(function, places) = self {
+			return function::write_version(module, *function, self, places);
+		}
 		let mut writer = module.writer();
 		let [first, second] = ["%.first", "%.second"].map(Word::pointer);
 		let (result, parameters) = match self {
@@ -131,6 +155,16 @@ impl TypeFunction {
 				writer.release_lent_parts(from, to, &first)?;
 				writer.close("ret void");
 				("void", first.to_string())
+			}
+			Self::Gather(value_type) => {
+				writer.copy_fields(value_type, &first.as_row(), &second);
+				writer.close("ret void");
+				("void", format!("{first}, {second}"))
+			}
+			Self::Scatter(value_type) => {
+				writer.copy_fields(value_type, &first, &second.as_row());
+				writer.close("ret void");
+				("void", format!("{first}, {second}"))
 			}
 			Self::Order(value_type) => {
 				let order = writer.order(value_type, &first, &second)?;
@@ -156,8 +190,8 @@ impl TypeFunction {
 				writer.close("ret void");
 				("void", first.to_string())
 			}
-			Self::Destroy(destructor) => {
-				writer.destroy_parts(*destructor, &first);
+			Self::Destroy(destructor, machine) => {
+				writer.destroy_parts(*destructor, &Word::new(*machine, &first.name))?;
 				writer.close("ret void");
 				("void", first.to_string())
 			}
@@ -182,6 +216,7 @@ impl TypeFunction {
 				("i64", format!("{first}, {second}"))
 			}
 			Self::StopOverflow(sides) => ("void", writer.stop_overflow_parts(*sides)),
+			Self::Version(..) => unreachable!("written as a function"),
 		};
 		writer.finish(format_args!("{SHARED} {result} {self}({parameters})"));
 		Ok(())
@@ -209,6 +244,10 @@ impl Writer<'_, '_> {
 		let layout = Layout::of(value_type);
 		match layout.scalar {
 			_ if !layout.managed => Ok(()),
+			_ if address.is_row() => {
+				let whole = self.whole(value_type, address)?;
+				self.release(value_type, &whole)
+			}
 			Some(machine) => {
 				let value = self.load(machine, address);
 				self.release_scalar(value, value_type)
@@ -281,6 +320,7 @@ impl Writer<'_, '_> {
 		if !lends_in_new_blocks(from, to) {
 			return Ok(());
 		}
+		let address = &self.whole(to, address)?;
 		let function = TypeFunction::ReleaseLent(from.clone(), to.clone());
 		self.call_type_function(function, &[address])
 	}
@@ -320,6 +360,9 @@ impl Writer<'_, '_> {
 		to: &Type,
 		target: &Word,
 	) -> Result<()> {
+		if source.is_row() || target.is_row() {
+			return self.transfer_row(transfer, from, source, to, target);
+		}
 		let before = Layout::of(from);
 		if let Some(machine) = before.scalar {
 			let mut value = self.load(machine, source);

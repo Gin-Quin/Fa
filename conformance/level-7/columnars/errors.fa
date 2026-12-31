@@ -1,0 +1,31 @@
+-- The rules of the references are those of a pool. Only objects have fields to store apart.
+type Node = { value: Integer }
+type Shape = { side: Integer } | { radius: Integer }
+
+let numbers: Columnar<Integer> = []            -- error: CL021
+let texts: Array<GrowingColumnar<String>> = [] -- error: CL021
+let maybe: Columnar<Node?> = []                -- error: CL021
+let shapes: Columnar<Shape> = []               -- error: CL021
+let from = Columnar.from([1, 2])               -- error: CL021
+let bare: Columnar = []                        -- error: TY007
+let ordered: OrderedColumnar<Node> = []        -- error: E-LEVEL-1
+
+function references = () => {
+	mutable nodes: Columnar<Node> = []
+	use first = nodes.add({ value = 1 })
+	use second = nodes.add({ value = 2 })
+	nodes.delete(first)
+	console.log(second.value)
+	console.log(first.value) -- error: REF001
+	nodes.clear()
+	console.log(second.value) -- error: REF001
+}
+function growing = () => {
+	mutable nodes: GrowingColumnar<Node> = []
+	use first = nodes.add({ value = 1 })
+	nodes.delete(first) -- error: CL040
+}
+function other = (): Pool<Node> => {
+	let nodes: Columnar<Node> = []
+	nodes -- error: E-TYPE-1
+}

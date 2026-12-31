@@ -1,0 +1,8 @@
+use { Player } = folder
+
+type Action = async (player: Player) => Void mutates player
+export async function = (players: Columnar<Player>, action: Action) mutates players => {
+	for player in players {
+		await action(player)
+	}
+}

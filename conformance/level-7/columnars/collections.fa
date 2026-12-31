@@ -1,0 +1,60 @@
+-- The other functions of a columnar, its conversions, and the places where one can stand.
+type Item = { name: String, weight: Integer }
+
+mutable items: Columnar<Item> = [
+	{ name = "a", weight = 3 }
+	{ name = "b", weight = 1 }
+	{ name = "c", weight = 4 }
+]
+console.log(items.size, items.isEmpty(), items.map((item) => item.weight).sum())
+console.log(items.filter((item) => item.weight > 2), items.keyedBy((item) => item.name).get("c"))
+console.log({ name = "b", weight = 1 } is in items, items.includes({ name = "b", weight = 2 }))
+items.deleteWhere((item) => item.weight == 3)
+let same: Columnar<Item> = [{ name = "c", weight = 4 }, { name = "b", weight = 1 }]
+let other: Columnar<Item> = [{ name = "c", weight = 4 }, { name = "c", weight = 4 }]
+console.log(items == same, items == other, same == other)
+let array = Array.from(items)
+let pool = Pool.from(items)
+let grown = GrowingColumnar.from(array)
+let back = Columnar.from(pool, capacity = 100)
+console.log(array, pool, grown, back == items, back.capacity >= 2)
+console.log([...items, ...pool].length)
+mutable growing: GrowingColumnar<Item> = [...array, { name = "d", weight = 5 }]
+use last = growing.add({ name = "e", weight = 6 })
+growing.add({ name = "f", weight = 7 })
+last.weight += 1
+console.log(growing.size, last)
+items.reserve(1000)
+items.clear()
+console.log(items, items.isEmpty())
+items.add({ name = "z", weight = 0 })
+console.log(items)
+
+use { Json } = std.json
+let text = Json.stringify(growing)
+console.log(text)
+let read = Json.parse<Columnar<Item>>(text) catch _error => []
+console.log(read.size, read == Columnar.from(growing))
+type Rows = Columnar<Item>
+let nothing: Rows? = none
+let some: Rows? = [{ name = "q", weight = 1 }]
+console.log(nothing, some, some?.size)
+let grid: Map<String, Rows> = [("a", [{ name = "m", weight = 1 }])]
+console.log(grid.get("a")?.size)
+function build = (): Rows => [{ name = "k", weight = 9 }]
+let constant: Rows = @build()
+console.log(constant)
+-- prints: 3 false 8
+-- prints: [{ name = "a", weight = 3 }, { name = "c", weight = 4 }] { name = "c", weight = 4 }
+-- prints: true false
+-- prints: true false false
+-- prints: [{ name = "b", weight = 1 }, { name = "c", weight = 4 }] [{ name = "b", weight = 1 }, { name = "c", weight = 4 }] [{ name = "b", weight = 1 }, { name = "c", weight = 4 }] true true
+-- prints: 4
+-- prints: 5 { name = "e", weight = 7 }
+-- prints: [] true
+-- prints: [{ name = "z", weight = 0 }]
+-- prints: [{"name":"b","weight":1},{"name":"c","weight":4},{"name":"d","weight":5},{"name":"e","weight":7},{"name":"f","weight":7}]
+-- prints: 5 true
+-- prints: none [{ name = "q", weight = 1 }] 1
+-- prints: 1
+-- prints: [{ name = "k", weight = 9 }]

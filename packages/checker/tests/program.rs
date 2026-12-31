@@ -956,7 +956,7 @@ fn an_explicit_copy_keeps_its_own_node_in_the_checked_program() {
 
 #[test]
 fn a_refusal_names_the_feature_and_its_later_level() {
-	let (_, message) = pointed_text("type Rows = Columnar<Integer>");
+	let (_, message) = pointed_text("type Rows = OrderedColumnar<Integer>");
 	assert!(message.contains("Columnar"), "{message}");
 	assert!(message.contains("level 7"), "{message}");
 }

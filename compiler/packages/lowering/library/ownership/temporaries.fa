@@ -13,6 +13,7 @@ use {
 	Statement
 	Value
 	changeOf
+	eachInput
 	operandLocal
 	operandPlace
 	placeOf
@@ -23,7 +24,7 @@ use {
 use { Ownership, TypeId, TypeKind, Types } = deps.ir.types
 use { at } = deps.foundation
 use { Contracts } = root.ownership.contracts
-use { computes, Flow, newFlow } = root.ownership.flow
+use { computes, eachStep } = root.ownership.flow
 use { Notes } = root.ownership.notes
 
 -- A compiler-introduced name can stand for a receiver or a narrowed operand. Observing that name is
@@ -54,8 +55,7 @@ export namespace = {
 		}
 		for source in notes.itemSources { setStored(uses, source) }
 		if not uses.some((used) => used.eligible) { return }
-		let flow = newFlow(program, owner)
-		collect(program, owner, contracts, flow, uses)
+		collect(program, owner, contracts, uses)
 		-- A copy of a resource only takes the fields of a narrower type.
 		for used, position in uses {
 			if types.ownership(at(notes.locals, position)) == Category.unique {
@@ -67,10 +67,12 @@ export namespace = {
 			used.isLookup = used.isStored and used.eligible
 		}
 		mutable positions: Set<Integer> = []
-		for statement, position in flow.steps {
-			if statement is Statement.Borrow and at(uses, statement.local).isLookup {
-				positions.add(position)
-			}
+		if notes.lookups.length > 0 {
+			eachStep(owner.body, (statement, point) => {
+				if statement is Statement.Borrow and at(uses, statement.local).isLookup {
+					positions.add(point)
+				}
+			})
 		}
 		mutable sources = owner.locals.map((_local): Place? => none)
 		prepare(program.types, owner.body, owner.locals, uses, sources)
@@ -112,33 +114,31 @@ function collect = (
 	program: Program
 	owner: Function
 	contracts: Contracts
-	flow: Flow
 	uses: Array<Use>
 ) mutates uses[..] => {
 	mutable renamed: Array<Renamed> = []
-	for statement, point in flow.steps {
+	eachStep(owner.body, (statement, _point) => {
 		if statement is Statement.Assign { setStored(uses, statement.place.local) }
-		use inputs = flow.inputs(point)
 		if statementCallee(statement) is not none {
-			collectCall(program, owner, contracts, statement, inputs, uses)
-			continue
+			collectCall(program, owner, contracts, statement, uses)
+			return
 		}
 		let target = targetOf(statement)
-		for input in inputs {
+		eachInput(statement, (input, _position) => {
 			let local = operandLocal(input)
-			if local is none { continue }
+			if local is none { return }
 			if input is Operand.Copy {
 				use used = at(uses, local)
 				used.isCopied = true
 			} else if target is not none and at(uses, target).isPlain {
-				continue
+				return
 			} else if target is not none and isRenaming(statement) and at(uses, target).eligible {
 				renamed.push({ source = local, name = target })
 			} else {
 				setStored(uses, local)
 			}
-		}
-	}
+		})
+	})
 	-- A second temporary only observes the first one, unless it is stored.
 	for { source, name } in renamed.reverse() {
 		if at(uses, name).isStored { setStored(uses, source) }
@@ -155,21 +155,21 @@ function collectCall = (
 	owner: Function
 	contracts: Contracts
 	statement: Statement
-	inputs: Array<Operand>
 	uses: Array<Use>
 ) mutates uses[..] => {
-	for input, position in inputs {
-		let local = operandLocal(input)
-		if local is not none and contracts.takes(program, owner, statement, position) {
-			setStored(uses, local)
-		}
-	}
 	let change = changeOf(statement)
-	if change is none { return }
-	let changed = operandPlace(at(inputs, 0))
-	if changed is not none { setStored(uses, changed.local) }
-	let item = operandLocal(at(inputs, inputs.length - 1))
-	if storesValue(change) and item is not none { setStored(uses, item) }
+	mutable last: LocalId? = none
+	eachInput(statement, (input, position) => {
+		last = operandLocal(input)
+		if last is not none and contracts.takes(program, owner, statement, position) {
+			setStored(uses, last)
+		}
+		if change is not none and position == 0 {
+			let changed = operandPlace(input)
+			if changed is not none { setStored(uses, changed.local) }
+		}
+	})
+	if change is not none and storesValue(change) and last is not none { setStored(uses, last) }
 }
 
 function prepare = (
@@ -212,7 +212,7 @@ function prepare = (
 					if operand is Operand.Place {
 						Operand.Copy { place = copy operand.place }
 					} else {
-						copy operand
+						none
 					}
 			)
 		}
@@ -232,12 +232,12 @@ function recoverFields = (
 	sources: Array<Place?>
 ) mutates statement => {
 	replaceInputs(statement, (operand) => {
-		if operand is not Operand.Place or operand.place.path.length == 0 { return copy operand }
+		if operand is not Operand.Place or operand.place.path.length == 0 { return none }
 		use place = operand.place
-		let source = copy at(sources, place.local)
-		if source is none { return copy operand }
+		use source = at(sources, place.local)
+		if source is none { return none }
 		let selected = place.typeFrom(types, at(locals, place.local).valueType)
-		if selected is none or not hasData(types, selected) { return copy operand }
+		if selected is none or not hasData(types, selected) { return none }
 		Operand.Place { place = below(source, place.path) }
 	})
 }

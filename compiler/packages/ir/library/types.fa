@@ -691,11 +691,25 @@ export namespace = {
 			if cell is none { none } else { { valueType = cell } }
 		}
 
-		-- The member of a named union with this tag.
-		function tagged = (self, id: TypeId, tag: String): Shape? =>
+		-- Whether a member of the type has a tag.
+		function hasTags = (self, id: TypeId): Boolean =>
 			self
-				.records(id)
-				.find((shape) => self.alternativeKind(shape.valueType) == Kind.Tagged { tag })
+				.alternatives(id)
+				.some((alternative) => self.kind(self.unfold(alternative)) is TypeKind.Tagged)
+
+		-- The member of a named union with this tag.
+		function tagged = (self, id: TypeId, tag: String): Shape? => {
+			mutable offset = 0
+			for alternative in self.alternatives(id) {
+				let valueType = self.unfold(alternative)
+				use kind = self.kind(valueType)
+				if kind is TypeKind.Tagged and kind.tag == tag { return { valueType, offset } }
+				if self.isAggregate(valueType) {
+					offset += self.detail(valueType).fields.length
+				}
+			}
+			none
+		}
 
 		-- The position of a named field in an object carried by a tag.
 		function taggedField = (self, id: TypeId, tag: String, name: String): FieldPosition? => {

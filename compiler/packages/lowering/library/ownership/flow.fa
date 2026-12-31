@@ -51,9 +51,21 @@ export namespace = {
 			at(self.given, point)
 	}
 
-	function newFlow = (program: Program, owner: Function): Flow => {
+	-- Gives each statement of the block with its point.
+	function eachStep = (
+		block: Block
+		visit: (statement: Statement, point: Point) => Void
+	): Void => { visitFrom(block, 0, visit) }
+
+	-- The statements of the function, without the edges between them.
+	function newSteps = (owner: Function): Flow => {
 		mutable flow: Flow = { depth = owner.locals.map((_local) => 0) }
 		collect(owner.body, 0, flow)
+		flow
+	}
+
+	function newFlow = (program: Program, owner: Function): Flow => {
+		mutable flow = newSteps(owner)
 		flow.edges = flow.steps.map((_step) => Edges {})
 		mutable graph = Graph { next = flow.steps.length }
 		flow.first = connect(program, owner, owner.body, none, none, graph, flow.edges)
@@ -120,6 +132,32 @@ export namespace = {
 }
 
 use { Edges, Flow, Numbered, Point, withoutBlocks } = flow
+
+-- Gives the point after the block.
+function visitFrom = (
+	block: Block
+	start: Point
+	visit: (statement: Statement, point: Point) => Void
+): Point => {
+	mutable next = start
+	for statement in block.statements {
+		when statement is {
+			Statement.If as { thenBlock, elseBlock } => {
+				next = visitFrom(thenBlock, next, visit)
+				next = visitFrom(elseBlock, next, visit)
+			}
+			Statement.Catch as { body, handler } => {
+				next = visitFrom(body, next, visit)
+				next = visitFrom(handler, next, visit)
+			}
+			Statement.Loop as { body } => next = visitFrom(body, next, visit)
+			else => {}
+		}
+		visit(statement, next)
+		next += 1
+	}
+	next
+}
 
 -- Gives the point after the block.
 function number = (block: Block, start: Point, numbers: Array<Numbered>): Point mutates numbers => {

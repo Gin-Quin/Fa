@@ -1191,27 +1191,40 @@ export namespace = {
 		}
 	}
 
-	-- Replaces each of the inputs, in their order: the ownership pass annotates them.
+	-- Gives each of these inputs with its position, without a copy.
+	function eachInput = (
+		statement: Statement
+		visit: (operand: Operand, position: Integer) => Void
+	): Void => {
+		when statement is {
+			Statement.Declare as { value } => {
+				if value is not none { eachValueInput(value, visit) }
+			}
+			Statement.Assign as { value } => eachValueInput(value, visit)
+			Statement.Call as { arguments } => eachOperand(arguments, visit)
+			Statement.Start as { arguments } => eachOperand(arguments, visit)
+			Statement.Throw as { operand } => visit(operand, 0)
+			Statement.Return as { operand } => { if operand is not none { visit(operand, 0) } }
+			else => {}
+		}
+	}
+
+	-- Replaces the inputs for which `replace` gives another one, in their order: the ownership pass
+	-- annotates them.
 	function replaceInputs = (
 		statement: Statement
-		replace: (operand: Operand) => Operand
+		replace: (operand: Operand) => Operand?
 	): Void mutates statement => {
 		when statement is {
 			Statement.Declare => {
-				if statement.value is not none {
-					replaceValueInputs(statement.value, replace)
-				}
+				if statement.value is not none { replaceValueInputs(statement.value, replace) }
 			}
 			Statement.Assign => replaceValueInputs(statement.value, replace)
 			Statement.Call | Statement.Start => replaceOperands(statement.arguments, replace)
-			Statement.Throw => {
-				let operand = replace(statement.operand)
-				statement.operand = operand
-			}
+			Statement.Throw => statement.operand = replace(statement.operand) ?? return
 			Statement.Return => {
 				if statement.operand is not none {
-					let operand = replace(statement.operand)
-					statement.operand = operand
+					statement.operand = replace(statement.operand) ?? return
 				}
 			}
 			else => {}
@@ -1220,27 +1233,20 @@ export namespace = {
 
 	function replaceValueInputs = (
 		value: Value
-		replace: (operand: Operand) => Operand
+		replace: (operand: Operand) => Operand?
 	): Void mutates value => {
 		when value is {
-			Value.Use => {
-				let operand = replace(value.operand)
-				value.operand = operand
-			}
+			Value.Use => value.operand = replace(value.operand) ?? return
 			Value.Call | Value.Start => replaceOperands(value.arguments, replace)
 			Value.Array => replaceOperands(value.items, replace)
 			Value.Closure => replaceOperands(value.captures, replace)
 			Value.Record => {
 				for field in value.fields {
-					let operand = replace(field.operand)
-					field.operand = operand
+					field.operand = replace(field.operand) ?? continue
 				}
 			}
 			Value.Tag => {
-				if value.data is not none {
-					let data = replace(value.data)
-					value.data = data
-				}
+				if value.data is not none { value.data = replace(value.data) ?? return }
 			}
 			else => {}
 		}
@@ -1268,6 +1274,7 @@ use {
 	PathStep
 	Resolved
 	resolveStep
+	Value
 } = core
 
 function observationOf = (call: Call): Observation? => {
@@ -1283,14 +1290,36 @@ function observationOf = (call: Call): Observation? => {
 	Observation { observer, code = code.local, isDerived }
 }
 
+function eachValueInput = (
+	value: Value
+	visit: (operand: Operand, position: Integer) => Void
+): Void => {
+	when value is {
+		Value.Use as { operand } => visit(operand, 0)
+		Value.Call as { arguments } => eachOperand(arguments, visit)
+		Value.Start as { arguments } => eachOperand(arguments, visit)
+		Value.Array as { items } => eachOperand(items, visit)
+		Value.Closure as { captures } => eachOperand(captures, visit)
+		Value.Record as { fields } => {
+			for field, position in fields { visit(field.operand, position) }
+		}
+		Value.Tag as { data } => { if data is not none { visit(data, 0) } }
+		else => {}
+	}
+}
+
+function eachOperand = (
+	operands: Array<Operand>
+	visit: (operand: Operand, position: Integer) => Void
+): Void => {
+	for operand, position in operands { visit(operand, position) }
+}
+
 function replaceOperands = (
 	operands: Array<Operand>
-	replace: (operand: Operand) => Operand
+	replace: (operand: Operand) => Operand?
 ) mutates operands => {
-	for index in 0..operands.length {
-		let operand = replace(operands[index])
-		operands[index] = operand
-	}
+	for index in 0..operands.length { operands[index] = replace(operands[index]) ?? continue }
 }
 
 -- The number of positions after the place of a change.

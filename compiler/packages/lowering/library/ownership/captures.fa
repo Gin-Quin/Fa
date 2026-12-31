@@ -16,7 +16,7 @@ use {
 } = deps.ir.program.core
 use { append, at } = deps.foundation
 use { Contracts } = root.ownership.contracts
-use { computes, createdFunction, Flow, newFlow } = root.ownership.flow
+use { computes, createdFunction, Flow, newSteps } = root.ownership.flow
 use { Notes } = root.ownership.notes
 use { Access, Capture, newPlaces, PlaceRead, Places } = root.ownership.places
 
@@ -158,7 +158,7 @@ function heldPaths = (captures: Map<LocalId, Array<Capture>>, value: Value): Arr
 
 function parameterReads = (program: Program, functionId: FunctionId): Array<Place> => {
 	use owner = program.functionAt(functionId)
-	let flow = newFlow(program, owner)
+	let flow = newSteps(owner)
 	let places = newPlaces(owner, flow)
 	mutable paths: Array<Place> = []
 	for point in 0..flow.steps.length {

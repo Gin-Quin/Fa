@@ -54,23 +54,27 @@ export namespace = {
 		notes: Array<Notes?>
 		contracts: Contracts
 		sourceMap: SourceMap
-	): Array<Diagnostic> mutates assembly => {
+	): Array<Diagnostic> mutates assembly, notes => {
 		mutable diagnostics: Array<Diagnostic> = []
 		mutable analysis = Analysis {
 			sourceMap = copy sourceMap
 			contracts = copy contracts
 		}
 		mutable decided: Array<Notes?> = []
-		for given, index in notes {
+		notes.reverseInPlace()
+		while notes.length > 0 {
+			let given = notes.pop() ?? none
 			if given is none {
 				decided.push(none)
 				continue
 			}
-			let functionId: FunctionId = small(index)
-			read(program.types, assembly.program, functionId, given, analysis)
+			analysis.functionId = small(decided.length)
+			analysis.notes = given
+			read(program.types, assembly.program, analysis)
 			let decisions = decide(program.types, assembly.program, analysis, diagnostics)
 			record(assembly.program, decisions, analysis)
-			decided.push(copy analysis.notes)
+			decided.push(analysis.notes)
+			analysis.notes = {}
 		}
 		if diagnostics.length > 0 { return diagnostics }
 		-- Nothing runs the functions that only validate a declaration.
@@ -79,11 +83,11 @@ export namespace = {
 			decided[index] = none
 		}
 		cleanup.insert(program.types, assembly, decided)
-		assembly.sites = decided.map(
-			(found) => if found is none { none } else {
-				copy found.statements
-			}
-		)
+		decided.reverseInPlace()
+		while decided.length > 0 {
+			let found = decided.pop() ?? none
+			assembly.sites.push(if found is none { none } else { found.statements })
+		}
 		while assembly.sites.length < assembly.program.functions.length {
 			assembly.sites.push(none)
 		}
@@ -95,22 +99,19 @@ export namespace = {
 function read = (
 	types: checked.Types
 	program: Program
-	functionId: FunctionId
-	given: Notes
 	analysis: Analysis
 ) mutates program.functions[..], analysis => {
-	mutable notes = copy given
-	classify(types, program, functionId, notes, analysis.contracts)
-	use owner = program.functionAt(functionId)
+	classify(types, program, analysis.functionId, analysis.notes, analysis.contracts)
+	use owner = program.functionAt(analysis.functionId)
 	let flow = newFlow(program, owner)
-	assert flow.steps.length == notes.statements.length
+	assert flow.steps.length == analysis.notes.statements.length
 	let places = newPlaces(owner, flow)
-	lifetimes(notes, types, program.types, owner, flow, places)
+	lifetimes(analysis.notes, types, program.types, owner, flow, places)
 	mutable accesses = flow.steps.map((_step, point) => places.access(flow, point))
-	let escapes = escaping(types, flow, notes, analysis.contracts)
+	let escapes = escaping(types, flow, analysis.notes, analysis.contracts)
 	delayedReads(program, flow, places, escapes, accesses)
 	let uses = newUses(owner, flow, accesses)
-	analysis .= { functionId, notes, escaping = escapes, flow, places, accesses, uses }
+	analysis .= { escaping = escapes, flow, places, accesses, uses }
 }
 
 -- Writes the decisions in the function and beside it.
@@ -158,17 +159,18 @@ function apply = (
 			continue
 		}
 		mutable index = -1
-		replaceInputs(statement, (input): Operand => {
+		replaceInputs(statement, (input) => {
 			index += 1
-			let place = operandPlace(input)
-			if place is none { copy input } else if decision.moves.includes(index) {
-				Operand.Move { place }
-			} else if decision.copies.includes(index) {
+			let isMoved = decision.moves.includes(index)
+			let isCopied = decision.copies.includes(index)
+			if not isMoved and not isCopied and not decision.borrows.includes(index) {
+				return none
+			}
+			let place = operandPlace(input) ?? return none
+			if isMoved { Operand.Move { place } } else if isCopied {
 				Operand.Copy { place }
-			} else if decision.borrows.includes(index) {
-				Operand.Borrow { place }
 			} else {
-				copy input
+				Operand.Borrow { place }
 			}
 		})
 	}

@@ -1,0 +1,288 @@
+-- Other tasks and `watch` blocks run while a body waits. The tasks can change the module values and
+-- the places of a component, and the blocks what they write. The body forgets what it knew of these
+-- places, and gives none of them to code that waits.
+use captures = root.access.captures
+use { RunningCode } = root.access.overlap
+use { Checker } = root.check
+use { Builtin, ExpressionId, LocalId, ModuleId, Statement, ValueType } = root.checked.core
+use codes = root.codes
+use { Side } = root.facts
+use fieldFacts = root.fieldFacts
+use { FieldChange } = root.fieldFacts
+use functionNames = root.functionNames
+use { NamedBy } = root.functionNames
+use environment = root.functions.environment
+use iteration = root.iteration
+use derived = root.observers.derived
+use { Reads } = root.observers.derived
+use ranges = root.ranges
+use references = root.references.core
+use { Change } = root.references.core
+use { Body, ReturnRule } = root.scopes
+use builtins = root.tasks.builtins
+use startsTasks = root.tasks.starts
+use tasks = root.tasks.core
+use { Value } = root.values
+use { small } = deps.foundation
+use { SourceSpan } = deps.parser.source
+use { Shared } = waits
+use waits = waits
+
+let changedByBlock = "A `watch` block could change this value while the function waits. Give a copy (`copy value`)"
+
+export namespace = {
+	-- A use of a value that is wrong when a function changes what it is made from. The top level
+	-- finds out once every function is checked.
+	type Shared = {
+		reads: Reads
+		code: String
+		message: String
+		span: SourceSpan
+	}
+
+	-- Whether each round of a loop gives their turn to the other tasks. A loop over a value that can
+	-- change meanwhile keeps the thread, and so does the top level.
+	function givesTurns = (checker: Checker, body: Body): Boolean =>
+		body.isAsync
+			and body.returnRule is not ReturnRule.TopLevel
+			and not body.iterations.some(
+				(iteration) =>
+					sharedReads(checker, body, iteration.root) is not none
+						or isWatched(checker, body, iteration.root)
+			)
+
+	-- The turn that a loop gives at each round.
+	function turn = (checker: Checker, span: SourceSpan): Statement mutates checker.state.code => {
+		let call = builtins.call(checker, Builtin.taskTurn, [], ValueType.Void, span)
+		tasks.addAwait(checker.state.code, call.expression)
+		Statement.Expression { value = call.expression }
+	}
+
+	-- An `await`, or a new round of a loop that gives turns.
+	function waited = (
+		checker: Checker
+		body: Body
+		span: SourceSpan
+	): Boolean mutates checker.state, body => waitWith(checker, body, [], span)
+
+	-- Nothing holds any more of what the body knew of this place, nor of what it selected there.
+	function forget = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		span: SourceSpan
+	): Boolean mutates body => {
+		let valueType = body.local(local).valueType ?? return false
+		body.facts.setFresh(local, false)
+		references.changeReferences(checker, body, local, local, [], span, Change.Assign)
+		-- Its place now has the value that the component wrote.
+		if body.setProperty == local { return true }
+		fieldFacts.changeFields(checker, body, local, [], FieldChange.Store { value = none }, span)
+		let range = ranges.factRange(checker, valueType)
+		if range is not none {
+			let slot = fieldFacts.lengthSlot(checker, body, local, [], valueType, span)
+			if slot is not none {
+				body.facts.assign(slot, Side.within(range))
+				references.syncAliases(checker, body, slot, none)
+			}
+		}
+		if body.selections is not none {
+			body.selections.push({ local, path = [], change = Change.Assign })
+		}
+		true
+	}
+
+	-- The awaited call receives these values, beside those that its function captured, then other
+	-- tasks run.
+	function waitForCall = (
+		checker: Checker
+		body: Body
+		callee: ExpressionId?
+		values: Array<Value>
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		if not body.isAsync or body.isStarting(span) { return true }
+		if callee is not none and not waits.lendToTask(checker, body, callee, false) {
+			return false
+		}
+		mutable given: Array<LocalId> = []
+		for value in values {
+			let stored = value.stored
+			let isLent = if stored is none {
+				waits.lendToTask(checker, body, value.expression, false)
+			} else {
+				givePlace(checker, body, stored.local, false, changedByBlock, value.span())
+			}
+			if not isLent { return false }
+			let place = iteration.place(checker.state.code, value.expression) ?? continue
+			given.push(iteration.expandPaths(body, checker.state.types, place.root, []).root)
+		}
+		waitWith(checker, body, given, span)
+	}
+
+	-- Code that waits, or that runs later, borrows this value, or the places that a function
+	-- captured, whatever their types.
+	function lendToTask = (
+		checker: Checker
+		body: Body
+		value: ExpressionId
+		isCaptured: Boolean
+	): Boolean mutates checker.state => {
+		let { valueType, span } = checker.state.code.expression(value)
+		if checker.state.types.isCallback(valueType) {
+			let code = RunningCode.of(body, checker.state.types, checker.state.code, value)
+			for local in code.orderedCaptures() {
+				let name = environment.writtenName(checker, body.local(local))
+				let message = "The function uses `{name}`, which a `watch` block could change while it waits. Make it use a copy (`copy {name}`)"
+				if not givePlace(checker, body, local, true, message, span) { return false }
+			}
+			return true
+		}
+		if startsTasks.isCopied(checker, valueType) { return true }
+		let place = iteration.place(checker.state.code, value) ?? return true
+		givePlace(checker, body, place.root, isCaptured, changedByBlock, span)
+	}
+
+	function checkShared = (checker: Checker) mutates checker.state => {
+		let uses = copy checker.state.shared
+		checker.state.shared = []
+		for shared in uses {
+			let isChanged = shared.reads.reach(
+				(module) => checker.state.graph.some((node) => node.changes.includes(module))
+			)
+			if isChanged { checker.error(shared.code, shared.message, shared.span) }
+		}
+	}
+}
+
+-- Whether a `watch` block that is alive here can change this value.
+function isWatched = (checker: Checker, body: Body, local: LocalId): Boolean =>
+	body
+		.watched()
+		.some((write) => {
+			let changed = write.places(body, checker.state.types).root
+			changed == local or derived.computesFrom(body, local, changed)
+		})
+
+-- What makes this local another value when some function changes it: the module value or the place
+-- of a component that it names, or those from which it is computed.
+function sharedReads = (checker: Checker, body: Body, local: LocalId): Reads? => {
+	let derivation = copy body.derived.get(local)
+	let module = derived.moduleOf(body, local)
+	let reads = if derivation is not none { derivation.reads } else if module is not none {
+		Reads { modules = [module] }
+	} else {
+		Reads { places = [local] }
+	}
+	let isShared = reads.reach((module) => checker.state.globals.kind(module).isMutable())
+		or reads.places.some((place) => body.isSharedPlace(place))
+	if isShared { reads } else { none }
+}
+
+-- Waits for a call that receives these values. Nothing changes those that it borrows, and its
+-- `await` forgets the others.
+function waitWith = (
+	checker: Checker
+	body: Body
+	given: Array<LocalId>
+	span: SourceSpan
+): Boolean mutates checker.state, body => {
+	if body.iterations.some((iteration) => isWatched(checker, body, iteration.root)) {
+		let message = "A `watch` block can change this collection while the loop waits. Iterate over a copy (`for item in copy items`)"
+		checker.error(codes.iterationWait, message, span)
+		return false
+	}
+	mutable locals: Set<LocalId> = [for { local } in body.modules { local }]
+	for position in 0..body.locals.length {
+		if body.isSharedPlace(small(position)) { locals.add(small(position)) }
+	}
+	for (local, _) in body.derived { locals.add(local) }
+	for local in locals.values().toArray().sort() {
+		let reads = sharedReads(checker, body, local) ?? continue
+		if body.iterations.some((iteration) => iteration.root == local) {
+			let shared = Shared {
+				reads
+				code = codes.iterationWait
+				message = "Other tasks could change this collection while the loop waits. Iterate over a copy (`for item in copy items`) or a local value"
+				span
+			}
+			if not refuseShared(checker, body, shared) { return false }
+		}
+		let isKept = body.returnRule is ReturnRule.TopLevel
+			and not isNamedByFunctions(checker, reads)
+			and not isWatched(checker, body, local)
+		if not isKept
+			and not given.includes(local)
+			and not waits.forget(checker, body, local, span) {
+			return false
+		}
+	}
+	for write in body.watched() {
+		if not captures.writeAgain(checker, body, write, span) { return false }
+	}
+	true
+}
+
+function isNamedByFunctions = (
+	checker: Checker
+	reads: Reads
+): Boolean mutates checker.state.functionNames => {
+	if reads.anyModule { return true }
+	for module in reads.modules {
+		let name = checker.state.globals.nameOf(module).text
+		if functionNames.namedBy(checker, name) == NamedBy.functions { return true }
+	}
+	false
+}
+
+-- Refuses the place with the message `watched` when a block can change it.
+function givePlace = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	isCaptured: Boolean
+	watched: String
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	let { root as origin } = iteration.expandPaths(body, checker.state.types, local, [])
+	if isWatched(checker, body, origin) {
+		checker.error(codes.argumentAlias, watched, span)
+		return false
+	}
+	-- The code that captures a derived value has it up to date at each read, and that which captures
+	-- a place of a component knows that it can change.
+	let isLive = body.derived.includes(local) or body.isSharedPlace(local)
+	if isCaptured and isLive { return true }
+	let reads = sharedReads(checker, body, origin) ?? return true
+	let shared = Shared {
+		reads
+		code = codes.argumentAlias
+		message = "Other tasks could change this value while the function waits. Give a copy (`copy value`), or read it by its name in the function"
+		span
+	}
+	refuseShared(checker, body, shared)
+}
+
+-- The top level can be the only code that changes the value.
+function refuseShared = (
+	checker: Checker
+	body: Body
+	shared: Shared
+): Boolean mutates checker.state => {
+	if body.returnRule is not ReturnRule.TopLevel {
+		checker.error(shared.code, shared.message, shared.span)
+		return false
+	}
+	-- The call of an `await` has already said it.
+	let isKnown = checker.state.shared.some(
+		(known) =>
+			known.reads == shared.reads
+				and known.code == shared.code
+				and shared.span.start <= known.span.start
+				and known.span.end <= shared.span.end
+	)
+	if checker.state.loops.rehearsing is none and not isKnown {
+		checker.state.shared.push(shared)
+	}
+	true
+}

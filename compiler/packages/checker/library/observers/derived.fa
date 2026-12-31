@@ -60,6 +60,10 @@ export namespace = {
 		function reaches = (self, module: ModuleId): Boolean =>
 			self.anyModule or self.modules.includes(module)
 
+		-- Whether one of these module values can be among them.
+		function reach = (self, test: (module: ModuleId) => Boolean): Boolean =>
+			self.anyModule or self.modules.some(test)
+
 		function include = (self, other: Reads) mutates self => {
 			for place in other.places { self.places.add(place) }
 			for module in other.modules { self.modules.add(module) }

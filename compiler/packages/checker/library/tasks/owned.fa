@@ -1,0 +1,81 @@
+-- A `start` that nothing keeps, in the code of a component. Its task belongs to the instance, which
+-- cancels it when it ends. The task uses the places of the component as an event handler does.
+use { Checker } = root.check
+use {
+	Category
+	ExpressionId
+	ExpressionKind
+	FunctionType
+	LocalId
+	ObjectPart
+	Statement
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use display = root.components.display
+use expressions = root.expressions
+use functions = root.functions.core
+use identity = root.identity
+use { Body } = root.scopes
+use { Value } = root.values
+use { at } = deps.foundation
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- The name of what an instance receives, which stands for the instance in all its code. The
+	-- source can't write it.
+	let instance = "%instance"
+
+	-- Gives to the instance the function of a task, with the values of its parameters. An instance
+	-- rendered to a value ends at once, before the task could run.
+	function startedByInstance = (
+		checker: Checker
+		body: Body
+		holder: LocalId
+		task: ExpressionId
+		span: SourceSpan
+	): ExpressionId? mutates checker.state, body => {
+		let call = copy checker.state.code.expression(task).kind
+		if call is not ExpressionKind.IndirectCall { return none }
+		let callee = copy checker.state.code.expression(call.callee).kind
+		if callee is not ExpressionKind.Closure { return none }
+		mutable captures = copy callee.captures
+		for argument in call.arguments {
+			let { valueType, span as argumentSpan } = checker.state.code.expression(argument)
+			if checker.state.types.ownership(valueType) == Category.unique {
+				let message = "The task of a component would copy this value, which can't be copied. Let the code of the task make it, or start the task in a function outside the component"
+				checker.error(codes.uniqueCopy, message, argumentSpan)
+				return none
+			}
+			let kind = ExpressionKind.Copy { operand = argument }
+			captures.push(checker.state.code.add(kind, valueType, argumentSpan))
+		}
+		let signature = FunctionType { isAsync = true, isLent = true, result = ValueType.Void }
+		let functionType = identity.addSignature(checker, signature)
+		let closure = ExpressionKind.Closure { functionId = callee.functionId, captures }
+		let code = checker.state.code.add(closure, functionType, span)
+		if body.local(holder).valueType is not ValueType.Integer {
+			let local = body.temporary(span, functionType)
+			let block = checker.state.code.addBlock({
+				statements = [Statement.Declare { local, value = code }]
+			})
+			let kind = ExpressionKind.Sequence { block }
+			return checker.state.code.add(kind, ValueType.Void, span)
+		}
+		let start = display.managerFunction(checker, "start") ?? return none
+		let startType = start.valueType()
+		let started = copy start.kind(checker.state.code)
+		if startType is not ValueType.Function or started is not ExpressionKind.Closure {
+			return none
+		}
+		let parameter = at(checker.state.types.signature(startType.id).parameters, 1)
+		let parts = [ObjectPart.Value { field = 0, value = code }]
+		let work = checker.state.code.add(ExpressionKind.Object { parts }, parameter, span)
+		let number = expressions.localValue(checker, body, holder, span) ?? return none
+		let kind = ExpressionKind.Call {
+			callee = functions.recordCall(checker, started.functionId, span) ?? return none
+			arguments = [number.expression, work]
+		}
+		checker.state.code.add(kind, ValueType.Void, span)
+	}
+}

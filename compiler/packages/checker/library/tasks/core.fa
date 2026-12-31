@@ -1,0 +1,233 @@
+-- Async code and tasks: what an `await` waits for, and the types it reads.
+use branches = root.branches
+use { Checker } = root.check
+use {
+	Builtin
+	Callee
+	Code
+	ExpressionId
+	ExpressionKind
+	BlockId
+	FunctionId
+	Statement
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use errors = root.errors
+use expressions = root.expressions
+use namedUnions = root.namedUnions
+use { Body, ReturnRule } = root.scopes
+use statements = root.statements
+use syntax = root.syntax
+use { View } = root.syntax
+use fresh = root.tasks.fresh
+use waits = root.tasks.waits
+use { Value, Wants } = root.values
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use tasks = core
+
+export namespace = {
+	-- `Task<T>`, or `Task<T> throws E`.
+	function writtenTask = (
+		checker: Checker
+		arguments: Array<NodeId>
+		thrown: NodeId?
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		if arguments.length != 1 {
+			let message = "`Task` needs one result type, as in `Task<Integer>`"
+			checker.error(codes.unknownType, message, span)
+			return none
+		}
+		let result = checker.writtenType(arguments[0], true) ?? return none
+		let failures = if thrown is none { ValueType.Never } else {
+			errors.declaredErrors(checker, thrown) ?? return none
+		}
+		checker.state.types.taskType(result, failures)
+	}
+
+	-- `await` of a call of an async function, or of a task.
+	function awaitExpression = (
+		checker: Checker
+		body: Body
+		operand: NodeId
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		if not body.isAsync {
+			misplacedAwait(checker, body, span)
+			return none
+		}
+		body.waits = true
+		let isCall = syntax.view(checker.tree, operand) is View.Call | View.SafeAccess
+		let given = if isCall { wants } else { Wants.Operand }
+		mutable value = expressions.expression(checker, body, operand, given) ?? return none
+		let isAwaited = isCall and tasks.markAwaited(checker, value.expression)
+		if value.effects.completes and not isAwaited {
+			if value.valueType() is not ValueType.Task {
+				notAwaited(checker, value)
+				return none
+			}
+			return outcome(checker, body, value, span)
+		}
+		if isAwaited and value.effects.completes and not waits.waited(checker, body, span) {
+			return none
+		}
+		value.at(checker.state.code, span)
+		value
+	}
+
+	-- Waits for the task of this place, then gives its result or fails with its error.
+	function joinTask = (
+		checker: Checker
+		body: Body
+		place: ExpressionId
+		canBeCancelled: Boolean
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let placeType = checker.state.code.expression(place).valueType
+		if placeType is not ValueType.Task { return none }
+		let task = checker.state.types.task(placeType.id)
+		let error = if canBeCancelled { cancelled(checker, span) ?? return none } else { none }
+		let failures = if error is none { task.errors } else {
+			checker.state.types.union([task.errors, error.valueType()])
+		}
+		if failures is not ValueType.Never
+			and not errors.fails(checker, body, failures, "await", span) {
+			return none
+		}
+		let kind = ExpressionKind.Join {
+			task = place
+			cancelled = error?.expression
+			blocks = false
+		}
+		Value.new(checker.state.code, kind, task.result, span)
+	}
+
+	-- The error of a task that other code ended.
+	function cancelled = (checker: Checker, span: SourceSpan): Value? mutates checker.state => {
+		let error = errors.builtinError(checker, "Cancelled") ?? return none
+		namedUnions.bareMember(checker, error, span)
+	}
+
+	-- The call that gives the value becomes awaited. A call through `?.`, or of a method that
+	-- several types share, has one in each branch.
+	function markAwaited = (
+		checker: Checker
+		id: ExpressionId
+	): Boolean mutates checker.state.code => {
+		let kind = copy checker.state.code.expression(id).kind
+		when kind is {
+			ExpressionKind.Do | ExpressionKind.Sequence as { block } => markLast(checker, block)
+			ExpressionKind.If as { thenBlock, elseBlock } => {
+				let isFirst = markLast(checker, thenBlock)
+				elseBlock is not none and markLast(checker, elseBlock) or isFirst
+			}
+			ExpressionKind.Join as join => {
+				use waited = checker.state.code.expression(id)
+				waited.kind = ExpressionKind.Join {
+					task = join.task
+					cancelled = join.cancelled
+					blocks = false
+				}
+				join.blocks
+			}
+			ExpressionKind.Index as { index } => tasks.markAwaited(checker, index.operand)
+			ExpressionKind.Call as { callee } => {
+				let canWait = when callee is {
+					Callee.Builtin as { builtin } => builtin.canWait()
+					Callee.Function as { functionId } => isAsyncFunction(checker, functionId)
+				}
+				if canWait { addAwait(checker.state.code, id) }
+				canWait
+			}
+			ExpressionKind.IndirectCall as { callee } => {
+				let calleeType = checker.state.code.expression(callee).valueType
+				let canWait = calleeType is ValueType.Function
+					and checker.state.types.signature(calleeType.id).isAsync
+				if canWait { addAwait(checker.state.code, id) }
+				canWait
+			}
+			else => false
+		}
+	}
+
+	-- The call of generated code waits when the function that it stands for can.
+	function awaited = (checker: Checker, value: Value) mutates checker.state.code => {
+		tasks.markAwaited(checker, value.expression)
+	}
+
+	-- Puts the expression in an `await`, which takes its place in the code around it.
+	function addAwait = (code: Code, id: ExpressionId) mutates code => {
+		let operand = code.copyExpression(id)
+		use expression = code.expression(id)
+		expression.kind = ExpressionKind.Await { operand }
+	}
+
+	function isAsyncFunction = (checker: Checker, id: FunctionId): Boolean => {
+		-- The functions of a loop rehearsal have no entry.
+		use entry = checker.state.functions.get(id)
+		entry is not none and entry.isAsync()
+	}
+}
+
+function markLast = (checker: Checker, id: BlockId): Boolean mutates checker.state.code => {
+	use block = checker.state.code.block(id)
+	let result = block.result
+	if result is not none { return tasks.markAwaited(checker, result) }
+	let last = copy block.statements.get(block.statements.length - 1)
+	last is Statement.Expression and tasks.markAwaited(checker, last.value)
+}
+
+-- Waits for a task and takes its result. The handle stays in a local until then.
+function outcome = (
+	checker: Checker
+	body: Body
+	value: Value
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let canBeCancelled = not fresh.isFresh(checker, body, value.expression)
+	if not waits.waited(checker, body, span) { return none }
+	let effects = value.effects
+	let handle = body.temporary(span, value.valueType())
+	let declared = statements.initialize(checker, body, handle, value, none)
+	let task = expressions.localValue(checker, body, handle, span) ?? return none
+	let joined = tasks.joinTask(checker, body, task.expression, canBeCancelled, span) ?? return none
+	mutable block = joined.intoBlock(checker.state.code)
+	branches.prepend(checker, block, declared.statement, effects)
+	branches.intoValue(checker, block, span)
+}
+
+function misplacedAwait = (
+	checker: Checker
+	body: Body
+	span: SourceSpan
+) mutates checker.state => {
+	let advice = if body.inRounds {
+		"the rounds of a `for parallel` keep their threads. Call the function without `await`"
+	} else {
+		when body.returnRule is {
+			ReturnRule.Initializer | ReturnRule.FieldDefault =>
+				"a default or a module value is computed without waiting. Call the function without `await`"
+			ReturnRule.Watch =>
+				"a `watch` or a `mount` block can't wait. Start a task inside it, with `start do {{ … }}`"
+			ReturnRule.Derived => "a `derived` value can't wait. Let a task change a `state` value"
+			ReturnRule.Property | ReturnRule.Component =>
+				"a component and its properties are computed without waiting. Let a task change a `state` value"
+			else => "write `async` before this function, or call without `await` to keep the thread"
+		}
+	}
+	checker.error(codes.awaitContext, "`await` needs an async function: {advice}", span)
+}
+
+function notAwaited = (checker: Checker, value: Value) mutates checker.state => {
+	let given = value.valueType()
+	let mayBeTask = checker.state.types.someMember(given, (member) => member is ValueType.Task)
+	let message = if mayBeTask {
+		"{checker.typeName(given)} may hold no task: select the task before you wait for it"
+	} else {
+		"This never waits: write it without `await`"
+	}
+	checker.error(codes.awaitOperand, message, value.span())
+}

@@ -388,7 +388,7 @@ export namespace = {
 			use shared = checker.state.compileTime.shared.getOrInsert(text, [])
 			shared.push({ constant = copy constant, initializer })
 		}
-		let local = startup.initializedLocal(checker, body, initializer, span) ?? return none
+		let local = startup.initializedLocal(checker, body, initializer, span)
 		expressions.localValue(checker, body, local, span)
 	}
 

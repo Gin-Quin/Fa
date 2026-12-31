@@ -1,0 +1,110 @@
+-- A task is fresh when the code that awaits it made it and cannot have cancelled it: its `await`
+-- never fails with `Cancelled`. Any other task was received: other code may have cancelled it.
+use { Checker } = root.check
+use {
+	BlockId
+	Callee
+	ExpressionId
+	ExpressionKind
+	FunctionId
+	LocalId
+	ValueType
+} = root.checked.core
+use walk = root.checked.walk
+use functionNames = root.functionNames
+use fresh = fresh
+use { Body } = root.scopes
+
+export namespace = {
+	-- Whether no other code can have cancelled a task that the value holds.
+	function isFresh = (checker: Checker, body: Body, id: ExpressionId): Boolean => {
+		use value = checker.state.code.expression(id)
+		if not checker.state.types.holdsTask(value.valueType)
+			or body.freshValues.includes(value.span) {
+			return true
+		}
+		when value.kind is {
+			ExpressionKind.Start => true
+			ExpressionKind.Local as { local } => holdsFresh(body, local)
+			ExpressionKind.Call as { callee } =>
+				callee is Callee.Function and returnsFresh(checker, callee.functionId)
+			ExpressionKind.IndirectCall as { callee } => {
+				use called = checker.state.code.expression(callee).kind
+				if called is not ExpressionKind.Local { return false }
+				let closure = body.closure(called.local) ?? return false
+				use closed = checker.state.code.expression(closure).kind
+				closed is ExpressionKind.Closure and returnsFresh(checker, closed.functionId)
+			}
+			ExpressionKind.Array as { items } => items.every((item) => isFresh(checker, body, item))
+			ExpressionKind.Do | ExpressionKind.Sequence as { block } =>
+				endsFresh(checker, body, block)
+			ExpressionKind.If as { thenBlock, elseBlock } =>
+				endsFresh(checker, body, thenBlock)
+					and (elseBlock is none or endsFresh(checker, body, elseBlock))
+			ExpressionKind.Catch as { body as attempt, handler } =>
+				endsFresh(checker, body, attempt) and endsFresh(checker, body, handler)
+			ExpressionKind.Fallback as { left, right } =>
+				isFresh(checker, body, left) and isFresh(checker, body, right)
+			ExpressionKind.Loop as { block } =>
+				not walk.anyBreak(
+					checker.state.code
+					block
+					(value) => not isFresh(checker, body, value)
+				)
+			-- The task of an optional value.
+			ExpressionKind.Field as { object } =>
+				checker.state.code.expression(object).valueType is ValueType.Tagged
+					and isFresh(checker, body, object)
+			ExpressionKind.Tag as { data } => data is not none and isFresh(checker, body, data)
+			ExpressionKind.ObjectAlternative as { value as data } => isFresh(checker, body, data)
+			ExpressionKind.Await as { operand } => isFresh(checker, body, operand)
+			else => false
+		}
+	}
+
+	-- Notes whether the value of a block or of a `break` is fresh, before its scope closes.
+	function keepFresh = (
+		checker: Checker
+		body: Body
+		value: ExpressionId
+	) mutates body.freshValues => {
+		let { valueType, span } = checker.state.code.expression(value)
+		if not checker.state.types.holdsTask(valueType) { return }
+		body.freshValues.delete(span)
+		if isFresh(checker, body, value) { body.freshValues.add(span) }
+	}
+
+	-- Whether every task that the body gives is fresh. The block ends it.
+	function givesFresh = (checker: Checker, body: Body, block: BlockId): Boolean =>
+		not body.returnsReceived and endsFresh(checker, body, block)
+
+	function holdsFresh = (body: Body, local: LocalId): Boolean => body.facts.isFresh(local)
+
+	-- The local now holds this value. A variable can hold any task, but a collection only gets
+	-- those that are stored in it.
+	function holdTask = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		value: ExpressionId
+	) mutates checker.state.functionNames, body.facts => {
+		let { kind, isModuleValue, name, valueType } = body.local(local)
+		if valueType is none or not checker.state.types.holdsTask(valueType) { return }
+		let isVariable = kind.isMutable() and valueType is not ValueType.Array | ValueType.Table
+		let isShared = isModuleValue and functionNames.namedBy(checker, name) is not none
+		let isFresh = not isVariable and not isShared and fresh.isFresh(checker, body, value)
+		body.facts.setFresh(local, isFresh)
+	}
+}
+
+-- Whether the value of a block is fresh.
+function endsFresh = (checker: Checker, body: Body, block: BlockId): Boolean => {
+	let result = checker.state.code.block(block).result
+	result is none or fresh.isFresh(checker, body, result)
+}
+
+function returnsFresh = (checker: Checker, id: FunctionId): Boolean => {
+	-- The functions of a loop rehearsal have no entry.
+	use entry = checker.state.functions.get(id)
+	entry is not none and entry.checked is not none and entry.checked.body.givesFresh
+}

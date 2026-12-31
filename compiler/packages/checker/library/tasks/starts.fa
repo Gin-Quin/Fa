@@ -1,0 +1,990 @@
+-- `start`: the caller evaluates the arguments, then a task runs the call. The task starts the
+-- function of the call directly when it can. Otherwise a function written here receives what the
+-- call uses, and does the rest of its work in the task.
+use captures = root.access.captures
+use { Access } = root.access.core
+use branches = root.branches
+use { checkedLocal, Checker } = root.check
+use checked = root.checked.core
+use {
+	BlockId
+	Builtin
+	Callee
+	Category
+	Code
+	ExpressionId
+	ExpressionKind
+	FunctionType
+	Kind
+	Local
+	LocalId
+	Statement
+	TaskType
+	ValueType
+} = root.checked.core
+use walk = root.checked.walk
+use codes = root.codes
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use lambdas = root.functions.lambdas
+use localFunctions = root.functions.local
+use functionValues = root.functions.values
+use identity = root.identity
+use iteration = root.iteration
+use rounds = root.parallel
+use recordStores = root.recordStores
+use references = root.references.core
+use { Body, LocalKind, Started } = root.scopes
+use syntax = root.syntax
+use { Step, View } = root.syntax
+use actions = root.tasks.actions
+use builtins = root.tasks.builtins
+use owned = root.tasks.owned
+use tasks = root.tasks.core
+use waits = root.tasks.waits
+use { Effects, Value, Wants } = root.values
+use { at, small } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { Launch } = starts
+use starts = starts
+
+export namespace = {
+	-- A task under construction.
+	type Launch = {
+		-- What the handle gives. A detached task gives nothing.
+		gives: TaskType
+
+		-- The task uses no place of the code that starts it.
+		isDetached: Boolean
+
+		-- The worker that runs the task at its turn, whose handle is its first argument.
+		worker: LocalId? = none
+
+		-- The instance of a component that ends a detached task.
+		instance: LocalId? = none
+
+		-- The code of a `start do` block is checked as a closure.
+		isBlock: Boolean = false
+
+		started: Started
+
+		-- The values computed for the task, which move into it.
+		owned: Array<LocalId> = []
+
+		-- The other values that the call takes.
+		taken: Array<LocalId> = []
+
+		-- The names for places inside these values. The task gives them again.
+		steps: Array<Statement> = []
+
+		-- Whether the local is a value computed for the task, or a name for a place inside one.
+		function owns = (self, local: LocalId): Boolean =>
+			self.owned.includes(local)
+				or self.steps.some((step) => step is Statement.Borrow and step.local == local)
+
+		-- Whether the task uses this place of the code, and not a copy of its value. That of an
+		-- instance uses the places of the component.
+		function borrows = (self, body: Body, local: LocalId): Boolean =>
+			not self.isDetached or self.instance is not none and body.isLasting(local)
+	}
+
+	-- `start` of a call or of a `do` block. A statement detaches its task.
+	function startExpression = (
+		checker: Checker
+		body: Body
+		written: NodeId
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		if not rounds.staysInRound(checker, body, "`start`", span) { return none }
+		let operand = syntax.ungrouped(checker.tree, written)
+		let isDetached = wants is Wants.Discard
+		let instance = if isDetached { body.lookup(owned.instance) } else { none }
+		let expected = expressions.wanted(checker, wants, Kind.Task).type()
+		let wanted = if expected is not none and expected is ValueType.Task {
+			checker.state.types.task(expected.id)
+		} else {
+			none
+		}
+		let view = syntax.view(checker.tree, operand)
+		let isBlock = view is View.Do
+		let around = copy body.started
+		body.started = { span = checker.span(operand), errors = ValueType.Never }
+		let checkedCall = if isBlock {
+			startedBlock(checker, body, operand, wanted, isDetached, instance is not none)
+		} else {
+			startedCall(checker, body, operand, wanted)
+		}
+		let started = copy body.started
+		body.started = around
+		if checkedCall is none or started is none { return none }
+		mutable value = checkedCall
+		if not value.effects.completes and not started.isEndless {
+			value.at(checker.state.code, span)
+			return value
+		}
+		let effects = { ...value.effects, completes = true }
+		let gives = if isDetached {
+			if not handled(checker, started.errors, span) { return none }
+			TaskType { result = ValueType.Void, errors = ValueType.Never }
+		} else {
+			let given = TaskType {
+				result = starts.callResult(checker.state.code, value.expression)
+				errors = started.errors
+			}
+			if wanted is not none and canGive(checker, wanted, given) { wanted } else { given }
+		}
+		mutable task = Launch { gives, isDetached, instance, isBlock, started }
+		let launched = starts.launch(checker, body, value.expression, task) ?? return none
+		let { kind, valueType } = copy checker.state.code.expression(launched)
+		let handle = Value.new(checker.state.code, kind, valueType, span, effects = effects)
+		if not isDetached or instance is not none { return handle }
+		mutable block = handle.intoBlock(checker.state.code)
+		let detach = builtins.call(checker, Builtin.taskDetach, [], ValueType.Void, span)
+		branches.prepend(checker, block, detach.intoStatement().statement, Effects.nothing())
+		branches.intoValue(checker, block, span)
+	}
+
+	-- Keeps the steps before the call, and gives the call to a task.
+	function launch = (
+		checker: Checker
+		body: Body
+		id: ExpressionId
+		task: Launch
+	): ExpressionId? mutates checker.state, body, task => {
+		let kind = copy checker.state.code.expression(id).kind
+		if kind is ExpressionKind.Do | ExpressionKind.Sequence {
+			if not launchLast(checker, body, kind.block, task) { return none }
+			retype(checker.state.code, id, blockType(checker.state.code, kind.block))
+			return id
+		}
+		if kind is not ExpressionKind.If { return launchCall(checker, body, id, task) }
+		-- The first way is an absent receiver, or another alternative of the receiver.
+		let { thenBlock, elseBlock } = kind
+		if elseBlock is none { return launchCall(checker, body, id, task) }
+		let isOptional = isAbsent(checker.state.code, thenBlock)
+		if not isOptional and not launchLast(checker, body, thenBlock, task) { return none }
+		if not launchLast(checker, body, elseBlock, task) { return none }
+		let result = blockType(checker.state.code, elseBlock)
+		if not isOptional {
+			retype(checker.state.code, id, result)
+			return id
+		}
+		let hasHandle = result is not ValueType.Void
+		let { span } = checker.state.code.expression(id)
+		let absent = if hasHandle {
+			checker.state.code.add(ExpressionKind.None, ValueType.None, span)
+		} else {
+			none
+		}
+		use way = checker.state.code.block(thenBlock)
+		way.result = absent
+		let given = if hasHandle { checker.optional(result) } else { result }
+		retype(checker.state.code, id, given)
+		id
+	}
+
+	-- Whether a task holds its own copy of such an argument, as every engine does.
+	function isCopied = (checker: Checker, valueType: ValueType): Boolean =>
+		checker.state.types.everyMember(
+			valueType
+			(member) =>
+				member.isNumber()
+					or member
+						is ValueType.None | ValueType.Enumeration | ValueType.Boolean | ValueType.BooleanLiteral | ValueType.String | ValueType.Literal
+		)
+
+	-- The result of the started call, without the `none` of an absent receiver.
+	function callResult = (code: Code, call: ExpressionId): ValueType => {
+		use expression = code.expression(call)
+		when expression.kind is {
+			ExpressionKind.Do | ExpressionKind.Sequence as { block } => lastResult(code, block)
+			ExpressionKind.If as { thenBlock, elseBlock } => {
+				if elseBlock is none or not isAbsent(code, thenBlock) {
+					return expression.valueType
+				}
+				lastResult(code, elseBlock)
+			}
+			else => expression.valueType
+		}
+	}
+}
+
+function lastResult = (code: Code, block: BlockId): ValueType => {
+	let last = lastExpression(code, block)
+	if last is none { ValueType.Void } else { starts.callResult(code, last) }
+}
+
+-- The result of a block, or else its last statement.
+function lastExpression = (code: Code, id: BlockId): ExpressionId? => {
+	use block = code.block(id)
+	if block.result is not none { return block.result }
+	let last = copy block.statements.get(block.statements.length - 1)
+	if last is Statement.Expression { last.value } else { none }
+}
+
+function retype = (code: Code, id: ExpressionId, valueType: ValueType) mutates code => {
+	use expression = code.expression(id)
+	expression.valueType = valueType
+}
+
+function startedCall = (
+	checker: Checker
+	body: Body
+	operand: NodeId
+	wanted: TaskType?
+): Value? mutates checker.state, body => {
+	let view = syntax.view(checker.tree, operand)
+	let isCall = view is View.Call
+		or view is View.SafeAccess
+			and view.steps.length > 0
+			and at(view.steps, view.steps.length - 1).step is Step.Call
+	if not isCall {
+		let message = "`start` runs a call or a `do` block in the background"
+		checker.error(codes.notCallable, message, checker.span(operand))
+		return none
+	}
+	let wants = if wanted is not none and wanted.result.hasValues() {
+		Wants.Type { valueType = wanted.result }
+	} else {
+		Wants.Any
+	}
+	expressions.expression(checker, body, operand, wants)
+}
+
+-- The call of the block, as a function that uses the code around it.
+function startedBlock = (
+	checker: Checker
+	body: Body
+	block: NodeId
+	wanted: TaskType?
+	isDetached: Boolean
+	isLent: Boolean
+): Value? mutates checker.state, body => {
+	let expected = FunctionType {
+		isAsync = true
+		isLent
+		result = wanted?.result ?? ValueType.Void
+	}
+	let infersResult = wanted is none and not isDetached
+	let given = if isDetached {
+		lambdas.lambda(checker, body, block, expected, infersResult)
+	} else {
+		localFunctions.lending(
+			checker
+			body
+			block
+			(checker, body): Value? => lambdas.lambda(checker, body, block, expected, infersResult)
+		)
+	}
+	if given is none { return none }
+	let functionType = given.valueType()
+	if functionType is not ValueType.Function { return none }
+	let signature = copy checker.state.types.signature(functionType.id)
+	let span = checker.span(block)
+	functionValues.invoke(checker, body, signature, given, "start do", [], {}, span)
+}
+
+-- Whether a task can give its outcome where the other one is wanted.
+function canGive = (checker: Checker, wanted: TaskType, given: TaskType): Boolean =>
+	(wanted.result == given.result or checker.state.types.accepts(wanted.result, given.result))
+		and checker.state.types.accepts(wanted.errors, given.errors)
+
+-- Nobody receives the errors of a detached task.
+function handled = (
+	checker: Checker
+	failures: ValueType
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	if failures is ValueType.Never { return true }
+	let name = checker.typeName(failures)
+	let message = "Nothing waits for this task, and it can fail with `{name}`: keep it and await it, or handle the error in a `start do` block"
+	checker.error(codes.detachedErrors, message, span)
+	false
+}
+
+function launchLast = (
+	checker: Checker
+	body: Body
+	id: BlockId
+	task: Launch
+): Boolean mutates checker.state, body, task => {
+	let last = lastExpression(checker.state.code, id) ?? return false
+	use before = checker.state.code.block(id)
+	if before.result is none { before.statements.pop() } else { before.result = none }
+	let kind = copy checker.state.code.expression(last).kind
+	if kind is ExpressionKind.Join and kind.blocks {
+		let sent = actions.sentAction(checker, body, id, task) ?? return false
+		endWith(checker.state.code, id, sent)
+		return true
+	}
+	let statements = copy checker.state.code.block(id).statements
+	mutable kept: Array<Statement> = []
+	for step in statements {
+		if step is Statement.Declare {
+			let { valueType } = checker.state.code.expression(step.value)
+			if not starts.isCopied(checker, valueType) and body.closure(step.local) is none {
+				task.owned.push(step.local)
+			}
+		}
+		if step is not Statement.Borrow {
+			kept.push(copy step)
+			continue
+		}
+		let owner = iteration.placeRoot(checker.state.code, step.value)
+		if owner is not none and task.owns(owner) {
+			task.steps.push(copy step)
+		} else if task.isDetached {
+			-- A detached task borrows nothing: it receives the value of the place.
+			use state = body.local(step.local)
+			state.kind = LocalKind.Let
+			state.itemOf = none
+			kept.push(Statement.Declare { local = step.local, value = step.value })
+		} else {
+			kept.push(copy step)
+		}
+	}
+	use steps = checker.state.code.block(id)
+	steps.statements = kept
+	let started = starts.launch(checker, body, last, task) ?? return false
+	endWith(checker.state.code, id, started)
+	true
+}
+
+function launchCall = (
+	checker: Checker
+	body: Body
+	written: ExpressionId
+	task: Launch
+): ExpressionId? mutates checker.state, body, task => {
+	let { span } = checker.state.code.expression(written)
+	let instance = task.instance
+	if instance is not none and task.isBlock {
+		return owned.startedByInstance(checker, body, instance, written, span)
+	}
+	if task.isDetached and not task.isBlock and not leavesCode(checker, body, written, task) {
+		return none
+	}
+	mutable steps: Array<Statement> = []
+	mutable call = bindOperands(checker, body, written, steps, task) ?? return none
+	if instance is not none or not startsDirectly(checker, body, call, task) {
+		call = startedFunction(checker, body, call, task) ?? return none
+	}
+	if not task.isDetached {
+		for { operand, isCaptured } in operands(checker.state.code, call) {
+			if not waits.lendToTask(checker, body, operand, isCaptured) { return none }
+		}
+	}
+	let handle = if task.isDetached and task.worker is none { ValueType.Void } else {
+		checker.state.types.taskType(task.gives.result, task.gives.errors)
+	}
+	mutable started = call
+	if instance is none {
+		let kind = ExpressionKind.Start { call, isAction = task.worker is not none }
+		started = checker.state.code.add(kind, handle, span)
+	} else {
+		for { local } in task.started.writes {
+			if body.isLasting(local) { captures.givePlace(body, checker.state.types, local) }
+		}
+		started = owned.startedByInstance(checker, body, instance, call, span) ?? return none
+		retype(checker.state.code, started, handle)
+	}
+	if steps.length == 0 { return started }
+	let hasHandle = handle is not ValueType.Void
+	if not hasHandle { steps.push(Statement.Expression { value = started }) }
+	let block = checker.state.code.addBlock({
+		statements = steps
+		result = if hasHandle { started } else { none }
+	})
+	checker.state.code.add(ExpressionKind.Sequence { block }, handle, span)
+}
+
+-- Whether a detached task can outlive the code that starts it, with what the call receives.
+function leavesCode = (
+	checker: Checker
+	body: Body
+	call: ExpressionId
+	task: Launch
+): Boolean mutates checker.state => {
+	let given = operands(checker.state.code, call)
+	for { operand } in given {
+		captures.keptClosure(checker, body, operand, false, (place) => task.borrows(body, place))
+		if checker.state.code.expression(operand).kind is ExpressionKind.Closure {
+			let writes = body.access.captures
+				.called(checker.state.code, operand)
+				.filter((write) => not task.borrows(body, write.source))
+			captures.rejectCapturedWrites(checker, writes)
+		}
+	}
+	if task.instance is not none { return true }
+	let { kind, span } = copy checker.state.code.expression(call)
+	mutable received = given.map((given) => given.operand)
+	if kind is ExpressionKind.IndirectCall { received.push(kind.callee) }
+	let isLent = received.some(
+		(operand) => checker.state.types.holdsLent(checker.state.code.expression(operand).valueType)
+	)
+	if isLent {
+		let message = "Nothing ends this task with the component whose values it receives. Start it in the code of the component, or keep the task: `let task = start …`"
+		checker.error(codes.lentValueKept, message, span)
+	}
+	not isLent
+}
+
+-- What the signature of a call says of its arguments.
+type Received = { parameters: Array<ValueType>, access: Access? }
+
+function received = (checker: Checker, kind: ExpressionKind): Received? => when kind is {
+	ExpressionKind.Call as { callee } => {
+		if callee is not Callee.Function { return Received { parameters = [], access = none } }
+		use entry = at(checker.state.functions, callee.functionId)
+		if entry.signature is none { return none }
+		Received {
+			parameters = [
+				for { valueType } in entry.parameters() {
+					if valueType is not none { valueType }
+				}
+			]
+			access = copy entry.signature.contract.access
+		}
+	}
+	ExpressionKind.IndirectCall as { callee } => {
+		let calleeType = checker.state.code.expression(callee).valueType
+		if calleeType is not ValueType.Function { return none }
+		use signature = checker.state.types.signature(calleeType.id)
+		Received {
+			parameters = copy signature.parameters
+			access = copy signature.contract.access
+		}
+	}
+	else => none
+}
+
+-- The caller evaluates the operands of the call: each is then a constant or a local. Returns the
+-- call of these operands.
+function bindOperands = (
+	checker: Checker
+	body: Body
+	call: ExpressionId
+	steps: Array<Statement>
+	task: Launch
+): ExpressionId? mutates checker.state, body, steps, task => {
+	let { kind, valueType, span } = copy checker.state.code.expression(call)
+	if kind is not ExpressionKind.Call | ExpressionKind.IndirectCall { return call }
+	let { parameters, access } = received(checker, kind) ?? return none
+	mutable callee: ExpressionId? = none
+	if kind is ExpressionKind.IndirectCall {
+		callee = bindOperand(checker, body, kind.callee, none, false, steps, task) ?? return none
+	}
+	-- A later argument can change the variable that an earlier one reads.
+	mutable computed = -1
+	for argument, position in kind.arguments {
+		if not checker.state.code.expression(argument).isSettled() { computed = position }
+	}
+	mutable arguments: Array<ExpressionId> = []
+	for written, position in kind.arguments {
+		if task.isDetached
+			and access is not none
+			and not staysBehind(checker, written, access, position, parameters.length, task) {
+			return none
+		}
+		let argument = bindArgument(checker, body, written, steps, task, Position {
+			isChanged = access is not none and access.borrows(checker.state.code, position, written)
+			isRead = computed > position
+			parameter = parameters.get(position)
+			takes = access is not none and access.takes(position)
+		})
+			?? return none
+		if task.isDetached
+			and access is not none
+			and access.mutatesParameter(position)
+			and not keepsChange(checker, argument, task) {
+			return none
+		}
+		arguments.push(argument)
+	}
+	let bound = if callee is not none {
+		ExpressionKind.IndirectCall { callee, arguments }
+	} else if kind is ExpressionKind.Call {
+		ExpressionKind.Call { callee = kind.callee, arguments }
+	} else {
+		return none
+	}
+	checker.state.code.add(bound, valueType, span)
+}
+
+-- Refuses what a detached task can't receive: something of the code that starts it.
+function staysBehind = (
+	checker: Checker
+	argument: ExpressionId
+	access: Access
+	position: Integer
+	parameters: Integer
+	task: Launch
+): Boolean mutates checker.state => {
+	let isRequirement = position >= parameters
+	if not isRequirement and access.dependent(position) is none { return true }
+	let advice = if not isRequirement {
+		"a reference into another argument. Give a function that receives a value"
+	} else if task.worker is not none {
+		"a requirement. Give the value as an argument"
+	} else {
+		"a requirement. Provide it inside a `start do` block"
+	}
+	let { span } = checker.state.code.expression(argument)
+	if task.worker is none {
+		let message = "Nothing waits for this task, so it can't use {advice}"
+		checker.error(codes.detachedLoan, message, span)
+	} else {
+		let message = "A worker runs this call, so it can't use {advice}"
+		checker.error(codes.workerBoundary, message, span)
+	}
+	false
+}
+
+-- What the call says of one argument.
+type Position = {
+	-- The call changes its place.
+	isChanged: Boolean
+
+	-- A later argument can change what it reads.
+	isRead: Boolean
+
+	parameter: ValueType?
+	takes: Boolean
+}
+
+function bindArgument = (
+	checker: Checker
+	body: Body
+	written: ExpressionId
+	steps: Array<Statement>
+	task: Launch
+	place: Position
+): ExpressionId? mutates checker.state, body, steps, task => {
+	let { kind, valueType } = checker.state.code.expression(written)
+	let isDerived = kind is ExpressionKind.Local and body.local(kind.local).kind.isDerived()
+	mutable argument = written
+	if not checker.state.code.expression(written).isSettled()
+		or isDerived
+		or not starts.isCopied(checker, valueType)
+		or place.isRead and not place.isChanged
+		or readsInstance(checker, body, written) {
+		argument = bindOperand(
+			checker
+			body
+			written
+			place.parameter
+			place.isChanged
+			steps
+			task
+		)
+			?? return none
+	}
+	let bound = copy checker.state.code.expression(argument)
+	if bound.kind is not ExpressionKind.Local or not place.takes { return argument }
+	if task.instance is none {
+		task.taken.push(bound.kind.local)
+		return argument
+	}
+	let copied = ExpressionKind.Copy { operand = argument }
+	checker.state.code.add(copied, bound.valueType, bound.span)
+}
+
+-- A detached task has its own copy of what it receives: only a unique value moves into it.
+function keepsChange = (
+	checker: Checker
+	argument: ExpressionId
+	task: Launch
+): Boolean mutates checker.state => {
+	let { kind, valueType, span } = checker.state.code.expression(argument)
+	if kind is not ExpressionKind.Local
+		or task.owns(kind.local)
+		or checker.state.types.ownership(valueType) == Category.unique {
+		return true
+	}
+	let code = if task.worker is none { codes.captureWrite } else { codes.workerBoundary }
+	let advice = if task.worker is not none {
+		"Let the action give the new value"
+	} else if task.instance is not none {
+		"Let a function of the component change it by its name"
+	} else {
+		"Keep the task and await it, or write `copy` before the value"
+	}
+	let message = "The task would change its own copy of this value, and the change would be lost. {advice}"
+	checker.error(code, message, span)
+	false
+}
+
+-- Whether the argument is a place of the component that can change before the task reads it. The
+-- task then receives the value that it has now.
+function readsInstance = (checker: Checker, body: Body, argument: ExpressionId): Boolean => {
+	use { kind, valueType } = checker.state.code.expression(argument)
+	if kind is not ExpressionKind.Local or valueType is ValueType.Function { return false }
+	body.isLasting(kind.local)
+		and (body.isSharedPlace(kind.local) or body.derived.includes(kind.local))
+}
+
+-- The task needs its own value, and a structure is never copied without a word in the code.
+function needsCopy = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	valueType: ValueType
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	if checker.state.types.ownership(valueType) != Category.structure { return true }
+	let name = body.local(local).name
+	let message = "The component can change `{name}` before the task reads it. Write `copy {name}`, or let the function read `{name}` itself"
+	checker.error(codes.requiredCopy, message, span)
+	false
+}
+
+function bindOperand = (
+	checker: Checker
+	body: Body
+	operand: ExpressionId
+	parameter: ValueType?
+	isChanged: Boolean
+	steps: Array<Statement>
+	task: Launch
+): ExpressionId? mutates checker.state, body, steps, task => {
+	let { kind, valueType, span } = copy checker.state.code.expression(operand)
+	mutable given = operand
+	when kind is {
+		-- The task builds a function that only runs during its call.
+		ExpressionKind.Closure as { functionId, captures as captured } => {
+			mutable bound: Array<ExpressionId> = []
+			for capture in captured {
+				bound.push(bindCapture(checker, body, capture, steps, task) ?? return none)
+			}
+			let closure = ExpressionKind.Closure { functionId, captures = bound }
+			return checker.state.code.add(closure, valueType, span)
+		}
+		ExpressionKind.Gather => return operand
+		ExpressionKind.Local as { local } => {
+			if valueType is ValueType.Function {
+				if body.local(local).directFunction
+					and (task.borrows(body, local) or isBuiltAgain(checker, body, local)) {
+					return operand
+				}
+				body.storeFunction(local)
+			} else if isChanged {
+				return operand
+			} else if not starts.isCopied(checker, valueType) {
+				if not readsInstance(checker, body, operand)
+					or checker.state.types.ownership(valueType) == Category.unique {
+					return operand
+				}
+				if not needsCopy(checker, body, local, valueType, span) { return none }
+				given = checker.state.code.add(ExpressionKind.Copy { operand }, valueType, span)
+			}
+		}
+		else => {}
+	}
+	let givenKind = copy checker.state.code.expression(given).kind
+	let value = Value.new(checker.state.code, givenKind, valueType, span)
+	let local = boundLocal(checker, body, value, parameter, isChanged, steps, task) ?? return none
+	(expressions.localValue(checker, body, local, span) ?? return none).expression
+}
+
+function bindCapture = (
+	checker: Checker
+	body: Body
+	capture: ExpressionId
+	steps: Array<Statement>
+	task: Launch
+): ExpressionId? mutates checker.state, body, steps, task => {
+	let { kind, valueType } = checker.state.code.expression(capture)
+	-- The task computes a derived value again when it reads it.
+	let isDerived = kind is ExpressionKind.Local
+		and task.borrows(body, kind.local)
+		and body.local(kind.local).kind.isDerived()
+	if isDerived or valueType is not ValueType.Function { return capture }
+	bindOperand(checker, body, capture, none, false, steps, task)
+}
+
+-- The local that holds an operand of the call, or that names its place.
+function boundLocal = (
+	checker: Checker
+	body: Body
+	value: Value
+	parameter: ValueType?
+	isChanged: Boolean
+	steps: Array<Statement>
+	task: Launch
+): LocalId? mutates checker.state, body, steps, task => {
+	if isChanged or not task.isDetached and functionArguments.lendsPlace(checker, value) {
+		let isComputed = iteration.placeRoot(checker.state.code, value.expression) is none
+		let local = functionArguments.borrowArgument(checker, body, value, steps) ?? return none
+		if isChanged and isComputed { task.owned.push(local) }
+		return local
+	}
+	if not task.isDetached and references.matchedInPlace(checker, value) {
+		return functionArguments.lendPlace(checker, body, value, steps)
+	}
+	-- A unique value moves whole. The call in the task then lends the parts that it needs.
+	let given = value.valueType()
+	let isUnique = checker.state.types.ownership(given) == Category.unique
+	let declared = if isUnique { given } else { parameter ?? given }
+	let local = functionArguments.bindArgument(checker, body, declared, value, steps) ?? return none
+	if not starts.isCopied(checker, given) { task.owned.push(local) }
+	local
+}
+
+-- Whether the task can start the function itself: it receives what the caller lends, and gives the
+-- outcome of the task.
+function startsDirectly = (
+	checker: Checker
+	body: Body
+	call: ExpressionId
+	task: Launch
+): Boolean => {
+	if task.steps.length > 0 { return false }
+	let given = directOutcome(checker, call) ?? return false
+	given == task.gives and operands(checker.state.code, call).every((given) => {
+		use { kind, valueType } = checker.state.code.expression(given.operand)
+		starts.isCopied(checker, valueType)
+			or not task.isDetached
+				and kind is ExpressionKind.Local
+				and not task.owned.includes(kind.local)
+				and body.closure(kind.local) is none
+	})
+}
+
+-- What the called function gives, when a task can start it.
+function directOutcome = (checker: Checker, call: ExpressionId): TaskType? => {
+	use kind = checker.state.code.expression(call).kind
+	if kind is ExpressionKind.Call and kind.callee is Callee.Function {
+		let outcome = at(checker.state.functions, kind.callee.functionId).outcome() ?? return none
+		return { result = outcome.result, errors = outcome.errors }
+	}
+	if kind is not ExpressionKind.IndirectCall { return none }
+	use callee = checker.state.code.expression(kind.callee)
+	if callee.kind is not ExpressionKind.Closure or callee.valueType is not ValueType.Function {
+		return none
+	}
+	use signature = checker.state.types.signature(callee.valueType.id)
+	{ result = signature.result, errors = signature.errors }
+}
+
+-- The function that does in the task what is left of the call. What it receives keeps the numbers
+-- that it has in the caller.
+function startedFunction = (
+	checker: Checker
+	body: Body
+	call: ExpressionId
+	task: Launch
+): ExpressionId? mutates checker.state, body, task => {
+	let { span } = checker.state.code.expression(call)
+	let isAsync = tasks.markAwaited(checker, call) or task.instance is not none
+	let result = task.gives.result
+	let block = remainingCode(checker, body, call, task) ?? return none
+	let received = builtFunctions(checker, body, block, span, task)
+	mutable locals = body.locals.map((_local) => Local { valueType = ValueType.Void })
+	for id in walk.everyLocal(checker.state.code, block) {
+		assert id < locals.length
+		locals[id] = checkedLocal(body, id) ?? return none
+	}
+	-- A kept task uses the places of the caller, itself or through a local function, and can
+	-- compute a derived value. A detached one receives the present values.
+	mutable captured: Array<LocalId> = []
+	mutable inputs: Array<LocalId> = []
+	for id in received {
+		use state = body.local(id)
+		let isFunction = state.directFunction and state.localFunction is not none
+		if isFunction or task.borrows(body, id) and not isGiven(task, id) {
+			captured.push(id)
+		} else if id == task.worker {
+			inputs.insert(0, id)
+		} else {
+			inputs.push(id)
+		}
+	}
+	mutable used: Set<LocalId> = []
+	for id in captured {
+		used.add(id)
+		let borrowed: Map<LocalId, Boolean> = copy body.borrowedCaptures.get(id) ?? []
+		for (place, _) in borrowed { used.add(place) }
+	}
+	for id in used {
+		assert id < locals.length
+		locals[id] = checkedLocal(body, id) ?? return none
+	}
+	for local, position in locals {
+		local.names = small(position)
+		local.isCapture = false
+		local.dependent = none
+		local.projection = none
+	}
+	for id in used {
+		let { root as origin, paths } = iteration.expandPaths(body, checker.state.types, id, [])
+		use local = at(locals, id)
+		local.writesThrough = task.started.writes.some(
+			(write) =>
+				write.local == origin and paths.some((lent) => iteration.overlaps(write.path, lent))
+		)
+	}
+	for id in captured {
+		use local = at(locals, id)
+		local.isCapture = true
+		local.isLive = body.isLasting(id)
+		-- Only the handle of the task gives the blocks that it leaves.
+		local.isFollowed = local.isLive or body.local(id).isFollowed
+	}
+	for id in inputs {
+		use local = at(locals, id)
+		if local.isDerived {
+			local.isDerived = false
+			local.valueType = body.local(id).valueType ?? return none
+		}
+		-- The function of a task that an instance keeps holds these values.
+		local.isTaken = task.instance is none
+			and (isGiven(task, id) or not starts.isCopied(checker, local.valueType))
+		local.writesThrough = false
+		local.isFollowed = false
+	}
+	let captures_ = readLocals(checker.state.code, captured, locals, span)
+	let arguments = readLocals(checker.state.code, inputs, locals, span)
+	let code = checked.Body {
+		isAsync
+		requirements = inputs
+		locals
+		block
+		errors = task.gives.errors
+	}
+	let functionId = functionValues.generatedFunction(checker, "start", span, 0, result, code)
+	let signature = FunctionType { isAsync, result, errors = task.gives.errors }
+	let calleeType = identity.addSignature(checker, signature)
+	let closure = ExpressionKind.Closure { functionId, captures = captures_ }
+	let callee = checker.state.code.add(closure, calleeType, span)
+	checker.state.code.add(ExpressionKind.IndirectCall { callee, arguments }, result, span)
+}
+
+-- Whether the value was computed for the task, or the call takes it.
+function isGiven = (task: Launch, local: LocalId): Boolean =>
+	task.owned.includes(local) or task.taken.includes(local)
+
+function readLocals = (
+	code: Code
+	ids: Array<LocalId>
+	locals: Array<Local>
+	span: SourceSpan
+): Array<ExpressionId> mutates code =>
+	ids.map((id) => code.local(id, at(locals, id).valueType, span))
+
+-- The block that makes the call in the task, with the result of this one.
+function remainingCode = (
+	checker: Checker
+	body: Body
+	call: ExpressionId
+	task: Launch
+): BlockId? mutates checker.state, body, task => {
+	let { kind, valueType, span } = copy checker.state.code.expression(call)
+	mutable value = Value.new(checker.state.code, kind, valueType, span)
+	value.effects = { completes = not task.started.isEndless }
+	let result = task.gives.result
+	if result.hasValues() and value.effects.completes {
+		let wants = Wants.Type { valueType = result }
+		if not expressions.typed(checker, body, value, wants, false)
+			or not recordStores.recordStore(checker, body, value, result) {
+			return none
+		}
+	}
+	let id = value.intoBlock(checker.state.code).block
+	use block = checker.state.code.block(id)
+	let dropped = block.result
+	if not result.hasValues() and dropped is not none {
+		block.result = none
+		block.statements.push(Statement.Expression { value = dropped })
+	}
+	block.statements = [...task.steps, ...block.statements]
+	task.steps = []
+	id
+}
+
+-- Declares in the block the functions of the caller that the task builds again, and gives the other
+-- places and values that it needs.
+function builtFunctions = (
+	checker: Checker
+	body: Body
+	block: BlockId
+	span: SourceSpan
+	task: Launch
+): Array<LocalId> mutates checker.state.code, body.startedFunctions => {
+	mutable inputs: Set<LocalId> = []
+	mutable functions: Map<LocalId, ExpressionId> = []
+	mutable pending: Set<LocalId> = [
+		for local in walk.freeLocalsOfBlock(checker.state.code, block) { local }
+	]
+	loop {
+		let local = pending.values().toArray().sort().get(0) ?? break
+		pending.delete(local)
+		let isBuilt = isBuiltAgain(checker, body, local) or not task.borrows(body, local)
+		let closure = if isBuilt { body.closure(local) } else { none }
+		if closure is none {
+			inputs.add(local)
+			continue
+		}
+		let captured = walk.freeLocals(checker.state.code, closure)
+		if captured.some((id) => body.local(id).kind.isMutable()) {
+			body.startedFunctions.push({ local, span })
+		}
+		for capture in captured { pending.add(capture) }
+		functions[local] = closure
+	}
+	mutable built: Array<Statement> = []
+	for local in functions.keys().toArray().sort() {
+		built.push(Statement.Declare { local, value = functions.get(local) ?? continue })
+	}
+	use code = checker.state.code.block(block)
+	code.statements = [...built, ...code.statements]
+	inputs.values().toArray().sort()
+}
+
+-- Whether a lambda uses places of the component. The task then builds it with the places
+-- themselves, to see what they hold at each turn.
+function isBuiltAgain = (checker: Checker, body: Body, lambda: LocalId): Boolean => {
+	let closure = body.closure(lambda) ?? return false
+	walk.freeLocals(checker.state.code, closure).some((used) => body.isLasting(used))
+}
+
+-- What a call receives, and whether a function written there captures it. The captures come first.
+function operands = (
+	code: Code
+	call: ExpressionId
+): Array<{ operand: ExpressionId, isCaptured: Boolean }> => {
+	use kind = code.expression(call).kind
+	if kind is not ExpressionKind.Call | ExpressionKind.IndirectCall { return [] }
+	mutable operands: Array<{ operand: ExpressionId, isCaptured: Boolean }> = []
+	if kind is ExpressionKind.IndirectCall {
+		use callee = code.expression(kind.callee).kind
+		if callee is ExpressionKind.Closure {
+			for operand in callee.captures { operands.push({ operand, isCaptured = true }) }
+		}
+	}
+	for operand in kind.arguments { operands.push({ operand, isCaptured = false }) }
+	operands
+}
+
+function endWith = (code: Code, id: BlockId, last: ExpressionId) mutates code => {
+	let isVoid = code.expression(last).valueType is ValueType.Void
+	use block = code.block(id)
+	if isVoid {
+		block.statements.push(Statement.Expression { value = last })
+	} else {
+		block.result = last
+	}
+}
+
+-- Whether the block is the way of an absent receiver.
+function isAbsent = (code: Code, id: BlockId): Boolean => {
+	use block = code.block(id)
+	block.statements.length == 0
+		and (block.result is none or code.expression(block.result).kind is ExpressionKind.None)
+}
+
+function blockType = (code: Code, id: BlockId): ValueType => {
+	let result = code.block(id).result
+	if result is none { ValueType.Void } else { code.expression(result).valueType }
+}

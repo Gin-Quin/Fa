@@ -257,10 +257,9 @@ export namespace = {
 				or self.dependencies.some((slot) => ownedBy(slot.dependent.owner, position))
 
 		-- Whether the call reaches the place of this argument, not only its value.
-		function borrows = (self, code: Code, position: Integer, value: Value): Boolean =>
+		function borrows = (self, code: Code, position: Integer, value: ExpressionId): Boolean =>
 			self.mutatesParameter(position)
-				or self.bindsPlace(position)
-					and iteration.placeRoot(code, value.expression) is not none
+				or self.bindsPlace(position) and iteration.placeRoot(code, value) is not none
 
 		-- The access once these positions have their values. `values` gives the ones that are
 		-- bound, and `offset` counts the inputs before the remaining ones.

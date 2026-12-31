@@ -1,0 +1,576 @@
+-- Workers: `Worker { … }` declares a handle, as `@Cell { … }` does, whose contents belong to one
+-- queue. A call through the handle is an action: it goes into this queue with values of its own,
+-- and the caller waits for a task. A call through `self` stays an ordinary one, inside the action.
+use branches = root.branches
+use { Checker } = root.check
+use checked = root.checked.core
+use {
+	BlockId
+	Code
+	ExpressionId
+	ExpressionKind
+	FieldMode
+	ModuleId
+	PathStep
+	Statement
+	Target
+	TaskType
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use errors = root.errors
+use expressions = root.expressions
+use { MethodCall } = root.functions.methods
+use methods = root.functions.methods
+use graph = root.graph
+use { GraphNode } = root.graph
+use identity = root.identity
+use iteration = root.iteration
+use rounds = root.parallel
+use { Body, LocalKind } = root.scopes
+use statements = root.statements
+use combined = root.tasks.combined
+use startsTasks = root.tasks.starts
+use { Launch } = root.tasks.starts
+use { Effects, Value } = root.values
+use { at } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use actions = actions
+
+-- The method that waits, and the one that it waits for.
+type Wait = {
+	method: Integer
+	called: Integer
+
+	-- The worker existed before the one that waits for it: it comes from a field that nothing
+	-- changes. Such waits alone never make a cycle, since each one leads to an older worker.
+	isOlder: Boolean
+}
+
+-- The workers that each worker can wait for, by their declarations.
+type Waits = Map<Integer, Map<Integer, Wait>>
+
+export namespace = {
+	-- Whether the body is that of a method of a worker, which receives its contents.
+	function isAction = (checker: Checker, body: Body): Boolean => {
+		use receiver = body.locals.get(0)
+		if receiver is none or receiver.name != "self" { return false }
+		let contents = receiver.valueType
+		contents is not none
+			and contents is ValueType.Object
+			and checker.state.types.isWorker(ValueType.Cell { id = contents.id })
+	}
+
+	-- The requirements of an action: what its caller provides stays with this one.
+	function checkAction = (
+		checker: Checker
+		method: Integer
+		body: Body
+		requirements: Array<NodeId>
+	): Boolean mutates checker.state => {
+		let name = at(checker.state.functions, method).name
+		let first = requirements.get(0)
+		if first is none or name.startsWith("#") or not isAction(checker, body) { return true }
+		let message = "`{name}` runs in its worker, which receives nothing from the code around its calls. Give it the value as an argument"
+		checker.error(codes.workerBoundary, message, checker.span(first))
+		false
+	}
+
+	-- The field of a worker that a step of a path enters. That of a union can enter several.
+	function workerFields = (checker: Checker, step: PathStep): Array<UInt64> => when step is {
+		PathStep.Field as { object, field } => {
+			if object is not ValueType.Object { return [] }
+			workerFieldsOf(checker, [{ object = object.id, field }])
+		}
+		PathStep.Shared as { choices } =>
+			workerFieldsOf(
+				checker
+				choices.map(
+					(choice) => WorkerField { object = choice.object, field = choice.field }
+				)
+			)
+		else => []
+	}
+
+	-- The field of a worker that gives a value: `self.next`, an item of `self.children`, or an
+	-- immutable local that received one of them.
+	function workerField = (checker: Checker, body: Body, value: ExpressionId): UInt64? => {
+		if not checker.state.types.hasWorkers() { return none }
+		let kind = copy checker.state.code.expression(value).kind
+		let source = when kind is {
+			ExpressionKind.Copy as { operand } => operand
+			ExpressionKind.Fallback as { left, right } => {
+				let rightType = checker.state.code.expression(right).valueType
+				if rightType is ValueType.Never { left } else { value }
+			}
+			else => value
+		}
+		let places = iteration.readPlace(body, checker.state.types, checker.state.code, source)
+			?? return none
+		let fields = places.paths.map((path) => fieldOnPath(checker, path))
+		if fields.length == 0 { return none }
+		let first = at(fields, 0)
+		if fields.some((field) => field != first) { return none }
+		first ?? body.local(places.root).fromField
+	}
+
+	-- The fields of a worker, once their types are known.
+	function checkWorker = (
+		checker: Checker
+		worker: ValueType
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		if worker is not ValueType.Cell { return false }
+		let types = checker.state.types.fields(worker.id).map((field) => field.valueType)
+		types.every((valueType) => crosses(checker, valueType, "A worker", span))
+	}
+
+	-- A public `state` field of a worker, which the others can read.
+	function shownField = (checker: Checker, worker: ValueType, name: String): Integer? => {
+		if worker is not ValueType.Cell or not checker.state.types.isWorker(worker) { return none }
+		use fields = checker.state.types.fields(worker.id)
+		let position = checked.fieldNamed(fields, name) ?? return none
+		let isShown = at(fields, position).mode == FieldMode.followed and not name.startsWith("#")
+		if isShown { position } else { none }
+	}
+
+	-- `stock.available` outside the worker: what the last action known here left in the field.
+	function shown = (
+		checker: Checker
+		worker: Value
+		field: Integer
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		let cell = worker.valueType()
+		if cell is not ValueType.Cell { return none }
+		let { name, valueType } = at(checker.state.types.fields(cell.id), field)
+		if not checker.state.types.isFlat(valueType) {
+			let description = expressions.describe(checker, valueType)
+			let message = "`{name}` holds {description}, and a worker only shows numbers, texts, Booleans and choices between them. Give the value with a method"
+			checker.error(codes.workerBoundary, message, span)
+			return none
+		}
+		let kind = ExpressionKind.Shown { worker = worker.expression, field }
+		Value.new(checker.state.code, kind, valueType, span, effects = worker.effects)
+	}
+
+	-- `stock.reserve(count)`: the wait for an action, unless `start` takes its task.
+	function actionCall = (
+		checker: Checker
+		body: Body
+		worker: Value
+		name: Name
+		call: MethodCall
+	): Value? mutates checker.state, body => {
+		let span = call.span
+		if not rounds.staysInRound(checker, body, "An action of a worker", span) { return none }
+		if name.text.startsWith("#") {
+			let message = "`{name.text}` is private: only the worker calls it, with `self.{name.text}()`"
+			checker.error(codes.privateMember, message, name.span())
+			return none
+		}
+		let cell = worker.valueType()
+		if cell is not ValueType.Cell { return none }
+		let contents = ValueType.Object { id = cell.id }
+		let method = methods.valueMethod(checker, contents, name.text) ?? return none
+		let function_ = methods.methodFunction(checker, body, method, call) ?? return none
+		let handle = body.temporary(worker.span(), cell)
+		let declared = statements.initialize(checker, body, handle, worker, none)
+
+		-- The action opens its worker, then runs the call of a method on this place.
+		let state = body.temporary(span, contents)
+		use opened = body.local(state)
+		opened.kind = LocalKind.Mutable
+		opened.isBorrowed = true
+		let receiver = expressions.localValue(checker, body, state, span) ?? return none
+		let around = copy body.started
+		body.started = { span, errors = ValueType.Never, isAction = true }
+		let result = methods.userCall(checker, body, function_, receiver, call.written, span)
+		let started = copy body.started
+		body.started = around
+		if result is none or started is none { return none }
+		mutable value = result
+		if not value.effects.completes and not started.isEndless {
+			mutable block = value.intoBlock(checker.state.code)
+			branches.prepend(checker, block, declared.statement, worker.effects)
+			return branches.intoValue(checker, block, span)
+		}
+		let gives = TaskType {
+			result = startsTasks.callResult(checker.state.code, value.expression)
+			errors = started.errors
+		}
+		let received = at(checker.state.functions, function_)
+			.parameters()
+			.map((parameter) => parameter.valueType)
+		for parameter, position in received {
+			if position == 0 or parameter is none { continue }
+			if not crosses(checker, parameter, "What an action receives", span) { return none }
+		}
+		for given in [gives.result, gives.errors] {
+			if not crosses(checker, given, "What an action gives", span) { return none }
+		}
+		let held = expressions.localValue(checker, body, handle, span) ?? return none
+		let openedCell = ExpressionKind.Contents { cell = held.expression, changes = true }
+		let opening = Statement.Borrow {
+			local = state
+			value = checker.state.code.add(openedCell, contents, span)
+		}
+		-- An action receives values of its own, as a detached task does. Its first step opens the
+		-- worker.
+		mutable launch = Launch {
+			worker = handle
+			gives
+			isDetached = true
+			started
+			steps = [opening]
+		}
+		let sent = startsTasks.launch(checker, body, value.expression, launch) ?? return none
+		let effects = { ...value.effects, completes = true }
+		sentAndAwaited(
+			checker
+			body
+			name.text
+			sent
+			gives
+			effects
+			declared.statement
+			worker.effects
+			span
+		)
+	}
+
+	-- The rules of the actions that need the whole program.
+	function checkActions = (checker: Checker) mutates checker.state => {
+		mutable renewed: Set<UInt64> = []
+		for node in checker.state.graph {
+			for field in node.renewed { renewed.add(field) }
+		}
+		-- For each worker, those that its actions can wait for, with one method of each.
+		mutable waits: Waits = []
+		for method in 0..checker.state.functions.length {
+			let worker = workerOf(checker, method)
+			if worker is not none { checkMethod(checker, worker, method, renewed, waits) }
+		}
+		checkWaits(checker, waits)
+	}
+
+	-- The task of the action that this block sends and then waits for, without the wait.
+	function sentAction = (
+		checker: Checker
+		body: Body
+		block: BlockId
+		task: Launch
+	): ExpressionId? mutates checker.state => {
+		let sent = checker.state.code.block(block).statements.pop()
+		-- An action is sent before its wait.
+		if sent is not Statement.Declare { return none }
+		if task.isDetached {
+			dropOutcome(checker.state.code, sent.value)
+			return sent.value
+		}
+		let wanted = checker.state.types.taskType(task.gives.result, task.gives.errors)
+		let { kind, valueType, span } = copy checker.state.code.expression(sent.value)
+		if valueType == wanted or wanted is not ValueType.Task { return sent.value }
+		let given = Value.new(checker.state.code, kind, valueType, span)
+		combined.convertedTask(checker, body, given, wanted.id)?.expression
+	}
+}
+
+type WorkerField = { object: UInt32, field: Integer }
+
+function workerFieldsOf = (checker: Checker, fields: Array<WorkerField>): Array<UInt64> => {
+	use types = checker.state.types
+	[
+		for { object, field } in fields {
+			if types.isWorker(ValueType.Cell { id = object }) {
+				identity.named(
+					identity.identity(types, ValueType.Object { id = object })
+					at(types.fields(object), field).name
+				)
+			}
+		}
+	]
+}
+
+-- The first field of a worker that a path enters.
+function fieldOnPath = (checker: Checker, path: Array<PathStep>): UInt64? => {
+	for step in path {
+		if step is not PathStep.Field { continue }
+		let field = actions.workerFields(checker, step).get(0)
+		if field is not none { return field }
+	}
+	none
+}
+
+type KeptInside = { valueType: ValueType, reason: String }
+
+-- A type inside this one whose values can't go to a worker, or from it, since it can run on another
+-- thread. Then the reason.
+function keptInside = (checker: Checker, valueType: ValueType): KeptInside? => {
+	use types = checker.state.types
+	mutable found: KeptInside? = none
+	types.visitsType(
+		[valueType]
+		-- The fields of another worker are checked with its own type.
+		(held) => not types.isWorker(held)
+		(held) => {
+			let reason = reasonToKeep(checker, held)
+			if reason is not none { found = { valueType = held, reason } }
+			reason is not none
+		}
+	)
+	found
+}
+
+function reasonToKeep = (checker: Checker, held: ValueType): String? => {
+	use types = checker.state.types
+	when held is {
+		ValueType.Function => return "can use the values of the code that wrote it"
+		ValueType.Task | ValueType.Subscription => return "belongs to the code that started it"
+		ValueType.Pointer => return "designates memory that nothing protects"
+		ValueType.Object as { id } => {
+			if types.isWorker(ValueType.Cell { id }) {
+				return "never leaves its worker: the others only have the handle"
+			}
+		}
+		ValueType.Cell => {
+			if checker.target != Target.native and not types.isWorker(held) {
+				return "shares its contents, which only native threads can do"
+			}
+		}
+		else => {}
+	}
+	if types.destructor(held) is none { none } else { "has one owner, which releases it" }
+}
+
+function crosses = (
+	checker: Checker
+	valueType: ValueType
+	place: String
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	let kept = keptInside(checker, valueType) ?? return true
+	let description = expressions.describe(checker, kept.valueType)
+	let message = "{place} can't hold {description}, which {kept.reason}"
+	checker.error(codes.workerBoundary, message, span)
+	false
+}
+
+-- Sends the task to its worker, then waits for it in the block that opened this one.
+function sentAndAwaited = (
+	checker: Checker
+	body: Body
+	name: String
+	sent: ExpressionId
+	gives: TaskType
+	effects: Effects
+	declaration: Statement
+	workerEffects: Effects
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let { kind, valueType } = copy checker.state.code.expression(sent)
+	let task = body.temporary(span, valueType)
+	let value = Value.new(checker.state.code, kind, valueType, span, effects = effects)
+	let sending = statements.initialize(checker, body, task, value, none)
+	if gives.errors is not ValueType.Never
+		and not errors.fails(checker, body, gives.errors, name, span) {
+		return none
+	}
+	let handle = expressions.localValue(checker, body, task, span) ?? return none
+	let wait = ExpressionKind.Join { task = handle.expression, cancelled = none, blocks = true }
+	let joined = Value.new(checker.state.code, wait, gives.result, span)
+	mutable block = joined.intoBlock(checker.state.code)
+	let sendingEffects = effects.followedBy(Effects.effect(false, true))
+	branches.prepend(checker, block, sending.statement, sendingEffects)
+	branches.prepend(checker, block, declaration, workerEffects)
+	branches.intoValue(checker, block, span)
+}
+
+-- The declaration of the worker whose actions this method is among.
+function workerOf = (checker: Checker, method: Integer): Integer? => {
+	use entry = at(checker.state.functions, method)
+	let receiver = entry.parameters().get(0) ?? return none
+	let owner = entry.owner ?? return none
+	let isWorker = receiver.name == "self"
+		and not entry.name.startsWith("#")
+		and checker.state.types.declaresWorker(owner)
+	if isWorker { owner } else { none }
+}
+
+-- Finds the workers that this method can wait for, and refuses the module values that it can't use,
+-- in the code of all the functions that it runs.
+function checkMethod = (
+	checker: Checker
+	worker: Integer
+	method: Integer
+	renewed: Set<UInt64>
+	waits: Waits
+) mutates checker.state, waits => {
+	mutable seen: Set<Integer> = [method]
+	mutable pending = [method]
+	mutable position = 0
+	mutable isRefused = false
+	while 0 <= position < pending.length {
+		let running = pending[position]
+		position += 1
+		let node = copy at(checker.state.graph, running)
+		for action in node.actions {
+			-- Another worker runs it.
+			seen.add(action.functionId)
+			if not action.isKept { continue }
+			let { owner, called } = actionMethod(checker, action.functionId) ?? continue
+			let isOlder = action.field is not none and not renewed.includes(action.field)
+			use known = waits.getOrInsert(worker, [])
+			-- The other kind is the one to report.
+			if known.get(owner)?.isOlder ?? true { known[owner] = { method, called, isOlder } }
+		}
+		if not isRefused { isRefused = refusesModule(checker, method, running, node) }
+		for called in [...node.calls, ...node.handlers, ...node.destroys, ...node.ends] {
+			if not seen.includes(called) {
+				seen.add(called)
+				pending.push(called)
+			}
+		}
+	}
+}
+
+-- Whether the code of a function that an action runs uses a module value that the worker can't.
+function refusesModule = (
+	checker: Checker
+	method: Integer
+	running: Integer
+	node: GraphNode
+): Boolean mutates checker.state => {
+	for module in [...node.reads, ...node.writes] {
+		let reason = unknownToWorker(checker, module) ?? continue
+		use action = at(checker.state.functions, method)
+		-- The code of the top level comes after the functions.
+		let entry = checker.state.functions.get(running)
+		let place = if running == method or entry is none { "" } else { " in `{entry.name}`" }
+		let module_ = checker.state.globals.nameOf(module).text
+		let message = "`{action.name}` runs in its worker and uses `{module_}`{place}, which {reason}. Give it the value as an argument, or keep the value in the worker"
+		let span = action.declaration.span()
+		checker.error(codes.workerState, message, span)
+		return true
+	}
+	false
+}
+
+-- Why an action can't use this module value.
+function unknownToWorker = (checker: Checker, module: ModuleId): String? => {
+	if checker.state.globals.kind(module) is not LocalKind.Let {
+		return "other code can change at any time"
+	}
+	keptInside(checker, checker.state.globals.module(module).valueType)?.reason
+}
+
+-- The declaration of the worker and its method, for the function that an action runs.
+function actionMethod = (
+	checker: Checker
+	action: Integer
+): { owner: Integer, called: Integer }? => {
+	for called in at(checker.state.graph, action).calls {
+		let owner = checker.state.functions.get(called)?.owner ?? continue
+		if checker.state.types.declaresWorker(owner) { return { owner, called } }
+	}
+	none
+}
+
+-- Refuses the workers that can wait for each other: each one keeps its turn meanwhile.
+function checkWaits = (checker: Checker, waits: Waits) mutates checker.state => {
+	let workers = waits.keys().toArray().sort()
+	let edges = [
+		for worker in workers {
+			let others: Map<Integer, Wait> = copy waits.get(worker) ?? []
+			[
+				for other in others.keys().toArray().sort() {
+					let position = workers.indexOf(other)
+					if position is not none { position }
+				}
+			]
+		}
+	]
+	let { members } = graph.cycles(edges)
+	mutable refused: Set<Integer> = []
+	for worker, start in workers {
+		let cycle = at(members, start) ?? continue
+		let next = at(edges, start).find((other) => {
+			let wait = waits.get(worker)?.get(at(workers, other))
+			at(members, other) == cycle and wait is not none and not wait.isOlder
+		}) ?? continue
+		if refused.includes(cycle) { continue }
+		refused.add(cycle)
+		reportCycle(checker, waits, workers, wayAround(start, next, edges))
+	}
+}
+
+function reportCycle = (
+	checker: Checker
+	waits: Waits
+	workers: Array<Integer>
+	way: Array<Integer>
+) mutates checker.state => {
+	function name = (worker: Integer, method: Integer): String => {
+		let declared = at(checker.state.declaredTypes, worker).name.text
+		"`{declared}.{at(checker.state.functions, method).name}`"
+	}
+	mutable steps: Array<String> = []
+	mutable first: Integer? = none
+	for position, index in way {
+		let worker = at(workers, position)
+		let other = at(workers, at(way, (index + 1) %% way.length))
+		let wait = waits.get(worker)?.get(other) ?? continue
+		steps.push("{name(worker, wait.method)} waits for {name(other, wait.called)}")
+		if first is none { first = wait.method }
+	}
+	if first is none { return }
+	let chain = steps.join(", and ")
+	let message = "These workers could wait for each other without an end, since each one keeps its turn: {chain}. Start the action without keeping its task, let the caller do both, or call the other worker through a field that nothing changes"
+	let span = at(checker.state.functions, first).declaration.span()
+	checker.error(codes.workerCycle, message, span)
+}
+
+-- The shortest way from a worker of a cycle to itself, through this next one.
+function wayAround = (
+	start: Integer
+	next: Integer
+	edges: Array<Array<Integer>>
+): Array<Integer> => {
+	mutable previous: Map<Integer, Integer> = []
+	previous[next] = start
+	mutable pending = [next]
+	mutable position = 0
+	while 0 <= position < pending.length {
+		let worker = pending[position]
+		position += 1
+		if worker == start { break }
+		for after in at(edges, worker) {
+			if previous.includes(after) { continue }
+			previous[after] = worker
+			pending.push(after)
+		}
+	}
+	mutable way: Array<Integer> = []
+	mutable worker = previous.get(start) ?? start
+	while worker != start {
+		way.push(worker)
+		worker = previous.get(worker) ?? start
+	}
+	way.push(start)
+	way.reverse()
+}
+
+-- Nothing keeps the task: the last statement of its block starts it.
+function dropOutcome = (code: Code, id: ExpressionId) mutates code => {
+	use sent = code.expression(id)
+	sent.valueType = ValueType.Void
+	let kind = copy sent.kind
+	if kind is not ExpressionKind.Sequence { return }
+	let last = code.block(kind.block).result
+	if last is none { return }
+	dropOutcome(code, last)
+	use block = code.block(kind.block)
+	block.result = none
+	block.statements.push(Statement.Expression { value = last })
+}

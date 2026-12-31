@@ -528,7 +528,7 @@ function staticItems = (
 	let constant = known.constant
 	if ranges.isRange(checker, constant.valueType) {
 		function bound = (name: String): BigInt? => {
-			use data = constant.field(checker.state.types, name)?.data
+			let data = constant.field(checker.state.types, name)?.data
 			if data is Data.Integer { data.value } else { none }
 		}
 		let inclusive = constant.field(checker.state.types, "includesEnd") ?? return none

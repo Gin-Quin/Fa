@@ -1,0 +1,380 @@
+-- `Task.all`, `Task.any` and `Task.settled`: each one is a task that owns the others and waits for
+-- them. Its end cancels those that still run.
+use arrayMethods = root.arrayMethods.core
+use { ArrayChange } = root.arrayMethods.core
+use arrays = root.arrays
+use { checkedBody, Checker } = root.check
+use {
+	Block
+	BlockId
+	Builtin
+	Callee
+	ComparisonOperator
+	ExpressionKind
+	LocalId
+	Statement
+	TaskId
+	TaskType
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use errors = root.errors
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use functionValues = root.functions.values
+use inference = root.generics.inference
+use recordStores = root.recordStores
+use { Body, Cover, LocalKind, ReturnRule } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use fresh = root.tasks.fresh
+use tasks = root.tasks.core
+use { Effects, Value, Wants } = root.values
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { Combinator } = combined
+
+-- The tasks to combine: a parameter of the function that does it.
+type Tasks = {
+	local: LocalId
+	task: TaskType
+
+	-- The type of a handle.
+	handle: ValueType
+
+	canBeCancelled: Boolean
+	canBeAbsent: Boolean
+	span: SourceSpan
+}
+
+export namespace = {
+	type Combinator = Enum {
+		all
+		any
+		settled
+
+		function named = (name: String): Combinator? => when name is {
+			"all" => Self.all
+			"any" => Self.any
+			"settled" => Self.settled
+			else => none
+		}
+	}
+
+	function combine = (
+		checker: Checker
+		body: Body
+		combinator: Combinator
+		member: String
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let name = "Task.{member}"
+		let argument = functionArguments.singleArgument(checker, name, span, arguments, "tasks")
+			?? return none
+		let wants = commonTask(checker, body, argument)
+		let given = expressions.value(checker, body, argument, wants) ?? return none
+		let handle = checker.state.types.arrayItem(given.valueType())
+		if handle is none or handle is not ValueType.Task {
+			let written = checker.typeName(given.valueType())
+			let message = "`{name}` takes an array of tasks of one type, not {written}"
+			checker.error(codes.typeMismatch, message, given.span())
+			return none
+		}
+		let task = checker.state.types.task(handle.id)
+		let canBeCancelled = not fresh.isFresh(checker, body, given.expression)
+		let canBeAbsent = given.side().interval.minimum < 1n
+		ownerTask(checker, given, none, span, (checker, inner, local): Value? => {
+			let tasks = Tasks { local, task, handle, canBeCancelled, canBeAbsent, span }
+			when combinator is {
+				Combinator.all => everyResult(checker, inner, tasks)
+				Combinator.any => firstOutcome(checker, inner, tasks)
+				Combinator.settled => everyOutcome(checker, inner, tasks)
+			}
+		})
+	}
+
+	-- A handle has the type of the task that it names. One that this code made can become the task
+	-- of another type, which waits for the first one.
+	function convertedTask = (
+		checker: Checker
+		body: Body
+		given: Value
+		expected: TaskId
+	): Value? mutates checker.state => {
+		let span = given.span()
+		let wanted = checker.state.types.task(expected)
+		if not fresh.isFresh(checker, body, given.expression) {
+			let received = checker.typeName(given.valueType())
+			let written = checker.typeName(ValueType.Task { id = expected })
+			let message = "This task was received as {received}. Give it the type {written} where it starts"
+			checker.error(codes.typeMismatch, message, span)
+			return none
+		}
+		ownerTask(checker, given, wanted, span, (checker, inner, local): Value? => {
+			let task = expressions.localValue(checker, inner, local, span) ?? return none
+			mutable outcome = tasks.joinTask(checker, inner, task.expression, false, span)
+				?? return none
+			let wants = Wants.Type { valueType = wanted.result }
+			if wanted.result is not ValueType.Void
+				and not expressions.typed(checker, inner, outcome, wants, false) {
+				return none
+			}
+			outcome
+		})
+	}
+}
+
+-- A task that owns the tasks it waits for, with the outcomes that it was asked for or else its own.
+function ownerTask = (
+	checker: Checker
+	given: Value
+	wanted: TaskType?
+	span: SourceSpan
+	wait: (checker: Checker, body: Body, local: LocalId) => Value? mutates checker.state, body
+): Value? mutates checker.state => {
+	mutable inner = Body.new(ReturnRule.NotWritten)
+	inner.isAsync = true
+	let { local } = inner.declare("", span, LocalKind.Parameter, given.valueType())
+	let output = errors.wrapperOperation(
+		checker
+		inner
+		(checker, inner): Value? => wait(checker, inner, local)
+	)
+		?? return none
+	let outcome = wanted ?? TaskType { result = output.valueType(), errors = inner.errors }
+	inner.errors = outcome.errors
+	let block = output.intoBlock(checker.state.code).block
+	mutable checked = checkedBody(inner, block) ?? return none
+	use parameter = checked.local(local)
+	parameter.isTaken = true
+	let functionId = functionValues.generatedFunction(
+		checker
+		"join"
+		span
+		1
+		outcome.result
+		checked
+	)
+	let kind = ExpressionKind.Call {
+		callee = Callee.Function { functionId }
+		arguments = [given.expression]
+	}
+	let call = checker.state.code.add(kind, outcome.result, span)
+	let valueType = checker.state.types.taskType(outcome.result, outcome.errors)
+	let effects = given.effects.followedBy(Effects.effect(false, true))
+	let start = ExpressionKind.Start { call, isAction = false }
+	Value.new(checker.state.code, start, valueType, span, effects = effects)
+}
+
+-- The type that can hold every task of a literal, when they differ.
+function commonTask = (
+	checker: Checker
+	body: Body
+	argument: NodeId
+): Wants mutates checker.state => {
+	let list = syntax.view(checker.tree, argument)
+	if list is not View.List { return Wants.Value }
+	mutable tasks: Array<TaskType> = []
+	for item in list.items {
+		let probed = inference.probeType(checker, body, item)
+		if probed is none or probed is not ValueType.Task { return Wants.Value }
+		tasks.push(checker.state.types.task(probed.id))
+	}
+	let first = tasks.get(0) ?? return Wants.Value
+	if tasks.every((task) => task == first) or tasks.some((task) => not task.result.hasValues()) {
+		return Wants.Value
+	}
+	let result = checker.state.types.union(tasks.map((task) => task.result))
+	let failures = checker.state.types.union(tasks.map((task) => task.errors))
+	let task = checker.state.types.taskType(result, failures)
+	Wants.Type { valueType = checker.state.types.array(task) }
+}
+
+function everyResult = (
+	checker: Checker
+	body: Body
+	all: Tasks
+): Value? mutates checker.state, body => {
+	let span = all.span
+	let hasResults = all.task.result.hasValues()
+	mutable statements: Array<Statement> = []
+	if not hasResults or all.canBeCancelled or all.task.errors is not ValueType.Never {
+		let failed = endedPosition(checker, body, Builtin.taskFirstFailed, all, statements)
+			?? return none
+		let zero = Value.integer(checker.state.code, 0n, failed.valueType(), span)
+		let operators = [ComparisonOperator.greaterOrEqual]
+		let isFailure = comparisons.compared(checker, [failed, zero], operators, span)
+			?? return none
+		let failure = outcomeAt(checker, body, all, failed, all.canBeCancelled) ?? return none
+		let thenBlock = checker.state.code.addBlock({
+			statements = [failure.intoStatement().statement]
+		})
+		statements.push(onlyIf(checker, isFailure, thenBlock, span))
+	}
+	if not hasResults {
+		let block = checker.state.code.addBlock({ statements })
+		let kind = ExpressionKind.Sequence { block }
+		return Value.new(checker.state.code, kind, ValueType.Void, span)
+	}
+	let results = foldTasks(
+		checker
+		body
+		all
+		all.task.result
+		(checker, body, position): Value? => outcomeAt(checker, body, all, position, false)
+	)
+		?? return none
+	let block = checker.state.code.addBlock({ statements, result = results.expression })
+	Value.new(checker.state.code, ExpressionKind.Sequence { block }, results.valueType(), span)
+}
+
+function firstOutcome = (
+	checker: Checker
+	body: Body
+	all: Tasks
+): Value? mutates checker.state, body => {
+	let span = all.span
+	mutable statements: Array<Statement> = []
+	if all.canBeAbsent {
+		let handles = expressions.localValue(checker, body, all.local, span) ?? return none
+		let length = arrays.length(checker, handles, span)
+		let zero = Value.integer(checker.state.code, 0n, length.valueType(), span)
+		let operators = [ComparisonOperator.equal]
+		let isEmpty = comparisons.compared(checker, [length, zero], operators, span) ?? return none
+		let cancelled = tasks.cancelled(checker, span) ?? return none
+		if not errors.fails(checker, body, cancelled.valueType(), none, span) { return none }
+		let thrown = errors.thrown(checker, cancelled, span)
+		let thenBlock = thrown.intoBlock(checker.state.code).block
+		statements.push(onlyIf(checker, isEmpty, thenBlock, span))
+	}
+	let first = endedPosition(checker, body, Builtin.taskFirst, all, statements) ?? return none
+	let outcome = outcomeAt(checker, body, all, first, all.canBeCancelled) ?? return none
+	let block = outcome.intoBlock(checker.state.code).block
+	use code = checker.state.code.block(block)
+	code.statements = [...statements, ...code.statements]
+	Value.new(checker.state.code, ExpressionKind.Sequence { block }, outcome.valueType(), span)
+}
+
+-- The statement that runs this block when the condition holds.
+function onlyIf = (
+	checker: Checker
+	condition: Value
+	thenBlock: BlockId
+	span: SourceSpan
+): Statement mutates checker.state.code => {
+	let kind = ExpressionKind.If { condition = condition.expression, thenBlock, elseBlock = none }
+	Statement.Expression { value = checker.state.code.add(kind, ValueType.Void, span) }
+}
+
+-- A task without a result gives `none`.
+function everyOutcome = (
+	checker: Checker
+	body: Body
+	all: Tasks
+): Value? mutates checker.state, body => {
+	let span = all.span
+	mutable members = [
+		if all.task.result.hasValues() { all.task.result } else { ValueType.None }
+		all.task.errors
+	]
+	if all.canBeCancelled {
+		members.push((tasks.cancelled(checker, span) ?? return none).valueType())
+	}
+	let outcome = checker.state.types.union(members)
+	foldTasks(checker, body, all, outcome, (checker, body, position): Value? => {
+		let cover = Cover.Catch { errors = ValueType.Never, failures = none }
+		let covered = errors.covered(
+			checker
+			body
+			cover
+			(checker, body): Value? => outcomeAt(checker, body, all, position, all.canBeCancelled)
+		)
+			?? return none
+		let first = covered.result.intoBlock(checker.state.code).block
+		use block = checker.state.code.block(first)
+		if block.result is none {
+			let kind = ExpressionKind.None
+			let absent = checker.state.code.add(kind, ValueType.None, span)
+			use attempt = checker.state.code.block(first)
+			attempt.result = absent
+		}
+		if not recordStores.joinedBlock(checker, body, first, outcome) { return none }
+		if covered.errors is ValueType.Never {
+			let kind = ExpressionKind.Sequence { block = first }
+			return Value.new(checker.state.code, kind, outcome, span)
+		}
+		let error = body.temporary(span, covered.errors)
+		let caught = checker.state.code.local(error, covered.errors, span)
+		let handler = checker.state.code.addBlock({ result = caught })
+		if not recordStores.joinedBlock(checker, body, handler, outcome) { return none }
+		let kind = ExpressionKind.Catch { body = first, error, handler }
+		Value.new(checker.state.code, kind, outcome, span)
+	})
+}
+
+-- Waits until one of the tasks has ended in this way, and holds its position.
+function endedPosition = (
+	checker: Checker
+	body: Body
+	wait: Builtin
+	all: Tasks
+	statements: Array<Statement>
+): Value? mutates checker.state, body, statements => {
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let handles = expressions.localValue(checker, body, all.local, all.span) ?? return none
+	let kind = ExpressionKind.Call {
+		callee = Callee.Builtin { builtin = wait }
+		arguments = [handles.expression]
+	}
+	let value = checker.state.code.add(kind, integer, all.span)
+	tasks.markAwaited(checker, value)
+	let local = body.temporary(all.span, integer)
+	statements.push(Statement.Declare { local, value })
+	Value.new(checker.state.code, ExpressionKind.Local { local }, integer, all.span)
+}
+
+function outcomeAt = (
+	checker: Checker
+	body: Body
+	all: Tasks
+	position: Value
+	canBeCancelled: Boolean
+): Value? mutates checker.state, body => {
+	let handles = expressions.localValue(checker, body, all.local, all.span) ?? return none
+	let place = arrays.arrayRead(checker, handles, none, position, all.handle, all.span)
+	tasks.joinTask(checker, body, place.expression, canBeCancelled, all.span)
+}
+
+-- The array of the values that each task gives, in order.
+function foldTasks = (
+	checker: Checker
+	body: Body
+	all: Tasks
+	item: ValueType
+	read: (checker: Checker, body: Body, position: Value) => Value? mutates checker.state, body
+): Value? mutates checker.state, body => {
+	let span = all.span
+	let valueType = checker.state.types.array(item)
+	let kind = ExpressionKind.Array { items = [] }
+	let empty = Value.new(checker.state.code, kind, valueType, span)
+	let handles = expressions.localValue(checker, body, all.local, span) ?? return none
+	arrayMethods.foldCollection(
+		checker
+		body
+		handles
+		empty
+		(checker, body, _local, output, _item, position): Block? => {
+			let value = read(checker, body, position) ?? return none
+			let push = arrayMethods.changeCall(
+				checker.state.code
+				ArrayChange.push
+				[copy output, value]
+				ValueType.Void
+				span
+			)
+			{ statements = [push.intoStatement().statement], result = none }
+		}
+	)
+}

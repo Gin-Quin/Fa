@@ -1,0 +1,182 @@
+-- The operations that every engine provides: `task.cancel()`, `Task.yield()` and
+-- `std.time.sleep(milliseconds)`.
+use changes = root.access.changes
+use events = root.access.events
+use cells = root.cells
+use { checkedBody, Checker } = root.check
+use {
+	Builtin
+	Callee
+	ExpressionId
+	ExpressionKind
+	FunctionType
+	LocalId
+	PathStep
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use functions = root.functions.core
+use functionValues = root.functions.values
+use identity = root.identity
+use iteration = root.iteration
+use { Change } = root.references.core
+use { Body, LocalKind, ReturnRule } = root.scopes
+use combined = root.tasks.combined
+use { Combinator } = root.tasks.combined
+use tasks = root.tasks.core
+use { Effects, Value, Wants } = root.values
+use whenExpressions = root.whenExpressions
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use builtins = builtins
+
+export namespace = {
+	-- The call of an operation, which has an effect and completes.
+	function call = (
+		checker: Checker
+		builtin: Builtin
+		arguments: Array<ExpressionId>
+		valueType: ValueType
+		span: SourceSpan
+	): Value mutates checker.state.code => {
+		let kind = ExpressionKind.Call { callee = Callee.Builtin { builtin }, arguments }
+		let effects = Effects.effect(false, true)
+		Value.new(checker.state.code, kind, valueType, span, effects = effects)
+	}
+
+	-- A method of a task. Its result comes from `await`.
+	function taskMethod = (
+		checker: Checker
+		body: Body
+		task: Value
+		name: Name
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		if name.text != "cancel" {
+			let message = "A task has no member `{name.text}`: `await` gives its result, and `cancel()` ends it"
+			checker.error(codes.unknownMember, message, name.span())
+			return none
+		}
+		if not functions.argumentCount(checker, "cancel", span, arguments, []) { return none }
+		if events.canDisplay(checker, task.valueType()) { body.endsTask = true }
+		let place = iteration.place(checker.state.code, task.expression)
+		if place is none {
+			return whenExpressions.held(
+				checker
+				body
+				task
+				span
+				(checker, body, local): Value? => {
+					let held = expressions.localValue(checker, body, local, span) ?? return none
+					cancellation(checker, held.expression, span)
+				}
+			)
+		}
+		if not iteration.checkChange(checker, body, place.root, place.path, span, Change.Cancel) {
+			return none
+		}
+		mutable cancelled = cancellation(checker, task.expression, span)
+		cancelled.effects = task.effects.followedBy(cancelled.effects)
+		cancelled
+	}
+
+	-- The handle keeps its place, but an `await` of the task can now fail.
+	function cancelChange = (
+		checker: Checker
+		body: Body
+		local: LocalId
+		path: Array<PathStep>
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		let { root as origin } = iteration.expandPaths(body, checker.state.types, local, path)
+		body.facts.setFresh(origin, false)
+		body.local(local).captureFrom is none
+			or changes.recordChange(checker, body, local, path, Change.Cancel, span)
+	}
+
+	-- `Task.yield()`, or a combination of several tasks.
+	function taskFunction = (
+		checker: Checker
+		body: Body
+		name: Name
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		if name.text == "yield" {
+			if not functions.argumentCount(checker, "Task.yield", span, arguments, []) {
+				return none
+			}
+			return call(checker, Builtin.taskYield, [], ValueType.Void, span)
+		}
+		let combinator = Combinator.named(name.text)
+		if combinator is not none {
+			return combined.combine(checker, body, combinator, name.text, arguments, span)
+		}
+		let message = "`Task` has no function `{name.text}`: use `all`, `any`, `settled` or `yield`"
+		checker.error(codes.unknownMember, message, name.span())
+		none
+	}
+
+	-- `@taskTicket()`, `@taskPark(ticket)` and `@taskWake(ticket)`.
+	function ticketCall = (
+		checker: Checker
+		body: Body
+		name: String
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		if not cells.libraryMark(checker, name, span) { return none }
+		let integer = ValueType.Integer(expressions.integer(checker))
+		let parameters: Array<String> = if name == "@taskTicket" { [] } else { ["ticket"] }
+		if not functions.argumentCount(checker, name, span, arguments, parameters) { return none }
+		mutable values: Array<ExpressionId> = []
+		for argument in arguments {
+			let wants = Wants.Type { valueType = integer }
+			let ticket = expressions.value(checker, body, argument, wants) ?? return none
+			values.push(ticket.expression)
+		}
+		when name is {
+			"@taskTicket" => call(checker, Builtin.taskTicket, values, integer, span)
+			"@taskPark" => call(checker, Builtin.taskPark, values, ValueType.Void, span)
+			else => call(checker, Builtin.taskWake, values, ValueType.Void, span)
+		}
+	}
+
+	-- The function `std.time.sleep`.
+	function sleep = (checker: Checker, span: SourceSpan): Value? mutates checker.state => {
+		mutable body = Body.new(ReturnRule.NotWritten)
+		body.isAsync = true
+		let duration = ValueType.Integer(expressions.integer(checker))
+		let { local } = body.declare("", span, LocalKind.Parameter, duration)
+		let given = expressions.localValue(checker, body, local, span) ?? return none
+		let wait = call(checker, Builtin.sleep, [given.expression], ValueType.Void, span)
+		tasks.markAwaited(checker, wait.expression)
+		let block = wait.intoBlock(checker.state.code).block
+		let checked = checkedBody(body, block) ?? return none
+		let functionId = functionValues.generatedFunction(
+			checker
+			"sleep"
+			span
+			1
+			ValueType.Void
+			checked
+		)
+		let signature = FunctionType {
+			isAsync = true
+			parameters = [duration]
+			result = ValueType.Void
+		}
+		let valueType = identity.addSignature(checker, signature)
+		let kind = ExpressionKind.Closure { functionId, captures = [] }
+		Value.new(checker.state.code, kind, valueType, span)
+	}
+}
+
+function cancellation = (
+	checker: Checker
+	task: ExpressionId
+	span: SourceSpan
+): Value mutates checker.state.code =>
+	builtins.call(checker, Builtin.taskCancel, [task], ValueType.Void, span)

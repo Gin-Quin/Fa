@@ -193,6 +193,10 @@ impl Writer<'_, '_> {
 			_ => self.temporary(to),
 		};
 		self.transfer(transfer, from, &given, to, &received)?;
+		// The move emptied the copy.
+		if source.is_row() && transfer == Transfer::Move && Layout::of(from).managed {
+			self.move_bytes(from, &given, source)?;
+		}
 		if target.is_row() {
 			self.move_bytes(to, &received, target)?;
 		}

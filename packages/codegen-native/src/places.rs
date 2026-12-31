@@ -17,12 +17,18 @@ impl<'a> Body<'_, 'a> {
 	/// The address of a value to read and the type of what stands there. An optional reference to
 	/// nothing reads as `none`.
 	pub fn locate(&mut self, place: &Place) -> Result<(Word, &'a Type)> {
+		let (address, stored) = self.source_of(place)?;
+		Ok((self.writer.whole(stored, &address)?, stored))
+	}
+
+	/// The same, except that the address can be a row, which a move has to empty.
+	fn source_of(&mut self, place: &Place) -> Result<(Word, &'a Type)> {
 		let (address, stored) = self.designate(place)?;
 		let declared = &self.function.local(place.local).value_type;
 		if place.path.is_empty() && declared.has_none() && !stored.has_none() {
 			return Ok((self.read_optional(&address, stored, declared)?, declared));
 		}
-		Ok((self.writer.whole(stored, &address)?, stored))
+		Ok((address, stored))
 	}
 
 	/// The address of the storage of a place, which can be a row, and the type of what stands there.
@@ -194,7 +200,7 @@ impl<'a> Body<'_, 'a> {
 			Operand::Move(place) => (Transfer::Move, place),
 			_ => return unsupported(format_args!("the operand {operand:?}")),
 		};
-		let (source, from) = self.locate(place)?;
+		let (source, from) = self.source_of(place)?;
 		self.writer.transfer(transfer, from, &source, to, target)?;
 		if let Operand::Move(place) = operand {
 			self.emptied(place)?;

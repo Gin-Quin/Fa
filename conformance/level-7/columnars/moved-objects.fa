@@ -1,0 +1,29 @@
+-- An object that leaves its columnar takes what it owns with it.
+type Hero = { name: String, tags: Array<String>, power: Integer }
+type Label = { tags: Array<String>, name: String }
+type Team = { heroes: Columnar<Hero>, size: Integer }
+function create = (): Columnar<Hero> => [
+	{ name = "Ada {1}", tags = ["a{1}"], power = 1 }
+	{ name = "Bob {2}", tags = ["b{2}"], power = 2 }
+]
+
+let found = create().find((hero) => hero.power is 2)
+console.log(found)
+mutable heroes: GrowingColumnar<Hero> = []
+let first = create().find((hero) => hero.power is 1)
+if first is Hero { heroes.add(first) }
+console.log(heroes)
+
+-- objects of another type
+let labels: Columnar<Label> = create()
+console.log(labels)
+let kept = create()
+let given: Columnar<Label> = kept
+let team = Team { heroes = create(), size = 2 }
+mutable teams: Array<{ heroes: Columnar<Label> }> = []
+teams.push(team)
+console.log(given, teams)
+-- prints: { name = "Bob 2", tags = ["b2"], power = 2 }
+-- prints: [{ name = "Ada 1", tags = ["a1"], power = 1 }]
+-- prints: [{ tags = ["a1"], name = "Ada 1" }, { tags = ["b2"], name = "Bob 2" }]
+-- prints: [{ tags = ["a1"], name = "Ada 1" }, { tags = ["b2"], name = "Bob 2" }] [{ heroes = [{ tags = ["a1"], name = "Ada 1" }, { tags = ["b2"], name = "Bob 2" }] }]

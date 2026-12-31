@@ -1,0 +1,189 @@
+-- A back edge refers to a slot reserved in the same type table as any
+-- other object or union. Once the fields are known, check for a finite
+-- construction independently of the order of the declarations.
+use cells = root.cells
+use { Checker } = root.check
+use { DeclaredMember, ObjectOrigin, Types, ValueType } = root.checked.core
+use codes = root.codes
+use objects = root.objects.core
+use { Resolution } = root.objects.core
+use syntax = root.syntax
+use { View } = root.syntax
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	function resolving = (checker: Checker, position: Integer): Boolean =>
+		at(checker.state.declaredTypes, position).state is Resolution.Resolving
+
+	-- The names lead to each other, and nothing on the way has a slot.
+	function namelessCycle = (checker: Checker, span: SourceSpan) mutates checker.state => {
+		checker.error(
+			codes.infiniteType
+			"This type names itself, and only an object, a named union or an `Array` can hold itself. Use the name inside one of them, like `type Tree = {{ children: Map<String, Tree> }}`"
+			span
+		)
+	}
+
+	function recursiveSlot = (
+		checker: Checker
+		position: Integer
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		mutable aliases: Set<Integer> = []
+		mutable current = position
+		while not aliases.includes(current) {
+			aliases.add(current)
+			use declared = at(checker.state.declaredTypes, current)
+			if declared.recursive is not none { return declared.recursive.valueType }
+			let value = declared.value
+			let view = syntax.view(checker.tree, value)
+			let alias = if view is View.Name {
+				objects.declaredType(checker, view.name.text)
+			} else {
+				none
+			}
+			if alias is not none and resolving(checker, alias) {
+				current = alias
+				continue
+			}
+			if not hasSlot(checker, value) { return rereadAlias(checker, current, span) }
+			let valueType = slotOf(checker, current, value) ?? return none
+			use reserved = at(checker.state.declaredTypes, current)
+			reserved.recursive = { valueType, span }
+			return valueType
+		}
+		namelessCycle(checker, span)
+		none
+	}
+
+	-- Whether a type that names itself does not have its fields yet.
+	function isOpen = (checker: Checker, valueType: ValueType): Boolean =>
+		checker.state.openTypes.some(
+			(position) =>
+				at(checker.state.declaredTypes, position).recursive?.valueType == valueType
+		)
+
+	function finishRecursion = (
+		checker: Checker
+		position: Integer
+		valueType: ValueType
+	): ValueType? mutates checker.state => {
+		use declared = at(checker.state.declaredTypes, position)
+		let slot = copy declared.recursive
+		if slot is none { return valueType }
+		let name = declared.name.text
+		let reserved = slot.valueType
+		checker.state.types.complete(reserved, valueType)
+		if not finite(checker.state.types, reserved) {
+			checker.error(
+				codes.infiniteType
+				"This type has no finite value. End the recursion with an optional, a collection or a union member without a recursive child"
+				slot.span
+			)
+			return none
+		}
+		checker.state.types.markRecursive(reserved, name)
+		if cells.checkCells(checker, reserved, slot.span) { reserved } else { none }
+	}
+
+	-- Empty collections and nullary members are leaves. A union needs one
+	-- finite member, while a record needs all of its fields.
+	function finite = (types: Types, valueType: ValueType): Boolean => {
+		mutable pending: Array<ValueType> = []
+		types.containsType([valueType], (part) => {
+			pending.push(part)
+			false
+		})
+		mutable known: Set<ValueType> = []
+		while pending.length > 0 {
+			let before = pending.length
+			mutable waiting: Array<ValueType> = []
+			for part in pending {
+				if isFinite(types, known, part) { known.add(part) } else { waiting.push(part) }
+			}
+			pending = waiting
+			if pending.length == before or known.includes(valueType) { break }
+		}
+		known.includes(valueType)
+	}
+}
+
+function isFinite = (
+	types: Types
+	known: Set<ValueType>
+	part: ValueType
+): Boolean => when part is {
+	ValueType.Object as { id } => types.fields(id).every((field) => known.includes(field.valueType))
+	ValueType.Cell as { id } => known.includes(ValueType.Object { id })
+	ValueType.Tagged as { id } => {
+		let data = types.tagged(id).data()
+		data is none or known.includes(data)
+	}
+	ValueType.Union as union =>
+		types.alternatives(union).some((alternative) => known.includes(alternative))
+	-- Abstract generic fields carry a private Never marker. They are leaves.
+	else => true
+}
+
+-- An alias such as `type Forest = Map<String, Tree>` that `Tree` holds in turn. `Tree` is
+-- being resolved, so reading the alias again finds its slot. A cycle of such aliases alone
+-- has no slot.
+function rereadAlias = (
+	checker: Checker
+	position: Integer
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	objects.setState(checker, position, Resolution.Rereading)
+	let valueType = objects.readDeclaration(checker, position, span)
+	objects.setState(checker, position, Resolution.Resolving)
+	valueType
+}
+
+-- Whether the expression of a declaration gives an object, a named union or an `Array`.
+function hasSlot = (checker: Checker, value: NodeId): Boolean => {
+	if syntax.componentStatements(checker.tree, value) is not none { return true }
+	let view = syntax.view(checker.tree, value)
+	view is View.Object
+		or view is View.NamedUnion
+		or syntax.genericType(checker.tree, value)?.name.text == "Array"
+}
+
+function slotOf = (
+	checker: Checker
+	position: Integer
+	value: NodeId
+): ValueType? mutates checker.state => {
+	if syntax.componentStatements(checker.tree, value) is not none {
+		let origin = ObjectOrigin.Component { declaration = position }
+		return ValueType.Object { id = checker.state.types.objectWithOrigin(origin, []) }
+	}
+	let view = syntax.view(checker.tree, value)
+	if view is View.Object {
+		let origin = ObjectOrigin.Declaration { declaration = position }
+		let id = checker.state.types.objectWithOrigin(origin, [])
+		return if syntax.isCell(checker.tree, value) {
+			ValueType.Cell { id }
+		} else {
+			ValueType.Object { id }
+		}
+	}
+	let declaration = at(checker.state.types.declarations, position)
+	if view is not View.NamedUnion { return checker.state.types.reserveArray(declaration) }
+	mutable members: Array<DeclaredMember> = []
+	for node in view.members {
+		let member = syntax.view(checker.tree, node)
+		if member is View.Function { continue }
+		let name = if member is View.Name {
+			member.name
+		} else if member is View.Assignment {
+			syntax.identifier(checker.tree, member.target) ?? return none
+		} else {
+			return none
+		}
+		members.push({ name = name.text, payload = none })
+	}
+	let name = at(checker.state.declaredTypes, position).name.text
+	checker.state.types.addNamedUnion(name, declaration, members, view.areErrors)
+}

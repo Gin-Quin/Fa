@@ -1,7 +1,108 @@
--- Declared object types, their literals and their fields.
-use { ValueType } = root.checked.core
+-- Types and objects: the types declared with `type`, the object types, the object literals and
+-- the fields they are read through (design/checker.md, section 5.18).
+use { remember } = root.access.core
+use indices = root.access.indices
+use inputs = root.access.inputs
+use arithmetic = root.arithmetic
+use arrays = root.arrays
+use { Attempt } = root.attempt
+use branches = root.branches
+use cells = root.cells
+use { Checker } = root.check
+use {
+	ExpressionId
+	ExpressionKind
+	Field
+	FieldDefault
+	FieldMode
+	FieldPath
+	IndexInput
+	Kind
+	LengthUse
+	LocalId
+	ObjectId
+	ObjectOrigin
+	ObjectPart
+	PathStep
+	SpreadField
+	Statement
+	ValueType
+	fieldNamed
+	maximumDepth
+} = root.checked.core
+use codes = root.codes
+use constants = root.compileTime.constant
+use compileTime = root.compileTime.core
+use { Known } = root.compileTime.core
+use components = root.components.core
+use display = root.components.display
+use setters = root.components.mutable
+use platform = root.components.platform
+use configuration = root.configuration
+use enumerations = root.enumerations
+use errors = root.errors
+use expressions = root.expressions
+use fieldFacts = root.fieldFacts
+use flagSets = root.fields
+use functions = root.functions.core
+use foreign = root.functions.foreign
+use methods = root.functions.methods
+use functionValues = root.functions.values
+use bounds = root.generics.bounds
+use constructors = root.generics.constructors
+use { MemberInput } = root.generics.constructors
+use generics = root.generics.core
+use { Definition } = root.generics.core
+use declarations = root.generics.declarations
+use inference = root.generics.inference
+use identity = root.identity
+use iteration = root.iteration
+use iterators = root.iterators
+use { Chain } = root.iterators
+use logic = root.logic
+use members = root.members.core
+use { MethodTarget, Receiver } = root.members.core
+use modules = root.modules.core
+use { Reference } = root.modules.core
+use paths = root.modules.paths
+use declaredNames = root.names
+use { Home } = root.names
+use namedUnions = root.namedUnions
+use recursion = root.objects.recursion
+use objectUnions = root.objectUnions
+use ranges = root.ranges
+use recordStores = root.recordStores
+use references = root.references.core
+use relations = root.relations.core
+use links = root.relations.links
+use { Body, LocalKind, Rehearsal, ReturnRule, Ways } = root.scopes
+use statements = root.statements
+use syntax = root.syntax
+use { Member, SafeStep, Step, View } = root.syntax
+use builtins = root.tasks.builtins
+use tuples = root.tuples
+use { Effects, Value, Wants } = root.values
+use whens = root.whenExpressions
+use { append, at } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
+use {
+	elsewhere
+	fieldAccess
+	fieldAt
+	GivenField
+	initialValue
+	objectOf
+	pushType
+	readDeclaration
+	requireAccess
+	Resolution
+	resolved
+	setState
+	typeQualifier
+	writableField
+	writtenTwice
+} = core
 
 export namespace = {
 	-- A type declaration, including those nested inside a type. Each has one
@@ -10,9 +111,16 @@ export namespace = {
 		name: Name
 		parent: Integer?
 		scope: Integer
+		-- The expression that declares it.
 		value: NodeId
 		state: Resolution = Resolution.Pending
 		recursive: { valueType: ValueType, span: SourceSpan }? = none
+
+		-- The type, once its declaration is read without error.
+		function known = (self): ValueType? => {
+			let state = self.state
+			if state is Resolution.Done { state.valueType } else { none }
+		}
 	}
 
 	type Resolution = Union {
@@ -24,5 +132,2265 @@ export namespace = {
 		Rereading
 		-- `none` after an error, already reported.
 		Done = { valueType: ValueType? }
+	}
+
+	-- A field of an object, and the value that it receives.
+	type GivenField = {
+		field: Integer
+		value: Value
+	}
+
+	-- Record declarations before resolving references to them.
+	function declareType = (
+		checker: Checker
+		name: Name
+		parameters: Array<NodeId>
+		value: NodeId
+	) mutates checker.state => {
+		let owner = checker.state.declaredTypes.length
+		registerType(checker, name, parameters, value, none)
+		reserveMembers(checker, owner)
+	}
+
+	function reserveMembers = (checker: Checker, first: Integer) mutates checker.state => {
+		-- Reserve all nested functions before checking any declaration. Walk
+		-- the growing table instead of recursing on deeply nested syntax.
+		mutable owner = first
+		while owner < checker.state.declaredTypes.length {
+			use declaration = at(checker.state.declaredTypes, owner)
+			if declaration.state is Resolution.Pending {
+				let value = declaration.value
+				functions.declareMethods(checker, owner, value)
+				let view = syntax.view(checker.tree, value)
+				if view is View.Object {
+					for member in view.items {
+						let nested = syntax.view(checker.tree, member)
+						if nested is View.TypeDeclaration {
+							registerType(
+								checker
+								nested.name
+								nested.parameters
+								nested.value
+								owner
+							)
+						}
+					}
+				}
+			}
+			owner += 1
+		}
+	}
+
+	-- Adds a declaration, or an instance of a generic one for these arguments.
+	function pushType = (
+		checker: Checker
+		name: Name
+		value: NodeId
+		parent: Integer?
+		list: UInt64
+	) mutates checker.state => {
+		let declaration = identity.memberIdentity(checker, name, parent, list)
+		checker.state.types.declarations.push(declaration)
+		if parent is none or list == 0 {
+			let home = Home.new(parent, checker.state.modules.current)
+			let position = checker.state.declaredTypes.length
+			checker.state.names.addType(home, name.text, position)
+		}
+		let scope = checker.state.modules.current
+		checker.state.declaredTypes.push({ name, value, parent, scope })
+	}
+
+	function setState = (
+		checker: Checker
+		position: Integer
+		state: Resolution
+	) mutates checker.state => {
+		use declared = at(checker.state.declaredTypes, position)
+		declared.state = state
+	}
+
+	function nestedType = (checker: Checker, owner: Integer, text: String): Integer? =>
+		checker.state.names.declaredType(Home.Type { id = owner }, text)
+
+	-- The position of the type declared with this name.
+	function declaredType = (checker: Checker, text: String): Integer? => {
+		mutable scope = checker.state.methodOwner ?? checker.state.typeScope
+		if text == "Self" { return scope }
+		while let owner = scope {
+			let position = nestedType(checker, owner, text)
+			if position is not none { return position }
+			scope = at(checker.state.declaredTypes, owner).parent
+		}
+		typeNamed(checker, checker.state.modules.lookup(text) ?? return none)
+	}
+
+	-- The position of the type that this name declares.
+	function typeNamed = (checker: Checker, declaration: Name): Integer? => {
+		let home = Home.Scope { id = checker.state.modules.scopeOf(declaration) }
+		let position = checker.state.names.declaredType(home, declaration.text) ?? return none
+		if at(checker.state.declaredTypes, position).name == declaration { position } else { none }
+	}
+
+	-- A type alias introduces a name for the original methods. Look up their
+	-- templates on the declaration that defines them, even before the first call.
+	function methodDeclaration = (
+		checker: Checker
+		position: Integer
+		span: SourceSpan
+	): Integer? mutates checker.state => {
+		let value = at(checker.state.declaredTypes, position).value
+		let view = syntax.view(checker.tree, value)
+		if view is View.Object or view is View.Enumeration or view is View.NamedUnion {
+			return position
+		}
+		let valueType = resolved(checker, position, span) ?? return none
+		methods.methodOwnerFor(checker, valueType)
+	}
+
+	-- All declarations have been registered before signatures and bodies are checked.
+	function declaredErrorsAt = (checker: Checker, position: Integer): Boolean => {
+		let value = at(checker.state.declaredTypes, position).value
+		let view = syntax.view(checker.tree, value)
+		view is View.NamedUnion and view.areErrors
+	}
+
+	-- The type that a declared type names. A type met again while it is resolved holds itself.
+	-- A chain of names nests like code.
+	function resolved = (
+		checker: Checker
+		position: Integer
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		use declared = at(checker.state.declaredTypes, position)
+		let state = declared.state
+		when state is {
+			Resolution.Done as { valueType } => valueType
+			Resolution.Resolving => recursion.recursiveSlot(checker, position, span)
+			Resolution.Rereading => {
+				recursion.namelessCycle(checker, span)
+				none
+			}
+			Resolution.Pending => resolvePending(checker, position, declared.value, span)
+		}
+	}
+
+	function readDeclaration = (
+		checker: Checker
+		position: Integer
+		span: SourceSpan
+	): ValueType? mutates checker.state => {
+		let scope = at(checker.state.declaredTypes, position).scope
+		modules.inScope(checker, scope, (checker): ValueType? => {
+			checker.state.typeScope = position
+			generics.activateType(checker, position)
+			let producer = at(checker.state.types.declarations, position)
+			identity.producing(
+				checker
+				producer
+				(checker): ValueType? =>
+					checker.once(
+						none
+						(checker): ValueType? =>
+							checker.nested(
+								span
+								1
+								(checker): ValueType? => readExpression(checker, position, span)
+							)
+					)
+			)
+		})
+	}
+
+	-- `{ x: Integer, y: Integer }`: each field once, with a type that has values.
+	function objectType = (
+		checker: Checker
+		nodes: Array<NodeId>
+	): ValueType? mutates checker.state => ValueType.Object {
+		id = declaredObject(checker, ObjectSite.Anonymous, nodes) ?? return none
+	}
+
+	-- An inline record belongs to its union for private field access.
+	-- Its fields cannot declare methods or nested types of their own.
+	function payloadType = (
+		checker: Checker
+		nodes: Array<NodeId>
+	): ObjectId? mutates checker.state => declaredObject(checker, ObjectSite.Payload, nodes)
+
+	-- `{ x: Integer, y: Integer }`: an object type is named by its fields, and a tuple type by
+	-- its items, `Tuple<Integer, String>`.
+	function objectName = (checker: Checker, object: ObjectId): String => {
+		use fields = checker.state.types.fields(object)
+		if checker.state.types.isTuple(object) {
+			let items = fields.map((field) => checker.typeName(field.valueType))
+			return "Tuple<{items.join(", ")}>"
+		}
+		if fields.length == 0 { return "{{}}" }
+		let items = fields.map((field) => {
+			let mode = when field.mode is {
+				FieldMode.followed => "state "
+				FieldMode.isReadonly => "readonly "
+				FieldMode.plain => ""
+			}
+			"{mode}{field.name}: {checker.typeName(field.valueType)}"
+		})
+		"{{ {items.join(", ")} }}"
+	}
+
+	-- `Point(3, 4)`: an object type is not called, nor a tuple type.
+	function constructorCall = (
+		checker: Checker
+		name: String
+		object: ObjectId
+		span: SourceSpan
+	) mutates checker.state => {
+		use fields = checker.state.types.fields(object)
+		let message = if checker.state.types.isTuple(object) {
+			let items = fields.map((_field) => "…")
+			"A tuple is written with parentheses, not called: write `({items.join(", ")})`"
+		} else {
+			let items = fields.map((field) => "{field.name} = …")
+			"An object is created with braces, not called: write `{name} {{ {items.join(", ")} }}`"
+		}
+		checker.error(codes.constructorCall, message, span)
+	}
+
+	-- An object literal, after its written type or where an object type is expected: exactly
+	-- the fields of the type, each once, in any order. Without a type, the fields in the
+	-- written order, each with the type of its value. Written values run first, followed by
+	-- omitted defaults in field order.
+	function objectLiteral = (
+		checker: Checker
+		body: Body
+		written: NodeId?
+		nodes: Array<NodeId>
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body => {
+		mutable writtenType: ValueType? = none
+		if written is not none {
+			writtenType = writtenLiteralType(checker, body, written, nodes, wants) ?? return none
+		}
+		let flags = writtenType ?? flagSets.expectedFlags(checker, wants)
+		let wanted = expressions.wanted(checker, wants, Kind.Object)
+		let wantsObject = wanted is Wants.Type and wanted.valueType is ValueType.Object
+		if flags is ValueType.Fields
+			and (writtenType is not none
+				or not wantsObject
+				or nodes.every((node) => syntax.flag(checker.tree, node) is not none)) {
+			return flagSets.keySet(checker, flags.id, nodes, span)
+		}
+		let shared = expectedCell(checker, writtenType, wants)
+		mutable expected: ObjectId? = shared
+		if expected is none and writtenType is ValueType.Tagged {
+			expected = namedUnions.memberObject(checker, writtenType.id, span) ?? return none
+		} else if expected is none and writtenType is not none {
+			expected = literalType(checker, writtenType, span) ?? return none
+		} else if expected is none {
+			let found = objectUnions.expectedObject(checker, wants, nodes)
+			if found is not none
+				and not checker.state.types.isWorker(ValueType.Cell { id = found }) {
+				expected = found
+			}
+		}
+		mutable literal = Literal.of(checker, expected)
+		if expected is not none {
+			literal.component = checker.state.types.component(ValueType.Object { id = expected })
+		}
+		if not giveMembers(checker, body, nodes, literal) {
+			return stoppedLiteral(checker, literal, span)
+		}
+		if expected is not none and not completeLiteral(checker, body, expected, literal, span) {
+			return none
+		}
+		let object = expected ?? checker.state.types.addObject(literal.fields)
+		if not literal.effects.completes { return stoppedLiteral(checker, literal, span) }
+		mutable value = literalValue(checker, literal, object, span) ?? return none
+		if writtenType is ValueType.Tagged {
+			return namedUnions.tag(checker.state.code, writtenType.id, value, span)
+		}
+		if shared is not none { cells.share(checker.state.code, value, shared, span) }
+		value
+	}
+
+	-- The element that an application displays: nothing gives its properties but their defaults, and
+	-- the command line.
+	function rootElement = (
+		checker: Checker
+		body: Body
+		component: Integer
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let valueType = resolved(checker, component, span) ?? return none
+		if valueType is not ValueType.Object { return none }
+		let object = valueType.id
+		mutable literal = Literal.of(checker, object)
+		literal.component = component
+		let position = fieldNamed(literal.fields, "arguments")
+		-- A mutable one needs a place, which the command line is not.
+		if position is not none and fieldNamed(literal.fields, "#arguments") is none {
+			let declared = at(literal.fields, position).valueType
+			let value = platform.rootArguments(checker, declared, span)
+			if value is not none {
+				literal.positions.push(position)
+				literal.giveValue(position, value)
+			}
+		}
+		let missing = missingFields(checker, body, object, literal, span) ?? return none
+		if missing.length > 0 {
+			checker.error(
+				codes.missingField
+				"An application starts with this component, so nothing gives it {missing.join(", ")}: write a default for each"
+				span
+			)
+			return none
+		}
+		literalValue(checker, literal, object, span)
+	}
+
+	-- `name: Type = Type { … }`: a declaration or a field that writes its type, then a literal
+	-- that writes it again.
+	function writtenTwice = (
+		checker: Checker
+		written: Attempt<ValueType>
+		value: NodeId
+		given: Value
+	) mutates checker.state => {
+		let view = syntax.view(checker.tree, value)
+		if view is not View.TypedObject { return }
+		if written is Attempt.Found
+			and written.value == given.valueType()
+			and given.kind(checker.state.code) is ExpressionKind.Object {
+			checker.warning(
+				codes.typeWrittenTwice
+				"The type is already written before `=`: write the literal alone, like `{{ x = 0 }}`"
+				checker.span(view.typeName)
+			)
+		}
+	}
+
+	-- The object type of the source of a spread or of the target of `.=`: a value present by the
+	-- facts, of an object type that is not a tuple.
+	function objectOf = (
+		checker: Checker
+		value: Value
+		operator: String
+	): ObjectId? mutates checker.state, value => {
+		if not expressions.present(checker, value, operator) { return none }
+		namedUnions.objectData(checker, value)
+		let valueType = value.valueType()
+		if valueType is ValueType.Object and not checker.state.types.isTuple(valueType.id) {
+			return valueType.id
+		}
+		let subject = arithmetic.subject(checker, value.span())
+		let description = expressions.describe(checker, valueType)
+		checker.error(
+			codes.typeMismatch
+			"{subject} is {description}, which has no fields: `{operator}` takes an object"
+			value.span()
+		)
+		none
+	}
+
+	-- The values that `.=` assigns to the fields of an object of type `object`, in the written
+	-- order: each checked as a value of a literal of that type. A spread is refused.
+	function updatedFields = (
+		checker: Checker
+		body: Body
+		object: ObjectId
+		nodes: Array<NodeId>
+	): Array<GivenField>? mutates checker.state, body => {
+		mutable literal = Literal.of(checker, object)
+		mutable updated: Array<GivenField> = []
+		mutable isValid = true
+		for node in nodes {
+			if refusesFunction(checker, node) {
+				isValid = false
+				continue
+			}
+			if syntax.member(checker.tree, node) is Member.Spread {
+				checker.error(
+					codes.updateNotInPlace
+					"`.=` takes fields written in place, not a spread: assign a new object, like `settings = {{ ...other, port = 8080 }}`"
+					checker.span(node)
+				)
+				isValid = false
+				continue
+			}
+			let given = givenField(checker, body, node, literal)
+			if given is none {
+				isValid = false
+				continue
+			}
+			updated.push(given)
+			if isValid and not given.value.effects.completes { break }
+		}
+		if isValid { updated } else { none }
+	}
+
+	-- What an object receives for a field that its literal leaves out.
+	function initialValue = (
+		checker: Checker
+		body: Body
+		default: FieldDefault
+		valueType: ValueType
+		span: SourceSpan
+	): Value? mutates checker.state, body => when default is {
+		FieldDefault.Expression as { node, owner } =>
+			defaultValue(checker, body, node, valueType, owner)
+		FieldDefault.Literal as { valueType as literal } =>
+			constants.onlyValue(checker, literal, span)
+		FieldDefault.Empty => emptyObject(checker, body, valueType, span)
+		FieldDefault.Configuration as { initial } =>
+			configuration.configurationDefault(checker, initial, valueType, span)
+	}
+
+	-- An object whose fields all have a default.
+	function emptyObject = (
+		checker: Checker
+		body: Body
+		valueType: ValueType
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		if valueType is not ValueType.Object { return none }
+		mutable literal = Literal.of(checker, valueType.id)
+		missingFields(checker, body, valueType.id, literal, span) ?? return none
+		literalValue(checker, literal, valueType.id, span)
+	}
+
+	-- Checks an expression of a declaration for the code that uses it.
+	function elsewhere = <Result>(
+		checker: Checker
+		index: NodeId
+		owner: Integer?
+		check: (checker: Checker) => Result? mutates checker.state
+	): Result? mutates checker.state => {
+		let loops = copy checker.state.loops
+		checker.state.loops = {}
+		checker.state.loops.rehearsing = loops.rehearsing ?? Rehearsal.default
+		let result = checker.nested(
+			checker.span(index)
+			1
+			(checker): Result? => modules.inSource(checker, index, owner, check)
+		)
+		checker.state.loops = loops
+		result
+	}
+
+	-- Each step from the root of an assigned place must be writable.
+	function writablePath = (
+		checker: Checker
+		body: Body
+		value: Value
+		prefix: Array<Statement>
+	): FieldPath? mutates checker.state, body, value, prefix =>
+		placePath(checker, body, value, prefix, true)
+
+	-- Read and write paths must both keep each index fixed for the duration of a use. The
+	-- expression of the value then reads the fixed indices.
+	function placePath = (
+		checker: Checker
+		body: Body
+		value: Value
+		prefix: Array<Statement>
+		isWriting: Boolean
+	): FieldPath? mutates checker.state, body, value, prefix => {
+		let place = fixedPlace(checker, body, value.expression, prefix, isWriting) ?? return none
+		value.expression = place.expression
+		copy place.path
+	}
+
+	-- Methods, including specializations of the declaring type, may
+	-- update their own readonly fields through a mutable receiver.
+	function mayWriteField = (checker: Checker, object: ObjectId, field: Integer): Boolean => {
+		let mode = at(checker.state.types.fields(object), field).mode
+		mode != FieldMode.isReadonly
+			or sameDeclaration(
+				checker
+				checker.state.types.objectOwner(object)
+				checker.state.methodOwner
+			)
+	}
+
+	function sameDeclaration = (checker: Checker, owner: Integer?, other: Integer?): Boolean => {
+		if owner is none or other is none { return false }
+		let name = at(checker.state.declaredTypes, owner).name
+		name == at(checker.state.declaredTypes, other).name
+	}
+
+	function writableField = (
+		checker: Checker
+		object: ValueType
+		field: Integer
+		span: SourceSpan
+	): PathStep? mutates checker.state => {
+		if object is ValueType.Object and not mayWriteField(checker, object.id, field) {
+			let name = at(checker.state.types.fields(object.id), field).name
+			checker.error(
+				codes.readonlyField
+				"The field `{name}` is readonly: give it a value in the literal"
+				span
+			)
+			return none
+		}
+		PathStep.Field { object, field }
+	}
+
+	-- A local can shadow the name of a type in a qualified member.
+	function typeQualifier = (
+		checker: Checker
+		body: Body
+		index: NodeId
+	): ValueType? mutates checker.state => {
+		let generic = generics.genericAt(checker, body, index)
+		if generic is not none and not generic.template.isFunction() {
+			return generics.appliedType(
+				checker
+				generic.template
+				generic.explicit ?? []
+				checker.span(index)
+			)
+		}
+		let view = syntax.view(checker.tree, index)
+		if view is not View.Name { return none }
+		let text = view.name.text
+		if body.lookup(text) is not none { return none }
+		if text == "CapacityError" {
+			return ValueType.Tagged { id = errors.builtinError(checker, text) ?? return none }
+		}
+		let bound = generics.boundType(checker, text)
+		if bound is not none { return bound }
+		let position = declaredType(checker, text) ?? return none
+		resolved(checker, position, view.name.span())
+	}
+
+	-- `a.b.c` starts with a value or a qualified member. Each step after the first
+	-- nests one level deeper.
+	function access = (
+		checker: Checker
+		body: Body
+		operands: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		-- A test narrows the place of a union in the storage of the constant that holds it.
+		let known = compileTime.constantField(checker, body, operands)
+		if known is Known.Failed { return none }
+		if known is Known.Value and known.constant.valueType is not ValueType.Union {
+			return compileTime.constantValue(checker, body, known.constant, span)
+		}
+		let levels = if operands.length > 2 { operands.length - 2 } else { 0 }
+		checker.nested(span, levels, (checker): Value? => readAccess(checker, body, operands, span))
+	}
+
+	-- `left?.a.b?.c`: a safe access on the value of `left`.
+	function safeAccess = (
+		checker: Checker
+		body: Body
+		left: NodeId
+		steps: Array<SafeStep>
+		wants: Wants
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		-- A method can change the element that a lookup finds.
+		let calls = steps.some((part) => part.step is Step.Call)
+		let wanted = if calls or wants is Wants.Reference {
+			Wants.Reference
+		} else {
+			Wants.Operand
+		}
+		let subject = expressions.value(checker, body, left, wanted) ?? return none
+		inputs.checkBorrowedInput(checker, body, subject)
+		mutable value = safeRead(checker, body, subject, steps) ?? return none
+		value.at(checker.state.code, span)
+		value
+	}
+
+	function requireAccess = (
+		checker: Checker
+		owner: Integer?
+		text: String
+		span: SourceSpan
+	): Boolean mutates checker.state => {
+		-- Different specializations of one declaration share its private scope.
+		if text.startsWith("#") and not sameDeclaration(checker, owner, checker.state.methodOwner) {
+			checker.error(
+				codes.privateMember
+				"Only functions of the declaring type can use `{text}`"
+				span
+			)
+			return false
+		}
+		true
+	}
+
+	-- Whether the code being checked can name a field of this type.
+	function seesField = (checker: Checker, valueType: ValueType, text: String): Boolean =>
+		not text.startsWith("#")
+			or owners(checker, valueType).every(
+				(owner) => sameDeclaration(checker, owner, checker.state.methodOwner)
+			)
+
+	function fieldAccess = (
+		checker: Checker
+		valueType: ValueType
+		name: Name
+	): Boolean mutates checker.state => {
+		if name.text.startsWith("#") {
+			for owner in owners(checker, valueType) {
+				if not requireAccess(checker, owner, name.text, name.span()) { return false }
+			}
+		}
+		true
+	}
+
+	-- The field at this position of an object of type `id`, or the item of a tuple, known by
+	-- its type only.
+	function fieldAt = (
+		checker: Checker
+		object: Value
+		id: ObjectId
+		position: Integer
+		span: SourceSpan
+	): Value mutates checker.state.code => {
+		let valueType = at(checker.state.types.fields(id), position).valueType
+		selectField(checker, object, position, valueType, span)
+	}
+
+	function selectField = (
+		checker: Checker
+		object: Value
+		field: Integer
+		valueType: ValueType
+		span: SourceSpan
+	): Value mutates checker.state.code =>
+		Value.new(
+			checker.state.code
+			ExpressionKind.Field { object = object.expression, field }
+			valueType
+			span
+			effects = object.effects
+		)
+}
+
+function registerType = (
+	checker: Checker
+	name: Name
+	parameters: Array<NodeId>
+	value: NodeId
+	parent: Integer?
+) mutates checker.state => {
+	let isValid = checker.validName(name)
+	if declaredNames.isDeclared(checker, parent, name.text) {
+		checker.error(
+			codes.declaredTwice
+			"`{name.text}` is already declared: give this type another name"
+			name.span()
+		)
+		return
+	}
+	if parameters.length > 0 and isValid {
+		let definition = Definition.Type { value }
+		generics.registerGeneric(checker, name, parent, parameters, definition)
+		return
+	}
+	pushType(checker, name, value, parent, 0)
+	if not isValid {
+		let position = checker.state.declaredTypes.length - 1
+		setState(checker, position, Resolution.Done { valueType = none })
+	}
+}
+
+function resolvePending = (
+	checker: Checker
+	position: Integer
+	value: NodeId
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	setState(checker, position, Resolution.Resolving)
+	checker.state.openTypes.push(position)
+	let around = checker.state.generics.askedAt
+	checker.state.generics.askedAt = generics.askedAt(checker, span)
+	mutable valueType = readDeclaration(checker, position, span)
+	if valueType is not none {
+		valueType = recursion.finishRecursion(checker, position, valueType)
+	}
+	checker.state.generics.askedAt = around
+	checker.state.openTypes.pop()
+	setState(checker, position, Resolution.Done { valueType })
+	let view = syntax.view(checker.tree, value)
+	if valueType is not none and (view is View.Enumeration or view is View.NamedUnion) {
+		checker.state.names.addOwner(valueType, position)
+	}
+	if checker.state.openTypes.length == 0 {
+		checker.checkOpenUnions()
+		checkFieldDefaults(checker)
+		relations.checkSides(checker)
+	}
+	valueType
+}
+
+function readExpression = (
+	checker: Checker
+	position: Integer
+	span: SourceSpan
+): ValueType? mutates checker.state => {
+	let { value, name } = at(checker.state.declaredTypes, position)
+	let written = syntax.componentStatements(checker.tree, value)
+	if written is not none { return components.elementType(checker, position, written) }
+	let view = syntax.view(checker.tree, value)
+	when view is {
+		View.Object as { items } => {
+			let object = declaredObject(checker, ObjectSite.Declaration { position }, items)
+				?? return none
+			if syntax.isCStructure(checker.tree, value)
+				and not foreign.checkStructure(checker, object, span) {
+				return none
+			}
+			if syntax.isCell(checker.tree, value) {
+				if syntax.isWorker(checker.tree, value) {
+					checker.state.types.addWorker(position, name.text)
+				}
+				return cells.cellType(checker, object, span)
+			}
+			ValueType.Object { id = object }
+		}
+		View.Enumeration as { items } => enumerations.enumeration(checker, name, items)
+		View.NamedUnion as { members, areErrors } =>
+			namedUnions.namedUnion(checker, name, members, areErrors)
+		else => checker.typeOrConstraint(value, false)
+	}
+}
+
+type ObjectSite = Union {
+	Declaration = { position: Integer }
+	Payload
+	Anonymous
+}
+
+-- The members of an object type read so far.
+type ReadMembers = {
+	fields: Array<Field> = []
+	-- The names written in the type itself.
+	explicit: Array<String> = []
+	methods: Array<Name> = []
+	hasSides: Boolean = false
+	isValid: Boolean = true
+}
+
+function declaredObject = (
+	checker: Checker
+	site: ObjectSite
+	nodes: Array<NodeId>
+): ObjectId? mutates checker.state => {
+	let isNamed = site is ObjectSite.Declaration
+	mutable read = ReadMembers {}
+	for node in nodes {
+		if isNamed and syntax.view(checker.tree, node) is View.TypeDeclaration { continue }
+		readMember(checker, node, isNamed, read)
+	}
+	let first = nodes.get(0)
+	if site is ObjectSite.Declaration {
+		let hidden = relations.linksFields(checker, site.position) ?? return none
+		append(read.fields, hidden)
+		if read.hasSides { relations.declaresSides(checker, site.position) }
+	} else if read.hasSides and first is not none {
+		checker.error(
+			codes.relationShape
+			"Declare a relation inside a named type"
+			checker.span(first)
+		)
+		read.isValid = false
+	}
+	let isPrivate = read.fields.some((field) => field.name.startsWith("#"))
+	let origin = originOf(checker, site, read, isPrivate)
+	if isPrivate and origin is ObjectOrigin.Structure and first is not none {
+		checker.error(
+			codes.privateMember
+			"Declare private fields inside a named type"
+			checker.span(first)
+		)
+		read.isValid = false
+	}
+	for method in read.methods {
+		if fieldNamed(read.fields, method.text) is not none or read.explicit.includes(method.text) {
+			checker.error(
+				codes.declaredTwice
+				"A field already has the name `{method.text}`"
+				method.span()
+			)
+			read.isValid = false
+		}
+	}
+	if not read.isValid { return none }
+	checker.state.types.objectWithOrigin(origin, read.fields)
+}
+
+function readMember = (
+	checker: Checker
+	node: NodeId
+	isNamed: Boolean
+	read: ReadMembers
+) mutates checker.state, read => {
+	let view = syntax.view(checker.tree, node)
+	if view is View.Function {
+		if not isNamed {
+			checker.error(
+				codes.anonymousMethod
+				"Declare this method inside a named type"
+				view.name.span()
+			)
+			read.isValid = false
+		}
+		read.methods.push(view.name)
+		return
+	}
+	let member = syntax.member(checker.tree, node)
+	if relations.isSide(checker, node) and member is Member.Field {
+		let name = member.name
+		if not declaredOnce(checker, name, read) { read.isValid = false }
+		if member.value is not none {
+			checker.error(
+				codes.sideInitializer
+				"Remove this value: `{name.text}` starts empty"
+				name.span()
+			)
+		}
+		read.hasSides = true
+		return
+	}
+	let additions = writtenFields(checker, node, member, read)
+	if additions is none {
+		read.isValid = false
+		return
+	}
+	for field in additions {
+		let existing = fieldNamed(read.fields, field.name)
+		if existing is none {
+			read.fields.push(copy field)
+		} else if at(read.fields, existing).valueType != field.valueType {
+			checker.error(
+				codes.typeSpreadConflict
+				"The field `{field.name}` has different types. Omit it from one spread"
+				checker.span(node)
+			)
+			read.isValid = false
+		}
+	}
+}
+
+-- A declaration with members of its own keeps its identity. The other types are their fields.
+function originOf = (
+	checker: Checker
+	site: ObjectSite
+	read: ReadMembers
+	isPrivate: Boolean
+): ObjectOrigin => {
+	if site is ObjectSite.Declaration {
+		let position = site.position
+		let value = at(checker.state.declaredTypes, position).value
+		let hasIdentity = isPrivate
+			or read.hasSides
+			or read.methods.length > 0
+			or generics.isSpecialization(checker, position)
+			or syntax.isCStructure(checker.tree, value)
+			or syntax.isCell(checker.tree, value)
+		if hasIdentity { return ObjectOrigin.Declaration { declaration = position } }
+	}
+	let owner = checker.state.typeScope
+	if site is ObjectSite.Payload and isPrivate and owner is not none {
+		return ObjectOrigin.Payload { declaration = owner }
+	}
+	ObjectOrigin.Structure
+}
+
+-- A spread contributes public data fields in their original order.
+-- A directly written field can agree with a spread, but two explicit
+-- declarations still name the same field twice.
+function writtenFields = (
+	checker: Checker
+	node: NodeId
+	member: Member
+	read: ReadMembers
+): Array<Field>? mutates checker.state, read => {
+	let span = checker.span(node)
+	when member is {
+		Member.Field as { mode, name, typeExpression, value } => {
+			let field = writtenField(checker, mode, name, typeExpression, value, read)
+				?? return none
+			[field]
+		}
+		Member.Spread as { source } => {
+			let valueType = checker.typeOrConstraint(source, false) ?? return none
+			if valueType is ValueType.Object
+				and not checker.state.types.isTuple(valueType.id)
+				and not ranges.isRange(checker, valueType) {
+				return checker.state.types
+					.fields(valueType.id)
+					.filter((field) => not field.name.startsWith("#"))
+			}
+			checker.error(
+				codes.typeSpread
+				"Only an object type can supply fields in a type spread"
+				span
+			)
+			none
+		}
+		Member.NotField => {
+			checker.error(
+				codes.blockOfFields
+				"Declare an object field as `name: Type` or `name = value`"
+				span
+			)
+			none
+		}
+		Member.Invalid => none
+	}
+}
+
+function writtenField = (
+	checker: Checker
+	mode: FieldMode
+	name: Name
+	typeExpression: NodeId?
+	default: NodeId?
+	read: ReadMembers
+): Field? mutates checker.state, read => {
+	if not declaredOnce(checker, name, read) { return none }
+	mutable requiredMethod = false
+	mutable written: Attempt<ValueType> = Attempt.Absent
+	if typeExpression is not none {
+		requiredMethod = bounds.methodRequirement(checker, typeExpression)
+		let value = if requiredMethod {
+			functionValues.requiredSignature(checker, typeExpression)
+		} else {
+			checker.writtenType(typeExpression, false)
+		}
+		written = if value is none { Attempt.Refused } else { Attempt.Found { value } }
+	}
+	let owner = checker.state.typeScope
+	let valueType = if default is none {
+		if written is not Attempt.Found { return none }
+		written.value
+	} else if written is Attempt.Found and checker.state.openTypes.length > 0 {
+		checker.state.fieldDefaults.push({
+			name
+			node = default
+			valueType = written.value
+			owner
+		})
+		written.value
+	} else {
+		inferredField(checker, name.text, default, written) ?? return none
+	}
+	Field {
+		requiredMethod
+		name = name.text
+		valueType
+		default = if default is none { none } else {
+			FieldDefault.Expression { node = default, owner }
+		}
+		mode
+	}
+}
+
+-- The type of a field from its default, checked at once.
+function inferredField = (
+	checker: Checker
+	name: String
+	index: NodeId
+	written: Attempt<ValueType>
+): ValueType? mutates checker.state => {
+	mutable body = Body.new(ReturnRule.FieldDefault)
+	let caller = checker.state.caller
+	checker.state.caller = none
+	let checked = checker.nested(
+		checker.span(index)
+		1
+		(checker): TypedValue? => fieldInitializer(checker, body, name, index, written)
+	)
+	checker.state.caller = caller
+	let valueType = checked?.valueType ?? return none
+	if valueType is ValueType.Never {
+		checker.error(
+			codes.noType
+			"This default never produces a value from which to infer the type of `{name}`. Write the field's type explicitly"
+			checker.span(index)
+		)
+		return none
+	}
+	checker.reportUnused(body)
+	valueType
+}
+
+function declaredOnce = (
+	checker: Checker
+	name: Name
+	read: ReadMembers
+): Boolean mutates checker.state, read => {
+	if read.explicit.includes(name.text) {
+		checker.error(
+			codes.declaredTwice
+			"The field `{name.text}` is already declared: give this field another name"
+			name.span()
+		)
+		return false
+	}
+	read.explicit.push(name.text)
+	true
+}
+
+function checkFieldDefaults = (checker: Checker) mutates checker.state => {
+	let waiting = copy checker.state.fieldDefaults
+	checker.state.fieldDefaults.clear()
+	for { name, node, valueType, owner } in waiting {
+		let producer = if owner is none { 0 } else {
+			at(checker.state.types.declarations, owner)
+		}
+		identity.producing(
+			checker
+			producer
+			(checker): Boolean =>
+				modules.inSource(
+					checker
+					node
+					owner
+					(checker): Boolean => checkFieldDefault(checker, name.text, node, valueType)
+				)
+		)
+	}
+}
+
+function checkFieldDefault = (
+	checker: Checker
+	name: String
+	node: NodeId
+	valueType: ValueType
+): Boolean mutates checker.state => {
+	mutable body = Body.new(ReturnRule.FieldDefault)
+	let written: Attempt<ValueType> = Attempt.Found { value = valueType }
+	let checked = checker.nested(
+		checker.span(node)
+		1
+		(checker): TypedValue? => fieldInitializer(checker, body, name, node, written)
+	)
+	if checked is none { return false }
+	checker.reportUnused(body)
+	true
+}
+
+type TypedValue = {
+	value: Value
+	valueType: ValueType
+}
+
+-- A field that supplies its own type, in a literal or through a default.
+function fieldInitializer = (
+	checker: Checker
+	body: Body
+	name: String
+	index: NodeId
+	given: Attempt<ValueType>
+): TypedValue? mutates checker.state, body => {
+	mutable written = given
+	-- In an unannotated configuration each written field participates in
+	-- the merge. Preserve explicit none and empty string arrays as values.
+	if written is Attempt.Absent and checker.state.modules.inConfiguration() {
+		let view = syntax.view(checker.tree, index)
+		if view is View.None {
+			written = Attempt.Found { value = ValueType.None }
+		} else if view is View.List and view.items.length == 0 {
+			written = Attempt.Found { value = checker.state.types.array(ValueType.String) }
+		}
+	}
+	let wants = if written is Attempt.Found {
+		Wants.Type { valueType = written.value }
+	} else {
+		Wants.Value
+	}
+	mutable value = expressions.tail(checker, body, index, wants) ?? return none
+	writtenTwice(checker, written, index, value)
+	let subject = "`{name}`"
+	let example = "{name}: Integer? = none"
+	let valueType = statements.named(checker, value, written, subject, example) ?? return none
+	TypedValue { value, valueType }
+}
+
+-- The type written before the braces of a literal, whose fields can complete it.
+function writtenLiteralType = (
+	checker: Checker
+	body: Body
+	index: NodeId
+	nodes: Array<NodeId>
+	wants: Wants
+): ValueType? mutates checker.state => {
+	let input = MemberInput.Fields { items = copy nodes }
+	let member = constructors.inferredMember(checker, body, index, input, wants)
+	if member is Attempt.Refused { return none }
+	if member is Attempt.Found { return ValueType.Tagged { id = member.value } }
+	let generic = generics.genericAt(checker, body, index)
+	if generic is not none and not generic.template.isFunction() {
+		return inference.appliedObject(
+			checker
+			generic.template
+			generic.explicit ?? []
+			body
+			nodes
+			wants
+			checker.span(index)
+		)
+	}
+	namedUnions.constructorType(checker, index)
+}
+
+-- The cell that a literal creates.
+function expectedCell = (checker: Checker, written: ValueType?, wants: Wants): ObjectId? => {
+	if written is not none { return if written is ValueType.Cell { written.id } else { none } }
+	let wanted = expressions.wanted(checker, wants, Kind.Cell)
+	if wanted is not Wants.Type { return none }
+	let valueType = wanted.valueType
+	if valueType is ValueType.Cell { valueType.id } else { none }
+}
+
+-- The object type written before a literal.
+function literalType = (
+	checker: Checker
+	valueType: ValueType
+	span: SourceSpan
+): ObjectId? mutates checker.state => {
+	if valueType is ValueType.Object and not checker.state.types.isTuple(valueType.id) {
+		return valueType.id
+	}
+	checker.error(
+		codes.typeMismatch
+		"{expressions.describe(checker, valueType)} is not an object type, so it takes no fields: write the value without braces"
+		span
+	)
+	none
+}
+
+-- What an object literal has gathered so far.
+type Literal = {
+	object: ObjectId? = none
+	-- The literal is an element of this component.
+	component: Integer? = none
+	-- The names given, in the written order.
+	names: Array<String> = []
+	-- The fields known so far: those of the type, or else those that the values and the spreads
+	-- give.
+	fields: Array<Field> = []
+	-- The positions of the fields that a value or a spread gives.
+	positions: Array<Integer> = []
+	parts: Array<ObjectPart> = []
+	-- `false` after an error: the parts are then incomplete.
+	isValid: Boolean = true
+	effects: Effects = {}
+
+	function of = (checker: Checker, object: ObjectId?): Self => Self {
+		object
+		fields = if object is none { [] } else { copy checker.state.types.fields(object) }
+	}
+
+	function giveValue = (self, position: Integer, value: Value) mutates self => {
+		let part = ObjectPart.Value { field = position, value = value.expression }
+		self.give(part, value.effects)
+	}
+
+	-- A part replaces the fields that an earlier spread gives.
+	function give = (self, part: ObjectPart, effects: Effects) mutates self => {
+		self.effects = self.effects.followedBy(effects)
+		if not self.isValid { return }
+		for position in 0..self.parts.length {
+			use earlier = at(self.parts, position)
+			if earlier is ObjectPart.Spread {
+				earlier.fields.deleteWhere((field) => gives(part, field.field))
+			}
+		}
+		self.parts.push(copy part)
+	}
+}
+
+function gives = (part: ObjectPart, position: Integer): Boolean => when part is {
+	ObjectPart.Value | ObjectPart.ConfigurationDefault as { field } => field == position
+	ObjectPart.Spread as { fields } => fields.some((field) => field.field == position)
+}
+
+function literalValue = (
+	checker: Checker
+	literal: Literal
+	object: ObjectId
+	span: SourceSpan
+): Value? mutates checker.state.code => {
+	if not literal.isValid { return none }
+	Value.new(
+		checker.state.code
+		ExpressionKind.Object { parts = copy literal.parts }
+		ValueType.Object { id = object }
+		span
+		effects = literal.effects
+	)
+}
+
+-- The parts of a literal that a value stops: the code after it never runs.
+function stoppedLiteral = (
+	checker: Checker
+	literal: Literal
+	span: SourceSpan
+): Value? mutates checker.state.code => {
+	if not literal.isValid { return none }
+	Value.stoppedObject(checker.state.code, literal.parts, literal.effects, span)
+}
+
+-- Reads the written members. Gives `false` when one of them never completes.
+function giveMembers = (
+	checker: Checker
+	body: Body
+	nodes: Array<NodeId>
+	literal: Literal
+): Boolean mutates checker.state, body, literal => {
+	for node in nodes {
+		if checker.state.relations.given.includes(node) { continue }
+		let isGiven = giveMember(checker, body, node, literal)
+		if not literal.effects.completes { return false }
+		if not isGiven { literal.isValid = false }
+	}
+	true
+}
+
+function giveMember = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	literal: Literal
+): Boolean mutates checker.state, body, literal => {
+	if refusesFunction(checker, node) { return false }
+	let member = syntax.member(checker.tree, node)
+	if member is Member.Spread {
+		if literal.component is none {
+			return spread(checker, body, member.source, checker.span(node), literal)
+		}
+		checker.error(
+			codes.invalidSpread
+			"An element takes no spread: give each property its value"
+			checker.span(node)
+		)
+		return false
+	}
+	let given = givenField(checker, body, node, literal) ?? return false
+	literal.giveValue(given.field, given.value)
+	true
+}
+
+-- A literal holds no method.
+function refusesFunction = (checker: Checker, node: NodeId): Boolean mutates checker.state => {
+	if syntax.view(checker.tree, node) is not View.Function { return false }
+	checker.error(
+		codes.anonymousMethod
+		"Declare this method inside a named type"
+		checker.span(node)
+	)
+	true
+}
+
+-- Gives the fields that no value gives, or reports those that need one.
+function completeLiteral = (
+	checker: Checker
+	body: Body
+	object: ObjectId
+	literal: Literal
+	span: SourceSpan
+): Boolean mutates checker.state, body, literal => {
+	let missing = missingFields(checker, body, object, literal, span) ?? return false
+	if missing.length == 0 { return true }
+	let description = expressions.describe(checker, ValueType.Object { id = object })
+	checker.error(
+		codes.missingField
+		"This object has no {missing.join(", ")}, which {description} needs: give each a value"
+		span
+	)
+	false
+}
+
+-- `...source`: each field of an object gives the field of its name, as a value written there
+-- would, and replaces what an earlier spread gives. A field written before it is an error.
+function spread = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	span: SourceSpan
+	literal: Literal
+): Boolean mutates checker.state, body, literal => {
+	mutable source = expressions.value(checker, body, node, Wants.Value)
+	if source is not none and not source.effects.completes {
+		let part = ObjectPart.Spread {
+			source = source.expression
+			fields = []
+			preserveDefaults = false
+		}
+		literal.give(part, source.effects)
+		return true
+	}
+	let object = if source is none { none } else { objectOf(checker, source, "...") }
+	if source is none or object is none {
+		-- a source with an error may give any field
+		literal.positions = [for position in 0..literal.fields.length { position }]
+		return false
+	}
+	if not components.givesAllFields(checker, source.valueType(), span) { return false }
+	mutable isValid = true
+	mutable fields: Array<SpreadField> = []
+	let given = copy checker.state.types.fields(object)
+	for field, position in given {
+		if relations.isLinksName(field.name) {
+			checker.error(
+				codes.invalidSpread
+				"The elements of this value have links, which a spread doesn't take: copy the whole value, then change the copy"
+				span
+			)
+			isValid = false
+		}
+		if field.name.startsWith("#") { continue }
+		let part = spreadField(checker, body, source, object, position, span, literal)
+		if part is none or not part.isValid { isValid = false }
+		if part is not none { fields.push(part.field) }
+	}
+	let preserveDefaults = checker.state.modules.inConfiguration()
+	literal.give(
+		ObjectPart.Spread { source = source.expression, fields, preserveDefaults }
+		source.effects
+	)
+	isValid
+}
+
+-- One field of a spread. `isValid` is `false` when its value has another type than the field.
+type ReadSpreadField = {
+	field: SpreadField
+	isValid: Boolean
+}
+
+function spreadField = (
+	checker: Checker
+	body: Body
+	source: Value
+	object: ObjectId
+	position: Integer
+	span: SourceSpan
+	literal: Literal
+): ReadSpreadField? mutates checker.state, body, literal => {
+	let { name, valueType } = at(checker.state.types.fields(object), position)
+	if literal.names.includes(name) {
+		checker.error(
+			codes.writtenBeforeSpread
+			"`{name}` is written before this spread, which replaces it: write it after the spread"
+			span
+		)
+		return none
+	}
+	mutable path: FieldPath = [
+		PathStep.Field { object = source.valueType(), field = position }
+	]
+	mutable isValid = true
+	mutable to = fieldNamed(literal.fields, name)
+	if to is not none {
+		let expected = at(literal.fields, to).valueType
+		mutable read = fieldAt(checker, source, object, position, span)
+		if not expressions.typed(checker, body, read, Wants.Type { valueType = expected }, false) {
+			isValid = false
+		} else if read.valueType() != valueType {
+			path.push(PathStep.Field { object = valueType, field = 0 })
+		}
+	} else if literal.object is none {
+		literal.fields.push({ name, valueType })
+		to = literal.fields.length - 1
+	} else {
+		checker.error(
+			codes.unknownFieldGiven
+			"The spread gives `{name}`, which this type does not have: copy the source into a value of a type without it first"
+			span
+		)
+		return none
+	}
+	if not literal.positions.includes(to) { literal.positions.push(to) }
+	ReadSpreadField { field = { path, field = to }, isValid }
+}
+
+-- The parts of `name = value` in a literal.
+type WrittenValue = {
+	name: Name
+	typeExpression: NodeId?
+	value: NodeId
+}
+
+function writtenValue = (
+	checker: Checker
+	node: NodeId
+	span: SourceSpan
+): WrittenValue? mutates checker.state => {
+	let member = syntax.member(checker.tree, node)
+	when member is {
+		Member.Field as { mode, name, typeExpression, value } => {
+			if mode != FieldMode.plain {
+				let word = if mode == FieldMode.followed { "state" } else { "readonly" }
+				checker.error(
+					codes.readonlyField
+					"Write `{word}` on the field in the object type. Give the field an ordinary value here"
+					span
+				)
+				return none
+			}
+			if value is none {
+				checker.error(
+					codes.noInitializer
+					"The field `{name.text}` needs a value: write `{name.text} = …`"
+					span
+				)
+				return none
+			}
+			WrittenValue { name, typeExpression, value }
+		}
+		Member.NotField => {
+			checker.error(
+				codes.blockOfFields
+				"An object literal expects fields. Use `do {{ … }}` for a block of statements"
+				span
+			)
+			none
+		}
+		Member.Spread | Member.Invalid => none
+	}
+}
+
+-- One `name = value` of a literal, checked against its field when the type is known or an
+-- earlier spread gives it: the position of its field and its value.
+function givenField = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	literal: Literal
+): GivenField? mutates checker.state, body, literal => {
+	let span = checker.span(node)
+	let { name, typeExpression, value } = writtenValue(checker, node, span) ?? return none
+	let text = name.text
+	let object = literal.object
+	let owner = if object is none { none } else { checker.state.types.objectOwner(object) }
+	-- the position of the field, if the type or an earlier spread has it
+	let position = fieldNamed(literal.fields, text)
+	if not requireAccess(checker, owner, text, span) {
+		if position is not none { literal.positions.push(position) }
+		return none
+	}
+	let isRepeated = literal.names.includes(text)
+	literal.names.push(text)
+	let isUnknown = position is none and object is not none
+	if isUnknown and object is not none {
+		let side = links.sideNamed(checker, ValueType.Object { id = object }, text)
+		if side is not none {
+			checker.error(
+				codes.sideInitializer
+				"Only a literal given to `add` can link its element: change `{side.name.text}` once the element is stored"
+				name.span()
+			)
+			return none
+		}
+	}
+	if isUnknown or isRepeated {
+		-- the value is still checked, for its own errors
+		expressions.value(checker, body, value, Wants.Value)
+		if isRepeated {
+			checker.error(
+				codes.fieldGivenTwice
+				"`{text}` is given twice: remove one of them"
+				name.span()
+			)
+		} else {
+			checker.error(
+				codes.unknownFieldGiven
+				"`{text}` is not a field of this type: remove it"
+				name.span()
+			)
+		}
+		return none
+	}
+	mutable written: Attempt<ValueType> = Attempt.Absent
+	if typeExpression is not none {
+		let writtenType = checker.writtenType(typeExpression, false)
+		written = if writtenType is none { Attempt.Refused } else {
+			Attempt.Found { value = writtenType }
+		}
+	}
+	if position is none {
+		let read = fieldInitializer(checker, body, text, value, written) ?? return none
+		literal.fields.push({ name = text, valueType = read.valueType })
+		return GivenField { field = literal.fields.length - 1, value = read.value }
+	}
+	literal.positions.push(position)
+	let fieldType = at(literal.fields, position).valueType
+	if literal.component is not none {
+		return givenProperty(checker, body, text, value, position, fieldType, literal)
+	}
+	let wanted = if written is Attempt.Found { written.value } else { fieldType }
+	mutable read = expressions.value(checker, body, value, Wants.Type { valueType = wanted })
+		?? return none
+	if not expressions.typed(checker, body, read, Wants.Type { valueType = fieldType }, false) {
+		return none
+	}
+	writtenTwice(checker, written, value, read)
+	GivenField { field = position, value = read }
+}
+
+-- What an element gives to a property, and the function that changes the place of a mutable one.
+function givenProperty = (
+	checker: Checker
+	body: Body
+	text: String
+	node: NodeId
+	position: Integer
+	fieldType: ValueType
+	literal: Literal
+): GivenField? mutates checker.state, body, literal => {
+	let computed = components.propertyValue(checker, body, node, fieldType) ?? return none
+	let setter = fieldNamed(literal.fields, setters.setterName(text))
+	if setter is not none {
+		let valueType = at(literal.fields, setter).valueType
+		let set = setters.propertySetter(checker, body, node, text, valueType) ?? return none
+		literal.positions.push(setter)
+		literal.giveValue(setter, set)
+	}
+	GivenField { field = position, value = computed }
+}
+
+-- After the written values, take defaults in field order, then `none` for an
+-- optional field without one. Gives the names of the fields that still have no value.
+function missingFields = (
+	checker: Checker
+	body: Body
+	object: ObjectId
+	literal: Literal
+	span: SourceSpan
+): Array<String>? mutates checker.state, body, literal => {
+	mutable missing: Array<String> = []
+	let fields = copy literal.fields
+	for field, position in fields {
+		if literal.positions.includes(position) { continue }
+		let default = field.default
+		if literal.component is not none {
+			let isGiven = missingProperty(checker, body, field, position, span, literal)
+				?? return none
+			if not isGiven { missing.push("`{field.name}`") }
+		} else if default is FieldDefault.Configuration {
+			let value = configuration.configurationDefault(
+				checker
+				default.initial
+				field.valueType
+				span
+			)
+			let part = ObjectPart.ConfigurationDefault {
+				field = position
+				value = value.expression
+			}
+			literal.give(part, value.effects)
+		} else if default is not none {
+			let value = initialValue(checker, body, default, field.valueType, span) ?? return none
+			literal.giveValue(position, value)
+			if not literal.effects.completes { break }
+		} else if field.valueType.mayBeNone() {
+			literal.giveValue(position, noneAt(checker, span))
+			if not literal.effects.completes { break }
+		} else {
+			let owner = checker.state.types.objectOwner(object)
+			if not requireAccess(checker, owner, field.name, span) { return none }
+			missing.push("`{field.name}`")
+		}
+	}
+	missing
+}
+
+-- Gives a property that an element leaves out. `false` when it has no value.
+function missingProperty = (
+	checker: Checker
+	body: Body
+	field: Field
+	position: Integer
+	span: SourceSpan
+	literal: Literal
+): Boolean? mutates checker.state, body, literal => {
+	let component = literal.component ?? return none
+	let key = display.writtenKey(checker, field, span)
+	if key is not none {
+		literal.giveValue(position, key)
+		return true
+	}
+	if setters.isSetter(field.name) {
+		if field.valueType.mayBeNone() {
+			mutable value = noneAt(checker, span)
+			if not recordStores.recordStore(checker, body, value, field.valueType) {
+				return none
+			}
+			literal.giveValue(position, value)
+		}
+		return true
+	}
+	let default = components.propertyDefault(checker, component, position, field.valueType)
+	if default is Attempt.Refused { return none }
+	let value = if default is Attempt.Found {
+		default.value
+	} else {
+		components.absentProperty(checker, field.valueType, span) ?? return false
+	}
+	literal.giveValue(position, value)
+	true
+}
+
+function noneAt = (checker: Checker, span: SourceSpan): Value mutates checker.state.code =>
+	Value.new(checker.state.code, ExpressionKind.None, ValueType.None, span)
+
+-- Recheck in the literal's body. A loop inside a default has its own passes:
+-- two literals can use the same syntax node with different locals.
+function defaultValue = (
+	checker: Checker
+	body: Body
+	index: NodeId
+	valueType: ValueType
+	owner: Integer?
+): Value? mutates checker.state, body => {
+	if body.expandedDefaults >= maximumDepth {
+		checker.error(
+			codes.depthLimit
+			"This field expands more than {maximumDepth} defaults: give some fields explicit values"
+			checker.span(index)
+		)
+		return none
+	}
+	elsewhere(
+		checker
+		index
+		owner
+		(checker): Value? =>
+			body.expandingDefault(
+				(body): Value? => expressions.value(checker, body, index, Wants.Type { valueType })
+			)
+	)
+}
+
+-- A place whose indices are fixed, and the expression that reads it with them.
+type FixedPlace = {
+	path: FieldPath
+	expression: ExpressionId
+}
+
+function fixedPlace = (
+	checker: Checker
+	body: Body
+	id: ExpressionId
+	prefix: Array<Statement>
+	isWriting: Boolean
+): FixedPlace? mutates checker.state, body, prefix => {
+	let { kind, valueType, span } = copy checker.state.code.expression(id)
+	when kind is {
+		ExpressionKind.Local => FixedPlace { path = [], expression = id }
+		ExpressionKind.Slice | ExpressionKind.Do | ExpressionKind.Sequence => {
+			if isWriting {
+				checker.error(
+					codes.notMutable
+					"This expression gives a copy, which cannot be assigned"
+					span
+				)
+			}
+			none
+		}
+		ExpressionKind.Length | ExpressionKind.Capacity => {
+			checker.error(codes.computedProperty, "A computed property cannot be assigned", span)
+			none
+		}
+		ExpressionKind.Index as { array, input, index } => {
+			mutable place = fixedPlace(checker, body, array, prefix, isWriting) ?? return none
+			let collection = checker.state.code.expression(place.expression).valueType
+			mutable fixed = copy index
+			-- Every earlier index is stable now. Check this step before the next
+			-- index or the value of the assignment has a chance to run.
+			if input is not none {
+				if input is IndexInput.MapSlot {
+					fixed.facts = indices.mapKey(body, checker.state.code, input.key)
+				}
+				let statement = indexInput(checker, input, place.expression, span) ?? return none
+				prefix.push(statement)
+			}
+			-- The read of a compound assignment and every write of an update share this index.
+			if not isStable(checker, body, fixed.operand) {
+				let operand = fixed.operand
+				let {
+					valueType as operandType
+					span as operandSpan
+				} = checker.state.code.expression(operand)
+				let local = body.temporary(operandSpan, operandType)
+				remember(body, checker.state.code, local, operand)
+				prefix.push(Statement.Declare { local, value = operand })
+				let held = checker.state.code.local(local, operandType, operandSpan)
+				fixed = indices.withFacts(checker.state.code, held, fixed.facts)
+			}
+			place.path.push(PathStep.Index { collection, index = copy fixed })
+			place.expression = checker.state.code.add(
+				ExpressionKind.Index { array = place.expression, input = none, index = fixed }
+				valueType
+				span
+			)
+			place
+		}
+		ExpressionKind.SharedField as { object, field } => {
+			mutable place = fixedPlace(checker, body, object, prefix, isWriting) ?? return none
+			if isWriting {
+				if not objectUnions.hasOneType(checker.state.types, field) {
+					objectUnions.narrowBeforeWrite(checker, span)
+					return none
+				}
+				for choice in field.choices {
+					let member = ValueType.Object { id = choice.object }
+					writableField(checker, member, choice.field, span) ?? return none
+				}
+			}
+			place.path.push(PathStep.Shared(copy field))
+			place.expression = checker.state.code.add(
+				ExpressionKind.SharedField { object = place.expression, field }
+				valueType
+				span
+			)
+			place
+		}
+		ExpressionKind.If => {
+			if isWriting { objectUnions.narrowBeforeWrite(checker, span) }
+			none
+		}
+		ExpressionKind.Field as { object, field } => {
+			mutable place = fixedPlace(checker, body, object, prefix, isWriting) ?? return none
+			let owner = checker.state.code.expression(place.expression).valueType
+			let step = if isWriting {
+				writableField(checker, owner, field, span) ?? return none
+			} else {
+				PathStep.Field { object = owner, field }
+			}
+			place.path.push(step)
+			place.expression = checker.state.code.add(
+				ExpressionKind.Field { object = place.expression, field }
+				valueType
+				span
+			)
+			place
+		}
+		else => none
+	}
+}
+
+-- What must run before an index is used: the search of its position, or the read of a length.
+function indexInput = (
+	checker: Checker
+	input: IndexInput
+	array: ExpressionId
+	span: SourceSpan
+): Statement? mutates checker.state => when input is {
+	IndexInput.View | IndexInput.Returned => {
+		checker.error(
+			codes.expectedPlace
+			"Name the reference with `use` before writing through it"
+			span
+		)
+		none
+	}
+	IndexInput.Length as { local } => {
+		let value = checker.state.code.add(
+			ExpressionKind.Length { collection = array, purpose = LengthUse.bound }
+			ValueType.Integer(expressions.integer(checker))
+			checker.state.code.expression(array).span
+		)
+		Statement.Declare { local, value }
+	}
+	IndexInput.MapSlot as { table } => Statement.Borrow { local = table, value = array }
+	IndexInput.Within | IndexInput.Find as { local } => Statement.Declare { local, value = array }
+}
+
+-- Whether an index gives the same item however often it runs.
+function isStable = (checker: Checker, body: Body, operand: ExpressionId): Boolean => {
+	use kind = checker.state.code.expression(operand).kind
+	when kind is {
+		ExpressionKind.Integer => true
+		ExpressionKind.Local as { local } => not body.local(local).kind.isMutable()
+		else => false
+	}
+}
+
+function readAccess = (
+	checker: Checker
+	body: Body
+	operands: Array<NodeId>
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let first = operands.get(0) ?? return none
+	let qualified = paths.qualified(checker, body, operands)
+	if qualified is Attempt.Refused { return none }
+	if qualified is Attempt.Found {
+		let { reference, length } = qualified.value
+		when reference is {
+			Reference.Type as { id } => {
+				let qualifier = resolved(checker, id, span) ?? return none
+				return qualifiedAccess(checker, body, operands, qualifier, length, true, span)
+			}
+			Reference.Value as { name } => {
+				let value = expressions.readGlobal(checker, body, name, span) ?? return none
+				return readSteps(checker, body, value, operands, length)
+			}
+			Reference.Sleep => return builtins.sleep(checker, span)
+			Reference.Function as { id } => {
+				let value = functionValues.functionValue(checker, id, span) ?? return none
+				return readSteps(checker, body, value, operands, length)
+			}
+		}
+	}
+	let qualifier = typeQualifier(checker, body, first)
+	qualifiedAccess(checker, body, operands, qualifier, 1, false, span)
+}
+
+function nameAt = (checker: Checker, node: NodeId): Name? => {
+	let view = syntax.view(checker.tree, node)
+	if view is View.Name { view.name } else { none }
+}
+
+-- What the names after a type or a first operand read. `isPath` says that the operands before
+-- `start` name the type.
+function qualifiedAccess = (
+	checker: Checker
+	body: Body
+	operands: Array<NodeId>
+	qualifier: ValueType?
+	start: Integer
+	isPath: Boolean
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let first = operands.get(0) ?? return none
+	let member = operands.get(start)
+	let name = if member is none { none } else { nameAt(checker, member) }
+	if member is not none and name is not none {
+		let memberSpan = SourceSpan { start = span.start, end = name.end }
+		if qualifier is not none {
+			let method = methods.methodId(checker, qualifier, name.text)
+			if method is none and qualifier is ValueType.Fields {
+				let names = operands.filter((_node, position) => position >= start)
+				return flagSets.qualifiedFlags(checker, qualifier.id, names, span)
+			}
+			let value = if method is not none {
+				let owner = at(checker.state.functions, method).owner
+				if not requireAccess(checker, owner, name.text, memberSpan) { return none }
+				functionValues.functionValue(checker, method, memberSpan) ?? return none
+			} else if qualifier is ValueType.Enumeration {
+				enumerations.enumerationProperty(checker, qualifier, name, memberSpan)
+					?? return none
+			} else {
+				let id = namedUnions.unionMember(checker, qualifier, member, memberSpan)
+					?? return none
+				namedUnions.bareMember(checker, id, memberSpan) ?? return none
+			}
+			return readSteps(checker, body, value, operands, start + 1)
+		}
+		let builtin = members.builtinType(checker, body, first)
+		if builtin is not none {
+			let receiver = Receiver.Type { valueType = builtin }
+			let value = members.builtinMember(checker, receiver, name, none, memberSpan)
+				?? return none
+			return readSteps(checker, body, value, operands, start + 1)
+		}
+	}
+	if qualifier is not none and isPath {
+		checker.typeAsValue(span)
+		return none
+	}
+	let value = expressions.value(checker, body, first, Wants.Operand) ?? return none
+	readSteps(checker, body, value, operands, start)
+}
+
+-- Reads the fields that the operands from `start` name.
+function readSteps = (
+	checker: Checker
+	body: Body
+	first: Value
+	operands: Array<NodeId>
+	start: Integer
+): Value? mutates checker.state, body => {
+	mutable value = copy first
+	for name, position in operands {
+		if position < start { continue }
+		value = readStep(checker, body, value, Step.Field { name }) ?? return none
+	}
+	value
+}
+
+-- The test and the rest of the optional chain use the same place.
+-- In particular a method may modify an indexed payload, and the index
+-- is not evaluated again after checking for `none`.
+function heldReceiver = (
+	checker: Checker
+	body: Body
+	subject: Value
+	span: SourceSpan
+	calls: Boolean
+	part: SafePart
+): Value? mutates checker.state, body => {
+	use kind = subject.kind(checker.state.code)
+	if kind is ExpressionKind.Local {
+		return testedReceiver(checker, body, kind.local, none, part)
+	}
+	let isPlaced = iteration.placeRoot(checker.state.code, subject.expression) is not none
+	if not calls or not isPlaced {
+		let isFresh = calls and inputs.freshInput(checker, body, subject.expression)
+		return whens.held(checker, body, subject, span, (checker, body, local): Value? => {
+			if isFresh {
+				use state = body.local(local)
+				state.kind = LocalKind.Mutable
+			}
+			testedReceiver(checker, body, local, none, part)
+		})
+	}
+	body.openScope()
+	let result = checker.nested(span, 1, (checker): Value? => {
+		let binding = references.borrowPlace(checker, body, none, none, subject, false)
+			?? return none
+		let statement = binding.statement
+		if statement is not Statement.Borrow { return none }
+		let value = testedReceiver(checker, body, statement.local, none, part) ?? return none
+		mutable block = value.intoBlock(checker.state.code)
+		branches.prepend(checker, block, statement, binding.effects)
+		branches.intoValue(checker, block, span)
+	})
+	body.closeScope()
+	result
+}
+
+-- The steps from a `?.` to the next one, and those after it.
+type SafePart = {
+	steps: Array<Step>
+	rest: Array<SafeStep>
+	left: SourceSpan
+	span: SourceSpan
+}
+
+-- `left?.steps`: `none` when `left` is `none`, else the steps read on the value it holds, up
+-- to the next `?.`, which reads the rest of them in the same way on the value read. It is an
+-- `if` on `left == none`, the test of `??`, with `left` evaluated once, and each `?.` nests
+-- one level deeper.
+function safeRead = (
+	checker: Checker
+	body: Body
+	left: Value
+	steps: Array<SafeStep>
+): Value? mutates checker.state, body => {
+	if not left.effects.completes { return copy left }
+	let isOptional = logic.optionalOperand(
+		checker
+		left
+		codes.safeAccessNotOptional
+		"is never `none` here: write `.` instead of `?.`"
+		"is always `none` here, so `?.` always gives `none`: write `none`"
+	)
+	if not isOptional { return none }
+	let last = steps.get(steps.length - 1) ?? return none
+	let part = safePart(checker, left.span(), last, steps)
+	checker.nested(part.span, part.steps.length, (checker): Value? => {
+		let namesSide = namesSide(checker, left.valueType(), steps)
+		if not namesSide and steps.every((written) => written.step is Step.Field) {
+			return safeFields(checker, body, left, part)
+		}
+		let calls = namesSide or steps.some((written) => written.step is Step.Call)
+		heldReceiver(checker, body, left, part.span, calls, part)
+	})
+}
+
+function safePart = (
+	checker: Checker
+	left: SourceSpan
+	last: SafeStep
+	steps: Array<SafeStep>
+): SafePart => {
+	let end = checker.span(last.step.end()).end
+	mutable part = SafePart {
+		steps = []
+		rest = []
+		left
+		span = { start = left.start, end }
+	}
+	for written, position in steps {
+		if part.rest.length > 0 or (position > 0 and written.isSafe) {
+			part.rest.push(copy written)
+		} else {
+			part.steps.push(written.step)
+		}
+	}
+	part
+}
+
+-- A chain of fields reads its receiver once, in place.
+function safeFields = (
+	checker: Checker
+	body: Body
+	left: Value
+	part: SafePart
+): Value? mutates checker.state, body => {
+	use kind = left.kind(checker.state.code)
+	if kind is ExpressionKind.Local {
+		return testedReceiver(checker, body, kind.local, left.expression, part)
+	}
+	body.openScope()
+	let result = checker.nested(part.span, 1, (checker): Value? => {
+		let local = body.temporary(part.left, left.valueType())
+		let declared = statements.initialize(checker, body, local, left, none)
+		let statement = declared.statement
+		if statement is not Statement.Declare { return none }
+		mutable result = testedReceiver(checker, body, local, statement.value, part) ?? return none
+		result.effects = declared.effects.followedBy(result.effects)
+		result
+	})
+	body.closeScope()
+	result
+}
+
+-- The test of the receiver for `none`, then the steps on the value that it holds.
+function testedReceiver = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	receiver: ExpressionId?
+	part: SafePart
+): Value? mutates checker.state, body => {
+	let test = whens.alternativeTest(checker, body, local, ValueType.None, part.left) ?? return none
+	mutable leaving = Ways {}
+	body.split(test.condition(), false, leaving)
+	let held = safeSteps(checker, body, local, part)
+	body.rejoin(leaving)
+	let read = held ?? return none
+	mutable valueType: ValueType = ValueType.Void
+	mutable thenBlock = checker.state.code.addBlock({})
+	if read.valueType() != ValueType.Void {
+		valueType = checker.optional(read.valueType())
+		thenBlock = noneAt(checker, part.span).intoBlock(checker.state.code).block
+	}
+	let effects = test.effects.followedBy(read.effects.optional())
+	let kind: ExpressionKind = if receiver is not none {
+		ExpressionKind.OptionalField {
+			receiver
+			local
+			absent = test.expression
+			field = read.expression
+		}
+	} else {
+		ExpressionKind.If {
+			condition = test.expression
+			thenBlock
+			elseBlock = read.intoBlock(checker.state.code).block
+		}
+	}
+	Value.new(checker.state.code, kind, valueType, part.span, effects = effects)
+}
+
+function safeSteps = (
+	checker: Checker
+	body: Body
+	local: LocalId
+	part: SafePart
+): Value? mutates checker.state, body => {
+	mutable value = expressions.localValue(checker, body, local, part.left) ?? return none
+	mutable position = 0
+	mutable chain: Chain? = none
+	while position < part.steps.length {
+		if not value.effects.completes { return value }
+		let step = part.steps[position]
+		let next = part.steps.get(position + 1)
+		if step is not Step.Field or next is not Step.Call {
+			value = readStep(checker, body, value, step) ?? return none
+			position += 1
+			continue
+		}
+		position += 2
+		let { explicit, written } = syntax.stepArguments(checker.tree, next.node) ?? return none
+		let place = SourceSpan {
+			start = value.span().start
+			end = checker.span(next.node).end
+		}
+		let following = part.steps.get(position)
+		let isFollowed = following is Step.Field
+		checker.state.readsChain = if isFollowed { place } else { none }
+		let wants = if following is none and part.rest.length == 0 {
+			Wants.Any
+		} else {
+			Wants.Reference
+		}
+		let result = if chain is not none {
+			iterators.chainMethod(
+				checker
+				body
+				chain
+				step.name
+				explicit
+				written
+				isFollowed
+				place
+			)
+		} else {
+			let target = MethodTarget.Value { value, name = step.name }
+			members.methodCall(checker, body, target, explicit, written, wants, place)
+		}
+		checker.state.readsChain = none
+		chain = copy checker.state.chain
+		checker.state.chain = none
+		if chain is none { value = result ?? return none }
+	}
+	if part.rest.length > 0 { return safeRead(checker, body, value, part.rest) }
+	if links.noSide(checker, value) { value } else { none }
+}
+
+-- Whether a path reads a side, which needs the place of its element.
+function namesSide = (
+	checker: Checker
+	owner: ValueType
+	steps: Array<SafeStep>
+): Boolean mutates checker.state => {
+	mutable valueType = checker.withoutNone(owner) ?? owner
+	for { step } in steps {
+		if valueType is not ValueType.Object or step is not Step.Field { return false }
+		let object = valueType.id
+		let text = syntax.identifier(checker.tree, step.name)?.text ?? return false
+		use fields = checker.state.types.fields(object)
+		let field = fieldNamed(fields, text)
+		if field is none { return links.sideNamed(checker, valueType, text) is not none }
+		valueType = at(fields, field).valueType
+	}
+	false
+}
+
+-- One step of a path on a value: the field that a name reads, or an item.
+function readStep = (
+	checker: Checker
+	body: Body
+	value: Value
+	step: Step
+): Value? mutates checker.state, body => {
+	inputs.checkBorrowedInput(checker, body, value)
+	if not value.effects.completes { return copy value }
+	when step is {
+		Step.Field as { name } => {
+			let written = nameAt(checker, name) ?? return none
+			readField(checker, body, value, written)
+		}
+		Step.Call as { node } => {
+			let span = SourceSpan {
+				start = value.span().start
+				end = checker.span(node).end
+			}
+			let { explicit, written } = syntax.stepArguments(checker.tree, node) ?? return none
+			if explicit.length > 0 {
+				checker.error(
+					codes.genericArity
+					"This function value takes no generic arguments"
+					span
+				)
+				return none
+			}
+			functionValues.indirectCall(checker, body, value, written, span)
+		}
+		Step.Item as { index, node } => {
+			let span = SourceSpan {
+				start = value.span().start
+				end = checker.span(node).end
+			}
+			tuples.itemOf(checker, body, value, index, span, false)
+		}
+	}
+}
+
+-- The declarations of the objects that a value of this type can be.
+function owners = (checker: Checker, valueType: ValueType): Array<Integer?> =>
+	checker.state.types
+		.members(valueType)
+		.map((member): Integer? => {
+			let object = when member is {
+				ValueType.Object as { id } => id
+				ValueType.Tagged as { id } => checker.state.types.objectPayload(id) ?? return none
+				else => return none
+			}
+			checker.state.types.objectOwner(object)
+		})
+
+-- The field `name` of an object, with the facts of its place when it has one.
+function readField = (
+	checker: Checker
+	body: Body
+	given: Value
+	name: Name
+): Value? mutates checker.state, body => {
+	let text = name.text
+	let many = given.links
+	if many is not none {
+		mutable list = copy given
+		list.links = none
+		let span = SourceSpan { start = given.span().start, end = name.end }
+		let size = if many.isList() { "length" } else { "size" }
+		if text == size { return arrays.length(checker, list, span) }
+		let receiver = Receiver.Type { valueType = many.valueType }
+		return members.builtinMember(checker, receiver, name, none, span)
+	}
+	if not fieldAccess(checker, given.valueType(), name) { return none }
+	if methods.valueMethod(checker, given.valueType(), text) is not none {
+		reportMethod(checker, body, name)
+		return none
+	}
+	let shared = objectUnions.sharedField(checker, given.valueType(), text)
+	if shared is not none {
+		let span = SourceSpan { start = given.span().start, end = name.end }
+		mutable value = objectUnions.readSharedField(checker, body, given, shared, span)
+			?? return none
+		fieldFacts.observedField(checker, body, value)
+		return value
+	}
+	mutable object = copy given
+	if not expressions.present(checker, object, ".") { return none }
+	namedUnions.objectData(checker, object)
+	let span = SourceSpan { start = object.span().start, end = name.end }
+	let valueType = object.valueType()
+	if valueType is ValueType.Object {
+		let id = valueType.id
+		let position = fieldNamed(checker.state.types.fields(id), text)
+		if position is not none {
+			mutable field = fieldAt(checker, object, id, position, span)
+			fieldFacts.observedField(checker, body, field)
+			return components.readProperty(checker, body, field)
+		}
+		let side = links.sideNamed(checker, valueType, text)
+		if side is not none {
+			if body.assignedField == name.span() {
+				checker.state.relations.assigned = { element = object, side }
+				return none
+			}
+			return links.readSide(checker, body, object, side, span)
+		}
+	} else if not (valueType is ValueType.Enumeration or valueType is ValueType.Tagged) {
+		let receiver = Receiver.Value { value = object }
+		return members.builtinMember(checker, receiver, name, none, span)
+	}
+	if declarations.unconstrainedOperation(checker, valueType, text, name.span())
+		or relations.isWrongSide(checker, valueType, text) {
+		return none
+	}
+	let description = expressions.describe(checker, valueType)
+	checker.error(codes.unknownMember, "{description} has no field `{text}`", name.span())
+	none
+}
+
+-- A method is called, or read through its type.
+function reportMethod = (checker: Checker, body: Body, name: Name) mutates checker.state => {
+	if body.assignedField == name.span() {
+		checker.error(
+			codes.computedProperty
+			"A method belongs to its type. Declare a function field to replace it on an instance"
+			name.span()
+		)
+	} else {
+		checker.error(
+			codes.unknownMember
+			"Call this method here, or read it through its type to pass it as a function"
+			name.span()
+		)
 	}
 }

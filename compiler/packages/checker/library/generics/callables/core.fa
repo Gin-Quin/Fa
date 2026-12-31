@@ -866,7 +866,7 @@ function selectInstance = (
 		ValueType.Object { id = table }
 		span
 	)
-	objects.selectField(checker.state.code, value, position, valueType)
+	value = objects.selectField(checker, value, position, valueType, span)
 	use compiled = checker.state.generics.callbacks.get(table)
 	if compiled is none { return none }
 	Selection {

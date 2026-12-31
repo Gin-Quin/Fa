@@ -1,0 +1,594 @@
+-- An iterator reads a collection item by item. It is not a value: the chain that starts at
+-- `values()` or `keys()` ends where it is written, and becomes one loop. Each round takes an item
+-- through every step before the next item is read.
+use { append, at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { checkRepeated } = root.access.overlap
+use arrayMethods = root.arrayMethods.core
+use { ArrayChange } = root.arrayMethods.core
+use arrays = root.arrays
+use branches = root.branches
+use callbacks = root.callbacks.core
+use { CallbackUse, Traversal } = root.callbacks.core
+use { Checker } = root.check
+use {
+	ArithmeticOperator
+	Block
+	Code
+	ComparisonOperator
+	ExpressionKind
+	LocalId
+	Overflow
+	Statement
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use errors = root.errors
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use functions = root.functions.core
+use members = root.members.core
+use elements = root.relations.elements
+use { Body, LocalKind } = root.scopes
+use statements = root.statements
+use syntax = root.syntax
+use { View } = root.syntax
+use { Effects, Value, Wants } = root.values
+use tests = root.whenExpressions
+use { Chain, giveChain, Items, runStages, staged, Stages, stagesOf, stepsFail } = iterators
+
+export namespace = {
+	-- A collection, then what each item goes through. Nothing has run yet.
+	type Chain = {
+		source: Value
+		items: Items
+
+		-- The type of the collection that the code sees.
+		collectionType: ValueType
+
+		-- The collection of the items, as the code names it.
+		elements: Value
+
+		-- Whether the source has the slots of the items, in the pool of the elements.
+		isLinked: Boolean = false
+
+		steps: Array<Step> = []
+
+		function entries = (source: Value): Self => Self.over(source, Items.Entries)
+
+		function over = (source: Value, items: Items): Self => Self {
+			source = copy source
+			items
+			collectionType = source.valueType()
+			elements = copy source
+		}
+
+		-- The elements that the side of a relation gives.
+		function linked = (side: Value): Self => {
+			use many = side.links
+			if many is none { return Self.entries(side) }
+			mutable source = copy side
+			source.links = none
+			Self {
+				source
+				items = Items.Entries
+				collectionType = many.valueType
+				elements = copy many.items
+				isLinked = true
+			}
+		}
+
+		-- The items of a collection that the code around already holds in `source`.
+		function held = (source: Value, elements: Value): Self => Self {
+			source = copy source
+			items = Items.Entries
+			collectionType = elements.valueType()
+			elements = copy elements
+		}
+
+		function makesItems = (self): Boolean =>
+			self.steps.some((step) => step.kind == StepKind.map)
+	}
+
+	type Items = Union {
+		-- A method of the collection itself, which also gives the index or the key.
+		Entries
+		Values
+		-- The keys or the values of a map: a field of its entries.
+		Column = { field: Integer }
+
+		function named = (collection: ValueType, name: String): Self? => {
+			let isMap = collection is ValueType.Table and collection.isMap()
+			when name is {
+				"keys" => if isMap { Self.Column { field = 0 } } else { none }
+				"values" => if isMap { Self.Column { field = 1 } } else { Self.Values }
+				else => none
+			}
+		}
+	}
+
+	-- The steps once their arguments have run, in the order written.
+	type Stages = {
+		column: Integer? = none
+		elements: Value
+		isLinked: Boolean
+		stages: Array<Stage> = []
+		callbacks: Array<Value> = []
+
+		-- The type of the items that the chain gives.
+		item: ValueType
+
+		-- Whether a `try` before the chain already sends the errors of its functions.
+		isTried: Boolean = false
+
+		-- Whether a `map` made the items: they belong to their round.
+		isMade: Boolean = false
+
+		-- Whether a round can end before the reader sees an item.
+		function skips = (self): Boolean => self.stages.some((stage) => stage.kind != StepKind.map)
+
+		-- The item as the result keeps it: a made one moves.
+		function kept = (self, checker: Checker, item: Value): Value mutates checker.state.code => {
+			mutable kept = copy item
+			if not self.isMade { kept.storedItem(checker) }
+			kept
+		}
+	}
+
+	-- Checks what reads a chain: the receiver of a method, or the source of a `for`. A chain gives
+	-- no value, and takes its place.
+	function chainOr = <Result>(
+		checker: Checker
+		node: NodeId
+		value: (checker: Checker) => Result? mutates checker.state
+	): { chain: Chain?, value: Result? } mutates checker.state => {
+		let isCall = syntax.view(checker.tree, node) is View.Call
+		checker.state.readsChain = if isCall { checker.span(node) } else { none }
+		let given = value(checker)
+		checker.state.readsChain = none
+		let chain = copy checker.state.chain
+		checker.state.chain = none
+		if chain is none { { chain, value = given } } else { { chain, value = none } }
+	}
+
+	-- Gives a chain to the code that reads it. Anywhere else, the chain would need a value.
+	function giveChain = (
+		checker: Checker
+		chain: Chain
+		isRead: Boolean
+		span: SourceSpan
+	) mutates checker.state => {
+		if isRead {
+			checker.state.chain = copy chain
+			return
+		}
+		let message = "An iterator is read where it is written. Collect its values with `toArray()`, or read them with a `for`"
+		checker.error(codes.keptIterator, message, span)
+	}
+
+	-- The method that ends a chain, or its next step.
+	function chainMethod = (
+		checker: Checker
+		body: Body
+		chain: Chain
+		member: NodeId
+		explicit: Array<NodeId>
+		arguments: Array<NodeId>
+		isRead: Boolean
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let written = syntax.view(checker.tree, member)
+		if written is not View.Name { return none }
+		if not members.noGenericArguments(checker, explicit, span) { return none }
+		let name = written.name
+		let kind = stepNamed(name.text)
+		if kind is not none {
+			mutable longer = copy chain
+			longer.steps.push({ kind, arguments = copy arguments, span })
+			giveChain(checker, longer, isRead, span)
+			return none
+		}
+		-- The arguments of the steps run after the source and before its first item is read.
+		let held = [chain.source.expression]
+		functions.afterArguments(checker, body, held, (checker, body): Value? => {
+			when name.text is {
+				"toArray" => {
+					let isRight = functions.argumentCount(checker, name.text, span, arguments, [])
+					if isRight { collectChain(checker, body, chain, span) } else { none }
+				}
+				"reduce" | "find" | "some" | "every" => {
+					let method = traversalNamed(name.text)
+					callbacks.traverseCollection(checker, body, chain, method, arguments, span)
+				}
+				else => {
+					let message = "An iterator has no member `{name.text}`. Collect its values first with `toArray()`"
+					checker.error(codes.unknownMember, message, name.span())
+					none
+				}
+			}
+		})
+	}
+
+	-- Holds the collection and evaluates the steps, then lets the operation read the items. The
+	-- items of a kept chain go into the result.
+	function readingChain = (
+		checker: Checker
+		body: Body
+		chain: Chain
+		isKept: Boolean
+		isLater: Boolean
+		span: SourceSpan
+		operation: (
+			checker: Checker
+			body: Body
+			collection: Value
+			stages: Stages
+		) => Value? mutates checker.state, body
+	): Value? mutates checker.state, body => {
+		let item = itemsOf(checker, chain.collectionType, chain.items) ?? return none
+		mutable source = copy chain.source
+		if isKept and not chain.isLinked and not chain.makesItems() {
+			source.givingItems(checker, item)
+		}
+		tests.heldOperand(checker, body, source, span, isLater, (checker, body, local): Value? => {
+			let collection = expressions.localValue(checker, body, local, span) ?? return none
+			mutable first: Array<Statement> = []
+			let { stages, effects } = stagesOf(checker, body, collection, chain, first)
+				?? return none
+			if not effects.completes {
+				return Value.stopped(checker.state.code, first, effects, span)
+			}
+			let value = operation(checker, body, collection, stages) ?? return none
+			if first.length == 0 { return value }
+			let { interval, origin } = value
+			mutable block = value.intoBlock(checker.state.code)
+			use inside = checker.state.code.block(block.block)
+			append(first, inside.statements)
+			inside.statements = first
+			block.effects = effects.followedBy(block.effects)
+			mutable whole = branches.intoValue(checker, block, span)
+			whole.interval = interval
+			whole.origin = origin
+			whole
+		})
+	}
+
+	-- Evaluates the arguments of the steps.
+	function stagesOf = (
+		checker: Checker
+		body: Body
+		source: Value
+		chain: Chain
+		first: Array<Statement>
+	): { stages: Stages, effects: Effects }? mutates checker.state, body, first => {
+		let items = chain.items
+		mutable stages = Stages {
+			column = if items is Items.Column { items.field } else { none }
+			elements = copy chain.elements
+			isLinked = chain.isLinked
+			item = itemsOf(checker, chain.collectionType, items) ?? return none
+		}
+		mutable effects = Effects.nothing()
+		for step in chain.steps {
+			let value = stepArgument(checker, body, source, step, stages) ?? return none
+			effects = effects.followedBy(value.effects)
+			if not effects.completes {
+				first.push(value.intoStatement().statement)
+				break
+			}
+			addStage(checker, body, step, value, stages, first)
+		}
+		{ stages, effects }
+	}
+
+	-- The functions of the steps run in turn, so each one sees what the others change.
+	function runStages = (
+		checker: Checker
+		body: Body
+		source: Value
+		stages: Stages
+		span: SourceSpan
+	): Boolean mutates checker.state, body => {
+		for callback in stages.callbacks {
+			if not callbacks.runCallback(checker, body, source, callback, callback.span()) {
+				return false
+			}
+		}
+		if not stages.isTried and not stepsFail(checker, body, stages) { return false }
+		for callback in stages.callbacks {
+			if not checkRepeated(checker, body, callback, span) { return false }
+		}
+		true
+	}
+
+	function stepsFail = (
+		checker: Checker
+		body: Body
+		stages: Stages
+	): Boolean mutates checker.state, body => {
+		for callback in stages.callbacks {
+			let valueType = callback.valueType()
+			if valueType is not ValueType.Function { continue }
+			let failures = checker.state.types.signature(valueType.id).errors
+			if failures is ValueType.Never { continue }
+			if not errors.fails(checker, body, failures, "callback", callback.span()) {
+				return false
+			}
+		}
+		true
+	}
+
+	-- What a round does before its item is read, and this item.
+	function staged = (
+		checker: Checker
+		body: Body
+		stages: Stages
+		given: Value
+	): { statements: Array<Statement>, item: Value }? mutates checker.state, body => {
+		mutable first: Array<Statement> = []
+		mutable item = selectedItem(checker, body, stages, given, first) ?? return none
+		-- A full chain ends before it reads another item, or runs a function for it.
+		let integer = ValueType.Integer(expressions.integer(checker))
+		for { kind, local, span } in stages.stages {
+			if kind != StepKind.firstValues { continue }
+			let read = ExpressionKind.Local { local }
+			let remaining = Value.new(checker.state.code, read, integer, span)
+			let zero = Value.integer(checker.state.code, 0n, integer, span)
+			let operators = [ComparisonOperator.lessOrEqual]
+			let isFull = comparisons.compared(checker, [remaining, zero], operators, span)
+				?? return none
+			first.push(leadsTo(checker.state.code, isFull, Statement.Break { value = none }))
+		}
+		for stage in stages.stages {
+			if stage.kind == StepKind.firstValues {
+				first.push(countDown(checker, stage, integer))
+				continue
+			}
+			let { span, result } = stage
+			let function_ = expressions.localValue(checker, body, stage.local, span) ?? return none
+			let arguments = elements.withSlots(checker, function_, [item])
+			let call = callbacks.invokeCallback(
+				checker.state.code
+				function_
+				arguments
+				stage.count
+				result
+				span
+			)
+			if stage.kind == StepKind.map {
+				let local = body.temporary(span, result)
+				first.push(statements.initialize(checker, body, local, call, none).statement)
+				item = expressions.localValue(checker, body, local, span) ?? return none
+			} else {
+				let kind = ExpressionKind.Not { operand = call.expression }
+				let isLeft = Value.new(checker.state.code, kind, ValueType.Boolean, span)
+				first.push(leadsTo(checker.state.code, isLeft, Statement.Continue))
+			}
+		}
+		{ statements = first, item }
+	}
+}
+
+type StepKind = Enum { map, filter, firstValues }
+
+type Step = {
+	kind: StepKind
+	arguments: Array<NodeId>
+	span: SourceSpan
+}
+
+type Stage = {
+	kind: StepKind
+
+	-- The function, or how many items are still wanted.
+	local: LocalId
+
+	-- How many parameters the function has, and what it gives.
+	count: Integer = 0
+	result: ValueType = ValueType.Boolean
+
+	span: SourceSpan
+}
+
+function stepNamed = (name: String): StepKind? => when name is {
+	"map" => StepKind.map
+	"filter" => StepKind.filter
+	"firstValues" => StepKind.firstValues
+	else => none
+}
+
+function traversalNamed = (name: String): Traversal => when name is {
+	"reduce" => Traversal.reduce
+	"find" => Traversal.find
+	"some" => Traversal.some
+	else => Traversal.every
+}
+
+function itemsOf = (checker: Checker, collection: ValueType, items: Items): ValueType? => {
+	if items is Items.Column and collection is ValueType.Table {
+		let pair = checker.state.types.mapPair(collection) ?? return none
+		return if items.field == 0 { pair.key } else { pair.value }
+	}
+	checker.state.types.collectionItem(collection)
+}
+
+function stepArgument = (
+	checker: Checker
+	body: Body
+	source: Value
+	step: Step
+	stages: Stages
+): Value? mutates checker.state, body => {
+	if step.kind == StepKind.firstValues { return wantedItems(checker, body, step) }
+	let isFilter = step.kind == StepKind.filter
+	let name = if isFilter { "filter" } else { "map" }
+	let argument = functionArguments.singleArgument(
+		checker
+		name
+		step.span
+		step.arguments
+		"callback"
+	)
+		?? return none
+	let usage = CallbackUse {
+		parameters = [stages.item]
+		result = if isFilter { ValueType.Boolean } else { none }
+		elements = if stages.isMade { none } else {
+			{ collection = copy stages.elements, parameter = 0 }
+		}
+	}
+	callbacks.callback(checker, body, source, argument, usage)
+}
+
+function wantedItems = (
+	checker: Checker
+	body: Body
+	step: Step
+): Value? mutates checker.state, body => {
+	let integer = ValueType.Integer(expressions.integer(checker))
+	if step.arguments.length == 0 {
+		return Value.integer(checker.state.code, 1n, integer, step.span)
+	}
+	let argument = functionArguments.singleArgument(
+		checker
+		"firstValues"
+		step.span
+		step.arguments
+		"count"
+	)
+		?? return none
+	expressions.value(checker, body, argument, Wants.Type { valueType = integer })
+}
+
+-- Keeps the function of a step, or how many items it still wants.
+function addStage = (
+	checker: Checker
+	body: Body
+	step: Step
+	value: Value
+	stages: Stages
+	first: Array<Statement>
+) mutates checker.state, body, stages, first => {
+	-- The number of items still wanted goes down to zero, whatever the type of the first one.
+	let valueType = if step.kind == StepKind.firstValues {
+		ValueType.Integer(expressions.integer(checker))
+	} else {
+		value.valueType()
+	}
+	mutable stage = Stage {
+		kind = step.kind
+		local = body.temporary(step.span, valueType)
+		span = step.span
+	}
+	let given = value.valueType()
+	if given is ValueType.Function {
+		let signature = checker.state.types.signature(given.id)
+		stage.count = signature.parameters.length
+		stage.result = signature.result
+		stages.callbacks.push(copy value)
+	} else {
+		use local = body.local(stage.local)
+		local.kind = LocalKind.Mutable
+	}
+	if stage.kind == StepKind.map {
+		stages.item = stage.result
+		stages.isMade = true
+	}
+	first.push(statements.initialize(checker, body, stage.local, value, none).statement)
+	stages.stages.push(stage)
+}
+
+-- The item of the collection that the first step receives.
+function selectedItem = (
+	checker: Checker
+	body: Body
+	stages: Stages
+	item: Value
+	first: Array<Statement>
+): Value? mutates checker.state, body, first => {
+	let span = item.span()
+	let field = stages.column
+	if field is not none {
+		let entry = item.valueType()
+		if entry is not ValueType.Object { return none }
+		let valueType = at(checker.state.types.fields(entry.id), field).valueType
+		let kind = ExpressionKind.Field { object = item.expression, field }
+		return Value.new(checker.state.code, kind, valueType, span, none, item.effects)
+	}
+	if not stages.isLinked { return copy item }
+	let slot = body.temporary(span, item.valueType())
+	let element = checker.state.types.collectionItem(stages.elements.valueType()) ?? return none
+	let read = ExpressionKind.Local { local = slot }
+	let index = Value.new(checker.state.code, read, item.valueType(), span)
+	first.push(statements.initialize(checker, body, slot, item, none).statement)
+	arrays.indexed(checker, stages.elements, none, index, element, span)
+}
+
+function countDown = (
+	checker: Checker
+	stage: Stage
+	integer: ValueType
+): Statement mutates checker.state.code => {
+	let { local, span } = stage
+	let kind = ExpressionKind.Arithmetic {
+		operator = ArithmeticOperator.subtract
+		left = checker.state.code.add(ExpressionKind.Local { local }, integer, span)
+		right = Value.integer(checker.state.code, 1n, integer, span).expression
+		overflow = Overflow.impossible
+	}
+	Statement.Assign { local, path = [], value = checker.state.code.add(kind, integer, span) }
+}
+
+-- `if condition { statement }`
+function leadsTo = (code: Code, condition: Value, statement: Statement): Statement mutates code => {
+	let kind = ExpressionKind.If {
+		condition = condition.expression
+		thenBlock = code.addBlock({ statements = [copy statement] })
+		elseBlock = none
+	}
+	Statement.Expression { value = code.add(kind, ValueType.Void, condition.span()) }
+}
+
+function collectChain = (
+	checker: Checker
+	body: Body
+	chain: Chain
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let source = chain.source
+	if arrays.inferredType(checker, source.valueType(), source.span()) is none { return none }
+	iterators.readingChain(
+		checker
+		body
+		chain
+		true
+		true
+		span
+		(checker, body, collection, stages): Value? => {
+			if not runStages(checker, body, collection, stages, span) { return none }
+			let array = checker.state.types.array(stages.item)
+			let kind = ExpressionKind.Array { items = [] }
+			let empty = Value.new(checker.state.code, kind, array, span)
+			arrayMethods.foldCollection(
+				checker
+				body
+				collection
+				empty
+				(checker, body, _local, output, item, _position): Block? => {
+					mutable round = staged(checker, body, stages, item) ?? return none
+					let push = arrayMethods.changeCall(
+						checker.state.code
+						ArrayChange.push
+						[copy output, stages.kept(checker, round.item)]
+						ValueType.Void
+						span
+					)
+					round.statements.push(push.intoStatement().statement)
+					{ statements = round.statements }
+				}
+			)
+		}
+	)
+}

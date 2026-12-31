@@ -1,0 +1,655 @@
+-- The items of a list literal: values, spreads, and those that an `if`, a `for` or a `when` adds
+-- (design/checker.md, section 5.24).
+use { at, hexadecimal } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use arrays = root.arrays
+use branches = root.branches
+use { Checker } = root.check
+use {
+	ArithmeticOperator
+	ArrayStorage
+	BlockId
+	ExpressionId
+	ExpressionKind
+	IntegerRange
+	ListItem
+	LocalId
+	Statement
+	TableId
+	TableKind
+	TemplatePart
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use display = root.components.display
+use construction = root.construction
+use expressions = root.expressions
+use { Origin } = root.facts
+use identity = root.identity
+use { Interval } = root.intervals
+use intervals = root.intervals
+use { Count } = root.iteration
+use objects = root.objects.core
+use pools = root.pools
+use recordStores = root.recordStores
+use { Body } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use tables = root.tables
+use fresh = root.tasks.fresh
+use { Effects, Value, Wants, Way } = root.values
+use { List, listItem, ListItems } = listItems
+
+export namespace = {
+	type ListItems = Union {
+		-- Between the brackets of a literal, where an `if` and a `for` can add items.
+		Written = { items: Array<NodeId> }
+		-- The arguments that a variadic parameter gathers.
+		Arguments = { items: Array<NodeId> }
+	}
+
+	-- What a list literal knows of its items while it is checked.
+	type List = {
+		expected: ValueType?
+		joined: Way? = none
+
+		-- Whether every task that the items hold is fresh.
+		isFresh: Boolean = true
+
+		rounds: Array<Rounds> = []
+	}
+
+	-- A value to add, or the items of one.
+	type GivenItem = { isSpread: Boolean, value: Value }
+
+	-- Says how many times the `for` of a list literal adds its items, before its first round.
+	function countRounds = (
+		checker: Checker
+		body: Body
+		count: Count
+	) mutates checker.state, body => {
+		let key = roundKey(checker, count)
+		let counter = count.counter
+		let start = body.facts.read(counter.local)?.interval
+		let range = counter.range
+		mutable rounds = Interval.lengths()
+		if range is IntegerRange.Direct and start is not none and counter.end is not none {
+			let operator = ArithmeticOperator.subtract
+			let last = if range.inclusive { 1n } else { 0n }
+			rounds = intervals.arithmetic(operator, counter.end.interval, start).plus(last)
+		}
+		if counter.codePoint is not none or count.maySkip() { rounds.minimum = 0n }
+		if body.list is not none {
+			body.list.rounds.push({ counter = counter.local, count = withinLengths(rounds), key })
+		}
+	}
+
+	-- A literal of the type `target`, or of the kind of table `inferred`, or an array.
+	function listLiteral = (
+		checker: Checker
+		body: Body
+		items: ListItems
+		span: SourceSpan
+		target: ValueType?
+		inferred: TableKind?
+	): Value? mutates checker.state, body => {
+		let expected = if target is none { none } else {
+			checker.state.types.collectionItem(target)
+		}
+		let outer = copy body.list
+		body.list = List { expected }
+		let checked = checkedItems(checker, body, items)
+		let list = copy body.list ?? return none
+		body.list = outer
+		let { given, effects } = checked ?? return none
+		if not effects.completes {
+			return stoppedLiteral(checker, body, given, effects, span)
+		}
+		let item = expected ?? list.joined?.given ?? ValueType.Never
+		let valueType = if target is not none {
+			target
+		} else if inferred is not none {
+			let array = checker.state.types.array(item)
+			arrays.inferredType(checker, array, span) ?? return none
+			tables.checkedTable(checker, item, inferred, span) ?? return none
+		} else {
+			checker.state.types.array(item)
+		}
+		mutable origin: Origin? = none
+		if valueType is ValueType.Table and valueType.isMap() {
+			origin = literalKeys(checker, body, given, valueType) ?? return none
+		}
+		let joined = if expected is none { item } else { none }
+		let filled = filledList(checker, body, given, valueType, span, list, joined) ?? return none
+		if not fits(checker, valueType, filled.length, span) { return none }
+		-- Even distinct expressions can evaluate to the same table key.
+		let length = if valueType is ValueType.Array { filled.length } else { none }
+		mutable literal = Value.new(
+			checker.state.code
+			filled.kind
+			valueType
+			span
+			length
+			effects
+		)
+		literal.origin = origin
+		literal
+	}
+
+	-- One value of the list literal around this code, or a spread.
+	function listItem = (
+		checker: Checker
+		body: Body
+		node: NodeId
+	): Value? mutates checker.state, body => {
+		if body.list is none { return none }
+		let expected = body.list.expected
+		let spread = syntax.spread(checker.tree, node)
+		let source = spread ?? node
+		let wants = itemWants(checker, expected, spread)
+		mutable value = expressions.value(checker, body, source, wants) ?? return none
+		if checker.state.components.display is not none and isName(checker, source) {
+			if not display.placedElements(checker, body, value) { return none }
+		}
+		if not value.effects.completes { return value }
+		let isSpread = spread is not none
+		let { way, length } = wayOf(checker, value, isSpread) ?? return none
+		if not fresh.isFresh(checker, body, value.expression) and body.list is not none {
+			body.list.isFresh = false
+		}
+		if expected is none and way.given is not none {
+			let previous = body.list?.joined
+			let joined = if previous is none { way } else {
+				branches.join(checker, previous, way, Wants.Value) ?? return none
+			}
+			if body.list is not none { body.list.joined = joined }
+		}
+		let kind = ExpressionKind.Item { value = value.expression, isSpread, length }
+		let span = value.span()
+		Value.new(checker.state.code, kind, ValueType.Void, span, none, value.effects)
+	}
+
+	-- The block of an `if`, a `for` or a `when` ends with the item that it adds.
+	function givesItem = (
+		checker: Checker
+		statements: Array<NodeId>
+		block: SourceSpan
+	): Boolean mutates checker.state => {
+		let last = statements.get(-1)
+		if last is not none and syntax.givesItem(checker.tree, last) { return true }
+		noItem(checker, if last is none { block } else { checker.span(last) })
+		false
+	}
+
+	-- Lists and the console take each spread before the next argument runs.
+	function spreadItems = (
+		checker: Checker
+		body: Body
+		items: Array<GivenItem>
+		valueType: ValueType
+		span: SourceSpan
+		append: (
+			checker: Checker
+			body: Body
+			source: Value
+			initial: Value
+		) => Value? mutates checker.state, body
+	): ExpressionKind? mutates checker.state, body => {
+		mutable given: Array<ExpressionId> = []
+		for { isSpread, value } in items {
+			let length = value.side().interval
+			let kind = ExpressionKind.Item { value = value.expression, isSpread, length }
+			given.push(checker.state.code.add(kind, ValueType.Void, value.span()))
+		}
+		mutable destination: Destination = {}
+		let { block } = gatheredItems(checker, body, given, valueType, span, destination, append)
+			?? return none
+		ExpressionKind.Sequence { block }
+	}
+}
+
+-- The rounds of a `for` that adds items.
+type Rounds = {
+	counter: LocalId
+	count: Interval
+
+	-- What tells the elements of a round apart from those of the others, on a display.
+	key: ExpressionId?
+}
+
+-- Where the items of a checked literal go.
+type Destination = {
+	-- Nothing when the code before the last item never completes.
+	collection: Value? = none
+
+	-- The type that the items joined, when the place of the literal gives none.
+	joined: ValueType? = none
+
+	rounds: Array<Rounds> = []
+}
+
+-- The way the collection identifies its items: the key of a map, the value of a set, the position
+-- in an array, the slot of a pool and the items that left it. An element has a key of its own.
+function roundKey = (checker: Checker, count: Count): ExpressionId? mutates checker.state => {
+	if checker.state.components.display is none { return none }
+	let span = count.counter.range.span()
+	let integer = ValueType.Integer(expressions.integer(checker))
+	let kind = ExpressionKind.Local { local = count.counter.local }
+	let position = checker.state.code.add(kind, integer, span)
+	let site = hexadecimal(identity.generatedIdentity(checker), 1).toLowerCase()
+	mutable parts = [TemplatePart.Text { text = "{site}:" }]
+	let item = count.item
+	let key = if item is none { none } else { itemKey(checker, item) }
+	if key is none and item is not none {
+		let read = item.kind(checker.state.code)
+		if read is ExpressionKind.Index
+			and checker.state.code.expression(read.array).valueType.isPool() {
+			let departures = ExpressionKind.Departures { pool = read.array, slot = position }
+			let left = checker.state.code.add(departures, integer, span)
+			parts.push(TemplatePart.Expression { value = left })
+			parts.push(TemplatePart.Text { text = "." })
+		}
+	}
+	let last = if key is none { checker.state.code.copyExpression(position) } else { key }
+	parts.push(TemplatePart.Expression { value = last })
+	parts.push(TemplatePart.Text { text = "/" })
+	checker.state.code.add(ExpressionKind.Template { parts }, ValueType.String, span)
+}
+
+function itemKey = (checker: Checker, item: Value): ExpressionId? mutates checker.state => {
+	let read = item.kind(checker.state.code)
+	if read is not ExpressionKind.Index { return none }
+	let collection = checker.state.code.expression(read.array).valueType
+	let valueType = item.valueType()
+	mutable key = copy item
+	if collection is ValueType.Table {
+		if collection.isMap() {
+			if valueType is not ValueType.Object { return none }
+			key = objects.fieldAt(checker, item, valueType.id, 0, item.span())
+		}
+	} else if valueType is ValueType.Object and checker.state.types.isElement(valueType) {
+		return display.elementKeyOf(checker, item, valueType.id)?.expression
+	} else {
+		return none
+	}
+	if key.valueType().isNumber() { return key.expression }
+	-- Inside an array the text has quotes: `"1"` is not `1`, and nothing in it ends the key.
+	let array = checker.state.types.array(key.valueType())
+	key.copied(checker.state.code)
+	let quoted = ExpressionKind.Array { items = [key.expression] }
+	checker.state.code.add(quoted, array, key.span())
+}
+
+-- No list has fewer items or more, whatever the numbers that its code multiplies.
+function withinLengths = (range: Interval): Interval => {
+	let all = Interval.lengths()
+	function bound = (number: BigInt): BigInt =>
+		intervals.least(intervals.greatest(number, all.minimum), all.maximum)
+	Interval { minimum = bound(range.minimum), maximum = bound(range.maximum) }
+}
+
+-- The items as far as the code completes, each one an `Item` or the code that adds some.
+function checkedItems = (
+	checker: Checker
+	body: Body
+	items: ListItems
+): { given: Array<ExpressionId>, effects: Effects }? mutates checker.state, body => {
+	mutable given: Array<ExpressionId> = []
+	mutable effects = Effects.nothing()
+	for node in items.items {
+		let choosesItems = items is ListItems.Written and syntax.choosesItems(checker.tree, node)
+		let read = if choosesItems {
+			expressions.value(checker, body, node, Wants.Item)
+		} else {
+			listItem(checker, body, node)
+		}
+		let item = read ?? return none
+		effects = effects.followedBy(item.effects)
+		given.push(item.expression)
+		if not effects.completes { break }
+	}
+	{ given, effects }
+}
+
+function itemWants = (
+	checker: Checker
+	expected: ValueType?
+	spread: NodeId?
+): Wants mutates checker.state.types => {
+	if expected is none { return Wants.Value }
+	if spread is none { return Wants.Type { valueType = expected } }
+	if syntax.view(checker.tree, spread) is View.List {
+		return Wants.Type { valueType = checker.state.types.array(expected) }
+	}
+	Wants.Value
+}
+
+-- What an item gives to the type of the list, and how many items it is.
+function wayOf = (
+	checker: Checker
+	value: Value
+	isSpread: Boolean
+): { way: Way, length: Interval }? mutates checker.state => {
+	if isSpread {
+		let valueType = arrays.spreadType(checker, value) ?? return none
+		let way = Way {
+			given = if valueType is ValueType.Never { none } else { valueType }
+			interval = Interval.ofType(valueType)
+			isLiteral = false
+			span = value.span()
+		}
+		return { way, length = value.side().interval }
+	}
+	if value.valueType() is ValueType.Void {
+		noItem(checker, value.span())
+		return none
+	}
+	{ way = Way.ofValue(checker.state.code, value), length = Interval.exact(1n) }
+}
+
+function noItem = (checker: Checker, span: SourceSpan) mutates checker.state => {
+	checker.error(codes.voidValue, "This code gives no value for the item of the list", span)
+}
+
+-- The code of the value is not here: a call gives elements of its own.
+function isName = (checker: Checker, node: NodeId): Boolean =>
+	syntax.view(checker.tree, node) is View.Name | View.Access | View.Index | View.SafeAccess
+
+function isSingle = (checker: Checker, id: ExpressionId): Boolean => {
+	use kind = checker.state.code.expression(id).kind
+	kind is ExpressionKind.Item and not kind.isSpread
+}
+
+-- The items before the one that never completes, which go nowhere.
+function stoppedLiteral = (
+	checker: Checker
+	body: Body
+	given: Array<ExpressionId>
+	effects: Effects
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	let statements = given.map((value) => Statement.Expression { value })
+	let block = checker.state.code.addBlock({ statements })
+	let nowhere: Destination = {}
+	if placeItems(checker, body, block, nowhere, construction.appendItems) is none {
+		return none
+	}
+	let kind = ExpressionKind.Sequence { block }
+	Value.new(checker.state.code, kind, ValueType.Never, span, none, effects)
+}
+
+function literalKeys = (
+	checker: Checker
+	body: Body
+	given: Array<ExpressionId>
+	table: TableId
+): Origin? mutates checker.state, body => {
+	mutable entries: Array<ExpressionId> = []
+	for id in given {
+		use kind = checker.state.code.expression(id).kind
+		if kind is ExpressionKind.Item and not kind.isSpread { entries.push(kind.value) }
+	}
+	tables.mapLiteralKeys(checker, body, entries, table)
+}
+
+-- The literal and the bounds of its length: an array of values, or a list that code fills.
+function filledList = (
+	checker: Checker
+	body: Body
+	given: Array<ExpressionId>
+	valueType: ValueType
+	span: SourceSpan
+	list: List
+	joined: ValueType?
+): { kind: ExpressionKind, length: Interval }? mutates checker.state, body => {
+	if given.every((id) => isSingle(checker, id)) {
+		mutable items: Array<ExpressionId> = []
+		for id in given {
+			let kind = checker.state.code.expression(id).kind
+			if kind is not ExpressionKind.Item { return none }
+			items.push(placedValue(checker, body, kind.value, joined) ?? return none)
+		}
+		let length = Interval.exact(BigInt(items.length))
+		return { kind = ExpressionKind.Array { items }, length }
+	}
+	mutable destination = Destination { joined, rounds = copy list.rounds }
+	let { block, local, length } = gatheredItems(
+		checker
+		body
+		given
+		valueType
+		span
+		destination
+		construction.appendItems
+	)
+		?? return none
+	body.facts.setFresh(local, list.isFresh)
+	{ kind = ExpressionKind.Sequence { block }, length }
+}
+
+function fits = (
+	checker: Checker
+	valueType: ValueType
+	length: Interval
+	span: SourceSpan
+): Boolean mutates checker.state => {
+	if valueType is not ValueType.Array { return true }
+	let storage = valueType.storage
+	if storage is not ArrayStorage.Inline or length.maximum <= BigInt(storage.limit) {
+		return true
+	}
+	let message = "The items of this literal must fit the inline capacity of {storage.limit}"
+	checker.error(codes.inlineFull, message, span)
+	false
+}
+
+-- A list that the code of its items fills, and the bounds of its length.
+function gatheredItems = (
+	checker: Checker
+	body: Body
+	items: Array<ExpressionId>
+	valueType: ValueType
+	span: SourceSpan
+	destination: Destination
+	append: (
+		checker: Checker
+		body: Body
+		source: Value
+		initial: Value
+	) => Value? mutates checker.state, body
+): {
+	block: BlockId
+	local: LocalId
+	length: Interval
+}? mutates checker.state, body, destination => {
+	let local = body.temporary(span, valueType)
+	let read = ExpressionKind.Local { local }
+	let list = Value.new(checker.state.code, read, valueType, span)
+	destination.collection = list
+	let empty = checker.state.code.add(ExpressionKind.Array { items = [] }, valueType, span)
+	mutable statements = [Statement.Declare { local, value = empty }]
+	for value in items { statements.push(Statement.Expression { value }) }
+	let block = checker.state.code.addBlock({ statements, result = list.expression })
+	let length = placeItems(checker, body, block, destination, append) ?? return none
+	{ block, local, length }
+}
+
+-- In an inferred join the type of the list was unknown while the item was checked.
+function placedValue = (
+	checker: Checker
+	body: Body
+	value: ExpressionId
+	joined: ValueType?
+): ExpressionId? mutates checker.state, body =>
+	if joined is none { value } else { recordStores.joinedRecord(checker, body, value, joined) }
+
+-- Replaces each `Item` of the block by the code that adds it. Gives the bounds of what a run of
+-- the block adds.
+function placeItems = (
+	checker: Checker
+	body: Body
+	block: BlockId
+	destination: Destination
+	append: (
+		checker: Checker
+		body: Body
+		source: Value
+		initial: Value
+	) => Value? mutates checker.state, body
+): Interval? mutates checker.state, body => {
+	let all = copy checker.state.code.block(block).statements
+	mutable length = Interval.exact(0n)
+	for statement, position in all {
+		mutable added = Interval.exact(0n)
+		if statement is Statement.For {
+			added = placeRounds(checker, body, statement.local, statement.body, destination, append)
+				?? return none
+		} else if statement is Statement.Expression {
+			let kind = checker.state.code.expression(statement.value).kind
+			if kind is ExpressionKind.Item {
+				let placed = placedItem(checker, body, kind, destination, append) ?? return none
+				use place = at(checker.state.code.block(block).statements, position)
+				place = placed
+				added = kind.length
+			} else {
+				added = placeInside(checker, body, kind, destination, append) ?? return none
+			}
+		}
+		let whole = intervals.arithmetic(ArithmeticOperator.add, length, added)
+		length = withinLengths(whole)
+	}
+	length
+}
+
+-- The items of a loop, as many times as its rounds.
+function placeRounds = (
+	checker: Checker
+	body: Body
+	counter: LocalId
+	block: BlockId
+	destination: Destination
+	append: (
+		checker: Checker
+		body: Body
+		source: Value
+		initial: Value
+	) => Value? mutates checker.state, body
+): Interval? mutates checker.state, body => {
+	let rounds = destination.rounds.filter((rounds) => rounds.counter == counter).get(-1)
+	if rounds is not none and rounds.key is not none {
+		if not keyItems(checker, body, block, rounds.key) { return none }
+	}
+	let added = placeItems(checker, body, block, destination, append) ?? return none
+	if rounds is none { return added }
+	intervals.arithmetic(ArithmeticOperator.multiply, added, rounds.count)
+}
+
+-- The items that the blocks of an expression add.
+function placeInside = (
+	checker: Checker
+	body: Body
+	kind: ExpressionKind
+	destination: Destination
+	append: (
+		checker: Checker
+		body: Body
+		source: Value
+		initial: Value
+	) => Value? mutates checker.state, body
+): Interval? mutates checker.state, body => when kind is {
+	ExpressionKind.If as { thenBlock, elseBlock } => {
+		let added = placeItems(checker, body, thenBlock, destination, append) ?? return none
+		if elseBlock is none { return added.hull(Interval.exact(0n)) }
+		added.hull(placeItems(checker, body, elseBlock, destination, append) ?? return none)
+	}
+	ExpressionKind.Do as { block } => placeItems(checker, body, block, destination, append)
+	ExpressionKind.Sequence as { block } => placeItems(checker, body, block, destination, append)
+	else => Interval.exact(0n)
+}
+
+-- Adds the key of the round to those of the elements that the block gives to the list.
+function keyItems = (
+	checker: Checker
+	body: Body
+	block: BlockId
+	key: ExpressionId
+): Boolean mutates checker.state, body => {
+	for statement in copy checker.state.code.block(block).statements {
+		if statement is Statement.For {
+			if not keyItems(checker, body, statement.body, key) { return false }
+			continue
+		}
+		if statement is not Statement.Expression { continue }
+		let isKeyed = when checker.state.code.expression(statement.value).kind is {
+			ExpressionKind.Item as item => keyItem(checker, body, statement.value, copy item, key)
+			ExpressionKind.If as { thenBlock, elseBlock } =>
+				keyItems(checker, body, thenBlock, key)
+					and (elseBlock is none or keyItems(checker, body, elseBlock, key))
+			ExpressionKind.Do as { block } => keyItems(checker, body, block, key)
+			ExpressionKind.Sequence as { block } => keyItems(checker, body, block, key)
+			else => true
+		}
+		if not isKeyed { return false }
+	}
+	true
+}
+
+function keyItem = (
+	checker: Checker
+	body: Body
+	id: ExpressionId
+	item: ListItem
+	key: ExpressionId
+): Boolean mutates checker.state, body => {
+	let start = checker.state.code.copyExpression(key)
+	let keyed = if item.isSpread {
+		display.keyElements(checker, body, item.value, start)
+	} else {
+		display.keyElement(checker, body, item.value, start)
+	}
+	use kind = checker.state.code.expression(id).kind
+	if kind is ExpressionKind.Item { kind.value = keyed ?? return false }
+	true
+}
+
+function placedItem = (
+	checker: Checker
+	body: Body
+	item: ListItem
+	destination: Destination
+	append: (
+		checker: Checker
+		body: Body
+		source: Value
+		initial: Value
+	) => Value? mutates checker.state, body
+): Statement? mutates checker.state, body => {
+	let { value, isSpread, length } = item
+	let collection = destination.collection ?? return Statement.Expression { value }
+	let { valueType, span } = checker.state.code.expression(value)
+	if isSpread {
+		if checker.state.types.collectionItem(valueType) is ValueType.Never {
+			return Statement.Expression { value }
+		}
+		let source = Value {
+			expression = value
+			type = valueType
+			written = span
+			interval = length
+		}
+		let list = collection.kind(checker.state.code)
+		if list is not ExpressionKind.Local { return none }
+		let local = list.local
+		let folded = append(checker, body, source, collection) ?? return none
+		return Statement.Assign { local, path = [], value = folded.expression }
+	}
+	let placed = placedValue(checker, body, value, destination.joined) ?? return none
+	let given = Value {
+		expression = placed
+		type = checker.state.code.expression(placed).valueType
+		written = span
+	}
+	let push = pools.putItem(checker, collection, given, collection.span())
+	Statement.Expression { value = push.expression }
+}

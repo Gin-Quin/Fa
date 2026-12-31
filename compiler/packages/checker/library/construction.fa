@@ -1,0 +1,359 @@
+-- Copying a collection or a string evaluates the source before the storage hint. The active engines
+-- ignore the hint but still run its effects and propagate its errors.
+use { at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use arrayMethods = root.arrayMethods.core
+use arrays = root.arrays
+use bytes = root.bytes
+use { Checker } = root.check
+use {
+	ArrayStorage
+	Block
+	ExpressionId
+	ExpressionKind
+	Kind
+	Statement
+	TableKind
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use expressions = root.expressions
+use functionArguments = root.functions.arguments
+use functions = root.functions.core
+use listItems = root.listItems
+use { ListItems } = root.listItems
+use pools = root.pools
+use recordStores = root.recordStores
+use { Body } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use tables = root.tables
+use signatures = root.typeFunctions.signatures
+use { Effects, Value, Wants } = root.values
+use { appendItems, collectItems, Constructor } = construction
+
+export namespace = {
+	type Constructor = Union {
+		-- With the type written before `from`, when it has arguments.
+		Array = { storage: ArrayStorage, written: NodeId? }
+		Table = { kind: TableKind, written: NodeId? }
+		Bytes
+		FilledBytes
+		FromUtf8 = { isLossy: Boolean }
+		String
+	}
+
+	function collectionConstructor = (
+		checker: Checker
+		body: Body
+		callee: NodeId
+	): Constructor? => {
+		let called = syntax.view(checker.tree, callee)
+		if called is not View.Access or called.items.length != 2 { return none }
+		let receiver = at(called.items, 0)
+		let method = syntax.view(checker.tree, at(called.items, 1))
+		if method is not View.Name { return none }
+		let generic = syntax.genericType(checker.tree, receiver)
+		let written = if generic is none { none } else { receiver }
+		let owner = syntax.view(checker.tree, receiver)
+		let name = if generic is not none {
+			generic.name.text
+		} else if owner is View.Name {
+			owner.name.text
+		} else {
+			return none
+		}
+		if not checker.seesPrelude(body, name) { return none }
+		if method.name.text == "from" {
+			let kind = TableKind.named(name)
+			if kind is not none { return Constructor.Table { kind, written } }
+			let storage = ArrayStorage.named(name)
+			if storage is not none { return Constructor.Array { storage, written } }
+		}
+		if written is not none { return none }
+		when "{name}.{method.name.text}" is {
+			"String.from" => Constructor.String
+			"String.fromUtf8" => Constructor.FromUtf8 { isLossy = false }
+			"String.fromUtf8Lossy" => Constructor.FromUtf8 { isLossy = true }
+			"Bytes.from" => Constructor.Bytes
+			"Bytes.filled" => Constructor.FilledBytes
+			else => none
+		}
+	}
+
+	function constructCollection = (
+		checker: Checker
+		body: Body
+		constructor: Constructor
+		arguments: Array<NodeId>
+		span: SourceSpan
+		wants: Wants
+	): Value? mutates checker.state, body => when constructor is {
+		Constructor.FromUtf8 as { isLossy } =>
+			bytes.decodeUtf8(checker, body, arguments, isLossy, span)
+		Constructor.Bytes => bytes.bytesFrom(checker, body, arguments, span)
+		Constructor.FilledBytes => bytes.filledBytes(checker, body, arguments, span)
+		Constructor.String => {
+			let { source, capacity } = givenArguments(checker, arguments, span) ?? return none
+			let result = ValueType.String
+			let text = expressions.value(checker, body, source, Wants.Type { valueType = result })
+				?? return none
+			copied(checker, body, text, result, capacity, span)
+		}
+		Constructor.Table as { kind, written } => {
+			let { source, capacity } = givenArguments(checker, arguments, span) ?? return none
+			let expected = if written is not none {
+				signatures.writtenIn(checker, body, written, false) ?? return none
+			} else {
+				knownTable(checker, kind, source, capacity, span, wants)
+			}
+			let table = tableSource(checker, body, source, kind, expected) ?? return none
+			copied(checker, body, table, table.valueType(), capacity, span)
+		}
+		Constructor.Array as { storage, written } => {
+			let { source, capacity } = givenArguments(checker, arguments, span) ?? return none
+			let expected = if written is not none {
+				signatures.writtenIn(checker, body, written, false) ?? return none
+			} else {
+				knownArray(checker, storage, source, capacity, span, wants)
+			}
+			let array = arraySource(checker, body, source, storage, expected) ?? return none
+			copied(checker, body, array.source, array.result, capacity, span)
+		}
+	}
+
+	-- An explicit conversion copies and checks each item in the new storage.
+	function collectItems = (
+		checker: Checker
+		body: Body
+		source: Value
+		target: ValueType
+	): Value? mutates checker.state, body => {
+		let kind = ExpressionKind.Array { items = [] }
+		let empty = Value.new(checker.state.code, kind, target, source.span())
+		appendItems(checker, body, source, empty)
+	}
+
+	function appendItems = (
+		checker: Checker
+		body: Body
+		given: Value
+		initial: Value
+	): Value? mutates checker.state, body => {
+		let span = given.span()
+		let expected = checker.state.types.collectionItem(initial.valueType()) ?? return none
+		mutable source = copy given
+		if not source.copySource(checker.state.code) { source.givingItems(checker, expected) }
+		arrayMethods.foldCollection(
+			checker
+			body
+			source
+			initial
+			(checker, body, _local, result, item, _position): Block? => {
+				let isRebuilt = recordStores.changesRecords(
+					checker.state.types
+					item.valueType()
+					expected
+				)
+				mutable converted = copy item
+				let wants = Wants.Copy { valueType = expected }
+				if not expressions.typed(checker, body, converted, wants, false) { return none }
+				if not isRebuilt { converted.copied(checker.state.code) }
+				let insert = pools.putItem(checker, result, converted, span)
+				{ statements = [Statement.Expression { value = insert.expression }] }
+			}
+		)
+	}
+}
+
+type Given = { source: NodeId, capacity: NodeId? }
+
+-- A positional source and the single named option `capacity`.
+function givenArguments = (
+	checker: Checker
+	arguments: Array<NodeId>
+	span: SourceSpan
+): Given? mutates checker.state => {
+	mutable source: NodeId? = none
+	mutable capacity: NodeId? = none
+	for node in arguments {
+		let supplied = syntax.suppliedArgument(checker.tree, node)
+		if supplied is none {
+			if source is not none or capacity is not none {
+				let message = "`from` takes one source and an optional `capacity = n`"
+				checker.error(codes.tooManyArguments, message, checker.span(node))
+				return none
+			}
+			source = node
+			continue
+		}
+		let { name, value } = supplied
+		if name.text != "capacity" {
+			let message = "The only option of `from` is `capacity`"
+			checker.error(codes.unknownArgument, message, name.span())
+			return none
+		}
+		if capacity is not none {
+			checker.error(codes.argumentGivenTwice, "The capacity is already given", name.span())
+			return none
+		}
+		capacity = value
+	}
+	if source is none {
+		checker.error(codes.missingArgument, "Give `from` a source to copy", span)
+		return none
+	}
+	{ source, capacity }
+}
+
+-- The table that the place of the call wants, when a literal is its source.
+function knownTable = (
+	checker: Checker
+	kind: TableKind
+	source: NodeId
+	capacity: NodeId?
+	span: SourceSpan
+	wants: Wants
+): ValueType? mutates checker.state => {
+	let category = if kind is TableKind.set | TableKind.growingSet { Kind.Set } else { Kind.Map }
+	let expected = expressions.wanted(checker, wants, category).type() ?? return none
+	if expected is not ValueType.Table or expected.kind != kind { return none }
+	if syntax.view(checker.tree, source) is not View.List { return none }
+	if capacity is none and wants.type() is not ValueType.Union {
+		let message = "The collection type is already known here. Write the list literal directly"
+		checker.warning(codes.needlessFrom, message, span)
+	}
+	ValueType.Table(expected)
+}
+
+-- The array that the place of the call wants, when a literal is its source.
+function knownArray = (
+	checker: Checker
+	storage: ArrayStorage
+	source: NodeId
+	capacity: NodeId?
+	span: SourceSpan
+	wants: Wants
+): ValueType? mutates checker.state => {
+	let expected = wants.type() ?? return none
+	if syntax.view(checker.tree, source) is not View.List { return none }
+	let id = checker.state.types.arrayId(expected) ?? return none
+	if id.storage != storage { return none }
+	if capacity is none {
+		let message = "The array type is already known here. Write the list literal directly"
+		checker.warning(codes.needlessFrom, message, span)
+	}
+	ValueType.Array(id)
+}
+
+-- The copy of the source, after the hint of capacity has run.
+function copied = (
+	checker: Checker
+	body: Body
+	source: Value
+	result: ValueType
+	capacity: NodeId?
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	mutable stored = copy source
+	if not source.effects.completes {
+		stored.at(checker.state.code, span)
+		return stored
+	}
+	mutable statements: Array<Statement> = []
+	mutable effects = source.effects
+	let held: Array<ExpressionId> = [source.expression]
+	stored.storedCollection(checker)
+	let saved = functionArguments.bindArgument(checker, body, result, stored, statements)
+		?? return none
+	if capacity is not none {
+		let { base, maximum } = expressions.integer(checker)
+		let size = ValueType.Integer { base, minimum = 0n, maximum }
+		let hint = functions.afterArguments(
+			checker
+			body
+			held
+			(checker, body): Value? =>
+				expressions.value(checker, body, capacity, Wants.Type { valueType = size })
+		)
+			?? return none
+		effects = effects.followedBy(hint.effects)
+		statements.push(Statement.Expression { value = hint.expression })
+		if not effects.completes {
+			return Value.stopped(checker.state.code, statements, effects, span)
+		}
+	}
+	mutable whole = expressions.localValue(checker, body, saved, span) ?? return none
+	let block = checker.state.code.addBlock({ statements, result = whole.expression })
+	let kind = ExpressionKind.Sequence { block }
+	whole.expression = checker.state.code.add(kind, whole.valueType(), span)
+	whole.effects = effects
+	whole
+}
+
+-- The items to copy, and the type of the array that receives them.
+function arraySource = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	storage: ArrayStorage
+	expected: ValueType?
+): { source: Value, result: ValueType }? mutates checker.state, body => {
+	let wants = if expected is none { Wants.Value } else {
+		Wants.ArraySource { valueType = expected }
+	}
+	mutable source = expressions.value(checker, body, node, wants) ?? return none
+	let span = source.span()
+	if not source.effects.completes { return { source, result = ValueType.Never } }
+	let given = source.valueType()
+	if given is ValueType.Table {
+		let item = checker.state.types.tableItem(given)
+		let result = expected ?? arrays.checkedArray(checker, item, storage, span) ?? return none
+		return { source = collectItems(checker, body, source, result) ?? return none, result }
+	}
+	if given is not ValueType.Array or given.isBytes() {
+		let found = expressions.describe(checker, given)
+		checker.error(codes.typeMismatch, "Expected an array to copy, found {found}", span)
+		return none
+	}
+	let item = checker.state.types.itemType(given)
+	let result = expected ?? checker.state.types.arrayWithStorage(item, storage)
+	arrays.inferredType(checker, result, span) ?? return none
+	let wanted = checker.state.types.arrayItem(result) ?? return none
+	if given.isPool() or storage.isPool() {
+		arrays.checkedArray(checker, wanted, storage, span) ?? return none
+		return { source = collectItems(checker, body, source, result) ?? return none, result }
+	}
+	-- Check the items in the source storage. Only the copy takes the new storage.
+	let target = checker.state.types.arrayWithStorage(wanted, given.storage)
+	let typed = Wants.Type { valueType = target }
+	if not expressions.typed(checker, body, source, typed, false) { return none }
+	{ source, result }
+}
+
+function tableSource = (
+	checker: Checker
+	body: Body
+	node: NodeId
+	kind: TableKind
+	expected: ValueType?
+): Value? mutates checker.state, body => {
+	let view = syntax.view(checker.tree, node)
+	if view is View.List {
+		let items = ListItems.Written { items = view.items }
+		return listItems.listLiteral(checker, body, items, checker.span(node), expected, kind)
+	}
+	let source = expressions.value(checker, body, node, Wants.Value) ?? return none
+	if not source.effects.completes { return source }
+	let span = source.span()
+	let valueType = arrays.inferredType(checker, source.valueType(), span) ?? return none
+	let item = checker.state.types.collectionItem(valueType)
+	if item is none {
+		let found = expressions.describe(checker, valueType)
+		checker.error(codes.typeMismatch, "Expected a collection, found {found}", span)
+		return none
+	}
+	let target = expected ?? tables.checkedTable(checker, item, kind, span) ?? return none
+	collectItems(checker, body, source, target)
+}

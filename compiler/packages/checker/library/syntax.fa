@@ -654,7 +654,7 @@ export namespace = {
 			-- Nothing says yet which turns there are.
 			if node is Node.For and node.isCompileTime { continue }
 			when node is {
-				Node.Access => paths.push({ names = pathNames(tree, id) })
+				Node.Identifier | Node.Access => paths.push({ names = pathNames(tree, id) })
 				Node.Use as { name, expression } => {
 					paths.push({ alias = name, names = pathNames(tree, expression) })
 				}
@@ -1694,6 +1694,7 @@ function bracesView = (
 -- Keep a chain together from its first safe access. A later guard applies to the actual return type
 -- of the preceding method. Parentheses end the chain.
 function safeAccess = (tree: SyntaxTree, id: NodeId): View? => {
+	if not hasSafeAccess(tree, id) { return none }
 	mutable steps: Array<{ isSafe: Boolean, step: Step }> = []
 	mutable current = id
 	mutable left: NodeId? = none
@@ -1727,6 +1728,24 @@ function safeAccess = (tree: SyntaxTree, id: NodeId): View? => {
 	}
 	if left is none { return none }
 	View.SafeAccess { left, steps = steps.values().firstValues(length).toArray().reverse() }
+}
+
+-- Whether a chain has a safe access. Each view of a call or of a path asks it, and few have one.
+function hasSafeAccess = (tree: SyntaxTree, id: NodeId): Boolean => {
+	mutable current = id
+	loop {
+		use node = tree.node(current)
+		current = when node is {
+			Node.FunctionCall as { callee } => {
+				use called = tree.node(callee)
+				if called is Node.GenericApplication { called.target } else { callee }
+			}
+			Node.Access as { operands } => operands.get(0) ?? return false
+			Node.Index as { target } => target
+			Node.OptionalAccess as { operands } => return operands.length >= 2
+			else => return false
+		}
+	}
 }
 
 -- The fields of a path from its last one, which its first operand does not name.

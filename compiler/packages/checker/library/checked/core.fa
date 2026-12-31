@@ -986,6 +986,11 @@ export namespace = {
 
 		openError: ValueType? = none
 
+		-- The categories of the objects and of the members of the named unions, by their positions,
+		-- once no type can change any more.
+		objectCategories: Array<Category> = []
+		taggedCategories: Array<Category> = []
+
 		-- The names of the declarations `Worker { … }`.
 		workers: Map<Integer, String> = []
 
@@ -1186,6 +1191,7 @@ export namespace = {
 				and given is ValueType.Object
 				and not self.isTuple(alternative.id) { return self.accepts(alternative, given) }
 			if alternative is ValueType.Integer and given is ValueType.Integer { return true }
+			if given is ValueType.Tagged { return alternative == given }
 			alternative == given
 				or not self.hasOneValue(alternative)
 					and self.kind(alternative) == self.kind(given)
@@ -1626,7 +1632,8 @@ export namespace = {
 
 		-- Whether the value can hold the subscription of a `watch` block.
 		function holdsSubscription = (self, valueType: ValueType): Boolean =>
-			self.containsType([valueType], (held) => held is ValueType.Subscription)
+			self.hasSubscriptions
+				and self.containsType([valueType], (held) => held is ValueType.Subscription)
 
 		-- Whether a function can be read from this value.
 		function holdsFunction = (self, valueType: ValueType): Boolean => {
@@ -1688,6 +1695,24 @@ export namespace = {
 			none
 		}
 
+		-- Finds the category of each declared type. The lowering asks it for every local.
+		function settle = (self) mutates self.objectCategories, self.taggedCategories => {
+			for id in 0..self.objects.items.length {
+				let object = ValueType.Object { id = deps.foundation.small(id) }
+				self.objectCategories.push(self.ownership(object))
+			}
+			for id in 0..self.taggedMembers.length {
+				let member = ValueType.Tagged { id = deps.foundation.small(id) }
+				self.taggedCategories.push(self.ownership(member))
+			}
+		}
+
+		function knownCategory = (self, valueType: ValueType): Category? => when valueType is {
+			ValueType.Object as { id } => self.objectCategories.get(id)
+			ValueType.Tagged as { id } => self.taggedCategories.get(id)
+			else => none
+		}
+
 		-- Follow owned children only. A function's arguments and results are not part of its
 		-- environment, and inline storage is bounded.
 		function ownership = (self, valueType: ValueType): Category => {
@@ -1698,6 +1723,12 @@ export namespace = {
 				if part is ValueType.Task | ValueType.Subscription { return Category.unique }
 				if self.openError == part { category = Category.structure }
 				if not hasParts(part) or part is ValueType.Function | ValueType.Cell { continue }
+				let known = self.knownCategory(part)
+				if known is not none {
+					if known == Category.unique { return known }
+					if known == Category.structure { category = known }
+					continue
+				}
 				if seen.includes(part) { continue }
 				seen.add(part)
 				if self.destructor(part) is not none { return Category.unique }

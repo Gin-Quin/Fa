@@ -949,7 +949,13 @@ pub struct Types {
 /// What walks through the data of the types have found. Each call asks it of the type of each
 /// argument, which can reach all the others. A type that receives its data later makes it forget.
 #[derive(Debug, Default)]
-struct Known(Mutex<HashMap<(Held, Type), bool>>);
+struct Known {
+	held: Answers<(Held, Type), bool>,
+	categories: Answers<Type, Category>,
+}
+
+#[derive(Debug)]
+struct Answers<Question, Answer>(Mutex<HashMap<Question, Answer>>);
 
 /// What a type can hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -961,26 +967,31 @@ enum Held {
 	Recursion,
 }
 
-impl Known {
-	fn answer(&self, held: Held, ty: Type, find: impl FnOnce() -> bool) -> bool {
-		let known = |known: &Self| {
-			known
-				.0
-				.lock()
-				.expect("no walk panics")
-				.get(&(held, ty))
-				.copied()
-		};
-		known(self).unwrap_or_else(|| {
+impl<Question, Answer> Default for Answers<Question, Answer> {
+	fn default() -> Self {
+		Self(Mutex::default())
+	}
+}
+
+impl<Question: Eq + Hash, Answer: Copy> Answers<Question, Answer> {
+	fn answer(&self, question: Question, find: impl FnOnce() -> Answer) -> Answer {
+		let answers = || self.0.lock().expect("no walk panics");
+		let known = answers().get(&question).copied();
+		known.unwrap_or_else(|| {
 			let found = find();
-			let mut answers = self.0.lock().expect("no walk panics");
-			answers.insert((held, ty), found);
+			answers().insert(question, found);
 			found
 		})
 	}
+}
+
+impl Known {
+	fn answer(&self, held: Held, ty: Type, find: impl FnOnce() -> bool) -> bool {
+		self.held.answer((held, ty), find)
+	}
 
 	fn forget(&mut self) {
-		self.0.get_mut().expect("no walk panics").clear();
+		*self = Self::default();
 	}
 }
 
@@ -1276,6 +1287,9 @@ impl Types {
 		}
 		if let (Type::Integer(_), Type::Integer(_)) = (alternative, given) {
 			return true;
+		}
+		if let Type::Tagged(_) = given {
+			return alternative == given;
 		}
 		alternative == given
 			|| (!self.has_one_value(alternative)
@@ -1697,9 +1711,10 @@ impl Types {
 
 	/// Whether the value can hold the subscription of a `watch` block.
 	pub(crate) fn holds_subscription(&self, ty: Type) -> bool {
-		(self.known).answer(Held::Subscription, ty, || {
-			self.contains_type([ty], |held| held == Type::Subscription)
-		})
+		self.has_subscriptions
+			&& (self.known).answer(Held::Subscription, ty, || {
+				self.contains_type([ty], |held| held == Type::Subscription)
+			})
 	}
 
 	/// Whether a function can be read from this value.
@@ -1723,6 +1738,7 @@ impl Types {
 	}
 
 	pub(crate) fn declare_destructor(&mut self, owner: usize, id: FunctionId) {
+		self.known.forget();
 		self.destructors.push((owner, id));
 	}
 
@@ -1736,6 +1752,7 @@ impl Types {
 	}
 
 	pub(crate) fn set_open_error(&mut self, error: Option<Type>) {
+		self.known.forget();
 		self.open_error = error;
 	}
 
@@ -1750,7 +1767,11 @@ impl Types {
 
 	/// Follow owned children only. A function's arguments and results are
 	/// not part of its environment, and inline storage is bounded.
-	pub fn ownership(&self, root: Type) -> Category {
+	pub fn ownership(&self, ty: Type) -> Category {
+		(self.known.categories).answer(ty, || self.walk_ownership(ty))
+	}
+
+	fn walk_ownership(&self, root: Type) -> Category {
 		let mut root = Some(root);
 		let mut pending = Vec::new();
 		let mut seen = Seen::new();

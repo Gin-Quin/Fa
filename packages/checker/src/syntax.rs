@@ -877,7 +877,9 @@ pub fn paths(
 			} => {}
 			node => {
 				match node {
-					Node::Access { .. } => paths.push((None, path_names(tree, index))),
+					Node::Identifier { .. } | Node::Access { .. } => {
+						paths.push((None, path_names(tree, index)))
+					}
 					Node::Use {
 						name, expression, ..
 					} => paths.push((Some(*name), path_names(tree, *expression))),
@@ -1360,6 +1362,9 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 /// Keep a chain together from its first safe access. A later guard applies to the actual
 /// return type of the preceding method. Parentheses end the chain.
 fn safe_access(tree: &TypedSyntaxTree, index: usize) -> Option<View<'_>> {
+	if !has_safe_access(tree, index) {
+		return None;
+	}
 	let mut steps = Vec::new();
 	let mut current = index;
 	let mut guarded = None;
@@ -1401,6 +1406,22 @@ fn safe_access(tree: &TypedSyntaxTree, index: usize) -> Option<View<'_>> {
 	steps.truncate(length);
 	steps.reverse();
 	Some(View::SafeAccess { left, steps })
+}
+
+/// Whether a chain has a safe access. Each view of a call or of a path asks it, and few have one.
+fn has_safe_access(tree: &TypedSyntaxTree, mut index: usize) -> bool {
+	loop {
+		index = match node(tree, index) {
+			Node::FunctionCall { function, .. } => match node(tree, *function) {
+				Node::GenericApplication { target, .. } => *target,
+				_ => *function,
+			},
+			Node::Access { operands } if !operands.is_empty() => operands[0],
+			Node::Index { target, .. } => *target,
+			Node::OptionalAccess { operands } => return operands.len() >= 2,
+			_ => return false,
+		};
+	}
 }
 
 /// Explicit type arguments and ordinary arguments of a call in a guarded chain.

@@ -374,13 +374,7 @@ export namespace = {
 		}
 
 		-- Whether the parser reported an error on this code: the checker reports nothing more.
-		function parserReported = (self, span: SourceSpan): Boolean =>
-			self.tree.diagnostics.some(
-				(diagnostic) =>
-					diagnostic.isError()
-						and span.start < furthest(diagnostic.span.end, diagnostic.span.start + 1)
-						and diagnostic.span.start < furthest(span.end, span.start + 1)
-			)
+		function parserReported = (self, span: SourceSpan): Boolean => parserReported(self.tree, span)
 
 		-- Resolve built-ins after lexical declarations and aliases.
 		function seesPrelude = (self, body: Body, name: String): Boolean =>
@@ -751,50 +745,44 @@ export namespace = {
 				}
 			}
 			let finished = finish(checker, entries)
-			mutable functions: Array<Function> = []
-			if finished.isWhole {
-				while checker.state.functions.length > finished.functionCount {
-					checker.state.functions.pop()
-				}
-				while let entry = checker.state.functions.pop() {
-					if entry.checked is not none { functions.push(entry.checked) }
-				}
-				functions.reverseInPlace()
-			}
-			let storage = checker.state.globals.storage()
-			let declared = checker.state.declared
-			let endOfExecutable = entries.executable
-			let program: Program? = if finished.isWhole and entries.body is not none {
-				Program {
-					target
-					types = copy checker.state.types
-					code = copy checker.state.code
-					functions
-					modules = storage
-					declared
-					executable = endOfExecutable
-					entry = entries.body
-					tests = entries.tests
-				}
-			} else {
-				none
-			}
-			let candidate = Checked { program, diagnostics = finished.diagnostics }
 			expected = copy checker.state.errorTypes.found
 			if checker.state.globals.early != early {
 				early = copy checker.state.globals.early
 				continue
 			}
-			if checker.state.errorTypes.isComplete() {
-				modules.reportFolderConflicts(checker, files.roots)
-				let last = executable ?? candidate
-				result = CheckResult.Checked(validated(checker, last))
-				break
-			}
+			let isComplete = checker.state.errorTypes.isComplete()
+			if isComplete { modules.reportFolderConflicts(checker, files.roots) }
+			let later = copy checker.state.diagnostics
 			-- Symbolic instances used to validate unused generic declarations can need further error
 			-- members. Preserve the concrete program and its diagnostics. Only declaration
 			-- diagnostics survive the replay.
-			if executable is none { executable = candidate }
+			if executable is none {
+				let program: Program? = if finished.isWhole and entries.body is not none {
+					checker.state.types.settle()
+					Program {
+						target
+						functions = checkedFunctions(checker, finished.functionCount)
+						modules = checker.state.globals.storage()
+						declared = checker.state.declared
+						types = checker.state.types
+						code = checker.state.code
+						executable = entries.executable
+						entry = entries.body
+						tests = entries.tests
+					}
+				} else {
+					none
+				}
+				executable = Checked { program, diagnostics = finished.diagnostics }
+			}
+			if isComplete {
+				let diagnostics = allDiagnostics(files.tree, executable.diagnostics, later)
+				let isValid = not files.tree.hasErrors()
+					and not diagnostics.some((diagnostic) => diagnostic.isError())
+				let program = if isValid { executable.program } else { none }
+				result = CheckResult.Checked { program, diagnostics }
+				break
+			}
 		}
 		let missing = missingFiles(requested)
 		if missing.length > 0 { return CheckResult.Requested { files = missing } }
@@ -972,6 +960,20 @@ function checkEntries = (
 	foreign.checkCallbacks(checker)
 	computed.checkComputations(checker)
 	{ body, tests, executable }
+}
+
+-- Takes the functions of the program out of the checker, without those that validate the generic
+-- declarations.
+function checkedFunctions = (
+	checker: Checker
+	count: Integer
+): Array<Function> mutates checker.state.functions => {
+	while checker.state.functions.length > count { checker.state.functions.pop() }
+	mutable functions: Array<Function> = []
+	while let entry = checker.state.functions.pop() {
+		if entry.checked is not none { functions.push(entry.checked) }
+	}
+	functions.reverse()
 }
 
 -- What remains to check once every body is, and the diagnostics of the program.
@@ -1551,21 +1553,29 @@ function missingFiles = (requested: Array<AtomicBoolean>): Array<Integer> => {
 -- The answer without the errors that the parser already reported, in the order of the source. A
 -- declaration can be reached from several concrete calls, followed by a check under the same
 -- constraint.
-function validated = (checker: Checker, result: Checked): Checked => {
-	mutable found = (copy result.diagnostics).filter(
-		(diagnostic) => not checker.parserReported(diagnostic.span)
+function allDiagnostics = (
+	tree: SyntaxTree
+	first: Array<Diagnostic>
+	later: Array<Diagnostic>
+): Array<Diagnostic> => {
+	let found = [...copy first, ...copy later].filter(
+		(diagnostic) => not parserReported(tree, diagnostic.span)
 	)
-	for diagnostic in checker.state.diagnostics {
-		if not checker.parserReported(diagnostic.span) { found.push(copy diagnostic) }
-	}
 	mutable diagnostics: Array<Diagnostic> = []
 	for diagnostic in found.sort((first, second) => sourceOrder(first, second)) {
 		if diagnostics.get(-1) != diagnostic { diagnostics.push(copy diagnostic) }
 	}
-	let isValid = not checker.tree.hasErrors()
-		and not diagnostics.some((diagnostic) => diagnostic.isError())
-	Checked { program = if isValid { copy result.program } else { none }, diagnostics }
+	diagnostics
 }
+
+-- Whether the parser reported an error on this code: the checker reports nothing more.
+function parserReported = (tree: SyntaxTree, span: SourceSpan): Boolean =>
+	tree.diagnostics.some(
+		(diagnostic) =>
+			diagnostic.isError()
+				and span.start < furthest(diagnostic.span.end, diagnostic.span.start + 1)
+				and diagnostic.span.start < furthest(span.end, span.start + 1)
+	)
 
 function sourceOrder = (first: Diagnostic, second: Diagnostic): Integer => {
 	if first.span.start != second.span.start { return first.span.start - second.span.start }

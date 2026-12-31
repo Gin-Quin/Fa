@@ -7,6 +7,7 @@ use fa_ir::{Function, FunctionType, Ownership, Type};
 use crate::layout::Layout;
 use crate::llvm::{Machine, Word, list, quoted};
 
+#[derive(Clone)]
 pub struct Convention {
 	/// The symbol of the function, or the register that holds its address.
 	pub symbol: String,
@@ -88,14 +89,15 @@ impl Convention {
 	}
 
 	/// The function that destroys the arguments of a call that never runs.
-	pub fn discard(function: &Function) -> Self {
+	pub fn discard(&self, name: &str) -> Self {
 		Self {
-			symbol: quoted("@", &format!("discard {}", function.name)),
+			symbol: quoted("@", &format!("discard {name}")),
 			result: Return::Nothing,
 			fails: false,
 			is_crossed: false,
 			waits: false,
-			..Self::of(function)
+			parameters: self.parameters.clone(),
+			..*self
 		}
 	}
 

@@ -37,7 +37,7 @@ pub fn write_discard(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 	let registrations = (statements.iter())
 		.position(|statement| !matches!(statement, Statement::Defer { .. }))
 		.unwrap_or(statements.len());
-	let convention = Convention::discard(function);
+	let convention = module.overview.conventions[id.index()].discard(&function.name);
 	write_body(module, id, convention, HIDDEN, &statements[..registrations])
 }
 

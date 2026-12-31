@@ -5,7 +5,7 @@ use { Capture } = folder.closures
 use { Equality } = folder.comparison
 use { ReceivedPlace } = folder.convention
 use { Bounded, isIn, resize } = folder.integers
-use { integers, nullable, payloadOffset, tagMachine, viewOffset } = folder.layout
+use { integers, LayoutTable, nullable, payloadOffset, tagMachine, viewOffset } = folder.layout
 use {
 	Case
 	list
@@ -117,7 +117,7 @@ export namespace = {
 		if known is not none {
 			return known
 		}
-		let address = pointer(symbolOf(module.types, called))
+		let address = pointer(symbolOf(module.table, called))
 
 		-- A recursive type calls the function while it is being written.
 		module.typeFunctions[key] = address
@@ -577,8 +577,8 @@ function canonicalCaptures = (types: Types, captures: Array<Capture>): Array<Cap
 	)
 
 -- The name of the function in the module.
-function symbolOf = (types: Types, called: TypeFunction): String => {
-	function text = (id: TypeId): String => typeText(types, id)
+function symbolOf = (table: LayoutTable, called: TypeFunction): String => {
+	function text = (id: TypeId): String => table.text(id)
 	let name = when called is {
 		TypeFunction.Transfer as { transfer, from, to } => when transfer is {
 			Transfer.copied => "copy {text(from)} to {text(to)}"
@@ -608,10 +608,10 @@ function symbolOf = (types: Types, called: TypeFunction): String => {
 				"destroy {destructor}"
 			}
 		TypeFunction.Closure as { functionId, captures } =>
-			"closure {functionId} of ({capturesText(types, captures)})"
+			"closure {functionId} of ({capturesText(table, captures)})"
 		TypeFunction.Forward as { signature } => "forward {text(signature)}"
 		TypeFunction.Start as { functionId, captures } =>
-			"start {functionId} with ({capturesText(types, captures)})"
+			"start {functionId} with ({capturesText(table, captures)})"
 		TypeFunction.Close as { worker } => "close {text(worker)}"
 		TypeFunction.Collect as { worker } => "collect {text(worker)}"
 		TypeFunction.Compare as { worker } => "compare {text(worker)}"
@@ -626,8 +626,8 @@ function placeText = (place: ReceivedPlace): String => when place.machine is {
 	else => "present row {place.position}"
 }
 
-function capturesText = (types: Types, captures: Array<Capture>): String =>
-	captures.map((capture) => folder.closures.captureText(types, capture)).join(", ")
+function capturesText = (table: LayoutTable, captures: Array<Capture>): String =>
+	captures.map((capture) => folder.closures.captureText(table, capture)).join(", ")
 
 -- Writes the function in the module, under its name.
 function write = (

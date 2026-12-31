@@ -345,7 +345,7 @@ The caller adds an offset to the address of its own value.
 
 ### Type functions
 
-Copy, move, release, equality, order, hash and printing depend on the type. The generator writes one internal function per operation and type the first time it needs it. Its symbol is the text of the types, whose end becomes a digest when it is long: every call repeats the symbol, and whole texts were 97 % of the 3.4 GB of LLVM text of the compiler written in Fa. They all walk a type the same way: fields of a record, active alternative of a union, items of a collection. A copy, a move and a loan take two types, that of the source and that of the destination, so they also convert. An equality takes the types of its two sides and tests each pair of alternatives that can be equal. The equality of keys is a function apart, where NaN equals itself.
+Copy, move, release, equality, order, hash and printing depend on the type. The generator writes one internal function per operation and type the first time it needs it. Its symbol is the text of the types, whose end becomes a digest when it is long: every call repeats the symbol, and whole texts were 97 % of the 3.4 GB of LLVM text of the compiler written in Fa. The generator in Fa keeps the text of each type beside its layout, made from those of its parts, because every unit names the same types again. They all walk a type the same way: fields of a record, active alternative of a union, items of a collection. A copy, a move and a loan take two types, that of the source and that of the destination, so they also convert. An equality takes the types of its two sides and tests each pair of alternatives that can be equal. The equality of keys is a function apart, where NaN equals itself.
 
 ### Recursive values
 

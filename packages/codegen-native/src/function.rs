@@ -95,9 +95,15 @@ pub fn write_version(
 	symbol: impl Display,
 	places: &[(usize, Machine)],
 ) -> Result<()> {
-	let function = module.program.function(id);
-	let convention = Convention::of(function).version(symbol, places);
-	write_body(module, id, convention, SHARED, &function.body.statements)
+	let convention = module.overview.conventions[id.index()].clone();
+	let convention = convention.version(symbol, places);
+	write_body(
+		module,
+		id,
+		convention,
+		SHARED,
+		&module.program.function(id).body.statements,
+	)
 }
 
 /// Writes a function that receives the parameters of a function of the program and runs these

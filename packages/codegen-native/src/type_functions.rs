@@ -134,9 +134,9 @@ impl Display for TypeFunction {
 }
 
 impl TypeFunction {
-	pub fn write(&self, module: &mut Module<'_>) -> Result<()> {
+	pub fn write(&self, module: &mut Module<'_>, symbol: &str) -> Result<()> {
 		if let Self::Version(function, places) = self {
-			return function::write_version(module, *function, self, places);
+			return function::write_version(module, *function, symbol, places);
 		}
 		let mut writer = module.writer();
 		let [first, second] = ["%.first", "%.second"].map(Word::pointer);
@@ -196,9 +196,9 @@ impl TypeFunction {
 				("void", first.to_string())
 			}
 			Self::Closure(function, captured) => {
-				("ptr", writer.enter_closure(self, *function, captured)?)
+				("ptr", writer.enter_closure(symbol, *function, captured)?)
 			}
-			Self::Forward(signature) => ("ptr", writer.enter_forward(self, signature)),
+			Self::Forward(signature) => ("ptr", writer.enter_forward(symbol, signature)),
 			Self::Start(function, captures) => ("ptr", writer.enter_task(*function, captures)?),
 			Self::Close(worker) => {
 				writer.close_parts(worker, &first)?;
@@ -218,7 +218,7 @@ impl TypeFunction {
 			Self::StopOverflow(sides) => ("void", writer.stop_overflow_parts(*sides)),
 			Self::Version(..) => unreachable!("written as a function"),
 		};
-		writer.finish(format_args!("{SHARED} {result} {self}({parameters})"));
+		writer.finish(format_args!("{SHARED} {result} {symbol}({parameters})"));
 		Ok(())
 	}
 }

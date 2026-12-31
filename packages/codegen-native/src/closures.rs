@@ -206,7 +206,7 @@ impl Writer<'_, '_> {
 	/// parameters.
 	pub fn enter_closure(
 		&mut self,
-		symbol: &TypeFunction,
+		symbol: &str,
 		id: FunctionId,
 		captures: &[Capture],
 	) -> Result<String> {
@@ -296,7 +296,7 @@ impl Writer<'_, '_> {
 
 	/// Writes the entry of a forwarded callback, which calls the callback with the place that the
 	/// environment gives for its error. Gives its parameters.
-	pub fn enter_forward(&mut self, symbol: &TypeFunction, signature: &FunctionType) -> String {
+	pub fn enter_forward(&mut self, symbol: &str, signature: &FunctionType) -> String {
 		let entry = Convention::of_value(symbol, signature);
 		let [callback, error] = [CALLBACK, ERROR].map(|offset| {
 			let place = self.offset(&Convention::environment(), offset);

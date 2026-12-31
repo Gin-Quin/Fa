@@ -6,7 +6,7 @@ use std::mem::{replace, take};
 
 use fa_ir::{
 	Assertion, BinaryOperator, Block, Function, FunctionId, Label as LoopLabel, LocalId, ModuleId,
-	Operand, Ownership, Statement, Type, Value,
+	Operand, Ownership, Place, Program, Statement, Type, Value,
 };
 
 use crate::calls::Ending;
@@ -14,6 +14,7 @@ use crate::cleanup::Lives;
 use crate::convention::{Convention, Return, passing};
 use crate::coroutines;
 use crate::foreign;
+use crate::held::{Held, Holdings, arrive};
 use crate::layout::Layout;
 use crate::llvm::{Label, Machine, Word};
 use crate::module::{HIDDEN, Module, SHARED, Writer};
@@ -36,7 +37,11 @@ pub struct Body<'module, 'a> {
 	pub references: HashMap<LocalId, Reference<'a>>,
 	/// The locals that other functions reach as module values.
 	exposed: Vec<(LocalId, ModuleId)>,
+	/// Whether only the statements of the function give each local a value and take it back.
+	followed: Vec<bool>,
 	pub lives: Lives,
+	/// What each local holds at the current statement.
+	pub holdings: Holdings,
 	/// The blocks that hold the current statement, from the body of the function.
 	scopes: Vec<Scope<'a>>,
 }
@@ -55,9 +60,14 @@ enum Target {
 		label: LoopLabel,
 		next_round: Label,
 		end: Label,
+		at_breaks: Option<Holdings>,
 	},
 	/// The block that receives the errors of this one.
-	Handler { error: LocalId, start: Label },
+	Handler {
+		error: LocalId,
+		start: Label,
+		at_failures: Option<Holdings>,
+	},
 }
 
 /// Writes a function of the program.
@@ -100,7 +110,8 @@ pub fn write_body<'a>(
 	linkage: &str,
 	statements: &'a [Statement],
 ) -> Result<()> {
-	let function = module.program.function(id);
+	let program = module.program;
+	let function = program.function(id);
 	let mut body = Body {
 		writer: module.writer(),
 		function,
@@ -109,7 +120,9 @@ pub fn write_body<'a>(
 		slots: vec![None; function.locals.len()],
 		references: HashMap::new(),
 		exposed: exposed(&function.body),
+		followed: followed(program, function),
 		lives: Lives::default(),
+		holdings: Holdings::new(function.locals.len()),
 		scopes: vec![Scope::default()],
 	};
 	if body.convention.waits {
@@ -178,6 +191,9 @@ impl<'a> Body<'_, 'a> {
 		if !Layout::of(value_type).managed {
 			return;
 		}
+		if self.is_followed(local) {
+			return self.at_exit(Ending::Local(local));
+		}
 		let release = Ending::Release(value_type, self.address(local));
 		if self.exposed.iter().any(|(owner, _)| *owner == local) {
 			// The detached tasks, which end after every other statement, can read a module value.
@@ -186,6 +202,11 @@ impl<'a> Body<'_, 'a> {
 		} else {
 			self.at_exit(release);
 		}
+	}
+
+	/// Whether `holdings` tell what the local has.
+	pub fn is_followed(&self, local: LocalId) -> bool {
+		self.followed[local.index()]
 	}
 
 	/// Adds what each later exit of the current block does.
@@ -216,21 +237,20 @@ impl<'a> Body<'_, 'a> {
 		self.slots[local.index()].clone()
 	}
 
-	fn block(&mut self, block: &Block, scope: Scope<'a>) -> Result<()> {
+	fn block(&mut self, block: &Block, scope: Scope<'a>) -> Result<Scope<'a>> {
 		self.within(scope, |body| body.statements(block))
 	}
 
-	/// Runs `write` in a block, which then releases what it owns.
+	/// Runs `write` in a block, which then releases what it owns. Gives the closed block.
 	fn within(
 		&mut self,
 		scope: Scope<'a>,
 		write: impl FnOnce(&mut Self) -> Result<()>,
-	) -> Result<()> {
+	) -> Result<Scope<'a>> {
 		self.scopes.push(scope);
 		write(self)?;
 		self.leave(self.scopes.len() - 1)?;
-		self.scopes.pop();
-		Ok(())
+		Ok(self.scopes.pop().expect("the block of this call"))
 	}
 
 	fn statements(&mut self, block: &Block) -> Result<()> {
@@ -273,16 +293,7 @@ impl<'a> Body<'_, 'a> {
 				self.writer.call(&runtime::TEXT_APPEND, &[address, right]);
 				Ok(())
 			}
-			Statement::Assign { place, value } => {
-				let value_type = self.stored_type(place);
-				let result = self.writer.temporary(value_type);
-				self.evaluate(value_type, value, &result)?;
-				let (address, _) = self.designate(place)?;
-				self.writer.release(value_type, &address)?;
-				self.writer.move_bytes(value_type, &result, &address)?;
-				self.filled(place);
-				Ok(())
-			}
+			Statement::Assign { place, value } => self.assign(place, value),
 			Statement::Call(call) => self.call(call, None).map(|_| ()),
 			Statement::If {
 				condition,
@@ -297,6 +308,7 @@ impl<'a> Body<'_, 'a> {
 			Statement::Loop { label, body, .. } => self.repeat(*label, body),
 			Statement::Break(label) => {
 				let (depth, [_, end]) = self.find_loop(*label);
+				self.arrive(depth);
 				self.jump(depth, &end)
 			}
 			Statement::Continue(label) => {
@@ -403,19 +415,42 @@ impl<'a> Body<'_, 'a> {
 		match value {
 			Some(value) => self.evaluate(&declared.value_type, value, &slot)?,
 			// An assignment releases the previous value: there is none yet.
-			None => {
-				let layout = Layout::of(&declared.value_type);
-				if layout.managed {
-					self.writer.clear(&slot, layout.size);
-				}
-			}
+			None => self.clear_local(local),
 		}
 		self.own(local);
 		self.filled(&local.into());
 		if value.is_none() {
 			self.set_live(local, false);
+			self.vacate(local);
 		}
 		Ok(())
+	}
+
+	fn assign(&mut self, place: &Place, value: &Value) -> Result<()> {
+		let value_type = self.stored_type(place);
+		if self.is_vacant(place) {
+			// Neither the value nor a failure reads a local without a value.
+			let slot = self.address(place.local);
+			self.evaluate(value_type, value, &slot)?;
+			self.filled(place);
+			return Ok(());
+		}
+		let result = self.writer.temporary(value_type);
+		self.evaluate(value_type, value, &result)?;
+		let (address, _) = self.designate(place)?;
+		if place.path.is_empty() && self.is_followed(place.local) {
+			self.release_local(place.local)?;
+		} else {
+			self.writer.release(value_type, &address)?;
+		}
+		self.writer.move_bytes(value_type, &result, &address)?;
+		self.filled(place);
+		Ok(())
+	}
+
+	/// Whether a place is a local that certainly holds nothing.
+	fn is_vacant(&self, place: &Place) -> bool {
+		place.path.is_empty() && self.holdings.of(place.local) == Held::Nothing
 	}
 
 	fn branch(&mut self, condition: &Operand, then: &Block, otherwise: &Block) -> Result<()> {
@@ -433,12 +468,17 @@ impl<'a> Body<'_, 'a> {
 	) -> Result<()> {
 		let [holds, fails, end] = [(); 3].map(|()| self.writer.label());
 		self.writer.branch(condition, &holds, &fails);
+		let before = self.holdings.clone();
+		let mut after = None;
 		for (label, answer) in [(holds, true), (fails, false)] {
+			self.holdings.clone_from(&before);
 			self.writer.place(&label);
 			self.within(Scope::default(), |body| write(body, answer))?;
+			self.meet(&mut after);
 			self.writer.jump(&end);
 		}
 		self.writer.place(&end);
+		self.holdings = after.unwrap_or(before);
 		Ok(())
 	}
 
@@ -449,10 +489,19 @@ impl<'a> Body<'_, 'a> {
 			label,
 			next_round: next_round.clone(),
 			end: end.clone(),
+			at_breaks: None,
 		};
-		self.block(body, Scope::around(target))?;
+		self.holdings.enter_loop(body);
+		let around = self.block(body, Scope::around(target))?;
 		self.writer.jump(&next_round);
 		self.writer.place(&end);
+		if let Some(Target::Loop {
+			at_breaks: Some(holdings),
+			..
+		}) = around.target
+		{
+			self.holdings = holdings;
+		}
 		Ok(())
 	}
 
@@ -464,10 +513,33 @@ impl<'a> Body<'_, 'a> {
 					label: around,
 					next_round,
 					end,
+					..
 				} if *around == label => Some((depth, [next_round.clone(), end.clone()])),
 				_ => None,
 			})
 			.expect("validated label")
+	}
+
+	/// Adds the current path to those that meet at a point, if something reaches it.
+	fn meet(&self, point: &mut Option<Holdings>) {
+		if !self.writer.is_closed() {
+			arrive(point, &self.holdings);
+		}
+	}
+
+	/// Adds the current path to the breaks of the loop at `depth`, or to the failures of its block.
+	fn arrive(&mut self, depth: usize) {
+		if self.writer.is_closed() {
+			return;
+		}
+		let target = self.scopes[depth].target.as_mut().expect("a target");
+		let (Target::Loop {
+			at_breaks: point, ..
+		}
+		| Target::Handler {
+			at_failures: point, ..
+		}) = target;
+		arrive(point, &self.holdings);
 	}
 
 	/// Leaves the blocks from `depth`.
@@ -522,19 +594,28 @@ impl<'a> Body<'_, 'a> {
 		let target = Target::Handler {
 			error,
 			start: start.clone(),
+			at_failures: None,
 		};
-		self.block(body, Scope::around(target))?;
+		let around = self.block(body, Scope::around(target))?;
+		let mut after = None;
+		self.meet(&mut after);
 		self.writer.jump(&end);
 		self.writer.place(&start);
-		let mut scope = Scope::default();
-		let error_type = &self.function.local(error).value_type;
-		if Layout::of(error_type).managed {
-			let ending = Ending::Release(error_type, self.address(error));
-			scope.endings.push(ending);
+		if let Some(Target::Handler {
+			at_failures: Some(holdings),
+			..
+		}) = around.target
+		{
+			self.holdings = holdings;
 		}
 		self.filled(&error.into());
-		self.block(handler, scope)?;
+		self.within(Scope::default(), |body| {
+			body.own(error);
+			body.statements(handler)
+		})?;
+		self.meet(&mut after);
 		self.writer.place(&end);
+		self.holdings = after.unwrap_or_else(|| self.holdings.clone());
 		Ok(())
 	}
 
@@ -542,7 +623,7 @@ impl<'a> Body<'_, 'a> {
 	fn handler(&self) -> Option<(usize, LocalId, &Label)> {
 		(self.scopes.iter().enumerate().rev()).find_map(|(depth, scope)| {
 			match scope.target.as_ref()? {
-				Target::Handler { error, start } => Some((depth, *error, start)),
+				Target::Handler { error, start, .. } => Some((depth, *error, start)),
 				Target::Loop { .. } => None,
 			}
 		})
@@ -578,6 +659,7 @@ impl<'a> Body<'_, 'a> {
 		let convention = replace(&mut self.convention, convention);
 		let errors = replace(&mut self.errors, errors);
 		let lives = take(&mut self.lives);
+		let holdings = self.holdings.clone();
 		let scopes = replace(&mut self.scopes, vec![Scope::default()]);
 		write(self)?;
 		self.leave(0)?;
@@ -586,6 +668,7 @@ impl<'a> Body<'_, 'a> {
 		self.writer.module.add_function(header, &code);
 		self.convention = convention;
 		(self.errors, self.lives, self.scopes) = (errors, lives, scopes);
+		self.holdings = holdings;
 		Ok(())
 	}
 
@@ -594,6 +677,7 @@ impl<'a> Body<'_, 'a> {
 		match self.handler() {
 			Some((depth, _, start)) => {
 				let start = start.clone();
+				self.arrive(depth);
 				self.jump(depth, &start)?;
 			}
 			None => {
@@ -622,6 +706,44 @@ fn exposed(body: &Block) -> Vec<(LocalId, ModuleId)> {
 			_ => None,
 		})
 		.collect()
+}
+
+/// The locals that the function owns alone. A closure or a task can give its value back to a place
+/// that it changes, whenever it runs, and so can every function to a module value.
+fn followed(program: &Program, function: &Function) -> Vec<bool> {
+	let locals = function.locals.iter();
+	let mut followed: Vec<_> = locals
+		.map(|local| local.ownership == Ownership::Owned)
+		.collect();
+	for statement in function.body.all_statements() {
+		let (callee, arguments) = match statement {
+			Statement::Expose { local, .. } => {
+				followed[local.index()] = false;
+				continue;
+			}
+			Statement::Declare {
+				value: Some(Value::Closure(callee, captures)),
+				..
+			}
+			| Statement::Assign {
+				value: Value::Closure(callee, captures),
+				..
+			} => (*callee, captures),
+			_ => match statement.start() {
+				Some(start) => (start.function, &start.arguments),
+				None => continue,
+			},
+		};
+		let parameters = program.function(callee).parameters();
+		for (argument, parameter) in arguments.iter().zip(parameters) {
+			if let Operand::Borrow(place) = argument
+				&& parameter.ownership == Ownership::Mutable
+			{
+				followed[place.local.index()] = false;
+			}
+		}
+	}
+	followed
 }
 
 /// Whether a block gives a whole local another value.

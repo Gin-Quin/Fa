@@ -101,7 +101,6 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	store ptr inttoptr (i64 1 to ptr), ptr %.answer
 	store ptr @.0, ptr %"name"
 	%.3 = load ptr, ptr %"name"
-	call void @llvm.memset.p0.i64(ptr %"name", i8 0, i64 8, i1 false)
 	%.4 = call ptr @"start 1 with (value, value)"(ptr %.3, i64 3)
 	%.5 = call ptr @fa_task_start(ptr %.4, ptr @.1, i1 zeroext false)
 	store ptr %.5, ptr %"work"
@@ -126,45 +125,41 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 .16:
 	%.17 = load ptr, ptr %"work"
 	call void @fa_task_release(ptr %.17)
-	%.18 = load ptr, ptr %"name"
-	call void @fa_text_release(ptr %.18)
 	br label %.free
 .9:
-	%.19 = load ptr, ptr %"work"
-	%.20 = call ptr @fa_task_block(ptr %.19)
-	%.21 = call ptr @fa_task_result(ptr %.19)
-	%.22 = load i64, ptr %.20
-	store i64 %.22, ptr %"value"
-	%.23 = load i64, ptr %"value"
-	call void @fa_print_integer(i64 %.23)
+	%.18 = load ptr, ptr %"work"
+	%.19 = call ptr @fa_task_block(ptr %.18)
+	%.20 = call ptr @fa_task_result(ptr %.18)
+	%.21 = load i64, ptr %.19
+	store i64 %.21, ptr %"value"
+	%.22 = load i64, ptr %"value"
+	call void @fa_print_integer(i64 %.22)
 	call void @fa_write_line(i1 zeroext false)
-	%.24 = load i1, ptr %"work is live"
-	br i1 %.24, label %.25, label %.26
-.25:
+	%.23 = load i1, ptr %"work is live"
+	br i1 %.23, label %.24, label %.25
+.24:
 	store i1 false, ptr %"work is live"
 	call void @"destroy 4"(ptr %"work")
-	br label %.27
+	br label %.26
+.25:
+	br label %.26
 .26:
-	br label %.27
-.27:
-	%.28 = load ptr, ptr %"work"
-	call void @fa_task_release(ptr %.28)
-	%.29 = load ptr, ptr %"name"
-	call void @fa_text_release(ptr %.29)
+	%.27 = load ptr, ptr %"work"
+	call void @fa_task_release(ptr %.27)
 	store ptr null, ptr %.answer
 	br label %.return
 .return:
-	%.30 = load ptr, ptr %.answer
-	call void @fa_task_return(ptr %.30)
+	%.28 = load ptr, ptr %.answer
+	call void @fa_task_return(ptr %.28)
 	br label %.free
 .free:
-	%.31 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
-	call void @fa_release(ptr %.31)
+	%.29 = call ptr @llvm.coro.free(token %.id, ptr %.frame)
+	call void @fa_release(ptr %.29)
 	br label %.suspended
 .suspended:
 	call void @llvm.coro.end(ptr %.frame, i1 false, token none)
-	%.32 = load ptr, ptr %.answer
-	ret ptr %.32
+	%.30 = load ptr, ptr %.answer
+	ret ptr %.30
 }
 
 define linkonce_odr hidden void @"destroy 3"(ptr %.first) #0 {

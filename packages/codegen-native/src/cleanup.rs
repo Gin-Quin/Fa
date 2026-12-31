@@ -12,6 +12,7 @@ use fa_ir::{
 use crate::calls::Ending;
 use crate::convention::Slots;
 use crate::function::Body;
+use crate::held::Held;
 use crate::layout::Layout;
 use crate::llvm::{BOOLEAN, Machine, Word};
 use crate::module::Writer;
@@ -85,6 +86,7 @@ impl<'a> Body<'_, 'a> {
 	pub fn filled(&mut self, place: &Place) {
 		if place.path.is_empty() {
 			self.set_live(place.local, true);
+			self.holdings.set(place.local, Held::Value);
 		}
 		for (_, slot) in self.holes(place) {
 			self.writer.store(&Word::null(), &slot);
@@ -97,11 +99,12 @@ impl<'a> Body<'_, 'a> {
 		}
 	}
 
-	/// Remembers that the value of a place moved away.
+	/// Remembers that the value of a place moved away. A narrower owner can leave a part of it.
 	pub fn emptied(&mut self, place: &Place) -> Result<()> {
 		let place = field(place);
 		if place.path.is_empty() {
 			self.set_live(place.local, false);
+			self.holdings.set(place.local, Held::Unknown);
 		} else if let Some((_, slot)) = self.lives.holes.iter().find(|(hole, _)| *hole == place) {
 			let slot = slot.clone();
 			let (address, _) = self.designate(&place)?;
@@ -139,8 +142,42 @@ impl<'a> Body<'_, 'a> {
 		Ok(())
 	}
 
+	/// Empties a local whose value has another owner or none.
+	pub fn clear_local(&mut self, local: LocalId) {
+		let layout = Layout::of(&self.function.local(local).value_type);
+		if layout.managed {
+			let slot = self.address(local);
+			match self.is_followed(local) {
+				true => self.writer.clear_slot(&slot, layout.size),
+				false => self.writer.clear(&slot, layout.size),
+			}
+		}
+		self.vacate(local);
+	}
+
+	/// Remembers that a local holds nothing.
+	pub fn vacate(&mut self, local: LocalId) {
+		if self.is_followed(local) {
+			self.holdings.set(local, Held::Nothing);
+		}
+	}
+
+	/// Gives back the blocks of what a local still holds.
+	pub fn release_local(&mut self, local: LocalId) -> Result<()> {
+		let slot = self.address(local);
+		match self.holdings.of(local) {
+			Held::Nothing => return Ok(()),
+			Held::Unknown => self.writer.doubt(&slot),
+			Held::Value => {}
+		}
+		(self.writer).release(&self.function.local(local).value_type, &slot)
+	}
+
 	/// Ends the value of a local, if it still has one.
 	pub fn destroy_local(&mut self, local: LocalId, destructor: FunctionId) -> Result<()> {
+		if self.holdings.of(local) == Held::Nothing {
+			return Ok(());
+		}
 		let slot = &self.lives.live[&local];
 		let live = self.writer.load(BOOLEAN, slot);
 		self.choose(&live, |body, live| {
@@ -162,13 +199,8 @@ impl<'a> Body<'_, 'a> {
 			Some(destructor) => self.destroy_local(local, destructor)?,
 			None => self.set_live(local, false),
 		}
-		let value_type = &self.function.local(local).value_type;
-		let layout = Layout::of(value_type);
-		if layout.managed {
-			let address = self.address(local);
-			self.writer.release(value_type, &address)?;
-			self.writer.clear(&address, layout.size);
-		}
+		self.release_local(local)?;
+		self.clear_local(local);
 		Ok(())
 	}
 

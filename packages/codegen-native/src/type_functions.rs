@@ -667,6 +667,11 @@ fn pair(transfer: Transfer, from: &Type, alternative: &Type, to: &Type) -> Optio
 	tag.filter(|_| accepted)
 }
 
+/// Whether a value that moves to another type leaves nothing to its first owner.
+pub fn moves_whole(from: &Type, to: &Type) -> bool {
+	(from.shared(to)).all(|(given, part)| given == part || Layout::of(given).scalar.is_some())
+}
+
 /// Whether a loan in another type needs blocks of its own: those of an array whose items change.
 fn lends_in_new_blocks(from: &Type, to: &Type) -> bool {
 	if from == to {

@@ -6,7 +6,6 @@ declare ptr @fa_allocate(i64) nounwind
 declare ptr @fa_allocate_items(i64, i64) nounwind
 declare ptr @fa_array_open(ptr, i64, i64, i64) nounwind
 declare ptr @fa_environment_create(i64, ptr) nounwind
-declare void @fa_environment_release(ptr) nounwind
 declare ptr @fa_observer_create() nounwind
 declare void @fa_observer_end(ptr) nounwind
 declare void @fa_observer_release(ptr) nounwind
@@ -58,14 +57,6 @@ define linkonce_odr hidden ptr @"closure 1 of (value, place of Array<Int64>)"(pt
 	%.3 = load ptr, ptr %.2
 	call void @"fa.show"(ptr %.result, ptr %.1, ptr %.3)
 	ret ptr null
-}
-
-define linkonce_odr hidden void @"release Function<(): Function<(): Void>?>"(ptr %.first) #0 {
-	%.1 = load ptr, ptr %.first
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.3 = load ptr, ptr %.2
-	call void @fa_environment_release(ptr %.3)
-	ret void
 }
 
 define linkonce_odr hidden void @"destroy 3"(ptr %.first) #0 {
@@ -123,13 +114,11 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	store ptr %"items", ptr %.13
 	%.14 = getelementptr inbounds i8, ptr %.12, i64 16
 	call void @llvm.memcpy.p0.p0.i64(ptr %.14, ptr %"%0", i64 16, i1 false)
-	call void @llvm.memset.p0.i64(ptr %"%0", i8 0, i64 16, i1 false)
 	store ptr @"closure 1 of (value, place of Array<Int64>)", ptr %"%1"
 	%.15 = getelementptr inbounds i8, ptr %"%1", i64 8
 	store ptr %.12, ptr %.15
 	%.16 = load ptr, ptr %"log"
 	call void @llvm.memcpy.p0.p0.i64(ptr %".17", ptr %"%1", i64 16, i1 false)
-	call void @llvm.memset.p0.i64(ptr %"%1", i8 0, i64 16, i1 false)
 	%.18 = load ptr, ptr %".17"
 	%.19 = getelementptr inbounds i8, ptr %".17", i64 8
 	%.20 = load ptr, ptr %.19
@@ -177,8 +166,6 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 .48:
 	br label %.45
 .46:
-	call void @"release Function<(): Function<(): Void>?>"(ptr %"%1")
-	call void @"release Source?"(ptr %"%0")
 	br label %.49
 .49:
 	%.53 = call zeroext i1 @fa_task_drain(ptr %.frame)
@@ -208,8 +195,6 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 .45:
 	call void @fa_print_text(ptr @.0)
 	call void @fa_write_line(i1 zeroext false)
-	call void @"release Function<(): Function<(): Void>?>"(ptr %"%1")
-	call void @"release Source?"(ptr %"%0")
 	br label %.61
 .61:
 	%.65 = call zeroext i1 @fa_task_drain(ptr %.frame)
@@ -259,14 +244,6 @@ define linkonce_odr hidden ptr @"closure 2 of ()"(ptr %.environment, ptr %.resul
 define linkonce_odr hidden void @"move Function<(): Void> to Function<(): Void>?"(ptr %.first, ptr %.second) #0 {
 	call void @llvm.memcpy.p0.p0.i64(ptr %.second, ptr %.first, i64 16, i1 false)
 	call void @llvm.memset.p0.i64(ptr %.first, i8 0, i64 16, i1 false)
-	ret void
-}
-
-define linkonce_odr hidden void @"release Function<(): Void>"(ptr %.first) #0 {
-	%.1 = load ptr, ptr %.first
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.3 = load ptr, ptr %.2
-	call void @fa_environment_release(ptr %.3)
 	ret void
 }
 
@@ -323,7 +300,6 @@ define hidden void @"fa.show"(ptr %.result, ptr %.argument0, ptr %.argument1) #0
 	%.27 = getelementptr inbounds i8, ptr %"cleanup", i64 8
 	store ptr null, ptr %.27
 	call void @"move Function<(): Void> to Function<(): Void>?"(ptr %"cleanup", ptr %.result)
-	call void @"release Function<(): Void>"(ptr %"cleanup")
 	ret void
 }
 

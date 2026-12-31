@@ -1,6 +1,8 @@
 //! Writing LLVM IR: values, the blocks of a function, and nothing about Fa.
 
+use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter, Write};
+use std::ops::Range;
 
 /// The type of a value that one register holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -98,6 +100,10 @@ pub struct Code {
 	/// The slots of the frame. They all stand in the first block, so that a loop reuses them.
 	slots: String,
 	instructions: String,
+	/// The instructions that only empty a slot, with the name of this slot.
+	clears: Vec<(Range<usize>, String)>,
+	/// The slots that an instruction reads without knowing whether they are empty.
+	doubtful: HashSet<String>,
 	closed: bool,
 	names: usize,
 	pub is_coroutine: bool,
@@ -200,6 +206,21 @@ impl Code {
 		}
 	}
 
+	/// Empties a whole slot, unless [`Self::doubt`] never names it: nothing then reads the zeros.
+	pub fn clear_slot(&mut self, slot: &Word, bytes: u64) {
+		let start = self.instructions.len();
+		self.clear(slot, bytes);
+		let clear = start..self.instructions.len();
+		self.clears.push((clear, slot.name.clone()));
+	}
+
+	/// Says that an instruction reads a slot that can be empty.
+	pub fn doubt(&mut self, slot: &Word) {
+		if !self.doubtful.contains(&slot.name) {
+			self.doubtful.insert(slot.name.clone());
+		}
+	}
+
 	pub fn label(&mut self) -> Label {
 		Label(format!(".{}", self.fresh()))
 	}
@@ -255,7 +276,15 @@ impl Code {
 
 impl Display for Code {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
-		write!(output, "{}{}", self.slots, self.instructions)?;
+		output.write_str(&self.slots)?;
+		let mut written = 0;
+		for (clear, slot) in &self.clears {
+			if !self.doubtful.contains(slot) {
+				output.write_str(&self.instructions[written..clear.start])?;
+				written = clear.end;
+			}
+		}
+		output.write_str(&self.instructions[written..])?;
 		if self.closed {
 			Ok(())
 		} else {

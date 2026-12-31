@@ -258,14 +258,6 @@ define linkonce_odr hidden ptr @"start 0 with (value, value)"(ptr %.argument0, i
 	ret ptr %.12
 }
 
-define linkonce_odr hidden void @"release Function<(): Function<(): Void>?>"(ptr %.first) #0 {
-	%.1 = load ptr, ptr %.first
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.3 = load ptr, ptr %.2
-	call void @fa_environment_release(ptr %.3)
-	ret void
-}
-
 define linkonce_odr hidden void @"destroy 4"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @"fa.end"(ptr %.1)
@@ -356,7 +348,6 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	store ptr %.10, ptr %.14
 	%.15 = load ptr, ptr %"log"
 	call void @llvm.memcpy.p0.p0.i64(ptr %".16", ptr %"%1", i64 16, i1 false)
-	call void @llvm.memset.p0.i64(ptr %"%1", i8 0, i64 16, i1 false)
 	%.17 = load ptr, ptr %".16"
 	%.18 = getelementptr inbounds i8, ptr %".16", i64 8
 	%.19 = load ptr, ptr %.18
@@ -390,7 +381,6 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 .35:
 	%.38 = load ptr, ptr %"first"
 	call void @fa_task_release(ptr %.38)
-	call void @"release Function<(): Function<(): Void>?>"(ptr %"%1")
 	br label %.39
 .39:
 	%.43 = call zeroext i1 @fa_task_drain(ptr %.frame)
@@ -450,7 +440,6 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	call void @fa_task_release(ptr %.70)
 	%.71 = load ptr, ptr %"first"
 	call void @fa_task_release(ptr %.71)
-	call void @"release Function<(): Function<(): Void>?>"(ptr %"%1")
 	br label %.72
 .72:
 	%.76 = call zeroext i1 @fa_task_drain(ptr %.frame)
@@ -500,7 +489,6 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	call void @fa_task_release(ptr %.98)
 	%.99 = load ptr, ptr %"first"
 	call void @fa_task_release(ptr %.99)
-	call void @"release Function<(): Function<(): Void>?>"(ptr %"%1")
 	br label %.100
 .100:
 	%.104 = call zeroext i1 @fa_task_drain(ptr %.frame)
@@ -537,7 +525,6 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	call void @fa_task_release(ptr %.114)
 	%.115 = load ptr, ptr %"first"
 	call void @fa_task_release(ptr %.115)
-	call void @"release Function<(): Function<(): Void>?>"(ptr %"%1")
 	br label %.116
 .116:
 	%.120 = call zeroext i1 @fa_task_drain(ptr %.frame)

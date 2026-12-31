@@ -102,7 +102,6 @@ define hidden void @"fa.main"() #0 {
 	store i64 3, ptr %.3
 	%.4 = getelementptr inbounds i8, ptr %.2, i64 16
 	%.5 = load ptr, ptr %"text"
-	call void @llvm.memset.p0.i64(ptr %"text", i8 0, i64 8, i1 false)
 	store ptr %.5, ptr %.4
 	store ptr @"closure 0 of (value, value)", ptr %"step"
 	%.6 = getelementptr inbounds i8, ptr %"step", i64 8
@@ -114,8 +113,6 @@ define hidden void @"fa.main"() #0 {
 	call void @fa_write_line(i1 zeroext false)
 	call void @"release Function<(Int53): Int53>"(ptr %"other")
 	call void @"release Function<(Int53): Int53>"(ptr %"step")
-	%.9 = load ptr, ptr %"text"
-	call void @fa_text_release(ptr %.9)
 	ret void
 }
 

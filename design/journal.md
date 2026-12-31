@@ -18,11 +18,17 @@ This is the last [step of level 7](tasks/Implement%20language%20level%207.md) af
 - Over 1,048,576 objects of 64 bytes, a loop that reads one field takes 0.55 ms instead of 3.2 ms in a pool. A loop that changes one takes 1.05 ms instead of 4.6 ms.
 - [`OrderedColumnar`](tasks/Keep%20ordered%20objects%20by%20column.md) and [a loop for each page](tasks/Read%20a%20columnar%20page%20by%20page.md) come later.
 
-A review with 120 programs, then 3,400 random programs on the three engines, found three defects, all corrected:
+Two reviews with 320 programs, then 6,000 random programs on the three engines, found six defects, all corrected. Two came from the columnars:
 
 - A function value that starts a task and returns it left this task with a copy of the object.
+- A [move out of a columnar](../conformance/level-7/columnars/moved-objects.fa) emptied a copy of the object, so native code released what it owned twice.
+
+The four others were older:
+
 - On native, a local function that used an [optional reference](../conformance/level-3/references/captured-optional-changes.fa) from the code around it received a copy. Its changes could be lost, and `delete` could remove another element. Arrays and pools had this defect since level 3.
 - The [end of a pool](../conformance/level-7/pools/destroy-free-slots.foreign.fa) whose elements have a destructor didn't skip the free slots. The program stopped on native, and forgot elements in JavaScript.
+- A pool [spread in the arguments of a call](../conformance/level-7/pools/variadic-arguments.fa) stopped the compiler.
+- A function called through a value could leave [a task](../conformance/level-5/loans/smaller-types-through-values-errors.fa) or [a `watch` block](../conformance/level-6/functions/converted-through-values-errors.fa) that read a converted argument after the call. Native code then read freed memory. It is now refused, as for a direct call.
 
 [Two older defects](tasks/Return%20a%20reference%20from%20a%20lambda.md) of references in function types remain. A native test about the order of tasks [can fail on a busy machine](tasks/Keep%20the%20order%20of%20native%20tasks%20on%20a%20busy%20machine.md).
 

@@ -690,7 +690,7 @@ impl<'tree> Checker<'tree> {
 			_ if !self.relations.moving.insert(collection.name) => Err(None),
 			other => {
 				let message = format!(
-					"`{}` is {}, whose elements move: a relation needs a `Pool` or a `GrowingPool`",
+					"`{}` is {}, whose elements move: a relation needs a `Pool`, a `Columnar`, a `GrowingPool` or a `GrowingColumnar`",
 					self.text(collection.name),
 					self.describe(other)
 				);

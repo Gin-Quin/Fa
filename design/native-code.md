@@ -140,7 +140,7 @@ The address of a page is a multiple of `P`. So the address of the page plus a sl
 The generator knows at each place whether an address is a row, because the text of each address carries its kind, `Machine::Row` for this one. An operation meets a row in one of three ways:
 
 - **It reads or writes a field.** This is the case of almost every place, and what makes a loop fast: LLVM removes the arithmetic between a row and its page.
-- **It needs the whole value**, to copy, print, compare or release it. Two type functions, `gather` and `scatter`, move the bytes of all the fields between a row and an ordinary place. Nothing else knows how a page is made.
+- **It needs the whole value**, to copy, print, compare or release it. Two type functions, `gather` and `scatter`, move the bytes of all the fields between a row and an ordinary place. A [move out of a row](../conformance/level-7/columnars/moved-objects.fa) empties the ordinary place, then scatters its zeros in the row. Nothing else knows how a page is made.
 - **It gives the item to a function.** Another [version](#4-functions) of the function receives a row. A function value and a function of C have no other version: they receive an ordinary copy, and the caller writes it back if they can change it.
 
 A copy written back is not enough for a function value that observes its argument, keeps it while it waits, or gives a task that can keep it. All of them need the place itself. When the program holds a function type with such a parameter, the columnars of this record keep whole objects, as a pool does. The generator reads the types of all the locals once to know it, so every unit agrees. The items of a recursive type also stay whole, because they stand in blocks of their own.
@@ -295,7 +295,7 @@ The [ownership pass](lowering.md#5-ownership) writes every copy, move and destru
 
 A `mut` parameter of another type receives a temporary too. The owner [takes its contents back](../conformance/ir/level-3/lent-changes.ir) when the call ends, whether it succeeds or fails, and keeps the fields that the parameter does not have. An array takes its items back one by one, because the checker refuses a change of its length through another item type. The [exclusive access](decisions.md#mutating-a-member-through-a-wider-union-parameter-2026-12-12) of the argument makes this temporary invisible.
 
-A [variadic parameter](../conformance/ir/level-3/gathered-items.ir) receives a temporary array. Each place lends its value to one item, and each item of a `spread` collection lends its own. When the call ends, the places of a `mut` parameter take their items back, then the block of the array is released. The number of items cannot change in between: the checker refuses it (`EFF016`). No observer looks at the places in between: the lowering [refuses it](lowering.md#loans-of-tasks-and-observers).
+A [variadic parameter](../conformance/ir/level-3/gathered-items.ir) receives a temporary array. Each place lends its value to one item, and each item of a `spread` collection lends its own. The [free slots of a pool](../conformance/level-7/pools/variadic-arguments.fa) lend nothing. When the call ends, the places of a `mut` parameter take their items back, then the block of the array is released. The number of items cannot change in between: the checker refuses it (`EFF016`). No observer looks at the places in between: the lowering [refuses it](lowering.md#loans-of-tasks-and-observers).
 
 ### Destructors
 

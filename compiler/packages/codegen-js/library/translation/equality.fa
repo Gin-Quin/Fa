@@ -1,0 +1,310 @@
+use { PathStep, Place } = deps.ir.program.core
+use { bytesType, fieldPosition, Kind, noneType, Shape, TypeId, TypeKind } = deps.ir.types
+use { Helper } = root.helpers
+use {
+	Callee
+	Expression
+	ExpressionId
+	fieldPlace
+	item as itemLocal
+	Iteration
+	Operator
+	peer as peerLocal
+	Tree
+} = root.tree
+use { helperCall, holdsRecords, isWide, represent } = root.translation.conversions
+use { combine, kindTest, noneTest } = root.translation.tests
+
+-- The equality of two values, by their types.
+export namespace = {
+	-- A place with the type of what it holds.
+	type Side = { place: Place, valueType: TypeId }
+
+	-- What a comparison looks for: `equal` or `notEqual`. Keys tell that the values belong to two
+	-- keys, where NaN is the same as itself.
+	type Wanted = { operator: Operator, areKeys: Boolean = false }
+
+	-- Each side is a place, so reading a field never repeats a call.
+	function compare = (
+		tree: Tree
+		wanted: Wanted
+		left: Side
+		right: Side
+	): ExpressionId mutates tree => {
+		if tree.types.recursiveMember(left.valueType)
+			and tree.types.recursiveMember(right.valueType) {
+			let sides = [
+				tree.place(left.place)
+				tree.place(right.place)
+				tree.boolean(wanted.areKeys)
+			]
+			let same = helperCall(tree, Helper.treeEqual, sides)
+			return if wanted.operator == Operator.equal { same } else { tree.negated(same) }
+		}
+		compareMembers(tree, wanted, left, right)
+	}
+
+	-- The children of two recursive values are compared by `$treeEqual`.
+	function compareMembers = (
+		tree: Tree
+		wanted: Wanted
+		left: Side
+		right: Side
+	): ExpressionId mutates tree => {
+		let hasScalar = tree.types
+			.shared(left.valueType, right.valueType)
+			.some((pair) => not tree.types.isAggregate(pair.left))
+		mutable result = if hasScalar { compareScalars(tree, wanted, left, right) } else { none }
+		for pair in tree.types.sharedRecords(left.valueType, right.valueType) {
+			let first: RecordSide = { side = copy left, shape = pair[0] }
+			let second: RecordSide = { side = copy right, shape = pair[1] }
+			let isFirst = tree.types.acceptsForEquality(pair[0].valueType, pair[1].valueType)
+			result = if isFirst { compareRecords(tree, wanted, first, second, result) } else {
+				compareRecords(tree, wanted, second, first, result)
+			}
+		}
+		result ?? compareScalars(tree, wanted, left, right)
+	}
+
+	function scalarEquality = (
+		tree: Tree
+		operator: Operator
+		left: Scalar
+		right: Scalar
+	): ExpressionId mutates tree.expressions => {
+		let isBig = isWide(tree.types, left.valueType) or isWide(tree.types, right.valueType)
+		let isEqual = operator == Operator.equal
+		mutable guards: Array<ExpressionId> = []
+		if hasDistinctNumbers(tree, left.valueType) or hasDistinctNumbers(tree, right.valueType) {
+			let isCrossed = tree.types
+				.shared(left.valueType, right.valueType)
+				.some((pair) => {
+					let areIntegers = tree.types.isInteger(pair.left)
+						and tree.types.isInteger(pair.right)
+					let first = tree.types.alternativeKind(pair.left)
+					areIntegers and first != tree.types.alternativeKind(pair.right)
+				})
+			if not isCrossed {
+				return tree.binary(operator, left.value, right.value)
+			}
+			addKindGuard(tree, left, isEqual, guards)
+			addKindGuard(tree, right, isEqual, guards)
+		}
+		let first = represent(tree, left.value, left.valueType, isBig)
+		let second = represent(tree, right.value, right.valueType, isBig)
+		guards.push(tree.binary(operator, first, second))
+		combine(tree, guards, isEqual)
+	}
+
+	-- A value with its type.
+	type Scalar = { value: ExpressionId, valueType: TypeId }
+}
+
+use { compare, Scalar, scalarEquality, Side, Wanted } = equality
+
+type RecordSide = { side: Side, shape: Shape }
+
+-- Exclude a different numeric alternative before conversion. For
+-- instance `1n` in Integer | BigInt never equals a fixed Int64.
+function addKindGuard = (
+	tree: Tree
+	scalar: Scalar
+	isEqual: Boolean
+	guards: Array<ExpressionId>
+): Void mutates tree.expressions, guards => {
+	let value = copy tree.expression(scalar.value)
+	if value is not Expression.Place or not hasDistinctNumbers(tree, scalar.valueType) {
+		return
+	}
+	let number = tree.types.alternative(scalar.valueType, Kind.Number)
+	let other = if number is not none and tree.types.isInteger(number) { "bigint" } else {
+		"number"
+	}
+	let operand = tree.place(value.place)
+	let held = tree.add(Expression.TypeOf { operand })
+	let refused = tree.text(other)
+	guards.push(
+		tree.binary(if isEqual { Operator.notEqual } else { Operator.equal }, held, refused)
+	)
+}
+
+-- Only two fixed-width integer alternatives permit an equality across
+-- representations. Other mixed unions use their kind to distinguish values.
+function hasDistinctNumbers = (tree: Tree, valueType: TypeId): Boolean =>
+	tree.types.bothNumericKinds(valueType) and not tree.types.bothIntegerKinds(valueType)
+
+function compareScalars = (
+	tree: Tree
+	wanted: Wanted
+	left: Side
+	right: Side
+): ExpressionId mutates tree.expressions => {
+	let first = tree.place(left.place)
+	let second = tree.place(right.place)
+	if wanted.areKeys
+		and tree.types.float(left.valueType) is not none
+		and tree.types.float(right.valueType) is not none {
+		return helperCall(tree, Helper.sameFloat, [first, second])
+	}
+	scalarEquality(tree, wanted.operator, { value = first, valueType = left.valueType }, {
+		value = second
+		valueType = right.valueType
+	})
+}
+
+-- Read the accepting record's fields only after both kind tests succeed.
+function compareRecords = (
+	tree: Tree
+	wanted: Wanted
+	left: RecordSide
+	right: RecordSide
+	otherwise: ExpressionId?
+): ExpressionId mutates tree => {
+	let isEqual = wanted.operator == Operator.equal
+	let kind = tree.types.alternativeKind(left.shape.valueType)
+	assert kind is not none
+	mutable tests: Array<ExpressionId> = []
+	if otherwise is none {
+		addRecordGuard(tree, left.side, kind, isEqual, tests)
+	}
+	if left.side.place != right.side.place {
+		addRecordGuard(tree, right.side, kind, isEqual, tests)
+	}
+	addContents(tree, wanted, left, right, tests)
+	addItems(tree, wanted, left, right, tests)
+	addFields(tree, wanted, left, right, tests)
+	let compared = combine(tree, tests, isEqual)
+	if otherwise is none {
+		return compared
+	}
+	let alternatives = copy tree.types.alternatives(left.side.valueType)
+	if alternatives.length == 2 and alternatives[1] == noneType {
+		let isMissing = noneTest(tree, left.side.place, Operator.equal)
+		let isOtherMissing = noneTest(tree, right.side.place, wanted.operator)
+		return tree.conditional(isMissing, isOtherMissing, compared)
+	}
+	let isRecord = kindTest(tree, left.side.place, left.side.valueType, kind)
+	tree.conditional(isRecord, compared, otherwise)
+}
+
+function addRecordGuard = (
+	tree: Tree
+	side: Side
+	kind: Kind
+	isEqual: Boolean
+	tests: Array<ExpressionId>
+): Void mutates tree.expressions, tests => {
+	let alternatives = copy tree.types.alternatives(side.valueType)
+	if alternatives.length == 1 {
+		return
+	}
+	let test = if alternatives.length == 2 and alternatives[1] == noneType {
+		noneTest(tree, side.place, Operator.notEqual)
+	} else {
+		kindTest(tree, side.place, side.valueType, kind)
+	}
+	tests.push(if isEqual { test } else { tree.negated(test) })
+}
+
+-- The bytes and the tables, which a helper compares.
+function addContents = (
+	tree: Tree
+	wanted: Wanted
+	left: RecordSide
+	right: RecordSide
+	tests: Array<ExpressionId>
+): Void mutates tree, tests => {
+	let table = left.shape.valueType
+	let isBytes = table == bytesType
+	if not isBytes and tree.types.key(table) is none {
+		return
+	}
+	mutable sides = [tree.place(left.side.place), tree.place(right.side.place)]
+	if not isBytes {
+		for side in sides {
+			side = tree.copied(side, table, true)
+		}
+		if wanted.areKeys {
+			sides.push(tree.boolean(true))
+		}
+	}
+	let test = helperCall(tree, if isBytes { Helper.equalBytes } else { Helper.tableEqual }, sides)
+	tests.push(if wanted.operator == Operator.equal { test } else { tree.negated(test) })
+}
+
+function addItems = (
+	tree: Tree
+	wanted: Wanted
+	left: RecordSide
+	right: RecordSide
+	tests: Array<ExpressionId>
+): Void mutates tree, tests => {
+	let held = copy tree.types.kind(left.shape.valueType)
+	let given = copy tree.types.kind(right.shape.valueType)
+	if held is not TypeKind.Array or given is not TypeKind.Array {
+		return
+	}
+	let isEqual = wanted.operator == Operator.equal
+	let isPool = tree.types.isPool(left.shape.valueType)
+	if not isPool {
+		let first = tree.place(left.side.place)
+		let second = tree.place(right.side.place)
+		let firstLength = tree.add(Expression.Length { operand = first })
+		let secondLength = tree.add(Expression.Length { operand = second })
+		tests.push(tree.binary(wanted.operator, firstLength, secondLength))
+	}
+	let body = compare(
+		tree
+		{
+			operator = if isPool { Operator.equal } else { wanted.operator }
+			areKeys = wanted.areKeys
+		}
+		{ place = { local = itemLocal }, valueType = held.item }
+		{ place = { local = peerLocal }, valueType = given.item }
+	)
+	mutable array = copy left.side.place
+	array.path.push(PathStep.AsArray)
+	let other = copy right.side.place
+	let method = if isPool {
+		Iteration.Pair { other }
+	} else if isEqual {
+		Iteration.Every { other }
+	} else {
+		Iteration.Some { other }
+	}
+	let test = tree.add(Expression.Iterate { place = array, method, body })
+	tests.push(if isPool and not isEqual { tree.negated(test) } else { test })
+}
+
+function addFields = (
+	tree: Tree
+	wanted: Wanted
+	left: RecordSide
+	right: RecordSide
+	tests: Array<ExpressionId>
+): Void mutates tree, tests => {
+	let fields = copy tree.types.fields(left.shape.valueType)
+	let others = copy tree.types.fields(right.shape.valueType)
+	for field, index in fields {
+		if field.isPrivate() {
+			continue
+		}
+		let position = fieldPosition(others, field.name, index)
+		assert position is not none
+		let test = compare(
+			tree
+			wanted
+			{
+				place = fieldPlace(left.side.place, left.shape.offset + index)
+				valueType = field.valueType
+			}
+			{
+				place = fieldPlace(right.side.place, right.shape.offset + position)
+				valueType = deps.foundation.at(others, position).valueType
+			}
+		)
+		if tree.expression(test) is not Expression.Boolean {
+			tests.push(test)
+		}
+	}
+}

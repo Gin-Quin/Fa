@@ -1,0 +1,52 @@
+use { Function, Program } = deps.ir.program.core
+use { int53 } = deps.ir.ranges
+use { typeText } = deps.ir.text.printer
+use { Member, TypeId, TypeKind, Types } = deps.ir.types
+
+-- A native `Integer` range or enumeration may exceed Int53. Explicit wide
+-- integers and large constants use BigInt and do not have this restriction.
+export namespace = {
+	-- What refuses a program, or none when JavaScript can run it.
+	function refusal = (program: Program): String? => {
+		use types = program.types
+		for { definition }, index in types.layouts.definitions {
+			if outsideInt53(types, definition) {
+				return "the result of the function `layout {index}` has the type {typeText(types, definition)}{requirement}"
+			}
+		}
+		for called in program.functions {
+			let refused = refusedPart(types, called)
+			if refused is not none {
+				return "{refused}{requirement}"
+			}
+		}
+		none
+	}
+}
+
+let requirement = ": JavaScript generation requires integers within Int53"
+
+function refusedPart = (types: Types, called: Function): String? => {
+	if outsideInt53(types, called.result) {
+		return "the result of the function `{called.name}` has the type {typeText(types, called.result)}"
+	}
+	if called.errors is not none and outsideInt53(types, called.errors) {
+		return "the function `{called.name}` throws {typeText(types, called.errors)}"
+	}
+	for { name, valueType } in called.locals {
+		if outsideInt53(types, valueType) {
+			return "the local `{name}` of the function `{called.name}` has the type {typeText(types, valueType)}"
+		}
+	}
+	none
+}
+
+function outsideInt53 = (types: Types, id: TypeId): Boolean => {
+	use kind = types.kind(id)
+	when kind is {
+		TypeKind.Integer as range => not range.wide and not int53.includes(range)
+		TypeKind.Enumeration as { members } =>
+			members.some((member) => not int53.contains(member.value))
+		else => types.parts(id).some((part) => outsideInt53(types, part))
+	}
+}

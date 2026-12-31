@@ -1,0 +1,292 @@
+use { declared, sectionsOf } = root.sections
+
+-- Helpers for arithmetic, quoted strings, stops and the limits of the engine.
+export namespace = {
+	-- The helper functions written at the end of the module, in this order. The name of a function is
+	-- that of its helper after a `$`.
+	type Helper = Enum {
+		add
+		subtract
+		multiply
+		negate
+		floorDivide
+		floorRemainder
+		power
+		check
+		checkedPower
+		quote
+		float32Text
+		percentageText
+		flagUnion
+		flagDifference
+		flagSubset
+		flagNames
+		flagText
+		round
+		bigDivide
+		bigRemainder
+		bigPower
+		checkedBigPower
+		toNumber
+		toBigInt
+		wrap
+		wrapAdd
+		wrapSubtract
+		wrapMultiply
+		wrapPower
+		integer
+		roundedBigPower
+		saturate
+		boundedPower
+		tryInteger
+		parseInteger
+		parseFloat
+		position
+		utf8Length
+		replacement
+		filledBytes
+		equalBytes
+		sameFloat
+		table
+		tablePut
+		arraySwap
+		tableEqual
+		drain
+		treeCopy
+		treeEqual
+		treeText
+		parent
+		forward
+		keyIndex
+		view
+		bytesText
+		encodeUtf8
+		decodeUtf8
+		decodeUtf8Lossy
+		poolAdd
+		poolTake
+		poolSize
+		poolIsLive
+		poolDepartures
+		poolSlot
+		poolCopy
+		poolEqual
+	}
+
+	-- The helpers in the order of their type.
+	let order: Array<Helper> = [
+		Helper.add
+		Helper.subtract
+		Helper.multiply
+		Helper.negate
+		Helper.floorDivide
+		Helper.floorRemainder
+		Helper.power
+		Helper.check
+		Helper.checkedPower
+		Helper.quote
+		Helper.float32Text
+		Helper.percentageText
+		Helper.flagUnion
+		Helper.flagDifference
+		Helper.flagSubset
+		Helper.flagNames
+		Helper.flagText
+		Helper.round
+		Helper.bigDivide
+		Helper.bigRemainder
+		Helper.bigPower
+		Helper.checkedBigPower
+		Helper.toNumber
+		Helper.toBigInt
+		Helper.wrap
+		Helper.wrapAdd
+		Helper.wrapSubtract
+		Helper.wrapMultiply
+		Helper.wrapPower
+		Helper.integer
+		Helper.roundedBigPower
+		Helper.saturate
+		Helper.boundedPower
+		Helper.tryInteger
+		Helper.parseInteger
+		Helper.parseFloat
+		Helper.position
+		Helper.utf8Length
+		Helper.replacement
+		Helper.filledBytes
+		Helper.equalBytes
+		Helper.sameFloat
+		Helper.table
+		Helper.tablePut
+		Helper.arraySwap
+		Helper.tableEqual
+		Helper.drain
+		Helper.treeCopy
+		Helper.treeEqual
+		Helper.treeText
+		Helper.parent
+		Helper.forward
+		Helper.keyIndex
+		Helper.view
+		Helper.bytesText
+		Helper.encodeUtf8
+		Helper.decodeUtf8
+		Helper.decodeUtf8Lossy
+		Helper.poolAdd
+		Helper.poolTake
+		Helper.poolSize
+		Helper.poolIsLive
+		Helper.poolDepartures
+		Helper.poolSlot
+		Helper.poolCopy
+		Helper.poolEqual
+	]
+
+	-- The class of the failures, and the exception a handler catches.
+	let failure = "$Failure"
+	let caught = "$caught"
+
+	function name = (helper: Helper): String => "${helper}"
+
+	-- The names that the module can declare, with those of the stops, of the handler of the limits of
+	-- the engine and of the failures.
+	function names = (): Array<String> => {
+		mutable names = declared(runtime)
+		for helper in order {
+			names.push(name(helper))
+		}
+		names.push("$overflow")
+		names.push("$stop")
+		names.push(caught)
+		names
+	}
+
+	-- Whether the helper can stop the program because a result has no place in its type.
+	function checksResult = (helper: Helper): Boolean => {
+		when helper is {
+			Helper.add | Helper.subtract | Helper.multiply | Helper.negate | Helper.check | Helper.checkedPower | Helper.checkedBigPower =>
+				true
+			else => false
+		}
+	}
+
+	-- When only arithmetic can stop, the reporting code goes directly in `$overflow`.
+	function overflow = (callsStop: Boolean): String => {
+		let reason = "integer overflow: ${{exact}} doesn't fit in ${{type}}"
+		if callsStop {
+			"function $overflow(exact, type, place) {{\n\t$stop(`{reason}`, place);\n}}\n"
+		} else {
+			report("$overflow(exact, type, place)", reason, "101")
+		}
+	}
+
+	function stop = (isTesting: Boolean): String =>
+		if isTesting {
+			report("$stop(reason, place, status = 101)", "${{reason}}", "status")
+		} else {
+			report("$stop(reason, place)", "${{reason}}", "101")
+		}
+
+	-- The sections of the file of the helpers.
+	function sections = (): Map<String, String> => sectionsOf(runtime)
+
+	-- Rounding cannot bring an unsafe result back inside any supported range.
+	-- Only a stop needs the exact computation with `BigInt`.
+	function text = (sections: Map<String, String>, helper: Helper, isBounded: Boolean): String => {
+		when helper is {
+			Helper.add =>
+				checked(
+					helper
+					"left, right"
+					"left + right"
+					"BigInt(left) + BigInt(right)"
+					isBounded
+				)
+			Helper.subtract =>
+				checked(
+					helper
+					"left, right"
+					"left - right"
+					"BigInt(left) - BigInt(right)"
+					isBounded
+				)
+			-- `+ 0` turns the `-0` of a product into the one zero of Fa.
+			Helper.multiply =>
+				checked(
+					helper
+					"left, right"
+					"left * right + 0"
+					"BigInt(left) * BigInt(right)"
+					isBounded
+				)
+			Helper.negate => checked(helper, "value", "0 - value", "-BigInt(value)", isBounded)
+			Helper.check => checked(helper, "result", "", "result", isBounded)
+			Helper.checkedPower =>
+				checked(helper, "left, right", "$power(left, right)", "exact", isBounded)
+			Helper.wrapAdd => wrapped(helper, "+")
+			Helper.wrapSubtract => wrapped(helper, "-")
+			Helper.wrapMultiply => wrapped(helper, "*")
+			else => {
+				let text = sections.get(name(helper))
+				assert text is not none
+				text
+			}
+		}
+	}
+
+	-- The class of the failures.
+	let failureClass = failure
+
+	-- What ends the program when the engine reaches one of its limits.
+	let limit = "$limit"
+}
+
+use { Helper, name } = helpers
+
+static runtime = @readFile("../runtime/helpers.js")
+
+function report = (signature: String, reason: String, status: String): String =>
+	"function {signature} {{\n\tconsole.error(`stop: {reason}\\n  at ${{place}}`);\n\tprocess.exit({status});\n}}\n"
+
+function checked = (
+	helper: Helper
+	operands: String
+	operation: String
+	exact: String
+	isBounded: Boolean
+): String => {
+	-- A call for `Int53` passes no bounds, so a bounded helper gives them their defaults.
+	let bounds = if isBounded {
+		", minimum = Number.MIN_SAFE_INTEGER, maximum = Number.MAX_SAFE_INTEGER"
+	} else { "" }
+	let outside = if isBounded { "result < minimum || result > maximum" } else {
+		"!Number.isSafeInteger(result)"
+	}
+	let computation = if operation == "" { "" } else { "\n\tconst result = {operation};" }
+	-- Bound the diagnostic computation too. From 128 on only 0 and ±1
+	-- can fit in i128, and their powers depend only on parity.
+	let detail = if helper is Helper.checkedPower { exactPower } else { "" }
+	mutable text = "function {name(helper)}({operands}, type, place{bounds}) {{{computation}\n"
+	text += "\tif ({outside}) {{\n"
+	text += "\t\t{detail}$overflow({exact}, type, place);\n"
+	text += "\t}}\n\treturn result;\n}}\n"
+	text
+}
+
+let exactPower = "const exponent = Math.min(right, 128 + right % 2);
+		const power = BigInt(left) ** BigInt(exponent);
+		const exact = BigInt.asIntN(128, power) === power || BigInt.asUintN(128, power) === power ? power : `${{left}} ** ${{right}}`;
+		"
+
+-- Rounding cannot bring a result back inside the range, so only one outside it needs the exact
+-- computation. `+ 0` turns `-0` into the one zero of Fa.
+function wrapped = (helper: Helper, operator: String): String => {
+	mutable text = "function {name(helper)}(left, right, minimum, maximum) {{\n"
+	text += "\tconst result = left {operator} right + 0;\n"
+	text += "\tif (result >= minimum && result <= maximum) {{\n\t\treturn result;\n\t}}\n"
+	text += "\tconst start = BigInt(minimum);\n"
+	text += "\tconst width = BigInt(maximum) - start + 1n;\n"
+	text += "\treturn Number(start + ((BigInt(left) {operator} BigInt(right) - start) % width + width) % width);\n}}\n"
+	text
+}

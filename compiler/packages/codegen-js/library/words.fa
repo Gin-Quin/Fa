@@ -1,0 +1,63 @@
+-- The texts that several parts of the output write.
+export namespace = {
+	-- The access to a field with a name.
+	function member = (name: String): String =>
+		if name.startsWith("#") { "[{quoted(name)}]" } else { ".{name}" }
+
+	-- A field of an object literal.
+	function property = (name: String, value: String): String => {
+		if name.startsWith("#") {
+			return "{quoted(name)}: {value}"
+		}
+		-- In an object literal only a computed key makes __proto__ an own property.
+		let key = if name == "__proto__" { "[\"__proto__\"]" } else { name }
+		"{key}: {value}"
+	}
+
+	function quoted = (text: String): String => {
+		mutable quoted = "\""
+		quoted += escaped(text, false)
+		quoted + "\""
+	}
+
+	-- The text inside a string literal, or inside a template. A template also escapes `${`, and `\0`
+	-- becomes `\x00` before a digit, where strict code reads an octal escape.
+	function escaped = (text: String, isTemplate: Boolean): String => {
+		mutable output = ""
+		-- What stands between two escapes is copied at once.
+		mutable start = 0
+		for position in 0..text.length {
+			let unit = text.codeUnitAt(position)
+			if unit is in 32..127 and unit != 92 and unit != 36 and unit != 34 and unit != 96
+				or unit > 159 {
+				continue
+			}
+			let next = if position + 1 < text.length { text.codeUnitAt(position + 1) } else { 0 }
+			let escape = escapeOf(unit, next, isTemplate)
+			if escape is not none {
+				output += deps.foundation.part(text, start, position)
+				output += escape
+				start = position + 1
+			}
+		}
+		output += deps.foundation.part(text, start)
+		output
+	}
+}
+
+function escapeOf = (unit: UInt16, next: UInt16, isTemplate: Boolean): String? => {
+	when unit is {
+		92 => "\\\\"
+		10 => "\\n"
+		13 => "\\r"
+		9 => "\\t"
+		0 => if next is in 48..=57 { "\\x00" } else { "\\0" }
+		36 => if isTemplate and next == 123 { "\\$" } else { none }
+		34 => if isTemplate { none } else { "\\\"" }
+		96 => if isTemplate { "\\`" } else { none }
+		else =>
+			if unit < 32 or unit is in 127..=159 {
+				"\\u{deps.foundation.hexadecimal(unit, 4).toLowerCase()}"
+			} else { none }
+	}
+}

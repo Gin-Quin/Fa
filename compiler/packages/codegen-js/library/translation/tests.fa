@@ -1,0 +1,182 @@
+use { Place } = deps.ir.program.core
+use { Kind, TypeId, TypeKind } = deps.ir.types
+use { Helper as Observed } = root.observers
+use { Helper as TaskHelper } = root.tasks
+use { Callee, Expression, ExpressionId, Operator, Tree } = root.tree
+use { holdsRecords } = root.translation.conversions
+
+-- The tests of the kind of a value.
+export namespace = {
+	function noneTest = (
+		tree: Tree
+		place: Place
+		operator: Operator
+	): ExpressionId mutates tree.expressions => {
+		let value = tree.place(place)
+		let missing = tree.undefined()
+		tree.binary(operator, value, missing)
+	}
+
+	-- Whether the value of the place, whose type is given, is an alternative of this kind.
+	function kindTest = (
+		tree: Tree
+		place: Place
+		valueType: TypeId
+		kind: Kind
+	): ExpressionId mutates tree.expressions => {
+		assert kind is not Kind.Selection
+		function has = (other: Kind): Boolean =>
+			tree.types.alternative(valueType, other) is not none
+		when kind is {
+			Kind.Tagged as { tag } => {
+				let isOptional = tree.types.hasNone(valueType)
+				let held = tree.add(Expression.Tag { place = copy place, isOptional })
+				let expected = tree.add(Expression.TagIdentifier { tag })
+				tree.binary(Operator.equal, held, expected)
+			}
+			Kind.Number | Kind.Pointer => typeTest(tree, place, "number")
+			Kind.Wide => typeTest(tree, place, "bigint")
+			Kind.String => typeTest(tree, place, "string")
+			Kind.Function => typeTest(tree, place, "function")
+			Kind.Task =>
+				if holdsRecords(tree.types, valueType) or has(Kind.Observer) {
+					callTest(tree, place, isTask)
+				} else { typeTest(tree, place, "object") }
+			Kind.Observer =>
+				if holdsRecords(tree.types, valueType) or has(Kind.Task) {
+					callTest(tree, place, isObserver)
+				} else { typeTest(tree, place, "object") }
+			Kind.Source | Kind.Cell => typeTest(tree, place, "object")
+			Kind.Boolean => typeTest(tree, place, "boolean")
+			Kind.None => noneTest(tree, place, Operator.equal)
+			Kind.Bytes => callTest(tree, place, Callee.IsBytes)
+			Kind.Set => tableTest(tree, place, false)
+			Kind.Map => tableTest(tree, place, true)
+			Kind.Tuple => tupleTest(tree, place, valueType)
+			Kind.Object => objectTest(tree, place, valueType)
+		}
+	}
+
+	-- A balanced tree keeps the expression depth logarithmic in the number of fields.
+	function combine = (
+		tree: Tree
+		tests: Array<ExpressionId>
+		isEqual: Boolean
+	): ExpressionId mutates tree.expressions => {
+		if tests.length == 0 {
+			return tree.boolean(isEqual)
+		}
+		if tests.length == 1 {
+			return tests[0]
+		}
+		let middle = tests.length // 2
+		assert 0 <= middle <= tests.length
+		let left = combine(tree, tests[..middle], isEqual)
+		let right = combine(tree, tests[middle..], isEqual)
+		tree.binary(if isEqual { Operator.conjunction } else { Operator.disjunction }, left, right)
+	}
+}
+
+use { combine } = tests
+
+let isTask = Callee.Task { helper = TaskHelper.isTask }
+let isObserver = Callee.Observers { helper = Observed.isObserver }
+
+function typeTest = (
+	tree: Tree
+	place: Place
+	name: String
+): ExpressionId mutates tree.expressions => {
+	let operand = tree.place(place)
+	let held = tree.add(Expression.TypeOf { operand })
+	let expected = tree.text(name)
+	tree.binary(Operator.equal, held, expected)
+}
+
+function callTest = (
+	tree: Tree
+	place: Place
+	callee: Callee
+): ExpressionId mutates tree.expressions => {
+	let value = tree.place(place)
+	tree.call(callee, [value])
+}
+
+function tableTest = (
+	tree: Tree
+	place: Place
+	isMap: Boolean
+): ExpressionId mutates tree.expressions => {
+	let held = tree.add(Expression.TableKind { place = copy place })
+	let expected = tree.boolean(isMap)
+	tree.binary(Operator.equal, held, expected)
+}
+
+function tupleTest = (
+	tree: Tree
+	place: Place
+	valueType: TypeId
+): ExpressionId mutates tree.expressions => {
+	function has = (other: Kind): Boolean => tree.types.alternative(valueType, other) is not none
+	if has(Kind.Set) or has(Kind.Map) {
+		let isArray = callTest(tree, place, Callee.IsArray)
+		let held = tree.add(Expression.TableKind { place = copy place })
+		let missing = tree.undefined()
+		let isNoTable = tree.binary(Operator.equal, held, missing)
+		return combine(tree, [isArray, isNoTable], true)
+	}
+	if has(Kind.Object)
+		or has(Kind.Bytes)
+		or has(Kind.Task)
+		or has(Kind.Observer)
+		or hasTags(tree, valueType) {
+		return callTest(tree, place, Callee.IsArray)
+	}
+	typeTest(tree, place, "object")
+}
+
+function objectTest = (
+	tree: Tree
+	place: Place
+	valueType: TypeId
+): ExpressionId mutates tree.expressions => {
+	function has = (other: Kind): Boolean => tree.types.alternative(valueType, other) is not none
+	let isTagged = hasTags(tree, valueType)
+	let hasTask = has(Kind.Task)
+	let hasObserver = has(Kind.Observer)
+	let hasBytes = has(Kind.Bytes)
+	let hasArray = has(Kind.Tuple) or has(Kind.Set) or has(Kind.Map)
+	if not (isTagged or hasTask or hasObserver or hasBytes or hasArray) {
+		return typeTest(tree, place, "object")
+	}
+	mutable tests: Array<ExpressionId> = []
+	let hasOther = tree.types
+		.alternatives(valueType)
+		.some((member) => not tree.types.isAggregate(member))
+	if hasOther {
+		tests.push(typeTest(tree, place, "object"))
+	}
+	if isTagged {
+		let held = tree.add(Expression.Tag { place = copy place, isOptional = false })
+		let missing = tree.undefined()
+		tests.push(tree.binary(Operator.equal, held, missing))
+	}
+	let refused: Array<Tuple<Boolean, Callee>> = [
+		(hasBytes, Callee.IsBytes)
+		(hasTask, isTask)
+		(hasObserver, isObserver)
+		(hasArray, Callee.IsArray)
+	]
+	for possible in refused {
+		if possible[0] {
+			let test = callTest(tree, place, possible[1])
+			tests.push(tree.negated(test))
+		}
+	}
+	combine(tree, tests, true)
+}
+
+function hasTags = (tree: Tree, valueType: TypeId): Boolean =>
+	tree.types
+		.alternatives(valueType)
+		.some((member) => tree.types.kind(member) is TypeKind.Tagged)

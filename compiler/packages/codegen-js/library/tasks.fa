@@ -1,0 +1,152 @@
+use { declared, sectionsOf } = root.sections
+
+-- The runtime of the tasks: section 3.7 of `design/javascript-output.md`. A program without
+-- tasks holds none of it.
+export namespace = {
+	-- The parts of the runtime. A module holds those that it calls, and what they need.
+	type Helper = Enum {
+		-- The state of the run, and what starts, runs, ends and cancels a task.
+		core
+		start
+		detach
+		-- The handle of a worker, then what gives it actions.
+		worker
+		send
+		cancel
+		result
+		isCancelled
+		isClosing
+		isTask
+		wait
+		waitFor
+		first
+		firstFailed
+		earliest
+		takeTurn
+		yield
+		ticket
+		park
+		wake
+		yieldIfLong
+		sleep
+		pause
+		external
+		block
+		join
+		run
+	}
+
+	-- The helpers in the order of their type.
+	let order: Array<Helper> = [
+		Helper.core
+		Helper.start
+		Helper.detach
+		Helper.worker
+		Helper.send
+		Helper.cancel
+		Helper.result
+		Helper.isCancelled
+		Helper.isClosing
+		Helper.isTask
+		Helper.wait
+		Helper.waitFor
+		Helper.first
+		Helper.firstFailed
+		Helper.earliest
+		Helper.takeTurn
+		Helper.yield
+		Helper.ticket
+		Helper.park
+		Helper.wake
+		Helper.yieldIfLong
+		Helper.sleep
+		Helper.pause
+		Helper.external
+		Helper.block
+		Helper.join
+		Helper.run
+	]
+
+	function name = (helper: Helper): String => {
+		when helper is {
+			Helper.core => "$scheduler"
+			Helper.worker => "$Worker"
+			Helper.wake => "$unpark"
+			else => "${helper}"
+		}
+	}
+
+	-- The names that the runtime takes from the functions and the locals of a program, with the
+	-- globals that it reads.
+	function names = (): Array<String> => {
+		mutable names = declared(runtime)
+		deps.foundation.append(names, declared(root.workers.runtime()))
+		deps.foundation.append(names, others)
+		names
+	}
+
+	-- The state of the run, which every helper below shares. The entry runs before the lines of the
+	-- helpers, so this declaration opens the module.
+	let state = "const $tasks = $scheduler();\n"
+
+	-- `$forward` when a call can wait. It then gives a generator, and fails while this one runs. The
+	-- type of the callback does not tell its helper whether it waits, but its result does.
+	let forward = "$forward"
+
+	-- The sections of the files of the tasks and of the workers.
+	function sections = (): Map<String, String> => {
+		mutable sections = sectionsOf(runtime)
+		for entry in sectionsOf(root.workers.runtime()) {
+			sections[entry[0]] = entry[1]
+		}
+		sections
+	}
+
+	-- The text of a helper. `Uses` of the observers selects its lines.
+	function text = (sections: Map<String, String>, helper: Helper): String => {
+		-- The end of a turn cancels too: the core has the text.
+		if helper is Helper.cancel {
+			return ""
+		}
+		let text = sections.get(name(helper))
+		assert text is not none
+		text
+	}
+
+	-- What a helper needs.
+	function needs = (helper: Helper): Array<Helper> => {
+		when helper is {
+			Helper.start | Helper.detach | Helper.cancel | Helper.isClosing | Helper.isTask | Helper.waitFor | Helper.takeTurn | Helper.yield | Helper.block | Helper.join => [
+				Helper.core
+			]
+			Helper.send => [Helper.core, Helper.worker]
+			Helper.wait | Helper.park | Helper.external => [Helper.waitFor]
+			Helper.first | Helper.firstFailed => [Helper.waitFor, Helper.earliest]
+			Helper.ticket | Helper.wake => [Helper.park]
+			Helper.yieldIfLong => [Helper.yield]
+			Helper.sleep => [Helper.core, Helper.pause]
+			Helper.run => [Helper.start]
+			Helper.core | Helper.worker | Helper.result | Helper.isCancelled | Helper.earliest | Helper.pause => []
+		}
+	}
+}
+
+use { Helper, name } = tasks
+
+static runtime = @readFile("../runtime/tasks.js")
+
+let others = [
+	"$tasks"
+	"$lane"
+	"$actions"
+	"$shared"
+	"$mail"
+	"AbortController"
+	"Atomics"
+	"Int32Array"
+	"SharedArrayBuffer"
+	"Symbol"
+	"clearTimeout"
+	"performance"
+	"setTimeout"
+]

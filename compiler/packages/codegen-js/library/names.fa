@@ -1,0 +1,229 @@
+use { FunctionId, LocalId, Program } = deps.ir.program.core
+use { Kind, TypeId, TypeKind, Types } = deps.ir.types
+use { Module } = root.tree
+
+-- The JavaScript names of the functions and the locals of a program.
+export namespace = {
+	-- Each record that a value of the program can hold, down to the recursive members.
+	function programRecords = (program: Program): Array<TypeId> => {
+		mutable seen: Set<TypeId> = []
+		mutable records: Array<TypeId> = []
+		for { definition } in program.types.layouts.definitions {
+			addRecords(program.types, definition, seen, records)
+		}
+		for { result, locals } in program.functions {
+			addRecords(program.types, result, seen, records)
+			for { valueType } in locals {
+				addRecords(program.types, valueType, seen, records)
+			}
+		}
+		records
+	}
+
+	type Names = {
+		-- The position of each tag among all of them, in their order.
+		tags: Map<String, Integer>
+		functions: Array<String>
+		locals: Array<Array<String>>
+		-- The names of the functions.
+		called: Set<String>
+
+		function tag = (self, name: String): Integer => {
+			let position = self.tags.get(name)
+			assert position is not none
+			position
+		}
+
+		function functionName = (self, id: FunctionId): String =>
+			deps.foundation.at(self.functions, id)
+
+		function local = (self, id: FunctionId, local: LocalId): String => {
+			assert id < self.locals.length
+			deps.foundation.at(self.locals[id], local)
+		}
+
+		-- A generated binding must keep the surrounding locals and functions visible.
+		function parameter = (self, id: FunctionId, name: String, depth: Integer): String => {
+			assert id < self.locals.length
+			mutable written = freed(if depth == 0 { name } else { "{name}{depth}" })
+			while self.locals[id].includes(written) or self.called.includes(written) {
+				written += "$"
+			}
+			written
+		}
+	}
+
+	function namesOf = (program: Program, module: Module): Names => {
+		let taken = takenNames(program, module)
+		mutable functions: Array<String> = []
+		for { name } in program.functions {
+			functions.push(free(name, taken))
+		}
+		mutable called: Set<String> = []
+		addAll(called, functions)
+		mutable all = copy taken
+		addAll(all, functions)
+		mutable locals: Array<Array<String>> = []
+		for { locals as declared } in program.functions {
+			mutable names: Array<String> = []
+			for { name } in declared {
+				names.push(free(name, all))
+			}
+			locals.push(names)
+		}
+		{ tags = tagsOf(program), functions, locals, called }
+	}
+}
+
+-- The reserved words of ECMAScript (keywords, future reserved words, the words reserved in
+-- strict mode, `await`), and the names a module cannot bind or should not hide.
+let reserved = [
+	"await"
+	"break"
+	"case"
+	"catch"
+	"class"
+	"const"
+	"continue"
+	"debugger"
+	"default"
+	"delete"
+	"do"
+	"else"
+	"enum"
+	"export"
+	"extends"
+	"false"
+	"finally"
+	"for"
+	"function"
+	"if"
+	"import"
+	"in"
+	"instanceof"
+	"new"
+	"null"
+	"return"
+	"super"
+	"switch"
+	"this"
+	"throw"
+	"true"
+	"try"
+	"typeof"
+	"var"
+	"void"
+	"while"
+	"with"
+	"yield"
+	"implements"
+	"interface"
+	"let"
+	"package"
+	"private"
+	"protected"
+	"public"
+	"static"
+	"arguments"
+	"eval"
+	"undefined"
+	"NaN"
+	"Infinity"
+]
+
+-- The globals the output reads, `Number` and `RangeError` included because the helpers read
+-- them.
+let globals = [
+	"console"
+	"process"
+	"BigInt"
+	"String"
+	"Number"
+	"Array"
+	"Object"
+	"ArrayBuffer"
+	"Uint8Array"
+	"TextEncoder"
+	"TextDecoder"
+	"TypeError"
+	"Math"
+	"RangeError"
+	"Intl"
+]
+
+function addRecords = (
+	types: Types
+	id: TypeId
+	seen: Set<TypeId>
+	records: Array<TypeId>
+): Void mutates seen, records => {
+	if not seen.add(id) {
+		return
+	}
+	for alternative in types.alternatives(id) {
+		if types.kind(alternative) is not TypeKind.Recursive {
+			for shape in types.records(alternative) {
+				records.push(shape.valueType)
+				for index in 0..types.slotCount(shape, 1) {
+					addRecords(types, types.slot(shape, index).valueType, seen, records)
+				}
+			}
+		}
+	}
+}
+
+function tagsOf = (program: Program): Map<String, Integer> => {
+	mutable found: Set<String> = []
+	for record in names.programRecords(program) {
+		let kind = program.types.alternativeKind(record)
+		if kind is Kind.Tagged {
+			found.add(kind.tag)
+		}
+	}
+	mutable tags: Map<String, Integer> = []
+	for tag, position in Array.from(found).sort() {
+		tags[tag] = position
+	}
+	tags
+}
+
+-- What no function and no local of the program can have as its name.
+function takenNames = (program: Program, module: Module): Set<String> => {
+	mutable taken: Set<String> = ["$modules"]
+	addAll(taken, reserved)
+	addAll(taken, globals)
+	addAll(taken, root.helpers.names())
+	if module.usesTasks {
+		addAll(taken, root.tasks.names())
+		addAll(taken, root.page.names)
+	}
+	if root.workers.areUsed(program) {
+		addAll(taken, root.workers.globals)
+	}
+	if module.usesObservers {
+		addAll(taken, root.observers.names())
+	}
+	if program.callsC() {
+		addAll(taken, root.foreign.names)
+	}
+	addAll(taken, root.platform.words(program))
+	taken
+}
+
+-- `name.1` becomes `name$1`, `%0` becomes `$0` and `%call.1` becomes `$call$1`. No identifier of Fa
+-- contains `$`, so a name that meets a taken one is freed by `$` at its end.
+function free = (name: String, taken: Set<String>): String => {
+	mutable written = freed(name)
+	while taken.includes(written) {
+		written += "$"
+	}
+	written
+}
+
+function freed = (name: String): String => name.replaceAll("%", "$").replaceAll(".", "$")
+
+function addAll = (taken: Set<String>, names: Array<String>): Void mutates taken => {
+	for name in names {
+		taken.add(name)
+	}
+}

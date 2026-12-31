@@ -1,0 +1,626 @@
+use {
+	BinaryOperator
+	FloatFunction
+	LengthUse
+	Location
+	Operand
+	operandPlace
+	Overflow
+	Program
+	UnaryOperator
+} = deps.ir.program.core
+use { int128, int53, IntegerRange, uint128 } = deps.ir.ranges
+use { bigIntType, int53Type, noneType, TypeId, TypeKind, uint32Type } = deps.ir.types
+use { Helper } = root.helpers
+use { Callee, Expression, ExpressionId, Operator, Reading, Tree } = root.tree
+use {
+	assigned
+	bitOperator
+	boundedInteger
+	fromBig
+	givesFloat
+	helperCall
+	integer
+	isWide
+	represent
+	word
+} = root.translation.conversions
+use { compare, scalarEquality } = root.translation.equality
+use { containsString, flagNames, shown, TextContext, toText } = root.translation.texts
+use {
+	indexOf
+	locationOf
+	operandOf
+	placeType
+	Translator
+	valueType
+} = root.translation.translator
+use { passedArgument } = root.translation.calls
+
+-- The operations of one and of two operands.
+export namespace = {
+	function unary = (
+		program: Program
+		translator: Translator
+		target: TypeId
+		operator: UnaryOperator
+		operand: Operand
+		overflow: Overflow
+	): ExpressionId mutates translator => {
+		let source = valueType(program, translator, operand)
+		mutable value = operandOf(translator.tree, operand)
+		if translator.roundsIntegers
+			and (operator is UnaryOperator.Negate or operator is UnaryOperator.BitNot)
+			and overflow is not Overflow.Round
+			and translator.tree.types.integerRange(target) is not none {
+			value = boundedInteger(translator.tree, value, source, int53)
+		}
+		when operator is {
+			UnaryOperator.BitNot => {
+				let isBig = isWide(translator.tree.types, target) or target == int53Type
+				let held = represent(translator.tree, value, source, isBig)
+				let inverse = translator.tree.add(Expression.BitNot { operand = held })
+				let result = word(translator.tree, target, inverse)
+				if isBig {
+					wideResult(program, translator, target, result, overflow)
+				} else { result }
+			}
+			UnaryOperator.Negate => negation(program, translator, target, value, source, overflow)
+			UnaryOperator.EncodeUtf8 => helperCall(translator.tree, Helper.encodeUtf8, [value])
+			UnaryOperator.DecodeUtf8 => helperCall(translator.tree, Helper.decodeUtf8, [value])
+			UnaryOperator.DecodeUtf8Lossy =>
+				helperCall(translator.tree, Helper.decodeUtf8Lossy, [value])
+			UnaryOperator.ToBytes => translator.tree.call(Callee.ToBytes, [value])
+			UnaryOperator.BytesToArray => translator.tree.call(Callee.BytesToArray, [value])
+			UnaryOperator.Length as { reason } => {
+				let isPool = translator.tree.types.isPool(source)
+				let length = if isPool and reason != LengthUse.walk {
+					helperCall(translator.tree, Helper.poolSize, [value])
+				} else {
+					translator.tree.add(Expression.Length { operand = value })
+				}
+				let isBig = isWide(translator.tree.types, target)
+				represent(translator.tree, length, int53Type, isBig)
+			}
+			UnaryOperator.FlagBits =>
+				assigned(translator.tree, value, source, target, translator.roundsIntegers)
+			UnaryOperator.FlagNames => {
+				let kind = copy translator.tree.types.kind(source)
+				assert kind is TypeKind.Fields
+				flagNames(translator.tree, value, kind.paths)
+			}
+			UnaryOperator.Not => translator.tree.negated(value)
+			UnaryOperator.ToFloat => represent(translator.tree, value, source, false)
+			UnaryOperator.ToBigInt => {
+				if translator.roundsIntegers {
+					value = boundedInteger(translator.tree, value, source, int53)
+				}
+				represent(translator.tree, value, source, true)
+			}
+			UnaryOperator.ToPercentage => {
+				let number = represent(translator.tree, value, source, false)
+				let hundred = translator.tree.integer(100n)
+				translator.tree.binary(Operator.divide, number, hundred)
+			}
+			UnaryOperator.ToInteger => {
+				if source == bigIntType {
+					return fromBig(translator.tree, value, target)
+				}
+				if isWide(translator.tree.types, target) {
+					return translator.tree.call(Callee.BigInt, [value])
+				}
+				-- A rounded -0 must become the single integer zero.
+				let zero = translator.tree.integer(0n)
+				translator.tree.binary(Operator.add, value, zero)
+			}
+			UnaryOperator.FloatFunction as { name } =>
+				translator.tree.call(Callee.FloatFunction { name }, [value])
+			UnaryOperator.ParseInteger => helperCall(translator.tree, Helper.parseInteger, [value])
+			UnaryOperator.ParseFloat => helperCall(translator.tree, Helper.parseFloat, [value])
+			UnaryOperator.ToText => textOf(translator, value, source)
+		}
+	}
+
+	function binary = (
+		program: Program
+		translator: Translator
+		target: TypeId
+		operator: BinaryOperator
+		left: Operand
+		right: Operand
+		overflow: Overflow
+	): ExpressionId mutates translator => {
+		let built = construction(program, translator, target, operator, left, right)
+		if built is not none {
+			return built
+		}
+		-- Exponentiation and repeated squaring can hit the engine limit
+		-- even without a loop in the source.
+		if target == bigIntType
+			and (operator is BinaryOperator.power or operator is BinaryOperator.multiply) {
+			translator.mayExceedLimit = true
+		}
+		let leftType = valueType(program, translator, left)
+		let rightType = valueType(program, translator, right)
+		mutable operands: Operands = {
+			operator
+			target
+			overflow = copy overflow
+			left = operandOf(translator.tree, left)
+			leftType
+			right = operandOf(translator.tree, right)
+			rightType
+		}
+		arithmetic(program, translator, operands)
+	}
+}
+
+type Operands = {
+	operator: BinaryOperator
+	target: TypeId
+	overflow: Overflow
+	left: ExpressionId
+	leftType: TypeId
+	right: ExpressionId
+	rightType: TypeId
+}
+
+function negation = (
+	program: Program
+	translator: Translator
+	target: TypeId
+	value: ExpressionId
+	source: TypeId
+	overflow: Overflow
+): ExpressionId mutates translator => {
+	use types = translator.tree.types
+	if givesFloat(types, target) {
+		return translator.tree.add(Expression.Negate { operand = value })
+	}
+	let usesBig = isWide(types, target) or isWide(types, source)
+	if usesBig or wrapsResult(overflow) {
+		let operand = represent(translator.tree, value, source, true)
+		let result = translator.tree.add(Expression.Negate { operand })
+		return wideResult(program, translator, target, result, overflow)
+	}
+	if overflow is Overflow.Stop {
+		return checked(
+			program
+			translator
+			target
+			Helper.negate
+			[value]
+			overflow.typeName
+			overflow.location
+		)
+	}
+	-- `0 - a` and not `-a`, which makes `-0` from `0`.
+	let zero = translator.tree.integer(0n)
+	translator.tree.binary(Operator.subtract, zero, value)
+}
+
+function wrapsResult = (overflow: Overflow): Boolean =>
+	overflow is Overflow.Wrap or overflow is Overflow.Saturate or overflow is Overflow.None
+
+function textOf = (
+	translator: Translator
+	value: ExpressionId
+	source: TypeId
+): ExpressionId mutates translator => {
+	let printed = shown(translator.tree, value, source, TextContext.Top)
+	use types = translator.tree.types
+	if types.records(source).some((record) => containsString(translator.tree, record.valueType)) {
+		translator.concatenates = true
+	}
+	let needsText = types
+		.alternatives(source)
+		.some((member) => {
+			use kind = types.kind(member)
+			when kind is {
+				TypeKind.Integer | TypeKind.BigInt | TypeKind.Float64 | TypeKind.Boolean => true
+				else => false
+			}
+		})
+	if needsText { toText(translator.tree, printed) } else { printed }
+}
+
+-- The operations that a helper or a method does, whatever the overflow.
+function construction = (
+	program: Program
+	translator: Translator
+	target: TypeId
+	operator: BinaryOperator
+	left: Operand
+	right: Operand
+): ExpressionId? mutates translator => {
+	let isBig = isWide(translator.tree.types, target)
+	when operator is {
+		BinaryOperator.keyIndex => {
+			let table = valueType(program, translator, left)
+			let keyType = translator.tree.types.key(table)
+			assert keyType is not none
+			let key = passedArgument(program, translator, right, keyType)
+			let entries = operandOf(translator.tree, left)
+			let index = helperCall(translator.tree, Helper.keyIndex, [entries, key])
+			represent(translator.tree, index, int53Type, isBig)
+		}
+		BinaryOperator.isLive => {
+			let pool = operandOf(translator.tree, left)
+			let slot = indexOf(program, translator, right)
+			helperCall(translator.tree, Helper.poolIsLive, [pool, slot])
+		}
+		BinaryOperator.departures => {
+			let pool = operandOf(translator.tree, left)
+			let slot = indexOf(program, translator, right)
+			let count = helperCall(translator.tree, Helper.poolDepartures, [pool, slot])
+			represent(translator.tree, count, int53Type, isBig)
+		}
+		BinaryOperator.slotOf => {
+			let place = operandPlace(right)
+			assert place is not none
+			let operand = operandOf(translator.tree, left)
+			let slot = translator.tree.add(Expression.SlotOf { operand, place })
+			represent(translator.tree, slot, int53Type, isBig)
+		}
+		BinaryOperator.filledBytes => {
+			translator.mayExceedLimit = true
+			let length = indexOf(program, translator, left)
+			let value = indexOf(program, translator, right)
+			helperCall(translator.tree, Helper.filledBytes, [length, value])
+		}
+		BinaryOperator.unitAt | BinaryOperator.codeUnitAt | BinaryOperator.codePointAt => {
+			let text = operandOf(translator.tree, left)
+			let position = indexOf(program, translator, right)
+			let result = unchecked(program, translator, target, operator, text, position)
+			if isBig { represent(translator.tree, result, uint32Type, true) } else { result }
+		}
+		BinaryOperator.indexOf | BinaryOperator.lastIndexOf => {
+			let isFirst = operator is BinaryOperator.indexOf
+			let text = operandOf(translator.tree, left)
+			let sought = operandOf(translator.tree, right)
+			let index = readString(
+				translator.tree
+				if isFirst { Reading.indexOf } else { Reading.lastIndexOf }
+				text
+				sought
+			)
+			let position = helperCall(translator.tree, Helper.position, [index])
+			let source = translator.tree.types.union([int53Type, noneType])
+			represent(translator.tree, position, source, isBig)
+		}
+		else => none
+	}
+}
+
+function arithmetic = (
+	program: Program
+	translator: Translator
+	operands: Operands
+): ExpressionId mutates translator, operands => {
+	let { operator, target, leftType, rightType } = operands
+	let overflow = copy operands.overflow
+	let isTargetWide = isWide(translator.tree.types, target)
+	let isBig = isWide(translator.tree.types, leftType) or isWide(translator.tree.types, rightType)
+	if overflow is Overflow.Round and not isBig {
+		let result = unchecked(program, translator, target, operator, operands.left, operands.right)
+		return helperCall(translator.tree, Helper.integer, [result])
+	}
+	if translator.roundsIntegers and translator.tree.types.integerRange(target) is not none {
+		let range = if overflow is Overflow.Wrap or overflow is Overflow.Round {
+			IntegerRange { minimum = int128.minimum, maximum = uint128.maximum, wide = true }
+		} else { copy int53 }
+		operands.left = boundedInteger(translator.tree, operands.left, leftType, range)
+		operands.right = boundedInteger(translator.tree, operands.right, rightType, range)
+	}
+	let bits = bitOperator(translator.tree.types, operator, target)
+	if bits is not none {
+		return bitResult(program, translator, operands, bits)
+	}
+	if wrapsResult(overflow) or isTargetWide or isBig {
+		let result = exactResult(program, translator, operands, isBig)
+		if result is not none {
+			return result
+		}
+	}
+	let { left, right } = operands
+	if overflow is not Overflow.Stop {
+		return unchecked(program, translator, target, operator, left, right)
+	}
+	let helper = when operator is {
+		BinaryOperator.add => Helper.add
+		BinaryOperator.subtract => Helper.subtract
+		BinaryOperator.multiply => Helper.multiply
+		BinaryOperator.power => Helper.checkedPower
+		-- A quotient or remainder is exact even when it leaves the destination.
+		else => Helper.check
+	}
+	let values = if helper is Helper.check {
+		[unchecked(program, translator, target, operator, left, right)]
+	} else { [left, right] }
+	checked(program, translator, target, helper, values, overflow.typeName, overflow.location)
+}
+
+function bitResult = (
+	program: Program
+	translator: Translator
+	operands: Operands
+	bits: Operator
+): ExpressionId mutates translator => {
+	let { target, leftType, rightType } = operands
+	let isBig = isWide(translator.tree.types, target) or target == int53Type
+	let left = represent(translator.tree, operands.left, leftType, isBig)
+	let right = represent(translator.tree, operands.right, rightType, isBig)
+	-- A right shift extends the sign of the receiver's word.
+	let result = if operands.operator is BinaryOperator.shiftRight {
+		let held = word(translator.tree, target, left)
+		translator.tree.binary(bits, held, right)
+	} else {
+		let computed = translator.tree.binary(bits, left, right)
+		word(translator.tree, target, computed)
+	}
+	if isBig { wideResult(program, translator, target, result, operands.overflow) } else { result }
+}
+
+-- The result of numbers of which one is a bigint, or that has to fit in its destination.
+function exactResult = (
+	program: Program
+	translator: Translator
+	operands: Operands
+	isBig: Boolean
+): ExpressionId? mutates translator => {
+	let { operator, target, left, leftType, right, rightType } = operands
+	if operator is BinaryOperator.equal or operator is BinaryOperator.notEqual {
+		let equality = if operator is BinaryOperator.equal { Operator.equal } else {
+			Operator.notEqual
+		}
+		let arePlaces = translator.tree.expression(left) is Expression.Place
+			and translator.tree.expression(right) is Expression.Place
+		if arePlaces {
+			return equalityOf(program, translator, equality, left, right)
+		}
+		return scalarEquality(translator.tree, equality, { value = left, valueType = leftType }, {
+			value = right
+			valueType = rightType
+		})
+	}
+	let kind = copy translator.tree.types.kind(target)
+	if operands.overflow is Overflow.Wrap and not isBig and kind is TypeKind.Integer {
+		let helper = wrapping(operator)
+		if helper is not none and not kind.wide {
+			let minimum = integer(translator.tree, kind.minimum, false)
+			let maximum = integer(translator.tree, kind.maximum, false)
+			return helperCall(translator.tree, helper, [left, right, minimum, maximum])
+		}
+	}
+	-- Wide flag sets also use JavaScript bigint. Their operations
+	-- keep the declared flag paths and use the flag helpers below.
+	let number = translator.tree.types.numeric(target)
+	if number is none or not (translator.tree.types.isInteger(number) or number == bigIntType) {
+		return none
+	}
+	let first = represent(translator.tree, left, leftType, true)
+	let second = represent(translator.tree, right, rightType, true)
+	wideBinary(program, translator, target, operator, first, second, operands.overflow)
+}
+
+-- The helper that wraps the result of numbers without `BigInt` when it fits.
+function wrapping = (operator: BinaryOperator): Helper? => {
+	when operator is {
+		BinaryOperator.add => Helper.wrapAdd
+		BinaryOperator.subtract => Helper.wrapSubtract
+		BinaryOperator.multiply => Helper.wrapMultiply
+		else => none
+	}
+}
+
+-- BigInt operations stay exact up to the destination check, including a store
+-- back into a number. For powers even the computation of an overflow is bounded.
+function wideBinary = (
+	program: Program
+	translator: Translator
+	target: TypeId
+	operator: BinaryOperator
+	left: ExpressionId
+	right: ExpressionId
+	overflow: Overflow
+): ExpressionId mutates translator => {
+	let result = when operator is {
+		BinaryOperator.add => translator.tree.binary(Operator.add, left, right)
+		BinaryOperator.subtract => translator.tree.binary(Operator.subtract, left, right)
+		BinaryOperator.multiply => translator.tree.binary(Operator.multiply, left, right)
+		BinaryOperator.floorDivide => helperCall(translator.tree, Helper.bigDivide, [left, right])
+		BinaryOperator.floorRemainder =>
+			helperCall(translator.tree, Helper.bigRemainder, [left, right])
+		else => {
+			assert operator is BinaryOperator.power
+			when overflow is {
+				Overflow.Round => {
+					let number = helperCall(translator.tree, Helper.roundedBigPower, [left, right])
+					return helperCall(translator.tree, Helper.integer, [number])
+				}
+				Overflow.Saturate | Overflow.None =>
+					helperCall(translator.tree, Helper.boundedPower, [left, right])
+				Overflow.Wrap => {
+					let kind = copy translator.tree.types.kind(target)
+					assert kind is TypeKind.Integer
+					let value = kind.maximum - kind.minimum + 1n
+					let width = translator.tree.add(Expression.BigInt { value })
+					helperCall(translator.tree, Helper.wrapPower, [left, right, width])
+				}
+				Overflow.Stop as { typeName, location } => {
+					let power = checked(
+						program
+						translator
+						target
+						Helper.checkedBigPower
+						[left, right]
+						typeName
+						location
+					)
+					return fromBig(translator.tree, power, target)
+				}
+				Overflow.Impossible => helperCall(translator.tree, Helper.bigPower, [left, right])
+			}
+		}
+	}
+	wideResult(program, translator, target, result, overflow)
+}
+
+function wideResult = (
+	program: Program
+	translator: Translator
+	target: TypeId
+	result: ExpressionId
+	overflow: Overflow
+): ExpressionId mutates translator => {
+	let fitted = when overflow is {
+		Overflow.Impossible | Overflow.Round => result
+		Overflow.Wrap => bounded(translator, target, Helper.wrap, result)
+		Overflow.Saturate => bounded(translator, target, Helper.saturate, result)
+		Overflow.None => bounded(translator, target, Helper.tryInteger, result)
+		Overflow.Stop as { typeName, location } =>
+			checked(program, translator, target, Helper.check, [result], typeName, location)
+	}
+	if overflow is Overflow.None and not isWide(translator.tree.types, target) {
+		-- Number(undefined) would turn a missing result into NaN.
+		helperCall(translator.tree, Helper.toNumber, [fitted])
+	} else {
+		fromBig(translator.tree, fitted, target)
+	}
+}
+
+-- Brings a bigint into the range of its destination.
+function bounded = (
+	translator: Translator
+	target: TypeId
+	helper: Helper
+	result: ExpressionId
+): ExpressionId mutates translator => {
+	let range = translator.tree.types.integerRange(target)
+	assert range is not none
+	let minimum = translator.tree.add(Expression.BigInt { value = range.minimum })
+	let maximum = translator.tree.add(Expression.BigInt { value = range.maximum })
+	helperCall(translator.tree, helper, [result, minimum, maximum])
+}
+
+function unchecked = (
+	program: Program
+	translator: Translator
+	target: TypeId
+	operator: BinaryOperator
+	left: ExpressionId
+	right: ExpressionId
+): ExpressionId mutates translator => {
+	let isFloat = givesFloat(translator.tree.types, target)
+	use tree = translator.tree
+	when operator is {
+		BinaryOperator.add => tree.binary(Operator.add, left, right)
+		BinaryOperator.subtract => tree.binary(Operator.subtract, left, right)
+		BinaryOperator.divide => tree.binary(Operator.divide, left, right)
+		BinaryOperator.multiply => {
+			let product = tree.binary(Operator.multiply, left, right)
+			-- Only integer products lose the sign of zero.
+			if isFloat { product } else { withoutSign(tree, product) }
+		}
+		BinaryOperator.minimum => tree.call(Callee.Minimum, [left, right])
+		BinaryOperator.maximum => tree.call(Callee.Maximum, [left, right])
+		BinaryOperator.power =>
+			if isFloat { tree.call(Callee.Power, [left, right]) } else {
+				helperCall(tree, Helper.power, [left, right])
+			}
+		-- A nonintegral a/b is at least 1/|b| from an integer. Rounding
+		-- errs by at most |a/b| / 2^53, strictly less. Add 0 to remove -0.
+		BinaryOperator.floorDivide => {
+			if isFloat {
+				return helperCall(tree, Helper.floorDivide, [left, right])
+			}
+			let quotient = tree.binary(Operator.divide, left, right)
+			let floor = tree.call(Callee.FloatFunction { name = FloatFunction.floor }, [quotient])
+			withoutSign(tree, floor)
+		}
+		BinaryOperator.floorRemainder => helperCall(tree, Helper.floorRemainder, [left, right])
+		BinaryOperator.equal => equalityOf(program, translator, Operator.equal, left, right)
+		BinaryOperator.notEqual => equalityOf(program, translator, Operator.notEqual, left, right)
+		BinaryOperator.less => tree.binary(Operator.less, left, right)
+		BinaryOperator.lessOrEqual => tree.binary(Operator.lessOrEqual, left, right)
+		BinaryOperator.greater => tree.binary(Operator.greater, left, right)
+		BinaryOperator.greaterOrEqual => tree.binary(Operator.greaterOrEqual, left, right)
+		BinaryOperator.flagUnion => helperCall(tree, Helper.flagUnion, [left, right])
+		BinaryOperator.flagDifference => helperCall(tree, Helper.flagDifference, [left, right])
+		BinaryOperator.flagSubset => helperCall(tree, Helper.flagSubset, [left, right])
+		BinaryOperator.concatenate => {
+			translator.concatenates = true
+			translator.tree.binary(Operator.concatenate, left, right)
+		}
+		BinaryOperator.includes => readString(tree, Reading.includes, left, right)
+		BinaryOperator.startsWith => readString(tree, Reading.startsWith, left, right)
+		BinaryOperator.endsWith => readString(tree, Reading.endsWith, left, right)
+		BinaryOperator.unitAt => readString(tree, Reading.unit, left, right)
+		BinaryOperator.codeUnitAt => readString(tree, Reading.codeUnit, left, right)
+		else => {
+			assert operator is BinaryOperator.codePointAt
+			let point = readString(tree, Reading.codePoint, left, right)
+			tree.call(Callee.FromCodePoint, [point])
+		}
+	}
+}
+
+-- `+ 0` turns `-0` into the one zero of the integers.
+function withoutSign = (tree: Tree, value: ExpressionId): ExpressionId mutates tree.expressions => {
+	let zero = tree.integer(0n)
+	tree.binary(Operator.add, value, zero)
+}
+
+-- Each operand is a constant or a place, so reading a field never repeats a call.
+function equalityOf = (
+	program: Program
+	translator: Translator
+	operator: Operator
+	left: ExpressionId
+	right: ExpressionId
+): ExpressionId mutates translator => {
+	let first = copy translator.tree.expression(left)
+	let second = copy translator.tree.expression(right)
+	if first is not Expression.Place or second is not Expression.Place {
+		return translator.tree.binary(operator, left, right)
+	}
+	let leftType = placeType(program, translator, first.place)
+	let rightType = placeType(program, translator, second.place)
+	compare(translator.tree, { operator }, { place = first.place, valueType = leftType }, {
+		place = second.place
+		valueType = rightType
+	})
+}
+
+-- The destination gives the bounds. The source type name is only for the message.
+function checked = (
+	program: Program
+	translator: Translator
+	target: TypeId
+	helper: Helper
+	values: Array<ExpressionId>
+	typeName: String
+	location: Location
+): ExpressionId mutates translator => {
+	mutable arguments = copy values
+	arguments.push(translator.tree.text(typeName))
+	arguments.push(locationOf(program, translator, location))
+	let kind = copy translator.tree.types.kind(target)
+	assert kind is TypeKind.Integer
+	let hasBounds = target != int53Type
+		or helper is Helper.check
+		or helper is Helper.checkedBigPower
+	if hasBounds {
+		arguments.push(integer(translator.tree, kind.minimum, kind.wide))
+		arguments.push(integer(translator.tree, kind.maximum, kind.wide))
+	}
+	helperCall(translator.tree, helper, arguments, hasBounds)
+}
+
+function readString = (
+	tree: Tree
+	reading: Reading
+	text: ExpressionId
+	argument: ExpressionId
+): ExpressionId mutates tree.expressions =>
+	tree.add(Expression.ReadString { reading, text, argument })

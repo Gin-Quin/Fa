@@ -1,0 +1,592 @@
+use {
+	Builtin
+	Call
+	Callee as CalledFunction
+	Constant
+	Function
+	FunctionId
+	LocalId
+	Operand
+	operandPlace
+	PathStep
+	Place
+	Program
+	signature
+	SourcePath
+	SourceStep
+	Start
+	stringConstant
+	waits
+} = deps.ir.program.core
+use { float64Type, Ownership, TypeId } = deps.ir.types
+use { Helper as Observed } = root.observers
+use { Helper as TaskHelper } = root.tasks
+use {
+	Callee
+	copiesRecords
+	Duration
+	Expression
+	ExpressionId
+	fieldPlace
+	pushText
+	TemplatePart
+	Tree
+} = root.tree
+use { assigned, convertsFields, holdsRecords, isWide } = root.translation.conversions
+use { isMutable } = root.translation.marks
+use { containsString, shown, TextContext, toText } = root.translation.texts
+use {
+	hasTag
+	indexOf
+	isTracked
+	operandOf
+	placeType
+	Translator
+	valueType
+} = root.translation.translator
+
+-- The calls, and what the callees and the places receive.
+export namespace = {
+	function callOf = (
+		program: Program
+		translator: Translator
+		call: Call
+	): ExpressionId mutates translator => {
+		let change = call.arrayChange()
+		if change is not none {
+			let place = change.place
+			mutable arguments = [translator.tree.place(place)]
+			for index in change.indices {
+				arguments.push(indexOf(program, translator, index))
+			}
+			if change.value is not none {
+				let collection = placeType(program, translator, place)
+				let item = translator.tree.types.sequence(collection)?.item
+				assert item is not none
+				let stored = store(program, translator, place.local, item, change.value)
+				arguments.push(exactKey(translator.tree, collection, item, stored))
+			}
+			return translator.tree.call(Callee.Builtin { builtin = change.method }, arguments)
+		}
+		let result = when call.callee is {
+			CalledFunction.Indirect as { local } => {
+				translator.mayExceedLimit = true
+				use owner = program.functionAt(translator.functionId)
+				use held = signature(program.types, owner, local)
+				mutable arguments: Array<ExpressionId> = []
+				for operand, index in call.arguments {
+					let { ownership, valueType as target, isFollowed } = deps.foundation.at(
+						held.parameters
+						index
+					)
+					let duration = durationOf(ownership, isFollowed)
+					arguments.push(passed(program, translator, operand, target, duration))
+				}
+				translator.tree.call(Callee.Indirect { local }, arguments)
+			}
+			CalledFunction.Function as { functionId } => {
+				translator.calls.push(functionId)
+				let arguments = passedArguments(
+					program
+					translator
+					functionId
+					call.arguments
+					false
+				)
+				translator.tree.call(Callee.Function { functionId }, arguments)
+			}
+			CalledFunction.Builtin as { builtin } => {
+				let helper = observersHelper(builtin)
+				if helper is not none {
+					let values = operandsOf(translator.tree, call.arguments)
+					return observersCall(translator, helper, values)
+				}
+				builtinCall(program, translator, call, builtin)
+			}
+		}
+		if not canWait(program, translator, call.callee) or isPause(call) {
+			return result
+		}
+		if call.blocks {
+			return translator.tree.call(Callee.Task { helper = TaskHelper.block }, [result])
+		}
+		translator.tree.add(Expression.Wait { operand = result })
+	}
+
+	function observersCall = (
+		translator: Translator
+		helper: Observed
+		arguments: Array<ExpressionId>
+	): ExpressionId mutates translator => {
+		translator.usesObservers = true
+		translator.tree.call(Callee.Observers { helper }, arguments)
+	}
+
+	-- The call receives the source of the path, then the steps from it. No identifier of Fa holds
+	-- a `$`, so a step that is not a field has a name of its own.
+	function observed = (
+		program: Program
+		translator: Translator
+		helper: Observed
+		path: SourcePath
+	): ExpressionId mutates translator => {
+		mutable arguments = [translator.tree.place(path.source)]
+		for step in path.steps {
+			arguments.push(when step is {
+				SourceStep.Field as { name } => translator.tree.text(name)
+				SourceStep.Length => translator.tree.text("$length")
+				SourceStep.Items => translator.tree.text("$items")
+				SourceStep.Present => translator.tree.text("$present")
+				SourceStep.Item as { item } => {
+					let held = valueType(program, translator, item)
+					let value = operandOf(translator.tree, item)
+					if item is Operand.Constant or not isWide(translator.tree.types, held) {
+						value
+					} else {
+						translator.tree.call(Callee.Observers { helper = Observed.key }, [value])
+					}
+				}
+			})
+		}
+		observersCall(translator, helper, arguments)
+	}
+
+	-- The arguments are evaluated now and wait in an array for the first turn of the task.
+	function startOf = (
+		program: Program
+		translator: Translator
+		start: Start
+		isDetached: Boolean
+	): ExpressionId mutates translator => {
+		translator.usesTasks = true
+		let helper = if start.isAction {
+			TaskHelper.send
+		} else if isDetached {
+			TaskHelper.detach
+		} else {
+			TaskHelper.start
+		}
+		translator.calls.push(start.functionId)
+		if start.destructor is not none {
+			translator.calls.push(start.destructor)
+		}
+		let arguments = passedArguments(
+			program
+			translator
+			start.functionId
+			start.arguments
+			true
+		)
+		let { functionId, destructor } = start
+		translator.tree.call(Callee.Start { functionId, destructor, helper }, arguments)
+	}
+
+	-- A function with its captures. One that borrows a value reads it at each call.
+	function closureOf = (
+		program: Program
+		translator: Translator
+		functionId: FunctionId
+		captures: Array<Operand>
+	): ExpressionId mutates translator => {
+		translator.calls.push(functionId)
+		use called = program.functionAt(functionId)
+		mutable isLive = false
+		mutable arguments: Array<ExpressionId> = []
+		for operand, index in captures {
+			let { ownership, isFollowed, valueType as target } = called.local(
+				deps.foundation.small(index)
+			)
+			if operand is Operand.Borrow and ownership == Ownership.borrowed and not isFollowed {
+				isLive = true
+			}
+			let duration = durationOf(ownership, isFollowed)
+			arguments.push(capture(program, translator, operand, target, duration))
+		}
+		let callee = if isLive { Callee.Capture { functionId } } else {
+			Callee.Bind { functionId }
+		}
+		translator.tree.call(callee, arguments)
+	}
+
+	-- The value of an operand for a receiver that can read it as another type.
+	function passedArgument = (
+		program: Program
+		translator: Translator
+		operand: Operand
+		target: TypeId
+	): ExpressionId mutates translator => {
+		let value = convert(program, translator, operand, target)
+		if operand is Operand.Copy {
+			let source = placeType(program, translator, operand.place)
+			if copiesRecords(translator.tree.types, source, target) {
+				return translator.tree.copied(value, target, false)
+			}
+		}
+		value
+	}
+
+	-- A store of a record read from a place copies it, unless no change can be seen through
+	-- either name. A call argument needs a copy only when a field changes representation.
+	-- Without a local, the caller receives the value.
+	function store = (
+		program: Program
+		translator: Translator
+		receiver: LocalId?
+		target: TypeId
+		operand: Operand
+	): ExpressionId mutates translator => {
+		let value = passedArgument(program, translator, operand, target)
+		if operand is Operand.Place {
+			copyFor(program, translator, receiver, target, operand.place, value)
+		} else { value }
+	}
+
+	function copyFor = (
+		program: Program
+		translator: Translator
+		receiver: LocalId?
+		target: TypeId
+		place: Place
+		value: ExpressionId
+	): ExpressionId mutates translator => {
+		let source = placeType(program, translator, place)
+		use types = translator.tree.types
+		if not copiesRecords(types, source, target) {
+			return value
+		}
+		-- Any handle can change the contents of a cell.
+		let isCommon = place.path.some((step) => step is PathStep.Contents)
+		if isCommon
+			or not shares(program, translator, receiver, place.local)
+			or convertsFields(types, source, target) {
+			return translator.tree.copied(value, target, false)
+		}
+		value
+	}
+
+	-- A part that leaves its owner must not be destroyed again with it.
+	function partialMove = (translator: Translator, operand: Operand): Place? => {
+		if operand is Operand.Move
+			and operand.place.path.length > 0
+			and isTracked(translator, operand.place.local) {
+			copy operand.place
+		} else { none }
+	}
+
+	-- Reading the object itself drops the enclosing tag, even for a borrowed argument.
+	function convert = (
+		program: Program
+		translator: Translator
+		operand: Operand
+		target: TypeId
+	): ExpressionId mutates translator => {
+		let moved = partialMove(translator, operand)
+		if moved is not none {
+			let held = convertPlace(program, translator, moved, target)
+			return translator.tree.add(Expression.Take { operand = held, places = [moved] })
+		}
+		let place = operandPlace(operand)
+		if place is not none {
+			return convertPlace(program, translator, place, target)
+		}
+		let source = valueType(program, translator, operand)
+		let value = operandOf(translator.tree, operand)
+		assigned(translator.tree, value, source, target, translator.roundsIntegers)
+	}
+
+	function convertPlace = (
+		program: Program
+		translator: Translator
+		place: Place
+		target: TypeId
+	): ExpressionId mutates translator => {
+		let source = placeType(program, translator, place)
+		if convertsFields(translator.tree.types, source, target) {
+			return translator.tree.add(Expression.Copy {
+				place = copy place
+				target
+				isExact = false
+			})
+		}
+		if hasTag(program, translator, place) {
+			if not translator.tree.types.isAggregate(source) {
+				return translator.tree.add(Expression.View { place = copy place, target })
+			}
+			mutable values: Array<ExpressionId> = []
+			for index in 0..translator.tree.types.fields(source).length {
+				values.push(translator.tree.place(fieldPlace(place, index)))
+			}
+			return translator.tree.add(Expression.Object { valueType = source, values })
+		}
+		let value = translator.tree.place(place)
+		assigned(translator.tree, value, source, target, translator.roundsIntegers)
+	}
+
+	-- A search in a table reads every field of its keys, including those that a shared object hides.
+	function exactKey = (
+		tree: Tree
+		table: TypeId
+		item: TypeId
+		value: ExpressionId
+	): ExpressionId mutates tree => {
+		let key = tree.types.key(table)
+		if key is not none and holdsRecords(tree.types, key) {
+			tree.copied(value, item, true)
+		} else { value }
+	}
+}
+
+use { callOf, observersCall, passedArgument } = calls
+
+-- How long a call uses the place of an argument. None when it receives the value.
+function durationOf = (ownership: Ownership, lasts: Boolean): Duration? =>
+	if ownership == Ownership.mutated {
+		if lasts { Duration.later } else { Duration.call }
+	} else if lasts {
+		Duration.readLater
+	} else {
+		none
+	}
+
+function capture = (
+	program: Program
+	translator: Translator
+	operand: Operand
+	target: TypeId
+	duration: Duration?
+): ExpressionId mutates translator => {
+	if operand is Operand.Borrow {
+		if duration is not none {
+			return passed(program, translator, operand, target, duration)
+		}
+		let lent = passedArgument(program, translator, operand, target)
+		return translator.tree.add(Expression.Lent { operand = lent })
+	}
+	mutable value = passedArgument(program, translator, operand, target)
+	if operand is not Operand.Move and holdsRecords(translator.tree.types, target) {
+		value = translator.tree.copied(value, target, false)
+	}
+	if duration is none { value } else {
+		translator.tree.add(Expression.Boxed { operand = value })
+	}
+}
+
+function isPause = (call: Call): Boolean =>
+	call.blocks and call.callee is CalledFunction.Builtin and call.callee.builtin is Builtin.sleep
+
+function builtinCall = (
+	program: Program
+	translator: Translator
+	call: Call
+	builtin: Builtin
+): ExpressionId mutates translator => {
+	if builtin is Builtin.sleep {
+		translator.usesTasks = true
+		let duration = indexOf(program, translator, deps.foundation.at(call.arguments, 0))
+		let helper = if call.blocks { TaskHelper.pause } else { TaskHelper.sleep }
+		return translator.tree.call(Callee.Task { helper }, [duration])
+	}
+	let helper = taskHelper(builtin)
+	if helper is not none {
+		translator.usesTasks = true
+		if builtin is Builtin.taskIsClosing {
+			translator.readsClosing = true
+		}
+		let values = operandsOf(translator.tree, call.arguments)
+		return translator.tree.call(Callee.Task { helper }, values)
+	}
+	mutable arguments: Array<ExpressionId> = []
+	if needsTemplate(program, translator, call.arguments) {
+		arguments.push(joined(program, translator, call.arguments))
+	} else {
+		for operand in call.arguments {
+			arguments.push(consoleArgument(program, translator, operand))
+		}
+	}
+	translator.tree.call(Callee.Builtin { builtin }, arguments)
+}
+
+function operandsOf = (
+	tree: Tree
+	operands: Array<Operand>
+): Array<ExpressionId> mutates tree.expressions => {
+	mutable values: Array<ExpressionId> = []
+	for operand in operands {
+		values.push(operandOf(tree, operand))
+	}
+	values
+}
+
+function canWait = (program: Program, translator: Translator, callee: CalledFunction): Boolean => {
+	when callee is {
+		CalledFunction.Builtin as { builtin } => waits(builtin)
+		CalledFunction.Function as { functionId } => program.functionAt(functionId).isAsync
+		CalledFunction.Indirect as { local } => {
+			use owner = program.functionAt(translator.functionId)
+			signature(program.types, owner, local).isAsync
+		}
+	}
+}
+
+function passedArguments = (
+	program: Program
+	translator: Translator
+	functionId: FunctionId
+	operands: Array<Operand>
+	isTask: Boolean
+): Array<ExpressionId> mutates translator => {
+	use called = program.functionAt(functionId)
+	mutable arguments: Array<ExpressionId> = []
+	for operand, index in operands {
+		use parameter = called.local(deps.foundation.small(index))
+		let lasts = parameter.isFollowed or isTask and isMutable(parameter)
+		let duration = durationOf(parameter.ownership, lasts)
+		arguments.push(passed(program, translator, operand, parameter.valueType, duration))
+	}
+	arguments
+}
+
+-- The callee receives a place when it uses one for this duration, and a value otherwise.
+function passed = (
+	program: Program
+	translator: Translator
+	operand: Operand
+	target: TypeId
+	duration: Duration?
+): ExpressionId mutates translator => {
+	if operand is Operand.Gather {
+		let item = translator.tree.types.sequenceItem(target)
+		assert item is not none
+		return translator.tree.add(Expression.Gather {
+			parts = copy operand.items
+			item
+			isMutable = duration is not none
+		})
+	}
+	if operand is Operand.Forward {
+		return translator.tree.add(Expression.Forward { place = copy operand.place })
+	}
+	if duration is none {
+		return passedArgument(program, translator, operand, target)
+	}
+	if operand is Operand.Borrow | Operand.Place {
+		return translator.tree.add(Expression.Loan { place = copy operand.place, target, duration })
+	}
+	let value = passedArgument(program, translator, operand, target)
+	translator.tree.add(Expression.Boxed { operand = value })
+}
+
+-- The rule of `design/javascript-output.md` (record sharing): a local shares when neither it
+-- nor its source is changed and it is not returned; a `return` shares unless it gives a
+-- parameter.
+function shares = (
+	program: Program
+	translator: Translator
+	receiver: LocalId?
+	source: LocalId
+): Boolean => {
+	use marks = translator.marks
+	if receiver is not none {
+		return not (deps.foundation.at(marks.changed, receiver)
+			or deps.foundation.at(marks.returned, receiver)
+			or deps.foundation.at(marks.changed, source))
+	}
+	use owner = program.functionAt(translator.functionId)
+	source >= owner.parameterCount
+		and not owner.isReference(source)
+		and not isImported(owner, source)
+}
+
+function isImported = (owner: Function, local: LocalId): Boolean =>
+	owner.mutableModules().some((known) => known.local == local)
+
+function consoleArgument = (
+	program: Program
+	translator: Translator
+	operand: Operand
+): ExpressionId mutates translator => {
+	let held = valueType(program, translator, operand)
+	let value = operandOf(translator.tree, operand)
+	let printed = shown(translator.tree, value, held, TextContext.Top)
+	use types = translator.tree.types
+	if types.alternatives(held).includes(float64Type) or isWide(types, held) {
+		toText(translator.tree, printed)
+	} else { printed }
+}
+
+-- Bun prints at most 255 console arguments and interprets directives such as `%s`
+-- in a string followed by another argument. One joined string avoids both limits.
+function needsTemplate = (
+	program: Program
+	translator: Translator
+	arguments: Array<Operand>
+): Boolean mutates translator.tree.types => {
+	if arguments.length > 255 {
+		return true
+	}
+	for argument, index in arguments {
+		if index + 1 == arguments.length {
+			break
+		}
+		let text = stringConstant(argument)
+		let held = valueType(program, translator, argument)
+		let mayFormat = if text is none { containsString(translator.tree, held) } else {
+			text.includes("%")
+		}
+		if mayFormat {
+			return true
+		}
+	}
+	false
+}
+
+-- The arguments of a console call as one template, separated by one space as the console
+-- separates them.
+function joined = (
+	program: Program
+	translator: Translator
+	arguments: Array<Operand>
+): ExpressionId mutates translator => {
+	mutable parts: Array<TemplatePart> = []
+	for argument, index in arguments {
+		if index > 0 {
+			pushText(parts, " ")
+		}
+		let held = valueType(program, translator, argument)
+		let value = operandOf(translator.tree, argument)
+		let printed = shown(translator.tree, value, held, TextContext.Top)
+		translator.tree.pushValue(parts, printed)
+	}
+	translator.tree.template(parts)
+}
+
+function observersHelper = (builtin: Builtin): Observed? => {
+	when builtin is {
+		Builtin.observerWatch => Observed.watchBlock
+		Builtin.observerDerive => Observed.derive
+		Builtin.observerRefresh => Observed.refresh
+		Builtin.observerEnd => Observed.dispose
+		Builtin.workerRead => Observed.look
+		else => none
+	}
+}
+
+-- What an operation on tasks or on the turns calls.
+function taskHelper = (builtin: Builtin): TaskHelper? => {
+	when builtin is {
+		Builtin.taskWait => TaskHelper.wait
+		Builtin.taskResult => TaskHelper.result
+		Builtin.taskCancel => TaskHelper.cancel
+		Builtin.taskFirst => TaskHelper.first
+		Builtin.taskFirstFailed => TaskHelper.firstFailed
+		Builtin.taskBegin => TaskHelper.takeTurn
+		Builtin.taskTicket => TaskHelper.ticket
+		Builtin.taskPark => TaskHelper.park
+		Builtin.taskWake => TaskHelper.wake
+		Builtin.taskYield => TaskHelper.yield
+		Builtin.taskTurn => TaskHelper.yieldIfLong
+		Builtin.taskIsCancelled => TaskHelper.isCancelled
+		Builtin.taskIsClosing => TaskHelper.isClosing
+		else => none
+	}
+}

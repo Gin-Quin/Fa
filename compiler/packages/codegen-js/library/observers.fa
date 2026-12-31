@@ -1,0 +1,228 @@
+use { linesOf, sectionsOf } = root.sections
+use { Helper as TaskHelper } = root.tasks
+
+-- The runtime of the observers: section 3.8 of `design/javascript-output.md`. It does what the
+-- graph of the observers of the interpreter does. A program without them holds none of it.
+export namespace = {
+	-- The helpers that a program calls.
+	type Helper = Enum {
+		source
+		part
+		among
+		key
+		isObserver
+		read
+		change
+		observer
+		watchBlock
+		derive
+		refresh
+		dispose
+		flush
+		-- Reads a field that a worker shows.
+		look
+	}
+
+	function name = (helper: Helper): String => {
+		when helper is {
+			Helper.observer => "$Observer"
+			Helper.watchBlock => "$watch"
+			else => "${helper}"
+		}
+	}
+
+	-- The names that the runtime takes from the functions and the locals of a program.
+	function names = (): Array<String> => {
+		mutable names = copy order
+		names.push("$observers")
+		names.push("Map")
+		names
+	}
+
+	-- What decides the lines of the helpers, by the names of their marks:
+	--
+	-- - `parts`: a path has steps, or a source can stand for a part.
+	-- - `among`: a source stands for other ones.
+	-- - `observers`, `derived`, `watch`: the program has some.
+	-- - `shown`: someone looks at what a worker shows.
+	-- - `tasks`: the observers and the tasks share `$tasks.current`, which says for whom the code runs.
+	-- - `detached`: a task has no handle.
+	-- - `parks`: a task can wait for ever.
+	-- - `external`: a task can wait for the platform.
+	-- - `page`: the program runs in a page, whose events start tasks.
+	-- - `workers`: its actions run in other lanes, whose messages end the waits.
+	-- - `shares`: these actions read values of modules.
+	-- - `events`: the loop of the host can call the one of the tasks.
+	-- - `left`: a run leaves something that ends before the next one.
+	type Uses = {
+		marks: Set<String>
+
+		function has = (self, mark: String): Boolean => self.marks.includes(mark)
+
+		-- Leaves out the lines that the program does not need. A line that starts with `[watch]` is
+		-- for the programs with a `watch` block, and one that starts with `[no watch]` for the others.
+		function select = (self, text: String): String => {
+			mutable selected = ""
+			for line in linesOf(text) {
+				let code = self.#selectedLine(line)
+				if code is not none {
+					selected += code
+					selected += "\n"
+				}
+			}
+			selected
+		}
+
+		function #selectedLine = (self, line: String): String? => {
+			mutable rest = line
+			mutable isUsed = true
+			while rest.startsWith("[") {
+				let end = rest.indexOf("]")
+				if end is none {
+					break
+				}
+				let mark = deps.foundation.part(rest, 1, end)
+				isUsed = isUsed
+					and if mark.startsWith("no ") {
+						not self.has(deps.foundation.part(mark, 3))
+					} else {
+						self.has(mark)
+					}
+				rest = deps.foundation.part(rest, end + 1)
+			}
+			if isUsed { rest } else { none }
+		}
+
+		-- The state that the helpers share. The entry runs before their lines, so it opens the module.
+		function state = (self): String => {
+			mutable fields: Array<String> = []
+			if not self.has("tasks") {
+				fields.push("current: undefined")
+			}
+			if self.has("watch") {
+				fields.push("pending: [], declared: 0")
+			}
+			if fields.length == 0 { "" } else {
+				"const $observers = {{ {fields.join(", ")} }};\n"
+			}
+		}
+
+		-- The texts of the helpers that the program calls, with those that they call.
+		function texts = (self, called: Set<Helper>): Array<String> => {
+			let sections = sectionsOf(runtime)
+			mutable pending: Array<String> = []
+			for helper in called {
+				pending.push(name(helper))
+			}
+			-- The end of each turn runs the pending blocks.
+			if self.has("watch") and self.has("tasks") {
+				pending.push(name(Helper.flush))
+			}
+			-- A message changes what a worker shows.
+			if self.has("shown") and self.has("workers") and self.has("observers") {
+				pending.push(name(Helper.change))
+			}
+			mutable found: Map<String, String> = []
+			while pending.length > 0 {
+				let next = pending.pop()
+				assert next is not none
+				if found.includes(next) {
+					continue
+				}
+				let section = sections.get(next)
+				assert section is not none
+				mutable text = self.select(section)
+				if self.has("tasks") {
+					text = text.replaceAll("$observers.current", "$tasks.current")
+				}
+				for name in order {
+					if text.includes("{name}(") {
+						pending.push(name)
+					}
+				}
+				found[next] = text
+			}
+			mutable texts: Array<String> = []
+			for name in order {
+				let text = found.get(name)
+				if text is not none {
+					texts.push(text)
+				}
+			}
+			texts
+		}
+	}
+
+	-- `observesParts` tells that a path has steps, and `runtime` holds the helpers of the tasks.
+	function usesOf = (
+		called: Set<Helper>
+		observesParts: Boolean
+		runtime: Set<TaskHelper>
+		isPage: Boolean
+	): Uses => {
+		let among = called.includes(Helper.among)
+		let isWatching = called.includes(Helper.watchBlock)
+		let isExternal = runtime.includes(TaskHelper.external)
+		let hasWorkers = runtime.includes(TaskHelper.send)
+		let isDetached = runtime.includes(TaskHelper.detach)
+		let conditions: Array<Tuple<String, Boolean>> = [
+			("parts", observesParts or among)
+			("among", among)
+			("observers", called.includes(Helper.observer))
+			-- Without any observer, a change still needs one of the two texts.
+			("derived", called.includes(Helper.derive) or not isWatching)
+			("watch", isWatching)
+			("shown", called.includes(Helper.look))
+			("tasks", runtime.includes(TaskHelper.core))
+			("detached", isDetached)
+			("parks", runtime.includes(TaskHelper.park))
+			("external", isExternal)
+			("page", isPage)
+			("workers", hasWorkers)
+			("events", isPage or isExternal or hasWorkers)
+			("left", isWatching or isDetached)
+		]
+		mutable marks: Set<String> = []
+		for condition in conditions {
+			if condition[1] {
+				marks.add(condition[0])
+			}
+		}
+		{ marks }
+	}
+}
+
+use { Helper, name } = observers
+
+static runtime = @readFile("../runtime/observers.js")
+
+-- The helpers of `Helper`, then the others.
+let order = [
+	"$source"
+	"$part"
+	"$among"
+	"$key"
+	"$isObserver"
+	"$read"
+	"$change"
+	"$Observer"
+	"$watch"
+	"$derive"
+	"$refresh"
+	"$dispose"
+	"$flush"
+	"$look"
+	"$node"
+	"$root"
+	"$depend"
+	"$forget"
+	"$outdate"
+	"$runsFor"
+	"$pend"
+	"$update"
+	"$rerun"
+	"$execute"
+	"$release"
+	"$bequeath"
+	"$leave"
+]

@@ -1,0 +1,93 @@
+use { Function, FunctionId, ModuleId, Program, statementStart } = deps.ir.program.core
+use { functionReferences, Reference } = deps.ir.program.references
+
+-- The workers of a program: section 3.12 of `design/javascript-output.md`.
+--
+-- A lane is a `Worker` of the host, which runs the same script as the program and only its actions.
+-- The lanes only speak to the program, which passes on what one of them says to another. So a
+-- single place knows the order of everything, and where each worker is.
+export namespace = {
+	-- The globals that the runtime reads.
+	let globals = [
+		"ArrayBuffer"
+		"Blob"
+		"Bun"
+		"FinalizationRegistry"
+		"Map"
+		"Set"
+		"URL"
+		"WeakRef"
+		"Worker"
+		"globalThis"
+		"navigator"
+		"onmessage"
+		"postMessage"
+		"$page"
+	]
+
+	-- The file of the runtime.
+	function runtime = (): String => text
+
+	-- What the actions of a program can reach. The other lanes need nothing else.
+	type Reach = {
+		-- What runs in another lane, in the order of the program.
+		actions: Array<FunctionId>
+		modules: Array<ModuleId>
+	}
+
+	function reachOf = (program: Program): Reach => {
+		mutable found: Set<FunctionId> = []
+		for called in program.functions {
+			for action in actionsOf(called) {
+				found.add(action)
+			}
+		}
+		let actions = Array.from(found).sort()
+		mutable pending = copy actions
+		mutable seen: Set<FunctionId> = []
+		mutable modules: Set<ModuleId> = []
+		while pending.length > 0 {
+			let next = pending.pop()
+			assert next is not none
+			if not seen.add(next) {
+				continue
+			}
+			for reference in functionReferences(program.functionAt(next)) {
+				when reference is {
+					Reference.Function as { functionId } => pending.push(functionId)
+					Reference.Module as { module } => {
+						modules.add(module)
+					}
+				}
+			}
+		}
+		{ actions, modules = Array.from(modules).sort() }
+	}
+
+	-- Whether the program sends actions, and then needs other lanes.
+	function areUsed = (program: Program): Boolean =>
+		program.functions.some((called) => actionsOf(called).length > 0)
+
+	-- The declarations that the helpers share. The script of a page receives the number of its lane.
+	function state = (isPage: Boolean, actions: Array<String>, shared: Array<String>): String => {
+		mutable text = if isPage { "" } else { "const $lane = $ownLane();\n" }
+		text += "const $actions = [{actions.join(", ")}];\n"
+		if shared.length > 0 {
+			text += "const $shared = new Map([{shared.join(", ")}]);\n"
+		}
+		text + "const $mail = $mailbox();\n"
+	}
+}
+
+static text = @readFile("../runtime/workers.js")
+
+function actionsOf = (called: Function): Array<FunctionId> => {
+	mutable actions: Array<FunctionId> = []
+	called.body.eachStatement((statement) => {
+		let start = statementStart(statement)
+		if start is not none and start.isAction {
+			actions.push(start.functionId)
+		}
+	})
+	actions
+}

@@ -1,0 +1,124 @@
+use {
+	Constant
+	constantType
+	FunctionId
+	LocalId
+	Location
+	Operand
+	operandPlace
+	Place
+	Program
+} = deps.ir.program.core
+use { int53 } = deps.ir.ranges
+use { TypeId, TypeKind, Types } = deps.ir.types
+use { hasHiddenTag, Expression, ExpressionId, Tree } = root.tree
+use { integer, represent } = root.translation.conversions
+use { Marks } = root.translation.marks
+
+export namespace = {
+	-- The translation of the functions, one after the other. It records, in the same walk, what
+	-- decides the shape of the entry (calls, `return`) and whether it needs the `try` (calls, loops,
+	-- string growth).
+	type Translator = {
+		tree: Tree
+		roundsIntegers: Boolean
+		isTesting: Boolean
+
+		-- The function that is translated.
+		functionId: FunctionId = 0
+		marks: Marks = { changed = [], returned = [], tracked = [], hiddenTags = [] }
+		-- What it calls, each time that it does.
+		calls: Array<FunctionId> = []
+		returns: Boolean = false
+		-- The error of the innermost `do … catch` whose first block is being translated.
+		handler: LocalId? = none
+
+		-- What any of the functions does.
+		loops: Boolean = false
+		concatenates: Boolean = false
+		mayExceedLimit: Boolean = false
+		usesTasks: Boolean = false
+		usesObservers: Boolean = false
+		readsClosing: Boolean = false
+	}
+
+	function placeType = (program: Program, translator: Translator, place: Place): TypeId => {
+		let valueType = place.valueType(
+			translator.tree.types
+			program.functionAt(translator.functionId)
+		)
+		assert valueType is not none
+		valueType
+	}
+
+	function valueType = (
+		program: Program
+		translator: Translator
+		operand: Operand
+	): TypeId mutates translator.tree.types => {
+		when operand is {
+			Operand.Constant as constant => constantType(translator.tree.types, constant)
+			else => {
+				let place = operandPlace(operand)
+				assert place is not none
+				placeType(program, translator, place)
+			}
+		}
+	}
+
+	function operandOf = (tree: Tree, operand: Operand): ExpressionId mutates tree.expressions => {
+		when operand is {
+			Operand.Constant as constant => when constant is {
+				Constant.BigInt as value => tree.add(Expression.BigInt { value })
+				Constant.Integer as value => integer(tree, value, not int53.contains(value))
+				Constant.Float64 as value => tree.add(Expression.Float64 { value })
+				Constant.Boolean as value => tree.boolean(value)
+				Constant.String as value => tree.text(value)
+				Constant.None => tree.undefined()
+			}
+			else => {
+				let place = operandPlace(operand)
+				assert place is not none
+				tree.place(place)
+			}
+		}
+	}
+
+	-- String methods and array mutators require Number indices. An in-bounds
+	-- index fits exactly even when the source has an explicit wide type.
+	function indexOf = (
+		program: Program
+		translator: Translator
+		operand: Operand
+	): ExpressionId mutates translator.tree => {
+		let source = valueType(program, translator, operand)
+		let value = operandOf(translator.tree, operand)
+		represent(translator.tree, value, source, false)
+	}
+
+	function locationOf = (
+		program: Program
+		translator: Translator
+		location: Location
+	): ExpressionId mutates translator.tree.expressions => {
+		use owner = program.functionAt(translator.functionId)
+		translator.tree.text(location.inFile(owner.file))
+	}
+
+	function hasTag = (program: Program, translator: Translator, place: Place): Boolean => {
+		let start = program.functionAt(translator.functionId).local(place.local).valueType
+		let isTagged = deps.foundation.at(translator.marks.hiddenTags, place.local)
+		hasHiddenTag(translator.tree.types, place, start, isTagged)
+	}
+
+	-- Whether the function has a flag that tells if the local still holds its value.
+	function isTracked = (translator: Translator, local: LocalId): Boolean =>
+		deps.foundation.at(translator.marks.tracked, local)
+
+	-- What a task gives when it ends.
+	function taskResult = (types: Types, task: TypeId): TypeId => {
+		use kind = types.kind(types.unfold(task))
+		assert kind is TypeKind.Task
+		kind.result
+	}
+}

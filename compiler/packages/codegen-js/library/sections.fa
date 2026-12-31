@@ -1,0 +1,64 @@
+-- The files of the folder `runtime`: JavaScript in sections, which a module holds when it needs
+-- them. A line `//## name` starts a section, and a line `//#` is a note that stays out of the output.
+export namespace = {
+	-- The texts of the sections, by their names.
+	function sectionsOf = (file: String): Map<String, String> => {
+		mutable sections: Map<String, String> = []
+		mutable name = ""
+		mutable text = ""
+		for line in linesOf(file) {
+			if line.startsWith(header) {
+				sections[name] = text
+				name = line.replace(header, "")
+				text = ""
+			} else if not line.startsWith("//#") {
+				text += line
+				text += "\n"
+			}
+		}
+		sections[name] = text
+		sections
+	}
+
+	function section = (file: String, name: String): String => {
+		let text = sectionsOf(file).get(name)
+		assert text is not none
+		text
+	}
+
+	-- The names of the functions that a file declares.
+	function declared = (file: String): Array<String> => {
+		mutable names: Array<String> = []
+		for line in linesOf(file) {
+			let code = withoutMarks(line)
+			let start = if code.startsWith("function* ") { 10 } else { 9 }
+			let end = code.indexOf("(")
+			if code.startsWith("function") and end is not none and start <= end {
+				names.push(deps.foundation.part(code, start, end))
+			}
+		}
+		names
+	}
+
+	-- The lines of a text that ends with a line break.
+	function linesOf = (text: String): Array<String> => {
+		mutable lines = text.split("\n")
+		lines.pop()
+		lines
+	}
+}
+
+let header = "//## "
+
+-- The code of a line, which follows its marks between brackets.
+function withoutMarks = (line: String): String => {
+	mutable code = line
+	while code.startsWith("[") {
+		let end = code.indexOf("]")
+		if end is none {
+			break
+		}
+		code = deps.foundation.part(code, end + 1)
+	}
+	code
+}

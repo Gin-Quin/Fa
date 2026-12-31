@@ -1,0 +1,260 @@
+use { BinaryOperator } = deps.ir.program.core
+use { int53, IntegerRange } = deps.ir.ranges
+use {
+	fieldPosition
+	float32Type
+	int53Type
+	Kind
+	percentageType
+	TypeId
+	TypeKind
+	Types
+} = deps.ir.types
+use { Helper } = root.helpers
+use { Callee, copiedRecords, Expression, ExpressionId, inlineData, Operator, Tree } = root.tree
+
+-- The representation of the numbers: an integer is a number or a bigint.
+export namespace = {
+	function isWide = (types: Types, id: TypeId): Boolean =>
+		types.alternative(id, Kind.Wide) is not none
+
+	-- Whether a value of the type can be a record.
+	function holdsRecords = (types: Types, id: TypeId): Boolean => types.records(id).length > 0
+
+	-- These products and negations preserve the sign of a zero.
+	function givesFloat = (types: Types, id: TypeId): Boolean =>
+		types.float(id) is not none or types.alternative(id, Kind.Number) == percentageType
+
+	function helperCall = (
+		tree: Tree
+		helper: Helper
+		arguments: Array<ExpressionId>
+		hasBounds: Boolean = false
+	): ExpressionId mutates tree.expressions =>
+		tree.call(Callee.Helper { helper, hasBounds }, arguments)
+
+	function integer = (
+		tree: Tree
+		value: BigInt
+		isBig: Boolean
+	): ExpressionId mutates tree.expressions =>
+		if isBig { tree.add(Expression.BigInt { value }) } else { tree.integer(value) }
+
+	-- A result computed with bigints, for its destination.
+	function fromBig = (
+		tree: Tree
+		value: ExpressionId
+		target: TypeId
+	): ExpressionId mutates tree.expressions =>
+		if isWide(tree.types, target) { value } else { tree.call(Callee.Number, [value]) }
+
+	-- A record may be shared only when its numeric fields and the data of its members keep their
+	-- representation.
+	function convertsFields = (types: Types, source: TypeId, target: TypeId): Boolean => {
+		mutable recursive: Array<Tuple<TypeId, TypeId>> = []
+		convertsPair(types, source, target, recursive)
+	}
+
+	function convertsNumber = (types: Types, source: TypeId, target: TypeId): Boolean =>
+		not types.bothNumericKinds(target)
+			and (types.bothIntegerKinds(source) or isWide(types, source) != isWide(types, target))
+			and types.numeric(source) is not none
+			and types.numeric(target) is not none
+
+	function boundedInteger = (
+		tree: Tree
+		value: ExpressionId
+		source: TypeId
+		range: IntegerRange
+	): ExpressionId mutates tree.expressions => {
+		if tree.types.alternative(source, Kind.Number) != int53Type {
+			return value
+		}
+		let minimum = integer(tree, range.minimum, range.wide)
+		let maximum = integer(tree, range.maximum, range.wide)
+		helperCall(tree, Helper.integer, [value, minimum, maximum])
+	}
+
+	function assigned = (
+		tree: Tree
+		value: ExpressionId
+		source: TypeId
+		target: TypeId
+		roundsIntegers: Boolean
+	): ExpressionId mutates tree.expressions => {
+		if tree.types.bothNumericKinds(target) {
+			return assignedToUnion(tree, value, source, target)
+		}
+		let number = tree.types.numeric(target)
+		if number is none {
+			return value
+		}
+		let isBounded = roundsIntegers and tree.types.isInteger(number) and number != int53Type
+		let stored = if isBounded { boundedInteger(tree, value, source, int53) } else { value }
+		represent(tree, stored, source, isWide(tree.types, target))
+	}
+
+	-- Convert only the integer alternative of a union. A literal always gets the
+	-- right spelling directly, even when it lies outside the safe number range.
+	function represent = (
+		tree: Tree
+		id: ExpressionId
+		source: TypeId
+		isBig: Boolean
+	): ExpressionId mutates tree.expressions => {
+		let isSame = not tree.types.bothNumericKinds(source) and isWide(tree.types, source) == isBig
+		if isSame or tree.types.numeric(source) is none {
+			return id
+		}
+		let expression = copy tree.expression(id)
+		if expression is Expression.Integer {
+			return tree.add(Expression.BigInt { value = expression.value })
+		}
+		if tree.types.kind(source) is TypeKind.Union {
+			return helperCall(tree, if isBig { Helper.toBigInt } else { Helper.toNumber }, [id])
+		}
+		tree.call(if isBig { Callee.BigInt } else { Callee.Number }, [id])
+	}
+
+	-- A `Float32` operation is the `Float64` operation rounded to the nearest binary32 value, where
+	-- its destination is a `Float32`.
+	function rounded = (
+		tree: Tree
+		target: TypeId
+		result: ExpressionId
+	): ExpressionId mutates tree.expressions =>
+		if tree.types.float(target) == float32Type {
+			tree.call(Callee.RoundToFloat32, [result])
+		} else { result }
+
+	-- Number operations give a signed 32-bit word. Keep the low bits and restore
+	-- the receiver's sign. BigInt operations use the full width before an Int53 check.
+	function word = (
+		tree: Tree
+		target: TypeId
+		result: ExpressionId
+	): ExpressionId mutates tree.expressions => {
+		let kind = copy tree.types.kind(target)
+		assert kind is TypeKind.Integer
+		let width = kind.bitWidth()
+		assert width is not none
+		let isSigned = kind.minimum < 0n
+		if width > 32 {
+			let bits = tree.integer(BigInt(width))
+			return tree.call(if isSigned { Callee.AsIntN } else { Callee.AsUintN }, [bits, result])
+		}
+		if width == 32 {
+			if isSigned {
+				return result
+			}
+			let zero = tree.integer(0n)
+			return tree.binary(Operator.unsignedShiftRight, result, zero)
+		}
+		if not isSigned {
+			let mask = tree.integer(kind.maximum)
+			return tree.binary(Operator.bitAnd, result, mask)
+		}
+		let shift = tree.integer(BigInt(32 - width))
+		let extended = tree.binary(Operator.shiftLeft, result, shift)
+		let back = tree.integer(BigInt(32 - width))
+		tree.binary(Operator.shiftRight, extended, back)
+	}
+
+	-- Unsigned BigInts use the arithmetic shift on an already nonnegative value.
+	function bitOperator = (types: Types, operator: BinaryOperator, target: TypeId): Operator? => {
+		when operator is {
+			BinaryOperator.bitAnd => Operator.bitAnd
+			BinaryOperator.bitOr => Operator.bitOr
+			BinaryOperator.bitXor => Operator.bitXor
+			BinaryOperator.shiftLeft => Operator.shiftLeft
+			BinaryOperator.shiftRight => {
+				use kind = types.kind(target)
+				if kind is TypeKind.Integer and kind.minimum == 0n and not kind.wide {
+					Operator.unsignedShiftRight
+				} else {
+					Operator.shiftRight
+				}
+			}
+			else => none
+		}
+	}
+}
+
+use { convertsNumber, isWide, represent } = conversions
+
+function convertsPair = (
+	types: Types
+	source: TypeId
+	target: TypeId
+	recursive: Array<Tuple<TypeId, TypeId>>
+): Boolean mutates recursive => {
+	let left = types.canonical(source)
+	let right = types.canonical(target)
+	if left == right or recursive.includes((left, right)) {
+		return false
+	}
+	if types.recursiveMember(source) and types.recursiveMember(target) {
+		recursive.push((left, right))
+	}
+	for pair in copiedRecords(types, source, target) {
+		if convertsRecord(types, pair[0].valueType, pair[1].valueType, recursive) {
+			return true
+		}
+	}
+	false
+}
+
+function convertsRecord = (
+	types: Types
+	given: TypeId
+	expected: TypeId
+	recursive: Array<Tuple<TypeId, TypeId>>
+): Boolean mutates recursive => {
+	if inlineData(types, given) != inlineData(types, expected) {
+		return true
+	}
+	use source = types.kind(given)
+	use target = types.kind(expected)
+	if source is TypeKind.Array and target is TypeKind.Array {
+		return convertsNumber(types, source.item, target.item)
+			or convertsPair(types, source.item, target.item, recursive)
+	}
+	for { name, valueType }, index in types.fields(expected) {
+		let position = fieldPosition(types.fields(given), name, index)
+		assert position is not none
+		let held = types.fieldType(given, position)
+		if convertsNumber(types, held, valueType)
+			or convertsPair(types, held, valueType, recursive) {
+			return true
+		}
+	}
+	false
+}
+
+-- A store into a union preserves an existing representation. An
+-- untyped constant can instead fit only the other alternative.
+function assignedToUnion = (
+	tree: Tree
+	value: ExpressionId
+	source: TypeId
+	target: TypeId
+): ExpressionId mutates tree.expressions => {
+	let given = copy tree.types.kind(source)
+	if given is not TypeKind.Integer {
+		return value
+	}
+	let counterpart = tree.types.alternative(
+		target
+		if given.wide { Kind.Wide } else { Kind.Number }
+	)
+	if counterpart is none {
+		return value
+	}
+	use expected = tree.types.kind(counterpart)
+	if expected is not TypeKind.Integer
+		or given.minimum != given.maximum
+		or expected.contains(given.minimum) {
+		return value
+	}
+	represent(tree, value, source, not given.wide)
+}

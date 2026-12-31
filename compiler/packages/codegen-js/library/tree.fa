@@ -1,0 +1,821 @@
+use {
+	BinaryOperator
+	Builtin
+	Callee as CalledFunction
+	FloatFunction
+	FunctionId
+	Label
+	LocalId
+	ModuleId
+	Operand
+	Place
+	Selected
+	StringOperation
+	VariadicItem
+} = deps.ir.program.core
+use { fieldPosition, Kind, noneType, Shape, TypeId, TypeKind, Types } = deps.ir.types
+use { Helper } = root.helpers
+use { Helper as Observed } = root.observers
+use { Helper as TaskHelper } = root.tasks
+
+-- The JavaScript that the generator writes, as a tree: only what the output uses.
+export namespace = {
+	type ExpressionId = UInt32
+	type StatementId = UInt32
+	type BlockId = UInt32
+
+	-- A function of the program, or the statements of the entry written at the top level.
+	type Body = { functionId: FunctionId, block: BlockId }
+
+	type Module = {
+		roundsIntegers: Boolean
+		-- The module holds the runtime of the tasks.
+		usesTasks: Boolean
+		-- A function asks whether the program closes, which the last wait of the entry decides.
+		readsClosing: Boolean
+		-- The module holds the runtime of the observers.
+		usesObservers: Boolean
+		-- Catch the limits of the host around the top-level statements.
+		catchesLimits: Boolean
+		-- The functions written as JavaScript functions, in the order of the program.
+		functions: Array<Body>
+		-- The statements at the top level: the body of the entry, or a call of it.
+		topLevel: Body
+		-- One invocation per test entry. The runner selects one by its position.
+		tests: Array<Body>
+	}
+
+	type Statement = Union {
+		Borrow = { local: LocalId, place: Place, guard: ExpressionId?, rebind: Boolean }
+		Resolve = { local: LocalId, owner: Place, selection: ExpressionId, rebind: Boolean }
+		ClearReference = { local: LocalId }
+		Defer = { local: LocalId, destructor: FunctionId }
+		-- Wait for the detached tasks at each exit of the block, as one more registration.
+		DeferDrain
+		DeferChild = { place: Place, destructor: FunctionId }
+		Finalize = { place: Place, destructor: FunctionId }
+		Drop = { local: LocalId, destructor: FunctionId?, conditional: Boolean }
+		Live = { local: LocalId, declares: Boolean, value: Boolean }
+		Declare = { local: LocalId, value: ExpressionId? }
+		Assign = { place: Place, value: ExpressionId }
+		Expression = { value: ExpressionId }
+		If = { condition: ExpressionId, thenBlock: BlockId, elseBlock: BlockId }
+		While = { label: Label, condition: ExpressionId, body: BlockId }
+		Break = { label: Label }
+		Continue = { label: Label }
+		Return = { value: ExpressionId? }
+		-- `throw new $Failure(value);`
+		Throw = { value: ExpressionId }
+		-- `try { … } catch ($caught) { … }`: the handler throws again what is not a failure, then
+		-- declares `error` with the value of the failure.
+		Try = { body: BlockId, handler: BlockId }
+	}
+
+	-- A callback sees only its items, in its own local scope.
+	let item: LocalId = 0
+	let peer: LocalId = 1
+
+	type Iteration = Union {
+		Map
+		Join
+		Every = { other: Place }
+		Some = { other: Place }
+		-- Whether each item of a pool has an equal one of its own in the other pool.
+		Pair = { other: Place }
+	}
+
+	-- Reading a position or searching a string.
+	type Reading = Enum {
+		-- `text[index]`: the code unit, as a string.
+		unit
+		-- `text.charCodeAt(index)`: the code unit, as a number.
+		codeUnit
+		-- `text.codePointAt(index)`: the code point, as a number.
+		codePoint
+		includes
+		startsWith
+		endsWith
+		indexOf
+		lastIndexOf
+	}
+
+	-- How long a callee uses a place that it is lent.
+	type Duration = Enum {
+		call
+		-- A task or an observer uses it after the call. Its indices are those of the call.
+		later
+		-- The same for a callee that only reads.
+		readLater
+	}
+
+	type Expression = Union {
+		-- The payload of the failure in the current handler.
+		Caught
+		-- A slice owns its outer array. A later copy can still need to copy its items.
+		Slice = { place: Place, start: ExpressionId, end: ExpressionId, target: TypeId? }
+		-- A string can also be sliced directly from a literal.
+		StringSlice = { text: ExpressionId, start: ExpressionId, end: ExpressionId }
+		-- `value.length`, of an array or a string.
+		Length = { operand: ExpressionId }
+		-- A UTF-16 read or search with one argument.
+		ReadString = { reading: Reading, text: ExpressionId, argument: ExpressionId }
+		Iterate = { place: Place, method: Iteration, body: ExpressionId }
+		Place = { place: Place }
+		-- Read the suffix of a place starting at the first guarded step. Its base can fold.
+		Optional = { base: ExpressionId, place: Place, start: Integer }
+		Tag = { place: Place, isOptional: Boolean }
+		TableKind = { place: Place }
+		Select = { selected: Selected }
+		-- The slot of the item of this pool that a place designates.
+		SlotOf = { operand: ExpressionId, place: Place }
+		TagIdentifier = { tag: String }
+		-- The place of a recursive layout, by its key.
+		Layout = { key: UInt64 }
+		-- A writable argument, possibly seen through fewer fields.
+		Forward = { place: Place }
+		-- The array of a variadic parameter. Each place lends its value to an item.
+		Gather = { parts: Array<VariadicItem>, item: TypeId, isMutable: Boolean }
+		Take = { operand: ExpressionId, places: Array<Place> }
+		-- The value itself, or an object that reads and writes each of its fields when the receiver
+		-- sees them in another representation.
+		View = { place: Place, target: TypeId }
+		-- The argument of a closure that borrows it, which each of its calls reads.
+		Lent = { operand: ExpressionId }
+		-- The place itself, which the callee reads and writes through `value`.
+		Loan = { place: Place, target: TypeId, duration: Duration }
+		-- An object with one `value`, for a callee that expects a place.
+		Boxed = { operand: ExpressionId }
+		-- Copy the record alternatives that can reach the receiver of type `target`. An exact copy
+		-- leaves out the fields that a shared object hides, for a helper that reads every field.
+		Copy = { place: Place, target: TypeId, isExact: Boolean }
+		-- Convert fields in a returned aggregate after evaluating the call once.
+		ProjectCall = { source: Source, target: TypeId, operand: ExpressionId }
+		-- Keep the layout through folding so a copy can select fields by name.
+		Object = { valueType: TypeId, values: Array<ExpressionId> }
+		Integer = { value: BigInt }
+		BigInt = { value: BigInt }
+		Float64 = { value: Float }
+		Boolean = { value: Boolean }
+		String = { value: String }
+		Undefined
+		Not = { operand: ExpressionId }
+		Negate = { operand: ExpressionId }
+		BitNot = { operand: ExpressionId }
+		TypeOf = { operand: ExpressionId }
+		-- The name of the member of an enumeration that the operand gives.
+		MemberName = { enumeration: TypeId, operand: ExpressionId }
+		Binary = { operator: Operator, left: ExpressionId, right: ExpressionId }
+		Conditional = { condition: ExpressionId, thenValue: ExpressionId, elseValue: ExpressionId }
+		Call = { callee: Callee, arguments: Array<ExpressionId> }
+		Template = { parts: Array<TemplatePart> }
+		-- `yield* load(id)`: a call that lets other tasks run before it ends.
+		Wait = { operand: ExpressionId }
+	}
+
+	type Operator = Enum {
+		add
+		subtract
+		multiply
+		divide
+		bitAnd
+		bitOr
+		bitXor
+		shiftLeft
+		shiftRight
+		unsignedShiftRight
+		-- `+` on two strings, kept apart from `add` so that templates never take in a number sum.
+		concatenate
+		equal
+		notEqual
+		less
+		lessOrEqual
+		greater
+		greaterOrEqual
+		conjunction
+		disjunction
+		-- `??`, which gives its right side when its left side is `undefined`.
+		coalesce
+	}
+
+	-- What gives the type of a returned aggregate.
+	type Source = Union {
+		Call = { callee: CalledFunction }
+		Module = { module: ModuleId }
+		-- The result of the task in this place.
+		Task = { place: Place }
+	}
+
+	type Callee = Union {
+		Arguments
+		Function = { functionId: FunctionId }
+		Indirect = { local: LocalId }
+		Bind = { functionId: FunctionId }
+		Capture = { functionId: FunctionId }
+		Expose = { module: ModuleId, local: LocalId }
+		Module = { module: ModuleId }
+		Builtin = { builtin: Builtin }
+		-- `$start(load, [id])`, or `$detach(load, [id])` for a task without a handle.
+		Start = {
+			functionId: FunctionId
+			destructor: FunctionId?
+			-- `start`, `detach` or `send`.
+			helper: TaskHelper
+		}
+		Task = { helper: TaskHelper }
+		-- A read and a change have the source, then the steps from it to the part.
+		Observers = { helper: Observed }
+		-- `$result(task)`, at the end of the task that runs the entry.
+		Outcome
+		Transform = { operation: StringOperation }
+		Helper = { helper: Helper, hasBounds: Boolean }
+		Stop
+		-- `process.exit`, after an error that leaves the entry.
+		Exit
+		-- The global `String`, which converts without any effect.
+		String
+		Number
+		BigInt
+		AsIntN
+		AsUintN
+		IsArray
+		IsBytes
+		ToBytes
+		BytesToArray
+		-- `Math.floor`, `Number.isNaN`, … or the helper `$round`.
+		FloatFunction = { name: FloatFunction }
+		Minimum
+		Maximum
+		-- `Math.pow`, the power of two floats.
+		Power
+		-- `String.fromCodePoint`, the string of a code point.
+		FromCodePoint
+		-- `Math.fround`, the nearest binary32 value.
+		RoundToFloat32
+	}
+
+	type TemplatePart = Union { Text = { text: String }, Value = { value: ExpressionId } }
+
+	-- A single operation can exceed the JavaScript string length limit.
+	function growsString = (operation: StringOperation): Boolean => {
+		when operation is {
+			StringOperation.repeat | StringOperation.padStart | StringOperation.padEnd | StringOperation.replace | StringOperation.replaceAll | StringOperation.join =>
+				true
+			else => false
+		}
+	}
+
+	-- Only compatible record alternatives can reach the receiver. A folded
+	-- conditional may still contain literals from branches the checker ruled out.
+	function copiedRecords = (
+		types: Types
+		source: TypeId
+		target: TypeId
+	): Array<Tuple<Shape, Shape>> =>
+		types
+			.sharedRecords(source, target)
+			.filter((pair) => types.accepts(pair[1].valueType, pair[0].valueType))
+
+	-- Whether a value of one type can have a record that reaches a receiver of the other.
+	function copiesRecords = (types: Types, source: TypeId, target: TypeId): Boolean =>
+		copiedRecords(types, source, target).length > 0
+
+	-- Object data shares its enclosing object's fields. All other data uses the field `value`.
+	function inlineData = (types: Types, shape: TypeId): Boolean => {
+		use kind = types.kind(shape)
+		kind is TypeKind.Tagged
+			and kind.data is not none
+			and types.alternativeKind(kind.data) is Kind.Object
+	}
+
+	-- Whether the object of a place also has the tag of a member, because the place is the data of
+	-- this member. `hasTag` tells it for a whole local.
+	function hasHiddenTag = (
+		types: Types
+		place: Place
+		start: TypeId
+		hasTag: Boolean
+	): Boolean => {
+		if place.path.length == 0 {
+			return hasTag
+		}
+		let steps = place.resolveFrom(types, start)
+		assert steps is not none and steps.length > 0
+		inlineData(types, steps[-1].shape.valueType)
+	}
+
+	-- The place of a field of the record in this place.
+	function fieldPlace = (place: Place, index: Integer): Place => {
+		mutable field = copy place
+		field.path.push(PathStep.Position { position = index })
+		field
+	}
+
+	-- The locals that select the items of a place, each time they appear.
+	function readIndices = (place: Place, found: Array<LocalId>): Void mutates found => {
+		place.eachIndex((index) => {
+			if index is Operand.Place {
+				found.push(index.place.local)
+			}
+		})
+	}
+
+	-- The place that the expression itself reads or gives.
+	function placeOf = (expression: Expression): Place? => {
+		if expression
+			is Expression.Place | Expression.Slice | Expression.Iterate | Expression.TableKind | Expression.Tag | Expression.Forward | Expression.Loan | Expression.View | Expression.Copy {
+			copy expression.place
+		} else { none }
+	}
+
+	-- Whether the expression gives what a call returned.
+	function isCall = (expression: Expression): Boolean =>
+		expression is Expression.Call or expression is Expression.Wait
+
+	-- Whether the expression changes its first argument in place.
+	function isChange = (expression: Expression): Boolean =>
+		expression is Expression.Call
+			and expression.callee is Callee.Builtin
+			and changesFirstArgument(expression.callee.builtin)
+
+	-- Whether the expression is itself a call whose running can be seen: a call with effects.
+	function isSeenCall = (expression: Expression): Boolean => {
+		when expression is {
+			Expression.Take | Expression.Wait => true
+			Expression.Call as { callee } => isSeenCallee(callee)
+			else => false
+		}
+	}
+
+	-- Whether the expression is itself a call that can do more than compute its value or stop.
+	function runsCode = (expression: Expression): Boolean => {
+		let computes = expression is Expression.Call
+			and (expression.callee is Callee.Helper or expression.callee is Callee.Transform)
+		isSeenCall(expression) and not computes
+	}
+
+	function isConstant = (expression: Expression): Boolean => {
+		when expression is {
+			Expression.Integer | Expression.BigInt | Expression.Float64 | Expression.Boolean | Expression.String | Expression.Undefined =>
+				true
+			else => false
+		}
+	}
+
+	-- Whether the expression reads the whole local. Only a whole local can disappear into a use.
+	function readsLocal = (expression: Expression, local: LocalId): Boolean =>
+		(expression is Expression.Place or expression is Expression.Copy)
+			and expression.place.local == local
+			and expression.place.path.length == 0
+
+	-- The operands, in the order JavaScript evaluates them.
+	function operandsOf = (expression: Expression): Array<ExpressionId> => {
+		when expression is {
+			Expression.Take | Expression.SlotOf | Expression.Lent | Expression.Boxed | Expression.Wait | Expression.ProjectCall | Expression.Not | Expression.Negate | Expression.BitNot | Expression.MemberName | Expression.TypeOf | Expression.Length => [
+				expression.operand
+			]
+			Expression.Optional as { base } => [base]
+			Expression.Binary as { left, right } => [left, right]
+			Expression.ReadString as { text, argument } => [text, argument]
+			Expression.Conditional as { condition, thenValue, elseValue } => [
+				condition
+				thenValue
+				elseValue
+			]
+			Expression.Object as { values } => copy values
+			Expression.Slice as { start, end } => [start, end]
+			Expression.StringSlice as { text, start, end } => [text, start, end]
+			Expression.Call as { arguments } => copy arguments
+			Expression.Template as { parts } => {
+				mutable values: Array<ExpressionId> = []
+				for part in parts {
+					if part is TemplatePart.Value {
+						values.push(part.value)
+					}
+				}
+				values
+			}
+			else => []
+		}
+	}
+
+	-- The expression of the statement itself, without those of its blocks.
+	function expressionOf = (statement: Statement): ExpressionId? => {
+		when statement is {
+			Statement.Declare as { value } => value
+			Statement.Return as { value } => value
+			Statement.Assign as { value } => value
+			Statement.Expression as { value } => value
+			Statement.Throw as { value } => value
+			Statement.If as { condition } => condition
+			Statement.While as { condition } => condition
+			else => none
+		}
+	}
+
+	-- The blocks inside a statement, in the order of the text.
+	function blocksOf = (statement: Statement): Array<BlockId> => {
+		when statement is {
+			Statement.If as { thenBlock, elseBlock } => [thenBlock, elseBlock]
+			Statement.While as { body } => [body]
+			Statement.Try as { body, handler } => [body, handler]
+			else => []
+		}
+	}
+
+	-- The expressions, the statements and the blocks of a module. Each one has a single owner, so a
+	-- rewrite changes them in their places.
+	type Tree = {
+		-- The types of the program, then those that only the output needs.
+		types: Types
+		expressions: Array<Expression> = []
+		statements: Array<Statement> = []
+		blocks: Array<Array<StatementId>> = []
+
+		function expression = (self, id: ExpressionId): Expression in self.expressions => {
+			assert id < self.expressions.length
+			self.expressions[id]
+		}
+
+		function statement = (self, id: StatementId): Statement in self.statements => {
+			assert id < self.statements.length
+			self.statements[id]
+		}
+
+		function block = (self, id: BlockId): Array<StatementId> in self.blocks => {
+			assert id < self.blocks.length
+			self.blocks[id]
+		}
+
+		function add = (self, expression: Expression): ExpressionId mutates self.expressions => {
+			self.expressions.push(copy expression)
+			deps.foundation.small(self.expressions.length - 1)
+		}
+
+		function addStatement = (
+			self
+			statement: Statement
+		): StatementId mutates self.statements => {
+			self.statements.push(copy statement)
+			deps.foundation.small(self.statements.length - 1)
+		}
+
+		function addBlock = (self, statements: Array<StatementId>): BlockId mutates self.blocks => {
+			self.blocks.push(copy statements)
+			deps.foundation.small(self.blocks.length - 1)
+		}
+
+		-- Puts an expression in the place of another one, which nothing reads any more.
+		function replace = (
+			self
+			id: ExpressionId
+			other: ExpressionId
+		): Void mutates self.expressions => {
+			assert id < self.expressions.length
+			let replacement = copy self.expression(other)
+			self.expressions[id] = replacement
+		}
+
+		function place = (self, place: Place): ExpressionId mutates self.expressions => {
+			self.expressions.push(Expression.Place { place = copy place })
+			deps.foundation.small(self.expressions.length - 1)
+		}
+
+		function text = (self, value: String): ExpressionId mutates self.expressions =>
+			self.add(Expression.String { value })
+
+		function boolean = (self, value: Boolean): ExpressionId mutates self.expressions =>
+			self.add(Expression.Boolean { value })
+
+		function integer = (self, value: BigInt): ExpressionId mutates self.expressions =>
+			self.add(Expression.Integer { value })
+
+		function undefined = (self): ExpressionId mutates self.expressions =>
+			self.add(Expression.Undefined)
+
+		function binary = (
+			self
+			operator: Operator
+			left: ExpressionId
+			right: ExpressionId
+		): ExpressionId mutates self.expressions =>
+			self.add(Expression.Binary { operator, left, right })
+
+		function conditional = (
+			self
+			condition: ExpressionId
+			thenValue: ExpressionId
+			elseValue: ExpressionId
+		): ExpressionId mutates self.expressions =>
+			self.add(Expression.Conditional { condition, thenValue, elseValue })
+
+		function call = (
+			self
+			callee: Callee
+			arguments: Array<ExpressionId>
+		): ExpressionId mutates self.expressions => {
+			self.expressions.push(Expression.Call { callee, arguments = copy arguments })
+			deps.foundation.small(self.expressions.length - 1)
+		}
+
+		function template = (
+			self
+			parts: Array<TemplatePart>
+		): ExpressionId mutates self.expressions => {
+			self.expressions.push(Expression.Template { parts = copy parts })
+			deps.foundation.small(self.expressions.length - 1)
+		}
+
+		-- The value, copied for a receiver of the type `target` around each place it may give. An
+		-- object is new, but a record that it holds may be a place: each is copied for its field. The
+		-- left side of `??` keeps `none`, which tells `??` to give its right side.
+		function copied = (
+			self
+			id: ExpressionId
+			target: TypeId
+			isExact: Boolean
+		): ExpressionId mutates self => {
+			let value = copy self.expression(id)
+			when value is {
+				Expression.Place as { place } =>
+					self.add(Expression.Copy { place, target, isExact })
+				Expression.View as { place } => self.add(Expression.Copy { place, target, isExact })
+				Expression.Copy as { place } => self.add(Expression.Copy { place, target, isExact })
+				Expression.Slice as { place, start, end } =>
+					self.add(Expression.Slice { place, start, end, target })
+				Expression.Object as { valueType, values } =>
+					self.#copiedObject(id, valueType, values, target, isExact)
+				Expression.Conditional as { condition, thenValue, elseValue } => {
+					let first = self.copied(thenValue, target, isExact)
+					let second = self.copied(elseValue, target, isExact)
+					self.conditional(condition, first, second)
+				}
+				Expression.Binary as { operator, left, right } => {
+					if operator != Operator.coalesce {
+						return id
+					}
+					let leftTarget = if self.types.hasNone(target) { target } else {
+						self.types.union([target, noneType])
+					}
+					let first = self.copied(left, leftTarget, isExact)
+					let second = self.copied(right, target, isExact)
+					self.binary(Operator.coalesce, first, second)
+				}
+				else => id
+			}
+		}
+
+		function #copiedObject = (
+			self
+			id: ExpressionId
+			valueType: TypeId
+			values: Array<ExpressionId>
+			target: TypeId
+			isExact: Boolean
+		): ExpressionId mutates self => {
+			let pairs = copiedRecords(self.types, valueType, target)
+			if pairs.length == 0 {
+				return id
+			}
+			let given = pairs[0][0]
+			let expected = pairs[0][1]
+			mutable fields: Array<ExpressionId> = []
+			for index in 0..self.types.slotCount(expected, values.length) {
+				let slot = copy self.types.slot(expected, index)
+				let isItem = self.types.sequenceItem(expected.valueType) is not none
+				let position = if isItem { index } else {
+					fieldPosition(self.types.fields(given.valueType), slot.name, index)
+				}
+				assert position is not none
+				let value = deps.foundation.at(values, position)
+				fields.push(
+					if self.types.records(slot.valueType).length > 0 {
+						self.copied(value, slot.valueType, isExact)
+					} else { value }
+				)
+			}
+			self.add(Expression.Object { valueType = expected.valueType, values = fields })
+		}
+
+		-- The expression that takes the place of this read of a temporary, given the value of the
+		-- temporary. A read under a `!` gives the negated value. A copy stays around every place
+		-- the value may give, inside an object too, and disappears around a value that is already
+		-- new: a call.
+		function replacedBy = (
+			self
+			read: ExpressionId
+			value: ExpressionId
+		): ExpressionId mutates self => {
+			let expression = copy self.expression(read)
+			when expression is {
+				Expression.Not as { operand } => {
+					let replaced = self.replacedBy(operand, value)
+					self.negated(replaced)
+				}
+				Expression.Copy as { target, isExact } => self.copied(value, target, isExact)
+				else => value
+			}
+		}
+
+		-- The expression that is true when this one is false. It removes a `!` rather than adds one,
+		-- and turns an equality into the other one, which holds for every value, `NaN` included.
+		-- An ordering keeps its `!`: `!(a < b)` is true where `a >= b` is false, with `NaN`.
+		function negated = (self, id: ExpressionId): ExpressionId mutates self.expressions => {
+			let expression = copy self.expression(id)
+			if expression is Expression.Not {
+				return expression.operand
+			}
+			if expression is Expression.Binary {
+				let { operator, left, right } = expression
+				if operator == Operator.equal {
+					return self.binary(Operator.notEqual, left, right)
+				}
+				if operator == Operator.notEqual {
+					return self.binary(Operator.equal, left, right)
+				}
+			}
+			self.add(Expression.Not { operand = id })
+		}
+
+		-- Every local the expression reads, each time it appears.
+		function reads = (self, id: ExpressionId, found: Array<LocalId>): Void mutates found => {
+			use expression = self.expression(id)
+			when expression is {
+				Expression.Call as { callee } => {
+					if callee is Callee.Indirect | Callee.Expose {
+						found.push(callee.local)
+					}
+				}
+				Expression.Gather as { parts } => {
+					for { place } in parts {
+						readPlace(place, found)
+					}
+				}
+				Expression.Take as { places } => {
+					for place in places {
+						readPlace(place, found)
+					}
+				}
+				Expression.Select as { selected } => {
+					readPlace(selected.owner, found)
+					readPlace(selected.place, found)
+					if selected.guard is not none {
+						let guard = operandPlace(selected.guard)
+						if guard is not none {
+							readPlace(guard, found)
+						}
+					}
+				}
+				Expression.Optional as { place } => readIndices(place, found)
+				Expression.Iterate as { place, method } => {
+					readPlace(place, found)
+					if method is Iteration.Every | Iteration.Some | Iteration.Pair {
+						readPlace(method.other, found)
+					}
+				}
+				Expression.Place | Expression.Slice | Expression.TableKind | Expression.Tag | Expression.Forward | Expression.Loan | Expression.View | Expression.Copy | Expression.SlotOf =>
+					readPlace(expression.place, found)
+				else => {}
+			}
+			for operand in operandsOf(expression) {
+				self.reads(operand, found)
+			}
+		}
+
+		-- Whether the expression reads the local.
+		function readsAnywhere = (self, id: ExpressionId, local: LocalId): Boolean => {
+			mutable found: Array<LocalId> = []
+			self.reads(id, found)
+			found.includes(local)
+		}
+
+		-- Whether the expression, or an operand at any depth, satisfies the test.
+		function contains = (
+			self
+			id: ExpressionId
+			isWanted: (expression: Expression) => Boolean
+		): Boolean => {
+			use expression = self.expression(id)
+			isWanted(expression)
+				or operandsOf(expression).some((operand) => self.contains(operand, isWanted))
+		}
+
+		-- The number of nested operations. A local or literal has depth zero.
+		function depth = (self, id: ExpressionId): Integer => {
+			use expression = self.expression(id)
+			when expression is {
+				Expression.Caught | Expression.Place | Expression.Copy | Expression.Gather | Expression.Forward | Expression.Loan | Expression.View | Expression.Select | Expression.TagIdentifier | Expression.Layout | Expression.Undefined =>
+					0
+				else => {
+					if isConstant(expression) {
+						return 0
+					}
+					mutable deepest = 0
+					for operand in operandsOf(expression) {
+						deepest = Math.max(deepest, self.depth(operand))
+					}
+					deepest + 1
+				}
+			}
+		}
+
+		-- Whether the statement reads or changes an observed place for the observers alone.
+		function isObserved = (self, id: StatementId): Boolean => {
+			use statement = self.statement(id)
+			if statement is not Statement.Expression {
+				return false
+			}
+			use expression = self.expression(statement.value)
+			if expression is not Expression.Call or expression.callee is not Callee.Observers {
+				return false
+			}
+			let helper = expression.callee.helper
+			helper is Observed.read or helper is Observed.change
+		}
+
+		-- The handler starts with the declaration of the error.
+		function tryCatch = (
+			self
+			body: BlockId
+			error: LocalId
+			handler: Array<StatementId>
+		): StatementId mutates self => {
+			let caught = self.add(Expression.Caught)
+			mutable statements = [
+				self.addStatement(Statement.Declare { local = error, value = caught })
+			]
+			for statement in handler {
+				statements.push(statement)
+			}
+			let block = self.addBlock(statements)
+			self.addStatement(Statement.Try { body, handler = block })
+		}
+
+		-- Adds a value to the parts of a template. JavaScript prints floats at run time.
+		-- Other constants already have their final text. A nested template contributes its parts in
+		-- order.
+		function pushValue = (
+			self
+			parts: Array<TemplatePart>
+			id: ExpressionId
+		): Void mutates parts => {
+			use value = self.expression(id)
+			when value is {
+				Expression.String as { value } => pushText(parts, value)
+				Expression.BigInt as { value } => pushText(parts, "{value}")
+				Expression.Integer as { value } => pushText(parts, "{value}")
+				Expression.Boolean as { value } => pushText(parts, "{value}")
+				Expression.Template as { parts as nested } => {
+					for part in nested {
+						when part is {
+							TemplatePart.Text as { text } => pushText(parts, text)
+							TemplatePart.Value => parts.push(copy part)
+						}
+					}
+				}
+				else => parts.push(TemplatePart.Value { value = id })
+			}
+		}
+	}
+
+	-- Adds a text to the parts of a template, after the text that ends them if there is one.
+	function pushText = (parts: Array<TemplatePart>, text: String): Void mutates parts => {
+		if parts.length > 0 {
+			use last = parts[-1]
+			if last is TemplatePart.Text {
+				last.text += text
+				return
+			}
+		}
+		parts.push(TemplatePart.Text { text })
+	}
+}
+
+use { changesFirstArgument, operandPlace, PathStep } = deps.ir.program.core
+use { Callee, growsString, readIndices } = tree
+
+function readPlace = (place: Place, found: Array<LocalId>): Void mutates found => {
+	found.push(place.local)
+	readIndices(place, found)
+}
+
+function isSeenCallee = (callee: Callee): Boolean => {
+	when callee is {
+		Callee.Bind | Callee.Capture | Callee.String | Callee.Number | Callee.BigInt | Callee.AsIntN | Callee.AsUintN | Callee.IsArray | Callee.IsBytes | Callee.ToBytes | Callee.BytesToArray | Callee.FloatFunction | Callee.Minimum | Callee.Maximum | Callee.Power | Callee.RoundToFloat32 | Callee.FromCodePoint =>
+			false
+		Callee.Task as { helper } => helper is not TaskHelper.isTask
+		Callee.Observers as { helper } => {
+			when helper is {
+				Observed.source | Observed.part | Observed.among | Observed.key | Observed.isObserver =>
+					false
+				else => true
+			}
+		}
+		Callee.Transform as { operation } => growsString(operation)
+		Callee.Helper as { helper } =>
+			root.helpers.checksResult(helper)
+				or helper is Helper.integer
+				or helper is Helper.bigPower
+				or helper is Helper.filledBytes
+		else => true
+	}
+}

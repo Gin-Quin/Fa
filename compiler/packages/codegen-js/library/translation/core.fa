@@ -1,0 +1,736 @@
+use {
+	Assertion
+	Block
+	Builtin
+	Call
+	Callee as CalledFunction
+	calleeResult
+	constructorShape
+	Function
+	FunctionId
+	LocalId
+	Operand
+	operandPlace
+	Overflow
+	Place
+	Program
+	Statement
+	statementInputs
+	StringOperation
+	stringConstant
+	stringOperationType
+	UnaryOperator
+	FloatFunction
+	Value
+	valueInputs
+} = deps.ir.program.core
+use {
+	int53Type
+	Kind
+	noneType
+	Ownership
+	stringType
+	TypeId
+	TypeKind
+	Types
+	voidType
+} = deps.ir.types
+use { Helper } = root.helpers
+use { Helper as Observed } = root.observers
+use {
+	BlockId
+	Body
+	Callee
+	Expression
+	ExpressionId
+	growsString
+	Module
+	Operator
+	pushText
+	Source
+	Statement as Line
+	StatementId
+	TemplatePart
+	Tree
+} = root.tree
+use {
+	callOf
+	closureOf
+	convertPlace
+	copyFor
+	exactKey
+	observed
+	observersCall
+	partialMove
+	startOf
+	store
+} = root.translation.calls
+use { assigned, convertsFields, helperCall, rounded } = root.translation.conversions
+use { marksOf } = root.translation.marks
+use { binary, unary } = root.translation.operators
+use { kindTest } = root.translation.tests
+use { shown, TextContext } = root.translation.texts
+use {
+	indexOf
+	isTracked
+	locationOf
+	operandOf
+	placeType
+	taskResult
+	Translator
+	valueType
+} = root.translation.translator
+
+-- The direct translation of section 3 of `design/javascript-output.md`: one JavaScript
+-- statement per statement of the IR.
+export namespace = {
+	type Translation = { module: Module, tree: Tree }
+
+	function translate = (program: Program): Translation => {
+		mutable translator = Translator {
+			tree = { types = copy program.types }
+			roundsIntegers = program.functions.some((called) => rounds(called.body))
+			isTesting = program.tests.length > 0
+		}
+		let entry = program.entry
+		mutable functions: Array<Body> = []
+		mutable calls: Array<Array<FunctionId>> = []
+		mutable entryReturns = false
+		for index in 0..program.functions.length {
+			let id = deps.foundation.small(index)
+			functions.push(functionBody(program, translator, id))
+			calls.push(copy translator.calls)
+			if id == entry {
+				entryReturns = translator.returns
+			}
+		}
+		let incoming = callCounts(calls)
+		-- A `return` cannot stand at the top level, and a call or a task needs a function.
+		let isCalled = deps.foundation.at(incoming, entry) != 0 or program.functionAt(entry).isAsync
+		let usesCall = entryReturns or isCalled or translator.isTesting
+		let topLevel = if usesCall { invocation(program, translator.tree, entry) } else {
+			reportErrors(program, translator.tree, deps.foundation.at(functions, entry))
+		}
+		if not usesCall {
+			functions.delete(entry) catch _error => {}
+		}
+		mutable tests: Array<Body> = []
+		for { functionId } in program.tests {
+			tests.push(invocation(program, translator.tree, functionId))
+		}
+		let module = Module {
+			roundsIntegers = translator.roundsIntegers
+			usesTasks = translator.usesTasks
+			readsClosing = translator.readsClosing
+			usesObservers = translator.usesObservers
+			catchesLimits = translator.mayExceedLimit
+				or translator.loops and translator.concatenates
+				or hasCycle(calls, incoming)
+			functions
+			topLevel
+			tests
+		}
+		{ module, tree = translator.tree }
+	}
+
+	-- The program where each entry that may fail has one more local: the error that the top level
+	-- prints. None when no entry can fail.
+	function withEntryErrors = (program: Program): Program? => {
+		mutable entries = [program.entry]
+		for { functionId } in program.tests {
+			entries.push(functionId)
+		}
+		if entries.every((id) => program.functionAt(id).errors is none) {
+			return none
+		}
+		mutable extended = copy program
+		for id in entries {
+			if extended.functionAt(id).locals.length == program.functionAt(id).locals.length {
+				addError(extended.functionAt(id))
+			}
+		}
+		extended
+	}
+}
+
+function addError = (entry: Function): Void mutates entry => {
+	if entry.errors is none {
+		return
+	}
+	mutable name = "%error"
+	while entry.locals.some((local) => local.name == name) {
+		name += "_"
+	}
+	entry.locals.push({ name, ownership = Ownership.owned, valueType = entry.errors })
+}
+
+function functionBody = (
+	program: Program
+	translator: Translator
+	id: FunctionId
+): Body mutates translator => {
+	use owner = program.functionAt(id)
+	translator.functionId = id
+	translator.marks = marksOf(translator.tree.types, owner)
+	translator.calls = []
+	translator.returns = false
+	if owner.isAsync {
+		translator.usesTasks = true
+	}
+	mutable lines: Array<StatementId> = []
+	for index in 0..owner.locals.length {
+		let local = deps.foundation.small(index)
+		if isTracked(translator, local) {
+			let value = index < owner.parameterCount
+			lines.push(translator.tree.addStatement(Line.Live { local, declares = true, value }))
+		}
+	}
+	for statement in owner.body.statements {
+		addStatement(program, translator, statement, lines)
+	}
+	{ functionId = id, block = translator.tree.addBlock(lines) }
+}
+
+-- A rounded Integer can pass through calls and aggregates. Only modules
+-- that produce one need guards at uses that rely on the safe interval.
+function rounds = (block: Block): Boolean =>
+	block.someStatement((statement) => {
+		when statement is {
+			Statement.Declare as { value } => value is not none and roundsValue(value)
+			Statement.Assign as { value } => roundsValue(value)
+			else => false
+		}
+	})
+
+function roundsValue = (value: Value): Boolean =>
+	(value is Value.Binary or value is Value.Unary) and value.overflow is Overflow.Round
+
+-- The call of an entry and what follows it. An async entry runs as a task, which leaves only the
+-- reading of its outcome.
+function invocation = (program: Program, tree: Tree, id: FunctionId): Body mutates tree => {
+	let { isAsync, result, errors } = program.functionAt(id)
+	if isAsync and result == voidType and errors is none {
+		return { functionId = id, block = tree.addBlock([]) }
+	}
+	let callee = if isAsync { Callee.Outcome } else { Callee.Function { functionId = id } }
+	mutable call = tree.call(callee, [])
+	if result != voidType {
+		let mask = tree.integer(255n)
+		let status = tree.binary(Operator.bitAnd, call, mask)
+		call = tree.call(Callee.Exit, [status])
+	}
+	let line = tree.addStatement(Line.Expression { value = call })
+	let block = tree.addBlock([line])
+	reportErrors(program, tree, { functionId = id, block })
+}
+
+-- The top level of an entry that may fail: its statements in a handler that writes the error to
+-- the standard error and exits with the status 1.
+function reportErrors = (program: Program, tree: Tree, entry: Body): Body mutates tree => {
+	use owner = program.functionAt(entry.functionId)
+	if owner.errors is none {
+		return copy entry
+	}
+	let error: LocalId = deps.foundation.small(owner.locals.length - 1)
+	let value = tree.place({ local = error })
+	let printed = shown(tree, value, owner.errors, TextContext.Top)
+	mutable text: Array<TemplatePart> = []
+	pushText(text, "error: ")
+	tree.pushValue(text, printed)
+	let message = tree.template(text)
+	let report = tree.call(Callee.Builtin { builtin = Builtin.consoleError }, [message])
+	let status = tree.integer(1n)
+	let exit = tree.call(Callee.Exit, [status])
+	let handler = [
+		tree.addStatement(Line.Expression { value = report })
+		tree.addStatement(Line.Expression { value = exit })
+	]
+	let line = tree.tryCatch(entry.block, error, handler)
+	{ functionId = entry.functionId, block = tree.addBlock([line]) }
+}
+
+-- How many times each function is called.
+function callCounts = (calls: Array<Array<FunctionId>>): Array<Integer> => {
+	mutable incoming = calls.map((_called) => 0)
+	for called in calls {
+		for callee in called {
+			assert callee < incoming.length
+			incoming[callee] += 1
+		}
+	}
+	incoming
+}
+
+-- Remove functions with no callers until only cycles and their callees remain.
+-- The chain of calls can be arbitrarily long, so never follow it by calls of this function.
+function hasCycle = (calls: Array<Array<FunctionId>>, counts: Array<Integer>): Boolean => {
+	mutable incoming = copy counts
+	mutable ready: Array<Integer> = []
+	for count, index in counts {
+		if count == 0 {
+			ready.push(index)
+		}
+	}
+	while ready.length > 0 {
+		let caller = ready.pop()
+		assert caller is not none
+		for callee in deps.foundation.at(calls, caller) {
+			assert callee < incoming.length
+			incoming[callee] -= 1
+			if incoming[callee] == 0 {
+				ready.push(callee)
+			}
+		}
+	}
+	incoming.some((count) => count > 0)
+}
+
+function blockOf = (
+	program: Program
+	translator: Translator
+	block: Block
+): BlockId mutates translator => {
+	mutable lines: Array<StatementId> = []
+	for statement in block.statements {
+		addStatement(program, translator, statement, lines)
+	}
+	translator.tree.addBlock(lines)
+}
+
+-- Adds the lines of a statement, with those that say which locals still hold their values.
+function addStatement = (
+	program: Program
+	translator: Translator
+	statement: Statement
+	lines: Array<StatementId>
+): Void mutates translator, lines => {
+	-- Even a call that throws takes ownership of all its moved inputs.
+	for input in statementInputs(statement) {
+		if input is Operand.Move and input.place.path.length == 0 {
+			addLive(translator, lines, input.place.local, false)
+		}
+	}
+	let line = lineOf(program, translator, statement)
+	lines.push(translator.tree.addStatement(line))
+	when statement is {
+		Statement.Declare as { local, value } =>
+			addLive(translator, lines, local, value is not none)
+		Statement.Assign as { place } => {
+			if place.path.length == 0 {
+				addLive(translator, lines, place.local, true)
+			}
+		}
+		Statement.Drop as { local } => addLive(translator, lines, local, false)
+		else => {}
+	}
+}
+
+function addLive = (
+	translator: Translator
+	lines: Array<StatementId>
+	local: LocalId
+	value: Boolean
+): Void mutates translator.tree.statements, lines => {
+	if isTracked(translator, local) {
+		lines.push(translator.tree.addStatement(Line.Live { local, declares = false, value }))
+	}
+}
+
+function lineOf = (
+	program: Program
+	translator: Translator
+	statement: Statement
+): Line mutates translator => {
+	when statement is {
+		Statement.Read as { path } => Line.Expression {
+			value = observed(program, translator, Observed.read, path)
+		}
+		Statement.Change as { path } => Line.Expression {
+			value = observed(program, translator, Observed.change, path)
+		}
+		Statement.DeferDrain => Line.DeferDrain
+		Statement.Start as start => Line.Expression {
+			value = startOf(program, translator, start, true)
+		}
+		Statement.Expose as { local, module } => Line.Expression {
+			value = translator.tree.call(Callee.Expose { module, local }, [])
+		}
+		Statement.Resolve as { local, owner, selection, rebind } => {
+			let path = operandOf(translator.tree, selection)
+			Line.Resolve { local, owner = copy owner, selection = path, rebind }
+		}
+		Statement.ClearReference as { local } => Line.ClearReference { local }
+		Statement.Borrow as { local, place, guard } =>
+			borrowLine(translator, local, place, guard, false)
+		Statement.Reborrow as { local, place, guard } =>
+			borrowLine(translator, local, place, guard, true)
+		Statement.Defer as { local, destructor } => {
+			translator.calls.push(destructor)
+			Line.Defer { local, destructor }
+		}
+		Statement.DeferChild as { place, destructor } => {
+			translator.calls.push(destructor)
+			Line.DeferChild { place = copy place, destructor }
+		}
+		Statement.Finalize as { place, destructor } => {
+			translator.calls.push(destructor)
+			if place.path.length == 0 and isTracked(translator, place.local) {
+				Line.Drop { local = place.local, destructor, conditional = true }
+			} else {
+				Line.Finalize { place = copy place, destructor }
+			}
+		}
+		Statement.Drop as { local, destructor, conditional } => {
+			if destructor is not none {
+				translator.calls.push(destructor)
+			}
+			Line.Drop { local, destructor, conditional }
+		}
+		Statement.Declare as { local, value } => {
+			if value is none {
+				return Line.Declare { local, value = none }
+			}
+			let target = program.functionAt(translator.functionId).local(local).valueType
+			Line.Declare { local, value = valueOf(program, translator, local, target, value) }
+		}
+		Statement.Assign as { place, value } => {
+			let target = placeType(program, translator, place)
+			let stored = valueOf(program, translator, place.local, target, value)
+			Line.Assign { place = copy place, value = stored }
+		}
+		Statement.Call as call => Line.Expression { value = callOf(program, translator, call) }
+		Statement.If as { condition, thenBlock, elseBlock } => {
+			let test = operandOf(translator.tree, condition)
+			let first = blockOf(program, translator, thenBlock)
+			let second = blockOf(program, translator, elseBlock)
+			Line.If { condition = test, thenBlock = first, elseBlock = second }
+		}
+		Statement.Loop as { label, body } => {
+			translator.loops = true
+			let condition = translator.tree.boolean(true)
+			let block = blockOf(program, translator, body)
+			Line.While { label, condition, body = block }
+		}
+		Statement.Break as { label } => Line.Break { label }
+		Statement.Continue as { label } => Line.Continue { label }
+		Statement.Return as { operand } => {
+			translator.returns = true
+			if operand is none {
+				return Line.Return { value = none }
+			}
+			let target = program.functionAt(translator.functionId).result
+			Line.Return { value = store(program, translator, none, target, operand) }
+		}
+		Statement.AssertionFailed as assertion => assertionLine(program, translator, assertion)
+		Statement.Stop as { reason, location } => {
+			let text = translator.tree.text(reason)
+			let place = locationOf(program, translator, location)
+			Line.Expression { value = translator.tree.call(Callee.Stop, [text, place]) }
+		}
+		Statement.Throw as { operand } => throwLine(program, translator, operand)
+		Statement.Catch as { body, error, handler } => {
+			let outer = translator.handler
+			translator.handler = error
+			let guarded = blockOf(program, translator, body)
+			translator.handler = outer
+			mutable caught: Array<StatementId> = []
+			addLive(translator, caught, error, true)
+			for line in handler.statements {
+				addStatement(program, translator, line, caught)
+			}
+			let line = translator.tree.tryCatch(guarded, error, caught)
+			copy translator.tree.statement(line)
+		}
+	}
+}
+
+function borrowLine = (
+	translator: Translator
+	local: LocalId
+	place: Place
+	guard: Operand?
+	rebind: Boolean
+): Line mutates translator.tree.expressions => {
+	let test = if guard is none { none } else { operandOf(translator.tree, guard) }
+	Line.Borrow { local, place = copy place, guard = test, rebind }
+}
+
+-- The error is stored as a `return` stores its value: into the error of the innermost
+-- handler, else into the caller.
+function throwLine = (
+	program: Program
+	translator: Translator
+	operand: Operand
+): Line mutates translator => {
+	use owner = program.functionAt(translator.functionId)
+	let error = translator.handler
+	let target = if error is none { owner.errors } else { owner.local(error).valueType }
+	assert target is not none
+	Line.Throw { value = store(program, translator, error, target, operand) }
+}
+
+function assertionLine = (
+	program: Program
+	translator: Translator
+	assertion: Assertion
+): Line mutates translator => {
+	mutable text: Array<TemplatePart> = []
+	pushText(text, "assertion failed: {assertion.text}")
+	for operand, index in assertion.operands {
+		pushText(text, "\n  {assertion.label(index)}: ")
+		let constant = stringConstant(operand)
+		if constant is none {
+			let held = valueType(program, translator, operand)
+			let value = operandOf(translator.tree, operand)
+			let printed = shown(translator.tree, value, held, TextContext.Field)
+			translator.tree.pushValue(text, printed)
+		} else {
+			let value = translator.tree.text(constant)
+			let quoted = helperCall(translator.tree, Helper.quote, [value])
+			translator.tree.pushValue(text, quoted)
+		}
+	}
+	mutable arguments = [translator.tree.template(text)]
+	arguments.push(locationOf(program, translator, assertion.location))
+	if translator.isTesting {
+		arguments.push(translator.tree.integer(1n))
+	}
+	Line.Expression { value = translator.tree.call(Callee.Stop, arguments) }
+}
+
+function valueOf = (
+	program: Program
+	translator: Translator
+	receiver: LocalId
+	target: TypeId
+	value: Value
+): ExpressionId mutates translator => {
+	when value is {
+		Value.Observer => observersCall(translator, Observed.observer, [])
+		Value.Source as { path } =>
+			if path is none {
+				observersCall(translator, Observed.source, [])
+			} else if path.steps.length == 0 {
+				translator.tree.place(path.source)
+			} else {
+				observed(program, translator, Observed.part, path)
+			}
+		Value.SourceAmong as { places } => {
+			mutable sources: Array<ExpressionId> = []
+			for place in places {
+				sources.push(translator.tree.place(place))
+			}
+			observersCall(translator, Observed.among, sources)
+		}
+		Value.Start as start => startOf(program, translator, start, false)
+		Value.Is as { operand, member } => {
+			let place = operandPlace(operand)
+			let kind = translator.tree.types.alternativeKind(member)
+			assert place is not none and kind is not none
+			let held = placeType(program, translator, place)
+			kindTest(translator.tree, place, held, kind)
+		}
+		Value.Use as { operand } => store(program, translator, receiver, target, operand)
+		Value.Select as { selected } =>
+			if selected is none { translator.tree.undefined() } else {
+				translator.tree.add(Expression.Select { selected = copy selected })
+			}
+		Value.Arguments => translator.tree.call(Callee.Arguments, [])
+		Value.Module as { module } => {
+			let source = deps.foundation.at(program.modules, module)
+			let result = translator.tree.call(Callee.Module { module }, [])
+			received(translator, result, source, target, Source.Module { module })
+		}
+		Value.Closure as { functionId, captures } =>
+			closureOf(program, translator, functionId, captures)
+		Value.Array | Value.Record | Value.Tag =>
+			constructed(program, translator, receiver, target, value)
+		-- A negation and every float function but the square root give a value of their operand's
+		-- type, so a `Float32` needs no rounding.
+		Value.Unary as { operator, operand, overflow } => {
+			let result = unary(program, translator, target, operator, operand, overflow)
+			let isExact = operator is UnaryOperator.Negate
+				or operator is UnaryOperator.FloatFunction
+					and operator.name is not FloatFunction.squareRoot
+			if isExact { result } else { rounded(translator.tree, target, result) }
+		}
+		Value.Binary as { operator, left, right, overflow } => {
+			let result = binary(program, translator, target, operator, left, right, overflow)
+			rounded(translator.tree, target, result)
+		}
+		Value.Call as call => {
+			let result = callOf(program, translator, call)
+			called(program, translator, target, call, result)
+		}
+		Value.Transform as { operation, operands } =>
+			transformed(program, translator, target, operation, operands)
+		Value.Slice as { source, start, end } => {
+			let first = indexOf(program, translator, start)
+			let last = indexOf(program, translator, end)
+			if valueType(program, translator, source) == stringType {
+				let text = operandOf(translator.tree, source)
+				return translator.tree.add(Expression.StringSlice {
+					text
+					start = first
+					end = last
+				})
+			}
+			assert source is Operand.Place
+			let slice = translator.tree.add(Expression.Slice {
+				place = copy source.place
+				start = first
+				end = last
+				target = none
+			})
+			copyFor(program, translator, receiver, target, source.place, slice)
+		}
+	}
+}
+
+-- What the program gave from another place, as a value of the destination.
+function received = (
+	translator: Translator
+	result: ExpressionId
+	given: TypeId
+	target: TypeId
+	source: Source
+): ExpressionId mutates translator.tree.expressions => {
+	if convertsFields(translator.tree.types, given, target) {
+		return translator.tree.add(Expression.ProjectCall {
+			source = copy source
+			target
+			operand = result
+		})
+	}
+	assigned(translator.tree, result, given, target, translator.roundsIntegers)
+}
+
+function constructed = (
+	program: Program
+	translator: Translator
+	receiver: LocalId
+	target: TypeId
+	value: Value
+): ExpressionId mutates translator => {
+	let shape = constructorShape(translator.tree.types, value, target)
+	assert shape is not none
+	let arguments = valueInputs(value)
+	mutable taken: Array<Place> = []
+	mutable values: Array<ExpressionId> = []
+	let count = translator.tree.types.slotCount(shape, arguments.length)
+	for operand, index in arguments {
+		if index == count {
+			break
+		}
+		let slot = translator.tree.types.slot(shape, index).valueType
+		let moved = partialMove(translator, operand)
+		if moved is none {
+			let stored = store(program, translator, receiver, slot, operand)
+			values.push(exactKey(translator.tree, shape.valueType, slot, stored))
+		} else {
+			values.push(convertPlace(program, translator, moved, slot))
+			taken.push(moved)
+		}
+	}
+	let valueType = objectType(translator.tree.types, shape.valueType)
+	let object = translator.tree.add(Expression.Object { valueType, values })
+	if taken.length == 0 { object } else {
+		translator.tree.add(Expression.Take { operand = object, places = taken })
+	}
+}
+
+-- A cell is an object with one field, which every handle shares. The one of a worker can
+-- leave its contents to another lane.
+function objectType = (types: Types, shape: TypeId): TypeId mutates types => {
+	let isCell = types.alternativeKind(shape) is Kind.Cell
+	if not isCell or types.worker(shape) is not none {
+		return shape
+	}
+	let fields = copy types.fields(shape)
+	types.intern(TypeKind.Record { fields })
+}
+
+function called = (
+	program: Program
+	translator: Translator
+	target: TypeId
+	call: Call
+	result: ExpressionId
+): ExpressionId mutates translator => {
+	if call.callee is not CalledFunction.Builtin {
+		let given = calleeResult(program, program.functionAt(translator.functionId), call.callee)
+		let source = Source.Call { callee = call.callee }
+		return received(translator, result, given, target, source)
+	}
+	let builtin = call.callee.builtin
+	when builtin is {
+		Builtin.taskResult => {
+			let place = operandPlace(deps.foundation.at(call.arguments, 0))
+			assert place is not none
+			let given = taskResult(translator.tree.types, placeType(program, translator, place))
+			received(translator, result, given, target, Source.Task { place })
+		}
+		Builtin.taskFirst | Builtin.taskFirstFailed | Builtin.taskTicket =>
+			assigned(translator.tree, result, int53Type, target, translator.roundsIntegers)
+		Builtin.taskIsCancelled | Builtin.taskIsClosing | Builtin.tablePut => result
+		Builtin.workerRead => {
+			let field = readField(program, translator, call)
+			assigned(translator.tree, result, field, target, translator.roundsIntegers)
+		}
+		else => {
+			let change = call.arrayChange()
+			assert change is not none
+			let collection = placeType(program, translator, change.place)
+			let item = translator.tree.types.sequence(collection)?.item
+			assert item is not none
+			let isOptional = change.method is Builtin.arrayPop
+				and translator.tree.types.kind(item) is not TypeKind.Union
+			let given = if isOptional { translator.tree.types.union([noneType, item]) } else {
+				item
+			}
+			assigned(translator.tree, result, given, target, translator.roundsIntegers)
+		}
+	}
+}
+
+-- The type of the field that a worker shows.
+function readField = (program: Program, translator: Translator, call: Call): TypeId => {
+	let place = operandPlace(deps.foundation.at(call.arguments, 0))
+	let name = stringConstant(deps.foundation.at(call.arguments, 1))
+	assert place is not none
+	use types = translator.tree.types
+	use worker = types.kind(placeType(program, translator, place))
+	assert worker is TypeKind.Cell
+	let field = types.fields(worker.contents).find((field) => field.name == name)
+	assert field is not none
+	field.valueType
+}
+
+function transformed = (
+	program: Program
+	translator: Translator
+	target: TypeId
+	operation: StringOperation
+	operands: Array<Operand>
+): ExpressionId mutates translator => {
+	if growsString(operation) {
+		translator.mayExceedLimit = true
+	}
+	if operation is StringOperation.upperCase or operation is StringOperation.lowerCase {
+		translator.concatenates = true
+	}
+	let hasCount = operation is StringOperation.repeat
+		or operation is StringOperation.padStart
+		or operation is StringOperation.padEnd
+	mutable arguments: Array<ExpressionId> = []
+	for operand, index in operands {
+		arguments.push(
+			if index == 1 and hasCount { indexOf(program, translator, operand) } else {
+				operandOf(translator.tree, operand)
+			}
+		)
+	}
+	let value = translator.tree.call(Callee.Transform { operation }, arguments)
+	let given = stringOperationType(operation)
+	assigned(translator.tree, value, given, target, translator.roundsIntegers)
+}

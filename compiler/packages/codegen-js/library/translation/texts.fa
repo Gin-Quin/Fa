@@ -1,0 +1,376 @@
+use { PathStep, Place, stepForSequence } = deps.ir.program.core
+use { tagLabel } = deps.ir.ir
+use {
+	bytesType
+	Kind
+	noneType
+	percentageType
+	Shape
+	stringArrayType
+	stringType
+	TypeId
+	TypeKind
+} = deps.ir.types
+use { Helper } = root.helpers
+use {
+	Callee
+	Expression
+	ExpressionId
+	fieldPlace
+	item as itemLocal
+	Iteration
+	Operator
+	pushText
+	TemplatePart
+	Tree
+} = root.tree
+use { helperCall } = root.translation.conversions
+use { kindTest, noneTest } = root.translation.tests
+
+-- The text of a value, as the console and a template print it.
+export namespace = {
+	-- Where a value is printed.
+	type TextContext = Union {
+		Top
+		Field
+		-- The data of a member with this tag.
+		Data = { tag: String }
+	}
+
+	-- Branch by kind only for alternatives that need their own printed form.
+	function layoutText = (tree: Tree, valueType: TypeId): ExpressionId mutates tree => {
+		let value = tree.place({ local = itemLocal })
+		shown(tree, value, valueType, TextContext.Field)
+	}
+
+	function toText = (tree: Tree, value: ExpressionId): ExpressionId mutates tree.expressions =>
+		tree.call(Callee.String, [value])
+
+	function flagNames = (
+		tree: Tree
+		value: ExpressionId
+		paths: Array<String>
+	): ExpressionId mutates tree.expressions => {
+		mutable values: Array<ExpressionId> = []
+		for path in paths {
+			values.push(tree.text(path))
+		}
+		let names = tree.add(Expression.Object { valueType = stringArrayType, values })
+		helperCall(tree, Helper.flagNames, [value, names])
+	}
+
+	function containsString = (tree: Tree, valueType: TypeId): Boolean =>
+		tree.types
+			.alternatives(valueType)
+			.some((member) => {
+				use kind = tree.types.kind(member)
+				when kind is {
+					TypeKind.String | TypeKind.Recursive => true
+					TypeKind.Array as { item } => containsString(tree, item)
+					TypeKind.Set as { item } => containsString(tree, item)
+					TypeKind.Map as { item } => containsString(tree, item)
+					TypeKind.Record as { fields } =>
+						fields.some((field) => containsString(tree, field.valueType))
+					TypeKind.Tagged as { data } => data is not none and containsString(tree, data)
+					else => false
+				}
+			})
+
+	function shown = (
+		tree: Tree
+		value: ExpressionId
+		valueType: TypeId
+		context: TextContext
+	): ExpressionId mutates tree => {
+		let expression = copy tree.expression(value)
+		if expression is Expression.Undefined {
+			return tree.text("none")
+		}
+		if expression is not Expression.Place {
+			return value
+		}
+		let text: Shown = { place = expression.place, valueType, context }
+		shownPlace(tree, text)
+	}
+}
+
+use { flagNames, shown, TextContext, toText } = texts
+
+-- A value to print, in its place.
+type Shown = {
+	place: Place
+	valueType: TypeId
+	context: TextContext
+
+	function isInsideRecord = (self): Boolean => self.context is not TextContext.Top
+}
+
+function shownPlace = (tree: Tree, text: Shown): ExpressionId mutates tree => {
+	let isPlain = printsAlone(tree, text)
+	let hasNone = tree.types.hasNone(text.valueType)
+	mutable result: ExpressionId? = none
+	if isPlain {
+		let value = tree.place(text.place)
+		if hasNone {
+			let missing = tree.text("none")
+			result = tree.binary(Operator.coalesce, value, missing)
+		} else {
+			result = value
+		}
+	}
+	let alternatives = copy tree.types.alternatives(text.valueType)
+	for alternative in alternatives {
+		let kind = tree.types.alternativeKind(alternative)
+		let own = ownText(tree, text, alternative)
+		if own is not none and kind is not none {
+			result = branch(tree, text, kind, own, result)
+		}
+	}
+	if text.isInsideRecord() and alternatives.includes(stringType) {
+		let value = tree.place(text.place)
+		let quoted = helperCall(tree, Helper.quote, [value])
+		result = branch(tree, text, Kind.String, quoted, result)
+	}
+	-- Only object data follows a space. Keep that branch apart so the
+	-- parentheses can surround the whole choice of the other alternatives.
+	mutable object: ExpressionId? = none
+	for record in tree.types.records(text.valueType) {
+		let kind = tree.types.alternativeKind(record.valueType)
+		assert kind is not none
+		let printed = alternativeText(tree, text, record, kind)
+		if text.context is TextContext.Data and kind is Kind.Object {
+			object = printed
+		} else {
+			result = branch(tree, text, kind, printed, result)
+		}
+	}
+	if not isPlain and hasNone {
+		let missing = tree.text("none")
+		if result is none {
+			result = missing
+		} else {
+			let isMissing = noneTest(tree, text.place, Operator.equal)
+			result = tree.conditional(isMissing, missing, result)
+		}
+	}
+	if text.context is not TextContext.Data {
+		assert result is not none
+		return result
+	}
+	dataText(tree, text, text.context.tag, object, result)
+}
+
+-- Whether JavaScript prints an alternative as it is.
+function printsAlone = (tree: Tree, text: Shown): Boolean =>
+	text.valueType == noneType
+		or tree.types
+			.alternatives(text.valueType)
+			.some((member) => {
+				use kind = tree.types.kind(member)
+				when kind is {
+					TypeKind.Function | TypeKind.Task | TypeKind.Observer | TypeKind.Cell | TypeKind.Pointer | TypeKind.Fields | TypeKind.Enumeration | TypeKind.Float32 | TypeKind.Percentage | TypeKind.None =>
+						false
+					TypeKind.String => not text.isInsideRecord()
+					else => not tree.types.isAggregate(member)
+				}
+			})
+
+-- The text of an alternative that JavaScript would print in another way.
+function ownText = (
+	tree: Tree
+	text: Shown
+	alternative: TypeId
+): ExpressionId? mutates tree.expressions => {
+	let kind = copy tree.types.kind(alternative)
+	when kind is {
+		TypeKind.Function => tree.text("<function>")
+		TypeKind.Task => tree.text("<Task>")
+		TypeKind.Observer => tree.text("<Subscription>")
+		TypeKind.Cell => tree.text("<shared>")
+		TypeKind.Pointer => tree.text("<pointer>")
+		TypeKind.Fields as { paths } => {
+			let value = tree.place(text.place)
+			let names = flagNames(tree, value, paths)
+			helperCall(tree, Helper.flagText, [names])
+		}
+		TypeKind.Enumeration => {
+			let operand = tree.place(text.place)
+			tree.add(Expression.MemberName { enumeration = alternative, operand })
+		}
+		TypeKind.Float32 | TypeKind.Percentage => {
+			let value = tree.place(text.place)
+			let isPercentage = alternative == percentageType
+			let helper = if isPercentage { Helper.percentageText } else { Helper.float32Text }
+			helperCall(tree, helper, [value])
+		}
+		else => none
+	}
+}
+
+function branch = (
+	tree: Tree
+	text: Shown
+	kind: Kind
+	printed: ExpressionId
+	other: ExpressionId?
+): ExpressionId mutates tree.expressions => {
+	if other is none {
+		return printed
+	}
+	let test = kindTest(tree, text.place, text.valueType, kind)
+	tree.conditional(test, printed, other)
+}
+
+function alternativeText = (
+	tree: Tree
+	text: Shown
+	record: Shape
+	kind: Kind
+): ExpressionId mutates tree => {
+	let alternative = tree.types
+		.alternatives(text.valueType)
+		.find((id) => tree.types.alternativeKind(id) == kind)
+	if alternative is not none {
+		let edge = copy tree.types.kind(alternative)
+		if edge is TypeKind.Recursive {
+			let layout = tree.add(Expression.Layout { key = edge.key })
+			let value = tree.place(text.place)
+			return helperCall(tree, Helper.treeText, [layout, value])
+		}
+	}
+	recordText(tree, text.place, record, text.isInsideRecord())
+}
+
+-- The tag of a member, then its data.
+function dataText = (
+	tree: Tree
+	text: Shown
+	tag: String
+	object: ExpressionId?
+	result: ExpressionId?
+): ExpressionId mutates tree.expressions => {
+	let other = if result is none { none } else { framed(tree, "{tag}(", result, ")") }
+	if object is none {
+		assert other is not none
+		return other
+	}
+	let printed = framed(tree, "{tag} ", object, "")
+	if other is none {
+		return printed
+	}
+	let isObject = kindTest(tree, text.place, text.valueType, Kind.Object)
+	tree.conditional(isObject, printed, other)
+}
+
+function framed = (
+	tree: Tree
+	before: String
+	value: ExpressionId
+	after: String
+): ExpressionId mutates tree.expressions => {
+	mutable parts: Array<TemplatePart> = []
+	pushText(parts, before)
+	tree.pushValue(parts, value)
+	pushText(parts, after)
+	tree.template(parts)
+}
+
+function recordText = (
+	tree: Tree
+	place: Place
+	record: Shape
+	isInsideRecord: Boolean
+): ExpressionId mutates tree => {
+	if record.valueType == bytesType {
+		let value = tree.place(place)
+		return helperCall(tree, Helper.bytesText, [value])
+	}
+	let item = tree.types.sequenceItem(record.valueType)
+	if item is not none {
+		return itemsText(tree, place, record.valueType, item)
+	}
+	let kind = copy tree.types.kind(record.valueType)
+	if kind is TypeKind.Tagged {
+		let data = kind.data
+		if data is none {
+			return tree.text(tagLabel(kind.tag))
+		}
+		let value = tree.place(fieldPlace(place, record.offset))
+		if kind.isTransparent {
+			let context = if isInsideRecord { TextContext.Field } else { TextContext.Top }
+			let printed = shown(tree, value, data, context)
+			return toText(tree, printed)
+		}
+		return shown(tree, value, data, TextContext.Data { tag = tagLabel(kind.tag) })
+	}
+	if tree.types.isRange(record.valueType) {
+		return rangeText(tree, place, record.offset)
+	}
+	fieldsText(tree, place, record)
+}
+
+function itemsText = (
+	tree: Tree
+	place: Place
+	collection: TypeId
+	item: TypeId
+): ExpressionId mutates tree => {
+	let value = tree.place({ local = itemLocal })
+	let body = shown(tree, value, item, TextContext.Field)
+	let step = stepForSequence(tree.types, collection)
+	assert step is not none
+	mutable sequence = copy place
+	sequence.path.push(step)
+	let joined = tree.add(Expression.Iterate { place = sequence, method = Iteration.Join, body })
+	framed(tree, "[", joined, "]")
+}
+
+function fieldsText = (tree: Tree, place: Place, record: Shape): ExpressionId mutates tree => {
+	let fields = copy tree.types.fields(record.valueType)
+	if fields.every((field) => field.isPrivate()) {
+		return tree.text("{{}}")
+	}
+	let isTuple = tree.types.isTuple(record.valueType)
+	mutable parts: Array<TemplatePart> = []
+	pushText(parts, if isTuple { "(" } else { "{{ " })
+	mutable isFirst = true
+	for field, index in fields {
+		if field.isPrivate() {
+			continue
+		}
+		if not isFirst {
+			pushText(parts, ", ")
+		}
+		isFirst = false
+		if not isTuple {
+			pushText(parts, "{field.name} = ")
+		}
+		let value = tree.place(fieldPlace(place, record.offset + index))
+		let printed = shown(tree, value, field.valueType, TextContext.Field)
+		tree.pushValue(parts, printed)
+	}
+	pushText(parts, if isTuple { ")" } else { " }}" })
+	tree.template(parts)
+}
+
+function rangeText = (
+	tree: Tree
+	place: Place
+	offset: Integer
+): ExpressionId mutates tree.expressions => {
+	let end = fieldPlace(place, offset + 1)
+	let first = tree.place(fieldPlace(place, offset))
+	let start = tree.binary(Operator.coalesce, first, tree.text(""))
+	let includesEnd = tree.place(fieldPlace(place, offset + 2))
+	let inclusive = tree.conditional(includesEnd, tree.text("="), tree.text(""))
+	mutable tail: Array<TemplatePart> = []
+	tree.pushValue(tail, inclusive)
+	tree.pushValue(tail, tree.place(end))
+	let isMissing = noneTest(tree, end, Operator.equal)
+	let last = tree.conditional(isMissing, tree.text(""), tree.template(tail))
+	mutable parts: Array<TemplatePart> = []
+	tree.pushValue(parts, start)
+	pushText(parts, "..")
+	tree.pushValue(parts, last)
+	tree.template(parts)
+}

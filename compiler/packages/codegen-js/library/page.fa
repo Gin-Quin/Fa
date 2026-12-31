@@ -1,0 +1,105 @@
+use { Function, Outside, Program } = deps.ir.program.core
+use { TypeId, TypeKind, Types, voidType } = deps.ir.types
+use { constant, files, needed } = root.platform
+use { section } = root.sections
+
+-- A program for a page: section 3.9 of `design/javascript-output.md`. The files of its renderer
+-- stand before it, outside its block, so that no name of the program hides one of the page.
+export namespace = {
+	-- What the files of a renderer need, beside those that the program always has.
+	let names = [
+		"$elements"
+		"$event"
+		"$answer"
+		"$write"
+		"$received"
+		"$close"
+		"clearTimeout"
+	]
+
+	-- What a function of the platform receives. The program names an element by its number.
+	function elementFunction = (program: Program, name: String, called: Function): String? => {
+		if called.outside is not Outside.Element {
+			return none
+		}
+		use file = called.outside.file
+		let operation = called.outside.name
+		let given = "{constant(program, file)}.{operation}"
+		mutable values: Array<String> = []
+		mutable elements: Array<String> = []
+		mutable passed: Array<String> = []
+		for index in 0..called.parameterCount {
+			let value = "value{index}"
+			values.push(value)
+			elements.push("$elements.get({value})")
+			if index > 0 {
+				let valueType = called.local(deps.foundation.small(index)).valueType
+				passed.push(argument(program.types, value, valueType))
+			}
+		}
+		-- A call that only receives elements.
+		let onElements = "{given}({elements.join(", ")});"
+		let code = when operation is {
+			"create" => "$elements.set(value0, {given}());"
+			"destroy" =>
+				if file.exports.includes(operation) {
+					"{given}($elements.get(value0));\n\t$elements.delete(value0);"
+				} else { "$elements.delete(value0);" }
+			"insert" | "remove" => onElements
+			else =>
+				if operation == "display" and file.isRenderer {
+					onElements
+				} else if values.length == 3 {
+					"$write(set => {given}($elements.get(value0), value1, set), value2);"
+				} else {
+					"{given}($elements.get(value0), {passed.join(", ")});"
+				}
+		}
+		"function {name}({values.join(", ")}) {{\n\t{code}\n}}\n"
+	}
+
+	-- The function that starts the platform of the renderer.
+	function startOf = (program: Program): String? => {
+		let renderer = needed(program).find((file) => file.isRenderer)
+		if renderer is none { none } else { "{constant(program, renderer)}.start" }
+	}
+
+	-- The script of the page, given the sections of the program. The other lanes run its text again,
+	-- which a function gives without a request.
+	function script = (program: Program, sections: String): String => {
+		let hasLanes = root.workers.areUsed(program)
+		mutable text = "\"use strict\";\n"
+		text += if hasLanes { "(function $page($lane) {{\n" } else { "{{\n" }
+		text += section(runtime, "process")
+		text += "\n"
+		text += files(program, hasLanes)
+		let displays = program.functions.some((called) => called.outside is Outside.Element)
+		if displays {
+			-- They call the runtime of the tasks, which the block of the program holds.
+			text += "const $elements = new Map();\n"
+		}
+		text += "{{\n"
+		text += sections
+		if displays {
+			text += "\n"
+			text += section(runtime, "$event")
+		}
+		text += "}}\n"
+		text + if hasLanes { "}})(0);\n" } else { "}}\n" }
+	}
+}
+
+static runtime = @readFile("../runtime/page.js")
+
+-- A function of the program receives values of the page, in a task when it gives nothing.
+function argument = (types: Types, name: String, id: TypeId): String => {
+	for alternative in types.alternatives(id) {
+		use kind = types.kind(alternative)
+		if kind is TypeKind.Function {
+			let wrapper = if kind.result == voidType { "$event" } else { "$answer" }
+			let call = "{wrapper}({name})"
+			return if alternative == id { call } else { "{name} && ({call})" }
+		}
+	}
+	name
+}

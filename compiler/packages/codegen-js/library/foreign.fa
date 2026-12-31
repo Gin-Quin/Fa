@@ -1,0 +1,392 @@
+use { Foreign, ForeignCode, Function, FunctionId, Outside, Passing, Program } = deps.ir.program.core
+use { Field, Ownership, TypeId, TypeKind, Types } = deps.ir.types
+use { Names } = root.names
+use { member, property, quoted } = root.words
+use { section } = root.sections
+
+-- The functions that cross the boundary with C, on Bun: `design/foreign-code.md`. JavaScript has
+-- no address for its values: C receives a copy in a block of memory, and what it changes there
+-- comes back after the call.
+export namespace = {
+	let names = [
+		"$c"
+		"$callbacks"
+		"$functions"
+		"$link"
+		"$load"
+		"$memory"
+		"$toC"
+		"$fromC"
+		"CFunction"
+		"dlopen"
+		"JSCallback"
+		"toArrayBuffer"
+		"DataView"
+		"TextDecoder"
+		"TextEncoder"
+	]
+
+	-- What the functions of the module need.
+	function start = (program: Program): String => {
+		if not program.callsC() {
+			return ""
+		}
+		mutable text = section(runtime, "$link")
+		use { names, folders } = program.libraries
+		if names.length > 0 {
+			text += "\n$load({texts(names)}, {texts(folders)});\n"
+			text += section(runtime, "$load")
+		}
+		text
+	}
+
+	-- The text of a foreign function.
+	function foreignFunction = (program: Program, names: Names, id: FunctionId): String? => {
+		use called = program.functionAt(id)
+		if called.outside is not Outside.Foreign {
+			return none
+		}
+		use types = program.types
+		mutable values: Array<String> = []
+		for index in 0..called.parameterCount {
+			values.push("value{index}")
+		}
+		let result = called.result
+		use foreign = called.outside
+		let lines = when foreign.code is {
+			ForeignCode.Symbol as { name } => call(program, names, id, foreign, name)
+			ForeignCode.Text => ["return $fromC(value0);"]
+			ForeignCode.Offset as { item } => [
+				"return value0 + {layoutOf(types, item).size} * value1;"
+			]
+			ForeignCode.Read => [
+				memory(types, result, "")
+				"return {read(types, result, "memory", blockStart)};"
+			]
+			ForeignCode.Write => {
+				let valueType = called.local(1).valueType
+				mutable lines = [memory(types, valueType, "")]
+				write(types, valueType, "memory", blockStart, "value1", lines)
+				lines
+			}
+			ForeignCode.Copy => {
+				let item = types.sequenceItem(result)
+				if item is none {
+					["return new Uint8Array($memory(value0, value1).buffer).slice();"]
+				} else {
+					[
+						memory(types, item, "value1 * ")
+						"return {itemsOf(types, item, "memory", "value1")};"
+					]
+				}
+			}
+		}
+		"function {names.functionName(id)}({values.join(", ")}) {{\n\t{lines.join("\n\t")}\n}}\n"
+	}
+}
+
+static runtime = @readFile("../runtime/foreign.js")
+
+function texts = (items: Array<String>): String => {
+	mutable quotedItems: Array<String> = []
+	for item in items {
+		quotedItems.push(quoted(item))
+	}
+	"[{quotedItems.join(", ")}]"
+}
+
+-- A view of the values behind the first parameter.
+function memory = (types: Types, id: TypeId, count: String): String =>
+	"const memory = $memory(value0, {count}{layoutOf(types, id).size});"
+
+-- The lines of a call of a C function.
+type CallText = {
+	-- The copies of what it reads, and those of what it changes.
+	before: Array<String> = []
+	after: Array<String> = []
+	types: Array<String> = []
+	arguments: Array<String> = []
+
+	-- Gives a new block of memory to the function.
+	function addBlock = (self, block: String, size: String): Void mutates self => {
+		self.before.push("const {block} = new DataView(new ArrayBuffer({size}));")
+		self.arguments.push(block)
+	}
+}
+
+-- The call of a C function, between the copies of what it reads and of what it changes.
+function call = (
+	program: Program
+	names: Names
+	id: FunctionId
+	foreign: Foreign
+	symbol: String
+): Array<String> => {
+	use called = program.functionAt(id)
+	mutable text: CallText = {}
+	mutable index = 0
+	for passing in foreign.arguments {
+		if passing is Passing.Code {
+			text.types.push("\"ptr\"")
+			text.arguments.push(given(program, names, passing.functionId))
+			continue
+		}
+		pass(program.types, called, passing, index, text)
+		index += 1
+	}
+	mutable types = [quoted(symbol), returned(program.types, called.result)]
+	deps.foundation.append(types, text.types)
+	let call = "($functions[{id}] ??= $link({types.join(", ")}))({text.arguments.join(", ")})"
+	mutable lines = copy text.before
+	if not program.types.hasValues(called.result) {
+		lines.push("{call};")
+	} else {
+		let isOptional = scalarOf(program.types, called.result).isOptional
+		let missing = if isOptional { " ?? undefined" } else { "" }
+		if text.after.length == 0 {
+			lines.push("return {call}{missing};")
+			return lines
+		}
+		lines.push("const result = {call}{missing};")
+		text.after.push("return result;")
+	}
+	deps.foundation.append(lines, text.after)
+	lines
+}
+
+function pass = (
+	types: Types
+	called: Function
+	passing: Passing
+	index: Integer
+	text: CallText
+): Void mutates text => {
+	let { valueType, ownership } = called.local(deps.foundation.small(index))
+	let isChanged = ownership == Ownership.mutated
+	let value = if isChanged { "value{index}.value" } else { "value{index}" }
+	if passing is Passing.Value {
+		let scalar = scalarOf(types, valueType)
+		text.types.push(quoted(scalar.name))
+		text.arguments.push(if scalar.isOptional { "{value} ?? null" } else { value })
+		return
+	}
+	text.types.push("\"ptr\"")
+	let block = "block{index}"
+	let item = types.sequenceItem(valueType)
+	if passing is Passing.Text {
+		text.arguments.push("$toC({value})")
+	} else if passing is Passing.Items and item is none {
+		text.arguments.push(value)
+	} else if passing is Passing.Items and item is not none {
+		let size = layoutOf(types, item).size
+		text.addBlock(block, "{value}.length * {size}")
+		mutable lines: Array<String> = []
+		write(types, item, block, { item = size, offset = 0 }, "item", lines)
+		text.before.push("{value}.forEach((item, index) => {{\n\t\t{lines.join("\n\t\t")}\n\t}});")
+		if isChanged {
+			text.after.push("{value} = {itemsOf(types, item, block, "{value}.length")};")
+		}
+	} else {
+		text.addBlock(block, "{layoutOf(types, valueType).size}")
+		write(types, valueType, block, blockStart, value, text.before)
+		if isChanged {
+			assign(types, valueType, block, blockStart, value, text.after)
+		}
+	}
+}
+
+-- The address of a function of the program.
+function given = (program: Program, names: Names, id: FunctionId): String => {
+	use called = program.functionAt(id)
+	mutable types: Array<String> = []
+	mutable parameters: Array<String> = []
+	mutable arguments: Array<String> = []
+	mutable isWrapped = false
+	for index in 0..called.parameterCount {
+		let scalar = scalarOf(program.types, called.local(deps.foundation.small(index)).valueType)
+		types.push(quoted(scalar.name))
+		parameters.push("value{index}")
+		arguments.push(if scalar.isOptional { "value{index} ?? undefined" } else { "value{index}" })
+		isWrapped = isWrapped or scalar.isOptional
+	}
+	let givesNone = program.types.hasValues(called.result)
+		and scalarOf(program.types, called.result).isOptional
+	let name = names.functionName(id)
+	let missing = if givesNone { " ?? null" } else { "" }
+	let code = if givesNone or isWrapped {
+		"({parameters.join(", ")}) => {name}({arguments.join(", ")}){missing}"
+	} else { name }
+	"($callbacks[{id}] ??= new JSCallback({code}, {{ args: [{types.join(", ")}], returns: {returned(program.types, called.result)} }})).ptr"
+}
+
+function returned = (types: Types, result: TypeId): String =>
+	quoted(if types.hasValues(result) { scalarOf(types, result).name } else { "void" })
+
+-- What C and a `DataView` call a type.
+type Scalar = {
+	name: String
+	access: String
+	size: Integer
+	-- Whether it is a pointer that can be null.
+	isOptional: Boolean = false
+}
+
+function scalarOf = (types: Types, id: TypeId): Scalar => {
+	use kind = types.kind(id)
+	when kind is {
+		TypeKind.Float32 => Scalar { name = "f32", access = "Float32", size = 4 }
+		TypeKind.Float64 => Scalar { name = "f64", access = "Float64", size = 8 }
+		TypeKind.Boolean => Scalar { name = "bool", access = "Uint8", size = 1 }
+		TypeKind.Integer => {
+			let bits = kind.bitWidth()
+			let isSigned = kind.minimum < 0n
+			if bits is not none and bits <= 32 {
+				let letter = if isSigned { "i" } else { "u" }
+				let access = if isSigned { "Int{bits}" } else { "Uint{bits}" }
+				Scalar { name = "{letter}{bits}", access, size = bits // 8 }
+			} else if bits == 64 and isSigned and kind.wide {
+				Scalar { name = "i64", access = "BigInt64", size = 8 }
+			} else {
+				Scalar { name = "u64", access = "BigUint64", size = 8 }
+			}
+		}
+		TypeKind.Union => Scalar { name = "ptr", access = "BigUint64", size = 8, isOptional = true }
+		else => Scalar { name = "ptr", access = "BigUint64", size = 8 }
+	}
+}
+
+-- The room of a value in the memory of C.
+type Layout = {
+	size: Integer = 0
+	alignment: Integer = 1
+
+	-- Adds a field after the others, and gives its place.
+	function add = (self, field: Layout): Integer mutates self => {
+		let place = nextMultiple(self.size, field.alignment)
+		self.size = place + field.size
+		self.alignment = Math.max(self.alignment, field.alignment)
+		place
+	}
+}
+
+function nextMultiple = (value: Integer, unit: Integer): Integer => {
+	assert unit > 0
+	(value + unit - 1) // unit * unit
+}
+
+function layoutOf = (types: Types, id: TypeId): Layout => {
+	use kind = types.kind(id)
+	if kind is not TypeKind.Record {
+		let { size } = scalarOf(types, id)
+		return { size, alignment = size }
+	}
+	mutable layout: Layout = {}
+	for { valueType } in kind.fields {
+		layout.add(layoutOf(types, valueType))
+	}
+	-- A structure without a field takes a byte on native too.
+	layout.size = Math.max(nextMultiple(layout.size, layout.alignment), 1)
+	layout
+}
+
+-- A place in a block: a field of a value, which can be an item of an array.
+type At = {
+	-- The size of an item, or zero.
+	item: Integer
+	offset: Integer
+
+	function text = (self): String =>
+		if self.item == 0 {
+			"{self.offset}"
+		} else if self.offset == 0 {
+			"index * {self.item}"
+		} else {
+			"index * {self.item} + {self.offset}"
+		}
+}
+
+let blockStart: At = { item = 0, offset = 0 }
+
+type PlacedField = { field: Field, at: At }
+
+-- The places of the fields.
+function places = (types: Types, fields: Array<Field>, at: At): Array<PlacedField> => {
+	mutable layout: Layout = {}
+	mutable placed: Array<PlacedField> = []
+	for field in fields {
+		let offset = at.offset + layout.add(layoutOf(types, field.valueType))
+		placed.push({ field = copy field, at = { item = at.item, offset } })
+	}
+	placed
+}
+
+-- A new array of the items of a block.
+function itemsOf = (types: Types, item: TypeId, block: String, count: String): String => {
+	let value = read(types, item, block, { item = layoutOf(types, item).size, offset = 0 })
+	let isRecord = types.kind(item) is TypeKind.Record
+	let text = if isRecord { "({value})" } else { value }
+	"Array.from({{ length: {count} }}, (_, index) => {text})"
+}
+
+function read = (types: Types, id: TypeId, block: String, at: At): String => {
+	use kind = types.kind(id)
+	if kind is TypeKind.Record {
+		mutable fields: Array<String> = []
+		for { field, at as place } in places(types, kind.fields, at) {
+			fields.push(property(field.name, read(types, field.valueType, block, place)))
+		}
+		return "{{ {fields.join(", ")} }}"
+	}
+	let { name, access, isOptional } = scalarOf(types, id)
+	let value = "{block}.get{access}({at.text()}, true)"
+	when name is {
+		"bool" => "{value} !== 0"
+		"ptr" => if isOptional { "Number({value}) || undefined" } else { "Number({value})" }
+		else => value
+	}
+}
+
+-- Takes back what C can have changed. The object keeps the fields that C doesn't know.
+function assign = (
+	types: Types
+	id: TypeId
+	block: String
+	at: At
+	value: String
+	lines: Array<String>
+): Void mutates lines => {
+	use kind = types.kind(id)
+	if kind is not TypeKind.Record {
+		lines.push("{value} = {read(types, id, block, at)};")
+		return
+	}
+	for { field, at as place } in places(types, kind.fields, at) {
+		assign(types, field.valueType, block, place, "{value}{member(field.name)}", lines)
+	}
+}
+
+function write = (
+	types: Types
+	id: TypeId
+	block: String
+	at: At
+	value: String
+	lines: Array<String>
+): Void mutates lines => {
+	use kind = types.kind(id)
+	if kind is TypeKind.Record {
+		for { field, at as place } in places(types, kind.fields, at) {
+			write(types, field.valueType, block, place, "{value}{member(field.name)}", lines)
+		}
+		return
+	}
+	let { name, access, isOptional } = scalarOf(types, id)
+	let written = if name != "ptr" {
+		value
+	} else if isOptional {
+		"BigInt({value} ?? 0)"
+	} else {
+		"BigInt({value})"
+	}
+	lines.push("{block}.set{access}({at.text()}, {written}, true);")
+}

@@ -1,0 +1,196 @@
+use {
+	Block
+	Function
+	Local
+	LocalId
+	Operand
+	Place
+	Statement
+	statementCall
+	statementInputs
+} = deps.ir.program.core
+use { Kind, Ownership, TypeId, TypeKind, Types } = deps.ir.types
+use { hasHiddenTag, inlineData } = root.tree
+
+export namespace = {
+	-- A reference with the local that owns its place, and whether it can give the whole local.
+	type Reference = { local: LocalId, owner: LocalId, isWhole: Boolean }
+
+	-- Indexed by local, wherever the statement stands.
+	type Marks = {
+		-- The function writes through the local.
+		changed: Array<Boolean>
+		-- The local is at the root of a place that a `return` gives.
+		returned: Array<Boolean>
+		-- Only a conditional drop needs a flag, even when the value can be `none`.
+		tracked: Array<Boolean>
+		-- The references whose object can have a tag: see `hasHiddenTag`.
+		hiddenTags: Array<Boolean>
+		references: Array<Reference> = []
+	}
+
+	function marksOf = (types: Types, owner: Function): Marks => {
+		mutable marks: Marks = {
+			changed = owner.locals.map((local) => isMutable(local))
+			returned = owner.locals.map((_local) => false)
+			tracked = owner.locals.map((_local) => false)
+			hiddenTags = owner.locals.map((_local) => false)
+		}
+		markBlock(types, owner, owner.body, marks)
+		settle(marks)
+		marks
+	}
+
+	function isMutable = (local: Local): Boolean => local.ownership == Ownership.mutated
+
+	-- Sets the mark of a local.
+	function mark = (marks: Array<Boolean>, local: LocalId): Void mutates marks => {
+		assert local < marks.length
+		marks[local] = true
+	}
+}
+
+use { isMutable, mark, Marks } = marks
+
+-- A reference and its owner see the writes made through each other.
+function settle = (marks: Marks): Void mutates marks => {
+	let references = copy marks.references
+	mutable isSettled = false
+	while not isSettled {
+		isSettled = true
+		for { local, owner, isWhole } in references {
+			let isLocalChanged = deps.foundation.at(marks.changed, local)
+			let isOwnerChanged = deps.foundation.at(marks.changed, owner)
+			if isLocalChanged != isOwnerChanged {
+				mark(marks.changed, local)
+				mark(marks.changed, owner)
+				isSettled = false
+			}
+			let isOwnerTagged = deps.foundation.at(marks.hiddenTags, owner)
+			let isLocalTagged = deps.foundation.at(marks.hiddenTags, local)
+			if isWhole and isOwnerTagged and not isLocalTagged {
+				mark(marks.hiddenTags, local)
+				isSettled = false
+			}
+		}
+	}
+}
+
+function markBlock = (
+	types: Types
+	owner: Function
+	block: Block
+	marks: Marks
+): Void mutates marks => {
+	for statement in block.statements {
+		markInputs(statement, marks)
+		markStatement(types, owner, statement, marks)
+	}
+}
+
+-- Transfers and explicit loans can expose writes by the receiver.
+function markInputs = (statement: Statement, marks: Marks): Void mutates marks => {
+	for input in statementInputs(statement) {
+		if input is Operand.Gather {
+			for { place } in input.items {
+				mark(marks.changed, place.local)
+			}
+		}
+		if input is Operand.Move | Operand.Borrow {
+			mark(marks.changed, input.place.local)
+		}
+	}
+	let change = statementCall(statement)?.arrayChange()
+	if change is not none {
+		mark(marks.changed, change.place.local)
+	}
+}
+
+function markStatement = (
+	types: Types
+	owner: Function
+	statement: Statement
+	marks: Marks
+): Void mutates marks => {
+	when statement is {
+		Statement.Expose as { local } => mark(marks.changed, local)
+		Statement.Resolve as { local, owner as place } => {
+			let isObject = holdsObject(types, owner.local(local).valueType)
+			marks.references.push({ local, owner = place.local, isWhole = isObject })
+			if isObject and holdsMemberData(types, owner.local(place.local).valueType) {
+				mark(marks.hiddenTags, local)
+			}
+		}
+		Statement.Borrow as { local, place } => markBorrow(types, owner, local, place, marks)
+		Statement.Reborrow as { local, place } => markBorrow(types, owner, local, place, marks)
+		Statement.Defer as { local } => mark(marks.tracked, local)
+		Statement.Drop as { local, conditional } => {
+			if conditional {
+				mark(marks.tracked, local)
+			}
+		}
+		Statement.Assign as { place } => {
+			if place.path.length > 0 or owner.isReference(place.local) {
+				mark(marks.changed, place.local)
+			}
+		}
+		Statement.Return as { operand } => {
+			if operand is Operand.Place {
+				mark(marks.returned, operand.place.local)
+			}
+		}
+		Statement.Throw as { operand } => {
+			if operand is Operand.Place {
+				mark(marks.returned, operand.place.local)
+			}
+		}
+		Statement.Catch as { body, handler } => {
+			markBlock(types, owner, body, marks)
+			markBlock(types, owner, handler, marks)
+		}
+		Statement.If as { thenBlock, elseBlock } => {
+			markBlock(types, owner, thenBlock, marks)
+			markBlock(types, owner, elseBlock, marks)
+		}
+		Statement.Loop as { body } => markBlock(types, owner, body, marks)
+		else => {}
+	}
+}
+
+function markBorrow = (
+	types: Types
+	owner: Function
+	local: LocalId
+	place: Place
+	marks: Marks
+): Void mutates marks => {
+	marks.references.push({ local, owner = place.local, isWhole = place.path.length == 0 })
+	if hasHiddenTag(types, place, owner.local(place.local).valueType, false) {
+		mark(marks.hiddenTags, local)
+	}
+}
+
+-- Whether the value is an object, or `none`.
+function holdsObject = (types: Types, id: TypeId): Boolean => {
+	let records = types.records(id)
+	records.length == 1 and types.alternativeKind(records[0].valueType) is Kind.Object
+}
+
+function holdsMemberData = (types: Types, id: TypeId): Boolean =>
+	types
+		.alternatives(id)
+		.some((member) => {
+			use kind = types.kind(member)
+			when kind is {
+				TypeKind.Recursive => true
+				TypeKind.Array as { item } => holdsMemberData(types, item)
+				TypeKind.Set as { item } => holdsMemberData(types, item)
+				TypeKind.Map as { item } => holdsMemberData(types, item)
+				else =>
+					inlineData(types, member)
+						or types.isAggregate(member)
+							and types
+								.fields(member)
+								.some((field) => holdsMemberData(types, field.valueType))
+			}
+		})

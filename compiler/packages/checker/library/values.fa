@@ -444,12 +444,13 @@ export namespace = {
 		}
 
 		-- Leaves the source of a `copy`, and says whether there is one.
-		function copySource = (self, code: Code): Boolean mutates self.expression => {
+		function copySource = (self, code: Code): Boolean mutates self => {
 			let kind = code.expression(self.expression).kind
 			if kind is not ExpressionKind.Copy {
 				return false
 			}
-			self.expression = kind.operand
+			let { valueType, span } = code.expression(kind.operand)
+			self .= { expression = kind.operand, type = valueType, written = span }
 			true
 		}
 

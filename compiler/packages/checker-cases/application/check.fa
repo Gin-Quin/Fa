@@ -4,7 +4,7 @@ use { CheckResult } = deps.checker.check
 use { fromPaths, Layout } = deps.codebase.codebase
 use { paths } = deps.foundation
 use { Diagnostic, Severity } = deps.parser.diagnostics
-use { parse, ParsedFiles } = deps.parser.parser
+use { parseFiles } = deps.parser.parser
 use { SyntaxTree } = deps.parser.syntaxTree
 use { File, FileError } = std.fs
 use { severityName } = check
@@ -47,10 +47,10 @@ export namespace = {
 
 	-- The diagnostics of a program of one file. No other file on disk belongs to it.
 	function check = (path: String): Report throws FileError => {
-		let tree = parse(try File.read(path))
-		let files = ParsedFiles { tree = copy tree, roots = [tree.root] }
-		let expected = expectations(tree)
 		let name = paths.name(path)
+		let files = parseFiles([{ name, source = try File.read(path) }])
+		let tree = copy files.tree
+		let expected = expectations(tree)
 		let codebase = fromPaths(Layout.standalone, [name], name)
 		let result = checker.check(files, codebase, [0], 0, expected.target, [])
 		mutable diagnostics = copy tree.diagnostics

@@ -16,9 +16,13 @@ export function = <Item, Result, Failure>(
 		let end = startOf(index + 1, count, length)
 		if start < end <= length { part = try work(items[start..end]) }
 	}
+	-- The results move out of the parts, which give their last item first.
 	mutable results: Array<Result> = []
-	for part in parts {
-		for result in part { results.push(result) }
+	parts.reverseInPlace()
+	while let last = parts.pop() {
+		mutable part = last
+		part.reverseInPlace()
+		while let result = part.pop() { results.push(result) }
 	}
 	results
 }

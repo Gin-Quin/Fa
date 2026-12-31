@@ -1,0 +1,763 @@
+use calls = root.validation.calls
+use modules = root.validation.modules
+use ownership = root.validation.ownership
+use values = root.validation.values
+use writtenTypes = root.validation.writtenTypes
+use { small } = deps.foundation
+use { isName } = root.names
+use {
+	Assertion
+	Block
+	Function
+	FunctionId
+	Label
+	Local
+	LocalId
+	maximumNesting
+	ModuleId
+	Operand
+	PathStep
+	Place
+	placeOf
+	Program
+	read
+	resolveStep
+	Statement
+	Value
+} = root.program.core
+use { quoted } = root.text.tokens
+use { typeText } = root.text.printer
+use {
+	booleanType
+	int53Type
+	nativeIntegerType
+	neverType
+	Ownership
+	TypeId
+	TypeKind
+	Types
+	voidType
+} = root.types
+use { Flow } = root.validation.flow
+use { Owners } = root.validation.ownership
+use { describe } = root.validation.pathText
+
+export namespace = {
+	type Rule = Enum {
+		uniqueFunctionNames
+		entryExists
+		uniqueLocalNames
+		noVoidLocal
+		validNames
+		validRange
+		validEnumeration
+		validLayout
+		validFields
+		validUnion
+		validTag
+		validRecord
+		validArray
+		validFunction
+		validPath
+		readOnlyParameterFields
+		ownership
+		declaredInOrder
+		usedInScope
+		assignedBeforeRead
+		operandTypes
+		resultType
+		overflowOnArithmeticOnly
+		booleanCondition
+		knownCallee
+		knownModule
+		callArguments
+		callResult
+		uniqueLabels
+		labelInScope
+		boundedNesting
+		nothingAfterExit
+		returnValue
+		alwaysReturns
+		errorTypes
+		validWait
+		validParallel
+	}
+
+	type ValidationError = { rule: Rule, functionId: FunctionId?, message: String }
+
+	-- Check every function in source order, including statements after an exit. A program that is
+	-- evaluated returns a value to the compiler instead of a process status. So does each test, when
+	-- there are some.
+	function validate = (
+		program: Program
+		isEvaluated: Boolean = false
+	): Array<ValidationError> => {
+		if not program.types.hasValidLayouts() {
+			return [
+				{
+					rule = Rule.validLayout
+					functionId = none
+					message = "every layout must have a finite construction"
+				}
+			]
+		}
+		mutable validator = Validator { types = copy program.types, isEvaluated }
+		checkEntries(validator, program)
+		if program.functions.length > 0 {
+			for layout in program.types.layouts.definitions {
+				writtenTypes.check(validator, layout.definition)
+			}
+			for valueType in program.modules {
+				writtenTypes.check(validator, valueType)
+			}
+		}
+		mutable names: Set<String> = []
+		for owner, index in program.functions {
+			validator.functionId = small(index)
+			if not names.add(owner.name) {
+				validator.report(
+					Rule.uniqueFunctionNames
+					"duplicate function {quoted(owner.name)}"
+				)
+			}
+			checkFunction(validator, program)
+		}
+		if validator.errors.length == 0 and program.modules.length > 0 {
+			modules.check(validator, program)
+		}
+		copy validator.errors
+	}
+
+	-- The state of the walk through one function at a time.
+	type Validator = {
+		-- Those of the program, and the ones of its integer constants.
+		types: Types
+		isEvaluated: Boolean
+		errors: Array<ValidationError> = []
+		-- The types without any mistake in them.
+		validTypes: Set<TypeId> = []
+		functionId: FunctionId = 0
+		flow: Flow = {}
+		owners: Owners = {}
+		declarations: Declarations = {}
+		-- The number of blocks around the current statement, the body not counted.
+		depth: Integer = 0
+
+		function report = (self, rule: Rule, message: String): Void mutates self.errors => {
+			self.errors.push({ rule, functionId = self.functionId, message })
+		}
+
+		-- The function that the walk is in.
+		function owner = (self, program: Program): Function in program.functions =>
+			program.functionAt(self.functionId)
+
+		function show = (self, valueType: TypeId): String => typeText(self.types, valueType)
+
+		function isInteger = (self, valueType: TypeId): Boolean => self.types.isInteger(valueType)
+	}
+
+	-- What the walk met in the function.
+	type Declarations = {
+		locals: Set<LocalId> = []
+		-- The local of the last `local` statement met: the next one comes after it in the table.
+		last: LocalId? = none
+		names: Set<String> = []
+		exposed: Set<ModuleId> = []
+		labels: Set<Label> = []
+	}
+
+	-- The local of the function, or `none` after reporting an identifier outside the table.
+	function knownLocal = (
+		validator: Validator
+		program: Program
+		id: LocalId
+	): Local? mutates validator.errors => {
+		let local = copy validator.owner(program).locals.get(id)
+		if local is none {
+			validator.report(Rule.usedInScope, "missing local {id}")
+		}
+		local
+	}
+
+	-- Whether the local is in scope, after reporting when it is not.
+	function checkScope = (
+		validator: Validator
+		id: LocalId
+		local: Local
+	): Boolean mutates validator.errors => {
+		let isInScope = validator.flow.isInScope(id)
+		if not isInScope {
+			validator.report(Rule.usedInScope, "{quoted(local.name)} is out of scope")
+		}
+		isInScope
+	}
+
+	function declare = (
+		validator: Validator
+		program: Program
+		id: LocalId
+		mode: Ownership
+	): TypeId? mutates validator => {
+		let local = knownLocal(validator, program, id) ?? return none
+		if validator.declarations.locals.add(id) {
+			if local.ownership != mode {
+				validator.report(Rule.ownership, "invalid ownership of {quoted(local.name)}")
+			}
+			let last = validator.declarations.last
+			if last is not none and id < last {
+				validator.report(
+					Rule.declaredInOrder
+					"{quoted(local.name)} is declared before a local it follows"
+				)
+			}
+			validator.declarations.last = id
+			checkLocalType(validator, local)
+			validator.flow.declare(id)
+		} else {
+			validator.report(Rule.declaredInOrder, "redeclaration of {quoted(local.name)}")
+			if not validator.flow.isInScope(id) {
+				validator.flow.declare(id)
+			}
+		}
+		local.valueType
+	}
+
+	-- The type of a place that is read, or whose field is assigned: this reads the containing record.
+	function place = (
+		validator: Validator
+		program: Program
+		path: Place
+		isWritten: Boolean
+	): TypeId? mutates validator => checkPlace(validator, program, path, isWritten, isWritten)
+
+	function checkPlace = (
+		validator: Validator
+		program: Program
+		path: Place
+		isWritten: Boolean
+		allowsMissing: Boolean
+	): TypeId? mutates validator => {
+		use owner = validator.owner(program)
+		let local = knownLocal(validator, program, path.local) ?? return none
+		let isField = path.path.length > 0 or validator.owners.isReference(path.local)
+		let isRead = not isWritten or isField
+		if checkScope(validator, path.local, local)
+			and isRead
+			and not isPresent(validator, path, allowsMissing) {
+			validator.report(Rule.assignedBeforeRead, "{quoted(local.name)} may be unassigned")
+		}
+		if isWritten and not isField and validator.owners.views.includes(path.local) {
+			validator.report(Rule.ownership, "a read-only view cannot be assigned")
+		}
+		if isWritten and local.isStatic {
+			validator.report(Rule.ownership, "a static function cannot be replaced")
+		}
+		if isWritten and isField {
+			if validator.owners.isPart(path) {
+				validator.report(Rule.ownership, "a view cannot be replaced")
+			}
+			writeThrough(validator, program, path)
+		}
+		checkIndices(validator, program, path)
+		let resolved = validator.owners.resolve(path)
+		if isWritten and resolved.dataType(validator.types, owner) is not none {
+			validator.report(Rule.validPath, "cannot assign member data directly")
+		}
+		let valueType = if isWritten
+			and path.path.length == 0
+			and validator.types.hasNone(local.valueType) {
+			-- A guarded read may be optional while its destination must store T.
+			-- An unknown owner has already been reported at the borrow.
+			validator.owners.selected.get(path.local)
+				?? resolved.valueType(validator.types, owner)
+				?? path.valueType(validator.types, owner)
+		} else {
+			path.valueType(validator.types, owner)
+		}
+		if valueType is none {
+			validator.report(
+				Rule.validPath
+				"invalid field path {describe(path.path)} in {quoted(local.name)}"
+			)
+		}
+		valueType
+	}
+
+	-- Reports a write that goes through a key, a view or a borrowed parameter.
+	function writeThrough = (
+		validator: Validator
+		program: Program
+		path: Place
+	): Void mutates validator.errors => {
+		use owner = validator.owner(program)
+		let resolved = validator.owners.resolve(path)
+		let crossed = crossedParts(validator.types, owner, resolved)
+		if crossed.hasKey {
+			validator.report(Rule.validPath, "cannot change a key in place")
+		}
+		if validator.owners.views.includes(resolved.local) {
+			validator.report(Rule.ownership, "cannot change a read-only view")
+		}
+		let local = owner.locals.get(resolved.local)
+		if local is not none
+			and resolved.local < owner.parameterCount
+			and local.ownership == Ownership.borrowed
+			and not crossed.hasCell {
+			validator.report(
+				Rule.readOnlyParameterFields
+				"cannot write through parameter {quoted(local.name)}"
+			)
+		}
+	}
+
+	-- The type of a value shared by the functions of the program.
+	function moduleType = (
+		validator: Validator
+		program: Program
+		id: ModuleId
+	): TypeId? mutates validator.errors => {
+		let valueType = program.modules.get(id)
+		if valueType is none {
+			validator.report(Rule.knownModule, "unknown module value {id}")
+		}
+		valueType
+	}
+}
+
+use { Declarations, declare, knownLocal, moduleType, place, Rule, Validator } = core
+
+-- The entry of the program and those of its tests exist and can start.
+function checkEntries = (validator: Validator, program: Program): Void mutates validator.errors => {
+	if program.entry >= program.functions.length {
+		validator.errors.push({
+			rule = Rule.entryExists
+			functionId = none
+			message = "entry refers to missing function {program.entry}"
+		})
+	}
+	for test in program.tests {
+		use tested = program.functions.get(test.functionId)
+		let canStart = tested is not none
+			and tested.parameterCount == 0
+			and (validator.isEvaluated or tested.result == voidType)
+		if not canStart {
+			validator.errors.push({
+				rule = Rule.entryExists
+				functionId = none
+				message = "test {quoted(test.name)} needs a function taking no parameters and returning Void"
+			})
+		}
+	}
+}
+
+function checkFunction = (validator: Validator, program: Program): Void mutates validator => {
+	use owner = validator.owner(program)
+	if not isName(owner.name) {
+		validator.report(Rule.validNames, "invalid function name {quoted(owner.name)}")
+	}
+	validator.flow = {}
+	loop {
+		validator.owners = {}
+		validator.declarations = {}
+		let before = validator.errors.length
+		checkBody(validator, program)
+		if validator.errors.length != before or not validator.flow.restart() {
+			break
+		}
+	}
+}
+
+function checkBody = (validator: Validator, program: Program): Void mutates validator => {
+	use owner = validator.owner(program)
+	checkSignature(validator, program)
+	if owner.outside is not none {
+		return
+	}
+	checkBlock(validator, program, owner.body)
+	for local, index in owner.locals {
+		if index >= owner.parameterCount
+			and not validator.declarations.locals.includes(small(index)) {
+			checkLocalType(validator, local)
+			validator.report(Rule.declaredInOrder, "missing declaration of {quoted(local.name)}")
+		}
+	}
+	if owner.result != voidType and not validator.flow.isUnreachable {
+		validator.report(
+			Rule.alwaysReturns
+			if owner.result == neverType { "function of type Never can complete" } else {
+				"function can end without returning a value"
+			}
+		)
+	}
+}
+
+function checkSignature = (validator: Validator, program: Program): Void mutates validator => {
+	use owner = validator.owner(program)
+	if validator.functionId == program.entry {
+		checkEntry(validator, program)
+	}
+	if owner.parameterCount > owner.locals.length {
+		validator.report(Rule.declaredInOrder, "more parameters than locals")
+	}
+	for local, index in owner.locals {
+		if index < owner.parameterCount {
+			if local.ownership == Ownership.view {
+				validator.report(Rule.ownership, "only a local can be a projected view")
+			}
+			declare(validator, program, small(index), local.ownership)
+			validator.flow.assign(small(index))
+		}
+	}
+	writtenTypes.check(validator, owner.result)
+	if owner.errors is not none {
+		if not validator.types.hasValues(owner.errors) {
+			validator.report(
+				Rule.errorTypes
+				"a function cannot throw {validator.show(owner.errors)}"
+			)
+		}
+		writtenTypes.check(validator, owner.errors)
+	}
+}
+
+function checkEntry = (validator: Validator, program: Program): Void mutates validator.errors => {
+	use owner = validator.owner(program)
+	let isValid = if validator.isEvaluated {
+		validator.types.hasValues(owner.result) or program.tests.length > 0
+	} else {
+		owner.result == voidType or owner.result == int53Type or owner.result == nativeIntegerType
+	}
+	if not isValid or owner.parameterCount != 0 {
+		let expected = if validator.isEvaluated { "a value" } else { "Void or Integer" }
+		validator.report(Rule.entryExists, "entry must take no parameters and return {expected}")
+	}
+}
+
+function checkLocalType = (validator: Validator, local: Local): Void mutates validator => {
+	if not isName(local.name) {
+		validator.report(Rule.validNames, "invalid local name {quoted(local.name)}")
+	}
+	if not validator.declarations.names.add(local.name) {
+		validator.report(Rule.uniqueLocalNames, "duplicate local {quoted(local.name)}")
+	}
+	if not validator.types.hasValues(local.valueType) {
+		validator.report(
+			Rule.noVoidLocal
+			"local {quoted(local.name)} has type {validator.show(local.valueType)}"
+		)
+	}
+	writtenTypes.check(validator, local.valueType)
+}
+
+function checkBlock = (
+	validator: Validator
+	program: Program
+	block: Block
+): Void mutates validator => {
+	for statement, index in block.statements {
+		if validator.flow.isUnreachable {
+			validator.report(Rule.nothingAfterExit, "statement follows an unconditional exit")
+		}
+		checkStatement(validator, program, statement, block.statements.get(index + 1))
+	}
+}
+
+function checkStatement = (
+	validator: Validator
+	program: Program
+	statement: Statement
+	next: Statement?
+): Void mutates validator => {
+	when statement is {
+		Statement.Expose as { local, module } => checkExpose(validator, program, local, module)
+		Statement.Borrow as { local, place, guard } =>
+			ownership.borrow(validator, program, local, place, guard)
+		Statement.Reborrow as { local, place, guard } =>
+			ownership.reborrow(validator, program, local, place, guard)
+		Statement.Resolve as { local, owner, selection, rebind } =>
+			ownership.resolveSelection(validator, program, local, owner, selection, rebind)
+		Statement.ClearReference as { local } => ownership.clearReference(validator, program, local)
+		Statement.Defer as { local, destructor } =>
+			ownership.defer(validator, program, local, destructor)
+		Statement.DeferDrain => {
+			if not isEntryScope(validator, program) {
+				validator.report(
+					Rule.validWait
+					"only the outer block of an entry runs what is left to run"
+				)
+			}
+		}
+		Statement.DeferChild as { place, destructor } =>
+			ownership.deferChild(validator, program, place, destructor)
+		Statement.Finalize as { place, destructor } =>
+			ownership.finalize(validator, program, place, destructor, next)
+		Statement.Drop as { local, destructor, conditional } =>
+			ownership.dropLocal(validator, program, local, destructor, conditional)
+		Statement.Declare as { local, value } => checkDeclare(validator, program, local, value)
+		Statement.Assign as { place, value } => checkAssign(validator, program, place, value)
+		Statement.Call as call => {
+			if calls.call(validator, program, call, false) == neverType {
+				validator.flow.isUnreachable = true
+			}
+		}
+		Statement.Start as start => {
+			let started = calls.start(validator, program, start)
+			if started is not none and not start.isAction and givesOutcome(validator, started) {
+				validator.report(
+					Rule.callResult
+					"nothing receives the outcome of a task without a handle"
+				)
+			}
+		}
+		Statement.Read as { path } => calls.source(validator, program, path)
+		Statement.Change as { path } => calls.source(validator, program, path)
+		Statement.If as { condition, thenBlock, elseBlock } => {
+			let given = values.operand(validator, program, condition)
+			if given is not none and given != booleanType {
+				validator.report(Rule.booleanCondition, "if requires a Boolean")
+			}
+			validator.flow.startBranch(none)
+			checkInner(validator, program, thenBlock)
+			validator.flow.startElse()
+			checkInner(validator, program, elseBlock)
+			validator.flow.end()
+		}
+		Statement.Catch as { body, error, handler } => {
+			validator.flow.startBranch(error)
+			checkInner(validator, program, body)
+			validator.flow.startElse()
+			declare(validator, program, error, Ownership.owned)
+			validator.flow.assign(error)
+			checkInner(validator, program, handler)
+			validator.flow.end()
+		}
+		Statement.Throw as { operand } => {
+			let given = values.stored(validator, program, operand)
+			if given is not none {
+				calls.failure(validator, program, given, operand)
+			}
+			validator.flow.isUnreachable = true
+		}
+		Statement.Loop as { label, parallelism, body } => {
+			if parallelism is not none {
+				calls.parallelLoop(validator, program, parallelism, label, body)
+			}
+			if not validator.declarations.labels.add(label) {
+				validator.report(Rule.uniqueLabels, "duplicate loop label @{label}")
+			}
+			validator.flow.startLoop(label)
+			checkInner(validator, program, body)
+			validator.flow.end()
+		}
+		Statement.Break as { label } => {
+			let isEnclosed = validator.flow.breakLoop(label)
+			checkLabel(validator, isEnclosed, label)
+		}
+		Statement.Continue as { label } => {
+			let isEnclosed = validator.flow.continueLoop(label)
+			checkLabel(validator, isEnclosed, label)
+		}
+		Statement.Return as { operand } => {
+			values.returned(validator, program, operand)
+			validator.flow.isUnreachable = true
+		}
+		Statement.AssertionFailed as assertion => {
+			checkAssertion(validator, program, assertion)
+			validator.flow.isUnreachable = true
+		}
+		Statement.Stop => validator.flow.isUnreachable = true
+	}
+}
+
+-- The blocks of an `if` or a `loop`: the second block is at the depth of the first one.
+function checkInner = (
+	validator: Validator
+	program: Program
+	block: Block
+): Void mutates validator => {
+	validator.depth += 1
+	if validator.depth == maximumNesting + 1 {
+		validator.report(Rule.boundedNesting, "blocks are nested deeper than {maximumNesting}")
+	}
+	checkBlock(validator, program, block)
+	validator.depth -= 1
+}
+
+function checkExpose = (
+	validator: Validator
+	program: Program
+	local: LocalId
+	module: ModuleId
+): Void mutates validator => {
+	if not isEntryScope(validator, program) or not validator.declarations.exposed.add(module) {
+		validator.report(Rule.validFunction, "expose a module binding once at the top of an entry")
+	}
+	let actual = values.operand(validator, program, read(local))
+	ownership.expose(validator, local)
+	let expected = moduleType(validator, program, module)
+	if expected is not none and actual is not none and not validator.types.same(actual, expected) {
+		validator.report(Rule.resultType, "an exposed local has another type than its module value")
+	}
+}
+
+function checkDeclare = (
+	validator: Validator
+	program: Program
+	id: LocalId
+	value: Value?
+): Void mutates validator => {
+	let local = copy validator.owner(program).locals.get(id)
+	let mode = declaredMode(validator, program, id, local, value)
+	if local?.isStatic ?? false {
+		if value is not Value.Closure or value.captures.length > 0 {
+			validator.report(Rule.ownership, "a static local needs a function without captures")
+		}
+	}
+	let target = declare(validator, program, id, mode)
+	if value is not none {
+		values.value(validator, program, value, target)
+		validator.flow.assign(id)
+	}
+}
+
+-- How a declaration with this value makes the local hold it.
+function declaredMode = (
+	validator: Validator
+	program: Program
+	id: LocalId
+	local: Local?
+	value: Value?
+): Ownership mutates validator.errors, validator.owners => {
+	if local?.ownership == Ownership.view {
+		if value is Value.Use and value.operand is Operand.Place {
+			validator.owners.addView(id, value.operand.place)
+		} else {
+			validator.report(Rule.ownership, "a read-only view needs a place")
+		}
+		return Ownership.view
+	}
+	if value is not Value.Module {
+		return Ownership.owned
+	}
+	if local is none or local.ownership != Ownership.mutated {
+		validator.owners.copies.add(id)
+		return Ownership.owned
+	}
+	let known = if validator.depth == 0 { moduleType(validator, program, value.module) } else {
+		none
+	}
+	if validator.depth != 0
+		or known is not none and not validator.types.same(known, local.valueType) {
+		validator.report(
+			Rule.ownership
+			"a mutable module binding needs the exact type and outer scope"
+		)
+	}
+	Ownership.mutated
+}
+
+function checkAssign = (
+	validator: Validator
+	program: Program
+	path: Place
+	value: Value
+): Void mutates validator => {
+	let wasAvailable = isAvailable(validator, path)
+	let target = place(validator, program, path, true)
+	values.value(validator, program, value, target)
+	if path.path.length == 0 and not validator.owners.isReference(path.local) {
+		validator.flow.assign(path.local)
+	} else if wasAvailable and not isAvailable(validator, path) {
+		validator.report(Rule.ownership, "the assignment moves its own destination")
+	} else {
+		validator.flow.assignField(validator.owners.resolve(path))
+	}
+}
+
+function checkAssertion = (
+	validator: Validator
+	program: Program
+	assertion: Assertion
+): Void mutates validator => {
+	if assertion.operands.length is not in 1..=2 {
+		validator.report(Rule.operandTypes, "an assertion reports one value or a pair of operands")
+	}
+	for operand in assertion.operands {
+		values.operand(validator, program, operand)
+	}
+}
+
+function givesOutcome = (validator: Validator, task: TypeId): Boolean => {
+	use kind = validator.types.kind(task)
+	kind is TypeKind.Task and (validator.types.hasValues(kind.result) or kind.errors is not none)
+}
+
+-- Whether the statement is in the outer block of the entry or of a test.
+function isEntryScope = (validator: Validator, program: Program): Boolean =>
+	validator.depth == 0
+		and (program.entry == validator.functionId
+			or program.tests.some((test) => test.functionId == validator.functionId))
+
+function checkLabel = (
+	validator: Validator
+	isEnclosed: Boolean
+	label: Label
+): Void mutates validator.errors => {
+	if not isEnclosed {
+		validator.report(Rule.labelInScope, "no enclosing loop @{label}")
+	}
+}
+
+-- An assignment uses the destination after evaluating its right side.
+-- Every index of the destination must still be readable at that point.
+function isAvailable = (validator: Validator, path: Place): Boolean => {
+	mutable isReadable = validator.flow.isAssigned(path.local)
+	path.eachIndex((index) => {
+		if index is Operand.Place and not validator.flow.isAssigned(index.place.local) {
+			isReadable = false
+		}
+	})
+	isReadable
+}
+
+-- Whether the place holds a value now, all of it unless a part `allowsMissing`.
+function isPresent = (validator: Validator, path: Place, allowsMissing: Boolean): Boolean =>
+	validator.flow.isAssigned(path.local)
+		and not validator.flow.hasHole(validator.owners.resolve(path), allowsMissing)
+
+function checkIndices = (
+	validator: Validator
+	program: Program
+	path: Place
+): Void mutates validator => {
+	path.eachIndex((index) => {
+		if index is Operand.Constant or index is Operand.Place and index.place.path.length == 0 {
+			calls.index(validator, program, index, Rule.operandTypes)
+		} else {
+			validator.report(Rule.validPath, "index must be a local or constant")
+		}
+	})
+}
+
+type Crossed = { hasKey: Boolean = false, hasCell: Boolean = false }
+
+-- What stands between a place and its owner.
+function crossedParts = (types: Types, owner: Function, path: Place): Crossed => {
+	mutable crossed: Crossed = {}
+	mutable current = owner.locals.get(path.local)?.valueType ?? return crossed
+	for step, position in path.path {
+		let next = resolveStep(types, step, current) ?? return crossed
+		use kind = types.kind(next.shape.valueType)
+		if kind is TypeKind.Cell {
+			crossed.hasCell = true
+		}
+		if step is PathStep.Index {
+			use after = path.path.get(position + 1)
+			crossed.hasKey = crossed.hasKey
+				or kind is TypeKind.Set
+				or kind is TypeKind.Map and not (after is PathStep.Position and after.position == 1)
+		}
+		current = next.selected
+	}
+	crossed
+}

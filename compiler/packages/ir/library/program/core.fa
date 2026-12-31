@@ -883,6 +883,47 @@ export namespace = {
 		}
 	}
 
+	-- The value of a constant of this kind.
+	function integerConstant = (operand: Operand): BigInt? => {
+		when operand is {
+			Operand.Constant as constant => when constant is {
+				Constant.Integer as value => value
+				else => none
+			}
+			else => none
+		}
+	}
+
+	function bigConstant = (operand: Operand): BigInt? => {
+		when operand is {
+			Operand.Constant as constant => when constant is {
+				Constant.BigInt as value => value
+				else => none
+			}
+			else => none
+		}
+	}
+
+	function floatConstant = (operand: Operand): Float? => {
+		when operand is {
+			Operand.Constant as constant => when constant is {
+				Constant.Float64 as value => value
+				else => none
+			}
+			else => none
+		}
+	}
+
+	function stringConstant = (operand: Operand): String? => {
+		when operand is {
+			Operand.Constant as constant => when constant is {
+				Constant.String as value => value
+				else => none
+			}
+			else => none
+		}
+	}
+
 	function placeOf = (local: LocalId): Place => Place { local }
 
 	-- Reads the whole local.

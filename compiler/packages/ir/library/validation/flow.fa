@@ -1,0 +1,315 @@
+use { Label, LocalId, PathStep, Place } = root.program.core
+
+export namespace = {
+	-- A partially moved record still supplies its other fields. A path is
+	-- missing at a join if *any* incoming path gave up that field.
+	type Assigned = {
+		-- One bit for each local.
+		words: Array<UInt32> = []
+		missing: Array<Place> = []
+
+		function contains = (self, local: LocalId): Boolean =>
+			(self.words.get(local // 32) ?? 0).bitAnd(bit(local)) != 0
+
+		function add = (self, local: LocalId): Void mutates self => {
+			let position = local // 32
+			while self.words.length <= position {
+				self.words.push(0)
+			}
+			self.words[position] = self.words[position].bitOr(bit(local))
+			self.#forget(local)
+		}
+
+		function remove = (self, local: LocalId): Void mutates self => {
+			let position = local // 32
+			if position < self.words.length {
+				self.words[position] = self.words[position].bitAnd(bit(local).bitNot())
+			}
+			self.#forget(local)
+		}
+
+		function #forget = (self, local: LocalId): Void mutates self.missing => {
+			self.missing.deleteWhere((place) => place.local == local)
+		}
+
+		-- Keep what both paths assigned. Whether that removes something from this one.
+		function intersect = (self, incoming: Assigned): Boolean mutates self => {
+			mutable changed = false
+			for word, position in self.words {
+				let kept = word.bitAnd(incoming.words.get(position) ?? 0)
+				changed = changed or kept != word
+				word = kept
+			}
+			for hole in incoming.missing {
+				if self.contains(hole.local) and not self.missing.includes(hole) {
+					self.missing.push(copy hole)
+					changed = true
+				}
+			}
+			changed
+		}
+	}
+
+	-- The state at the current statement of the walk: the locals in scope, the locals that every path
+	-- to here assigned, and whether any path reaches here at all.
+	type Flow = {
+		scope: Array<LocalId> = []
+		-- The same locals, to find one of them.
+		visible: Set<LocalId> = []
+		parents: Array<Parent> = []
+		assigned: Assigned = {}
+		-- The intersection at each loop head, refined when a back edge loses a value.
+		entries: Map<Label, Assigned> = []
+		hasChanged: Boolean = false
+		-- No path reaches the next statement.
+		isUnreachable: Boolean = false
+
+		function declare = (self, local: LocalId): Void mutates self => {
+			self.scope.push(local)
+			self.visible.add(local)
+			self.assigned.remove(local)
+		}
+
+		function assign = (self, local: LocalId): Void mutates self.assigned =>
+			self.assigned.add(local)
+
+		function assignField = (self, target: Place): Void mutates self.assigned => {
+			self.assigned.missing.deleteWhere(
+				(hole) => hole.local == target.local and startsWith(hole.path, target.path)
+			)
+		}
+
+		function takeField = (self, field: Place): Void mutates self.assigned => {
+			self.assigned.missing.push(copy field)
+		}
+
+		-- Whether a part of the place, or the value that holds it, was given up.
+		function hasHole = (self, place: Place, isWritten: Boolean): Boolean =>
+			self.assigned.missing.some(
+				(hole) =>
+					place.local == hole.local
+						and if isWritten {
+							place.path.length > hole.path.length
+								and startsWith(place.path, hole.path)
+						} else {
+							startsWith(place.path, hole.path) or startsWith(hole.path, place.path)
+						}
+			)
+
+		function consume = (self, local: LocalId): Void mutates self.assigned =>
+			self.assigned.remove(local)
+
+		-- What fails here goes to the innermost handler.
+		function fail = (self): Void mutates self.parents => {
+			let position = self.#handlerPosition()
+			if position is not none {
+				assert 0 <= position < self.parents.length
+				use control = self.parents[position].control
+				if control is Control.Branch {
+					control.before.intersect(self.assigned)
+				}
+			}
+		}
+
+		-- A pass can only remove assignments from existing loop entries. Stop
+		-- when every back edge preserves the assumptions made at its head.
+		function restart = (self): Boolean mutates self => {
+			if not self.hasChanged {
+				return false
+			}
+			self.scope = []
+			self.visible = []
+			self.parents = []
+			self.assigned = {}
+			self.hasChanged = false
+			self.isUnreachable = false
+			true
+		}
+
+		function isInScope = (self, local: LocalId): Boolean => self.visible.includes(local)
+
+		function isAssigned = (self, local: LocalId): Boolean => self.assigned.contains(local)
+
+		-- Enter an `if`, or a `do … catch` that sends the errors of its first block to `error`.
+		function startBranch = (self, error: LocalId?): Void mutates self =>
+			self.#enter(Control.Branch { before = copy self.assigned, afterThen = none, error })
+
+		-- Start the `else` block of an `if` or the handler of a `do … catch`.
+		function startElse = (self): Void mutates self => {
+			let parent = self.parents.pop()
+			assert parent is not none
+			assert parent.control is Control.Branch
+			self.#leaveScope(parent.scopeLength)
+			let afterThen = if self.isUnreachable { none } else { copy self.assigned }
+			self.assigned = parent.control.before
+			self.isUnreachable = false
+			self.parents.push({
+				scopeLength = parent.scopeLength
+				wasUnreachable = parent.wasUnreachable
+				control = Control.Branch { before = {}, afterThen, error = none }
+			})
+		}
+
+		-- The error of the innermost `do … catch` whose first block holds the current statement.
+		function handler = (self): LocalId? => {
+			let position = self.#handlerPosition()
+			if position is none {
+				return none
+			}
+			assert 0 <= position < self.parents.length
+			use control = self.parents[position].control
+			if control is Control.Branch { control.error } else { none }
+		}
+
+		function #handlerPosition = (self): Integer? => {
+			mutable position = self.parents.length - 1
+			while position >= 0 {
+				use control = self.parents[position].control
+				if control is Control.Branch and control.error is not none {
+					return position
+				}
+				position -= 1
+			}
+			none
+		}
+
+		function startLoop = (self, label: Label): Void mutates self => {
+			let known = copy self.entries.get(label)
+			if known is none {
+				self.entries[label] = copy self.assigned
+			} else {
+				self.assigned.intersect(known)
+			}
+			self.#enter(Control.Loop { label, atBreaks = none })
+		}
+
+		-- Whether a loop with this label encloses the `break`.
+		function breakLoop = (self, target: Label): Boolean mutates self => {
+			self.isUnreachable = true
+			let position = self.#loopPosition(target)
+			if position is none {
+				return false
+			}
+			assert 0 <= position < self.parents.length
+			use control = self.parents[position].control
+			if control is Control.Loop {
+				if control.atBreaks is none {
+					control.atBreaks = copy self.assigned
+				} else {
+					control.atBreaks.intersect(self.assigned)
+				}
+			}
+			true
+		}
+
+		-- Whether a loop with this label encloses the `continue`.
+		function continueLoop = (self, target: Label): Boolean mutates self => {
+			let isEnclosed = self.#loopPosition(target) is not none
+			if isEnclosed and not self.isUnreachable {
+				self.#backEdge(target)
+			}
+			self.isUnreachable = true
+			isEnclosed
+		}
+
+		-- The innermost enclosing loop that has this label.
+		function #loopPosition = (self, target: Label): Integer? => {
+			mutable position = self.parents.length - 1
+			while position >= 0 {
+				use control = self.parents[position].control
+				if control is Control.Loop and control.label == target {
+					return position
+				}
+				position -= 1
+			}
+			none
+		}
+
+		function #backEdge = (self, target: Label): Void mutates self.entries, self.hasChanged => {
+			use entry = self.entries.get(target)
+			if entry is not none and entry.intersect(self.assigned) {
+				self.hasChanged = true
+			}
+		}
+
+		-- Leave the innermost `if` or `loop`: the code after it is reached from the end of a block of
+		-- the `if`, or from a `break` of the loop.
+		function end = (self): Void mutates self => {
+			let parent = self.parents.pop()
+			assert parent is not none
+			self.#leaveScope(parent.scopeLength)
+			mutable after: Assigned? = none
+			when parent.control is {
+				Control.Branch as { afterThen } => {
+					after = copy afterThen
+					if not self.isUnreachable {
+						if after is none {
+							after = copy self.assigned
+						} else {
+							after.intersect(self.assigned)
+						}
+					}
+				}
+				Control.Loop as { label, atBreaks } => {
+					if not self.isUnreachable {
+						self.#backEdge(label)
+					}
+					after = copy atBreaks
+				}
+			}
+			self.isUnreachable = parent.wasUnreachable or after is none
+			if after is not none {
+				self.assigned = after
+			}
+		}
+
+		function #enter = (self, control: Control): Void mutates self => {
+			self.parents.push({
+				scopeLength = self.scope.length
+				wasUnreachable = self.isUnreachable
+				control = copy control
+			})
+			self.isUnreachable = false
+		}
+
+		function #leaveScope = (self, length: Integer): Void mutates self.scope, self.visible => {
+			while self.scope.length > length {
+				let local = self.scope.pop()
+				if local is not none {
+					self.visible.delete(local)
+				}
+			}
+		}
+	}
+
+	-- An `if` or a `loop` whose blocks the walk is inside.
+	type Parent = {
+		scopeLength: Integer
+		-- Whether the `if` or the `loop` itself was never reached.
+		wasUnreachable: Boolean
+		control: Control
+	}
+
+	-- A handler starts with the locals assigned before the `do` that remain
+	-- assigned on every failure edge. A failed call does not undo its moves.
+	type Control = Union {
+		Branch = {
+			-- The locals assigned before the `if`, which is the state at the start of each block.
+			before: Assigned
+			-- The locals assigned at the end of the first block, `none` when it never completes.
+			afterThen: Assigned?
+			-- The error of a `do … catch` while the walk is in its first block.
+			error: LocalId?
+		}
+		Loop = {
+			label: Label
+			-- The locals assigned at every `break` of the loop, `none` while no `break` leaves it.
+			atBreaks: Assigned?
+		}
+	}
+
+	function startsWith = (path: Array<PathStep>, prefix: Array<PathStep>): Boolean =>
+		path.length >= prefix.length and prefix.every((step, index) => step == path.get(index))
+}
+
+function bit = (local: LocalId): UInt32 => UInt32(1).shiftLeft(local %% 32)

@@ -1,0 +1,55 @@
+use { Constant, Operand, PathStep, Place } = root.program.core
+use { quoted } = root.text.tokens
+
+export namespace = {
+	-- The steps of a path that no type can follow, for the message about it.
+	function describe = (path: Array<PathStep>): String => {
+		let steps = path.map((step) => stepText(step))
+		"[{steps.join(", ")}]"
+	}
+}
+
+use { describe } = pathText
+
+function stepText = (step: PathStep): String => {
+	when step is {
+		PathStep.Position as { position } => "Position({position})"
+		PathStep.Shared as { tags, name } => {
+			let names = tags.map((tag) => quoted(tag))
+			"Shared {{ tags: [{names.join(", ")}], name: {quoted(name)} }}"
+		}
+		PathStep.AsArray => "AsArray"
+		PathStep.AsSet => "AsSet"
+		PathStep.AsMap => "AsMap"
+		PathStep.Contents => "Contents"
+		PathStep.Index as { index } => "Index({operandText(index)})"
+		PathStep.View as { start, end } => "View([{operandText(start)}, {operandText(end)}])"
+		PathStep.Byte as { index } => "Byte({operandText(index)})"
+	}
+}
+
+function operandText = (operand: Operand): String => {
+	when operand is {
+		Operand.Constant as constant => "Constant({constantText(constant)})"
+		Operand.Place as { place } => "Place({placeText(place)})"
+		Operand.Copy as { place } => "Copy({placeText(place)})"
+		Operand.Move as { place } => "Move({placeText(place)})"
+		Operand.Borrow as { place } => "Borrow({placeText(place)})"
+		Operand.Forward as { place } => "Forward({placeText(place)})"
+		Operand.Gather => "Gather"
+	}
+}
+
+function placeText = (place: Place): String =>
+	"Place {{ local: LocalId({place.local}), path: {describe(place.path)} }}"
+
+function constantText = (constant: Constant): String => {
+	when constant is {
+		Constant.Integer as value => "Integer({value})"
+		Constant.BigInt as value => "BigInt({value})"
+		Constant.Float64 as value => "Float64({value})"
+		Constant.Boolean as value => "Boolean({value})"
+		Constant.String as value => "String({quoted(value)})"
+		Constant.None => "None"
+	}
+}

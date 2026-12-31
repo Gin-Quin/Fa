@@ -1,0 +1,546 @@
+use calls = root.validation.calls
+use operators = root.validation.operators
+use ownership = root.validation.ownership
+use writtenTypes = root.validation.writtenTypes
+use {
+	constantType
+	constructorShape
+	FieldOrigin
+	floatConstant
+	FunctionId
+	integerConstant
+	isBinary32
+	Operand
+	operandPlace
+	PathStep
+	Program
+	RecordField
+	StringOperation
+	stringOperationType
+	Value
+	valueInputs
+} = root.program.core
+use { int128, uint128 } = root.ranges
+use { stringOperationName } = root.text.core
+use {
+	booleanType
+	float32Type
+	float64Type
+	Kind
+	observerType
+	Ownership
+	Parameter
+	percentageType
+	sourceType
+	stringArrayType
+	stringType
+	TypeId
+	TypeKind
+	Types
+	voidType
+} = root.types
+use { moduleType, place, Rule, Validator, writeThrough } = root.validation.core
+use { powerOfTwo } = root.validation.operators
+
+export namespace = {
+	-- Only a call can borrow an operand for the duration of the operation.
+	-- A capture or a constructor keeps the supplied value.
+	type Input = Enum { parameter, capture, field }
+
+	-- What receives a value, for the message about it.
+	type Expected = { name: String, valueType: TypeId }
+
+	function operand = (
+		validator: Validator
+		program: Program
+		read: Operand
+	): TypeId? mutates validator => {
+		when read is {
+			Operand.Constant as constant => {
+				let value = integerConstant(read)
+				if value is not none
+					and not int128.contains(value)
+					and not uint128.contains(value) {
+					validator.report(Rule.validRange, "integer constant {value} is beyond 128 bits")
+				}
+				constantType(validator.types, constant)
+			}
+			Operand.Place as { place as path } => place(validator, program, path, false)
+			Operand.Gather => {
+				validator.report(Rule.ownership, "gather is a borrowed argument")
+				none
+			}
+			Operand.Forward | Operand.Copy | Operand.Borrow | Operand.Move => {
+				validator.report(Rule.ownership, "expected a plain read")
+				place(validator, program, read.place, false)
+			}
+		}
+	}
+
+	function operands = (
+		validator: Validator
+		program: Program
+		reads: Array<Operand>
+	): Void mutates validator => {
+		for read in reads {
+			operand(validator, program, read)
+		}
+	}
+
+	-- A storage site takes an independent value.
+	function stored = (
+		validator: Validator
+		program: Program
+		read: Operand
+	): TypeId? mutates validator => {
+		when read is {
+			Operand.Move as { place as path } => {
+				let valueType = place(validator, program, path, false)
+				ownership.consumePlace(validator, program, path)
+				valueType
+			}
+			Operand.Copy as { place as path } => place(validator, program, path, false)
+			else => operand(validator, program, read)
+		}
+	}
+
+	-- What a `return` gives.
+	function returned = (
+		validator: Validator
+		program: Program
+		read: Operand?
+	): Void mutates validator => {
+		let result = validator.owner(program).result
+		mutable isValid = result == voidType
+		if read is not none {
+			let given = stored(validator, program, read)
+			ownership.checkHandle(validator, program, read, result)
+			isValid = validator.types.hasValues(result)
+				and (given is none or fits(validator.types, result, given, read))
+		}
+		if not isValid {
+			validator.report(
+				Rule.returnValue
+				"return does not match result type {validator.show(result)}"
+			)
+		}
+	}
+
+	-- The right side of a statement, with the type of the place that receives it.
+	function value = (
+		validator: Validator
+		program: Program
+		given: Value
+		target: TypeId?
+	): Void mutates validator => {
+		when given is {
+			Value.Array | Value.Record | Value.Tag => construct(validator, program, given, target)
+			Value.Select as { selected } => ownership.select(validator, program, selected, target)
+			else => {
+				let result = resultOf(validator, program, given, target)
+				let isStored = target is none
+					or result is none
+					or fits(
+						validator.types
+						target
+						result
+						if given is Value.Use { copy given.operand } else { none }
+					)
+				if not isStored and target is not none and result is not none {
+					validator.report(
+						Rule.resultType
+						"cannot store {validator.show(result)} in {validator.show(target)}"
+					)
+				}
+			}
+		}
+	}
+
+	function arguments = (
+		validator: Validator
+		program: Program
+		given: Array<Operand>
+		expected: Array<Expected>
+		input: Input
+	): Void mutates validator => {
+		let rule = if input == Input.field { Rule.resultType } else { Rule.callArguments }
+		if expected.length != given.length {
+			validator.report(rule, "expected {expected.length} arguments, found {given.length}")
+		}
+		for read, index in given {
+			let receiver = copy expected.get(index)
+			if input == Input.parameter and read is Operand.Gather {
+				calls.gather(validator, program, read.items, receiver?.valueType)
+			} else {
+				let valueType = argumentType(validator, program, read, input)
+				let isLent = read is Operand.Borrow
+					or read is Operand.Place and input == Input.parameter
+				argument(validator, program, read, valueType, receiver, isLent, rule)
+			}
+		}
+		if input == Input.field {
+			for read in given {
+				if read is Operand.Move {
+					-- Recheck availability to reject overlapping transfers.
+					stored(validator, program, read)
+				}
+			}
+		}
+	}
+
+	function argument = (
+		validator: Validator
+		program: Program
+		read: Operand
+		given: TypeId?
+		expected: Expected?
+		isLent: Boolean
+		rule: Rule
+	): Void mutates validator.errors => {
+		if expected is none {
+			return
+		}
+		if not isLent {
+			ownership.checkHandle(validator, program, read, expected.valueType)
+		}
+		if given is none {
+			return
+		}
+		let isAccepted = fits(validator.types, expected.valueType, given, read)
+			and (not isLent or validator.types.acceptsLoan(expected.valueType, given))
+		if not isAccepted {
+			let wanted = validator.show(expected.valueType)
+			validator.report(
+				rule
+				"argument for {expected.name} requires {wanted}, found {validator.show(given)}"
+			)
+		}
+	}
+
+	-- Whether a value of the type `given`, read from `operand`, goes where `expected` is expected. An
+	-- integer constant must fit the range or name a member of the enumeration, a float constant must
+	-- be a value of the float type. Other values follow `types.accepts`.
+	function fits = (types: Types, expected: TypeId, given: TypeId, read: Operand?): Boolean => {
+		if read is Operand.Constant {
+			let value = integerConstant(read)
+			if value is not none {
+				return fitsInteger(types, expected, given, value)
+			}
+			let float = floatConstant(read)
+			if float is not none {
+				let number = types.alternative(expected, Kind.Number)
+				return number == float32Type and isBinary32(float)
+					or number == float64Type
+					or number == percentageType
+			}
+		}
+		types.accepts(expected, given)
+	}
+}
+
+use { argument, arguments, Expected, fits, Input, operand, operands, stored } = values
+
+function fitsInteger = (types: Types, expected: TypeId, given: TypeId, value: BigInt): Boolean => {
+	if types.bothIntegerKinds(expected) {
+		return types
+			.alternatives(expected)
+			.some((alternative) => {
+				use kind = types.kind(alternative)
+				kind is TypeKind.Integer and kind.contains(value)
+			})
+	}
+	let kind = types.alternativeKind(given)
+	let number = if types.bothNumericKinds(expected) and kind is not none {
+		types.alternative(expected, kind)
+	} else {
+		types.numeric(expected)
+	}
+	if number is none {
+		return false
+	}
+	use receiver = types.kind(number)
+	when receiver is {
+		TypeKind.Integer => receiver.contains(value)
+		TypeKind.Fields as { paths } => 0n <= value < powerOfTwo(paths.length)
+		else => types.member(number, value) is not none
+	}
+}
+
+-- The type of the value, or none when its destination alone decides whether it is right.
+function resultOf = (
+	validator: Validator
+	program: Program
+	given: Value
+	target: TypeId?
+): TypeId? mutates validator => {
+	when given is {
+		Value.Is as { operand as read, member } => {
+			writtenTypes.check(validator, member)
+			let source = operand(validator, program, read)
+			if source is not none and not isAlternative(validator.types, source, member) {
+				validator.report(
+					Rule.operandTypes
+					"{validator.show(member)} is not an alternative of {validator.show(source)}"
+				)
+			}
+			booleanType
+		}
+		Value.Arguments => stringArrayType
+		Value.Module as { module } => moduleType(validator, program, module)
+		Value.Closure as { functionId, captures } =>
+			closure(validator, program, functionId, captures)
+		Value.Use as { operand as read } => {
+			let source = stored(validator, program, read)
+			if target is not none {
+				ownership.checkHandle(validator, program, read, target)
+			}
+			if source is not none and not validator.types.hasValues(source) {
+				validator.report(Rule.operandTypes, "cannot use a {validator.show(source)} operand")
+			}
+			source
+		}
+		Value.Transform as { operation, operands as reads } => {
+			transform(validator, program, operation, reads)
+			stringOperationType(operation)
+		}
+		Value.Slice as { source, start, end } => slice(validator, program, source, start, end)
+		Value.Call as call => {
+			let result = calls.call(validator, program, call, true)
+			if result is not none and validator.types.hasValues(result) { result } else { none }
+		}
+		Value.Start as start => calls.start(validator, program, start)
+		Value.Observer => observerType
+		Value.Source as { path } =>
+			if path is none { sourceType } else { calls.source(validator, program, path) }
+		Value.SourceAmong as { places } => {
+			for path in places {
+				calls.sourcePlace(validator, program, path)
+			}
+			sourceType
+		}
+		Value.Unary as { operator, operand as read, overflow } =>
+			operators.unary(validator, program, operator, read, overflow, target)
+		Value.Binary as { operator, left, right, overflow } =>
+			operators.binary(validator, program, operator, left, right, overflow, target)
+		Value.Array | Value.Record | Value.Tag | Value.Select => none
+	}
+}
+
+function isAlternative = (types: Types, union: TypeId, member: TypeId): Boolean =>
+	types.kind(union) is TypeKind.Union
+		and types.alternatives(union).some((alternative) => types.same(alternative, member))
+
+-- An aggregate, whose layout comes from its destination.
+function construct = (
+	validator: Validator
+	program: Program
+	given: Value
+	target: TypeId?
+): Void mutates validator => {
+	if given is Value.Record {
+		checkSpreads(validator, given.fields)
+	}
+	let shape = if target is none { none } else {
+		constructorShape(validator.types, given, target)
+	}
+	let inputs = valueInputs(given)
+	if shape is none {
+		if target is not none {
+			validator.report(Rule.resultType, "constructor does not match destination")
+		}
+		operands(validator, program, inputs)
+		return
+	}
+	mutable slots: Array<Expected> = []
+	for index in 0..validator.types.slotCount(shape, inputs.length) {
+		let slot = validator.types.slot(shape, index)
+		slots.push({ name = slot.name, valueType = slot.valueType })
+	}
+	arguments(validator, program, inputs, slots, Input.field)
+}
+
+function checkSpreads = (
+	validator: Validator
+	fields: Array<RecordField>
+): Void mutates validator.errors => {
+	for field in fields {
+		if field.origin == FieldOrigin.spread {
+			let step = copy operandPlace(field.operand)?.path.get(-1)
+			if step is not PathStep.Position and step is not PathStep.Shared {
+				validator.report(Rule.operandTypes, "a spread reads a field")
+			}
+		}
+	}
+}
+
+-- The type of an argument, which can lend its place.
+function argumentType = (
+	validator: Validator
+	program: Program
+	read: Operand
+	input: Input
+): TypeId? mutates validator => {
+	when read is {
+		Operand.Move as { place as path } => {
+			-- An aggregate evaluates all its fields before taking
+			-- ownership of any of them.
+			if input == Input.field {
+				return place(validator, program, path, false)
+			}
+		}
+		Operand.Forward as { place as path } => {
+			if input == Input.parameter {
+				return calls.forwarded(validator, program, path)
+			}
+		}
+		Operand.Borrow as { place as path } => {
+			if input != Input.field {
+				return place(validator, program, path, false)
+			}
+		}
+		else => {}
+	}
+	stored(validator, program, read)
+}
+
+function closure = (
+	validator: Validator
+	program: Program
+	id: FunctionId
+	captures: Array<Operand>
+): TypeId? mutates validator => {
+	use called = program.functions.get(id)
+	if called is none {
+		validator.report(Rule.knownCallee, "missing function {id}")
+		operands(validator, program, captures)
+		return none
+	}
+	if called.parameterCount > called.locals.length {
+		return none
+	}
+	mutable captured: Array<Expected> = []
+	mutable parameters: Array<Parameter> = []
+	for local, index in called.locals {
+		if index < called.parameterCount {
+			if index < captures.length {
+				captured.push({ name = local.name, valueType = local.valueType })
+				checkCapture(validator, program, local.ownership, captures[index])
+			} else {
+				parameters.push(local.parameter())
+			}
+		}
+	}
+	arguments(validator, program, captures, captured, Input.capture)
+	if captures.length > called.parameterCount {
+		return none
+	}
+	validator.types.intern(TypeKind.Function {
+		parameters
+		result = called.result
+		errors = called.errors
+		isAsync = called.isAsync
+	})
+}
+
+function checkCapture = (
+	validator: Validator
+	program: Program
+	mode: Ownership
+	capture: Operand
+): Void mutates validator.errors => {
+	let isSlot = capture is Operand.Borrow and capture.place.path.length == 0
+	if mode == Ownership.borrowed and isSlot {
+		return
+	}
+	if mode == Ownership.mutated and capture is Operand.Borrow and isSlot {
+		writeThrough(validator, program, capture.place)
+	} else if mode == Ownership.mutated or mode == Ownership.owned or capture is Operand.Borrow {
+		validator.report(
+			Rule.ownership
+			"a mutable capture borrows a named slot and a stored capture provides a value"
+		)
+	}
+}
+
+function transform = (
+	validator: Validator
+	program: Program
+	operation: StringOperation
+	reads: Array<Operand>
+): Void mutates validator => {
+	let arity = when operation is {
+		StringOperation.replace | StringOperation.replaceAll | StringOperation.padStart | StringOperation.padEnd =>
+			3
+		StringOperation.repeat | StringOperation.split | StringOperation.join => 2
+		else => 1
+	}
+	if reads.length != arity {
+		operands(validator, program, reads)
+		validator.report(
+			Rule.operandTypes
+			"{stringOperationName(operation)} requires {arity} operands"
+		)
+		return
+	}
+	for read, position in reads {
+		let given = operand(validator, program, read)
+		if given is not none and not isTransformed(validator.types, operation, position, given) {
+			validator.report(
+				Rule.operandTypes
+				"invalid {validator.show(given)} operand for {stringOperationName(operation)}"
+			)
+		}
+	}
+}
+
+-- Whether the operation takes this type at this position.
+function isTransformed = (
+	types: Types
+	operation: StringOperation
+	position: Integer
+	given: TypeId
+): Boolean => {
+	if position == 0 and operation == StringOperation.join {
+		use kind = types.kind(given)
+		return kind is TypeKind.Array and kind.item == stringType and not types.isPool(given)
+	}
+	if position == 1 {
+		when operation is {
+			StringOperation.repeat | StringOperation.padStart | StringOperation.padEnd => {
+				return types.isInteger(given)
+			}
+			else => {}
+		}
+	}
+	given == stringType
+}
+
+function slice = (
+	validator: Validator
+	program: Program
+	source: Operand
+	start: Operand
+	end: Operand
+): TypeId? mutates validator => {
+	let given = operand(validator, program, source)
+	calls.index(validator, program, start, Rule.operandTypes)
+	calls.index(validator, program, end, Rule.operandTypes)
+	if given is none {
+		return none
+	}
+	let sequence = validator.types.unfold(given)
+	use kind = validator.types.kind(sequence)
+	when kind is {
+		TypeKind.Array => {
+			if not validator.types.isPool(sequence) {
+				return sequence
+			}
+		}
+		TypeKind.Bytes | TypeKind.String => {
+			return sequence
+		}
+		else => {}
+	}
+	validator.report(Rule.operandTypes, "slice requires an array, bytes or a string")
+	none
+}

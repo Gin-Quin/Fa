@@ -1,0 +1,661 @@
+use values = root.validation.values
+use { append } = deps.foundation
+use {
+	FunctionId
+	isNarrowing
+	LocalId
+	Operand
+	operandPlace
+	PathStep
+	Place
+	placeOf
+	Program
+	Selected
+	Statement
+	Value
+} = root.program.core
+use { quoted } = root.text.tokens
+use { booleanType, noneType, Ownership, TypeId, TypeKind, Types, voidType } = root.types
+use {
+	checkPlace
+	checkScope
+	declare
+	knownLocal
+	place
+	Rule
+	Validator
+	writeThrough
+} = root.validation.core
+use { startsWith } = root.validation.flow
+
+export namespace = {
+	-- A borrow of a borrow keeps the original root. Index operands describe
+	-- the path at binding time. Only that path's shape is needed for writes.
+	type Owners = {
+		references: Map<LocalId, Place> = []
+		-- A projected operand can be observed up to the last use of its
+		-- source. Its field positions belong to the projected layout.
+		views: Map<LocalId, Place> = []
+		-- A dynamic projection keeps the owner for permissions, and the
+		-- promised slot type for writes through a guarded selection.
+		selected: Map<LocalId, TypeId> = []
+		-- The locals that hold a copy of a module value. Nothing can be selected in the storage of a
+		-- copy, which ends before the selection is resolved.
+		copies: Set<LocalId> = []
+		exposed: Set<LocalId> = []
+		deferred: Set<LocalId> = []
+
+		function isReference = (self, local: LocalId): Boolean => self.references.includes(local)
+
+		-- A view is an observation of its source as a whole. A reference
+		-- into it inherits the lifetime of that observation, even though its
+		-- path uses the field positions of the projected type.
+		function invalidated = (self, moved: Place): Array<LocalId> => {
+			mutable found: Array<LocalId> = []
+			for (alias, path) in self.references {
+				if self.#observes(alias, path, moved) {
+					found.push(alias)
+				}
+			}
+			for (alias, path) in self.views {
+				if self.#observes(alias, path, moved) {
+					found.push(alias)
+				}
+			}
+			found
+		}
+
+		function #observes = (self, alias: LocalId, path: Place, moved: Place): Boolean => {
+			use viewed = self.views.get(path.local)
+			if viewed is not none {
+				return viewed.local == moved.local
+					and (startsWith(viewed.path, moved.path) or startsWith(moved.path, viewed.path))
+			}
+			path.local == moved.local
+				and (startsWith(path.path, moved.path)
+					or self.views.includes(alias) and startsWith(moved.path, path.path))
+		}
+
+		function root = (self, local: LocalId): LocalId =>
+			self.references.get(local)?.local ?? local
+
+		-- The place in the local that owns it.
+		function resolve = (self, place: Place): Place => {
+			use owner = self.references.get(place.local)
+			if owner is none {
+				return copy place
+			}
+			mutable resolved = copy owner
+			append(resolved.path, place.path)
+			resolved
+		}
+
+		function addView = (self, local: LocalId, source: Place): Void mutates self.views => {
+			let owner = self.resolve(source)
+			let viewed = copy self.views.get(owner.local)
+			self.views[local] = viewed ?? owner
+		}
+
+		-- Whether a place is a view step, which shows a part of its owner and has no slot. A selection
+		-- in a view can be one of its items, so only the steps after it count.
+		function isPart = (self, place: Place): Boolean => {
+			let path = if self.selected.includes(place.local) { copy place.path } else {
+				self.resolve(place).path
+			}
+			mutable index = path.length - 1
+			while index >= 0 {
+				if not isNarrowing(path[index]) {
+					return path[index] is PathStep.View
+				}
+				index -= 1
+			}
+			false
+		}
+	}
+
+	-- A value that keeps the path below an owner.
+	function select = (
+		validator: Validator
+		program: Program
+		source: Selected?
+		target: TypeId?
+	): Void mutates validator => {
+		let kind = if target is none { TypeKind.None } else { copy validator.types.kind(target) }
+		if target is none or kind is not TypeKind.Selection {
+			validator.report(Rule.ownership, "a selection needs a selection destination")
+			return
+		}
+		if source is none {
+			if not kind.optional {
+				validator.report(Rule.ownership, "a required selection cannot be absent")
+			}
+			return
+		}
+		let owner = selectionOwner(validator, program, source.owner)
+		let item = borrowSource(validator, program, source.place, source.guard)
+		let base = validator.owners.resolve(source.owner)
+		let path = validator.owners.resolve(source.place)
+		if owner is not none and not validator.types.same(owner, kind.owner)
+			or source.guard is not none and not kind.optional
+			or item is not none and not isSelected(validator.types, item, kind.item, target)
+			or path.path.length < base.path.length
+			or not isBelow(base, path) {
+			validator.report(Rule.ownership, "the selected place must belong to its declared owner")
+		}
+	}
+
+	function resolveSelection = (
+		validator: Validator
+		program: Program
+		local: LocalId
+		owner: Place
+		selection: Operand
+		rebind: Boolean
+	): Void mutates validator => {
+		let base = selectionOwner(validator, program, owner)
+		let source = values.operand(validator, program, selection)
+		if source is not none {
+			let kind = copy validator.types.kind(source)
+			if kind is TypeKind.Selection {
+				validator.owners.selected[local] = kind.item
+			}
+		}
+		let destination = if rebind {
+			let binding = knownLocal(validator, program, local) ?? return
+			if not checkScope(validator, local, binding) {
+				return
+			}
+			if not validator.owners.isReference(local)
+				or validator.owners.root(local) != validator.owners.root(owner.local) {
+				validator.report(Rule.ownership, "a new selection must preserve its owner")
+			}
+			binding.valueType
+		} else {
+			declare(validator, program, local, Ownership.borrowed)
+		}
+		if base is not none
+			and source is not none
+			and destination is not none
+			and not selects(validator.types, source, base, destination) {
+			validator.report(Rule.ownership, "selection, owner and item have incompatible types")
+		}
+		validator.owners.references[local] = validator.owners.resolve(owner)
+		validator.flow.assign(local)
+	}
+
+	function clearReference = (
+		validator: Validator
+		program: Program
+		local: LocalId
+	): Void mutates validator => {
+		let binding = knownLocal(validator, program, local) ?? return
+		if checkScope(validator, local, binding) {
+			if not validator.owners.isReference(local)
+				or not validator.types.hasNone(binding.valueType) {
+				validator.report(Rule.ownership, "only an optional reference can be cleared")
+			}
+			validator.flow.assign(local)
+		}
+	}
+
+	function borrow = (
+		validator: Validator
+		program: Program
+		local: LocalId
+		path: Place
+		guard: Operand?
+	): Void mutates validator => {
+		let source = borrowSource(validator, program, path, guard)
+		let target = declare(validator, program, local, Ownership.borrowed)
+		if source is not none
+			and target is not none
+			and not validator.types.same(source, target)
+			and (guard is not none or not isPayload(validator.types, target, source)) {
+			validator.report(
+				Rule.ownership
+				"cannot borrow {validator.show(source)} as {validator.show(target)}"
+			)
+		}
+		let selected = validator.owners.selected.get(path.local)
+		if selected is not none {
+			let storage = if path.path.length == 0 { selected } else {
+				path.valueType(validator.types, validator.owner(program))
+			}
+			if storage is not none {
+				validator.owners.selected[local] = storage
+			}
+		}
+		validator.owners.references[local] = validator.owners.resolve(path)
+		validator.flow.assign(local)
+	}
+
+	-- The owner and projection are fixed. The executable binding contains
+	-- the index values, which may change at each reborrow.
+	function reborrow = (
+		validator: Validator
+		program: Program
+		local: LocalId
+		path: Place
+		guard: Operand?
+	): Void mutates validator => {
+		let binding = knownLocal(validator, program, local) ?? return
+		if not checkScope(validator, local, binding) {
+			return
+		}
+		let source = borrowSource(validator, program, path, guard) ?? return
+		if validator.types.hasNone(source) and not validator.types.hasNone(binding.valueType) {
+			validator.report(
+				Rule.ownership
+				"a reborrow can only add absence to an optional reference"
+			)
+		}
+		let next = validator.owners.resolve(path)
+		let previous = copy validator.owners.references.get(local)
+		let isCompatible = previous is not none
+			and previous.path.length == next.path.length
+			and isBelow(previous, next)
+		if not isCompatible {
+			validator.report(Rule.ownership, "reborrow must preserve the owner and projection")
+		}
+		validator.flow.assign(local)
+	}
+
+	function expose = (
+		validator: Validator
+		local: LocalId
+	): Void mutates validator.errors, validator.owners => {
+		if validator.owners.isReference(local) {
+			validator.report(Rule.ownership, "cannot expose a local reference")
+		}
+		validator.owners.exposed.add(local)
+	}
+
+	function dropLocal = (
+		validator: Validator
+		program: Program
+		id: LocalId
+		drop: FunctionId?
+		isConditional: Boolean
+	): Void mutates validator => {
+		let local = knownLocal(validator, program, id) ?? return
+		if checkScope(validator, id, local)
+			and not isConditional
+			and not validator.flow.isAssigned(id) {
+			validator.report(Rule.assignedBeforeRead, "{quoted(local.name)} may be unassigned")
+		}
+		consume(validator, program, id)
+		if drop is not none {
+			destructor(validator, program, local.valueType, drop)
+		}
+	}
+
+	function defer = (
+		validator: Validator
+		program: Program
+		id: LocalId
+		drop: FunctionId
+	): Void mutates validator => {
+		let local = knownLocal(validator, program, id) ?? return
+		checkScope(validator, id, local)
+		if local.ownership != Ownership.owned or not validator.owners.deferred.add(id) {
+			validator.report(Rule.ownership, "a deferred drop needs a distinct owned local")
+		}
+		destructor(validator, program, local.valueType, drop)
+	}
+
+	function finalize = (
+		validator: Validator
+		program: Program
+		path: Place
+		drop: FunctionId
+		next: Statement?
+	): Void mutates validator => {
+		let local = knownLocal(validator, program, path.local) ?? return
+		if path.path.length == 0 and local.ownership == Ownership.owned {
+			-- A replacement preserves aliases of the slot. Its old contents
+			-- may already have moved, so guard the call with the live flag.
+			checkScope(validator, path.local, local)
+			if not isReplaced(validator, program, path, next)
+				or not validator.owners.deferred.includes(path.local) {
+				validator.report(
+					Rule.ownership
+					"finalizing a local requires deferred cleanup and an immediate replacement"
+				)
+			}
+			destructor(validator, program, local.valueType, drop)
+			return
+		}
+		let valueType = checkPlace(validator, program, path, false, true) ?? return
+		if path.path.length == 0
+			and not validator.owners.isReference(path.local)
+			and local.ownership != Ownership.mutated {
+			validator.report(Rule.ownership, "a finalizer needs a field or an item")
+		}
+		destructor(validator, program, valueType, drop)
+	}
+
+	function deferChild = (
+		validator: Validator
+		program: Program
+		path: Place
+		drop: FunctionId
+	): Void mutates validator => {
+		let valueType = checkPlace(validator, program, path, false, true) ?? return
+		if not isDestroyedChild(validator, program, path) {
+			validator.report(
+				Rule.ownership
+				"a deferred child must belong to the destructor parameter"
+			)
+		}
+		-- The enclosing test can select an alternative of a union.
+		let target = program.functions.get(drop)?.locals.get(0)?.valueType
+		let alternatives = copy validator.types.alternatives(valueType)
+		let isSelected = target is not none
+			and alternatives.some((alternative) => validator.types.same(alternative, target))
+		destructor(
+			validator
+			program
+			if target is not none and isSelected { target } else { valueType }
+			drop
+		)
+	}
+
+	function destructor = (
+		validator: Validator
+		program: Program
+		valueType: TypeId
+		id: FunctionId
+	): Void mutates validator.errors => {
+		use called = program.functions.get(id)
+		if called is none {
+			validator.report(Rule.knownCallee, "missing destructor {id}")
+			return
+		}
+		use parameter = called.locals.get(0)
+		let borrowsValue = parameter is not none
+			and parameter.ownership == Ownership.borrowed
+			and validator.types.same(parameter.valueType, valueType)
+		if called.parameterCount != 1
+			or not borrowsValue
+			or called.result != voidType
+			or called.errors is not none
+			or called.isAsync {
+			validator.report(
+				Rule.ownership
+				"{called.name} must borrow one {validator.show(valueType)} and return Void without throwing or waiting"
+			)
+		}
+	}
+
+	-- Only record fields can leave an individually assignable hole.
+	-- A last use through an index consumes its containing collection.
+	function consumePlace = (
+		validator: Validator
+		program: Program
+		source: Place
+	): Void mutates validator => {
+		if source.path.includes(PathStep.Contents) {
+			validator.report(Rule.ownership, "cannot move a part of a cell")
+			return
+		}
+		let field = consumed(source)
+		let local = copy validator.owner(program).locals.get(source.local)
+		if field.path.length == 0 {
+			consume(validator, program, source.local)
+		} else if local?.ownership != Ownership.owned
+			or validator.owners.exposed.includes(source.local) {
+			validator.report(Rule.ownership, "cannot move a field of a borrowed or exposed local")
+		} else {
+			validator.flow.takeField(field)
+			for alias in validator.owners.invalidated(field) {
+				validator.flow.consume(alias)
+			}
+		}
+	}
+
+	-- Only a move gives a task or an observer to a place that can hold one, at any depth.
+	function checkHandle = (
+		validator: Validator
+		program: Program
+		operand: Operand
+		target: TypeId
+	): Void mutates validator.errors => {
+		if operand is not Operand.Copy and operand is not Operand.Place {
+			return
+		}
+		use types = validator.types
+		let source = operand.place.valueType(types, validator.owner(program)) ?? return
+		let isCopied = types
+			.shared(target, source)
+			.some((pair) => types.holdsHandle(pair.right) and types.holdsHandle(pair.left))
+		if isCopied {
+			validator.report(
+				Rule.ownership
+				"a task or an observer has a single handle, which moves"
+			)
+		}
+	}
+
+	-- Check the contract independently of the types. A parameter supplied
+	-- by a closure can be read on every invocation, so it must borrow.
+	function checkContract = (
+		validator: Validator
+		program: Program
+		arguments: Array<Operand>
+		parameters: Array<Ownership>
+	): Void mutates validator => {
+		mutable lent: Array<Place> = []
+		for argument, index in arguments {
+			let mode = parameters.get(index) ?? break
+			when mode is {
+				Ownership.owned => checkTaken(validator, argument, lent)
+				Ownership.mutated => {
+					if argument is Operand.Borrow {
+						writeThrough(validator, program, argument.place)
+						lent.push(validator.owners.resolve(argument.place))
+					} else if argument is Operand.Gather {
+						for part in argument.items {
+							writeThrough(validator, program, part.place)
+							lent.push(validator.owners.resolve(part.place))
+						}
+					} else {
+						validator.report(
+							Rule.ownership
+							"a mutable parameter needs an explicit borrow"
+						)
+					}
+				}
+				Ownership.borrowed => {
+					if argument is Operand.Move {
+						validator.report(Rule.ownership, "cannot move into a borrowed parameter")
+					} else if argument is Operand.Gather {
+						for part in argument.items {
+							lent.push(validator.owners.resolve(part.place))
+						}
+					} else if argument is Operand.Borrow
+						or argument is Operand.Place
+							and not isImmediate(validator, program, argument.place) {
+						lent.push(validator.owners.resolve(argument.place))
+					}
+				}
+				Ownership.view => {
+					if argument is Operand.Gather {
+						for part in argument.items {
+							lent.push(validator.owners.resolve(part.place))
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+use { destructor } = ownership
+
+-- An owned parameter needs a value of its own, that no other argument lends.
+function checkTaken = (
+	validator: Validator
+	argument: Operand
+	lent: Array<Place>
+): Void mutates validator.errors => {
+	when argument is {
+		Operand.Place | Operand.Borrow | Operand.Forward =>
+			validator.report(Rule.ownership, "an owned parameter needs a copy, move or constant")
+		Operand.Gather => validator.report(Rule.ownership, "a variadic list cannot be taken")
+		Operand.Move as { place } => {
+			let moved = consumed(place)
+			let isLent = lent.some(
+				(other) =>
+					other.local == moved.local
+						and (startsWith(other.path, moved.path)
+							or startsWith(moved.path, other.path))
+			)
+			if isLent {
+				validator.report(Rule.ownership, "cannot borrow and move the same owner in a call")
+			}
+		}
+		Operand.Constant | Operand.Copy => {}
+	}
+}
+
+function isImmediate = (validator: Validator, program: Program, path: Place): Boolean => {
+	let valueType = path.valueType(validator.types, validator.owner(program))
+	valueType is not none and validator.types.isImmediate(valueType)
+}
+
+-- Whether the steps that two places share are the same, whatever the values of their indices: a
+-- reference that moved can designate a place that another one names in its own way.
+function isBelow = (owner: Place, path: Place): Boolean =>
+	owner.local == path.local
+		and owner.path.every((step, index) => {
+			use other = path.path.get(index)
+			other is none
+				or step is PathStep.Index and other is PathStep.Index
+				or step is PathStep.Byte and other is PathStep.Byte
+				or step is PathStep.View and other is PathStep.View
+				or step == other
+		})
+
+-- Whether a selection of `item` can designate a place of this type.
+function isSelected = (types: Types, given: TypeId, item: TypeId, selection: TypeId): Boolean =>
+	types.same(given, item)
+		or types.same(given, types.readType(selection))
+		or types.isOptionalOf(given, item)
+
+function selects = (types: Types, source: TypeId, owner: TypeId, destination: TypeId): Boolean => {
+	use kind = types.kind(source)
+	if kind is not TypeKind.Selection {
+		return false
+	}
+	types.same(kind.owner, owner)
+		and (types.same(types.readType(source), destination)
+			or not kind.optional and types.isOptionalOf(destination, kind.item))
+}
+
+-- Whether every alternative of `target` is one of `source`: an explicit
+-- non-optional alias can select a proven payload.
+function isPayload = (types: Types, target: TypeId, source: TypeId): Boolean =>
+	types
+		.alternatives(target)
+		.every(
+			(member) =>
+				types
+					.alternatives(source)
+					.some((alternative) => types.same(alternative, member))
+		)
+
+function selectionOwner = (
+	validator: Validator
+	program: Program
+	owner: Place
+): TypeId? mutates validator => {
+	if validator.owners.copies.includes(validator.owners.root(owner.local)) {
+		validator.report(
+			Rule.ownership
+			"a selection needs the module value of its owner, not a copy"
+		)
+	}
+	place(validator, program, owner, false)
+}
+
+function borrowSource = (
+	validator: Validator
+	program: Program
+	path: Place
+	guard: Operand?
+): TypeId? mutates validator => {
+	if guard is not none {
+		let given = values.operand(validator, program, guard)
+		if given is not none and given != booleanType {
+			validator.report(Rule.booleanCondition, "a reference guard requires a Boolean")
+		}
+	}
+	let valueType = place(validator, program, path, false) ?? return none
+	if guard is not none and not validator.types.hasNone(valueType) {
+		validator.types.union([valueType, noneType])
+	} else {
+		valueType
+	}
+}
+
+function consume = (
+	validator: Validator
+	program: Program
+	id: LocalId
+): Void mutates validator => {
+	let local = copy validator.owner(program).locals.get(id) ?? return
+	if local.ownership != Ownership.owned
+		or local.isStatic
+		or validator.owners.exposed.includes(id) {
+		validator.report(Rule.ownership, "cannot consume {quoted(local.name)}")
+		return
+	}
+	validator.flow.consume(id)
+	for reference in validator.owners.invalidated(placeOf(id)) {
+		validator.flow.consume(reference)
+	}
+}
+
+-- Whether the next statement gives a new value to the local, from another owned one.
+function isReplaced = (
+	validator: Validator
+	program: Program
+	path: Place
+	next: Statement?
+): Boolean => {
+	if next is not Statement.Assign or next.place != path or next.value is not Value.Use {
+		return false
+	}
+	let source = operandPlace(next.value.operand) ?? return true
+	let local = copy validator.owner(program).locals.get(source.local)
+	source.path.length == 0 and source.local != path.local and local?.ownership == Ownership.owned
+}
+
+-- Whether the place is a child of the parameter of a destructor.
+function isDestroyedChild = (validator: Validator, program: Program, path: Place): Boolean => {
+	use owner = validator.owner(program)
+	use parameter = owner.locals.get(0)
+	if parameter is none {
+		return false
+	}
+	let isUnion = validator.types.kind(parameter.valueType) is TypeKind.Union
+	path.local == 0
+		and (path.path.length > 0 or isUnion)
+		and owner.parameterCount == 1
+		and parameter.ownership == Ownership.borrowed
+		and owner.errors is none
+		and owner.result == voidType
+		and not owner.isAsync
+}
+
+-- What a move leaves without a value: a field, or the whole collection of an item.
+function consumed = (source: Place): Place => {
+	mutable fields: Array<PathStep> = []
+	for step in source.path {
+		if step is not PathStep.Position and step is not PathStep.Shared {
+			break
+		}
+		fields.push(copy step)
+	}
+	Place { local = source.local, path = fields }
+}

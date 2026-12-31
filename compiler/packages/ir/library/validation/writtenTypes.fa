@@ -1,0 +1,307 @@
+use { isIdentifier, isPrivateField, isReserved, isTag } = root.names
+use { int64, int128, IntegerRange, uint128 } = root.ranges
+use { quoted } = root.text.tokens
+use {
+	ArrayStorage
+	compareKinds
+	Field
+	FunctionType
+	Kind
+	Member
+	noneType
+	Ownership
+	Selection
+	Tagged
+	TypeId
+	TypeKind
+	Types
+} = root.types
+use { Rule, Validator } = root.validation.core
+
+export namespace = {
+	-- Check every type, including those nested inside a record. A type without a mistake is checked
+	-- once.
+	function check = (
+		validator: Validator
+		id: TypeId
+	): Void mutates validator.errors, validator.validTypes => {
+		if validator.validTypes.includes(id) {
+			return
+		}
+		let before = validator.errors.length
+		checkType(validator, id)
+		if validator.errors.length == before {
+			validator.validTypes.add(id)
+		}
+	}
+}
+
+use { check } = writtenTypes
+
+function checkType = (
+	validator: Validator
+	id: TypeId
+): Void mutates validator.errors, validator.validTypes => {
+	use kind = validator.types.kind(id)
+	when kind is {
+		TypeKind.Recursive as { key } => {
+			if validator.types.layouts.position(key) is none {
+				validator.report(Rule.validLayout, "unknown layout {key}")
+			}
+		}
+		TypeKind.Union as { alternatives } => checkUnion(validator, id, alternatives)
+		TypeKind.Tagged as tagged => checkTagged(validator, id, tagged)
+		TypeKind.Selection as selection => checkSelection(validator, selection)
+		TypeKind.Function as signature => checkSignature(validator, signature)
+		TypeKind.Task as { result, errors } => {
+			if errors is not none and not validator.types.hasValues(errors) {
+				validator.report(Rule.errorTypes, "invalid error type of {validator.show(id)}")
+			}
+			check(validator, result)
+			if errors is not none {
+				check(validator, errors)
+			}
+		}
+		TypeKind.Map as { item } => {
+			if not isEntry(validator.types, item) {
+				validator.report(Rule.validArray, "invalid map entry type {validator.show(item)}")
+			}
+			checkItems(validator, id, item)
+		}
+		TypeKind.Set as { item } => checkItems(validator, id, item)
+		TypeKind.Array as { item } => checkItems(validator, id, item)
+		TypeKind.Cell as { contents } => {
+			if not validator.types.hasValues(contents) {
+				validator.report(Rule.validRecord, "invalid cell {validator.show(id)}")
+			}
+			checkPart(validator, Rule.validRecord, contents)
+		}
+		TypeKind.Record as { fields } => checkRecord(validator, id, fields)
+		TypeKind.Fields as { paths } => {
+			if not areFlags(paths) {
+				validator.report(Rule.validFields, "invalid flag paths in {validator.show(id)}")
+			}
+		}
+		TypeKind.Enumeration as { members } => {
+			if not areMembers(members) {
+				validator.report(Rule.validEnumeration, "invalid enumeration {validator.show(id)}")
+			}
+		}
+		TypeKind.Integer as range => checkRange(validator, id, range)
+		else => {}
+	}
+}
+
+-- A place has its source beside it, so that no copy or comparison of a value meets one.
+function checkPart = (
+	validator: Validator
+	rule: Rule
+	id: TypeId
+): Void mutates validator.errors, validator.validTypes => {
+	if validator.types.alternative(id, Kind.Source) is not none {
+		validator.report(rule, "a source is never a part of a value")
+	}
+	check(validator, id)
+}
+
+function checkUnion = (
+	validator: Validator
+	id: TypeId
+	alternatives: Array<TypeId>
+): Void mutates validator.errors, validator.validTypes => {
+	if not isUnion(validator.types, alternatives) {
+		validator.report(Rule.validUnion, "invalid union {validator.show(id)}")
+	}
+	for alternative in alternatives {
+		check(validator, alternative)
+	}
+}
+
+-- At least two alternatives, each of its own kind, in the order of the kinds.
+function isUnion = (types: Types, alternatives: Array<TypeId>): Boolean => {
+	mutable previous: Kind? = none
+	mutable hasLone = false
+	for alternative in alternatives {
+		let kind = types.alternativeKind(alternative) ?? return false
+		if previous is not none and compareKinds(previous, kind) >= 0 {
+			return false
+		}
+		previous = copy kind
+		hasLone = hasLone or kind is Kind.Cell or kind is Kind.Pointer
+	}
+	-- A cell or a pointer has no other alternative than `none`.
+	alternatives.length >= 2
+		and (not hasLone or alternatives.length == 2 and alternatives.get(1) == noneType)
+}
+
+function checkTagged = (
+	validator: Validator
+	id: TypeId
+	tagged: Tagged
+): Void mutates validator.errors, validator.validTypes => {
+	if not isTag(tagged.tag)
+		or tagged.data is not none and not validator.types.hasValues(tagged.data) {
+		validator.report(Rule.validTag, "invalid tagged type {validator.show(id)}")
+	}
+	if tagged.data is not none {
+		checkPart(validator, Rule.validTag, tagged.data)
+	}
+}
+
+function checkSelection = (
+	validator: Validator
+	selection: Selection
+): Void mutates validator.errors, validator.validTypes => {
+	check(validator, selection.owner)
+	check(validator, selection.item)
+	if not validator.types.hasValues(selection.item)
+		or not validator.types.hasValues(selection.owner) {
+		validator.report(Rule.ownership, "a selection needs storage for its owner and item")
+	}
+}
+
+function checkSignature = (
+	validator: Validator
+	signature: FunctionType
+): Void mutates validator.errors, validator.validTypes => {
+	if signature.parameters.some((parameter) => parameter.ownership == Ownership.view) {
+		validator.report(Rule.ownership, "only a local can be a projected view")
+	}
+	for parameter in signature.parameters {
+		checkInput(validator, parameter.valueType)
+	}
+	if signature.errors is not none {
+		checkInput(validator, signature.errors)
+	}
+	check(validator, signature.result)
+}
+
+function checkInput = (
+	validator: Validator
+	id: TypeId
+): Void mutates validator.errors, validator.validTypes => {
+	if not validator.types.hasValues(id) {
+		validator.report(Rule.validFunction, "invalid parameter or error type {validator.show(id)}")
+	}
+	check(validator, id)
+}
+
+-- Whether an item of a map is a pair of its key and its value.
+function isEntry = (types: Types, item: TypeId): Boolean =>
+	types.isTuple(item) and types.fields(item).length == 2
+
+function checkItems = (
+	validator: Validator
+	id: TypeId
+	item: TypeId
+): Void mutates validator.errors, validator.validTypes => {
+	let key = validator.types.key(id)
+	if key is not none and not validator.types.canBeKey(key) {
+		validator.report(Rule.validArray, "table key {validator.show(key)} has no equality")
+	}
+	if not validator.types.hasValues(item) {
+		validator.report(Rule.validArray, "invalid array item type {validator.show(item)}")
+	}
+	use kind = validator.types.kind(id)
+	if kind is TypeKind.Array
+		and kind.storage is ArrayStorage.Columnar
+		and validator.types.kind(validator.types.unfold(item)) is not TypeKind.Record {
+		validator.report(Rule.validArray, "{validator.show(item)} has no fields to store apart")
+	}
+	checkPart(validator, Rule.validArray, item)
+}
+
+-- A tuple names its fields by their positions, an object by distinct identifiers.
+function checkRecord = (
+	validator: Validator
+	id: TypeId
+	fields: Array<Field>
+): Void mutates validator.errors, validator.validTypes => {
+	let isTuple = validator.types.isTuple(id)
+	if isTuple and fields.length < 2 {
+		validator.report(Rule.validRecord, "{validator.show(id)} is a tuple of one item")
+	}
+	mutable names: Set<String> = []
+	for field in fields {
+		if not isTuple and (not isFieldName(field.name) or not names.add(field.name)) {
+			validator.report(Rule.validRecord, "invalid or duplicate field {quoted(field.name)}")
+		}
+		if not validator.types.hasValues(field.valueType) {
+			validator.report(
+				Rule.validRecord
+				"field {quoted(field.name)} has type {validator.show(field.valueType)}"
+			)
+		}
+		checkPart(validator, Rule.validRecord, field.valueType)
+	}
+}
+
+function isFieldName = (name: String): Boolean =>
+	isPrivateField(name) or isIdentifier(name) and not isReserved(name)
+
+function areMembers = (members: Array<Member>): Boolean => {
+	mutable names: Set<String> = []
+	mutable values: Set<BigInt> = []
+	members.length > 0
+		and members.every(
+			(member) =>
+				isIdentifier(member.name)
+					and not isReserved(member.name)
+					and names.add(member.name)
+					and member.value >= 0n
+					and int64.contains(member.value)
+					and values.add(member.value)
+		)
+}
+
+function checkRange = (
+	validator: Validator
+	id: TypeId
+	range: IntegerRange
+): Void mutates validator.errors => {
+	if range.minimum > range.maximum {
+		validator.report(Rule.validRange, "minimum exceeds maximum in {validator.show(id)}")
+	}
+	-- The hull of disjoint signed and unsigned alternatives can
+	-- cross zero and still reach the top of UInt128.
+	let isStored = if range.wide {
+		range.minimum >= int128.minimum and range.maximum <= uint128.maximum
+	} else {
+		int64.includes(range)
+	}
+	if not isStored {
+		validator.report(Rule.validRange, "{validator.show(id)} exceeds the range of its storage")
+	}
+}
+
+-- Every group occupies one uninterrupted run of bits. A name cannot be both
+-- a leaf and a group, and a leaf cannot receive two bits.
+function areFlags = (paths: Array<String>): Boolean => {
+	if paths.length > 128 {
+		return false
+	}
+	mutable leaves: Set<String> = []
+	mutable groups: Set<String> = []
+	mutable previous = ""
+	for path in paths {
+		let parts = path.split(".")
+		if parts.some((part) => not isIdentifier(part) or isReserved(part))
+			or groups.includes(path)
+			or not leaves.add(path) {
+			return false
+		}
+		mutable group = ""
+		for part, index in parts {
+			if index > 0 {
+				if leaves.includes(group)
+					or not groups.add(group) and not previous.startsWith("{group}.") {
+					return false
+				}
+				group += "."
+			}
+			group += part
+		}
+		previous = path
+	}
+	true
+}

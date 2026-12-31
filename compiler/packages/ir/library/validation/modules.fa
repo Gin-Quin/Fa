@@ -1,0 +1,127 @@
+-- An entry can only add bindings, at its outer level. Check a called body
+-- with the bindings available at the first possible call from that entry. An entry with bindings
+-- runs once, so nothing calls it.
+use {
+	Block
+	Callee
+	FunctionId
+	ModuleId
+	Outside
+	Program
+	Statement
+	statementCall
+	statementStart
+	Value
+} = root.program.core
+use { Rule, Validator } = root.validation.core
+
+export namespace = {
+	function check = (
+		validator: Validator
+		program: Program
+	): Void mutates validator.errors, validator.functionId => {
+		checkFrom(validator, program, program.entry)
+		for test in program.tests {
+			checkFrom(validator, program, test.functionId)
+		}
+	}
+}
+
+type Reach = {
+	available: Set<ModuleId> = []
+	visited: Set<FunctionId> = []
+	pending: Array<FunctionId> = []
+}
+
+function checkFrom = (
+	validator: Validator
+	program: Program
+	entry: FunctionId
+): Void mutates validator.errors, validator.functionId => {
+	mutable reach: Reach = {}
+	program
+		.functionAt(entry)
+		.body
+		.eachStatement((statement) => {
+			if statement is Statement.Expose {
+				reach.available.add(statement.module)
+			}
+			validator.functionId = entry
+			inspect(validator, statement, reach)
+			loop {
+				let called = reach.pending.pop() ?? break
+				if reach.visited.add(called) {
+					checkCalled(validator, program, called, reach)
+				}
+			}
+		})
+}
+
+function checkCalled = (
+	validator: Validator
+	program: Program
+	called: FunctionId
+	reach: Reach
+): Void mutates validator.errors, validator.functionId, reach.pending => {
+	use owner = program.functionAt(called)
+	validator.functionId = called
+	if owner.body.statements.some((statement) => statement is Statement.Expose) {
+		validator.report(Rule.validFunction, "an entry that exposes module values is called")
+	}
+	if owner.outside is Outside.Foreign {
+		for callback in owner.outside.callbacks() {
+			reach.pending.push(callback)
+		}
+	}
+	owner.body.eachStatement((statement) => inspect(validator, statement, reach))
+}
+
+-- Adds the functions that the statement can run, and checks the module values that it reads.
+function inspect = (
+	validator: Validator
+	statement: Statement
+	reach: Reach
+): Void mutates validator.errors, reach.pending => {
+	let call = statementCall(statement)
+	if call is not none and call.callee is Callee.Function {
+		reach.pending.push(call.callee.functionId)
+	}
+	let start = statementStart(statement)
+	if start is not none {
+		reach.pending.push(start.functionId)
+		if start.destructor is not none {
+			reach.pending.push(start.destructor)
+		}
+	}
+	let destructor = destructorOf(statement)
+	if destructor is not none {
+		reach.pending.push(destructor)
+	}
+	let value = valueOf(statement)
+	if value is Value.Module and not reach.available.includes(value.module) {
+		validator.report(
+			Rule.validFunction
+			"module value {value.module} can be read before it is exposed"
+		)
+	} else if value is Value.Closure {
+		reach.pending.push(value.functionId)
+	}
+}
+
+function destructorOf = (statement: Statement): FunctionId? => {
+	when statement is {
+		Statement.Drop as { destructor } => destructor
+		Statement.Defer as { destructor } => destructor
+		Statement.DeferChild as { destructor } => destructor
+		Statement.Finalize as { destructor } => destructor
+		else => none
+	}
+}
+
+function valueOf = (statement: Statement): Value? => {
+	when statement is {
+		Statement.Declare as { value } => copy value
+		Statement.Assign as { value } => copy value
+		else => none
+	}
+}

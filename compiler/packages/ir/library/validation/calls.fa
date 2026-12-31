@@ -1,0 +1,703 @@
+use ownership = root.validation.ownership
+use values = root.validation.values
+use {
+	Block
+	Builtin
+	Call
+	Callee
+	changesFirstArgument
+	Function
+	FunctionId
+	Label
+	Local
+	LocalId
+	observes
+	Operand
+	Parallel
+	Place
+	placeOf
+	Program
+	read
+	SourcePath
+	SourceStep
+	Start
+	Statement
+	statementCall
+	statementStart
+	stringConstant
+	VariadicItem
+	waits
+} = root.program.core
+use { positions } = root.validation.operators
+use { builtinName } = root.text.core
+use {
+	ArrayStorage
+	bigIntType
+	booleanType
+	float32Type
+	float64Type
+	int53Type
+	isPoolStorage
+	Kind
+	nativeIntegerType
+	noneType
+	observerType
+	Ownership
+	percentageType
+	sourceType
+	stringType
+	TaskType
+	TypeId
+	TypeKind
+	Types
+	voidType
+} = root.types
+use { place, Rule, Validator, writeThrough } = root.validation.core
+use { Expected, fits, Input } = root.validation.values
+
+export namespace = {
+	-- The result type of the callee, whatever it is.
+	function call = (
+		validator: Validator
+		program: Program
+		called: Call
+		isValue: Boolean
+	): TypeId? mutates validator => {
+		checkWait(validator, program, called)
+		let result = when called.callee is {
+			Callee.Builtin as { builtin } => builtinCall(validator, program, called, builtin)
+			Callee.Indirect as { local } =>
+				indirectCall(validator, program, local, called.arguments)
+			Callee.Function as { functionId } =>
+				directCall(validator, program, functionId, called.arguments)
+		} ?? return none
+		let hasValue = validator.types.hasValues(result)
+		if isValue and not hasValue {
+			validator.report(Rule.callResult, "a {validator.show(result)} call has no value")
+		} else if not isValue and hasValue {
+			validator.report(Rule.callResult, "a call result must be used")
+		}
+		result
+	}
+
+	-- The rounds of a parallel loop leave it by its own end or by an error, and never wait.
+	function parallelLoop = (
+		validator: Validator
+		program: Program
+		parallelism: Parallel
+		label: Label
+		body: Block
+	): Void mutates validator => {
+		let first = values.operand(validator, program, read(parallelism.counter))
+		mutable isWhole = first == int53Type or first == nativeIntegerType
+		for local, index in parallelism.inputs() {
+			if index > 0 and values.operand(validator, program, read(local)) != first {
+				isWhole = false
+			}
+		}
+		if not isWhole {
+			validator.report(
+				Rule.validParallel
+				"a parallel loop counts with the ordinary integers of the target"
+			)
+		}
+		mutable labels: Set<Label> = [label]
+		body.eachStatement((statement) => {
+			if statement is Statement.Loop {
+				labels.add(statement.label)
+			}
+		})
+		use owner = validator.owner(program)
+		if body.someStatement((statement) => leavesRound(program, owner, statement, labels)) {
+			validator.report(
+				Rule.validParallel
+				"a round of a parallel loop returns, jumps outside, waits or starts a task"
+			)
+		}
+	}
+
+	-- The type of the place, which holds a source or none.
+	function source = (
+		validator: Validator
+		program: Program
+		path: SourcePath
+	): TypeId? mutates validator => {
+		for step in path.steps {
+			if step is SourceStep.Item {
+				let given = values.operand(validator, program, step.item)
+				if given is not none and given != stringType and not validator.isInteger(given) {
+					validator.report(
+						Rule.operandTypes
+						"an item of a source is an integer or a string"
+					)
+				}
+			}
+		}
+		sourcePlace(validator, program, path.source)
+	}
+
+	function sourcePlace = (
+		validator: Validator
+		program: Program
+		path: Place
+	): TypeId? mutates validator => {
+		let given = place(validator, program, path, false) ?? return none
+		if given != sourceType and not validator.types.isOptionalOf(given, sourceType) {
+			validator.report(Rule.operandTypes, "expected a source, found {validator.show(given)}")
+			return none
+		}
+		given
+	}
+
+	-- The task of a call: its arguments follow the contract of the function, for as long as the
+	-- task runs.
+	function start = (
+		validator: Validator
+		program: Program
+		started: Start
+	): TypeId? mutates validator => {
+		use called = program.functions.get(started.functionId)
+		if called is none {
+			validator.report(Rule.knownCallee, "missing function {started.functionId}")
+			values.operands(validator, program, started.arguments)
+			return none
+		}
+		if started.arguments.some(
+			(argument) => argument is Operand.Forward or argument is Operand.Gather
+		) {
+			validator.report(
+				Rule.callArguments
+				"a task cannot receive a gathered or forwarded argument"
+			)
+			return none
+		}
+		if called.parameterCount > called.locals.length {
+			return none
+		}
+		checkArguments(validator, program, called, started.arguments)
+		if started.destructor is not none {
+			ownership.destructor(validator, program, called.result, started.destructor)
+		}
+		if started.isAction and not isAction(validator.types, called) {
+			validator.report(
+				Rule.callArguments
+				"an action receives its worker, then values of its own"
+			)
+		}
+		validator.types.intern(TypeKind.Task { result = called.result, errors = called.errors })
+	}
+
+	function index = (
+		validator: Validator
+		program: Program
+		read: Operand
+		rule: Rule
+	): Void mutates validator => {
+		let given = values.operand(validator, program, read)
+		if given is not none and not validator.isInteger(given) {
+			validator.report(rule, "index requires an integer")
+		}
+	}
+
+	-- An error goes, as a store does, to the error of the innermost handler around the statement,
+	-- else out of the function.
+	function failure = (
+		validator: Validator
+		program: Program
+		given: TypeId
+		read: Operand?
+	): Void mutates validator.errors, validator.flow => {
+		use owner = validator.owner(program)
+		validator.flow.fail()
+		let handler = validator.flow.handler()
+		let destination = if handler is none { owner.errors } else {
+			-- A missing local is reported where the handler declares it.
+			owner.locals.get(handler)?.valueType ?? return
+		}
+		if destination is none {
+			validator.report(Rule.errorTypes, "nothing receives the error {validator.show(given)}")
+		} else if not fits(validator.types, destination, given, read) {
+			validator.report(
+				Rule.errorTypes
+				"{validator.show(destination)} does not accept the error {validator.show(given)}"
+			)
+		}
+	}
+
+	-- A callback whose errors go to the handler of the call.
+	function forwarded = (
+		validator: Validator
+		program: Program
+		path: Place
+	): TypeId? mutates validator => {
+		let given = place(validator, program, path, false)
+		if given is not none {
+			mutable kind = copy validator.types.kind(given)
+			if kind is TypeKind.Function and kind.errors is not none {
+				failure(validator, program, kind.errors, none)
+				kind.errors = none
+				return validator.types.intern(kind)
+			}
+		}
+		validator.report(Rule.callArguments, "only a throwing callback can forward errors")
+		given
+	}
+
+	-- The items lent to a variadic parameter.
+	function gather = (
+		validator: Validator
+		program: Program
+		parts: Array<VariadicItem>
+		parameter: TypeId?
+	): Void mutates validator => {
+		let item = if parameter is none { none } else { validator.types.arrayPart(parameter)?.item }
+		if item is none {
+			validator.report(Rule.callArguments, "gather requires an array parameter")
+			return
+		}
+		for part in parts {
+			let valueType = place(validator, program, part.place, false)
+			if valueType is not none {
+				let given = if part.spread { validator.types.sequence(valueType)?.item } else {
+					valueType
+				}
+				if given is none or not validator.types.accepts(item, given) {
+					validator.report(Rule.callArguments, "incompatible variadic argument")
+				}
+			}
+		}
+	}
+}
+
+use { failure, index } = calls
+
+function builtinCall = (
+	validator: Validator
+	program: Program
+	called: Call
+	builtin: Builtin
+): TypeId? mutates validator => {
+	if changesFirstArgument(builtin) {
+		return changeCall(validator, program, called, builtin)
+	}
+	if observes(builtin) {
+		observerCall(validator, program, builtin, called.arguments)
+		return voidType
+	}
+	if builtin == Builtin.workerRead {
+		return workerRead(validator, program, called.arguments)
+	}
+	if builtin != Builtin.consoleLog and builtin != Builtin.consoleError {
+		return taskCall(validator, program, builtin, called.arguments)
+	}
+	for argument in called.arguments {
+		let given = values.operand(validator, program, argument)
+		if given is not none and not validator.types.hasValues(given) {
+			validator.report(Rule.callArguments, "invalid console argument")
+		}
+	}
+	voidType
+}
+
+function indirectCall = (
+	validator: Validator
+	program: Program
+	local: LocalId
+	arguments: Array<Operand>
+): TypeId? mutates validator => {
+	let valueType = place(validator, program, placeOf(local), false)
+	let kind = if valueType is none { TypeKind.None } else { copy validator.types.kind(valueType) }
+	if kind is not TypeKind.Function {
+		if valueType is not none {
+			validator.report(Rule.knownCallee, "an indirect call requires a function")
+		}
+		values.operands(validator, program, arguments)
+		return none
+	}
+	ownership.checkContract(
+		validator
+		program
+		arguments
+		kind.parameters.map((parameter) => parameter.ownership)
+	)
+	let expected = kind.parameters.map(
+		(parameter) => Expected { name = "parameter", valueType = parameter.valueType }
+	)
+	values.arguments(validator, program, arguments, expected, Input.parameter)
+	if kind.errors is not none {
+		failure(validator, program, kind.errors, none)
+	}
+	kind.result
+}
+
+function directCall = (
+	validator: Validator
+	program: Program
+	id: FunctionId
+	arguments: Array<Operand>
+): TypeId? mutates validator => {
+	use called = program.functions.get(id)
+	if called is none {
+		validator.report(Rule.knownCallee, "missing function {id}")
+		values.operands(validator, program, arguments)
+		return none
+	}
+	if called.parameterCount <= called.locals.length {
+		checkArguments(validator, program, called, arguments)
+	} else {
+		values.operands(validator, program, arguments)
+	}
+	if called.errors is not none {
+		failure(validator, program, called.errors, none)
+	}
+	called.result
+}
+
+function checkArguments = (
+	validator: Validator
+	program: Program
+	called: Function
+	arguments: Array<Operand>
+): Void mutates validator => {
+	mutable modes: Array<Ownership> = []
+	mutable expected: Array<Expected> = []
+	for local, index in called.locals {
+		if index < called.parameterCount {
+			modes.push(local.ownership)
+			expected.push({ name = local.name, valueType = local.valueType })
+		}
+	}
+	ownership.checkContract(validator, program, arguments, modes)
+	values.arguments(validator, program, arguments, expected, Input.parameter)
+}
+
+-- Only an async function can wait. The others keep the thread until the call ends.
+function checkWait = (
+	validator: Validator
+	program: Program
+	called: Call
+): Void mutates validator.errors => {
+	use owner = validator.owner(program)
+	let isAsync = canWait(program, owner, called)
+	if called.blocks {
+		let isOther = called.callee is Callee.Builtin
+			and called.callee.builtin != Builtin.sleep
+			and called.callee.builtin != Builtin.taskWait
+		if not isAsync or isOther {
+			validator.report(Rule.validWait, "a blocking call needs a callee that waits")
+		}
+	} else if isAsync and not owner.isAsync {
+		validator.report(Rule.validWait, "only an async function makes a call that waits")
+	}
+}
+
+-- Whether the callee of the call can wait.
+function canWait = (program: Program, caller: Function, called: Call): Boolean => {
+	when called.callee is {
+		Callee.Builtin as { builtin } => waits(builtin)
+		Callee.Function as { functionId } => program.functions.get(functionId)?.isAsync ?? false
+		Callee.Indirect as { local } => {
+			let valueType = caller.locals.get(local)?.valueType ?? return false
+			use kind = program.types.kind(valueType)
+			kind is TypeKind.Function and kind.isAsync
+		}
+	}
+}
+
+-- Whether the statement of a round goes out of the loop with these labels, waits or starts a task.
+function leavesRound = (
+	program: Program
+	caller: Function
+	statement: Statement
+	labels: Set<Label>
+): Boolean => {
+	when statement is {
+		Statement.Break as { label } => not labels.includes(label)
+		Statement.Continue as { label } => not labels.includes(label)
+		Statement.Return => true
+		else => {
+			let called = statementCall(statement)
+			statementStart(statement) is not none
+				or called is not none and not called.blocks and canWait(program, caller, called)
+		}
+	}
+}
+
+-- Whether the function receives its worker, then values of its own.
+function isAction = (types: Types, called: Function): Boolean => {
+	let first = copy called.locals.get(0)
+	if first is none or called.parameterCount == 0 or types.worker(first.valueType) is none {
+		return false
+	}
+	called.locals.every(
+		(local, index) =>
+			index >= called.parameterCount
+				or not local.isFollowed
+					and (local.ownership == Ownership.owned or types.isScalar(local.valueType))
+	)
+}
+
+type TaskCall = {
+	-- What the only argument has to be, or none without an argument.
+	expected: String?
+	result: TypeId
+}
+
+function taskCallOf = (builtin: Builtin): TaskCall => {
+	when builtin is {
+		Builtin.taskYield | Builtin.taskTurn => TaskCall { expected = none, result = voidType }
+		Builtin.taskTicket => TaskCall { expected = none, result = int53Type }
+		Builtin.taskIsClosing => TaskCall { expected = none, result = booleanType }
+		Builtin.taskIsCancelled => TaskCall { expected = "a task", result = booleanType }
+		Builtin.taskWait | Builtin.taskBegin | Builtin.taskCancel | Builtin.taskResult => TaskCall {
+			expected = "a task"
+			result = voidType
+		}
+		Builtin.taskFirst | Builtin.taskFirstFailed => TaskCall {
+			expected = "an array of tasks"
+			result = int53Type
+		}
+		else => TaskCall { expected = "an integer", result = voidType }
+	}
+}
+
+-- An operation on tasks, whose handle never moves, or on the time.
+function taskCall = (
+	validator: Validator
+	program: Program
+	builtin: Builtin
+	arguments: Array<Operand>
+): TypeId? mutates validator => {
+	let contract = taskCallOf(builtin)
+	let count = if contract.expected is none { 0 } else { 1 }
+	if arguments.length != count {
+		values.operands(validator, program, arguments)
+		validator.report(Rule.callArguments, "wrong number of arguments for {builtinName(builtin)}")
+		return none
+	}
+	if contract.expected is none or arguments.length == 0 {
+		return contract.result
+	}
+	let argument = copy arguments[0]
+	let given = values.operand(validator, program, argument) ?? return none
+	if not isTaskArgument(validator.types, builtin, given, argument) {
+		validator.report(
+			Rule.callArguments
+			"{builtinName(builtin)} requires {contract.expected}, found {validator.show(given)}"
+		)
+		return none
+	}
+	let kind = copy validator.types.kind(given)
+	if kind is not TypeKind.Task or builtin != Builtin.taskResult {
+		return contract.result
+	}
+	if kind.errors is not none {
+		failure(validator, program, kind.errors, none)
+	}
+	kind.result
+}
+
+function isTaskArgument = (
+	types: Types
+	builtin: Builtin
+	given: TypeId
+	argument: Operand
+): Boolean => {
+	use kind = types.kind(given)
+	when builtin is {
+		Builtin.sleep | Builtin.taskPark | Builtin.taskWake => types.isInteger(given)
+		Builtin.taskFirst | Builtin.taskFirstFailed =>
+			argument is Operand.Place
+				and kind is TypeKind.Array
+				and not types.isPool(given)
+				and types.kind(kind.item) is TypeKind.Task
+		else => argument is Operand.Place and kind is TypeKind.Task
+	}
+}
+
+-- A worker, then the name of a field that it shows.
+function workerRead = (
+	validator: Validator
+	program: Program
+	arguments: Array<Operand>
+): TypeId? mutates validator => {
+	if arguments.length == 0 {
+		return none
+	}
+	let worker = values.operand(validator, program, arguments[0]) ?? return none
+	let second = copy arguments.get(1)
+	let name = if second is none { none } else { stringConstant(second) }
+	if arguments.length == 2 and name is not none {
+		let shown = shownField(validator.types, worker, name)
+		if shown is not none {
+			return shown
+		}
+	}
+	validator.report(Rule.callArguments, "worker.read requires a worker and a field that it shows")
+	none
+}
+
+-- The type of the field with this name that a worker shows to the others.
+function shownField = (types: Types, worker: TypeId, name: String): TypeId? => {
+	use kind = types.kind(worker)
+	if kind is not TypeKind.Cell {
+		return none
+	}
+	use fields = types.fields(kind.contents)
+	for position in types.shown(kind) {
+		let field = copy fields.get(position)
+		if field?.name == name {
+			return field?.valueType
+		}
+	}
+	none
+}
+
+-- An operation on an observer, which keeps the closure that it receives.
+function observerCall = (
+	validator: Validator
+	program: Program
+	builtin: Builtin
+	arguments: Array<Operand>
+): Void mutates validator => {
+	let expected = when builtin is {
+		Builtin.observerWatch => {
+			let cleanup = closureOf(validator, voidType)
+			closureOf(validator, validator.types.union([cleanup, noneType]))
+		}
+		Builtin.observerDerive => closureOf(validator, booleanType)
+		else => none
+	}
+	if not isObserverCall(validator, program, arguments, expected) {
+		let code = if expected is none { "" } else { " and a moved {validator.show(expected)}" }
+		validator.report(
+			Rule.callArguments
+			"{builtinName(builtin)} requires the place of an observer{code}"
+		)
+	}
+}
+
+function isObserverCall = (
+	validator: Validator
+	program: Program
+	arguments: Array<Operand>
+	expected: TypeId?
+): Boolean mutates validator => {
+	let first = copy arguments.get(0)
+	let second = copy arguments.get(1)
+	let count = if expected is none { 1 } else { 2 }
+	if arguments.length != count
+		or first is not Operand.Place
+		or expected is not none and second is not Operand.Move {
+		values.operands(validator, program, arguments)
+		return false
+	}
+	let observer = place(validator, program, first.place, false)
+	mutable isValid = observer is none or observer == observerType
+	if expected is not none and second is not none {
+		let given = values.stored(validator, program, second)
+		isValid = isValid and (given is none or validator.types.same(given, expected))
+	}
+	isValid
+}
+
+function closureOf = (validator: Validator, result: TypeId): TypeId mutates validator.types =>
+	validator.types.intern(TypeKind.Function { parameters = [], result, errors = none })
+
+-- A change of the array, the pool or the table that the first argument names.
+function changeCall = (
+	validator: Validator
+	program: Program
+	called: Call
+	builtin: Builtin
+): TypeId? mutates validator => {
+	let change = called.arrayChange()
+	if change is none {
+		values.operands(validator, program, called.arguments)
+		validator.report(
+			Rule.callArguments
+			"expected an array place and the arguments of {builtinName(builtin)}"
+		)
+		return none
+	}
+	writeThrough(validator, program, change.place)
+	if validator.owners.isPart(change.place) {
+		validator.report(Rule.ownership, "a view cannot receive {builtinName(builtin)}")
+	}
+	let array = place(validator, program, change.place, false)
+	for position in change.indices {
+		index(validator, program, position, Rule.callArguments)
+	}
+	let isTable = builtin == Builtin.tablePut or builtin == Builtin.tableTake
+	let sequence = if array is none { none } else { validator.types.sequence(array) }
+	if sequence is none or validator.types.key(sequence.shape.valueType) is not none != isTable {
+		if change.value is not none {
+			values.operand(validator, program, change.value)
+		}
+		if array is not none {
+			let collection = if isTable { "a table" } else { "an array" }
+			validator.report(
+				Rule.callArguments
+				"{builtinName(builtin)} requires {collection} place"
+			)
+		}
+		return none
+	}
+	let refusal = refusalOf(validator.types.kind(sequence.shape.valueType), builtin)
+	if refusal is not none {
+		validator.report(Rule.callArguments, "{builtinName(builtin)} {refusal}")
+	}
+	if builtin == Builtin.arraySort and not isOrdered(validator.types, sequence.item) {
+		validator.report(
+			Rule.callArguments
+			"{builtinName(builtin)} requires ordered items, got {validator.show(sequence.item)}"
+		)
+	}
+	if change.value is not none {
+		let given = values.stored(validator, program, change.value)
+		values.argument(
+			validator
+			program
+			change.value
+			given
+			{ name = "item", valueType = sequence.item }
+			false
+			Rule.callArguments
+		)
+	}
+	changeResult(validator.types, builtin, sequence.item)
+}
+
+-- Why a collection can't receive the change.
+function refusalOf = (kind: TypeKind, builtin: Builtin): String? => {
+	if kind is TypeKind.Array {
+		if kind.storage is ArrayStorage.Growing and builtin != Builtin.arrayPush {
+			return "would move or remove the items of a growing array"
+		}
+		if isPoolStorage(kind.storage) {
+			return when builtin is {
+				Builtin.poolAdd | Builtin.arrayDelete | Builtin.arrayTake => none
+				else => "needs an array"
+			}
+		}
+	}
+	if builtin == Builtin.poolAdd { "needs a pool" } else { none }
+}
+
+function isOrdered = (types: Types, item: TypeId): Boolean =>
+	item == stringType
+		or item == float32Type
+		or item == float64Type
+		or item == percentageType
+		or item == bigIntType
+		or types.alternatives(item).every((alternative) => types.isInteger(alternative))
+
+function changeResult = (types: Types, builtin: Builtin, item: TypeId): TypeId mutates types => {
+	when builtin is {
+		Builtin.arrayPop => if types.hasNone(item) { item } else { types.union([item, noneType]) }
+		Builtin.tablePut => booleanType
+		Builtin.poolAdd => types.integer(positions)
+		Builtin.tableTake | Builtin.arrayTake => item
+		else => voidType
+	}
+}

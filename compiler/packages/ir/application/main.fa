@@ -1,6 +1,7 @@
 use { TextError } = library.text.core
 use { parse } = library.text.parser
 use { programText } = library.text.printer
+use { validate } = library.validation.core
 use { File, FileError } = std.fs
 
 -- What a command says about a text: `none` when there is nothing to say.
@@ -35,16 +36,35 @@ function format = (text: String): String? throws TextError =>
 
 function print = (text: String): String? throws TextError => programText(try parse(text))
 
-let commands: Map<String, Command> = [("format", format), ("print", print)]
+function mistakes = (text: String, isEvaluated: Boolean): String? throws TextError => {
+	let errors = validate(try parse(text), isEvaluated)
+	let lines = errors.map((error) => {
+		let place = if error.functionId is none { "" } else { " in function {error.functionId}" }
+		"{error.rule}{place}: {error.message}"
+	})
+	if lines.length == 0 { none } else { lines.join("\n") }
+}
+
+function validateProgram = (text: String): String? throws TextError => try mistakes(text, false)
+
+function validateEvaluated = (text: String): String? throws TextError => try mistakes(text, true)
+
+let commands: Map<String, Command> = [
+	("format", format)
+	("print", print)
+	("validate", validateProgram)
+	("evaluation", validateEvaluated)
+]
 
 -- Runs a command on programs in the text form, and gives what it says about each file:
--- `format` checks that a program is written back as it is, `print` writes it. The exit code is 1 when
--- a file is refused or, for `format`, written in another way.
+-- `format` checks that a program is written back as it is, `print` writes it, `validate` checks it,
+-- and `evaluation` checks one that gives its value to the compiler. The exit code is 1 when a file is
+-- refused or, for `format`, written in another way.
 export function = (arguments: Array<String>): Integer throws FileError => {
 	let name = arguments.get(0) ?? ""
 	let command = commands.get(name)
 	if command is none {
-		console.error("usage: ir format|print <file.ir>…")
+		console.error("usage: ir format|print|validate|evaluation <file.ir>…")
 		return 1
 	}
 	mutable status = 0

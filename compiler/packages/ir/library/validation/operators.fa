@@ -1,0 +1,623 @@
+use calls = root.validation.calls
+use values = root.validation.values
+use {
+	BinaryOperator
+	bigConstant
+	floatConstant
+	FloatFunction
+	integerConstant
+	invalidRightOperand
+	isBinary32
+	isFloatTest
+	LengthUse
+	Operand
+	operandPlace
+	Overflow
+	PathStep
+	Place
+	Program
+	UnaryOperator
+} = root.program.core
+use { int53, IntegerRange, uint16 } = root.ranges
+use { binaryName, unaryName } = root.text.core
+use {
+	bigIntType
+	booleanType
+	bytesType
+	float32Type
+	float64Type
+	int53Type
+	isFloat
+	Kind
+	noneType
+	Ownership
+	percentageType
+	stringArrayType
+	stringType
+	TypeId
+	TypeKind
+	Types
+	uint8Type
+} = root.types
+use { Rule, Validator } = root.validation.core
+
+export namespace = {
+	-- The lengths and the positions of every collection.
+	let positions = IntegerRange { minimum = 0n, maximum = 281474976710656n }
+
+	-- One more than the largest integer with this number of bits, up to 128.
+	function powerOfTwo = (bits: Integer): BigInt => {
+		mutable power = 1n
+		for _ in 0..(if bits < 128 { bits } else { 128 }) {
+			power *= 2n
+		}
+		power
+	}
+
+	-- The type of the result, or none when the destination decides it.
+	function unary = (
+		validator: Validator
+		program: Program
+		operator: UnaryOperator
+		read: Operand
+		overflow: Overflow
+		target: TypeId?
+	): TypeId? mutates validator => {
+		let given = floatOperands(validator, program, [copy read], target).get(0) ?? none
+		let result = unaryResult(validator.types, operator, given, target)
+		if not result.isValid {
+			validator.report(Rule.operandTypes, "invalid operand for {unaryName(operator)}")
+		}
+		checkOutput(validator, result.output, overflow, target)
+	}
+
+	function binary = (
+		validator: Validator
+		program: Program
+		operator: BinaryOperator
+		left: Operand
+		right: Operand
+		overflow: Overflow
+		target: TypeId?
+	): TypeId? mutates validator => {
+		checkRightConstant(validator, operator, right, target)
+		let output = when operator is {
+			BinaryOperator.keyIndex => keyIndex(validator, program, left, right)
+			BinaryOperator.isLive | BinaryOperator.departures | BinaryOperator.slotOf =>
+				poolOperation(validator, program, operator, left, right)
+			else => {
+				if operator == BinaryOperator.filledBytes and not isFilling(left, right) {
+					validator.report(Rule.operandTypes, "invalid length or byte for filled_bytes")
+				}
+				let given = floatOperands(validator, program, [copy left, copy right], target)
+				let result = binaryResult(
+					validator.types
+					operator
+					given.get(0) ?? none
+					given.get(1) ?? none
+				)
+				if not result.isValid {
+					validator.report(
+						Rule.operandTypes
+						"invalid operands for {binaryName(operator)}"
+					)
+				}
+				result.output
+			}
+		}
+		checkOutput(validator, output, overflow, target)
+	}
+}
+
+use { positions, powerOfTwo } = operators
+
+-- What an operation gives.
+type Output = Union {
+	Decoded
+	ByteArray
+	-- The operation itself can fail, so its destination must include none.
+	Parsed = { number: TypeId }
+	Position
+	IntegerArithmetic
+	Bits
+	FlagBits = { count: Integer }
+	IntegerConversion
+	-- A float operation, which computes in this type.
+	Float = { valueType: TypeId }
+	Exact = { valueType: TypeId }
+}
+
+type Result = { isValid: Boolean, output: Output }
+
+function exact = (valueType: TypeId): Output => Output.Exact { valueType }
+
+-- The type of each operand, a float constant read as a value of the float type the operation
+-- computes in when it is one, as an integer constant is a value of any range that holds it.
+-- That type is the float of a place the operation reads, else the float of its destination.
+function floatOperands = (
+	validator: Validator
+	program: Program
+	reads: Array<Operand>
+	target: TypeId?
+): Array<TypeId?> mutates validator => {
+	mutable float: TypeId? = none
+	for read in reads {
+		if float is none {
+			let valueType = operandPlace(read)
+				?.valueType(validator.types, validator.owner(program))
+			float = if valueType is none { none } else { validator.types.float(valueType) }
+		}
+	}
+	if float is none and target is not none {
+		float = validator.types.float(target)
+	}
+	mutable given: Array<TypeId?> = []
+	for read in reads {
+		let valueType = values.operand(validator, program, read)
+		let constant = floatConstant(read)
+		let isSingle = constant is not none and float == float32Type and isBinary32(constant)
+		given.push(if isSingle { float32Type } else { valueType })
+	}
+	given
+}
+
+function unaryResult = (
+	types: Types
+	operator: UnaryOperator
+	given: TypeId?
+	target: TypeId?
+): Result mutates types => {
+	let isWhole = given is none or types.isInteger(given)
+	let isFloating = given is not none and isFloat(given)
+	when operator is {
+		UnaryOperator.Negate => negation(given, isWhole)
+		UnaryOperator.BitNot => Result { isValid = isWhole, output = Output.Bits }
+		UnaryOperator.EncodeUtf8 => Result {
+			isValid = given is none or given == stringType
+			output = exact(bytesType)
+		}
+		UnaryOperator.DecodeUtf8 => Result {
+			isValid = given is none or given == bytesType
+			output = Output.Decoded
+		}
+		UnaryOperator.DecodeUtf8Lossy => Result {
+			isValid = given is none or given == bytesType
+			output = exact(stringType)
+		}
+		UnaryOperator.ToBytes => Result {
+			isValid = given is none or isByteArray(types, given)
+			output = exact(bytesType)
+		}
+		UnaryOperator.BytesToArray => Result {
+			isValid = given is none or given == bytesType
+			output = Output.ByteArray
+		}
+		UnaryOperator.Length => Result {
+			isValid = given is none or hasLength(types, given)
+			output = exact(types.integer(positions))
+		}
+		UnaryOperator.Not => Result {
+			isValid = given is none or given == booleanType
+			output = exact(booleanType)
+		}
+		UnaryOperator.ToPercentage => Result {
+			isValid = isWhole or isFloating
+			output = exact(percentageType)
+		}
+		UnaryOperator.ToBigInt => Result { isValid = isWhole, output = exact(bigIntType) }
+		UnaryOperator.ToInteger => Result {
+			isValid = given is none or isFloating or given == bigIntType
+			output = Output.IntegerConversion
+		}
+		UnaryOperator.ToFloat => Result {
+			isValid = isWhole or isFloating or given == bigIntType or given == percentageType
+			output = Output.Float {
+				valueType = if target is none { float64Type } else {
+					types.float(target) ?? float64Type
+				}
+			}
+		}
+		UnaryOperator.FlagNames => Result {
+			isValid = given is none or types.kind(given) is TypeKind.Fields
+			output = exact(stringArrayType)
+		}
+		UnaryOperator.FlagBits => flagBits(types, given)
+		UnaryOperator.ParseInteger => Result {
+			isValid = given is none or given == stringType
+			output = Output.Parsed { number = bigIntType }
+		}
+		UnaryOperator.ParseFloat => Result {
+			isValid = given is none or given == stringType
+			output = Output.Parsed { number = float64Type }
+		}
+		UnaryOperator.ToText => Result {
+			isValid = given is none or types.hasValues(given)
+			output = exact(stringType)
+		}
+		UnaryOperator.FloatFunction as { name } => floatResult(name, given)
+	}
+}
+
+function negation = (given: TypeId?, isWhole: Boolean): Result => {
+	if given is not none {
+		if isFloat(given) {
+			return { isValid = true, output = Output.Float { valueType = given } }
+		}
+		if given == bigIntType or given == percentageType {
+			return { isValid = true, output = exact(given) }
+		}
+	}
+	{ isValid = isWhole, output = Output.IntegerArithmetic }
+}
+
+function floatResult = (name: FloatFunction, given: TypeId?): Result => {
+	if name == FloatFunction.absolute and given == percentageType {
+		return { isValid = true, output = exact(percentageType) }
+	}
+	let isValid = given is none or isFloat(given)
+	Result {
+		isValid
+		output = if isFloatTest(name) { exact(booleanType) } else {
+			Output.Float {
+				valueType = if given is not none and isFloat(given) { given } else { float64Type }
+			}
+		}
+	}
+}
+
+function flagBits = (types: Types, given: TypeId?): Result => {
+	if given is none {
+		return { isValid = true, output = Output.FlagBits { count = 0 } }
+	}
+	use kind = types.kind(given)
+	if kind is TypeKind.Fields {
+		{ isValid = true, output = Output.FlagBits { count = kind.paths.length } }
+	} else {
+		{ isValid = false, output = Output.FlagBits { count = 0 } }
+	}
+}
+
+function isByteArray = (types: Types, given: TypeId): Boolean => {
+	use kind = types.kind(given)
+	kind is TypeKind.Array and kind.item == uint8Type and not types.isPool(given)
+}
+
+function hasLength = (types: Types, given: TypeId): Boolean => {
+	use kind = types.kind(types.unfold(given))
+	when kind is {
+		TypeKind.Array | TypeKind.Map | TypeKind.Set | TypeKind.Bytes | TypeKind.String => true
+		else => false
+	}
+}
+
+-- What a constant on the right can't be.
+function checkRightConstant = (
+	validator: Validator
+	operator: BinaryOperator
+	right: Operand
+	target: TypeId?
+): Void mutates validator.errors => {
+	let integer = integerConstant(right)
+	let divisor = integer ?? bigConstant(right)
+	if divisor is not none {
+		let reason = invalidRightOperand(operator, divisor)
+		if reason is not none {
+			validator.report(Rule.operandTypes, "{reason} for {binaryName(operator)}")
+		}
+	}
+	if integer is not none {
+		let width = shiftWidth(validator.types, operator, target)
+		if width is not none and not (0n <= integer < BigInt(width)) {
+			validator.report(Rule.operandTypes, "shift outside 0..{width}")
+		}
+	}
+}
+
+-- The number of bits of the result, for a shift.
+function shiftWidth = (types: Types, operator: BinaryOperator, target: TypeId?): Integer? => {
+	if target is none
+		or operator != BinaryOperator.shiftLeft and operator != BinaryOperator.shiftRight {
+		return none
+	}
+	use kind = types.kind(target)
+	if kind is TypeKind.Integer { kind.bitWidth() } else { none }
+}
+
+function keyIndex = (
+	validator: Validator
+	program: Program
+	receiver: Operand
+	read: Operand
+): Output mutates validator => {
+	let table = values.operand(validator, program, receiver)
+	let key = if table is none { none } else { validator.types.key(table) }
+	if table is not none and key is none {
+		validator.report(Rule.operandTypes, "key_index requires a set or map")
+	}
+	let given = values.operand(validator, program, read)
+	values.argument(
+		validator
+		program
+		read
+		given
+		if key is none { none } else { { name = "key", valueType = key } }
+		false
+		Rule.operandTypes
+	)
+	exact(validator.types.integer({ minimum = -1n, maximum = positions.maximum }))
+}
+
+-- The left operand is a pool. The right one is a slot of it, or a place in it.
+function poolOperation = (
+	validator: Validator
+	program: Program
+	operator: BinaryOperator
+	pool: Operand
+	right: Operand
+): Output mutates validator => {
+	let given = values.operand(validator, program, pool)
+	if given is not none and not validator.types.isPool(given) {
+		validator.report(Rule.operandTypes, "{binaryName(operator)} requires a pool")
+	} else if operator != BinaryOperator.slotOf {
+		calls.index(validator, program, right, Rule.operandTypes)
+	} else if values.operand(validator, program, right) is not none
+		and not isItem(validator, program, right) {
+		validator.report(Rule.operandTypes, "slot_of requires an item of the pool")
+	}
+	exact(
+		if operator == BinaryOperator.isLive { booleanType } else {
+			validator.types.integer(positions)
+		}
+	)
+}
+
+function isItem = (validator: Validator, program: Program, read: Operand): Boolean => {
+	let path = operandPlace(read) ?? return false
+	validator.owner(program).local(path.local).ownership != Ownership.owned
+		or path.path.some((step) => step is PathStep.Index)
+}
+
+-- Whether the constants are a length and a byte.
+function isFilling = (length: Operand, byte: Operand): Boolean => {
+	let count = integerConstant(length) ?? 0n
+	let value = integerConstant(byte) ?? 0n
+	count >= 0n and 0n <= value <= 255n
+}
+
+function binaryResult = (
+	types: Types
+	operator: BinaryOperator
+	left: TypeId?
+	right: TypeId?
+): Result mutates types => {
+	let areWhole = (left is none or types.isInteger(left))
+		and (right is none or types.isInteger(right))
+	when operator is {
+		BinaryOperator.filledBytes => Result { isValid = areWhole, output = exact(bytesType) }
+		BinaryOperator.add | BinaryOperator.subtract | BinaryOperator.multiply | BinaryOperator.divide | BinaryOperator.floorDivide | BinaryOperator.floorRemainder | BinaryOperator.power | BinaryOperator.minimum | BinaryOperator.maximum =>
+			arithmetic(operator, left, right, areWhole)
+		BinaryOperator.bitAnd | BinaryOperator.bitOr | BinaryOperator.bitXor | BinaryOperator.shiftLeft | BinaryOperator.shiftRight => Result {
+			isValid = areWhole
+			output = Output.Bits
+		}
+		BinaryOperator.flagUnion | BinaryOperator.flagDifference | BinaryOperator.flagSubset => {
+			let set = left ?? right ?? noneType
+			Result {
+				isValid = types.kind(set) is TypeKind.Fields
+					and (left is none or types.same(left, set))
+					and (right is none or types.same(right, set))
+				output = exact(
+					if operator == BinaryOperator.flagSubset { booleanType } else { set }
+				)
+			}
+		}
+		BinaryOperator.concatenate => Result {
+			isValid = areBoth(left, right, stringType)
+			output = exact(stringType)
+		}
+		BinaryOperator.includes | BinaryOperator.startsWith | BinaryOperator.endsWith => Result {
+			isValid = areBoth(left, right, stringType)
+			output = exact(booleanType)
+		}
+		BinaryOperator.indexOf | BinaryOperator.lastIndexOf => Result {
+			isValid = areBoth(left, right, stringType)
+			output = Output.Position
+		}
+		-- The validator trusts the proof of the index, as for an array.
+		BinaryOperator.unitAt | BinaryOperator.codePointAt => Result {
+			isValid = isTextIndex(types, left, right)
+			output = exact(stringType)
+		}
+		BinaryOperator.codeUnitAt => Result {
+			isValid = isTextIndex(types, left, right)
+			output = exact(types.integer(uint16))
+		}
+		-- Two integers, two floats of one type, two percentages or two strings.
+		BinaryOperator.less | BinaryOperator.lessOrEqual | BinaryOperator.greater | BinaryOperator.greaterOrEqual => {
+			let float = floatOf(left, right)
+			Result {
+				isValid = areWhole
+					or float is not none and areBoth(left, right, float)
+					or areBoth(left, right, percentageType)
+					or areBoth(left, right, stringType)
+					or areBoth(left, right, bigIntType)
+				output = exact(booleanType)
+			}
+		}
+		BinaryOperator.equal | BinaryOperator.notEqual => Result {
+			isValid = left is none or right is none or types.comparable(left, right)
+			output = exact(booleanType)
+		}
+		-- Their operands have rules of their own.
+		BinaryOperator.keyIndex | BinaryOperator.isLive | BinaryOperator.slotOf | BinaryOperator.departures => Result {
+			isValid = false
+			output = Output.Position
+		}
+	}
+}
+
+function arithmetic = (
+	operator: BinaryOperator
+	left: TypeId?
+	right: TypeId?
+	areWhole: Boolean
+): Result => {
+	let float = floatOf(left, right)
+	let areFloats = float is not none and areBoth(left, right, float)
+	let output = Output.Float { valueType = float ?? float64Type }
+	if areBoth(left, right, percentageType) {
+		when operator is {
+			BinaryOperator.add | BinaryOperator.subtract | BinaryOperator.multiply | BinaryOperator.minimum | BinaryOperator.maximum => {
+				return { isValid = true, output = exact(percentageType) }
+			}
+			BinaryOperator.divide => {
+				return { isValid = true, output = Output.Float { valueType = float64Type } }
+			}
+			else => {}
+		}
+	}
+	let hasPercentage = left == percentageType or right == percentageType
+	if operator == BinaryOperator.multiply and float is not none and hasPercentage {
+		return { isValid = true, output }
+	}
+	let isExtremum = operator == BinaryOperator.minimum or operator == BinaryOperator.maximum
+	if operator == BinaryOperator.divide or isExtremum or float is not none {
+		{ isValid = areFloats, output }
+	} else if left == bigIntType or right == bigIntType {
+		{ isValid = areBoth(left, right, bigIntType), output = exact(bigIntType) }
+	} else {
+		{ isValid = areWhole, output = Output.IntegerArithmetic }
+	}
+}
+
+-- The first float type of the operands.
+function floatOf = (left: TypeId?, right: TypeId?): TypeId? => {
+	if left is not none and isFloat(left) {
+		left
+	} else if right is not none and isFloat(right) {
+		right
+	} else {
+		none
+	}
+}
+
+-- A plain string and an integer index into it.
+function isTextIndex = (types: Types, text: TypeId?, index: TypeId?): Boolean =>
+	(text is none or text == stringType) and (index is none or types.isInteger(index))
+
+-- Whether both operands have a type that has only one position in the table.
+function areBoth = (left: TypeId?, right: TypeId?, expected: TypeId): Boolean =>
+	(left is none or left == expected) and (right is none or right == expected)
+
+-- The type of the result, or none when the destination decides it, after a look at both.
+function checkOutput = (
+	validator: Validator
+	output: Output
+	overflow: Overflow
+	target: TypeId?
+): TypeId? mutates validator => {
+	let canStop = output is Output.Bits and target == int53Type and overflow is Overflow.Stop
+	if output is not Output.IntegerArithmetic
+		and not canStop
+		and overflow is not Overflow.Impossible {
+		validator.report(Rule.overflowOnArithmeticOnly, "only integer arithmetic can overflow")
+	}
+	if output is Output.Exact {
+		return output.valueType
+	}
+	if target is not none {
+		let mistake = destinationMistake(validator, output, overflow, target)
+		if mistake is not none {
+			validator.report(Rule.resultType, mistake)
+		}
+	}
+	none
+}
+
+-- Why the destination can't receive what the operation gives.
+function destinationMistake = (
+	validator: Validator
+	output: Output
+	overflow: Overflow
+	target: TypeId
+): String? mutates validator.types => {
+	when output is {
+		Output.Exact => none
+		-- The position of the first invalid byte, or the decoded string.
+		Output.Decoded => if isDecoded(validator.types, target) { none } else {
+			"decode_utf8 requires a string or byte position destination"
+		}
+		Output.ByteArray =>
+			if validator.types.arrayPart(target)?.item == uint8Type { none } else {
+				"bytes_to_array requires an Array<UInt8> destination"
+			}
+		Output.Position =>
+			if validator.types.hasNone(target)
+				and validator.types.integerRange(target) is not none {
+				none
+			} else {
+				"a search position requires an integer or none"
+			}
+		Output.Parsed as { number } => {
+			let optional = validator.types.union([number, noneType])
+			if validator.types.same(target, optional) { none } else {
+				"parsing requires a {validator.show(optional)} destination"
+			}
+		}
+		Output.Bits => {
+			use kind = validator.types.kind(target)
+			if kind is TypeKind.Integer and kind.bitWidth() is not none { none } else {
+				"a bit operation requires a whole integer type"
+			}
+		}
+		Output.FlagBits as { count } => {
+			let range = validator.types.integerRange(target)
+			let largest = powerOfTwo(count) - 1n
+			if range is not none and range.minimum <= 0n and range.maximum >= largest {
+				none
+			} else {
+				"flag_bits requires an integer that can hold {count} flags"
+			}
+		}
+		-- The engines round where the destination asks it, so the operation stores into its
+		-- own float type, never into a wider one.
+		Output.Float as { valueType } =>
+			if validator.types.float(target) == valueType { none } else {
+				let float = validator.show(valueType)
+				"a {float} operation requires a {float} destination"
+			}
+		-- The checker supplies the proof for Impossible. Otherwise the
+		-- destination determines the bounds or the rounding semantics.
+		Output.IntegerArithmetic | Output.IntegerConversion => {
+			if output is Output.IntegerArithmetic and overflow is Overflow.None {
+				return if isOptionalInteger(validator.types, target) { none } else {
+					"arithmetic with `or none` requires an optional integer destination"
+				}
+			}
+			if overflow is Overflow.Round and target != int53Type {
+				"rounded integer arithmetic requires an Int53 destination"
+			} else if not validator.isInteger(target) {
+				"an integer operation requires an integer destination"
+			} else {
+				none
+			}
+		}
+	}
+}
+
+function isDecoded = (types: Types, target: TypeId): Boolean => {
+	use alternatives = types.alternatives(target)
+	if alternatives.length != 2 or alternatives.get(1) != stringType {
+		return false
+	}
+	use kind = types.kind(alternatives[0])
+	kind is TypeKind.Integer
+		and not kind.wide
+		and kind.minimum <= 0n
+		and kind.maximum >= positions.maximum
+}
+
+function isOptionalInteger = (types: Types, target: TypeId): Boolean =>
+	types.hasNone(target)
+		and types.alternatives(target).length == 2
+		and types.integerRange(target) is not none

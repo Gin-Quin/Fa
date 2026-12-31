@@ -8,7 +8,7 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ### Columnars
 
-Rust formatting and Clippy passed · 1,112 tests passed
+Rust formatting and Clippy passed · 1,117 tests passed
 
 This is the last [step of level 7](tasks/Implement%20language%20level%207.md). [`Columnar` and `GrowingColumnar`](../documentation/collections/columnars.md) have the rules of a pool, and native code keeps the values of each field side by side. [The design](native-code.md#columnars) explains it.
 

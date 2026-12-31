@@ -25,7 +25,7 @@ use syntax = root.syntax
 use { Parameter } = root.syntax
 use signatures = root.typeFunctions.signatures
 use { Checked, Effects, Value, Wants } = root.values
-use { append, at, ordered } = deps.foundation
+use { at, ordered } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 

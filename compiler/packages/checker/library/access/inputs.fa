@@ -18,7 +18,6 @@ use { Cleanup } = root.checked.cleanup
 use walk = root.checked.walk
 use codes = root.codes
 use expressions = root.expressions
-use fieldFacts = root.fieldFacts
 use iteration = root.iteration
 use { Body } = root.scopes
 use { Value } = root.values
@@ -28,7 +27,6 @@ export namespace = {
 	-- storage. A literal or a place selected by a conditional would lose
 	-- the change. Every arm that produces a value must pass the same test.
 	function freshInput = (checker: Checker, body: Body, expression: ExpressionId): Boolean => {
-		let code = checker.state.code
 		use kind = checker.state.code.expression(expression).kind
 		when kind is {
 			ExpressionKind.Copy | ExpressionKind.IndirectCall => true

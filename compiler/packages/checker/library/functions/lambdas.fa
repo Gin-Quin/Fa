@@ -4,6 +4,7 @@ use { CleanupFunction } = root.access.core
 use captures = root.access.captures
 use accessDeclarations = root.access.declarations
 use dependent = root.access.dependent
+use { Attempt } = root.attempt
 use requirements = root.access.requirements
 use returns = root.access.returns
 use { NamedPlace } = root.access.returns
@@ -52,7 +53,7 @@ use syntax = root.syntax
 use { Parameter, View } = root.syntax
 use fresh = root.tasks.fresh
 use signatures = root.typeFunctions.signatures
-use { BlockValue, Checked, Effects, Value, Wants } = root.values
+use { BlockValue, Checked, Value, Wants } = root.values
 use { at, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
@@ -173,7 +174,7 @@ export namespace = {
 		let own = if code.name is none {
 			none
 		} else {
-			declareOwn(checker, body, outer, code.name, code, interface, known, declaration)
+			declareOwn(checker, body, outer, code.name, interface, known, declaration)
 		}
 		if not encloseLambda(checker, body, outer, code, own) {
 			return none
@@ -685,7 +686,6 @@ function declareOwn = (
 	body: Body
 	outer: Body
 	name: Name
-	code: WrittenLambda
 	interface: LambdaInterface
 	known: LocalFunction?
 	declaration: LocalDeclaration
@@ -758,9 +758,11 @@ function checkCode = (
 	mutable prefix: Array<Statement> = []
 	if not code.escapes {
 		let named = elements.nameElement(checker, body, outer, code.index, signature.parameters)
-			?? return none
-		if named.statement is not none {
-			prefix.push(named.statement)
+		if named is Attempt.Refused {
+			return none
+		}
+		if named is Attempt.Found {
+			prefix.push(named.value)
 		}
 	}
 	let wants = lambdaWants(body, interface)
@@ -838,7 +840,7 @@ function checkRecursion = (
 	own: LocalId
 	result: ValueType?
 	span: SourceSpan
-): Boolean mutates checker.state, body => {
+): Boolean mutates checker.state => {
 	let infersErrors = body.errors is not ValueType.Never and body.declaredErrors is none
 	if body.local(own).isRead and (result is none or infersErrors) {
 		checker.error(
@@ -1020,7 +1022,7 @@ function rebuildOwn = (
 	span: SourceSpan
 ) mutates checker.state => {
 	let checked = at(checker.state.functions, functionId).checked ?? return
-	let code = checker.state.code
+	use code = checker.state.code
 	mutable inputs: Array<ExpressionId> = []
 	for local in checked.body.captures() {
 		inputs.push(code.local(local, checked.body.local(local).valueType, span))

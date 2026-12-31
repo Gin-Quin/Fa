@@ -463,7 +463,7 @@ function dependentParameter = (
 	if place is Root.Parameter {
 		local = small(place.position)
 		owner = Owner.Parameter { position = place.position }
-	} else if place is Root.Module {
+	} else {
 		local = startup.moduleLocal(checker, start, place.name) ?? return none
 		owner = Owner.Module { module = changes.moduleOf(start, local) ?? return none }
 	}

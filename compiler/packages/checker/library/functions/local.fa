@@ -21,7 +21,7 @@ use { Contract } = root.contracts.core
 use errors = root.errors
 use expressions = root.expressions
 use functionArguments = root.functions.arguments
-use { CallTarget, DefaultArgument, FormalParameter, Supplied } = root.functions.arguments
+use { CallTarget, DefaultArgument, FormalParameter } = root.functions.arguments
 use functions = root.functions.core
 use { BoundType } = root.functions.effects
 use locals = root.functions.local
@@ -146,7 +146,7 @@ export namespace = {
 		function_: LocalFunction? = none
 
 		-- Check the closure for the default of this parameter, in place of the function.
-		default: Integer? = none
+		default: NodeId? = none
 
 		-- A `watch` statement of the top level or of a component: no code follows its end without
 		-- seeing what its cleanup function changes.

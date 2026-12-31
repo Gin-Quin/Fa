@@ -25,7 +25,6 @@ use codes = root.codes
 use expressions = root.expressions
 use fieldFacts = root.fieldFacts
 use arguments_ = root.functions.arguments
-use generics = root.generics.core
 use local = root.functions.local
 use recursion = root.functions.recursion
 use callableLocals = root.generics.callables.locals
@@ -545,7 +544,6 @@ function projectedStep = (
 			PathStep.Index { collection, index }
 		}
 		Projection.Index as { collection, term } => {
-			let code = checker.state.code
 			let named = if term is none or not exact {
 				none
 			} else {

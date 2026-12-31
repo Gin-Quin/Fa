@@ -27,7 +27,6 @@ use {
 	Function
 	FunctionId
 	LocalId
-	Statement
 	ValueType
 } = root.checked.core
 use codes = root.codes

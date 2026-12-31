@@ -110,14 +110,14 @@ export namespace = {
 		for step in path {
 			when step is {
 				PathStep.Field as { object, field } => {
-					if not objects.writableField(checker, object, field, span) {
+					if objects.writableField(checker, object, field, span) is none {
 						return false
 					}
 				}
 				PathStep.Shared as { choices } => {
 					for { object, field } in choices {
 						let owner = ValueType.Object { id = object }
-						if not objects.writableField(checker, owner, field, span) {
+						if objects.writableField(checker, owner, field, span) is none {
 							return false
 						}
 					}
@@ -164,7 +164,7 @@ export namespace = {
 						methods.methodOwnerFor(checker, written)
 						methods.methodOwnerFor(checker, stored)
 					)
-					and not objects.writableField(checker, stored, field, span) {
+					and objects.writableField(checker, stored, field, span) is none {
 					return false
 				}
 			}
@@ -281,7 +281,8 @@ function writableType = (
 	if cleanup.cleanupProjection(checker.state.types, stored, written) == Cleanup.same
 		and cleanup.cleanupProjection(checker.state.types, written, stored) == Cleanup.same {
 		let opened = recordStores.openedField(checker.state.types, stored, written)
-		return opened is none or objects.writableField(checker, opened.object, opened.field, span)
+		return opened is none
+			or objects.writableField(checker, opened.object, opened.field, span) is not none
 	}
 	checker.error(
 		codes.narrowerWrite

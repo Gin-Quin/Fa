@@ -20,7 +20,7 @@ use { Body, LocalKind, LocalState } = root.scopes
 use startup = root.startup.core
 use syntax = root.syntax
 use owned = root.tasks.owned
-use { at, small } = deps.foundation
+use { small } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan, textBetween } = deps.parser.source
 

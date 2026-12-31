@@ -3,7 +3,6 @@
 -- uses of a named function have been seen.
 use calls = root.access.calls
 use { Access, Root } = root.access.core
-use events = root.access.events
 use indices = root.access.indices
 use { Checker } = root.check
 use {

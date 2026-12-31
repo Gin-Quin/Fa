@@ -5,13 +5,11 @@ use requirements = root.access.requirements
 use { Checker } = root.check
 use check = root.check
 use {
-	BlockId
 	Callee
 	Code
 	ExpressionKind
 	FunctionId
 	FunctionType
-	LocalId
 	Statement
 	ValueType
 } = root.checked.core

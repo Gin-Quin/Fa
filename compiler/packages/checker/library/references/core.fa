@@ -3,13 +3,11 @@
 use { Access } = root.access.core
 use dependent = root.access.dependent
 use indices = root.access.indices
-use inputs = root.access.inputs
 use views = root.access.views
 use { StructuralView } = root.access.views
 use { Checker } = root.check
 use {
 	Code
-	Expression
 	ExpressionId
 	ExpressionKind
 	FieldPath
@@ -23,7 +21,6 @@ use {
 	ValueType
 } = root.checked.core
 use codes = root.codes
-use errors = root.errors
 use expressions = root.expressions
 use { Side } = root.facts
 use fieldFacts = root.fieldFacts
@@ -701,7 +698,7 @@ export namespace = {
 	): { statement: Statement, effects: Effects }? mutates checker.state, body => {
 		let local = body.lookup(checker.text(name))
 		if local is none {
-			errors.unknownName(checker, body, checker.text(name), name.span())
+			checker.unknownName(body, checker.text(name), name.span())
 			return none
 		}
 		body.markRead(local)

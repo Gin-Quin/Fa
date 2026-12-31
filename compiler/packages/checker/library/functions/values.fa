@@ -18,12 +18,10 @@ use {
 	Category
 	ExpressionId
 	ExpressionKind
-	Function
 	FunctionId
 	FunctionType
 	FunctionTypeId
 	Kind
-	LocalId
 	Statement
 	ValueType
 } = root.checked.core

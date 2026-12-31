@@ -36,7 +36,7 @@ use { Body } = root.scopes
 use startup = root.startup.core
 use startsTasks = root.tasks.starts
 use { Value } = root.values
-use { append, at, small } = deps.foundation
+use { append, at } = deps.foundation
 use { SourceSpan } = deps.parser.source
 
 export namespace = {

@@ -1,6 +1,6 @@
 -- Resolve the paths in `mutates` and `invalidates` while the function's
 -- parameter names and the declaring module are in scope.
-use { Access, Base, Effect, EffectPath, Root, Selection, Step, Term } = root.access.core
+use { Base, EffectPath, Root, Selection, Step, Term } = root.access.core
 use changes = root.access.changes
 use dependent = root.access.dependent
 use requirements = root.access.requirements
@@ -15,7 +15,6 @@ use syntax = root.syntax
 use { View } = root.syntax
 use { at, small } = deps.foundation
 use { NodeId } = deps.parser.nodes
-use { SourceSpan } = deps.parser.source
 
 export namespace = {
 	function declareAccess = (
@@ -118,7 +117,7 @@ export namespace = {
 						if index < position { copy before }
 					}
 				] }
-				let effect = root.relations.links.sideEffect(
+				let effect = root.relations.effects.sideEffect(
 					checker
 					start
 					place
@@ -255,7 +254,7 @@ function declareEffect = (
 		)
 		return false
 	}
-	let implied = root.relations.links.impliedEffects(
+	let implied = root.relations.effects.impliedEffects(
 		checker
 		start
 		EffectPath { root = place, path = written.steps }
@@ -395,8 +394,8 @@ function writtenTerm = (checker: Checker, start: Body, written: NodeId): Term? =
 			return none
 		}
 		offset = when sum.operator is {
-			ArithmeticOperator.add => expressions.signed(delta.value)
-			ArithmeticOperator.subtract => -expressions.signed(delta.value)
+			ArithmeticOperator.add => delta.value.value()
+			ArithmeticOperator.subtract => -delta.value.value()
 			else => return none
 		}
 		node = at(sum.operands, 0)
@@ -408,7 +407,7 @@ function writtenTerm = (checker: Checker, start: Body, written: NodeId): Term? =
 		}
 		View.Integer as { value } => Term {
 			base = Base.Zero
-			offset = offset + expressions.signed(value)
+			offset = offset + value.value()
 		}
 		View.String as { value } => Term { base = Base.Key { text = value }, offset }
 		View.Access as { items } => {

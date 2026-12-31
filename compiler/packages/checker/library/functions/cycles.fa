@@ -7,7 +7,6 @@ use functions = root.functions.core
 use { ResultState } = root.functions.core
 use recursion = root.functions.recursion
 use graph = root.graph
-use { Rehearsal } = root.scopes
 use { at } = deps.foundation
 use { Name } = deps.parser.nodes
 

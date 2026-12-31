@@ -1,0 +1,672 @@
+-- An instance of a component is a call. The locals of this function are what the component
+-- declares, and its result is what the renderer makes of its tree. Each component also has a
+-- function for no renderer, which checks its body.
+use events = root.access.events
+use branches = root.branches
+use { Checker } = root.check
+use { ExpressionKind, LocalId, Statement, ValueType } = root.checked.core
+use codes = root.codes
+use compileTime = root.compileTime.core
+use components = root.components.core
+use { Instance, Rendering } = root.components.core
+use display = root.components.display
+use displayed = root.components.displayed
+use setters = root.components.mutable
+use primitives = root.components.primitives
+use renderers = root.components.renderers
+use errors = root.errors
+use expressions = root.expressions
+use functions = root.functions.core
+use { FunctionSignature, ResultState } = root.functions.core
+use instances = root.functions.instances
+use lambdas = root.functions.lambdas
+use recursion = root.functions.recursion
+use functionValues = root.functions.values
+use callableLocals = root.generics.callables.locals
+use identity = root.identity
+use { Hasher } = root.identity
+use modules = root.modules.core
+use paths = root.modules.paths
+use { Home } = root.names
+use objects = root.objects.core
+use observers = root.observers.core
+use derivations = root.observers.derived
+use { Derived } = root.observers.derived
+use { Body, LocalKind, ReturnRule } = root.scopes
+use statements = root.statements
+use syntax = root.syntax
+use { View } = root.syntax
+use owned = root.tasks.owned
+use { BlockValue, CallFact, Value, Wants } = root.values
+use { append, at, small } = deps.foundation
+use { Name, NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+
+export namespace = {
+	-- What an instance keeps of the value of a property.
+	type Kept = (
+		checker: Checker
+		body: Body
+		outer: Body
+		value: Value
+	) => Value? mutates checker.state, body
+
+	-- The function that creates an instance of the component for this renderer.
+	function instanceFunction = (
+		checker: Checker
+		instance: Instance
+	): Integer mutates checker.state => {
+		let known = checker.state.components.functions.get(instance)
+		if known is not none {
+			return known
+		}
+		let { name, scope, value } = at(checker.state.declaredTypes, instance.component)
+		let renderer = rendererName(checker, instance)
+		mutable hasher: Hasher = {}
+		hasher.text("instance")
+		if renderer is none {
+			hasher.number(0)
+		} else {
+			hasher.number(1)
+			hasher.text(renderer)
+		}
+		let list = hasher.finish()
+		let position = checker.state.functions.length
+		modules.inScope(checker, scope, (checker) => {
+			let functionIdentity = identity.memberIdentity(checker, name, none, list)
+			let file = if renderer is none { checker.state.modules.declaringFile() } else { none }
+			checker.state.functions.push({
+				name = checker.text(name)
+				identity = functionIdentity
+				declaration = copy name
+				scope
+				result = ResultState.Unread { node = value }
+				errors = ResultState.Pending
+				file
+				infers = true
+			})
+		})
+		checker.state.components.functions[instance] = position
+		checker.state.components.instances[position] = copy instance
+		position
+	}
+
+	-- It receives the element, or the number of an instance on the display. What it changes is known
+	-- from its body.
+	function instanceSignature = (
+		checker: Checker
+		instance: Instance
+		body: NodeId
+	): FunctionSignature? mutates checker.state => {
+		let span = at(checker.state.declaredTypes, instance.component).name.span()
+		let element = objects.resolved(checker, instance.component, span) ?? return none
+		let rendering = instance.rendering
+		let isDisplayed = rendering is Rendering.Display
+		let received = if isDisplayed { ValueType.Integer(expressions.integer(checker)) } else {
+			element
+		}
+		let result = if rendering is Rendering.Value {
+			renderers.rendererOutput(checker, rendering.renderer) ?? return none
+		} else {
+			ValueType.Void
+		}
+		mutable start = Body.new(ReturnRule.Component)
+		start.isAsync = isDisplayed
+		let { local, isDuplicate } = start.declare(
+			owned.instance
+			span
+			LocalKind.Parameter
+			received
+		)
+		if isDuplicate {
+			return none
+		}
+		use state = start.local(local)
+		state.isInstance = isDisplayed
+		state.inComponent = not isDisplayed
+		start.markRead(local)
+		start.declaredErrors = ValueType.Never
+		start.access.parameters = 1
+		start.access.infer = true
+		{
+			signature = { start, defaults = [none], body }
+			result = ResultState.Known { valueType = result }
+		}
+	}
+
+	-- Creates the instance and renders its tree. The locals end with the call.
+	function instanceBody = (
+		checker: Checker
+		body: Body
+		instance: Instance
+	): BlockValue? mutates checker.state, body => {
+		let { value } = at(checker.state.declaredTypes, instance.component)
+		let written = syntax.componentStatements(checker.tree, value) ?? return none
+		let rendering = instance.rendering
+		if rendering is Rendering.Checked
+			and not components.checkPropertyDefaults(checker, instance.component) {
+			return none
+		}
+		let renders = written.filter((index) => syntax.view(checker.tree, index) is View.Render)
+		let second = renders.get(1)
+		if second is not none {
+			let message = "A component has one `render` block"
+			checker.error(codes.componentStatement, message, checker.span(second))
+			return none
+		}
+		let render = renders.get(0)
+		let view = if render is none { none } else { syntax.view(checker.tree, render) }
+		let tree = if view is View.Render { view.operand } else { none }
+		if rendering is Rendering.Display {
+			return displayed.displayedBody(checker, body, instance.component, written, tree)
+		}
+		if tree is none {
+			return primitives.primitiveBody(checker, body, instance, written)
+		}
+		paths.withDeclarations(
+			checker
+			body
+			written
+			(checker, body): BlockValue? => renderedBody(checker, body, instance, written, tree)
+		)
+	}
+
+	function treeExpression = (checker: Checker, tree: NodeId): NodeId? mutates checker.state => {
+		let view = syntax.view(checker.tree, tree)
+		if view is not View.Block {
+			return tree
+		}
+		let only = view.statements.get(0)
+		if only is not none
+			and view.statements.length == 1
+			and not syntax.isStatement(checker.tree, only) {
+			return only
+		}
+		checker.error(
+			codes.componentStatement
+			"A `render` block holds one expression, the element of the component: declare the values and the functions above it"
+			checker.span(tree)
+		)
+		none
+	}
+
+	-- The names of the values that these statements declare.
+	function declaredNames = (checker: Checker, written: Array<NodeId>): Set<String> => {
+		mutable names: Set<String> = []
+		for index in written {
+			when syntax.view(checker.tree, index) is {
+				View.Property | View.Declaration | View.Use as { name } => {
+					names.add(checker.text(name))
+				}
+				View.Destructuring as { pattern } => {
+					for name in syntax.bindingNames(checker.tree, pattern) {
+						names.add(checker.text(name))
+					}
+				}
+				else => {}
+			}
+		}
+		names
+	}
+
+	function instanceDeclarations = (
+		checker: Checker
+		body: Body
+		instance: Instance
+		written: Array<NodeId>
+	): BlockValue? mutates checker.state, body => {
+		mutable block = branches.empty(checker)
+		mutable isValid = true
+		mutable properties = 0
+		mutable mounts: Array<NodeId> = []
+		for index in orderedDeclarations(checker, written) {
+			let isDeclared = when syntax.view(checker.tree, index) is {
+				View.Render => true
+				View.Static => {
+					compileTime.staticReached(checker, body, index)
+					true
+				}
+				View.Property as { name, isMutable } => {
+					let position = properties
+					properties = properties + 1
+					declareProperty(checker, body, instance, position, name, isMutable, block)
+				}
+				View.Function | View.Declaration | View.Destructuring | View.Use | View.Watch =>
+					statements.run(checker, body, index, block)
+				View.Mount => {
+					mounts.push(index)
+					true
+				}
+				else => {
+					checker.error(
+						codes.componentStatement
+						"A component only holds declarations: put this statement in a function, a `watch` block or a `mount` block"
+						checker.span(index)
+					)
+					false
+				}
+			}
+			isValid = isValid and isDeclared
+		}
+		for index in mounts {
+			if isValid and instance.rendering is Rendering.Checked {
+				if not instances.mount(checker, body, index, block) {
+					return none
+				}
+				continue
+			}
+			-- The block is code of the component, wherever it runs.
+			for name in recursion.names(checker, index) {
+				let used = body.lookup(checker.text(name)) ?? continue
+				body.markRead(used)
+			}
+		}
+		if isValid { block } else { none }
+	}
+
+	-- Runs a `mount` block. Its cleanup function is that of a `watch` block that reads nothing.
+	function mount = (
+		checker: Checker
+		body: Body
+		index: NodeId
+		block: BlockValue
+	): Boolean mutates checker.state, body, block => {
+		let span = checker.span(index)
+		let run = observers.blockRun(checker, body, index, span, true) ?? return false
+		let cleanup = body.temporary(span, run.valueType())
+		block.push(checker.state.code, Statement.Declare {
+			local = cleanup
+			value = run.expression
+		})
+		let observer = display.writtenWatch(
+			checker
+			body
+			span
+			(checker, body, outer): BlockValue? => {
+				mutable held = display.captured(checker, body, outer, cleanup, span) ?? return none
+				held.copied(checker.state.code)
+				held.intoBlock(checker.state.code)
+			}
+		) ?? return false
+		block.push(checker.state.code, observer)
+		true
+	}
+
+	-- A property is a derived value, which the element computes. `kept` gives what the
+	-- instance keeps of it, in the code of this value.
+	function propertyStatement = (
+		checker: Checker
+		body: Body
+		instance: Instance
+		position: Integer
+		name: Name
+		kept: Kept
+	): Statement? mutates checker.state, body => {
+		let computed = instances.computedProperty(checker, body, instance, position, name, kept)
+			?? return none
+		let { derived, valueType } = computed
+		let local = checker.declare(body, name, LocalKind.Derived, valueType) ?? return none
+		-- It is a field of the element too, which the code around the component can read.
+		body.markRead(local)
+		derivations.derive(checker, body, local, derived)
+	}
+
+	-- The value of a property, which a derived value can hold.
+	function computedProperty = (
+		checker: Checker
+		body: Body
+		instance: Instance
+		position: Integer
+		name: Name
+		kept: Kept
+	): { derived: Derived, valueType: ValueType }? mutates checker.state, body => {
+		let span = name.span()
+		let compute = lambdas.writtenClosure(
+			checker
+			body
+			ReturnRule.Derived
+			"property"
+			[]
+			span
+			(checker, body, outer): BlockValue? => {
+				let element = instances.givenElement(checker, body, outer, instance, span)
+					?? return none
+				let value = elementProperty(checker, body, element, position) ?? return none
+				let held = kept(checker, body, outer, value) ?? return none
+				held.intoBlock(checker.state.code)
+			}
+		) ?? return none
+		let kind = compute.kind(checker.state.code)
+		let computeType = compute.valueType()
+		if kind is not ExpressionKind.Closure or computeType is not ValueType.Function {
+			return none
+		}
+		let { functionId } = kind
+		let valueType = checker.state.types.signature(computeType.id).result
+		let derived = derivations.derivedProperty(
+			checker
+			compute.expression
+			functionId
+			name
+			valueType
+		)
+		{ derived, valueType }
+	}
+
+	-- The element of the instance, in a function that its code writes.
+	function givenElement = (
+		checker: Checker
+		body: Body
+		outer: Body
+		instance: Instance
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let given = display.captured(checker, body, outer, received, span) ?? return none
+		presentElement(checker, body, instance, given)
+	}
+
+	-- A call that creates an instance and gives what its renderer makes of it. Its handlers and
+	-- its `watch` blocks can change what the event handlers can.
+	function instanceCall = (
+		checker: Checker
+		body: Body
+		element: Value
+		component: Integer
+		renderer: Integer
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		let instance = Instance { component, rendering = Rendering.Value { renderer } }
+		let functionId = small(instances.instanceFunction(checker, instance))
+		let output = renderers.rendererOutput(checker, renderer) ?? return none
+		let callee = functions.recordCall(checker, functionId, span) ?? return none
+		if not events.eventsRun(checker, body, [], span) {
+			return none
+		}
+		let kind = ExpressionKind.Call { callee, arguments = [element.expression] }
+		mutable call = Value.new(checker.state.code, kind, output, span)
+		call.called(CallFact.Result { side = none }, element.effects)
+		call
+	}
+
+	-- The function that a file exports, as a value.
+	function exportedFunction = (
+		checker: Checker
+		name: Name
+		span: SourceSpan
+	): Value? mutates checker.state => {
+		let home = Home.Scope { id = checker.state.modules.scopeOf(name) }
+		let position = checker.state.names.functionAt(home, checker.text(name)) ?? return none
+		functionValues.valueOfFunction(checker, small(position), span)
+	}
+}
+
+-- The local that holds what the instance receives.
+static received: LocalId = 0
+
+function rendererName = (checker: Checker, instance: Instance): String? => {
+	use written = checker.state.components
+	let rendering = instance.rendering
+	when rendering is {
+		Rendering.Checked => none
+		Rendering.Value as { renderer } => at(written.renderers, renderer).name
+		Rendering.Display => written.display?.name
+	}
+}
+
+function renderedBody = (
+	checker: Checker
+	body: Body
+	instance: Instance
+	written: Array<NodeId>
+	tree: NodeId
+): BlockValue? mutates checker.state, body => {
+	mutable block = instances.instanceDeclarations(checker, body, instance, written) ?? return none
+	let element = renderers.element(checker) ?? return none
+	-- On a display, the tree follows the events.
+	if not events.eventsRun(checker, body, [], checker.span(tree)) {
+		return none
+	}
+	let given = treeValue(checker, body, tree, element) ?? return none
+	let rendering = instance.rendering
+	let shown = if rendering is Rendering.Value {
+		renderers.rendered(checker, body, given, rendering.renderer) ?? return none
+	} else {
+		given
+	}
+	let end = shown.intoBlock(checker.state.code)
+	block.effects = block.effects.followedBy(end.effects)
+	let last = copy checker.state.code.block(end.block)
+	mutable ran = copy checker.state.code.block(block.block).statements
+	append(ran, last.statements)
+	mutable result = last.result
+	if rendering is Rendering.Value {
+		block.valueType = end.valueType
+	} else {
+		if result is not none {
+			ran.push(Statement.Expression { value = result })
+		}
+		result = none
+		block.valueType = ValueType.Void
+	}
+	if not callableLocals.declareInstances(checker, body, ran) {
+		return none
+	}
+	use whole = checker.state.code.block(block.block)
+	whole.statements = ran
+	whole.result = result
+	block
+}
+
+-- The one expression of a `render` block.
+function treeValue = (
+	checker: Checker
+	body: Body
+	tree: NodeId
+	element: ValueType
+): Value? mutates checker.state, body => {
+	if instances.treeExpression(checker, tree) is none {
+		return none
+	}
+	let wants = Wants.Type { valueType = element }
+	let block = statements.block(checker, body, tree, wants) ?? return none
+	branches.intoValue(checker, block, checker.span(tree))
+}
+
+-- The declarations in the order where they run. A function can be named anywhere in the
+-- component, so it is declared just before the first statement that needs it. One that names
+-- what this statement or a later one declares can't be needed yet: its name stands there for
+-- something else.
+function orderedDeclarations = (checker: Checker, written: Array<NodeId>): Array<NodeId> => {
+	mutable waiting: Array<NodeId> = []
+	mutable others: Array<NodeId> = []
+	for index in written {
+		if isDeclaredBefore(checker, index) {
+			continue
+		}
+		if syntax.view(checker.tree, index) is View.Function {
+			waiting.push(index)
+		} else {
+			others.push(index)
+		}
+	}
+	mutable ordered: Array<NodeId> = []
+	for index, position in others {
+		let following = others.filter((_other, place) => place >= position)
+		let undeclared = instances.declaredNames(checker, following)
+		for named in namedFunctions(checker, index, waiting) {
+			if not waiting.includes(named) {
+				continue
+			}
+			mutable needed: Array<NodeId> = []
+			functionsBefore(checker, named, waiting, needed)
+			let isEarly = needed.some(
+				(needed) => syntax
+					.identifiers(checker.tree, needed)
+					.some((name) => undeclared.includes(checker.text(name)))
+			)
+			if not isEarly {
+				waiting.deleteWhere((waits) => needed.includes(waits))
+				append(ordered, needed)
+			}
+		}
+		ordered.push(index)
+	}
+	mutable left: Array<NodeId> = []
+	for waits in waiting {
+		functionsBefore(checker, waits, waiting, left)
+	}
+	append(ordered, left)
+	ordered
+}
+
+-- An alias, a type or a predicate, which the scope of the component declares.
+function isDeclaredBefore = (checker: Checker, index: NodeId): Boolean =>
+	paths.isAlias(checker, index)
+		or syntax.blockDeclaration(checker.tree, index) is not none
+			and syntax.view(checker.tree, index) is not View.Static
+
+-- The functions that this code names.
+function namedFunctions = (
+	checker: Checker
+	code: NodeId
+	declared: Array<NodeId>
+): Array<NodeId> => {
+	mutable named: Array<NodeId> = []
+	for used in syntax.identifiers(checker.tree, code) {
+		let text = checker.text(used)
+		let found = declared.find((index) => functionName(checker, index) == text)
+		if found is not none {
+			named.push(found)
+		}
+	}
+	named
+}
+
+function functionName = (checker: Checker, index: NodeId): String? => {
+	let view = syntax.view(checker.tree, index)
+	if view is View.Function { checker.text(view.name) } else { none }
+}
+
+-- Adds the functions that this one needs, then itself.
+function functionsBefore = (
+	checker: Checker
+	first: NodeId
+	declared: Array<NodeId>
+	needed: Array<NodeId>
+) mutates needed => {
+	mutable path = [first]
+	loop {
+		let last = path.get(-1) ?? break
+		let named = namedFunctions(checker, last, declared)
+		let other = named.find((other) => not needed.includes(other) and not path.includes(other))
+		if other is not none {
+			path.push(other)
+			continue
+		}
+		path.pop()
+		if not needed.includes(last) {
+			needed.push(last)
+		}
+	}
+}
+
+function declareProperty = (
+	checker: Checker
+	body: Body
+	instance: Instance
+	position: Integer
+	name: Name
+	isMutable: Boolean
+	block: BlockValue
+): Boolean mutates checker.state, body, block => {
+	if isMutable {
+		return mutableProperty(checker, body, instance, position, name, block)
+	}
+	let property = instances.propertyStatement(
+		checker
+		body
+		instance
+		position
+		name
+		(_checker, _body, _outer, value): Value? => copy value
+	)
+		?? return false
+	block.push(checker.state.code, property)
+	true
+}
+
+-- A mutable property, with the function that writes it. With a default, the instance keeps a
+-- value of its own for an element that gives no place.
+function mutableProperty = (
+	checker: Checker
+	body: Body
+	instance: Instance
+	position: Integer
+	name: Name
+	block: BlockValue
+): Boolean mutates checker.state, body, block => {
+	let span = name.span()
+	let { field, setter } = setters.setterOf(checker, instance.component, name) ?? return false
+	mutable own: LocalId? = none
+	if setter.mayBeNone() {
+		let given = expressions.localValue(checker, body, received, span) ?? return false
+		let element = presentElement(checker, body, instance, given) ?? return false
+		let value = elementProperty(checker, body, element, position) ?? return false
+		let { local, declared } = setters.ownValue(body, value)
+		block.push(checker.state.code, declared)
+		own = local
+	}
+	let kept = own
+	let property = instances.propertyStatement(
+		checker
+		body
+		instance
+		position
+		name
+		(checker, body, outer, value): Value? => {
+			if kept is none {
+				return copy value
+			}
+			let element = instances.givenElement(checker, body, outer, instance, span)
+				?? return none
+			let hasPlace = setters.hasPlace(checker, body, element, field) ?? return none
+			mutable held = display.captured(checker, body, outer, kept, span) ?? return none
+			held.copied(checker.state.code)
+			errors.choice(checker, hasPlace, value, held, value.valueType(), span)
+		}
+	) ?? return false
+	block.push(checker.state.code, property)
+	let local = body.lookup(checker.text(name)) ?? return false
+	use state = body.local(local)
+	state.kind = LocalKind.Property
+	let writer = setters.instanceSetter(checker, body, instance, name, local, own) ?? return false
+	block.push(checker.state.code, writer)
+	true
+}
+
+-- An instance on the display receives a number, which gives its present element.
+function presentElement = (
+	checker: Checker
+	body: Body
+	instance: Instance
+	given: Value
+): Value? mutates checker.state, body =>
+	if instance.rendering is Rendering.Display {
+		displayed.displayedElement(checker, body, instance.component, given)
+	} else {
+		copy given
+	}
+
+function elementProperty = (
+	checker: Checker
+	body: Body
+	element: Value
+	position: Integer
+): Value? mutates checker.state, body => {
+	let valueType = element.valueType()
+	if valueType is not ValueType.Object {
+		return none
+	}
+	let property = objects.fieldAt(checker, element, valueType.id, position, element.span())
+	components.readProperty(checker, body, property)
+}

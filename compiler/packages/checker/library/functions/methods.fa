@@ -2,7 +2,7 @@
 -- their scope and the first parameter of an instance method.
 use branches = root.branches
 use { Checker } = root.check
-use { FunctionId, Statement, ValueType } = root.checked.core
+use { FunctionId, ValueType } = root.checked.core
 use codes = root.codes
 use expressions = root.expressions
 use { Facts } = root.facts
@@ -23,7 +23,7 @@ use objectUnions = root.objectUnions
 use { Body } = root.scopes
 use syntax = root.syntax
 use { Parameter, View } = root.syntax
-use { Effects, Value, Wants, Way } = root.values
+use { Value, Wants, Way } = root.values
 use whenExpressions = root.whenExpressions
 use { at, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes

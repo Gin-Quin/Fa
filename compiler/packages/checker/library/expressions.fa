@@ -811,8 +811,7 @@ function converted = (
 	if task is ValueType.Task
 		and wantedTask is not none
 		and wantedTask is ValueType.Task
-		and checker.state.types.widensTask(wantedTask.id, task.id)
-		{
+		and checker.state.types.widensTask(wantedTask.id, task.id) {
 		value.become(
 			combinedTasks.convertedTask(checker, body, value, wantedTask.id) ?? return false
 		)

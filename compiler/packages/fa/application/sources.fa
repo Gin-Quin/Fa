@@ -7,7 +7,7 @@ use { Package } = deps.driver.packages
 use { compile, Project } = deps.driver.project
 use { of as reported, Report } = deps.driver.report
 use { at, mapInParallel, ordered, paths } = deps.foundation
-use { arguments, executable, failure, written } = root
+use { arguments, executable, failure, mapAfterFirst, written } = root
 use { Selection, Settings } = root.arguments
 use { Directory, File, FileError } = std.fs
 
@@ -340,6 +340,8 @@ function checkPackage = (
 	checked.some((target) => target.hasFailed)
 }
 
+type CheckedProgram = { texts: Array<String>, hasFailed: Boolean }
+
 -- What the compiler says of a package for one of its targets.
 type CheckedTarget = {
 	target: String
@@ -360,9 +362,9 @@ function checkTarget = (
 	} else {
 		[[file]]
 	}
-	mutable texts: Array<String> = []
-	mutable hasFailed = false
-	for entries in programs {
+	function check = (
+		entries: Array<String>
+	): CheckedProgram throws failure.Refused | failure.Internal => {
 		let first = at(entries, 0)
 		let isScript = first.startsWith("scripts/") or isTestFile(first)
 		let runner = if isScript and scripts is not none { copy scripts } else { copy package }
@@ -376,10 +378,14 @@ function checkTarget = (
 		) catch error => {
 			throw failure.Internal { message = internal(error) }
 		}
-		if report.hasErrors() { hasFailed = true }
-		texts.push(...report.texts(member))
+		{ texts = report.texts(member), hasFailed = report.hasErrors() }
 	}
-	{ target = targetName(package.configuration.target), texts, hasFailed }
+	let checked = try mapAfterFirst(programs, check)
+	{
+		target = targetName(package.configuration.target)
+		texts = [for { texts } in checked { ...texts }]
+		hasFailed = checked.some((program) => program.hasFailed)
+	}
 }
 
 -- The entry of a JavaScript build and a page have one name. An executable has that of its package.

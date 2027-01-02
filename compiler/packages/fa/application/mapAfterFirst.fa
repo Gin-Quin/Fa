@@ -1,0 +1,16 @@
+use { mapInParallel } = deps.foundation
+
+---
+What `change` gives for each item, in their order. The first one is alone: the others find in the cache
+what they share with it.
+---
+export function = <Item, Result, Failure>(
+	items: Array<Item>
+	change: (item: Item) throws Failure => Result
+): Array<Result> throws Failure => {
+	use first = items.get(0)
+	if first is none { return [] }
+	let result = try change(first)
+	let others = (copy items).filter((_item, index) => index > 0)
+	[result, ...try mapInParallel(others, change)]
+}

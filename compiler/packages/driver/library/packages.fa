@@ -80,8 +80,9 @@ export namespace = {
 			})?.path
 
 		---
-		The entries of each program that `fa check` compiles. Scripts compile separately: their shared
-		table of names comes first.
+		The entries of each program that `fa check` compiles. Tests check all the modules of their roots,
+		but not for a page, which runs none. Scripts compile separately: their shared table of names
+		comes first.
 		---
 		function checkedPrograms = (self): Array<Array<String>> throws Refusal => {
 			for { file, path, code, message } in self.codebase.diagnostics {
@@ -89,9 +90,11 @@ export namespace = {
 				let place = paths.join(self.directory, path)
 				throw Refusal.Refused { message = "{place}: error[{code}]: {message}" }
 			}
-			let main = (try self.application()) ?? self.library()
+			let tests = self.testFiles()
+			let isCovered = tests.length > 0 and self.configuration.target != Target.web
+			let main = (try self.application()) ?? (if isCovered { none } else { self.library() })
 			let entries = if main is none { [] } else { [main] }
-			[...[...entries, ...self.scripts()].map((path) => [path]), ...self.testFiles()]
+			[...[...entries, ...self.scripts()].map((path) => [path]), ...tests]
 		}
 	}
 

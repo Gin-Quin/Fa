@@ -6,7 +6,7 @@ use { Test } = deps.driver.report
 use { at, characterOf, hexadecimal, mapInParallel, paths } = deps.foundation
 use { interpreter } = deps.interpreter
 use { TestMode } = deps.ir.program.core
-use { arguments, executable, failure, sources, written } = root
+use { arguments, executable, failure, mapAfterFirst, sources, written } = root
 use { Settings } = root.arguments
 use { Executable } = root.executable
 use { Entry } = root.sources
@@ -40,7 +40,12 @@ export function = (
 	settings: Settings
 ): Integer throws failure => {
 	let { cache } = linker
-	let groups = try checked(cache, try groupsOf(cache, files, settings))
+	function check = (group: Group): Group throws failure.Internal => {
+		mutable { entry, files } = copy group
+		try entry.read(cache)
+		{ entry, files }
+	}
+	let groups = try mapAfterFirst(try groupsOf(cache, files, settings), check)
 	mutable hasErrors = false
 	-- The packages of a workspace share modules, and what the compiler says of them.
 	mutable said: Set<String> = []
@@ -76,22 +81,6 @@ type Plan = {
 
 	function selects = (self, mode: TestMode): Boolean =>
 		mode == TestMode.only or not self.hasFocus and mode == TestMode.run
-}
-
--- Checks the groups. The first one is alone: the others find in the cache what they share with it.
-function checked = (cache: Cache, groups: Array<Group>): Array<Group> throws failure.Internal => {
-	function check = (group: Group): Group throws failure.Internal => {
-		mutable { entry, files } = copy group
-		try entry.read(cache)
-		{ entry, files }
-	}
-	use first = groups.get(0)
-	if first is none { return [] }
-	let others = (copy groups).filter((_group, index) => index > 0)
-	[
-		try check(first)
-		...try mapInParallel(others, check)
-	]
 }
 
 -- The tests by file, in the order of the command.

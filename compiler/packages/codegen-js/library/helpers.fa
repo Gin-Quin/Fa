@@ -175,7 +175,12 @@ export namespace = {
 	function overflow = (callsStop: Boolean): String => {
 		let reason = "integer overflow: ${{exact}} doesn't fit in ${{type}}"
 		if callsStop {
-			"function $overflow(exact, type, place) {{\n\t$stop(`{reason}`, place);\n}}\n"
+			"
+			function $overflow(exact, type, place) {{
+				$stop(`{reason}`, place);
+			}}
+
+			"
 		} else {
 			report("$overflow(exact, type, place)", reason, "101")
 		}
@@ -246,8 +251,13 @@ use { Helper, name } = helpers
 
 static runtime = @readFile("../runtime/helpers.js")
 
-function report = (signature: String, reason: String, status: String): String =>
-	"function {signature} {{\n\tconsole.error(`stop: {reason}\\n  at ${{place}}`);\n\tprocess.exit({status});\n}}\n"
+function report = (signature: String, reason: String, status: String): String => "
+function {signature} {{
+	console.error(`stop: {reason}\\n  at ${{place}}`);
+	process.exit({status});
+}}
+
+"
 
 function checked = (
 	helper: Helper
@@ -267,11 +277,15 @@ function checked = (
 	-- Bound the diagnostic computation too. From 128 on only 0 and ±1
 	-- can fit in i128, and their powers depend only on parity.
 	let detail = if helper is Helper.checkedPower { exactPower } else { "" }
-	mutable text = "function {name(helper)}({operands}, type, place{bounds}) {{{computation}\n"
-	text += "\tif ({outside}) {{\n"
-	text += "\t\t{detail}$overflow({exact}, type, place);\n"
-	text += "\t}}\n\treturn result;\n}}\n"
-	text
+	"
+	function {name(helper)}({operands}, type, place{bounds}) {{{computation}
+		if ({outside}) {{
+			{detail}$overflow({exact}, type, place);
+		}}
+		return result;
+	}}
+
+	"
 }
 
 let exactPower = "const exponent = Math.min(right, 128 + right % 2);
@@ -282,11 +296,16 @@ let exactPower = "const exponent = Math.min(right, 128 + right % 2);
 -- Rounding cannot bring a result back inside the range, so only one outside it needs the exact
 -- computation. `+ 0` turns `-0` into the one zero of Fa.
 function wrapped = (helper: Helper, operator: String): String => {
-	mutable text = "function {name(helper)}(left, right, minimum, maximum) {{\n"
-	text += "\tconst result = left {operator} right + 0;\n"
-	text += "\tif (result >= minimum && result <= maximum) {{\n\t\treturn result;\n\t}}\n"
-	text += "\tconst start = BigInt(minimum);\n"
-	text += "\tconst width = BigInt(maximum) - start + 1n;\n"
-	text += "\treturn Number(start + ((BigInt(left) {operator} BigInt(right) - start) % width + width) % width);\n}}\n"
-	text
+	"
+	function {name(helper)}(left, right, minimum, maximum) {{
+		const result = left {operator} right + 0;
+		if (result >= minimum && result <= maximum) {{
+			return result;
+		}}
+		const start = BigInt(minimum);
+		const width = BigInt(maximum) - start + 1n;
+		return Number(start + ((BigInt(left) {operator} BigInt(right) - start) % width + width) % width);
+	}}
+
+	"
 }

@@ -136,17 +136,19 @@ function page = (title: String, script: String): String => {
 		.replaceAll("#", "%23")
 		.replaceAll("?", "%3F")
 		.replaceAll("\\", "%5C")
-	"<!doctype html>
-<html>
-	<head>
-		<meta charset=\"utf-8\">
-		<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-		<title>{written(title)}</title>
-		<script defer src=\"./{written(address)}\"></script>
-	</head>
-	<body></body>
-</html>
-"
+	"
+	<!doctype html>
+	<html>
+		<head>
+			<meta charset=\"utf-8\">
+			<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
+			<title>{written(title)}</title>
+			<script defer src=\"./{written(address)}\"></script>
+		</head>
+		<body></body>
+	</html>
+
+	"
 }
 
 -- Bun, found through `PATH`, then in `~/.bun/bin`.

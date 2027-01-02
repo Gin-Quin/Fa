@@ -36,30 +36,38 @@ let empty = "%skips = icmp eq ptr %0, null"
 let noItem = "%skips = icmp eq i64 %0, 0"
 
 -- A big integer without a block.
-let small = "%word = ptrtoint ptr %0 to i64
-	%odd = trunc i64 %word to i1
-	%empty = icmp eq ptr %0, null
-	%skips = or i1 %odd, %empty"
+let small = "
+%word = ptrtoint ptr %0 to i64
+%odd = trunc i64 %word to i1
+%empty = icmp eq ptr %0, null
+%skips = or i1 %odd, %empty
+"
 
 -- A table that never had an entry.
-let unused = "%place = getelementptr i8, ptr %0, i64 24
-	%index = load ptr, ptr %place
-	%skips = icmp eq ptr %index, null"
+let unused = "
+%place = getelementptr i8, ptr %0, i64 24
+%index = load ptr, ptr %place
+%skips = icmp eq ptr %index, null
+"
 
 -- A new item at the end of an array whose block has room for it.
-let room = "%place = getelementptr i8, ptr %0, i64 8
-	%length = load i64, ptr %place
-	%limit = getelementptr i8, ptr %0, i64 16
-	%capacity = load i64, ptr %limit
-	%fits = icmp ult i64 %length, %capacity
-	%ends = icmp eq i64 %1, %length
-	%skips = and i1 %fits, %ends"
-let takeRoom = "%longer = add i64 %length, 1
-	store i64 %longer, ptr %place
-	%items = load ptr, ptr %0
-	%offset = mul i64 %length, %2
-	%room = getelementptr i8, ptr %items, i64 %offset
-	ret ptr %room"
+let room = "
+%place = getelementptr i8, ptr %0, i64 8
+%length = load i64, ptr %place
+%limit = getelementptr i8, ptr %0, i64 16
+%capacity = load i64, ptr %limit
+%fits = icmp ult i64 %length, %capacity
+%ends = icmp eq i64 %1, %length
+%skips = and i1 %fits, %ends
+"
+let takeRoom = "
+%longer = add i64 %length, 1
+store i64 %longer, ptr %place
+%items = load ptr, ptr %0
+%offset = mul i64 %length, %2
+%room = getelementptr i8, ptr %items, i64 %offset
+ret ptr %room
+"
 
 -- The functions of `fa-native-runtime` that generated code calls. Their signatures repeat those of
 -- the Rust source: the two change together.
@@ -98,15 +106,17 @@ export namespace = {
 			} else {
 				{ call = "%result = call", end = "ret {machineName(self.result)} %result" }
 			}
-			"define linkonce_odr hidden {result} {self.symbol()}({parameters}) alwaysinline nounwind {{
-	{shortcut.test}
-	br i1 %skips, label %end, label %call
-end:
-	{shortcut.end}
-call:
-	{call} {result} @{self.name}({parameters})
-	{end}
-}}"
+			"
+			define linkonce_odr hidden {result} {self.symbol()}({parameters}) alwaysinline nounwind {{
+				{shortcut.test.replaceAll("\n", "\n\t")}
+				br i1 %skips, label %end, label %call
+			end:
+				{shortcut.end.replaceAll("\n", "\n\t")}
+			call:
+				{call} {result} @{self.name}({parameters})
+				{end}
+			}}
+			"
 		}
 
 		-- The declaration, and what stands before the calls.

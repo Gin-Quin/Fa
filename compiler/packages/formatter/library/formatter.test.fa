@@ -48,14 +48,32 @@ test "breaks a long call one argument per line" {
 	assert formatted(
 		"let result = compute(firstArgumentWithALongName, secondArgumentWithALongName, thirdArgumentWithALongName)\n"
 	)
-		== "let result = compute(\n\tfirstArgumentWithALongName\n\tsecondArgumentWithALongName\n\tthirdArgumentWithALongName\n)\n"
+		== "
+		let result = compute(
+			firstArgumentWithALongName
+			secondArgumentWithALongName
+			thirdArgumentWithALongName
+		)
+
+		"
 }
 
 test "breaks long parameters" {
 	assert formatted(
 		"function register = (name: String, email: String, age: Integer, address: Address, phone: String) => {{\n\tsave()\n}}\n"
 	)
-		== "function register = (\n\tname: String\n\temail: String\n\tage: Integer\n\taddress: Address\n\tphone: String\n) => {{\n\tsave()\n}}\n"
+		== "
+		function register = (
+			name: String
+			email: String
+			age: Integer
+			address: Address
+			phone: String
+		) => {{
+			save()
+		}}
+
+		"
 }
 
 test "joins short lists and calls" {
@@ -64,8 +82,26 @@ test "joins short lists and calls" {
 }
 
 test "keeps objects and lists written over several lines" {
-	assert formatted("let point: Point = {{\n\tx = 1, y = 2\n}}\nlet b = [\n\t1\n\t2\n]\n")
-		== "let point: Point = {{\n\tx = 1\n\ty = 2\n}}\nlet b = [\n\t1\n\t2\n]\n"
+	assert formatted("
+	let point: Point = {{
+		x = 1, y = 2
+	}}
+	let b = [
+		1
+		2
+	]
+
+	") == "
+	let point: Point = {{
+		x = 1
+		y = 2
+	}}
+	let b = [
+		1
+		2
+	]
+
+	"
 	assert formatted("let point: Point = {{ x = 1,\n\ty = 2 }}\n")
 		== "let point: Point = {{ x = 1, y = 2 }}\n"
 }
@@ -75,20 +111,41 @@ test "respects explicit multiline bodies and arrow comments" {
 }
 
 test "measures operators on the lines where they print" {
-	assert formatted("let value = a + do {{\n\tb\n}} + c\n")
-		== "let value = a\n\t+ do {{\n\t\tb\n\t}}\n\t+ c\n"
+	assert formatted("let value = a + do {{\n\tb\n}} + c\n") == "
+	let value = a
+		+ do {{
+			b
+		}}
+		+ c
+
+	"
 }
 
 test "keeps short chain and single access rules" {
-	assert formatted("data.map([\n\t1\n]).filter(check)\n")
-		== "data\n\t.map([\n\t\t1\n\t])\n\t.filter(check)\n"
+	assert formatted("data.map([\n\t1\n]).filter(check)\n") == "
+	data
+		.map([
+			1
+		])
+		.filter(check)
+
+	"
 }
 
 test "breaks a long object" {
 	assert formatted(
 		"let settings = Settings {{ host = \"localhost\", port = 8080, secure = false, timeout = 30, retries = 5 }}\n"
 	)
-		== "let settings = Settings {{\n\thost = \"localhost\"\n\tport = 8080\n\tsecure = false\n\ttimeout = 30\n\tretries = 5\n}}\n"
+		== "
+		let settings = Settings {{
+			host = \"localhost\"
+			port = 8080
+			secure = false
+			timeout = 30
+			retries = 5
+		}}
+
+		"
 }
 
 test "breaks a long chain of calls before each dot" {
@@ -127,7 +184,14 @@ test "breaks the parameters before the return type" {
 	assert formatted(
 		"function logRequest = <Context: {{ ...Request, ...Timestamp }}>(request: Context): {{ ...Context, ...Logged }} => {{\n\trequest\n}}\n"
 	)
-		== "function logRequest = <Context: {{ ...Request, ...Timestamp }}>(\n\trequest: Context\n): {{ ...Context, ...Logged }} => {{\n\trequest\n}}\n"
+		== "
+		function logRequest = <Context: {{ ...Request, ...Timestamp }}>(
+			request: Context
+		): {{ ...Context, ...Logged }} => {{
+			request
+		}}
+
+		"
 }
 
 test "keeps a when of one branch on one line" {
@@ -147,15 +211,45 @@ test "breaks a long object or list body at its brackets" {
 	assert formatted(
 		"function make = (seed: Integer): Item => Item {{ id = seed, weight = seed %% 20, label = \"m0100-{{seed}}\", source99 = 99 }}\n"
 	)
-		== "function make = (seed: Integer): Item => Item {{\n\tid = seed\n\tweight = seed %% 20\n\tlabel = \"m0100-{{seed}}\"\n\tsource99 = 99\n}}\n"
+		== "
+		function make = (seed: Integer): Item => Item {{
+			id = seed
+			weight = seed %% 20
+			label = \"m0100-{{seed}}\"
+			source99 = 99
+		}}
+
+		"
 	assert formatted(
 		"function make = (seed: Integer): List<Integer> => [seed, seed + 1, seed + 2, seed + 3, seed + 4, seed + 5, seed + 6]\n"
 	)
-		== "function make = (seed: Integer): List<Integer> => [\n\tseed\n\tseed + 1\n\tseed + 2\n\tseed + 3\n\tseed + 4\n\tseed + 5\n\tseed + 6\n]\n"
+		== "
+		function make = (seed: Integer): List<Integer> => [
+			seed
+			seed + 1
+			seed + 2
+			seed + 3
+			seed + 4
+			seed + 5
+			seed + 6
+		]
+
+		"
 	assert formatted(
 		"let items = values.map((value) => Item {{ id = value, weight = value %% 20, label = \"m0100-{{value}}\", source = 9, extra = 1 }})\n"
 	)
-		== "let items = values.map(\n\t(value) => Item {{\n\t\tid = value\n\t\tweight = value %% 20\n\t\tlabel = \"m0100-{{value}}\"\n\t\tsource = 9\n\t\textra = 1\n\t}}\n)\n"
+		== "
+		let items = values.map(
+			(value) => Item {{
+				id = value
+				weight = value %% 20
+				label = \"m0100-{{value}}\"
+				source = 9
+				extra = 1
+			}}
+		)
+
+		"
 	assert isFormatted("function make = (seed: Integer): Item => Item {{ id = seed }}\n")
 }
 
@@ -175,16 +269,36 @@ test "writes when branches on their own lines" {
 }
 
 test "separates implicit members with commas on several lines" {
-	assert formatted(
-		"let colors: Array<Color> = [\n\t.red\n\t, .green\n]\nlet name = when color is {{ .red => \"red\", .green => \"green\" }}\n"
-	)
-		== "let colors: Array<Color> = [\n\t.red,\n\t.green\n]\nlet name = when color is {{\n\t.red => \"red\",\n\t.green => \"green\"\n}}\n"
+	assert formatted("
+	let colors: Array<Color> = [
+		.red
+		, .green
+	]
+	let name = when color is {{ .red => \"red\", .green => \"green\" }}
+
+	") == "
+	let colors: Array<Color> = [
+		.red,
+		.green
+	]
+	let name = when color is {{
+		.red => \"red\",
+		.green => \"green\"
+	}}
+
+	"
 }
 
 test "keeps literals as written" {
-	assert isFormatted(
-		"let a = 0xFF\nlet b = 1_000_000\nlet c = 1.5e9\nlet d = 12n\nlet e = \"tab\\t{{name}} {{{{x}}}}\"\nlet f = 50%\n"
-	)
+	assert isFormatted("
+	let a = 0xFF
+	let b = 1_000_000
+	let c = 1.5e9
+	let d = 12n
+	let e = \"tab\\t{{name}} {{{{x}}}}\"
+	let f = 50%
+
+	")
 }
 
 test "keeps a multi line string" {
@@ -232,9 +346,23 @@ test "breaks the brackets around a call whose hugged argument breaks" {
 	assert formatted(
 		"console.log(siblingThroughDestructuredBinding(Paired {{ either = Pair {{ item = Item {{ count = 3 }}, weight = 1 }}, tasks = [start compute(1)] }})) -- prints: 3\n"
 	)
-		== "console.log(\n\tsiblingThroughDestructuredBinding(Paired {{\n\t\teither = Pair {{ item = Item {{ count = 3 }}, weight = 1 }}\n\t\ttasks = [start compute(1)]\n\t}})\n) -- prints: 3\n"
-	assert formatted("let nested = [f(Point {{\n\tx = 1\n}})]\n")
-		== "let nested = [\n\tf(Point {{\n\t\tx = 1\n\t}})\n]\n"
+		== "
+		console.log(
+			siblingThroughDestructuredBinding(Paired {{
+				either = Pair {{ item = Item {{ count = 3 }}, weight = 1 }}
+				tasks = [start compute(1)]
+			}})
+		) -- prints: 3
+
+		"
+	assert formatted("let nested = [f(Point {{\n\tx = 1\n}})]\n") == "
+	let nested = [
+		f(Point {{
+			x = 1
+		}})
+	]
+
+	"
 }
 
 test "rewrites a percentage call" {
@@ -282,10 +410,25 @@ test "writes an anonymous structure parameter" {
 }
 
 test "keeps leading and trailing comments" {
-	assert formatted(
-		"-- first\n\n---\nDocumentation.\n---\nfunction add = (a: Integer, b: Integer) => a + b   -- the sum\n-- last\n"
-	)
-		== "-- first\n\n---\nDocumentation.\n---\nfunction add = (a: Integer, b: Integer) => a + b -- the sum\n-- last\n"
+	assert formatted("
+	-- first
+
+	---
+	Documentation.
+	---
+	function add = (a: Integer, b: Integer) => a + b   -- the sum
+	-- last
+
+	") == "
+	-- first
+
+	---
+	Documentation.
+	---
+	function add = (a: Integer, b: Integer) => a + b -- the sum
+	-- last
+
+	"
 }
 
 test "aligns the comments that end consecutive lines" {
@@ -293,17 +436,43 @@ test "aligns the comments that end consecutive lines" {
 		== "let count = 8      -- items\nlet maximum = 1000 -- per queue\nlet t = 30         -- ms\n"
 	assert formatted("let a = 1         -- one\nlet bb = 2    -- two\n")
 		== "let a = 1  -- one\nlet bb = 2 -- two\n"
-	assert formatted(
-		"let pool = {{\n\tcount = 8\n\tmaximum = 1000 -- queued\n\ttimeout = 30 -- ms\n}}\n"
-	)
-		== "let pool = {{\n\tcount = 8\n\tmaximum = 1000 -- queued\n\ttimeout = 30   -- ms\n}}\n"
+	assert formatted("
+	let pool = {{
+		count = 8
+		maximum = 1000 -- queued
+		timeout = 30 -- ms
+	}}
+
+	") == "
+	let pool = {{
+		count = 8
+		maximum = 1000 -- queued
+		timeout = 30   -- ms
+	}}
+
+	"
 }
 
 test "a blank line or a line without comment ends the aligned comments" {
-	assert formatted(
-		"let a = 1 -- one\nlet bbbb = 2 -- two\n\nlet c = 3 -- three\nlet d = 4\nlet eeeee = 5 -- five\nlet f = 6 -- six\n"
-	)
-		== "let a = 1    -- one\nlet bbbb = 2 -- two\n\nlet c = 3 -- three\nlet d = 4\nlet eeeee = 5 -- five\nlet f = 6     -- six\n"
+	assert formatted("
+	let a = 1 -- one
+	let bbbb = 2 -- two
+
+	let c = 3 -- three
+	let d = 4
+	let eeeee = 5 -- five
+	let f = 6 -- six
+
+	") == "
+	let a = 1    -- one
+	let bbbb = 2 -- two
+
+	let c = 3 -- three
+	let d = 4
+	let eeeee = 5 -- five
+	let f = 6     -- six
+
+	"
 	assert formatted("if a {{ -- open\n\tb() -- call\n\tccc() -- other\n}}\n")
 		== "if a {{ -- open\n\tb()   -- call\n\tccc() -- other\n}}\n"
 	assert isFormatted("let a = 1 -- one\n-- alone\nlet bbbb = 2 -- two\n")
@@ -338,9 +507,14 @@ test "keeps the comments inside expressions" {
 	assert keepsComments(
 		"function f = (a: Integer -- a\n, b: Integer) -- after\n\t=> -- arrow\n\ta + b\n"
 	)
-	assert keepsComments(
-		"let x = when a is {{ -- subject\n\t1 => b -- one\n\t-- other\n\telse => c\n}} -- end\n"
-	)
+	assert keepsComments("
+	let x = when a is {{ -- subject
+		1 => b -- one
+		-- other
+		else => c
+	}} -- end
+
+	")
 	assert keepsComments("let {{ a, -- a\n\tb }} = c\n")
 	assert keepsComments("type T = {{ -- t\n\ta: Integer -- a\n\t--- b --- b: String\n}}\n")
 	assert keepsComments("let s = \"{{a}}\" ---a------b---\n")
@@ -417,10 +591,26 @@ test "reserved copy formats every operand spelling" {
 	assert formatted("let independent=copy source.items\n")
 		== "let independent = copy source.items\n"
 	assert formatted("let independent=copy (a??b)\n") == "let independent = copy (a ?? b)\n"
-	assert formatted(
-		"copy(value)\ncopy[0]\ncopy [1,2]\ncopy -value\ncopy -2\ncopy\nsource.items\nsource.copy(value)\n"
-	)
-		== "copy (value)\ncopy [0]\ncopy [1, 2]\ncopy -value\ncopy -2\ncopy source.items\nsource.copy(value)\n"
+	assert formatted("
+	copy(value)
+	copy[0]
+	copy [1,2]
+	copy -value
+	copy -2
+	copy
+	source.items
+	source.copy(value)
+
+	") == "
+	copy (value)
+	copy [0]
+	copy [1, 2]
+	copy -value
+	copy -2
+	copy source.items
+	source.copy(value)
+
+	"
 }
 
 test "contracts" {
@@ -495,18 +685,48 @@ test "an operator is measured on the line where it is printed" {
 
 test "a wrapped argument keeps the others separate" {
 	let text = "a".repeat(81)
-	assert formatted("outer(Item {{ text = \"{text}\", other = yes }}, [2])\n")
-		== "outer(\n\tItem {{\n\t\ttext = \"{text}\"\n\t\tother = yes\n\t}}\n\t[2]\n)\n"
-	assert formatted("let result = process(() => show(\"{text}\", [1]), [2])\n")
-		== "let result = process(\n\t() =>\n\t\tshow(\"{text}\", [\n\t\t\t1\n\t\t])\n\t[2]\n)\n"
+	assert formatted("outer(Item {{ text = \"{text}\", other = yes }}, [2])\n") == "
+	outer(
+		Item {{
+			text = \"{text}\"
+			other = yes
+		}}
+		[2]
+	)
+
+	"
+	assert formatted("let result = process(() => show(\"{text}\", [1]), [2])\n") == "
+	let result = process(
+		() =>
+			show(\"{text}\", [
+				1
+			])
+		[2]
+	)
+
+	"
 }
 
 test "only the body of a hugged argument wraps" {
 	let name = "x".repeat(48)
-	assert formatted("run((x) => {{ add({name}, {name}) }}, 30)\n")
-		== "run((x) => {{\n\tadd(\n\t\t{name}\n\t\t{name}\n\t)\n}}, 30)\n"
+	assert formatted("run((x) => {{ add({name}, {name}) }}, 30)\n") == "
+	run((x) => {{
+		add(
+			{name}
+			{name}
+		)
+	}}, 30)
+
+	"
 	let text = "x".repeat(94)
-	assert formatted("take(\n[\n\t\"{text}\"\n]\n)\n") == "take([\n\t\"{text}\"\n])\n"
+	assert formatted("
+	take(
+	[
+		\"{text}\"
+	]
+	)
+
+	") == "take([\n\t\"{text}\"\n])\n"
 }
 
 test "a line resumed after a hugged argument is measured to its end" {
@@ -522,7 +742,20 @@ test "a chain breaks around a link of several lines" {
 	assert isFormatted("data.map([\n\t1\n]).length\n")
 	let text = "x".repeat(84)
 	assert formatted("let result = \"a\".repeat(join(count([\n 1\n ]), \"{text}\", [2])).trim()\n")
-		== "let result = \"a\"\n\t.repeat(\n\t\tjoin(\n\t\t\tcount([\n\t\t\t\t1\n\t\t\t])\n\t\t\t\"{text}\"\n\t\t\t[2]\n\t\t)\n\t)\n\t.trim()\n"
+		== "
+		let result = \"a\"
+			.repeat(
+				join(
+					count([
+						1
+					])
+					\"{text}\"
+					[2]
+				)
+			)
+			.trim()
+
+		"
 }
 
 test "a range in a slice or a call and a pattern of a branch are not a test of a range" {
@@ -549,7 +782,15 @@ test "code with errors is refused" {
 test "a list that ends a literal has one level of indentation" {
 	let column = "let page = Column {{ gap = 8, children = [\n\tText {{ value = \"Name\" }}\n\tif isOpen {{ Text {{ value = name }} }}\n] }}\n"
 	assert isFormatted(column)
-	assert isFormatted("let page = Column {{\n\tchildren = [\n\t\t1\n\t]\n\tgap = 8\n}}\n")
+	assert isFormatted("
+	let page = Column {{
+		children = [
+			1
+		]
+		gap = 8
+	}}
+
+	")
 	assert formatted("let e = Column {{ gap = 8, children =\n\t[1, 2] }}\n")
 		== "let e = Column {{ gap = 8, children = [1, 2] }}\n"
 }

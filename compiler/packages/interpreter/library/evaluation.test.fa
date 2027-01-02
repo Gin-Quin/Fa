@@ -16,20 +16,20 @@ function failure = (text: String, steps: Integer = 100_000_000): String =>
 
 test "a configuration gives its data" {
 	let result = evaluated("
-file \"package.fa\"
-entry configuration
+	file \"package.fa\"
+	entry configuration
 
-function configuration(): {{ name: String, modes: Array<String> }} {{
-	local name: String = call label()
-	local modes: Array<String> = array(\"bun\")
-	local result: {{ name: String, modes: Array<String> }} = record(name, modes)
-	return result
-}}
+	function configuration(): {{ name: String, modes: Array<String> }} {{
+		local name: String = call label()
+		local modes: Array<String> = array(\"bun\")
+		local result: {{ name: String, modes: Array<String> }} = record(name, modes)
+		return result
+	}}
 
-function label(): String {{
-	return \"calculated\"
-}}
-") catch _ => none
+	function label(): String {{
+		return \"calculated\"
+	}}
+	") catch _ => none
 	let modes = Data.Items { items = [Data.Text { text = "bun" }] }
 	let name = Data.Text { text = "calculated" }
 	assert result
@@ -40,23 +40,23 @@ function label(): String {{
 
 test "a loop without end exceeds the steps of the compiler" {
 	assert failure("
-file \"main.fa\"
-entry main
+	file \"main.fa\"
+	entry main
 
-function main(): Int53 {{
-	loop @0 {{
+	function main(): Int53 {{
+		loop @0 {{
+		}}
 	}}
-}}
-", 1_000_000) == "Failure.Limit {{ message = \"100 million steps\" }}"
+	", 1_000_000) == "Failure.Limit {{ message = \"100 million steps\" }}"
 }
 
 test "a failure keeps its error" {
 	assert failure("
-file \"main.fa\"
-entry main
+	file \"main.fa\"
+	entry main
 
-function main(): Int53 throws String {{
-	throw \"no value\"
-}}
-") == "Failure.Thrown {{ message = \"no value\" }}"
+	function main(): Int53 throws String {{
+		throw \"no value\"
+	}}
+	") == "Failure.Thrown {{ message = \"no value\" }}"
 }

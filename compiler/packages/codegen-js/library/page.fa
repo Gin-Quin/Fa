@@ -55,7 +55,12 @@ export namespace = {
 					"{given}($elements.get(value0), {passed.join(", ")});"
 				}
 		}
-		"function {name}({values.join(", ")}) {{\n\t{code}\n}}\n"
+		"
+		function {name}({values.join(", ")}) {{
+			{code}
+		}}
+
+		"
 	}
 
 	-- The function that starts the platform of the renderer.

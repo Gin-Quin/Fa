@@ -19,15 +19,17 @@ export namespace = {
 		try File.read(paths.join(installation.standard(), file))
 
 	-- The start of the file that holds the functions written by the compiler.
-	let derived = "use {{ Json, JsonProblem, Reader, Writer, schemaOf }} = std.json
+	let derived = "
+	use {{ Json, JsonProblem, Reader, Writer, schemaOf }} = std.json
 
-type Wrapped<Data> = {{ value: Data }}
+	type Wrapped<Data> = {{ value: Data }}
 
-function parsed = <text: String>(): TypeFromSchema<@schemaOf(text)> => @Json.parse(text)
-function parsedAs = <Value, text: String>(): Value => @Json.parse<Value>(text)
+	function parsed = <text: String>(): TypeFromSchema<@schemaOf(text)> => @Json.parse(text)
+	function parsedAs = <Value, text: String>(): Value => @Json.parse<Value>(text)
 
-export = 0
-"
+	export = 0
+
+	"
 }
 
 function collect = (

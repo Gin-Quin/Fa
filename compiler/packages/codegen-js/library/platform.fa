@@ -63,11 +63,21 @@ export namespace = {
 		}
 		let parameters = values.join(", ")
 		if not called.isAsync {
-			return "function {name}({parameters}) {{\n\treturn {given}({parameters});\n}}\n"
+			return "
+			function {name}({parameters}) {{
+				return {given}({parameters});
+			}}
+
+			"
 		}
 		values.push("signal")
 		let external = helperName(Helper.external)
-		"function* {name}({parameters}) {{\n\treturn yield* {external}(signal => {given}({values.join(", ")}));\n}}\n"
+		"
+		function* {name}({parameters}) {{
+			return yield* {external}(signal => {given}({values.join(", ")}));
+		}}
+
+		"
 	}
 }
 

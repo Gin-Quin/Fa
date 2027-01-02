@@ -161,10 +161,12 @@ test "a union built in memory has two members or more, in their order" {
 }
 
 test "errors follow the functions and the statements in the order of the source" {
-	let program = parsed("file \"\" entry main
-		function main(): Void {{ if 7 {{}} break @2 return
-		}}
-		function convert(x: Void): Void {{ local text: String = to_text(x) }}")
+	let program = parsed("
+	file \"\" entry main
+			function main(): Void {{ if 7 {{}} break @2 return
+			}}
+			function convert(x: Void): Void {{ local text: String = to_text(x) }}
+	")
 	let positions = validate(program).map((error) => (error.functionId ?? 9, error.rule))
 	let expected: Array<Tuple<FunctionId, Rule>> = [
 		(0, Rule.booleanCondition)
@@ -177,11 +179,13 @@ test "errors follow the functions and the statements in the order of the source"
 }
 
 test "duplicate names designate the first definition" {
-	let program = parsed("file \"names\" entry same
-	function same(): Void {{
-		local x: Int8 = 0 local x: Boolean = true x = 1 call same()
-	}}
-	function same(number: String): Void {{}}")
+	let program = parsed("
+	file \"names\" entry same
+		function same(): Void {{
+			local x: Int8 = 0 local x: Boolean = true x = 1 call same()
+		}}
+		function same(number: String): Void {{}}
+	")
 	assert rules(program) == [Rule.uniqueLocalNames, Rule.uniqueFunctionNames]
 }
 
@@ -203,12 +207,14 @@ test "a local of type Void cannot be a value" {
 }
 
 test "the errors of the locals follow the statements that declare them" {
-	let program = parsed("file \"x\" entry main function main(): Void {{
-		if \"condition\" {{}}
-		local x: Void
-		call console.log(y)
-		local y: Integer<4, 1>
-	}}")
+	let program = parsed("
+	file \"x\" entry main function main(): Void {{
+			if \"condition\" {{}}
+			local x: Void
+			call console.log(y)
+			local y: Integer<4, 1>
+		}}
+	")
 	assert rules(program)
 		== [
 			Rule.booleanCondition
@@ -270,10 +276,12 @@ test "a tag is part of the kind and its data follows the fields that it accepts"
 }
 
 test "a spread names a field" {
-	let text = "file \"settings.fa\" entry main function main(): Void {{
-		local first: {{ x: Int8, y: Int8 }} = record(default(1), 2)
-		local copy: {{ x: Int8 }} = record(spread(first.x))
-	}}"
+	let text = "
+	file \"settings.fa\" entry main function main(): Void {{
+			local first: {{ x: Int8, y: Int8 }} = record(default(1), 2)
+			local copy: {{ x: Int8 }} = record(spread(first.x))
+		}}
+	"
 	assert rules(parsed(text)) == []
 	assert rules(parsed(text.replace("spread(first.x)", "spread(1)"))) == [Rule.operandTypes]
 }

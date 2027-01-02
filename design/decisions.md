@@ -311,7 +311,7 @@ Owner, 2027-01-02.
 
 [`push`](../documentation/collections/arrays.md#adding-and-removing-items), and the `add` of pools, take several items and spread collections, as `push` does in JavaScript. A method of its own (`append`, `extend`) would be one more name for what a spread already says, and a variadic parameter already has the rules.
 
-The items go in after the last argument has run, so that the block of the array grows once. An argument that changes a collection spread before it would then change what is added: it is an error (`REF013`).
+Lead, same day. The items go in after the last argument has run, so that the block of the array grows once. An argument that changes a collection spread before it would then change what is added: it is an error (`REF013`). The `add` of columnars follows the same rules, and a call that adds nothing is allowed, because `push(...others)` with an empty list is one too.
 
 ## Tasks and workers
 

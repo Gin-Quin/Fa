@@ -98,7 +98,7 @@ export namespace = {
 	): DocumentId mutates printer => {
 		use declared = tree.node(id)
 		assert declared is Node.Function
-		let { name, isAsync, parameters, angleBrackets, typeExpression, expression } = declared
+		use { name, isAsync, parameters, angleBrackets, typeExpression, expression } = declared
 		let keyword = if isAsync { "async function " } else { "function " }
 		let generics = genericParameters(tree, printer, name.end, parameters, angleBrackets)
 		let head = printer.layout.concat([keyword, name.text, generics])
@@ -112,7 +112,7 @@ export namespace = {
 	): DocumentId mutates printer => {
 		use declared = tree.node(id)
 		assert declared is Node.ExportFunction
-		let { isAsync, parameters, angleBrackets, typeExpression, expression } = declared
+		use { isAsync, parameters, angleBrackets, typeExpression, expression } = declared
 		let keyword = if isAsync { "export async function" } else { "export function" }
 		let { start, end } = tree.span(id)
 		let keywordEnd = afterWord(tree.source, "function", start, end)

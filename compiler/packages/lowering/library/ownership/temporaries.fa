@@ -74,7 +74,7 @@ export namespace = {
 				}
 			})
 		}
-		mutable sources = owner.locals.map((_local): Place? => none)
+		mutable sources = owner.locals.map((_local): Source? => none)
 		prepare(program.types, owner.body, owner.locals, uses, sources)
 		if positions.size > 0 { notes.expandLookups(positions) }
 	}
@@ -177,7 +177,7 @@ function prepare = (
 	block: Block
 	locals: Array<Local>
 	uses: Array<Use>
-	sources: Array<Place?>
+	sources: Array<Source?>
 ) mutates block, locals[..], sources => {
 	mutable expands = false
 	for index in 0..block.statements.length {
@@ -223,13 +223,16 @@ function prepare = (
 	if expands { expandLookups(block, locals, uses) }
 }
 
+-- The place that a temporary names. In a union, the fields of its alternative start at `offset`.
+type Source = { place: Place, offset: Integer }
+
 -- Destructuring saves its input once before selecting fields. Recover an unchanged place so a field
 -- can move independently of its siblings. Explicit references never enter this table.
 function recoverFields = (
 	types: Types
 	statement: Statement
 	locals: Array<Local>
-	sources: Array<Place?>
+	sources: Array<Source?>
 ) mutates statement => {
 	replaceInputs(statement, (operand) => {
 		if operand is not Operand.Place or operand.place.path.length == 0 { return none }
@@ -238,7 +241,10 @@ function recoverFields = (
 		if source is none { return none }
 		let selected = place.typeFrom(types, at(locals, place.local).valueType)
 		if selected is none or not hasData(types, selected) { return none }
-		Operand.Place { place = below(source, place.path) }
+		mutable path = copy place.path
+		use first = at(path, 0)
+		if first is PathStep.Position { first.position += source.offset }
+		Operand.Place { place = below(source.place, path) }
 	})
 }
 
@@ -255,7 +261,7 @@ function observe = (
 	statement: Statement
 	target: LocalId
 	locals: Array<Local>
-	sources: Array<Place?>
+	sources: Array<Source?>
 ): Statement? mutates locals[..], sources => {
 	if statement is not Statement.Declare { return none }
 	let value = copy statement.value
@@ -264,29 +270,38 @@ function observe = (
 	let observed = at(locals, target).valueType
 	let source = place.typeFrom(types, at(locals, place.local).valueType)
 	if source is none { return none }
-	let isSame = types.same(source, observed)
-	if not isSame and types.kind(observed) is TypeKind.Tagged {
+	let hasSameLayout = types
+		.alternatives(observed)
+		.every((member) => types.alternatives(source).some((stored) => types.same(stored, member)))
+	if not hasSameLayout and types.kind(observed) is TypeKind.Tagged {
 		-- The view would lose the tag.
 		return Statement.Declare {
 			local = target
 			value = Value.Use { operand = Operand.Copy { place } }
 		}
 	}
-	let hasSameLayout = types
-		.alternatives(observed)
-		.every((member) => types.alternatives(source).some((stored) => types.same(stored, member)))
 	use local = at(locals, target)
 	if not hasSameLayout {
 		-- The owner, including its hidden fields, stays in place.
 		local.ownership = Ownership.view
 		return none
 	}
-	if isSame and not hasIndex(place) {
+	let offset = fieldsOffset(types, source, observed)
+	if offset is not none and not hasIndex(place) {
 		assert target < sources.length
-		sources[target] = copy place
+		sources[target] = { place = copy place, offset }
 	}
 	local.ownership = Ownership.borrowed
 	Statement.Borrow { local = target, place, guard = none }
+}
+
+-- Where the fields of a type start in a union that holds it.
+function fieldsOffset = (types: Types, union: TypeId, held: TypeId): Integer? => {
+	if types.same(union, held) { return 0 }
+	let record = types
+		.records(union)
+		.find((record) => types.same(record.valueType, types.unfold(held)))
+	if record is none or types.fields(record.valueType).length == 0 { none } else { record.offset }
 }
 
 function hasIndex = (place: Place): Boolean => {

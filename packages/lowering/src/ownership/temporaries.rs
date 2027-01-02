@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use fa_checker::checked::{Category, Types};
 use fa_ir::{
-	Block, Constant, Function, Local, LocalId, Operand, Ownership, Place, Program, Statement, Type,
-	Value,
+	Block, Constant, Function, Local, LocalId, Operand, Ownership, PathStep, Place, Program,
+	Statement, Type, Value,
 };
 
 use super::{Contracts, Flow, called, has_data, value};
@@ -138,7 +138,7 @@ fn collect(function: &Function, contracts: &Contracts, flow: &Flow<'_>, uses: &m
 	}
 }
 
-fn prepare(block: &mut Block, locals: &mut [Local], uses: &[Use], sources: &mut [Option<Place>]) {
+fn prepare(block: &mut Block, locals: &mut [Local], uses: &[Use], sources: &mut [Option<Source>]) {
 	let mut expand = false;
 	for statement in &mut block.statements {
 		match statement {
@@ -189,10 +189,17 @@ fn prepare(block: &mut Block, locals: &mut [Local], uses: &[Use], sources: &mut 
 	}
 }
 
+/// The place that a temporary names. In a union, the fields of its alternative start at `offset`.
+#[derive(Clone)]
+struct Source {
+	place: Place,
+	offset: usize,
+}
+
 /// Destructuring saves its input once before selecting fields. Recover an
 /// unchanged place so a field can move independently of its siblings.
 /// Explicit references never enter this table.
-fn recover_fields(statement: &mut Statement, locals: &[Local], sources: &[Option<Place>]) {
+fn recover_fields(statement: &mut Statement, locals: &[Local], sources: &[Option<Source>]) {
 	for input in statement.inputs_mut() {
 		if let Operand::Place(place) = input
 			&& !place.path.is_empty()
@@ -201,7 +208,10 @@ fn recover_fields(statement: &mut Statement, locals: &[Local], sources: &[Option
 				.resolve_from(&locals[place.local.index()].value_type, |_, _| {})
 				.is_some_and(has_data)
 		{
-			let mut field = source.clone();
+			if let PathStep::Position(position) = &mut place.path[0] {
+				*position += source.offset;
+			}
+			let mut field = source.place.clone();
 			field.path.append(&mut place.path);
 			*place = field;
 		}
@@ -214,7 +224,7 @@ fn observe(
 	statement: &mut Statement,
 	target: LocalId,
 	locals: &mut [Local],
-	sources: &mut [Option<Place>],
+	sources: &mut [Option<Source>],
 ) {
 	let Statement::Declare {
 		value: Some(Value::Use(Operand::Place(place))),
@@ -229,23 +239,28 @@ fn observe(
 	else {
 		return;
 	};
-	let loses_tag = source != observed && matches!(observed, Type::Tagged(_));
-	if loses_tag {
-		statement.inputs_mut()[0] = Operand::Copy(place);
-		return;
-	}
 	let stored = source.alternatives();
 	let same_layout = observed
 		.alternatives()
 		.iter()
 		.all(|member| stored.contains(member));
+	if !same_layout && matches!(observed, Type::Tagged(_)) {
+		// The view would lose the tag.
+		statement.inputs_mut()[0] = Operand::Copy(place);
+		return;
+	}
 	if !same_layout {
 		// The owner, including its hidden fields, stays in place.
 		locals[target.index()].ownership = Ownership::View;
 		return;
 	}
-	if source == observed && place.indices().next().is_none() {
-		sources[target.index()] = Some(place.clone());
+	if let Some(offset) = fields_offset(source, observed)
+		&& place.indices().next().is_none()
+	{
+		sources[target.index()] = Some(Source {
+			place: place.clone(),
+			offset,
+		});
 	}
 	locals[target.index()].ownership = Ownership::Borrowed;
 	*statement = Statement::Borrow {
@@ -253,6 +268,16 @@ fn observe(
 		place,
 		guard: None,
 	};
+}
+
+/// Where the fields of a type start in a union that holds it.
+fn fields_offset(union: &Type, held: &Type) -> Option<usize> {
+	if union == held {
+		return Some(0);
+	}
+	let mut records = union.records();
+	let record = records.find(|record| record.value_type == held.unfold())?;
+	(!record.fields.is_empty()).then_some(record.offset)
 }
 
 /// A stored lookup transfers from the actual owner on the success edge.

@@ -728,7 +728,7 @@ function declare = (
 		return
 	}
 	if value is Value.Use and value.operand is Operand.Place and body.copies.isName(local) {
-		let { place } = value.operand
+		use { place } = value.operand
 		folder.references.declareAlias(program, module, body, local, place)
 		folder.references.point(program, module, body, local, place, none)
 		return
@@ -747,7 +747,7 @@ function declare = (
 		-- An assignment releases the previous value: there is none yet.
 		folder.cleanup.clearLocal(program, module, body, local)
 	} else if value is Value.Closure {
-		let { functionId, captures } = value
+		use { functionId, captures } = value
 		let place = select(module, valueType, Kind.Function, slot)
 		let isLent = body.copies.isLent(local)
 		let isOwned = createClosure(program, module, body, functionId, captures, place, isLent)

@@ -360,7 +360,7 @@ function name = (
 		return
 	}
 	let { local } = statement
-	let { place } = statement.value.operand
+	use { place } = statement.value.operand
 
 	-- The last read of a whole local gives its value.
 	let isWhole = place.path.length == 0 and at(usages, place.local).isMovable

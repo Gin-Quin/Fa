@@ -1,0 +1,10 @@
+-- A structure inside a member needs a written copy, like a field of an object.
+type Place = { path: Array<Integer> }
+type Operand = Union { Constant, Place = { place: Place } }
+
+function last = (operand: Operand): Integer => {
+	if operand is not Operand.Place { return 0 }
+	let { place } = operand -- error: MEM004
+	place.path.length
+}
+console.log(last(Operand.Place { place = { path = [1] } }))

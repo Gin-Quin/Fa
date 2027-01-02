@@ -1,0 +1,55 @@
+-- The names of a destructured member come from the union itself, without a copy of the whole member.
+type Place = { path: Array<Integer> }
+type Operand = Union {
+	Constant = Integer
+	Place = { place: Place, label: String, count: Integer }
+	Nothing
+}
+type Step = Union { Jump = { to: Integer, from: Operand }, Stop }
+
+function described = (operand: Operand): String => {
+	if operand is not Operand.Place { return "other" }
+	let { label, count } = operand
+	use { place } = operand
+	"{label} {count} {place.path}"
+}
+
+function copied = (operand: Operand): Place => {
+	if operand is not Operand.Place { return { path = [] } }
+	mutable { place } = copy operand
+	place.path.push(9)
+	place
+}
+
+function inside = (step: Step): String => {
+	if step is not Step.Jump or step.from is not Operand.Place { return "nowhere" }
+	let { to } = step
+	let { count, label } = step.from
+	"{to} {count} {label}"
+}
+
+-- The names keep their values when the union changes.
+function renewed = (operand: Operand): Integer mutates operand => {
+	if operand is not Operand.Place { return 0 }
+	let { count, label } = operand
+	operand.count = 7
+	operand.label = "new"
+	count + label.length
+}
+
+mutable operand: Operand = Operand.Place { place = { path = [1, 2] }, label = "a", count = 3 }
+console.log(described(operand), described(Operand.Constant(1))) -- prints: a 3 [1, 2] other
+console.log(copied(operand), operand)
+-- prints: { path = [1, 2, 9] } Operand.Place { place = { path = [1, 2] }, label = "a", count = 3 }
+console.log(inside(Step.Jump { to = 4, from = copy operand }), inside(Step.Stop)) -- prints: 4 3 a nowhere
+console.log(renewed(operand), operand)
+-- prints: 4 Operand.Place { place = { path = [1, 2] }, label = "new", count = 7 }
+
+-- A member at its last use gives its data.
+function taken = (): Array<Integer> => {
+	let made: Operand = Operand.Place { place = { path = [5] }, label = "b", count = 1 }
+	if made is not Operand.Place { return [] }
+	let { place } = made
+	place.path
+}
+console.log(taken()) -- prints: [5]

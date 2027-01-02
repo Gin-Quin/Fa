@@ -48,4 +48,4 @@ just self test --target=native parser     # the tests beside the code of a packa
 just self conformance conformance/level-2 # programs that say what they print, on every engine
 ```
 
-`just self` runs the command of the seed in this folder, so a change of the compiler never needs Cargo. `conformance` compiles the programs with the compiler in this folder, not with the seed.
+`just self` runs the command of the seed in this folder, so a change of the compiler never needs Cargo. `conformance` compiles the programs with the compiler in this folder, not with the seed. Its runner then stays in `build/conformance/home/bin`: `conformance edits <program>...` changes the files of each program at random, and compares a check from the [records of the files](../design/incremental-compilation.md#the-records-of-the-check) with a check of everything.

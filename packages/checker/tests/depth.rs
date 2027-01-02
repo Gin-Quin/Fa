@@ -173,13 +173,15 @@ fn endless_instances_are_refused_at_the_first_limit() {
 	assert_refused(
 		"function grow = <T>(value: T): Integer => grow([value]) + grow({ value })\ngrow(1)\n",
 	);
-	let pair = "function pair = (callback: <T>(value: T) => Integer): Integer => ";
-	for body in [
-		"1 + pair(<T>(_value: T): Integer => 1)",
-		"callback(1) + pair(<T>(_value: T): Integer => pair(<T>(_value: T): Integer => 1))",
+	for (parameter, body) in [
+		("_callback", "1 + pair(<T>(_value: T): Integer => 1)"),
+		(
+			"callback",
+			"callback(1) + pair(<T>(_value: T): Integer => pair(<T>(_value: T): Integer => 1))",
+		),
 	] {
 		assert_refused(&format!(
-			"{pair}{body}\npair(<T>(_value: T): Integer => 1)\n"
+			"function pair = ({parameter}: <T>(value: T) => Integer): Integer => {body}\npair(<T>(_value: T): Integer => 1)\n"
 		));
 	}
 }

@@ -485,6 +485,11 @@ export namespace = {
 		tree.children(id).some((child) => holdsFunctionType(tree, child))
 	}
 
+	-- Whether an error can leave the code: nothing else lets one out.
+	function mayThrow = (tree: SyntaxTree, id: NodeId): Boolean =>
+		tree.node(id) is Node.Try | Node.Throw
+			or tree.children(id).some((child) => mayThrow(tree, child))
+
 	-- Whether the code starts a task.
 	function startsTask = (tree: SyntaxTree, id: NodeId): Boolean =>
 		tree.node(id) is Node.Start or tree.children(id).some((child) => startsTask(tree, child))

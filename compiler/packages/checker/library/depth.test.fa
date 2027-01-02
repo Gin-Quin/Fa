@@ -118,11 +118,16 @@ test "endless instances are refused at the first limit" {
 	assert isRefused(
 		"function grow = <T>(value: T): Integer => grow([value]) + grow({{ value }})\ngrow(1)\n"
 	)
-	let pair = "function pair = (callback: <T>(value: T) => Integer): Integer =>"
-	for body in [
-		"1 + pair(<T>(_value: T): Integer => 1)"
-		"callback(1) + pair(<T>(_value: T): Integer => pair(<T>(_value: T): Integer => 1))"
-	] { assert isRefused("{pair} {body}\npair(<T>(_value: T): Integer => 1)\n") }
+	for { parameter, body } in [
+		{ parameter = "_callback", body = "1 + pair(<T>(_value: T): Integer => 1)" }
+		{
+			parameter = "callback"
+			body = "callback(1) + pair(<T>(_value: T): Integer => pair(<T>(_value: T): Integer => 1))"
+		}
+	] {
+		let pair = "function pair = ({parameter}: <T>(value: T) => Integer): Integer => {body}"
+		assert isRefused("{pair}\npair(<T>(_value: T): Integer => 1)\n")
+	}
 }
 
 test "recursion with an ever larger type counts towards the limit" {

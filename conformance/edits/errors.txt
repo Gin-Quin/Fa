@@ -1,0 +1,64 @@
+== package.fa
+export = { name = "app", targets = ["bun", "native"] }
+== library/price.fa
+export function = (count: Integer): Integer => count * 3
+== library/total.fa
+export function = (count: Integer): Integer => folder.price(count) + 1
+== library/label.fa
+export function = (count: Integer): String => "{folder.total(count)}"
+== library/total.test.fa
+use { price, total } = folder
+
+test "adds one" {
+	assert total(2) == price(2) + 1
+}
+== application/main.fa
+export function = () => console.log(library.label(4))
+> check
+> test
+> run
+
+== library/price.fa
+export function = (count: Integer): Integer => {
+	let taxes = missing
+	count * 3 + taxes
+}
+> check
+> test
+> run
+== library/total.fa
+export function = (count: Integer): Integer => folder.price(count) + "1"
+> check
+== library/price.fa
+export function = (count: Integer): Integer => {
+	let taxes = 2
+	count * 3 + taxes
+}
+> check
+> run
+== library/total.fa
+export function = (count: Integer): Integer => folder.price(count) + 1
+> check (2 checked)
+> test
+> run
+
+== library/price.fa
+export function = (count: Integer) => count * missing
+> check
+== library/price.fa
+export function = (count: Integer) => count * 4
+> check
+> run
+> test
+== library/price.fa
+export function = (count: Integer): Integer => {
+	if count == 7 { throw folder.Refused.Count }
+	count * missing
+}
+== library/Refused.fa
+export type = Errors { Count }
+> check
+== library/price.fa
+export function = (count: Integer): Integer => count * 3
+> check
+> test (1 cached)

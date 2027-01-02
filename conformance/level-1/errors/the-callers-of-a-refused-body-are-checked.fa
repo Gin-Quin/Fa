@@ -1,0 +1,15 @@
+-- The body of a function has an error. Its callers know its result, and that it can't fail.
+function half = (count: Integer): Integer => {
+	let divided = count / missing -- error: E-DECL-1
+	divided
+}
+function label = (count: Integer): String => half(count) -- error: E-TYPE-1
+
+-- This one writes no result: its callers wait for its body.
+function double = (count: Integer) => count * missing -- error: E-DECL-1
+function doubled = (count: Integer): String => double(count)
+
+-- This one forgot to say that it can fail: the callers that say it get no message.
+function item = (counts: Array<Integer>): Integer => counts[3] -- error: E-ERR-3
+let taken = try item([1])
+console.log(taken)

@@ -1016,7 +1016,8 @@ impl<'tree> Checker<'tree> {
 		}
 		let errors = match block {
 			Some(_) => self.exact_errors(name, &body, written_errors),
-			None => None,
+			// The callers of a function with an error in its body are still checked.
+			None => (!self.misses_errors(body_index)).then_some(body.errors),
 		};
 		if block.is_some() {
 			self.finish_access(function, &body);
@@ -1061,6 +1062,17 @@ impl<'tree> Checker<'tree> {
 				entry.errors = errors.map_or(ResultState::Failed, ResultState::Known);
 			}
 		}
+	}
+
+	/// Whether a body with an error can let out some that the check did not see: it has a `try` or
+	/// a `throw`, or it forgot one.
+	fn misses_errors(&self, index: usize) -> bool {
+		let code = syntax::span(self.tree, index);
+		syntax::may_throw(self.tree, index)
+			|| self.diagnostics.iter().any(|known| {
+				known.code == Some(codes::UNHANDLED_ERROR)
+					&& (code.start..code.end).contains(&known.span.start)
+			})
 	}
 
 	fn body_result(

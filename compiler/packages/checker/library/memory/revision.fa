@@ -262,18 +262,53 @@ function inferences = (checker: Checker, entry: FunctionEntry): UInt64 => {
 	if entry.signature is not none {
 		hasher.number(contractIdentity(checker, entry.signature.contract))
 	}
+	let { lent, writes, givesFresh } = told(checker, entry)
+	hasher.count(lent.length)
+	for isLent in lent { hasher.boolean(isLent) }
+	hasher.numbers(writes.sort())
+	hasher.boolean(givesFresh)
+	hasher.finish()
+}
+
+type Told = {
+	lent: Array<Boolean>
+
+	-- The order of the code around a call depends on what it changes.
+	writes: Array<UInt64>
+	givesFresh: Boolean
+}
+
+function told = (checker: Checker, entry: FunctionEntry): Told => {
 	use checked = entry.checked
 	if checked is not none {
-		let lent = checked.lent()
-		hasher.count(lent.length)
-		for isLent in lent { hasher.boolean(isLent) }
-		-- The order of the code around a call depends on what it changes.
-		mutable written: Set<UInt64> = []
+		mutable writes: Set<UInt64> = []
 		for id in checked.body.writtenModules() {
-			written.add(checker.state.globals.stored(id).module.identity)
+			writes.add(checker.state.globals.stored(id).module.identity)
 		}
-		hasher.numbers(written.values().toArray().sort())
-		hasher.boolean(checked.body.givesFresh)
+		return {
+			lent = checked.lent()
+			writes = writes.values().toArray()
+			givesFresh = checked.body.givesFresh
+		}
 	}
-	hasher.finish()
+	-- The body has an error: its callers only see the signature, and the program gives no code.
+	use signature = entry.signature
+	if signature is none { return { lent = [], writes = [], givesFresh = false } }
+	mutable writes: Array<UInt64> = []
+	use record = at(checker.records, entry.file ?? 0)
+	if record is not none {
+		for outline in record.functions {
+			if outline.identity == entry.identity { writes = copy outline.writes }
+		}
+	}
+	{
+		lent = [
+			for position in 0..signature.defaults.length {
+				at(signature.start.locals, position).directFunction
+			}
+		]
+		writes
+		givesFresh = entry.result is ResultState.Known
+			and not checker.state.types.holdsTask(entry.result.valueType)
+	}
 }

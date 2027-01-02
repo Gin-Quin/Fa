@@ -1615,7 +1615,8 @@ function checkWrittenBody = (checker: Checker, position: Integer) mutates checke
 		checker.reportUnused(body)
 	}
 	let thrown = if block is none {
-		none
+		-- The callers of a function with an error in its body are still checked.
+		if missesErrors(checker, index) { none } else { body.errors }
 	} else {
 		errors.exactErrors(checker, name, body, writtenErrors)
 	}
@@ -1643,6 +1644,17 @@ function checkWrittenBody = (checker: Checker, position: Integer) mutates checke
 			ResultState.Known { valueType = thrown }
 		}
 	}
+}
+
+-- Whether a body with an error can let out some that the check did not see: it has a `try` or a
+-- `throw`, or it forgot one.
+function missesErrors = (checker: Checker, index: NodeId): Boolean => {
+	let { start, end } = checker.span(index)
+	syntax.mayThrow(checker.tree, index)
+		or checker.state.diagnostics.some(
+			({ code, span }: Diagnostic) =>
+				code == codes.unhandledError and start <= span.start < end
+		)
 }
 
 function bodyBlock = (

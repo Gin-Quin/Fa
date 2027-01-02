@@ -670,6 +670,13 @@ pub fn holds_function_type(tree: &TypedSyntaxTree, index: usize) -> bool {
 			.any(|child| holds_function_type(tree, child))
 }
 
+/// Whether an error can leave the code: nothing else lets one out.
+pub fn may_throw(tree: &TypedSyntaxTree, index: usize) -> bool {
+	let node = node(tree, index);
+	matches!(node, Node::Try { .. } | Node::Throw { .. })
+		|| node.children().any(|child| may_throw(tree, child))
+}
+
 /// Whether the code starts a task.
 pub fn starts_task(tree: &TypedSyntaxTree, index: usize) -> bool {
 	let node = node(tree, index);

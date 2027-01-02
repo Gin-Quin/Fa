@@ -75,7 +75,9 @@ function described = (tree: SyntaxTree, module: NodeId, start: Integer): Array<S
 	while let id = pending.pop() {
 		let children = tree.children(id)
 		let documentation = tree.documentation(id) ?? ""
-		lines.push("{tree.span(id).start - start} {tree.text(id)} {children.length} {documentation}")
+		lines.push(
+			"{tree.span(id).start - start} {tree.text(id)} {children.length} {documentation}"
+		)
 		use node = tree.node(id)
 		if node is Node.ArrowFunction {
 			lines.push("{tree.signature(node.signature).parameters.length}")

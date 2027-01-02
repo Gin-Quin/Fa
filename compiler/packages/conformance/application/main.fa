@@ -1,5 +1,5 @@
 use { Target } = deps.checker.checked.core
-use { at, paths } = deps.foundation
+use { at, mapInParallel, paths } = deps.foundation
 use { edits } = root
 use { failureOf } = root.verification
 use { Case, Engine } = root.verification
@@ -27,7 +27,7 @@ export function = (texts: Array<String>): Integer => {
 	}
 	let positions = [for index in 0..cases.length { index }]
 	function verify = (index: Integer): String? => failureOf(at(cases, index), engines)
-	let failures = onEveryCore(positions, verify)
+	let failures = mapInParallel(positions, verify)
 	mutable count = 0
 	for failure, index in failures {
 		if failure is none { continue }
@@ -58,7 +58,7 @@ function editAll = (texts: Array<String>): Integer => {
 	mutable failed = 0
 	mutable partial = 0
 	mutable whole = 0
-	for outcome, index in onEveryCore(positions, check) {
+	for outcome, index in mapInParallel(positions, check) {
 		partial += outcome.partial
 		whole += outcome.whole
 		if outcome.failure is none { continue }
@@ -68,15 +68,6 @@ function editAll = (texts: Array<String>): Integer => {
 	console.log("{failed} of {positions.length} series of edits differ")
 	console.log("{partial} checks took a part from the records, {whole} read every body")
 	if failed == 0 { 0 } else { 1 }
-}
-
-function onEveryCore = <Result>(
-	positions: Array<Integer>
-	check: (index: Integer) => Result
-): Array<Result> => @if std.build.target is "native" {
-	std.parallel.map(positions, check)
-} @else {
-	positions.map(check)
 }
 
 function addCases = (path: String, cases: Array<Case>) mutates cases => {

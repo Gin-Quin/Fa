@@ -5,7 +5,7 @@ use { Body, Function, Program, Target } = deps.checker.checked.core
 use identity = deps.checker.identity
 use { FileRecord, Use } = deps.checker.memory.core
 use { InternalError } = deps.driver.compilation
-use { problem, project, targetName } = deps.driver
+use { Memory, problem, project, targetName } = deps.driver
 use { Examined } = deps.driver.project
 use { at, part, paths } = deps.foundation
 use { Directory, File, FileError } = std.fs
@@ -270,8 +270,10 @@ function bothChecks = (
 	known: Map<UInt64, FileRecord>
 ): { alone: Examined, after: Examined } throws FileError | InternalError => {
 	mutable files = try project.standalone(path)
-	let alone = try project.examine(files, target, true, [])
-	{ alone, after = try project.examine(files, target, true, known) }
+	mutable nothing: Memory = {}
+	let alone = try project.examine(files, target, true, nothing)
+	mutable memory: Memory = { records = copy known }
+	{ alone, after = try project.examine(files, target, true, memory) }
 }
 
 -- Most of the records are the last ones. The others can come from any check.

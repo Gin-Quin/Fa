@@ -6,7 +6,7 @@ use { paths } = deps.foundation
 use { failure } = root
 use { Entry } = root.sources
 use { Directory, File, FileError } = std.fs
-use { Process, ProcessError } = std.process
+use { Process, ProcessError, ProcessResult } = std.process
 
 ---
 What a target makes of a program: a JavaScript module for Bun, a page or a native executable, in its
@@ -49,8 +49,9 @@ export namespace = {
 					throw failure.Internal { message = "internal compiler error: {message}" }
 				}
 			}
-			if kept is not none and isCopied(path, linker.cache.draft(kept)) {
-				let _isKept = linker.cache.keep(kept)
+			if kept is not none {
+				let draft = linker.cache.draft(kept)
+				if isCopied(path, draft) { let _isKept = linker.cache.keep(draft, kept) }
 			}
 			return
 		}
@@ -76,17 +77,28 @@ export namespace = {
 				throw failure.Refused { message = cannotRun(self, error) }
 		}
 
-		-- A fresh process for each test. Gives nothing when it is still running at the end of its time.
+		---
+		A fresh process for each test. Gives nothing when it is still running at the end of its time.
+		When the output is captured, `written` receives it.
+		---
 		function test = (
 			self
 			index: Integer
 			timeLimit: Integer
-		): Integer? throws failure.Refused => {
+			isCaptured: Boolean
+		): ProcessResult? throws failure.Refused => {
 			let { command, words } = commandOf(self, ["{index}"])
-			Process.run(command, words, none, timeLimit) catch error => when error is {
-				ProcessError.TimedOut => none
-				else => throw failure.Refused { message = cannotRun(self, error) }
+			function problem = (error: ProcessError): ProcessResult? throws failure.Refused =>
+				if error is ProcessError.TimedOut { none } else {
+					throw failure.Refused { message = cannotRun(self, error) }
+				}
+			if isCaptured {
+				return Process.capture(command, words, none, timeLimit) catch error =>
+					try problem(error)
 			}
+			let status = Process.run(command, words, none, timeLimit) catch error =>
+				return try problem(error)
+			{ status, output = "".toUtf8(), errors = "".toUtf8() }
 		}
 
 		function remove = (self) => {

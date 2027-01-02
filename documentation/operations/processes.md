@@ -18,7 +18,7 @@ A page can't start a program: naming `Process` in a program for the target `web`
 | Function | Result |
 | --- | --- |
 | `Process.run(command, arguments, directory, timeLimit)` | runs the program, which reads and writes where the current one does, and gives its exit code |
-| `Process.capture(command, arguments, directory)` | runs the program, which has nothing to read, and gives a `ProcessResult` |
+| `Process.capture(command, arguments, directory, timeLimit)` | runs the program, which has nothing to read, and gives a `ProcessResult` |
 
 A `ProcessResult` is a `{ status: Integer, output: Bytes, errors: Bytes }`: the exit code of the program, and what it wrote on its standard output and its standard error. [`String.fromUtf8Lossy`](/values/bytes) reads them as text.
 

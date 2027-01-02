@@ -13,12 +13,15 @@ export namespace = {
 		result.status
 	}
 
-	-- Runs a program that has nothing to read, and gives what it writes with its exit code.
+	-- Runs a program that has nothing to read, and gives what it writes with its exit code. The limit
+	-- is that of `run`.
 	async function capture = (
 		command: String
 		arguments: Array<String> = []
 		directory: String? = none
-	): ProcessResult throws ProcessError => try system.run(command, arguments, directory, true)
+		timeLimit: Integer? = none
+	): ProcessResult throws ProcessError =>
+		try system.run(command, arguments, directory, true, timeLimit)
 
 	-- The value of an environment variable.
 	function variable = (name: String): String? => system.variable(name)

@@ -16,6 +16,7 @@ Run `fa test` in a package or workspace, or name one or more files explicitly. O
 fa test  # <-- every test of the package or workspace
 fa test myPackage  # <-- the tests of one package of the workspace
 fa test library/math.test.fa  # <-- run a single file
+fa test --all  # <-- also those that passed and did not change
 ```
 
 :::note
@@ -230,6 +231,42 @@ test only "the one I am debugging" {
 - `fa test` exits with the code `0` when every test that ran passed, and `1` otherwise.
 
 - A test file still running after `FA_TEST_TIMEOUT` seconds (300 by default) is stopped and reported as failed with that reason.
+
+## Tests that are not run again
+
+A test that passed gives the same result as long as the code that it can reach is the same. `fa test` remembers it in the [cache](/architecture/dependencies#cache), and only runs the tests that an edit can change:
+
+```
+pass library/math.test.fa:3:1 adds two numbers (cached)
+pass library/math.test.fa:7:1 handles negative numbers
+```
+
+- The code that counts is the one that the test can run: its body, the functions that it calls, in every package, and the module values that they use. Changing another function, a comment or the place of a declaration runs nothing again.
+- A test that failed, that timed out or that did not run always runs the next time.
+- A test also runs every time when its result can depend on something else than its code: when it can read a file, the clock, the network, another process or the environment, or when it calls C.
+- The target, the options and the version of Fa are part of what a test depends on.
+
+`fa test --all` runs all the tests.
+
+## Continuous integration
+
+The results don't depend on a place, a date or a machine, so a continuous integration can keep the folder of the cache from one run to the next. It then only compiles and tests what changed. With GitHub Actions:
+
+```yaml
+env:
+  FA_CACHE: ${{ github.workspace }}/.fa-cache
+
+steps:
+  - uses: actions/checkout@v5
+  - uses: actions/cache@v4
+    with:
+      path: .fa-cache
+      key: fa-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+      restore-keys: fa-${{ runner.os }}-${{ runner.arch }}-
+  - run: fa test
+```
+
+Each run saves its results under the name of its commit, and starts from the last ones that were saved. Only restore a cache that your own workflows wrote: it holds compiled code.
 
 ## Coverage
 

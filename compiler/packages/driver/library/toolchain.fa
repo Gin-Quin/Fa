@@ -150,7 +150,8 @@ function compileUnit = (
 ) throws toolchain.Failure => {
 	let tools = installation.tools(home)
 	let object = cache.draft(name)
-	let text = paths.join(cache.temporary, "{name}.ll")
+	let part = paths.join(cache.temporary, paths.name(object))
+	let text = "{part}.ll"
 	File.writeText(text, unit) catch error => {
 		throw toolchain.Failure.Files { message = problem(error) }
 	}
@@ -168,14 +169,14 @@ function compileUnit = (
 		mutable input = text
 		if unit.includes(coroutine) {
 			-- `llc` does not know coroutines.
-			input = paths.join(cache.temporary, "{name}.bc")
+			input = "{part}.bc"
 			let passes = "-passes=coro-early,cgscc(coro-split),coro-cleanup"
 			try transform(paths.join(tools, "opt"), [passes], options, text, input)
 		}
 		let compilation = ["-O0", "-filetype=obj", "-relocation-model=pic", "-function-sections"]
 		try transform(paths.join(tools, "llc"), compilation, options, input, object)
 	}
-	if not cache.keep(name) {
+	if not cache.keep(object, name) {
 		throw toolchain.Failure.Files { message = "cannot write in {cache.results()}" }
 	}
 }

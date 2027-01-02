@@ -42,7 +42,7 @@ export namespace = {
 		-- None when the report comes from the cache.
 		compilation: Compilation? = none
 
-		-- Learns what its compilation says, and writes its diagnostics.
+		-- Learns what its compilation says.
 		function read = (self, cache: Cache) throws failure.Internal mutates self => {
 			let { report, compilation } = reported(
 				cache
@@ -52,8 +52,10 @@ export namespace = {
 			) catch error => throw failure.Internal { message = internal(error) }
 			self.report = report
 			self.compilation = compilation
-			written.onErrors(self.report.texts(self.project).join(""))
 		}
+
+		function writeDiagnostics = (self) =>
+			written.onErrors(self.report.texts(self.project).join(""))
 
 		-- Compiles the entry, when this command did not already.
 		function prepare = (self) throws failure.Internal mutates self => {
@@ -73,20 +75,31 @@ export namespace = {
 		settings: Settings
 		isChecked: Boolean
 	): Entry throws failure.Refused | failure.Internal => {
+		mutable entry = try entryOf(cache, file, settings, isChecked)
+		try entry.read(cache)
+		entry.writeDiagnostics()
+		entry
+	}
+
+	-- A file to compile, in its package when it has one.
+	function entryOf = (
+		cache: Cache
+		file: String
+		settings: Settings
+		isChecked: Boolean
+	): Entry throws failure.Refused | failure.Internal => {
 		let path = paths.join(try currentDirectory(), file)
 		let member = packages.containing(cache, path, settings.target) catch error => {
 			throw failure.Refused { message = error.message }
 		}
 		if member is not none {
-			return try compileMember(cache, member.package, member.path, settings, isChecked)
+			return try memberOf(member.package, member.path, settings, isChecked)
 		}
-		mutable entry: Entry = {
+		{
 			project = try standalone(file)
 			target = settings.target
 			overflowChecks = settings.overflowChecks ?? isChecked
 		}
-		try entry.read(cache)
-		entry
 	}
 
 	function compileMember = (
@@ -96,15 +109,26 @@ export namespace = {
 		settings: Settings
 		isChecked: Boolean
 	): Entry throws failure.Refused | failure.Internal => {
+		mutable entry = try memberOf(package, path, settings, isChecked)
+		try entry.read(cache)
+		entry.writeDiagnostics()
+		entry
+	}
+
+	-- A file of a package to compile.
+	function memberOf = (
+		package: Package
+		path: String
+		settings: Settings
+		isChecked: Boolean
+	): Entry throws failure.Refused => {
 		let { overflowChecks, timeout } = package.configuration
-		mutable entry: Entry = {
+		{
 			project = try projectOf(package, path)
 			target = settings.target
 			overflowChecks = settings.overflowChecks ?? overflowChecks ?? isChecked
 			timeout
 		}
-		try entry.read(cache)
-		entry
 	}
 
 	function check = (cache: Cache, selection: Selection, target: Target?) throws failure => {
@@ -127,6 +151,7 @@ export namespace = {
 					let own = target ?? project.targetAlone(alone)
 					mutable entry: Entry = { project = alone, target = own, overflowChecks = true }
 					try entry.read(cache)
+					entry.writeDiagnostics()
 					hasFailed = entry.report.hasErrors()
 				}
 			}

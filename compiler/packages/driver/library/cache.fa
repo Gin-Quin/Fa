@@ -27,6 +27,8 @@ export namespace = {
 		compiler: UInt64
 		-- How many bytes this command added to the young generation.
 		added: AtomicInteger
+		-- How many files it started to write.
+		drafts: AtomicInteger
 
 		-- A key for a result of this kind, which the caller completes with what it depends on.
 		function key = (self, kind: String): Hasher => {
@@ -64,17 +66,22 @@ export namespace = {
 
 		function save = (self, name: String, text: String) => {
 			let content = "{contentDigest(text.toUtf8())}\n{text}"
-			File.writeText(self.draft(name), content) catch _error => return
-			let _isKept = self.keep(name)
+			let draft = self.draft(name)
+			File.writeText(draft, content) catch _error => return
+			let _isKept = self.keep(draft, name)
 		}
 
-		-- Where to write a file before `keep`, so that the other commands never see a part of it.
-		function draft = (self, name: String): String =>
-			paths.join(self.results(), "{name}.{paths.name(self.temporary)}")
+		---
+		Where to write a file before `keep`, so that the other commands and the other threads never see a
+		part of it: each call gives another place.
+		---
+		function draft = (self, name: String): String => {
+			let number = self.drafts.add(1)
+			paths.join(self.results(), "{name}.{paths.name(self.temporary)}-{number}")
+		}
 
-		-- Gives its name to a file that is whole, and tells whether it is there.
-		function keep = (self, name: String): Boolean => {
-			let draft = self.draft(name)
+		-- Gives its name to a draft that is whole, and tells whether it is there.
+		function keep = (self, draft: String, name: String): Boolean => {
 			let content = File.read(draft) catch _error => return false
 			File.move(draft, paths.join(self.results(), name)) catch _error => return false
 			self.added.add(content.length)
@@ -98,6 +105,7 @@ export namespace = {
 			temporary
 			compiler = contentDigest(compiler).bitXor(format)
 			added = AtomicInteger {}
+			drafts = AtomicInteger {}
 		}
 		Directory.create(paths.join(cache.directory, "young")) catch _error => {
 			cache.directory = paths.join(temporary, "builds")

@@ -1,11 +1,13 @@
 use { format } = deps.formatter.formatter
-use { codebase, measure, tree } = root
+use { binary, codebase, measure, tree } = root
 use { File, FileError } = std.fs
 
 -- Reads files with the compiler: `tree <file>...` prints what it reads, in the text that the tools
 -- of the other compiler print too, `format <file>...` prints it formatted
 -- (`format-without-rewrites` keeps every construct as it is written), and `measure <file>...`
--- the time that it takes. The other commands are the kinds of `codebase`.
+-- the time that it takes. `binary <entry>...` compiles programs, writes their functions in the binary
+-- form of the IR and compares what it reads back, and `measure-binary <entry>...` prints the time
+-- that it takes. The other commands are the kinds of `codebase`.
 export function = (texts: Array<String>): Integer => {
 	let command = texts.get(0) ?? ""
 	for path, index in texts {
@@ -22,6 +24,8 @@ export function = (texts: Array<String>): Integer => {
 
 function output = (command: String, path: String): String throws FileError => {
 	when command is {
+		"binary" => binary.compare(path)
+		"measure-binary" => binary.measure(path)
 		"measure" => measure(try File.read(path))
 		"format" => formatted(try File.read(path), true)
 		"format-without-rewrites" => formatted(try File.read(path), false)

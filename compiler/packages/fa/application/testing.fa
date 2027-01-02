@@ -36,8 +36,12 @@ export function = (
 	let suites = try checked(cache, try suitesOf(cache, files, settings))
 	mutable hasFocus = false
 	mutable hasErrors = false
+	-- The files of a package share its modules, and what the compiler says of them.
+	mutable said: Set<String> = []
 	for { file, entry } in suites {
-		entry.writeDiagnostics()
+		for text in entry.report.texts(entry.project) {
+			if said.add(text) { written.onErrors(text) }
+		}
 		if entry.report.hasErrors() {
 			hasErrors = true
 			continue
@@ -96,25 +100,34 @@ function runAll = (
 	suites: Array<Suite>
 	plan: Plan
 ): Integer throws failure => {
-	let isAlone = suites.length == 1
-	let journal = Mutex<Journal> { value = {} }
-	function run = (index: Integer): Integer throws failure.Refused | failure.Internal => {
-		mutable output: Output = { isKept = not isAlone }
-		mutable suite = copy at(suites, index)
-		let status = if plan.isInterpreted {
-			try interpretSuite(suite, plan, output)
-		} else {
-			mutable own: toolchain.Linker = { cache = copy linker.cache, home = linker.home }
-			try runSuite(own, suite, plan, output)
-		}
-		journal.lock((guard) => guard.value.add(index, output.lines))
-		status
+	function run = (
+		suite: Suite
+		output: Output
+	): Integer throws failure.Refused | failure.Internal mutates output => {
+		mutable current = copy suite
+		if plan.isInterpreted { return try interpretSuite(current, plan, output) }
+		mutable own: toolchain.Linker = { cache = copy linker.cache, home = linker.home }
+		try runSuite(own, current, plan, output)
 	}
-	let positions = [for index in 0..suites.length { index }]
+	function runAlone = (suite: Suite): Integer throws failure.Refused | failure.Internal => {
+		mutable output: Output = { isKept = false }
+		try run(suite, output)
+	}
 	let statuses = @if std.build.target is "native" {
-		try std.parallel.map(positions, run)
+		let journal = Mutex<Journal> { value = {} }
+		function runBeside = (
+			index: Integer
+		): Integer throws failure.Refused | failure.Internal => {
+			mutable output: Output = { isKept = true }
+			let status = try run(at(suites, index), output)
+			journal.lock((guard) => guard.value.add(index, output.lines))
+			status
+		}
+		if suites.length == 1 { try suites.map(runAlone) } else {
+			try std.parallel.map([for index in 0..suites.length { index }], runBeside)
+		}
 	} @else {
-		try positions.map(run)
+		try suites.map(runAlone)
 	}
 	if statuses.some((status) => status != 0) { 1 } else { 0 }
 }

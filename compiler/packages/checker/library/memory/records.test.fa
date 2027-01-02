@@ -5,7 +5,7 @@ use { Answer, Answers } = root.compileTime.core
 use identity = root.identity
 use { FileRecord } = root.memory.core
 use { Data } = deps.operations.data
-use { fromPaths, Layout } = deps.codebase.codebase
+use { Codebase, fromPackages, fromPaths, Layout } = deps.codebase.codebase
 use { parseFiles } = deps.parser.parser
 use { Json } = std.json
 
@@ -62,6 +62,17 @@ function checked = (
 	known: Map<UInt64, FileRecord>
 ): Checked => {
 	let codebase = fromPaths(Layout.standalone, files.keys().toArray(), entry)
+	checkedIn(codebase, files, entry, target, embedded, known)
+}
+
+function checkedIn = (
+	codebase: Codebase
+	files: Files
+	entry: String
+	target: Target
+	embedded: String
+	known: Map<UInt64, FileRecord>
+): Checked => {
 	mutable loaded = [codebase.fileByPath(entry) ?? 0]
 	mutable answers: Answers = []
 	loop {
@@ -408,6 +419,33 @@ test "a record without its functions changes nothing" {
 	session.files = files
 	assert session.check() == []
 	assert session.read == ["first.fa", "main.fa", "second.fa"]
+}
+
+-- Each program numbers the packages that it shares with the others in its own order.
+test "a program makes no new record for the packages that another one reads in another order" {
+	let files: Files = [
+		("library/all.fa", "export function = () => deps.first.one(deps.second.two(1))")
+		("library/one.fa", "export function = (n: Integer): Integer => {{ n }}")
+		("library/two.fa", "export function = (n: Integer): Integer => {{ n + 1 }}")
+	]
+	function read = (first: Integer, second: Integer, known: Map<UInt64, FileRecord>): Checked => {
+		mutable codebase = fromPackages(
+			[
+				{ package = 0, path = "library/all.fa" }
+				{ package = first, path = "library/one.fa" }
+				{ package = second, path = "library/two.fa" }
+			]
+			[[("first", first), ("second", second)], [], []]
+		)
+		codebase.addNames(
+			if first < second { ["all", "first", "second"] } else { ["all", "second", "first"] }
+		)
+		checkedIn(codebase, files, "library/all.fa", Target.native, "", known)
+	}
+	mutable records: Map<UInt64, FileRecord> = []
+	for record in read(1, 2, []).records { records[record.file] = copy record }
+	assert records.size == 3
+	assert read(2, 1, records).records == []
 }
 
 test "a record is plain data" {

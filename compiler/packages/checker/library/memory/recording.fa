@@ -202,15 +202,19 @@ function completeUses = (checker: Checker, units: Array<Array<Integer>>) => {
 	}
 }
 
-function usesOf = (checker: Checker, file: Integer): Array<Use> => [
-	for { file as used, promises, copies } in at(checker.state.modules.uses, file).files() {
-		{
-			file = checker.state.revision.files.get(used)?.identity ?? revision.errorsIdentity
-			promises
-			copies
+-- In the order of the identities: that of the files changes from a program to another.
+function usesOf = (checker: Checker, file: Integer): Array<Use> => {
+	let uses: Array<Use> = [
+		for { file as used, promises, copies } in at(checker.state.modules.uses, file).files() {
+			{
+				file = checker.state.revision.files.get(used)?.identity ?? revision.errorsIdentity
+				promises
+				copies
+			}
 		}
-	}
-]
+	]
+	uses.sort((first, second) => if first.file < second.file { -1 } else { 1 })
+}
 
 -- The warnings of the generic declarations of a file.
 function genericWarnings = (

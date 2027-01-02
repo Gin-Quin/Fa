@@ -138,7 +138,7 @@ A session compares each file with the last program. A [record of the compiler in
 
 A file promises its interface, what its bodies infer, and one more thing that a session does not need: **what its names lead to**. A new path only matters to the files that write its name. So a file is compared with the paths that start from one of its folders and whose steps are words that it writes. A digest of all these paths says at once that nothing moved.
 
-**The programs of several packages share the records of the files that they have in common.** The key of a record only names the directories of the packages that its file can reach, since the messages give their paths. So nothing in a record can depend on what the program reads first. Types that hold each other are [cut at the same place](checker.md#recursive-types) in every program.
+**The programs of several packages share the records of the files that they have in common.** The key of a record only names the directories of the packages that its file can reach, since the messages give their paths. So nothing in a record can depend on what the program reads first. It lists the files that it uses in the order of their identities, otherwise each program would write again the records of the others. Types that hold each other are [cut at the same place](checker.md#recursive-types) in every program.
 
 The code of a generic function or of a default argument belongs to the files that use it. A check always reads the specialized functions that its bodies need, so the record of a file holds all of them, whichever records were there before. The nesting is a fact of each file, while the specialized errors are one of the program: a second body that needs the same error does not make it again.
 
@@ -171,7 +171,7 @@ The cache is `builds/` in the [folder of Fa](../documentation/architecture/depen
 
 - **A result is written once**, under another name, then moved to its place. Two commands can write the same one: both are right.
 - **A missing, cut or damaged result is a miss.** Each file starts with its format and the digest of its contents.
-- **The size is bounded.** The results are in two generations. A command looks in the young one, then in the old one, and moves what it finds there to the young one. When the young one passes half of the limit, it becomes the old one and the previous old one is deleted. No date and no index is needed.
+- **The size is bounded.** The results are in two generations. A command looks in the young one, then in the old one, and moves what it finds there to the young one. Its size counts whole blocks of the disk, because most results are smaller than one. When the young one passes its limit, it becomes the old one and the previous old one is deleted. No date and no index is needed.
 - **It can be deleted at any time**, also while a command runs.
 - The cache holds code that the compiler runs, so it belongs to the user, like the compiler. A repository never provides one.
 

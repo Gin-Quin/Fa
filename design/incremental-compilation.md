@@ -135,7 +135,7 @@ The code of a generic function or of a default argument belongs to the files tha
 
 A record is never an error: when it is missing, damaged or from another program, the bodies of its file are read. The whole check starts again without records [in the same cases as in a session](#processing-a-revision), and when the program goes through a folder that holds two files in conflict. A program with an error leaves no record. Two kinds of files are read by every check: those with a rule on the bodies of the whole program, and those whose bodies ask the compiler for a value.
 
-`conformance edits` [compares both checks](../compiler/packages/conformance/application/edits.fa) on random edits of the conformance programs: the diagnostics, the functions, the order of the modules and the records.
+`conformance edits` [compares both checks](../compiler/packages/conformance/application/edits.fa) on random edits of the conformance programs: the diagnostics, the functions, the order of the modules and the records. It also keeps the code that each clean check found in a file: wherever a file has the same record again, it must have the same code.
 
 ### Tests that are not run again
 

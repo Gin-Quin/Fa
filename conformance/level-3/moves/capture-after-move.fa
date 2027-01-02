@@ -1,0 +1,19 @@
+-- A function can read the other fields of a value whose first field has moved.
+type Entry = { name: String, sizes: Array<Integer> }
+type Table = { entries: Array<Entry>, limit: Integer, names: Array<String> }
+
+function tableOf = (limit: Integer): Table => Table {
+	entries = [Entry { name = "small", sizes = [1] }, Entry { name = "large", sizes = [limit, 9] }]
+	limit
+	names = ["a", "b"]
+}
+
+for limit in [2, 3] {
+	let table = tableOf(limit)
+	let large = table.entries.find((entry) => entry.name == "large")
+	let below = [1, 2, 3].filter((size) => size < table.limit)
+	let named = [0, 1].map((index) => table.names.get(index) ?? "none")
+	console.log(large?.sizes ?? [], below, named)
+}
+-- prints: [2, 9] [1] ["a", "b"]
+-- prints: [3, 9] [1, 2] ["a", "b"]

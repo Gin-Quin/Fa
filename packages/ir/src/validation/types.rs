@@ -573,8 +573,12 @@ impl Validator<'_, '_> {
 					}
 					given
 				}
-				(Input::Parameter, Operand::Place(place))
-				| (Input::Parameter | Input::Capture, Operand::Borrow(place)) => self.place(place, false),
+				(Input::Parameter, Operand::Place(place) | Operand::Borrow(place)) => {
+					self.place(place, false)
+				}
+				// A closure can borrow an owner that lost a field. The ownership pass has checked
+				// that it reads the others only.
+				(Input::Capture, Operand::Borrow(place)) => self.check_place(place, false, true),
 				_ => self.stored(argument),
 			};
 			let is_lent = match argument {

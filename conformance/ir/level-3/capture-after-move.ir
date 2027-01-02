@@ -1,0 +1,17 @@
+-- A closure borrows a record that lost a field, and reads the other one.
+-- prints: [1] 2
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(1)
+	local record: { items: Array<Int53>, count: Int53 } = record(move(items), 2)
+	local taken: Array<Int53> = move(record.items)
+	local read: Function<(): Int53> = closure count(borrow(record))
+	local count: Int53 = call @read()
+	call console.log(taken, count)
+}
+
+function count(record: { items: Array<Int53>, count: Int53 }): Int53 {
+	return record.count
+}

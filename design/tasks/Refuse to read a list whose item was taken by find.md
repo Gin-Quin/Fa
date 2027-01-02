@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P2
 milestone: alpha
 area: Compiler
@@ -34,8 +34,9 @@ internal compiler error: the lowering gave an invalid program
   AssignedBeforeRead: "program" may be unassigned
 ```
 
-The function given to `filter` reads another field of `program`. Either only `program.functions` moves, and the program is right, or the use is refused with `MEM004`.
+## Result
 
-## Acceptance
+The program is right, and both compilers accept it. Only `program.functions` moves. The function given to `filter` borrows `program`, which has lost this field, and reads another one. The ownership pass knew it, but the validator of the intermediate representation [asked for the whole value](../intermediate-representation.md#ownership-modes).
 
-- Both compilers give the same answer, with a case in `packages/checker/tests/cases` or in `conformance/`.
+- Programs: [`capture-after-move.fa`](../../conformance/level-3/moves/capture-after-move.fa), the same with [a resource](../../conformance/level-3/destroy/capture-after-move.foreign.fa) and [in the representation](../../conformance/ir/level-3/capture-after-move.ir).
+- A function that reads the field that moved is [still refused](../../conformance/level-3/moves/capture-after-move-error.fa) (`MEM004`).

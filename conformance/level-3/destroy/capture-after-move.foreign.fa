@@ -1,0 +1,19 @@
+-- A function reads a field of a value whose resource has moved: each resource ends once.
+type Handle = {
+	name: String
+	function destroy = (self) => console.log("end", self.name)
+}
+type Pair = { first: Handle, second: Handle, count: Integer }
+
+for name in ["a", "b"] {
+	let pair = Pair { first = Handle { name }, second = Handle { name = name + name }, count = 2 }
+	let first = pair.first
+	let counts = [1, 2].filter((count) => count == pair.count and pair.second.name.length == 2)
+	console.log(first.name, counts)
+}
+-- prints: a [2]
+-- prints: end a
+-- prints: end aa
+-- prints: b [2]
+-- prints: end b
+-- prints: end bb

@@ -142,7 +142,9 @@ A file promises its interface, what its bodies infer, and one more thing that a 
 
 The code of a generic function or of a default argument belongs to the files that use it. A check always reads the specialized functions that its bodies need, so the record of a file holds all of them, whichever records were there before. The nesting is a fact of each file, while the specialized errors are one of the program: a second body that needs the same error does not make it again.
 
-A record is never an error: when it is missing, damaged or from another program, the bodies of its file are read. The whole check starts again without records [in the same cases as in a session](#processing-a-revision), and when the program goes through a folder that holds two files in conflict. A program with an error leaves no record. Two kinds of files are read by every check: those with a rule on the bodies of the whole program, and those whose bodies ask the compiler for a value.
+**An error in a body stays in its file.** The function still tells its callers the [result that it writes and whether it can fail](checker.md#4-diagnostics), so their files keep their records. A program with an error leaves no new record: the next check starts again from the last program without error.
+
+A record is never an error: when it is missing, damaged or from another program, the bodies of its file are read. The whole check starts again without records [in the same cases as in a session](#processing-a-revision), and when the program goes through a folder that holds two files in conflict. Two kinds of files are read by every check: those with a rule on the bodies of the whole program, and those whose bodies ask the compiler for a value.
 
 `conformance edits` [compares both checks](../compiler/packages/conformance/application/edits.fa) on random edits of the conformance programs: the diagnostics, the functions, the order of the modules and the records. It also keeps the code that each clean check found in a file: wherever a file has the same record again, it must have the same code.
 

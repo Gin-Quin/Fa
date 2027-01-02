@@ -85,12 +85,16 @@ export namespace = {
 
 	type ValidationError = { rule: Rule, functionId: FunctionId?, message: String }
 
-	-- Check every function in source order, including statements after an exit. A program that is
-	-- evaluated returns a value to the compiler instead of a process status. So does each test, when
-	-- there are some.
+	---
+	Checks the program, then its functions with their statements after an exit, and gives the errors in
+	the order of the functions. Those in `known` passed this check already: an earlier command wrote them. A program
+	that is evaluated returns a value to the compiler instead of a process status. So does each test,
+	when there are some.
+	---
 	function validate = (
 		program: Program
 		isEvaluated: Boolean = false
+		known: Set<FunctionId> = []
 	): Array<ValidationError> => {
 		if not program.types.hasValidLayouts() {
 			return [
@@ -112,6 +116,7 @@ export namespace = {
 			}
 		}
 		mutable names: Set<String> = []
+		mutable fresh: Array<FunctionId> = []
 		for owner, index in program.functions {
 			validator.functionId = small(index)
 			if not names.add(owner.name) {
@@ -120,8 +125,23 @@ export namespace = {
 					"duplicate function {quoted(owner.name)}"
 				)
 			}
-			checkFunction(validator, program)
+			if not known.includes(small(index)) { fresh.push(small(index)) }
 		}
+		function check = (part: Array<FunctionId>): Array<ValidationError> => {
+			mutable validator = Validator { types = copy program.types, isEvaluated }
+			for functionId in part {
+				validator.functionId = functionId
+				checkFunction(validator, program)
+			}
+			validator.errors
+		}
+		validator.errors.push(
+			...@if std.build.target is "native" {
+				std.parallel.inParts(fresh, check)
+			} @else {
+				check(fresh)
+			}
+		)
 		if validator.errors.length == 0 and program.modules.length > 0 {
 			modules.check(validator, program)
 		}

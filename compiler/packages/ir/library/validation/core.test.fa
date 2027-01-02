@@ -186,7 +186,7 @@ test "duplicate names designate the first definition" {
 		}}
 		function same(number: String): Void {{}}
 	")
-	assert rules(program) == [Rule.uniqueLocalNames, Rule.uniqueFunctionNames]
+	assert rules(program) == [Rule.uniqueFunctionNames, Rule.uniqueLocalNames]
 }
 
 test "an unknown operand does not invent a type" {

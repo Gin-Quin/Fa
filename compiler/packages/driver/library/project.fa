@@ -12,7 +12,17 @@ use { ParsedFiles, parseFiles } = deps.parser.parser
 use { Diagnostic, error as diagnosticError } = deps.parser.diagnostics
 use { SourceMap, sourceMap } = deps.parser.source
 use { TokenKind } = deps.parser.tokens
-use { compilation, evaluation, Memory, problem, reading, settings, standard, toolchain } = root
+use {
+	compilation
+	evaluation
+	Memory
+	problem
+	reaches
+	reading
+	settings
+	standard
+	toolchain
+} = root
 use { Cache } = root.cache
 use { Compilation, InternalError } = root.compilation
 use { File, FileError } = std.fs
@@ -211,6 +221,7 @@ export namespace = {
 				try compilation.validate(lowered.program, file, isEvaluated, lowered.recalled)
 				memory.save(project, checked, lowered.kept)
 			}
+			let tests = program.tests.map((test) => test.identity)
 			return {
 				file
 				diagnostics = inOrder([...copy diagnostics, ...lowered.diagnostics])
@@ -219,6 +230,9 @@ export namespace = {
 				libraries = copy project.libraries
 				files
 				reads
+				reaches = if cache is none { [] } else {
+					reaches(tests, [...earlier.known, ...lowered.kept])
+				}
 			}
 		}
 	}

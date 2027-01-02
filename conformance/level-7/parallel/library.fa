@@ -23,6 +23,8 @@ let empty: Array<Integer> = []
 console.log(map(empty, (n) => n + 1), reduce(empty, (a, b) => a + b, 7))
 console.log(std.parallel.map([1, 2], (n) => n * 2))
 console.log(map([1, 2, 3], (n) => [n, n * n]))
+-- A result can be `none`.
+console.log(map([1, 2, 3], (n): Integer? => if n == 2 { none } else { n }))
 let groups = [[1, 2], [3], []]
 console.log(map(groups, (group) => group.length), some(groups, (group) => group.length == 3))
 -- prints: 1000 n999
@@ -36,4 +38,5 @@ console.log(map(groups, (group) => group.length), some(groups, (group) => group.
 -- prints: [] 7
 -- prints: [2, 4]
 -- prints: [[1, 1], [2, 4], [3, 9]]
+-- prints: [1, none, 3]
 -- prints: [2, 1, 0] false

@@ -66,7 +66,13 @@ export function = (
 		hasErrors = true
 	}
 	if hasErrors { throw failure.Reported }
-	let plan: Plan = { limit = try fileLimit(), isInterpreted, runsAll, hasFocus }
+	let plan: Plan = {
+		limit = try fileLimit()
+		isInterpreted
+		runsAll
+		hasFocus
+		tools = if settings.target == Target.native { toolchain.identity(linker.home) } else { 0 }
+	}
 	try runAll(linker, groups, suites, plan)
 }
 
@@ -78,6 +84,8 @@ type Plan = {
 	runsAll: Boolean
 	-- Whether a test is marked `only`.
 	hasFocus: Boolean
+	-- What a native program depends on, beside its code.
+	tools: UInt64
 
 	function selects = (self, mode: TestMode): Boolean =>
 		mode == TestMode.only or not self.hasFocus and mode == TestMode.run
@@ -170,7 +178,7 @@ function runnerOf = (
 				and tests.some(
 					({ test }: Numbered) =>
 						plan.selects(test.mode)
-							and not isKnown(linker, plan, successOf(linker, entry, test))
+							and not isKnown(linker, plan, successOf(linker, plan, entry, test))
 				)
 	)
 	if not isNeeded { return none }
@@ -313,7 +321,7 @@ function runSuite = (
 		mutable remark = ""
 		if plan.selects(test.mode) {
 			outcome = "not run"
-			let success = successOf(linker, entry, test)
+			let success = successOf(linker, plan, entry, test)
 			if runner is none or isKnown(linker, plan, success) {
 				outcome = "pass"
 				remark = " (cached)"
@@ -335,13 +343,14 @@ function runSuite = (
 What the cache calls the success of a test, when nothing else than its code can change it: it does not
 reach the files, the clock nor anything outside the program.
 ---
-function successOf = (linker: toolchain.Linker, entry: Entry, test: Test): String? => {
+function successOf = (linker: toolchain.Linker, plan: Plan, entry: Entry, test: Test): String? => {
 	let { reach } = test
 	if reach is none { return none }
 	mutable key = linker.cache.key("success")
 	key.number(reach)
 	key.text(targetName(entry.target))
-	if entry.target == Target.native { key.number(toolchain.identity(linker.home)) }
+	key.count(entry.timeout)
+	key.number(plan.tools)
 	"success-{key.finish()}"
 }
 

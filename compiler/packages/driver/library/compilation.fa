@@ -23,6 +23,8 @@ export namespace = {
 		files: Array<Integer> = []
 		-- What the code of the compile time read.
 		reads: Array<Read> = []
+		-- What names the code of each test of the program, when only this code makes its result.
+		reaches: Array<UInt64?> = []
 
 		function hasErrors = (self): Boolean =>
 			self.diagnostics.some((diagnostic) => diagnostic.isError())

@@ -1,4 +1,5 @@
-use { graphOf, Reached } = folder.reach
+use { Group } = folder.core
+use { Graph, graphOf, Reached } = folder.reach
 use { groupsOf, identityOf, moved, parsed } = folder.testing
 use { Outside } = root.program.core
 
@@ -43,8 +44,11 @@ function unused(): Void {{
 }}
 "
 
+function reachesIn = (groups: Array<Group>): Graph =>
+	graphOf(groups.map((group) => copy group.index))
+
 function reachedFrom = (text: String, name: String): Reached => {
-	let reached = graphOf(groupsOf(parsed(text))).reach(identityOf(name))
+	let reached = reachesIn(groupsOf(parsed(text))).reach(identityOf(name))
 	assert reached is not none
 	reached
 }
@@ -94,17 +98,17 @@ test "the digest tells who names whom" {
 test "the digest does not depend on the places in a program nor on the order of the groups" {
 	let program = parsed(example)
 	mutable groups = groupsOf(program)
-	let first = graphOf(groups).reach(identityOf("main"))
+	let first = reachesIn(groups).reach(identityOf("main"))
 	assert first is not none
 	groups.reverseInPlace()
-	assert graphOf(groups).reach(identityOf("main")) == first
-	assert graphOf(groupsOf(moved(program))).reach(identityOf("main"))?.digest == first.digest
+	assert reachesIn(groups).reach(identityOf("main")) == first
+	assert reachesIn(groupsOf(moved(program))).reach(identityOf("main"))?.digest == first.digest
 }
 
 test "a function that reaches the platform is outside, even by other functions" {
 	mutable program = parsed(example)
 	for name in ["main", "alone", "odd"] {
-		assert graphOf(groupsOf(program)).reach(identityOf(name))?.isOutside == false
+		assert reachesIn(groupsOf(program)).reach(identityOf(name))?.isOutside == false
 	}
 	use called = program.functions.find((owner) => owner.name == "odd")
 	assert called is not none
@@ -113,7 +117,7 @@ test "a function that reaches the platform is outside, even by other functions" 
 		file = { package = 0, path = "files.ts", text = "", exports = ["odd"], isRenderer = false }
 		name = "odd"
 	}
-	let graph = graphOf(groupsOf(program))
+	let graph = reachesIn(groupsOf(program))
 	-- It calls `even`, which calls `odd`.
 	assert graph.reach(identityOf("main"))?.isOutside == true
 	assert graph.reach(identityOf("alone"))?.isOutside == false
@@ -128,7 +132,7 @@ test "a function that reads the arguments of the command is outside" {
 test "a function that is in no group gives nothing" {
 	mutable groups = groupsOf(parsed(example))
 	groups.pop()
-	assert graphOf(groups).reach(identityOf("main")) is none
-	assert graphOf(groups).reach(identityOf("start")) is not none
-	assert graphOf(groups).reach(identityOf("odd")) is none
+	assert reachesIn(groups).reach(identityOf("main")) is none
+	assert reachesIn(groups).reach(identityOf("start")) is not none
+	assert reachesIn(groups).reach(identityOf("odd")) is none
 }

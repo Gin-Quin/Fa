@@ -19,14 +19,10 @@ export function = <Item, Result, Failure>(
 			part = try work(read)
 		}
 	}
-	-- The results move out of the parts, which give their last item first.
+	-- The results move out of the parts, whose first one comes last.
 	mutable results: Array<Result> = []
 	parts.reverseInPlace()
-	while let last = parts.pop() {
-		mutable part = last
-		part.reverseInPlace()
-		while let result = part.pop() { results.push(result) }
-	}
+	while let part = parts.pop() { results.push(...part) }
 	results
 }
 

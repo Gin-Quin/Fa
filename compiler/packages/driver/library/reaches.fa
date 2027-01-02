@@ -1,0 +1,16 @@
+use { graphOf } = deps.ir.binary.reach
+use { mapInParallel } = deps.foundation
+use { Kept } = deps.lowering.kept
+
+---
+Names all the code that each of these functions can run, given what the commands keep of every file of
+their program. None when something outside the program can change what it does.
+---
+export function = (functions: Array<UInt64>, files: Array<Kept>): Array<UInt64?> => {
+	if functions.length == 0 { return [] }
+	let graph = graphOf(files.map(({ group }: Kept) => copy group.index))
+	mapInParallel(functions, (function_): UInt64? => {
+		let { digest, isOutside } = graph.reach(function_) ?? return none
+		if isOutside { none } else { digest }
+	})
+}

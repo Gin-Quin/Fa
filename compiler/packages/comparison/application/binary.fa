@@ -106,8 +106,8 @@ function differenceOf = (compiled: Compilation, target: Target): String? => {
 		if group.toBytes() != at(written, index) { return "other bytes from another table" }
 	}
 	let groups = [for bytes in written { Group.fromBytes(bytes) ?? return "refused" }]
-	let graph = graphOf(groups)
-	let graphAgain = graphOf(again)
+	let graph = graphOf(groups.map((group) => copy group.index))
+	let graphAgain = graphOf(again.map((group) => copy group.index))
 	for functionId in [program.entry, ...program.tests.map((test) => test.functionId)] {
 		let identity = at(program.identities.functions, functionId)
 		let reached = graph.reach(identity) ?? return "an unknown function"
@@ -207,7 +207,7 @@ function measured = (program: Program): String => {
 		assert headers.length + functions.length > 0
 
 		start = now()
-		let graph = graphOf(groups)
+		let graph = graphOf(groups.map((group) => copy group.index))
 		keep("graph", start)
 		start = now()
 		assert graph.reach(at(identities.functions, program.entry)) is not none
@@ -233,7 +233,9 @@ function measured = (program: Program): String => {
 			assert headers.length + functions.length > 0
 		}
 	}
-	let graph = graphOf(parts.map((part) => Group.of(program, typeDigests(program.types), part)))
+	let graph = graphOf(
+		parts.map((part) => Group.of(program, typeDigests(program.types), part).index)
+	)
 	let outside = program.tests.filter(
 		(test) => graph.reach(at(identities.functions, test.functionId))?.isOutside ?? true
 	)

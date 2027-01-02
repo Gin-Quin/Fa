@@ -109,7 +109,7 @@ function reportOf = (project: Project, compiled: Compilation): report.Report => 
 	use program = compiled.program
 	if program is not none {
 		let positions = Map.from(files.map((file) => (at(project.files, file), file)))
-		for { name, mode, location } in program.tests {
+		for { name, mode, location }, index in program.tests {
 			let named = location.file
 			let file = if named is none { none } else { positions.get(named) }
 			tests.push({
@@ -118,7 +118,7 @@ function reportOf = (project: Project, compiled: Compilation): report.Report => 
 				file = file ?? project.entry()
 				line = location.line
 				column = location.column
-				reach = none
+				reach = compiled.reaches.get(index) ?? none
 			})
 		}
 	}

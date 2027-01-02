@@ -1,7 +1,6 @@
 use { at, Hasher, small } = deps.foundation
 use { Numbering } = folder
-use { Group } = folder.core
-use { Name } = folder.index
+use { Index, Name } = folder.index
 use { Reference } = root.program.references
 
 ---
@@ -69,11 +68,12 @@ export namespace = {
 		isOutside: Boolean
 	}
 
-	function graphOf = (groups: Array<Group>): Graph => {
+	-- `groups` are what each group says of its functions.
+	function graphOf = (groups: Array<Index>): Graph => {
 		mutable places: Map<UInt64, UInt32> = []
 		mutable count = 0
 		for group in groups {
-			for { identity } in group.index.functions {
+			for { identity } in group.functions {
 				places[identity] = small(count)
 				count += 1
 			}
@@ -81,7 +81,7 @@ export namespace = {
 		mutable modules: Map<UInt64, UInt32> = []
 		mutable functions: Array<Node> = []
 		for group in groups {
-			let names = group.index.names.map(
+			let names = group.names.map(
 				(name) => when name is {
 					Name.Function as { identity } => NodeName.Function {
 						place = places.get(identity)
@@ -91,7 +91,7 @@ export namespace = {
 					}
 				}
 			)
-			for entry in group.index.functions {
+			for entry in group.functions {
 				functions.push({
 					identity = entry.identity
 					code = entry.code

@@ -97,16 +97,18 @@ export type = {
 		}
 		let found = mapInParallel(names, load)
 		for file, index in names { if at(found, index) is none { self.records.delete(file) } }
+		let files = checked.records.map(
+			(record) =>
+				if read.includes(record.file) {
+					record.functions.map((outline) => outline.identity)
+				} else {
+					[]
+				}
+		)
 		Earlier {
 			known = [for kept in found { copy kept ?? return none }]
-			files = checked.records.map(
-				(record) =>
-					if read.includes(record.file) {
-						record.functions.map((outline) => outline.identity)
-					} else {
-						[]
-					}
-			)
+			-- No record has the tests.
+			files = [...files, checked.program?.tests.map((test) => test.identity) ?? []]
 		}
 	}
 

@@ -213,6 +213,9 @@ type Walk = Union {
 type AliasBinding = {
 	name: Name
 	symbol: Symbol
+
+	-- The files that its path crosses.
+	files: Array<Integer>
 }
 
 function referenceTo = (checker: Checker, name: Name): Reference => {
@@ -446,6 +449,19 @@ function bindAlias = (
 	body: Body?
 	pass: AliasPass
 ): Boolean mutates checker.state => {
+	checker.state.modules.crossed.clear()
+	checker.state.modules.isCrossing = true
+	let isBound = readAlias(checker, node, body, pass)
+	checker.state.modules.isCrossing = false
+	isBound
+}
+
+function readAlias = (
+	checker: Checker
+	node: NodeId
+	body: Body?
+	pass: AliasPass
+): Boolean mutates checker.state => {
 	let alias = syntax.alias(checker.tree, node) ?? return false
 	let operands = pathOperands(checker, alias.source) ?? return false
 	let isReport = pass == AliasPass.report
@@ -514,14 +530,14 @@ function nameSymbol = (
 ): Boolean mutates checker.state => {
 	when alias is {
 		Alias.Name as { name } => {
-			bindSymbol(checker, name, symbol)
+			bindSymbol(checker, name, symbol, checker.state.modules.crossed.files())
 			true
 		}
 		Alias.Pattern as { pattern } => {
 			if not checker.state.modules.isNamespace(symbol) { return false }
 			mutable bindings: Array<AliasBinding> = []
 			if not aliasMembers(checker, pattern, symbol, isReport, bindings) { return false }
-			for binding in bindings { bindSymbol(checker, binding.name, binding.symbol) }
+			for { name, symbol, files } in bindings { bindSymbol(checker, name, symbol, files) }
 			true
 		}
 	}
@@ -539,10 +555,15 @@ function aliasNames = (checker: Checker, alias: Alias): Array<Name> => when alia
 
 -- Uses of a refused alias should not give further errors about missing names.
 function refuseAlias = (checker: Checker, alias: Alias) mutates checker.state => {
-	for name in aliasNames(checker, alias) { bindSymbol(checker, name, Symbol.Refused) }
+	for name in aliasNames(checker, alias) { bindSymbol(checker, name, Symbol.Refused, []) }
 }
 
-function bindSymbol = (checker: Checker, name: Name, symbol: Symbol) mutates checker.state => {
+function bindSymbol = (
+	checker: Checker
+	name: Name
+	symbol: Symbol
+	files: Array<Integer>
+) mutates checker.state => {
 	-- The alias has its own visibility. The symbol it names keeps the declaration scope used to
 	-- check its definition.
 	let owner = checker.state.modules.current
@@ -551,9 +572,10 @@ function bindSymbol = (checker: Checker, name: Name, symbol: Symbol) mutates che
 	}
 	checker.validName(name)
 	checker.checkBinding(name)
-	use names = at(checker.state.modules.scopes, owner).names
-	let isTwice = names.includes(name.text)
-	names[name.text] = symbol
+	use scope = at(checker.state.modules.scopes, owner)
+	let isTwice = scope.names.includes(name.text)
+	scope.names[name.text] = symbol
+	if files.length > 0 { scope.crossed[name.text] = copy files }
 	if isTwice {
 		let message = "`{name.text}` is already declared in this scope"
 		checker.error(codes.declaredTwice, message, name.span())
@@ -575,7 +597,11 @@ function aliasMembers = (
 		if isReport { checker.error(codes.typeMismatch, "Select namespace members by name", span) }
 		return isReport
 	}
+	let around = checker.state.modules.crossed.files()
 	for field in written.fields {
+		use crossed = checker.state.modules.crossed
+		crossed.clear()
+		for file in around { crossed.add(file) }
 		let found = checker.state.modules.member(symbol, field.name.text)
 		if not isReport {
 			if found is none or found is Symbol.Missing | Symbol.Refused { return false }
@@ -590,12 +616,13 @@ function aliasMembers = (
 			} else {
 				syntax.bindingNames(checker.tree, field.nested)
 			}
-			for name in names { bindSymbol(checker, name, Symbol.Refused) }
+			for name in names { bindSymbol(checker, name, Symbol.Refused, []) }
 		} else if field.default is not none {
 			let place = checker.span(field.default)
 			checker.error(codes.typeMismatch, "An alias needs no default", place)
 		} else if field.nested is none {
-			bindings.push({ name = field.alias ?? field.name, symbol = member })
+			let files = checker.state.modules.crossed.files()
+			bindings.push({ name = field.alias ?? field.name, symbol = member, files })
 		} else if checker.enter(1, span) {
 			let isWhole = aliasMembers(checker, field.nested, member, isReport, bindings)
 			checker.leave(1)

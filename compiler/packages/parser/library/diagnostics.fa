@@ -1,3 +1,4 @@
+use { small } = deps.foundation
 use { SourceMap, SourceSpan } = root.source
 
 export namespace = {
@@ -24,6 +25,18 @@ export namespace = {
 
 		function isError = (self): Boolean => self.severity == Severity.error
 
+		-- The same problem in a text that starts at another place.
+		function moved = (self, from_: Integer, to: Integer): Self => Self {
+			...self
+			span = movedSpan(self.span, from_, to)
+			related = self.related.map(
+				(place) => RelatedPlace {
+					span = movedSpan(place.span, from_, to)
+					message = place.message
+				}
+			)
+		}
+
 		-- The diagnostic with a 1-based line and column, like `3:14: error: ...`.
 		function display = (self, sourceMap: SourceMap): String => {
 			let position = sourceMap.position(self.span.start)
@@ -46,4 +59,9 @@ export namespace = {
 		span: SourceSpan
 		code: String? = none
 	): Diagnostic => Diagnostic { severity = Severity.warning, message, span, code }
+}
+
+function movedSpan = (span: SourceSpan, from_: Integer, to: Integer): SourceSpan => SourceSpan {
+	start = small(span.start - from_ + to)
+	end = small(span.end - from_ + to)
 }

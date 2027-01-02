@@ -1,0 +1,279 @@
+-- The files of a check beside their records: whose bodies to check, and whose bodies an earlier
+-- check knows. What a body infers is known once it is checked, so the check can find that more
+-- files need one, and starts again with them.
+use { at, Hasher } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use { FileKind, Root } = deps.codebase.codebase
+use { contractIdentity } = root.access.identity
+use { Checker } = root.check
+use { Target, ValueType } = root.checked.core
+use { FunctionEntry, ResultState } = root.functions.core
+use identity = root.identity
+use { FileRecord } = root.memory.core
+use { Folders, FoldersDigest } = root.memory.folders
+use interface = root.memory.interface
+use portable = root.memory.portable
+use { Reach } = root.memory.reach
+use syntax = root.syntax
+use { describe, errorsIdentity, FileState, isPartial, knows, OutlinePlace, Revision } = revision
+
+export namespace = {
+	type Revision = {
+		-- The loaded files, in their order. Empty until the declarations are read.
+		files: Array<FileState> = []
+
+		-- Their positions, by their identities, with the one of `errorsIdentity`.
+		positions: Map<UInt64, Integer> = []
+
+		-- The bodies that tell nothing but what they infer, by file.
+		hidden: Array<Array<SourceSpan>> = []
+
+		-- The functions of the files that this check does not read.
+		outlines: Map<UInt64, OutlinePlace> = []
+
+		-- The types that these functions can name.
+		declared: Map<UInt64, ValueType> = []
+
+		-- Whether something is missing: check everything from nothing.
+		isStale: Boolean = false
+
+		-- Whether the check showed that more files need one: start again with them.
+		grows: Boolean = false
+
+		-- The same files for another round, which reads the declarations again.
+		function again = (self): Self => Self {
+			files = copy self.files
+			positions = copy self.positions
+		}
+	}
+
+	type FileState = {
+		identity: UInt64
+
+		-- What its program and its role tell it.
+		settings: UInt64
+
+		contents: UInt64
+
+		-- These two are missing as long as nothing compares them.
+		interface: UInt64? = none
+		folders: FoldersDigest? = none
+
+		-- What its bodies tell to their callers and the values of its declarations. Its last record
+		-- gives them until this check does.
+		inferred: UInt64
+		values: UInt64
+
+		-- Whether to check its bodies.
+		isSelected: Boolean
+	}
+
+	-- The function at a position of the record of a file.
+	type OutlinePlace = { file: Integer, position: Integer }
+
+	-- What stands for all the errors of a program among the files.
+	let errorsIdentity: UInt64 = 0
+
+	-- Whether this check takes the bodies of a file from its record.
+	function knows = (checker: Checker, file: Integer): Boolean => {
+		use state = checker.state.revision.files.get(file)
+		state is not none and not state.isSelected
+	}
+
+	-- Whether it does for some file.
+	function isPartial = (checker: Checker): Boolean =>
+		checker.state.revision.files.some((file) => not file.isSelected)
+
+	-- Whether an earlier check read the body of a function, and nothing that it sees changed.
+	function isKnown = (checker: Checker, position: Integer): Boolean => {
+		use entry = at(checker.state.functions, position)
+		entry.file is not none and knows(checker, entry.file) and not entry.forwards()
+	}
+
+	-- Chooses the files whose bodies need a check, once the declarations are read.
+	function chooseFiles = (
+		checker: Checker
+		roots: Array<NodeId>
+		entry: Integer
+	) mutates checker.state.revision => {
+		if checker.state.revision.files.length == 0 { compareTexts(checker, roots, entry) }
+		checker.state.revision.hidden = interface.hiddenBodies(checker)
+		if not isPartial(checker) { return }
+		describe(checker)
+		selectReached(checker)
+		for record, file in checker.records {
+			if record is none or not knows(checker, file) { continue }
+			for { identity }, position in record.functions {
+				checker.state.revision.outlines[identity] = { file, position }
+			}
+		}
+		checker.state.revision.declared = portable.declaredTypes(checker)
+	}
+
+	-- Selects one more file, when something needs the code of its bodies.
+	function select = (checker: Checker, file: Integer) mutates checker.state.revision => {
+		use state = at(checker.state.revision.files, file)
+		state.isSelected = true
+		checker.state.revision.grows = true
+	}
+
+	-- Compares what the checked bodies tell to their callers.
+	function followChanges = (checker: Checker) mutates checker.state.revision => {
+		let inferred = inferredBy(checker)
+		for file in 0..checker.state.revision.files.length {
+			use state = at(checker.state.revision.files, file)
+			state.values = identity.ofList(
+				(copy checker.state.compileTime.given.get(file) ?? []).sort()
+			)
+			if state.isSelected { state.inferred = at(inferred, file) }
+		}
+		if isPartial(checker) and selectReached(checker) { checker.state.revision.grows = true }
+	}
+
+	-- Reads what each file shows, unless its record says it.
+	function describe = (checker: Checker) mutates checker.state.revision => {
+		mutable folders = Folders.read(checker)
+		for file in 0..checker.state.revision.files.length {
+			use state = at(checker.state.revision.files, file)
+			use record = at(checker.records, file)
+			let isSame = record is not none and record.contents == state.contents
+			if state.interface is none {
+				state.interface = if record is not none and isSame { record.interface } else {
+					interface.interfaceOf(checker, file, at(checker.state.revision.hidden, file))
+				}
+			}
+			if state.folders is none {
+				let known = if record is not none and isSame { record.folders } else { none }
+				state.folders = folders.digest(checker, file, known)
+			}
+		}
+	}
+}
+
+-- Compares the text of each file with the one of its record.
+function compareTexts = (
+	checker: Checker
+	roots: Array<NodeId>
+	entry: Integer
+) mutates checker.state.revision => {
+	let program = programSettings(checker, at(roots, entry))
+	for file in 0..roots.length {
+		let identity = checker.state.modules.scopeIdentity(file)
+		let settings = fileSettings(checker, program, file, file == entry)
+		let contents = interface.contentsOf(checker, file)
+		use record = at(checker.records, file)
+		let isKnown = record is not none
+			and record.contents == contents
+			and record.settings == settings
+			and not record.needsProgram
+		checker.state.revision.positions[identity] = file
+		checker.state.revision.files.push({
+			identity
+			settings
+			contents
+			inferred = record?.inferred ?? 0
+			values = record?.values ?? 0
+			isSelected = not isKnown
+		})
+	}
+	checker.state.revision.positions[errorsIdentity] = roots.length
+}
+
+-- What every file of a program depends on. An element holds the functions that each renderer needs.
+function programSettings = (checker: Checker, entry: NodeId): UInt64 => {
+	mutable hasher: Hasher = {}
+	hasher.text(when checker.target is {
+		Target.bun => "bun"
+		Target.web => "web"
+		Target.native => "native"
+	})
+	hasher.boolean(syntax.exportedComponent(checker.tree, entry) is not none)
+	use { renderers, display } = checker.state.components
+	hasher.count(renderers.length)
+	for { file } in renderers { addRenderer(hasher, checker, file) }
+	hasher.boolean(display is not none)
+	if display is not none { addRenderer(hasher, checker, display.file) }
+	hasher.finish()
+}
+
+-- The folder of a renderer can implement the components of the others.
+function addRenderer = (hasher: Hasher, checker: Checker, file: Integer) mutates hasher => {
+	use modules = checker.state.modules
+	hasher.number(modules.scopeIdentity(file))
+	use owner = at(modules.codebase.folders, modules.loadedFile(file).folder)
+	hasher.text(owner.name)
+	for name in owner.implementations.keys().toArray().sort() { hasher.text(name) }
+}
+
+-- What a file is in its program.
+function fileSettings = (
+	checker: Checker
+	program: UInt64
+	file: Integer
+	isEntry: Boolean
+): UInt64 => {
+	let source = checker.state.modules.loadedFile(file)
+	mutable hasher: Hasher = {}
+	hasher.number(program)
+	hasher.boolean(isEntry)
+	hasher.boolean(source.kind is FileKind.Program)
+	hasher.boolean(source.root == Root.application)
+	hasher.finish()
+}
+
+-- Selects the files that depend on a change. Gives whether there are some.
+function selectReached = (checker: Checker): Boolean mutates checker.state.revision => {
+	mutable isLarger = false
+	for digest, file in Reach.read(checker).digests(checker) {
+		use record = at(checker.records, file)
+		use state = at(checker.state.revision.files, file)
+		if state.isSelected or record is none { continue }
+		let isLoaded = record.uses.every(
+			(used) => checker.state.revision.positions.includes(used.file)
+		)
+		if record.reached == digest and isLoaded { continue }
+		state.isSelected = true
+		isLarger = true
+	}
+	isLarger
+}
+
+-- What the bodies of each file tell to their callers. The order of the functions depends on what
+-- the program uses first.
+function inferredBy = (checker: Checker): Array<UInt64> => {
+	mutable found = checker.state.revision.files.map((_file): Array<UInt64> => [])
+	for entry in checker.state.functions {
+		if entry.file is none or knows(checker, entry.file) { continue }
+		at(found, entry.file).push(identity.pair(entry.identity, inferences(checker, entry)))
+	}
+	found.map((told) => identity.ofList(copy told.sort()))
+}
+
+-- What the body of a function tells to its callers.
+function inferences = (checker: Checker, entry: FunctionEntry): UInt64 => {
+	use types = checker.state.types
+	mutable hasher: Hasher = {}
+	for state in [entry.result, entry.errors] {
+		hasher.number(
+			if state is ResultState.Known { identity.identity(types, state.valueType) } else { 0 }
+		)
+	}
+	if entry.signature is not none {
+		hasher.number(contractIdentity(checker, entry.signature.contract))
+	}
+	use checked = entry.checked
+	if checked is not none {
+		let lent = checked.lent()
+		hasher.count(lent.length)
+		for isLent in lent { hasher.boolean(isLent) }
+		-- The order of the code around a call depends on what it changes.
+		mutable written: Set<UInt64> = []
+		for id in checked.body.writtenModules() {
+			written.add(checker.state.globals.stored(id).module.identity)
+		}
+		hasher.numbers(written.values().toArray().sort())
+		hasher.boolean(checked.body.givesFresh)
+	}
+	hasher.finish()
+}

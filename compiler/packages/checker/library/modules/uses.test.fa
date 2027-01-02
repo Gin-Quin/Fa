@@ -1,0 +1,10 @@
+use { FileSet } = root.modules.uses
+
+test "a set of files keeps each one once" {
+	let files = FileSet.empty(70)
+	for file in [3, 69, 31, 32, 3] { files.add(file) }
+	assert files.files() == [3, 31, 32, 69]
+	assert files.includes(32) and not files.includes(33)
+	files.clear()
+	assert files.files() == []
+}

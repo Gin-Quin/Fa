@@ -1,0 +1,208 @@
+-- Gives to this check what an earlier one found in the bodies that it does not read.
+use { at, small } = deps.foundation
+use { Checker, checkedBody } = root.check
+use { Function, Local, ModuleId, ValueType } = root.checked.core
+use functionArguments = root.functions.arguments
+use { ResultState } = root.functions.core
+use { Action, GraphNode } = root.graph
+use { Outline, PlacedWarning } = root.memory.core
+use interface = root.memory.interface
+use portable = root.memory.portable
+use revision = root.memory.revision
+use { recallFunction } = recall
+
+export namespace = {
+	-- Takes from its record what the callers of a function need to know. Gives whether it is there.
+	function hear = (checker: Checker, position: Integer): Boolean mutates checker.state => {
+		let told = copy outlineOf(checker, at(checker.state.functions, position).identity)?.told
+			?? return false
+		let result = portable.install(checker, told.result) ?? return false
+		let errors = portable.install(checker, told.errors) ?? return false
+		if not recallFunction(checker, position) { return false }
+		use entry = at(checker.state.functions, position)
+		entry.isChecked = true
+		entry.infer(ResultState.Known { valueType = result }, ResultState.Known {
+			valueType = errors
+		})
+		if entry.signature is not none { entry.signature.condition = told.condition }
+		use checked = entry.checked
+		if checked is none { return false }
+		checked.result = result
+		checked.body.errors = errors
+		checked.body.givesFresh = told.givesFresh
+		let inputs = checked.inputs()
+		for input, index in inputs {
+			use local = checked.body.local(input)
+			local.directFunction = told.lent.get(index) ?? false
+		}
+		true
+	}
+
+	-- Gives a function that an earlier check read what its callers need of it.
+	function recallFunction = (
+		checker: Checker
+		position: Integer
+	): Boolean mutates checker.state => {
+		use entry = at(checker.state.functions, position)
+		use signature = entry.signature
+		if signature is none { return false }
+		let defaults = copy signature.defaults
+		let result = known(entry.result)
+		let errors = known(entry.errors)
+		let { identity, declaration } = entry
+		let start = copy signature.start
+		mutable body = checkedBody(start, checker.state.code.addBlock({})) ?? return false
+		body.errors = errors
+		mutable recalled = Function {
+			name = ""
+			identity
+			isReused = true
+			span = declaration.span()
+			parameterCount = defaults.length
+			result
+			body
+			outside = none
+			askedAt = none
+		}
+		functionArguments.addEntryDefaults(checker, recalled, defaults)
+		use place = at(checker.state.functions, position)
+		place.checked = recalled
+		let target = functionArguments.implementation(defaults)
+		if target is not none {
+			use implementation = at(checker.state.functions, target).checked
+			if implementation is not none { implementation.isReused = true }
+		}
+		true
+	}
+
+	-- Gives each function that this check did not read what the earlier one found.
+	function recallFunctions = (checker: Checker) mutates checker.state => {
+		if revision.isPartial(checker) and not recallAll(checker) {
+			checker.state.revision.isStale = true
+		}
+	}
+
+	-- The warnings of the generic declarations that this check did not read.
+	function recallWarnings = (checker: Checker) mutates checker.state.diagnostics => {
+		for record, file in checker.records {
+			if record is none or not revision.knows(checker, file) { continue }
+			for warning in record.warnings { recallWarning(checker, warning) }
+		}
+	}
+}
+
+function outlineOf = (checker: Checker, identity: UInt64): Outline? => {
+	use place = checker.state.revision.outlines.get(identity)
+	if place is none { return none }
+	use record = at(checker.records, place.file)
+	if record is none { none } else { copy at(record.functions, place.position) }
+}
+
+function known = (state: ResultState): ValueType =>
+	if state is ResultState.Known { state.valueType } else { ValueType.Never }
+
+-- Gives `false` when something that a function needs is missing.
+function recallAll = (checker: Checker): Boolean mutates checker.state => {
+	mutable places: Map<UInt64, Integer> = []
+	for position in 0..checker.state.functions.length {
+		let identity = at(checker.state.functions, position).identity
+		places[identity] = position
+		if not revision.isKnown(checker, position) { continue }
+		if not checker.state.revision.outlines.includes(identity) { return false }
+		if at(checker.state.functions, position).checked is none
+			and not recallFunction(checker, position) { return false }
+	}
+	let identities = checker.state.revision.outlines.keys().toArray()
+	mutable recalled: Array<{ place: Integer, identity: UInt64 }> = []
+	for identity in identities {
+		let place = places.get(identity)
+		if place is none {
+			-- Only the bodies that this check did not read need it.
+			let added = checker.state.graph.length
+			checker.state.graph.push({})
+			places[identity] = added
+			recalled.push({ place = added, identity })
+		} else if at(checker.state.functions, place).isReused() {
+			recalled.push({ place, identity })
+		}
+	}
+	mutable modules: Map<UInt64, ModuleId> = []
+	for { module }, position in checker.state.globals.modules {
+		modules[module.identity] = small(position)
+	}
+	for { place, identity } in recalled {
+		let outline = outlineOf(checker, identity) ?? return false
+		let node = nodeOf(outline, places, modules) ?? return false
+		if place < checker.state.functions.length { giveModules(checker, place, node) }
+		use known = at(checker.state.graph, place)
+		known = node
+		for warning in outline.warnings { recallWarning(checker, warning) }
+	}
+	true
+}
+
+-- The callers of a function look for the module values that it uses in its body.
+function giveModules = (
+	checker: Checker
+	position: Integer
+	node: GraphNode
+) mutates checker.state.functions => {
+	use checked = at(checker.state.functions, position).checked
+	if checked is none { return }
+	for module in node.modules {
+		checked.body.modules.push({ local = small(checked.body.locals.length), module })
+		checked.body.locals.push({
+			valueType = checker.state.globals.stored(module).module.valueType
+			writesThrough = node.writes.includes(module)
+		})
+	}
+}
+
+function nodeOf = (
+	outline: Outline
+	functions: Map<UInt64, Integer>
+	modules: Map<UInt64, ModuleId>
+): GraphNode? => {
+	mutable actions: Array<Action> = []
+	for { identity, isKept, field } in outline.actions {
+		actions.push({ functionId = functions.get(identity) ?? return none, isKept, field })
+	}
+	mutable renewed: Set<UInt64> = []
+	for field in outline.renewed { renewed.add(field) }
+	GraphNode {
+		named = placesOf(outline.named, functions) ?? return none
+		calls = placesOf(outline.calls, functions) ?? return none
+		actions
+		renewed
+		handlers = placesOf(outline.handlers, functions) ?? return none
+		destroys = placesOf(outline.destroys, functions) ?? return none
+		ends = placesOf(outline.ends, functions) ?? return none
+		modules = placesOf(outline.modules, modules) ?? return none
+		reads = placesOf(outline.reads, modules) ?? return none
+		writes = placesOf(outline.writes, modules) ?? return none
+		changes = placesOf(outline.changes, modules) ?? return none
+		stored = copy outline.stored
+		acts = outline.acts
+		infersFailures = outline.infersFailures
+	}
+}
+
+function placesOf = <Place>(
+	identities: Array<UInt64>
+	known: Map<UInt64, Place>
+): Array<Place>? => {
+	mutable places: Array<Place> = []
+	for identity in identities { places.push(copy known.get(identity) ?? return none) }
+	places
+}
+
+-- A warning in a file that this check read comes from it.
+function recallWarning = (
+	checker: Checker
+	placed: PlacedWarning
+) mutates checker.state.diagnostics => {
+	let file = checker.state.revision.positions.get(placed.file) ?? return
+	if not revision.knows(checker, file) { return }
+	let { start } = interface.range(checker, file)
+	checker.state.diagnostics.push(placed.warning.moved(0, start))
+}

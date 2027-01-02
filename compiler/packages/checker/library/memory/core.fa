@@ -1,0 +1,113 @@
+-- What the check of a file keeps for later ones. After an edit, most files have the same text and
+-- the files that they use promise the same: the bodies of their functions need no new check.
+-- Everything else is always checked. `design/incremental-compilation.md` gives the rules.
+--
+-- A record stands alone: a later check can have another entry, or another copy of the files. So it
+-- says what it saw of the other files, and names everything by its identity. It holds plain data
+-- only, which a file can keep.
+use { Diagnostic } = deps.parser.diagnostics
+use { StoredCode } = root.checked.core
+use { Condition } = root.facts
+use { FoldersDigest } = root.memory.folders
+use { Portable } = root.memory.portable
+
+export namespace = {
+	type FileRecord = {
+		-- The identity of the file.
+		file: UInt64
+
+		-- What every file of its program depends on.
+		settings: UInt64
+
+		contents: UInt64
+		folders: FoldersDigest
+
+		-- Its text, without what no other file sees.
+		interface: UInt64
+
+		-- What its bodies tell their callers.
+		inferred: UInt64
+
+		-- The values that the compiler computed for it.
+		values: UInt64
+
+		uses: Array<Use>
+
+		-- What all the files that it reaches were: itself and those that it uses, then those that
+		-- their promises depend on.
+		reached: UInt64
+
+		-- Whether each check must read its bodies: see `functions.needsProgram`.
+		needsProgram: Boolean
+
+		-- Whether a body of its program made a type of errors. `Error` holds it, so what it holds
+		-- is known once all the bodies are read.
+		specializesErrors: Boolean
+
+		-- The deepest nesting that the check met.
+		deepest: Integer
+
+		-- Its functions, and the specialized ones that they need.
+		functions: Array<Outline>
+
+		-- What the check said of its generic declarations.
+		warnings: Array<PlacedWarning>
+	}
+
+	-- How a file uses another one.
+	type Use = {
+		file: UInt64
+
+		-- What the file promises to others can depend on it.
+		promises: Boolean
+
+		-- Its own code contains some of the other: a generic body or a default argument.
+		copies: Boolean
+	}
+
+	-- What a function calls and reads: a `GraphNode` with identities in place of positions.
+	type Outline = {
+		identity: UInt64
+		named: Array<UInt64>
+		calls: Array<UInt64>
+		actions: Array<OutlineAction>
+		renewed: Array<UInt64>
+		handlers: Array<UInt64>
+		destroys: Array<UInt64>
+		ends: Array<UInt64>
+		modules: Array<UInt64>
+		reads: Array<UInt64>
+		writes: Array<UInt64>
+		changes: Array<UInt64>
+		stored: StoredCode
+		acts: Boolean
+		infersFailures: Boolean
+		told: Told? = none
+		warnings: Array<PlacedWarning>
+	}
+
+	-- A function that a worker runs, whether a task keeps it, and the field that holds its worker.
+	type OutlineAction = {
+		identity: UInt64
+		isKept: Boolean
+		field: UInt64?
+	}
+
+	-- What the callers of a function need to know from its body.
+	type Told = {
+		result: Portable
+		errors: Portable
+		condition: Condition?
+
+		-- Whether the body only calls or lends each function that it receives.
+		lent: Array<Boolean>
+
+		givesFresh: Boolean
+	}
+
+	-- A warning with the file of its places, which count from its start.
+	type PlacedWarning = {
+		file: UInt64
+		warning: Diagnostic
+	}
+}

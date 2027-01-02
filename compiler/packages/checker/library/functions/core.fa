@@ -6,6 +6,7 @@ use accessDeclarations = root.access.declarations
 use dependent = root.access.dependent
 use events = root.access.events
 use inputs = root.access.inputs
+use { contractIdentity } = root.access.identity
 use overlap = root.access.overlap
 use { RunningCode } = root.access.overlap
 use requirements = root.access.requirements
@@ -77,6 +78,8 @@ use { Interval } = root.intervals
 use logic = root.logic
 use members = root.members.core
 use { MethodTarget } = root.members.core
+use recall = root.memory.recall
+use revision = root.memory.revision
 use modules = root.modules.core
 use paths = root.modules.paths
 use { Reference } = root.modules.paths
@@ -101,6 +104,7 @@ use unwrittenChanges = root.unwrittenChanges
 use { BlockValue, CallFact, ConditionOf, Effects, Value, Wants } = root.values
 use whenExpressions = root.whenExpressions
 use { at, small } = deps.foundation
+use { Diagnostic } = deps.parser.diagnostics
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use iteration = root.iteration
@@ -139,6 +143,15 @@ export namespace = {
 
 		-- Whether the body gives a part of what the callers see.
 		infers: Boolean = false
+
+		-- The identity of its contract before its body is read.
+		declaredContract: UInt64 = 0
+
+		-- What its check warned about.
+		warnings: Array<Diagnostic> = []
+
+		-- Whether a rule for its calls depends on the bodies of the whole program.
+		needsProgram: Boolean = false
 
 		-- See `Function.askedAt`.
 		askedAt: SourceSpan? = none
@@ -197,6 +210,9 @@ export namespace = {
 				self.errors = errors
 			}
 		}
+
+		-- Whether an earlier check read the body.
+		function isReused = (self): Boolean => self.checked is not none and self.checked.isReused
 
 		-- Whether it only calls the function that its declaration computes.
 		function forwards = (self): Boolean =>
@@ -340,14 +356,23 @@ export namespace = {
 	-- generic declarations need.
 	function finishFunctions = (checker: Checker): Integer mutates checker.state => {
 		finishFrom(checker, 0)
+		revision.followChanges(checker)
 		let executable = checker.state.functions.length
 		genericDeclarations.checkMemberOwnership(checker)
 		finishFrom(checker, executable)
 		graph.buildGraph(checker)
+		recall.recallFunctions(checker)
 		graph.findCycles(checker)
 		reportRecursion(checker)
 		actions.checkActions(checker)
 		executable
+	}
+
+	-- The outcome of a rule for the body being checked depends on other bodies.
+	function needsProgram = (checker: Checker) mutates checker.state.functions => {
+		let holder = checker.state.holder ?? return
+		use entry = at(checker.state.functions, holder)
+		entry.needsProgram = true
 	}
 
 	function declareFunction = (
@@ -547,13 +572,19 @@ export namespace = {
 	}
 
 	-- Checks the body of a function once: in the order of the file, or earlier, when a call
-	-- needs its inferred result or its condition.
+	-- needs its inferred result or its condition. An earlier check can already tell them.
 	function checkFunction = (checker: Checker, position: Integer) mutates checker.state => {
+		if at(checker.state.functions, position).isChecked { return }
+		if revision.isKnown(checker, position) and recall.hear(checker, position) { return }
+		functions.readBody(checker, position)
+	}
+
+	-- Checks a body whose code is needed.
+	function readBody = (checker: Checker, position: Integer) mutates checker.state => {
 		use entry = at(checker.state.functions, position)
-		if entry.isChecked {
-			return
-		}
+		if entry.isChecked and not entry.isReused() { return }
 		entry.isChecked = true
+		entry.checked = none
 		entry.infer(ResultState.Pending, ResultState.Pending)
 		let askedAt = checker.state.generics.askedAt
 		checker.state.generics.askedAt = entry.askedAt
@@ -1151,12 +1182,13 @@ export namespace = {
 	}
 }
 
--- A generic application in a global, test or function can add declarations.
+-- A generic application in a global, test or function can add declarations. The bodies of a file
+-- that nothing changed wait for a caller that needs them.
 function finishFrom = (checker: Checker, first: Integer) mutates checker.state => {
 	mutable next = first
 	while next < checker.state.functions.length {
 		functions.readFunction(checker, next)
-		functions.checkFunction(checker, next)
+		if not revision.isKnown(checker, next) { functions.checkFunction(checker, next) }
 		next += 1
 	}
 }
@@ -1206,6 +1238,7 @@ function readSignature = (
 		return
 	}
 	let errors = declared.signature.start.declaredErrors
+	read.declaredContract = contractIdentity(checker, declared.signature.contract)
 	read.errors = if errors is none {
 		ResultState.Pending
 	} else {

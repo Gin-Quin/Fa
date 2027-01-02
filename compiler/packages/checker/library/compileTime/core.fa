@@ -27,6 +27,7 @@ use { ConstantError } = root.constants
 use errors = root.errors
 use expressions = root.expressions
 use fieldFacts = root.fieldFacts
+use functions = root.functions.core
 use functionValues = root.functions.values
 use genericConstants = root.generics.constants
 use generics = root.generics.core
@@ -49,7 +50,17 @@ use { Data } = deps.operations.data
 use { Diagnostic } = deps.parser.diagnostics
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
-use { constantNamed, constantPath, Known, Question, refined, Static, StaticKey, StaticState } = core
+use {
+	Answer
+	constantNamed
+	constantPath
+	Known
+	Question
+	refined
+	Static
+	StaticKey
+	StaticState
+} = core
 
 export namespace = {
 	type Answer = Union {
@@ -138,6 +149,8 @@ export namespace = {
 		-- What the `@if` around the code say of the constants, the outermost first.
 		refined: Array<Refined> = []
 		answers: Answers = []
+		-- What the answers give to each file, for the record of the file.
+		given: Map<Integer, Array<UInt64>> = []
 		questions: Array<Question> = []
 		-- The types built from schemas, by the identities of the declaration and of the schema.
 		rebuilt: Map<UInt64, ValueType> = []
@@ -163,8 +176,10 @@ export namespace = {
 		scope: Integer
 		name: Name
 		node: NodeId
-	) mutates checker.state.compileTime => {
+	) mutates checker.state.compileTime, checker.state.functions => {
 		checker.state.compileTime.isUsed = true
+		-- A constant that nothing reads is known once all the bodies are checked.
+		if checker.state.modules.isBlock(scope) { functions.needsProgram(checker) }
 		let declared = Static { node, state = StaticState.Pending, isRead = false }
 		checker.state.compileTime.statics.getOrInsert({ scope, name }, declared)
 	}
@@ -381,6 +396,8 @@ export namespace = {
 	): Value? mutates checker.state, body => {
 		checker.state.compileTime.read += 1
 		if constant.isScalar() { return constants.literalOf(checker, constant, span) }
+		-- The first use makes the storage.
+		functions.needsProgram(checker)
 		let text = arithmetic.source(checker, span)
 		mutable initializer = storage(checker, text, constant)
 		if initializer is none {
@@ -431,7 +448,7 @@ export namespace = {
 		let span = checker.span(node)
 		let file = checker.tree.sourceMap.fileIndex(span.start)
 		let start = checker.tree.sourceMap.fileRange(file).start
-		hasher.count(checker.state.modules.position(file))
+		hasher.number(checker.state.modules.scopeIdentity(file))
 		hasher.shortNumber(small(span.start - start))
 		hasher.shortNumber(small(span.end - start))
 	}
@@ -496,6 +513,7 @@ export namespace = {
 			ask(checker)
 			return none
 		}
+		noteAnswer(checker, identity, answer)
 		when answer is {
 			Answer.Value as { data } => Constant { valueType, data = copy data }
 			Answer.Failure as { code, message } => {
@@ -592,6 +610,32 @@ export namespace = {
 		let message = "The compiler needs this value to compute it"
 		checker.error(codes.compileTimeCycle, message, span)
 	}
+}
+
+-- A later check can have another answer. Each check reads the bodies that ask for one, and what a
+-- declaration asks for belongs to what its file tells to the others.
+function noteAnswer = (
+	checker: Checker
+	question: UInt64
+	answer: Answer
+) mutates checker.state => {
+	functions.needsProgram(checker)
+	use modules = checker.state.modules
+	let isDeclared = checker.state.holder is none
+		or checker.state.compileTime.reading.some(
+			(name) => not modules.isBlock(modules.scopeOf(name))
+		)
+	if not isDeclared { return }
+	mutable hasher: Hasher = {}
+	hasher.number(question)
+	when answer is {
+		Answer.Value as { data } => constants.addData(hasher, data)
+		Answer.Failure as { code, message } => {
+			hasher.text(code)
+			hasher.text(message)
+		}
+	}
+	checker.state.compileTime.given.getOrInsert(modules.file(), []).push(hasher.finish())
 }
 
 function storage = (checker: Checker, text: String, constant: Constant): Initializer? => {

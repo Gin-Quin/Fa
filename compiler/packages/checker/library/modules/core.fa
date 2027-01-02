@@ -32,6 +32,7 @@ use generics = root.generics.core
 use { Bindings } = root.generics.core
 use identity = root.identity
 use paths = root.modules.paths
+use { FileSet, UsedFiles } = root.modules.uses
 use { LocalKind } = root.scopes
 use syntax = root.syntax
 use { View } = root.syntax
@@ -80,6 +81,9 @@ export namespace = {
 		bounds: SourceSpan? = none
 		block: Block? = none
 		names: Map<String, Symbol> = []
+
+		-- The files that the path of each alias crosses. Whoever uses the alias needs them.
+		crossed: Map<String, Array<Integer>> = []
 
 		-- Names the turns of the `@for` around the scope, or zero.
 		turn: UInt64 = 0
@@ -161,6 +165,16 @@ export namespace = {
 		-- enclosing function needs its own declarations.
 		blocks: Map<BlockKey, Integer> = []
 
+		-- What each loaded file uses of the others.
+		uses: Array<UsedFiles>
+
+		-- The files that the path of the alias being declared crosses.
+		crossed: FileSet
+		isCrossing: Boolean = false
+
+		-- Whether the code being checked is the body of a function that infers nothing.
+		isHidden: Boolean = false
+
 		function project = (
 			codebase: Codebase
 			loaded: Array<Integer>
@@ -183,6 +197,8 @@ export namespace = {
 				exports = loaded.map((_file): Name? => none)
 				scopes
 				target
+				uses = loaded.map((_file) => UsedFiles.empty(loaded.length))
+				crossed = FileSet.empty(loaded.length)
 			}
 		}
 
@@ -249,8 +265,43 @@ export namespace = {
 		-- The position in `loaded` of a file that the current one needs, or `none` after asking for it.
 		function needed = (self, file: Integer): Integer? => {
 			let position = at(self.positions, file)
-			if position is none { at(self.requested, file).store(true) }
+			if position is none { at(self.requested, file).store(true) } else {
+				self.cross(position)
+			}
 			position
+		}
+
+		-- Notes that the current file needs another one. Declaring an alias promises nothing: its
+		-- uses do.
+		function cross = (self, file: Integer) => {
+			if self.isCrossing { self.crossed.add(file) }
+			let promises = not self.isHidden and not self.isCrossing
+			self.noteUse(self.file(), file, promises, false)
+		}
+
+		-- Notes that the code of the current file, and what it promises, hold code of another one.
+		function copyFrom = (self, file: Integer) => self.noteUse(self.file(), file, true, true)
+
+		function noteUse = (
+			self
+			user: Integer
+			file: Integer
+			promises: Boolean
+			copies: Boolean
+		) => {
+			if user != file { at(self.uses, user).add(file, promises, copies) }
+		}
+
+		-- Notes a use of `Error`: what it holds depends on every file that declares errors, so it
+		-- counts as one more file.
+		function crossErrors = (self) => self.cross(self.loaded.length)
+
+		-- Notes the files that a name of a scope stands for.
+		function crossAlias = (self, scope: Scope, name: String) => {
+			if scope.crossed.size == 0 { return }
+			use files = scope.crossed.get(name)
+			if files is none { return }
+			for file in files { self.cross(file) }
 		}
 
 		function entrySymbol = (self, entry: Entry): Symbol? => when entry is {
@@ -369,8 +420,11 @@ export namespace = {
 			at(self.codebase.files, at(self.loaded, file))
 
 		-- What a scope declares under this name. An alias counts as the path that it stands for.
-		function declared = (self, scope: Integer, name: String): Symbol? =>
-			at(self.scopes, scope).names.get(name)
+		function declared = (self, scope: Integer, name: String): Symbol? => {
+			use declaring = at(self.scopes, scope)
+			self.crossAlias(declaring, name)
+			declaring.names.get(name)
+		}
 
 		-- What a name designates in the current scope, outside this alias.
 		function resolve = (self, name: String, alias: NodeId? = none): Symbol? => {
@@ -378,7 +432,10 @@ export namespace = {
 			while position is not none {
 				use scope = at(self.scopes, position)
 				let symbol = scope.names.get(name)
-				if symbol is not none { return symbol }
+				if symbol is not none {
+					self.crossAlias(scope, name)
+					return symbol
+				}
 				let declaration = scope.aliasNames.get(name)
 				if declaration is not none and declaration != alias { return none }
 				position = scope.parent

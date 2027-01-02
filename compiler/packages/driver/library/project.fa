@@ -1,6 +1,7 @@
-use { check, CheckResult } = deps.checker.check
+use { check, Checked, CheckResult } = deps.checker.check
 use { Answer, Answers, Read } = deps.checker.compileTime.core
 use { Target } = deps.checker.checked.core
+use { FileRecord } = deps.checker.memory.core
 use { namedFiles } = deps.checker.modules.core
 use { exportedComponent } = deps.checker.syntax
 use { Codebase, FileKind, Layout, Root, SourceFile } = deps.codebase.codebase
@@ -9,7 +10,7 @@ use { at, paths, small } = deps.foundation
 use { lower } = deps.lowering.lowering
 use { ParsedFiles, parseFiles } = deps.parser.parser
 use { Diagnostic, error as diagnosticError } = deps.parser.diagnostics
-use { sourceMap } = deps.parser.source
+use { SourceMap, sourceMap } = deps.parser.source
 use { compilation, evaluation, problem, reading, settings, standard, toolchain } = root
 use { Compilation, InternalError } = root.compilation
 use { File, FileError } = std.fs
@@ -94,15 +95,60 @@ export namespace = {
 		}
 	}
 
-	---
-	Parses, checks and lowers a program, and validates what it gives. The check asks for the files that
-	it resolves, then for the values that the compiler computes, and starts again with them.
-	---
+	-- What a check gives, with the diagnostics of the parser too.
+	type Examined = {
+		-- The entry, or the file that can't be read.
+		file: String
+		checked: Checked
+		sourceMap: SourceMap
+	}
+
+	-- Parses, checks and lowers a program, and validates what it gives.
 	function compile = (
 		project: Project
 		target: Target
 		overflowChecks: Boolean
 	): Compilation throws InternalError mutates project.sources => {
+		let { file, checked, sourceMap } = try examine(project, target, overflowChecks, [])
+		let { program, diagnostics } = checked
+		if program is none {
+			if not diagnostics.some((diagnostic) => diagnostic.isError()) {
+				let message = "checking {file} produced neither a program nor an error"
+				throw InternalError.Bug { message }
+			}
+			return { file, diagnostics, program = none, sourceMap }
+		}
+		mutable lowered = lower(program, file, sourceMap, overflowChecks)
+		if lowered.program is not none {
+			use { names, directories } = project.libraries
+			lowered.program.libraries = {
+				names = copy names
+				folders = copy directories
+			}
+			let isEvaluated = at(project.codebase.files, project.entry).kind
+				is FileKind.Configuration
+			try compilation.validate(lowered.program, file, isEvaluated)
+		}
+		{
+			file
+			diagnostics = inOrder([...diagnostics, ...lowered.diagnostics])
+			program = lowered.program
+			sourceMap
+			libraries = copy project.libraries
+		}
+	}
+
+	---
+	Parses and checks a program. The check asks for the files that it resolves, then for the values that
+	the compiler computes, and starts again with them. `known` holds the last records of the files: see
+	`memory/core.fa` in the checker.
+	---
+	function examine = (
+		project: Project
+		target: Target
+		overflowChecks: Boolean
+		known: Map<UInt64, FileRecord>
+	): Examined throws InternalError mutates project.sources => {
 		let file = at(project.files, project.entry)
 		mutable loaded = copy project.members
 		mutable answers: Answers = []
@@ -119,21 +165,18 @@ export namespace = {
 			loaded.push(...found)
 		}
 		-- The files of the last check, when the next one reads the same texts.
-		mutable known: ParsedFiles? = none
+		mutable last: ParsedFiles? = none
 		loop {
 			loaded = loaded.sort((first, second) => first - second)
-			let parsed = if known is not none { known } else {
+			let parsed = if last is not none { last } else {
 				parsedFiles(project, loaded, target, overflowChecks) catch error => {
 					return unreadable(error.file, error.error)
 				}
 			}
-			known = none
-			if parsed.tree.hasErrors() {
-				let { diagnostics, sourceMap } = parsed.tree
-				return { file, diagnostics = inOrder(diagnostics), program = none, sourceMap }
-			}
+			last = none
+			if parsed.tree.hasErrors() { return refused(file, parsed, []) }
 			let entry = loaded.indexOf(project.entry) ?? 0
-			let result = check(parsed, project.codebase, loaded, entry, target, answers)
+			let result = check(parsed, project.codebase, loaded, entry, target, answers, known)
 			when result is {
 				CheckResult.Requested as { files } => loaded.push(...files)
 				CheckResult.Asked as { asked } => {
@@ -154,53 +197,31 @@ export namespace = {
 							parsed.tree.sourceMap
 							answers
 						)
-						if errors.length > 0 {
-							return {
-								file
-								diagnostics = inOrder([...parsed.tree.diagnostics, ...errors])
-								program = none
-								sourceMap = parsed.tree.sourceMap
-							}
-						}
+						if errors.length > 0 { return refused(file, parsed, errors) }
 					}
-					if asked.functions.length == 0 { known = parsed }
+					if asked.functions.length == 0 { last = parsed }
 				}
-				CheckResult.Checked as { program, diagnostics } => {
-					let found = [...parsed.tree.diagnostics, ...diagnostics]
-					if program is none {
-						if not found.some((diagnostic) => diagnostic.isError()) {
-							let message = "checking {file} produced neither a program nor an error"
-							throw InternalError.Bug { message }
-						}
-						return {
-							file
-							diagnostics = inOrder(found)
-							program = none
-							sourceMap = parsed.tree.sourceMap
-						}
-					}
-					mutable lowered = lower(program, file, parsed.tree.sourceMap, overflowChecks)
-					if lowered.program is not none {
-						use { names, directories } = project.libraries
-						lowered.program.libraries = {
-							names = copy names
-							folders = copy directories
-						}
-						let isEvaluated = at(project.codebase.files, project.entry).kind
-							is FileKind.Configuration
-						try compilation.validate(lowered.program, file, isEvaluated)
-					}
+				CheckResult.Checked as checked => {
+					let all = [...parsed.tree.diagnostics, ...checked.diagnostics]
 					return {
 						file
-						diagnostics = inOrder([...found, ...lowered.diagnostics])
-						program = lowered.program
+						checked = { ...checked, diagnostics = inOrder(all) }
 						sourceMap = parsed.tree.sourceMap
-						libraries = copy project.libraries
 					}
 				}
 			}
 		}
 	}
+}
+
+-- A program that is not checked, or not to the end.
+function refused = (
+	file: String
+	parsed: ParsedFiles
+	errors: Array<Diagnostic>
+): project.Examined => {
+	let diagnostics = inOrder([...copy parsed.tree.diagnostics, ...copy errors])
+	{ file, checked = { program = none, diagnostics }, sourceMap = copy parsed.tree.sourceMap }
 }
 
 type Refused = Errors { Unreadable = { file: String, error: FileError } }
@@ -267,12 +288,8 @@ function readFor = (project: project.Project, read: Read): Answer => {
 function inOrder = (diagnostics: Array<Diagnostic>): Array<Diagnostic> =>
 	copy diagnostics.sort((first, second) => first.span.start - second.span.start)
 
-function unreadable = (file: String, error: FileError): Compilation => {
+function unreadable = (file: String, error: FileError): project.Examined => {
 	let message = "cannot read module source: {problem(error)}"
-	{
-		file
-		diagnostics = [diagnosticError(message, { start = 0, end = 0 })]
-		program = none
-		sourceMap = sourceMap("".toUtf8())
-	}
+	let diagnostics = [diagnosticError(message, { start = 0, end = 0 })]
+	{ file, checked = { program = none, diagnostics }, sourceMap = sourceMap("".toUtf8()) }
 }

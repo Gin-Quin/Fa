@@ -26,6 +26,7 @@ use codes = root.codes
 use comparisons = root.comparisons
 use { Computation } = root.components.core
 use { Side } = root.facts
+use functions = root.functions.core
 use environment = root.functions.environment
 use lambdas = root.functions.lambdas
 use localFunctions = root.functions.local
@@ -128,6 +129,7 @@ export namespace = {
 		let place = derivedPlace(checker, valueType)
 		let derivation = Derivation { compute = functionId, place, reads = { anyModule = true } }
 		storeComputed(checker, compute, name, valueType, derivation)
+		functions.needsProgram(checker)
 		Derived { compute, valueType, derivation }
 	}
 
@@ -196,6 +198,7 @@ export namespace = {
 				span = name.span()
 			})
 		}
+		if derivation.reads.anyModule { functions.needsProgram(checker) }
 		Derived { compute, valueType, derivation }
 	}
 

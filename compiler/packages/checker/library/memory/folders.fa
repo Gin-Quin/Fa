@@ -1,0 +1,164 @@
+-- What the names of a file can lead to in the folders of the codebase. A path starts from a folder
+-- that the file has, and each step is a name that the file writes. So a path that appears or
+-- disappears only matters to the files that write the names which lead there.
+use { Codebase, Entry, FolderId, Root } = deps.codebase.codebase
+use { at, Hasher } = deps.foundation
+use { isWordByte } = deps.parser.characters
+use { Checker } = root.check
+use interface = root.memory.interface
+use { Symbol } = root.modules.core
+use { Folders, FoldersDigest } = folders
+
+export namespace = {
+	type FoldersDigest = {
+		-- All the folders that its paths can start from. As long as this is the same, nothing else
+		-- has to be compared.
+		all: UInt64
+
+		-- What the names of the file can lead to there.
+		named: UInt64
+	}
+
+	type Folders = {
+		-- The names of the codebase, as `wordOf` gives them.
+		names: Set<UInt64> = []
+
+		-- What each folder holds, whatever the file writes.
+		whole: Map<FolderId, UInt64> = []
+
+		-- The folders that a namespace gives a name to, for the files that use the namespace.
+		given: Array<FolderId> = []
+
+		function read = (checker: Checker): Self => {
+			mutable folders: Folders = {}
+			for listed in checker.state.modules.codebase.folders {
+				for name in listed.entries.keys() { folders.names.add(wordOf(name)) }
+			}
+			for prefix in prefixes { folders.names.add(wordOf(prefix)) }
+			for scope in checker.state.modules.scopes {
+				if scope.parent is none or scope.block is not none { continue }
+				for (_, symbol) in scope.names {
+					if symbol is Symbol.Folder { folders.given.push(symbol.id) }
+				}
+			}
+			folders
+		}
+
+		function digest = (
+			self
+			checker: Checker
+			file: Integer
+			known: FoldersDigest?
+		): FoldersDigest mutates self.whole => {
+			let all = self.startsOf(checker, file, none)
+			if known is not none and known.all == all { return known }
+			let words = wordsOf(checker, file, self.names)
+			{ all, named = self.startsOf(checker, file, words) }
+		}
+
+		-- The folders where the paths of a file start, or what these words lead to there.
+		function startsOf = (
+			self
+			checker: Checker
+			file: Integer
+			words: Set<UInt64>?
+		): UInt64 mutates self.whole => {
+			use codebase = checker.state.modules.codebase
+			let position = checker.state.modules.position(file)
+			mutable hasher: Hasher = {}
+			for prefix in prefixes {
+				let entry = if prefix == "std" {
+					let standard = codebase.standard()
+					if standard is none { none } else { Entry.Folder { id = standard } }
+				} else {
+					codebase.lookup(position, prefix)
+				}
+				if entry is not Entry.Folder { continue }
+				if words is not none and not words.includes(wordOf(prefix)) { continue }
+				hasher.text(prefix)
+				hasher.number(self.digestOf(codebase, entry.id, words))
+			}
+			-- These lead somewhere without the name of their folder.
+			for id in self.given { hasher.number(self.digestOf(codebase, id, words)) }
+			if codebase.preludeFolder is not none {
+				hasher.number(self.digestOf(codebase, codebase.preludeFolder, words))
+			}
+			-- No file writes the names of the implementations that stand beside it.
+			use beside = at(codebase.folders, at(codebase.files, position).folder)
+			for name in beside.implementations.keys().toArray().sort() { hasher.text(name) }
+			hasher.finish()
+		}
+
+		function digestOf = (
+			self
+			codebase: Codebase
+			id: FolderId
+			words: Set<UInt64>?
+		): UInt64 mutates self.whole => {
+			if words is none {
+				let known = self.whole.get(id)
+				if known is not none { return known }
+			}
+			mutable hasher: Hasher = {}
+			use listed = at(codebase.folders, id)
+			mutable names: Array<String> = []
+			for name in listed.entries.keys() {
+				if words is none or words.includes(wordOf(name)) { names.push(name) }
+			}
+			for name in names.sort() {
+				let entry = listed.entries.get(name) ?? continue
+				hasher.text(name)
+				when entry is {
+					Entry.File as { file } => addFile(hasher, codebase, file)
+					Entry.Folder as { id as inner } =>
+						hasher.number(self.digestOf(codebase, inner, words))
+				}
+			}
+			let digest = hasher.finish()
+			if words is none { self.whole[id] = digest }
+			digest
+		}
+	}
+}
+
+-- The names that stand for a folder at the start of a path.
+let prefixes = ["folder", "root", "library", "deps", "workspace", "std"]
+
+-- The name of its package and its path there.
+function addFile = (hasher: Hasher, codebase: Codebase, file: Integer) mutates hasher => {
+	use source = at(codebase.files, file)
+	let owner = codebase.packageRoot(source.package, Root.library)
+	hasher.text(if owner is none { "" } else { at(codebase.folders, owner).name })
+	hasher.text(source.path)
+}
+
+-- A word as a number: two words with the same one only make a file depend on more paths.
+function wordOf = (word: String): UInt64 => {
+	mutable number = firstWord
+	for byte in word.toUtf8() { number = withByte(number, byte) }
+	number
+}
+
+let firstWord: UInt64 = 0xCBF29CE484222325
+
+function withByte = (word: UInt64, byte: Byte): UInt64 =>
+	word.bitXor(byte).wrappingMul(0x100000001B3)
+
+-- The names of the codebase that the text of a file holds, comments included.
+function wordsOf = (checker: Checker, file: Integer, names: Set<UInt64>): Set<UInt64> => {
+	use source = checker.tree.source
+	let { start, end } = interface.range(checker, file)
+	mutable found: Set<UInt64> = []
+	mutable word = firstWord
+	for position in start..end {
+		let byte = if position < source.length { source[position] } else { 0 }
+		if isWordByte(byte) {
+			word = withByte(word, byte)
+		} else if word != firstWord {
+			if names.includes(word) { found.add(word) }
+			word = firstWord
+		}
+	}
+	if names.includes(word) { found.add(word) }
+	found
+}

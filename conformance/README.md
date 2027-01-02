@@ -9,6 +9,7 @@ Fa programs with their expected behavior. Every engine must run an admitted prog
 | `level-N/` | One Fa file per case. The checker verifies the expected diagnostics. Each accepted program runs on every active engine. |
 | `modules/level-N/` | One directory per case, with `main.fa` and the files or folders it can name. |
 | `ir/level-N/` | Programs written in the [text form of the intermediate representation](../design/intermediate-representation.md#27-text-form). Every engine runs them, so that an engine is tested without the stages before it. |
+| `edits/` | Projects edited step by step, with the commands to run between two edits. `just self edits` checks that `fa` answers the same with the [results of its earlier commands](../design/incremental-compilation.md#between-commands) and without any. |
 | `legacy/` | Programs awaiting individual review. Robustness tests can read their source without accepting their old expectations. |
 
 The [compiler architecture](../design/compiler-architecture.md#language-levels) lists the levels. A level folder appears when work on its level begins.

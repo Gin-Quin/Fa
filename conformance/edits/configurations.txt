@@ -1,0 +1,59 @@
+== workspace.fa
+export = { test = { timeout = 7000 } }
+== packages/one/package.fa
+export = { name = "one", version = release }
+== packages/one/release.fa
+export = "1.2.3"
+== packages/one/library/twice.fa
+export function = (value: Integer): Integer => value * 2
+== packages/two/package.fa
+export = { name = "two", targets = ["bun", "native"] }
+== packages/two/dependencies.fa
+export = { one = "../one" }
+== packages/two/application/main.fa
+export function = () => console.log(deps.one.twice(21), std.package.version)
+> check
+> run two
+> run two --target=native
+> build
+
+== packages/one/release.fa
+export = 5
+> check
+== packages/one/release.fa
+export = "2"
+> check
+> run two
+
+== packages/two/package.fa
+export = { name = "two", targets = ["bun", "nativ"] }
+> check
+> check two
+== packages/two/package.fa
+export = { name = "two", nam = 3 }
+> check
+== packages/two/package.fa
+export = { name = "two"
+> check
+== packages/two/package.fa
+export = { name = "two", version = "7" }
+> check
+> run two
+> check one
+
+== packages/two/dependencies.fa
+export = { one = "../three" }
+> check
+> check packages/two/dependencies.fa
+== packages/two/dependencies.fa
+export = { one = "../one" }
+> check
+== packages/one/library/twice.fa
+export function = (value: Integer): Integer => value * 3
+> check
+> run two
+> build two
+
+== packages/one/library/twice.fa -
+> check
+> run two

@@ -1,0 +1,64 @@
+use { paths } = deps.foundation
+use { Different } = root
+use { Directory, File, FileError } = std.fs
+use { Process } = std.process
+
+-- A project that a run of this tool edits, in its own folder, and the results that `fa` keeps for it.
+export type = {
+	fa: String
+	directory: String
+	results: String
+
+	function write = (self, path: String, text: String) throws FileError => {
+		let file = paths.join(self.directory, path)
+		try Directory.create(paths.parent(file) ?? "")
+		try File.writeText(file, text)
+	}
+
+	---
+	What a command answers, when it says the same with the results of the earlier commands and without
+	any. The compiler only writes that a test did not run again in the first case.
+	---
+	function answer = (self, command: String): String throws Different => {
+		let clean = self.run(command, "")
+		let known = self.run(command, self.results)
+		let marked = known.replaceAll(" (cached)", "")
+		if marked != clean {
+			throw Different.Answers { message = "fa {command}\n{differenceOf(clean, marked)}" }
+		}
+		known
+	}
+
+	-- All that a command writes, with the text of the files that it builds in `build`.
+	function run = (self, command: String, results: String): String => {
+		let script = "
+		cd \"$1\" || exit 1
+		rm -rf build
+		export FA_CACHE=\"$2\" NO_COLOR=1
+		unset FORCE_COLOR
+		ulimit -v 8000000
+		timeout 60 \"$0\" $3 2>&1
+		echo \"status $?\"
+		if [ -d build ]; then find build -type f | sort | xargs md5sum; fi
+		"
+		let words = ["-c", script, self.fa, self.directory, results, command]
+		let result = Process.capture("bash", words) catch error => return "{error}"
+		String.fromUtf8Lossy(result.output)
+	}
+}
+
+-- The first line that differs, and the one before.
+function differenceOf = (clean: String, known: String): String => {
+	let expected = clean.split("\n")
+	let lines = known.split("\n")
+	mutable before = ""
+	for index in 0..=Math.max(expected.length, lines.length) {
+		let wanted = expected.get(index) ?? "nothing"
+		let found = lines.get(index) ?? "nothing"
+		if wanted != found {
+			return "line {index + 1}, after: {before}\n  without results: {wanted}\n  with them:       {found}"
+		}
+		before = wanted
+	}
+	"nothing"
+}

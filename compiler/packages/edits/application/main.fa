@@ -1,0 +1,70 @@
+use { at, paths } = deps.foundation
+use { random, written } = root
+use { Different } = root
+use { Directory, File, FileError } = std.fs
+
+let usage = "usage: edits <fa> <count> <path>...
+Edits the projects that the text files of these paths write, and each program of the folders, as many
+times as `count`."
+
+---
+Edits projects, and compares what the `fa` command says with the results of its earlier runs and
+without any. A text file writes a project with its edits. Each folder that holds `main.fa` is a program
+that random edits change.
+---
+export function = (texts: Array<String>): Integer => {
+	let count = Integer.parse(texts.get(1) ?? "") catch _error => none
+	if count is none {
+		console.error(usage)
+		return 2
+	}
+	let fa = File.resolve(at(texts, 0)) catch _error => at(texts, 0)
+	mutable names: Array<String> = []
+	for path, index in texts { if index > 1 { addProjects(path, names) } }
+	let positions = [for index in 0..names.length { index }]
+	function verifyIn = (directory: String, index: Integer) throws Different | FileError => {
+		let name = at(names, index)
+		if name.endsWith(".txt") {
+			try written.verify(fa, name, directory)
+		} else {
+			try random.verify(fa, name, count, directory)
+		}
+	}
+	function verify = (index: Integer): String? => {
+		let directory = Directory.createTemporary() catch error => return "{error}"
+		mutable failure: String? = none
+		verifyIn(directory, index) catch error => {
+			failure = if error is Different { error.message } else { "{error}" }
+		}
+		remove(directory)
+		failure
+	}
+	let failures = @if std.build.target is "native" {
+		std.parallel.map(positions, verify)
+	} @else {
+		positions.map(verify)
+	}
+	mutable differing = 0
+	for failure, index in failures {
+		if failure is none { continue }
+		console.log("{at(names, index)}:\n{failure}\n")
+		differing += 1
+	}
+	console.log("{differing} of {names.length} projects differ")
+	if differing == 0 { 0 } else { 1 }
+}
+
+function addProjects = (path: String, names: Array<String>) mutates names => {
+	if path.endsWith(".txt") or File.exists(paths.join(path, "main.fa")) {
+		names.push(path)
+		return
+	}
+	for child in (Directory.read(path) catch _error => []) { addProjects(child.path, names) }
+}
+
+function remove = (directory: String) => {
+	for { path, isDirectory } in (Directory.read(directory) catch _error => []) {
+		if isDirectory { remove(path) } else { File.delete(path) catch _error => {} }
+	}
+	Directory.delete(directory) catch _error => {}
+}

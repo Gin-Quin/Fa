@@ -1,0 +1,145 @@
+use { at, Hasher, paths } = deps.foundation
+use { Project } = root
+use { Different } = root
+use { Directory, File, FileError } = std.fs
+
+---
+Edits a program many times at random, like a person who writes it: most of the programs are then
+wrong, and some are not. Each answer has to be that of a compiler that knows nothing.
+---
+export namespace = {
+	function verify = (
+		fa: String
+		source: String
+		count: Integer
+		directory: String
+	) throws Different | FileError => {
+		let project: Project = {
+			fa
+			directory = paths.join(directory, "project")
+			results = paths.join(directory, "results")
+		}
+		mutable program: Program = { texts = try textsOf(source, "") }
+		for (path, text) in program.texts { try project.write(path, text) }
+		mutable random: Random = { seed = source }
+		mutable history: Array<String> = []
+		for _edit in 0..=count {
+			for command in [
+				"check main.fa"
+				"compiler ir --target=bun main.fa"
+				"compiler llvm --target=native main.fa"
+				"build --target=bun main.fa"
+			] {
+				let _answer = project.answer(command) catch error => {
+					let edits = history.join("\n")
+					throw Different.Answers { message = "{edits}\n{error.message}" }
+				}
+			}
+			history.push(try edit(project, program, random))
+		}
+	}
+}
+
+type Program = {
+	-- As they were first, by their paths.
+	texts: Map<String, String>
+	edited: Map<String, String> = []
+}
+
+-- Numbers that are the same for each run of the tool.
+type Random = {
+	seed: String
+	drawn: Integer = 0
+
+	function below = (self, limit: Integer): Integer mutates self => {
+		self.drawn += 1
+		mutable digest: Hasher = {}
+		digest.text(self.seed)
+		digest.count(self.drawn)
+		let found = digest.finish() %% UInt64(Math.max(limit, 1))
+		Integer(found)
+	}
+
+	function choice = (self, texts: Array<String>): String mutates self =>
+		at(texts, self.below(texts.length))
+}
+
+function textsOf = (source: String, start: String): Map<String, String> throws FileError => {
+	mutable texts: Map<String, String> = []
+	for { name, path, isDirectory } in try Directory.read(source) {
+		if isDirectory {
+			for (inner, text) in try textsOf(path, "{start}{name}/") { texts[inner] = text }
+		} else if name.endsWith(".fa") {
+			texts[start + name] = try File.readText(path)
+		}
+	}
+	texts
+}
+
+-- Changes a file, or gives it its first text again, and describes the edit.
+function edit = (
+	project: Project
+	program: Program
+	random: Random
+): String throws FileError mutates program, random => {
+	let path = random.choice(program.texts.keys().toArray())
+	let first = program.texts.get(path) ?? ""
+	let current = program.edited.get(path)
+	if current is not none and random.below(2) == 0 {
+		program.edited.delete(path)
+		try project.write(path, first)
+		return "restore {path}"
+	}
+	if path != "main.fa" and random.below(12) == 0 {
+		program.edited[path] = ""
+		File.delete(paths.join(project.directory, path)) catch _error => {}
+		return "remove {path}"
+	}
+	let text = changed(current ?? first, random)
+	program.edited[path] = text
+	try project.write(path, text)
+	"write {path}:\n{text}"
+}
+
+function changed = (text: String, random: Random): String mutates random => {
+	let lines = text.split("\n")
+	let position = random.below(lines.length)
+	let line = at(lines, position)
+	-- The text, with another line at this position.
+	function replacing = (other: String): String =>
+		lines.map((current, index) => if index == position { other } else { current }).join("\n")
+	when random.below(6) is {
+		0 => "-- edit\n{text}"
+		1 => lines.filter((_line, index) => index != position).join("\n")
+		2 => "{line}\n{replacing("")}"
+		3 => {
+			let types = ["Integer", "String", "Int32", "Float", "Boolean"]
+			text.replaceAll(random.choice(types), random.choice(types))
+		}
+		4 => {
+			let words = wordsOf(text)
+			if words.length == 0 { return text }
+			replacing(line.replace(random.choice(words), random.choice(words)))
+		}
+		else => {
+			let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+			replacing(line.replace(random.choice(digits), random.choice(digits)))
+		}
+	}
+}
+
+-- The names of a text, as many times as it holds them.
+function wordsOf = (text: String): Array<String> => {
+	let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	mutable words: Array<String> = []
+	mutable word = ""
+	for character in text + " " {
+		if letters.includes(character) or word != "" and "0123456789".includes(character) {
+			word += character
+		} else if word != "" {
+			words.push(word)
+			word = ""
+		}
+	}
+	words
+}

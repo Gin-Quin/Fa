@@ -1,0 +1,59 @@
+use { at, part, paths } = deps.foundation
+use { Project } = root
+use { Different } = root
+use { File, FileError } = std.fs
+
+---
+A project whose edits are written in a text, for what an edit at random seldom reaches. The text has
+the files of the project, in any order and as many times as it edits them, and the commands that run
+between these edits:
+
+	== library/twice.fa
+	export function = (value: Integer): Integer => value * 2
+	> check
+	> test (2 cached)
+
+A command says how many tests it does not run again. `== path -` deletes a file.
+---
+export namespace = {
+	function verify = (
+		fa: String
+		file: String
+		directory: String
+	) throws Different | FileError => {
+		let project: Project = {
+			fa
+			directory = paths.join(directory, "project")
+			results = paths.join(directory, "results")
+		}
+		mutable path: String? = none
+		mutable text = ""
+		for line, index in (try File.readText(file)).split("\n") {
+			if not line.startsWith("== ") and not line.startsWith("> ") {
+				text += "{line}\n"
+				continue
+			}
+			if path is not none { try project.write(path, text) }
+			path = none
+			text = ""
+			if line.startsWith("== ") {
+				let name = part(line, 3)
+				if name.endsWith(" -") {
+					try File.delete(paths.join(project.directory, name.replace(" -", "")))
+				} else {
+					path = name
+				}
+				continue
+			}
+			let words = part(line, 2).split(" (")
+			let answer = project.answer(at(words, 0)) catch error => {
+				throw Different.Answers { message = "line {index + 1}: {error.message}" }
+			}
+			let found = "{answer.split(" (cached)").length - 1} cached)"
+			if found != (words.get(1) ?? "0 cached)") {
+				let message = "line {index + 1}: ({found}\n{answer}"
+				throw Different.Answers { message }
+			}
+		}
+	}
+}

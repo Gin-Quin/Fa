@@ -403,7 +403,7 @@ The documentation is [numbers](../documentation/values/numbers.md): "Integers", 
 | A value where an integer type is expected | Accepted when its interval (section 2.3) is inside the range of the type. A literal is accepted when its value is. |
 | Arithmetic where an integer type is expected | Its exact result is checked against that type: an interval inside the range has no check, one entirely outside is an error, any other is checked at run time. |
 | Arithmetic without an expected type | The result has the base type of its operands: the one whose range contains the others. The operands are the values of the whole expression, so `a + b + c` takes the base type of `a`, `b` and `c`. A literal operand adapts to the other operands and contributes its exact value; an expression made of literals only gives an `Integer`. |
-| An operand of another arithmetic operation, a printed value, a part of a template, a dropped value | An intermediate result uses `Integer` for ordinary operands and the wide rules below for explicit wide types. |
+| An operand of another arithmetic operation, a printed value, a part of a template, a dropped value, the result of a comparator in each of its branches | An intermediate result uses `Integer` for ordinary operands and the wide rules below for explicit wide types. |
 | Comparisons | Between any two integers, on their exact values. |
 | An `if` used as a value without an expected type | A literal branch adapts to the other branches. Overlapping ranges require one to contain the other ([section 5.20](#520-unions)). |
 

@@ -201,7 +201,7 @@ export namespace = {
 			return expected.valueType
 		}
 		mutable found = operandBases(checker.state.code, operands)
-		if wants is Wants.Operand | Wants.NumericOperand | Wants.Discard {
+		if wants is Wants.Operand | Wants.NumericOperand | Wants.Number | Wants.Discard {
 			let base = intermediate(found, wideHint(checker, wants))
 			return base.whole(checker.target)
 		}

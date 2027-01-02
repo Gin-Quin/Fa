@@ -17,7 +17,7 @@ use crate::components::Computation;
 use crate::facts::Side;
 use crate::scopes::{Body, LocalKind};
 use crate::syntax::{self, View};
-use crate::values::{Effects, Value};
+use crate::values::{Effects, Value, Wants};
 
 /// How a `derived` value is computed.
 #[derive(Clone)]
@@ -162,7 +162,8 @@ impl<'tree> Checker<'tree> {
 		}
 		let expected = FunctionType::of_block(written.flatten().unwrap_or(Type::Void));
 		let compute = self.lending(body, index, |checker, body| {
-			checker.lambda(body, index, Some(&expected), written.is_none())
+			let inferred = written.is_none().then_some(Wants::Any);
+			checker.lambda(body, index, Some(&expected), inferred)
 		})?;
 		let Type::Function(id) = compute.value_type() else {
 			return None;

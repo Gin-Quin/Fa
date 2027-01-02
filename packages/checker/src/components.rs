@@ -193,7 +193,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let known = self.diagnostics.len();
 		let value = self.nested(self.span(index), 1, |checker| {
-			checker.with_declaration(body, index, Some(&expected), false, &mut declaration)
+			checker.with_declaration(body, index, Some(&expected), None, &mut declaration)
 		});
 		if value.is_none() {
 			self.explain_narrowed(body, index, known);

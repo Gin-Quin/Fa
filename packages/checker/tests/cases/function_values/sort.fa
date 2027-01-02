@@ -1,3 +1,6 @@
 let items = [1, 2, 3]
 items.sortInPlace((a, b) => a - b) -- error: EFF007
 console.log(items.sort((a, b) => a < b)) -- error: E-TYPE-1
+mutable last = 0
+console.log(items.sort((_a, b) => last = b)) -- error: E-DECL-9
+console.log(items.sort((a, b) => if a < b { console.log(a) })) -- error: E-TYPE-1

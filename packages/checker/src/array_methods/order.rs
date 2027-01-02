@@ -13,7 +13,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::scopes::Body;
-use crate::values::{Effects, Value};
+use crate::values::{Effects, Value, Wants};
 
 impl<'tree> Checker<'tree> {
 	/// The receiver is copied once the argument has run.
@@ -80,7 +80,10 @@ impl<'tree> Checker<'tree> {
 		let item = self
 			.types
 			.item_type(self.types.array_id(array.value_type())?);
-		let usage = CallbackUse::borrowing(vec![item, item], None);
+		let usage = CallbackUse {
+			inferred: Wants::Number,
+			..CallbackUse::borrowing(vec![item, item], None)
+		};
 		let order = self.callback(body, Some(array), order, usage)?;
 		Some((order, item))
 	}

@@ -39,7 +39,7 @@ use syntax = root.syntax
 use { View } = root.syntax
 use waits = root.tasks.waits
 use signatures = root.typeFunctions.signatures
-use { Checked, Effects } = root.values
+use { Checked, Effects, Wants } = root.values
 use { append, at, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
@@ -152,12 +152,12 @@ export namespace = {
 		if statements.declaresLambda(checker, name, view.value) { return none }
 		if typeExpression is not none and written is none { return none }
 		let expected = FunctionType { result = written ?? ValueType.Void }
-		let infersResult = typeExpression is none
+		let inferred: Wants? = if typeExpression is none { Wants.Any } else { none }
 		let given = localFunctions.lending(
 			checker
 			body
 			node
-			(checker, body) => lambdas.lambda(checker, body, node, expected, infersResult)
+			(checker, body) => lambdas.lambda(checker, body, node, expected, inferred)
 		)
 			?? return none
 		let functionType = given.valueType()

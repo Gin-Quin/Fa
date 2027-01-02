@@ -84,7 +84,7 @@ export namespace = {
 		let expected = FunctionType { result = checker.optional(cleanupType(checker)) }
 		mutable block = localFunctions.lending(checker, body, node, (checker, body): Value? => {
 			mutable declaration = LocalDeclaration { endsSeen }
-			lambdas.withDeclaration(checker, body, node, expected, false, declaration)
+			lambdas.withDeclaration(checker, body, node, expected, none, declaration)
 		}) ?? return none
 		if not requirements.bindCallbackRequirements(checker, body, block) { return none }
 		let blockType = block.valueType()

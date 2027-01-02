@@ -25,7 +25,7 @@ impl<'tree> Checker<'tree> {
 		for pass in 0.. {
 			let known = declaration.function.clone();
 			self.rehearse(|checker| {
-				checker.lambda_body(&mut outer.clone(), index, expected, false, declaration)
+				checker.lambda_body(&mut outer.clone(), index, expected, None, declaration)
 			});
 			let Some(found) = &mut declaration.function else {
 				declaration.function = known;

@@ -77,7 +77,7 @@ function suitesOf = (
 	let first = files.get(0)
 	let name = if first is none or isTestFile(first) { none } else { first }
 	let selected = if files.length == 0 or name is not none {
-		try sources.find(name, settings.target)
+		try sources.find(cache, name, settings.target)
 	} else {
 		none
 	}

@@ -42,7 +42,7 @@ export namespace = {
 	-- A linker that keeps nothing for the next commands. Close its cache at the end.
 	function alone = (): Linker throws FileError => {
 		let own = try root.cache.open(none)
-		{ cache = own, home = installation.home() }
+		{ cache = own, home = installation.home }
 	}
 
 	-- What an executable depends on, beside the program.

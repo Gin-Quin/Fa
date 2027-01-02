@@ -8,14 +8,14 @@ holds the files of the standard library and of the native runtime, and `libexec/
 tools of LLVM.
 ---
 export namespace = {
-	function home = (): String => {
+	let home = do {
 		let executable = Process.path()
 		let resolved = File.resolve(executable) catch _error => executable
 		let directory = paths.parent(resolved) ?? ""
 		paths.parent(directory) ?? directory
 	}
 
-	function standard = (): String => paths.join(home(), "library/std")
+	function standard = (): String => paths.join(home, "library/std")
 
 	-- The folder of the runtime and that of the tools, in the home of a compiler.
 	function native = (home: String): String => paths.join(home, "library/native")

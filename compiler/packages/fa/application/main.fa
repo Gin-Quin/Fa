@@ -21,13 +21,32 @@ export function = (texts: Array<String>): Integer => {
 	}
 }
 
--- Runs a command with the results of the earlier ones.
 function run = (texts: Array<String>): Integer throws failure => {
 	let command = try arguments.parse(texts)
+	when command is {
+		Command.Nothing => {
+			console.error(help)
+			1
+		}
+		Command.Help => {
+			console.log(help)
+			0
+		}
+		Command.Version => {
+			console.log("fa {std.package.version}")
+			0
+		}
+		Command.Format as { files, isCheck } => try formatAll(files, isCheck)
+		else => try runWithResults(command)
+	}
+}
+
+-- Runs a command that compiles, with the results of the earlier ones.
+function runWithResults = (command: Command): Integer throws failure => {
 	let results = cache.open() catch error => {
 		throw failure.Refused { message = "cannot create a temporary directory: {problem(error)}" }
 	}
-	mutable linker: toolchain.Linker = { cache = results, home = installation.home() }
+	mutable linker: toolchain.Linker = { cache = results, home = installation.home }
 	let status = execute(command, linker) catch error => {
 		cache.close(linker.cache)
 		throw error
@@ -41,12 +60,6 @@ function execute = (
 	linker: toolchain.Linker
 ): Integer throws failure mutates linker => {
 	when command is {
-		Command.Nothing => {
-			console.error(help)
-			return 1
-		}
-		Command.Help => console.log(help)
-		Command.Version => console.log("fa {std.package.version}")
 		Command.Check as { selection, target } => try sources.check(linker.cache, selection, target)
 		Command.Run as { selection, texts, settings } => {
 			mutable entry = try sources.runnable(linker.cache, selection, settings)
@@ -63,7 +76,6 @@ function execute = (
 		}
 		Command.Build as { selection, output, settings } =>
 			try sources.build(linker, selection, output, settings)
-		Command.Format as { files, isCheck } => return try formatAll(files, isCheck)
 		Command.Intermediate as { file, settings } => {
 			mutable entry = try sources.runnable(
 				linker.cache
@@ -115,6 +127,8 @@ function execute = (
 			}
 			return interpreter.run(program, texts, written.onOutput, written.onErrors)
 		}
+		-- The commands that use no result.
+		else => {}
 	}
 	0
 }

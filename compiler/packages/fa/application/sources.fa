@@ -20,9 +20,13 @@ export namespace = {
 		File.resolve(".") catch error => throw failure.Refused { message = problem(error) }
 
 	-- Those that a name designates, or those of the current directory.
-	function find = (name: String?, target: Target?): Array<Package>? throws failure.Refused => {
+	function find = (
+		cache: Cache
+		name: String?
+		target: Target?
+	): Array<Package>? throws failure.Refused => {
 		let directory = try currentDirectory()
-		packages.find(directory, name, target) catch error => {
+		packages.find(cache, directory, name, target) catch error => {
 			throw failure.Refused { message = error.message }
 		}
 	}
@@ -70,7 +74,7 @@ export namespace = {
 		isChecked: Boolean
 	): Entry throws failure.Refused | failure.Internal => {
 		let path = paths.join(try currentDirectory(), file)
-		let member = packages.containing(path, settings.target) catch error => {
+		let member = packages.containing(cache, path, settings.target) catch error => {
 			throw failure.Refused { message = error.message }
 		}
 		if member is not none {
@@ -108,11 +112,11 @@ export namespace = {
 		when selection is {
 			Selection.File as { path as file } => {
 				let path = paths.join(try currentDirectory(), file)
-				let isConfiguration = configuration.checkFile(path) catch error => {
+				let isConfiguration = configuration.checkFile(cache, path) catch error => {
 					throw failure.Refused { message = error.message }
 				}
 				if isConfiguration { return }
-				let member = packages.containing(path, none) catch error => {
+				let member = packages.containing(cache, path, none) catch error => {
 					throw failure.Refused { message = error.message }
 				}
 				if member is not none {
@@ -128,7 +132,7 @@ export namespace = {
 			}
 			Selection.Packages as { name } => {
 				try refuseTarget(target)
-				for package in try selected("check", name, none) {
+				for package in try selected(cache, "check", name, none) {
 					if try checkPackage(cache, package, none) { hasFailed = true }
 				}
 			}
@@ -147,7 +151,7 @@ export namespace = {
 			try refuseErrors(entry)
 			return entry
 		}
-		let found = try selected("run", selection.name, settings.target)
+		let found = try selected(cache, "run", selection.name, settings.target)
 		use package = found.get(0)
 		if package is none or found.length != 1 {
 			throw failure.Refused { message = "choose one package to run" }
@@ -185,7 +189,7 @@ export namespace = {
 			try executable.emit(linker, name, entry, true, path)
 			return
 		}
-		let found = try selected("build", selection.name, target)
+		let found = try selected(cache, "build", selection.name, target)
 		let current = try currentDirectory()
 		mutable planned: Array<Planned> = []
 		for package in found {
@@ -233,11 +237,12 @@ export namespace = {
 type Planned = { name: String, path: String, entry: sources.Entry }
 
 function selected = (
+	cache: Cache
 	command: String
 	name: String?
 	target: Target?
 ): Array<Package> throws failure.Refused => {
-	let found = try sources.find(name, target)
+	let found = try sources.find(cache, name, target)
 	if found is none {
 		throw failure.Refused {
 			message = if name is none { "`fa {command}` needs a file" } else {
@@ -281,7 +286,7 @@ function checkPackage = (
 	package: Package
 	file: String?
 ): Boolean throws failure.Refused | failure.Internal => {
-	let others = packages.forOtherTargets(package) catch error => {
+	let others = packages.forOtherTargets(cache, package) catch error => {
 		throw failure.Refused { message = error.message }
 	}
 	let all = [copy package, ...others]
@@ -318,7 +323,7 @@ function checkTarget = (
 	package: Package
 	file: String?
 ): CheckedTarget throws failure.Refused | failure.Internal => {
-	let scripts = packages.forScripts(package) catch error => {
+	let scripts = packages.forScripts(cache, package) catch error => {
 		throw failure.Refused { message = error.message }
 	}
 	let entries = if file is none {

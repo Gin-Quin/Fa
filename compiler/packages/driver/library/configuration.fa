@@ -6,12 +6,14 @@ use { findWorkspace } = deps.codebase.discovery
 use { at, paths } = deps.foundation
 use { evaluate, Failure } = deps.interpreter.evaluation
 use { Data, DataField } = deps.operations.data
-use { dependencies, problem, project, settings, targetName } = root
+use { dependencies, inputs, problem, project, settings, targetName } = root
+use { Cache } = root.cache
 use { Directory, File, FileError } = std.fs
+use { Json } = std.json
 
 ---
-Evaluates each configuration file once, and keeps only the options that it writes until those of the
-workspace, of the package and of its target are combined.
+Evaluates each configuration file, unless the cache knows its value, and keeps only the options that
+it writes until those of the workspace, of the package and of its target are combined.
 ---
 export namespace = {
 	-- What is wrong with the files of a project, as the command line writes it.
@@ -56,16 +58,16 @@ export namespace = {
 	Checks a configuration that the command names, in its own folder. No application nor script of the
 	package takes part in it. Gives false for a file that is not a configuration.
 	---
-	function checkFile = (path: String): Boolean throws Refusal => {
+	function checkFile = (cache: Cache, path: String): Boolean throws Refusal => {
 		let directory = paths.parent(path) ?? return false
 		let isMember = File.exists(paths.join(directory, "package.fa"))
 			or File.exists(paths.join(directory, "workspace.fa"))
 		when paths.name(path) is {
-			"workspace.fa" => { let _defaults = try defaultsOf(directory) }
-			"package.fa" => { let _package = try load(directory, findWorkspace(directory)) }
+			"workspace.fa" => { let _defaults = try defaultsOf(cache, directory) }
+			"package.fa" => { let _package = try load(cache, directory, findWorkspace(directory)) }
 			"dependencies.fa" => {
 				if not isMember { return false }
-				try dependencies.verify(directory)
+				try dependencies.verify(cache, directory)
 			}
 			else => return false
 		}
@@ -74,25 +76,27 @@ export namespace = {
 
 	-- Without a target, the configuration is for the first one that the package names.
 	function load = (
+		cache: Cache
 		directory: String
 		workspace: String?
 		target: Target? = none
 	): Configuration throws Refusal => {
-		let defaults = if workspace is none { [] } else { try defaultsOf(workspace) }
-		try combine(directory, workspace, defaults, target)
+		let defaults = if workspace is none { [] } else { try defaultsOf(cache, workspace) }
+		try combine(cache, directory, workspace, defaults, target)
 	}
 
 	-- What a workspace gives to its packages.
-	function defaultsOf = (workspace: String): settings.Settings throws Refusal =>
-		try read(workspace, "workspace.fa", none)
+	function defaultsOf = (cache: Cache, workspace: String): settings.Settings throws Refusal =>
+		try read(cache, workspace, "workspace.fa", none)
 
 	function combine = (
+		cache: Cache
 		directory: String
 		workspace: String?
 		defaults: settings.Settings
 		target: Target?
 	): Configuration throws Refusal => {
-		let package = try read(directory, "package.fa", workspace)
+		let package = try read(cache, directory, "package.fa", workspace)
 		let first = try merge(directory, defaults, package, target ?? firstTarget)
 		let own = first.knownTargets().get(0)
 		if target is not none or own is none or own == first.target { return first }
@@ -104,6 +108,7 @@ export namespace = {
 	modules.
 	---
 	function evaluated = (
+		cache: Cache
 		directory: String
 		file: String
 		workspace: String?
@@ -126,15 +131,24 @@ export namespace = {
 			FileError => throw Refusal.Refused { message = refusal(error) }
 			else => throw Refusal.Refused { message = error.message }
 		}
+		let known = inputs.known(cache, loaded, Target.bun, true)
+		let text = if known is none { none } else { cache.load("value-{known}") }
+		if text is not none {
+			let value: Data? = Json.parse<Data>(text) catch _error => none
+			if value is not none { return value }
+		}
 		let compiled = project.compile(loaded, Target.bun, true) catch error => {
 			throw Refusal.Refused { message = "internal compiler error: {error.message}" }
 		}
 		if compiled.program is none {
 			throw Refusal.Refused { message = compiled.text().trimEnd() }
 		}
-		evaluate(compiled.program) catch error => {
+		let value = evaluate(compiled.program) catch error => {
 			throw Refusal.Refused { message = "{path}: error[CFG007]: {error.message}" }
 		}
+		let name = inputs.note(cache, loaded, Target.bun, true, compiled)
+		if name is not none { cache.save("value-{name}", Json.stringify(value)) }
+		value
 	}
 }
 
@@ -194,6 +208,7 @@ function withoutOverrides = (values: settings.Settings): settings.Settings =>
 	(copy values).filter((field) => field.name != "overrides")
 
 function read = (
+	cache: Cache
 	directory: String
 	file: String
 	workspace: String?
@@ -201,7 +216,7 @@ function read = (
 	let shape = if file == "workspace.fa" { "WorkspaceConfiguration" } else {
 		"PackageConfiguration"
 	}
-	let value = try configuration.evaluated(directory, file, workspace)
+	let value = try configuration.evaluated(cache, directory, file, workspace)
 	let problem = problemOf(shape, value)
 	if problem is not none {
 		throw configuration.Refusal.Refused { message = "{paths.join(directory, file)}: {problem}" }

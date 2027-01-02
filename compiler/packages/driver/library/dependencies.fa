@@ -5,6 +5,7 @@ use { discover, findWorkspace } = deps.codebase.discovery
 use { at, paths } = deps.foundation
 use { Data } = deps.operations.data
 use { configuration, problem, settings, targetName } = root
+use { Cache } = root.cache
 use { Refusal } = root.configuration
 use { File } = std.fs
 
@@ -40,19 +41,19 @@ export namespace = {
 		}
 	}
 
-	function load = (directory: String, target: Target): Libraries throws Refusal => {
+	function load = (cache: Cache, directory: String, target: Target): Libraries throws Refusal => {
 		let resolved = File.resolve(directory) catch error => {
 			throw Refusal.Refused { message = problem(error) }
 		}
 		let workspace = findWorkspace(resolved)
-		let shared = if workspace is none { [] } else { try sourcesOf(workspace, none) }
+		let shared = if workspace is none { [] } else { try sourcesOf(cache, workspace, none) }
 		mutable libraries: Libraries = { directories = [resolved], modules = [[]] }
 		while libraries.aliases.length < libraries.directories.length {
 			let index = libraries.aliases.length
 			let current = at(libraries.directories, index)
-			let local = try sourcesOf(current, workspace)
+			let local = try sourcesOf(cache, current, workspace)
 			if index != 0 {
-				let { configuration, modules } = try libraryOf(current, workspace, target)
+				let { configuration, modules } = try libraryOf(cache, current, workspace, target)
 				libraries.names.push(configuration.name)
 				libraries.settings.push(copy configuration.settings)
 				libraries.modules.push(modules)
@@ -73,27 +74,33 @@ export namespace = {
 	}
 
 	-- Checks the file `dependencies.fa` of a package or of a workspace.
-	function verify = (directory: String) throws Refusal => {
+	function verify = (cache: Cache, directory: String) throws Refusal => {
 		let file = paths.join(directory, "dependencies.fa")
 		if not File.exists(file) { throw Refusal.Refused { message = "cannot read {file}" } }
 		let workspace = findWorkspace(directory)
 		if File.exists(paths.join(directory, "package.fa")) {
-			let package = try configuration.load(directory, workspace)
-			let _libraries = try load(directory, package.target)
+			let package = try configuration.load(cache, directory, workspace)
+			let _libraries = try load(cache, directory, package.target)
 			return
 		}
-		for source in try sourcesOf(directory, none) { let _path = try resolve(source, workspace) }
+		for source in try sourcesOf(cache, directory, none) {
+			let _path = try resolve(source, workspace)
+		}
 	}
 }
 
 -- A dependency as `dependencies.fa` writes it, and the directory of this file.
 type Source = { name: String, directory: String, text: String }
 
-function sourcesOf = (directory: String, workspace: String?): Array<Source> throws Refusal => {
+function sourcesOf = (
+	cache: Cache
+	directory: String
+	workspace: String?
+): Array<Source> throws Refusal => {
 	let file = paths.join(directory, "dependencies.fa")
 	if not File.exists(file) { return [] }
 	function refusal = (message: String): String => "{file}: error[E-TYPE-1]: {message}"
-	let value = try configuration.evaluated(directory, "dependencies.fa", workspace)
+	let value = try configuration.evaluated(cache, directory, "dependencies.fa", workspace)
 	if value is not Data.Fields {
 		throw Refusal.Refused { message = refusal("dependencies must be an object") }
 	}
@@ -141,11 +148,12 @@ function resolve = (source: Source, workspace: String?): String throws Refusal =
 type Library = { configuration: configuration.Configuration, modules: Array<String> }
 
 function libraryOf = (
+	cache: Cache
 	directory: String
 	workspace: String?
 	target: Target
 ): Library throws Refusal => {
-	let configuration = try configuration.load(directory, workspace, target)
+	let configuration = try configuration.load(cache, directory, workspace, target)
 	if not configuration.targets.includes(targetName(target)) {
 		let reason = "`{configuration.name}` does not support the target `{targetName(target)}`"
 		throw Refusal.Refused { message = "{directory}: error[DEP009]: {reason}" }

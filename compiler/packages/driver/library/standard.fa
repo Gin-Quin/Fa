@@ -6,13 +6,12 @@ use { Directory, File, FileError } = std.fs
 export namespace = {
 	-- The files of the library, by their paths in it.
 	function files = (): Array<String> throws compilation.InternalError => {
-		mutable files: Array<String> = []
-		let directory = installation.standard()
-		collect(directory, "", files) catch error => {
-			let message = "cannot read the standard library in {directory}: {problem(error)}"
+		if listed is FileError {
+			let directory = installation.standard()
+			let message = "cannot read the standard library in {directory}: {problem(listed)}"
 			throw compilation.InternalError.Bug { message }
 		}
-		files
+		copy listed
 	}
 
 	function source = (file: String): Bytes throws FileError =>
@@ -30,6 +29,15 @@ export namespace = {
 	export = 0
 
 	"
+}
+
+-- Every program of a command uses them: they are only listed once.
+let listed: Array<String> | FileError = list() catch error => error
+
+function list = (): Array<String> throws FileError => {
+	mutable files: Array<String> = []
+	try collect(installation.standard(), "", files)
+	files
 }
 
 function collect = (

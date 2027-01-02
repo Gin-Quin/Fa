@@ -4,6 +4,7 @@ use { scanPackage } = deps.codebase.codebase
 use { discover, findWorkspace, scanWorkspace } = deps.codebase.discovery
 use { at, ordered, paths } = deps.foundation
 use { configuration, dependencies, problem, project, settings } = root
+use { Cache } = root.cache
 use { InternalError } = root.compilation
 use { Configuration, firstTarget, Refusal } = root.configuration
 use { Project } = root.project
@@ -84,6 +85,7 @@ export namespace = {
 	Gives nothing outside a project. Without a target, each package is for the first one that it names.
 	---
 	function find = (
+		cache: Cache
 		start: String
 		selected: String?
 		target: Target?
@@ -93,29 +95,35 @@ export namespace = {
 			if File.exists(paths.join(path, "package.fa")) {
 				let directory = File.resolve(path) catch error =>
 					throw Refusal.Refused { message = problem(error) }
-				return [try load(directory, findWorkspace(directory), target)]
+				return [try load(cache, directory, findWorkspace(directory), target)]
 			}
 		}
 		let { packageDirectory, workspace } = discover(start)
 		if packageDirectory is not none and (selected is none or workspace is none) {
-			let package = try load(packageDirectory, workspace, target)
+			let package = try load(cache, packageDirectory, workspace, target)
 			if selected is not none and selected != package.configuration.name {
 				throw Refusal.Refused { message = "error[CLI004]: no package named `{selected}`" }
 			}
 			return [package]
 		}
 		if workspace is none { return none }
-		let defaults = try configuration.defaultsOf(workspace)
+		let defaults = try configuration.defaultsOf(cache, workspace)
 		let found = scanWorkspace(workspace) catch error =>
 			throw Refusal.Refused { message = problem(error) }
 		let nested = found.nested.get(0)
 		if nested is not none { throw Refusal.Refused { message = nestedMessage(nested) } }
 		if found.packages.length == 0 and File.exists(paths.join(workspace, "dependencies.fa")) {
-			try dependencies.verify(workspace)
+			try dependencies.verify(cache, workspace)
 		}
 		mutable all: Array<{ directory: String, configuration: Configuration }> = []
 		for directory in found.packages {
-			let configuration = try configuration.combine(directory, workspace, defaults, target)
+			let configuration = try configuration.combine(
+				cache
+				directory
+				workspace
+				defaults
+				target
+			)
 			if all.some((other) => other.configuration.name == configuration.name) {
 				let name = configuration.name
 				throw Refusal.Refused {
@@ -131,14 +139,14 @@ export namespace = {
 					message = "error[CLI004]: the workspace has no package named `{selected}`"
 				}
 			}
-			return [try configured(chosen.directory, chosen.configuration)]
+			return [try configured(cache, chosen.directory, chosen.configuration)]
 		}
 		mutable packages: Array<Package> = []
 		let inOrder = all.sort(
 			(first, second) => ordered(first.configuration.name, second.configuration.name)
 		)
 		for { directory, configuration } in inOrder {
-			packages.push(try configured(directory, configuration))
+			packages.push(try configured(cache, directory, configuration))
 		}
 		packages
 	}
@@ -148,6 +156,7 @@ export namespace = {
 	standalone program.
 	---
 	function containing = (
+		cache: Cache
 		file: String
 		target: Target?
 	): { package: Package, path: String }? throws Refusal => {
@@ -157,14 +166,14 @@ export namespace = {
 		let path = paths.inside(resolved, packageDirectory) ?? return none
 		let roots = ["library/", "application/", "scripts/"]
 		if not roots.some((start) => path.startsWith(start)) { return none }
-		{ package = try load(packageDirectory, workspace, target), path }
+		{ package = try load(cache, packageDirectory, workspace, target), path }
 	}
 
 	---
 	The package for each of its other targets, after the one that it is for. An application that
 	displays a component is a page, unless the package names its targets.
 	---
-	function forOtherTargets = (package: Package): Array<Package> throws Refusal => {
+	function forOtherTargets = (cache: Cache, package: Package): Array<Package> throws Refusal => {
 		let { target } = package.configuration
 		if not package.configuration.namesTargets() {
 			let entry = try package.application()
@@ -174,14 +183,16 @@ export namespace = {
 		}
 		mutable packages: Array<Package> = []
 		for other in package.configuration.knownTargets() {
-			if other != target { packages.push(try forTarget(package, other)) }
+			if other != target { packages.push(try forTarget(cache, package, other)) }
 		}
 		packages
 	}
 
 	-- The package that runs its scripts and its tests, when it is not itself: a page runs none.
-	function forScripts = (package: Package): Package? throws Refusal =>
-		if package.configuration.target == Target.web { try forTarget(package, Target.bun) } else {
+	function forScripts = (cache: Cache, package: Package): Package? throws Refusal =>
+		if package.configuration.target == Target.web {
+			try forTarget(cache, package, Target.bun)
+		} else {
 			none
 		}
 
@@ -246,13 +257,15 @@ function nestedMessage = (path: String): String =>
 	"{path}: error[CFG006]: packages cannot be nested"
 
 function load = (
+	cache: Cache
 	directory: String
 	workspace: String?
 	target: Target?
 ): packages.Package throws Refusal =>
-	try configured(directory, try configuration.load(directory, workspace, target))
+	try configured(cache, directory, try configuration.load(cache, directory, workspace, target))
 
 function configured = (
+	cache: Cache
 	directory: String
 	configuration: Configuration
 ): packages.Package throws Refusal => {
@@ -266,12 +279,16 @@ function configured = (
 	if around.packageDirectory is not none {
 		throw Refusal.Refused { message = nestedMessage(paths.join(directory, "package.fa")) }
 	}
-	let libraries = try dependencies.load(directory, configuration.target)
+	let libraries = try dependencies.load(cache, directory, configuration.target)
 	{ directory, configuration = copy configuration, codebase, libraries }
 }
 
-function forTarget = (package: packages.Package, target: Target): packages.Package throws Refusal =>
-	try load(package.directory, findWorkspace(package.directory), target)
+function forTarget = (
+	cache: Cache
+	package: packages.Package
+	target: Target
+): packages.Package throws Refusal =>
+	try load(cache, package.directory, findWorkspace(package.directory), target)
 
 ---
 Whether a pattern accepts a path, one name at a time. A double star takes any number of names, zero

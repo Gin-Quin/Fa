@@ -1,0 +1,19 @@
+-- A loop gives its items to a list that takes what each of them holds.
+function joined = (parts: Array<Array<Array<Integer>>>): Array<Array<Integer>> => {
+	mutable rest = copy parts
+	mutable all: Array<Array<Integer>> = []
+	for part in rest { all.push(...part) }
+	all
+}
+
+-- plain items are read where they are
+function flat = (parts: Array<Array<Integer>>): Array<Integer> => {
+	mutable all: Array<Integer> = []
+	for part in parts { all.push(0, ...part) }
+	all
+}
+
+let parts = [[[1], [2, 3]], [], [[4]]]
+let all = joined(parts)
+console.log(all, parts.length) -- prints: [[1], [2, 3], [4]] 3
+console.log(flat(all)) -- prints: [0, 1, 0, 2, 3, 0, 4]

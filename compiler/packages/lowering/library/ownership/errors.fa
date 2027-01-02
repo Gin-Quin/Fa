@@ -4,7 +4,7 @@ use { LocalId, Place, Program, Value } = deps.ir.program.core
 use { Diagnostic, error } = deps.parser.diagnostics
 use { SourceSpan } = deps.parser.source
 use { at } = deps.foundation
-use { Analysis } = root.ownership.analysis
+use { Analysis, reach, replaces } = root.ownership.analysis
 use { Point, createdFunction } = root.ownership.flow
 use places = root.ownership.places
 
@@ -96,6 +96,33 @@ export namespace = {
 			"This store needs an independent structure. Write `copy {name}`{borrow}"
 		}
 		error(message, span, codes.requiredCopy)
+	}
+
+	-- The function takes a part of a parameter, and can give it back without this part.
+	function leftEmpty = (
+		program: Program
+		analysis: Analysis
+		here: Point
+		place: Place
+		unit: Place
+		span: SourceSpan
+		seen: Point
+	): Diagnostic => {
+		if reach(analysis, here, unit, (point) => replaces(analysis, point, unit)) is none {
+			return cannotTake(program, analysis, here, place, span, false)
+		}
+		let name = nameOf(program, analysis, place)
+		let part = nameOf(program, analysis, unit)
+		mutable found = error(
+			"The function takes `{name}`, and can end or wait before `{part}` has another value. Assign it on every path, or write `copy {name}`"
+			span
+			codes.requiredCopy
+		)
+		let shown = at(analysis.notes.statements, seen).span()
+		if shown.end != 0 {
+			found.related.push({ span = shown, message = "`{part}` can have no value here" })
+		}
+		found
 	}
 
 	function lentToDetached = (

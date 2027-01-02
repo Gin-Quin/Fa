@@ -326,11 +326,13 @@ impl<'run> Frame<'run> {
 	pub(super) fn release_moves(&self, inputs: &[Operand]) -> Result<(), i32> {
 		for operand in inputs {
 			if let Operand::Move(place) = operand {
-				if place.path.is_empty() {
+				let is_whole = place.path.is_empty();
+				if is_whole && self.function.local(place.local).ownership == Ownership::Owned {
 					self.set(place.local, None);
 				} else {
 					// The hole is invisible to Fa reads. The enclosing
-					// destructor skips it until the field is initialized.
+					// destructor skips it until the field is initialized, and
+					// a lent place receives its next value.
 					self.commit(place, Datum::None)?;
 				}
 			}

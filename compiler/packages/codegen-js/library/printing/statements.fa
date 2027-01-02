@@ -290,7 +290,7 @@ function printAssignment = (
 	printer.line("}}")
 }
 
--- Whether a store takes every item out of a lent collection, which nothing can have moved
+-- Whether a store takes every item out of a lent collection, which the function has not moved
 -- away. The caller can know this very array, as an item of a variadic argument.
 function empties = (
 	program: Program
@@ -304,6 +304,7 @@ function empties = (
 		.local(place.local)
 		.ownership
 	ownership != Ownership.owned
+		and not deps.foundation.at(printer.scope.taken, place.local)
 		and value is Expression.Object
 		and value.values.length == 0
 		and printer.tree.types.sequenceItem(printer.placeType(place)) is not none

@@ -70,7 +70,11 @@ export namespace = {
 				indirectCall(validator, program, local, called.arguments)
 			Callee.Function as { functionId } =>
 				directCall(validator, program, functionId, called.arguments)
-		} ?? return none
+		}
+		if canWait(program, validator.owner(program), called) {
+			ownership.checkLent(validator, program)
+		}
+		if result is none { return none }
 		let hasValue = validator.types.hasValues(result)
 		if isValue and not hasValue {
 			validator.report(Rule.callResult, "a {validator.show(result)} call has no value")
@@ -210,6 +214,7 @@ export namespace = {
 		use owner = validator.owner(program)
 		validator.flow.fail()
 		let handler = validator.flow.handler()
+		if handler is none { ownership.checkLent(validator, program) }
 		let destination = if handler is none { owner.errors } else {
 			-- A missing local is reported where the handler declares it.
 			owner.locals.get(handler)?.valueType ?? return

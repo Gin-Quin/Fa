@@ -1,0 +1,22 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(1)
+	local record: { items: Array<Int53> } = record(move(items))
+	do {
+		call take(borrow(record))
+	} catch error: Int53 {
+		call console.log(error)
+	}
+}
+
+function take(mut record: { items: Array<Int53> }): Void throws Int53 {
+	local items: Array<Int53> = move(record.items)
+	call fail()
+	record.items = move(items)
+}
+
+function fail(): Void throws Int53 {
+	throw 1
+}

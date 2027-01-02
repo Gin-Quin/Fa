@@ -26,12 +26,20 @@ use { Diagnostic } = deps.parser.diagnostics
 use { SourceMap, SourceSpan } = deps.parser.source
 use { append, at, small } = deps.foundation
 use { Assembly } = root.assembly
-use { Analysis, Decisions, newUses, nextUse } = root.ownership.analysis
+use {
+	Analysis
+	Decisions
+	newUses
+	nextUse
+	reach
+	replaces
+} = root.ownership.analysis
 use { delayedReads, escaping } = root.ownership.captures
 use cleanup = root.ownership.cleanup
 use { Contracts } = root.ownership.contracts
 use {
 	cannotTake
+	leftEmpty
 	lentToDetached
 	takenWith
 	uniqueCopy
@@ -386,14 +394,19 @@ function transfer = (
 	if isUnique and createdFunction(step) is not none {
 		return uniqueCopy(program, analysis, place, span)
 	}
-	let isOwned = program.functionAt(analysis.functionId).local(place.local).ownership
-		== Ownership.owned
+	use owner = program.functionAt(analysis.functionId)
+	let ownership = owner.local(place.local).ownership
+	let isOwned = ownership == Ownership.owned
+	-- The function can take a part of what it changes, and give it another value.
+	let isChanged = ownership == Ownership.mutated
+		and place.local < owner.parameterCount
+		and not isUnique
 	mutable unit = copy place
 	wholeCollection(unit)
 	if step is Statement.Start and not isOwned {
 		return lentToDetached(program, analysis, place, span)
 	}
-	if not isOwned
+	if not isOwned and not isChanged
 		or analysis.places.isModule(place.local)
 		or slotOf(types, program, analysis, place).isProtected {
 		return cannotTake(program, analysis, here, place, span, isUnique)
@@ -418,12 +431,25 @@ function transfer = (
 		return cannotTake(program, analysis, here, place, span, isUnique)
 	}
 	let next = nextUse(analysis, here, unit)
-	if next is none { return none }
+	if next is none {
+		let seen = if isChanged { seenWithout(analysis, here, unit) } else { none }
+		if seen is none { return none }
+		return leftEmpty(program, analysis, here, place, unit, span, seen)
+	}
 	let isWhole = unit.path.length > next.place.path.length and contains(next.place, unit)
 	if isUnique or isWhole {
 		return usedAfterMove(program, analysis, place, span, isUnique, next.point, next.alias)
 	}
 	cannotTake(program, analysis, here, place, span, false)
+}
+
+-- Where the caller can see its value before this place has another one.
+function seenWithout = (analysis: Analysis, here: Point, place: Place): Point? => {
+	function isSeen = (point: Point): Boolean => {
+		let { ends, interrupts } = at(analysis.flow.edges, point)
+		interrupts or ends and not replaces(analysis, point, place)
+	}
+	if isSeen(here) { here } else { reach(analysis, here, place, isSeen) }
 }
 
 -- Reads of a sibling operand take place before the transfer. Two transfers in a single aggregate

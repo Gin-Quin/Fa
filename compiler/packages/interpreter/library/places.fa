@@ -174,11 +174,13 @@ export namespace = {
 		if input is not Operand.Move {
 			return
 		}
-		if input.place.path.length == 0 {
-			machine.setLocal(input.place.local, Datum.Free)
+		let local = input.place.local
+		use running = program.functionAt(machine.functionId())
+		if input.place.path.length == 0 and running.local(local).ownership == Ownership.owned {
+			machine.setLocal(local, Datum.Free)
 		} else {
 			-- The hole is invisible to Fa reads. The enclosing destructor skips it until the field is
-			-- initialized.
+			-- initialized, and a lent place receives its next value.
 			try commit(machine, program, input.place, Datum.None)
 		}
 	}

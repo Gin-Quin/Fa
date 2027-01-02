@@ -12,14 +12,15 @@ mod projection;
 mod temporaries;
 
 use std::collections::{HashMap, HashSet};
+use std::iter;
 use std::ops::Range;
 use std::sync::Arc;
 
 use fa_checker::checked::{self, Category, Types};
 use fa_checker::{Diagnostic, SourceMap, SourceSpan, codes};
 use fa_ir::{
-	Block, Builtin, Callee, Function, FunctionId, LocalId, Operand, Ownership, Place, Program,
-	Statement, Type, Value,
+	Block, Builtin, Call, Callee, Function, FunctionId, LocalId, Operand, Ownership, Place,
+	Program, Statement, Type, Value,
 };
 
 use flow::{Flow, Point};
@@ -286,6 +287,15 @@ fn can_end(callee: Callee) -> bool {
 	}
 }
 
+/// Whether other tasks can run during the call.
+fn waits(program: &Program, caller: &Function, call: &Call) -> bool {
+	match call.callee {
+		Callee::Function(id) => program.function(id).is_async,
+		Callee::Indirect(local) => caller.signature(local).is_async,
+		Callee::Builtin(builtin) => builtin.is_async(),
+	}
+}
+
 impl Analysis<'_> {
 	/// A declaration followed unconditionally by its whole transfer has
 	/// no exit where cleanup runs. Split at joins, branches and calls
@@ -496,9 +506,13 @@ impl Analysis<'_> {
 		if matches!(step, Statement::Start(_)) && owner.ownership != Ownership::Owned {
 			return Err(self.lent_to_detached(place, span));
 		}
+		// The function can take a part of what it changes, and give it another value.
+		let is_changed = owner.ownership == Ownership::Mutable
+			&& place.local.index() < self.function.parameter_count
+			&& !unique;
 		if self.slot(place).1
 			|| self.places.modules[place.local.index()]
-			|| owner.ownership != Ownership::Owned
+			|| owner.ownership != Ownership::Owned && !is_changed
 		{
 			return Err(self.cannot_take(Some(here), place, span, unique));
 		}
@@ -533,7 +547,19 @@ impl Analysis<'_> {
 				self.cannot_take(Some(here), place, span, false)
 			});
 		}
+		if is_changed && let Some(point) = self.seen_without(here, &unit) {
+			return Err(self.left_empty(here, place, &unit, span, point));
+		}
 		Ok(())
+	}
+
+	/// Where the caller can see its value before this place has another one.
+	fn seen_without(&self, here: Point, place: &Place) -> Option<Point> {
+		let mut points = iter::once(here).chain(self.reached(here, place));
+		points.find(|&point| {
+			let edges = self.flow.edges[point];
+			edges.interrupts || edges.ends && !self.replaces(point, place)
+		})
 	}
 
 	/// An owner cannot move into one of its own parts.
@@ -679,6 +705,30 @@ impl Analysis<'_> {
 		Diagnostic::error(message, span).with_code(codes::REQUIRED_COPY)
 	}
 
+	/// The function takes a part of a parameter, and can give it back without this part.
+	fn left_empty(
+		&self,
+		here: Point,
+		place: &Place,
+		unit: &Place,
+		span: SourceSpan,
+		seen: Point,
+	) -> Diagnostic {
+		if !self.reached(here, unit).any(|p| self.replaces(p, unit)) {
+			return self.cannot_take(Some(here), place, span, false);
+		}
+		let (name, part) = (self.name(place), self.name(unit));
+		let message = format!(
+			"The function takes `{name}`, and can end or wait before `{part}` has another value. Assign it on every path, or write `copy {name}`"
+		);
+		let error = Diagnostic::error(message, span).with_code(codes::REQUIRED_COPY);
+		let seen = self.notes.statements[seen].span();
+		match seen.end {
+			0 => error,
+			_ => error.with_related(seen, format!("`{part}` can have no value here")),
+		}
+	}
+
 	fn lent_to_detached(&self, place: &Place, span: SourceSpan) -> Diagnostic {
 		let name = self.name(place);
 		let message = format!(
@@ -703,38 +753,36 @@ impl Analysis<'_> {
 		if !self.uses.may_follow(here, place) {
 			return None;
 		}
-		let mut pending = Vec::new();
-		let mut visited = HashSet::new();
-		let follow = |i: Point, pending: &mut Vec<Point>| {
-			let edges = self.flow.edges[i];
-			pending.extend(edges.other);
-			if self.accesses[i]
-				.writes
-				.as_ref()
-				.is_none_or(|p| !contains(p, place))
-			{
-				pending.extend(edges.success);
-			}
-		};
-		follow(here, &mut pending);
-		while let Some(point) = pending.pop() {
-			if !visited.insert(point) {
-				continue;
-			}
+		self.reached(here, place).find_map(|point| {
 			let access = &self.accesses[point];
 			if let Some(read) = access.reads.iter().find(|r| overlap(&r.place, place)) {
 				return Some((point, &read.place, read.alias));
 			}
-			if let Some(written) = &access.writes
-				&& contains(place, written)
-				&& written != place
-			{
-				// Replacing a descendant needs its ancestor's storage.
-				return Some((point, written, None));
+			// Replacing a descendant needs its ancestor's storage.
+			let written = access.writes.as_ref()?;
+			(contains(place, written) && written != place).then_some((point, written, None))
+		})
+	}
+
+	/// The points that the function can reach after this one with the same value in the place.
+	fn reached(&self, here: Point, place: &Place) -> impl Iterator<Item = Point> {
+		let mut pending = Vec::new();
+		let mut visited = HashSet::new();
+		let mut last = here;
+		iter::from_fn(move || {
+			let edges = self.flow.edges[last];
+			pending.extend(edges.other);
+			if !self.replaces(last, place) {
+				pending.extend(edges.success);
 			}
-			follow(point, &mut pending);
-		}
-		None
+			last = iter::from_fn(|| pending.pop()).find(|&point| visited.insert(point))?;
+			Some(last)
+		})
+	}
+
+	fn replaces(&self, point: Point, place: &Place) -> bool {
+		let written = self.accesses[point].writes.as_ref();
+		written.is_some_and(|written| contains(written, place))
 	}
 }
 

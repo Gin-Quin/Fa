@@ -1,0 +1,14 @@
+file "main.fa"
+entry main
+
+async function main(): Void {
+	local items: Array<Int53> = array(1)
+	local record: { items: Array<Int53> } = record(move(items))
+	call take(borrow(record))
+}
+
+async function take(mut record: { items: Array<Int53> }): Void {
+	local items: Array<Int53> = move(record.items)
+	call task.yield()
+	record.items = move(items)
+}

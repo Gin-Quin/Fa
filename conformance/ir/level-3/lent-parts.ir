@@ -1,0 +1,48 @@
+-- A function takes a part of what it changes, and gives it another value before it ends.
+-- prints: ["a"] { items = [], count = 1 }
+-- prints: ["b"]
+-- prints: caught 2 { items = ["c"], count = 1 }
+-- prints: [] ["c"]
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<String> = array("a")
+	local queue: { items: Array<String>, count: Int53 } = record(move(items), 0)
+	local first: Array<String> = call drained(borrow(queue))
+	call console.log(first, queue)
+	local next: Array<String> = array("b")
+	queue.items = move(next)
+	do {
+		call failing(borrow(queue))
+	} catch error: Int53 {
+		call console.log("caught", error, queue)
+	}
+	local whole: Array<String> = array("c")
+	call replace(borrow(whole))
+	call console.log(whole, queue.items)
+}
+
+function drained(mut queue: { items: Array<String>, count: Int53 }): Array<String> {
+	local items: Array<String> = move(queue.items)
+	queue.items = array()
+	queue.count = add(queue.count, 1)
+	return move(items)
+}
+
+function failing(mut queue: { items: Array<String>, count: Int53 }): Void throws Int53 {
+	local items: Array<String> = move(queue.items)
+	call console.log(items)
+	do {
+		throw 2
+	} catch error: Int53 {
+		queue.items = array("c")
+		throw error
+	}
+}
+
+function replace(mut items: Array<String>): Void {
+	local taken: Array<String> = move(items)
+	items = array()
+	drop(taken)
+}

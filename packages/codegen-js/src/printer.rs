@@ -69,6 +69,7 @@ pub fn print(module: &Module, program: &Program, names: &Names, host: Host) -> S
 		assigned: Vec::new(),
 		references: Vec::new(),
 		rebound: Vec::new(),
+		taken: Vec::new(),
 		hidden_tags: Vec::new(),
 		loops: Vec::new(),
 		depth: 0,
@@ -268,6 +269,8 @@ struct Printer<'program> {
 	/// Direct JavaScript destinations, resolved when a borrow is printed.
 	references: Vec<Option<Reference>>,
 	rebound: Vec<bool>,
+	/// The locals that lose a part.
+	taken: Vec<bool>,
 	hidden_tags: Vec<bool>,
 	loops: Vec<Label>,
 	depth: usize,
@@ -562,8 +565,9 @@ impl<'program> Printer<'program> {
 		// The payload of a union can be stored as the local itself.
 		let whole = |place: &Place| self.path(place, 0, "").is_empty();
 		mark_assigned(&function.body, &whole, &mut assigned, &mut rebound);
-		mark_loans(&source.body, &whole, &mut assigned);
-		(self.assigned, self.rebound) = (assigned, rebound);
+		let mut taken = vec![false; source.locals.len()];
+		mark_loans(&source.body, &whole, &mut assigned, &mut taken);
+		(self.assigned, self.rebound, self.taken) = (assigned, rebound, taken);
 		self.imports = source
 			.mutable_modules()
 			.map(|(local, id)| (local, format!("$modules[{}].value", id.index())))
@@ -676,11 +680,12 @@ impl<'program> Printer<'program> {
 		self.path(place, 0, &self.binding(place.local))
 	}
 
-	/// Whether a store takes every item out of a lent collection, which nothing can have moved
+	/// Whether a store takes every item out of a lent collection, which the function has not moved
 	/// away. The caller can know this very array, as an item of a variadic argument.
 	fn empties(&self, place: &Place, value: &Expression) -> bool {
 		let root = self.program.function(self.function).local(place.local);
 		root.ownership != Ownership::Owned
+			&& !self.taken[place.local.index()]
 			&& matches!(value, Expression::Object(_, items) if items.is_empty())
 			&& self.place_type(place).sequence_item().is_some()
 	}
@@ -2627,16 +2632,24 @@ fn needs_label(body: &[Statement], label: Label, nested: bool) -> bool {
 	})
 }
 
-fn mark_loans(block: &fa_ir::Block, whole: &impl Fn(&Place) -> bool, assigned: &mut [bool]) {
+fn mark_loans(
+	block: &fa_ir::Block,
+	whole: &impl Fn(&Place) -> bool,
+	assigned: &mut [bool],
+	taken: &mut [bool],
+) {
 	for statement in &block.statements {
 		for input in statement.inputs() {
-			let place = match input {
-				fa_ir::Operand::Borrow(place) => place,
+			let (place, can_empty) = match input {
+				fa_ir::Operand::Borrow(place) => (place, true),
 				// Leaving with its payload empties the local.
-				fa_ir::Operand::Move(place) if !place.path.is_empty() => place,
+				fa_ir::Operand::Move(place) => {
+					taken[place.local.index()] = true;
+					(place, !place.path.is_empty())
+				}
 				_ => continue,
 			};
-			if whole(place) {
+			if can_empty && whole(place) {
 				assigned[place.local.index()] = true;
 			}
 		}
@@ -2651,10 +2664,10 @@ fn mark_loans(block: &fa_ir::Block, whole: &impl Fn(&Place) -> bool, assigned: &
 				handler: second,
 				..
 			} => {
-				mark_loans(first, whole, assigned);
-				mark_loans(second, whole, assigned);
+				mark_loans(first, whole, assigned, taken);
+				mark_loans(second, whole, assigned, taken);
 			}
-			fa_ir::Statement::Loop { body, .. } => mark_loans(body, whole, assigned),
+			fa_ir::Statement::Loop { body, .. } => mark_loans(body, whole, assigned, taken),
 			_ => {}
 		}
 	}

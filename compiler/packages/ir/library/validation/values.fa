@@ -124,6 +124,7 @@ export namespace = {
 				"return does not match result type {validator.show(result)}"
 			)
 		}
+		ownership.checkLent(validator, program)
 	}
 
 	-- The right side of a statement, with the type of the place that receives it.

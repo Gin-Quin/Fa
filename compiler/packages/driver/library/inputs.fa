@@ -1,13 +1,13 @@
 use { Read } = deps.checker.compileTime.core
 use { Target } = deps.checker.checked.core
-use { contentDigest, mapInParallel } = deps.foundation
+use { contentDigest, Hasher, mapInParallel } = deps.foundation
 use { meaningDigest } = deps.parser
 use { targetName } = root
 use { Cache } = root.cache
 use { Compilation } = root.compilation
 use { Project, readFiles, readFor } = root.project
 use { Json } = std.json
-use { Inputs } = inputs
+use { Input, Inputs } = inputs
 
 ---
 Names what a compilation reads. Which files it reads is only known once it is done, so a first result
@@ -18,92 +18,105 @@ export namespace = {
 	type Inputs = {
 		-- What is known before any file is read.
 		key: UInt64
-		-- By their positions in the codebase.
-		files: Array<Integer>
-		-- What the code of the compile time reads.
+		files: Array<Input>
+		-- What the code of the compile time reads, and a name for all that it gives.
 		reads: Array<Read>
-		-- The files whose lines the result names.
+		given: UInt64
+		-- The files whose lines the result names, by their positions in the codebase.
 		placed: Array<Integer>
 
-		-- The name of their texts. They have none when a file is missing.
-		function name = (
-			self
-			project: Project
-			target: Target
-			overflowChecks: Boolean
-		): UInt64? mutates project => {
-			let sources = readAll(self, project, target, overflowChecks) ?? return none
-			nameOf(self, project, sources.map((file) => contentDigest(project.source(file))))
-		}
+		-- Names the texts.
+		function name = (self): UInt64 => nameOf(self, (file) => file.text)
 
-		-- The name of what they say, comments and layout apart. The result is the same for all those
-		-- that have it: the lines that it names are in files that did not change.
-		function meaning = (
+		-- Names what they say, comments and layout apart. The result is the same for all those that have
+		-- it: the lines that it names are in files that did not change.
+		function meaning = (self): UInt64 =>
+			nameOf(
+				self
+				(file) => if self.placed.includes(file.position) { file.text } else { file.meaning }
+			)
+
+		-- The same files, as they are now. None when one is missing.
+		function again = (
 			self
 			project: Project
 			target: Target
 			overflowChecks: Boolean
-		): UInt64? mutates project => {
-			let sources = readAll(self, project, target, overflowChecks) ?? return none
-			function digestOf = (file: Integer): UInt64 => {
-				let digest = if self.placed.includes(file) { contentDigest } else { meaningDigest }
-				digest(project.source(file))
-			}
-			nameOf(self, project, mapInParallel(sources, digestOf))
+		): Self? mutates project => {
+			let files = self.files.map((file) => file.position)
+			read(project, target, overflowChecks, self, files)
 		}
 	}
 
-	-- Those of the last compilation of this entry.
+	-- A file, by its position in the codebase.
+	type Input = { position: Integer, text: UInt64, meaning: UInt64 }
+
+	-- Those of the last compilation of this entry. They have no file when the cache doesn't know them.
 	function known = (
 		cache: Cache
 		project: Project
 		target: Target
 		overflowChecks: Boolean
-	): Inputs? => {
+	): Inputs => {
 		let key = keyOf(cache, project, target, overflowChecks)
-		let text = cache.loadText("inputs-{key}") ?? return none
-		Json.parse<Inputs>(text) catch _error => none
+		let nothing: Inputs = { key, files = [], reads = [], given = 0, placed = [] }
+		let text = cache.loadText("inputs-{key}") ?? return nothing
+		Json.parse<Inputs>(text) catch _error => nothing
 	}
 
-	-- Those of this compilation, for the next one. It has none when it can't read a file.
+	---
+	Those of this compilation, for the next one. `last` has the digests of the files that did not change.
+	There is none when a file is missing.
+	---
 	function note = (
 		cache: Cache
 		project: Project
 		target: Target
 		overflowChecks: Boolean
 		compiled: Compilation
+		last: Inputs
 		placed: Array<Integer>
-	): Inputs? => {
+	): Inputs? mutates project => {
 		if compiled.files.length == 0 { return none }
-		let key = keyOf(cache, project, target, overflowChecks)
-		let { files, reads } = copy compiled
-		let inputs: Inputs = { key, files, reads, placed = copy placed }
-		cache.saveText("inputs-{key}", Json.stringify(inputs))
+		let expected: Inputs = { ...copy last, reads = copy compiled.reads, placed = copy placed }
+		let inputs = read(project, target, overflowChecks, expected, compiled.files) ?? return none
+		cache.saveText("inputs-{inputs.key}", Json.stringify(inputs))
 		inputs
 	}
 }
 
--- The files to compare. The compiler writes one again from the others.
-function readAll = (
-	inputs: Inputs
+-- Reads these files. The compiler writes one again from the others.
+function read = (
 	project: Project
 	target: Target
 	overflowChecks: Boolean
-): Array<Integer>? mutates project => {
+	last: Inputs
+	files: Array<Integer>
+): Inputs? mutates project => {
 	let written = project.codebase.derived()
-	let sources = inputs.files.filter((file) => file != written)
+	let sources = files.filter((file) => file != written)
 	readFiles(project, sources, target, overflowChecks) catch _error => return none
-	sources
+	let known = Map.from(last.files.map((file) => (file.position, file)))
+	function inputOf = (position: Integer): Input => {
+		let source = project.source(position)
+		let text = contentDigest(source)
+		let same = known.get(position)
+		let isSame = same is not none and same.text == text
+		let meaning = if isSame { same.meaning } else { meaningDigest(source) }
+		{ position, text, meaning }
+	}
+	mutable given: Hasher = {}
+	for read in last.reads {
+		given.number(contentDigest(Json.stringify(readFor(project, read)).toUtf8()))
+	}
+	{ ...copy last, files = mapInParallel(sources, inputOf), given = given.finish() }
 }
 
-function nameOf = (inputs: Inputs, project: Project, sources: Array<UInt64>): UInt64 => {
-	mutable digest: deps.foundation.Hasher = {}
+function nameOf = (inputs: Inputs, digestOf: (file: Input) => UInt64): UInt64 => {
+	mutable digest: Hasher = {}
 	digest.number(inputs.key)
-	digest.numbers(sources)
-	for read in inputs.reads {
-		let answer = readFor(project, read)
-		digest.number(contentDigest(Json.stringify(answer).toUtf8()))
-	}
+	digest.numbers(inputs.files.map(digestOf))
+	digest.number(inputs.given)
 	digest.finish()
 }
 

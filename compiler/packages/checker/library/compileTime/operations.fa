@@ -4,7 +4,7 @@ use { ValueType } = root.checked.core
 use codes = root.codes
 use { Constant } = root.compileTime.constant
 use compileTime = root.compileTime.core
-use { Known, Read } = root.compileTime.core
+use { askedRead, Known, Read } = root.compileTime.core
 use reflection = root.compileTime.reflection
 use derived = root.derived.core
 use { Argument } = root.generics.core
@@ -50,7 +50,7 @@ export namespace = {
 			"typeToString" => reflection.typeToString(checker, argument)
 			"typeToSchema" => reflection.typeToSchema(checker, argument)
 			"parseJson" => parseJson(checker, argument, wants, span, identity)
-			else => readPath(checker, argument, name == "readDirectory", identity)
+			else => readPath(checker, argument, name == "readDirectory")
 		}
 		if constant is none { Known.Failed } else { Known.Value { constant } }
 	}
@@ -69,7 +69,6 @@ function readPath = (
 	checker: Checker
 	node: NodeId
 	isDirectory: Boolean
-	identity: UInt64
 ): Constant? mutates checker.state => {
 	let path = textAt(checker, node) ?? return none
 	let span = checker.span(node)
@@ -78,10 +77,12 @@ function readPath = (
 		let entry = reflection.preludeType(checker, "DirectoryEntry", span) ?? return none
 		valueType = checker.state.types.array(entry)
 	}
-	let file = checker.state.modules.position(checker.tree.sourceMap.fileIndex(span.start))
-	compileTime.answered(checker, valueType, span, identity, (checker) => {
-		let item = Read { file, path, isDirectory }
-		checker.state.compileTime.reads.push({ identity, item })
+	let scope = checker.tree.sourceMap.fileIndex(span.start)
+	let item = Read { file = checker.state.modules.position(scope), path, isDirectory }
+	checker.state.compileTime.items.push(copy item)
+	let asked = askedRead(checker.state.modules.scopeIdentity(scope), item)
+	compileTime.answered(checker, valueType, span, asked.identity, (checker) => {
+		checker.state.compileTime.reads.push(copy asked)
 	})
 }
 

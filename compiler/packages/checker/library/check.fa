@@ -73,7 +73,7 @@ use {
 	ValueType
 } = root.checked.core
 use codes = root.codes
-use { Answers, Asked, CompileTime } = root.compileTime.core
+use { Answers, Asked, CompileTime, Read } = root.compileTime.core
 use compileTime = root.compileTime.core
 use { Components, Computation } = root.components.core
 use derived = root.derived.core
@@ -249,6 +249,9 @@ export namespace = {
 		-- The identities of the files whose bodies it read. The functions of the others have no body:
 		-- see `Function.isReused`.
 		read: Array<UInt64> = []
+
+		-- What the code of the compile time read.
+		reads: Array<Read> = []
 	}
 
 	-- What a check gives to the driver.
@@ -993,7 +996,8 @@ function checkAfter = (
 					if isSelected { identity }
 				}
 			]
-			result = CheckResult.Checked { program, diagnostics, records, read }
+			let reads = copy checker.state.compileTime.items
+			result = CheckResult.Checked { program, diagnostics, records, read, reads }
 			break
 		}
 	}

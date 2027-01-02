@@ -84,6 +84,15 @@ export namespace = {
 	-- What to read, by the identity of its answer.
 	type AskedRead = { identity: UInt64, item: Read }
 
+	-- `origin` is the identity of the file that reads.
+	function askedRead = (origin: UInt64, item: Read): AskedRead => {
+		mutable hasher: Hasher = {}
+		hasher.number(origin)
+		hasher.text(item.path)
+		hasher.boolean(item.isDirectory)
+		{ identity = hasher.finish(), item = copy item }
+	}
+
 	-- A function to add to the file of those that the compiler writes.
 	type DerivedFunction = { name: String, text: String }
 
@@ -155,6 +164,8 @@ export namespace = {
 		-- The types built from schemas, by the identities of the declaration and of the schema.
 		rebuilt: Map<UInt64, ValueType> = []
 		reads: Array<AskedRead> = []
+		-- All the files and directories that the code reads, whether the answer is there or not.
+		items: Array<Read> = []
 		-- How many times the code read a constant.
 		read: Integer = 0
 		-- The call with `@` whose own expression is about to be checked.

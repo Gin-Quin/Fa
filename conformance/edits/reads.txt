@@ -1,0 +1,70 @@
+== package.fa
+export = { name = "app", targets = ["bun", "native"] }
+== library/words.txt
+one two
+== library/more/words.txt
+three
+== library/words.fa
+static text = @readFile("words.txt")
+export function = (): Array<String> => text.split(" ")
+== library/names.fa
+static entries = @readDirectory("more")
+export function = (): Array<String> => entries.map((entry) => entry.name)
+== library/words.test.fa
+use { words } = folder
+
+test "has two words" {
+	assert words().length == 2
+}
+== application/main.fa
+export function = () => console.log(library.words(), library.names())
+> run
+> run --target=native
+> check
+> check (0 checked)
+> test
+> test (1 cached)
+
+== library/words.txt
+one three
+> check
+> run
+> run --target=native
+> test
+> test (1 cached)
+== library/words.txt
+one two three
+> test
+
+== library/more/other.txt
+> run
+> check
+> check (0 checked)
+== library/words.fa
+static path = "more/words.txt"
+static text = @readFile(path)
+export function = (): Array<String> => text.split(" ")
+> run
+> run --target=native
+== library/words.fa
+static path = "more/other.txt"
+static text = @readFile(path)
+export function = (): Array<String> => text.split(" ")
+> run
+> check
+== library/more/other.txt -
+> check
+> run
+== library/more/other.txt
+four five
+> check
+> run --target=native
+== library/words.fa
+export function = (): Array<String> => ["a", "b"]
+> run
+> test
+> check
+== library/more/other.txt
+six
+> check (0 checked)
+> run

@@ -1,6 +1,7 @@
 use { check, Checked, CheckResult } = deps.checker.check
-use { Answer, Answers, Read } = deps.checker.compileTime.core
+use { Answer, Answers, askedRead, Read } = deps.checker.compileTime.core
 use { Target } = deps.checker.checked.core
+use { ofText } = deps.checker.identity
 use { namedFiles } = deps.checker.modules.core
 use { exportedComponent } = deps.checker.syntax
 use { Codebase, FileKind, Layout, Root, SourceFile } = deps.codebase.codebase
@@ -175,19 +176,21 @@ export namespace = {
 
 	---
 	Parses, checks and lowers a program, and validates what it gives. With a cache, it only reads the
-	bodies that changed since an earlier command, and those that can see a change.
+	bodies that changed since an earlier command, and those that can see a change. `expected` is what
+	the code of the compile time read then: the check has it at once.
 	---
 	function compile = (
 		project: Project
 		target: Target
 		overflowChecks: Boolean
 		cache: Cache? = none
+		expected: Array<Read> = []
 	): Compilation throws InternalError mutates project => {
 		mutable memory: Memory = if cache is none { {} } else {
 			Memory.of(cache, project, target, overflowChecks)
 		}
 		loop {
-			let examined = try examine(project, target, overflowChecks, memory)
+			let examined = try examine(project, target, overflowChecks, memory, expected)
 			let { file, checked, sourceMap, files, reads } = examined
 			use { program, diagnostics } = checked
 			if program is none {
@@ -247,10 +250,12 @@ export namespace = {
 		target: Target
 		overflowChecks: Boolean
 		memory: Memory
+		expected: Array<Read>
 	): Examined throws InternalError mutates project, memory => {
 		let file = at(project.files, project.entry())
 		mutable answers: Answers = []
-		mutable reads: Array<Read> = []
+		mutable reads = copy expected
+		for read in reads { answer(project, read, answers) }
 		mutable derived = copy memory.derived
 		if derived.size > 0 { addDerived(project, derived) }
 		let first = firstFiles(project, memory.files, target, overflowChecks) catch error => {
@@ -287,8 +292,8 @@ export namespace = {
 						let file = addDerived(project, derived)
 						if file is not none and not loaded.includes(file) { loaded.push(file) }
 					}
-					for { identity, item } in asked.reads {
-						answers[identity] = readFor(project, item)
+					for { item } in asked.reads {
+						answer(project, item, answers)
 						reads.push(copy item)
 					}
 					if asked.program is not none {
@@ -304,6 +309,7 @@ export namespace = {
 					if asked.functions.length == 0 { last = parsed }
 				}
 				CheckResult.Checked as checked => {
+					reads = copy checked.reads
 					let all = [...parsed.tree.diagnostics, ...checked.diagnostics]
 					memory.files = copy loaded
 					memory.derived = derived
@@ -369,6 +375,12 @@ function firstFiles = (
 	{ files = files.values().toArray(), parsed = if isSame { first } else { none } }
 }
 
+-- Adds what this read gives.
+function answer = (project: project.Project, read: Read, answers: Answers) mutates answers => {
+	let origin = ofText(project.codebase.origin(read.file))
+	answers[askedRead(origin, read).identity] = readFor(project, read)
+}
+
 -- Writes the file of the functions that the compiler writes, and gives its position.
 function addDerived = (
 	project: project.Project
@@ -431,7 +443,7 @@ function namesInstant = (source: Bytes): Boolean => {
 		})
 }
 
-use { readFiles } = project
+use { readFiles, readFor } = project
 
 function readSource = (path: String): Bytes throws FileError => {
 	let source = try File.read(path)

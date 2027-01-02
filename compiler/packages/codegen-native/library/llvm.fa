@@ -1,4 +1,4 @@
-use { floatBits, hexadecimal } = deps.foundation
+use { floatBits, hexadecimal, part } = deps.foundation
 
 -- The bytes that a name and a constant can hold as they are: the printable ones without `"` and `\`.
 function isPlain = (byte: UInt8): Boolean => 32 <= byte <= 126 and byte != 34 and byte != 92
@@ -365,14 +365,15 @@ export namespace = {
 		if text.utf8Length() <= longestName {
 			return text
 		}
+		let half = longestName // 2
 		mutable start = ""
-		mutable count = 0
-		for character in text {
-			if count == longestName // 2 {
-				break
+		if text.utf8Length() == text.length { start = part(text, 0, half) } else {
+			mutable count = 0
+			for character in text {
+				if count == half { break }
+				start += character
+				count += 1
 			}
-			start += character
-			count += 1
 		}
 
 		-- FNV-1a, for the same symbol in every unit and in every build.

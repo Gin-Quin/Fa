@@ -7,7 +7,8 @@ export function = <Item, Result, Failure>(
 	change: (item: Item) throws Failure => Result
 ): Array<Result> throws Failure =>
 	@if std.build.target is "native" {
-		try std.parallel.map(items, change)
+		-- In a round, even the only one, the loops of `change` would stay on its thread.
+		if items.length < 2 { try items.map(change) } else { try std.parallel.map(items, change) }
 	} @else {
 		try items.map(change)
 	}

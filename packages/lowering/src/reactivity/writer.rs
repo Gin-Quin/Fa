@@ -32,6 +32,8 @@ pub(super) struct Writer<'a> {
 	finalize: Option<Statement>,
 	/// None after a statement that never completes.
 	known: Option<Known>,
+	/// The loops that the writer adds.
+	added_loops: u32,
 }
 
 impl<'a> Writer<'a> {
@@ -55,6 +57,7 @@ impl<'a> Writer<'a> {
 			statements: Vec::new(),
 			finalize: None,
 			known: Some(Known::default()),
+			added_loops: 0,
 		}
 	}
 

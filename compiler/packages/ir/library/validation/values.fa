@@ -114,7 +114,7 @@ export namespace = {
 		mutable isValid = result == voidType
 		if read is not none {
 			let given = stored(validator, program, read)
-			ownership.checkHandle(validator, program, read, result)
+			ownership.checkHandle(validator, read, given, result)
 			isValid = validator.types.hasValues(result)
 				and (given is none or fits(validator.types, result, given, read))
 		}
@@ -175,7 +175,7 @@ export namespace = {
 				let valueType = argumentType(validator, program, read, input)
 				let isLent = read is Operand.Borrow
 					or read is Operand.Place and input == Input.parameter
-				argument(validator, program, read, valueType, receiver, isLent, rule)
+				argument(validator, read, valueType, receiver, isLent, rule)
 			}
 		}
 		if input == Input.field {
@@ -190,7 +190,6 @@ export namespace = {
 
 	function argument = (
 		validator: Validator
-		program: Program
 		read: Operand
 		given: TypeId?
 		expected: Expected?
@@ -201,7 +200,7 @@ export namespace = {
 			return
 		}
 		if not isLent {
-			ownership.checkHandle(validator, program, read, expected.valueType)
+			ownership.checkHandle(validator, read, given, expected.valueType)
 		}
 		if given is none {
 			return
@@ -292,7 +291,7 @@ function resultOf = (
 		Value.Use as { operand as read } => {
 			let source = stored(validator, program, read)
 			if target is not none {
-				ownership.checkHandle(validator, program, read, target)
+				ownership.checkHandle(validator, read, source, target)
 			}
 			if source is not none and not validator.types.hasValues(source) {
 				validator.report(Rule.operandTypes, "cannot use a {validator.show(source)} operand")

@@ -609,9 +609,16 @@ impl<'tree> Checker<'tree> {
 					_ => {}
 				}
 			}
-			// The arguments are checked for their own errors, even when the method is refused.
+			// The arguments are checked for their own errors, even when the method is refused. A
+			// method that is not known could take a spread.
+			let Some(receiver) = receiver else {
+				let given = |&argument| syntax::spread(self.tree, argument).unwrap_or(argument);
+				let given: Vec<_> = arguments.iter().map(given).collect();
+				self.arguments(body, &given, &[], None);
+				return None;
+			};
 			self.arguments(body, arguments, &[], None);
-			match (receiver?, member) {
+			match (receiver, member) {
 				(receiver, View::Name(name)) => {
 					self.builtin_member(receiver, name, Some(arguments), span)
 				}

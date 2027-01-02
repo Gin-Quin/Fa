@@ -278,6 +278,11 @@ fn value(statement: &Statement) -> Option<&Value> {
 	}
 }
 
+/// Whether the statement gives the items of a collection to another one.
+fn appends(statement: &Statement) -> bool {
+	called(statement) == Some(Callee::Builtin(Builtin::ArrayAppend))
+}
+
 /// Whether the function can end during the call: it fails, or its task is cancelled while it waits.
 fn can_end(callee: Callee) -> bool {
 	match callee {
@@ -399,9 +404,14 @@ impl Analysis<'_> {
 		let source = site.input(index);
 		let span = source.map_or_else(|| site.span(), |s| s.span);
 		let mut category = self.category(place, source);
-		if let (Some(source), Some(target)) =
-			(self.source(place, source), self.destination(here, index))
-		{
+		let is_spread = appends(self.flow.steps[here]);
+		let given = self.source(place, source);
+		// An append stores the items of the collection, not the collection.
+		let given = match is_spread {
+			true => given.and_then(|ty| self.types.collection_item(ty)),
+			false => given,
+		};
+		if let (Some(source), Some(target)) = (given, self.destination(here, index)) {
 			category = self
 				.projected(source, target, place, input, &mut decision.omitted)
 				.map_err(|reason| {
@@ -411,6 +421,9 @@ impl Analysis<'_> {
 						self.cannot_take(Some(here), place, span, false)
 					}
 				})?;
+			if is_spread && !decision.omitted.is_empty() {
+				return Err(self.unique_copy(place, span));
+			}
 		}
 		match input {
 			Operand::Copy(_) if category == Category::Unique => Err(self.unique_copy(place, span)),

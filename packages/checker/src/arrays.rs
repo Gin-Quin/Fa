@@ -121,6 +121,17 @@ impl<'tree> Checker<'tree> {
 		item
 	}
 
+	/// The type of the items that a collection gives to a receiver of this type.
+	pub(crate) fn spread_as(&mut self, value: &Value, item: Type) -> Option<Type> {
+		let given = self.spread_type(value)?;
+		if !self.types.accepts(item, given) {
+			let message = "Spread a collection with compatible elements";
+			self.error(codes::TYPE_MISMATCH, message, value.span());
+			return None;
+		}
+		Some(given)
+	}
+
 	/// A declaration must give every array a known item type after joining its ways.
 	pub fn inferred_type(&mut self, value_type: Type, span: SourceSpan) -> Option<Type> {
 		if self.types.needs_item_type(value_type) {

@@ -1,0 +1,37 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+function handle = (id: Integer) => Handle { id }
+do {
+	mutable items = [handle(1)]
+	let others = [handle(2), handle(3)]
+	-- The last use of a list gives its resources away, and so does a list without a name.
+	items.push(...others, handle(4), ...[handle(5)])
+	console.log("kept", items.length)
+	items.delete(1)
+}
+console.log("done")
+-- prints: kept 5
+-- prints: drop 2
+-- prints: drop 1
+-- prints: drop 3
+-- prints: drop 4
+-- prints: drop 5
+-- prints: done
+
+-- A list that has no room destroys what it does not take.
+function fill = (others: Array<Integer>) => {
+	mutable items: InlineArray<Handle, 2> = [handle(6)]
+	mutable more: Array<Handle> = []
+	for id in others { more.push(handle(id)) }
+	items.push(...more) catch _ => console.log("full")
+	console.log("end", items.length)
+}
+fill([7])
+fill([8, 9])
+-- prints: end 2
+-- prints: drop 6
+-- prints: drop 7
+-- prints: full
+-- prints: end 1
+-- prints: drop 8
+-- prints: drop 9
+-- prints: drop 6

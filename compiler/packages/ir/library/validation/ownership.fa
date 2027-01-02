@@ -416,17 +416,16 @@ export namespace = {
 	-- Only a move gives a task or an observer to a place that can hold one, at any depth.
 	function checkHandle = (
 		validator: Validator
-		program: Program
 		operand: Operand
+		given: TypeId?
 		target: TypeId
 	): Void mutates validator.errors => {
-		if operand is not Operand.Copy and operand is not Operand.Place {
+		if given is none or operand is not Operand.Copy and operand is not Operand.Place {
 			return
 		}
 		use types = validator.types
-		let source = operand.place.valueType(types, validator.owner(program)) ?? return
 		let isCopied = types
-			.shared(target, source)
+			.shared(target, given)
 			.some((pair) => types.holdsHandle(pair.right) and types.holdsHandle(pair.left))
 		if isCopied {
 			validator.report(

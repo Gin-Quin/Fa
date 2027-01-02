@@ -337,7 +337,6 @@ function keyIndex = (
 	let given = values.operand(validator, program, read)
 	values.argument(
 		validator
-		program
 		read
 		given
 		if key is none { none } else { { name = "key", valueType = key } }

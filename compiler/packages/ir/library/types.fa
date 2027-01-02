@@ -667,6 +667,9 @@ export namespace = {
 			found
 		}
 
+		-- What an append takes its items from: an array, a table or bytes.
+		function collection = (self, id: TypeId): Sequence? => self.sequence(id) ?? self.bytes(id)
+
 		-- The type of the keys of a set or a map.
 		function key = (self, id: TypeId): TypeId? => {
 			use kind = self.kind(id)

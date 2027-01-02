@@ -55,6 +55,14 @@ const TAKE_ROOM: &str = "\
 	%offset = mul i64 %length, %2
 	%room = getelementptr i8, ptr %items, i64 %offset
 	ret ptr %room";
+/// The same with a number of items.
+const ROOMS: &str = "\
+	%place = getelementptr i8, ptr %0, i64 8
+	%length = load i64, ptr %place
+	%limit = getelementptr i8, ptr %0, i64 16
+	%capacity = load i64, ptr %limit
+	%free = sub i64 %capacity, %length
+	%skips = icmp ule i64 %1, %free";
 
 pub const WORD: Machine = Machine::Integer(64);
 const POINTER: Machine = Machine::Pointer;
@@ -112,6 +120,8 @@ pub const ALLOCATE_ITEMS: Function =
 	function("fa_allocate_items", Some(POINTER), &[WORD, WORD]).unless(NO_ITEM, "ret ptr null");
 pub const ARRAY_OPEN: Function =
 	function("fa_array_open", Some(POINTER), &[POINTER, WORD, WORD, WORD]).unless(ROOM, TAKE_ROOM);
+pub const ARRAY_RESERVE: Function =
+	function("fa_array_reserve", None, &[POINTER, WORD, WORD, WORD]).unless(ROOMS, "ret void");
 pub const ARRAY_CLOSE: Function = function("fa_array_close", None, &[POINTER, WORD, WORD]);
 pub const ARRAY_SWAP: Function = function("fa_array_swap", None, &[POINTER, WORD, WORD, WORD]);
 pub const ARRAY_REVERSE: Function = function("fa_array_reverse", None, &[POINTER, WORD]);

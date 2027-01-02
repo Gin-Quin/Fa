@@ -331,6 +331,8 @@ impl Accesses<'_, '_> {
 				}
 			}
 			Builtin::PoolAdd => self.store(length),
+			Builtin::ArrayAppend if change.is_pool(self.code.function) => self.store(length),
+			Builtin::ArrayReserve => {}
 			Builtin::ArrayDelete | Builtin::ArrayTake if change.is_pool(self.code.function) => {
 				let item = collection.item(Some(change.indices[0].clone()));
 				if is_used {

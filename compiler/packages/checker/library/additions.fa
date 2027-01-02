@@ -1,0 +1,371 @@
+-- The items that `push` and `add` receive, by the rules of a variadic parameter: values, and
+-- collections that are spread. They go in once the last argument has run, without a list in between.
+use { append, at } = deps.foundation
+use { NodeId } = deps.parser.nodes
+use { SourceSpan } = deps.parser.source
+use arithmetic = root.arithmetic
+use arrayMethods = root.arrayMethods.core
+use arrays = root.arrays
+use { Checker } = root.check
+use {
+	ArithmeticOperator
+	ArrayStorage
+	Builtin
+	Callee
+	Code
+	ComparisonOperator
+	ExpressionKind
+	Statement
+	Target
+	ValueType
+} = root.checked.core
+use codes = root.codes
+use comparisons = root.comparisons
+use construction = root.construction
+use errors = root.errors
+use expressions = root.expressions
+use { Bound, Proof, Side } = root.facts
+use fieldFacts = root.fieldFacts
+use { FieldChange } = root.fieldFacts
+use functionArguments = root.functions.arguments
+use { Interval } = root.intervals
+use intervals = root.intervals
+use iteration = root.iteration
+use listItems = root.listItems
+use objects = root.objects.core
+use pools = root.pools
+use recordStores = root.recordStores
+use references = root.references.core
+use { Change } = root.references.core
+use { Body } = root.scopes
+use syntax = root.syntax
+use { View } = root.syntax
+use fresh = root.tasks.fresh
+use { Effects, Value, Wants } = root.values
+use { changeStatement, keepsForm } = additions
+
+export namespace = {
+	-- Whether the call adds one item, which it gives itself.
+	function addsOne = (checker: Checker, arguments: Array<NodeId>): Boolean => {
+		let argument = arguments.get(0)
+		arguments.length == 1
+			and argument is not none
+			and syntax.spread(checker.tree, argument) is none
+	}
+
+	-- Whether a collection of these items can give them without any code for each one.
+	function keepsForm = (
+		checker: Checker
+		given: ValueType
+		item: ValueType
+	): Boolean mutates checker.state.types => {
+		if given == item { return true }
+		let target = checker.state.types.array(item)
+		let source = checker.state.types.array(given)
+		use types = checker.state.types
+		types.accepts(target, source)
+			and not recordStores.changesRecords(types, given, item)
+			and not types.holdsFunction(given)
+			and not types.holdsTask(given)
+			and not types.holdsLent(given)
+	}
+
+	-- `items.push(first, ...others)`, and `pool.add(first, ...others)`, which gives no place.
+	function addItems = (
+		checker: Checker
+		body: Body
+		given: Value
+		name: String
+		arguments: Array<NodeId>
+		span: SourceSpan
+	): Value? mutates checker.state, body => {
+		mutable collection = copy given
+		let valueType = collection.valueType()
+		assert valueType is ValueType.Array
+		mutable statements: Array<Statement> = []
+		let local = iteration.mutableReceiver(checker, body, collection, name, statements)
+			?? return none
+		let path = objects.writablePath(checker, body, collection, statements) ?? return none
+		mutable effects = collection.effects
+		mutable additions: Array<Addition> = []
+		let call = Call { name, arguments = copy arguments, span }
+		for argument, position in arguments {
+			let next = iteration.selecting(body, (body, mark): Evaluated? => {
+				let next = addition(checker, body, collection, call, position, statements)
+					?? return none
+				-- A collection that waits for the last argument keeps its place and its items.
+				let later = checker.span(argument)
+				for { value, isSpread } in additions {
+					if not isSpread { continue }
+					let held = value.expression
+					if not references.checkHeld(checker, body, held, mark, later) { return none }
+					use { code, types } = checker.state
+					if iteration.rewrites(body, types, code, mark, held) {
+						references.reportHeld(checker, later)
+						return none
+					}
+				}
+				next
+			})
+				?? return none
+			effects = effects.followedBy(next.effects)
+			if not effects.completes {
+				return Value.stopped(checker.state.code, statements, effects, span)
+			}
+			if next.addition is not none { additions.push(next.addition) }
+		}
+		arrays.measure(checker, body, collection)
+		let length = collection.side()
+		let { range, count } = added(checker, body, additions, span) ?? return none
+		let isFresh = additions.every(
+			(addition) => fresh.isFresh(checker, body, addition.value.expression)
+		)
+			and fresh.holdsFresh(body, local)
+		mutable puts: Array<Statement> = []
+		-- A block that grows once holds them all. The other targets find the room themselves.
+		if additions.length > 1
+			and valueType.storage is ArrayStorage.Dynamic
+			and checker.target == Target.native {
+			puts.push(changeStatement(checker.state.code, Builtin.arrayReserve, collection, count))
+		}
+		for { value, isSpread } in additions {
+			if isSpread {
+				puts.push(
+					changeStatement(checker.state.code, Builtin.arrayAppend, collection, value)
+				)
+			} else {
+				let put = pools.putItem(checker, collection, value, span)
+				puts.push(Statement.Expression { value = put.expression })
+			}
+		}
+		let capacity = valueType.capacity()
+		if capacity is none { append(statements, puts) } else {
+			let add = arrayMethods.voidBlock(checker.state.code, puts, Effects.nothing(), span)
+			let room = Room { capacity, range, count }
+			let checked = withRoom(checker, body, collection, room, add, span) ?? return none
+			effects = effects.followedBy(checked.effects)
+			statements.push(Statement.Expression { value = checked.expression })
+		}
+		let change = if valueType.keepsPlaces() { Change.RetainItems } else { Change.Payload }
+		if not iteration.checkChange(checker, body, local, path, span, change) { return none }
+		if isFresh { body.facts.setFresh(local, true) }
+		fieldFacts.changeFields(checker, body, local, path, FieldChange.Contents, span)
+		let slot = fieldFacts.lengthSlot(checker, body, local, path, valueType, span)
+		if slot is not none {
+			body.facts.assign(slot, longer(body.facts.resolve(length), range))
+			references.syncAliases(checker, body, slot, none)
+		}
+		arrayMethods.voidBlock(checker.state.code, statements, effects, span)
+	}
+
+	-- An operation that gives nothing.
+	function changeStatement = (
+		code: Code
+		builtin: Builtin
+		collection: Value
+		value: Value
+	): Statement mutates code => {
+		let kind = ExpressionKind.Call {
+			callee = Callee.Builtin { builtin }
+			arguments = [collection.expression, value.expression]
+		}
+		Statement.Expression { value = code.add(kind, ValueType.Void, collection.span()) }
+	}
+}
+
+-- An item, or a collection that gives each of its own.
+type Addition = { value: Value, isSpread: Boolean }
+
+-- What an argument adds. A collection without items adds nothing.
+type Evaluated = { addition: Addition?, effects: Effects }
+
+type Call = { name: String, arguments: Array<NodeId>, span: SourceSpan }
+
+-- What an inline array must have room for.
+type Room = { capacity: UInt32, range: Interval, count: Value }
+
+function addition = (
+	checker: Checker
+	body: Body
+	receiver: Value
+	call: Call
+	position: Integer
+	statements: Array<Statement>
+): Evaluated? mutates checker.state, body, statements => {
+	let item = checker.state.types.arrayItem(receiver.valueType()) ?? return none
+	use { name, arguments, span } = call
+	let argument = at(arguments, position)
+	let source = syntax.spread(checker.tree, argument)
+	if source is none {
+		let supplied = syntax.suppliedArgument(checker.tree, argument)
+		if supplied is not none and arguments.length > 1 {
+			let message = "Give the items of `{name}` by position"
+			checker.error(codes.namedVariadic, message, supplied.name.span())
+			return none
+		}
+		let given = if supplied is none { argument } else {
+			functionArguments.singleArgument(checker, name, span, arguments, "item") ?? return none
+		}
+		let { values, effects } = arrayMethods.changeArguments(
+			checker
+			body
+			receiver.expression
+			name
+			[{ name = "item", valueType = item }]
+			[{ position = 0, argument = given }]
+			statements
+		)
+			?? return none
+		let value = copy values.get(0)
+		let addition = if value is none { none } else { Addition { value, isSpread = false } }
+		return { addition, effects }
+	}
+	spreadAddition(
+		checker
+		body
+		receiver
+		name
+		source
+		item
+		position + 1 == arguments.length
+		statements
+	)
+}
+
+function spreadAddition = (
+	checker: Checker
+	body: Body
+	receiver: Value
+	name: String
+	source: NodeId
+	item: ValueType
+	isLast: Boolean
+	statements: Array<Statement>
+): Evaluated? mutates checker.state, body, statements => {
+	let array = checker.state.types.array(item)
+	let wants = if syntax.view(checker.tree, source) is View.List {
+		Wants.Type { valueType = array }
+	} else {
+		Wants.Value
+	}
+	mutable value = expressions.value(checker, body, source, wants) ?? return none
+	let effects = value.effects
+	let given = if effects.completes { arrays.spreadAs(checker, value, item) ?? return none } else {
+		ValueType.Never
+	}
+	if given is ValueType.Never {
+		statements.push(Statement.Expression { value = value.expression })
+		return { addition = none, effects }
+	}
+	if not keepsForm(checker, given, item) {
+		value = construction.collectItems(checker, body, value, array) ?? return none
+	}
+	mutable read = copy value
+	let copies = read.copySource(checker.state.code)
+	if not copies {
+		let message = "`{name}` changes the collection that gives these items. Spread a copy of it, with `...copy`"
+		if not iteration.checkAlias(checker, body, receiver.expression, read.expression, message) {
+			return none
+		}
+	}
+	-- Nothing changes the place of a copy between the last argument and the call, but the call.
+	use { code, types } = checker.state
+	let isShared = iteration.sharedPlace(body, types, code, receiver.expression, read.expression)
+		is not none
+	let isKept = copies and (isShared or not isLast)
+	if not isKept and iteration.place(checker.state.code, read.expression) is not none {
+		objects.placePath(checker, body, read, statements, false) ?? return none
+		if copies { read.copied(checker.state.code) }
+		value = read
+	} else {
+		let valueType = value.valueType()
+		let written = value.span()
+		let local = functionArguments.bindArgument(checker, body, valueType, value, statements)
+			?? return none
+		value = functionArguments.wholeArgument(checker, body, local, valueType, written)
+			?? return none
+	}
+	{ addition = Addition { value, isSpread = true }, effects }
+}
+
+-- How many items the arguments add, as they are once the last one has run.
+function added = (
+	checker: Checker
+	body: Body
+	additions: Array<Addition>
+	span: SourceSpan
+): { range: Interval, count: Value }? mutates checker.state, body => {
+	let integer = ValueType.Integer(expressions.integer(checker))
+	mutable items = 0n
+	for { isSpread } in additions { if not isSpread { items += 1n } }
+	mutable count = Value.integer(checker.state.code, items, integer, span)
+	for { value, isSpread } in additions {
+		if not isSpread { continue }
+		mutable source = copy value
+		source.copySource(checker.state.code)
+		arrays.measure(checker, body, source)
+		let length = arrays.length(checker, source, span)
+		count = arithmetic.binary(checker, body, ArithmeticOperator.add, count, length, Wants.Type {
+			valueType = integer
+		})
+			?? return none
+	}
+	{ range = listItems.withinLengths(count.side().interval), count }
+}
+
+-- The length after the call.
+function longer = (length: Side, added: Interval): Side => {
+	if added.minimum == added.maximum { return length.plus(added.minimum) }
+	let sum = intervals.arithmetic(ArithmeticOperator.add, length.interval, added)
+	Side.within(listItems.withinLengths(sum))
+}
+
+-- Adds the items when the inline array has room for all of them, else fails before the first.
+function withRoom = (
+	checker: Checker
+	body: Body
+	array: Value
+	room: Room
+	add: Value
+	span: SourceSpan
+): Value? mutates checker.state, body => {
+	use { capacity, range, count } = room
+	let limit = BigInt(capacity)
+	function fitting = (count: BigInt): Bound => Bound {
+		left = array.side()
+		right = Side.within(Interval.exact(limit))
+		maximum = -count
+	}
+	if body.facts.prove(fitting(range.maximum)) == Proof.always { return copy add }
+	if body.facts.prove(fitting(range.minimum)) == Proof.never {
+		let message = if range.minimum == 1n {
+			"This inline array is full ({capacity} items). Remove an item or increase its capacity"
+		} else {
+			"This inline array has no room for {range.minimum} more items ({capacity} items at most). Remove some or increase its capacity"
+		}
+		checker.error(codes.inlineFull, message, span)
+		return none
+	}
+	-- The handler sees the previous length. Only the successful path learns room.
+	let integer = ValueType.Integer(expressions.integer(checker))
+	mutable length = arrays.length(checker, array, array.span())
+	mutable most = limit + 1n
+	if range.minimum == range.maximum { most -= range.minimum } else {
+		length = arithmetic.binary(
+			checker
+			body
+			ArithmeticOperator.add
+			length
+			count
+			Wants.Type { valueType = integer }
+		)
+			?? return none
+	}
+	let end = Value.integer(checker.state.code, most, integer, span)
+	let fits = comparisons.compared(checker, [length, end], [ComparisonOperator.less], span)
+		?? return none
+	let failure = errors.operationFailure(checker, body, "push", "CapacityError", [], span)
+		?? return none
+	body.facts.learn(fitting(range.minimum))
+	errors.choice(checker, fits, add, failure, ValueType.Void, span)
+}

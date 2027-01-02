@@ -13,6 +13,7 @@ use {
 	LocalId
 	observes
 	Operand
+	operandPlace
 	Parallel
 	Place
 	placeOf
@@ -53,6 +54,7 @@ use {
 	voidType
 } = root.types
 use { place, Rule, Validator, writeThrough } = root.validation.core
+use { startsWith } = root.validation.flow
 use { Expected, fits, Input } = root.validation.values
 
 export namespace = {
@@ -654,10 +656,25 @@ function changeCall = (
 		)
 	}
 	if change.value is not none {
-		let given = values.stored(validator, program, change.value)
+		mutable given = values.stored(validator, program, change.value)
+		if builtin == Builtin.arrayAppend {
+			-- The engines read the source while the receiver grows.
+			let source = if given is not none and isOther(change.value, change.place) {
+				validator.types.collection(given)
+			} else {
+				none
+			}
+			if source is none {
+				validator.report(
+					Rule.callArguments
+					"{builtinName(builtin)} adds the items of another collection"
+				)
+				return none
+			}
+			given = source.item
+		}
 		values.argument(
 			validator
-			program
 			change.value
 			given
 			{ name = "item", valueType = sequence.item }
@@ -668,9 +685,21 @@ function changeCall = (
 	changeResult(validator.types, builtin, sequence.item)
 }
 
+-- Whether the operand is a place that holds no part of the changed one, nor the reverse.
+function isOther = (read: Operand, changed: Place): Boolean => {
+	let source = operandPlace(read)
+	source is not none
+		and (source.local != changed.local
+			or not startsWith(source.path, changed.path)
+				and not startsWith(changed.path, source.path))
+}
+
 -- Why a collection can't receive the change.
 function refusalOf = (kind: TypeKind, builtin: Builtin): String? => {
 	if kind is TypeKind.Array {
+		if builtin == Builtin.arrayAppend {
+			return none
+		}
 		if kind.storage is ArrayStorage.Growing and builtin != Builtin.arrayPush {
 			return "would move or remove the items of a growing array"
 		}

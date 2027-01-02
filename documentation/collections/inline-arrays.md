@@ -59,7 +59,7 @@ console.log(items.length, items.capacity, indexed) -- 3 4 [1, 3, 5]
 
 ## Adding and removing items
 
-- `push(value)` appends one item and returns nothing.
+- `push(...values)` appends items and returns nothing. Like the `push` of an [array](/collections/arrays#adding-and-removing-items), it takes several items and spread collections.
 - `pop()` removes and returns the last item, or `none` when empty.
 - `delete(index)` destroys the indexed item and shifts the following items left.
 - `take(index)` removes and returns the indexed item, shifting the following items left.
@@ -77,7 +77,7 @@ values.push(7)
 values.push(7)
 ```
 
-A push to a list that is certainly full is a compile-time error. Remove an item or choose a larger capacity. When the compiler cannot prove there is room, `push` throws `CapacityError.InlineFull`. Propagate it with `try` or handle it with `catch`. A full-list failure leaves the list unchanged.
+A push to a list that is certainly full is a compile-time error. Remove an item or choose a larger capacity. When the compiler cannot prove there is room, `push` throws `CapacityError.InlineFull`. Propagate it with `try` or handle it with `catch`. There is room for all the items of the call or for none of them: a failure leaves the list unchanged.
 
 ```fa
 function append = (source: InlineArray<Integer, 4>, value: Integer): Integer
@@ -136,7 +136,7 @@ Equality compares the length and corresponding initialized items in order. Unuse
 
 The [checker](../../packages/checker/src/arrays.rs) evaluates a constant capacity from 0 through 4294967295. The type retains that capacity. The IR needs only the initialized items and the integer constant where the program observes capacity. The interpreter and JavaScript use their ordinary array storage.
 
-An oversized literal or a push to a known full array gives `CL062`. An uncertain push checks the length and fails with `CapacityError.InlineFull` before changing the array. A proven push needs no branch. The [programs](../../conformance/level-1/inline-arrays/) cover failure, copying, indexing and the empty prefix.
+An oversized literal or a push to a known full array gives `CL062`. An uncertain push checks the length that the array would have and fails with `CapacityError.InlineFull` before changing the array. A proven push needs no branch. The [programs](../../conformance/level-1/inline-arrays/) cover failure, copying, indexing and the empty prefix.
 
 ### Level 2
 

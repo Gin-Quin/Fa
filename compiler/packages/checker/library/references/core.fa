@@ -974,15 +974,18 @@ export namespace = {
 			return false
 		}
 		if iteration.invalidated(body, checker.state.types, mark, place.root, place.path, false) {
-			checker.error(
-				codes.argumentAlias
-				"This code changes a value that an earlier part of the expression still uses, or waits while other tasks can change it. Put its result in a `let` first"
-				span
-			)
+			reportHeld(checker, span)
 			return false
 		}
 		true
 	}
+
+	function reportHeld = (checker: Checker, span: SourceSpan) mutates checker.state =>
+		checker.error(
+			codes.argumentAlias
+			"This code changes a value that an earlier part of the expression still uses, or waits while other tasks can change it. Put its result in a `let` first"
+			span
+		)
 
 	function checkReference = (
 		checker: Checker

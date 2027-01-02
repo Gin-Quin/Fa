@@ -155,6 +155,16 @@ console.log(users.pop()) -- Cleo
 users.clear() -- []
 ```
 
+`push` takes several items and [spread](#slicing-and-copying) collections, by the rules of a [variadic parameter](/functions/defining-functions#variadic-parameters). It evaluates its arguments from left to right, then adds the items in this order. An argument can't change a collection that an earlier one spreads. A spread list of objects or of resources [moves](/advanced/memory-management#structures) at its last use. To keep a list of objects, write `...copy others`.
+
+```fa
+let others = [7, 8]
+mutable items = [1, 2]
+items.push(...others)
+items.push(3, ...others, 4)
+console.log(items) -- [1, 2, 7, 8, 3, 7, 8, 4]
+```
+
 `insert`, `delete` and `take` use the same [bounds checks](#smart-bound-checks) as indexing. `insert` also accepts `length` to append. `take` removes and returns the indexed item. `pop` removes and returns the last item or gives `none` for an empty array. The compiler knows the length at each step above, so no `try` is needed.
 
 Adding or removing items requires a mutable array. The effects specify which references become invalid. Declare an invalidated reference again with `use` before reading it. See [owned references](/advanced/owned-references#after-invalidation).
@@ -398,21 +408,21 @@ The [effects](/functions/defining-functions) below describe the [reference rules
 
 `invalidates` implies `mutates`. Writing an item preserves references to it and other items. It invalidates references into memory the old item owned, such as string slices and nested array elements. A flat item like an `Integer` has no such memory. See [mutations](/advanced/owned-references#mutations). Effect paths use the values before the call, so `self.length - 1` refers to the previous last item and popping an empty array invalidates nothing.
 
-Passing an item to a method that mutates its own array can cause an aliasing error. For example, `users.push(users[0])` could move the item while reading it. For a scalar item, write `let first = users[0]` and then `users.push(first)`. See [arguments that alias](/advanced/reference-checking#arguments-that-alias).
+Passing an item to a method that mutates its own array can cause an aliasing error. For example, `users.push(users[0])` could move the item while reading it. For a scalar item, write `let first = users[0]` and then `users.push(first)`. To add the items of an array at its own end, write `users.push(...copy users)`. See [arguments that alias](/advanced/reference-checking#arguments-that-alias).
 
 ## How it works
 
 The native target keeps items **contiguous**, in a single block with a length and capacity. The following costs describe operations on that storage.
 
 - Indexing takes one memory access and iteration reads the block from start to end.
-- `push` appends when capacity allows. Otherwise it allocates a block twice as large and moves every item there. Doubling keeps the average cost constant.
+- `push` appends when capacity allows. Otherwise it allocates a block twice as large and moves every item there. Doubling keeps the average cost constant. A `push` of several items allocates once at most.
 - `insert` and `delete` shift subsequent items by one position.
 - `pop` shrinks the length.
 
 | Operation | Cost |
 | --- | --- |
 | `array[index]`, `get`, `pop` | constant |
-| `push` | constant on average |
+| `push` | constant on average for each item |
 | `insert`, `delete(index)` | linear in the number of items after `index` |
 | `includes`, `indexOf`, `find` | linear |
 

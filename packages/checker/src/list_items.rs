@@ -3,10 +3,11 @@
 
 use fa_parser::SourceSpan;
 
+use crate::additions::change;
 use crate::check::Checker;
 use crate::checked::{
-	ArithmeticOperator, ArrayStorage, Block, Expression, ExpressionKind, Integer, ListItem,
-	LocalId, Range, Statement, TableKind, TemplatePart, Type,
+	ArithmeticOperator, ArrayStorage, Block, Builtin, Category, Expression, ExpressionKind,
+	Integer, ListItem, LocalId, Range, Statement, TableKind, TemplatePart, Type,
 };
 use crate::codes;
 use crate::intervals::{Interval, arithmetic};
@@ -144,7 +145,7 @@ impl<'tree> Checker<'tree> {
 
 impl Interval {
 	/// No list has fewer items or more, whatever the numbers that its code multiplies.
-	fn within_lengths(self) -> Self {
+	pub(crate) fn within_lengths(self) -> Self {
 		let all = Interval::lengths();
 		let bound = |number: Integer| number.max(all.minimum).min(all.maximum);
 		Interval {
@@ -183,7 +184,7 @@ impl<'tree> Checker<'tree> {
 				collection: None,
 				joined: None,
 				rounds: &[],
-				append: Self::append_items,
+				append: Self::place_spread,
 			};
 			self.place_items(body, &mut block, &nowhere)?;
 			return Some(Value::stopped(block.statements, effects, span));
@@ -226,7 +227,7 @@ impl<'tree> Checker<'tree> {
 				collection: None,
 				joined,
 				rounds: &list.rounds,
-				append: Self::append_items,
+				append: Self::place_spread,
 			};
 			let (gathered, length) = self.gathered_items(body, items, ty, span, destination)?;
 			if let Some(result) = &gathered.result
@@ -362,7 +363,7 @@ impl<'tree> Checker<'tree> {
 		items: Vec<(bool, Value)>,
 		ty: Type,
 		span: SourceSpan,
-		append: impl Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Value>,
+		append: impl Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Statement>,
 	) -> Option<ExpressionKind> {
 		let items = items.into_iter().map(|(is_spread, value)| {
 			let span = value.span();
@@ -393,7 +394,7 @@ impl<'tree> Checker<'tree> {
 		mut destination: Destination<Append>,
 	) -> Option<(Block, Interval)>
 	where
-		Append: Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Value>,
+		Append: Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Statement>,
 	{
 		let local = body.temporary(span, ty)?;
 		let list = Value::new(ExpressionKind::Local(local), ty, span);
@@ -435,7 +436,7 @@ impl<'tree> Checker<'tree> {
 		destination: &Destination<Append>,
 	) -> Option<Interval>
 	where
-		Append: Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Value>,
+		Append: Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Statement>,
 	{
 		let mut length = Interval::exact(0);
 		for statement in &mut block.statements {
@@ -533,7 +534,7 @@ impl<'tree> Checker<'tree> {
 		destination: &Destination<Append>,
 	) -> Option<Statement>
 	where
-		Append: Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Value>,
+		Append: Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Statement>,
 	{
 		let span = item.value.span;
 		let Some(collection) = destination.collection.clone() else {
@@ -546,21 +547,52 @@ impl<'tree> Checker<'tree> {
 			}
 			let source =
 				Value::new(item.value.kind, ty, span).with(Some(item.length), Effects::NONE);
-			let ExpressionKind::Local(local) = collection.expression.kind else {
-				unreachable!("a list is filled in a local")
-			};
-			let folded = (destination.append)(self, body, source, collection)?;
-			return Some(Statement::Assign {
-				local,
-				path: Vec::new(),
-				value: folded.expression,
-			});
+			return (destination.append)(self, body, source, collection);
 		}
 		let value = self.placed_value(body, item.value, destination.joined)?;
 		let value = Value::new(value.kind, value.value_type, span);
 		let list = collection.span();
 		let push = self.put_item(collection, value, list);
 		Some(Statement::Expression(push.expression))
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	/// Adds the items of a collection to the list, in one operation when they keep their form.
+	fn place_spread(
+		&mut self,
+		body: &mut Body<'tree>,
+		source: Value,
+		list: Value,
+	) -> Option<Statement> {
+		let given = self.types.collection_item(source.value_type())?;
+		let item = self.types.collection_item(list.value_type())?;
+		if matches!(list.value_type(), Type::Array(id) if !id.is_bytes())
+			&& self.keeps_form(given, item)
+		{
+			// Like the item of a literal, a unique one never leaves its collection.
+			let is_unique = self.types.ownership(item) == Category::Unique;
+			let source = match is_unique {
+				true => source.copy_source().0.copied(),
+				false => source,
+			};
+			return Some(change(Builtin::ArrayAppend, &list, source));
+		}
+		let filled = list.expression.clone();
+		let folded = self.append_items(body, source, list)?;
+		Some(assigned_list(&filled, folded))
+	}
+}
+
+/// Gives the list the value that holds its items and those of a spread.
+pub(crate) fn assigned_list(list: &Expression, value: Value) -> Statement {
+	let ExpressionKind::Local(local) = list.kind else {
+		unreachable!("a list is filled in a local")
+	};
+	Statement::Assign {
+		local,
+		path: Vec::new(),
+		value: value.expression,
 	}
 }
 

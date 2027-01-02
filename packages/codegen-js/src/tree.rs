@@ -112,6 +112,11 @@ pub enum Iteration {
 	Some(Place),
 	/// Whether each item of a pool has an equal one of its own in the other pool.
 	Pair(Place),
+	/// The value that each item gives to the collection that receives them. A part that leaves its
+	/// owner is taken out of it.
+	Append {
+		takes: bool,
+	},
 }
 
 /// Reading a position or searching a string.

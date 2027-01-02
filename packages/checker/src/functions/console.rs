@@ -10,6 +10,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::contracts::Contract;
+use crate::list_items::assigned_list;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax;
 use crate::values::{CallFact, Effects, Value};
@@ -113,17 +114,20 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		source: Value,
-		initial: Value,
-	) -> Option<Value> {
+		lines: Value,
+	) -> Option<Statement> {
 		let span = source.span();
-		self.fold_collection(body, source, initial, |checker, _, _, result, item, _| {
-			let text = checker.console_line(vec![item], span)?;
-			let push = Change::Push.call(vec![result, text], Type::Void, span);
-			Some(Block {
-				statements: vec![Statement::Expression(push.expression)],
-				result: None,
-			})
-		})
+		let list = lines.expression.clone();
+		let folded =
+			self.fold_collection(body, source, lines, |checker, _, _, result, item, _| {
+				let text = checker.console_line(vec![item], span)?;
+				let push = Change::Push.call(vec![result, text], Type::Void, span);
+				Some(Block {
+					statements: vec![Statement::Expression(push.expression)],
+					result: None,
+				})
+			})?;
+		Some(assigned_list(&list, folded))
 	}
 
 	pub(super) fn console_item(&mut self, value: &Value) -> Option<()> {

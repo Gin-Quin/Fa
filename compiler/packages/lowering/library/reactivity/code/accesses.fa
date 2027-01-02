@@ -537,6 +537,7 @@ function visitCollection = (
 			}
 		}
 		Builtin.poolAdd => store(length, found)
+		Builtin.arrayReserve => {}
 		Builtin.tablePut => {
 			assert change.value is not none
 			let item = entryPart(program, code, change.place, change.value)
@@ -555,6 +556,10 @@ function visitCollection = (
 			store(length, found)
 		}
 		else => {
+			if isPool and method is Builtin.arrayAppend {
+				store(length, found)
+				return
+			}
 			let isTaken = method is Builtin.arrayDelete | Builtin.arrayTake
 			let changed = if isTaken and isPool {
 				collection.item(deps.foundation.at(change.indices, 0))

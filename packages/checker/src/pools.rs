@@ -38,7 +38,8 @@ impl<'tree> Checker<'tree> {
 		Value::new(kind, slot, span).with(None, effects.then(Effects::effect(false, true)))
 	}
 
-	/// `add` gives the place of the new element. Code that reads a value there copies it.
+	/// `add` gives the place of the new element, when there is one. Code that reads a value there
+	/// copies it.
 	pub(crate) fn pool_add(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -47,6 +48,9 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
+		if !self.adds_one(arguments) {
+			return self.add_items(body, pool, "add", arguments, span);
+		}
 		let ty = pool.value_type();
 		let item = self.types.collection_item(ty)?;
 		let is_temporary = place(&pool.expression, None).is_none();

@@ -683,6 +683,10 @@ export namespace = {
 
 		function onlyGrows = (self): Boolean => self.storage.onlyGrows()
 
+		-- Whether the items stay where they are when others come.
+		function keepsPlaces = (self): Boolean =>
+			self.onlyGrows() or self.isPool() or self.capacity() is not none
+
 		-- The ordinary array of the same items.
 		function dynamic = (self): ArrayId => ArrayId {
 			item = self.item
@@ -3166,6 +3170,12 @@ export namespace = {
 		consoleError
 		arrayPush
 
+		-- Adds every item of a collection to an array or a pool.
+		arrayAppend
+
+		-- Makes room for the items that several calls are about to add.
+		arrayReserve
+
 		-- Gives the slot of the new item.
 		poolAdd
 
@@ -3217,7 +3227,7 @@ export namespace = {
 		}
 
 		function changesArray = (self): Boolean => when self is {
-			Self.arrayPush | Self.poolAdd | Self.arrayInsert | Self.arrayDelete | Self.arrayTake | Self.arrayPop | Self.arraySort | Self.arraySwap | Self.arrayReverse | Self.tablePut | Self.tableTake =>
+			Self.arrayPush | Self.arrayAppend | Self.arrayReserve | Self.poolAdd | Self.arrayInsert | Self.arrayDelete | Self.arrayTake | Self.arrayPop | Self.arraySort | Self.arraySwap | Self.arrayReverse | Self.tablePut | Self.tableTake =>
 				true
 			else => false
 		}

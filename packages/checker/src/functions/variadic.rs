@@ -127,15 +127,7 @@ impl<'tree> Checker<'tree> {
 				return Some(Value::stopped_operands(prefix, effects, span));
 			}
 			if spread.is_some() {
-				let element = self.spread_type(&value)?;
-				if !self.types.accepts(item, element) {
-					self.error(
-						codes::TYPE_MISMATCH,
-						"Spread a collection with compatible elements",
-						value.span(),
-					);
-					return None;
-				}
+				let element = self.spread_as(&value, item)?;
 				if !mutable && is_unique {
 					self.error(
 						codes::UNIQUE_COPY,

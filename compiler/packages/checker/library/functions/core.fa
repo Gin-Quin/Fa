@@ -810,7 +810,7 @@ export namespace = {
 		if syntax.spread(checker.tree, node) is not none {
 			checker.error(
 				codes.invalidSpread
-				"Spread a collection only into a variadic parameter"
+				"Spread a collection only into a list, a variadic parameter, `push` or the `add` of a pool"
 				checker.span(node)
 			)
 			return none

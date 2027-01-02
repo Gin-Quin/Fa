@@ -1,11 +1,12 @@
 //! What a store and a change of a collection tell their observers.
 
 use fa_ir::{
-	BinaryOperator, Builtin, Call, Constant, LengthUse, Operand, Overflow, Place, Range,
-	SourceStep, Statement, Type, UnaryOperator, Value,
+	BinaryOperator, Block, Builtin, Call, Constant, Label, LengthUse, Operand, Overflow, Place,
+	Range, SourceStep, Statement, Type, UnaryOperator, Value,
 };
 
 use super::Writer;
+use crate::reactivity::parts::Part;
 
 impl Writer<'_> {
 	/// Stores the value, then tells it. One that is compared and equals the one before changes
@@ -100,25 +101,36 @@ impl Writer<'_> {
 			}
 			// Nothing has read the place of the item yet.
 			Builtin::PoolAdd => self.change(&length),
+			Builtin::ArrayAppend => {
+				let source = change.value.and_then(Operand::place);
+				let count = self.length(source.expect("the collection to add"));
+				let append = |writer: &mut Self| {
+					if change.is_pool(code.function) {
+						return writer.change(&length);
+					}
+					let start = writer.length(change.place);
+					let ty = Type::Integer(Range::INT53);
+					let end = writer.compute(ty, BinaryOperator::Add, start.clone(), count.clone());
+					writer.change(&length);
+					writer.change_items(&collection, start, end);
+				};
+				self.when_filled(count.clone(), append);
+			}
+			Builtin::ArrayReserve => {}
 			Builtin::ArrayDelete | Builtin::ArrayTake if change.is_pool(code.function) => {
 				self.change(&length);
 				self.change(&collection.item(Some(change.indices[0].clone())));
 			}
 			Builtin::ArrayPop => {
 				let count = self.length(change.place);
-				let is_filled = self.compute(
-					Type::Boolean,
-					BinaryOperator::Greater,
-					count.clone(),
-					integer(0),
-				);
 				let pop = |writer: &mut Self| {
 					let ty = Type::Integer(Range::INT53);
-					let last = writer.compute(ty, BinaryOperator::Subtract, count, integer(1));
+					let last =
+						writer.compute(ty, BinaryOperator::Subtract, count.clone(), integer(1));
 					writer.change(&length);
 					writer.change(&collection.item(Some(last)));
 				};
-				self.when(is_filled, pop, |_| {});
+				self.when_filled(count.clone(), pop);
 			}
 			Builtin::TablePut => self.put(change.place, change.value.expect("the entry to put")),
 			Builtin::TableTake => {
@@ -130,6 +142,52 @@ impl Writer<'_> {
 				self.change(&items);
 			}
 		}
+	}
+
+	/// Tells changes that an empty collection does not make.
+	fn when_filled(&mut self, count: Operand, write: impl FnOnce(&mut Self)) {
+		let operator = BinaryOperator::Greater;
+		let is_filled = self.compute(Type::Boolean, operator, count, integer(0));
+		self.when(is_filled, write, |_| {});
+	}
+
+	/// Tells the items from a position to another one, and no item before them.
+	fn change_items(&mut self, collection: &Part, start: Operand, end: Operand) {
+		let index = self.temporary(Type::Integer(Range::INT53), Value::Use(start));
+		let position = Operand::Place(index.into());
+		let label = self.new_label();
+		let before = std::mem::take(&mut self.statements);
+		let is_end = self.compute(Type::Boolean, BinaryOperator::Equal, position.clone(), end);
+		let leave = |writer: &mut Self| writer.statements.push(Statement::Break(label));
+		self.when(is_end, leave, |_| {});
+		self.change(&collection.item(Some(position.clone())));
+		self.statements.push(Statement::Assign {
+			place: index.into(),
+			value: Value::Binary {
+				operator: BinaryOperator::Add,
+				left: position,
+				right: integer(1),
+				overflow: Overflow::Impossible,
+			},
+		});
+		let statements = std::mem::replace(&mut self.statements, before);
+		self.statements.push(Statement::Loop {
+			label,
+			parallel: None,
+			body: Block { statements },
+		});
+	}
+
+	/// A label that no loop of the function has.
+	fn new_label(&mut self) -> Label {
+		let statements = self.code.function.body.all_statements();
+		let labels = statements.filter_map(|statement| match statement {
+			Statement::Loop { label, .. } => Some(label.0 + 1),
+			_ => None,
+		});
+		let label = Label(labels.max().unwrap_or(0) + self.added_loops);
+		self.added_loops += 1;
+		label
 	}
 
 	/// A new entry changes the length. One that replaces another changes its value only.

@@ -49,7 +49,7 @@ impl Validator<'_, '_> {
 			None => *result == Type::Void,
 			Some(operand) => {
 				let given = self.stored(operand);
-				self.check_handle(operand, result);
+				self.check_handle(operand, given.as_ref(), result);
 				result.has_values() && given.is_none_or(|given| fits(result, &given, Some(operand)))
 			}
 		};
@@ -441,6 +441,7 @@ impl Validator<'_, '_> {
 			return None;
 		};
 		let refused = match shape.value_type {
+			Type::Array(..) if method == ArrayAppend => None,
 			Type::Array(_, ArrayStorage::Growing) if method != ArrayPush => {
 				Some("would move or remove the items of a growing array")
 			}
@@ -465,7 +466,24 @@ impl Validator<'_, '_> {
 			);
 		}
 		if let Some(value) = change.value {
-			let given = self.stored(value);
+			let mut given = self.stored(value);
+			if method == ArrayAppend {
+				// The engines read the source while the receiver grows.
+				let is_other = |source: &Place| {
+					let [read, changed] = [source, change.place].map(|place| &place.path);
+					source.local != change.place.local
+						|| !read.starts_with(changed) && !changed.starts_with(read)
+				};
+				let source = given
+					.as_ref()
+					.filter(|_| value.place().is_some_and(is_other));
+				let Some((_, given_item)) = source.and_then(Type::collection) else {
+					let message = format!("{method} adds the items of another collection");
+					self.report(Rule::CallArguments, message);
+					return None;
+				};
+				given = Some(given_item.clone());
+			}
 			self.argument(
 				value,
 				given,
@@ -605,7 +623,7 @@ impl Validator<'_, '_> {
 		if let Some((_, value_type)) = expected
 			&& !is_lent
 		{
-			self.check_handle(argument, value_type);
+			self.check_handle(argument, given.as_ref(), value_type);
 		}
 		if let (Some(given), Some((name, value_type))) = (given, expected)
 			&& (!fits(value_type, &given, Some(argument))
@@ -757,7 +775,7 @@ impl Validator<'_, '_> {
 			Value::Use(operand) => {
 				let given = self.stored(operand);
 				if let Some(target) = &target {
-					self.check_handle(operand, target);
+					self.check_handle(operand, given.as_ref(), target);
 				}
 				if let Some(given) = given.as_ref().filter(|given| !given.has_values()) {
 					self.report(Rule::OperandTypes, format!("cannot use a {given} operand"));

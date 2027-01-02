@@ -1,0 +1,64 @@
+mutable items = [1, 2]
+let words = ["a"]
+items.push("a", 3)          -- error: E-TYPE-1
+items.push(3, ...words)     -- error: E-TYPE-1
+items.push(...3)            -- error: FN029
+items.push(...0..3)         -- error: FN029
+items.push(..."ab")         -- error: FN029
+items.push(item = 3, 4)     -- error: FN026
+items.push(other = 3)       -- error: FN023
+items.insert(0, ...[3])     -- error: FN029
+let given = items.push(3, 4) -- error: E-DECL-9
+let fixed = [1]
+fixed.push(...items)        -- error: EFF007
+
+-- The collection that changes can't give the items. A copy can.
+items.push(...items)        -- error: EF030
+items.push(3, ...items)     -- error: EF030
+items.push(...copy items)
+mutable rows = [[1], [2]]
+rows.push(...rows)          -- error: EF030
+rows[0].push(...rows[1])
+function pick = (index: Integer) => {
+	if 0 <= index and index < rows.length and 0 < rows.length {
+		rows[0].push(...rows[index]) -- error: EF030
+	}
+}
+pick(1)
+
+-- Each round of a loop sees the array change.
+for item in items {
+	items.push(...[item])   -- error: E-LOOP-4
+}
+
+-- A later argument can't change the list that waits for it.
+mutable waiting = [1, 2]
+items.push(...waiting, waiting.pop() ?? 0) -- error: REF013
+items.push(waiting.pop() ?? 0, ...waiting)
+function change = (): Integer => {
+	rows = [[3]]
+	4
+}
+items.push(...(rows.get(0) ?? []), change())
+for row in rows { items.push(...row, change()) } -- error: REF013
+items.push(...copy waiting, waiting.pop() ?? 0)
+
+-- A receiver that has an error doesn't refuse the spread too.
+missing.push(...items)      -- error: E-DECL-1
+
+-- There is no room for two more items.
+mutable small: InlineArray<Integer, 3> = [1, 2]
+small.push(3, 4)            -- error: CL062
+small.push(...[3, 4])       -- error: CL062
+function add = (values: Array<Integer>, array: InlineArray<Integer, 3>) mutates array => {
+	array.push(...values)           -- error: E-ERR-3
+	array.push(1, 2, 3, ...values) catch _ => {}
+	array.push(1, 2, 3, 4, ...values) -- error: CL062
+}
+
+-- Several elements give no reference.
+type Person = { name: String }
+mutable pool: Pool<Person> = []
+use one = pool.add({ name = "Ada" })
+use two = pool.add({ name = "Bob" }, { name = "Cleo" }) -- error: REF004
+pool.add(...pool)           -- error: EF030

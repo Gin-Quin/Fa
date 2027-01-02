@@ -3,6 +3,7 @@
 use { at, hexadecimal } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
+use additions = root.additions
 use arrays = root.arrays
 use branches = root.branches
 use { Checker } = root.check
@@ -10,6 +11,9 @@ use {
 	ArithmeticOperator
 	ArrayStorage
 	BlockId
+	Builtin
+	Category
+	Code
 	ExpressionId
 	ExpressionKind
 	IntegerRange
@@ -39,7 +43,7 @@ use { View } = root.syntax
 use tables = root.tables
 use fresh = root.tasks.fresh
 use { Effects, Value, Wants, Way } = root.values
-use { List, listItem, ListItems } = listItems
+use { assignedList, List, listItem, ListItems, withinLengths } = listItems
 
 export namespace = {
 	type ListItems = Union {
@@ -194,7 +198,7 @@ export namespace = {
 			body: Body
 			source: Value
 			initial: Value
-		) => Value? mutates checker.state, body
+		) => Statement? mutates checker.state, body
 	): ExpressionKind? mutates checker.state, body => {
 		mutable given: Array<ExpressionId> = []
 		for { isSpread, value } in items {
@@ -206,6 +210,21 @@ export namespace = {
 		let { block } = gatheredItems(checker, body, given, valueType, span, destination, append)
 			?? return none
 		ExpressionKind.Sequence { block }
+	}
+
+	-- No list has fewer items or more, whatever the numbers that its code multiplies.
+	function withinLengths = (range: Interval): Interval => {
+		let all = Interval.lengths()
+		function bound = (number: BigInt): BigInt =>
+			intervals.least(intervals.greatest(number, all.minimum), all.maximum)
+		Interval { minimum = bound(range.minimum), maximum = bound(range.maximum) }
+	}
+
+	-- Gives the list the value that holds its items and those of a spread.
+	function assignedList = (code: Code, list: Value, value: Value): Statement => {
+		use kind = code.expression(list.expression).kind
+		assert kind is ExpressionKind.Local
+		Statement.Assign { local = kind.local, path = [], value = value.expression }
 	}
 }
 
@@ -283,14 +302,6 @@ function itemKey = (checker: Checker, item: Value): ExpressionId? mutates checke
 	key.copied(checker.state.code)
 	let quoted = ExpressionKind.Array { items = [key.expression] }
 	checker.state.code.add(quoted, array, key.span())
-}
-
--- No list has fewer items or more, whatever the numbers that its code multiplies.
-function withinLengths = (range: Interval): Interval => {
-	let all = Interval.lengths()
-	function bound = (number: BigInt): BigInt =>
-		intervals.least(intervals.greatest(number, all.minimum), all.maximum)
-	Interval { minimum = bound(range.minimum), maximum = bound(range.maximum) }
 }
 
 -- The items as far as the code completes, each one an `Item` or the code that adds some.
@@ -376,7 +387,7 @@ function stoppedLiteral = (
 	let statements = given.map((value) => Statement.Expression { value })
 	let block = checker.state.code.addBlock({ statements })
 	let nowhere: Destination = {}
-	if placeItems(checker, body, block, nowhere, construction.appendItems) is none {
+	if placeItems(checker, body, block, nowhere, placeSpread) is none {
 		return none
 	}
 	let kind = ExpressionKind.Sequence { block }
@@ -425,7 +436,7 @@ function filledList = (
 		valueType
 		span
 		destination
-		construction.appendItems
+		placeSpread
 	)
 		?? return none
 	body.facts.setFresh(local, list.isFresh)
@@ -461,7 +472,7 @@ function gatheredItems = (
 		body: Body
 		source: Value
 		initial: Value
-	) => Value? mutates checker.state, body
+	) => Statement? mutates checker.state, body
 ): {
 	block: BlockId
 	local: LocalId
@@ -500,7 +511,7 @@ function placeItems = (
 		body: Body
 		source: Value
 		initial: Value
-	) => Value? mutates checker.state, body
+	) => Statement? mutates checker.state, body
 ): Interval? mutates checker.state, body => {
 	let all = copy checker.state.code.block(block).statements
 	mutable length = Interval.exact(0n)
@@ -538,7 +549,7 @@ function placeRounds = (
 		body: Body
 		source: Value
 		initial: Value
-	) => Value? mutates checker.state, body
+	) => Statement? mutates checker.state, body
 ): Interval? mutates checker.state, body => {
 	let rounds = destination.rounds.filter((rounds) => rounds.counter == counter).get(-1)
 	if rounds is not none and rounds.key is not none {
@@ -560,7 +571,7 @@ function placeInside = (
 		body: Body
 		source: Value
 		initial: Value
-	) => Value? mutates checker.state, body
+	) => Statement? mutates checker.state, body
 ): Interval? mutates checker.state, body => when kind is {
 	ExpressionKind.If as { thenBlock, elseBlock } => {
 		let added = placeItems(checker, body, thenBlock, destination, append) ?? return none
@@ -628,7 +639,7 @@ function placedItem = (
 		body: Body
 		source: Value
 		initial: Value
-	) => Value? mutates checker.state, body
+	) => Statement? mutates checker.state, body
 ): Statement? mutates checker.state, body => {
 	let { value, isSpread, length } = item
 	let collection = copy destination.collection ?? return Statement.Expression { value }
@@ -643,11 +654,7 @@ function placedItem = (
 			written = span
 			interval = length
 		}
-		let list = copy collection.kind(checker.state.code)
-		if list is not ExpressionKind.Local { return none }
-		let local = list.local
-		let folded = append(checker, body, source, collection) ?? return none
-		return Statement.Assign { local, path = [], value = folded.expression }
+		return append(checker, body, source, collection)
 	}
 	let placed = placedValue(checker, body, value, destination.joined) ?? return none
 	let given = Value {
@@ -657,4 +664,29 @@ function placedItem = (
 	}
 	let push = pools.putItem(checker, collection, given, collection.span())
 	Statement.Expression { value = push.expression }
+}
+
+-- Adds the items of a collection to the list, in one operation when they keep their form.
+function placeSpread = (
+	checker: Checker
+	body: Body
+	source: Value
+	list: Value
+): Statement? mutates checker.state, body => {
+	let given = checker.state.types.collectionItem(source.valueType()) ?? return none
+	let item = checker.state.types.collectionItem(list.valueType()) ?? return none
+	let filled = list.valueType()
+	if filled is ValueType.Array
+		and not filled.isBytes()
+		and additions.keepsForm(checker, given, item) {
+		mutable added = copy source
+		-- Like the item of a literal, a unique one never leaves its collection.
+		if checker.state.types.ownership(item) == Category.unique {
+			added.copySource(checker.state.code)
+			added.copied(checker.state.code)
+		}
+		return additions.changeStatement(checker.state.code, Builtin.arrayAppend, list, added)
+	}
+	let folded = construction.appendItems(checker, body, source, list) ?? return none
+	assignedList(checker.state.code, list, folded)
 }

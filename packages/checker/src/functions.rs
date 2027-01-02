@@ -1686,7 +1686,7 @@ impl<'tree> Checker<'tree> {
 		if syntax::spread(self.tree, argument).is_some() {
 			self.error(
 				codes::INVALID_SPREAD,
-				"Spread a collection only into a variadic parameter",
+				"Spread a collection only into a list, a variadic parameter, `push` or the `add` of a pool",
 				self.span(argument),
 			);
 			return None;

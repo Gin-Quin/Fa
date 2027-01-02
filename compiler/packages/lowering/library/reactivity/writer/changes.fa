@@ -3,6 +3,7 @@ use {
 	Builtin
 	Call
 	constantType
+	Label
 	LengthUse
 	Operand
 	Overflow
@@ -17,7 +18,7 @@ use {
 	read
 } = deps.ir.program.core
 use { TypeId, booleanType, int53Type } = deps.ir.types
-use { at } = deps.foundation
+use { at, small } = deps.foundation
 use { constantOf, integer } = root.operands
 use { changesPool } = root.reactivity.code.accesses
 use { entryKey, entryPart, entryValues, partOf, taken } = root.reactivity.code.core
@@ -92,6 +93,11 @@ export namespace = {
 			}
 			-- Nothing has read the place of the item yet.
 			Builtin.poolAdd => change(pass, length)
+			Builtin.arrayAppend => {
+				assert changed.value is not none
+				changeAdded(program, pass, changed.place, changed.value, collection)
+			}
+			Builtin.arrayReserve => {}
 			Builtin.arrayPop => changeLast(pass, changed.place, collection)
 			Builtin.tablePut => {
 				assert changed.value is not none
@@ -122,6 +128,76 @@ function changeLast = (pass: Pass, place: Place, collection: Part) mutates pass.
 	change(pass, collection.at(SourceStep.Length))
 	change(pass, collection.item(last))
 	pass.writer.closeWhen(isFilled)
+}
+
+-- An empty collection adds nothing.
+function changeAdded = (
+	program: Program
+	pass: Pass
+	place: Place
+	source: Operand
+	collection: Part
+) mutates pass.writer => {
+	let given = operandPlace(source)
+	assert given is not none
+	let length = collection.at(SourceStep.Length)
+	let count = lengthOf(pass, given)
+	let isFilled = pass.writer.compute(booleanType, BinaryOperator.greater, count, integer(0n))
+	pass.writer.open()
+	if changesPool(program, pass.code(), place) {
+		change(pass, length)
+	} else {
+		let start = lengthOf(pass, place)
+		let end = pass.writer.compute(int53Type, BinaryOperator.add, start, count)
+		change(pass, length)
+		changeItems(program, pass, collection, start, end)
+	}
+	pass.writer.closeWhen(isFilled)
+}
+
+-- Tells the items from a position to another one, and no item before them.
+function changeItems = (
+	program: Program
+	pass: Pass
+	collection: Part
+	start: Operand
+	end: Operand
+) mutates pass.writer => {
+	let index = pass.writer.temporary(int53Type, Value.Use { operand = copy start })
+	let label = newLabel(program, pass)
+	pass.writer.open()
+	let isEnd = pass.writer.compute(booleanType, BinaryOperator.equal, read(index), end)
+	pass.writer.open()
+	pass.writer.push(Statement.Break { label })
+	pass.writer.closeWhen(isEnd)
+	change(pass, collection.item(read(index)))
+	pass.writer.push(Statement.Assign {
+		place = placeOf(index)
+		value = Value.Binary {
+			operator = BinaryOperator.add
+			left = read(index)
+			right = integer(1n)
+			overflow = Overflow.Impossible
+		}
+	})
+	let body = pass.writer.close()
+	pass.writer.push(Statement.Loop { label, parallelism = none, body })
+}
+
+-- A label that no loop of the function has.
+function newLabel = (program: Program, pass: Pass): Label mutates pass.writer.addedLoops => {
+	mutable first = 0
+	program
+		.functionAt(pass.writer.functionId)
+		.body
+		.eachStatement((statement) => {
+			if statement is Statement.Loop {
+				first = Math.max(first, statement.label + 1)
+			}
+		})
+	let label = small(first + pass.writer.addedLoops)
+	pass.writer.addedLoops += 1
+	label
 }
 
 -- Whether an equality accepts the operand beside a place of this type.

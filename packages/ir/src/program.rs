@@ -927,6 +927,11 @@ impl Type {
 		sequences.next().is_none().then_some(first)
 	}
 
+	/// What an append takes its items from: an array, a table or bytes.
+	pub fn collection(&self) -> Option<(Record<'_>, &Type)> {
+		self.sequence().or_else(|| self.bytes())
+	}
+
 	pub fn key(&self) -> Option<&Type> {
 		match self {
 			Type::Set(item) => Some(item),
@@ -1897,6 +1902,11 @@ pub enum Builtin {
 	ConsoleLog,
 	ConsoleError,
 	ArrayPush,
+	/// Add every item of a collection, in its order. The receiver can be a pool, whose free slots
+	/// are filled first, and so can the source.
+	ArrayAppend,
+	/// Make room for this many more items. It changes nothing that a program can see.
+	ArrayReserve,
 	ArrayInsert,
 	/// In a pool, the item leaves its slot free and moves no other one. So does a take.
 	ArrayDelete,
@@ -1979,6 +1989,8 @@ impl Builtin {
 		matches!(
 			self,
 			Self::ArrayPush
+				| Self::ArrayAppend
+				| Self::ArrayReserve
 				| Self::ArrayInsert
 				| Self::ArrayDelete
 				| Self::ArrayTake
@@ -2021,9 +2033,9 @@ impl Call {
 			return None;
 		};
 		let (indices, value): (&[_], _) = match (method, arguments) {
-			(ArrayPush | PoolAdd | TablePut, [value]) => (&[], Some(value)),
+			(ArrayPush | ArrayAppend | PoolAdd | TablePut, [value]) => (&[], Some(value)),
 			(ArrayInsert, [_, value]) => (&arguments[..1], Some(value)),
-			(ArrayDelete | ArrayTake | TableTake, [_])
+			(ArrayReserve | ArrayDelete | ArrayTake | TableTake, [_])
 			| (ArraySwap, [_, _])
 			| (ArrayPop | ArraySort | ArrayReverse, []) => (arguments, None),
 			_ => return None,

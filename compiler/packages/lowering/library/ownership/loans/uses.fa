@@ -466,7 +466,7 @@ function argumentChanges = (
 	}
 	Callee.Builtin as { builtin } => when builtin is {
 		Builtin.tablePut => Changes.Item
-		Builtin.arrayPush | Builtin.poolAdd =>
+		Builtin.arrayPush | Builtin.arrayAppend | Builtin.poolAdd =>
 			if keepsItems(program, code, input) { Changes.Added } else { Changes.All }
 		else => Changes.All
 	}

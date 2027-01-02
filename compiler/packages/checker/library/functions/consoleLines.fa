@@ -188,14 +188,14 @@ function appendPrinted = (
 	checker: Checker
 	body: Body
 	source: Value
-	initial: Value
-): Value? mutates checker.state, body => {
+	lines: Value
+): Statement? mutates checker.state, body => {
 	let span = source.span()
-	arrayMethods.foldCollection(
+	let folded = arrayMethods.foldCollection(
 		checker
 		body
 		source
-		initial
+		lines
 		(checker, _body, _local, result, item, _position): Block? => {
 			let text = consoleLines.consoleLine(checker, [copy item], span) ?? return none
 			let push = arrayMethods.changeCall(
@@ -208,4 +208,6 @@ function appendPrinted = (
 			{ statements = [Statement.Expression { value = push.expression }], result = none }
 		}
 	)
+		?? return none
+	listItems.assignedList(checker.state.code, lines, folded)
 }

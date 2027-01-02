@@ -2587,6 +2587,8 @@ impl<'source> Builder<'source> {
 			ConsoleLog => fa_ir::Builtin::ConsoleLog,
 			ConsoleError => fa_ir::Builtin::ConsoleError,
 			ArrayPush => fa_ir::Builtin::ArrayPush,
+			ArrayAppend => fa_ir::Builtin::ArrayAppend,
+			ArrayReserve => fa_ir::Builtin::ArrayReserve,
 			PoolAdd => fa_ir::Builtin::PoolAdd,
 			ArrayInsert => fa_ir::Builtin::ArrayInsert,
 			ArrayDelete => fa_ir::Builtin::ArrayDelete,
@@ -2629,13 +2631,28 @@ impl<'source> Builder<'source> {
 					ty => self.context.types.array_item(ty),
 				};
 				let mut arguments = vec![Operand::Place(place)];
-				arguments.extend(self.operands(rest, false, item));
+				match builtin {
+					ArrayAppend => arguments.push(self.spread(&rest[0])),
+					_ => arguments.extend(self.operands(rest, false, item)),
+				}
 				arguments
 			}
 		};
 		Call {
 			blocks,
 			..Call::new(Callee::Builtin(callee), arguments)
+		}
+	}
+
+	/// The collection whose items an append takes. A copy of them needs no list in between.
+	fn spread(&mut self, source: &Expression) -> Operand {
+		let (source, copies) = match &source.kind {
+			ExpressionKind::Copy(source) => (source.as_ref(), true),
+			_ => (source, false),
+		};
+		match self.operand(source) {
+			Operand::Place(place) if copies => Operand::Copy(place),
+			operand => operand,
 		}
 	}
 

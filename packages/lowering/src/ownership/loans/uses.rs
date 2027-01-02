@@ -321,7 +321,9 @@ impl<'ir> Walk<'_, 'ir> {
 				None => Changes::All,
 			},
 			Callee::Builtin(Builtin::TablePut) => Changes::Item,
-			Callee::Builtin(Builtin::ArrayPush | Builtin::PoolAdd) if self.keeps_items(input) => {
+			Callee::Builtin(Builtin::ArrayPush | Builtin::ArrayAppend | Builtin::PoolAdd)
+				if self.keeps_items(input) =>
+			{
 				Changes::Added
 			}
 			Callee::Builtin(_) => Changes::All,

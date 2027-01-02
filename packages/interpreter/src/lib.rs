@@ -1715,6 +1715,9 @@ impl<'run> Frame<'run> {
 			indices,
 			value,
 		} = change;
+		if method == ArrayReserve {
+			return Ok(Flow::Completed);
+		}
 		let (shape, item) = place
 			.value_type(self.function)
 			.and_then(Type::sequence)
@@ -1743,6 +1746,10 @@ impl<'run> Frame<'run> {
 		}
 		if reference.view.is_some() {
 			return Err(self.internal_error("a mutable view changed length"));
+		}
+		if method == ArrayAppend {
+			let source = self.read(value.expect("validated change"))?;
+			return self.append(&reference, &source, item, shape.value_type.is_pool());
 		}
 		if shape.value_type.is_pool() {
 			let value = value.map(|operand| self.read_as(operand, item));
@@ -1797,6 +1804,38 @@ impl<'run> Frame<'run> {
 					return Ok(Flow::Return(Some(removed)));
 				}
 			}
+			Ok(Flow::Completed)
+		})
+	}
+
+	/// Adds the items of a collection to an array or a pool.
+	fn append(
+		&self,
+		reference: &places::Reference<'run>,
+		source: &Datum<'run>,
+		item: &'run Type,
+		is_pool: bool,
+	) -> Result<Flow<'run>, i32> {
+		let Datum::Record(_, source) = source else {
+			unreachable!("validated change");
+		};
+		let given = source.value.iter();
+		let given = given.filter(|value| !matches!(value, Datum::Free));
+		let given = given.map(|value| self.project(value.clone(), item));
+		let given = given.collect::<Result<Vec<_>, i32>>()?;
+		if is_pool {
+			for value in given {
+				self.change_pool(reference, Builtin::PoolAdd, None, Some(value))?;
+			}
+			return Ok(Flow::Completed);
+		}
+		self.change_items(reference, |items| {
+			let bytes = (items.value.len() + given.len()) * size_of::<Datum>();
+			if !items.meter.resize(items.bytes, bytes) {
+				return Err(self.run.stop(OUT_OF_MEMORY));
+			}
+			items.bytes = bytes;
+			items.value.extend(given);
 			Ok(Flow::Completed)
 		})
 	}

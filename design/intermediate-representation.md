@@ -535,6 +535,8 @@ A direct call names a function of the program or a **built-in**. An indirect cal
 | Table put | `call table.put(items, item)` | A set or map place and an item | Inserts or replaces as in construction. Returns `true` only for a new key. |
 | Table take | `call table.take(items, index)` | A set or map place and a valid integer position | Removes and returns that item, shifting later items down. |
 | Array push | `call array.push(items, value)` | An array place and an item | Appends the item and returns `Void` |
+| Append | `call array.append(items, source)` | An array or pool place, and another place that holds an array, a table or bytes, read, copied or moved | Adds every item of the source in its order, converted as by a push, and returns `Void`. A pool takes the free slots first. The items move with a moved source |
+| Array room | `call array.reserve(items, count)` | An array place and an integer | Makes room for this many more items, in one block that doubles at least. The items stay the same, and an engine can ignore it |
 | Pool add | `call pool.add(pool, value)` | A pool place and an item | Puts the item in the slot freed last, or in a new one, and returns the slot |
 | Array insert | `call array.insert(items, index, value)` | An array place, an integer from zero through the length and an item | Inserts the item at the index, shifting later items up, and returns `Void` |
 | Array delete | `call array.delete(items, index)` | An array place and an integer index below the length and at least zero | Removes the item, shifting later items down, and returns `Void`. A pool frees the slot instead |
@@ -675,7 +677,7 @@ function_name = identifier | "%" ( identifier | number )
 label      = "@" number
 callee     = function_name | "@" name | "console.log" | "console.error"
            | "table.put" | "table.take"
-           | "array.push" | "array.insert" | "array.delete" | "array.take" | "array.pop"
+           | "array.push" | "array.append" | "array.reserve" | "array.insert" | "array.delete" | "array.take" | "array.pop"
            | "array.reverse" | "array.sort" | "array.swap" | "pool.add"
            | "task.wait" | "task.is_cancelled" | "task.result" | "task.cancel" | "task.first"
            | "task.first_failed" | "task.begin" | "task.yield" | "task.ticket" | "task.park" | "task.wake"
@@ -943,7 +945,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `OverflowOnArithmeticOnly` | writes `or stop`, `or wrap`, `or saturate`, `or none` or `or round` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never a union. |
 | `KnownCallee` | names existing functions for direct calls, closures and module bindings. An indirect call requires a local of plain function type. |
-| `CallArguments` | gives each call the number and the types of arguments its callee takes. A closure supplies a prefix of the target parameters. An indirect call supplies the remaining arguments. Both console calls accept every type with values. An array call requires a place with an array alternative, a plain integer for each index and an item that fits as in `array`. A growing array accepts `array.push` alone. A pool accepts `array.delete`, `array.take` and `pool.add`, which no other array accepts. A table call requires a table place and either a compatible item for `put` or an integer index for `take`. An observer call requires the place of an observer, and `watch` and `derive` a moved function of their exact type. A function argument follows the [rule of types](#23-types), including an object with more fields. A borrowed one keeps the storage of its arrays. A constant must be inside its range or belong to its enumeration. |
+| `CallArguments` | gives each call the number and the types of arguments its callee takes. A closure supplies a prefix of the target parameters. An indirect call supplies the remaining arguments. Both console calls accept every type with values. An array call requires a place with an array alternative, a plain integer for each index and an item that fits as in `array`. A growing array accepts `array.push` and `array.append` alone. A pool accepts `array.append`, `array.delete`, `array.take` and `pool.add`, which no other array accepts. The source of an append is another place than its receiver. A table call requires a table place and either a compatible item for `put` or an integer index for `take`. An observer call requires the place of an observer, and `watch` and `derive` a moved function of their exact type. A function argument follows the [rule of types](#23-types), including an object with more fields. A borrowed one keeps the storage of its arrays. A constant must be inside its range or belong to its enumeration. |
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void` or `Never`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
@@ -1157,7 +1159,7 @@ Decided by Fable on 2026-12-20.
 - **The destination supplies the item type.** The same constructor walk feeds every operand to its slot, including zero operands for `array()`. The unary operation `length` gives an integer.
 - **Every index is proven.** A place holds positions and indices. The checker supplies signed bounds and failure paths. The interpreter verifies the selected alternative and the normalized position before entering an item.
 - **An array is a value.** The interpreter stores and meters item slots like record fields, shares the allocation and copies along a written path. A change of item type projects and verifies each item. Equality compares lengths and ordered contents. Both consoles and `to_text` use the same bracketed form and field quoting.
-- **Inline and growing arrays** are arrays with another storage, which holds the initialized items only. The checker supplies the capacity checks. `array.push` is the only array call that a growing array accepts. The interpreter and JavaScript treat these storages alike.
+- **Inline and growing arrays** are arrays with another storage, which holds the initialized items only. The checker supplies the capacity checks. `array.push` and `array.append` are the only array calls that a growing array accepts. The interpreter and JavaScript treat these storages alike.
 
 ### Array operations
 

@@ -1,0 +1,41 @@
+type Buffer = InlineArray<Integer, 4>
+function append = (source: Buffer, others: Array<Integer>) => {
+	mutable items = source
+	items.push(0, ...others) catch error => console.log(error)
+	console.log(items)
+}
+append([], [1, 2, 3])
+-- prints: [0, 1, 2, 3]
+append([8], [1, 2])
+-- prints: [8, 0, 1, 2]
+
+-- There is room for all the items or for none of them.
+append([8, 9], [1, 2])
+-- prints: CapacityError.InlineFull
+-- prints: [8, 9]
+append([5, 6, 7, 8], [])
+-- prints: CapacityError.InlineFull
+-- prints: [5, 6, 7, 8]
+
+-- Known lengths need no handler.
+mutable known: Buffer = [1]
+known.push(2, 3)
+known.push(...[4])
+console.log(known, known[3])
+-- prints: [1, 2, 3, 4] 4
+function fill = (source: Buffer) => {
+	mutable items = source
+	if items.length <= 2 {
+		items.push(7, 8)
+		console.log(items)
+	}
+}
+fill([1, 2])
+fill([1, 2, 3])
+-- prints: [1, 2, 7, 8]
+
+-- An inline array gives its items too.
+mutable all: Array<Integer> = []
+all.push(...known, ...known)
+console.log(all)
+-- prints: [1, 2, 3, 4, 1, 2, 3, 4]

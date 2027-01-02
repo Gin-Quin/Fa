@@ -184,6 +184,26 @@ export namespace = {
 			}
 		)
 
+	-- The root of the receiver and the part of it that an argument designates or holds.
+	function sharedPlace = (
+		body: Body
+		types: Types
+		code: Code
+		receiver: ExpressionId
+		argument: ExpressionId
+	): Place? => {
+		let read = readPlace(body, types, code, argument) ?? return none
+		let changed = readPlace(body, types, code, receiver) ?? return none
+		if read.root != changed.root {
+			return none
+		}
+		let path = changed.paths.find(
+			(path) => read.paths.some((argument) => overlaps(path, argument))
+		)
+			?? return none
+		{ root = changed.root, path }
+	}
+
 	-- A computed argument is a value. A direct argument can still designate a
 	-- place in the receiver, including through a loop binding.
 	function checkAlias = (
@@ -191,29 +211,17 @@ export namespace = {
 		body: Body
 		receiver: ExpressionId
 		argument: ExpressionId
-		method: String
+		message: String
 	): Boolean mutates checker.state => {
 		use { code, types } = checker.state
-		let read = readPlace(body, types, code, argument) ?? return true
-		let changed = readPlace(body, types, code, receiver) ?? return true
-		if read.root != changed.root {
-			return true
-		}
-		let path = changed.paths.find(
-			(path) => read.paths.some((argument) => overlaps(path, argument))
-		)
-			?? return true
+		let shared = sharedPlace(body, types, code, receiver, argument) ?? return true
 		-- A copy would not help if the loop itself forbids this call.
 		let span = code.expression(receiver).span
 		let written = code.expression(argument).span
-		if not canChange(checker, body, changed.root, path, false, span) {
+		if not canChange(checker, body, shared.root, shared.path, false, span) {
 			return false
 		}
-		checker.error(
-			codes.aliasedArgument
-			"`{method}` changes the collection containing this argument. Copy the argument to a local first"
-			written
-		)
+		checker.error(codes.aliasedArgument, message, written)
 		false
 	}
 
@@ -372,6 +380,27 @@ export namespace = {
 				and (write.local == local and local != owner
 					or write.local == owner
 						and paths.some((path) => isInvalidating(write, path, receiver))) {
+				return true
+			}
+		}
+		false
+	}
+
+	-- Whether code after the mark writes to the place, to a part of it or to what holds it.
+	function rewrites = (
+		body: Body
+		types: Types
+		code: Code
+		mark: Integer
+		expression: ExpressionId
+	): Boolean => {
+		use writes = body.selections
+		if writes is none or writes.length <= mark { return false }
+		let { root as owner, paths } = readPlace(body, types, code, expression) ?? return false
+		for write, position in writes {
+			if position >= mark
+				and write.local == owner
+				and paths.some((path) => overlaps(write.path, path)) {
 				return true
 			}
 		}

@@ -4,6 +4,7 @@ use { at } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use dependents = root.access.dependent
+use additions = root.additions
 use arrayMethods = root.arrayMethods.core
 use { ArrayChange } = root.arrayMethods.core
 use arrays = root.arrays
@@ -60,7 +61,8 @@ export namespace = {
 		)
 	}
 
-	-- `add` gives the place of the new element. Code that reads a value there copies it.
+	-- `add` gives the place of the new element, when there is one. Code that reads a value there
+	-- copies it.
 	function poolAdd = (
 		checker: Checker
 		body: Body
@@ -69,6 +71,9 @@ export namespace = {
 		span: SourceSpan
 		wants: Wants
 	): Value? mutates checker.state, body => {
+		if not additions.addsOne(checker, arguments) {
+			return additions.addItems(checker, body, given, "add", arguments, span)
+		}
 		mutable pool = copy given
 		let valueType = pool.valueType()
 		let item = checker.state.types.collectionItem(valueType) ?? return none

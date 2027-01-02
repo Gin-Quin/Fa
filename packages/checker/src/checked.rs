@@ -717,6 +717,11 @@ impl ArrayId {
 		self.storage.only_grows()
 	}
 
+	/// Whether the items stay where they are when others come.
+	pub(crate) fn keeps_places(self) -> bool {
+		self.only_grows() || self.is_pool() || self.capacity().is_some()
+	}
+
 	/// The ordinary array of the same items.
 	pub(crate) fn dynamic(self) -> Self {
 		let storage = ArrayStorage::Dynamic;
@@ -3237,6 +3242,10 @@ pub enum Builtin {
 	ConsoleLog,
 	ConsoleError,
 	ArrayPush,
+	/// Adds every item of a collection to an array or a pool.
+	ArrayAppend,
+	/// Makes room for the items that several calls are about to add.
+	ArrayReserve,
 	/// Gives the slot of the new item.
 	PoolAdd,
 	ArrayInsert,
@@ -3288,6 +3297,8 @@ impl Builtin {
 		matches!(
 			self,
 			Self::ArrayPush
+				| Self::ArrayAppend
+				| Self::ArrayReserve
 				| Self::PoolAdd
 				| Self::ArrayInsert
 				| Self::ArrayDelete

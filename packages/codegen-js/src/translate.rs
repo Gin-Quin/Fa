@@ -419,7 +419,11 @@ impl<'program> Translator<'program> {
 					self.live(&mut body, place.local, false);
 				}
 			}
-			body.push(self.statement(statement));
+			// An array of JavaScript finds its room itself.
+			let reserve = Callee::Builtin(Builtin::ArrayReserve);
+			if statement.call().is_none_or(|call| call.callee != reserve) {
+				body.push(self.statement(statement));
+			}
 			match statement {
 				Statement::Declare { local, value } => {
 					self.live(&mut body, *local, value.is_some())
@@ -1591,8 +1595,13 @@ impl<'program> Translator<'program> {
 					.place_type(place)
 					.sequence()
 					.expect("validated sequence");
-				let stored = self.store(Receiver::Local(place.local), item, value);
-				arguments.push(exact_key(self.place_type(place), item, stored));
+				arguments.push(match change.method {
+					Builtin::ArrayAppend => self.spread(item, value),
+					_ => {
+						let stored = self.store(Receiver::Local(place.local), item, value);
+						exact_key(self.place_type(place), item, stored)
+					}
+				});
 			}
 			return Expression::Call {
 				callee: tree::Callee::Builtin(change.method),
@@ -1662,6 +1671,32 @@ impl<'program> Translator<'program> {
 			};
 		}
 		Expression::Wait(Box::new(result))
+	}
+
+	/// The items that an append takes from a collection, in the form that the receiver holds.
+	fn spread(&self, target: &Type, source: &Operand) -> Expression {
+		let mut place = source.place().expect("a validated source").clone();
+		let (record, item) = (self.place_type(&place).collection()).expect("a validated source");
+		let moves = matches!(source, Operand::Move(_)) && !converts_fields(item, target);
+		let is_given = moves || tree::copied_records(item, target).next().is_none();
+		let body = match is_given && !converts_number(item, target) {
+			true => Expression::Place(tree::ITEM.into()),
+			false => Expression::Copy {
+				place: tree::ITEM.into(),
+				target: target.clone(),
+				exact: false,
+			},
+		};
+		place
+			.path
+			.extend(fa_ir::PathStep::for_sequence(record.value_type));
+		Expression::Iterate {
+			place,
+			method: Iteration::Append {
+				takes: self.partial_move(source).is_some(),
+			},
+			body: Box::new(body),
+		}
 	}
 
 	fn observers(&mut self, helper: Observed, arguments: Vec<Expression>) -> Expression {

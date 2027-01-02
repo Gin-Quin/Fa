@@ -130,6 +130,21 @@ export namespace = {
 		item
 	}
 
+	-- The type of the items that a collection gives to a receiver of this type.
+	function spreadAs = (
+		checker: Checker
+		value: Value
+		item: ValueType
+	): ValueType? mutates checker.state => {
+		let given = spreadType(checker, value) ?? return none
+		if not checker.state.types.accepts(item, given) {
+			let message = "Spread a collection with compatible elements"
+			checker.error(codes.typeMismatch, message, value.span())
+			return none
+		}
+		given
+	}
+
 	-- A declaration must give every array a known item type after joining its ways.
 	function inferredType = (
 		checker: Checker

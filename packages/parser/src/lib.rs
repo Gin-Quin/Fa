@@ -1,5 +1,6 @@
 pub mod context;
 pub mod diagnostic;
+mod margin;
 pub mod nodes;
 pub mod parsing;
 pub mod priority;
@@ -9,6 +10,7 @@ pub mod tokens;
 pub mod typed_syntax_tree;
 
 pub use diagnostic::{Diagnostic, Severity};
+pub use margin::Margin;
 pub use nodes::{Name, Node};
 pub use parsing::parse::{ParsedFiles, parse, parse_files, parse_shared};
 pub use parsing::parse_single_statement::parse_single_statement;
@@ -31,6 +33,7 @@ mod tests {
 	mod generics;
 	mod helpers;
 	mod initializers;
+	mod margin;
 	mod members;
 	mod precedence;
 	mod recovery;

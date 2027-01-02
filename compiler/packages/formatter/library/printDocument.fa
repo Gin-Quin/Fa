@@ -39,6 +39,7 @@ export function = (
 		when contents is {
 			Document.Text as { text, width, isMultiline } =>
 				if isMultiline { lines.writeLines(text) } else { lines.write(text, width) }
+			Document.TextLine as text => lines.writeTextLine(text)
 			Document.TrailingComment as text =>
 				if text.includes("\n") { lines.writeLines(text) } else { lines.writeComment(text) }
 			Document.Concat as { start, end } => {
@@ -226,7 +227,7 @@ function fits = (
 					if remaining < 0 { return false }
 				}
 			}
-			Document.HardLine => return true
+			Document.HardLine | Document.TextLine => return true
 			Document.BreakParent => {}
 		}
 	}

@@ -6,7 +6,7 @@ use fa_parser::nodes::{
 	ComparisonOperator, FunctionSignature, Name, PatternField, TestModifier, WhenBranch,
 	WhenBranchPattern,
 };
-use fa_parser::{Node, TypedSyntaxTree};
+use fa_parser::{Margin, Node, TypedSyntaxTree};
 
 use crate::Options;
 use crate::comments::Comments;
@@ -528,13 +528,12 @@ impl<'a> Printer<'a> {
 			| Node::Integer(_)
 			| Node::Number(_)
 			| Node::BigInteger(_)
-			| Node::StringLiteral(_)
-			| Node::StringTemplate { .. }
 			| Node::None
 			| Node::Error
 			| Node::Boolean(_)
 			| Node::Continue
 			| Node::EmptyGroup => Document::text(self.literal(index)),
+			Node::StringLiteral(_) | Node::StringTemplate { .. } => self.string(index),
 
 			Node::List { items } => {
 				let span = tree.span(index);
@@ -1138,6 +1137,18 @@ impl<'a> Printer<'a> {
 			Node::Placeholder => "...",
 			_ => self.text(index),
 		}
+	}
+
+	/// A string as it is written. One with a margin moves with the code around it.
+	fn string(&self, index: usize) -> Document<'a> {
+		let span = self.tree.span(index);
+		let Some(margin) = Margin::of(self.source, span.start, span.end) else {
+			return Document::text(self.text(index));
+		};
+		let mut parts = vec![Document::text("\"")];
+		parts.extend(margin.lines().into_iter().map(Document::TextLine));
+		parts.push(Document::TextLine("\""));
+		Document::Concat(parts)
 	}
 
 	/// A declaration: `let name: Type = value`.

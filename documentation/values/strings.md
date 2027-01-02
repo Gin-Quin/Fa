@@ -13,7 +13,57 @@ let message = "First line
 Second line"
 ```
 
-Everything between the quotes is kept as written, including the indentation of the following lines. A line break in the source is always `\n` in the string, even in a file saved with Windows line endings (`\r\n`).
+Everything between the quotes is kept as written, including the indentation of the following lines, unless the text [starts and ends on its own lines](#texts-of-several-lines). A line break in the source is always `\n` in the string, even in a file saved with Windows line endings (`\r\n`).
+
+## Texts of several lines
+
+A text of several lines is indented with the code around it when nothing follows its opening quote on the line and its closing quote is alone at the start of its own. The **closing quote gives the margin**: what stands before it is removed from the start of each line. The line break after the opening quote and the one before the closing quote are not part of the text either.
+
+```fa
+function definition = (name: String): String => {
+	"
+	define {name} {{
+		ret void
+	}}
+	"
+}
+
+console.log(definition("a"))
+-- define a {
+-- 	ret void
+-- }
+```
+
+To end the text with a line break, leave an empty line before the closing quote:
+
+```fa
+let page = "
+	<h1>Fa</h1>
+
+	"
+assert page == "<h1>Fa</h1>\n"
+```
+
+Each line starts with the whole margin, with the same tabs and the same spaces. A line with less indentation, or with spaces where the closing quote has tabs, is an error (`E-STR-14`). A line that holds only spaces and tabs can be shorter than the margin: it is empty in the text.
+
+```text
+	let message = "
+		Hello
+	{name}       ← error: less indentation than the closing quote
+		"
+```
+
+Only the source counts, and the text is ready before the program runs:
+
+- A written `\t` or `\n` is never indentation nor the end of a line.
+- The lines between the braces of an [interpolation](#template-strings) are code, and have no margin. A text written there has its own.
+- A value with line breaks is inserted as it is: its next lines don't get the indentation of the line that holds it.
+
+The rule is the same wherever a text can be written: a value, a literal type, a pattern, a key, a property of a component. A text with something beside one of its two quotes keeps everything between them, like the first example of this page.
+
+`fa format` moves such a text with its code. The closing quote takes the indentation of the line where the text begins, and the lines follow it, so the value never changes. The code between braces stays as it is written. Every other text is left untouched.
+
+JavaScript keeps everything that is between the backticks of a template, the indentation and the two line breaks included. The rule of Fa is the one of Swift and C#, with the ordinary quotes.
 
 ## Mutability
 
@@ -287,6 +337,10 @@ Every engine observes UTF-16 code units. The [interpreter](../../packages/interp
 A `for` reads one code point at a time and advances the index by its width in units. Grapheme splitting is a separate operation. The interpreter uses Unicode segmentation and JavaScript uses `Intl.Segmenter`. The host Unicode data can change the treatment of newly introduced characters. Case conversion operates on well-formed runs and preserves unpaired units.
 
 The [UTF-8 programs](../../conformance/level-1/bytes/utf8.fa) cover a byte order mark, malformed input, lone surrogates and byte offsets. Encoding replaces each unpaired unit with U+FFFD. `utf8Length()` counts the same bytes. Console output replaces unpaired units too. A capacity hint is evaluated once. The active engines report the current length as capacity.
+
+### Margins
+
+The parser removes the [margin](../../packages/parser/src/margin.rs) where it reads the text, so the syntax tree and every later stage hold the final one. Positions are those of the source. Only the first line of a text that lacks the margin is reported, because a closing quote too far to the right breaks the rule on all of them. The formatter asks the same module for the lines, and prints each one after the indentation of the line of code where the text begins.
 
 ### Native target
 

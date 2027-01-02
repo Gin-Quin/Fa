@@ -1,0 +1,23 @@
+-- A line of spaces and tabs can be shorter than the margin. What is after the margin is kept.
+function text = (): String =>
+	"
+	first
+
+  
+	
+	  
+	last 
+	"
+
+for character in text().split("\n") { console.log("[{character}]") }
+-- prints: [first]
+-- prints: []
+-- prints: []
+-- prints: []
+-- prints: [  ]
+-- prints: [last ]
+
+let spaced = " 	
+	after the spaces
+	"
+console.log(spaced == "after the spaces") -- prints: true

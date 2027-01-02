@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fa_formatter::{DEFAULT_WIDTH, Options, document::TAB_WIDTH, format_with};
-use fa_parser::parse;
+use fa_parser::{Node, parse};
 
 use support::{repository_root, snippets};
 
@@ -273,4 +273,43 @@ fn keeps_the_comments_added_to_the_documentation() {
 		);
 	}
 	report.finish("documentation blocks with comments");
+}
+
+/// The strings of `code` over several lines, with a closing quote that gives a margin.
+fn with_margins(code: &str) -> String {
+	let tree = parse(code);
+	let mut spans: Vec<_> = (tree.nodes.iter().enumerate())
+		.filter(|(_, node)| matches!(node, Node::StringLiteral(_) | Node::StringTemplate { .. }))
+		.map(|(index, _)| tree.span(index))
+		.collect();
+	spans.sort_by_key(|span| span.start);
+	let mut result = String::new();
+	let mut end = 0;
+	for (index, span) in spans.into_iter().enumerate() {
+		// a nested string is written again with the one around it
+		if span.start < end {
+			continue;
+		}
+		let margin = ["", "\t", "    ", "\t\t\t"][index % 4];
+		let text = &code[span.start + 1..span.end - 1];
+		result.push_str(&code[end..span.start]);
+		result.push_str(&format!(
+			"\" \n{margin}{text}\n \n{margin}\t{text}  \n{margin}\""
+		));
+		end = span.end;
+	}
+	result + &code[end..]
+}
+
+#[test]
+fn moves_the_margins_added_to_the_documentation() {
+	let mut report = Report::default();
+	for snippet in snippets() {
+		if !parse(&snippet.code).has_errors() {
+			let code = with_margins(&snippet.code);
+			assert!(!parse(&code).has_errors(), "{}\n{code}", snippet.location());
+			report.check(&format!("{} (margins)", snippet.location()), &code);
+		}
+	}
+	report.finish("documentation blocks with margins");
 }

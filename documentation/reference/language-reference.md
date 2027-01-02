@@ -11,6 +11,7 @@ The whole language on one page. Each section links to the page that explains it.
 | Documentation | any comment directly above a declaration |
 | Statement separator | newline (no semicolons) |
 | String | double quotes only: `"Hello"` |
+| Text of several lines | a closing quote alone on its line gives the margin that each line loses ([rules](/values/strings#texts-of-several-lines)) |
 | Interpolation | `"Hello {name}"`, literal braces `{{ }}` |
 | Number literals | `42`, `12.5`, `1.5e9`, `1_000_000`, `0b1010`, `0o17`, `0xFF`, `12n`, `0xFFn`, `50%`, `12.5%` (prefixes and exponent in lowercase) |
 | Private member | `#name` |

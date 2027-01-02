@@ -222,6 +222,7 @@ Other things you will enjoy:
 | `x % 2` | `x %% 2` (floor-based: `-7 %% 3 == 2`); `%` is the percentage suffix (`50%`) |
 | `//` comments | `--`; `//` is floor division |
 | Backtick templates | every string interpolates with `{}` |
+| A template keeps the indentation of its lines | so does a string, except when its closing quote is alone on its line: [this quote gives the margin](/values/strings#texts-of-several-lines) that each line loses |
 | Single-quoted strings | double quotes only |
 | `text.length` counts UTF-16 code units | the same, on every target, native ones included: `"😀".length == 2`. Indexing, slicing, `indexOf` and `<` work on code units too; `text.characters()` gives the grapheme clusters |
 | `Uint8Array`, `TextEncoder`, `TextDecoder` | [`Bytes`](/values/bytes), `text.toUtf8()`, `String.fromUtf8(bytes)` |

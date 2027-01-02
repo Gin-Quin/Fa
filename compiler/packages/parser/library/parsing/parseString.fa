@@ -1,5 +1,6 @@
 use { backslash, braceClose, braceOpen, byteAt, carriageReturn, newLine, quote } = root.characters
 use { Context } = root.context
+use { Margin, marginOf } = root.margin
 use { Node, NodeId, StringPart } = root.nodes
 use { parseEscapeSequence } = root.parsing.escapes
 use { parseValue } = root.parsing.expressions
@@ -8,15 +9,18 @@ use { textBetween } = root.source
 use { interpolationEnd } = root.tokenize
 
 -- Parses the string token at the current position: a `StringLiteral`, or a `StringTemplate` when it
--- interpolates expressions, like `"Hello {name}"`.
+-- interpolates expressions, like `"Hello {name}"`. The margin of a text of several lines is left out
+-- here, so no later stage knows about it.
 export function = (context: Context): NodeId mutates context => {
 	let token = context.token()
 	context.goToNextToken()
 
-	let end = token.end
+	mutable margin = marginOf(context.tree.source, token.start, token.end)
+	let start: Integer = margin?.start ?? token.start + 1
+	let end: Integer = margin?.end ?? token.end
 	mutable parts: Array<StringPart> = []
 	mutable literal = ""
-	mutable index: Integer = token.start + 1
+	mutable index = skipMargin(context, margin, start)
 	-- where the part of the string that is written as is starts
 	mutable written = index
 
@@ -62,6 +66,14 @@ export function = (context: Context): NodeId mutates context => {
 				}
 				written = index
 			}
+			newLine => {
+				index += 1
+				if margin is not none {
+					literal += textBetween(context.tree.source, written, index)
+					index = skipMargin(context, margin, index)
+					written = index
+				}
+			}
 			braceClose => {
 				if isBefore(context, index, end, braceClose) {
 					literal += textBetween(context.tree.source, written, index)
@@ -89,6 +101,31 @@ export function = (context: Context): NodeId mutates context => {
 		context.tree.nodes.push(Node.StringTemplate { parts })
 	}
 	context.place(token.start, token.end)
+}
+
+-- The position after the margin of the line that starts at `start`. Only the first line without it is
+-- reported: a closing quote that is too far to the right breaks the rule on every line.
+function skipMargin = (
+	context: Context
+	margin: Margin?
+	start: Integer
+): Integer mutates context.tree, margin => {
+	if margin is none { return start }
+	use source = context.tree.source
+	let { position, isMissing } = margin.skip(source, start)
+	if isMissing {
+		mutable end = position
+		while end < source.length and byteAt(source, end) != newLine { end += 1 }
+		if source.get(end - 1) == carriageReturn { end -= 1 }
+		context.error(
+			"This line does not start with the indentation of the closing quote of its text: write the same tabs and spaces before it, or move the closing quote to the left"
+			deps.foundation.small(position)
+			deps.foundation.small(end)
+			"E-STR-14"
+		)
+		margin.indentation = { start = 0, end = 0 }
+	}
+	position
 }
 
 -- Whether the byte after a position is a given one, before the end of the string.

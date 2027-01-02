@@ -135,9 +135,11 @@ function main(): Void {{
 }}
 ")
 	let errors = "
+
 1 false s
 stop: integer overflow: 9007199254740992 doesn't fit in Integer
   at main.fa:4:2
+
 "
 	assert outcome(program) == Outcome { status = 101, output = "", errors }
 }

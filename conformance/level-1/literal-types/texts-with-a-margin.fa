@@ -1,0 +1,26 @@
+-- A margin is no part of a literal type, nor of a pattern.
+type Program = "
+	begin
+		run
+	end
+	" | "stop"
+
+let program: Program = "begin\n\trun\nend"
+console.log(program == "
+begin
+	run
+end
+")
+-- prints: true
+
+function describe = (program: Program): String => when program is {
+	"
+	begin
+		run
+	end
+	" => "three lines"
+	"stop" => "one line"
+}
+
+console.log(describe(program), describe("stop"))
+-- prints: three lines one line

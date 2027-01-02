@@ -1,3 +1,4 @@
+use { marginOf } = deps.parser.margin
 use {
 	comparisonSymbol
 	compoundSymbol
@@ -10,7 +11,7 @@ use {
 	TestModifier
 } = deps.parser.nodes
 use { SyntaxTree } = deps.parser.syntaxTree
-use { DocumentId, Pieces } = root.layout
+use { DocumentId, Layout, Pieces } = root.layout
 use { afterWord, find, isNumberLiteral, leftmost } = root.positions
 use { commaList, Printer, separated } = root.printer
 use { block, whenExpression } = root.printing.blocks
@@ -85,8 +86,9 @@ export namespace = {
 		use written = tree.node(id)
 		when written is {
 			Node.Module | Node.Block as { statements } => block(tree, printer, id, statements)
-			Node.Invalid | Node.Placeholder | Node.Identifier | Node.ImplicitMember | Node.Integer | Node.Number | Node.BigInteger | Node.StringLiteral | Node.StringTemplate | Node.None | Node.ErrorType | Node.Boolean | Node.Continue | Node.EmptyGroup =>
+			Node.Invalid | Node.Placeholder | Node.Identifier | Node.ImplicitMember | Node.Integer | Node.Number | Node.BigInteger | Node.None | Node.ErrorType | Node.Boolean | Node.Continue | Node.EmptyGroup =>
 				layout.text(literal(tree, id))
+			Node.StringLiteral | Node.StringTemplate => string(tree, layout, id)
 
 			Node.List as { items } =>
 				bracketed(tree, printer, around(tree, id, "[", "]", keepsLines = true), items)
@@ -346,6 +348,17 @@ export namespace = {
 			else => tree.text(id)
 		}
 	}
+}
+
+-- A string as it is written. One with a margin moves with the code around it.
+function string = (tree: SyntaxTree, layout: Layout, id: NodeId): DocumentId mutates layout => {
+	let { start, end } = tree.span(id)
+	let margin = marginOf(tree.source, start, end)
+	if margin is none { return layout.text(tree.text(id)) }
+	mutable parts: Pieces = ["\""]
+	for line in margin.lines(tree.source) { parts.push(layout.textLine(line)) }
+	parts.push(layout.textLine("\""))
+	layout.concat(parts)
 }
 
 -- A keyword or an operator, then a node.

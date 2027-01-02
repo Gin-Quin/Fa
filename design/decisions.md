@@ -233,6 +233,14 @@ Native storage stays compact UTF-8 with a representation for lone surrogates. AS
 - Preserve the byte order mark on decoding. Use separate strict and lossy functions so a function's error set stays fixed. Strict decoding identifies the first invalid byte. An external text operation without a decoding error replaces each maximal invalid subpart.
 - Replacements are literal, including dollar signs. The search has no captures. Locale comparison is runtime-only because it depends on the host.
 
+### A closing quote alone on its line gives the margin of a text
+
+Owner, 2027-01-02.
+
+A [text of several lines](../documentation/values/strings.md#texts-of-several-lines) loses what stands before its closing quote, as in Swift and C#. Code that writes code no longer leaves the indentation of its function. A library function that removes the common indentation would run at each call, and a second kind of quote would be one more syntax to learn. The quotes give the margin and not the shortest line, so a text can start with indented lines and the reader sees what goes.
+
+The parser applies the rule once, on the source: escapes, interpolated code and inserted values never count as indentation. A line without the whole margin is an error, because a guess would change a value silently.
+
 ### Bytes and slice views have fixed extent
 
 Fable and lead, 2026-11-15 and 2026-11-16.

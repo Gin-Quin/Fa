@@ -20,6 +20,9 @@ export namespace = {
 		-- The column of the end of the text.
 		column: Integer = 0
 
+		-- The indentation of the last line that the layout started.
+		indentation: Integer = 0
+
 		-- Adds a text without a new line.
 		function write = (self, text: String, width: Integer) mutates self => {
 			if self.comment == "" { self.code += text } else { self.rest += text }
@@ -35,6 +38,16 @@ export namespace = {
 				}
 				self.write(line, widthOf(line))
 			}
+		}
+
+		-- Starts a line of a text, with the indentation of the code around it unless it is empty. The
+		-- line before it keeps the spaces at its end.
+		function writeTextLine = (self, text: String) mutates self => {
+			self.close()
+			self.column = 0
+			if text == "" { return }
+			self.indent()
+			self.writeLines(text)
 		}
 
 		-- Adds a comment at the end of the line, on one line.
@@ -56,8 +69,13 @@ export namespace = {
 		function breakLine = (self, indentation: Integer) mutates self => {
 			self.trim()
 			self.close()
-			self.code = "\t".repeat(Math.max(indentation, 0))
-			self.column = indentation * tabWidth
+			self.indentation = indentation
+			self.indent()
+		}
+
+		function indent = (self) mutates self => {
+			self.code = "\t".repeat(Math.max(self.indentation, 0))
+			self.column = self.indentation * tabWidth
 		}
 
 		function trim = (self) mutates self => {

@@ -376,7 +376,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `WCL001` | The destination of a list literal supplies its collection type and makes a `.from` wrapper redundant. | Level 1 |
 | `WFN002` | A destructured parameter repeats the shape of an inline record type. Put the annotations in the pattern. | Level 2 |
 
-"Documented" means the code of the previous implementation's registry, for a condition the documentation states. The parser reports the lexical codes (`E-LEX-*`, `E-NUM-1` to `E-NUM-5`, `E-STR-1` to `E-STR-6`, `E-DECL-8`) itself.
+"Documented" means the code of the previous implementation's registry, for a condition the documentation states. The parser reports the lexical codes (`E-LEX-*`, `E-NUM-1` to `E-NUM-5`, `E-STR-1` to `E-STR-6`, `E-STR-13`, `E-STR-14`, `E-DECL-8`) itself.
 
 ## 5. Level 1
 

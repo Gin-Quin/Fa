@@ -627,6 +627,38 @@ fn keeps_a_multi_line_string() {
 }
 
 #[test]
+fn moves_a_text_with_its_margin() {
+	// the closing quote and the lines take the indentation of the line where the text begins
+	assert_formats(
+		"if a {\nlet message = \"\n      First line\n        {name}\n\n      \"\n}\n",
+		"if a {\n\tlet message = \"\n\tFirst line\n\t  {name}\n\n\t\"\n}\n",
+	);
+	assert_formats(
+		"function text = (): String => {\n\"\na\n\tb\n\"\n}\n",
+		"function text = (): String => {\n\t\"\n\ta\n\t\tb\n\t\"\n}\n",
+	);
+	assert_formats(
+		"if a {\n\tshow(a, \"\n\t\t\tb\n\t\t\t\", c)\n}\n",
+		"if a {\n\tshow(a, \"\n\tb\n\t\", c)\n}\n",
+	);
+	assert_formats("let a = \" \n\t\"\n", "let a = \"\n\"\n");
+}
+
+#[test]
+fn keeps_the_value_of_a_text_with_a_margin() {
+	// spaces at the end of a line, lines of spaces, and what follows the margin
+	assert_formats(
+		"if a {\nlet b = \"\n c  \n\t\n   \n \t\n d\n \"\n}\n",
+		"if a {\n\tlet b = \"\n\tc  \n\n\t  \n\t\t\n\td\n\t\"\n}\n",
+	);
+	// the code between braces stays as it is written, a nested text included
+	assert_formats(
+		"if a {\nlet b = \"\n{c(\n  \"\n  d\n  \"\n)} e\nf\n\"\n}\n",
+		"if a {\n\tlet b = \"\n\t{c(\n  \"\n  d\n  \"\n)} e\n\tf\n\t\"\n}\n",
+	);
+}
+
+#[test]
 fn normalizes_line_endings() {
 	assert_formats("let a = 1\r\nlet b = 2\r\n", "let a = 1\nlet b = 2\n");
 }

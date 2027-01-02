@@ -19,7 +19,8 @@ function refusal = (text: String): String => {
 	""
 }
 
-let example = "file \"example.fa\"
+let example = "
+file \"example.fa\"
 entry main
 
 function main(): Void {{
@@ -30,6 +31,7 @@ function main(): Void {{
 function print(number: Int8): Void {{
 	call console.log(number)
 }}
+
 "
 
 test "a program is written as it was read" {
@@ -37,18 +39,22 @@ test "a program is written as it was read" {
 }
 
 test "comments and spacing do not change a program" {
-	let text = "-- start
-	entry main file\"example.fa\"
-	function main ( ) : Void {{ local x:Int8=0 -- call
-	call print ( x ) }}function print(number:Int8):Void{{call console.log(number)}}"
+	let text = "
+	-- start
+		entry main file\"example.fa\"
+		function main ( ) : Void {{ local x:Int8=0 -- call
+		call print ( x ) }}function print(number:Int8):Void{{call console.log(number)}}
+	"
 	assert rewritten(text) == example
 }
 
 test "ranges and escapes have a single spelling" {
-	let text = rewritten("file \"x\" entry main function main(): Void {{
-		local x: Integer<-128,127> = 0
-		call console.log(\"\\u{{000041}}\\u{{1F31F}}\\u{{0A}}\")
-	}}")
+	let text = rewritten("
+	file \"x\" entry main function main(): Void {{
+			local x: Integer<-128,127> = 0
+			call console.log(\"\\u{{000041}}\\u{{1F31F}}\\u{{0A}}\")
+		}}
+	")
 	assert text.includes("local x: Int8 = 0")
 	assert text.includes("\"A🌟\\n\"")
 }
@@ -68,9 +74,11 @@ function main(): Void {{
 }
 
 test "the values of an enumeration equal to their positions are implicit" {
-	let text = rewritten("file \"x\" entry main function main(): Void {{
-			local color: Enum {{ red = 0, green = 1 }}
-		}}")
+	let text = rewritten("
+	file \"x\" entry main function main(): Void {{
+				local color: Enum {{ red = 0, green = 1 }}
+			}}
+	")
 	assert text.includes("Enum {{ red, green }}")
 	assert rewritten(text) == text
 }

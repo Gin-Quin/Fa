@@ -1,0 +1,87 @@
+use { Node, StringPart } = root.nodes
+use { parse, parseSingleStatement } = root.parser
+use { textBetween } = root.source
+
+-- What a literal holds, with `[code]` for an interpolation.
+function read = (source: String): String => {
+	let tree = parseSingleStatement(source.toUtf8())
+	assert not tree.hasErrors()
+	let parts = when tree.node(tree.root) is {
+		Node.StringLiteral as text => return text
+		Node.StringTemplate as { parts } => copy parts
+		else => return "no text"
+	}
+	parts
+		.map(
+			(part) => when part is {
+				StringPart.Literal as text => text
+				StringPart.Expression as expression => "[{tree.text(expression)}]"
+			}
+		)
+		.join("")
+}
+
+-- The code of each diagnostic, with its place and the text it shows.
+function errors = (source: String): Array<String> => {
+	let tree = parse(source.toUtf8())
+	tree.diagnostics.map((problem) => {
+		let { start, end } = problem.span
+		let { line, column } = tree.sourceMap.position(start)
+		"{problem.code ?? "syntax"} {line + 1}:{column + 1} {textBetween(tree.source, start, end)}"
+	})
+}
+
+test "a closing quote alone on its line gives the margin" {
+	assert read("\"\n\ta\n\t\tb\n\t\"") == "a\n\tb"
+	assert read("\"\n  a\n    b\n  \"") == "a\n  b"
+	assert read("\"\n\ta\n\"") == "\ta"
+	assert read("\" \t\n\ta\n\t\"") == "a"
+	-- with Windows line endings
+	assert read("\"\r\n\ta\r\n\r\n\tb\r\n\t\"") == "a\n\nb"
+}
+
+test "an empty line before the closing quote ends the text with a line break" {
+	assert read("\"\n\ta\n\n\t\"") == "a\n"
+	assert read("\"\n\"") == ""
+	assert read("\"\n\n\t\"") == ""
+	assert read("\"\n\n\n\t\"") == "\n"
+}
+
+test "a line of spaces and tabs can be shorter than the margin" {
+	assert read("\"\n\t\ta\n\t\n  \n\t\t\tb\n\t\t\"") == "a\n\n\n\tb"
+	assert read("\"\n\ta\n\t \n\tb\n\t\"") == "a\n \nb"
+}
+
+test "a text beside one of its quotes has no margin" {
+	assert read("\"a\n\tb\n\t\"") == "a\n\tb\n\t"
+	assert read("\"\n\ta\n\tb\"") == "\n\ta\n\tb"
+	assert read("\"\n\t{{a\n\t}}\"") == "\n\t[a]"
+	assert read("\"  \"") == "  "
+}
+
+test "an escape is no indentation" {
+	assert read("\"\n\t\\ta\\n{{b}}\n\t\"") == "\ta\n[b]"
+	assert errors("let a = \"\n\\tb\n\t\"") == ["E-STR-14 2:1 \\tb"]
+}
+
+test "the code of an interpolation has no margin" {
+	assert read("\"\n\t\t{{a(\n1\n\t)}} b\n\t\tc\n\t\t\"") == "[a(\n1\n\t)] b\nc"
+	-- a nested text follows the rule by itself
+	assert read("\"\n  b\n  \"") == "b"
+	assert errors("let a = \"\n\t{{a + \"\n  b\n  \"}}\n\t\"") == []
+}
+
+test "a line without the whole margin is reported" {
+	assert errors("let a = \"\n\t\tb\n\tc {{d}}\r\n\t\t\"") == ["E-STR-14 3:2 c {{d}}"]
+	-- spaces do not stand for tabs
+	assert errors("let a = \"\n    b\n\t\"") == ["E-STR-14 2:5 b"]
+	assert errors("let a = \"\n{{b}}\n\t\"") == ["E-STR-14 2:1 {{b}}"]
+	-- only the first line
+	assert errors("let a = \"\nb\nc\n\t\"\nlet d = \"\n\te\nf\n\t\"")
+		== ["E-STR-14 2:1 b", "E-STR-14 7:1 f"]
+}
+
+test "a text that is never closed has no margin" {
+	assert errors("let a = \"\n") == ["E-LEX-6 1:9 \""]
+	assert errors("let a = \"\n\tb {{c(\"\n\"") == ["E-STR-6 2:4 {{"]
+}

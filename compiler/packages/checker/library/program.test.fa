@@ -163,40 +163,76 @@ test "a statement has one shape" {
 }
 
 test "the last expression of a body is its result" {
-	assert bodySteps(
-		"function next = (x: Integer): Integer => {{\n\tlet y = x + 1\n\ty\n}}\nnext(1)"
-	)
-		== ["let #1 = (#0 add 1, possible)", "= #1"]
+	assert bodySteps("
+	function next = (x: Integer): Integer => {{
+		let y = x + 1
+		y
+	}}
+	next(1)
+	") == ["let #1 = (#0 add 1, possible)", "= #1"]
 	assert bodySteps("function answer = () => 42\nanswer()") == ["= 42"]
 	let program = programOf("console.log(later())\nfunction later = () => true")
 	assert program.functions.get(0)?.result is ValueType.Boolean
 }
 
 test "shadowing gives two locals" {
-	let source = "let value = 1\nif value > 0 {{\n\tlet value = value + 1\n\tconsole.log(value)\n}}"
+	let source = "
+	let value = 1
+	if value > 0 {{
+		let value = value + 1
+		console.log(value)
+	}}
+	"
 	assert programOf(source).entry.locals.map((local) => local.name) == ["value", "value"]
 	assert (steps(source).get(1) ?? "").includes("let #1 = (#0 add 1, impossible)")
 }
 
 test "no statement follows a `return` or a loop without `break`" {
-	assert bodySteps(
-		"function first = (): Integer => {{\n\treturn 1\n\tconsole.log(\"never\")\n\t2\n}}\nfirst()"
-	)
-		== ["return 1"]
-	assert steps("loop {{\n\tconsole.log(1)\n}}\nconsole.log(2)").length == 1
-	assert steps("loop {{\n\tcontinue\n\tbreak\n}}\nconsole.log(2)") == ["loop {{ continue }}"]
+	assert bodySteps("
+	function first = (): Integer => {{
+		return 1
+		console.log(\"never\")
+		2
+	}}
+	first()
+	") == ["return 1"]
+	assert steps("
+	loop {{
+		console.log(1)
+	}}
+	console.log(2)
+	").length == 1
+	assert steps("
+	loop {{
+		continue
+		break
+	}}
+	console.log(2)
+	") == ["loop {{ continue }}"]
 }
 
 test "an `if` gives its value through the results of its blocks" {
 	assert steps("let flag = 1 < 2\nlet label = if flag {{ \"yes\" }} else {{ \"no\" }}").get(1)
 		== "let #1 = if #0 {{ = 'yes' }} else {{ = 'no' }}"
-	let source = "let a = 1\nif a > 1 {{\n\tconsole.log(1)\n}} else if a > 0 {{\n\tconsole.log(0)\n}}"
+	let source = "
+	let a = 1
+	if a > 1 {{
+		console.log(1)
+	}} else if a > 0 {{
+		console.log(0)
+	}}
+	"
 	assert steps(source).get(1)
 		== "if #0 greater 1 {{ consoleLog(1) }} else {{ if #0 greater 0 {{ consoleLog(0) }} }}"
 }
 
 test "only a result that may overflow is checked" {
-	assert steps("mutable i = 0\nwhile i < 10 {{ i += 1 }}\ni = 0\nloop {{ i += 1 }}")
+	assert steps("
+	mutable i = 0
+	while i < 10 {{ i += 1 }}
+	i = 0
+	loop {{ i += 1 }}
+	")
 		== [
 			"let #0 = 0"
 			"while #0 less 10 {{ #0 = (#0 add 1, impossible) }}"
@@ -207,14 +243,20 @@ test "only a result that may overflow is checked" {
 	assert overflow(programOf("let a = 1000\nlet b = a * a"), 1) == Overflow.impossible
 	assert overflow(programOf("mutable count = 1\nlet next = count + 1"), 1) == Overflow.impossible
 	assert overflow(programOf("let a = 5\nlet b = -a"), 1) == Overflow.impossible
-	let unknown = programOf("function read = (): Integer => 1\nlet a = read() + 1\nlet b = a - 1")
+	let unknown = programOf("
+	function read = (): Integer => 1
+	let a = read() + 1
+	let b = a - 1
+	")
 	assert overflow(unknown, 0) == Overflow.possible
 	assert overflow(unknown, 1) == Overflow.possible
-	let source = "function read = (): Int8 => 10
-let value = read()
-let quotient = value // -1
-let remainder = value %% 10
-let power = value ** 2"
+	let source = "
+	function read = (): Int8 => 10
+	let value = read()
+	let quotient = value // -1
+	let remainder = value %% 10
+	let power = value ** 2
+	"
 	let program = programOf(source)
 	assert overflow(program, 1) == Overflow.possible
 	assert overflow(program, 2) == Overflow.impossible
@@ -224,11 +266,13 @@ let power = value ** 2"
 }
 
 test "an arithmetic result has the type it is checked against" {
-	let program = programOf("function read = (): Int8 => 1
-let a = read()
-let wide: Int16 = a + a
-let same = a + a
-let total = a + a + a")
+	let program = programOf("
+	function read = (): Int8 => 1
+	let a = read()
+	let wide: Int16 = a + a
+	let same = a + a
+	let total = a + a + a
+	")
 	assert valueOf(program, 1).valueType == whole(IntegerBase.int16, Target.bun)
 	assert overflow(program, 1) == Overflow.impossible
 	assert valueOf(program, 2).valueType == whole(IntegerBase.int8, Target.bun)
@@ -240,10 +284,12 @@ let total = a + a + a")
 }
 
 test "the methods of integers keep the type of their receiver" {
-	let program = programOf("let x: UInt8 = 250
-let wrapped: Int64 = x.wrappingAdd(10)
-let saturated: Integer = x.saturatingMul(2)
-let checked: Int16 = try x.checkedSub(255)")
+	let program = programOf("
+	let x: UInt8 = 250
+	let wrapped: Int64 = x.wrappingAdd(10)
+	let saturated: Integer = x.saturatingMul(2)
+	let checked: Int16 = try x.checkedSub(255)
+	")
 	for position in 1..=3 {
 		assert valueOf(program, position).valueType == whole(IntegerBase.uInt8, Target.bun)
 	}
@@ -259,10 +305,12 @@ let checked: Int16 = try x.checkedSub(255)")
 }
 
 test "an integer type is named as the documentation writes it" {
-	let source = "let a: Int8 = 1
-let b: Integer where self >= 0 = 1
-let c: UInt8 where self <= 100 = 1
-let d: Int16 where self >= -32768 = 1"
+	let source = "
+	let a: Int8 = 1
+	let b: Integer where self >= 0 = 1
+	let c: UInt8 where self <= 100 = 1
+	let d: Int16 where self >= -32768 = 1
+	"
 	for target in [Target.bun, Target.native] {
 		assert integerNames(source, target)
 			== ["Int8", "Integer where self >= 0", "UInt8 where self <= 100", "Int16"]
@@ -299,7 +347,11 @@ test "the bounds of an integer follow the target" {
 }
 
 test "an `Int64` stays apart from an `Integer` on both targets" {
-	let source = "let ordinary = 1\nlet wide: Int64 = 9007199254740993\nlet sum = ordinary + wide"
+	let source = "
+	let ordinary = 1
+	let wide: Int64 = 9007199254740993
+	let sum = ordinary + wide
+	"
 	for target in [Target.bun, Target.native] {
 		assert valueOf(programFor(source, target), 2).valueType == whole(IntegerBase.int64, target)
 		for { given, asked } in [
@@ -322,10 +374,12 @@ test "an `Int64` stays apart from an `Integer` on both targets" {
 }
 
 test "a member is an integer of its declared type" {
-	let source = "type Color = Enum {{ red = 9, green = 1 }}
-type Tint = Color
-let first = Tint.red
-let second: Tint = .green"
+	let source = "
+	type Color = Enum {{ red = 9, green = 1 }}
+	type Tint = Color
+	let first = Tint.red
+	let second: Tint = .green
+	"
 	assert steps(source) == ["let #0 = 9", "let #1 = 1"]
 	let program = programOf(source)
 	let first = valueOf(program, 0).valueType
@@ -350,9 +404,11 @@ function issuesOf = (program: Program): Integer => {
 }
 
 test "`Error` keeps only the concrete members used in the program" {
-	let source = "type Issue<T> = Errors {{ Wrong = {{ value: T }} }}
-function show = (e: Error) => e.toString()
-function relay = <T>(value: T) => show(Issue.Wrong {{ value }})"
+	let source = "
+	type Issue<T> = Errors {{ Wrong = {{ value: T }} }}
+	function show = (e: Error) => e.toString()
+	function relay = <T>(value: T) => show(Issue.Wrong {{ value }})
+	"
 	for { calls, count } in [
 		{ calls = "", count = 0 }
 		{ calls = "relay(2)\nrelay(\"x\")", count = 2 }
@@ -430,41 +486,54 @@ test "a diagnostic covers the parentheses and the whole chain" {
 }
 
 test "what only another function names has its name" {
-	assert said("function _run = () => {{
-	state items = [1]
-	derived size = items.length
-	function read = (): Integer => size
-	function _outer = () => {{
-		function relay = (): Integer => read()
-		let _kept = [relay]
+	assert said("
+	function _run = () => {{
+		state items = [1]
+		derived size = items.length
+		function read = (): Integer => size
+		function _outer = () => {{
+			function relay = (): Integer => read()
+			let _kept = [relay]
+		}}
 	}}
-}}") == "`relay`: `relay` is kept as a value, and can last longer than the `derived` value `size` that it reads. Declare `let value = size` before it, and read `value`"
-	assert said("async function _run = () => {{
-	state items = [1]
-	state isEmpty = false
-	function clear = (): Subscription => watch {{ if isEmpty {{ items = [] }} }}
-	async function show = () => {{
-		await Task.yield()
-		console.log(items)
+	") == "`relay`: `relay` is kept as a value, and can last longer than the `derived` value `size` that it reads. Declare `let value = size` before it, and read `value`"
+	assert said("
+	async function _run = () => {{
+		state items = [1]
+		state isEmpty = false
+		function clear = (): Subscription => watch {{ if isEmpty {{ items = [] }} }}
+		async function show = () => {{
+			await Task.yield()
+			console.log(items)
+		}}
+		async function _outer = () => {{
+			let _block = clear()
+			await show()
+		}}
 	}}
-	async function _outer = () => {{
-		let _block = clear()
-		await show()
+	") == "`show()`: The function uses `items`, which a `watch` block could change while it waits. Make it use a copy (`copy items`)"
+	assert said("
+	function _run = () => {{
+		state count = 1
+		function follow = (): Subscription => watch {{ console.log(count) }}
+		function _outer = () => {{
+			function relay = (): Subscription => follow()
+			function _deep = () => {{ let _kept = [relay] }}
+		}}
 	}}
-}}") == "`show()`: The function uses `items`, which a `watch` block could change while it waits. Make it use a copy (`copy items`)"
-	assert said("function _run = () => {{
-	state count = 1
-	function follow = (): Subscription => watch {{ console.log(count) }}
-	function _outer = () => {{
-		function relay = (): Subscription => follow()
-		function _deep = () => {{ let _kept = [relay] }}
-	}}
-}}") == "`relay`: `relay` is kept as a value, and can last longer than `count`, which its `watch` block follows. Only call it, or give it the value"
+	") == "`relay`: `relay` is kept as a value, and can last longer than `count`, which its `watch` block follows. Only call it, or give it the value"
 }
 
 test "a message quotes one line of code at most" {
-	assert said("function f = (x: Int16): Int8 => (\n\tx\n)")
-		== "`(\n\tx\n)`: This value may not fit in an `Int8`: narrow it with a test first"
+	assert said("
+	function f = (x: Int16): Int8 => (
+		x
+	)
+	") == "
+	`(
+		x
+	)`: This value may not fit in an `Int8`: narrow it with a test first
+	"
 	assert said("function f = (x: Int16): Int8 => x")
 		== "`x`: `x` may not fit in an `Int8`: narrow it with a test first"
 }
@@ -485,8 +554,11 @@ test "integers that may not fit" {
 		"predicate small = (i: UInt8) => i < 10\nfunction f = (i: UInt8) where small(i + 1) => i"
 	)
 		== "`i + 1`: `i + 1` may not fit in a `UInt8`: state its range in an earlier `where`"
-	assert said("let x: Int8 = -1\nlet y: UInt16 = 65535\nlet z = x + y")
-		== "`x + y`: These integers have types of which none contains the others: write the type of the result"
+	assert said("
+	let x: Int8 = -1
+	let y: UInt16 = 65535
+	let z = x + y
+	") == "`x + y`: These integers have types of which none contains the others: write the type of the result"
 	assert said("let big: Integer where self <= 9007199254740992 = 1\nconsole.log(big)")
 		== "`9007199254740992`: 9007199254740992 is outside the range of `Integer`, which holds -9007199254740991 to 9007199254740991 on JavaScript"
 	assert said("let next = 9007199254740991 + 1\nconsole.log(next)")
@@ -494,11 +566,13 @@ test "integers that may not fit" {
 }
 
 test "a decided condition with an effect keeps what it runs" {
-	assert said("function check = (): UInt8 => {{
-	console.log(7)
-	1
-}}
-assert check() >= 0") == "`check() >= 0`: This condition is always true: only its effects matter"
+	assert said("
+	function check = (): UInt8 => {{
+		console.log(7)
+		1
+	}}
+	assert check() >= 0
+	") == "`check() >= 0`: This condition is always true: only its effects matter"
 	assert said("let small: UInt8 = 1\nassert small >= 0")
 		== "`small >= 0`: This condition is always true: remove the `assert`"
 }
@@ -516,31 +590,30 @@ test "a failed clause is quoted at the call or at the return" {
 		== "`f(0)`: This call breaks `where n > 0`, which `function value` asks for: it is always false here"
 	assert said("function natural = (_i: Integer): Integer ensures result >= 0 => _i")
 		== "`_i`: This return does not prove `ensures result >= 0`, which `natural` guarantees: test it first or `assert` it"
-	assert said(
-		"function natural = (_i: Integer): Integer ensures result >= 0 => {{\n\treturn -1\n}}"
-	)
-		== "`-1`: This return breaks `ensures result >= 0`, which `natural` guarantees: it is always false here"
+	assert said("
+	function natural = (_i: Integer): Integer ensures result >= 0 => {{
+		return -1
+	}}
+	") == "`-1`: This return breaks `ensures result >= 0`, which `natural` guarantees: it is always false here"
 }
 
 test "a missing bound is named in the terms of the caller" {
-	assert said(
-		"predicate isPosition = (items: Array<Integer>, i: Integer) => i >= 0 and i < items.length
-function read = (items: Array<Integer>, i: Integer): Integer where isPosition(items, i) => items[i]
-function get = (values: Array<Integer>, index: Integer): Integer? => {{
-	if index < 0 {{ return none }}
-	read(values, index)
-}}"
-	)
-		== "`read(values, index)`: This call does not prove `where isPosition(items, i)`, which `read` asks for. Check `index < values.length` before this call"
-	assert said(
-		"predicate hasNext = (items: Array<Integer>, i: Integer) => i >= 0 and i < items.length - 1
-function read = (items: Array<Integer>, i: Integer): Integer where hasNext(items, i) => items[i + 1]
-function get = (values: Array<Integer>, index: Integer): Integer? => {{
-	if index < 0 {{ return none }}
-	read(i = index, items = values)
-}}"
-	)
-		== "`read(i = index, items = values)`: This call does not prove `where hasNext(items, i)`, which `read` asks for. Check `index < values.length - 1` before this call"
+	assert said("
+	predicate isPosition = (items: Array<Integer>, i: Integer) => i >= 0 and i < items.length
+	function read = (items: Array<Integer>, i: Integer): Integer where isPosition(items, i) => items[i]
+	function get = (values: Array<Integer>, index: Integer): Integer? => {{
+		if index < 0 {{ return none }}
+		read(values, index)
+	}}
+	") == "`read(values, index)`: This call does not prove `where isPosition(items, i)`, which `read` asks for. Check `index < values.length` before this call"
+	assert said("
+	predicate hasNext = (items: Array<Integer>, i: Integer) => i >= 0 and i < items.length - 1
+	function read = (items: Array<Integer>, i: Integer): Integer where hasNext(items, i) => items[i + 1]
+	function get = (values: Array<Integer>, index: Integer): Integer? => {{
+		if index < 0 {{ return none }}
+		read(i = index, items = values)
+	}}
+	") == "`read(i = index, items = values)`: This call does not prove `where hasNext(items, i)`, which `read` asks for. Check `index < values.length - 1` before this call"
 	assert said("function at = (items: Array<Integer>, index: UInt8) => items[index]")
 		== "`index`: `[]` can fail with `IndexError`. Test the index with `if index < items.length`, or use `get`, `try` or `catch`."
 	assert said("function unit = (line: String, index: Integer) => line.codeUnitAt(index)")
@@ -569,10 +642,11 @@ test "an incomplete `when` names the first gap" {
 		assert said("function f = (number: {type_}) => {choice}")
 			== "`{choice}`: `{gap}` is not handled: add a branch for it or an `else`"
 	}
-	assert said(
-		"type Color = Enum {{ red = 100, blue = 7 }}\ntype Tint = Color\nfunction mark = (color: Tint) => when color is {{ Tint.red => 1 }}"
-	)
-		== "`when color is {{ Tint.red => 1 }}`: `Color.blue` is not handled: add a branch for it or an `else`"
+	assert said("
+	type Color = Enum {{ red = 100, blue = 7 }}
+	type Tint = Color
+	function mark = (color: Tint) => when color is {{ Tint.red => 1 }}
+	") == "`when color is {{ Tint.red => 1 }}`: `Color.blue` is not handled: add a branch for it or an `else`"
 	assert said(
 		"type Shape = Union {{ Point, Labelled = String, Circle = {{ radius: Float }} }}\nfunction f = (shape: Shape) => when shape is {{ Shape.Point => 0 }}"
 	)

@@ -1,0 +1,18 @@
+-- A text with something beside one of its quotes keeps everything between them.
+function opened = (): String => "a
+	b
+	"
+
+function closed = (): String => "
+	a
+	b"
+
+console.log(opened() == "a\n\tb\n\t", closed() == "\n\ta\n\tb")
+-- prints: true true
+console.log("[ {1}
+	]")
+-- prints: [ 1
+-- prints: 	]
+let value = "
+	{1}"
+console.log(value == "\n\t1") -- prints: true

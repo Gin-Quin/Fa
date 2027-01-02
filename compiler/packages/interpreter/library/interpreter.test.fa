@@ -28,29 +28,29 @@ function countdown = (calls: Integer, nesting: UInt8): Outcome => {
 	let open = "if true {{\n".repeat(nesting)
 	let close = "}}\n".repeat(nesting)
 	outcome(validated("
-file \"main.fa\"
-entry main
+	file \"main.fa\"
+	entry main
 
-function main(): Void {{
-	local result: Int53 = call count({calls})
-	call console.log(result)
-}}
-
-file \"count.fa\"
-function count(remaining: Int53): Int53 {{
-	local last: Boolean = equal(remaining, 1)
-	if last {{
-		return 1
+	function main(): Void {{
+		local result: Int53 = call count({calls})
+		call console.log(result)
 	}}
-	local next: Int53 = subtract(remaining, 1)
-	local total: Int53 = 0
-	{open}
-	total = call count(next)
-	{close}
-	total = add(total, 1)
-	return total
-}}
-"))
+
+	file \"count.fa\"
+	function count(remaining: Int53): Int53 {{
+		local last: Boolean = equal(remaining, 1)
+		if last {{
+			return 1
+		}}
+		local next: Int53 = subtract(remaining, 1)
+		local total: Int53 = 0
+		{open}
+		total = call count(next)
+		{close}
+		total = add(total, 1)
+		return total
+	}}
+	"))
 }
 
 let overflow = Outcome { status = 101, output = "", errors = "stop: stack overflow\n" }
@@ -78,20 +78,20 @@ test "recursion inside fifty nested blocks stops at the same limit" {
 
 test "a stop keeps the earlier output and ends the caller too" {
 	let program = validated("
-file \"main.fa\"
-entry main
+	file \"main.fa\"
+	entry main
 
-function main(): Void {{
-	call console.log(\"before\")
-	call inner()
-	call console.log(\"after\")
-}}
+	function main(): Void {{
+		call console.log(\"before\")
+		call inner()
+		call console.log(\"after\")
+	}}
 
-function inner(): Void {{
-	call console.log(\"inside\")
-	stop \"enough\" at 12:17
-}}
-")
+	function inner(): Void {{
+		call console.log(\"inside\")
+		stop \"enough\" at 12:17
+	}}
+	")
 	assert outcome(program)
 		== Outcome {
 			status = 101
@@ -106,39 +106,41 @@ test "deep calls of a function with many locals run out of memory" {
 		locals += "\tlocal unused_{index}: Int53 = 0\n"
 	}
 	let program = validated("
-file \"main.fa\"
-entry main
+	file \"main.fa\"
+	entry main
 
-function main(): Void {{
-	call deep()
-}}
+	function main(): Void {{
+		call deep()
+	}}
 
-function deep(): Void {{
-	call deep()
-{locals}}}
-")
+	function deep(): Void {{
+		call deep()
+	{locals}}}
+	")
 	assert outcome(program)
 		== Outcome { status = 101, output = "", errors = "stop: out of memory\n" }
 }
 
 test "the error console writes exact lines and nothing follows a stop" {
 	let program = validated("
-file \"main.fa\"
-entry main
+	file \"main.fa\"
+	entry main
 
-function main(): Void {{
-	call console.error()
-	call console.error(1, false, \"s\")
-	local result: Int53 = add(9007199254740991, 1) or stop \"Integer\" at 4:2
-	call console.error(\"after\")
-	call console.log(\"after\")
-}}
-")
+	function main(): Void {{
+		call console.error()
+		call console.error(1, false, \"s\")
+		local result: Int53 = add(9007199254740991, 1) or stop \"Integer\" at 4:2
+		call console.error(\"after\")
+		call console.log(\"after\")
+	}}
+	")
 	let errors = "
-1 false s
-stop: integer overflow: 9007199254740992 doesn't fit in Integer
-  at main.fa:4:2
-"
+
+	1 false s
+	stop: integer overflow: 9007199254740992 doesn't fit in Integer
+	  at main.fa:4:2
+
+	"
 	assert outcome(program) == Outcome { status = 101, output = "", errors }
 }
 
@@ -146,68 +148,78 @@ stop: integer overflow: 9007199254740992 doesn't fit in Integer
 -- interpreter verifies it all the same.
 test "a Float64 in a Float32 place is an internal error" {
 	let program = parsed("
-file \"main.fa\"
-entry main
+	file \"main.fa\"
+	entry main
 
-function main(): Void {{
-	local single: Float32 = 0.1
-	call console.log(single)
-}}
-")
+	function main(): Void {{
+		local single: Float32 = 0.1
+		call console.log(single)
+	}}
+	")
 	let errors = "internal error: 0.1 is outside Float32 (function main of main.fa)\n"
 	assert outcome(program) == Outcome { status = 70, output = "", errors }
 }
 
 test "the arguments are a new array each time" {
 	let program = validated("
-file \"main.fa\"
-entry main
+	file \"main.fa\"
+	entry main
 
-function main(): Int53 {{
-	local first: Array<String> = arguments()
-	first[0] = \"changed\"
-	local second: Array<String> = arguments()
-	call console.log(first, second)
-	return 7
-}}
-")
+	function main(): Int53 {{
+		local first: Array<String> = arguments()
+		first[0] = \"changed\"
+		local second: Array<String> = arguments()
+		call console.log(first, second)
+		return 7
+	}}
+	")
 	let output = "[\"changed\", \"🍉\"] [\"a b\", \"🍉\"]\n"
 	assert outcome(program, ["a b", "🍉"]) == Outcome { status = 7, output, errors = "" }
 }
 
 test "each test has its own tasks and time" {
 	let program = validated("
-file \"tasks.test.fa\"
-entry %entry
-test \"first\" %test0 at 1:1
-test \"second\" %test1 at 9:1
+	file \"tasks.test.fa\"
+	entry %entry
+	test \"first\" %test0 at 1:1
+	test \"second\" %test1 at 9:1
 
-async function %test0(): Void {{
-	defer_drain()
-	start sleeps(\"detached\", 10)
-	stop \"ends early\" at 3:2
-}}
+	async function %test0(): Void {{
+		defer_drain()
+		start sleeps(\"detached\", 10)
+		stop \"ends early\" at 3:2
+	}}
 
-async function %test1(): Void {{
-	defer_drain()
-	start sleeps(\"later\", 20)
-	start sleeps(\"sooner\", 5)
-	local closing: Boolean = call task.is_closing()
-	call console.log(\"closing\", closing)
-}}
+	async function %test1(): Void {{
+		defer_drain()
+		start sleeps(\"later\", 20)
+		start sleeps(\"sooner\", 5)
+		local closing: Boolean = call task.is_closing()
+		call console.log(\"closing\", closing)
+	}}
 
-function %entry(): Void {{
-}}
+	function %entry(): Void {{
+	}}
 
-async function sleeps(name: String, duration: Int53): Void {{
-	call time.sleep(duration)
-	call console.log(name)
-}}
-")
+	async function sleeps(name: String, duration: Int53): Void {{
+		call time.sleep(duration)
+		call console.log(name)
+	}}
+	")
 	for (index, status, expected) in [
 		(0, 101, "")
-		(1, 0, "closing false\nsooner\nlater\n")
-		(1, 0, "closing false\nsooner\nlater\n")
+		(1, 0, "
+		closing false
+		sooner
+		later
+
+		")
+		(1, 0, "
+		closing false
+		sooner
+		later
+
+		")
 	] {
 		mutable output = ""
 		assert runTest(program, index, (text) => output += text, (_) => {}) == status

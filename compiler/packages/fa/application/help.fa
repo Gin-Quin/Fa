@@ -1,5 +1,6 @@
 -- The commands, as `fa help` writes them.
-export = "fa {std.package.version}, the compiler of the Fa language
+export = "
+fa {std.package.version}, the compiler of the Fa language
 
 Usage: fa <command> [arguments]
 
@@ -34,4 +35,5 @@ Arithmetic:
 For the developers of the compiler:
   compiler ir <file.fa>                     write the intermediate representation of a file
   compiler llvm <file.fa>                   write the LLVM IR of a native program
-  compiler interpret <file.fa> [args...]    run a file on the reference interpreter"
+  compiler interpret <file.fa> [args...]    run a file on the reference interpreter
+"

@@ -1,0 +1,11 @@
+-- The margin of a key is no part of it.
+mutable counts: Map<String, Integer> = [("
+	a
+	b
+	", 1)]
+counts["a\nb"] = 2
+console.log(counts.size, counts.get("
+	a
+	b
+	"))
+-- prints: 1 2

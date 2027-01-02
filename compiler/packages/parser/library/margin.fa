@@ -1,0 +1,110 @@
+use {
+	backslash
+	braceOpen
+	byteAt
+	carriageReturn
+	newLine
+	quote
+	space
+	tab
+} = root.characters
+use { textBetween } = root.source
+use { interpolationEnd } = root.tokenize
+use { Margin } = margin
+
+-- The margin of a text of several lines (values/strings.md): a closing quote alone on its line
+-- tells where the lines start, and the indentation before it is not part of the text.
+export namespace = {
+	-- A text whose opening quote ends its line and whose closing quote starts its own.
+	type Margin = {
+		-- The start of the first line, after the line break that follows the opening quote.
+		start: Integer
+
+		-- The end of the last line, before the line break that precedes the closing quote. It is
+		-- before `start` when there is no line between the quotes.
+		end: Integer
+
+		-- What each line of the source starts with, as before the closing quote.
+		indentation: { start: Integer, end: Integer }
+
+		-- Where the text of the line that starts at a position does: after the margin, or at the
+		-- end of a line of spaces and tabs that is shorter. `isMissing`: a line without the whole
+		-- margin writes something at this position.
+		function skip = (
+			self
+			source: Bytes
+			start: Integer
+		): { position: Integer, isMissing: Boolean } => {
+			mutable position = start
+			for index in self.indentation.start..self.indentation.end {
+				if position >= self.end or source.get(position) != source.get(index) {
+					let written = afterBlanks(source, start, self.end)
+					let isMissing = written < self.end and afterLineBreak(source, written) is none
+					return { position = written, isMissing }
+				}
+				position += 1
+			}
+			{ position, isMissing = false }
+		}
+
+		-- The lines of a valid text as written, without their margin. The code between the braces
+		-- of an interpolation belongs to the line where it opens, with its line breaks.
+		function lines = (self, source: Bytes): Array<String> => {
+			mutable lines: Array<String> = []
+			mutable next = self.start
+			while next <= self.end {
+				let start = self.skip(source, next).position
+				mutable index = start
+				while index < self.end and byteAt(source, index) != newLine {
+					let byte = byteAt(source, index)
+					let isPair = byte == backslash
+						or byte == braceOpen and source.get(index + 1) == braceOpen
+					index = if isPair {
+						index + 2
+					} else if byte == braceOpen {
+						interpolationEnd(source, index + 1, self.end) ?? self.end
+					} else {
+						index + 1
+					}
+				}
+				lines.push(textBetween(source, start, index))
+				next = index + 1
+			}
+			lines
+		}
+	}
+
+	-- The margin of the text written between two positions, its quotes included.
+	function marginOf = (source: Bytes, start: Integer, end: Integer): Margin? => {
+		let closing = end - 1
+		let first = afterLineBreak(source, afterBlanks(source, start + 1, closing)) ?? return none
+		if first > closing or source.get(closing) != quote { return none }
+		mutable line = closing
+		while isBlank(source.get(line - 1)) { line -= 1 }
+		if source.get(line - 1) != newLine { return none }
+		let isLong = source.get(line - 2) == carriageReturn
+		Margin {
+			start = first
+			end = if isLong { line - 2 } else { line - 1 }
+			indentation = { start = line, end = closing }
+		}
+	}
+}
+
+function isBlank = (byte: Byte?): Boolean => byte == space or byte == tab
+
+-- The first position that holds no space and no tab, `end` at most.
+function afterBlanks = (source: Bytes, start: Integer, end: Integer): Integer => {
+	mutable position = start
+	while position < end and isBlank(source.get(position)) { position += 1 }
+	position
+}
+
+-- The position after the line break at another one, or `none` without a line break there.
+function afterLineBreak = (source: Bytes, position: Integer): Integer? => {
+	if source.get(position) == newLine { return position + 1 }
+	if source.get(position) == carriageReturn and source.get(position + 1) == newLine {
+		return position + 2
+	}
+	none
+}

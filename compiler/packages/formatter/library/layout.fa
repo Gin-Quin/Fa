@@ -45,6 +45,11 @@ export namespace = {
 		-- which is printed as it is. `width` is that of its first line.
 		Text = { text: String, width: UInt32, isMultiline: Boolean }
 
+		-- A line of a text with a margin: a new line, which breaks no group and leaves the end of the
+		-- line before it as it is, then the indentation of the line of code where the text begins.
+		-- An empty one has no indentation.
+		TextLine = String
+
 		-- A comment at the end of a line: printed like text, but it doesn't count in the width, so
 		-- that a long comment doesn't break the code before it.
 		TrailingComment = String
@@ -197,6 +202,11 @@ export namespace = {
 				width = small(widthOf(first))
 				isMultiline = newLine is not none
 			})
+			self.place({})
+		}
+
+		function textLine = (self, text: String): DocumentId mutates self => {
+			self.documents.push(Document.TextLine(text))
 			self.place({})
 		}
 
@@ -379,6 +389,7 @@ export namespace = {
 			when document is {
 				Document.Text as { width, isMultiline } =>
 					if isMultiline { none } else { { first = width } }
+				Document.TextLine => none
 				Document.TrailingComment as text =>
 					if text.includes("\n") { none } else { LineWidths {} }
 				Document.BreakParent => LineWidths {}

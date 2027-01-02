@@ -1,0 +1,29 @@
+-- The code between braces has no margin, a nested text has its own, and a value is inserted as it is.
+function join = (first: String, second: String): String => "{first}+{second}"
+
+let lines = "one
+two"
+
+function report = (name: String): String => {
+	"
+	{name}: {join(
+"a"
+  "b"
+	)} end
+	{join("
+		x
+			y
+		", "z")}
+	{lines}
+	\tescaped\n\t{name}
+	"
+}
+
+console.log(report("r"))
+-- prints: r: a+b end
+-- prints: x
+-- prints: 	y+z
+-- prints: one
+-- prints: two
+-- prints: 	escaped
+-- prints: 	r

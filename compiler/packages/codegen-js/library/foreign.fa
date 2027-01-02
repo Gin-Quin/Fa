@@ -81,7 +81,12 @@ export namespace = {
 				}
 			}
 		}
-		"function {names.functionName(id)}({values.join(", ")}) {{\n\t{lines.join("\n\t")}\n}}\n"
+		"
+		function {names.functionName(id)}({values.join(", ")}) {{
+			{lines.join("\n\t")}
+		}}
+
+		"
 	}
 }
 

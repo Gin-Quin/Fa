@@ -42,6 +42,10 @@ pub enum Document<'a> {
 	/// Text without a new line, except a string literal or a comment written over several lines,
 	/// which is printed as it is.
 	Text(Cow<'a, str>),
+	/// A line of a text with a margin: a new line, which breaks no group and leaves the end of
+	/// the line before it as it is, then the indentation of the line of code where the text
+	/// begins. An empty one has no indentation.
+	TextLine(&'a str),
 	/// A comment at the end of a line: printed like text, but it doesn't count in the width, so
 	/// that a long comment doesn't break the code before it.
 	TrailingComment(Cow<'a, str>),
@@ -112,6 +116,7 @@ impl<'a> Document<'a> {
 			Document::Text(text) | Document::TrailingComment(text) if text.contains('\n') => {
 				return None;
 			}
+			Document::TextLine(_) => return None,
 			Document::Text(text) => widths.first = text.chars().count(),
 			Document::TrailingComment(_) | BreakParent => {}
 			Line | SoftLine if !split => widths.first = usize::from(matches!(self, Line)),
@@ -248,6 +253,7 @@ impl<'a> Document<'a> {
 	pub fn breaks(&self) -> bool {
 		match self {
 			Document::Text(_)
+			| Document::TextLine(_)
 			| Document::TrailingComment(_)
 			| Document::Line
 			| Document::SoftLine
@@ -570,6 +576,8 @@ fn print_into(
 		document,
 		break_last: false,
 	}];
+	// the indentation of the last line that the layout started
+	let mut line_indentation = 0;
 
 	while let Some(command) = stack.pop() {
 		let Command {
@@ -583,10 +591,14 @@ fn print_into(
 				if matches!(document, Document::TrailingComment(_)) && !text.contains('\n') {
 					trailing_comments.push((output.len(), output.len() + text.len()));
 				}
-				output.push_str(text);
-				match text.rfind('\n') {
-					Some(position) => *column = text[position + 1..].chars().count(),
-					None => *column += text.chars().count(),
+				push_text(text, output, column);
+			}
+			Document::TextLine(text) => {
+				output.push('\n');
+				*column = 0;
+				if !text.is_empty() {
+					push_indentation(line_indentation, output, column);
+					push_text(text, output, column);
 				}
 			}
 			Document::Concat(parts) => {
@@ -673,14 +685,26 @@ fn print_into(
 				let trimmed = output.trim_end_matches([' ', '\t']).len();
 				output.truncate(trimmed);
 				output.push('\n');
-				for _ in 0..indentation {
-					output.push('\t');
-				}
-				*column = indentation * TAB_WIDTH;
+				push_indentation(indentation, output, column);
+				line_indentation = indentation;
 			}
 			Document::BreakParent => {}
 		}
 	}
+}
+
+fn push_text(text: &str, output: &mut String, column: &mut usize) {
+	output.push_str(text);
+	match text.rfind('\n') {
+		Some(position) => *column = text[position + 1..].chars().count(),
+		None => *column += text.chars().count(),
+	}
+}
+
+/// Start a line with its tabs.
+fn push_indentation(indentation: usize, output: &mut String, column: &mut usize) {
+	output.extend(std::iter::repeat_n('\t', indentation));
+	*column = indentation * TAB_WIDTH;
 }
 
 /// The width of `text` up to its first new line, counting at most `limit + 1` characters (more
@@ -780,7 +804,7 @@ fn fits(document: &Document, mode: Mode, rest: &[Command], width: usize) -> bool
 					}
 				}
 			}
-			Document::HardLine => return true,
+			Document::HardLine | Document::TextLine(_) => return true,
 			Document::BreakParent => {}
 		}
 	}

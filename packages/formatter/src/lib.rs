@@ -8,7 +8,8 @@
 //!   chains of calls written over several lines stay over several lines.
 //! - At most one blank line between two statements; none at the start or end of a block.
 //! - The comments that end consecutive lines are aligned in a column.
-//! - Literals are kept as written (digits, escapes); strings are always between double quotes.
+//! - Literals are kept as written (digits, escapes); strings are always between double quotes. A text
+//!   with a margin moves with the code around it.
 //! - The canonical rewrites asked by the documentation (`Options::rewrites`), like
 //!   `Percentage(x)` into `(x)%`. See `design/decisions.md`.
 //!

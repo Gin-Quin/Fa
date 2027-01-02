@@ -1,4 +1,5 @@
 use crate::context::Context;
+use crate::margin::Margin;
 use crate::nodes::{Node, StringPart};
 use crate::parsing::parse_escape_sequence::parse_escape_sequence;
 use crate::parsing::parse_expression::{ExpressionContext, parse_expression};
@@ -6,17 +7,22 @@ use crate::priority::Priority;
 use crate::tokenize::find_interpolation_end;
 
 /// Parse the string token at the current position: a `StringLiteral`, or a `StringTemplate`
-/// when it interpolates expressions, like `"Hello {name}"`.
+/// when it interpolates expressions, like `"Hello {name}"`. The margin of a text of several lines
+/// is left out here, so no later stage knows about it.
 pub(crate) fn parse_string(context: &mut Context<'_>) -> usize {
 	let token = context.token();
 	context.go_to_next_token();
 
 	let source = context.source;
 	let bytes = source.as_bytes();
-	let end = token.end;
+	let mut margin = Margin::of(source, token.start, token.end);
+	let (start, end) = match &margin {
+		Some(margin) => (margin.start, margin.end),
+		None => (token.start + 1, token.end),
+	};
 	let mut parts: Vec<StringPart> = Vec::new();
 	let mut literal = String::new();
-	let mut index = token.start + 1;
+	let mut index = skip_margin(context, &mut margin, start);
 	let mut segment_start = index;
 
 	while index < end {
@@ -75,6 +81,11 @@ pub(crate) fn parse_string(context: &mut Context<'_>) -> usize {
 				index = after_close;
 				segment_start = index;
 			}
+			b'\n' if margin.is_some() => {
+				push_segment(&mut literal, &source[segment_start..=index]);
+				index = skip_margin(context, &mut margin, index + 1);
+				segment_start = index;
+			}
 			_ => index += 1,
 		}
 	}
@@ -89,6 +100,28 @@ pub(crate) fn parse_string(context: &mut Context<'_>) -> usize {
 		Node::StringTemplate { parts }
 	};
 	context.insert(node, token.start, token.end)
+}
+
+/// The position after the margin of the line that starts at `start`. Only the first line without it
+/// is reported: a closing quote that is too far to the right breaks the rule on every line.
+fn skip_margin(context: &mut Context<'_>, margin: &mut Option<Margin<'_>>, start: usize) -> usize {
+	match margin
+		.as_ref()
+		.map_or(Ok(start), |margin| margin.skip(start))
+	{
+		Ok(position) => position,
+		Err(position) => {
+			let line = context.source[position..].lines().next().unwrap_or("");
+			context.error_with_code(
+				"E-STR-14",
+				"This line does not start with the indentation of the closing quote of its text: write the same tabs and spaces before it, or move the closing quote to the left",
+				position,
+				position + line.len(),
+			);
+			*margin = None;
+			position
+		}
+	}
 }
 
 /// Add a part of a string written as is, with its line breaks normalized to `\n`.

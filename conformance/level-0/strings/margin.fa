@@ -1,0 +1,32 @@
+-- A closing quote alone on its line gives the margin of the text.
+function definition = (name: String): String => {
+	"
+	define {name} {{
+		ret void
+	}}
+	"
+}
+
+console.log(definition("a"))
+-- prints: define a {
+-- prints: 	ret void
+-- prints: }
+
+let atTheLeft = "
+  two spaces
+"
+console.log(atTheLeft == "  two spaces") -- prints: true
+
+-- An empty line before the closing quote ends the text with a line break.
+let ended = "
+	last
+
+	"
+console.log(ended == "last\n") -- prints: true
+
+let nothing = "
+	"
+let alsoNothing = "
+
+	"
+console.log(nothing == "", alsoNothing == "") -- prints: true true

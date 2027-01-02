@@ -1,0 +1,20 @@
+-- A property receives its text without the margin.
+use { plainText } = std
+use { Text } = std.ui
+
+component Lines = {
+	property name: String
+
+	render {
+		Text {
+			value = "
+				hello
+					{name}
+				"
+		}
+	}
+}
+
+console.log(plainText.render(Lines { name = "Ada" }))
+-- prints: hello
+-- prints: 	Ada

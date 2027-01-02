@@ -17,6 +17,7 @@ use { Visit } = root.checked.walk
 use codes = root.codes
 use compileTime = root.compileTime.core
 use { Asked, needsItself, Question } = root.compileTime.core
+use revision = root.memory.revision
 use { Body, LocalKind, ReturnRule } = root.scopes
 use order = root.startup.order
 use { at, small } = deps.foundation
@@ -25,6 +26,7 @@ use { at, small } = deps.foundation
 export function = (checker: Checker): Asked? mutates checker.state => {
 	let questions = checker.state.compileTime.questions
 	checker.state.compileTime.questions = []
+	if not hasBodies(checker, questions) { return none }
 	mutable needed: Set<Integer> = []
 	mutable ready: Array<Question> = []
 	for question in questions {
@@ -131,6 +133,25 @@ function entryOf = (checker: Checker, question: Question): Test? mutates checker
 		span = question.span
 		body = checked.Body { ...empty, errors }
 	}
+}
+
+-- Whether this check read all the bodies that the answers run. Otherwise, it starts again and does.
+function hasBodies = (
+	checker: Checker
+	questions: Array<Question>
+): Boolean mutates checker.state.revision => {
+	mutable hasBodies = true
+	for question in questions {
+		for position in reached(checker, Integer(question.functionId)) {
+			use entry = checker.state.functions.get(position)
+			if entry is none or not entry.isReused() { continue }
+			let place = entry.checked?.span ?? entry.declaration.span()
+			let file = entry.file ?? checker.tree.sourceMap.fileIndex(place.start)
+			if revision.knows(checker, file) { revision.select(checker, file) }
+			hasBodies = false
+		}
+	}
+	hasBodies
 }
 
 -- The functions that this one can run, itself included, in their order.

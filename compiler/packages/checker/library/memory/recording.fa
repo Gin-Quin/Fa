@@ -1,0 +1,268 @@
+-- Makes the records of a program without error, once all its bodies are checked.
+use { at, small } = deps.foundation
+use { Diagnostic } = deps.parser.diagnostics
+use { contractIdentity } = root.access.identity
+use { Checker } = root.check
+use { maximumDepth, ModuleId } = root.checked.core
+use { FunctionEntry } = root.functions.core
+use { FileRecord, Outline, PlacedWarning, Told, Use } = root.memory.core
+use interface = root.memory.interface
+use portable = root.memory.portable
+use { Reach } = root.memory.reach
+use revision = root.memory.revision
+
+export namespace = {
+	-- The records of the files that this check read, and those of the others when what they reach
+	-- changed. `found` holds the diagnostics of the program without those of the generic
+	-- declarations.
+	function newRecords = (
+		checker: Checker
+		functionCount: Integer
+		found: Array<Diagnostic>
+	): Array<FileRecord> mutates checker.state.revision => {
+		if areErrorsHardToKnow(checker)
+			or found.some((diagnostic) => diagnostic.isError())
+			or checker.state.diagnostics.some((diagnostic) => diagnostic.isError()) {
+			return []
+		}
+		let units = unitsOf(checker, functionCount)
+		completeUses(checker, units)
+		revision.describe(checker)
+		let digests = Reach.noted(checker).digests(checker)
+		let deepest = Math.max(checker.state.deepest, knownDepth(checker))
+		let specializesErrors = doesSpecializeErrors(checker)
+		mutable records: Array<FileRecord> = []
+		for state, file in checker.state.revision.files {
+			-- What it holds depends on the bodies that the check read.
+			if file == checker.state.modules.derivedScope() { continue }
+			let uses = usesOf(checker, file)
+			let reached = at(digests, file)
+			let folders = copy state.folders ?? continue
+			let warnings = genericWarnings(checker, file, found)
+			use record = at(checker.records, file)
+			if record is not none and not state.isSelected {
+				-- The warning can come from the code of a file that this check read.
+				for warning in warnings {
+					if not record.warnings.includes(warning) { return [] }
+				}
+				if record.uses != uses or record.reached != reached or record.folders != folders {
+					records.push({ ...copy record, uses, reached, folders })
+				}
+				continue
+			}
+			use unit = at(units, file)
+			records.push({
+				file = state.identity
+				settings = state.settings
+				contents = state.contents
+				folders
+				interface = state.interface ?? 0
+				inferred = state.inferred
+				values = state.values
+				uses
+				reached
+				needsProgram = unit.some(
+					(position) => at(checker.state.functions, position).needsProgram
+				)
+				specializesErrors
+				deepest
+				functions = unit.map((position) => outlineOf(checker, position))
+				warnings
+			})
+		}
+		records
+	}
+
+	-- Whether the answer could differ from the one of a check that reads every body.
+	function needsEveryBody = (checker: Checker, found: Array<Diagnostic>): Boolean => {
+		if not revision.isPartial(checker) { return false }
+		checker.state.revision.isStale
+			or checker.state.modules.conflicts.size > 0
+			or knownDepth(checker) + checker.state.deepest > maximumDepth
+			or areErrorsHardToKnow(checker)
+			or found.some((diagnostic) => isElsewhere(checker, diagnostic))
+	}
+}
+
+function knownDepth = (checker: Checker): Integer => {
+	mutable deepest = 0
+	for record, file in checker.records {
+		if record is not none and revision.knows(checker, file) {
+			deepest = Math.max(deepest, record.deepest)
+		}
+	}
+	deepest
+}
+
+function doesSpecializeErrors = (checker: Checker): Boolean => {
+	if checker.state.errorTypes.isSpecialized { return true }
+	for record, file in checker.records {
+		if record is not none and revision.knows(checker, file) and record.specializesErrors {
+			return true
+		}
+	}
+	false
+}
+
+-- Whether what `Error` holds depends on the bodies that specialize an error.
+function areErrorsHardToKnow = (checker: Checker): Boolean => {
+	if not doesSpecializeErrors(checker) { return false }
+	if checker.state.errorTypes.all is not none { return true }
+	for record, file in checker.records {
+		if record is not none
+			and revision.knows(checker, file)
+			and record.uses.some((used) => used.file == revision.errorsIdentity) {
+			return true
+		}
+	}
+	false
+}
+
+-- Whether an error is in a file that this check did not read.
+function isElsewhere = (checker: Checker, diagnostic: Diagnostic): Boolean =>
+	diagnostic.isError() and revision.knows(checker, fileOf(checker, diagnostic))
+
+function fileOf = (checker: Checker, diagnostic: Diagnostic): Integer =>
+	checker.tree.sourceMap.fileIndex(diagnostic.span.start)
+
+-- The functions of each file that this check read, with the specialized ones that they need.
+function unitsOf = (checker: Checker, functionCount: Integer): Array<Array<Integer>> => {
+	mutable units = checker.state.revision.files.map((_file): Array<Integer> => [])
+	for position in 0..functionCount {
+		let file = at(checker.state.functions, position).file ?? continue
+		if not revision.knows(checker, file) { at(units, file).push(position) }
+	}
+	for unit in units {
+		mutable seen: Set<Integer> = []
+		mutable next = 0
+		while let position = unit.get(next) {
+			next += 1
+			use node = at(checker.state.graph, position)
+			for called in [
+				...node.named
+				...node.calls
+				...node.handlers
+				...node.destroys
+				...node.ends
+			] {
+				if called >= functionCount { continue }
+				use entry = at(checker.state.functions, called)
+				if entry.file is none and not entry.isReused() and seen.add(called) {
+					unit.push(called)
+				}
+			}
+		}
+	}
+	units
+}
+
+-- Notes the uses of the files that this check did not read, and the files whose code the others
+-- hold.
+function completeUses = (checker: Checker, units: Array<Array<Integer>>) => {
+	use modules = checker.state.modules
+	for record, file in checker.records {
+		if record is none or not revision.knows(checker, file) { continue }
+		for { file as used, promises, copies } in record.uses {
+			let position = checker.state.revision.positions.get(used) ?? continue
+			modules.noteUse(file, position, promises, copies)
+		}
+	}
+	let written = modules.derivedScope()
+	for unit, file in units {
+		for position in unit {
+			for used in at(checker.state.graph, position).files {
+				-- The functions that the compiler writes belong to the files that use them.
+				if used != written { modules.noteUse(file, used, false, true) }
+			}
+		}
+	}
+}
+
+function usesOf = (checker: Checker, file: Integer): Array<Use> => [
+	for { file as used, promises, copies } in at(checker.state.modules.uses, file).files() {
+		{
+			file = checker.state.revision.files.get(used)?.identity ?? revision.errorsIdentity
+			promises
+			copies
+		}
+	}
+]
+
+-- The warnings of the generic declarations of a file.
+function genericWarnings = (
+	checker: Checker
+	file: Integer
+	found: Array<Diagnostic>
+): Array<PlacedWarning> => {
+	mutable warnings: Array<PlacedWarning> = []
+	for warning in checker.state.diagnostics {
+		if fileOf(checker, warning) != file or found.includes(warning) { continue }
+		let written = placed(checker, warning)
+		if not warnings.includes(written) { warnings.push(written) }
+	}
+	warnings
+}
+
+function placed = (checker: Checker, warning: Diagnostic): PlacedWarning => {
+	let file = fileOf(checker, warning)
+	PlacedWarning {
+		file = checker.state.modules.scopeIdentity(file)
+		warning = warning.moved(interface.range(checker, file).start, 0)
+	}
+}
+
+function outlineOf = (checker: Checker, position: Integer): Outline => {
+	use entry = at(checker.state.functions, position)
+	use node = at(checker.state.graph, position)
+	Outline {
+		identity = entry.identity
+		named = identitiesOf(checker, node.named)
+		calls = identitiesOf(checker, node.calls)
+		actions = [
+			for { functionId, isKept, field } in node.actions {
+				{
+					identity = at(checker.state.functions, functionId).identity
+					isKept
+					field
+				}
+			}
+		]
+		renewed = node.renewed.values().toArray()
+		handlers = identitiesOf(checker, node.handlers)
+		destroys = identitiesOf(checker, node.destroys)
+		ends = identitiesOf(checker, node.ends)
+		modules = modulesOf(checker, node.modules)
+		reads = modulesOf(checker, node.reads)
+		writes = modulesOf(checker, node.writes)
+		changes = modulesOf(checker, node.changes)
+		stored = copy node.stored
+		acts = node.acts
+		infersFailures = node.infersFailures
+		told = toldBy(checker, entry)
+		warnings = entry.warnings.map((warning) => placed(checker, warning))
+	}
+}
+
+function identitiesOf = (checker: Checker, functions: Array<Integer>): Array<UInt64> => {
+	mutable identities: Set<UInt64> = []
+	for position in functions { identities.add(at(checker.state.functions, position).identity) }
+	identities.values().toArray().sort()
+}
+
+function modulesOf = (checker: Checker, ids: Array<ModuleId>): Array<UInt64> =>
+	ids.map((id) => checker.state.globals.stored(id).module.identity)
+
+-- What the callers of a declared function need to know from its body, when it has a portable form.
+function toldBy = (checker: Checker, entry: FunctionEntry): Told? => {
+	use checked = entry.checked
+	use signature = entry.signature
+	if entry.file is none or checked is none or signature is none { return none }
+	if contractIdentity(checker, signature.contract) != entry.declaredContract { return none }
+	Told {
+		result = portable.portable(checker, checked.result) ?? return none
+		errors = portable.portable(checker, checked.body.errors) ?? return none
+		condition = copy signature.condition
+		lent = checked.lent()
+		givesFresh = checked.body.givesFresh
+	}
+}

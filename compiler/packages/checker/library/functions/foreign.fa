@@ -699,6 +699,7 @@ function callbackOfC = (
 	if kind is ExpressionKind.Closure and kind.captures.length == 0 {
 		let { functionId } = kind
 		functions.recordCall(checker, functionId, value.span()) ?? return none
+		functions.needsProgram(checker)
 		checker.state.foreign.callbacks.push({ function_ = functionId, span = value.span() })
 		return Passing.Code { functionId }
 	}

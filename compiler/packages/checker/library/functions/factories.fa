@@ -76,9 +76,12 @@ function factoryClosure = (
 	if not checker.enter(1, span) {
 		return none
 	}
-	functions.checkFunction(checker, id)
+	functions.readBody(checker, id)
 	checker.leave(1)
 	use factory = at(checker.state.functions, id).checked
+	if factory is not none {
+		checker.state.modules.copyFrom(checker.tree.sourceMap.fileIndex(factory.span.start))
+	}
 	if factory is none
 		or factory.body.errors is not ValueType.Never
 		or factory.body.modules.length > 0 {

@@ -12,6 +12,7 @@ use callables = root.generics.callables.core
 use constants = root.generics.constants
 use generics = root.generics.core
 use { Argument, Bindings, Definition, Instance, Slots, Template } = root.generics.core
+use revision = root.memory.revision
 use modules = root.modules.core
 use objects = root.objects.core
 use syntax = root.syntax
@@ -72,7 +73,10 @@ export namespace = {
 		mutable next = 0
 		while let template = copy checker.state.generics.pending.get(next) {
 			next += 1
-			if checker.state.modules.derivedScope() == template.scope { continue }
+			if checker.state.modules.derivedScope() == template.scope
+				or revision.knows(checker, checker.state.modules.fileOf(template.scope)) {
+				continue
+			}
 			modules.inScope(checker, template.scope, (checker): Boolean => {
 				let owner = template.owner
 				if owner is not none {

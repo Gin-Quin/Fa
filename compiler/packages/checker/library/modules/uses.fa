@@ -1,0 +1,82 @@
+-- How the files of a program use each other. Code that only reads the modules notes it too, so the
+-- sets are made of cells.
+use { at } = deps.foundation
+use { AtomicInteger } = std.concurrency
+use { FileSet, UsedFile, UsedFiles } = uses
+
+export namespace = {
+	-- Files, by their positions.
+	type FileSet = {
+		-- One bit for each file.
+		words: Array<AtomicInteger>
+
+		function empty = (count: Integer): Self => Self {
+			words = [for 0..count // wordLength + 1 { AtomicInteger {} }]
+		}
+
+		function add = (self, file: Integer) => {
+			let word = at(self.words, file // wordLength)
+			let bit = bitOf(file)
+			let known = word.load()
+			if known.bitAnd(bit) == 0 { word.store(known.bitOr(bit)) }
+		}
+
+		function includes = (self, file: Integer): Boolean =>
+			at(self.words, file // wordLength).load().bitAnd(bitOf(file)) != 0
+
+		function clear = (self) => {
+			for word in self.words { word.store(0) }
+		}
+
+		function files = (self): Array<Integer> => {
+			mutable files: Array<Integer> = []
+			for word, position in self.words {
+				let bits = word.load()
+				if bits == 0 { continue }
+				for index in 0..wordLength {
+					if bits.bitAnd(bitOf(index)) != 0 { files.push(position * wordLength + index) }
+				}
+			}
+			files
+		}
+	}
+
+	type UsedFile = { file: Integer, promises: Boolean, copies: Boolean }
+
+	-- What one file uses of the others.
+	type UsedFiles = {
+		read: FileSet
+
+		-- Those that what the file promises to others can depend on.
+		promised: FileSet
+
+		-- Those of which its own code contains some: a generic body or a default argument.
+		copied: FileSet
+
+		function empty = (count: Integer): Self => Self {
+			read = FileSet.empty(count)
+			promised = FileSet.empty(count)
+			copied = FileSet.empty(count)
+		}
+
+		function add = (self, file: Integer, promises: Boolean, copies: Boolean) => {
+			self.read.add(file)
+			if promises { self.promised.add(file) }
+			if copies { self.copied.add(file) }
+		}
+
+		function files = (self): Array<UsedFile> => [
+			for file in self.read.files() {
+				{
+					file
+					promises = self.promised.includes(file)
+					copies = self.copied.includes(file)
+				}
+			}
+		]
+	}
+}
+
+let wordLength = 32
+
+function bitOf = (file: Integer): Integer => Integer(1).shiftLeft(file %% wordLength)

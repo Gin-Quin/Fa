@@ -168,6 +168,7 @@ export namespace = {
 
 	-- In a single compilation `Error` is the union of all its error members.
 	function errorType = (checker: Checker, span: SourceSpan): ValueType? mutates checker.state => {
+		checker.state.modules.crossErrors()
 		let known = checker.state.errorTypes.all
 		if known is not none { return known }
 		mutable errors: Array<ValueType> = []

@@ -1,0 +1,78 @@
+-- What a file shows to the others: its words and signs, without its comments and without the bodies
+-- that tell nothing to their callers. What these bodies infer is compared apart.
+use { at, Hasher } = deps.foundation
+use { SourceSpan } = deps.parser.source
+use { tokenizeRange } = deps.parser.tokenize
+use { withKeywords } = deps.parser.words
+use { Checker } = root.check
+use genericDeclarations = root.generics.declarations
+use syntax = root.syntax
+use { View } = root.syntax
+use { range } = interface
+
+export namespace = {
+	-- The text of a loaded file, without the byte that ends it.
+	function range = (checker: Checker, file: Integer): SourceSpan => {
+		let { start, end } = checker.tree.sourceMap.fileRange(file)
+		{
+			start = deps.foundation.small(start)
+			end = deps.foundation.small((end ?? checker.tree.source.length) - 1)
+		}
+	}
+
+	function contentsOf = (checker: Checker, file: Integer): UInt64 => {
+		mutable hasher: Hasher = {}
+		addText(hasher, checker, range(checker, file))
+		hasher.finish()
+	}
+
+	-- The bodies whose text tells nothing to the callers, by file.
+	function hiddenBodies = (checker: Checker): Array<Array<SourceSpan>> => {
+		mutable hidden = checker.state.modules.loaded.map((_file): Array<SourceSpan> => [])
+		for entry in checker.state.functions {
+			let file = entry.file ?? continue
+			let body = entry.hiddenBody() ?? continue
+			use bodies = at(hidden, file)
+			for statement in syntax.componentStatements(checker.tree, body) ?? [body] {
+				-- The callers write the properties of a component.
+				if syntax.view(checker.tree, statement) is not View.Property {
+					bodies.push(checker.span(statement))
+				}
+			}
+		}
+		for body in genericDeclarations.closedTemplates(checker) {
+			let span = checker.span(body)
+			at(hidden, checker.tree.sourceMap.fileIndex(span.start)).push(span)
+		}
+		hidden
+	}
+
+	function interfaceOf = (checker: Checker, file: Integer, hidden: Array<SourceSpan>): UInt64 => {
+		if checker.state.modules.isPlatform(file) { return contentsOf(checker, file) }
+		mutable hasher: Hasher = {}
+		mutable words = withKeywords()
+		let { start, end } = range(checker, file)
+		mutable position = start
+		function add = (next: UInt32) => {
+			for token in tokenizeRange(checker.tree.source, words, position, next, false).tokens {
+				addText(hasher, checker, { start = token.start, end = token.end })
+			}
+		}
+		for body in copy hidden.sort((first, second) => first.start - second.start) {
+			-- One body can hold another one.
+			if body.start < position { continue }
+			add(body.start)
+			position = body.end
+		}
+		add(end)
+		hasher.finish()
+	}
+}
+
+function addText = (hasher: Hasher, checker: Checker, span: SourceSpan) mutates hasher => {
+	use source = checker.tree.source
+	for position in span.start..span.end {
+		if position < source.length { hasher.byte(source[position]) }
+	}
+	hasher.byte(255)
+}

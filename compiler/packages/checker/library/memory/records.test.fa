@@ -1,0 +1,306 @@
+use checker = root.check
+use { Checked, CheckResult } = root.check
+use { Target } = root.checked.core
+use { Answer, Answers } = root.compileTime.core
+use identity = root.identity
+use { FileRecord } = root.memory.core
+use { Data } = deps.operations.data
+use { fromPaths, Layout } = deps.codebase.codebase
+use { parseFiles } = deps.parser.parser
+use { Json } = std.json
+
+type Files = Map<String, String>
+
+type File = { name: String, text: String }
+
+-- A program whose files change, with the records of its checks.
+type Session = {
+	files: Files
+	records: Map<UInt64, FileRecord> = []
+	entry: String = "main.fa"
+	target: Target = Target.bun
+
+	-- What the driver reads for the files that ask for it.
+	embedded: String = "first"
+
+	-- The files whose bodies the last check read.
+	read: Array<String> = []
+
+	-- Checks the program from the records, and compares with a check of everything. Gives the codes
+	-- of the diagnostics.
+	function check = (self): Array<String> mutates self => {
+		let alone = checked(self.files, self.entry, self.target, self.embedded, [])
+		let after = checked(self.files, self.entry, self.target, self.embedded, self.records)
+		assert after.diagnostics == alone.diagnostics
+		assert (after.program is none) == (alone.program is none)
+		for record in after.records { self.records[record.file] = copy record }
+		for expected in alone.records {
+			use kept = self.records.get(expected.file)
+			assert kept is not none
+			assert FileRecord { ...copy kept, deepest = expected.deepest } == expected
+		}
+		self.read = [
+			for name in self.files.keys().toArray().sort() {
+				if after.read.includes(identity.ofText(name)) { name }
+			}
+		]
+		after.diagnostics.map((diagnostic) => diagnostic.code ?? "")
+	}
+
+	function replace = (self, name: String, from_: String, to: String) mutates self.files => {
+		let text = self.files.get(name) ?? ""
+		assert text.includes(from_)
+		self.files[name] = text.replace(from_, to)
+	}
+}
+
+function checked = (
+	files: Files
+	entry: String
+	target: Target
+	embedded: String
+	known: Map<UInt64, FileRecord>
+): Checked => {
+	let codebase = fromPaths(Layout.standalone, files.keys().toArray(), entry)
+	mutable loaded = [codebase.fileByPath(entry) ?? 0]
+	mutable answers: Answers = []
+	loop {
+		loaded = loaded.sort()
+		let parsed = parseFiles([
+			for position in loaded {
+				let name = deps.foundation.at(codebase.files, position).path
+				{ name, source = (files.get(name) ?? "").toUtf8() }
+			}
+		])
+		assert not parsed.tree.hasErrors()
+		let position = loaded.indexOf(codebase.fileByPath(entry) ?? 0) ?? 0
+		let result = checker.check(parsed, codebase, loaded, position, target, answers, known)
+		when result is {
+			CheckResult.Requested as { files } => loaded.push(...files)
+			CheckResult.Asked as { asked } => {
+				for read in asked.reads {
+					let data = Data.Text { text = "{embedded} {read.item.path}" }
+					answers[read.identity] = Answer.Value { data }
+				}
+			}
+			CheckResult.Checked as checked => return checked
+		}
+	}
+}
+
+function sessionOf = (files: Array<File>): Session => {
+	mutable texts: Files = []
+	for { name, text } in files { texts[name] = text }
+	Session { files = texts }
+}
+
+-- `main` uses `first`, which uses `second`.
+function chain = (): Session => sessionOf([
+	{ name = "main.fa", text = "use {{ first }} = folder
+console.log(first(1))" }
+	{ name = "first.fa", text = "use {{ second }} = folder
+export function = (n: Integer): Integer => {{ second(n) }}" }
+	{ name = "second.fa", text = "export function = (n: Integer): Integer => {{ n + 1 }}" }
+])
+
+test "an unchanged program reads no body" {
+	mutable session = chain()
+	assert session.check() == []
+	assert session.read == ["first.fa", "main.fa", "second.fa"]
+	assert session.check() == []
+	assert session.read == []
+}
+
+test "a change of a private body reads one file" {
+	mutable session = chain()
+	session.check()
+	session.replace("second.fa", "n + 1", "n + 2")
+	assert session.check() == []
+	assert session.read == ["second.fa"]
+	session.replace("first.fa", "use", "-- A comment.\nuse")
+	assert session.check() == []
+	assert session.read == ["first.fa"]
+}
+
+test "a change of a signature reads the files that use it" {
+	mutable session = chain()
+	session.check()
+	session.replace("second.fa", "n: Integer", "n: Integer, _more: Integer = 1")
+	assert session.check() == []
+	assert session.read == ["first.fa", "second.fa"]
+	session.replace("second.fa", "n: Integer", "n: String")
+	assert session.check() == ["E-TYPE-1", "E-STR-7"]
+}
+
+test "what a body infers reaches its callers, and stops where theirs stays the same" {
+	mutable session = sessionOf([
+		{ name = "main.fa", text = "console.log(folder.size(1))" }
+		{
+			name = "size.fa"
+			text = "export function = (n: Integer): Integer => {{ \"{{folder.shown(n)}}\".length }}"
+		}
+		{ name = "shown.fa", text = "export function = (n: Integer) => n + 1" }
+	])
+	assert session.check() == []
+	session.replace("shown.fa", "n + 1", "n + 2")
+	assert session.check() == []
+	assert session.read == ["shown.fa"]
+	session.replace("shown.fa", "n + 2", "\"{{n}}\"")
+	assert session.check() == []
+	assert session.read == ["shown.fa", "size.fa"]
+}
+
+test "a generic body and a default argument belong to the files that use them" {
+	mutable session = sessionOf([
+		{ name = "main.fa", text = "console.log(folder.middle(1))" }
+		{ name = "middle.fa", text = "use {{ same, more }} = folder
+export function = (n: Integer): Integer => {{ same(more(n)) }}" }
+		{ name = "same.fa", text = "export function = <Item>(item: Item): Item => {{ item }}" }
+		{
+			name = "more.fa"
+			text = "export function = (n: Integer, m: Integer = 1): Integer => {{ n + m }}"
+		}
+	])
+	assert session.check() == []
+	session.replace("same.fa", "{{ item }}", "{{\n\tlet same = item\n\tsame\n}}")
+	assert session.check() == []
+	assert session.read == ["middle.fa", "same.fa"]
+	session.replace("more.fa", "= 1", "= 2")
+	assert session.check() == []
+	assert session.read == ["middle.fa", "more.fa"]
+}
+
+test "a predicate reaches the callers of a contract that names it" {
+	mutable session = sessionOf([
+		{ name = "main.fa", text = "console.log(folder.sampleAt([3], 0))" }
+		{
+			name = "sampleAt.fa"
+			text = "export function = (items: Array<Integer>, n: Integer): Integer
+	where folder.isPosition(items, n)
+=> items[n]"
+		}
+		{
+			name = "isPosition.fa"
+			text = "export predicate = (items: Array<Integer>, n: Integer) => 0 <= n < items.length"
+		}
+	])
+	assert session.check() == []
+	session.replace("isPosition.fa", "0 <=", "0 <")
+	assert session.check() == ["E-CONTRACT-1"]
+	session.replace("isPosition.fa", "0 <", "0 <=")
+	assert session.check() == []
+}
+
+test "a new file only reaches those that write its name" {
+	mutable session = sessionOf([
+		{ name = "main.fa", text = "console.log(folder.tools.reader(4))" }
+		{ name = "tools/reader.fa", text = "use {{ Tool }} = folder
+export function = (n: Integer): Integer => {{ n + Tool }}" }
+		{ name = "tools/Tool.fa", text = "export = 1" }
+	])
+	assert session.check() == []
+	session.files["tools/other.fa"] = "export = 2"
+	session.files["Tool/inner.fa"] = "export = 2"
+	assert session.check() == []
+	assert session.read == []
+	session.files.delete("tools/Tool.fa")
+	assert session.check() == ["E-DECL-1"]
+	session.files["tools/Tool/inner.fa"] = "export = 2"
+	assert session.check() == ["TY008"]
+	session.files["tools/Tool.fa"] = "export = 3"
+	session.files.delete("tools/Tool/inner.fa")
+	assert session.check() == []
+}
+
+test "a file read while compiling reaches the files that see its text" {
+	mutable session = sessionOf([
+		{ name = "main.fa", text = "console.log(folder.first(1))" }
+		{
+			name = "first.fa"
+			text = "export function = (n: Integer): Integer => {{ n + folder.Text.length }}"
+		}
+		{ name = "Text.fa", text = "static text = @readFile(\"data.txt\")
+export = text" }
+		{
+			name = "inBody.fa"
+			text = "export function = (n: Integer): Integer => {{ n + @readFile(\"data.txt\").length }}"
+		}
+	])
+	assert session.check() == []
+	assert session.check() == []
+	assert session.read == []
+	session.embedded = "second"
+	assert session.check() == []
+	assert session.read == ["Text.fa", "first.fa"]
+	session.replace("first.fa", "folder.Text.length", "folder.inBody(n)")
+	assert session.check() == []
+	session.embedded = "third"
+	assert session.check() == []
+	assert session.read == ["inBody.fa"]
+}
+
+test "an error gives no record, and its repair takes those before it" {
+	mutable session = chain()
+	session.check()
+	session.replace("second.fa", "n + 1", "missing + 1")
+	assert session.check() == ["E-DECL-1"]
+	session.replace("second.fa", "missing + 1", "n + 1")
+	assert session.check() == []
+	assert session.read == []
+}
+
+test "the records of two entries and of two targets mix" {
+	mutable session = chain()
+	session.files["other.fa"] = "console.log(folder.first(2), folder.second(3))"
+	session.check()
+	session.entry = "other.fa"
+	assert session.check() == []
+	assert session.read == ["other.fa"]
+	session.entry = "main.fa"
+	assert session.check() == []
+	assert session.read == []
+	session.target = Target.native
+	assert session.check() == []
+	assert session.read == ["first.fa", "main.fa", "second.fa"]
+	session.entry = "other.fa"
+	assert session.check() == []
+	assert session.read == ["other.fa"]
+}
+
+test "a record without its functions changes nothing" {
+	mutable session = chain()
+	session.check()
+	for (_, record) in session.records { record.functions = [] }
+	assert session.check() == []
+	session.check()
+	for (_, record) in session.records {
+		for outline in record.functions { outline.calls = [1] }
+	}
+	assert session.check() == []
+	mutable files: Files = []
+	for (name, text) in session.files { files[name] = "-- Another copy.\n{text}" }
+	session.files = files
+	assert session.check() == []
+	assert session.read == ["first.fa", "main.fa", "second.fa"]
+}
+
+test "a record is plain data" {
+	mutable session = sessionOf([
+		{ name = "main.fa", text = "console.log(folder.found([\"a\"], \"b\") catch _error => 0)
+let point = folder.pointAt(2)
+console.log(point.x)" }
+		{ name = "found.fa", text = "type Found = Errors {{ Missing = {{ name: String }} }}
+export function = (names: Array<String>, name: String) =>
+	if names.includes(name) {{ names.length }} else {{ throw Found.Missing {{ name }} }}" }
+		{ name = "pointAt.fa", text = "type Point = {{ x: Integer, y: Integer? = none }}
+export function = (x: Integer) => Point {{ x }}" }
+	])
+	session.check()
+	for (identity, record) in copy session.records {
+		let read: FileRecord = try Json.parse(Json.stringify(record))
+		assert read == record
+		session.records[identity] = read
+	}
+	assert session.check() == []
+	assert session.read == []
+}

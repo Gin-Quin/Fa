@@ -86,6 +86,8 @@ export namespace = {
 			if not lendsModules(checker, call) {
 				continue
 			}
+			use caller = at(checker.state.functions, call.caller)
+			caller.needsProgram = true
 			-- The caller names the specialized function: this is no cycle of the graph.
 			if (call.receiver == call.caller or graph.reaches(checker, call.receiver, call.caller))
 				and not checker.state.callbacks.rejected.includes(call.span) {
@@ -268,6 +270,8 @@ function copyEntry = (checker: Checker, key: EffectKey, span: SourceSpan): Funct
 	entry.isInferred = false
 	entry.isChecked = false
 	entry.callees = []
+	entry.warnings = []
+	entry.needsProgram = false
 	entry.checked = none
 	entry.file = none
 	let file = checker.state.modules.fileOf(entry.scope)

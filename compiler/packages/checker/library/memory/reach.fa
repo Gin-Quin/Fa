@@ -1,0 +1,103 @@
+-- What the files of a check reach. The bodies of a file depend on the files that it uses, then on
+-- those that the promises of these depend on.
+use { at } = deps.foundation
+use { Checker } = root.check
+use identity = root.identity
+use { FileState } = root.memory.revision
+use { UsedFile } = root.modules.uses
+use objects = root.objects.core
+use { codeOf, Depth, promisesOf, Reach } = reach
+
+export namespace = {
+	-- How much of a file another one depends on.
+	type Depth = Enum { nothing, promises, code }
+
+	type Reach = {
+		-- What each file uses. The last ones are those of `Error`: the files that declare errors.
+		uses: Array<Array<UsedFile>>
+
+		-- From what this check noted so far, and from the records: what an edit takes away counts until
+		-- the check is over.
+		function read = (checker: Checker): Self => {
+			mutable reach = Reach.noted(checker)
+			for record, file in checker.records {
+				if record is none { continue }
+				use uses = at(reach.uses, file)
+				for { file as used, promises, copies } in record.uses {
+					let position = checker.state.revision.positions.get(used) ?? continue
+					uses.push({ file = position, promises, copies })
+				}
+			}
+			reach
+		}
+
+		function noted = (checker: Checker): Self => {
+			mutable uses = checker.state.modules.uses.map((used) => used.files())
+			uses.push(errorFiles(checker))
+			Self { uses }
+		}
+
+		-- The files that the bodies of this one depend on.
+		function from = (self, start: Integer): Array<Depth> => {
+			mutable depths = self.uses.map((_used): Depth => Depth.nothing)
+			use first = at(depths, start)
+			first = Depth.code
+			mutable pending = [start]
+			while let file = pending.pop() {
+				let isCode = at(depths, file) == Depth.code
+				for used in at(self.uses, file) {
+					if not isCode and not used.promises { continue }
+					use known = at(depths, used.file)
+					let needed = if isCode and used.copies { Depth.code } else { Depth.promises }
+					if known == needed or known == Depth.code { continue }
+					known = needed
+					pending.push(used.file)
+				}
+			}
+			depths
+		}
+
+		-- What each file reaches, as one number: it stays the same as long as they all do.
+		function digests = (self, checker: Checker): Array<UInt64> => {
+			use files = checker.state.revision.files
+			let promises = files.map((state) => promisesOf(state))
+			let code = files.map((state) => codeOf(state))
+			[
+				for file in 0..files.length {
+					mutable digest: UInt64 = 0
+					let depths = self.from(file)
+					for known, position in promises {
+						let depth = at(depths, position)
+						if depth == Depth.nothing { continue }
+						digest = digest.wrappingAdd(known)
+						if depth == Depth.code { digest = digest.wrappingAdd(at(code, position)) }
+					}
+					digest
+				}
+			]
+		}
+	}
+
+	-- What a file tells to the others.
+	function promisesOf = (state: FileState): UInt64 => identity.ofList([
+		state.identity
+		state.interface ?? 0
+		state.folders?.named ?? 0
+		state.inferred
+		state.values
+	])
+
+	function codeOf = (state: FileState): UInt64 => identity.pair(state.identity, state.contents)
+}
+
+-- `Error` holds all the errors, and what they hold.
+function errorFiles = (checker: Checker): Array<UsedFile> => {
+	mutable files: Set<Integer> = []
+	for position in 0..checker.state.declaredTypes.length {
+		if objects.declaredErrorsAt(checker, position) {
+			let { start } = at(checker.state.declaredTypes, position).name
+			files.add(checker.tree.sourceMap.fileIndex(start))
+		}
+	}
+	[for file in files.values().toArray().sort() { { file, promises = true, copies = false } }]
+}

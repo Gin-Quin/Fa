@@ -1,0 +1,164 @@
+-- Types without the positions of a table, for what one check tells another one. A declared type is
+-- its identity. The types that hold a contract or a default have no such form.
+use { at } = deps.foundation
+use { Checker } = root.check
+use {
+	ArrayStorage
+	Field
+	FieldMode
+	ObjectOrigin
+	TableKind
+	ValueType
+} = root.checked.core
+use errors = root.errors
+use identity = root.identity
+use { install, Portable, PortableField, portable as portableType } = portable
+
+export namespace = {
+	type Portable = Union {
+		-- It holds no position.
+		Plain = { valueType: ValueType }
+
+		Literal = { text: String }
+
+		-- An error of the prelude.
+		Builtin = { name: String }
+
+		-- A declared type, or one member of it.
+		Declared = { identity: UInt64 }
+
+		Array = { item: Portable, storage: ArrayStorage }
+		Table = { item: Portable, kind: TableKind }
+		Object = { fields: Array<PortableField> }
+		Union = { alternatives: Array<Portable> }
+		Task = { result: Portable, errors: Portable }
+		Pointer = { target: Portable }
+	}
+
+	type PortableField = {
+		name: String
+		mode: FieldMode
+		valueType: Portable
+	}
+
+	function portable = (checker: Checker, valueType: ValueType): Portable? => {
+		use types = checker.state.types
+		when valueType is {
+			ValueType.Literal as { id } => Portable.Literal { text = types.literal(id) }
+			ValueType.Tagged as { id } => {
+				use tagged = types.tagged(id)
+				if tagged.declaration == 0 { return Portable.Builtin { name = tagged.name } }
+				declared(checker, valueType)
+			}
+			ValueType.Enumeration | ValueType.Cell => declared(checker, valueType)
+			ValueType.Object as { id } => when types.objectOrigin(id) is {
+				ObjectOrigin.Declaration | ObjectOrigin.Component => declared(checker, valueType)
+				ObjectOrigin.Structure => {
+					mutable fields: Array<PortableField> = []
+					for field in types.fields(id) {
+						if field.requiredMethod or field.default is not none { return none }
+						let held = portableType(checker, field.valueType) ?? return none
+						fields.push({ name = field.name, mode = field.mode, valueType = held })
+					}
+					Portable.Object { fields }
+				}
+				else => none
+			}
+			ValueType.Array as array => {
+				if types.recursiveArray(array) is not none { return none }
+				let item = portableType(checker, types.itemType(array)) ?? return none
+				Portable.Array { item, storage = array.storage }
+			}
+			ValueType.Table as table => {
+				let item = portableType(checker, types.tableItem(table)) ?? return none
+				Portable.Table { item, kind = table.kind }
+			}
+			ValueType.Union as union => {
+				mutable alternatives: Array<Portable> = []
+				for member in types.alternatives(union) {
+					alternatives.push(portableType(checker, member) ?? return none)
+				}
+				Portable.Union { alternatives }
+			}
+			ValueType.Task as { id } => {
+				let task = types.task(id)
+				Portable.Task {
+					result = portableType(checker, task.result) ?? return none
+					errors = portableType(checker, task.errors) ?? return none
+				}
+			}
+			ValueType.Pointer as { id } => Portable.Pointer {
+				target = portableType(checker, types.pointerTarget(id)) ?? return none
+			}
+			ValueType.Fields | ValueType.Function => none
+			else => Portable.Plain { valueType }
+		}
+	}
+
+	-- The type in the table of this check, unless a declaration that it needs is unknown.
+	function install = (
+		checker: Checker
+		written: Portable
+	): ValueType? mutates checker.state => when written is {
+		Portable.Plain as { valueType } => valueType
+		Portable.Literal as { text } => checker.state.types.addLiteral(text)
+		Portable.Builtin as { name } => ValueType.Tagged {
+			id = errors.builtinError(checker, name) ?? return none
+		}
+		Portable.Declared as { identity } => checker.state.revision.declared.get(identity)
+		Portable.Array as { item, storage } => {
+			let installed = install(checker, item) ?? return none
+			checker.state.types.arrayWithStorage(installed, storage)
+		}
+		Portable.Table as { item, kind } => {
+			let installed = install(checker, item) ?? return none
+			checker.state.types.table(installed, kind)
+		}
+		Portable.Object as { fields } => {
+			mutable installed: Array<Field> = []
+			for { name, mode, valueType } in fields {
+				installed.push({
+					name
+					valueType = install(checker, valueType) ?? return none
+					mode
+				})
+			}
+			ValueType.Object { id = checker.state.types.addObject(installed) }
+		}
+		Portable.Union as { alternatives } => {
+			mutable installed: Array<ValueType> = []
+			for alternative in alternatives {
+				installed.push(install(checker, alternative) ?? return none)
+			}
+			checker.state.types.union(installed)
+		}
+		Portable.Task as { result, errors } => {
+			let given = install(checker, result) ?? return none
+			let thrown = install(checker, errors) ?? return none
+			checker.state.types.taskType(given, thrown)
+		}
+		Portable.Pointer as { target } => {
+			let installed = install(checker, target) ?? return none
+			checker.state.types.pointer(installed)
+		}
+	}
+
+	-- The declared types by identity, and the members of the named unions.
+	function declaredTypes = (checker: Checker): Map<UInt64, ValueType> => {
+		mutable found: Map<UInt64, ValueType> = []
+		for position in 0..checker.state.declaredTypes.length {
+			let valueType = at(checker.state.declaredTypes, position).known() ?? continue
+			for member in checker.state.types.members(valueType) {
+				if member
+					is ValueType.Object | ValueType.Tagged | ValueType.Enumeration | ValueType.Cell {
+					found[identity.identity(checker.state.types, member)] = member
+				}
+			}
+		}
+		found
+	}
+}
+
+function declared = (checker: Checker, valueType: ValueType): Portable => Portable.Declared {
+	identity = identity.identity(checker.state.types, valueType)
+}

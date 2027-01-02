@@ -66,6 +66,9 @@ export namespace = {
 
 		stored: StoredCode = {}
 
+		-- The files of its code: a default argument or a generic body comes from its declaration.
+		files: Set<Integer> = []
+
 		-- Whether its own code prints, starts or changes a task, changes a shared value, or reads a
 		-- `mutable` module value that nothing follows.
 		acts: Boolean = false
@@ -412,6 +415,24 @@ function discardUnread = (body: Body, code: Code, used: Set<LocalId>) mutates bo
 	)
 }
 
+-- The files that hold some code. Most of it stands in the same one.
+type FilesOfCode = {
+	found: Set<Integer> = []
+
+	-- The file of the last code.
+	start: Integer = 0
+	end: Integer = 0
+
+	function add = (self, checker: Checker, span: SourceSpan) mutates self => {
+		if self.start <= span.start < self.end { return }
+		let file = checker.tree.sourceMap.fileIndex(span.start)
+		let { start, end } = checker.tree.sourceMap.fileRange(file)
+		self.found.add(file)
+		self.start = start
+		self.end = end ?? checker.tree.source.length
+	}
+}
+
 function nodeOf = (
 	checker: Checker
 	position: Integer
@@ -425,9 +446,15 @@ function nodeOf = (
 	use checked = entry.checked
 	if checked is none { return node }
 	mutable uses: Uses = {}
+	mutable files: FilesOfCode = {}
 	use code = checker.state.code
 	use types = checker.state.types
-	walk.anyInBlock(code, checked.body.block, (visit) => uses.visit(visit, code, types))
+	files.add(checker, checked.span)
+	walk.anyInBlock(code, checked.body.block, (visit) => {
+		if visit is Visit.Expression { files.add(checker, code.expression(visit.expression).span) }
+		uses.visit(visit, code, types)
+	})
+	node.files = files.found
 	node.acts = uses.acts
 	if checked.body.modules.length > 0 {
 		for module in readModules(checked.body, uses.plainPlaces(checked.body)) {

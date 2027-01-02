@@ -129,6 +129,9 @@ export namespace = {
 		-- Names the function in every compilation.
 		identity: UInt64
 
+		-- Whether an earlier check read the body, which is empty here.
+		isReused: Boolean = false
+
 		span: SourceSpan
 
 		-- The parameters are the first locals of the body, in order.

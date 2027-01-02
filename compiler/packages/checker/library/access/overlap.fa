@@ -15,6 +15,7 @@ use {
 } = root.checked.core
 use codes = root.codes
 use functionNames = root.functionNames
+use functions = root.functions.core
 use environment = root.functions.environment
 use iteration = root.iteration
 use { Places } = root.iteration
@@ -487,11 +488,14 @@ function isReadElsewhere = (
 	module: ModuleId?
 ): Boolean mutates checker.state => {
 	if module is not none {
+		functions.needsProgram(checker)
 		let name = checker.text(checker.state.globals.nameOf(module))
 		return functionNames.namedBy(checker, name) is not none
 	}
-	use state = body.local(local)
-	state.isModuleValue and functionNames.namedBy(checker, state.name) is not none
+	let state = copy body.local(local)
+	if not state.isModuleValue { return false }
+	functions.needsProgram(checker)
+	functionNames.namedBy(checker, state.name) is not none
 }
 
 -- Whether the code captures a name of one of the places.

@@ -1,16 +1,21 @@
 use { Target } = deps.checker.checked.core
 use { at, paths } = deps.foundation
+use { edits } = root
 use { failureOf } = root.verification
 use { Case, Engine } = root.verification
 use { Directory, File } = std.fs
 
 let usage = "usage: conformance <engines> <file or folder>...
+       conformance edits <folder>...
 The engines are `all`, or some of `check,interpreter,bun,native`.
-A folder that holds `main.fa` is one program. The others hold programs."
+A folder that holds `main.fa` is one program. The others hold programs.
+`edits` changes the files of each folder at random, and compares a check from the records of the
+earlier ones with a check of everything."
 
 -- Compiles programs in this process, runs them on each engine, and compares what they do with what
 -- they announce.
 export function = (texts: Array<String>): Integer => {
+	if texts.get(0) == "edits" and texts.length > 1 { return editAll(texts) }
 	let engines = Engine.named(texts.get(0) ?? "")
 	if engines is none or texts.length < 2 {
 		console.error(usage)
@@ -22,11 +27,7 @@ export function = (texts: Array<String>): Integer => {
 	}
 	let positions = [for index in 0..cases.length { index }]
 	function verify = (index: Integer): String? => failureOf(at(cases, index), engines)
-	let failures = @if std.build.target is "native" {
-		std.parallel.map(positions, verify)
-	} @else {
-		positions.map(verify)
-	}
+	let failures = onEveryCore(positions, verify)
 	mutable count = 0
 	for failure, index in failures {
 		if failure is none { continue }
@@ -35,6 +36,45 @@ export function = (texts: Array<String>): Integer => {
 	}
 	console.log("{count} of {cases.length} programs differ")
 	if count == 0 { 0 } else { 1 }
+}
+
+-- How many times each program is edited, from how many starts.
+let edited = 24
+let starts = 4
+
+function editAll = (texts: Array<String>): Integer => {
+	mutable cases: Array<Case> = []
+	for path, index in texts {
+		if index > 0 { addCases(path, cases) }
+	}
+	let folders = [
+		for { entry, files } in cases { if files.length > 1 { paths.parent(entry) ?? "." } }
+	]
+	let positions = [for index in 0..folders.length * starts { index }]
+	function check = (index: Integer): edits.Outcome =>
+		edits.check(at(folders, index // starts), index %% starts, edited)
+	mutable failed = 0
+	mutable partial = 0
+	mutable whole = 0
+	for outcome, index in onEveryCore(positions, check) {
+		partial += outcome.partial
+		whole += outcome.whole
+		if outcome.failure is none { continue }
+		failed += 1
+		console.log("{at(folders, index // starts)}: {outcome.failure}\n")
+	}
+	console.log("{failed} of {positions.length} series of edits differ")
+	console.log("{partial} checks took a part from the records, {whole} read every body")
+	if failed == 0 { 0 } else { 1 }
+}
+
+function onEveryCore = <Result>(
+	positions: Array<Integer>
+	check: (index: Integer) => Result
+): Array<Result> => @if std.build.target is "native" {
+	std.parallel.map(positions, check)
+} @else {
+	positions.map(check)
 }
 
 function addCases = (path: String, cases: Array<Case>) mutates cases => {

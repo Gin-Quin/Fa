@@ -44,7 +44,7 @@ A feature that the compiler wants to use for itself therefore lands in two steps
 
 ```sh
 just self check checker                   # one package, with the seed
-just self test packages/parser/library    # the tests beside the code
+just self test --target=native parser     # the tests beside the code of a package
 just self conformance conformance/level-2 # programs that say what they print, on every engine
 ```
 

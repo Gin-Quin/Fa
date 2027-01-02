@@ -6,6 +6,24 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2027-01-02
 
+### Lists, texts and comparators that the compiler in Fa missed
+
+Rust formatting, Clippy and the complete suite passed · 392 tests in Fa passed
+
+Stages 2 and 3 of the compiler in Fa are the same. Both compilers write the same code for 7,317 of 7,318 programs (the other one holds the time of its build), and 2,262 conformance programs give the announced result on every engine with the compiler in Fa. The Rust compiler runs 0.9 % more instructions to check the package `formatter`, and the one in Fa takes the same time as before to check itself.
+
+The port of the compiler left [notes about what the language missed](tasks.base). Five of them are done, in both compilers:
+
+- **[A field can leave its owner](../documentation/advanced/memory-management.md)** when the function assigns it again on every path before it ends, throws or waits. `let items = self.items`, then `self.items = []`, copies nothing. The compiler in Fa lost 49 copies, for 0.4 % of its instructions.
+- **[`push` takes several items and lists](../documentation/collections/arrays.md#adding-and-removing-items)**, and so does the `add` of pools: `items.push(1, ...others)`. One operation of the IR appends a whole collection, and list literals use it too. Four times faster than a loop in a native program, and the same on Bun.
+- **[A closing quote alone on its line](../documentation/values/strings.md#texts-of-several-lines)** gives the margin of a text. The parser removes it, so no later stage changes.
+- **[A comparator gives an exact difference](../documentation/collections/arrays.md#ordering-and-deletion)**, so `a - b` orders unsigned numbers.
+- **[`PriorityQueue`](../documentation/collections/priority-queues.md)** is the first collection of `std` written in ordinary Fa. It takes the place of the heap that the checker had for itself.
+
+A [correct program](../conformance/level-3/moves/capture-after-move.fa) no longer stops the compiler with an internal error: after `find` has taken an item out of a field, a function that borrows the owner can read its other fields.
+
+The queue met three limits, each with its note: [exchange two items without a copy](<tasks/Exchange two items of an array without a copy.md>), [return a reference into a collection of an item](<tasks/Return a reference into a collection of an item.md>) and [take an argument at its last use](<tasks/Take an argument at its last use.md>).
+
 ### A loop can take the items of a local array
 
 `191c58c78` · Rust formatting and Clippy passed · 1,139 tests passed · 1 ignored

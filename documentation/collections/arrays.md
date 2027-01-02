@@ -379,7 +379,7 @@ console.log(numbers.sort()) -- [1, 2, 3]
 console.log(numbers.sort((a, b) => b - a)) -- [3, 2, 1]
 ```
 
-Only the sign of this number is read, so the difference of two items is [exact](/values/numbers#ranges-through-arithmetic), even when their type has no negative number. This also holds for each branch of an `if` or a `when` that ends the comparator.
+Only the sign of this number is read, so the difference of two items is [exact](/values/numbers#ranges-through-arithmetic), even when their type has no negative number. This also holds for each branch of an `if` or a `when` that ends the comparator. Only a difference of `Int128` or `UInt128` has no wider type to go to: outside the range of its items, it [stops the program](/values/numbers#overflow). Compare such items with `<` instead.
 
 ```fa
 type Player = { age: UInt8, score: UInt32 }

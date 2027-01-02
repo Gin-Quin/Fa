@@ -46,11 +46,9 @@ export namespace = {
 			return none
 		}
 		-- The fields of an open type are not known: its end checks the cells that it holds.
-		let isOpen = checker.state.types.containsType(
-			[cell]
-			(held) => recursion.isOpen(checker, held)
-		)
-		if not isOpen and not checkCells(checker, cell, span) { return none }
+		if not recursion.holdsOpen(checker, cell) and not checkCells(checker, cell, span) {
+			return none
+		}
 		cell
 	}
 

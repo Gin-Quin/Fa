@@ -2,6 +2,7 @@
 //! other object or union. Once the fields are known, check for a finite
 //! construction independently of the order of the declarations.
 
+use std::cmp::Reverse;
 use std::collections::HashSet;
 
 use fa_parser::SourceSpan;
@@ -84,11 +85,7 @@ impl Checker<'_> {
 					index = target;
 					continue;
 				}
-				_ if syntax::generic_type(self.tree, declared.value)
-					.is_some_and(|(name, _)| self.text(name) == "Array") =>
-				{
-					self.types.reserve_array(declaration)
-				}
+				_ if self.declares_array(declared.value) => self.types.reserve_array(declaration),
 				_ => return self.reread_alias(index, span),
 			};
 			self.declared_types[index].recursive = Some((ty, span));
@@ -107,23 +104,93 @@ impl Checker<'_> {
 		self.open_types.iter().any(is_this)
 	}
 
+	pub(crate) fn holds_open(&self, ty: Type) -> bool {
+		!self.open_types.is_empty() && self.types.contains_type([ty], |held| self.is_open(held))
+	}
+
+	/// Completes a type that holds itself, and the cycles that end with it.
 	pub(super) fn finish_recursion(&mut self, index: usize, ty: Type) -> Option<Type> {
-		let Some((reserved, span)) = self.declared_types[index].recursive else {
-			return Some(ty);
+		let slot = self.declared_types[index].recursive;
+		let ty = match slot {
+			Some((reserved, span)) => {
+				self.types.complete(reserved, ty);
+				if !self.types.finite(reserved) {
+					self.error(
+						codes::INFINITE_TYPE,
+						"This type has no finite value. End the recursion with an optional, a collection or a union member without a recursive child",
+						span,
+					);
+					return None;
+				}
+				reserved
+			}
+			None if self.has_slot(index) && self.holds_open(ty) => {
+				self.declared_in_cycle(index, ty)
+			}
+			None => return Some(ty),
 		};
-		self.types.complete(reserved, ty);
-		if !self.types.finite(reserved) {
-			self.error(
-				codes::INFINITE_TYPE,
-				"This type has no finite value. End the recursion with an optional, a collection or a union member without a recursive child",
-				span,
-			);
-			return None;
+		self.open_cycles.push((index, ty));
+		if !self.holds_open(ty) {
+			self.cut_cycles();
 		}
-		let name = self.text(self.declared_types[index].name).to_owned();
-		self.types.mark_recursive(reserved, name);
-		self.check_cells(reserved, span)?;
-		Some(reserved)
+		if let Some((_, span)) = slot {
+			self.check_cells(ty, span)?;
+		}
+		Some(ty)
+	}
+
+	/// The types of a cycle keep the identity of their declarations, whichever one the program
+	/// reads first.
+	fn declared_in_cycle(&mut self, index: usize, ty: Type) -> Type {
+		match ty {
+			Type::Object(id) => Type::Object(self.types.declared(index, id)),
+			Type::Cell(id) => Type::Cell(self.types.declared(index, id)),
+			Type::Array(_) => {
+				let reserved = self.types.reserve_array(self.types.declarations[index]);
+				self.types.complete(reserved, ty);
+				reserved
+			}
+			_ => ty,
+		}
+	}
+
+	/// Whether the declaration gives an object, a named union or an `Array`, and not another
+	/// name for a type.
+	fn has_slot(&self, index: usize) -> bool {
+		let value = self.declared_types[index].value;
+		let view = syntax::view(self.tree, value);
+		matches!(view, View::Object(_) | View::NamedUnion { .. })
+			|| syntax::component(self.tree, value).is_some()
+			|| self.declares_array(value)
+	}
+
+	fn declares_array(&self, value: usize) -> bool {
+		syntax::generic_type(self.tree, value).is_some_and(|(name, _)| self.text(name) == "Array")
+	}
+
+	/// Chooses the types that the others name in the intermediate representation, in each cycle
+	/// where nothing is open any more. The choice only depends on the types of the cycle, so the
+	/// code of a file is the same in every program.
+	fn cut_cycles(&mut self) {
+		let cycles = std::mem::take(&mut self.open_cycles);
+		let is_open = |&(_, ty): &(usize, Type)| self.holds_open(ty);
+		let (open, mut complete): (Vec<_>, Vec<_>) = cycles.into_iter().partition(is_open);
+		self.open_cycles = open;
+		complete.sort_by_cached_key(|&(position, ty)| {
+			// The members of a union have different sizes, so a block for each one that holds the
+			// union keeps the others small. Then the largest objects gain the most from a block.
+			let rank = match ty {
+				Type::Object(id) | Type::Cell(id) => (1, Reverse(self.types.fields(id).len())),
+				Type::Array(_) => (2, Reverse(0)),
+				_ => (0, Reverse(0)),
+			};
+			let name = self.text(self.declared_types[position].name).to_owned();
+			(rank, name, self.types.declarations[position])
+		});
+		for (position, ty) in complete {
+			let name = self.text(self.declared_types[position].name).to_owned();
+			self.types.mark_recursive(ty, name);
+		}
 	}
 }
 

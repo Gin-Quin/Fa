@@ -1938,6 +1938,8 @@ An observation such as `stock.available` has one position at the entry of a call
 
 A declaration that reaches itself reserves its identity, completes it, and must have [a value of finite size](../packages/checker/src/objects/recursion.rs) (`MEM001`). An optional, another alternative or an empty collection ends the recursion. Printed names and diagnostics stop at the declared name instead of expanding it. The [lowering](intermediate-representation.md#recursive-types) gives each recursive type an entry in the layout table.
 
+[Types that hold each other](../conformance/level-3/recursive/cycles.fa) are the same [in every program](../conformance/edits/packages.txt), whichever one it reads first. All those of a cycle keep the identity of their declarations. An entry of the table only needs some of them, chosen once the whole cycle is read: the checker goes through the unions, then the objects from the largest to the smallest, then the arrays, and keeps each one that still holds itself without going through those already chosen. The members of a union have different sizes, so a block for each one that holds the union keeps the others small. Two objects of the same size go by name.
+
 ### Categories of ownership
 
 `Types::ownership` classifies a type once for the checker and the lowering. A type with a [destructor](../conformance/level-3/destroy/signature.foreign.fa) anywhere inside is unique. A collection, a recursive type and an open error are structures. Everything else is ordinary. The checker refuses what the type alone decides, such as a generic body that copies a unique `T` or an error that carries one (`MEM005`). The [ownership pass](lowering.md#5-ownership) decides moves and required copies, because they depend on the last use.

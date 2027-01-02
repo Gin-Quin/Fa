@@ -36,7 +36,7 @@ impl<'tree> Checker<'tree> {
 			self.library_mark(syntax::CELL, span)?;
 		}
 		// The fields of an open type are not known: its end checks the cells that it holds.
-		if !(self.types).contains_type([cell], |held| self.is_open(held)) {
+		if !self.holds_open(cell) {
 			self.check_cells(cell, span)?;
 		}
 		Some(cell)

@@ -9,7 +9,6 @@ use { contractIdentity } = root.access.identity
 use { Checker } = root.check
 use { Target, ValueType } = root.checked.core
 use { FunctionEntry, ResultState } = root.functions.core
-use generics = root.generics.core
 use identity = root.identity
 use { FileRecord } = root.memory.core
 use { Folders, FoldersDigest } = root.memory.folders
@@ -57,9 +56,6 @@ export namespace = {
 
 		contents: UInt64
 
-		-- The types that it declares.
-		types: UInt64 = 0
-
 		-- These two are missing as long as nothing compares them.
 		interface: UInt64? = none
 		folders: FoldersDigest? = none
@@ -103,10 +99,6 @@ export namespace = {
 	) mutates checker.state.revision => {
 		if checker.state.revision.files.length == 0 { compareTexts(checker, roots, entries) }
 		checker.state.revision.hidden = interface.hiddenBodies(checker)
-		for types, file in typesOf(checker) {
-			use state = at(checker.state.revision.files, file)
-			state.types = types
-		}
 		if not isPartial(checker) { return }
 		describe(checker)
 		selectReached(checker)
@@ -157,22 +149,6 @@ export namespace = {
 			}
 		}
 	}
-}
-
--- The types that each file declares, as the declarations give them. Among those that hold each other,
--- the first one that the program reads decides which ones are only their fields.
-function typesOf = (checker: Checker): Array<UInt64> => {
-	use { declaredTypes, modules, types } = checker.state
-	mutable found = modules.loaded.map((_file): Array<UInt64> => [])
-	for { scope }, position in declaredTypes {
-		-- A specialized type belongs to the files that need it.
-		if modules.isBlock(scope) or generics.specializedOwner(checker, position) is not none {
-			continue
-		}
-		let valueType = at(declaredTypes, position).known() ?? continue
-		at(found, modules.fileOf(scope)).push(identity.identity(types, valueType))
-	}
-	found.map((identities) => identity.ofList(identities))
 }
 
 -- Compares the text of each file with the one of its record.

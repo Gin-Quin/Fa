@@ -28,6 +28,7 @@ use { Reference } = root.modules.paths
 use namedUnions = root.namedUnions
 use objects = root.objects.core
 use recursion = root.objects.recursion
+use { DeclaredCycle } = root.objects.recursion
 use objectUnions = root.objectUnions
 use observers = root.observers.core
 use computed = root.observers.derived
@@ -179,6 +180,8 @@ export namespace = {
 
 		-- The declared types being resolved, the outermost first.
 		openTypes: Array<Integer> = []
+
+		openCycles: Array<DeclaredCycle> = []
 
 		openUnions: Array<OpenUnion> = []
 

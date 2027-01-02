@@ -17,7 +17,7 @@ use {
 	Types
 	ValueType
 } = root.checked.core
-use { identity as typeIdentity, storageIdentity } = identity
+use { byNumber, byText, identity as typeIdentity, storageIdentity } = identity
 
 export namespace = {
 	function ofText = (text: String): UInt64 => {
@@ -175,6 +175,21 @@ export namespace = {
 		let kind = position(first)
 		if kind != position(second) { return kind - position(second) }
 		scalarOrder(types, first, second)
+	}
+
+	function byNumber = (first: UInt64, second: UInt64): Integer =>
+		if first < second { -1 } else if first > second { 1 } else { 0 }
+
+	-- The order of two texts by their characters.
+	function byText = (first: String, second: String): Integer => {
+		if first == second { return 0 }
+		let left = first.toUtf8()
+		let right = second.toUtf8()
+		for byte, index in left {
+			let other = right.get(index) ?? return 1
+			if byte != other { return byte - other }
+		}
+		-1
 	}
 }
 
@@ -394,26 +409,11 @@ function modePosition = (mode: FieldMode): (Integer where self is in 0..3) => wh
 	FieldMode.followed => 2
 }
 
-function byNumber = (first: UInt64, second: UInt64): Integer =>
-	if first < second { -1 } else if first > second { 1 } else { 0 }
-
 function byInteger = (first: BigInt, second: BigInt): Integer =>
 	if first < second { -1 } else if first > second { 1 } else { 0 }
 
 function byIdentity = (types: Types, first: ValueType, second: ValueType): Integer =>
 	byNumber(typeIdentity(types, first), typeIdentity(types, second))
-
--- The order of two texts by their characters.
-function byText = (first: String, second: String): Integer => {
-	if first == second { return 0 }
-	let left = first.toUtf8()
-	let right = second.toUtf8()
-	for byte, index in left {
-		let other = right.get(index) ?? return 1
-		if byte != other { return byte - other }
-	}
-	-1
-}
 
 function byFieldNames = (first: Array<Field>, second: Array<Field>): Integer => {
 	for field, index in first {

@@ -46,6 +46,11 @@ impl DeclaredType {
 			_ => None,
 		}
 	}
+
+	/// The same, or what its declaration calls by its name while it is read.
+	pub(crate) fn named(&self) -> Option<Type> {
+		self.known().or(self.recursive.map(|(ty, _)| ty))
+	}
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -221,9 +226,9 @@ impl<'tree> Checker<'tree> {
 				let asked_at = self.asked_at(span);
 				let asked_at = self.generics.asked_at.replace(asked_at);
 				let value_type = self.read_declaration(position, span);
+				self.open_types.pop();
 				let value_type = value_type.and_then(|ty| self.finish_recursion(position, ty));
 				self.generics.asked_at = asked_at;
-				self.open_types.pop();
 				self.declared_types[position].state = Resolution::Done(value_type);
 				if let Some(ty) = value_type
 					&& let View::Enumeration(_) | View::NamedUnion { .. } =

@@ -91,7 +91,6 @@ export namespace = {
 		state.identity
 		state.interface ?? 0
 		state.folders?.named ?? 0
-		state.types
 		state.inferred
 		state.values
 	])

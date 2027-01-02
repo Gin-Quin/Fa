@@ -119,8 +119,8 @@ export namespace = {
 		mutable found: Integer? = none
 		mutable isAlias = false
 		for declared, position in checker.state.declaredTypes {
-			let known = declared.known()
-			if known is none or not isType(known, valueType) { continue }
+			let named = declared.named()
+			if named is none or not isType(named, valueType) { continue }
 			-- An alias comes after the declaration that it names.
 			let namesType = syntax.namesType(checker.tree, declared.value)
 			if found is none or isAlias and not namesType {

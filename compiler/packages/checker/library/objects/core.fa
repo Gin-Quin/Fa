@@ -120,6 +120,9 @@ export namespace = {
 			let state = self.state
 			if state is Resolution.Done { state.valueType } else { none }
 		}
+
+		-- The same, or what its declaration calls by its name while it is read.
+		function named = (self): ValueType? => self.known() ?? self.recursive?.valueType
 	}
 
 	type Resolution = Union {
@@ -809,11 +812,11 @@ function resolvePending = (
 	let around = checker.state.generics.askedAt
 	checker.state.generics.askedAt = generics.askedAt(checker, span)
 	mutable valueType = readDeclaration(checker, position, span)
+	checker.state.openTypes.pop()
 	if valueType is not none {
 		valueType = recursion.finishRecursion(checker, position, valueType)
 	}
 	checker.state.generics.askedAt = around
-	checker.state.openTypes.pop()
 	setState(checker, position, Resolution.Done { valueType })
 	let view = syntax.view(checker.tree, value)
 	if valueType is not none and (view is View.Enumeration or view is View.NamedUnion) {

@@ -1421,6 +1421,8 @@ export namespace = {
 			self.objects.complete(id, object)
 		}
 
+		-- Marks the members of a declared type that hold themselves without going through a marked
+		-- type. The walks over the data of a type stop there, and the others name it.
 		function markRecursive = (
 			self
 			valueType: ValueType
@@ -1433,14 +1435,13 @@ export namespace = {
 					else => alternative
 				}
 				-- A pointer to its own type does not hold it.
-				let holdsItself = when member is {
-					ValueType.Tagged | ValueType.Object =>
-						self.containsType(self.parts(member), (held) => held == member)
-					else => true
-				}
-				if holdsItself and self.recursiveNames.get(member) is none {
-					self.recursiveNames[member] = name
-				}
+				let holdsItself = not self.isRecursive(member)
+					and self.visitsType(
+						self.parts(member)
+						(held) => not self.isRecursive(held)
+						(held) => held == member
+					)
+				if holdsItself { self.recursiveNames[member] = name }
 			}
 		}
 
@@ -1539,9 +1540,7 @@ export namespace = {
 					seen.add(valueType)
 				}
 				if matches(valueType) { return true }
-				let isClosed = valueType is ValueType.Cell | ValueType.Function
-					and not enters(valueType)
-				if not isClosed { self.pushParts(valueType, pending) }
+				if enters(valueType) { self.pushParts(valueType, pending) }
 			}
 			false
 		}
@@ -2243,6 +2242,17 @@ export namespace = {
 		-- The identifier of the object type with these fields, in this order.
 		function addObject = (self, fields: Array<Field>): ObjectId mutates self.objects =>
 			self.objectWithOrigin(ObjectOrigin.Structure, fields)
+
+		-- The same object type, with the identity of its declaration.
+		function declared = (
+			self
+			declaration: Integer
+			id: ObjectId
+		): ObjectId mutates self.objects => {
+			if self.objectOrigin(id) is not ObjectOrigin.Structure { return id }
+			let fields = copy self.fields(id)
+			self.objectWithOrigin(ObjectOrigin.Declaration { declaration }, fields)
+		}
 
 		-- A declaration with methods retains its identity for member resolution. Structural
 		-- compatibility still compares only stored fields.

@@ -1,0 +1,31 @@
+-- Each type of a cycle can be the first one that the program reads, and a name for a function or for
+-- a table is not one of them.
+type World = { count: Integer, codes: Array<Code>, next: Place? }
+type Code = (world: World) => Integer mutates world
+
+type Places = Array<Place>
+type Place = { name: String, around: Places, held: Held }
+type Held = Union { Nothing, One = Place, All = { places: Places, last: Held } }
+
+function twice = (world: World): Integer mutates world => {
+	world.count += 1
+	world.count * 2
+}
+
+mutable world: World = { count = 1, codes = [twice, twice], next = none }
+let codes = copy world.codes
+for code in codes { console.log(code(world)) }
+-- prints: 4
+-- prints: 6
+
+let inner: Place = { name = "inner", around = [], held = Held.Nothing }
+let middle = Place { name = "middle", around = [copy inner], held = Held.One(copy inner) }
+let places: Places = [copy inner, copy middle]
+let outer: Place = {
+	name = "outer"
+	around = copy places
+	held = Held.All { places, last = copy middle.held }
+}
+world.next = copy outer
+console.log(outer.around.length, outer == world.next) -- prints: 2 true
+console.log(outer.held) -- prints: Held.All { places = [{ name = "inner", around = [], held = Held.Nothing }, { name = "middle", around = [{ name = "inner", around = [], held = Held.Nothing }], held = Held.One { name = "inner", around = [], held = Held.Nothing } }], last = Held.One { name = "inner", around = [], held = Held.Nothing } }

@@ -126,10 +126,9 @@ A session compares each file with the last program. A [record of the compiler in
 - **what it reaches**, as one digest: what the files that it uses promise, then what the files behind these promises promise. When the file holds code of another one, this also counts the whole text of the other file and what that code needs;
 - the values that the compiler computed for these files, such as the text that `@readFile` gives.
 
-A file promises its interface, what its bodies infer, and two more things that a session does not need:
+A file promises its interface, what its bodies infer, and one more thing that a session does not need: **what its names lead to**. A new path only matters to the files that write its name. So a file is compared with the paths that start from one of its folders and whose steps are words that it writes. A digest of all these paths says at once that nothing moved.
 
-- **What its names lead to.** A new path only matters to the files that write its name. So a file is compared with the paths that start from one of its folders and whose steps are words that it writes. A digest of all these paths says at once that nothing moved.
-- **What its declared types are.** When two types hold each other, the first one that the program reads decides which of them keeps an identity of its own. Another entry can read them in the other order.
+**The programs of several packages share the records of the files that they have in common.** The key of a record only names the directories of the packages that its file can reach, since the messages give their paths. So nothing in a record can depend on what the program reads first. Types that hold each other are [cut at the same place](checker.md#recursive-types) in every program.
 
 The code of a generic function or of a default argument belongs to the files that use it. A check always reads the specialized functions that its bodies need, so the record of a file holds all of them, whichever records were there before. The nesting is a fact of each file, while the specialized errors are one of the program: a second body that needs the same error does not make it again.
 

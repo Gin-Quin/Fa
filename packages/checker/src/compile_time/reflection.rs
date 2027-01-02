@@ -204,7 +204,7 @@ impl Checker<'_> {
 			_ => known == ty,
 		};
 		let declared = self.declared_types.iter().enumerate();
-		let declared = declared.filter(|(_, declared)| declared.known().is_some_and(is_it));
+		let declared = declared.filter(|(_, declared)| declared.named().is_some_and(is_it));
 		let (position, _) =
 			declared.min_by_key(|(_, declared)| syntax::names_type(self.tree, declared.value()))?;
 		let name = self.specialization_name(position);

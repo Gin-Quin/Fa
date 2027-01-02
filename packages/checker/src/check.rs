@@ -81,6 +81,8 @@ pub struct Checker<'tree> {
 	/// The declared types being resolved, the outermost first.
 	pub(crate) open_types: Vec<usize>,
 	/// The unions with an object whose fields are not read yet.
+	/// The complete types whose cycles still go through an open one, by their declarations.
+	pub(crate) open_cycles: Vec<(usize, Type)>,
 	pub(crate) open_unions: Vec<(Type, SourceSpan)>,
 	/// Typed field defaults wait until their owning type is known.
 	pub field_defaults: Vec<(Name, usize, Type, Option<usize>)>,
@@ -500,6 +502,7 @@ impl<'tree> Checker<'tree> {
 			changing_unwritten: OnceCell::new(),
 			callbacks: Default::default(),
 			open_types: Vec::new(),
+			open_cycles: Vec::new(),
 			open_unions: Vec::new(),
 			field_defaults: Vec::new(),
 			postponed: None,

@@ -336,9 +336,8 @@ test "a record holds the specialized functions that an earlier entry already nee
 	assert session.read == ["late.fa", "same.fa"]
 }
 
--- `Tree` and `Named` hold each other: the one that the program reads first decides which of them has
--- an identity of its own.
-test "a type that another entry reads in another order is another type" {
+-- `Tree` and `Named` hold each other, whichever one the program reads first.
+test "the types of a cycle are the same in every order" {
 	mutable session = sessionOf([
 		{ name = "main.fa", text = "console.log(folder.named(\"a\").length)" }
 		{ name = "second.fa", text = "use {{ Pair }} = folder.Early
@@ -364,7 +363,7 @@ export function = (name: String) => [one(name)]" }
 	assert session.check() == []
 	session.entry = "second.fa"
 	assert session.check() == []
-	assert session.read == ["Early.fa", "Tree.fa", "named.fa", "second.fa"]
+	assert session.read == ["Early.fa", "second.fa"]
 }
 
 -- `Error` holds `Issue<Integer>` as soon as a body needs it, even when a declaration already did in

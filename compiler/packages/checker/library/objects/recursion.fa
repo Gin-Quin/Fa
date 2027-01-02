@@ -5,6 +5,7 @@ use cells = root.cells
 use { Checker } = root.check
 use { DeclaredMember, ObjectOrigin, Types, ValueType } = root.checked.core
 use codes = root.codes
+use identity = root.identity
 use objects = root.objects.core
 use { Resolution } = root.objects.core
 use syntax = root.syntax
@@ -12,8 +13,12 @@ use { View } = root.syntax
 use { at } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
+use { DeclaredCycle, holdsOpen } = recursion
 
 export namespace = {
+	-- A complete type whose cycles still go through an open one, and its declaration.
+	type DeclaredCycle = { position: Integer, valueType: ValueType }
+
 	function resolving = (checker: Checker, position: Integer): Boolean =>
 		at(checker.state.declaredTypes, position).state is Resolution.Resolving
 
@@ -65,15 +70,25 @@ export namespace = {
 				at(checker.state.declaredTypes, position).recursive?.valueType == valueType
 		)
 
+	function holdsOpen = (checker: Checker, valueType: ValueType): Boolean =>
+		checker.state.openTypes.length > 0
+			and checker.state.types.containsType([valueType], (held) => isOpen(checker, held))
+
+	-- Completes a type that holds itself, and the cycles that end with it.
 	function finishRecursion = (
 		checker: Checker
 		position: Integer
 		valueType: ValueType
 	): ValueType? mutates checker.state => {
-		use declared = at(checker.state.declaredTypes, position)
-		let slot = copy declared.recursive
-		if slot is none { return valueType }
-		let name = declared.name.text
+		let slot = copy at(checker.state.declaredTypes, position).recursive
+		if slot is none {
+			let isInCycle = hasSlot(checker, at(checker.state.declaredTypes, position).value)
+				and holdsOpen(checker, valueType)
+			if not isInCycle { return valueType }
+			let declared = declaredInCycle(checker, position, valueType)
+			checker.state.openCycles.push({ position, valueType = declared })
+			return declared
+		}
 		let reserved = slot.valueType
 		checker.state.types.complete(reserved, valueType)
 		if not finite(checker.state.types, reserved) {
@@ -84,7 +99,8 @@ export namespace = {
 			)
 			return none
 		}
-		checker.state.types.markRecursive(reserved, name)
+		checker.state.openCycles.push({ position, valueType = reserved })
+		if not holdsOpen(checker, reserved) { cutCycles(checker) }
 		if cells.checkCells(checker, reserved, slot.span) { reserved } else { none }
 	}
 
@@ -141,14 +157,76 @@ function rereadAlias = (
 	valueType
 }
 
--- Whether the expression of a declaration gives an object, a named union or an `Array`.
+-- The types of a cycle keep the identity of their declarations, whichever one the program reads
+-- first.
+function declaredInCycle = (
+	checker: Checker
+	position: Integer
+	valueType: ValueType
+): ValueType mutates checker.state.types => {
+	use types = checker.state.types
+	when valueType is {
+		ValueType.Object as { id } => ValueType.Object { id = types.declared(position, id) }
+		ValueType.Cell as { id } => ValueType.Cell { id = types.declared(position, id) }
+		ValueType.Array => {
+			let reserved = types.reserveArray(at(types.declarations, position))
+			types.complete(reserved, valueType)
+			reserved
+		}
+		else => valueType
+	}
+}
+
+-- Chooses the types that the others name in the intermediate representation, in each cycle where
+-- nothing is open any more. The choice only depends on the types of the cycle, so the code of a
+-- file is the same in every program.
+function cutCycles = (checker: Checker) mutates checker.state => {
+	mutable complete: Array<DeclaredCycle> = []
+	mutable open: Array<DeclaredCycle> = []
+	for cycle in checker.state.openCycles {
+		if holdsOpen(checker, cycle.valueType) { open.push(cycle) } else { complete.push(cycle) }
+	}
+	checker.state.openCycles = open
+	for { position, valueType } in complete.sort((first, second) => order(checker, first, second)) {
+		let name = at(checker.state.declaredTypes, position).name.text
+		checker.state.types.markRecursive(valueType, name)
+	}
+}
+
+-- The unions come first: their members have different sizes, so a block for each one that holds the
+-- union keeps the others small. Then the largest objects gain the most from a block.
+function order = (checker: Checker, first: DeclaredCycle, second: DeclaredCycle): Integer => {
+	use { declaredTypes, types } = checker.state
+	let rank = rankOf(types, first.valueType)
+	let other = rankOf(types, second.valueType)
+	if rank != other { return if rank < other { -1 } else { 1 } }
+	let name = identity.byText(
+		at(declaredTypes, first.position).name.text
+		at(declaredTypes, second.position).name.text
+	)
+	if name != 0 { return name }
+	identity.byNumber(
+		at(types.declarations, first.position)
+		at(types.declarations, second.position)
+	)
+}
+
+function rankOf = (types: Types, valueType: ValueType): Integer => when valueType is {
+	ValueType.Object | ValueType.Cell as { id } => -types.fields(id).length
+	ValueType.Array => 1
+	else => Integer.minValue
+}
+
+-- Whether the expression of a declaration gives an object, a named union or an `Array`, and not
+-- another name for a type.
 function hasSlot = (checker: Checker, value: NodeId): Boolean => {
 	if syntax.componentStatements(checker.tree, value) is not none { return true }
 	let view = syntax.view(checker.tree, value)
-	view is View.Object
-		or view is View.NamedUnion
-		or syntax.genericType(checker.tree, value)?.name.text == "Array"
+	view is View.Object or view is View.NamedUnion or declaresArray(checker, value)
 }
+
+function declaresArray = (checker: Checker, value: NodeId): Boolean =>
+	syntax.genericType(checker.tree, value)?.name.text == "Array"
 
 function slotOf = (
 	checker: Checker

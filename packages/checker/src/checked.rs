@@ -1503,6 +1503,8 @@ impl Types {
 		}
 	}
 
+	/// Marks the members of a declared type that hold themselves without going through a marked
+	/// type. The walks over the data of a type stop there, and the others name it.
 	pub(crate) fn mark_recursive(&mut self, ty: Type, name: String) {
 		self.known.forget();
 		for member in self.members(&ty).to_vec() {
@@ -1512,18 +1514,12 @@ impl Types {
 				_ => member,
 			};
 			// A pointer to its own type does not hold it.
-			let holds_itself = match member {
-				Type::Tagged(id) => self.contains_type(self.tagged(id).data(), |v| v == member),
-				Type::Object(id) => {
-					let fields = self.fields(id).iter().map(|field| field.value_type);
-					self.contains_type(fields, |v| v == member)
-				}
-				_ => true,
-			};
-			if !holds_itself {
-				continue;
+			let is_unmarked = |ty| !self.is_recursive(ty);
+			if is_unmarked(member)
+				&& self.visits_type(self.parts(member), is_unmarked, |held| held == member)
+			{
+				self.recursive.insert(member, name.clone());
 			}
-			(self.recursive.entry(member)).or_insert_with(|| name.clone());
 		}
 	}
 
@@ -1627,10 +1623,10 @@ impl Types {
 				return true;
 			}
 			match ty {
+				_ if !enters(ty) => {}
 				Type::Object(id) => {
 					pending.extend(self.fields(id).iter().map(|field| field.value_type))
 				}
-				Type::Cell(_) | Type::Function(_) if !enters(ty) => {}
 				Type::Cell(id) => pending.push(Type::Object(id)),
 				Type::Array(_) | Type::Table(_) => pending.extend(self.collection_item(ty)),
 				Type::Function(id) => {
@@ -1652,15 +1648,17 @@ impl Types {
 
 	/// Whether a value of the type can hold another one of the same type.
 	pub(crate) fn nests(&self, ty: Type) -> bool {
-		let parts = match ty {
-			Type::Object(id) => self
-				.fields(id)
-				.iter()
-				.map(|field| field.value_type)
-				.collect(),
+		self.holds_data(self.parts(ty), |held| held == ty)
+	}
+
+	fn parts(&self, ty: Type) -> Vec<Type> {
+		match ty {
+			Type::Object(id) => {
+				let fields = self.fields(id).iter();
+				fields.map(|field| field.value_type).collect()
+			}
 			_ => self.public_parts(ty),
-		};
-		self.holds_data(parts, |held| held == ty)
+		}
 	}
 
 	/// The types of the parts of a value that another file can read.
@@ -2285,6 +2283,17 @@ impl Types {
 	/// The identifier of the object type with these fields, in this order.
 	pub fn add_object(&mut self, fields: Vec<Field>) -> ObjectId {
 		self.object_with_origin(ObjectOrigin::Structure, fields)
+	}
+
+	/// The same object type, with the identity of its declaration.
+	pub(crate) fn declared(&mut self, declaration: usize, id: ObjectId) -> ObjectId {
+		match self.object_origin(id) {
+			ObjectOrigin::Structure => self.object_with_origin(
+				ObjectOrigin::Declaration(declaration),
+				self.fields(id).to_vec(),
+			),
+			_ => id,
+		}
 	}
 
 	/// A declaration with methods retains its identity for member resolution.

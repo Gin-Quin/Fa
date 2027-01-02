@@ -61,12 +61,7 @@ export namespace = {
 		let item = checker.state.types.collectionItem(pool) ?? return none
 		if relations.sides(checker, item).length == 0 { return none }
 		let place = iteration.place(checker.state.code, collection.expression) ?? return none
-		let expanded = iteration.expandPaths(
-			outer
-			checker.state.types
-			place.root
-			place.path
-		)
+		let expanded = iteration.expandPaths(outer, checker.state.types, place.root, place.path)
 		if expanded.paths.length != 1 { return none }
 		mutable path = copy at(expanded.paths, 0)
 		mutable first = expanded.root

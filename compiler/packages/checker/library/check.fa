@@ -374,7 +374,8 @@ export namespace = {
 		}
 
 		-- Whether the parser reported an error on this code: the checker reports nothing more.
-		function parserReported = (self, span: SourceSpan): Boolean => parserReported(self.tree, span)
+		function parserReported = (self, span: SourceSpan): Boolean =>
+			parserReported(self.tree, span)
 
 		-- Resolve built-ins after lexical declarations and aliases.
 		function seesPrelude = (self, body: Body, name: String): Boolean =>

@@ -788,9 +788,11 @@ function decided = (checker: Checker, body: Body, test: ExpressionId): Boolean? 
 		ExpressionKind.Boolean as { value } => value
 		ExpressionKind.Not as { operand } => not (decided(checker, body, operand) ?? return none)
 		ExpressionKind.And as { left, right } =>
-			(decided(checker, body, left) ?? return none) and (decided(checker, body, right) ?? return none)
+			(decided(checker, body, left) ?? return none)
+				and (decided(checker, body, right) ?? return none)
 		ExpressionKind.Or as { left, right } =>
-			(decided(checker, body, left) ?? return none) or (decided(checker, body, right) ?? return none)
+			(decided(checker, body, left) ?? return none)
+				or (decided(checker, body, right) ?? return none)
 		ExpressionKind.Comparison as { first, rest } => {
 			if rest.length != 1 { return none }
 			let { operator, right } = at(rest, 0)

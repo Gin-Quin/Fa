@@ -48,10 +48,11 @@ export namespace = {
 		let name = relation.collection(side.end).name
 		when owner is {
 			Owner.Module as { name as module } => relation.owner is none and module == name
-			Owner.Field as { object, name as field } => object is ValueType.Object
-				and relation.owner is not none
-				and checker.state.types.objectOwner(object.id) == relation.owner
-				and field == name.text
+			Owner.Field as { object, name as field } =>
+				object is ValueType.Object
+					and relation.owner is not none
+					and checker.state.types.objectOwner(object.id) == relation.owner
+					and field == name.text
 		}
 	}
 
@@ -123,7 +124,10 @@ function namesElement = (place: EffectPath): Boolean => {
 function collectionOf = (checker: Checker, start: Body, place: EffectPath): EffectPath? => {
 	use last = place.path.get(-1)
 	if last is Step.Item {
-		return EffectPath { root = copy place.root, path = itemsBetween(place.path, 0, place.path.length - 1) }
+		return EffectPath {
+			root = copy place.root
+			path = itemsBetween(place.path, 0, place.path.length - 1)
+		}
 	}
 	let first = place.root
 	if last is not none or first is not Root.Parameter { return none }

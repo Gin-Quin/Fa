@@ -246,7 +246,8 @@ function inferFromUnion = (
 ): Boolean mutates inference => {
 	if expected is none { return true }
 	let owner = constructors.expectedInstance(checker, template, expected) ?? return true
-	let bindings = copy checker.state.generics.bindings.get(Instance.Type { id = owner }) ?? return true
+	let bindings = copy checker.state.generics.bindings.get(Instance.Type { id = owner })
+		?? return true
 	for slot, position in inference.slots {
 		if position >= template.parameters.length { break }
 		let name = syntax.genericParameter(checker.tree, template.parameters[position])?.name
@@ -808,7 +809,8 @@ function matchArguments = (
 	use declaration = at(checker.state.declaredTypes, owner)
 	let home = Home.new(declaration.parent, declaration.scope)
 	let template = checker.state.names.template(home, declaration.name.text) ?? return true
-	let bindings = copy checker.state.generics.bindings.get(Instance.Type { id = owner }) ?? return true
+	let bindings = copy checker.state.generics.bindings.get(Instance.Type { id = owner })
+		?? return true
 	for argument, position in list {
 		if position >= template.parameters.length { break }
 		let name = syntax.genericParameter(checker.tree, template.parameters[position])?.name

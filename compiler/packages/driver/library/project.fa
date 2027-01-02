@@ -218,9 +218,11 @@ function parsedFiles = (
 			throw Refused.Unreadable { file = at(project.files, index), error }
 		}
 	}
-	parseFiles(files.map((index) => {
-		{ name = at(project.files, index), source = project.source(index) }
-	}))
+	parseFiles(
+		files.map((index) => {
+			{ name = at(project.files, index), source = project.source(index) }
+		})
+	)
 }
 
 function readSource = (path: String): Bytes throws FileError => {

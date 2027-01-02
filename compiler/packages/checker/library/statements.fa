@@ -1192,7 +1192,9 @@ function startRound = (
 	found.apply(body.facts)
 	-- The places that the loop declares are new ones at each round.
 	let count = body.locals.length
-	let watched = (copy checker.state.loops.watched).filter((write) => Integer(write.source) < count)
+	let watched = (copy checker.state.loops.watched).filter(
+		(write) => Integer(write.source) < count
+	)
 	body.watchWrites(watched, true)
 	-- Nothing written there changes anything, so the messages find an empty text.
 	let round = SourceSpan { start = span.start, end = span.start }

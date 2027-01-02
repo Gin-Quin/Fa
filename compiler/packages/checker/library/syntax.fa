@@ -637,7 +637,11 @@ export namespace = {
 
 	-- The paths written in a file, in the order of the source. The code that an `@if` drops from the
 	-- program names nothing.
-	function writtenPaths = (tree: SyntaxTree, file: NodeId, target: Target): Array<WrittenPath> => {
+	function writtenPaths = (
+		tree: SyntaxTree
+		file: NodeId
+		target: Target
+	): Array<WrittenPath> => {
 		mutable paths: Array<WrittenPath> = []
 		mutable pending = [file]
 		while let id = pending.pop() {

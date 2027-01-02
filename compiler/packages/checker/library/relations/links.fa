@@ -644,8 +644,7 @@ function sideCall = (
 		let integer = ValueType.Integer(expressions.integer(checker))
 		let wants = Wants.Type { valueType = integer }
 		let index = expressions.value(checker, body, argument, wants) ?? return none
-		let found = linksCall(checker, body, links, "targetAt", [slot, index], span)
-			?? return none
+		let found = linksCall(checker, body, links, "targetAt", [slot, index], span) ?? return none
 		return foundTarget(checker, body, items, found, span)
 	}
 	mutable list = copy value

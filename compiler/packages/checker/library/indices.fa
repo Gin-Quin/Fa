@@ -126,7 +126,8 @@ export namespace = {
 		if bounds.maximum < 0n { return fromEnd }
 		let zero = Value.integer(checker.state.code, 0n, integer, span)
 		let operators = [ComparisonOperator.less]
-		let negative = comparisons.compared(checker, [copy index, zero], operators, span) ?? return none
+		let negative = comparisons.compared(checker, [copy index, zero], operators, span)
+			?? return none
 		errors.choice(checker, negative, fromEnd, index, integer, span)
 	}
 

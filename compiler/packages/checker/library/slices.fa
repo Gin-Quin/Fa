@@ -290,7 +290,8 @@ function storedSlice = (
 	let start = indices.checkedPosition(checker, body, length, first, open, "slice") ?? return none
 	let absent = Value.new(checker.state.code, ExpressionKind.None, ValueType.None, span)
 	let operators = [ComparisonOperator.notEqual]
-	let isPresent = comparisons.compared(checker, [copy upper, absent], operators, span) ?? return none
+	let isPresent = comparisons.compared(checker, [copy upper, absent], operators, span)
+		?? return none
 	let last = saved.once(checker, body, fallback(checker, upper, length), false) ?? return none
 	let exclusive = indices.checkedPosition(checker, body, length, last, open, "slice")
 		?? return none
@@ -326,7 +327,8 @@ function orderedSlice = (
 		copy start
 	} else {
 		let operators = [ComparisonOperator.lessOrEqual]
-		let ordered = comparisons.compared(checker, [copy start, copy last], operators, span) ?? return none
+		let ordered = comparisons.compared(checker, [copy start, copy last], operators, span)
+			?? return none
 		let integer = ValueType.Integer(expressions.integer(checker))
 		errors.choice(checker, ordered, last, start, integer, span)
 	}

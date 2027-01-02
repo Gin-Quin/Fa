@@ -156,7 +156,12 @@ function template = (
 	parts: Array<TemplatePart>
 	span: SourceSpan
 ): Value mutates checker.state.code =>
-	Value.new(checker.state.code, ExpressionKind.Template { parts = copy parts }, ValueType.String, span)
+	Value.new(
+		checker.state.code
+		ExpressionKind.Template { parts = copy parts }
+		ValueType.String
+		span
+	)
 
 function textValue = (
 	checker: Checker

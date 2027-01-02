@@ -161,7 +161,8 @@ export namespace = {
 	): BlockValue? mutates checker.state, body => {
 		let span = elements.span()
 		let key = display.captured(checker, body, outer, number, span) ?? return none
-		let sync = display.callManager(checker, body, "sync", [key, copy elements], span) ?? return none
+		let sync = display.callManager(checker, body, "sync", [key, copy elements], span)
+			?? return none
 		sync.intoBlock(checker.state.code)
 	}
 }

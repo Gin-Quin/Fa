@@ -74,8 +74,7 @@ export namespace = {
 		holder
 		target
 
-		function other = (self): Self =>
-			if self == Self.holder { Self.target } else { Self.holder }
+		function other = (self): Self => if self == Self.holder { Self.target } else { Self.holder }
 	}
 
 	-- A field that is a side of a relation.
@@ -117,11 +116,17 @@ export namespace = {
 
 	-- The fields that hold the links between the collections of a type. Its sides are only read as
 	-- they are written: their types would need this one.
-	function linksFields = (checker: Checker, owner: Integer): Array<Field>? mutates checker.state => {
+	function linksFields = (
+		checker: Checker
+		owner: Integer
+	): Array<Field>? mutates checker.state => {
 		mutable links: Array<HiddenLinks> = []
 		for { name, side } in sidesOf(checker, owner) {
 			if ownerOf(checker, owner, side) == owner and side.shape == SideShape.optional {
-				links.push({ name = linksName(name.text, "target"), kind = RelationKind.ownerField })
+				links.push({
+					name = linksName(name.text, "target")
+					kind = RelationKind.ownerField
+				})
 			}
 		}
 		let inside = typesInside(checker, owner)
@@ -394,8 +399,7 @@ function sideOf = (
 	refusals: Array<Refusal>
 ): RelationSide? mutates checker.state, refusals => {
 	let shape = written.shape
-	let { owner, collection } = namedCollection(checker, position, written, refusals)
-		?? return none
+	let { owner, collection } = namedCollection(checker, position, written, refusals) ?? return none
 	let target = linkedItem(checker, owner, collection, written, refusals) ?? return none
 	if shape == SideShape.required {
 		let many = if onlyGrows(checker, owner, collection) { "an `Array`" } else { "a `Pool`" }

@@ -180,7 +180,8 @@ export namespace = {
 		let target = functionArguments.implementation(defaults) ?? return true
 		let steps = chain.map((step) => step.value(checker.state.code, span))
 		let signatures = stepSignatures(checker, steps) ?? return false
-		let body = chainBody(checker, steps, signatures, span, { target, defaults = copy defaults }) ?? return false
+		let body = chainBody(checker, steps, signatures, span, { target, defaults = copy defaults })
+			?? return false
 		let entry = functionValues.generatedFunction(
 			checker
 			"compose_entry"

@@ -12,6 +12,8 @@ use {
 	Label
 	LocalId
 	Operand
+	PathStep
+	operandLocal
 	Place
 	Statement
 	Value
@@ -19,7 +21,7 @@ use {
 	placeOf
 	read
 } = deps.ir.program.core
-use { Ownership, TypeKind } = deps.ir.types
+use { ArrayStorage, Ownership, TypeKind } = deps.ir.types
 use { optionalPlace } = root.borrows
 use { reservedTemporary, storeResource } = root.branches
 use {
@@ -49,7 +51,7 @@ use { binding, derive } = root.observers
 use { constantOf, integer, missing } = root.operands
 use { blockWrites, dependsOn, sameRoot, writes } = root.order
 use { path, placeOfValue, project, Projection, sequenceStorage, slotType } = root.projections
-use { advance, writeFor } = root.ranges
+use { advance, Limit, writeFor } = root.ranges
 use { projectReference, selectionLocal, selectResult } = root.selections
 
 -- The statements of a function, in their order.
@@ -358,10 +360,30 @@ function boundPlace = (
 	}
 	if binding.itemOf is none { return none }
 	let place = project(program, builder, value, Projection.place)
-	-- A borrowed iteration item cannot give up its collection's storage, even if this iteration
-	-- returns from the function.
+	-- Keep the item a borrow until ownership sees the complete control flow.
 	if program.types.ownership(binding.valueType) == Category.ordinary { return place }
-	placeOf(borrowAt(program, builder, nameOf(builder, local), valueType, place, none))
+	let item = borrowAt(program, builder, nameOf(builder, local), valueType, place, none)
+	let counter = copy builder.enclosing.counter
+	let step = copy place.path.get(0)
+	if counter is not none
+		and counter.limit is Limit.Bound
+		and place.path.length == 1
+		and step is PathStep.Index
+		and operandLocal(step.index) == counter.local {
+		let length = operandLocal(counter.limit.end)
+		use kind = builder.table.kind(builder.local(place.local).valueType)
+		if length is not none
+			and kind is TypeKind.Array
+			and kind.storage is ArrayStorage.Dynamic | ArrayStorage.Inline {
+			builder.notes.iterations.push({
+				item
+				array = place.local
+				length
+				label = builder.enclosing.label
+			})
+		}
+	}
+	placeOf(item)
 }
 
 -- Whether the block can write the subject of a binding of this type. The functions that a call runs

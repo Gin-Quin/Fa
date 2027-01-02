@@ -2,6 +2,7 @@ use checked = deps.checker.checked.core
 use { Category, ExpressionId, ExpressionKind, ObjectPart, ValueType } = deps.checker.checked.core
 use {
 	Function
+	Label
 	LocalId
 	Operand
 	Place
@@ -60,6 +61,9 @@ export namespace = {
 		function input = (self, index: Integer): Source? => self.inputs.get(index) ?? self.source
 	}
 
+	-- The binding of a whole item, in the order in which the loops start.
+	type Iteration = { item: LocalId, array: LocalId, length: LocalId, label: Label }
+
 	type Notes = {
 		-- The builder emits the children of each statement first.
 		statements: Array<Site> = []
@@ -76,6 +80,11 @@ export namespace = {
 		-- Sources consumed by a collection operation even when the loop over their items only
 		-- reads the temporary itself.
 		itemSources: Array<LocalId> = []
+
+		iterations: Array<Iteration> = []
+
+		-- Arrays whose remaining items are in reverse order.
+		reversed: Set<LocalId> = []
 
 		-- Anonymous guarded reads. An explicit `use` always stays a borrow.
 		lookups: Array<LocalId> = []

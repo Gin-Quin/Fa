@@ -342,7 +342,7 @@ Lead, 2026-12-27 and 2026-12-28:
 
 Lead, 2026-12-27.
 
-`await holder.task` waits for the task in its place, then takes its outcome. Moving the task out first would leave the holder without a field during the wait, while other tasks run. A later use of the place is `MEM002`, as after a move. A loop variable or a borrowed parameter names the task of someone else, who will still destroy it, so awaiting it is refused.
+`await holder.task` waits for the task in its place, then takes its outcome. Moving the task out first would leave the holder without a field during the wait, while other tasks run. A later use of the place is `MEM002`, as after a move. A borrowed loop variable or a borrowed parameter names the task of someone else, who will still destroy it, so awaiting it is refused.
 
 ### Only a fresh task changes its type
 

@@ -8,3 +8,4 @@ teams[0].members.push("Bob")
 console.log(members, all) -- prints: [["Ana"]] ["Ana"]
 
 let shared = [for team in teams { team.members }] -- error: MEM004
+console.log(shared, teams.length)

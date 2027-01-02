@@ -7,7 +7,7 @@ The checker runs on every target, before any code is generated. It has no runtim
 ## Vocabulary
 
 - A **place** is a memory location that holds a value: a local value, a parameter, a module-level value, a field of a place, an element of a collection, the characters of a string, the payload of a union.
-- A **local reference** is a name that designates a place without owning it: a `use` or `mutable use` alias, a parameter, a loop variable, a `when … as` binding of a place (unless its value is loaded: a number, a boolean, a member of an enumeration). "Reference" means local reference on this page; a reference stored in a field is a [relation](/advanced/relations).
+- A **local reference** is a name that designates a place without owning it: a `use` or `mutable use` alias, a borrowed parameter, a [borrowed loop variable](/advanced/memory-management#iteration-and-ownership), a `when … as` binding of a place (unless its value is loaded: a number, a boolean, a member of an enumeration). "Reference" means local reference on this page; a reference stored in a field is a [relation](/advanced/relations).
 - A reference is **valid** or **invalidated**. Using an invalidated reference (reading it, writing through it, passing it, moving another reference from it) is a compile error that names the operation that invalidated it.
 - A **fact** is what the checker knows about a value at a point of the program: an exact literal, an integer range, a narrowed union member (see [range analysis](/values/numbers#range-analysis) and [narrowing](/control-flow/conditionals#narrowing)). The facts used here are listed in [may designate](#may-designate).
 

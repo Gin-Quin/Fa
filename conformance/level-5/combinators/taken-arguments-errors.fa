@@ -21,7 +21,7 @@ async function borrowedLoopItem = (groups: Array<Array<Task<Integer>>>): Integer
 	for group in groups {
 		count += (await Task.all(group) catch _ => []).length -- error: MEM002
 	}
-	count
+	count + groups.length
 }
 async function mapValueReadAgain = (): Integer => {
 	let task = start compute(1)

@@ -110,7 +110,7 @@ console.log(choose(true), choose(false))
 
 Code that runs later reads a value when it runs, not where it is written: a function value that escapes or is used as a value, a started block or call (with its arguments), a `watch` body, and any function reading a module-level value keep what they read in use while they are live. A later copy of that value is a copy, never a move.
 
-The compiler must prove exclusive ownership. A borrowed parameter, a `use` alias, an iteration variable, an indexed element of a collection that stays live, or an imported module value cannot silently surrender its owner's storage. Use `copy` to obtain independent copyable data; use `take` to remove an element with ownership. The fields of a last-use data record, fresh or already bound, may transfer while its unused fields are destroyed. A resource's fields cannot move out from under `destroy`: transfer the whole resource, or explicitly copy a copyable data field.
+The compiler must prove exclusive ownership. A borrowed parameter, a `use` alias, a borrowed iteration variable, an indexed element of a collection that stays live, or an imported module value cannot silently surrender its owner's storage. Use `copy` to obtain independent copyable data; use `take` to remove an element with ownership. The fields of a last-use data record, fresh or already bound, may transfer while its unused fields are destroyed. A resource's fields cannot move out from under `destroy`: transfer the whole resource, or explicitly copy a copyable data field.
 
 #### Partial field moves
 
@@ -228,7 +228,7 @@ A unique value can move from a place the caller owns. The move gives up the orig
 
 An indexed element can transfer when the entire collection is at its last use. Otherwise remove the element with `take` or `pop`. A reference from `use` or a call returning `in` cannot leave a hole in storage it borrows. A function cannot take a module-level owner or a captured owner that belongs to its caller.
 
-These rules cover local declarations, assignment, owned results, defaults, arguments that the callee consumes, and fields or items of a literal. They also cover collection operations such as `push`, `add` and sending a value through a channel. Copying an item into another collection is `MEM003` when the item is unique. This includes spreads, slices, rest patterns and built-ins that retain the original items. A `map` operation can store fresh values produced by its callback. A loop variable borrows its item.
+These rules cover local declarations, assignment, owned results, defaults, arguments that the callee consumes, and fields or items of a literal. They also cover collection operations such as `push`, `add` and sending a value through a channel. Copying an item into another collection is `MEM003` when the item is unique. This includes spreads, slices, rest patterns and built-ins that retain the original items. A `map` operation can store fresh values produced by its callback. A loop can [take items from a local array](#iteration-and-ownership) at its last use.
 
 ```fa
 -- Handles.foreign.fa
@@ -242,7 +242,7 @@ let last = handles[0] -- last use of the whole collection
 console.log(last.id) -- 2
 ```
 
-Resource parameters borrow. The callee never finalizes the caller's resource, even if it contains a Task. It may read it repeatedly or mutate it under a declared effect; it cannot return it as an owned result, store it in another owner or move one of its unique fields. Task parameters are the exception to the ordinary borrowed-parameter rule: a Task, or a plain composite owning one, is transferred to its callee and consumed there. That transfer stops at a resource or shared-handle boundary. An argument converted to the type of such a parameter (a resource given to `Task<T> | Resource`, to its optional, to a variadic parameter of it) is stored into it, as into a `let` of that type: a resource moves in, so a later use of its place is `MEM002`, and a borrowed parameter, a loop variable or an item can't be given there (`MEM002`). A built-in that lends its items to a callback (`some`, `every`, `find`, `filter`, `map`, `deleteWhere`, `sort`, the items of `reduce`, the methods of an `Iterator`) gives it borrowed parameters, a Task included: the callback reads the item where its collection keeps it, and storing, returning or giving away a unique item there is `MEM002` (a copyable one is copied). A function given as a value keeps who owns each argument: a function whose parameter owns its argument can't be given where the expected parameter borrows it (the callback of a lending built-in, `(value: Resource) => Void`), nor a function whose parameter borrows (a generic parameter, a type holding no task) where the expected one owns it (`E-TYPE-1`); give a lambda that calls it. A type argument never changes who owns a parameter: one declared with a type parameter borrows in every instance, so the callback `(value: Item) => Void` of `apply<Task<Integer> | Resource>` and the instance `hold<Task<Integer> | Resource>` borrow their argument, and so does a generic alias of a function type (`Callback<Task<Integer> | Resource>`). `reduce` gives its callback the accumulator, which it owns, and consumes its initial value (over no item, it returns it): a local given there moves into the call, and a borrowed parameter or an element of a collection can't be given (`MEM002`). A call takes its arguments in written order, and a function it runs (a lambda written as an argument, a local function given to it or the one it calls) runs inside it, after it evaluated and took every argument: reading there what the call took (an argument it consumes, or what an argument's evaluation took, as in `identity(pair)`), whole or a field of it, directly or through a local function it calls, is `MEM002`, whatever the positions (`run(() => pair.resource.value, pair)`, `reduce`'s callback reading its initial value); read what it needs before the call (`let`). A destructured parameter is owned or borrowed as a whole: the bindings of a consumed parameter's pattern own their parts (each moves at its last use, and the function drops what the pattern doesn't bind), and the bindings of a borrowed parameter's pattern borrow theirs, like the parameter (its rest is a copy).
+Resource parameters borrow. The callee never finalizes the caller's resource, even if it contains a Task. It may read it repeatedly or mutate it under a declared effect; it cannot return it as an owned result, store it in another owner or move one of its unique fields. Task parameters are the exception to the ordinary borrowed-parameter rule: a Task, or a plain composite owning one, is transferred to its callee and consumed there. That transfer stops at a resource or shared-handle boundary. An argument converted to the type of such a parameter (a resource given to `Task<T> | Resource`, to its optional, to a variadic parameter of it) is stored into it, as into a `let` of that type: a resource moves in, so a later use of its place is `MEM002`, and a borrowed parameter, a borrowed loop variable or a borrowed item can't be given there (`MEM002`). A built-in that lends its items to a callback (`some`, `every`, `find`, `filter`, `map`, `deleteWhere`, `sort`, the items of `reduce`, the methods of an `Iterator`) gives it borrowed parameters, a Task included: the callback reads the item where its collection keeps it, and storing, returning or giving away a unique item there is `MEM002` (a copyable one is copied). A function given as a value keeps who owns each argument: a function whose parameter owns its argument can't be given where the expected parameter borrows it (the callback of a lending built-in, `(value: Resource) => Void`), nor a function whose parameter borrows (a generic parameter, a type holding no task) where the expected one owns it (`E-TYPE-1`); give a lambda that calls it. A type argument never changes who owns a parameter: one declared with a type parameter borrows in every instance, so the callback `(value: Item) => Void` of `apply<Task<Integer> | Resource>` and the instance `hold<Task<Integer> | Resource>` borrow their argument, and so does a generic alias of a function type (`Callback<Task<Integer> | Resource>`). `reduce` gives its callback the accumulator, which it owns, and consumes its initial value (over no item, it returns it): a local given there moves into the call, and a borrowed parameter or an element of a collection can't be given (`MEM002`). A call takes its arguments in written order, and a function it runs (a lambda written as an argument, a local function given to it or the one it calls) runs inside it, after it evaluated and took every argument: reading there what the call took (an argument it consumes, or what an argument's evaluation took, as in `identity(pair)`), whole or a field of it, directly or through a local function it calls, is `MEM002`, whatever the positions (`run(() => pair.resource.value, pair)`, `reduce`'s callback reading its initial value); read what it needs before the call (`let`). A destructured parameter is owned or borrowed as a whole: the bindings of a consumed parameter's pattern own their parts (each moves at its last use, and the function drops what the pattern doesn't bind), and the bindings of a borrowed parameter's pattern borrow theirs, like the parameter (its rest is a copy).
 
 ```fa
 -- Held.foreign.fa: only foreign files may declare destroy.
@@ -328,9 +328,9 @@ A collection owns its elements and releases them with its storage. Construction 
 
 The compiler also allocates recursive nodes, task frames and escaping closure environments when their lifetime requires it. Synchronization handles use reference counting. An implementation may count immutable function environments. Acquisition/subscription bookkeeping does not give their handles shared ownership; resources and Tasks are never made copyable by internal counting. Ordinary objects and strings have no reference count.
 
-### Iterating yields references
+### Iteration and ownership
 
-Iteration borrows elements. It does not copy them. A loop over a mutable array can modify its elements:
+A loop normally borrows each element. A loop over a mutable array can modify its elements:
 
 ```fa
 mutable values = [1, 2, 3]
@@ -338,7 +338,18 @@ for item in values { item += 1 }
 console.log(values) -- [2, 3, 4]
 ```
 
-Storing an ordinary element copies its value. Storing a structure element requires `copy` unless it can transfer from a last-use owner; storing a unique element requires removal by an owning operation such as `take`.
+A sequential `for` can take the items of a local `Array` or `InlineArray` at its last use. When the body needs ownership, each round receives a whole item in the original order. For example, each `row` below moves into `kept` without copying its integers.
+
+```fa
+let rows = [[1, 2], [3]]
+mutable kept: Array<Array<Integer>> = []
+for row in rows { kept.push(row) }
+console.log(kept) -- [[1, 2], [3]]
+```
+
+Adding `console.log(rows)` after the loop keeps the items borrowed. The same holds if the body reads `rows` directly, if another reference still needs it or if the array belongs to the caller. In these cases use `kept.push(copy row)` to keep an independent row (`MEM004`). Storing an ordinary item copies its value as usual.
+
+A loop can also take unique items, such as resources. Each round destroys the item if it still owns it when the round ends. On `break`, `return` or an error leaving the loop, the loop destroys the remaining items once each, in array order. A loop that only reads the items leaves their lifetimes unchanged.
 
 ### Aliases
 

@@ -1,0 +1,148 @@
+use {
+	BinaryOperator
+	Block
+	Builtin
+	Callee
+	Function
+	Label
+	Local
+	LocalId
+	Operand
+	Statement
+	Value
+	placeOf
+	read
+} = deps.ir.program.core
+use { declared } = deps.ir.program.locals
+use { Ownership, TypeId } = deps.ir.types
+use { at, small } = deps.foundation
+use { integer } = root.operands
+use { binary } = root.operators
+use { Flow } = root.ownership.flow
+use { Notes, Site } = root.ownership.notes
+
+-- An array can give its items to a loop when no other use needs it.
+-- Read-only loops keep borrowing, including the lifetime of their items.
+export namespace = {
+	-- Test the last use at the length read. In this graph the item would be a
+	-- fresh local each round. Reads through any other alias still count.
+	function separateItems = (flow: Flow, notes: Notes) mutates flow.steps[..] => {
+		mutable items: Set<LocalId> = []
+		for it in notes.iterations { items.add(it.item) }
+		for step in flow.steps {
+			if step is Statement.Borrow and items.includes(step.local) {
+				step = Statement.Declare { local = step.local, value = none }
+			}
+		}
+	}
+
+	function expandIterations = (
+		owner: Function
+		notes: Notes
+		selected: Set<LocalId>
+	) mutates owner, notes => {
+		mutable plan: Plan = {}
+		for it in notes.iterations {
+			if not selected.includes(it.item) { continue }
+			let array = owner.local(it.array).valueType
+			let number = owner.local(it.length).valueType
+			let rest = addLocal(owner.locals, array)
+			let left = addLocal(owner.locals, number)
+			use item = owner.local(it.item)
+			item.ownership = Ownership.owned
+			plan.starts[it.length] = { array = it.array, rest, left }
+			plan.items[it.item] = { rest, left }
+			plan.ends[it.label] = rest
+		}
+		expand(plan, owner.body, notes)
+		for end in notes.ends {
+			if end is not none { end = at(plan.positions, end) }
+		}
+		notes.statements = plan.sites
+	}
+}
+
+-- Move the array once, reverse it in place, and take its last element
+-- in constant time. The original loop counter still runs forwards.
+type Plan = {
+	starts: Map<LocalId, { array: LocalId, rest: LocalId, left: LocalId }> = []
+	items: Map<LocalId, { rest: LocalId, left: LocalId }> = []
+	ends: Map<Label, LocalId> = []
+	positions: Array<Integer> = []
+	sites: Array<Site> = []
+}
+
+function addLocal = (locals: Array<Local>, valueType: TypeId): LocalId mutates locals => {
+	let local = small(locals.length)
+	locals.push({ name = "%{local}", ownership = Ownership.owned, valueType })
+	local
+}
+
+function expand = (plan: Plan, block: Block, notes: Notes) mutates plan, block, notes => {
+	mutable out: Array<Statement> = []
+	block.statements.reverseInPlace()
+	while let given = block.statements.pop() {
+		mutable statement = given
+		when statement is {
+			Statement.If => {
+				expand(plan, statement.thenBlock, notes)
+				expand(plan, statement.elseBlock, notes)
+			}
+			Statement.Catch => {
+				expand(plan, statement.body, notes)
+				expand(plan, statement.handler, notes)
+			}
+			Statement.Loop => expand(plan, statement.body, notes)
+			else => {}
+		}
+		let here = plan.positions.length
+		let site = copy at(notes.statements, here)
+		if statement is Statement.Borrow {
+			let take = plan.items.get(statement.local)
+			if take is not none {
+				out.push(Statement.Assign {
+					place = placeOf(take.left)
+					value = binary(BinaryOperator.subtract, read(take.left), integer(1n))
+				})
+				plan.sites.push(site.beside())
+				let value = Value.Call({
+					callee = Callee.Builtin { builtin = Builtin.arrayTake }
+					arguments = [read(take.rest), read(take.left)]
+				})
+				statement = Statement.Declare { local = statement.local, value }
+			}
+		}
+		plan.positions.push(plan.sites.length)
+		let length = declared(statement)
+		if statement is Statement.Loop {
+			let rest = plan.ends.get(statement.label)
+			if rest is not none {
+				assert rest < notes.ends.length
+				notes.ends[rest] = here
+			}
+		}
+		out.push(statement)
+		plan.sites.push(site)
+		if length is none { continue }
+		let start = plan.starts.get(length) ?? continue
+		notes.add(start.rest, notes.valueType(start.array), true, true)
+		notes.add(start.left, notes.valueType(length), true, true)
+		notes.reversed.add(start.rest)
+		out.push(Statement.Declare {
+			local = start.rest
+			value = Value.Use { operand = read(start.array) }
+		})
+		out.push(
+			Statement.Call({
+				callee = Callee.Builtin { builtin = Builtin.arrayReverse }
+				arguments = [read(start.rest)]
+			})
+		)
+		out.push(Statement.Declare {
+			local = start.left
+			value = Value.Use { operand = read(length) }
+		})
+		for _ in 0..3 { plan.sites.push({}) }
+	}
+	block.statements = out
+}

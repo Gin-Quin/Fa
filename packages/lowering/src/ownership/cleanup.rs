@@ -45,6 +45,8 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &mut [Option<Notes>], types
 			.map(|(i, ty)| {
 				if notes.transferred[i] {
 					None
+				} else if notes.reversed.contains(&LocalId(i as u32)) {
+					plans.reserve(ty, None, true)
 				} else {
 					plans.destructor(ty)
 				}
@@ -96,10 +98,10 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &mut [Option<Notes>], types
 	let mut i = 0;
 	while let Some(&helper) = plans.pending.get(i) {
 		let (identity, function) = match helper {
-			Helper::Destroy(ty, kept) => {
+			Helper::Destroy(ty, kept, reversed) => {
 				let kept_identity = kept.map(|ty| types.identity(ty));
-				let identity = identity(("destroy", types.identity(ty), kept_identity));
-				(identity, plans.helper(ty, kept, &file))
+				let identity = identity(("destroy", types.identity(ty), kept_identity, reversed));
+				(identity, plans.helper(ty, kept, reversed, &file))
 			}
 			Helper::Put(table) => {
 				let identity = identity(("put", types.identity(table)));
@@ -114,7 +116,7 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &mut [Option<Notes>], types
 
 #[derive(Clone, Copy)]
 enum Helper {
-	Destroy(Type, Option<Type>),
+	Destroy(Type, Option<Type>, bool),
 	Put(Type),
 }
 
@@ -124,7 +126,7 @@ struct Plans<'a> {
 	types: &'a Types,
 	layouts: &'a Layouts,
 	base: usize,
-	ids: HashMap<(Type, Option<Type>), Option<FunctionId>>,
+	ids: HashMap<(Type, Option<Type>, bool), Option<FunctionId>>,
 	puts: HashMap<Type, FunctionId>,
 	pending: Vec<Helper>,
 	/// The source of each statement of the current function, added ones included.
@@ -159,7 +161,11 @@ impl Plans<'_> {
 		let kept = kept
 			.map(|target| self.types.alternative_for(target, ty).unwrap_or(target))
 			.filter(|&target| self.types.ownership(target) != Category::Ordinary);
-		if let Some(id) = self.ids.get(&(ty, kept)) {
+		self.reserve(ty, kept, false)
+	}
+
+	fn reserve(&mut self, ty: Type, kept: Option<Type>, reversed: bool) -> Option<FunctionId> {
+		if let Some(id) = self.ids.get(&(ty, kept, reversed)) {
 			return *id;
 		}
 		let id = if self.types.ownership(ty) != Category::Unique
@@ -177,10 +183,10 @@ impl Plans<'_> {
 			Some(FunctionId(destroy.0))
 		} else {
 			let id = FunctionId((self.base + self.pending.len()) as u32);
-			self.pending.push(Helper::Destroy(ty, kept));
+			self.pending.push(Helper::Destroy(ty, kept, reversed));
 			Some(id)
 		};
-		self.ids.insert((ty, kept), id);
+		self.ids.insert((ty, kept, reversed), id);
 		id
 	}
 
@@ -389,7 +395,7 @@ impl Plans<'_> {
 		}
 	}
 
-	fn helper(&mut self, ty: Type, kept: Option<Type>, file: &str) -> Function {
+	fn helper(&mut self, ty: Type, kept: Option<Type>, reversed: bool, file: &str) -> Function {
 		let shape = self.storage(ty);
 		let mut function = Function {
 			name: "%cleanup".to_owned(),
@@ -443,7 +449,7 @@ impl Plans<'_> {
 				let item = self.types.collection_item(ty).unwrap();
 				let retained = kept.and_then(|target| self.types.collection_item(target));
 				if let Some(destructor) = self.remainder(item, retained) {
-					collection(&mut function, destructor, recursive);
+					collection(&mut function, destructor, recursive, reversed);
 				}
 			}
 			Type::Task(_) | Type::Subscription => {
@@ -524,7 +530,7 @@ impl Plans<'_> {
 	}
 }
 
-fn add(locals: &mut Vec<Local>, value_type: fa_ir::Type) -> LocalId {
+pub(super) fn add(locals: &mut Vec<Local>, value_type: fa_ir::Type) -> LocalId {
 	let local = LocalId(locals.len() as u32);
 	locals.push(Local::new(
 		format!("%{}", local.0),
@@ -557,7 +563,7 @@ fn field_drop(position: usize, destructor: FunctionId, recursive: bool) -> State
 
 /// Collection order is fixed here, just like field order. The engines
 /// execute an ordinary loop and call the same item destructor.
-fn collection(function: &mut Function, destructor: FunctionId, recursive: bool) {
+fn collection(function: &mut Function, destructor: FunctionId, recursive: bool, reversed: bool) {
 	let array = LocalId(0);
 	let is_pool = function.locals[0].value_type.is_pool();
 	let number = fa_ir::Type::Integer(Range::INT53);
@@ -568,7 +574,10 @@ fn collection(function: &mut Function, destructor: FunctionId, recursive: bool) 
 	let out = &mut function.body.statements;
 	let length = unary(UnaryOperator::Length(LengthUse::Walk), read(array));
 	let zero = Value::Use(Operand::Constant(Constant::Integer(0.into())));
-	let (initial, stop) = if recursive {
+	// Deferred children run last to first. An array taken by a loop
+	// also has its remaining items in the opposite order.
+	let backward = recursive != reversed;
+	let (initial, stop) = if backward {
 		(length, zero)
 	} else {
 		(zero, length)
@@ -607,13 +616,16 @@ fn collection(function: &mut Function, destructor: FunctionId, recursive: bool) 
 			Operand::Constant(Constant::Integer(1.into())),
 		),
 	};
-	if recursive {
+	if backward {
 		body.statements.push(step(BinaryOperator::Subtract));
-		let drop = Statement::DeferChild { place, destructor };
-		body.statements.extend(drop_item(drop, index, live));
+	}
+	let drop = if recursive {
+		Statement::DeferChild { place, destructor }
 	} else {
-		let drop = Statement::Finalize { place, destructor };
-		body.statements.extend(drop_item(drop, index, live));
+		Statement::Finalize { place, destructor }
+	};
+	body.statements.extend(drop_item(drop, index, live));
+	if !backward {
 		body.statements.push(step(BinaryOperator::Add));
 	}
 	out.push(Statement::Loop {

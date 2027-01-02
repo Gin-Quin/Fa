@@ -236,7 +236,7 @@ for score in scores {
 console.log(scores) -- [10, 20, 30]
 ```
 
-Adding or removing items of an array while iterating over it is a compile error. See [loops](/control-flow/loops#loop-variables-are-references).
+Adding or removing items of an array while iterating over it is a compile error. See [loops](/control-flow/loops#loop-variables-and-ownership).
 
 ## Slicing and copying
 
@@ -252,7 +252,7 @@ console.log(middle, middle == same, tail) -- [2, 3, 4] true [4, 5]
 
 A start equal to `length` gives an empty slice. Reversed normalized bounds also give an empty slice, and `[..]` succeeds on an empty array. Bounds must stay within `-length` and `length`. An inclusive end must designate an existing item. To include every item, write `data[0..data.length]`. The compiler rejects `data[0..=data.length]`. Unproven bounds can throw `IndexError`. The same rules apply to strings and `Bytes`.
 
-The [ownership rules](/advanced/memory-management) move an existing array at its last use. Write `let duplicate = copy original` to keep both. Indexing, `get` and iteration borrow items. Storing a borrowed structure requires `copy`. A stored structure must move from a last-use owner or be explicitly copied (`MEM004`). Unique items cannot be duplicated (`MEM003`). Callback parameters are borrowed, so `nested.some((item) => item.length > 0)` copies nothing.
+The [ownership rules](/advanced/memory-management) move an existing array at its last use. Write `let duplicate = copy original` to keep both. Indexing, `get` and iteration normally borrow items. A sequential `for` can [take each item](/advanced/memory-management#iteration-and-ownership) at the last use of a local array. Storing a borrowed structure requires `copy`. A stored structure must move from a last-use owner or be explicitly copied (`MEM004`). Unique items cannot be duplicated (`MEM003`). Callback parameters are borrowed, so `nested.some((item) => item.length > 0)` copies nothing.
 
 ### Construction with structure items
 

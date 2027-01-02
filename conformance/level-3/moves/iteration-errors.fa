@@ -1,0 +1,39 @@
+mutable result: Array<Array<Integer>> = []
+function borrowed = (rows: Array<Array<Integer>>) mutates result => {
+	for row in rows { result.push(row) } -- error: MEM004
+}
+let grid = [[1], [2]]
+for row in grid { result.push(row) } -- error: MEM004
+console.log(grid)
+
+let lists = [[3]]
+use first = lists[0]
+for list in lists { result.push(list) } -- error: MEM004
+console.log(first)
+
+let again = [[4]]
+for _ in 0..2 {
+	for row in again { result.push(row) } -- error: MEM004
+}
+
+let both = [[5]]
+for row in both {
+	result.push(row) -- error: MEM004
+	result.push(row)
+}
+
+let inside = [[6]]
+for row in inside {
+	console.log(inside.length)
+	result.push(row) -- error: MEM004
+}
+
+type Problem = Errors { Failed }
+function fail = () throws Problem => { throw Problem.Failed }
+let rescued = [[7]]
+do {
+	for row in rescued {
+		result.push(row) -- error: MEM004
+		fail()
+	}
+} catch _ => console.log(rescued)

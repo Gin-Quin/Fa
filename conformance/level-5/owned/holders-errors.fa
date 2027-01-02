@@ -29,5 +29,6 @@ async function run = (flag: Boolean) => {
 	for holder in holders {
 		let _task = holder.task -- error: MEM002
 	}
+	console.log(holders.length)
 	console.log(await first catch _ => 0, await moved catch _ => 0, again.name)
 }

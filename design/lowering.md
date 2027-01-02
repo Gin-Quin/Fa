@@ -401,6 +401,10 @@ A later read counts through an alias, and through a [closure that borrowed the p
 
 **Branches.** The result of a conditional can show data of a resource [created in a branch](../conformance/level-3/destroy/branch-temporary.foreign.fa). Its temporary is [declared before the conditional](../packages/lowering/src/branches.rs) and assigned in the branch, so it lives to the end of the statement as it would outside a branch. A resource that moves into the result needs no such name. A `provide` keeps the temporaries that its value shows to the end of the block.
 
+**[Array loops](../packages/lowering/src/ownership/iterations.rs).** For a sequential loop that binds a whole item, the pass tests the last use where the loop reads the length. It treats the item as a fresh local in that test, so reads through the item do not keep the array live. Other reads still count, including through aliases, handlers and back edges. A store or an `await` that needs the item also needs any enclosing item that owns its array. Read-only loops keep borrowing.
+
+The loop moves the array into a temporary and reverses it in place once. Each round takes the last element in constant time, in the original order. The normal ownership pass checks the resulting moves. The temporary ends with the loop, with a destructor that visits the remaining items in their original order on every exit.
+
 **Projections.** A store in a type with fewer fields can drop a resource that the destination does not see. The pass [records what is omitted](../packages/lowering/src/ownership/projection.rs), and the cleanup destroys it at the store.
 
 **Cleanup.** Once every transfer is known, the pass [inserts the destruction](../packages/lowering/src/ownership/cleanup.rs):

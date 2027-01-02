@@ -345,7 +345,7 @@ let result = do { 1 + 1 }            -- expression and scope
 - `break` leaves the innermost loop and `continue` skips to its next iteration. There are no labeled loops. A `loop` expression has the union type of its `break` values, and `Never` without `break`.
 - `return` inside a `do` block returns from the enclosing function.
 - `if`, `when`, `do` and `loop` are expressions; `for` and `while` are not.
-- Adding or removing elements of a collection while iterating over it is an error, including through the implied effects of a relation. Over a `mutable` collection, the loop variable is a mutable reference: writing to it writes into the collection (except for `Set` elements and `Map` keys, which are read-only).
+- Adding or removing elements of a collection while iterating over it is an error, including through the implied effects of a relation. At the last use of a local `Array` or `InlineArray`, a sequential `for` can [take ownership of each item](/advanced/memory-management#iteration-and-ownership). When borrowing a `mutable` collection, the loop variable is a mutable reference: writing to it writes into the collection (except for `Set` elements and `Map` keys, which are read-only).
 
 See [conditionals](/control-flow/conditionals), [loops](/control-flow/loops), [do](/control-flow/do).
 
@@ -490,7 +490,7 @@ See [requirements](/advanced/requirements).
 ## Memory
 
 1. Ordinary values, including `String`, keep value semantics. Structures (collections including `Bytes`, recursive values, and their transitive owners) move at a proven last use; keeping both requires `copy value` (`MEM004`). A move invalidates the source and all references into it (`MEM002`).
-2. `use`, ordinary/resource parameters and iteration borrow without copying. Task-consuming parameters transfer ownership; resource parameters never finalize the caller's value, even when it owns a Task.
+2. `use` and ordinary or resource parameters borrow without copying. Iteration borrows unless a [loop takes its items](/advanced/memory-management#iteration-and-ownership). Task-consuming parameters transfer ownership. Resource parameters never finalize the caller's value, even when it owns a Task.
 3. Where data lives is part of the type: a reference into `people` has the type `Person in people`. It is inferred for a `use`, and written in full in parameters, return types and relation fields.
 4. A reference cannot outlive what it points into. After an operation that invalidates it (a mutation of what it points into, or an invalidation of its place), a local reference must be declared again before it is used (`use someone = people[0]`, `use score = scores.get("ana")`); this redeclaration is allowed in the same scope, and one inside an inner block ends with that block. There is no runtime check and no generation counter.
 5. A field typed `T` or `T?` owns its stored value and follows the same copy/move rules, transitively through tuples, optionals and unions. A relation field links its target. Task/resource owners and built-in TcpListener, TcpStream and Subscription owners are unique and cannot be explicitly copied (`MEM003`); their parameters borrow except for Task-consuming calls; synchronization handles and workers share identity.

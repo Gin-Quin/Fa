@@ -26,7 +26,6 @@ use parsing = root.parsing
 use { Body, LocalKind, ReturnRule } = root.scopes
 use strings = root.strings
 use { Value } = root.values
-use { append } = deps.foundation
 use { SourceSpan } = deps.parser.source
 use { MemberReference } = references
 
@@ -89,7 +88,7 @@ export namespace = {
 			MemberReference.Round => [ValueType.Float]
 			else => [target]
 		}
-		append(parameters, otherParameters(checker, target, method))
+		parameters.push(...otherParameters(checker, target, method))
 		mutable body = Body.new(ReturnRule.NotWritten)
 		mutable inputs: Array<Value> = []
 		for parameter in parameters {

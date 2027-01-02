@@ -1,5 +1,4 @@
 use values = root.validation.values
-use { append } = deps.foundation
 use {
 	FunctionId
 	isNarrowing
@@ -86,7 +85,7 @@ export namespace = {
 				return copy place
 			}
 			mutable resolved = copy owner
-			append(resolved.path, place.path)
+			resolved.path.push(...copy place.path)
 			resolved
 		}
 

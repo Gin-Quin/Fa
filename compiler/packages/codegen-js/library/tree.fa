@@ -748,9 +748,7 @@ export namespace = {
 			mutable statements = [
 				self.addStatement(Statement.Declare { local = error, value = caught })
 			]
-			for statement in handler {
-				statements.push(statement)
-			}
+			statements.push(...handler)
 			let block = self.addBlock(statements)
 			self.addStatement(Statement.Try { body, handler = block })
 		}

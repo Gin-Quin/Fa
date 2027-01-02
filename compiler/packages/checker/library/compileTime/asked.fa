@@ -19,7 +19,7 @@ use compileTime = root.compileTime.core
 use { Asked, needsItself, Question } = root.compileTime.core
 use { Body, LocalKind, ReturnRule } = root.scopes
 use order = root.startup.order
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 
 -- Gives nothing when no value is ready: then the errors of this check are the answer.
 export function = (checker: Checker): Asked? mutates checker.state => {
@@ -142,10 +142,7 @@ function reached = (checker: Checker, function_: Integer): Array<Integer> => {
 		use node = checker.state.graph.get(position)
 		if node is none or reached.includes(position) { continue }
 		reached.add(position)
-		append(pending, node.calls)
-		append(pending, node.handlers)
-		append(pending, node.destroys)
-		append(pending, node.ends)
+		pending.push(...node.calls, ...node.handlers, ...node.destroys, ...node.ends)
 		for id in node.modules {
 			let initializer = checker.state.globals.module(id).initializer
 			if initializer is not none { pending.push(Integer(initializer)) }

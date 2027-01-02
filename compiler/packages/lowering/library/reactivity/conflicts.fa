@@ -19,7 +19,7 @@ use {
 } = deps.ir.program.core
 use { Ownership } = deps.ir.types
 use { Diagnostic, error } = deps.parser.diagnostics
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { onePerSpan } = root.diagnostics
 use { numbers } = root.ownership.flow
 use { Site } = root.ownership.notes
@@ -181,7 +181,7 @@ type Observers = {
 			if statement is Statement.Return and statement.operand is not none {
 				let place = operandPlace(statement.operand)
 				if place is not none {
-					append(spots, frame.spots(code, Part { root = place.local }))
+					spots.push(...frame.spots(code, Part { root = place.local }))
 				}
 			}
 		})

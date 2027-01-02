@@ -1,7 +1,7 @@
 -- An iterator reads a collection item by item. It is not a value: the chain that starts at
 -- `values()` or `keys()` ends where it is written, and becomes one loop. Each round takes an item
 -- through every step before the next item is read.
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { checkRepeated } = root.access.overlap
@@ -251,7 +251,7 @@ export namespace = {
 			let { interval, origin } = value
 			mutable block = value.intoBlock(checker.state.code)
 			use inside = checker.state.code.block(block.block)
-			append(first, inside.statements)
+			first.push(...copy inside.statements)
 			inside.statements = first
 			block.effects = effects.followedBy(block.effects)
 			mutable whole = branches.intoValue(checker, block, span)

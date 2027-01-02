@@ -787,9 +787,7 @@ function checkCode = (
 	if bindings is none {
 		return none
 	}
-	for binding in bindings {
-		prefix.push(copy binding)
-	}
+	prefix.push(...bindings)
 	if own is not none and not checkRecursion(checker, body, own, interface.result, code.span) {
 		return none
 	}

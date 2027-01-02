@@ -1,6 +1,5 @@
 use { Function, LocalId, Operand, Place, Statement, Value, valueInputs } = deps.ir.program.core
 use { Kind, TypeId, TypeKind, Types } = deps.ir.types
-use { append } = deps.foundation
 use { Flow, valueOf } = root.ownership.flow
 
 -- The objects that a call converts. One given to a union, or to another union, is built again in a
@@ -65,7 +64,7 @@ function hold = (
 		}
 		if not isWhole and (known is none or not isConverted) { continue }
 		if converts or isConverted { found.converted.add(local) }
-		if known is none { held.push(copy place) } else { append(held, known) }
+		if known is none { held.push(copy place) } else { held.push(...known) }
 	}
 	found.places[local] = held
 }

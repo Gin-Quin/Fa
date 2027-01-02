@@ -36,7 +36,7 @@ use { Body } = root.scopes
 use startup = root.startup.core
 use startsTasks = root.tasks.starts
 use { Value } = root.values
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { SourceSpan } = deps.parser.source
 
 export namespace = {
@@ -93,7 +93,7 @@ export namespace = {
 		for effect in access.changes {
 			let found = applyVisible(checker, body, access, effect, values, false, span)
 				?? return false
-			append(changed, found)
+			changed.push(...found)
 		}
 		linkChanges.linksFollow(checker, body, changed, span)
 	}
@@ -286,7 +286,7 @@ function applyVariadic = (
 	for { effect, isSpread } in changes {
 		let found = applyVisible(checker, body, access, effect, expanded, isSpread, span)
 			?? return false
-		append(changed, found)
+		changed.push(...found)
 	}
 	linkChanges.linksFollow(checker, body, changed, span)
 }

@@ -1,6 +1,6 @@
 -- Array methods. For a change, the receiver is a place, its indices
 -- are bound before the arguments, and the length changes only on success.
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use additions = root.additions
@@ -339,7 +339,7 @@ export namespace = {
 		if statements.length == 0 { return result }
 		let block = result.intoBlock(checker.state.code)
 		use inside = checker.state.code.block(block.block)
-		append(statements, inside.statements)
+		statements.push(...copy inside.statements)
 		inside.statements = statements
 		branches.intoValue(checker, block, span)
 	}
@@ -562,6 +562,6 @@ function arrayCall = (
 		else => ValueType.Void
 	}
 	mutable operands = [copy array]
-	append(operands, values)
+	operands.push(...copy values)
 	changeCall(checker.state.code, method, operands, result, span)
 }

@@ -442,9 +442,7 @@ export namespace = {
 				collection = ownerType
 				index = indices.plain(checker.state.code, call.expression)
 			})
-			for step in checker.state.types.entrySteps(result.selection) {
-				path.push(copy step)
-			}
+			path.push(...checker.state.types.entrySteps(result.selection))
 		}
 		let index = indices.plain(checker.state.code, call.expression)
 		let input = IndexInput.Returned {

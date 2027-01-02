@@ -22,7 +22,7 @@ use syntax = root.syntax
 use { BindingPattern, View, WrittenRange } = root.syntax
 use signatures = root.typeFunctions.signatures
 use { BlockValue, Checked, ConditionOf, Effects, Value, Wants } = root.values
-use { append, ascending, at, part } = deps.foundation
+use { ascending, at, part } = deps.foundation
 use { Data } = deps.operations.data
 use { Diagnostic } = deps.parser.diagnostics
 use { Name, NodeId } = deps.parser.nodes
@@ -115,7 +115,7 @@ export namespace = {
 			let branch = left.kept ?? continue
 			let view = syntax.view(checker.tree, branch)
 			let inside = if view is View.Block { view.items } else { [branch] }
-			append(found, kept(checker, inside))
+			found.push(...kept(checker, inside))
 		}
 		found
 	}
@@ -132,7 +132,7 @@ export namespace = {
 				declareBranches(checker, node, isModule)
 				true
 			})
-			append(checker.state.modules.pending, waiting[1..])
+			checker.state.modules.pending.push(...waiting[1..])
 			paths.resolveAliases(checker)
 		}
 	}
@@ -230,7 +230,7 @@ function refine = (
 	mutable pending: Array<NodeId> = [condition]
 	loop {
 		let node = pending.pop() ?? break
-		append(pending, checker.tree.children(node))
+		pending.push(...checker.tree.children(node))
 		if syntax.view(checker.tree, node) is not (View.Name | View.Access) { continue }
 		let known = compileTime.constantPath(checker, body, node)
 		if known is none or known is not Known.Value { continue }
@@ -372,13 +372,13 @@ function repeated = (
 		}
 		effects = effects.followedBy(block.effects)
 		if isFlat {
-			append(statementsOfAll, checker.state.code.block(block.block).statements)
+			statementsOfAll.push(...copy checker.state.code.block(block.block).statements)
 		} else {
 			let value = branchBlocks.intoScope(checker, block, span)
 			statementsOfAll.push(Statement.Expression { value = value.expression })
 		}
 	}
-	append(checker.state.diagnostics, warnings ?? [])
+	checker.state.diagnostics.push(...(warnings ?? []))
 	if not isValid { return none }
 	mutable whole = branchBlocks.empty(checker)
 	whole.effects = effects

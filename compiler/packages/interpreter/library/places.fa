@@ -286,9 +286,7 @@ export namespace = {
 		mutable reference = (try designate(machine, program, owner)).reference
 		let start = reference.view?.start ?? 0
 		let below = moved(machine.heap.selections.at(chosen.id), start)
-		for step in below.path {
-			reference.path.push(copy step)
-		}
+		reference.path.push(...below.path)
 		reference.view = below.view
 		try bind(machine, program, local, reference)
 	}

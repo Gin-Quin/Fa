@@ -1,7 +1,7 @@
 -- Integer types limited by a condition on their values, like `Integer where self is in 1..=12`.
 -- The condition stands for a set of integers known where the type is read: the type is then one
 -- range, or a union of separate ranges, and nothing is left of the condition at run time.
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { Checker } = root.check
@@ -172,7 +172,7 @@ function acceptedByAll = (
 		return shared
 	}
 	mutable parts: Array<Interval> = []
-	for accepted in sets { append(parts, accepted.parts) }
+	for accepted in sets { parts.push(...accepted.parts) }
 	IntegerSet.fromIntervals(parts)
 }
 

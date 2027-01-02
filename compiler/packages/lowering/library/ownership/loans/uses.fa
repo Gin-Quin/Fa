@@ -16,7 +16,7 @@ use {
 	statementCallee
 } = deps.ir.program.core
 use { ArrayStorage, Ownership, TypeKind } = deps.ir.types
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { createdFunction, Point } = root.ownership.flow
 use { changesCopy } = root.ownership.loans.callbacks
 use { Closure, Code } = root.ownership.loans.code
@@ -134,7 +134,7 @@ export namespace = {
 		let returns = statement is Statement.Return
 		let refused = [Access.read, Access.change, Access.follow, Access.rewrite].map((access) => {
 			mutable refused = refusedUses(found, access, returns)
-			append(refused, refusedUses(read, access, returns))
+			refused.push(...refusedUses(read, access, returns))
 			refused
 		})
 		if refused.every((uses) => uses.length == 0) { return }
@@ -263,7 +263,7 @@ export namespace = {
 				}
 			}
 		}
-		append(found, changes)
+		found.push(...changes)
 		if callee is none { return found }
 		for argument, position in inputs {
 			captured(program, known, code, operandPlace(argument), position, found)

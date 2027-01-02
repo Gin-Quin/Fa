@@ -1,6 +1,6 @@
 -- The items that `push` and `add` receive, by the rules of a variadic parameter: values, and
 -- collections that are spread. They go in once the last argument has run, without a list in between.
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use arithmetic = root.arithmetic
@@ -139,7 +139,7 @@ export namespace = {
 			}
 		}
 		let capacity = valueType.capacity()
-		if capacity is none { append(statements, puts) } else {
+		if capacity is none { statements.push(...puts) } else {
 			let add = arrayMethods.voidBlock(checker.state.code, puts, Effects.nothing(), span)
 			let room = Room { capacity, range, count }
 			let checked = withRoom(checker, body, collection, room, add, span) ?? return none

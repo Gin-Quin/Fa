@@ -24,7 +24,6 @@ use ranges = root.ranges
 use syntax = root.syntax
 use { Pattern, View } = root.syntax
 use { Wants } = root.values
-use { append } = deps.foundation
 use data = deps.operations.data
 use { Data, DataField } = deps.operations.data
 use { NodeId } = deps.parser.nodes
@@ -393,7 +392,7 @@ function alternatives = (
 		if reflection.declaredName(checker, rest) is not none {
 			items.push(rest)
 		} else {
-			append(items, checker.state.types.members(rest))
+			items.push(...checker.state.types.members(rest))
 		}
 	}
 	if union.mayBeNone() { items.push(ValueType.None) }

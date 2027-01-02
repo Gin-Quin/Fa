@@ -399,9 +399,7 @@ export namespace = {
 		function union = (self, types: Array<TypeId>): TypeId mutates self => {
 			mutable alternatives: Array<TypeId> = []
 			for id in types {
-				for alternative in self.alternatives(id) {
-					alternatives.push(alternative)
-				}
+				alternatives.push(...self.alternatives(id))
 			}
 			if alternatives.length == 1 {
 				return alternatives[0]

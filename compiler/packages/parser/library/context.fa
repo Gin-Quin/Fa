@@ -40,8 +40,8 @@ export namespace = {
 		-- The text is limited to the end of this file, even when recovering a broken token.
 		function openFile = (self, start: Integer, end: Integer) mutates self => {
 			let tokenized = tokenizeRange(self.tree.source, self.words, start, end, false)
-			for diagnostic in tokenized.diagnostics { self.tree.diagnostics.push(copy diagnostic) }
-			for comment in tokenized.comments { self.tree.comments.push(comment) }
+			self.tree.diagnostics.push(...tokenized.diagnostics)
+			self.tree.comments.push(...tokenized.comments)
 			-- most tokens become a node
 			self.tree.nodes.reserve(tokenized.tokens.length)
 			self.tree.spans.reserve(tokenized.tokens.length)
@@ -56,9 +56,9 @@ export namespace = {
 		function openInterpolation = (self, start: Integer, end: Integer): Stream mutates self => {
 			let outer = self.stream
 			let tokenized = tokenizeRange(self.tree.source, self.words, start, end, false)
-			for diagnostic in tokenized.diagnostics { self.tree.diagnostics.push(copy diagnostic) }
+			self.tree.diagnostics.push(...tokenized.diagnostics)
 			let first = self.tokens.length
-			for token in tokenized.tokens { self.tokens.push(token) }
+			self.tokens.push(...tokenized.tokens)
 			self.stream = { start = first, position = first }
 			outer
 		}

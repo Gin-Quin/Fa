@@ -24,7 +24,7 @@ use {
 use { Ownership, TypeId, TypeKind, Types } = deps.ir.types
 use { Diagnostic } = deps.parser.diagnostics
 use { SourceMap, SourceSpan } = deps.parser.source
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { Assembly } = root.assembly
 use { Analysis, Decisions, newUses, nextUse } = root.ownership.analysis
 use { delayedReads, escaping } = root.ownership.captures

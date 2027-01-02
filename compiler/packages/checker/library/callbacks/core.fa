@@ -1,6 +1,6 @@
 -- Collection methods with callbacks. The receiver and the function are
 -- evaluated once, before the initial accumulator and the first iteration.
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use calls = root.access.calls
@@ -359,7 +359,7 @@ function traverse = (
 		parameters.push(if isKnown { initial.valueType() } else { stages.item })
 		if isKnown and method == Traversal.reduce { expected = initial.valueType() }
 	}
-	append(parameters, traversed.inputs.parameters())
+	parameters.push(...traversed.inputs.parameters())
 	let isReduce = method == Traversal.reduce
 	-- Each call takes the accumulator and gives the next one.
 	let isOwned = isReduce and checker.state.types.takes(at(parameters, 0))
@@ -443,11 +443,11 @@ function foldCallback = (
 				Traversal.find => stages.kept(checker, item)
 				else => copy item
 			}
-			append(arguments, inputs.arguments(checker, item, position))
+			arguments.push(...inputs.arguments(checker, item, position))
 			let passed = elements.withSlots(checker, function_, arguments)
 			let called = invokeCallback(checker.state.code, function_, passed, count, output, span)
 			mutable statements = copy round.statements
-			append(statements, step(checker, method, local, current, matched, called, span))
+			statements.push(...step(checker, method, local, current, matched, called, span))
 			{ statements, result = none }
 		}
 	)

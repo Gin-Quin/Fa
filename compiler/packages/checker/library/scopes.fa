@@ -469,9 +469,7 @@ export namespace = {
 		function providers = (self): Array<Provider> => {
 			mutable providers: Array<Provider> = []
 			for scope in (copy self.scopes).reverse() {
-				for provider in scope.providers.reverse() {
-					providers.push(provider)
-				}
+				providers.push(...scope.providers.reverse())
 			}
 			providers
 		}
@@ -503,9 +501,7 @@ export namespace = {
 		function watched = (self): Array<Write> => {
 			mutable watched: Array<Write> = []
 			for scope in self.scopes {
-				for write in scope.watched {
-					watched.push(copy write)
-				}
+				watched.push(...copy scope.watched)
 			}
 			watched
 		}
@@ -704,9 +700,7 @@ export namespace = {
 
 		function hideOuter = (self, names: Array<String>) mutates self.scopes => {
 			if self.scopes.length > 0 {
-				for name in names {
-					self.innermost().declarations.push(name)
-				}
+				self.innermost().declarations.push(...names)
 			}
 		}
 

@@ -1,6 +1,6 @@
 -- A binding pattern reads one saved value. Its declarations share the surrounding
 -- scope, so a later default sees all earlier names, including nested ones.
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { DeclarationKind, Name, NodeId, PatternField } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use arrays = root.arrays
@@ -232,7 +232,7 @@ export namespace = {
 			if not isBound {
 				return none
 			}
-			append(entry, bindings.statements)
+			entry.push(...bindings.statements)
 		}
 		entry
 	}

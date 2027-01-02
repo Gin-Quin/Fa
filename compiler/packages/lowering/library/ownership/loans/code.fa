@@ -18,7 +18,7 @@ use {
 	statementCallee
 } = deps.ir.program.core
 use { ArrayStorage, Kind, Ownership, Parameter, TypeId, TypeKind, Types } = deps.ir.types
-use { append, ascending, at, small } = deps.foundation
+use { ascending, at, small } = deps.foundation
 use { createdFunction, Flow, newFlow, Point, valueOf } = root.ownership.flow
 use { Conversions, newConversions } = root.ownership.loans.conversions
 use { receiverOf } = root.ownership.loans.derived
@@ -436,9 +436,7 @@ export namespace = {
 			if named is not none {
 				mutable found: Array<LocalId> = []
 				for capture in named.closure.captures {
-					for parameter in self.parameterFunctions(program, capture) {
-						found.push(parameter)
-					}
+					found.push(...self.parameterFunctions(program, capture))
 				}
 				return found
 			}
@@ -648,7 +646,7 @@ function lentToChange = (program: Program, code: Code, point: Point): Array<Plac
 		} else {
 			at(program.functionAt(created).locals, position).ownership
 		}
-		if ownership == Ownership.mutated { append(lent, code.lent(input)) }
+		if ownership == Ownership.mutated { lent.push(...code.lent(input)) }
 	}
 	lent
 }

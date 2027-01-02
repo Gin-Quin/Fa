@@ -202,9 +202,9 @@ function linkObjects = (
 		throw toolchain.Failure.Missing { advice }
 	}
 	if options.isOptimized {
-		for text in ["-s", "-Wl,--lto-O2,--thinlto-jobs=all"] { texts.push(text) }
+		texts.push(...["-s", "-Wl,--lto-O2,--thinlto-jobs=all"])
 	}
-	for object in objects { texts.push(object) }
+	texts.push(...objects)
 	let runtime = if options.isChecked { "checked-runtime.a" } else { "runtime.a" }
 	texts.push(paths.join(installation.native(home), runtime))
 	for folderOfLibraries in libraries.directories {
@@ -212,9 +212,7 @@ function linkObjects = (
 		texts.push("-Wl,-rpath,{folderOfLibraries}")
 	}
 	for name in libraries.names { texts.push("-l{name}") }
-	for text in ["-lm", "-Wl,--gc-sections", "-o", paths.join(current, executable)] {
-		texts.push(text)
-	}
+	texts.push(...["-lm", "-Wl,--gc-sections", "-o", paths.join(current, executable)])
 	let advice = "The native target needs a C compiler to link: `{command}` is not found"
 	try run(command, texts, advice, directory)
 }

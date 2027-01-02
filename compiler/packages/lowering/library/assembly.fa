@@ -14,7 +14,7 @@ use {
 	neededLayouts
 	relocate
 } = deps.ir.program.references
-use { append, ascending, at, small } = deps.foundation
+use { ascending, at, small } = deps.foundation
 use { Site } = root.ownership.notes
 
 -- Gives each function its place and its name in the program.
@@ -39,7 +39,7 @@ export namespace = {
 		let roots = rootsOf(assembly.program)
 		mutable order: Array<Integer> = []
 		for position in 0..declared { order.push(position) }
-		for functionId in roots { order.push(functionId) }
+		order.push(...roots)
 		mutable reached = Set.from(order)
 		mutable named: Set<ModuleId> = []
 		mutable next = 0

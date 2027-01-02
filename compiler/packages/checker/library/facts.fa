@@ -138,9 +138,7 @@ function joinPaths = (first: Facts, second: Facts): Facts => {
 -- Enumeration values can be arbitrarily far apart. Consult only
 -- actual members between the ends, never every integer in the hull.
 function joinMembers = (joined: Facts, first: Facts, second: Facts) mutates joined => {
-	for members in first.memberValues {
-		joined.memberValues.push(members)
-	}
+	joined.memberValues.push(...first.memberValues)
 	for members in first.memberValues {
 		let origin = members.origin
 		if joined.hasValue(origin.value) {

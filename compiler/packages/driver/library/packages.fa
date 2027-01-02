@@ -231,7 +231,7 @@ export namespace = {
 		}
 		for options, index in all {
 			let build = settings.object(options, "build") ?? continue
-			for name in settings.list(build, "link") ?? [] { loaded.libraries.names.push(name) }
+			loaded.libraries.names.push(...(settings.list(build, "link") ?? []))
 			for path in settings.list(build, "libraryPaths") ?? [] {
 				loaded.libraries.directories.push(
 					paths.join(at(libraries.directories, index), path)

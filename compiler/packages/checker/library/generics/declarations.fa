@@ -16,7 +16,6 @@ use modules = root.modules.core
 use objects = root.objects.core
 use syntax = root.syntax
 use { View } = root.syntax
-use { append } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 
@@ -142,7 +141,7 @@ function validateTemplate = (checker: Checker, template: Template) mutates check
 			-- Visit the members of this symbolic owner once. Applications
 			-- inside a body do not schedule another copy of every member.
 			let members = checker.state.generics.members.take(instance.id)
-			if members is not none { append(checker.state.generics.pending, members) }
+			if members is not none { checker.state.generics.pending.push(...members) }
 		}
 		functions.checkDeclarations(checker, firstType, firstFunction)
 		functions.checkBodies(checker, firstFunction)

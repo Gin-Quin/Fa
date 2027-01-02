@@ -114,9 +114,7 @@ export namespace = {
 			for access in accesses {
 				if access is Access.Lend and access.receiver is Receiver.Parameter {
 					use meaning = at(given, access.receiver.position)
-					for spot in self.spots(code, access.part) {
-						meaning.spots.push(copy spot)
-					}
+					meaning.spots.push(...self.spots(code, access.part))
 				}
 			}
 			given

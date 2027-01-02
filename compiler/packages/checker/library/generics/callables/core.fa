@@ -39,7 +39,7 @@ use syntax = root.syntax
 use { Parameter, View } = root.syntax
 use signatures = root.typeFunctions.signatures
 use { Value, Wants } = root.values
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use {
@@ -109,9 +109,9 @@ export namespace = {
 
 		-- Checking a recursive closure can add to the same table.
 		function add = (self, other: Self) mutates self => {
-			append(self.reads, other.reads)
-			append(self.stored, other.stored)
-			append(self.followed, other.followed)
+			self.reads.push(...other.reads)
+			self.stored.push(...other.stored)
+			self.followed.push(...other.followed)
 		}
 
 		function apply = (self, body: Body) mutates body => {

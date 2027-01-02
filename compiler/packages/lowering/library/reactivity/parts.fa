@@ -37,9 +37,7 @@ export namespace = {
 				part.reach = named.reach
 			}
 			if self.isExact {
-				for step in named.steps {
-					part.steps.push(copy step)
-				}
+				part.steps.push(...copy named.steps)
 				part.isExact = named.isExact
 			}
 			part

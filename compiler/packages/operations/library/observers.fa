@@ -156,9 +156,7 @@ export namespace = {
 					continue
 				}
 				use unused = self.source(next)
-				for place in unused.places {
-					left.push(place)
-				}
+				left.push(...unused.places)
 				let parent = unused.parent
 				if parent is not none {
 					let step = unused.step

@@ -106,7 +106,7 @@ export namespace = {
 				-- Replacing a descendant needs its ancestor's storage.
 				return NextUse { point, place = written, alias = none }
 			}
-			for next in following(analysis, point, place) { pending.push(next) }
+			pending.push(...following(analysis, point, place))
 		}
 		none
 	}

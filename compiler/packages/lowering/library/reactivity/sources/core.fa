@@ -216,9 +216,7 @@ export namespace = {
 			assert functionId < reaching.length
 			if not reaching[functionId] {
 				reaching[functionId] = true
-				for caller in at(callers, functionId) {
-					pending.push(caller)
-				}
+				pending.push(...at(callers, functionId))
 			}
 		}
 		reaching
@@ -374,9 +372,7 @@ function addMembers = (
 ) mutates pending => {
 	use found = members.get(first)
 	if found is not none {
-		for functionId in found {
-			pending.push(functionId)
-		}
+		pending.push(...found)
 	}
 }
 

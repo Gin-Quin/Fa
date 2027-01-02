@@ -23,7 +23,7 @@ use {
 } = deps.ir.program.core
 use { TypeId, TypeKind, Types } = deps.ir.types
 use { Diagnostic, error } = deps.parser.diagnostics
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { onePerSpan } = root.diagnostics
 use { constantOf } = root.operands
 use { Point, numbers } = root.ownership.flow
@@ -183,7 +183,7 @@ type Calls = {
 				returned.push({ functionId = holder, local })
 			}
 		}
-		append(held, self.held(program, returned).functions)
+		held.push(...self.held(program, returned).functions)
 		for holder in held {
 			if not program.functionAt(holder).isAsync {
 				runs.push(Called.Function { functionId = holder })
@@ -246,11 +246,11 @@ type Calls = {
 					}
 					Value.Closure as closure => {
 						found.functions.push(closure.functionId)
-						append(pending, wholes(functionId, closure.captures))
+						pending.push(...wholes(functionId, closure.captures))
 					}
 					Value.Call as call => {
 						isKnown = false
-						append(pending, wholes(functionId, call.arguments))
+						pending.push(...wholes(functionId, call.arguments))
 						if call.callee is Callee.Function {
 							let callee = call.callee.functionId
 							for returned in at(self.returned, callee) {

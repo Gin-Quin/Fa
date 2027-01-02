@@ -229,9 +229,7 @@ export namespace = {
 				}
 				if ended.role is Role.Child {
 					use parent = machine.activation()
-					for child in ended.children {
-						parent.children.push(copy child)
-					}
+					parent.children.push(...ended.children)
 				}
 				Flow.Completed
 			}

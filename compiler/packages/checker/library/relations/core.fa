@@ -1,7 +1,7 @@
 -- The relations between the elements of the pools (design/relations.md). A type names the two sides
 -- of a relation in its fields. No element holds them: the links are a value of the library, beside
 -- the collection that the reverse side names.
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { Checker } = root.check

@@ -135,7 +135,7 @@ function call = (
 		index += 1
 	}
 	mutable types = [quoted(symbol), returned(program.types, called.result)]
-	deps.foundation.append(types, text.types)
+	types.push(...text.types)
 	let call = "($functions[{id}] ??= $link({types.join(", ")}))({text.arguments.join(", ")})"
 	mutable lines = copy text.before
 	if not program.types.hasValues(called.result) {
@@ -150,7 +150,7 @@ function call = (
 		lines.push("const result = {call}{missing};")
 		text.after.push("return result;")
 	}
-	deps.foundation.append(lines, text.after)
+	lines.push(...text.after)
 	lines
 }
 

@@ -415,9 +415,7 @@ function bindDependency = (
 		collection = owner
 		index = indices.plain(checker.state.code, key)
 	})
-	for step in checker.state.types.entrySteps(dependency.selection) {
-		path.push(copy step)
-	}
+	path.push(...checker.state.types.entrySteps(dependency.selection))
 	body.markRead(origin)
 	body.facts.references.dependent(slot, origin, path, item, optional)
 	let visible = body.local(slot).valueType ?? return false

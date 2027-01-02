@@ -22,7 +22,7 @@ use {
 	read
 } = deps.ir.program.core
 use { booleanType, int53Type, Ownership, TypeId, Types, voidType } = deps.ir.types
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { Assembly, rootsOf } = root.assembly
 use { boolean, fieldOf, integer } = root.operands
 use { binary, lengthOf, unary } = root.operators
@@ -180,7 +180,7 @@ function closeFunction = (
 	}
 	plans.sites = taken.map((_statement) => Site {})
 	closeBlock(types, plans, ending, owner.body)
-	append(taken, owner.body.statements)
+	taken.push(...copy owner.body.statements)
 	owner.body.statements = taken
 }
 
@@ -455,7 +455,7 @@ function destroyer = (
 			-- The last field goes first, like locals. A recursive type already runs its deferred
 			-- children from the last one.
 			let drops = fieldDrops(types, plans, id, kept, isRecursive)
-			append(owner.body.statements, if isRecursive { drops } else { drops.reverse() })
+			owner.body.statements.push(...(if isRecursive { drops } else { drops.reverse() }))
 		}
 		ValueType.Tagged as { id } => {
 			let data = types.tagged(id).data()
@@ -591,7 +591,7 @@ function dropItems = (
 	}
 	let item = Place { local = 0, path = [PathStep.Index { index = read(index) }] }
 	if isRecursive { body.push(copy step) }
-	append(body, dropItem(drop(item, destructor, isRecursive), index, live))
+	body.push(...dropItem(drop(item, destructor, isRecursive), index, live))
 	if not isRecursive { body.push(step) }
 	owner.body.statements
 		.push(Statement.Loop { label = 0, parallelism = none, body = { statements = body } })

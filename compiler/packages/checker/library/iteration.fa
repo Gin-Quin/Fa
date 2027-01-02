@@ -50,7 +50,7 @@ use { Change } = root.references.core
 use { Body, LocalKind, LoggedWrite } = root.scopes
 use statements = root.statements
 use { Effects, Value, Wants } = root.values
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use {
@@ -449,9 +449,7 @@ export namespace = {
 				if binding.local == local {
 					mutable paths = copy binding.paths
 					for full in paths {
-						for step in path {
-							full.push(copy step)
-						}
+						full.push(...copy path)
 					}
 					return Places { root = binding.root, paths }
 				}
@@ -515,9 +513,7 @@ export namespace = {
 							if suffix.length == 0 {
 								path.push(PathStep.Index { collection, index = copy index })
 							}
-							for step in (copy suffix).reverse() {
-								path.push(copy step)
-							}
+							path.push(...(copy suffix).reverse())
 						}
 						IndexInput.MapSlot as { key } =>
 							path.push(PathStep.Index { collection, index = copy key })
@@ -550,9 +546,7 @@ export namespace = {
 			return none
 		}
 		mutable path = receiver.path
-		for step in field.path {
-			path.push(copy step)
-		}
+		path.push(...field.path)
 		Place { root = receiver.root, path }
 	}
 
@@ -1047,7 +1041,7 @@ function collectionCount = (
 		if not read.stages.isMade {
 			iterationPlaces(checker, body, iteration, names)
 		}
-		append(bindings, names)
+		bindings.push(...names)
 	}
 	let isIterator = chain.items is not Items.Entries
 	Source.Count {

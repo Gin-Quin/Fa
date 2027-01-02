@@ -298,9 +298,7 @@ export namespace = {
 					}
 				}
 				View.Destructuring as { pattern } => {
-					for name in syntax.bindingNames(checker.tree, pattern) {
-						checker.state.topLevelValues.push(name)
-					}
+					checker.state.topLevelValues.push(...syntax.bindingNames(checker.tree, pattern))
 				}
 				View.Declaration | View.Use as { name } => {
 					checker.state.topLevelValues.push(name)
@@ -1747,7 +1745,7 @@ function afterCall = (
 		let block = value.intoBlock(checker.state.code)
 		let changes = mutableProperties.setChanged(checker, body, known, span) ?? return none
 		use written = checker.state.code.block(block.block)
-		deps.foundation.append(written.statements, changes)
+		written.statements.push(...changes)
 		return branches.intoValue(checker, block, span)
 	}
 	whenExpressions.held(checker, body, value, span, (checker, body, local): Value? => {

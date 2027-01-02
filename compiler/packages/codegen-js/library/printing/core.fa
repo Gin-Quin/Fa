@@ -81,7 +81,7 @@ function prepare = (program: Program, module: Module, printer: Printer): Void mu
 	printer.tables = typedTables(program, printer.tree.types)
 	for table in printer.tables {
 		let pairs = tableComparisons(printer.tree.types, table)
-		deps.foundation.append(printer.needs.equalities, pairs)
+		printer.needs.equalities.push(...pairs)
 	}
 	for owner in program.functions {
 		for { module as changed } in owner.mutableModules() {
@@ -434,7 +434,7 @@ function tasksOf = (called: Set<TaskHelper>): Set<TaskHelper> => {
 		let next = pending.pop()
 		assert next is not none
 		if found.add(next) {
-			deps.foundation.append(pending, root.tasks.needs(next))
+			pending.push(...root.tasks.needs(next))
 		}
 	}
 	found

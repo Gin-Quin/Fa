@@ -471,7 +471,7 @@ function properties = (
 			let value = copy printer.tree.expression(id)
 			if value is Expression.Object {
 				let inner = properties(program, printer, value.valueType, value.values)
-				deps.foundation.append(entries, inner)
+				entries.push(...inner)
 			} else {
 				entries.push("...{expression(program, printer, id, conditional)}")
 			}

@@ -1,7 +1,6 @@
 -- A test file declares helpers, then gives each test its own copy of their initial values. The
 -- checker visits the initializers once. The facts at the start of one body can never reflect an
 -- assignment made by another.
-use { append } = deps.foundation
 use { Data } = deps.operations.data
 use diagnostics = deps.parser.diagnostics
 use { NodeId } = deps.parser.nodes
@@ -185,7 +184,7 @@ function testBody = (
 	let setup = suite.setup ?? return none
 	mutable block = copy checker.state.code.block(setup.block)
 	if setup.effects.completes {
-		append(block.statements, checker.state.code.block(test.block).statements)
+		block.statements.push(...copy checker.state.code.block(test.block).statements)
 	}
 	checkedBody(body, checker.state.code.addBlock(block))
 }

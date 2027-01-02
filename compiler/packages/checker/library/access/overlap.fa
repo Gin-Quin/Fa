@@ -23,7 +23,7 @@ use references = root.references.core
 use { Body, LocalKind } = root.scopes
 use startup = root.startup.core
 use { Value } = root.values
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { SourceSpan } = deps.parser.source
 
 export namespace = {
@@ -553,27 +553,22 @@ function canReach = (checker: Checker, check: Exclusive, cleanups: Array<Integer
 			let code = heldCode(checker, module)
 			if code is not none {
 				isUnknown = isUnknown or code.unknown
-				for function_ in code.functions {
-					pending.push(function_)
-				}
+				pending.push(...code.functions)
 			}
 		}
 		isUnknown = isUnknown or node.stored.runsUnknown
 		holdsUnknown = holdsUnknown or node.stored.passesUnknown
-		append(pending, node.calls)
-		append(pending, node.handlers)
+		pending.push(...node.calls, ...node.handlers)
 		if cleanups is not none {
-			append(pending, node.ends)
+			pending.push(...node.ends)
 			if node.stored.endsBlocks and addsCleanups {
 				addsCleanups = false
-				append(pending, cleanups)
+				pending.push(...cleanups)
 			}
 		}
 		if node.stored.runsArgument {
 			runsArgument = true
-			for function_ in check.held.functions {
-				pending.push(function_)
-			}
+			pending.push(...check.held.functions)
 		}
 	}
 	isUnknown or runsArgument and holdsUnknown

@@ -80,8 +80,7 @@ export namespace = {
 	-- globals that it reads.
 	function names = (): Array<String> => {
 		mutable names = declared(runtime)
-		deps.foundation.append(names, declared(root.workers.runtime()))
-		deps.foundation.append(names, others)
+		names.push(...declared(root.workers.runtime()), ...others)
 		names
 	}
 

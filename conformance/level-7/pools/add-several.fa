@@ -1,0 +1,36 @@
+-- `add` takes several elements and collections. The elements that were there keep their place.
+type Node = { value: Integer, tags: Array<String> }
+mutable nodes: Pool<Node> = [
+	{ value = 1, tags = ["a"] }
+	{ value = 2, tags = [] }
+	{ value = 3, tags = ["c"] }
+]
+use second = nodes.find((node) => node.value is 2)
+if second is Node { nodes.delete(second) }
+use first = nodes.find((node) => node.value is 1)
+
+-- A free slot is filled first, as by several calls of `add`.
+nodes.add({ value = 4, tags = [] }, ...[{ value = 5, tags = ["e"] }, { value = 6, tags = [] }])
+console.log(first?.value, nodes.size, nodes.map((node) => node.value))
+-- prints: 1 5 [1, 4, 3, 5, 6]
+
+-- A pool gives its elements to an array and to another pool, without its free slots.
+use third = nodes.find((node) => node.value is 3)
+if third is Node { nodes.delete(third) }
+mutable listed: Array<Node> = []
+listed.push(...copy nodes, { value = 7, tags = [] })
+mutable others: GrowingPool<Node> = []
+use zero = others.add({ value = 0, tags = [] })
+others.add(...nodes, ...listed)
+console.log(zero.value, others.size, others.map((node) => node.value))
+-- prints: 0 10 [0, 1, 4, 5, 6, 1, 4, 5, 6, 7]
+others.add()
+others.add(...[])
+console.log(others.size)
+-- prints: 10
+
+-- One plain element still gives its place.
+use added = others.add({ value = 8, tags = [] })
+added.value += 1
+console.log(others.map((node) => node.value).get(-1))
+-- prints: 9

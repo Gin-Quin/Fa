@@ -82,7 +82,7 @@ use builtins = root.tasks.builtins
 use tuples = root.tuples
 use { Effects, Value, Wants } = root.values
 use whens = root.whenExpressions
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use {
@@ -889,7 +889,7 @@ function declaredObject = (
 	let first = nodes.get(0)
 	if site is ObjectSite.Declaration {
 		let hidden = relations.linksFields(checker, site.position) ?? return none
-		append(read.fields, hidden)
+		read.fields.push(...hidden)
 		if read.hasSides { relations.declaresSides(checker, site.position) }
 	} else if read.hasSides and first is not none {
 		checker.error(
@@ -1583,7 +1583,7 @@ function givenField = (
 		if side is not none {
 			checker.error(
 				codes.sideInitializer
-				"Only a literal given to `add` can link its element: change `{side.name.text}` once the element is stored"
+				"Only a literal given alone to `add` can link its element: change `{side.name.text}` once the element is stored"
 				name.span()
 			)
 			return none

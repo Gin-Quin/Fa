@@ -15,7 +15,7 @@ use {
 	statementCallee
 } = deps.ir.program.core
 use { Kind, Ownership, TypeId, TypeKind, Types } = deps.ir.types
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { Flow, Point } = root.ownership.flow
 
 -- A field is independent of its siblings. A collection, in contrast, cannot be left with a hole.
@@ -54,7 +54,7 @@ export namespace = {
 
 		function resolve = (self, source: Place): Place => {
 			mutable place = self.source(source.local) ?? Place { local = source.local }
-			append(place.path, source.path)
+			place.path.push(...copy source.path)
 			wholeCollection(place)
 			place
 		}

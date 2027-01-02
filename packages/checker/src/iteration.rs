@@ -493,29 +493,33 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
+	/// The root of the receiver and the part of it that an argument designates or holds.
+	pub(crate) fn shared_place(
+		&self,
+		body: &Body,
+		receiver: &Expression,
+		argument: &Expression,
+	) -> Option<(LocalId, FieldPath)> {
+		let (other, paths) = body.read_place(&self.types, argument)?;
+		let (root, changed) = body.read_place(&self.types, receiver)?;
+		let is_shared = |changed: &FieldPath| paths.iter().any(|path| overlaps(changed, path));
+		let changed = changed.into_iter().find(is_shared);
+		Some((root, changed.filter(|_| other == root)?))
+	}
+
 	/// A computed argument is a value. A direct argument can still designate a
 	/// place in the receiver, including through a loop binding.
-	pub fn check_alias(
+	pub(crate) fn check_alias(
 		&mut self,
 		body: &Body,
 		receiver: &Expression,
 		argument: &Expression,
-		method: &str,
+		message: String,
 	) -> Option<()> {
-		if let Some((other, paths)) = body.read_place(&self.types, argument)
-			&& let Some((root, changed)) = body.read_place(&self.types, receiver)
-			&& other == root
-			&& let Some(changed) = changed
-				.iter()
-				.find(|c| paths.iter().any(|path| overlaps(c, path)))
-		{
+		if let Some((root, changed)) = self.shared_place(body, receiver, argument) {
 			// A copy would not help if the loop itself forbids this call.
-			self.can_change(body, root, (changed, false), receiver.span)?;
-			self.error(
-				codes::ALIASED_ARGUMENT,
-				format!("`{method}` changes the collection containing this argument. Copy the argument to a local first"),
-				argument.span,
-			);
+			self.can_change(body, root, (&changed, false), receiver.span)?;
+			self.error(codes::ALIASED_ARGUMENT, message, argument.span);
 			return None;
 		}
 		Some(())
@@ -768,6 +772,18 @@ impl Body<'_> {
 									})
 						}))
 			})
+		})
+	}
+
+	/// Whether code after the mark writes to the place, to a part of it or to what holds it.
+	pub(crate) fn rewrites(&self, types: &Types, mark: usize, expression: &Expression) -> bool {
+		let (Some(writes), Some((root, paths))) =
+			(&self.selections, self.read_place(types, expression))
+		else {
+			return false;
+		};
+		writes[mark..].iter().any(|(changed, written, _)| {
+			*changed == root && paths.iter().any(|path| overlaps(written, path))
 		})
 	}
 

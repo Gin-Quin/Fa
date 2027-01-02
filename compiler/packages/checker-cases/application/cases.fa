@@ -87,7 +87,7 @@ function filesOf = (directory: String): Array<String> => {
 	mutable files: Array<String> = []
 	for child in (Directory.read(directory) catch _error => []) {
 		if child.isDirectory {
-			for file in filesOf(child.path) { files.push(file) }
+			files.push(...filesOf(child.path))
 		} else if child.name.endsWith(".fa") {
 			files.push(child.path)
 		}

@@ -23,10 +23,7 @@ export namespace = {
 		module.openFunction()
 		if written.isAsync {
 			openCoroutine(module, waiting)
-			for argument in given {
-				inputs.push(argument)
-			}
-			inputs.push(frame)
+			inputs.push(...given, frame)
 			let call = callText(module, name, Machine.i1, inputs)
 			let waits = module.code.result(Machine.i1, call)
 			waitIf(module, waits)
@@ -35,9 +32,7 @@ export namespace = {
 			if convention.result is Giving.Slot {
 				inputs.push(resultSlot)
 			}
-			for argument in given {
-				inputs.push(argument)
-			}
+			inputs.push(...given)
 			if convention.result is Giving.Register {
 				let { machine } = convention.result
 				let call = callText(module, name, machine, inputs)

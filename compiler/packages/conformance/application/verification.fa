@@ -79,7 +79,7 @@ function expectationsOf = (case: verification.Case): Expectations throws Failed 
 			throw Failed.Difference {
 				message = "{error.file}:{error.line}: unknown expectation `{error.text}`"
 			}
-		for diagnostic in expected.diagnostics { diagnostics.push(copy diagnostic) }
+		diagnostics.push(...expected.diagnostics)
 		if file == case.entry { all = expected }
 	}
 	-- A stop names its file from the directory of the program.

@@ -78,8 +78,29 @@ pub extern "C" fn fa_allocate_items(length: usize, item_size: usize) -> *mut u8 
 	}
 }
 
-/// Makes room for one more item at a position and gives its address. The room holds anything. A
-/// full block doubles, and the new one has room for `least_capacity` items at least.
+/// Makes sure that the block has room for `count` more items. A block that grows doubles at least,
+/// and the new one has room for `least_capacity` items at least.
+///
+/// # Safety
+/// The array is live, owns its block and its items have this size.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_array_reserve(
+	array: &mut Array,
+	count: usize,
+	item_size: usize,
+	least_capacity: usize,
+) {
+	let needed = array.length.saturating_add(count);
+	if needed > array.capacity {
+		let doubled = array.capacity.saturating_mul(2);
+		let capacity = doubled.max(needed).max(least_capacity);
+		// SAFETY: the array owns its block.
+		array.items = unsafe { fa_resize(array.items, size_of_items(capacity, item_size)) };
+		array.capacity = capacity;
+	}
+}
+
+/// Makes room for one more item at a position and gives its address. The room holds anything.
 ///
 /// # Safety
 /// The array is live, its items have this size, and the position is at most its length.
@@ -90,12 +111,8 @@ pub unsafe extern "C" fn fa_array_open(
 	item_size: usize,
 	least_capacity: usize,
 ) -> *mut u8 {
-	if array.length == array.capacity {
-		let capacity = array.capacity.saturating_mul(2).max(least_capacity);
-		// SAFETY: the array owns its block.
-		array.items = unsafe { fa_resize(array.items, size_of_items(capacity, item_size)) };
-		array.capacity = capacity;
-	}
+	// SAFETY: the caller lends the array.
+	unsafe { fa_array_reserve(array, 1, item_size, least_capacity) };
 	let after = array.length - position;
 	array.length += 1;
 	// SAFETY: the block has room for the new length.
@@ -250,6 +267,18 @@ mod tests {
 				assert_eq!(closed, given);
 			}
 		}
+	}
+
+	#[test]
+	fn a_block_that_grows_has_room_for_all_the_items_and_doubles_at_least() {
+		changed(&[1, 2, 3], |array| {
+			let mut reserve = |count| {
+				// SAFETY: the items take four bytes.
+				unsafe { fa_array_reserve(array, count, 4, 1) };
+				array.capacity
+			};
+			assert_eq!([0, 7, 10, 11].map(&mut reserve), [3, 10, 20, 20]);
+		});
 	}
 
 	#[test]

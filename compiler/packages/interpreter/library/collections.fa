@@ -1,5 +1,5 @@
 use { Builtin, Operand, operandPlace, Program } = deps.ir.program.core
-use { TypeId, TypeKind } = deps.ir.types
+use { Sequence, TypeId, TypeKind } = deps.ir.types
 use { keyIndex, keyOf, naturalOrder } = root.equality
 use { Datum, Halt, Reference, slotBytes } = root.heap
 use { internalError, Machine } = root.machine
@@ -16,6 +16,9 @@ export namespace = {
 		method: Builtin
 		arguments: Array<Operand>
 	): Datum? throws Halt mutates machine.heap => {
+		if method is Builtin.arrayReserve {
+			return none
+		}
 		assert arguments.length > 0
 		let place = operandPlace(arguments[0])
 		assert place is not none
@@ -42,6 +45,11 @@ export namespace = {
 		}
 		if reference.view is not none {
 			try internalError(machine, program, "a mutable view changed length")
+		}
+		if method is Builtin.arrayAppend {
+			let source = try read(machine, program, arguments[-1])
+			try append(machine, program, reference, source, sequence)
+			return none
 		}
 		let hasIndex = method is Builtin.arrayInsert
 			or method is Builtin.arrayDelete
@@ -110,6 +118,30 @@ function order = (
 		assert 0 <= position < values.length
 		values[position] = copy item
 	}
+}
+
+-- Adds the items of a collection to an array or a pool.
+function append = (
+	machine: Machine
+	program: Program
+	reference: Reference
+	source: Datum
+	sequence: Sequence
+): Void throws Halt mutates machine.heap => {
+	assert source is Datum.Record
+	let { shape, item } = sequence
+	let method = if program.types.isPool(shape.valueType) { Builtin.poolAdd } else {
+		Builtin.arrayPush
+	}
+	machine.heap.hold(source)
+	for index in 0..machine.heap.values(source.id).length {
+		let given = machine.heap.value(source.id, index)
+		if given is not Datum.Free {
+			let value = try project(machine, program, given, item)
+			try add(machine, program, reference, method, shape.valueType, value, none)
+		}
+	}
+	machine.heap.leave(source)
 }
 
 -- Adds an item, and gives its slot in a pool or whether a table had no such key.

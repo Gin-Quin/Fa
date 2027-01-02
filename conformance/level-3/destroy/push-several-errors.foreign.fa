@@ -1,0 +1,9 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+function handles = (): Array<Handle> => [Handle { id = 1 }]
+mutable items = handles()
+let used = handles()
+items.push(...used)
+console.log(used.length) -- error: MEM002
+let copied = handles()
+items.push(...copy copied) -- error: MEM003
+console.log(items.length)

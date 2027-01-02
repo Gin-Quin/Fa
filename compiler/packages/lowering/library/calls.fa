@@ -22,7 +22,7 @@ use { at, part, small } = deps.foundation
 use { Builder, Destination, hold, placeType, typeOf, write } = root.builder
 use { enterCall, lendState, Lent } = root.closures
 use { printed } = root.comparisons
-use { acceptItems, before, expression, storedPart } = root.expressions
+use { acceptItems, before, expression, operand, storedPart } = root.expressions
 use { builtinOf } = root.operators
 use { dependsOn } = root.order
 use { project, Projection } = root.projections
@@ -119,7 +119,7 @@ export namespace = {
 				operands(program, builder, arguments, 0, true, none)
 			checked.Builtin.taskYield | checked.Builtin.taskTurn | checked.Builtin.taskTicket | checked.Builtin.taskPark | checked.Builtin.taskWake | checked.Builtin.taskDetach | checked.Builtin.sleep =>
 				operands(program, builder, arguments, 0, false, none)
-			else => changeArguments(program, builder, arguments)
+			else => changeArguments(program, builder, builtin, arguments)
 		}
 		let written = builtinOf(builtin)
 		assert written is not none
@@ -278,6 +278,7 @@ function givesFunction = (program: checked.Program, arguments: Array<ExpressionI
 function changeArguments = (
 	program: checked.Program
 	builder: Builder
+	builtin: checked.Builtin
 	arguments: Array<ExpressionId>
 ): Array<Operand> mutates builder => {
 	let receiver = at(arguments, 0)
@@ -288,6 +289,10 @@ function changeArguments = (
 		let destination = Destination.Temporary
 		place = placeOf(borrowAt(program, builder, destination, valueType, place, none))
 	}
+	if builtin == checked.Builtin.arrayAppend {
+		let source = spreadOperand(program, builder, at(arguments, 1))
+		return [Operand.Place { place }, source]
+	}
 	let item = if valueType is ValueType.Table { program.types.tableItem(valueType) } else {
 		program.types.arrayItem(valueType)
 	}
@@ -295,4 +300,19 @@ function changeArguments = (
 		Operand.Place { place }
 		...operands(program, builder, arguments, 1, false, item)
 	]
+}
+
+-- The collection whose items an append takes. A copy of them needs no list in between.
+function spreadOperand = (
+	program: checked.Program
+	builder: Builder
+	source: ExpressionId
+): Operand mutates builder => {
+	use kind = program.code.expression(source).kind
+	let copied = if kind is ExpressionKind.Copy { kind.operand } else { none }
+	let given = operand(program, builder, copied ?? source)
+	if copied is not none and given is Operand.Place {
+		return Operand.Copy { place = given.place }
+	}
+	given
 }

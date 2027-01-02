@@ -305,6 +305,14 @@ Owner, 2026-12-29.
 
 An `if` without an `else` adds an item or nothing, and a `for` adds one at each round, in [every list literal](../documentation/collections/arrays.md#items-chosen-with-if-and-for). Trees of elements need both, and a rule for trees alone would be a special case. They take no mark: a list holds only items, and `- 2` is already a number there. Both forms were errors before, so no program changed meaning. `map` stays the way to transform a whole collection.
 
+### Push several items and lists with `push`
+
+Owner, 2027-01-02.
+
+[`push`](../documentation/collections/arrays.md#adding-and-removing-items), and the `add` of pools, take several items and spread collections, as `push` does in JavaScript. A method of its own (`append`, `extend`) would be one more name for what a spread already says, and a variadic parameter already has the rules.
+
+The items go in after the last argument has run, so that the block of the array grows once. An argument that changes a collection spread before it would then change what is added: it is an error (`REF013`).
+
 ## Tasks and workers
 
 ### Stop detached starts during module destruction

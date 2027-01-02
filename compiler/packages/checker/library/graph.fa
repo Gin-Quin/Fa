@@ -457,7 +457,7 @@ function nodeOf = (
 	use outside = checked.outside
 	if outside is Outside.Foreign {
 		if outside.code is ForeignCode.Symbol { node.acts = true }
-		for callback in outside.callbacks() { node.calls.push(callback) }
+		node.calls.push(...outside.callbacks())
 	}
 	node.stored = copy checked.body.storedCode
 	mutable held: Set<ValueType> = []
@@ -466,7 +466,7 @@ function nodeOf = (
 		if not endings.includes(valueType) { endings[valueType] = types.ending(valueType) }
 		use ending = endings.get(valueType)
 		if ending is none { continue }
-		for destructor in ending.destructors { node.ends.push(destructor) }
+		node.ends.push(...ending.destructors)
 		if ending.holdsBlock { node.stored.endsBlocks = true }
 	}
 	node

@@ -37,7 +37,7 @@ use syntax = root.syntax
 use { View } = root.syntax
 use owned = root.tasks.owned
 use { BlockValue, CallFact, Value, Wants } = root.values
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 
@@ -437,7 +437,7 @@ function renderedBody = (
 	block.effects = block.effects.followedBy(end.effects)
 	let last = copy checker.state.code.block(end.block)
 	mutable ran = copy checker.state.code.block(block.block).statements
-	append(ran, last.statements)
+	ran.push(...last.statements)
 	mutable result = last.result
 	if rendering is Rendering.Value {
 		block.valueType = end.valueType
@@ -506,7 +506,7 @@ function orderedDeclarations = (checker: Checker, written: Array<NodeId>): Array
 			)
 			if not isEarly {
 				waiting.deleteWhere((waits) => needed.includes(waits))
-				append(ordered, needed)
+				ordered.push(...needed)
 			}
 		}
 		ordered.push(index)
@@ -515,7 +515,7 @@ function orderedDeclarations = (checker: Checker, written: Array<NodeId>): Array
 	for waits in waiting {
 		functionsBefore(checker, waits, waiting, left)
 	}
-	append(ordered, left)
+	ordered.push(...left)
 	ordered
 }
 

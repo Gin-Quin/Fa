@@ -431,9 +431,15 @@ impl<'a> Analysis<'a> {
 		let source = site.input(index);
 		let span = source.map_or_else(|| site.span(), |s| s.span);
 		let mut category = self.category(place, source);
-		if let (Some(source), Some(target)) =
-			(self.source(place, source), self.destination(here, index))
-		{
+		let append = Callee::Builtin(Builtin::ArrayAppend);
+		let is_spread = called(self.flow.steps[here]) == Some(append);
+		let given = self.source(place, source);
+		// An append stores the items of the collection, not the collection.
+		let given = match is_spread {
+			true => given.and_then(|ty| self.types.collection_item(ty)),
+			false => given,
+		};
+		if let (Some(source), Some(target)) = (given, self.destination(here, index)) {
 			category = self
 				.projected(source, target, place, input, &mut decision.omitted)
 				.map_err(|reason| {
@@ -443,6 +449,9 @@ impl<'a> Analysis<'a> {
 						self.cannot_take(Some(here), place, span, false)
 					}
 				})?;
+			if is_spread && !decision.omitted.is_empty() {
+				return Err(self.unique_copy(place, span));
+			}
 		}
 		match input {
 			Operand::Copy(_) if category == Category::Unique => Err(self.unique_copy(place, span)),

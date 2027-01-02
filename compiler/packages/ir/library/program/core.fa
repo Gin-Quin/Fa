@@ -631,6 +631,11 @@ export namespace = {
 		consoleLog
 		consoleError
 		arrayPush
+		-- Add every item of a collection, in its order. The receiver can be a pool, whose free slots
+		-- are filled first, and so can the source.
+		arrayAppend
+		-- Make room for this many more items. It changes nothing that a program can see.
+		arrayReserve
 		arrayInsert
 		-- In a pool, the item leaves its slot free and moves no other one. So does a take.
 		arrayDelete
@@ -1081,7 +1086,7 @@ export namespace = {
 	-- A write through the first argument, including when it names a whole local.
 	function changesFirstArgument = (builtin: Builtin): Boolean => {
 		when builtin is {
-			Builtin.arrayPush | Builtin.arrayInsert | Builtin.arrayDelete | Builtin.arrayTake | Builtin.arrayPop | Builtin.arraySort | Builtin.arraySwap | Builtin.arrayReverse | Builtin.poolAdd | Builtin.tablePut | Builtin.tableTake =>
+			Builtin.arrayPush | Builtin.arrayAppend | Builtin.arrayReserve | Builtin.arrayInsert | Builtin.arrayDelete | Builtin.arrayTake | Builtin.arrayPop | Builtin.arraySort | Builtin.arraySwap | Builtin.arrayReverse | Builtin.poolAdd | Builtin.tablePut | Builtin.tableTake =>
 				true
 			else => false
 		}
@@ -1160,7 +1165,8 @@ export namespace = {
 	-- Whether the change stores its last argument in the place.
 	function storesValue = (change: Builtin): Boolean => {
 		when change is {
-			Builtin.arrayPush | Builtin.poolAdd | Builtin.tablePut | Builtin.arrayInsert => true
+			Builtin.arrayPush | Builtin.arrayAppend | Builtin.poolAdd | Builtin.tablePut | Builtin.arrayInsert =>
+				true
 			else => false
 		}
 	}
@@ -1325,7 +1331,8 @@ function replaceOperands = (
 -- The number of positions after the place of a change.
 function arrayIndexCount = (method: Builtin): Integer => {
 	when method is {
-		Builtin.arrayInsert | Builtin.arrayDelete | Builtin.arrayTake | Builtin.tableTake => 1
+		Builtin.arrayReserve | Builtin.arrayInsert | Builtin.arrayDelete | Builtin.arrayTake | Builtin.tableTake =>
+			1
 		Builtin.arraySwap => 2
 		else => 0
 	}

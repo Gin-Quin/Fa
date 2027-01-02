@@ -300,7 +300,7 @@ function checkTarget = (
 			throw failure.Internal { message = internal(error) }
 		}
 		if compiled.hasErrors() { hasFailed = true }
-		for text in compiled.texts() { texts.push(text) }
+		texts.push(...compiled.texts())
 	}
 	{ target = targetName(package.configuration.target), texts, hasFailed }
 }

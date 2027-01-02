@@ -1,0 +1,40 @@
+-- A call that adds several items is one change: a block runs once, and only when it read the
+-- length or one of the new items.
+state names: Array<String> = ["a"]
+state others = ["b", "c"]
+derived last = names[-1] catch _ => "nobody"
+watch { console.log("first {names[0] catch _ => "none"}") }
+watch { console.log("third {names[2] catch _ => "none"}") }
+watch { console.log("sixth {names[5] catch _ => "none"}") }
+watch { console.log("length {names.length}") }
+await Task.yield()
+names.push(...others, "d")
+console.log(last)
+await Task.yield()
+names.push(...[])
+await Task.yield()
+console.log("nothing was added")
+names.push("e", ...others)
+await Task.yield()
+
+-- A block that adds the items of a list follows this list.
+watch {
+	mutable all = ["start"]
+	all.push(...others)
+	console.log(all)
+}
+await Task.yield()
+others.push("z")
+await Task.yield()
+-- prints: first a
+-- prints: third none
+-- prints: sixth none
+-- prints: length 1
+-- prints: d
+-- prints: third c
+-- prints: length 4
+-- prints: nothing was added
+-- prints: sixth b
+-- prints: length 7
+-- prints: ["start", "b", "c"]
+-- prints: ["start", "b", "c", "z"]

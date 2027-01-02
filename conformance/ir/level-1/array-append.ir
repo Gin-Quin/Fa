@@ -1,0 +1,51 @@
+-- prints: [1, 2, 3, 4, 2, 3, 1, 2, 3, 4, 2, 3, 97, 98]
+-- prints: ["a", "b", "c", none] ["b", "c"]
+-- prints: [[1], [2], [3]] [[2, 9], [3]]
+-- prints: [{ x = 1 }, { x = 3 }]
+-- prints: [0, 1, 2, 3, 4, 2, 3]
+-- prints: 12
+file "main.fa"
+entry main
+
+function main(): Void {
+	local numbers: Array<Int53> = array(1)
+	local more: Array<Int8> = array(2, 3)
+	call array.append(numbers, more)
+	call array.push(numbers, 4)
+	call array.append(numbers, move(more))
+	local all: GrowingArray<Int53> = array()
+	call array.append(all, numbers)
+	call array.append(all, copy(numbers))
+	local letters: Array<UInt8> = array(97, 98)
+	local data: Bytes = to_bytes(letters)
+	call array.append(all, data)
+	call console.log(all)
+	local names: Array<String?> = array("a")
+	local others: Array<String> = array("b", "c")
+	call array.append(names, others)
+	call array.push(names, none)
+	call console.log(names, others)
+	local first: Array<Int53> = array(1)
+	local second: Array<Int53> = array(2)
+	local third: Array<Int53> = array(3)
+	local rows: Array<Array<Int53>> = array(move(first))
+	local added: Array<Array<Int53>> = array(move(second), move(third))
+	call array.append(rows, copy(added))
+	call array.push(added[0], 9)
+	call console.log(rows, added)
+	local solid: { x: Int53, y: Int53 } = record(1, 2)
+	local other: { x: Int53, y: Int53 } = record(3, 4)
+	local solids: Array<{ x: Int53, y: Int53 }> = array(solid, other)
+	local points: Array<{ x: Int53 }> = array()
+	call array.append(points, solids)
+	call console.log(points)
+	local small: InlineArray<Int53, 8> = array(0)
+	call array.append(small, numbers)
+	call console.log(small)
+	local twice: Array<Int53> = array()
+	call array.reserve(twice, 12)
+	call array.append(twice, numbers)
+	call array.append(twice, numbers)
+	local count: Int53 = length(twice)
+	call console.log(count)
+}

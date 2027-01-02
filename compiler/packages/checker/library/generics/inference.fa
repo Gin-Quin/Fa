@@ -22,7 +22,7 @@ use { Body, LoopPass, Rehearsal } = root.scopes
 use syntax = root.syntax
 use { Member, Parameter, Signature, View } = root.syntax
 use { Value, Wants } = root.values
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { inferArguments, parameterPattern, probe, probeType, Usage } = inference
@@ -82,7 +82,7 @@ export namespace = {
 		}
 		if isInferred {
 			slots.clear()
-			append(slots, inference.slots)
+			slots.push(...inference.slots)
 		}
 		isInferred
 	}

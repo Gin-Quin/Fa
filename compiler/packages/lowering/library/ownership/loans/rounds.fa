@@ -17,7 +17,7 @@ use {
 	statementCallee
 } = deps.ir.program.core
 use { declared } = deps.ir.program.locals
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { numbers, Point, valueOf } = root.ownership.flow
 use { functionsOf, givenTo } = root.ownership.loans.callbacks
 use { Code } = root.ownership.loans.code
@@ -137,8 +137,8 @@ function checkBody = (
 			let shared = Shared { spot, point, input = used.input, counts }
 			if used.act == Act.read { read.push(shared) } else { changed.push(shared) }
 		}
-		append(read, modulesOf(code, effects.reads.items(), point))
-		append(unknown, modulesOf(code, effects.changes.items(), point))
+		read.push(...modulesOf(code, effects.reads.items(), point))
+		unknown.push(...modulesOf(code, effects.changes.items(), point))
 		let conflicts = effects.changesCaptured
 			or effects.readsCaptured and changed.some((change) => not rounds.owns(change.spot.root))
 		if conflicts { walk.refusals.push(refusal(Problem.roundFunction, point, none, none)) }

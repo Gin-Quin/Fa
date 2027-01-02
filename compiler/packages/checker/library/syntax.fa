@@ -18,7 +18,7 @@ use {
 use syntaxNodes = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { SyntaxTree } = deps.parser.syntaxTree
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use {
 	ArithmeticOperator
 	ComparisonOperator
@@ -498,7 +498,7 @@ export namespace = {
 			when parameter(tree, item) is {
 				Parameter.Typed as { name } => names.push(name)
 				Parameter.Untyped as { name } => names.push(name)
-				Parameter.Destructured as { pattern } => append(names, bindingNames(tree, pattern))
+				Parameter.Destructured as { pattern } => names.push(...bindingNames(tree, pattern))
 				else => {}
 			}
 		}
@@ -669,7 +669,7 @@ export namespace = {
 				}
 				else => {}
 			}
-			append(pending, tree.children(id).reverse())
+			pending.push(...tree.children(id).reverse())
 		}
 		paths
 	}
@@ -1062,7 +1062,7 @@ export namespace = {
 			if applied is not none and applied.items.length == 1 and applied.name.text == "Type" {
 				operands.push(applied.items[0])
 			} else {
-				append(pending, tree.children(item))
+				pending.push(...tree.children(item))
 			}
 		}
 		operands
@@ -1235,7 +1235,7 @@ export namespace = {
 				Node.FunctionCall as { callee, parameters } => {
 					if body.access.observations.inGuarantee and isMarker(tree, index) { continue }
 					let expected = predicateParameters(callee) ?? return refused
-					append(pending, computedArguments(tree, body, parameters, expected))
+					pending.push(...computedArguments(tree, body, parameters, expected))
 				}
 				Node.Not as { right } => pending.push(right)
 				Node.And as { operands } => pushReversed(pending, operands)
@@ -1243,11 +1243,11 @@ export namespace = {
 				Node.Comparison as { operands } => pushReversed(pending, operands)
 				Node.Add as { operands } => {
 					if not isOffset(tree, operands, true, isConstant) { return refused }
-					append(pending, operands)
+					pending.push(...operands)
 				}
 				Node.Subtract as { operands } => {
 					if not isOffset(tree, operands, false, isConstant) { return refused }
-					append(pending, operands)
+					pending.push(...operands)
 				}
 				else => return refused
 			}
@@ -1619,7 +1619,7 @@ function namesWithin = (
 	mutable pending = [id]
 	while let item = pending.pop() {
 		let name = syntax.identifier(tree, item)
-		if name is none { append(pending, children(item)) } else { names.push(name) }
+		if name is none { pending.push(...children(item)) } else { names.push(name) }
 	}
 	names
 }
@@ -1846,13 +1846,13 @@ function readEffects = (tree: SyntaxTree, body: NodeId, signature: Signature) mu
 			result = node.signature
 		} else if node is Node.Effect {
 			if node.kind == EffectKind.mutation {
-				append(signature.mutations, node.paths)
+				signature.mutations.push(...node.paths)
 			} else {
-				append(signature.invalidations, node.paths)
+				signature.invalidations.push(...node.paths)
 			}
 			result = node.signature
 		} else if node is Node.Requires {
-			append(signature.requirements, node.requirements)
+			signature.requirements.push(...node.requirements)
 			result = node.signature
 		} else {
 			break
@@ -1862,7 +1862,7 @@ function readEffects = (tree: SyntaxTree, body: NodeId, signature: Signature) mu
 }
 
 function pushReversed = (pending: Array<NodeId>, operands: Array<NodeId>) mutates pending => {
-	for operand in operands.reverse() { pending.push(operand) }
+	pending.push(...operands.reverse())
 }
 
 function parameterType = (body: Body, name: Name): ValueType? => {

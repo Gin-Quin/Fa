@@ -19,6 +19,7 @@ use {
 	Expression
 	ExpressionId
 	isConstant
+	Iteration
 } = root.tree
 use { quoted } = root.words
 use { copyText, pairPosition, writableView } = root.printing.copies
@@ -231,6 +232,9 @@ function builtinCall = (
 	builtin: Builtin
 	arguments: Array<ExpressionId>
 ): String mutates printer => {
+	if builtin is Builtin.arrayAppend {
+		return append(program, printer, arguments)
+	}
 	let helper = helperOf(printer, builtin, arguments)
 	if helper is not none {
 		return applied(program, printer, printer.needs.helper(helper), arguments)
@@ -255,6 +259,44 @@ function builtinCall = (
 		-- strings. Equivalent values keep their order and NaNs go last.
 		else =>
 			"{receiver}.sort((a, b) => a < b ? -1 : a > b ? 1 : Number.isNaN(a) - Number.isNaN(b))"
+	}
+}
+
+-- Adds the items one by one: `items.push(...others)` overflows the stack on a large list.
+function append = (
+	program: Program
+	printer: Printer
+	arguments: Array<ExpressionId>
+): String mutates printer => {
+	let receiver = copy printer.tree.expression(at(arguments, 0))
+	let given = copy printer.tree.expression(at(arguments, 1))
+	assert receiver is Expression.Place
+		and given is Expression.Iterate
+		and given.method is Iteration.Append
+	mutable source = placeText(printer, given.place)
+	if given.method.takes {
+		let operand = printer.tree.place(given.place)
+		let taken = printer.tree.add(Expression.Take { operand, places = [copy given.place] })
+		source = expression(program, printer, taken, primary)
+	}
+	let from = printer.placeType(given.place)
+	let collection = placeText(printer, receiver.place)
+	let add = if printer.tree.types.isPool(printer.placeType(receiver.place)) {
+		"{printer.needs.helper(Helper.poolAdd)}({collection}, "
+	} else {
+		"{collection}.push("
+	}
+	let item = printer.parameter("item")
+	let sequence = printer.tree.types.collection(from)
+	assert sequence is not none
+	printer.scope.callbacks.push([{ name = item, valueType = sequence.item }])
+	let value = expression(program, printer, given.body, conditional)
+	printer.scope.callbacks.pop()
+	-- It skips the free slots.
+	if printer.tree.types.isPool(from) {
+		"{source}.forEach(({item}) => {add}{value}))"
+	} else {
+		"for (const {item} of {source}) {add}{value})"
 	}
 }
 

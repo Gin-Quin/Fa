@@ -30,7 +30,7 @@ use syntax = root.syntax
 use { View } = root.syntax
 use { BlockValue, Value } = root.values
 use { FolderId } = deps.codebase.codebase
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use components = core
@@ -151,7 +151,7 @@ export namespace = {
 			defaults.push(property.default)
 		}
 		for _ in written { defaults.push(none) }
-		append(fields, written)
+		fields.push(...written)
 		checker.state.components.defaults[position] = defaults
 		if checker.state.components.display is not none and not isAny {
 			fields.push(display.elementKey())

@@ -14,7 +14,7 @@ use {
 use { declared } = deps.ir.program.locals
 use { Types } = deps.ir.types
 use { SourceSpan } = deps.parser.source
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { createdFunction, Flow, valueOf } = root.ownership.flow
 use { Places } = root.ownership.places
 
@@ -178,7 +178,7 @@ export namespace = {
 			use site = self.top()
 			let span = site.span()
 			mutable inputs = types.map((valueType) => Source { span, valueType })
-			append(inputs, site.inputs)
+			inputs.push(...site.inputs)
 			site.inputs = inputs
 		}
 

@@ -536,6 +536,7 @@ Each test of a file makes the module values again, for the same functions. So th
 | --- | --- |
 | Assigns a place | This place |
 | `push`, `pop` | `length` and the last item. An empty `pop` changes nothing. |
+| A `push` of several items | `length` and each new item. An empty list changes nothing. |
 | `swap` | The two items |
 | `sort`, `reverse` | `items` |
 | `insert`, `delete`, `take` | `length` and `items` |

@@ -1,4 +1,0 @@
--- Adds copies of the items to the end of a list.
-export function = <Item>(items: Array<Item>, added: Array<Item>) mutates items => {
-	for item in added { items.push(copy item) }
-}

@@ -40,6 +40,8 @@ let lengths: Array<Integer> = names.map((name) => name.length)
 console.log(high.get("bao"), lengths.sum()) -- 9 6
 ```
 
+`push` and the `add` of a growing pool take several items and spread collections, like the `push` of an [array](/collections/arrays#adding-and-removing-items).
+
 Under the [reference rules](/advanced/reference-checking), none of the remaining methods declares `invalidates`. Adding an item only changes the length or size.
 
 | Collection | Operation | Effect |

@@ -1291,7 +1291,7 @@ test "every node belongs to the tree" {
 	mutable waiting = [tree.root]
 	while let id = waiting.pop() {
 		count += 1
-		for child in tree.children(id) { waiting.push(child) }
+		waiting.push(...tree.children(id))
 	}
 	assert count == tree.nodes.length
 }

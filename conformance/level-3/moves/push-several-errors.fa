@@ -1,0 +1,5 @@
+-- A list of structures moves at its last use, and only there.
+mutable rows: Array<Array<Integer>> = []
+let others = [[1], [2]]
+rows.push(...others) -- error: MEM004
+rows.push(...others)

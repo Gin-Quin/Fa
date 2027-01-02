@@ -192,10 +192,7 @@ export namespace = {
 				path.push(Step.Field { name = fieldName(checker, object, field) })
 			}
 		}
-		path.push(Step.Item { selection = Selection.every() })
-		for step in effect.path {
-			path.push(copy step)
-		}
+		path.push(Step.Item { selection = Selection.every() }, ...effect.path)
 		Effect {
 			declared = effect.declared
 			root = when dependent.owner is {

@@ -166,9 +166,7 @@ export namespace = {
 		if prefix is none {
 			return ObservedPath { root = local, fields = copy fields }
 		}
-		for field in fields {
-			prefix.push(field)
-		}
+		prefix.push(...fields)
 		ObservedPath { root = owner, fields = prefix }
 	}
 

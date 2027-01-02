@@ -74,6 +74,9 @@ export namespace = {
 		-- None after a statement that never completes.
 		known: Known? = {}
 
+		-- The loops that the writer adds.
+		addedLoops = 0
+
 		function top = (self): Block in self.blocks => {
 			let last = self.blocks.length - 1
 			assert 0 <= last < self.blocks.length

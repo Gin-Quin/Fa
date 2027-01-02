@@ -32,7 +32,7 @@ use shared = root.references.shared
 use { Body } = root.scopes
 use startsTasks = root.tasks.starts
 use { Value } = root.values
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 
@@ -192,13 +192,13 @@ export namespace = {
 					-- An adapter only calls the function that it captures.
 					for capture in captures {
 						if code.expression(capture).valueType is ValueType.Function {
-							append(called, self.called(code, capture))
+							called.push(...self.called(code, capture))
 						}
 					}
 				}
 				ExpressionKind.Object as { parts } => {
 					for part in parts {
-						append(called, self.called(code, part.evaluated()))
+						called.push(...self.called(code, part.evaluated()))
 					}
 				}
 				ExpressionKind.Local as { local } => return self.changes(local)

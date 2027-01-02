@@ -76,7 +76,7 @@ use waits = root.tasks.waits
 use tuples = root.tuples
 use signatures = root.typeFunctions.signatures
 use { BlockValue, Checked, ConditionOf, Effects, Value, Wants, Way } = root.values
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { CompoundOperator, Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use {
@@ -584,7 +584,7 @@ function prependAll = (code: Code, block: BlockId, first: Array<Statement>) muta
 		return
 	}
 	mutable statements = copy first
-	append(statements, code.block(block).statements)
+	statements.push(...copy code.block(block).statements)
 	use written = code.block(block)
 	written.statements = statements
 }
@@ -652,7 +652,7 @@ function runStatement = (
 		let { trySpan, kind, pattern, value } = view
 		let bindings = destructuring.destructuring(checker, body, kind, pattern, value, trySpan)
 			?? return false
-		append(checker.state.code.block(block.block).statements, bindings.statements)
+		checker.state.code.block(block.block).statements.push(...bindings.statements)
 		block.effects = block.effects.followedBy(bindings.effects)
 		return true
 	}
@@ -660,7 +660,7 @@ function runStatement = (
 		-- The file keeps what each turn declares.
 		let whole = turns.staticBlock(checker, body, node, Wants.Discard) ?? return false
 		let statements = copy checker.state.code.block(whole.block).statements
-		append(checker.state.code.block(block.block).statements, statements)
+		checker.state.code.block(block.block).statements.push(...statements)
 		block.effects = block.effects.followedBy(whole.effects)
 		return true
 	}
@@ -691,7 +691,7 @@ function endWith = (
 	let ending = value.intoBlock(checker.state.code)
 	let { statements, result } = copy checker.state.code.block(ending.block)
 	use written = checker.state.code.block(block.block)
-	append(written.statements, statements)
+	written.statements.push(...statements)
 	written.result = result
 	block.valueType = ending.valueType
 	block.interval = ending.interval
@@ -1364,7 +1364,7 @@ function withPlacesSet = (
 		return Checked { statement = Statement.Expression { value = set.expression }, effects }
 	}
 	mutable statements = [copy statement]
-	append(statements, mutableProperties.setChanged(checker, body, known, span) ?? return none)
+	statements.push(...(mutableProperties.setChanged(checker, body, known, span) ?? return none))
 	Checked { statement = statementBlock(checker.state.code, statements, span), effects }
 }
 
@@ -1704,7 +1704,7 @@ function storedFields = (
 			value = checker.state.code.local(held, valueType, written)
 		})
 	}
-	append(statements, assignments)
+	statements.push(...assignments)
 	Checked { statement = statementBlock(checker.state.code, statements, span), effects }
 }
 

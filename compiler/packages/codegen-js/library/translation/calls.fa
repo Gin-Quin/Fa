@@ -15,6 +15,7 @@ use {
 	SourcePath
 	SourceStep
 	Start
+	stepForSequence
 	stringConstant
 	waits
 } = deps.ir.program.core
@@ -23,16 +24,25 @@ use { Helper as Observed } = root.observers
 use { Helper as TaskHelper } = root.tasks
 use {
 	Callee
+	copiedRecords
 	copiesRecords
 	Duration
 	Expression
 	ExpressionId
 	fieldPlace
+	item as itemLocal
+	Iteration
 	pushText
 	TemplatePart
 	Tree
 } = root.tree
-use { assigned, convertsFields, holdsRecords, isWide } = root.translation.conversions
+use {
+	assigned
+	convertsFields
+	convertsNumber
+	holdsRecords
+	isWide
+} = root.translation.conversions
 use { isMutable } = root.translation.marks
 use { containsString, shown, TextContext, toText } = root.translation.texts
 use {
@@ -63,8 +73,14 @@ export namespace = {
 				let collection = placeType(program, translator, place)
 				let item = translator.tree.types.sequence(collection)?.item
 				assert item is not none
-				let stored = store(program, translator, place.local, item, change.value)
-				arguments.push(exactKey(translator.tree, collection, item, stored))
+				arguments.push(
+					if change.method is Builtin.arrayAppend {
+						spread(program, translator, item, change.value)
+					} else {
+						let stored = store(program, translator, place.local, item, change.value)
+						exactKey(translator.tree, collection, item, stored)
+					}
+				)
 			}
 			return translator.tree.call(Callee.Builtin { builtin = change.method }, arguments)
 		}
@@ -111,6 +127,39 @@ export namespace = {
 			return translator.tree.call(Callee.Task { helper = TaskHelper.block }, [result])
 		}
 		translator.tree.add(Expression.Wait { operand = result })
+	}
+
+	-- The items that an append takes from a collection, in the form that the receiver holds.
+	function spread = (
+		program: Program
+		translator: Translator
+		target: TypeId
+		source: Operand
+	): ExpressionId mutates translator => {
+		mutable place = operandPlace(source)
+		assert place is not none
+		let sequence = translator.tree.types.collection(placeType(program, translator, place))
+		assert sequence is not none
+		let { shape, item } = sequence
+		let takes = partialMove(translator, source) is not none
+		use types = translator.tree.types
+		let moves = source is Operand.Move and not convertsFields(types, item, target)
+		let isGiven = moves or copiedRecords(types, item, target).isEmpty()
+		let body = if isGiven and not convertsNumber(types, item, target) {
+			translator.tree.place({ local = itemLocal })
+		} else {
+			translator.tree.add(Expression.Copy {
+				place = { local = itemLocal }
+				target
+				isExact = false
+			})
+		}
+		let step = stepForSequence(types, shape.valueType)
+		if step is not none {
+			place.path.push(step)
+		}
+		let method = Iteration.Append { takes }
+		translator.tree.add(Expression.Iterate { place, method, body })
 	}
 
 	function observersCall = (

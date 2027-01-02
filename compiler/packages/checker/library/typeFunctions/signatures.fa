@@ -103,7 +103,7 @@ export namespace = {
 	) mutates checker.state => {
 		mutable locals: Array<SeenLocal> = []
 		for node in code {
-			for local in localsAround(checker, body, node) { locals.push(local) }
+			locals.push(...localsAround(checker, body, node))
 		}
 		if locals.length > 0 {
 			let bindings = copy checker.state.generics.active

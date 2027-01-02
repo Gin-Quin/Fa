@@ -2,6 +2,7 @@
 //! is wrong. `design/checker.md` describes it.
 
 mod access;
+mod additions;
 mod arithmetic;
 mod array_methods;
 mod arrays;

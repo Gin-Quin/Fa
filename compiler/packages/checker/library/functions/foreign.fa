@@ -448,7 +448,7 @@ function publicPointer = (checker: Checker, valueType: ValueType): ValueType? =>
 		if held is ValueType.Pointer { return held }
 		if seen.includes(held) { continue }
 		seen.add(held)
-		for part in checker.state.types.publicParts(held) { pending.push(part) }
+		pending.push(...checker.state.types.publicParts(held))
 	}
 	none
 }
@@ -724,7 +724,7 @@ function changedValue = (checker: Checker, id: Integer): Name? => {
 				}
 			}
 		}
-		for called in node.calls { pending.push(called) }
+		pending.push(...node.calls)
 	}
 	none
 }

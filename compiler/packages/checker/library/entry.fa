@@ -1,6 +1,6 @@
 -- An application has one exported entry. Standalone files and scripts run their statements before
 -- any exported function. A library only declares names.
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { Checker } = root.check
@@ -138,6 +138,6 @@ function continueWith = (
 ) mutates checker.state.code => {
 	let added = copy checker.state.code.block(next)
 	use whole = checker.state.code.block(first)
-	append(whole.statements, added.statements)
+	whole.statements.push(...added.statements)
 	whole.result = added.result
 }

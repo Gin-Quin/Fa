@@ -839,6 +839,7 @@ impl<'program> Printer<'program> {
 				format!("({parameter}, {index})")
 			}
 			Iteration::Pair(other) => return self.pair_items(source, item, other, body),
+			Iteration::Append { .. } => unreachable!("written by its call"),
 			_ => parameter,
 		};
 		self.callbacks.push(bindings);
@@ -851,13 +852,52 @@ impl<'program> Printer<'program> {
 			Iteration::Join | Iteration::Map => "map",
 			Iteration::Every(_) => "every",
 			Iteration::Some(_) => "some",
-			Iteration::Pair(_) => unreachable!("written above"),
+			Iteration::Pair(_) | Iteration::Append { .. } => unreachable!("written above"),
 		};
 		let mut call = format!("{source}.{name}({parameters} => {text})");
 		if matches!(method, Iteration::Join) {
 			call.push_str(r#".join(", ")"#);
 		}
 		call
+	}
+
+	/// Adds the items one by one: `items.push(...others)` overflows the stack on a large list.
+	fn append(&mut self, arguments: &[Expression]) -> String {
+		let [
+			Expression::Place(receiver),
+			Expression::Iterate {
+				place,
+				method: Iteration::Append { takes },
+				body,
+			},
+		] = arguments
+		else {
+			unreachable!("a translated append");
+		};
+		let source = Expression::Place(place.clone());
+		let source = match takes {
+			true => Expression::Take(Box::new(source), vec![place.clone()]),
+			false => source,
+		};
+		let source = self.expression(&source, PRIMARY);
+		let from = self.place_type(place);
+		let collection = self.place(receiver);
+		let add = if self.place_type(receiver).is_pool() {
+			self.helpers.entry(Helper::PoolAdd).or_default();
+			format!("{}({collection}, ", helpers::name(Helper::PoolAdd))
+		} else {
+			format!("{collection}.push(")
+		};
+		let item = self.parameter("item");
+		let (_, given) = from.collection().expect("a collection");
+		self.callbacks.push(vec![(item.clone(), given)]);
+		let value = self.expression(body, CONDITIONAL);
+		self.callbacks.pop();
+		match from.is_pool() {
+			// It skips the free slots.
+			true => format!("{source}.forEach(({item}) => {add}{value}))"),
+			false => format!("for (const {item} of {source}) {add}{value})"),
+		}
 	}
 
 	/// The equality of two pools, whose items have no order.
@@ -1885,6 +1925,7 @@ impl<'program> Printer<'program> {
 				self.helpers.entry(Helper::TablePut).or_default();
 				helpers::name(Helper::TablePut)
 			}
+			Callee::Builtin(Builtin::ArrayAppend) => return self.append(arguments),
 			Callee::Builtin(method) => {
 				let receiver = self.expression(&arguments[0], PRIMARY);
 				let mut argument = |index| self.expression(&arguments[index], CONDITIONAL);

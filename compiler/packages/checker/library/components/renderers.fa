@@ -95,7 +95,7 @@ export namespace = {
 				mode = FieldMode.isReadonly
 			})
 		}
-		for field in display.displayFields(checker) { fields.push(copy field) }
+		fields.push(...display.displayFields(checker))
 		fields
 	}
 

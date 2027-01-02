@@ -1,0 +1,95 @@
+mutable items = [1, 2]
+let others = [3, 4]
+items.push(...others)
+items.push(5, 6)
+items.push(...others, 7, ...[8, 9])
+console.log(items, items.length, others)
+-- prints: [1, 2, 3, 4, 5, 6, 3, 4, 7, 8, 9] 11 [3, 4]
+
+-- The arguments run from left to right, before the first item goes in.
+function shown = (value: Integer): Integer => {
+	console.log("item", value)
+	value
+}
+function listed = (values: Array<Integer>): Array<Integer> => {
+	console.log("list", values)
+	copy values
+}
+mutable ordered: Array<Integer> = []
+ordered.push(shown(1), ...listed([2, 3]), shown(ordered.length), ...listed([]))
+console.log(ordered)
+-- prints: item 1
+-- prints: list [2, 3]
+-- prints: item 0
+-- prints: list []
+-- prints: [1, 2, 3, 0]
+
+-- Nothing to add changes nothing.
+ordered.push()
+ordered.push(...[])
+ordered.push(...listed([]))
+console.log(ordered)
+-- prints: list []
+-- prints: [1, 2, 3, 0]
+
+-- A copy of the same array is another collection.
+ordered.push(...copy ordered)
+ordered.push(...copy ordered, 10)
+console.log(ordered)
+-- prints: [1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 10]
+
+-- The length is known after the call.
+mutable known = [1]
+known.push(2, ...[3, 4])
+console.log(known[3], known[-1])
+-- prints: 4 4
+
+-- Every item takes the type of the array.
+mutable mixed: Array<Integer | String | None> = ["a"]
+let bytes: Array<UInt8> = [1, 2]
+mixed.push(...bytes, none, ...["b", "c"])
+console.log(mixed)
+-- prints: ["a", 1, 2, none, "b", "c"]
+mutable wide: Array<Int64> = []
+wide.push(...bytes, 300)
+console.log(wide)
+-- prints: [1, 2, 300]
+mutable points: Array<{ x: Integer }> = []
+let solids = [{ x = 1, y = 2 }, { x = 3, y = 4 }]
+points.push(...solids, { x = 5 })
+points[0].x = 9
+console.log(points, solids)
+-- prints: [{ x = 9 }, { x = 3 }, { x = 5 }] [{ x = 1, y = 2 }, { x = 3, y = 4 }]
+
+-- A field and an item are places too.
+mutable state = { rows = [[1], [2]], index = 0 }
+state.rows[state.index].push(...state.rows[1], 3)
+console.log(state.rows)
+-- prints: [[1, 2, 3], [2]]
+
+-- A loop of pushes keeps the time of each one the same.
+mutable long: Array<Integer> = []
+for i in 0..100_000 {
+	long.push(...[i, i], ...others)
+}
+mutable longer: Array<Integer> = []
+longer.push(...long, ...long)
+console.log(long.length, longer.length, longer.sum())
+-- prints: 400000 800000 20001200000
+
+-- A call that gives the place of the items runs once.
+mutable groups = [[1], [2, 3]]
+function group = (groups: Array<Array<Integer>>, index: Integer): Array<Integer> in groups => {
+	console.log("group", index)
+	assert 0 <= index < groups.length
+	groups[index]
+}
+mutable joined: Array<Integer> = []
+joined.push(...group(groups, 1), ...copy group(groups, 0), ...group(groups, 1))
+joined.push(...copy group(groups, 0))
+console.log(joined)
+-- prints: group 1
+-- prints: group 0
+-- prints: group 1
+-- prints: group 0
+-- prints: [2, 3, 1, 2, 3, 1]

@@ -27,7 +27,7 @@ use { Body, LocalKind } = root.scopes
 use statements = root.statements
 use syntax = root.syntax
 use { Checked, Value } = root.values
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { instance, instanceValue } = locals
@@ -284,7 +284,7 @@ export namespace = {
 		}
 		if isChanged {
 			written.clear()
-			append(written, kept)
+			written.push(...kept)
 		}
 		true
 	}

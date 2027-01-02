@@ -84,6 +84,9 @@ export namespace = {
 		Some = { other: Place }
 		-- Whether each item of a pool has an equal one of its own in the other pool.
 		Pair = { other: Place }
+		-- The value that each item gives to the collection that receives them. A part that leaves
+		-- its owner is taken out of it.
+		Append = { takes: Boolean }
 	}
 
 	-- Reading a position or searching a string.
@@ -745,9 +748,7 @@ export namespace = {
 			mutable statements = [
 				self.addStatement(Statement.Declare { local = error, value = caught })
 			]
-			for statement in handler {
-				statements.push(statement)
-			}
+			statements.push(...handler)
 			let block = self.addBlock(statements)
 			self.addStatement(Statement.Try { body, handler = block })
 		}

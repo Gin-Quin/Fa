@@ -13,6 +13,7 @@ mutable town: Town = {}
 use ana = town.people.add({ name = "Ana" })
 let kept = ana.children                                 -- error: CL030
 let person = Town.Person { name = "Bao", mother = ana } -- error: REL013
+town.people.add({ name = "Dan", mother = ana }, { name = "Eva" }) -- error: REL013
 let wider = { ...town, name = "a town" }                -- error: FN029
 ana.children = []                                       -- error: REL010
 ana.mother = Town.Person { name = "Cleo" }              -- error: REL012

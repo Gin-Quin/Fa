@@ -7,6 +7,7 @@ use {
 	Operand
 	operandPlace
 	PathStep
+	Place
 	Program
 } = deps.ir.program.core
 use { IntegerRange } = deps.ir.ranges
@@ -37,6 +38,7 @@ use { Module } = folder.module
 use { hull } = folder.numbers
 use { designate, locate, operandType, read, storeOperand } = folder.places
 use { Context, print, printLiteral } = folder.printing
+use { storedType } = folder.references
 use {
 	choose
 	contents
@@ -296,6 +298,10 @@ export namespace = {
 		assert part is not none
 		let collection = part.shape.valueType
 		let held = part.item
+		if change.method is Builtin.arrayAppend and change.value is not none {
+			append(program, module, body, change.place, change.value)
+			return
+		}
 
 		-- The new item can come from the array itself: it is taken before anything moves.
 		mutable new: Word? = none
@@ -369,6 +375,10 @@ export namespace = {
 			}
 			Builtin.arrayReverse =>
 				module.call(folder.runtime.arrayReverse, [array, itemSize(module, held)])
+			Builtin.arrayReserve => {
+				assert indices.length > 0
+				reserve(module, collection, array, indices[0])
+			}
 			else => {
 				let order = typeFunction(program, module, TypeFunction.Order { valueType = held })
 				module.call(folder.runtime.arraySort, [array, itemSize(module, held), order])
@@ -671,11 +681,7 @@ export namespace = {
 				release(program, module, held, place)
 			})
 		}
-		if module.types.key(valueType) is none {
-			releaseItemsBlock(module, valueType, array)
-		} else {
-			module.call(folder.runtime.tableRelease, [array])
-		}
+		releaseCollection(module, valueType, array)
 	}
 
 	function releaseItemsBlock = (
@@ -766,7 +772,7 @@ export namespace = {
 
 	-- The type of the items of a collection.
 	function itemType = (types: Types, valueType: TypeId): TypeId => {
-		let sequence = types.sequence(valueType) ?? types.bytes(valueType)
+		let sequence = types.collection(valueType)
 		assert sequence is not none
 		sequence.item
 	}
@@ -779,7 +785,19 @@ export namespace = {
 	}
 }
 
-use { capacityOffset, createItems, eachItem, isView, item, itemSize, itemType, length } = arrays
+use {
+	capacityOffset
+	count
+	createItems
+	eachItem
+	isView
+	item
+	itemSize
+	itemType
+	kindOf
+	length
+	releaseItemsBlock
+} = arrays
 
 function isCollection = (types: Types, valueType: TypeId): Boolean => {
 	use kind = types.kind(valueType)
@@ -838,6 +856,141 @@ function insert = (
 		itemSize(module, itemType(module.types, arrayType))
 		size(inlineCapacity(module.types, arrayType) ?? leastCapacity)
 	])
+
+-- Makes sure that the block has room for more items.
+function reserve = (
+	module: Module
+	arrayType: TypeId
+	array: Word
+	count: Word
+): Void mutates module =>
+	module.call(folder.runtime.arrayReserve, [
+		array
+		count
+		itemSize(module, itemType(module.types, arrayType))
+		size(inlineCapacity(module.types, arrayType) ?? leastCapacity)
+	])
+
+-- Adds the items of a collection: after the last one, or in the slots of a pool.
+function append = (
+	program: Program
+	module: Module
+	body: Body
+	receiver: Place
+	source: Operand
+): Void mutates module, body => {
+	let place = operandPlace(source)
+	assert place is not none
+	let gives = folder.functions.gives(body, source)
+	let given = if gives {
+		-- Its items leave with it, and its block goes at the end.
+		let valueType = storedType(program, module, body, place)
+		let address = module.temporary(valueType)
+		storeOperand(program, module, body, source, valueType, address)
+		Side { valueType, address }
+	} else {
+		let { valueType, address } = designate(program, module, body, place)
+		Side { valueType, address }
+	}
+	let designated = designate(program, module, body, receiver)
+	let giving = module.types.collection(given.valueType)
+	let receiving = module.types.sequence(designated.valueType)
+	assert giving is not none and receiving is not none
+	let from = giving.shape.valueType
+	let to = receiving.shape.valueType
+	let held = receiving.item
+	let items = contents(module, given.valueType, kindOf(module.types, from), given.address)
+	let array = contents(module, designated.valueType, kindOf(module.types, to), designated.address)
+	let isPool = module.types.isPool(to)
+	let count = count(module, from, items)
+	let end = length(module, array)
+	if not isPool {
+		lengthen(module, to, array, end, count)
+	}
+	let keepsBytes = module.types.same(giving.item, held)
+		and (gives or not module.table.layout(held).isManaged)
+	if keepsBytes and isAdjacent(module.types, from) and isAdjacent(module.types, to) {
+		let first = module.code.load(Machine.pointer, items)
+		let target = item(module, to, array, end)
+		copyItems(module, first, target, count, held)
+	} else {
+		-- A pool gives its items without the positions of the free slots.
+		mutable counter: Word? = none
+		if module.types.isPool(from) and not isPool {
+			let place = module.temporary(nativeIntegerType)
+			module.code.store(end, place)
+			counter = place
+		}
+		let added = counter
+		eachItem(module, from, items, (module, position, place) => {
+			let received = if isPool { folder.columnars.openSlot(module, to, array) } else if added
+				is none {
+				module.code.result(Machine.i64, "add {end.text()}, {position.name}")
+			} else {
+				countPrinted(module, added)
+			}
+			let target = item(module, to, array, received)
+			if gives {
+				let whole = folder.columnars.whole(program, module, giving.item, place)
+				handOver(program, module, giving.item, whole, held, target)
+			} else {
+				transfer(program, module, Transfer.copied, giving.item, place, held, target)
+			}
+		})
+	}
+	if gives {
+		releaseCollection(module, from, items)
+	}
+}
+
+-- Whether the items stand side by side.
+function isAdjacent = (types: Types, collection: TypeId): Boolean =>
+	not isGrowing(types, collection) and types.key(collection) is none
+
+-- Adds items that hold anything after the last one, at `end`.
+function lengthen = (
+	module: Module
+	arrayType: TypeId
+	array: Word
+	end: Word
+	count: Word
+): Void mutates module => {
+	if isGrowing(module.types, arrayType) {
+		folder.growingArrays.extend(module, arrayType, array, count)
+		return
+	}
+	reserve(module, arrayType, array, count)
+	let next = module.code.result(Machine.i64, "add {end.text()}, {count.name}")
+	let place = module.code.offset(array, lengthOffset)
+	module.code.store(next, place)
+}
+
+-- Copies the bytes of items that stand side by side.
+function copyItems = (
+	module: Module
+	source: Word
+	target: Word
+	count: Word
+	item: TypeId
+): Void mutates module => {
+	let bytes = module.code.result(Machine.i64, "mul {count.text()}, {itemSize(module, item).name}")
+	module.code.emit(
+		"call void @llvm.memcpy.p0.p0.i64({target.text()}, {source.text()}, {bytes.text()}, i1 false)"
+	)
+}
+
+-- Gives back the blocks of a collection, whose items own nothing any more.
+function releaseCollection = (
+	module: Module
+	collection: TypeId
+	address: Word
+): Void mutates module => {
+	if module.types.key(collection) is none {
+		releaseItemsBlock(module, collection, address)
+	} else {
+		module.call(folder.runtime.tableRelease, [address])
+	}
+}
 
 -- Takes an item out of a collection: for `result`, or to release it.
 function remove = (

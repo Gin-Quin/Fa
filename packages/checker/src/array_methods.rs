@@ -7,11 +7,11 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	ArithmeticOperator, ArrayId, Block, Builtin, Callee, ComparisonOperator, Expression,
-	ExpressionKind, Integer, IntegerType, LengthUse, LocalId, Range, Statement, Type,
+	ArithmeticOperator, ArrayId, Block, Builtin, Callee, Expression, ExpressionKind, Integer,
+	IntegerType, LengthUse, LocalId, Range, Statement, Type,
 };
 use crate::codes;
-use crate::facts::{Bound, Proof, Side};
+use crate::facts::{Bound, Side};
 use crate::field_facts::FieldChange;
 use crate::indices::Bounds;
 use crate::intervals::Interval;
@@ -51,7 +51,6 @@ impl Change {
 	fn parameters(self, item: Type, integer: IntegerType) -> Vec<(&'static str, Type)> {
 		let index = ("index", Type::Integer(integer));
 		match self {
-			Self::Push => vec![("item", item)],
 			Self::Insert => vec![index, ("item", item)],
 			Self::Delete | Self::Take => vec![index],
 			Self::Reserve => {
@@ -62,6 +61,7 @@ impl Change {
 				)]
 			}
 			Self::Pop | Self::Clear | Self::Sort | Self::Reverse => vec![],
+			Self::Push => unreachable!("several items"),
 		}
 	}
 
@@ -112,9 +112,9 @@ impl Change {
 				body.facts.assign(local, Side::within(length.interval));
 				return;
 			}
-			Self::Push | Self::Insert => 1,
+			Self::Insert => 1,
 			Self::Delete | Self::Take | Self::Pop => -1,
-			Self::Reserve | Self::Sort | Self::Reverse => return,
+			Self::Push | Self::Reserve | Self::Sort | Self::Reverse => return,
 		};
 		if delta < 0 && length.interval.minimum == 0 {
 			body.facts.learn(Bound {
@@ -303,6 +303,9 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
+		if method == Change::Push {
+			return self.add_items(body, array, name, arguments, span);
+		}
 		if matches!(method, Change::Reserve | Change::Insert)
 			&& let Type::Array(id) = array.value_type()
 			&& id.capacity().is_some()
@@ -341,11 +344,10 @@ impl<'tree> Checker<'tree> {
 			self.measure(body, &mut array);
 		}
 		let length = array.side();
-		let stable = matches!(ty, Type::Array(id)
-			if id.only_grows() || id.is_pool() || id.capacity().is_some());
 		let mut change = match method {
-			Change::Reserve if stable => ReferenceChange::Capacity,
-			Change::Push if stable => ReferenceChange::RetainItems,
+			Change::Reserve if matches!(ty, Type::Array(id) if id.keeps_places()) => {
+				ReferenceChange::Capacity
+			}
 			Change::Pop => ReferenceChange::pop(length),
 			_ => ReferenceChange::Payload,
 		};
@@ -380,7 +382,7 @@ impl<'tree> Checker<'tree> {
 				let order = self.single_argument(name, span, arguments, "order")?;
 				Some(self.sort_by(body, array, order, span)?)
 			}
-			(_, Type::Array(id)) => Some(self.array_call(body, array, id, method, values, span)?),
+			(_, Type::Array(id)) => Some(self.array_call(array, id, method, values, span)?),
 			_ => unreachable!("array operation"),
 		};
 		if let Some(call) = &result
@@ -429,7 +431,10 @@ impl<'tree> Checker<'tree> {
 			let expected = parameters[position].1;
 			let mut value = self.value(body, index, Wants::Type(expected))?;
 			if let Some(receiver) = changed {
-				self.check_alias(body, receiver, &value.expression, name)?;
+				let message = format!(
+					"`{name}` changes the collection containing this argument. Copy the argument to a local first"
+				);
+				self.check_alias(body, receiver, &value.expression, message)?;
 			}
 			effects = effects.then(value.effects);
 			if !effects.completes {
@@ -448,7 +453,6 @@ impl<'tree> Checker<'tree> {
 
 	fn array_call(
 		&mut self,
-		body: &mut Body<'tree>,
 		array: Value,
 		id: ArrayId,
 		method: Change,
@@ -457,11 +461,6 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		self.check_order(method, id, span)?;
 		let item = self.types.item_type(id);
-		if method == Change::Push
-			&& let Some(capacity) = id.capacity()
-		{
-			return self.inline_push(body, array, capacity, values.remove(0), span);
-		}
 		let result = match method {
 			Change::Take => item,
 			Change::Pop => self.optional(item),
@@ -470,46 +469,9 @@ impl<'tree> Checker<'tree> {
 		values.insert(0, array);
 		Some(method.call(values, result, span))
 	}
-
-	fn inline_push(
-		&mut self,
-		body: &mut Body<'tree>,
-		array: Value,
-		capacity: u32,
-		item: Value,
-		span: SourceSpan,
-	) -> Option<Value> {
-		let room = Bound {
-			left: array.side(),
-			right: Side::within(Interval::exact(capacity)),
-			maximum: -Integer::ONE,
-		};
-		match body.facts.prove(room) {
-			Proof::Always => return Some(Change::Push.call(vec![array, item], Type::Void, span)),
-			Proof::Never => {
-				self.error(
-					codes::INLINE_FULL,
-					format!(
-						"This inline array is full ({capacity} items). Remove an item or increase its capacity"
-					),
-					span,
-				);
-				return None;
-			}
-			Proof::Unknown => {}
-		}
-		// The handler sees the previous length. Only the successful path learns room.
-		let limit = Value::integer(capacity.into(), Type::Integer(self.integer()), span);
-		let length = self.length(array.clone(), array.span());
-		let fits = self.compared(vec![length, limit], &[ComparisonOperator::Less], span)?;
-		let failure = self.operation_failure(body, "push", "CapacityError", Vec::new(), span)?;
-		body.facts.learn(room);
-		let push = Change::Push.call(vec![array, item], Type::Void, span);
-		Some(Value::choice(fits, push, failure, Type::Void, span))
-	}
 }
 
-fn void_block(statements: Vec<Statement>, effects: Effects, span: SourceSpan) -> Value {
+pub(crate) fn void_block(statements: Vec<Statement>, effects: Effects, span: SourceSpan) -> Value {
 	Value::new(
 		ExpressionKind::Sequence(Block {
 			statements,

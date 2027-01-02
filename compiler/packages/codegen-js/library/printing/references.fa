@@ -167,7 +167,7 @@ function setReference = (
 -- The place that starts where another one ends.
 function extended = (base: Place, place: Place): Place => {
 	mutable whole = copy base
-	deps.foundation.append(whole.path, place.path)
+	whole.path.push(...copy place.path)
 	whole
 }
 

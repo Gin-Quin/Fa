@@ -1,8 +1,9 @@
 -- Array methods. For a change, the receiver is a place, its indices
 -- are bound before the arguments, and the length changes only on success.
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
+use additions = root.additions
 use arithmetic = root.arithmetic
 use order = root.arrayMethods.order
 use arrays = root.arrays
@@ -233,6 +234,9 @@ export namespace = {
 		arguments: Array<NodeId>
 		span: SourceSpan
 	): Value? mutates checker.state, body => {
+		if method == ArrayChange.push {
+			return additions.addItems(checker, body, given, name, arguments, span)
+		}
 		let valueType = given.valueType()
 		if method is ArrayChange.reserve | ArrayChange.insert
 			and valueType is ValueType.Array
@@ -315,7 +319,7 @@ export namespace = {
 		} else if method != ArrayChange.reserve {
 			-- The active engines ignore a storage hint, once its argument has run.
 			assert valueType is ValueType.Array
-			result = arrayCall(checker, body, array, valueType, method, values, span) ?? return none
+			result = arrayCall(checker, array, valueType, method, values, span) ?? return none
 		}
 		if result is not none and not result.effects.completes {
 			statements.push(Statement.Expression { value = result.expression })
@@ -335,7 +339,7 @@ export namespace = {
 		if statements.length == 0 { return result }
 		let block = result.intoBlock(checker.state.code)
 		use inside = checker.state.code.block(block.block)
-		append(statements, inside.statements)
+		statements.push(...copy inside.statements)
 		inside.statements = statements
 		branches.intoValue(checker, block, span)
 	}
@@ -357,8 +361,9 @@ export namespace = {
 			let expected = at(parameters, position).valueType
 			let wants = Wants.Type { valueType = expected }
 			mutable value = expressions.value(checker, body, argument, wants) ?? return none
+			let message = "`{name}` changes the collection containing this argument. Copy the argument to a local first"
 			if changed is not none
-				and not iteration.checkAlias(checker, body, changed, value.expression, name) {
+				and not iteration.checkAlias(checker, body, changed, value.expression, message) {
 				return none
 			}
 			effects = effects.followedBy(value.effects)
@@ -432,24 +437,22 @@ function changeParameters = (
 		valueType = checker.state.types.arrayItem(array) ?? ValueType.Never
 	}
 	when change is {
-		ArrayChange.push => [item]
 		ArrayChange.insert => [index, item]
 		ArrayChange.delete | ArrayChange.take => [index]
 		ArrayChange.reserve => {
 			let count = IntegerType { ...integer, minimum = 0n }
 			[{ name = "additional", valueType = ValueType.Integer(count) }]
 		}
-		ArrayChange.pop | ArrayChange.clear | ArrayChange.sort | ArrayChange.reverse => []
+		-- Several items are checked apart.
+		ArrayChange.push | ArrayChange.pop | ArrayChange.clear | ArrayChange.sort | ArrayChange.reverse => []
 	}
 }
 
 -- What the change does to the references to the items.
 function changeOf = (method: ArrayChange, valueType: ValueType, length: Side): Change => {
-	let isStable = valueType is ValueType.Array
-		and (valueType.onlyGrows() or valueType.isPool() or valueType.capacity() is not none)
+	let isStable = valueType is ValueType.Array and valueType.keepsPlaces()
 	when method is {
 		ArrayChange.reserve => if isStable { Change.Capacity } else { Change.Payload }
-		ArrayChange.push => if isStable { Change.RetainItems } else { Change.Payload }
 		ArrayChange.pop => Change.pop(length)
 		else => Change.Payload
 	}
@@ -470,7 +473,7 @@ function updateLength = (
 	}
 	mutable length = body.facts.resolve(given)
 	let { minimum, maximum } = length.interval
-	if change is ArrayChange.push | ArrayChange.insert {
+	if change == ArrayChange.insert {
 		body.facts.assign(local, length.plus(1n))
 		return
 	}
@@ -545,65 +548,20 @@ function checkOrder = (
 
 function arrayCall = (
 	checker: Checker
-	body: Body
 	array: Value
 	id: ArrayId
 	method: ArrayChange
 	values: Array<Value>
 	span: SourceSpan
-): Value? mutates checker.state, body => {
+): Value? mutates checker.state => {
 	if not checkOrder(checker, method, id, span) { return none }
 	let item = checker.state.types.itemType(id)
-	let capacity = id.capacity()
-	if method == ArrayChange.push and capacity is not none {
-		return inlinePush(checker, body, array, capacity, at(values, 0), span)
-	}
 	let result = when method is {
 		ArrayChange.take => item
 		ArrayChange.pop => checker.optional(item)
 		else => ValueType.Void
 	}
 	mutable operands = [copy array]
-	append(operands, values)
+	operands.push(...copy values)
 	changeCall(checker.state.code, method, operands, result, span)
-}
-
-function inlinePush = (
-	checker: Checker
-	body: Body
-	array: Value
-	capacity: UInt32
-	item: Value
-	span: SourceSpan
-): Value? mutates checker.state, body => {
-	let limit = BigInt(capacity)
-	let room = Bound {
-		left = array.side()
-		right = Side.within(Interval.exact(limit))
-		maximum = -1n
-	}
-	let operands = [copy array, copy item]
-	let proof = body.facts.prove(room)
-	if proof == Proof.always {
-		return changeCall(checker.state.code, ArrayChange.push, operands, ValueType.Void, span)
-	}
-	if proof == Proof.never {
-		checker.error(
-			codes.inlineFull
-			"This inline array is full ({capacity} items). Remove an item or increase its capacity"
-			span
-		)
-		return none
-	}
-	-- The handler sees the previous length. Only the successful path learns room.
-	let integer = ValueType.Integer(expressions.integer(checker))
-	let most = Value.integer(checker.state.code, limit, integer, span)
-	let length = arrays.length(checker, array, array.span())
-	let fits = comparisons.compared(checker, [length, most], [ComparisonOperator.less], span)
-		?? return none
-	let failure = errors.operationFailure(checker, body, "push", "CapacityError", [], span)
-		?? return none
-	body.facts.learn(room)
-	let push = changeCall(checker.state.code, ArrayChange.push, operands, ValueType.Void, span)
-	errors.choice(checker, fits, push, failure, ValueType.Void, span)
 }

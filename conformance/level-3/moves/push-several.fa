@@ -1,0 +1,25 @@
+type Person = { name: String, tags: Array<String> }
+mutable people: Array<Person> = []
+mutable others: Array<Person> = [{ name = "Ada", tags = ["a"] }, { name = "Bob", tags = [] }]
+
+-- A copy keeps the list, and nothing is shared with it.
+people.push(...copy others, { name = "Cleo", tags = ["c"] })
+others[0].tags.push("z")
+console.log(people[0].tags, others[0].tags, people.length)
+-- prints: ["a"] ["a", "z"] 3
+
+-- The last use moves the objects.
+people.push(...others)
+people[3].tags.push("y")
+console.log(people[0].tags, people[3].tags, people.length)
+-- prints: ["a"] ["a", "z", "y"] 5
+
+-- So does the last use of a field and of a parameter.
+type Team = { people: Array<Person>, name: String }
+function join = (team: Team, newcomers: Array<Person>) mutates team.people => {
+	team.people.push(...copy newcomers, { name = "last", tags = [] })
+}
+mutable team = Team { people = [], name = "red" }
+join(team, people)
+console.log(team.people.length, team.people.get(-1)?.name)
+-- prints: 6 last

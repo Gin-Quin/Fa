@@ -15,7 +15,7 @@ use { Body, ReturnRule } = root.scopes
 use syntax = root.syntax
 use { Parameter, View } = root.syntax
 use { Wants } = root.values
-use { append, small } = deps.foundation
+use { small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { Adapter, Candidate, fixedSlots } = adapters
 
@@ -194,7 +194,7 @@ function adapter = (
 	for node in view.arguments {
 		names.push(syntax.suppliedArgument(checker.tree, node)?.name ?? return none)
 	}
-	append(adapter.bound, names)
+	adapter.bound.push(...names)
 	let body = Body.new(ReturnRule.FieldDefault)
 	if adapter.fixed.length == 0 { adapter.fixed = fixedSlots(checker, first) }
 	let usage = Usage.Call { items = copy view.arguments, offset = 0, wants = Wants.Value }

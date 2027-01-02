@@ -1098,15 +1098,19 @@ impl<'tree> Checker<'tree> {
 		{
 			self.check_reference(body, local, previous.span)?;
 			if body.invalidated(&self.types, mark, local, &path, false) {
-				self.error(
-					codes::ARGUMENT_ALIAS,
-					"This code changes a value that an earlier part of the expression still uses, or waits while other tasks can change it. Put its result in a `let` first",
-					span,
-				);
+				self.report_held(span);
 				return None;
 			}
 		}
 		Some(())
+	}
+
+	pub(crate) fn report_held(&mut self, span: SourceSpan) {
+		self.error(
+			codes::ARGUMENT_ALIAS,
+			"This code changes a value that an earlier part of the expression still uses, or waits while other tasks can change it. Put its result in a `let` first",
+			span,
+		);
 	}
 
 	pub fn check_reference(&mut self, body: &Body, local: LocalId, span: SourceSpan) -> Option<()> {
@@ -1422,7 +1426,8 @@ fn same_owner(first: &Reference, next: &Reference) -> bool {
 		.all(|target| same(&first.targets[0], target))
 }
 
-fn returns_selection(mut value: &Expression) -> bool {
+/// Whether a call gives the place, or what holds it.
+pub(crate) fn returns_selection(mut value: &Expression) -> bool {
 	loop {
 		match &value.kind {
 			ExpressionKind::Index {

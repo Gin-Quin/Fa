@@ -1,6 +1,6 @@
 -- The declared effects on the sides of a relation. The checker follows the links as a whole, so a
 -- path that names a side stands for them.
-use { append, itemsBetween } = deps.foundation
+use { itemsBetween } = deps.foundation
 use { Name } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { EffectPath, Root, Step } = root.access.core
@@ -35,7 +35,7 @@ export namespace = {
 			others.deleteWhere((side) => side.relation.kind != RelationKind.ownerField)
 			let declaration = relations.declarationOf(checker, owner.object)
 			if declaration is not none {
-				append(others, relations.oneWaySides(checker, declaration))
+				others.push(...relations.oneWaySides(checker, declaration))
 			}
 			for side in others { sides.push({ ...side, end = End.target }) }
 		}

@@ -112,7 +112,7 @@ export namespace = {
 		while let point = pending.pop() {
 			if not visited.add(point) { continue }
 			if isWanted(point) { return point }
-			for next in following(analysis, point, place) { pending.push(next) }
+			pending.push(...following(analysis, point, place))
 		}
 		none
 	}

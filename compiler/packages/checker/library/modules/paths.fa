@@ -624,8 +624,8 @@ function enterDeclarations = (
 	mutable locals: Array<SeenLocal> = []
 	mutable types: Array<UInt64> = []
 	for node in declarations {
-		for read in signatures.readReflected(checker, body, node) { types.push(read) }
-		for local in signatures.localsAround(checker, body, node) { locals.push(local) }
+		types.push(...signatures.readReflected(checker, body, node))
+		locals.push(...signatures.localsAround(checker, body, node))
 	}
 	let context = constants.contextIdentity(checker)
 	let turn = identity.pair(context, identity.ofList(types))

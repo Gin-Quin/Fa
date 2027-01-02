@@ -273,7 +273,7 @@ export namespace = {
 		-- What a call gives to the code: its captures, its parameters, then its requirements.
 		function inputs = (self, parameterCount: Integer): Array<LocalId> => {
 			mutable inputs = self.captures()
-			for parameter in self.parameters(parameterCount) { inputs.push(parameter) }
+			inputs.push(...self.parameters(parameterCount))
 			inputs
 		}
 
@@ -290,7 +290,7 @@ export namespace = {
 		function parameters = (self, parameterCount: Integer): Array<LocalId> => {
 			mutable parameters: Array<LocalId> = []
 			for position in 0..parameterCount { parameters.push(deps.foundation.small(position)) }
-			for requirement in self.requirements { parameters.push(requirement) }
+			parameters.push(...self.requirements)
 			parameters
 		}
 
@@ -682,6 +682,10 @@ export namespace = {
 		function isPool = (self): Boolean => self.storage.isPool()
 
 		function onlyGrows = (self): Boolean => self.storage.onlyGrows()
+
+		-- Whether the items stay where they are when others come.
+		function keepsPlaces = (self): Boolean =>
+			self.onlyGrows() or self.isPool() or self.capacity() is not none
 
 		-- The ordinary array of the same items.
 		function dynamic = (self): ArrayId => ArrayId {
@@ -1556,9 +1560,7 @@ export namespace = {
 			ValueType.Table as id => parts.push(self.tableItem(id))
 			ValueType.Function as { id } => {
 				use signature = self.signature(id)
-				for parameter in signature.parameters { parts.push(parameter) }
-				parts.push(signature.result)
-				parts.push(signature.errors)
+				parts.push(...signature.parameters, signature.result, signature.errors)
 			}
 			ValueType.Task as { id } => {
 				let task = self.task(id)
@@ -1566,7 +1568,7 @@ export namespace = {
 				parts.push(task.errors)
 			}
 			ValueType.Union as id => {
-				for alternative in self.alternatives(id) { parts.push(alternative) }
+				parts.push(...self.alternatives(id))
 			}
 			ValueType.Tagged as { id } => {
 				let data = self.tagged(id).data()
@@ -1596,7 +1598,7 @@ export namespace = {
 			ValueType.Function as { id } => {
 				use signature = self.signature(id)
 				mutable parts = [signature.result, signature.errors]
-				for parameter in signature.parameters { parts.push(parameter) }
+				parts.push(...signature.parameters)
 				parts
 			}
 			ValueType.Pointer => []
@@ -3166,6 +3168,12 @@ export namespace = {
 		consoleError
 		arrayPush
 
+		-- Adds every item of a collection to an array or a pool.
+		arrayAppend
+
+		-- Makes room for the items that several calls are about to add.
+		arrayReserve
+
 		-- Gives the slot of the new item.
 		poolAdd
 
@@ -3217,7 +3225,7 @@ export namespace = {
 		}
 
 		function changesArray = (self): Boolean => when self is {
-			Self.arrayPush | Self.poolAdd | Self.arrayInsert | Self.arrayDelete | Self.arrayTake | Self.arrayPop | Self.arraySort | Self.arraySwap | Self.arrayReverse | Self.tablePut | Self.tableTake =>
+			Self.arrayPush | Self.arrayAppend | Self.arrayReserve | Self.poolAdd | Self.arrayInsert | Self.arrayDelete | Self.arrayTake | Self.arrayPop | Self.arraySort | Self.arraySwap | Self.arrayReverse | Self.tablePut | Self.tableTake =>
 				true
 			else => false
 		}

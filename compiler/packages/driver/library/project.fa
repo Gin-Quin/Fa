@@ -5,7 +5,7 @@ use { namedFiles } = deps.checker.modules.core
 use { exportedComponent } = deps.checker.syntax
 use { Codebase, FileKind, Layout, Root, SourceFile } = deps.codebase.codebase
 use { fromPaths, scanStandalone } = deps.codebase.codebase
-use { append, at, paths, small } = deps.foundation
+use { at, paths, small } = deps.foundation
 use { lower } = deps.lowering.lowering
 use { ParsedFiles, parseFiles } = deps.parser.parser
 use { Diagnostic, error as diagnosticError } = deps.parser.diagnostics
@@ -116,7 +116,7 @@ export namespace = {
 			if parsed.tree.hasErrors() { break }
 			let named = namedFiles(parsed, project.codebase, found, target)
 			found = [for index in named { if not loaded.includes(index) { index } }]
-			append(loaded, found)
+			loaded.push(...found)
 		}
 		-- The files of the last check, when the next one reads the same texts.
 		mutable known: ParsedFiles? = none
@@ -135,7 +135,7 @@ export namespace = {
 			let entry = loaded.indexOf(project.entry) ?? 0
 			let result = check(parsed, project.codebase, loaded, entry, target, answers)
 			when result is {
-				CheckResult.Requested as { files } => for index in files { loaded.push(index) }
+				CheckResult.Requested as { files } => loaded.push(...files)
 				CheckResult.Asked as { asked } => {
 					for { name, text } in asked.functions { derived[name] = text }
 					let functionsFile = project.codebase.derived()

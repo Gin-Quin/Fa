@@ -1,7 +1,7 @@
 -- Decides once per entry point which initializers to call, and in what order. A value of the entry
 -- that something needs before its statement gets an initializer too, when the program is checked
 -- again.
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { Name } = deps.parser.nodes
 use { Checker } = root.check
 use { Body, Local, LocalId, ModuleId, Statement, Test } = root.checked.core
@@ -153,8 +153,7 @@ function neededEarly = (
 	mutable called: Set<Integer> = []
 	function add = (uses: Uses) => {
 		mutable calls = copy uses.calls
-		append(calls, uses.destroys)
-		append(calls, uses.handlers)
+		calls.push(...uses.destroys, ...uses.handlers)
 		mutable reads = graph.call(calls, called)
 		-- The entry reads the values that it starts from its own locals.
 		for local in uses.locals {
@@ -283,10 +282,8 @@ type Graph = {
 			if not seen.add(position) { continue }
 			use node = self.functions.get(position)
 			if node is none { continue }
-			append(reads, node.modules)
-			append(pending, node.calls)
-			append(pending, node.handlers)
-			append(pending, node.destroys)
+			reads.push(...node.modules)
+			pending.push(...node.calls, ...node.handlers, ...node.destroys)
 		}
 		reads
 	}
@@ -303,7 +300,7 @@ type Graph = {
 			let id = pending.pop() ?? break
 			if not seen.add(id) { continue }
 			found.push(id)
-			append(pending, at(self.reads, id))
+			pending.push(...at(self.reads, id))
 		}
 		found
 	}

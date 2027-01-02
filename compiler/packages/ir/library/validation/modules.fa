@@ -69,9 +69,7 @@ function checkCalled = (
 		validator.report(Rule.validFunction, "an entry that exposes module values is called")
 	}
 	if owner.outside is Outside.Foreign {
-		for callback in owner.outside.callbacks() {
-			reach.pending.push(callback)
-		}
+		reach.pending.push(...owner.outside.callbacks())
 	}
 	owner.body.eachStatement((statement) => inspect(validator, statement, reach))
 }

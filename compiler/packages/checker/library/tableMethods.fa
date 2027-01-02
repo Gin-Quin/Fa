@@ -1,6 +1,6 @@
 -- A table mutator names its receiver as a place. Bind the path and each argument before looking up
 -- a key, including an unused default value.
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use indices = root.access.indices
@@ -409,7 +409,7 @@ function entryPlace = (
 	let block = position.intoBlock(checker.state.code)
 	mutable statements = copy prefix
 	use inside = checker.state.code.block(block.block)
-	append(statements, inside.statements)
+	statements.push(...copy inside.statements)
 	inside.statements = statements
 	let index = branches.intoValue(checker, block, span)
 	let optional = name == "get"

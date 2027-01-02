@@ -8,26 +8,26 @@ async function main(): Void {
 	local length: Observer = observer()
 	defer_drop(length, end)
 	defer_drain()
-	local %7: Source? = source(%numbers)
-	local %0: Function<(): Function<(): Void>?> = closure show_length(move(%7), borrow(numbers))
+	local %8: Source? = source(%numbers)
+	local %0: Function<(): Function<(): Void>?> = closure show_length(move(%8), borrow(numbers))
 	call observer.watch(length, move(%0))
 	local second: Observer = observer()
 	defer_drop(second, end)
 	defer_drain()
-	local %8: Source? = source(%numbers)
-	local %1: Function<(): Function<(): Void>?> = closure show_second(move(%8), borrow(numbers))
+	local %9: Source? = source(%numbers)
+	local %1: Function<(): Function<(): Void>?> = closure show_second(move(%9), borrow(numbers))
 	call observer.watch(second, move(%1))
 	call console.log("first")
-	local %9: Boolean = not_equal(numbers[0], 9)
-	if %9 {
+	local %10: Boolean = not_equal(numbers[0], 9)
+	if %10 {
 		numbers[0] = 9
 		change(%numbers, items, item(0))
 	}
 	call task.yield()
 	call console.log("push")
-	local %10: Int53 = length(numbers)
+	local %11: Int53 = length(numbers)
 	change(%numbers, length)
-	change(%numbers, items, item(%10))
+	change(%numbers, items, item(%11))
 	call array.push(numbers, 2)
 	call task.yield()
 	call console.log("swap")
@@ -36,14 +36,34 @@ async function main(): Void {
 	call array.swap(numbers, 0, 1)
 	call task.yield()
 	call console.log("pop")
-	local %11: Int53 = length(numbers)
-	local %12: Boolean = greater(%11, 0)
-	if %12 {
-		local %13: Int53 = subtract(%11, 1)
+	local %12: Int53 = length(numbers)
+	local %13: Boolean = greater(%12, 0)
+	if %13 {
+		local %14: Int53 = subtract(%12, 1)
 		change(%numbers, length)
-		change(%numbers, items, item(%13))
+		change(%numbers, items, item(%14))
 	}
 	local %2: Int53? = call array.pop(numbers)
+	call task.yield()
+	call console.log("append")
+	local more: Array<Int53> = array(4, 5)
+	local %15: Int53 = length(more)
+	local %16: Boolean = greater(%15, 0)
+	if %16 {
+		local %17: Int53 = length(numbers)
+		local %18: Int53 = add(%17, %15)
+		change(%numbers, length)
+		local %19: Int53 = %17
+		loop @0 {
+			local %20: Boolean = equal(%19, %18)
+			if %20 {
+				break @0
+			}
+			change(%numbers, items, item(%19))
+			%19 = add(%19, 1)
+		}
+	}
+	call array.append(numbers, more)
 	call task.yield()
 }
 

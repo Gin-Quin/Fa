@@ -5,7 +5,9 @@ use {
 	Call
 	Callee as CalledFunction
 	calleeResult
+	changeOf
 	constructorShape
+	FloatFunction
 	Function
 	FunctionId
 	LocalId
@@ -16,11 +18,10 @@ use {
 	Program
 	Statement
 	statementInputs
-	StringOperation
 	stringConstant
+	StringOperation
 	stringOperationType
 	UnaryOperator
-	FloatFunction
 	Value
 	valueInputs
 } = deps.ir.program.core
@@ -310,8 +311,11 @@ function addStatement = (
 			addLive(translator, lines, input.place.local, false)
 		}
 	}
-	let line = lineOf(program, translator, statement)
-	lines.push(translator.tree.addStatement(line))
+	-- An array of JavaScript finds its room itself.
+	if changeOf(statement) != Builtin.arrayReserve {
+		let line = lineOf(program, translator, statement)
+		lines.push(translator.tree.addStatement(line))
+	}
 	when statement is {
 		Statement.Declare as { local, value } =>
 			addLive(translator, lines, local, value is not none)

@@ -1,0 +1,48 @@
+file "push_several.fa"
+entry %entry
+
+function grow(mut items: Array<NativeInteger>, others: Array<NativeInteger>): Void {
+	call array.append(items, others)
+	local %0: NativeInteger = length(others)
+	local %1: NativeInteger = add(1, %0)
+	local %2: NativeInteger = length(others)
+	local %3: NativeInteger = add(%1, %2)
+	call array.reserve(items, %3)
+	call array.push(items, 1)
+	call array.append(items, others)
+	call array.append(items, copy(others))
+}
+
+function %entry(): Void {
+	local rows: Array<Array<NativeInteger>> = array()
+	local %0: Array<NativeInteger> = array(1)
+	local %1: Array<NativeInteger> = array(2)
+	local others: Array<Array<NativeInteger>> = array(move(%0), move(%1))
+	call array.append(rows, copy(others))
+	local %2: Array<NativeInteger> = array(3)
+	local %3: NativeInteger = length(others)
+	local %4: NativeInteger = add(1, %3)
+	call array.reserve(rows, %4)
+	call array.append(rows, move(others))
+	call array.push(rows, move(%2))
+	local small: InlineArray<NativeInteger, 4> = array(1)
+	local numbers: Array<NativeInteger> = array(2)
+	local %5: Array<NativeInteger> = array(3)
+	call grow(borrow(numbers), %5)
+	do {
+		local %6: NativeInteger = length(small)
+		local %7: NativeInteger = length(numbers)
+		local %8: NativeInteger = add(1, %7)
+		local %9: NativeInteger = add(%6, %8)
+		local %10: Boolean = less(%9, 5)
+		if %10 {
+			call array.append(small, numbers)
+			call array.push(small, 4)
+		} else {
+			local %11: CapacityError.InlineFull = tag(CapacityError.InlineFull)
+			throw %11
+		}
+	} catch _: CapacityError.InlineFull {
+	}
+	call console.log(rows, numbers, small)
+}

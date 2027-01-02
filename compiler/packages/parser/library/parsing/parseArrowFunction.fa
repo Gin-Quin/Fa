@@ -143,7 +143,7 @@ function resolveSignature = (
 			if lastClauseRank(signature) >= 2 {
 				context.errorAt(left, "`requires` must be written once, {clauseOrder}")
 			}
-			for requirement in requirements { signature.requirements.push(requirement) }
+			signature.requirements.push(...requirements)
 		}
 		Node.Throws as { signature as inner, errors } => {
 			resolveSignature(context, inner, signature)

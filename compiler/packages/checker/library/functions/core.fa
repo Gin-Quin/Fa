@@ -298,9 +298,7 @@ export namespace = {
 					}
 				}
 				View.Destructuring as { pattern } => {
-					for name in syntax.bindingNames(checker.tree, pattern) {
-						checker.state.topLevelValues.push(name)
-					}
+					checker.state.topLevelValues.push(...syntax.bindingNames(checker.tree, pattern))
 				}
 				View.Declaration | View.Use as { name } => {
 					checker.state.topLevelValues.push(name)
@@ -810,7 +808,7 @@ export namespace = {
 		if syntax.spread(checker.tree, node) is not none {
 			checker.error(
 				codes.invalidSpread
-				"Spread a collection only into a variadic parameter"
+				"Spread a collection only into a list, a variadic parameter, `push` or the `add` of a pool"
 				checker.span(node)
 			)
 			return none
@@ -1747,7 +1745,7 @@ function afterCall = (
 		let block = value.intoBlock(checker.state.code)
 		let changes = mutableProperties.setChanged(checker, body, known, span) ?? return none
 		use written = checker.state.code.block(block.block)
-		deps.foundation.append(written.statements, changes)
+		written.statements.push(...changes)
 		return branches.intoValue(checker, block, span)
 	}
 	whenExpressions.held(checker, body, value, span, (checker, body, local): Value? => {

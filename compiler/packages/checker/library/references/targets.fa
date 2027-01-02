@@ -51,9 +51,7 @@ export namespace = {
 				}
 				return full
 			}
-			for step in path {
-				full.push(copy step)
-			}
+			full.push(...copy path)
 			full
 		}
 

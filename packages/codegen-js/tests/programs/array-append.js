@@ -1,0 +1,44 @@
+const numbers = [1];
+const more = [2, 3];
+for (const item of more) numbers.push(item);
+numbers.push(4);
+for (const item of more) numbers.push(item);
+const all = [];
+for (const item of numbers) all.push(item);
+for (const item of numbers) all.push(item);
+const letters = [97, 98];
+const data = Uint8Array.from(letters);
+for (const item of data) all.push(item);
+console.log(`[${all.join(", ")}]`);
+const names = ["a"];
+const others = ["b", "c"];
+for (const item of others) names.push(item);
+names.push(undefined);
+console.log(`[${names.map(item => item === undefined ? "none" : $quote(item)).join(", ")}] [${others.map(item => $quote(item)).join(", ")}]`);
+const first = [1];
+const second = [2];
+const third = [3];
+const rows = [first];
+const added = [second, third];
+for (const item of added) rows.push([...item]);
+added[0].push(9);
+console.log(`[${rows.map(item => `[${item.join(", ")}]`).join(", ")}]`, `[${added.map(item => `[${item.join(", ")}]`).join(", ")}]`);
+const solid = {x: 1, y: 2};
+const other = {x: 3, y: 4};
+const solids = [solid, other];
+const points = [];
+for (const item of solids) points.push({x: item.x});
+console.log(`[${points.map(item => `{ x = ${item.x} }`).join(", ")}]`);
+const small = [0];
+for (const item of numbers) small.push(item);
+console.log(`[${small.join(", ")}]`);
+const twice = [];
+for (const item of numbers) twice.push(item);
+for (const item of numbers) twice.push(item);
+const count = twice.length;
+console.log(count);
+
+function $quote(text) {
+	const escapes = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t", "\0": "\\0"};
+	return `"${text.replace(/[\\"\n\r\t\0]/g, character => escapes[character])}"`;
+}

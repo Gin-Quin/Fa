@@ -83,6 +83,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `array(1, 2)`, `array()` | `[1, 2]`, `[]` |
 | `length(items)`, `items[index]`, `users[0].name = "Ada"` | `items.length`, `items[index]`, `users[0].name = "Ada";` |
 | `call array.push(items, value)` | `items.push(value);` |
+| `call array.append(items, others)` | `for (const item of others) items.push(item);`, because `items.push(...others)` overflows the stack on a long list |
 | `call array.insert(items, index, value)` | `items.splice(index, 0, value);` |
 | `call array.delete(items, index)` | `items.splice(index, 1);` |
 | `call array.take(items, index)` | `items.splice(index, 1)[0]` |

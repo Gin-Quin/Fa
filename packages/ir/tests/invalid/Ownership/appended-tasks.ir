@@ -1,0 +1,9 @@
+file "main.fa"
+entry main
+
+async function main(): Void {
+	local task: Task<Void> = start main()
+	local tasks: Array<Task<Void>> = array()
+	local others: Array<Task<Void>> = array(move(task))
+	call array.append(tasks, copy(others))
+}

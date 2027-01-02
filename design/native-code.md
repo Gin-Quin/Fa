@@ -110,7 +110,7 @@ An **inline array** has the same header. Its block takes the whole capacity with
 
 A **view** is the temporary header of some items of another array: the address of the first one, their number and a capacity that no array has, 2⁶², which marks it. It owns nothing and is never released. A function borrows it like any array, and an item can be written through it. A slice is a copy of a view.
 
-Generated code finds, copies, moves, releases and compares the items. It also adds one at the end of a block that has room, and takes the last one out. The runtime does what moves the other items or changes the block, as bytes: it opens and closes the room of an item, swaps, reverses and sorts. The sort calls the generated function that gives the order of two items, and it is stable.
+Generated code finds, copies, moves, releases and compares the items. It also adds one at the end of a block that has room, and takes the last one out. To append a collection, it makes room for all the items once. Items that stand side by side and need no code to be copied go in as a block of bytes, and so do those of a moved array of the same type. The others go in one by one. The runtime does what moves the other items or changes the block, as bytes: it opens and closes the room of an item, swaps, reverses and sorts. The sort calls the generated function that gives the order of two items, and it is stable.
 
 ### Growing arrays
 

@@ -186,9 +186,7 @@ export namespace = {
 				)
 			)
 		}
-		for argument in entry.ownArguments() {
-			inputs.push(argument)
-		}
+		inputs.push(...entry.ownArguments())
 		let callee = calleeOf(program, module, id, inputs)
 		let status = callForStatus(module, callee, ownSlots(), inputs)
 		if waits {

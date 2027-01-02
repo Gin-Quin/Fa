@@ -1,0 +1,18 @@
+mutable items: GrowingArray<Integer> = [1]
+use first = items[0]
+let others = [2, 3]
+items.push(...others, 4, ...others)
+console.log(first, items)
+-- prints: 1 [1, 2, 3, 4, 2, 3]
+mutable names: GrowingArray<String> = []
+for i in 0..20 { names.push("name {i}", ...["a {i}", "b {i}"]) }
+console.log(names.length, names.get(19), names.get(-1))
+-- prints: 60 a 6 b 19
+
+-- A growing array gives its items to any other one.
+mutable copies: Array<String> = ["first"]
+copies.push(...names, "last")
+mutable again: GrowingArray<String> = []
+again.push(...names)
+console.log(copies.length, copies.get(1), copies.get(60), again == names)
+-- prints: 62 name 0 b 19 true

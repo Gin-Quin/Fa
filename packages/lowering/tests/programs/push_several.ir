@@ -1,0 +1,40 @@
+file "push_several.fa"
+entry %entry
+
+function grow(mut items: Array<Int53>, others: Array<Int53>): Void {
+	call array.append(items, others)
+	call array.push(items, 1)
+	call array.append(items, others)
+	call array.append(items, copy(others))
+}
+
+function %entry(): Void {
+	local rows: Array<Array<Int53>> = array()
+	local %0: Array<Int53> = array(1)
+	local %1: Array<Int53> = array(2)
+	local others: Array<Array<Int53>> = array(move(%0), move(%1))
+	call array.append(rows, copy(others))
+	local %2: Array<Int53> = array(3)
+	call array.append(rows, move(others))
+	call array.push(rows, move(%2))
+	local small: InlineArray<Int53, 4> = array(1)
+	local numbers: Array<Int53> = array(2)
+	local %3: Array<Int53> = array(3)
+	call grow(borrow(numbers), %3)
+	do {
+		local %4: Int53 = length(small)
+		local %5: Int53 = length(numbers)
+		local %6: Int53 = add(1, %5)
+		local %7: Int53 = add(%4, %6)
+		local %8: Boolean = less(%7, 5)
+		if %8 {
+			call array.append(small, numbers)
+			call array.push(small, 4)
+		} else {
+			local %9: CapacityError.InlineFull = tag(CapacityError.InlineFull)
+			throw %9
+		}
+	} catch _: CapacityError.InlineFull {
+	}
+	call console.log(rows, numbers, small)
+}

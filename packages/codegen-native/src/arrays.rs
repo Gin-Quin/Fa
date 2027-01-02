@@ -5,8 +5,8 @@
 use std::slice;
 
 use fa_ir::{
-	ArrayChange, ArrayStorage, BinaryOperator, Builtin, Kind, LengthUse, Operand, PathStep, Range,
-	Type,
+	ArrayChange, ArrayStorage, BinaryOperator, Builtin, Kind, LengthUse, Operand, PathStep, Place,
+	Range, Type,
 };
 
 use crate::comparison::Equality;
@@ -200,6 +200,9 @@ impl<'a> Body<'_, 'a> {
 			.and_then(Type::sequence)
 			.expect("validated change");
 		let collection = record.value_type;
+		if let (Builtin::ArrayAppend, Some(source)) = (change.method, change.value) {
+			return self.append(change.place, source);
+		}
 		// The new item can come from the array itself: it is taken before anything moves.
 		let new = (change.value)
 			.map(|operand| {
@@ -254,7 +257,72 @@ impl<'a> Body<'_, 'a> {
 				let order = writer.type_function(TypeFunction::Order(item.clone()))?;
 				writer.call(&runtime::ARRAY_SORT, &[array, size(item), order]);
 			}
+			(Builtin::ArrayReserve, [count], _) => writer.reserve(collection, &array, count),
 			_ => unreachable!("validated change"),
+		}
+		Ok(())
+	}
+
+	/// Adds the items of a collection: after the last one, or in the slots of a pool.
+	fn append(&mut self, receiver: &Place, source: &Operand) -> Result<()> {
+		let place = source.place().expect("validated source");
+		let gives = self.gives(source);
+		let (given, stored) = match gives {
+			// Its items leave with it, and its block goes at the end.
+			true => {
+				let stored = self.stored_type(place);
+				let whole = self.writer.temporary(stored);
+				self.store_operand(source, stored, &whole)?;
+				(whole, stored)
+			}
+			false => self.designate(place)?,
+		};
+		let (from, given_item) = stored.collection().expect("validated source");
+		let (address, array_type) = self.designate(receiver)?;
+		let (to, item) = array_type.sequence().expect("validated change");
+		let writer = &mut self.writer;
+		let given = writer.contents(stored, from.kind(), &given);
+		let array = writer.contents(array_type, to.kind(), &address);
+		let (from, to) = (from.value_type, to.value_type);
+		let is_pool = to.is_pool();
+		let count = writer.count(from, &given);
+		let end = writer.length(&array);
+		if !is_pool {
+			writer.lengthen(to, &array, &end, &count);
+		}
+		let is_adjacent = |collection| !is_growing(collection) && collection.key().is_none();
+		let keeps_bytes = given_item == item && (gives || !Layout::of(item).managed);
+		if keeps_bytes && is_adjacent(from) && is_adjacent(to) {
+			let items = writer.load(Machine::Pointer, &given);
+			let target = writer.item(to, &array, &end);
+			writer.copy_items(&items, &target, &count, item);
+		} else {
+			// A pool gives its items without the positions of the free slots.
+			let counter = (from.is_pool() && !is_pool).then(|| writer.temporary(&POSITION));
+			if let Some(counter) = &counter {
+				writer.store(&end, counter);
+			}
+			writer.each_item(from, &given, |writer, position, place| {
+				let position = match &counter {
+					_ if is_pool => writer.open_slot(to, &array),
+					None => writer.result(WORD, format_args!("add {end}, {}", position.name)),
+					Some(counter) => {
+						let position = writer.load(WORD, counter);
+						let next = writer.result(WORD, format_args!("add {position}, 1"));
+						writer.store(&next, counter);
+						position
+					}
+				};
+				let target = writer.item(to, &array, &position);
+				if !gives {
+					return writer.transfer(Transfer::Copy, given_item, place, item, &target);
+				}
+				let place = writer.whole(given_item, place)?;
+				writer.hand_over(given_item, &place, item, &target)
+			})?;
+		}
+		if gives {
+			writer.release_collection(from, &given);
 		}
 		Ok(())
 	}
@@ -456,14 +524,44 @@ impl Writer<'_, '_> {
 
 	/// The place of a new item before the one at a position. It holds anything.
 	fn insert(&mut self, array_type: &Type, array: &Word, position: &Word) -> Word {
-		let least_capacity = match array_type {
-			Type::Array(_, ArrayStorage::Inline(capacity)) => *capacity,
-			_ => LEAST_CAPACITY,
-		};
-		let item = size(item_type(array_type));
-		let least_capacity = Word::new(WORD, least_capacity);
-		let arguments = [array.clone(), position.clone(), item, least_capacity];
+		let arguments = [
+			array.clone(),
+			position.clone(),
+			size(item_type(array_type)),
+			least_capacity(array_type),
+		];
 		self.compute(&runtime::ARRAY_OPEN, &arguments)
+	}
+
+	/// Makes sure that the block has room for more items.
+	fn reserve(&mut self, array_type: &Type, array: &Word, count: &Word) {
+		let arguments = [
+			array.clone(),
+			count.clone(),
+			size(item_type(array_type)),
+			least_capacity(array_type),
+		];
+		self.call(&runtime::ARRAY_RESERVE, &arguments);
+	}
+
+	/// Adds items that hold anything after the last one, at `end`.
+	fn lengthen(&mut self, array_type: &Type, array: &Word, end: &Word, count: &Word) {
+		if is_growing(array_type) {
+			return self.extend(array_type, array, count);
+		}
+		self.reserve(array_type, array, count);
+		let next = self.result(WORD, format_args!("add {end}, {}", count.name));
+		let length = self.offset(array, LENGTH);
+		self.store(&next, &length);
+	}
+
+	/// Copies the bytes of items that stand side by side.
+	fn copy_items(&mut self, source: &Word, target: &Word, count: &Word, item: &Type) {
+		let size = size(item);
+		let bytes = self.result(WORD, format_args!("mul {count}, {}", size.name));
+		self.emit(format_args!(
+			"call void @llvm.memcpy.p0.p0.i64({target}, {source}, {bytes}, i1 false)"
+		));
 	}
 
 	/// Takes an item out of a collection: for `result`, or to release it.
@@ -629,12 +727,16 @@ impl Writer<'_, '_> {
 				writer.release(item, place)
 			})?;
 		}
-		if value_type.key().is_some() {
-			self.call(&runtime::TABLE_RELEASE, slice::from_ref(array));
-		} else {
-			self.release_items_block(value_type, array);
-		}
+		self.release_collection(value_type, array);
 		Ok(())
+	}
+
+	/// Gives back the blocks of a collection, whose items own nothing any more.
+	fn release_collection(&mut self, collection: &Type, address: &Word) {
+		match collection.key() {
+			Some(_) => self.call(&runtime::TABLE_RELEASE, slice::from_ref(address)),
+			None => self.release_items_block(collection, address),
+		}
 	}
 
 	pub fn release_items_block(&mut self, array_type: &Type, array: &Word) {
@@ -712,6 +814,15 @@ impl Writer<'_, '_> {
 	}
 }
 
+/// The number of items that the first block of an array can hold.
+fn least_capacity(array_type: &Type) -> Word {
+	let capacity = match array_type {
+		Type::Array(_, ArrayStorage::Inline(capacity)) => *capacity,
+		_ => LEAST_CAPACITY,
+	};
+	Word::new(WORD, capacity)
+}
+
 /// The size of an item, as an argument of the runtime.
 pub fn size(item: &Type) -> Word {
 	Word::new(WORD, Layout::of(item).size)
@@ -719,6 +830,5 @@ pub fn size(item: &Type) -> Word {
 
 /// The type of the items of a collection.
 pub fn item_type(value_type: &Type) -> &Type {
-	let sequence = value_type.sequence().or_else(|| value_type.bytes());
-	sequence.expect("a collection").1
+	value_type.collection().expect("a collection").1
 }

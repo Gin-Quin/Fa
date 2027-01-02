@@ -27,7 +27,7 @@ use { orderLocals } = deps.ir.program.locals
 use { Ownership, TypeId, TypeKind, Types } = deps.ir.types
 use { Diagnostic } = deps.parser.diagnostics
 use { SourceMap, SourceSpan } = deps.parser.source
-use { append, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { Assembly } = root.assembly
 use {
 	Analysis
@@ -383,7 +383,10 @@ function store = (
 	let source = site.input(index)
 	let span = source?.span ?? site.span()
 	mutable category = categoryOf(types, program, analysis, place, source)
-	let from = sourceType(types, program, analysis, place, source)
+	mutable from = sourceType(types, program, analysis, place, source)
+	let isSpread = changeOf(analysis.step(here)) == Builtin.arrayAppend
+	-- An append stores the items of the collection, not the collection.
+	if isSpread and from is not none { from = types.collectionItem(from) }
 	let to = destinationType(types, program, analysis, here, index)
 	if from is not none and to is not none {
 		let stored = projected(types, from, to, input)
@@ -394,6 +397,7 @@ function store = (
 				cannotTake(program, analysis, here, place, span, false)
 			}
 		}
+		if stored.omits and isSpread { return uniqueCopy(program, analysis, place, span) }
 		if stored.omits {
 			decision.omitted.push({ place = copy place, source = from, target = stored.target })
 		}

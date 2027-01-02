@@ -14,7 +14,7 @@ use {
 	statementCallee
 	valueInputs
 } = deps.ir.program.core
-use { append, at } = deps.foundation
+use { at } = deps.foundation
 use { Contracts } = root.ownership.contracts
 use { computes, createdFunction, Flow, newSteps } = root.ownership.flow
 use { Notes } = root.ownership.notes
@@ -64,7 +64,7 @@ export namespace = {
 			if at(escapes, local) { continue }
 			assert local < escapes.length
 			escapes[local] = true
-			append(pending, at(sources, local))
+			pending.push(...at(sources, local))
 		}
 		escapes
 	}
@@ -115,7 +115,7 @@ export namespace = {
 				if place is not none { appendKnown(captured, captures, place.local) }
 			}
 			use access = at(accesses, here)
-			append(access.captured, captured)
+			access.captured.push(...captured)
 			for { place } in access.captured { access.reads.push({ place = copy place }) }
 		}
 	}
@@ -140,7 +140,7 @@ function closurePaths = (
 		let input = copy given.get(read.local)
 		if input is not Operand.Place { continue }
 		mutable path = copy input.place
-		append(path.path, read.path)
+		path.path.push(...copy read.path)
 		paths.push({ place = places.resolve(path), point = here })
 		appendKnown(paths, captures, input.place.local)
 	}
@@ -180,5 +180,5 @@ function appendKnown = (
 	local: LocalId
 ) mutates paths => {
 	use known = captures.get(local)
-	if known is not none { append(paths, known) }
+	if known is not none { paths.push(...copy known) }
 }

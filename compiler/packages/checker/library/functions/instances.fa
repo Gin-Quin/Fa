@@ -23,7 +23,6 @@ use recursion = root.functions.recursion
 use functionValues = root.functions.values
 use callableLocals = root.generics.callables.locals
 use identity = root.identity
-use { Hasher } = root.identity
 use modules = root.modules.core
 use paths = root.modules.paths
 use { Home } = root.names
@@ -37,7 +36,7 @@ use syntax = root.syntax
 use { View } = root.syntax
 use owned = root.tasks.owned
 use { BlockValue, CallFact, Value, Wants } = root.values
-use { at, small } = deps.foundation
+use { Hasher, at, small } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 

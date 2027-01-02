@@ -6,7 +6,7 @@ use { Dependent, Owner, Selection } = root.checked.core
 use { Clause, Contract } = root.contracts.core
 use { Condition, Side } = root.facts
 use identities = root.identity
-use { Hasher } = root.identity
+use { Hasher } = deps.foundation
 
 export namespace = {
 	function contractIdentity = (checker: Checker, contract: Contract): UInt64 => {

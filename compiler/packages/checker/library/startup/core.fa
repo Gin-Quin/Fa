@@ -1,7 +1,7 @@
 -- Every value of a file lives in module storage. A statement of the entry starts its own value
 -- where it stands. The other ones, and those that something needs earlier, have an initializer, an
 -- ordinary checked function.
-use { at, small } = deps.foundation
+use { Hasher, at, small } = deps.foundation
 use { DeclarationKind, Name, NodeId } = deps.parser.nodes
 use { SourceSpan } = deps.parser.source
 use { RunningCode } = root.access.overlap
@@ -25,7 +25,6 @@ use expressions = root.expressions
 use { Side } = root.facts
 use functionValues = root.functions.values
 use identity = root.identity
-use { Hasher } = root.identity
 use { Interval } = root.intervals
 use modules = root.modules.core
 use objects = root.objects.core

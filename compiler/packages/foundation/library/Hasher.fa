@@ -1,0 +1,112 @@
+let wordCount = 2n ** 64
+
+-- SipHash with one round for each word and three at the end. A list is its length and its
+-- items, a text its bytes and 255.
+export type = {
+	first: UInt64 = 0x736F6D6570736575
+	second: UInt64 = 0x646F72616E646F6D
+	third: UInt64 = 0x6C7967656E657261
+	fourth: UInt64 = 0x7465646279746573
+
+	-- The bytes that wait for a whole word, and how many there are.
+	tail: UInt64 = 0
+	waiting: Integer where self is in 0..=7 = 0
+	length: UInt64 = 0
+
+	-- A 64-bit number, a count, or the position of a member in its declaration.
+	function number = (self, value: UInt64) mutates self => {
+		self.length = self.length.wrappingAdd(8)
+		if self.waiting == 0 {
+			self.compress(value)
+			return
+		}
+		let shift = 8 * self.waiting
+		self.compress(self.tail.bitOr(value.shiftLeft(shift)))
+		self.tail = value.shiftRight(64 - shift)
+	}
+
+	function count = (self, value: Integer) mutates self => {
+		assert value >= 0
+		self.number(value)
+	}
+
+	function byte = (self, value: UInt64) mutates self => {
+		self.length = self.length.wrappingAdd(1)
+		self.tail = self.tail.bitOr(value.shiftLeft(8 * self.waiting))
+		if self.waiting == 7 {
+			let word = self.tail
+			self.tail = 0
+			self.waiting = 0
+			self.compress(word)
+		} else {
+			self.waiting += 1
+		}
+	}
+
+	function boolean = (self, value: Boolean) mutates self => {
+		self.byte(if value { 1 } else { 0 })
+	}
+
+	-- A 32-bit number.
+	function shortNumber = (self, value: UInt32) mutates self => {
+		mutable rest: UInt64 = value
+		for 0..4 {
+			self.byte(rest.bitAnd(255))
+			rest = rest.shiftRight(8)
+		}
+	}
+
+	function text = (self, value: String) mutates self => {
+		for byte in value.toUtf8() { self.byte(byte) }
+		self.byte(255)
+	}
+
+	function numbers = (self, values: Array<UInt64>) mutates self => {
+		self.count(values.length)
+		for value in values { self.number(value) }
+	}
+
+	-- An integer of any type.
+	function integer = (self, value: BigInt) mutates self => {
+		self.count(2)
+		mutable rest = value
+		for 0..4 {
+			self.number(lowWord(rest))
+			rest = rest // wordCount
+		}
+	}
+
+	function finish = (self): UInt64 mutates self => {
+		self.compress(self.tail.bitOr(self.length.shiftLeft(56)))
+		self.third = self.third.bitXor(255)
+		for 0..3 { self.round() }
+		self.first.bitXor(self.second).bitXor(self.third).bitXor(self.fourth)
+	}
+
+	function compress = (self, word: UInt64) mutates self => {
+		self.fourth = self.fourth.bitXor(word)
+		self.round()
+		self.first = self.first.bitXor(word)
+	}
+
+	function round = (self) mutates self => {
+		mutable first = self.first.wrappingAdd(self.second)
+		mutable third = self.third.wrappingAdd(self.fourth)
+		mutable second = self.second.shiftLeft(13).bitOr(self.second.shiftRight(51))
+		mutable fourth = self.fourth.shiftLeft(16).bitOr(self.fourth.shiftRight(48))
+		second = second.bitXor(first)
+		fourth = fourth.bitXor(third)
+		first = first.shiftLeft(32).bitOr(first.shiftRight(32))
+		first = first.wrappingAdd(fourth)
+		third = third.wrappingAdd(second)
+		fourth = fourth.shiftLeft(21).bitOr(fourth.shiftRight(43)).bitXor(first)
+		second = second.shiftLeft(17).bitOr(second.shiftRight(47)).bitXor(third)
+		self.first = first
+		self.second = second
+		self.third = third.shiftLeft(32).bitOr(third.shiftRight(32))
+		self.fourth = fourth
+	}
+}
+
+-- The lowest 64 bits of an integer in two's complement.
+function lowWord = (value: BigInt): UInt64 => UInt64(value %% wordCount) catch _ => 0

@@ -11,7 +11,7 @@ use {
 	SourceFile
 } = deps.codebase.codebase
 use { isIdentifier } = deps.codebase.codebase
-use { at, part } = deps.foundation
+use { Hasher, at, part } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { ParsedFiles } = deps.parser.parser
 use { SourceMap, SourceSpan } = deps.parser.source
@@ -31,7 +31,6 @@ use adapters = root.generics.adapters
 use generics = root.generics.core
 use { Bindings } = root.generics.core
 use identity = root.identity
-use { Hasher } = root.identity
 use paths = root.modules.paths
 use { LocalKind } = root.scopes
 use syntax = root.syntax

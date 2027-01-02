@@ -14,11 +14,10 @@ use {
 	ValueType
 } = root.checked.core
 use identity = root.identity
-use { Hasher } = root.identity
 use { Interval } = root.intervals
 use strings = root.strings
 use { Value } = root.values
-use { floatBits, floatOf } = deps.foundation
+use { Hasher, floatBits, floatOf } = deps.foundation
 use { Data, DataField } = deps.operations.data
 use { SourceSpan } = deps.parser.source
 use { addData, Constant, fitsData, literalOf, readData } = constant

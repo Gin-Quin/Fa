@@ -39,7 +39,7 @@ export namespace = {
 	}
 
 	-- The order of functions, modules and locals.
-	function byNumber = (first: UInt32, second: UInt32): Integer => Integer(first) - second
+	function byNumber = (first: UInt32, second: UInt32): Integer => first - second
 }
 
 use { insert, positionIn } = sorted

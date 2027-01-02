@@ -18,7 +18,7 @@ use {
 	statementCallee
 } = deps.ir.program.core
 use { ArrayStorage, Kind, Ownership, Parameter, TypeId, TypeKind, Types } = deps.ir.types
-use { append, ascending, at, small } = deps.foundation
+use { append, at, small } = deps.foundation
 use { createdFunction, Flow, newFlow, Point, valueOf } = root.ownership.flow
 use { Conversions, newConversions } = root.ownership.loans.conversions
 use { receiverOf } = root.ownership.loans.derived

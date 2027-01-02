@@ -192,10 +192,8 @@ export namespace = {
 	function whole = (owner: Root): Spot => Spot { root = owner }
 
 	function compareRoots = (first: Root, second: Root): Integer => when first is {
-		Root.Local as { local } =>
-			if second is Root.Local { Integer(local) - second.local } else { -1 }
-		Root.Module as { module } =>
-			if second is Root.Module { Integer(module) - second.module } else { 1 }
+		Root.Local as { local } => if second is Root.Local { local - second.local } else { -1 }
+		Root.Module as { module } => if second is Root.Module { module - second.module } else { 1 }
 	}
 
 	function compareSpots = (first: Spot, second: Spot): Integer => {
@@ -261,7 +259,7 @@ function entersState = (types: Types, step: PathStep, current: TypeId): Boolean 
 function compareSteps = (first: Step, second: Step): Integer => {
 	if first is Step.Field and second is Step.Field { return first.position - second.position }
 	if first is Step.Round and second is Step.Round {
-		let counters = Integer(first.counter) - second.counter
+		let counters: Integer = first.counter - second.counter
 		return if counters == 0 { sliceRank(first.slice) - sliceRank(second.slice) } else {
 			counters
 		}

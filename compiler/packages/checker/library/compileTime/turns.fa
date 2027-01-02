@@ -22,7 +22,7 @@ use syntax = root.syntax
 use { BindingPattern, View, WrittenRange } = root.syntax
 use signatures = root.typeFunctions.signatures
 use { BlockValue, Checked, ConditionOf, Effects, Value, Wants } = root.values
-use { append, ascending, at, part } = deps.foundation
+use { append, at, part } = deps.foundation
 use { Data } = deps.operations.data
 use { Diagnostic } = deps.parser.diagnostics
 use { Name, NodeId } = deps.parser.nodes
@@ -192,7 +192,7 @@ export namespace = {
 		}
 		if found.length == 0 { return none }
 		found
-			.sort((first, second) => ascending(first.name.start, second.name.start))
+			.sort((first, second) => first.name.start - second.name.start)
 			.map((bound) => "`{bound.name.text}` = {spelled(checker, bound.constant)}")
 			.join(", ")
 	}

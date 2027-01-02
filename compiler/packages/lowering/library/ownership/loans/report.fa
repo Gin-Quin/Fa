@@ -13,7 +13,7 @@ use {
 } = deps.ir.program.core
 use { Diagnostic, error } = deps.parser.diagnostics
 use { SourceMap, SourceSpan } = deps.parser.source
-use { ascending, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { Code } = root.ownership.loans.code
 use { Access } = root.ownership.loans.lent
 use { Root, Spot, Step } = root.ownership.loans.spots
@@ -42,7 +42,7 @@ export namespace = {
 				if seen.add("{found.span.start} {found.code ?? ""}") { errors.push(found) }
 			}
 		}
-		errors.sort((first, second) => ascending(first.span.start, second.span.start))
+		errors.sort((first, second) => first.span.start - second.span.start)
 	}
 }
 

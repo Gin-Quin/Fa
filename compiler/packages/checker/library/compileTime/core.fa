@@ -45,7 +45,7 @@ use syntax = root.syntax
 use { View } = root.syntax
 use signatures = root.typeFunctions.signatures
 use { Effects, Value, Wants } = root.values
-use { ascending, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { Data } = deps.operations.data
 use { Diagnostic } = deps.parser.diagnostics
 use { Name, NodeId } = deps.parser.nodes
@@ -180,7 +180,7 @@ export namespace = {
 			.toArray()
 			.filter((key) => isThere(checker, key.scope))
 			.sort((first, second) => {
-				let order = ascending(first.name.start, second.name.start)
+				let order: Integer = first.name.start - second.name.start
 				if order != 0 { order } else { first.scope - second.scope }
 			})
 		for key in found { staticValue(checker, key) }
@@ -258,8 +258,8 @@ export namespace = {
 			.toArray()
 			.filter((name) => not (found.get(name) ?? true))
 			.sort((first, second) => {
-				let order = ascending(first.start, second.start)
-				if order != 0 { order } else { ascending(first.end, second.end) }
+				let order: Integer = first.start - second.start
+				if order != 0 { order } else { first.end - second.end }
 			})
 		for name in names {
 			let text = checker.text(name)

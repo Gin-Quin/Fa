@@ -2,7 +2,6 @@ use { Node, NodeId } = root.nodes
 use { parse, parseSingleStatement } = root.parser
 use { textBetween } = root.source
 use { SyntaxTree } = root.syntaxTree
-use { ascending } = deps.foundation
 
 -- Each text is a source where `‹ ›` holds every part that has parts of its own, statements aside.
 -- The parser finds the same parts without these marks.
@@ -24,7 +23,7 @@ function markedPart = (tree: SyntaxTree, id: NodeId, start: Integer, end: Intege
 	mutable position = start
 	let children = tree
 		.children(id)
-		.sort((a, b) => ascending(tree.span(a).start, tree.span(b).start))
+		.sort((a, b) => tree.span(a).start - tree.span(b).start)
 	for child in children {
 		let span = tree.span(child)
 		if span.start < position { continue }

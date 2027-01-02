@@ -318,9 +318,9 @@ function addLinked = (
 
 function comparePairs = (first: Pair, second: Pair): Integer =>
 	if first.left == second.left {
-		Integer(first.right) - Integer(second.right)
+		first.right - second.right
 	} else {
-		Integer(first.left) - Integer(second.left)
+		first.left - second.left
 	}
 
 export namespace = {

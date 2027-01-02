@@ -106,7 +106,7 @@ function stringsOf = (tree: SyntaxTree): Array<SourceSpan> => {
 			strings.push(tree.span(deps.foundation.small(index)))
 		}
 	}
-	strings.sort((first, second) => deps.foundation.ascending(first.start, second.start))
+	strings.sort((first, second) => first.start - second.start)
 }
 
 function blockDocument = (

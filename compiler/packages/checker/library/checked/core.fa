@@ -96,6 +96,9 @@ export namespace = {
 		mode: TestMode
 		span: SourceSpan
 
+		-- The same in every program that holds the file.
+		identity: UInt64
+
 		-- The file's initializers followed by the body of this test.
 		body: Body
 	}

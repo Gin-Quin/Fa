@@ -1,9 +1,10 @@
 -- An entry can only add bindings, at its outer level. Check a called body
 -- with the bindings available at the first possible call from that entry. An entry with bindings
 -- runs once, so nothing calls it.
+use { at, mapInParallel } = deps.foundation
 use {
-	Block
 	Callee
+	Function
 	FunctionId
 	ModuleId
 	Outside
@@ -13,97 +14,78 @@ use {
 	statementStart
 	Value
 } = root.program.core
-use { Rule, Validator } = root.validation.core
+use { Rule, ValidationError, Validator } = root.validation.core
 
 export namespace = {
-	function check = (
-		validator: Validator
-		program: Program
-	): Void mutates validator.errors, validator.functionId => {
-		checkFrom(validator, program, program.entry)
-		for test in program.tests {
-			checkFrom(validator, program, test.functionId)
+	-- Reads each function once: the tests of a program often reach the same ones.
+	function check = (validator: Validator, program: Program): Void mutates validator.errors => {
+		let steps = mapInParallel(program.functions, stepsOf)
+		let entries = [program.entry, for test in program.tests { test.functionId }]
+		for errors in mapInParallel(entries, (entry) => errorsFrom(steps, entry)) {
+			validator.errors.push(...copy errors)
 		}
 	}
 }
 
-type Reach = {
-	available: Set<ModuleId> = []
-	visited: Set<FunctionId> = []
-	pending: Array<FunctionId> = []
+type Step = Union {
+	Expose = { module: ModuleId }
+	Read = { module: ModuleId }
+	-- A function that the code can run.
+	Call = { functionId: FunctionId }
 }
 
-function checkFrom = (
-	validator: Validator
-	program: Program
-	entry: FunctionId
-): Void mutates validator.errors, validator.functionId => {
-	mutable reach: Reach = {}
-	program
-		.functionAt(entry)
-		.body
-		.eachStatement((statement) => {
-			if statement is Statement.Expose {
-				reach.available.add(statement.module)
-			}
-			validator.functionId = entry
-			inspect(validator, statement, reach)
-			loop {
-				let called = reach.pending.pop() ?? break
-				if reach.visited.add(called) {
-					checkCalled(validator, program, called, reach)
-				}
-			}
-		})
-}
-
-function checkCalled = (
-	validator: Validator
-	program: Program
-	called: FunctionId
-	reach: Reach
-): Void mutates validator.errors, validator.functionId, reach.pending => {
-	use owner = program.functionAt(called)
-	validator.functionId = called
-	if owner.body.statements.some((statement) => statement is Statement.Expose) {
-		validator.report(Rule.validFunction, "an entry that exposes module values is called")
+-- Follows what the entry can run, from its first statement to the last one.
+function errorsFrom = (steps: Array<Array<Step>>, entry: FunctionId): Array<ValidationError> => {
+	mutable errors: Array<ValidationError> = []
+	mutable available: Set<ModuleId> = []
+	mutable visited = steps.map((_steps) => false)
+	mutable pending: Array<FunctionId> = []
+	function report = (functionId: FunctionId, message: String) => {
+		errors.push({ rule = Rule.validFunction, functionId, message })
 	}
-	if owner.outside is Outside.Foreign {
-		reach.pending.push(...owner.outside.callbacks())
+	function follow = (functionId: FunctionId, step: Step) => when step is {
+		Step.Expose => report(functionId, "an entry that exposes module values is called")
+		Step.Read as { module } => if not available.includes(module) {
+			report(functionId, "module value {module} can be read before it is exposed")
+		}
+		Step.Call as { functionId as called } => pending.push(called)
 	}
-	owner.body.eachStatement((statement) => inspect(validator, statement, reach))
-}
-
--- Adds the functions that the statement can run, and checks the module values that it reads.
-function inspect = (
-	validator: Validator
-	statement: Statement
-	reach: Reach
-): Void mutates validator.errors, reach.pending => {
-	let call = statementCall(statement)
-	if call is not none and call.callee is Callee.Function {
-		reach.pending.push(call.callee.functionId)
-	}
-	let start = statementStart(statement)
-	if start is not none {
-		reach.pending.push(start.functionId)
-		if start.destructor is not none {
-			reach.pending.push(start.destructor)
+	for step in at(steps, entry) {
+		if step is Step.Expose { available.add(step.module) } else { follow(entry, step) }
+		while let called = pending.pop() {
+			use isVisited = at(visited, called)
+			if isVisited { continue }
+			isVisited = true
+			for next in at(steps, called) { follow(called, next) }
 		}
 	}
-	let destructor = destructorOf(statement)
-	if destructor is not none {
-		reach.pending.push(destructor)
+	errors
+}
+
+-- What the statements of a function do with the module values, and the functions that they can run.
+function stepsOf = ({ body, outside }: Function): Array<Step> => {
+	mutable steps: Array<Step> = []
+	function call = (functionId: FunctionId?) => {
+		if functionId is not none { steps.push(Step.Call { functionId }) }
 	}
-	let value = valueOf(statement)
-	if value is Value.Module and not reach.available.includes(value.module) {
-		validator.report(
-			Rule.validFunction
-			"module value {value.module} can be read before it is exposed"
-		)
-	} else if value is Value.Closure {
-		reach.pending.push(value.functionId)
-	}
+	if outside is Outside.Foreign { for called in outside.callbacks() { call(called) } }
+	body.eachStatement((statement) => {
+		if statement is Statement.Expose { steps.push(Step.Expose { module = statement.module }) }
+		let called = statementCall(statement)
+		if called is not none and called.callee is Callee.Function {
+			call(called.callee.functionId)
+		}
+		let start = statementStart(statement)
+		if start is not none {
+			call(start.functionId)
+			call(start.destructor)
+		}
+		call(destructorOf(statement))
+		let value = valueOf(statement)
+		if value is Value.Module { steps.push(Step.Read { module = value.module }) }
+		if value is Value.Closure { call(value.functionId) }
+	})
+	steps
 }
 
 function destructorOf = (statement: Statement): FunctionId? => {

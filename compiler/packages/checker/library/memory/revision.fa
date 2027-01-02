@@ -99,9 +99,9 @@ export namespace = {
 	function chooseFiles = (
 		checker: Checker
 		roots: Array<NodeId>
-		entry: Integer
+		entries: Array<Integer>
 	) mutates checker.state.revision => {
-		if checker.state.revision.files.length == 0 { compareTexts(checker, roots, entry) }
+		if checker.state.revision.files.length == 0 { compareTexts(checker, roots, entries) }
 		checker.state.revision.hidden = interface.hiddenBodies(checker)
 		for types, file in typesOf(checker) {
 			use state = at(checker.state.revision.files, file)
@@ -179,12 +179,12 @@ function typesOf = (checker: Checker): Array<UInt64> => {
 function compareTexts = (
 	checker: Checker
 	roots: Array<NodeId>
-	entry: Integer
+	entries: Array<Integer>
 ) mutates checker.state.revision => {
-	let program = programSettings(checker, at(roots, entry))
+	let program = programSettings(checker, at(roots, at(entries, 0)))
 	for file in 0..roots.length {
 		let identity = checker.state.modules.scopeIdentity(file)
-		let settings = fileSettings(checker, program, file, file == entry)
+		let settings = fileSettings(checker, program, file, entries.includes(file))
 		let contents = interface.contentsOf(checker, file)
 		use record = at(checker.records, file)
 		let isKnown = record is not none

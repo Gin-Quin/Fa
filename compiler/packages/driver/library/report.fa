@@ -50,10 +50,11 @@ export namespace = {
 	-- A line and a column counted from 1, in a file of the codebase.
 	type Place = { file: Integer, line: Integer, column: Integer }
 
-	-- A test of the entry.
 	type Test = {
 		name: String
 		mode: TestMode
+		-- The position of its file in the codebase.
+		file: Integer
 		line: Integer
 		column: Integer
 		-- Names all the code that it can run, when nothing outside the program can change its result.
@@ -90,7 +91,7 @@ function reportOf = (project: Project, compiled: Compilation): report.Report => 
 	use { sourceMap, files } = compiled
 	function placeOf = (offset: Integer): report.Place => {
 		let { line, column } = sourceMap.filePosition("", offset)
-		let file = files.get(sourceMap.fileIndex(offset)) ?? project.entry
+		let file = files.get(sourceMap.fileIndex(offset)) ?? project.entry()
 		{ file, line = line + 1, column = column + 1 }
 	}
 	let messages = compiled.diagnostics.map((diagnostic): report.Message => {
@@ -107,8 +108,18 @@ function reportOf = (project: Project, compiled: Compilation): report.Report => 
 	mutable tests: Array<report.Test> = []
 	use program = compiled.program
 	if program is not none {
+		let positions = Map.from(files.map((file) => (at(project.files, file), file)))
 		for { name, mode, location } in program.tests {
-			tests.push({ name, mode, line = location.line, column = location.column, reach = none })
+			let named = location.file
+			let file = if named is none { none } else { positions.get(named) }
+			tests.push({
+				name
+				mode
+				file = file ?? project.entry()
+				line = location.line
+				column = location.column
+				reach = none
+			})
 		}
 	}
 	{ messages, tests }

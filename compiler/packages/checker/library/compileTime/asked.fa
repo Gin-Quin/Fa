@@ -131,6 +131,7 @@ function entryOf = (checker: Checker, question: Question): Test? mutates checker
 		name = ""
 		mode = TestMode.run
 		span = question.span
+		identity = question.identity
 		body = checked.Body { ...empty, errors }
 	}
 }

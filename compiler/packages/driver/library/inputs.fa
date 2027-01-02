@@ -55,7 +55,8 @@ function keyOf = (
 	mutable key = cache.key("inputs")
 	key.number(contentDigest(Json.stringify(project.codebase).toUtf8()))
 	key.number(contentDigest(Json.stringify(project.settings).toUtf8()))
-	key.count(project.entry)
+	key.count(project.entries.length)
+	for entry in project.entries { key.count(entry) }
 	key.text(targetName(target))
 	key.boolean(overflowChecks)
 	key.finish()

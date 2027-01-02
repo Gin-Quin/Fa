@@ -143,6 +143,7 @@ impl Checker<'_> {
 			name: String::new(),
 			mode: TestMode::Run,
 			span: question.span,
+			identity: question.key,
 			body,
 		})
 	}

@@ -18,12 +18,19 @@ use { now } = std.time
 -- In milliseconds, for all the tests of a file.
 let fileTimeout = 300_000
 
-type Suite = { file: String, entry: Entry }
+-- Files of tests that make one program, by their positions in the codebase, as the command names them.
+type Group = { entry: Entry, files: Map<Integer, String> }
+
+-- The tests of a file, with their positions in the program of their group.
+type Suite = { file: String, group: Integer, tests: Array<Numbered> }
+
+type Numbered = { index: Integer, test: Test }
 
 ---
-Runs the tests of the chosen files, on the target or on the interpreter. All the files are checked
-first, because a test marked `only` in any of them changes which tests run in every file. A test that
-passed and that nothing changed since does not run again, unless `runsAll`. Gives the exit code.
+Runs the tests of the chosen files, on the target or on the interpreter. Those that see the same modules
+are compiled at once, and each test still starts alone. All the files are checked first, because a test
+marked `only` in any of them changes which tests run in every file. A test that passed and that nothing
+changed since does not run again, unless `runsAll`. Gives the exit code.
 ---
 export function = (
 	linker: toolchain.Linker
@@ -33,32 +40,29 @@ export function = (
 	settings: Settings
 ): Integer throws failure => {
 	let { cache } = linker
-	let suites = try checked(cache, try suitesOf(cache, files, settings))
-	mutable hasFocus = false
+	let groups = try checked(cache, try groupsOf(cache, files, settings))
 	mutable hasErrors = false
-	-- The files of a package share its modules, and what the compiler says of them.
+	-- The packages of a workspace share modules, and what the compiler says of them.
 	mutable said: Set<String> = []
-	for { file, entry } in suites {
+	for { entry } in groups {
 		for text in entry.report.texts(entry.project) {
 			if said.add(text) { written.onErrors(text) }
 		}
-		if entry.report.hasErrors() {
-			hasErrors = true
-			continue
-		}
-		let focused = entry.report.tests.find((test) => test.mode == TestMode.only)
-		if focused is none { continue }
+		if entry.report.hasErrors() { hasErrors = true }
+	}
+	mutable hasFocus = false
+	let suites = suitesOf(groups)
+	for { file, tests } in suites {
+		let focused = tests.find(({ test }: Numbered) => test.mode == TestMode.only) ?? continue
 		hasFocus = true
-		let reason = refusedFocus(file)
-		if reason is not none {
-			let place = placeOf(file, focused)
-			console.error("fa: {place}: remove `only` before running tests {reason}")
-			hasErrors = true
-		}
+		let reason = refusedFocus(file) ?? continue
+		let place = placeOf(file, focused.test)
+		console.error("fa: {place}: remove `only` before running tests {reason}")
+		hasErrors = true
 	}
 	if hasErrors { throw failure.Reported }
 	let plan: Plan = { limit = try fileLimit(), isInterpreted, runsAll, hasFocus }
-	try runAll(linker, suites, plan)
+	try runAll(linker, groups, suites, plan)
 }
 
 -- What all the suites of a command share.
@@ -74,59 +78,120 @@ type Plan = {
 		mode == TestMode.only or not self.hasFocus and mode == TestMode.run
 }
 
--- Checks the files. The first one is alone: the others find in the cache what they share with it.
-function checked = (cache: Cache, suites: Array<Suite>): Array<Suite> throws failure.Internal => {
-	function check = (suite: Suite): Suite throws failure.Internal => {
-		mutable { file, entry } = copy suite
+-- Checks the groups. The first one is alone: the others find in the cache what they share with it.
+function checked = (cache: Cache, groups: Array<Group>): Array<Group> throws failure.Internal => {
+	function check = (group: Group): Group throws failure.Internal => {
+		mutable { entry, files } = copy group
 		try entry.read(cache)
-		{ file, entry }
+		{ entry, files }
 	}
-	use first = suites.get(0)
+	use first = groups.get(0)
 	if first is none { return [] }
-	let others = (copy suites).filter((_suite, index) => index > 0)
+	let others = (copy groups).filter((_group, index) => index > 0)
 	[
 		try check(first)
 		...try mapInParallel(others, check)
 	]
 }
 
+-- The tests by file, in the order of the command.
+function suitesOf = (groups: Array<Group>): Array<Suite> => {
+	mutable suites: Array<Suite> = []
+	for { entry, files }, group in groups {
+		for (position, file) in files {
+			suites.push({
+				file
+				group
+				tests = [
+					for test, index in entry.report.tests {
+						if test.file == position { { index, test = copy test } }
+					}
+				]
+			})
+		}
+	}
+	suites
+}
+
 -- Runs the suites, several at the same time, and writes what they say in their order.
 function runAll = (
 	linker: toolchain.Linker
+	groups: Array<Group>
 	suites: Array<Suite>
 	plan: Plan
-): Integer throws failure => {
+): Integer throws failure.Refused | failure.Internal => {
+	let runners = try mapInParallel([for index in 0..groups.length { index }], (index) => {
+		try runnerOf(linker, at(groups, index).entry, suites, index, plan)
+	})
 	function run = (
 		suite: Suite
 		output: Output
 	): Integer throws failure.Refused | failure.Internal mutates output => {
-		mutable current = copy suite
-		if plan.isInterpreted { return try interpretSuite(linker.cache, current, plan, output) }
-		mutable own: toolchain.Linker = { cache = copy linker.cache, home = linker.home }
-		try runSuite(own, current, plan, output)
+		use { entry } = at(groups, suite.group)
+		if plan.isInterpreted {
+			try interpretSuite(linker.cache, entry, suite, plan, output)
+		} else {
+			try runSuite(linker, at(runners, suite.group), entry, suite, plan, output)
+		}
 	}
 	function runAlone = (suite: Suite): Integer throws failure.Refused | failure.Internal => {
 		mutable output: Output = { isKept = false }
 		try run(suite, output)
 	}
-	let statuses = @if std.build.target is "native" {
-		let journal = Mutex<Journal> { value = {} }
-		function runBeside = (
-			index: Integer
-		): Integer throws failure.Refused | failure.Internal => {
-			mutable output: Output = { isKept = true }
-			let status = try run(at(suites, index), output)
-			journal.lock((guard) => guard.value.add(index, output.lines))
-			status
+	function runEach = (): Array<Integer> throws failure.Refused | failure.Internal =>
+		@if std.build.target is "native" {
+			let journal = Mutex<Journal> { value = {} }
+			function runBeside = (
+				index: Integer
+			): Integer throws failure.Refused | failure.Internal => {
+				mutable output: Output = { isKept = true }
+				let status = try run(at(suites, index), output)
+				journal.lock((guard) => guard.value.add(index, output.lines))
+				status
+			}
+			if suites.length == 1 { try suites.map(runAlone) } else {
+				try std.parallel.map([for index in 0..suites.length { index }], runBeside)
+			}
+		} @else {
+			try suites.map(runAlone)
 		}
-		if suites.length == 1 { try suites.map(runAlone) } else {
-			try std.parallel.map([for index in 0..suites.length { index }], runBeside)
-		}
-	} @else {
-		try suites.map(runAlone)
+	function removeAll = () => {
+		for runner in runners { runner?.remove() }
 	}
+	let statuses = runEach() catch error => {
+		removeAll()
+		throw error
+	}
+	removeAll()
 	if statuses.some((status) => status != 0) { 1 } else { 0 }
 }
+
+-- The program of a group, when one of its tests has to run.
+function runnerOf = (
+	linker: toolchain.Linker
+	entry: Entry
+	suites: Array<Suite>
+	index: Integer
+	plan: Plan
+): Executable? throws failure.Refused | failure.Internal => {
+	if plan.isInterpreted { return none }
+	let isNeeded = suites.some(
+		({ group, tests }: Suite) =>
+			group == index
+				and tests.some(
+					({ test }: Numbered) =>
+						plan.selects(test.mode)
+							and not isKnown(linker, plan, successOf(linker, entry, test))
+				)
+	)
+	if not isNeeded { return none }
+	mutable own: toolchain.Linker = { cache = copy linker.cache, home = linker.home }
+	try executable.temporary(own, entry, "test")
+}
+
+-- Whether the cache has this success of a test.
+function isKnown = (linker: toolchain.Linker, plan: Plan, success: String?): Boolean =>
+	not plan.runsAll and success is not none and linker.cache.find(success) is not none
 
 -- A text for the output, or for the errors.
 type Line = { isError: Boolean, text: String }
@@ -162,12 +227,12 @@ type Journal = {
 let notInterpreted = "the interpreter can't call C, nor reach the files, the network and the clock: use `fa run`"
 
 -- The chosen files, those of a package or those of the current directory.
-function suitesOf = (
+function groupsOf = (
 	cache: Cache
 	files: Array<String>
 	settings: Settings
-): Array<Suite> throws failure.Refused | failure.Internal => {
-	mutable suites: Array<Suite> = []
+): Array<Group> throws failure.Refused | failure.Internal => {
+	mutable groups: Array<Group> = []
 	let first = files.get(0)
 	let name = if first is none or isTestFile(first) { none } else { first }
 	let selected = if files.length == 0 or name is not none {
@@ -181,19 +246,25 @@ function suitesOf = (
 	if selected is not none {
 		let current = try sources.currentDirectory()
 		for package in selected {
-			for path in package.tests() {
-				let whole = paths.join(package.directory, path)
-				let entry = try sources.memberOf(package, path, settings, true)
-				suites.push({ file = paths.inside(whole, current) ?? whole, entry })
+			for together in package.tests() {
+				let entry = try sources.memberOf(package, together, settings, true)
+				mutable names: Map<Integer, String> = []
+				for position in entry.project.entries {
+					let path = at(entry.project.codebase.files, position).path
+					let whole = paths.join(package.directory, path)
+					names[position] = paths.inside(whole, current) ?? whole
+				}
+				groups.push({ entry, files = names })
 			}
 		}
-		return suites
+		return groups
 	}
 	for file in if files.length == 0 { try discovered() } else { copy files } {
 		let entry = try sources.entryOf(cache, file, settings, true)
-		suites.push({ file, entry })
+		let position = entry.project.entry()
+		groups.push({ entry, files = [(position, file)] })
 	}
-	suites
+	groups
 }
 
 function discovered = (): Array<String> throws failure.Refused => {
@@ -235,39 +306,30 @@ function refusedFocus = (file: String): String? => {
 	if branch == "refs/heads/{default}" { "on the default branch" } else { none }
 }
 
+-- Runs the tests of a file that the cache does not know. Without a runner, it knows them all.
 function runSuite = (
 	linker: toolchain.Linker
-	suite: Suite
+	runner: Executable?
+	entry: Entry
+	{ file, tests }: Suite
 	plan: Plan
 	output: Output
-): Integer throws failure.Refused | failure.Internal mutates linker, suite, output => {
-	let { file } = suite
-	let { tests } = copy suite.entry.report
-	let successes = tests.map((test) => successOf(linker, suite.entry, test))
-	function isKnown = (success: String?): Boolean =>
-		not plan.runsAll and success is not none and linker.cache.find(success) is not none
-	let isNeeded = tests.some(
-		(test, index) => plan.selects(test.mode) and not isKnown(at(successes, index))
-	)
-	let runner = if isNeeded { try executable.temporary(linker, suite.entry, "test") } else { none }
+): Integer throws failure.Refused mutates output => {
 	-- The link can take long, and is not the time of the tests.
 	let end = now() + plan.limit
 	mutable hasFailed = false
 	mutable isStopped = false
-	for test, index in tests {
-		let success = at(successes, index)
+	for { index, test } in tests {
 		mutable outcome = "skip"
 		mutable remark = ""
 		if plan.selects(test.mode) {
 			outcome = "not run"
-			if runner is none or isKnown(success) {
+			let success = successOf(linker, entry, test)
+			if runner is none or isKnown(linker, plan, success) {
 				outcome = "pass"
 				remark = " (cached)"
 			} else if not isStopped {
-				let status = runTest(runner, suite, index, end, plan.limit, output) catch error => {
-					runner.remove()
-					throw error
-				}
+				let status = try runTest(runner, file, entry, index, end, plan.limit, output)
 				outcome = if status == 0 { "pass" } else { "fail" }
 				if status != 0 { hasFailed = true }
 				-- A failed test ends itself alone. A stop ends the file.
@@ -277,7 +339,6 @@ function runSuite = (
 		}
 		output.write(false, "{outcome} {placeOf(file, test)} {shownName(test.name)}{remark}")
 	}
-	runner?.remove()
 	if hasFailed { 1 } else { 0 }
 }
 
@@ -300,20 +361,21 @@ function placeOf = (file: String, { line, column }: Test): String => "{file}:{li
 -- Runs the selected tests on the reference engine, always all of them.
 function interpretSuite = (
 	cache: Cache
+	entry: Entry
 	suite: Suite
 	plan: Plan
 	output: Output
-): Integer throws failure.Refused | failure.Internal mutates suite, output => {
-	let { file } = suite
-	try suite.entry.prepare(cache)
-	use compilation = suite.entry.compilation
-	assert compilation is not none
+): Integer throws failure.Refused | failure.Internal mutates output => {
+	use compilation = entry.compilation
+	if compilation is none {
+		return try interpretSuite(cache, try entry.compiled(cache), suite, plan, output)
+	}
 	use { program } = compilation
 	assert program is not none
 	if not program.isWhole() { throw failure.Refused { message = notInterpreted } }
 	mutable hasFailed = false
 	mutable isStopped = false
-	for test, index in program.tests {
+	for { index, test } in suite.tests {
 		mutable outcome = "skip"
 		if plan.selects(test.mode) {
 			outcome = "not run"
@@ -329,7 +391,7 @@ function interpretSuite = (
 				if status is not in 0..=1 { isStopped = true }
 			}
 		}
-		output.write(false, "{outcome} {test.location.inFile(file)} {shownName(test.name)}")
+		output.write(false, "{outcome} {placeOf(suite.file, test)} {shownName(test.name)}")
 	}
 	if hasFailed { 1 } else { 0 }
 }
@@ -337,7 +399,8 @@ function interpretSuite = (
 -- Runs a test in the time that remains, and gives its status.
 function runTest = (
 	runner: Executable
-	{ file, entry }: Suite
+	file: String
+	entry: Entry
 	index: Integer
 	end: Integer
 	limit: Integer

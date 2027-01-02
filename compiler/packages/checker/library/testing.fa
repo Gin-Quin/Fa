@@ -12,6 +12,7 @@ use codes = root.codes
 use compileTime = root.compileTime.core
 use { Known } = root.compileTime.core
 use turns = root.compileTime.turns
+use identity = root.identity
 use modules = root.modules.core
 use paths = root.modules.paths
 use { Body, ReturnRule } = root.scopes
@@ -109,7 +110,16 @@ function addTests = (
 				return
 			}
 			let code = testBody(checker, suite, body) ?? return
-			tests.push({ name = "{prefix}{text}", mode, span, body = code })
+			tests.push({
+				name = "{prefix}{text}"
+				mode
+				span
+				identity = identity.named(
+					checker.state.modules.scopeIdentity(checker.state.modules.current)
+					"test {text}"
+				)
+				body = code
+			})
 		}
 		View.StaticFor =>
 			turns.eachTurn(

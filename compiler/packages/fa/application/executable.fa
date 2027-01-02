@@ -27,15 +27,17 @@ export namespace = {
 		entry: Entry
 		isOptimized: Boolean
 		path: String
-	) throws failure.Refused | failure.Internal mutates linker, entry => {
+	) throws failure.Refused | failure.Internal mutates linker => {
 		let { target } = entry
 		if target == Target.native {
 			let kept = programName(linker, entry, isOptimized)
 			let known = if kept is none { none } else { linker.cache.find(kept) }
 			if known is not none and isCopied(known, path) { return }
-			try entry.prepare(linker.cache)
+			if entry.compilation is none {
+				try emit(linker, name, try entry.compiled(linker.cache), isOptimized, path)
+				return
+			}
 			use compiled = entry.compilation
-			assert compiled is not none
 			let options: toolchain.Options = { isOptimized }
 			generation.executable(linker, compiled, options, path) catch error => when error is {
 				toolchain.Failure.Tool as { name, message } => {
@@ -112,7 +114,7 @@ export namespace = {
 		linker: toolchain.Linker
 		entry: Entry
 		action: String
-	): Executable throws failure.Refused | failure.Internal mutates linker, entry => {
+	): Executable throws failure.Refused | failure.Internal mutates linker => {
 		let { target } = entry
 		let runtime = if target == Target.bun { bun() } else { none }
 		if target == Target.bun and runtime is none {
@@ -143,14 +145,13 @@ export namespace = {
 }
 
 -- The JavaScript of an entry, which the cache can know.
-function scriptOf = (cache: Cache, entry: Entry): String throws failure.Internal mutates entry => {
+function scriptOf = (cache: Cache, entry: Entry): String throws failure.Internal => {
 	let { name } = entry.report
 	let known = if name is none { none } else { cache.loadText("script-{name}") }
 	if known is not none { return known }
 	let target = entry.target
-	try entry.prepare(cache)
 	use compiled = entry.compilation
-	assert compiled is not none
+	if compiled is none { return try scriptOf(cache, try entry.compiled(cache)) }
 	let script = generation.javascript(compiled, target) catch error => {
 		throw failure.Internal { message = "internal compiler error: {error.message}" }
 	}

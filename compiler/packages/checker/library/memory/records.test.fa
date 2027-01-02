@@ -41,7 +41,7 @@ type Session = {
 		}
 		self.read = [
 			for name in self.files.keys().toArray().sort() {
-				if after.read.includes(identity.ofText(name)) { name }
+				if after.read.includes(identity.ofText("/{name}")) { name }
 			}
 		]
 		after.diagnostics.map((diagnostic) => diagnostic.code ?? "")
@@ -74,7 +74,7 @@ function checked = (
 		])
 		assert not parsed.tree.hasErrors()
 		let position = loaded.indexOf(codebase.fileByPath(entry) ?? 0) ?? 0
-		let result = checker.check(parsed, codebase, loaded, position, target, answers, known)
+		let result = checker.check(parsed, codebase, loaded, [position], target, answers, known)
 		when result is {
 			CheckResult.Requested as { files } => loaded.push(...files)
 			CheckResult.Asked as { asked } => {

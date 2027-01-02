@@ -95,6 +95,8 @@ pub struct Test {
 	pub name: String,
 	pub mode: TestMode,
 	pub span: SourceSpan,
+	/// The same in every program that holds the file.
+	pub identity: u64,
 	/// The file's initializers followed by the body of this test.
 	pub body: Body,
 }

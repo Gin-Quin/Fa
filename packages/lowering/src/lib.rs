@@ -149,8 +149,8 @@ fn assemble(
 		let result = body.block.result.as_ref();
 		result.map_or(Type::Void, |expression| expression.value_type)
 	};
-	let mut root = |name: String, body| {
-		pieces.push(Piece::new(identity(name.as_str())));
+	let mut root = |name: String, identity, body| {
+		pieces.push(Piece::new(identity));
 		functions.push(None);
 		sources.push(Source {
 			name,
@@ -176,10 +176,10 @@ fn assemble(
 				checked::TestMode::Only => fa_ir::TestMode::Only,
 			},
 			location: context.location(file, test.span),
-			function: root(format!("%test{index}"), &test.body),
+			function: root(format!("%test{index}"), test.identity, &test.body),
 		});
 	let tests = tests.collect();
-	let entry = root("%entry".to_owned(), &program.entry);
+	let entry = root("%entry".to_owned(), identity("%entry"), &program.entry);
 	let (functions, notes) = context.functions(&sources, functions);
 	let contracts = ownership::Contracts::new(&program.functions, &functions);
 	let modules = program.modules.iter();

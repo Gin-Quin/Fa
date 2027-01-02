@@ -27,8 +27,9 @@ export namespace = {
 
 	type Project = {
 		codebase: Codebase
-		-- The position of the entry in the codebase.
-		entry: Integer
+		-- The position of the entry in the codebase, or those of the files of tests that make one
+		-- program.
+		entries: Array<Integer>
 		-- The path of each file of the codebase.
 		files: Array<String>
 		-- The texts read so far, by their positions. The first ones are in every compilation.
@@ -43,6 +44,9 @@ export namespace = {
 		-- that the same sources always give the same text to the compiler.
 		namesInstant: Boolean = false
 
+		-- The one that names the program in the messages.
+		function entry = (self): Integer => at(self.entries, 0)
+
 		-- The text of a file that was read.
 		function source = (self, index: Integer): Bytes =>
 			copy self.sources.get(index) ?? "".toUtf8()
@@ -53,7 +57,7 @@ export namespace = {
 		let { codebase, entry } = try scanStandalone(path)
 		let directory = paths.parent(path) ?? ""
 		let files = codebase.files.map((file) => paths.join(directory, file.path))
-		try load(codebase, entry, files, [[]])
+		try load(codebase, [entry], files, [[]])
 	}
 
 	---
@@ -62,7 +66,7 @@ export namespace = {
 	---
 	function load = (
 		codebase: Codebase
-		entry: Integer
+		entries: Array<Integer>
 		files: Array<String>
 		packages: Array<settings.Settings>
 	): Project throws FileError | InternalError => {
@@ -74,13 +78,13 @@ export namespace = {
 				and file.kind != FileKind.Test
 				and file.kind != FileKind.Platform
 			let isAlone = file.root == Root.standalone or file.root == Root.scripts
-			if index == entry or isMember and not isAlone { members.push(index) }
+			if entries.includes(index) or isMember and not isAlone { members.push(index) }
 		}
 		let generated = if packages.length == 0 { [] } else { settings.files(packages.length) }
 		let standardFiles = [...try standard.files(), "derived.fa", ...generated]
 		mutable project: Project = {
 			codebase = copy codebase
-			entry
+			entries = copy entries
 			files = copy files
 			members = copy members
 			sources = []
@@ -141,7 +145,7 @@ export namespace = {
 
 	-- The target of an entry without a configuration: a page for one that starts with a component.
 	function targetAlone = (project: Project): Target => {
-		let parsed = parseFiles([{ name = "", source = project.source(project.entry) }])
+		let parsed = parseFiles([{ name = "", source = project.source(project.entry()) }])
 		if exportedComponent(parsed.tree, parsed.tree.root) is none { Target.bun } else {
 			Target.web
 		}
@@ -202,7 +206,7 @@ export namespace = {
 					names = copy names
 					folders = copy directories
 				}
-				let isEvaluated = at(project.codebase.files, project.entry).kind
+				let isEvaluated = at(project.codebase.files, project.entry()).kind
 					is FileKind.Configuration
 				try compilation.validate(lowered.program, file, isEvaluated, lowered.recalled)
 				memory.save(project, checked, lowered.kept)
@@ -230,31 +234,17 @@ export namespace = {
 		overflowChecks: Boolean
 		memory: Memory
 	): Examined throws InternalError mutates project, memory => {
-		let file = at(project.files, project.entry)
-		mutable loaded = copy memory.files
+		let file = at(project.files, project.entry())
 		mutable answers: Answers = []
 		mutable reads: Array<Read> = []
 		mutable derived = copy memory.derived
 		if derived.size > 0 { addDerived(project, derived) }
-		-- The files of the last check, when the next one reads the same texts.
-		mutable last = knownFiles(project, loaded, target, overflowChecks)
-		if last is none {
-			loaded = copy project.members
-			-- Each file named by the others is parsed once here, and once with them.
-			mutable found = copy loaded
-			while found.length > 0 {
-				let parsed = parsedFiles(project, found, target, overflowChecks) catch error => {
-					return unreadable(error.file, error.error)
-				}
-				if parsed.tree.hasErrors() { break }
-				mutable missing: Set<Integer> = []
-				for named in namedFiles(parsed, project.codebase, found, target) {
-					for index in named { if not loaded.includes(index) { missing.add(index) } }
-				}
-				found = missing.values().toArray()
-				loaded.push(...found)
-			}
+		let first = firstFiles(project, memory.files, target, overflowChecks) catch error => {
+			return unreadable(error.file, error.error)
 		}
+		mutable loaded = first.files
+		-- The files of the last check, when the next one reads the same texts.
+		mutable last = first.parsed
 		loop {
 			loaded = loaded.sort((first, second) => first - second)
 			let parsed = if last is not none { last } else {
@@ -264,13 +254,13 @@ export namespace = {
 			}
 			last = none
 			if parsed.tree.hasErrors() { return refused(file, parsed, [], loaded, reads) }
-			let entry = loaded.indexOf(project.entry) ?? 0
+			let entries = project.entries.map((entry) => loaded.indexOf(entry) ?? 0)
 			memory.look(project, loaded)
 			let result = check(
 				parsed
 				project.codebase
 				loaded
-				entry
+				entries
 				target
 				answers
 				memory.records
@@ -317,29 +307,52 @@ export namespace = {
 }
 
 ---
-The parsed files of the last compilation, when this one reads the same: those that the files of every
-compilation name, those that these ones name, and so on.
+The files that every compilation reads, those that they name, and so on. `known` are those of the last
+compilation: they are parsed at once, and this one often reads the same. The result then has them.
 ---
-function knownFiles = (
+function firstFiles = (
 	project: project.Project
-	files: Array<Integer>
+	known: Array<Integer>
 	target: Target
 	overflowChecks: Boolean
-): ParsedFiles? mutates project => {
-	if files.length == 0 { return none }
-	let parsed = parsedFiles(project, files, target, overflowChecks) catch _error => return none
-	if parsed.tree.hasErrors() { return none }
-	let positions = Map.from(files.map((file, position) => (file, position)))
-	let named = namedFiles(parsed, project.codebase, files, target)
+): {
+	files: Array<Integer>
+	parsed: ParsedFiles?
+} throws project.Refused mutates project => {
 	let written = project.codebase.derived()
 	mutable pending = copy project.members
-	if written is not none and files.includes(written) { pending.push(written) }
-	mutable found = Set.from(pending)
-	while let file = pending.pop() {
-		let position = positions.get(file) ?? return none
-		for other in at(named, position) { if found.add(other) { pending.push(other) } }
+	if written is not none and known.includes(written) { pending.push(written) }
+	mutable loaded = Set.from([...pending, ...known])
+	mutable found = loaded.values().toArray().sort()
+	mutable first: ParsedFiles? = none
+	mutable named: Map<Integer, Set<Integer>> = []
+	while found.length > 0 {
+		let parsed = parsedFiles(project, found, target, overflowChecks) catch error => {
+			if known.length == 0 { throw error }
+			return try firstFiles(project, [], target, overflowChecks)
+		}
+		if parsed.tree.hasErrors() {
+			-- This compilation may not read the wrong file.
+			if known.length > 0 { return try firstFiles(project, [], target, overflowChecks) }
+			break
+		}
+		mutable missing: Set<Integer> = []
+		for names, position in namedFiles(parsed, project.codebase, found, target) {
+			for name in names { if loaded.add(name) { missing.add(name) } }
+			named[at(found, position)] = names
+		}
+		if first is none { first = parsed }
+		found = missing.values().toArray()
 	}
-	if files.every((file) => found.includes(file)) { parsed } else { none }
+	mutable files = Set.from(pending)
+	while let file = pending.pop() {
+		use names = named.get(file)
+		if names is none { continue }
+		for name in names { if files.add(name) { pending.push(name) } }
+	}
+	-- All of them were parsed at once, and each one is useful.
+	let isSame = first is not none and first.roots.length == named.size and named.size == files.size
+	{ files = files.values().toArray(), parsed = if isSame { first } else { none } }
 }
 
 -- Writes the file of the functions that the compiler writes, and gives its position.

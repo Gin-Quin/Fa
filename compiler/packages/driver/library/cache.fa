@@ -97,6 +97,9 @@ export namespace = {
 
 		-- The folder of the young results.
 		function results = (self): String => paths.join(self.directory, "young")
+
+		-- The folder where the linker keeps its own results, and deletes the old ones.
+		function linked = (self): String => paths.join(self.directory, "linked")
 	}
 
 	-- The cache of the user, or one for this command alone when there is none.
@@ -157,7 +160,7 @@ function grow = ({ directory, temporary, added }: cache.Cache) => {
 	File.move(paths.join(directory, "young"), paths.join(directory, "old")) catch _error => {}
 	-- Also those that a command did not finish to delete.
 	let entries: Array<DirectoryEntry> = Directory.read(directory) catch _error => []
-	for { name, path } in entries { if name is not "young" | "old" { remove(path) } }
+	for { name, path } in entries { if name is not "young" | "old" | "linked" { remove(path) } }
 }
 
 -- Deletes a directory with everything in it, and nothing behind a link.

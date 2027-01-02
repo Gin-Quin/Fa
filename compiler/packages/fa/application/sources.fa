@@ -6,7 +6,7 @@ use { Compilation, InternalError } = deps.driver.compilation
 use { Package } = deps.driver.packages
 use { compile, Project } = deps.driver.project
 use { of as reported, Report } = deps.driver.report
-use { mapInParallel, ordered, paths } = deps.foundation
+use { at, mapInParallel, ordered, paths } = deps.foundation
 use { arguments, executable, failure, written } = root
 use { Selection, Settings } = root.arguments
 use { Directory, File, FileError } = std.fs
@@ -67,6 +67,13 @@ export namespace = {
 				cache
 			) catch error => throw failure.Internal { message = internal(error) }
 		}
+
+		-- The same one with its compilation.
+		function compiled = (self, cache: Cache): Self throws failure.Internal => {
+			mutable compiled = copy self
+			try compiled.prepare(cache)
+			compiled
+		}
 	}
 
 	-- Compiles a file and writes its diagnostics. `isChecked` is the default of the overflow checks.
@@ -94,7 +101,7 @@ export namespace = {
 			throw failure.Refused { message = error.message }
 		}
 		if member is not none {
-			return try memberOf(member.package, member.path, settings, isChecked)
+			return try memberOf(member.package, [member.path], settings, isChecked)
 		}
 		{
 			project = try standalone(file)
@@ -110,22 +117,22 @@ export namespace = {
 		settings: Settings
 		isChecked: Boolean
 	): Entry throws failure.Refused | failure.Internal => {
-		mutable entry = try memberOf(package, path, settings, isChecked)
+		mutable entry = try memberOf(package, [path], settings, isChecked)
 		try entry.read(cache)
 		entry.writeDiagnostics()
 		entry
 	}
 
-	-- A file of a package to compile.
+	-- A file of a package to compile, or several files of tests of one root.
 	function memberOf = (
 		package: Package
-		path: String
+		files: Array<String>
 		settings: Settings
 		isChecked: Boolean
 	): Entry throws failure.Refused => {
 		let { overflowChecks, timeout } = package.configuration
 		{
-			project = try projectOf(package, path)
+			project = try projectOf(package, files)
 			target = settings.target
 			overflowChecks = settings.overflowChecks ?? overflowChecks ?? isChecked
 			timeout
@@ -287,8 +294,8 @@ function standalone = (file: String): Project throws failure.Refused | failure.I
 
 function internal = (error: InternalError): String => "internal compiler error: {error.message}"
 
-function projectOf = (package: Package, path: String): Project throws failure.Refused =>
-	packages.projectOf(package, path) catch error => {
+function projectOf = (package: Package, files: Array<String>): Project throws failure.Refused =>
+	packages.projectOf(package, files) catch error => {
 		throw failure.Refused { message = error.message }
 	}
 
@@ -348,17 +355,18 @@ function checkTarget = (
 	let scripts = packages.forScripts(cache, package) catch error => {
 		throw failure.Refused { message = error.message }
 	}
-	let entries = if file is none {
-		package.checkEntries() catch error => throw failure.Refused { message = error.message }
+	let programs = if file is none {
+		package.checkedPrograms() catch error => throw failure.Refused { message = error.message }
 	} else {
-		[file]
+		[[file]]
 	}
 	mutable texts: Array<String> = []
 	mutable hasFailed = false
-	for path in entries {
-		let isScript = path.startsWith("scripts/") or isTestFile(path)
+	for entries in programs {
+		let first = at(entries, 0)
+		let isScript = first.startsWith("scripts/") or isTestFile(first)
 		let runner = if isScript and scripts is not none { copy scripts } else { copy package }
-		mutable member = try projectOf(runner, path)
+		mutable member = try projectOf(runner, entries)
 		let checks = runner.configuration.overflowChecks ?? true
 		let { report } = reported(
 			cache

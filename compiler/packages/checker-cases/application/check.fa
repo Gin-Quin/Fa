@@ -52,7 +52,7 @@ export namespace = {
 		let tree = copy files.tree
 		let expected = expectations(tree)
 		let codebase = fromPaths(Layout.standalone, [name], name)
-		let result = checker.check(files, codebase, [0], 0, expected.target, [], [])
+		let result = checker.check(files, codebase, [0], [0], expected.target, [], [])
 		mutable diagnostics = copy tree.diagnostics
 		mutable hasProgram = false
 		if result is CheckResult.Checked {

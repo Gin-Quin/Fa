@@ -8,6 +8,9 @@ use { InternalError } = root.compilation
 -- What the text of a unit holds when one of its functions is a coroutine.
 let coroutine = "@llvm.coro.id("
 
+-- How much the linker keeps of the units that it finished, and for how long.
+let linkedPolicy = "cache_size_bytes=1g:cache_size=0%:prune_after=720h"
+
 -- From LLVM IR to an executable: `llc` or `opt`, then the linker.
 export namespace = {
 	type Options = {
@@ -221,7 +224,13 @@ function linkObjects = (
 		throw toolchain.Failure.Missing { advice }
 	}
 	if options.isOptimized {
-		texts.push(...["-s", "-Wl,--lto-O2,--thinlto-jobs=all"])
+		texts.push(
+			...[
+				"-s"
+				"-Wl,--lto-O2,--thinlto-jobs=all"
+				"-Wl,--thinlto-cache-dir={cache.linked()},--thinlto-cache-policy={linkedPolicy}"
+			]
+		)
 	}
 	texts.push(...objects)
 	let runtime = if options.isChecked { "checked-runtime.a" } else { "runtime.a" }

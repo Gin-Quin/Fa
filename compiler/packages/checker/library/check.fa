@@ -728,25 +728,26 @@ export namespace = {
 		}
 	}
 
-	-- Checks the sources at the sorted positions `loaded` of the codebase. When a name needs
-	-- another file, gives the missing positions, so the driver can start again before it reports
-	-- any provisional error. `answers` are the values that the last check asked for, and `known` the
-	-- last records of the files, by their identities: see `memory/core.fa`.
+	-- Checks the sources at the sorted positions `loaded` of the codebase. `entries` has the position
+	-- of the entry among them, or those of the files of tests that make one program. When a name
+	-- needs another file, gives the missing positions, so the driver can start again before it
+	-- reports any provisional error. `answers` are the values that the last check asked for, and
+	-- `known` the last records of the files, by their identities: see `memory/core.fa`.
 	function check = (
 		files: ParsedFiles
 		codebase: Codebase
 		loaded: Array<Integer>
-		entry: Integer
+		entries: Array<Integer>
 		target: Target
 		answers: Answers
 		known: Map<UInt64, FileRecord>
 	): CheckResult => {
 		if known.size > 0 {
-			let result = checkAfter(known, files, codebase, loaded, entry, target, answers)
+			let result = checkAfter(known, files, codebase, loaded, entries, target, answers)
 			if result is not none { return result }
 		}
-		checkAfter([], files, codebase, loaded, entry, target, answers)
-			?? tooManySpecializations(files.tree, at(files.roots, entry))
+		checkAfter([], files, codebase, loaded, entries, target, answers)
+			?? tooManySpecializations(files.tree, at(files.roots, at(entries, 0)))
 	}
 
 	function isTestFile = (file: String): Boolean => file.endsWith(".test.fa")
@@ -881,7 +882,7 @@ function checkAfter = (
 	files: ParsedFiles
 	codebase: Codebase
 	loaded: Array<Integer>
-	entry: Integer
+	entries: Array<Integer>
 	target: Target
 	answers: Answers
 ): CheckResult? => {
@@ -916,7 +917,7 @@ function checkAfter = (
 			globals = { early = copy early }
 			revision = checker.state.revision.again()
 		}
-		mutable entries = checkEntries(checker, files.roots, entry)
+		mutable bodies = checkEntries(checker, files.roots, entries)
 		if not checker.state.modules.isComplete() { break }
 		if checker.state.revision.grows { continue }
 		let replays = functionEffects.resolveCallbacks(checker)
@@ -938,7 +939,7 @@ function checkAfter = (
 				continue
 			}
 		}
-		let finished = finish(checker, entries)
+		let finished = finish(checker, bodies)
 		expected = copy checker.state.errorTypes.found
 		if checker.state.globals.early != early {
 			early = copy checker.state.globals.early
@@ -960,7 +961,7 @@ function checkAfter = (
 					finished.diagnostics
 				)
 			}
-			let program: Program? = if finished.isWhole and entries.body is not none {
+			let program: Program? = if finished.isWhole and bodies.body is not none {
 				checker.state.types.settle()
 				Program {
 					target
@@ -969,9 +970,9 @@ function checkAfter = (
 					declared = checker.state.declared
 					types = checker.state.types
 					code = checker.state.code
-					executable = entries.executable
-					entry = entries.body
-					tests = entries.tests
+					executable = bodies.executable
+					entry = bodies.body
+					tests = bodies.tests
 				}
 			} else {
 				none
@@ -1014,9 +1015,9 @@ type Finished = {
 function checkEntries = (
 	checker: Checker
 	roots: Array<NodeId>
-	entry: Integer
+	entries: Array<Integer>
 ): Entries mutates checker.state => {
-	modules.declareModules(checker, roots, entry)
+	modules.declareModules(checker, roots, at(entries, 0))
 	let hasErrors = checker.state.diagnostics.some((diagnostic) => diagnostic.isError())
 	-- What the files declare can depend on a value that the check asks for.
 	let isOver = hasErrors and not compileTime.asks(checker) and roots.length > 1
@@ -1026,9 +1027,7 @@ function checkEntries = (
 	}
 	functions.checkDeclarations(checker, 0, 0)
 	checker.state.declared = checker.state.functions.length
-	revision.chooseFiles(checker, roots, entry)
-	let file = at(roots, entry)
-	let statements = syntax.module(checker.tree, file)
+	revision.chooseFiles(checker, roots, entries)
 	compileTime.checkMarks(checker)
 	startup.checkInitializers(checker)
 	compileTime.checkStatics(checker, (checker, scope) => not checker.state.modules.isBlock(scope))
@@ -1038,10 +1037,15 @@ function checkEntries = (
 		return Entries { tests = [], executable = 0 }
 	}
 	mutable tests: Array<Test> = []
-	let body = if checker.state.modules.isTest() {
-		testing.check(checker, statements, tests)
-	} else {
-		root.statements.topLevel(checker, statements, file)
+	mutable body: checked.Body? = none
+	for entry in entries {
+		let file = at(roots, entry)
+		let statements = syntax.module(checker.tree, file)
+		body = modules.inScope(checker, entry, (checker): checked.Body? => {
+			if checker.state.modules.isTest() { return testing.check(checker, statements, tests) }
+			root.statements.topLevel(checker, statements, file)
+		})
+		if body is none { break }
 	}
 	let executable = functions.finishFunctions(checker)
 	overlap.checkExclusiveCalls(checker)

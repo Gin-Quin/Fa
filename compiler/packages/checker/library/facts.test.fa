@@ -652,12 +652,12 @@ type Dense = {
 
 -- Small random numbers from a seed, so that a failure can be replayed.
 type Random = {
-	state: Integer
+	state: UInt64
 
 	function below = (self, count: Integer): Integer mutates self => {
 		assert count != 0
 		self.state = (self.state * 1103515245 + 12345) %% 2147483648
-		(self.state // 65536) %% count
+		Integer(self.state // 65536) %% count
 	}
 
 	function within = (self, minimum: Integer, maximum: Integer): BigInt mutates self =>

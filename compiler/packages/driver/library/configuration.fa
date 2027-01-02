@@ -127,7 +127,7 @@ export namespace = {
 		let codebase = fromPaths(Layout.package, names, none)
 		let entry = codebase.fileByPath(file) ?? 0
 		let files = codebase.files.map((found) => at(sources, names.indexOf(found.path) ?? 0))
-		mutable loaded = project.load(codebase, entry, files, []) catch error => when error is {
+		mutable loaded = project.load(codebase, [entry], files, []) catch error => when error is {
 			FileError => throw Refusal.Refused { message = refusal(error) }
 			else => throw Refusal.Refused { message = error.message }
 		}

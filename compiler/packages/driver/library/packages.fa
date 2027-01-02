@@ -35,27 +35,42 @@ export namespace = {
 			path
 		}
 
+		-- The root of a source file of the package.
+		function rootOf = (self, path: String): Root? => {
+			let position = self.codebase.fileByPath(path) ?? return none
+			at(self.codebase.files, position).root
+		}
+
 		function scripts = (self): Array<String> =>
 			self.codebase.files
 				.filter((file) => file.root == Root.scripts and file.kind is FileKind.Program)
 				.map((file) => file.path)
 
-		-- The tests that `fa test` runs.
-		function tests = (self): Array<String> =>
+		-- The files of tests that `fa test` runs, those of each program together.
+		function tests = (self): Array<Array<String>> =>
 			self
 				.testFiles()
-				.filter(
-					(path) =>
-						self.configuration.include.some((pattern) => matchesGlob(pattern, path))
+				.map(
+					(files) =>
+						files.filter(
+							(path) =>
+								self.configuration.include.some(
+									(pattern) => matchesGlob(pattern, path)
+								)
+						)
 				)
+				.filter((files) => files.length > 0)
 
-		function testFiles = (self): Array<String> =>
-			self.codebase.files
-				.filter((file) => {
-					let isMember = file.root == Root.application or file.root == Root.library
-					isMember and file.kind is FileKind.Test
-				})
-				.map((file) => file.path)
+		-- Those of a root see the same modules: they make one program, whose tests start apart.
+		function testFiles = (self): Array<Array<String>> =>
+			[Root.application, Root.library]
+				.map(
+					(held) =>
+						self.codebase.files
+							.filter((file) => file.root == held and file.kind is FileKind.Test)
+							.map((file) => file.path)
+				)
+				.filter((files) => files.length > 0)
 
 		-- Any module checks the whole library, without running an export.
 		function library = (self): String? =>
@@ -65,10 +80,10 @@ export namespace = {
 			})?.path
 
 		---
-		The entries that `fa check` compiles. Scripts compile separately: their shared table of names
-		comes first.
+		The entries of each program that `fa check` compiles. Scripts compile separately: their shared
+		table of names comes first.
 		---
-		function checkEntries = (self): Array<String> throws Refusal => {
+		function checkedPrograms = (self): Array<Array<String>> throws Refusal => {
 			for { file, path, code, message } in self.codebase.diagnostics {
 				if at(self.codebase.files, file).root != Root.scripts { continue }
 				let place = paths.join(self.directory, path)
@@ -76,7 +91,7 @@ export namespace = {
 			}
 			let main = (try self.application()) ?? self.library()
 			let entries = if main is none { [] } else { [main] }
-			[...entries, ...self.scripts(), ...self.testFiles()]
+			[...[...entries, ...self.scripts()].map((path) => [path]), ...self.testFiles()]
 		}
 	}
 
@@ -177,7 +192,8 @@ export namespace = {
 		let { target } = package.configuration
 		if not package.configuration.namesTargets() {
 			let entry = try package.application()
-			if entry is not none and project.targetAlone(try projectOf(package, entry)) == target {
+			if entry is not none
+				and project.targetAlone(try projectOf(package, [entry])) == target {
 				return []
 			}
 		}
@@ -197,22 +213,22 @@ export namespace = {
 		}
 
 	---
-	The program of an entry. All the scripts share a table of names, and the checker tells which of the
-	others this entry uses as modules.
+	The program of an entry, or that of several files of tests of one root. All the scripts share a table
+	of names, and the checker tells which of the others this entry uses as modules.
 	---
-	function projectOf = (package: Package, path: String): Project throws Refusal => {
+	function projectOf = (package: Package, entries: Array<String>): Project throws Refusal => {
 		use { codebase, libraries } = package
-		let position = codebase.fileByPath(path)
-		if position is none {
+		let missing = entries.find((path) => package.rootOf(path) is none)
+		if missing is not none {
 			throw Refusal.Refused {
-				message = "no source file {paths.join(package.directory, path)}"
+				message = "no source file {paths.join(package.directory, missing)}"
 			}
 		}
-		let ownRoot = at(codebase.files, position).root
+		let ownRoot = package.rootOf(at(entries, 0))
 		let modules = codebase.files.filter((file) => {
 			let isShared = file.kind.isShared() or file.kind is FileKind.Test
 			let isScript = file.root == Root.scripts and file.kind is FileKind.Program
-			file.path == path
+			entries.includes(file.path)
 				or ownRoot == Root.scripts and isScript
 				or isShared and (file.root == Root.library or file.root == ownRoot)
 		})
@@ -220,11 +236,11 @@ export namespace = {
 			package.configuration.name
 			modules.map((file) => file.path)
 		)
-		mutable entry = 0
+		mutable positions: Array<Integer> = []
 		for file, index in joined.files {
-			if file.path == path and file.package == 0 {
-				entry = index
-				if ownRoot == Root.application and path == package.configuration.entry {
+			if entries.includes(file.path) and file.package == 0 {
+				positions.push(index)
+				if ownRoot == Root.application and file.path == package.configuration.entry {
 					file.kind = FileKind.Program
 				}
 			} else if file.kind is FileKind.Program {
@@ -236,8 +252,11 @@ export namespace = {
 		let files = joined.files.map(
 			(file) => paths.join(at(libraries.directories, file.package), file.path)
 		)
-		mutable loaded = project.load(joined, entry, files, all) catch error => when error is {
-			FileError => throw Refusal.Refused { message = "cannot read {path}: {problem(error)}" }
+		mutable loaded = project.load(joined, positions, files, all) catch error => when error is {
+			FileError => {
+				let path = at(entries, 0)
+				throw Refusal.Refused { message = "cannot read {path}: {problem(error)}" }
+			}
 			else => throw Refusal.Refused { message = "internal compiler error: {error.message}" }
 		}
 		for options, index in all {

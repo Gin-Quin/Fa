@@ -159,7 +159,7 @@ function wholeErrors = (
 -- earlier command knows.
 function identitiesOf = (program: checked.Program, recalled: Array<Recalled>): Identities => {
 	mutable functions = program.functions.map((owner) => owner.identity)
-	for _test, index in program.tests { functions.push(identity.ofText("%test{index}")) }
+	for test in program.tests { functions.push(test.identity) }
 	functions.push(identity.ofText("%entry"))
 	for owner in recalled {
 		if owner.functionId >= functions.length { functions.push(owner.identity) }
@@ -283,11 +283,12 @@ function writeAt = (
 	}
 	let test = index - program.functions.length
 	if test < program.tests.length {
-		use body = at(program.tests, test).body
+		use { span, body } = at(program.tests, test)
+		let held = builder.sourceMap.filePosition(file, span.start).name
 		return writeFunction(
 			program
 			builder
-			rootHeader(program, "%test{test}", file, body)
+			rootHeader(program, "%test{test}", held, body)
 			body
 			environment
 		)

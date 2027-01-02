@@ -10,6 +10,7 @@ use crate::check::{Checker, checked_body};
 use crate::checked::{Block, Body as CheckedBody, StoredCode, Test, TestMode, Type};
 use crate::codes;
 use crate::compile_time::Data;
+use crate::identity::identity;
 use crate::scopes::{Body, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, View};
@@ -108,9 +109,10 @@ impl<'tree> Suite<'tree, '_> {
 							checker.compiled_test(index, written, &name, body);
 						}
 					} else if let Some(body) = self.test(checker, body) {
-						let name = format!("{prefix}{name}");
+						let scope = checker.modules.scope_identity(checker.modules.current);
 						self.tests.push(Test {
-							name,
+							identity: identity((scope, format!("test {name}"))),
+							name: format!("{prefix}{name}"),
 							span,
 							mode,
 							body,

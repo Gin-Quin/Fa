@@ -11,7 +11,7 @@ function check = (source: String): Checked => {
 	assert not tree.hasErrors()
 	let files = ParsedFiles { tree = copy tree, roots = [tree.root] }
 	let codebase = fromPaths(Layout.standalone, ["main.fa"], "main.fa")
-	let result = checker.check(files, codebase, [0], 0, Target.bun, [], [])
+	let result = checker.check(files, codebase, [0], [0], Target.bun, [], [])
 	assert result is CheckResult.Checked
 	copy result
 }

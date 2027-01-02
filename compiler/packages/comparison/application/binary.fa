@@ -48,7 +48,7 @@ function compile = (path: String, target: Target): Compilation throws Refused =>
 	mutable sources = if member is none {
 		project.standalone(path) catch error => throw Refused.Program { message = "{error}" }
 	} else {
-		packages.projectOf(member.package, member.path) catch error =>
+		packages.projectOf(member.package, [member.path]) catch error =>
 			throw Refused.Program { message = error.message }
 	}
 	project.compile(sources, target, true) catch error =>

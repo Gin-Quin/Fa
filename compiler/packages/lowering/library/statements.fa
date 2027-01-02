@@ -195,7 +195,7 @@ export namespace = {
 		enclosing: Enclosing
 		body: BlockId
 	) mutates builder => {
-		let outer = copy builder.enclosing
+		let outer = builder.enclosing
 		builder.enclosing = copy enclosing
 		writeBlock(program, builder, body, none)
 		builder.enclosing = outer

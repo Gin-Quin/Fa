@@ -564,7 +564,7 @@ export namespace = {
 		owner: Integer?
 		check: (checker: Checker) => Result? mutates checker.state
 	): Result? mutates checker.state => {
-		let loops = copy checker.state.loops
+		let loops = checker.state.loops
 		checker.state.loops = {}
 		checker.state.loops.rehearsing = loops.rehearsing ?? Rehearsal.default
 		let result = checker.nested(
@@ -2230,7 +2230,7 @@ function safeSteps = (
 			members.methodCall(checker, body, target, explicit, written, wants, place)
 		}
 		checker.state.readsChain = none
-		chain = copy checker.state.chain
+		chain = checker.state.chain
 		checker.state.chain = none
 		if chain is none { value = result ?? return none }
 	}

@@ -143,7 +143,7 @@ export namespace = {
 	}
 
 	function checkShared = (checker: Checker) mutates checker.state => {
-		let uses = copy checker.state.shared
+		let uses = checker.state.shared
 		checker.state.shared = []
 		for shared in uses {
 			let isChanged = shared.reads.reach(

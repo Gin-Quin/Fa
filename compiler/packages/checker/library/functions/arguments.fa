@@ -404,7 +404,7 @@ export namespace = {
 		supplied: Supplied
 		span: SourceSpan
 	): Boolean mutates checker.state, body, supplied => {
-		let task = copy body.started
+		let task = body.started
 		body.started = none
 		if task is not none {
 			let late = lateDefault(checker, task.isAction, defaults, parameters, supplied.locals)
@@ -1129,7 +1129,7 @@ export namespace = {
 		let before = copy body.facts
 		body.hiddenParameters = { start = position, end = position + pending.length }
 		body.pendingParameters = copy pending
-		let rule = copy body.returnRule
+		let rule = body.returnRule
 		body.returnRule = ReturnRule.FieldDefault
 		let isAsync = body.isAsync
 		body.isAsync = false
@@ -1211,7 +1211,7 @@ export namespace = {
 			errors = function_.body.errors
 			givesFresh = function_.body.givesFresh
 		}
-		let body = copy function_.body
+		let body = function_.body
 		function_.body = wrapper
 		use implementation = at(checker.state.functions, target).checked
 		assert implementation is not none

@@ -332,7 +332,7 @@ export namespace = {
 		): Result mutates self.state => {
 			let previous = self.state.caller
 			self.state.caller = caller
-			let loops = copy self.state.loops
+			let loops = self.state.loops
 			self.state.loops = {}
 			let result = check(self)
 			self.state.caller = previous
@@ -644,7 +644,7 @@ export namespace = {
 
 		-- Their objects have all their fields once no type is being read.
 		function checkOpenUnions = (self) mutates self.state => {
-			let open = copy self.state.openUnions
+			let open = self.state.openUnions
 			self.state.openUnions = []
 			for { union, span } in open { checkMembers(self, union, span) }
 		}
@@ -985,7 +985,7 @@ function finish = (checker: Checker, entries: Entries): Finished mutates checker
 		order.startup(checker, entries.body, entries.tests)
 	}
 	compileTime.reportUnusedConstants(checker)
-	mutable diagnostics = copy checker.state.diagnostics
+	mutable diagnostics = checker.state.diagnostics
 	checker.state.diagnostics = []
 	let postponed = copy checker.state.postponed
 	if postponed is not none

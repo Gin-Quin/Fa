@@ -148,7 +148,7 @@ export namespace = {
 		checker.state.readsChain = if isCall { checker.span(node) } else { none }
 		let given = value(checker)
 		checker.state.readsChain = none
-		let chain = copy checker.state.chain
+		let chain = checker.state.chain
 		checker.state.chain = none
 		if chain is none { { chain, value = given } } else { { chain, value = none } }
 	}

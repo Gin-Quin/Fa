@@ -284,10 +284,10 @@ export namespace = {
 		cover: Cover
 		check: (checker: Checker, body: Body) => Result? mutates checker.state, body
 	): Covered<Result>? mutates checker.state, body => {
-		let enclosing = copy body.cover
+		let enclosing = body.cover
 		body.cover = copy cover
 		let result = check(checker, body)
-		let collected = copy body.cover
+		let collected = body.cover
 		body.cover = enclosing
 		if result is none or collected is none { return none }
 		when collected is {
@@ -381,7 +381,7 @@ export namespace = {
 			checkHandler(checker, dead, name, none, handler, Wants.Any)
 			return branches.intoValue(checker, first.result, span)
 		}
-		let success = copy body.facts
+		let success = body.facts
 		body.facts = failures
 		if not events.localsEnd(checker, body, declared, span) { return none }
 		let handled = checkHandler(checker, body, name, first.errors, handler, wants)

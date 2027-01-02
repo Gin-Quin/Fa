@@ -81,7 +81,7 @@ type World = {
 	-- What the program did since the last call.
 	function done = (self): Array<Integer> throws Endless mutates self => {
 		try self.flush()
-		let log = copy self.log
+		let log = self.log
 		self.log = []
 		log
 	}

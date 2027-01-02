@@ -349,7 +349,7 @@ function writeStatement = (
 			let known = copy pass.writer.known
 			pass.writer.open()
 			writeStatements(program, pass, thenBlock)
-			let afterThen = copy pass.writer.known
+			let afterThen = pass.writer.known
 			pass.writer.known = known
 			pass.writer.open()
 			writeStatements(program, pass, elseBlock)
@@ -378,7 +378,7 @@ function writeStatement = (
 			if known is not none {
 				known.passAny(body)
 			}
-			let afterBody = copy pass.writer.known
+			let afterBody = pass.writer.known
 			pass.writer.known = known
 			pass.writer.open()
 			let handle = pass.writer.handle(error)

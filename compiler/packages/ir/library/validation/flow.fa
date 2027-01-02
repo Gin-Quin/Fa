@@ -140,7 +140,7 @@ export namespace = {
 			assert parent is not none
 			assert parent.control is Control.Branch
 			self.#leaveScope(parent.scopeLength)
-			let afterThen = if self.isUnreachable { none } else { copy self.assigned }
+			let afterThen = if self.isUnreachable { none } else { self.assigned }
 			self.assigned = parent.control.before
 			self.isUnreachable = false
 			self.parents.push({

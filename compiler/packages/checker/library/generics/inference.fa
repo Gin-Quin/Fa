@@ -133,7 +133,7 @@ export namespace = {
 		}
 		let nested = checker.state.generics.probing
 		checker.state.generics.probing = true
-		let loops = copy checker.state.loops
+		let loops = checker.state.loops
 		checker.state.loops = LoopPass { rehearsing = Rehearsal.repetition }
 		let argument = checker.span(node)
 		-- The first error of the outermost argument explains why it has no type. Another probe of

@@ -463,7 +463,7 @@ function alternativeCalls = (
 	}
 	let given = (result ?? return none).given ?? ValueType.Never
 	-- The alternative is known before any of these calls changes it.
-	let after = copy body.facts
+	let after = body.facts
 	body.facts = before
 	let selected = objectUnions.selectAlternative(checker, body, local, choices, given, span)
 		?? return none

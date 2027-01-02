@@ -97,10 +97,10 @@ export namespace = {
 		let expected = if target is none { none } else {
 			checker.state.types.collectionItem(target)
 		}
-		let outer = copy body.list
+		let outer = body.list
 		body.list = List { expected }
 		let checked = checkedItems(checker, body, items)
-		let list = copy body.list ?? return none
+		let list = body.list ?? return none
 		body.list = outer
 		let { given, effects } = checked ?? return none
 		if not effects.completes {

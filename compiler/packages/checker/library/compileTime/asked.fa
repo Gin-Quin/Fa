@@ -23,7 +23,7 @@ use { append, at, small } = deps.foundation
 
 -- Gives nothing when no value is ready: then the errors of this check are the answer.
 export function = (checker: Checker): Asked? mutates checker.state => {
-	let questions = copy checker.state.compileTime.questions
+	let questions = checker.state.compileTime.questions
 	checker.state.compileTime.questions = []
 	mutable needed: Set<Integer> = []
 	mutable ready: Array<Question> = []
@@ -42,8 +42,8 @@ export function = (checker: Checker): Asked? mutates checker.state => {
 			checker.error(codes.impure, message, question.span)
 		}
 	}
-	let reads = copy checker.state.compileTime.reads
-	let written = copy checker.state.derived.missing
+	let reads = checker.state.compileTime.reads
+	let written = checker.state.derived.missing
 	checker.state.compileTime.reads = []
 	checker.state.derived.missing = []
 	if ready.length > 0 {

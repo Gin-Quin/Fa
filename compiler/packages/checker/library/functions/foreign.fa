@@ -331,7 +331,7 @@ export namespace = {
 
 	-- Nothing shows when C calls a function, which could then find a value half changed.
 	function checkCallbacks = (checker: Checker) mutates checker.state => {
-		let callbacks = copy checker.state.foreign.callbacks
+		let callbacks = checker.state.foreign.callbacks
 		checker.state.foreign.callbacks = []
 		for { function_, span } in callbacks {
 			let name = changedValue(checker, function_) ?? continue

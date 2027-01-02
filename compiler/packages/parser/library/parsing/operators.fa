@@ -146,8 +146,7 @@ function operandsOf = (
 	id: NodeId
 	kind: TokenKind
 ): (Array<NodeId> in context.tree.nodes)? => {
-	assert id < context.tree.nodes.length
-	use node = context.tree.nodes[id]
+	use node = context.tree.node(id)
 	let made = when node is {
 		Node.Add => TokenKind.Plus
 		Node.Subtract => TokenKind.Minus

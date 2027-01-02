@@ -1,4 +1,4 @@
-use { at, part, paths } = deps.foundation
+use { at, mapInParallel, part, paths } = deps.foundation
 use { Directory, File, FileError } = std.fs
 use { Process } = std.process
 
@@ -39,11 +39,7 @@ export namespace = {
 			let answer = answerOf(command, path)
 			answer.problem ?? differences(path, answer.text).join("\n  ")
 		}
-		let found = @if std.build.target is "native" {
-			std.parallel.map(positions, verify)
-		} @else {
-			positions.map(verify)
-		}
+		let found = mapInParallel(positions, verify)
 		mutable groups: Map<String, { count: Integer, differing: Array<String> }> = []
 		for case, index in cases {
 			let problem = at(found, index)

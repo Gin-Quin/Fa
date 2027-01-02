@@ -19,7 +19,7 @@ export function = (
 ): Array<Diagnostic> throws compilation.InternalError mutates answers => {
 	let lowered = lower(checked, file, sourceMap, true)
 	if lowered.program is none { return lowered.diagnostics }
-	try compilation.validate(lowered.program, file, true)
+	try compilation.validate(lowered.program, file, true, [])
 	for question, index in questions {
 		let data = evaluate(lowered.program, index) catch error => {
 			answers[question] = when error is {

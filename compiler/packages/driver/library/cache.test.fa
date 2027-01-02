@@ -16,13 +16,13 @@ function names = (directory: String, generation: String): Array<String> => {
 test "a result is there for the next command" {
 	let directory = try Directory.createTemporary()
 	let first = try opened(directory)
-	assert first.load("answer") is none
-	first.save("answer", "one\ntwo")
-	assert first.load("answer") == "one\ntwo"
+	assert first.loadText("answer") is none
+	first.saveText("answer", "one\ntwo")
+	assert first.loadText("answer") == "one\ntwo"
 	cache.close(first)
 	assert not Directory.exists(first.temporary)
 	let second = try opened(directory)
-	assert second.load("answer") == "one\ntwo"
+	assert second.loadText("answer") == "one\ntwo"
 	assert second.key("answer").finish() == first.key("answer").finish()
 	assert second.key("answer").finish() != first.key("other").finish()
 	cache.close(second)
@@ -31,27 +31,27 @@ test "a result is there for the next command" {
 test "a cut or damaged result is missing" {
 	let directory = try Directory.createTemporary()
 	let used = try opened(directory)
-	used.save("answer", "a text")
+	used.saveText("answer", "a text")
 	let path = used.find("answer") ?? ""
 	let whole = try File.readText(path)
-	for text in ["", "a text", whole.replace("text", "test"), "{whole} ", whole.replace("\n", "")] {
+	for text in ["", "a text", whole.replace("text", "test"), "{whole} ", whole.replace("a", "")] {
 		try File.writeText(path, text)
-		assert used.load("answer") is none
+		assert used.loadText("answer") is none
 	}
 	try File.writeText(path, whole)
-	assert used.load("answer") == "a text"
+	assert used.loadText("answer") == "a text"
 	cache.close(used)
 }
 
 test "a result used again leaves the old generation" {
 	let directory = try Directory.createTemporary()
 	let used = try opened(directory)
-	used.save("kept", "1")
-	used.save("forgotten", "2")
+	used.saveText("kept", "1")
+	used.saveText("forgotten", "2")
 	cache.close(used)
 	try File.move(paths.join(directory, "builds/young"), paths.join(directory, "builds/old"))
 	let next = try opened(directory)
-	assert next.load("kept") == "1"
+	assert next.loadText("kept") == "1"
 	cache.close(next)
 	assert names(directory, "old") == ["forgotten", "sizes"]
 	assert names(directory, "young") == ["kept", "sizes"]
@@ -60,13 +60,13 @@ test "a result used again leaves the old generation" {
 test "a full generation takes the place of the old one" {
 	let directory = try Directory.createTemporary()
 	let used = try opened(directory)
-	used.save("first", "1")
+	used.saveText("first", "1")
 	try File.writeText(paths.join(directory, "builds/young/sizes"), "2000000000\n")
 	cache.close(used)
 	assert names(directory, "young") == []
 	assert names(directory, "old") == ["first", "sizes"]
 	let next = try opened(directory)
-	next.save("second", "2")
+	next.saveText("second", "2")
 	try File.writeText(paths.join(directory, "builds/young/sizes"), "2000000000\n")
 	cache.close(next)
 	assert names(directory, "old") == ["second", "sizes"]
@@ -75,8 +75,8 @@ test "a full generation takes the place of the old one" {
 
 test "a command without a folder keeps its results for itself" {
 	let used = try cache.open(none)
-	used.save("answer", "1")
-	assert used.load("answer") == "1"
+	used.saveText("answer", "1")
+	assert used.loadText("answer") == "1"
 	cache.close(used)
 	assert not Directory.exists(used.directory)
 }

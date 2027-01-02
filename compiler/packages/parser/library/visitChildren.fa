@@ -1,12 +1,9 @@
 use { FunctionSignature, Node, NodeId, StringPart, WhenBranchPattern } = root.nodes
+use { SyntaxTree } = root.syntaxTree
 
 -- Calls `visit` with the position of every child node, in source order (except for the signature of
 -- a lambda, visited before its body).
-export function = (
-	node: Node
-	signatures: Array<FunctionSignature>
-	visit: (child: NodeId) => Void
-) => when node is {
+export function = (tree: SyntaxTree, node: Node, visit: (child: NodeId) => Void) => when node is {
 	Node.Invalid | Node.Placeholder | Node.Identifier | Node.ImplicitMember => {}
 	Node.Integer | Node.Number | Node.BigInteger | Node.Boolean | Node.StringLiteral => {}
 	Node.None | Node.ErrorType | Node.Continue | Node.EmptyGroup => {}
@@ -150,7 +147,7 @@ export function = (
 		visit(typeExpression)
 	}
 	Node.ArrowFunction as { signature, body } => {
-		visitSignature(deps.foundation.at(signatures, signature), body, visit)
+		visitSignature(tree.signature(signature), body, visit)
 	}
 	Node.Throws as { signature, errors } => {
 		visit(signature)

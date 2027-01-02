@@ -35,6 +35,16 @@ export namespace = {
 			self.files.push({ start, firstLine, name })
 		}
 
+		-- Adds what comes after this part of the text. The last line starts there.
+		function add = (self, next: SourceMap) mutates self => {
+			let lines = deps.foundation.small(self.lineStarts.length - 1)
+			for start, line in next.lineStarts { if line > 0 { self.lineStarts.push(start) } }
+			self.continuations.push(...next.continuations)
+			for { start, firstLine, name } in next.files {
+				self.files.push({ start, firstLine = firstLine + lines, name })
+			}
+		}
+
 		-- The name of a file, empty for a single source.
 		function fileName = (self, file: Integer): String => {
 			if 0 <= file < self.files.length { self.files[file].name } else { "" }
@@ -107,10 +117,16 @@ export namespace = {
 			""
 		}
 
-	function sourceMap = (text: Bytes): SourceMap => {
-		mutable lineStarts: Array<UInt32> = [0]
+	-- The map of a part of a text, which starts at the start of a line.
+	function sourceMap = (
+		text: Bytes
+		start: Integer = 0
+		end: Integer = text.length
+	): SourceMap => {
+		mutable lineStarts: Array<UInt32> = [deps.foundation.small(start)]
 		mutable continuations: Array<UInt32> = []
-		for byte, index in text {
+		for index in start..end {
+			let byte = text.get(index) ?? 0
 			if byte == 10 {
 				lineStarts.push(deps.foundation.small(index + 1))
 			} else if byte is in 128..192 {

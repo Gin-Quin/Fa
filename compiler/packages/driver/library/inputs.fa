@@ -21,7 +21,7 @@ export namespace = {
 		overflowChecks: Boolean
 	): UInt64? mutates project => {
 		let key = keyOf(cache, project, target, overflowChecks)
-		let text = cache.load("inputs-{key}") ?? return none
+		let text = cache.loadText("inputs-{key}") ?? return none
 		let found: Inputs = Json.parse(text) catch _error => return none
 		digestOf(project, target, overflowChecks, key, found)
 	}
@@ -37,7 +37,7 @@ export namespace = {
 		if compiled.files.length == 0 { return none }
 		let key = keyOf(cache, project, target, overflowChecks)
 		let inputs: Inputs = { files = copy compiled.files, reads = copy compiled.reads }
-		cache.save("inputs-{key}", Json.stringify(inputs))
+		cache.saveText("inputs-{key}", Json.stringify(inputs))
 		digestOf(project, target, overflowChecks, key, inputs)
 	}
 }

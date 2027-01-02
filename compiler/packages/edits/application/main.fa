@@ -1,4 +1,4 @@
-use { at, paths } = deps.foundation
+use { at, mapInParallel, paths } = deps.foundation
 use { random, written } = root
 use { Different } = root
 use { Directory, File, FileError } = std.fs
@@ -39,11 +39,7 @@ export function = (texts: Array<String>): Integer => {
 		remove(directory)
 		failure
 	}
-	let failures = @if std.build.target is "native" {
-		std.parallel.map(positions, verify)
-	} @else {
-		positions.map(verify)
-	}
+	let failures = mapInParallel(positions, verify)
 	mutable differing = 0
 	for failure, index in failures {
 		if failure is none { continue }

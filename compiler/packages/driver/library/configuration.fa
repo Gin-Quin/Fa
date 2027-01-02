@@ -132,7 +132,7 @@ export namespace = {
 			else => throw Refusal.Refused { message = error.message }
 		}
 		let known = inputs.known(cache, loaded, Target.bun, true)
-		let text = if known is none { none } else { cache.load("value-{known}") }
+		let text = if known is none { none } else { cache.loadText("value-{known}") }
 		if text is not none {
 			let value: Data? = Json.parse<Data>(text) catch _error => none
 			if value is not none { return value }
@@ -147,7 +147,7 @@ export namespace = {
 			throw Refusal.Refused { message = "{path}: error[CFG007]: {error.message}" }
 		}
 		let name = inputs.note(cache, loaded, Target.bun, true, compiled)
-		if name is not none { cache.save("value-{name}", Json.stringify(value)) }
+		if name is not none { cache.saveText("value-{name}", Json.stringify(value)) }
 		value
 	}
 }

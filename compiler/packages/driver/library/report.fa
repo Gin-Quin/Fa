@@ -71,15 +71,17 @@ export namespace = {
 		overflowChecks: Boolean
 	): Reported throws InternalError mutates project => {
 		let name = inputs.known(cache, project, target, overflowChecks)
-		let text = if name is none { none } else { cache.load("report-{name}") }
+		let text = if name is none { none } else { cache.loadText("report-{name}") }
 		if text is not none {
 			let known: Report? = Json.parse<Report>(text) catch _error => none
 			if known is not none { return { report = { ...known, name }, compilation = none } }
 		}
-		let compiled = try compile(project, target, overflowChecks)
+		let compiled = try compile(project, target, overflowChecks, cache)
 		mutable report = reportOf(project, compiled)
 		report.name = inputs.note(cache, project, target, overflowChecks, compiled)
-		if report.name is not none { cache.save("report-{report.name}", Json.stringify(report)) }
+		if report.name is not none {
+			cache.saveText("report-{report.name}", Json.stringify(report))
+		}
 		{ report, compilation = compiled }
 	}
 }

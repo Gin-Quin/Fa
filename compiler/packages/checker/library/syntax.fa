@@ -682,12 +682,11 @@ export namespace = {
 	function misplacedMarks = (tree: SyntaxTree): Array<NodeId> => {
 		mutable marked: Array<NodeId> = []
 		mutable called: Set<NodeId> = []
-		for position in 0..tree.nodes.length {
-			let id = small(position)
+		tree.forEachNode((id) => {
 			if isMarkedName(tree, id) { marked.push(id) }
 			let first = evaluated(tree, id)
 			if first is not none { called.add(first) }
-		}
+		})
 		marked.filter((id) => not called.includes(id))
 	}
 

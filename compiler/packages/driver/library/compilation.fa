@@ -1,6 +1,6 @@
 use { Target } = deps.checker.checked.core
 use { Read } = deps.checker.compileTime.core
-use { Program } = deps.ir.program.core
+use { FunctionId, Program } = deps.ir.program.core
 use { validate as validateProgram } = deps.ir.validation.core
 use { Diagnostic, Severity } = deps.parser.diagnostics
 use { SourceMap, SourceSpan } = deps.parser.source
@@ -38,13 +38,15 @@ export namespace = {
 	-- A bug of the compiler, never of the program it compiles.
 	type InternalError = Errors { Bug = { message: String } }
 
-	-- The lowering promises a valid program: a broken rule is its bug.
+	-- The lowering promises a valid program: a broken rule is its bug. `known` has the functions that an
+	-- earlier command validated.
 	function validate = (
 		program: Program
 		file: String
 		isEvaluated: Boolean
+		known: Set<FunctionId>
 	) throws InternalError => {
-		let errors = validateProgram(program, isEvaluated)
+		let errors = validateProgram(program, isEvaluated, known)
 		if errors.length == 0 { return }
 		mutable message = "the lowering of {file} gave an invalid program"
 		for error in errors { message += "\n  {error.rule}: {error.message}" }

@@ -3,7 +3,7 @@ use { Target } = deps.checker.checked.core
 use { problem, targetName, toolchain } = deps.driver
 use { Cache } = deps.driver.cache
 use { Test } = deps.driver.report
-use { at, characterOf, hexadecimal, paths } = deps.foundation
+use { at, characterOf, hexadecimal, mapInParallel, paths } = deps.foundation
 use { interpreter } = deps.interpreter
 use { TestMode } = deps.ir.program.core
 use { arguments, executable, failure, sources, written } = root
@@ -86,11 +86,7 @@ function checked = (cache: Cache, suites: Array<Suite>): Array<Suite> throws fai
 	let others = (copy suites).filter((_suite, index) => index > 0)
 	[
 		try check(first)
-		...@if std.build.target is "native" {
-			try std.parallel.map(others, check)
-		} @else {
-			try others.map(check)
-		}
+		...try mapInParallel(others, check)
 	]
 }
 
@@ -105,7 +101,7 @@ function runAll = (
 		output: Output
 	): Integer throws failure.Refused | failure.Internal mutates output => {
 		mutable current = copy suite
-		if plan.isInterpreted { return try interpretSuite(current, plan, output) }
+		if plan.isInterpreted { return try interpretSuite(linker.cache, current, plan, output) }
 		mutable own: toolchain.Linker = { cache = copy linker.cache, home = linker.home }
 		try runSuite(own, current, plan, output)
 	}
@@ -276,7 +272,7 @@ function runSuite = (
 				if status != 0 { hasFailed = true }
 				-- A failed test ends itself alone. A stop ends the file.
 				if status is not in 0..=1 { isStopped = true }
-				if status == 0 and success is not none { linker.cache.save(success, "") }
+				if status == 0 and success is not none { linker.cache.saveText(success, "") }
 			}
 		}
 		output.write(false, "{outcome} {placeOf(file, test)} {shownName(test.name)}{remark}")
@@ -303,12 +299,13 @@ function placeOf = (file: String, { line, column }: Test): String => "{file}:{li
 
 -- Runs the selected tests on the reference engine, always all of them.
 function interpretSuite = (
+	cache: Cache
 	suite: Suite
 	plan: Plan
 	output: Output
 ): Integer throws failure.Refused | failure.Internal mutates suite, output => {
 	let { file } = suite
-	try suite.entry.prepare()
+	try suite.entry.prepare(cache)
 	use compilation = suite.entry.compilation
 	assert compilation is not none
 	use { program } = compilation

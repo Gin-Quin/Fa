@@ -1,10 +1,13 @@
-use { contentDigest, Hasher, paths } = deps.foundation
+use { contentDigest, Hasher, hexadecimal, paths } = deps.foundation
 use { AtomicInteger } = std.concurrency
 use { Directory, File, FileError } = std.fs
 use { Process } = std.process
 
 -- The form of the results. Another number makes those of earlier compilers useless.
-let format = 1
+let format = 2
+
+-- The digest that ends each result.
+let markLength = 16
 
 -- In bytes, for each of the two generations.
 let maximumSize = 1_073_741_824
@@ -51,25 +54,29 @@ export namespace = {
 			path
 		}
 
-		-- The text of a result, when it exists and nothing damaged it.
-		function load = (self, name: String): String? => {
+		-- A result, when it exists and nothing damaged it.
+		function load = (self, name: String): Bytes? => {
 			let path = self.find(name) ?? return none
-			let content = File.readText(path) catch _error => return none
-			let end = content.indexOf("\n") ?? return none
-			let text = deps.foundation.part(content, end + 1)
-			if "{contentDigest(text.toUtf8())}" == deps.foundation.part(content, 0, end) {
-				text
-			} else {
-				none
-			}
+			let content = File.read(path) catch _error => return none
+			if content.length < markLength { return none }
+			let end = content.length - markLength
+			let result = content[0..end]
+			if markOf(result) == content[end..content.length] { result } else { none }
 		}
 
-		function save = (self, name: String, text: String) => {
-			let content = "{contentDigest(text.toUtf8())}\n{text}"
-			let draft = self.draft(name)
-			File.writeText(draft, content) catch _error => return
-			let _isKept = self.keep(draft, name)
+		function loadText = (self, name: String): String? => {
+			let content = self.load(name) ?? return none
+			String.fromUtf8(content) catch _error => none
 		}
+
+		function save = (self, name: String, result: Bytes) => {
+			let draft = self.draft(name)
+			File.write(draft, result) catch _error => return
+			File.append(draft, markOf(result)) catch _error => return
+			let _isKept = self.keep(draft, name, result.length + markLength)
+		}
+
+		function saveText = (self, name: String, text: String) => self.save(name, text.toUtf8())
 
 		---
 		Where to write a file before `keep`, so that the other commands and the other threads never see a
@@ -81,10 +88,10 @@ export namespace = {
 		}
 
 		-- Gives its name to a draft that is whole, and tells whether it is there.
-		function keep = (self, draft: String, name: String): Boolean => {
-			let content = File.read(draft) catch _error => return false
+		function keep = (self, draft: String, name: String, size: Integer? = none): Boolean => {
+			let added = size ?? (File.read(draft) catch _error => return false).length
 			File.move(draft, paths.join(self.results(), name)) catch _error => return false
-			self.added.add(content.length)
+			self.added.add(added)
 			true
 		}
 
@@ -119,6 +126,8 @@ export namespace = {
 		remove(cache.temporary)
 	}
 }
+
+function markOf = (result: Bytes): Bytes => hexadecimal(contentDigest(result), markLength).toUtf8()
 
 -- The one that `FA_CACHE` names, or nothing when it is empty.
 function folderOfUser = (): String? => {

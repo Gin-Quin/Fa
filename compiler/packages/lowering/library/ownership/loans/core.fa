@@ -12,7 +12,7 @@ use { Reference, functionReferences } = deps.ir.program.references
 use { Diagnostic } = deps.parser.diagnostics
 use { SourceMap } = deps.parser.source
 use { FunctionId } = deps.ir.program.core
-use { at, small } = deps.foundation
+use { at, mapInParallel, small } = deps.foundation
 use { Unplaced } = root.diagnostics
 use { valueOf } = root.ownership.flow
 use { valuesOf } = root.ownership.loans.callbacks
@@ -21,7 +21,7 @@ use { derivationsOf, nameSources } = root.ownership.loans.derived
 use { report } = root.ownership.loans.report
 use { Root } = root.ownership.loans.spots
 use { Known, Problem, Refusal, Summary } = root.ownership.loans.summary
-use { walkFunction } = root.ownership.loans.walk
+use { Found, walkFunction } = root.ownership.loans.walk
 use { Site } = root.ownership.notes
 
 -- A task uses the places that its start lends to it until it ends, and an observer those of its
@@ -46,9 +46,9 @@ export namespace = {
 		mutable callers = calls.map((_called): Set<Integer> => [])
 		for called, caller in calls { for callee in called { at(callers, callee).add(caller) } }
 		let cycles = graph.cycles(calls)
-		mutable codes = program.functions.map(
-			(_owner, index) => newCode(program, small(index), copy at(cycles.members, index))
-		)
+		function codeOf = (index: Integer): Code =>
+			newCode(program, small(index), copy at(cycles.members, index))
+		mutable codes = mapInParallel([for index in 0..calls.length { index }], codeOf)
 		if codes.some((code) => code.isParallel()) { for code in codes { code.hasRounds = true } }
 		noteValues(program, codes)
 		for points, index in limited {
@@ -116,45 +116,76 @@ function settle = (
 	}
 	mutable isWaiting = order.map((_functionId) => true)
 	mutable isSettled = false
+	let levels = levelsOf(order, ranks, callers)
 	-- The functions that call one of each list by value: they ask what it does without knowing its
 	-- name.
 	mutable askers = known.values.lists.map((_list): Set<Integer> => [])
 	-- The functions that depend on the values of the modules that some function changes.
 	mutable wantsChanges: Set<Integer> = []
-	-- A function waits for the next round only when it comes before the one that changes.
+	function walk = (rank: Integer): Found => walkFunction(program, known, small(at(order, rank)))
 	while not isSettled {
 		isSettled = true
-		for functionId, rank in order {
-			if not isWaiting[rank] { continue }
-			isWaiting[rank] = false
-			let found = walkFunction(program, known, small(functionId))
-			assert 0 <= functionId < refusals.length
-			refusals[functionId] = found.refusals
-			for list in found.asked.lists { at(askers, list).add(rank) }
-			if found.asked.changes { wantsChanges.add(rank) }
-			if found.summary == at(known.summaries, functionId) { continue }
-			mutable changed: Set<Integer> = []
-			if not found.summary.isSameByValue(at(known.summaries, functionId)) {
-				for list in at(known.values.listsOf, functionId) {
-					for asker in at(askers, list) { changed.add(asker) }
+		for level in levels {
+			let waiting = level.filter((rank) => at(isWaiting, rank))
+			-- A few walks end before another thread wakes up.
+			let found = if waiting.length < 16 { waiting.map(walk) } else {
+				mapInParallel(waiting, walk)
+			}
+			for rank, index in waiting {
+				let functionId = at(order, rank)
+				assert 0 <= rank < isWaiting.length and 0 <= functionId < refusals.length
+				isWaiting[rank] = false
+				use { asked, summary, refusals as refused } = at(found, index)
+				refusals[functionId] = copy refused
+				for list in asked.lists { at(askers, list).add(rank) }
+				if asked.changes { wantsChanges.add(rank) }
+				if summary == at(known.summaries, functionId) { continue }
+				mutable changed: Set<Integer> = []
+				if not summary.isSameByValue(at(known.summaries, functionId)) {
+					for list in at(known.values.listsOf, functionId) {
+						for asker in at(askers, list) { changed.add(asker) }
+					}
 				}
-			}
-			let count = known.changed.size
-			for spot in found.summary.changes {
-				if spot.root is Root.Module { known.changed.add(spot.root.module) }
-			}
-			if known.changed.size > count { for other in wantsChanges { changed.add(other) } }
-			for caller in at(callers, functionId) { changed.add(at(ranks, caller)) }
-			assert functionId < known.summaries.length
-			known.summaries[functionId] = found.summary
-			for other in changed {
-				assert 0 <= other < isWaiting.length
-				isWaiting[other] = true
-				if other <= rank { isSettled = false }
+				let count = known.changed.size
+				for spot in summary.changes {
+					if spot.root is Root.Module { known.changed.add(spot.root.module) }
+				}
+				if known.changed.size > count { for other in wantsChanges { changed.add(other) } }
+				for caller in at(callers, functionId) { changed.add(at(ranks, caller)) }
+				assert functionId < known.summaries.length
+				known.summaries[functionId] = copy summary
+				for other in changed {
+					assert 0 <= other < isWaiting.length
+					isWaiting[other] = true
+					isSettled = false
+				}
 			}
 		}
 	}
 	refusals
+}
+
+-- The functions by their ranks, so that each one only needs those of the levels before its own, and
+-- those that call it in a cycle. The functions of a level don't depend on each other.
+function levelsOf = (
+	order: Array<Integer>
+	ranks: Array<Integer>
+	callers: Array<Set<Integer>>
+): Array<Array<Integer>> => {
+	mutable depths = order.map((_functionId) => 0)
+	mutable levels: Array<Array<Integer>> = []
+	for functionId, rank in order {
+		let depth = at(depths, rank)
+		while levels.length <= depth { levels.push([]) }
+		at(levels, depth).push(rank)
+		for caller in at(callers, functionId) {
+			let other = at(ranks, caller)
+			if other <= rank { continue }
+			use known = at(depths, other)
+			known = Math.max(known, depth + 1)
+		}
+	}
+	levels
 }
 
 -- Finds the place that each name stands for, and those that name a slice given by a function.

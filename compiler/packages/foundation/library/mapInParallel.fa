@@ -1,0 +1,13 @@
+---
+What `change` gives for each item, in the order of the items. Several threads call it in a native
+program, where nothing else can run at the same time as the code of a page or of Bun.
+---
+export function = <Item, Result, Failure>(
+	items: Array<Item>
+	change: (item: Item) throws Failure => Result
+): Array<Result> throws Failure =>
+	@if std.build.target is "native" {
+		try std.parallel.map(items, change)
+	} @else {
+		try items.map(change)
+	}

@@ -33,7 +33,7 @@ export namespace = {
 			let kept = programName(linker, entry, isOptimized)
 			let known = if kept is none { none } else { linker.cache.find(kept) }
 			if known is not none and isCopied(known, path) { return }
-			try entry.prepare()
+			try entry.prepare(linker.cache)
 			use compiled = entry.compilation
 			assert compiled is not none
 			let options: toolchain.Options = { isOptimized }
@@ -145,16 +145,16 @@ export namespace = {
 -- The JavaScript of an entry, which the cache can know.
 function scriptOf = (cache: Cache, entry: Entry): String throws failure.Internal mutates entry => {
 	let { name } = entry.report
-	let known = if name is none { none } else { cache.load("script-{name}") }
+	let known = if name is none { none } else { cache.loadText("script-{name}") }
 	if known is not none { return known }
 	let target = entry.target
-	try entry.prepare()
+	try entry.prepare(cache)
 	use compiled = entry.compilation
 	assert compiled is not none
 	let script = generation.javascript(compiled, target) catch error => {
 		throw failure.Internal { message = "internal compiler error: {error.message}" }
 	}
-	if name is not none { cache.save("script-{name}", script) }
+	if name is not none { cache.saveText("script-{name}", script) }
 	script
 }
 

@@ -68,6 +68,57 @@ test "files have roots and places of their own" {
 	assert parseFiles([]).roots.length == 0
 }
 
+-- What a file gives, whatever is around it.
+function described = (tree: SyntaxTree, module: NodeId, start: Integer): Array<String> => {
+	mutable lines: Array<String> = []
+	mutable pending = [module]
+	while let id = pending.pop() {
+		let children = tree.children(id)
+		let documentation = tree.documentation(id) ?? ""
+		lines.push("{tree.span(id).start - start} {tree.text(id)} {children.length} {documentation}")
+		use node = tree.node(id)
+		if node is Node.ArrowFunction {
+			lines.push("{tree.signature(node.signature).parameters.length}")
+		}
+		pending.push(...children)
+	}
+	lines
+}
+
+-- They are long enough for several threads.
+test "the files of a large source are those of a small one" {
+	mutable texts: Array<String> = []
+	for file in 0..30 {
+		let line = "-- é {file}\nexport function = (first: Integer, {{ second }}) => first + {file}\n"
+		texts.push(line.repeat(20 * file))
+	}
+	texts.push("let broken = (")
+	let parsed = parseFiles(files(texts))
+	use tree = parsed.tree
+	assert tree.parts.length > 1 or std.build.target is not "native"
+	mutable start = 0
+	for text, file in texts {
+		let alone = read(text)
+		let module = parsed.roots.get(file) ?? 0
+		assert described(tree, module, start) == described(alone, alone.root, 0)
+		let problems = (copy tree.diagnostics).filter((problem) => {
+			tree.sourceMap.filePosition("", problem.span.start).name == "{file}.fa"
+		})
+		assert problems.length == alone.diagnostics.length
+		for problem, index in problems {
+			let expected = alone.diagnostics.get(index)?.span.start ?? 0
+			let { line, column } = alone.sourceMap.position(expected)
+			let found = tree.sourceMap.filePosition("", problem.span.start)
+			assert found.line == line and found.column == column
+		}
+		start += text.toUtf8().length + 1
+	}
+	assert tree.laterExports.size == 30 * 29 // 2 * 20 - 29
+	mutable count = 0
+	tree.forEachNode((id) => if tree.text(id) != "" { count += 1 })
+	assert count > 0 and count <= tree.nodes.length
+}
+
 test "a token does not continue into the next file" {
 	for broken in ["\"oops", "---unfinished", "1 +", "let"] {
 		let parsed = parseFiles(files([broken, "let x = 1"]))

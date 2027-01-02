@@ -82,7 +82,7 @@ function execute = (
 				Selection.File { path = file }
 				settings
 			)
-			try entry.prepare()
+			try entry.prepare(linker.cache)
 			use compilation = entry.compilation
 			assert compilation is not none
 			use { program } = compilation
@@ -95,7 +95,7 @@ function execute = (
 				Selection.File { path = file }
 				settings
 			)
-			try entry.prepare()
+			try entry.prepare(linker.cache)
 			use compilation = entry.compilation
 			assert compilation is not none
 			let text = generation.llvm(compilation) catch error =>
@@ -116,7 +116,7 @@ function execute = (
 				Selection.File { path = file }
 				settings
 			)
-			try entry.prepare()
+			try entry.prepare(linker.cache)
 			use compilation = entry.compilation
 			assert compilation is not none
 			use { program } = compilation

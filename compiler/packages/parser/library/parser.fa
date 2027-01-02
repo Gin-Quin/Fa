@@ -6,13 +6,13 @@ use { SyntaxTree } = root.syntaxTree
 use { TokenKind } = root.tokens
 use { Priority } = root.priority
 
-use { SourceText } = parser
+use { ParsedFiles, SourceText } = parser
 
 export namespace = {
 	-- Parses a file. The root of the tree is a `Node.Module`. Never stops: the problems found are in
 	-- `tree.diagnostics`, and the code that could not be parsed is `Node.Invalid`.
 	function parse = (source: Bytes): SyntaxTree => {
-		mutable context = root.context.create(source)
+		mutable context = root.context.create(source, 0, source.length)
 		context.openFile(0, source.length)
 		let module = parseModule(context, 0)
 		context.tree.root = module
@@ -22,7 +22,7 @@ export namespace = {
 	-- Parses a single statement: the root of the tree is the statement itself. Anything after it is
 	-- reported. Useful for tests and for evaluating a line of code.
 	function parseSingleStatement = (source: Bytes): SyntaxTree => {
-		mutable context = root.context.create(source)
+		mutable context = root.context.create(source, 0, source.length)
 		context.openFile(0, source.length)
 		context.skipStops()
 		let statement = root.parsing.expressions.parseExpression(
@@ -59,23 +59,90 @@ export namespace = {
 		}
 	}
 
+	-- Several threads parse a large source.
 	function parseFiles = (files: Array<SourceText>): ParsedFiles => {
 		if files.length == 0 { return ParsedFiles { tree = parse(Bytes.filled(0)), roots = [] } }
-		mutable context = root.context.create(join(files))
-		mutable roots: Array<NodeId> = []
-		mutable start = 0
-		for file in files {
-			let end = start + file.source.length
-			context.tree.sourceMap.addFile(deps.foundation.small(start), file.name)
-			-- A file for the platform is no Fa code: its module is empty, and its text stays.
-			context.openFile(start, if file.name.endsWith(".js") { start } else { end })
-			let module = parseModule(context, start)
-			context.tree.root = module
-			roots.push(module)
-			start = end + 1
+		let source = join(files)
+		mutable parts = @if std.build.target is "native" {
+			std.parallel.map(partsOf(files), (part): ParsedFiles => parsePart(source, files, part))
+		} @else {
+			[
+				parsePart(source, files, {
+					number = 0
+					first = 0
+					end = files.length
+					start = 0
+					length = source.length
+				})
+			]
 		}
-		ParsedFiles { tree = context.tree, roots }
+		parts.reverseInPlace()
+		mutable whole = parts.pop() ?? ParsedFiles { tree = parse(source), roots = [] }
+		while let part = parts.pop() {
+			let { tree, roots } = part
+			whole.tree.follow(tree)
+			whole.tree.nodes.push(...tree.nodes)
+			whole.tree.signatures.push(...tree.signatures)
+			whole.roots.push(...roots)
+		}
+		whole
 	}
+}
+
+-- The files that one thread parses.
+type Part = {
+	number: Integer
+
+	-- The position of the first file, and the one after the last.
+	first: Integer
+	end: Integer
+
+	-- Where the first file starts in the source.
+	start: Integer
+
+	length: Integer = 0
+}
+
+-- In bytes, a source that is worth a thread.
+let partLength = 65_536
+
+-- Parts of about the same length. Each one copies the source, so there are only a few of them.
+function partsOf = (files: Array<SourceText>): Array<Part> => {
+	let length = files.reduce((length, file) => length + file.source.length + 1, 0)
+	let count = (length // partLength).clamp(1, 16)
+	mutable parts: Array<Part> = []
+	mutable current: Part = { number = 0, first = 0, end = 0, start = 0 }
+	mutable position = 0
+	for { source }, file in files {
+		if position * count >= length * (parts.length + 1) {
+			parts.push(current)
+			current = { number = parts.length, first = file, end = file, start = position }
+		}
+		current.end = file + 1
+		current.length += source.length + 1
+		position += source.length + 1
+	}
+	parts.push(current)
+	parts
+}
+
+function parsePart = (source: Bytes, files: Array<SourceText>, part: Part): ParsedFiles => {
+	let { number, first } = part
+	mutable context = root.context.create(source, part.start, part.start + part.length, number)
+	mutable roots: Array<NodeId> = []
+	mutable start = part.start
+	for position in first..part.end {
+		use file = deps.foundation.at(files, position)
+		let end = start + file.source.length
+		context.tree.sourceMap.addFile(deps.foundation.small(start), file.name)
+		-- A file for the platform is no Fa code: its module is empty, and its text stays.
+		context.openFile(start, if file.name.endsWith(".js") { start } else { end })
+		let module = parseModule(context, start)
+		context.tree.root = module
+		roots.push(module)
+		start = end + 1
+	}
+	ParsedFiles { tree = context.tree, roots }
 }
 
 -- The texts one after the other. A separate byte for each end-of-file keeps even empty files

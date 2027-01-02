@@ -1,5 +1,5 @@
 use checked = deps.checker.checked.core
-use { at, small } = deps.foundation
+use { at, mapInParallel, small } = deps.foundation
 use { Input, Output } = deps.ir.binary
 use { attach, Group, Positions } = deps.ir.binary.core
 use { typeDigests } = deps.ir.binary.digests
@@ -103,11 +103,7 @@ export namespace = {
 				limited = copy at(files, place.file).limited.get(identity) ?? []
 			}
 		}
-		let recalled = @if std.build.target is "native" {
-			std.parallel.map(found, read)
-		} @else {
-			found.map(read)
-		}
+		let recalled = mapInParallel(found, read)
 		[for owner in recalled { owner ?? return none }]
 	}
 
@@ -150,11 +146,7 @@ export namespace = {
 			}
 			Kept { group = Group.of(program, digests, order), limited = points }
 		}
-		@if std.build.target is "native" {
-			std.parallel.map(files, write)
-		} @else {
-			files.map(write)
-		}
+		mapInParallel(files, write)
 	}
 }
 

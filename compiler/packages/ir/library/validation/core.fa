@@ -135,13 +135,17 @@ export namespace = {
 			}
 			validator.errors
 		}
-		validator.errors.push(
-			...@if std.build.target is "native" {
-				std.parallel.inParts(fresh, check)
-			} @else {
-				check(fresh)
+		@if std.build.target is "native" {
+			-- Each part copies the types, so a small one costs more than it saves.
+			mutable parts: Array<Array<FunctionId>> = []
+			for functionId, index in fresh {
+				if index %% 256 == 0 { parts.push([]) }
+				parts.get(-1)?.push(functionId)
 			}
-		)
+			for errors in std.parallel.map(parts, check) { validator.errors.push(...copy errors) }
+		} @else {
+			validator.errors.push(...check(fresh))
+		}
 		if validator.errors.length == 0 and program.modules.length > 0 {
 			modules.check(validator, program)
 		}

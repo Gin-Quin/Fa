@@ -1,8 +1,18 @@
+use { at, small } = deps.foundation
 use { Diagnostic } = root.diagnostics
 use { FunctionSignature, Node, NodeId, SignatureId } = root.nodes
 use { SourceMap, SourceSpan, textBetween } = root.source
 
+-- The position of a node is the number of its part times this, plus its position in the part.
+let partSize = 16_777_216
+
 export namespace = {
+	-- The nodes that one thread parsed come one after the other.
+	type Part = {
+		firstNode: Integer = 0
+		firstSignature: Integer = 0
+	}
+
 	-- The result of parsing: the nodes, stored by position, with the span of each node in the source.
 	-- The parser always returns a tree, even for broken code: the parts that could not be parsed are
 	-- `Node.Invalid`, and `diagnostics` explains every problem.
@@ -13,6 +23,13 @@ export namespace = {
 		nodes: Array<Node> = []
 		spans: Array<SourceSpan> = []
 		signatures: Array<FunctionSignature> = []
+
+		-- Where the nodes of each part start.
+		parts: Array<Part> = [{}]
+
+		-- The number of the first part, for a tree that is itself a part of a larger one.
+		firstPart: Integer = 0
+
 		root: NodeId = 0
 		sourceMap: SourceMap
 		diagnostics: Array<Diagnostic> = []
@@ -27,25 +44,52 @@ export namespace = {
 		laterExports: Set<UInt32> = []
 
 		function node = (self, id: NodeId): Node in self.nodes => {
-			assert id < self.nodes.length
-			self.nodes[id]
+			let index = self.indexOf(id)
+			assert 0 <= index < self.nodes.length
+			self.nodes[index]
 		}
 
-		function span = (self, id: NodeId): SourceSpan => {
-			assert id < self.spans.length
-			self.spans[id]
-		}
+		function span = (self, id: NodeId): SourceSpan => at(self.spans, self.indexOf(id))
 
 		-- The signature of an `ArrowFunction` node.
 		function signature = (self, id: SignatureId): FunctionSignature in self.signatures => {
-			assert id < self.signatures.length
-			self.signatures[id]
+			let index = self.partOf(id).firstSignature + id %% partSize
+			assert 0 <= index < self.signatures.length
+			self.signatures[index]
+		}
+
+		-- Where a node is in `nodes`, and its span in `spans`.
+		function indexOf = (self, id: NodeId): Integer => self.partOf(id).firstNode + id %% partSize
+
+		function partOf = (self, id: UInt32): Part =>
+			at(self.parts, id // partSize - self.firstPart)
+
+		-- The position of the last of so many nodes or signatures, while a thread parses a part.
+		function lastOf = (self, count: Integer): UInt32 => {
+			assert 0 < count <= partSize
+			small(self.firstPart * partSize + count - 1)
 		}
 
 		-- Gives a span to the last node, which was just added to `nodes`, and returns its position.
 		function place = (self, start: UInt32, end: UInt32): NodeId mutates self.spans => {
 			self.spans.push({ start, end = if end < start { start } else { end } })
-			deps.foundation.small(self.nodes.length - 1)
+			self.lastOf(self.nodes.length)
+		}
+
+		-- Adds what another thread parsed: the part of the source after this one. The caller then moves the
+		-- nodes and the signatures.
+		function follow = (self, next: SyntaxTree) mutates self => {
+			self.parts.push({
+				firstNode = self.nodes.length
+				firstSignature = self.signatures.length
+			})
+			self.sourceMap.add(next.sourceMap)
+			self.spans.push(...next.spans)
+			self.diagnostics.push(...copy next.diagnostics)
+			self.comments.push(...next.comments)
+			for start in next.laterExports { self.laterExports.add(start) }
+			if next.lastExport is not none { self.lastExport = next.lastExport }
+			self.root = next.root
 		}
 
 		-- Notes an export, in the order of the source.
@@ -60,20 +104,29 @@ export namespace = {
 
 		-- Changes where a node starts.
 		function setStart = (self, id: NodeId, start: UInt32) mutates self.spans => {
-			assert id < self.spans.length
-			self.spans[id].start = start
+			use span = at(self.spans, self.indexOf(id))
+			span.start = start
 		}
 
 		-- Changes where a node ends.
 		function setEnd = (self, id: NodeId, end: UInt32) mutates self.spans => {
-			assert id < self.spans.length
-			self.spans[id].end = end
+			use span = at(self.spans, self.indexOf(id))
+			span.end = end
+		}
+
+		-- Calls `visit` with the position of every node, in the order of the source.
+		function forEachNode = (self, visit: (id: NodeId) => Void) => {
+			for { firstNode }, part in self.parts {
+				let end = self.parts.get(part + 1)?.firstNode ?? self.nodes.length
+				let first = (self.firstPart + part) * partSize
+				for index in 0..end - firstNode { visit(small(first + index)) }
+			}
 		}
 
 		-- Calls `visit` with the position of every child of a node, in source order (except for the
 		-- signature of a lambda, visited before its body).
 		function forEachChild = (self, id: NodeId, visit: (child: NodeId) => Void) => {
-			root.visitChildren(self.node(id), self.signatures, visit)
+			root.visitChildren(self, self.node(id), visit)
 		}
 
 		-- The children of a node, in the order of `forEachChild`.

@@ -1,0 +1,175 @@
+use { Checked } = deps.checker.check
+use { Target } = deps.checker.checked.core
+use identity = deps.checker.identity
+use { FileRecord } = deps.checker.memory.core
+use { at, Hasher, mapInParallel } = deps.foundation
+use { Kept } = deps.lowering.kept
+use { Earlier } = deps.lowering.lowering
+use { targetName } = root
+use { Cache } = root.cache
+use { Project } = root.project
+use { Json } = std.json
+
+---
+What the commands keep of each file of a program between them: the record of its check, and the code
+of its functions. So an edit only costs the files that can see it.
+---
+export type = {
+	-- None for a compilation that reads and keeps nothing.
+	cache: Cache? = none
+
+	-- Names what all the files of the program depend on.
+	program: UInt64 = 0
+
+	-- The records found, and the names of their code, by the identities of the files.
+	records: Map<UInt64, FileRecord> = []
+	codes: Map<UInt64, UInt64> = []
+
+	-- The files of the last compilation of the entry, by their positions in the codebase, and the
+	-- functions that the compiler wrote for it.
+	files: Array<Integer> = []
+	derived: Map<String, String> = []
+
+	-- The files looked for, by their positions in the codebase.
+	looked: Set<Integer> = []
+
+	function of = (
+		cache: Cache
+		project: Project
+		target: Target
+		overflowChecks: Boolean
+	): Self => {
+		mutable key = cache.key("program")
+		key.text(targetName(target))
+		key.boolean(overflowChecks)
+		-- The messages of a program name its files.
+		mutable directories: Set<String> = []
+		for file, position in project.codebase.files {
+			let path = at(project.files, position)
+			directories.add(deps.foundation.part(path, 0, path.length - file.path.length))
+		}
+		for directory in directories { key.text(directory) }
+		let program = key.finish()
+		mutable memory = Self { cache = copy cache, program }
+		let text = cache.loadText(sourcesName(program, project)) ?? return memory
+		let { files, derived } = Json.parse<Sources>(text) catch _error => return memory
+		memory.derived = derived
+		let names = Set.from(files)
+		for _file, position in project.codebase.files {
+			if names.includes(project.codebase.origin(position)) { memory.files.push(position) }
+		}
+		memory
+	}
+
+	-- Looks for the records of these files of the codebase, once for each.
+	function look = (self, project: Project, files: Array<Integer>) mutates self => {
+		let cache = copy self.cache ?? return
+		let missing = files.filter((file) => not self.looked.includes(file))
+		let { program } = self
+		function find = (file: Integer): Found? => {
+			let origin = identity.ofText(project.codebase.origin(file))
+			let name = recordName(program, origin, file == project.entry)
+			let text = cache.loadText(name) ?? return none
+			Json.parse<Found>(text) catch _error => none
+		}
+		mutable found = mapInParallel(missing, find)
+		for file in missing { self.looked.add(file) }
+		while found.length > 0 {
+			let { record, code } = found.pop() ?? continue
+			self.codes[record.file] = code
+			self.records[record.file] = record
+		}
+	}
+
+	-- What the lowering needs after a check. None when the code of some files is missing: the next check
+	-- then reads their bodies.
+	function earlier = (self, checked: Checked): Earlier? mutates self => {
+		let cache = copy self.cache ?? return {}
+		let read = Set.from(checked.read)
+		let names = [
+			for (file, { functions }) in self.records {
+				if functions.length > 0 and not read.includes(file) { file }
+			}
+		]
+		function load = (file: UInt64): Kept? => {
+			let content = cache.load("code-{self.codes.get(file) ?? 0}") ?? return none
+			Kept.fromBytes(content)
+		}
+		let found = mapInParallel(names, load)
+		for file, index in names { if at(found, index) is none { self.records.delete(file) } }
+		Earlier {
+			known = [for kept in found { copy kept ?? return none }]
+			files = checked.records.map(
+				(record) =>
+					if read.includes(record.file) {
+						record.functions.map((outline) => outline.identity)
+					} else {
+						[]
+					}
+			)
+		}
+	}
+
+	---
+	Keeps what a check and a lowering gave, for the next commands. `kept` holds the code of each file of
+	the new records, for those that the check read.
+	---
+	function save = (self, project: Project, checked: Checked, kept: Array<Kept>) => {
+		let read = Set.from(checked.read)
+		let entry = identity.ofText(project.codebase.origin(project.entry))
+		let cache = copy self.cache ?? return
+		use { program, codes } = self
+		let sources: Sources = {
+			files = self.files.map((file) => project.codebase.origin(file))
+			derived = copy self.derived
+		}
+		cache.saveText(sourcesName(program, project), Json.stringify(sources))
+		function write = (position: Integer) => {
+			let record = copy at(checked.records, position)
+			let name = recordName(program, record.file, record.file == entry)
+			let isRead = read.includes(record.file)
+			-- What a file reaches can change without a change for its code.
+			let code = if isRead { codeName(program, record) } else { codes.get(record.file) ?? 0 }
+			if isRead { cache.save("code-{code}", at(kept, position).toBytes()) }
+			cache.saveText(name, Json.stringify(Found { record, code }))
+		}
+		let count = checked.records.length
+		@if std.build.target is "native" {
+			for parallel position in 0..count { write(position) }
+		} @else {
+			for position in 0..count { write(position) }
+		}
+	}
+}
+
+-- A record, with the name of the code of its functions.
+type Found = { record: FileRecord, code: UInt64 }
+
+-- The files of an entry, each one named by its package and its path.
+type Sources = { files: Array<String>, derived: Map<String, String> }
+
+function sourcesName = (program: UInt64, project: Project): String => {
+	mutable key: Hasher = {}
+	key.number(program)
+	key.text(project.codebase.origin(project.entry))
+	"sources-{key.finish()}"
+}
+
+-- The last record of a file replaces the earlier ones: after an edit, it tells what the others knew
+-- of the file.
+function recordName = (program: UInt64, file: UInt64, isEntry: Boolean): String => {
+	mutable key: Hasher = {}
+	key.number(program)
+	key.number(file)
+	key.boolean(isEntry)
+	"record-{key.finish()}"
+}
+
+-- The record tells all that the code depends on.
+function codeName = (program: UInt64, record: FileRecord): UInt64 => {
+	mutable key: Hasher = {}
+	for part in [program, record.file, record.settings, record.contents, record.reached] {
+		key.number(part)
+	}
+	key.finish()
+}

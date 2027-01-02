@@ -1,7 +1,6 @@
 use { check, Checked, CheckResult } = deps.checker.check
 use { Answer, Answers, Read } = deps.checker.compileTime.core
 use { Target } = deps.checker.checked.core
-use { FileRecord } = deps.checker.memory.core
 use { namedFiles } = deps.checker.modules.core
 use { exportedComponent } = deps.checker.syntax
 use { Codebase, FileKind, Layout, Root, SourceFile } = deps.codebase.codebase
@@ -13,7 +12,8 @@ use { ParsedFiles, parseFiles } = deps.parser.parser
 use { Diagnostic, error as diagnosticError } = deps.parser.diagnostics
 use { SourceMap, sourceMap } = deps.parser.source
 use { TokenKind } = deps.parser.tokens
-use { compilation, evaluation, problem, reading, settings, standard, toolchain } = root
+use { compilation, evaluation, Memory, problem, reading, settings, standard, toolchain } = root
+use { Cache } = root.cache
 use { Compilation, InternalError } = root.compilation
 use { File, FileError } = std.fs
 
@@ -159,73 +159,102 @@ export namespace = {
 		reads: Array<Read> = []
 	}
 
-	-- Parses, checks and lowers a program, and validates what it gives.
+	---
+	Parses, checks and lowers a program, and validates what it gives. With a cache, it only reads the
+	bodies that changed since an earlier command, and those that can see a change.
+	---
 	function compile = (
 		project: Project
 		target: Target
 		overflowChecks: Boolean
+		cache: Cache? = none
 	): Compilation throws InternalError mutates project => {
-		let examined = try examine(project, target, overflowChecks, [])
-		let { file, checked, sourceMap, files, reads } = examined
-		let { program, diagnostics } = checked
-		if program is none {
-			if not diagnostics.some((diagnostic) => diagnostic.isError()) {
-				let message = "checking {file} produced neither a program nor an error"
-				throw InternalError.Bug { message }
-			}
-			return { file, diagnostics, program = none, sourceMap, files, reads }
+		mutable memory: Memory = if cache is none { {} } else {
+			Memory.of(cache, project, target, overflowChecks)
 		}
-		mutable lowered = lower(program, file, sourceMap, overflowChecks)
-		if lowered.program is not none {
-			use { names, directories } = project.libraries
-			lowered.program.libraries = {
-				names = copy names
-				folders = copy directories
+		loop {
+			let examined = try examine(project, target, overflowChecks, memory)
+			let { file, checked, sourceMap, files, reads } = examined
+			use { program, diagnostics } = checked
+			if program is none {
+				if not diagnostics.some((diagnostic) => diagnostic.isError()) {
+					let message = "checking {file} produced neither a program nor an error"
+					throw InternalError.Bug { message }
+				}
+				return {
+					file
+					diagnostics = copy diagnostics
+					program = none
+					sourceMap
+					files
+					reads
+				}
 			}
-			let isEvaluated = at(project.codebase.files, project.entry).kind
-				is FileKind.Configuration
-			try compilation.validate(lowered.program, file, isEvaluated)
-		}
-		{
-			file
-			diagnostics = inOrder([...diagnostics, ...lowered.diagnostics])
-			program = lowered.program
-			sourceMap
-			libraries = copy project.libraries
-			files
-			reads
+			let earlier = memory.earlier(checked) ?? continue
+			mutable lowered = lower(program, file, sourceMap, overflowChecks, earlier)
+			if lowered.isStale {
+				memory = {}
+				continue
+			}
+			if lowered.program is not none {
+				use { names, directories } = project.libraries
+				lowered.program.libraries = {
+					names = copy names
+					folders = copy directories
+				}
+				let isEvaluated = at(project.codebase.files, project.entry).kind
+					is FileKind.Configuration
+				try compilation.validate(lowered.program, file, isEvaluated, lowered.recalled)
+				memory.save(project, checked, lowered.kept)
+			}
+			return {
+				file
+				diagnostics = inOrder([...copy diagnostics, ...lowered.diagnostics])
+				program = lowered.program
+				sourceMap
+				libraries = copy project.libraries
+				files
+				reads
+			}
 		}
 	}
 
 	---
 	Parses and checks a program. The check asks for the files that it resolves, then for the values that
-	the compiler computes, and starts again with them. `known` holds the last records of the files: see
-	`memory/core.fa` in the checker.
+	the compiler computes, and starts again with them. `memory` tells it which
+	bodies an earlier command read.
 	---
 	function examine = (
 		project: Project
 		target: Target
 		overflowChecks: Boolean
-		known: Map<UInt64, FileRecord>
-	): Examined throws InternalError mutates project => {
+		memory: Memory
+	): Examined throws InternalError mutates project, memory => {
 		let file = at(project.files, project.entry)
-		mutable loaded = copy project.members
+		mutable loaded = copy memory.files
 		mutable answers: Answers = []
 		mutable reads: Array<Read> = []
-		mutable derived: Map<String, String> = []
-		-- Each file named by the others is parsed once here, and once with them.
-		mutable found = copy loaded
-		while found.length > 0 {
-			let parsed = parsedFiles(project, found, target, overflowChecks) catch error => {
-				return unreadable(error.file, error.error)
-			}
-			if parsed.tree.hasErrors() { break }
-			let named = namedFiles(parsed, project.codebase, found, target)
-			found = [for index in named { if not loaded.includes(index) { index } }]
-			loaded.push(...found)
-		}
+		mutable derived = copy memory.derived
+		if derived.size > 0 { addDerived(project, derived) }
 		-- The files of the last check, when the next one reads the same texts.
-		mutable last: ParsedFiles? = none
+		mutable last = knownFiles(project, loaded, target, overflowChecks)
+		if last is none {
+			loaded = copy project.members
+			-- Each file named by the others is parsed once here, and once with them.
+			mutable found = copy loaded
+			while found.length > 0 {
+				let parsed = parsedFiles(project, found, target, overflowChecks) catch error => {
+					return unreadable(error.file, error.error)
+				}
+				if parsed.tree.hasErrors() { break }
+				mutable missing: Set<Integer> = []
+				for named in namedFiles(parsed, project.codebase, found, target) {
+					for index in named { if not loaded.includes(index) { missing.add(index) } }
+				}
+				found = missing.values().toArray()
+				loaded.push(...found)
+			}
+		}
 		loop {
 			loaded = loaded.sort((first, second) => first - second)
 			let parsed = if last is not none { last } else {
@@ -236,15 +265,23 @@ export namespace = {
 			last = none
 			if parsed.tree.hasErrors() { return refused(file, parsed, [], loaded, reads) }
 			let entry = loaded.indexOf(project.entry) ?? 0
-			let result = check(parsed, project.codebase, loaded, entry, target, answers, known)
+			memory.look(project, loaded)
+			let result = check(
+				parsed
+				project.codebase
+				loaded
+				entry
+				target
+				answers
+				memory.records
+			)
 			when result is {
 				CheckResult.Requested as { files } => loaded.push(...files)
 				CheckResult.Asked as { asked } => {
 					for { name, text } in asked.functions { derived[name] = text }
-					let functionsFile = project.codebase.derived()
-					if asked.functions.length > 0 and functionsFile is not none {
-						project.sources[functionsFile] = derivedSource(derived)
-						if not loaded.includes(functionsFile) { loaded.push(functionsFile) }
+					if asked.functions.length > 0 {
+						let file = addDerived(project, derived)
+						if file is not none and not loaded.includes(file) { loaded.push(file) }
 					}
 					for { identity, item } in asked.reads {
 						answers[identity] = readFor(project, item)
@@ -264,6 +301,8 @@ export namespace = {
 				}
 				CheckResult.Checked as checked => {
 					let all = [...parsed.tree.diagnostics, ...checked.diagnostics]
+					memory.files = copy loaded
+					memory.derived = derived
 					return {
 						file
 						checked = { ...checked, diagnostics = inOrder(all) }
@@ -275,6 +314,42 @@ export namespace = {
 			}
 		}
 	}
+}
+
+---
+The parsed files of the last compilation, when this one reads the same: those that the files of every
+compilation name, those that these ones name, and so on.
+---
+function knownFiles = (
+	project: project.Project
+	files: Array<Integer>
+	target: Target
+	overflowChecks: Boolean
+): ParsedFiles? mutates project => {
+	if files.length == 0 { return none }
+	let parsed = parsedFiles(project, files, target, overflowChecks) catch _error => return none
+	if parsed.tree.hasErrors() { return none }
+	let positions = Map.from(files.map((file, position) => (file, position)))
+	let named = namedFiles(parsed, project.codebase, files, target)
+	let written = project.codebase.derived()
+	mutable pending = copy project.members
+	if written is not none and files.includes(written) { pending.push(written) }
+	mutable found = Set.from(pending)
+	while let file = pending.pop() {
+		let position = positions.get(file) ?? return none
+		for other in at(named, position) { if found.add(other) { pending.push(other) } }
+	}
+	if files.every((file) => found.includes(file)) { parsed } else { none }
+}
+
+-- Writes the file of the functions that the compiler writes, and gives its position.
+function addDerived = (
+	project: project.Project
+	functions: Map<String, String>
+): Integer? mutates project => {
+	let file = project.codebase.derived() ?? return none
+	project.sources[file] = derivedSource(functions)
+	file
 }
 
 -- A program that is not checked, or not to the end.

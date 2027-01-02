@@ -1,6 +1,6 @@
 use { Directory, File, FileError } = std.fs
 use { Process, ProcessError, ProcessResult } = std.process
-use { contentDigest, Hasher, paths } = deps.foundation
+use { contentDigest, Hasher, mapInParallel, paths } = deps.foundation
 use { installation, problem } = root
 use { Cache } = root.cache
 use { InternalError } = root.compilation
@@ -100,11 +100,7 @@ function compileUnits = (
 		if not isKnown { try compileUnit(home, unit, options, cache, name) }
 		{ name, isKnown }
 	}
-	let objects = @if std.build.target is "native" {
-		try std.parallel.map(units, compile)
-	} @else {
-		try units.map(compile)
-	}
+	let objects = try mapInParallel(units, compile)
 	linker.compiled = objects.filter((object) => not object.isKnown).length
 	objects.map((object) => object.name)
 }

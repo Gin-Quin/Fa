@@ -36,8 +36,8 @@ export function = (
 		parseContract(context, signature.clauses)
 	}
 
-	let position = deps.foundation.small(context.tree.signatures.length)
 	context.tree.signatures.push(signature)
+	let position = context.tree.lastOf(context.tree.signatures.length)
 	context.tree.nodes.push(Node.ArrowFunction { signature = position, body })
 	context.place(context.span(left).start, context.lastEnd())
 }

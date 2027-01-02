@@ -142,10 +142,7 @@ export namespace = {
 		function place = (self, start: UInt32, end: UInt32): NodeId mutates self.tree =>
 			self.tree.place(start, end)
 
-		function node = (self, id: NodeId): Node in self.tree.nodes => {
-			assert id < self.tree.nodes.length
-			self.tree.nodes[id]
-		}
+		function node = (self, id: NodeId): Node in self.tree.nodes => self.tree.node(id)
 
 		function span = (self, id: NodeId): SourceSpan => self.tree.span(id)
 
@@ -271,9 +268,18 @@ export namespace = {
 		}
 	}
 
-	-- The state that parses a source, before any of it is read.
-	function create = (source: Bytes): Context => Context {
-		tree = { source = copy source, sourceMap = root.source.sourceMap(source) }
+	-- The state that parses a part of a source, before any of it is read.
+	function create = (
+		source: Bytes
+		start: Integer
+		end: Integer
+		part: Integer = 0
+	): Context => Context {
+		tree = {
+			source = copy source
+			firstPart = part
+			sourceMap = root.source.sourceMap(source, start, end)
+		}
 		words = root.words.withKeywords()
 	}
 }

@@ -6,7 +6,7 @@ use { Compilation, InternalError } = deps.driver.compilation
 use { Package } = deps.driver.packages
 use { compile, Project } = deps.driver.project
 use { of as reported, Report } = deps.driver.report
-use { ordered, paths } = deps.foundation
+use { mapInParallel, ordered, paths } = deps.foundation
 use { arguments, executable, failure, written } = root
 use { Selection, Settings } = root.arguments
 use { Directory, File, FileError } = std.fs
@@ -58,12 +58,13 @@ export namespace = {
 			written.onErrors(self.report.texts(self.project).join(""))
 
 		-- Compiles the entry, when this command did not already.
-		function prepare = (self) throws failure.Internal mutates self => {
+		function prepare = (self, cache: Cache) throws failure.Internal mutates self => {
 			if self.compilation is not none { return }
 			self.compilation = compile(
 				self.project
 				self.target
 				self.overflowChecks
+				cache
 			) catch error => throw failure.Internal { message = internal(error) }
 		}
 	}
@@ -317,11 +318,7 @@ function checkPackage = (
 	let all = [copy package, ...others]
 	function read = (current: Package): CheckedTarget throws failure.Refused | failure.Internal =>
 		try checkTarget(cache, current, file)
-	let checked = @if std.build.target is "native" {
-		try std.parallel.map(all, read)
-	} @else {
-		try all.map(read)
-	}
+	let checked = try mapInParallel(all, read)
 	mutable said: Map<String, Array<String>> = []
 	for { target, texts } in checked {
 		for text in texts {

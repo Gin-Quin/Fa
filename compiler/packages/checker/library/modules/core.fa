@@ -11,9 +11,10 @@ use {
 	SourceFile
 } = deps.codebase.codebase
 use { isIdentifier } = deps.codebase.codebase
-use { Hasher, at, part } = deps.foundation
+use { at, Hasher, mapInParallel, part } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { ParsedFiles } = deps.parser.parser
+use { SyntaxTree } = deps.parser.syntaxTree
 use { SourceSpan } = deps.parser.source
 use { AtomicBoolean, AtomicInteger } = std.concurrency
 use { Checker } = root.check
@@ -701,55 +702,18 @@ export namespace = {
 		}
 	}
 
-	-- The files that the paths of these ones name. The check asks for each file that it misses and
-	-- starts again: the driver loads these ones first.
+	-- The files that the paths of each of these ones name. The check asks for each file that it misses
+	-- and starts again: the driver loads these ones first.
 	function namedFiles = (
 		files: ParsedFiles
 		codebase: Codebase
 		loaded: Array<Integer>
 		target: Target
-	): Set<Integer> => {
-		mutable named: Set<Integer> = []
-		for file, position in loaded {
-			if target != Target.native {
-				let beside = codebase.platform(file)
-				if beside is not none { named.add(beside) }
-			}
-			-- The folders that the names of the file designate.
-			mutable folders: Map<String, FolderId> = []
-			for { alias, names } in syntax.writtenPaths(
-				files.tree
-				at(files.roots, position)
-				target
-			) {
-				let first = names.get(0)?.text ?? continue
-				let isLibrary = first == "std"
-				let start = if isLibrary { codebase.standard() } else { folders.get(first) }
-				mutable entry = if isLibrary and names.get(1)?.text == "package" {
-					let settings = codebase.settings(file)
-					if settings is none { none } else { Entry.File { file = settings } }
-				} else if names.length == 1 and alias is none {
-					-- A name of its own can be the one of a value of the file.
-					codebase.prelude(first)
-				} else if start is none { codebase.lookup(file, first) } else {
-					Entry.Folder { id = start }
-				}
-				for name, depth in names {
-					if depth == 0 or entry is not Entry.Folder { continue }
-					entry = codebase.member(entry.id, name.text)
-				}
-				when entry is {
-					Entry.File as { file } => {
-						if not isMissing(codebase, target, file) { named.add(file) }
-					}
-					Entry.Folder as { id } => {
-						if alias is not none { folders[alias.text] = id }
-					}
-					none => {}
-				}
-			}
-		}
-		named
+	): Array<Set<Integer>> => {
+		function namedBy = (position: Integer): Set<Integer> =>
+			namedIn(files.tree, at(files.roots, position), codebase, at(loaded, position), target)
+		let positions = [for position in 0..loaded.length { position }]
+		mapInParallel(positions, namedBy)
 	}
 
 	-- Declares the names of every loaded file.
@@ -937,6 +901,51 @@ let withoutPage = ["fs/File.fa", "fs/Directory.fa", "http/Server.fa", "process/P
 let onlyNative = "parallel/"
 
 -- Whether the target lacks this file of the standard library.
+-- The files that the paths of a module name.
+function namedIn = (
+	tree: SyntaxTree
+	module: NodeId
+	codebase: Codebase
+	file: Integer
+	target: Target
+): Set<Integer> => {
+	mutable named: Set<Integer> = []
+	if target != Target.native {
+		let beside = codebase.platform(file)
+		if beside is not none { named.add(beside) }
+	}
+	-- The folders that the names of the file designate.
+	mutable folders: Map<String, FolderId> = []
+	for { alias, names } in syntax.writtenPaths(tree, module, target) {
+		let first = names.get(0)?.text ?? continue
+		let isLibrary = first == "std"
+		let start = if isLibrary { codebase.standard() } else { folders.get(first) }
+		mutable entry = if isLibrary and names.get(1)?.text == "package" {
+			let settings = codebase.settings(file)
+			if settings is none { none } else { Entry.File { file = settings } }
+		} else if names.length == 1 and alias is none {
+			-- A name of its own can be the one of a value of the file.
+			codebase.prelude(first)
+		} else if start is none { codebase.lookup(file, first) } else {
+			Entry.Folder { id = start }
+		}
+		for name, depth in names {
+			if depth == 0 or entry is not Entry.Folder { continue }
+			entry = codebase.member(entry.id, name.text)
+		}
+		when entry is {
+			Entry.File as { file } => {
+				if not isMissing(codebase, target, file) { named.add(file) }
+			}
+			Entry.Folder as { id } => {
+				if alias is not none { folders[alias.text] = id }
+			}
+			none => {}
+		}
+	}
+	named
+}
+
 function isMissing = (codebase: Codebase, target: Target, file: Integer): Boolean => {
 	let path = at(codebase.files, file).path
 	let isMissing = when target is {

@@ -1,0 +1,101 @@
+use { floatBits } = deps.foundation
+
+let wordSize = 18446744073709551616n
+
+---
+Writes the smallest parts of the binary form: what each method writes, the method of `Input` with the
+same name reads.
+---
+export type = {
+	bytes: Array<Byte> = []
+
+	function toBytes = (self): Bytes => Bytes.from(self.bytes)
+
+	function byte = (self, value: Byte) mutates self => { self.bytes.push(value) }
+
+	function boolean = (self, value: Boolean) mutates self => {
+		self.bytes.push(if value { 1 } else { 0 })
+	}
+
+	-- A length or a position: seven bits in each byte, the lowest ones first.
+	function number = (self, value: UInt32) mutates self => {
+		mutable rest = value
+		while rest > 127 {
+			self.bytes.push(128 + rest %% 128)
+			rest = rest // 128
+		}
+		self.bytes.push(rest)
+	}
+
+	function length = (self, value: Integer) mutates self => {
+		assert 0 <= value <= 4294967295
+		self.number(value)
+	}
+
+	function numbers = (self, values: Array<UInt32>) mutates self => {
+		self.length(values.length)
+		for value in values { self.number(value) }
+	}
+
+	-- A number of 64 bits whose value tells nothing of its size.
+	function word = (self, value: UInt64) mutates self => {
+		mutable rest = value
+		for 0..8 {
+			self.bytes.push(rest %% 256)
+			rest = rest // 256
+		}
+	}
+
+	-- A number that always takes four bytes.
+	function half = (self, value: UInt32) mutates self => {
+		mutable rest = value
+		for 0..4 {
+			self.bytes.push(rest %% 256)
+			rest = rest // 256
+		}
+	}
+
+	-- Every `NaN` has the same bits.
+	function float = (self, value: Float) mutates self => self.word(floatBits(value))
+
+	-- An integer of any size: twice its magnitude, plus one for a negative one. The magnitude of a
+	-- large one is a list of words.
+	function integer = (self, value: BigInt) mutates self => {
+		let magnitude = if value < 0n { -value } else { value }
+		let sign: UInt32 = if value < 0n { 2 } else { 0 }
+		if magnitude < 1000000000n {
+			self.number(UInt32(magnitude) * 4 + sign)
+			return
+		}
+		mutable words: Array<UInt64> = []
+		mutable rest = magnitude
+		while rest > 0n {
+			words.push(UInt64(rest %% wordSize) catch _ => 0)
+			rest = rest // wordSize
+		}
+		self.length(words.length * 4 + sign + 1)
+		for word in words { self.word(word) }
+	}
+
+	-- The units of a text that UTF-8 can't hold, or its bytes.
+	function text = (self, value: String) mutates self => {
+		if not value.isWellFormed() {
+			self.length(value.length * 2 + 1)
+			for index in 0..value.length {
+				self.number(value.codeUnitAt(index))
+			}
+			return
+		}
+		let bytes = value.toUtf8()
+		self.length(bytes.length * 2)
+		self.bytes.push(...bytes)
+	}
+
+	-- Bytes whose number is written elsewhere.
+	function raw = (self, values: Bytes) mutates self => { self.bytes.push(...values) }
+
+	function texts = (self, values: Array<String>) mutates self => {
+		self.length(values.length)
+		for value in values { self.text(value) }
+	}
+}

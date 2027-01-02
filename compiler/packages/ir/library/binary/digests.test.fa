@@ -1,0 +1,178 @@
+use { at } = deps.foundation
+use { typeDigests } = folder.digests
+use { Entry } = folder.index
+use { groupsOf, moved, parsed } = folder.testing
+use { Program } = root.program.core
+use { newTypes, TypeKind, Types } = root.types
+
+let example = "
+file \"example.fa\"
+layout 0 = {{ value: Int53, next: Rec<1>? }}
+layout 1 = {{ owner: Rec<0>, name: String }}
+entry main
+
+function main(): Void {{
+	local first: Int53 = 3
+	local second: Rec<0>?
+	call show(first)
+	stop \"here\" at 12:4
+}}
+
+function show(number: Int53): Void {{
+	call console.log(number, 1.5)
+}}
+
+function other(): Void {{
+	local names: Array<String> = array(\"a\")
+}}
+"
+
+function entriesOf = (program: Program): Map<String, Entry> => {
+	mutable entries: Map<String, Entry> = []
+	for group in groupsOf(program) {
+		for entry in group.index.functions { entries[entry.name] = copy entry }
+	}
+	entries
+}
+
+-- The functions whose code has another digest after a change of the text.
+function changedBy = (before: String, after: String): Array<String> => {
+	assert example.includes(before)
+	let first = entriesOf(parsed(example))
+	let second = entriesOf(parsed(example.replaceAll(before, after)))
+	[for (name, entry) in first { if second.get(name)?.code != entry.code { name } }]
+}
+
+test "the code of a function has the same digest when its lines move" {
+	let program = parsed(example)
+	let lower = parsed(example.replace("12:4", "13:4"))
+	let first = entriesOf(program)
+	let second = entriesOf(lower)
+	for (name, entry) in first { assert second.get(name)?.code == entry.code }
+	assert first.get("main")?.places != second.get("main")?.places
+	assert first.get("show")?.places == second.get("show")?.places
+	assert changedBy("example.fa", "renamed.fa") == []
+}
+
+test "the digest of a function changes with its own code" {
+	assert changedBy("first: Int53 = 3", "first: Int53 = 4") == ["main"]
+	assert changedBy("first", "renamed") == ["main"]
+	assert changedBy("1.5", "1.25") == ["show"]
+	assert changedBy("stop \"here\"", "stop \"there\"") == ["main"]
+	assert changedBy("array(\"a\")", "array(\"b\")") == ["other"]
+	assert changedBy("function other(): Void", "async function other(): Void") == ["other"]
+	-- It names another function with the same place in its list.
+	assert changedBy("call show(first)", "call other()") == ["main"]
+}
+
+-- Whether the callers of `show` see the same function after a change of the text.
+function keepsHeader = (before: String, after: String): Boolean => {
+	assert headers.includes(before)
+	let first = entriesOf(parsed(headers)).get("show")
+	let second = entriesOf(parsed(headers.replaceAll(before, after))).get("show")
+	assert first is not none and second is not none
+	-- Each change below is one of the function itself.
+	assert first.code != second.code
+	first.header == second.header
+}
+
+let headers = "
+file \"example.fa\"
+layout 0 = {{ value: Int53, next: Rec<1>? }}
+layout 1 = {{ owner: Rec<0>, name: String }}
+entry show
+
+function show(number: Int53, tree: Rec<0>): Void {{
+	local names: Array<String> = array(\"a\")
+	call console.log(number, 1.5)
+}}
+"
+
+test "the header of a function holds what its callers see" {
+	assert keepsHeader("1.5", "2.5")
+	assert keepsHeader("names: Array<String> = array(\"a\")", "names: Array<Int53> = array(2)")
+	assert keepsHeader("number", "renamed")
+	assert not keepsHeader("number: Int53", "number: Float64")
+	assert not keepsHeader("tree: Rec<0>", "mut tree: Rec<0>")
+	assert not keepsHeader("tree: Rec<0>", "followed tree: Rec<0>")
+	assert not keepsHeader("function show", "async function show")
+	assert not keepsHeader("): Void", "): Void throws String")
+	-- A record that a parameter reaches by two keys.
+	assert not keepsHeader("name: String", "name: Boolean")
+}
+
+test "the header of a function holds where it comes from" {
+	let text = "
+	file \"example.fa\"
+	entry main
+	function main(): Void {{}}
+	function sine(number: Float64): Float64 foreign symbol sin(value)
+	"
+	let first = entriesOf(parsed(text)).get("sine")
+	let second = entriesOf(parsed(text.replace("symbol sin", "symbol cos"))).get("sine")
+	assert first is not none and second is not none
+	assert first.header != second.header
+	assert first.isOutside
+}
+
+test "the digest of a function holds no name of a function" {
+	let first = entriesOf(parsed(example))
+	let second = entriesOf(parsed(example.replaceAll("show", "renamed")))
+	assert second.get("main")?.code == first.get("main")?.code
+	assert second.get("renamed")?.code == first.get("show")?.code
+}
+
+test "the digest of a function changes with the definitions that its types reach" {
+	assert changedBy("value: Int53", "value: String") == ["main"]
+	-- The second definition is only named by the first one.
+	assert changedBy("name: String", "name: Boolean") == ["main"]
+	assert changedBy("name: String", "title: String") == ["main"]
+}
+
+test "the digests do not depend on the places in a program" {
+	let program = parsed(example)
+	let first = entriesOf(program)
+	let second = entriesOf(moved(program))
+	assert first.size == 3 and second.size == 3
+	for (name, entry) in first {
+		assert second.get(name)?.code == entry.code
+		assert second.get(name)?.places == entry.places
+	}
+}
+
+-- Two definitions that name each other, and one that names itself, in one order or the other.
+function recursiveTypes = (isReversed: Boolean): Types => {
+	mutable types = newTypes()
+	let keys: Array<UInt64> = if isReversed { [30, 20, 10] } else { [10, 20, 30] }
+	for key in keys { types.intern(TypeKind.Recursive { key }) }
+	let first = types.array(types.intern(TypeKind.Recursive { key = 20 }))
+	let other = types.array(types.intern(TypeKind.Recursive { key = 10 }))
+	let second = types.array(other)
+	let third = types.intern(TypeKind.Set { item = types.intern(TypeKind.Recursive { key = 30 }) })
+	types.setLayouts([
+		{ key = 10, definition = first }
+		{ key = 20, definition = second }
+		{ key = 30, definition = third }
+	])
+	types
+}
+
+test "the digests of types that reach themselves do not depend on the order of the table" {
+	mutable digests: Array<Map<UInt64, UInt64>> = []
+	for isReversed in [false, true] {
+		let types = recursiveTypes(isReversed)
+		let all = typeDigests(types)
+		mutable byKey: Map<UInt64, UInt64> = []
+		for kind, id in types.kinds {
+			if kind is TypeKind.Recursive { byKey[kind.key] = at(all, id) }
+		}
+		digests.push(byKey)
+		-- No two types of the table have the same one.
+		assert Set.from(all).size == types.kinds.length
+	}
+	let keys: Array<UInt64> = [10, 20, 30]
+	for key in keys {
+		assert at(digests, 0).get(key) is not none
+		assert at(digests, 0).get(key) == at(digests, 1).get(key)
+	}
+}

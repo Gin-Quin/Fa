@@ -1,0 +1,308 @@
+use { at, itemsBetween, small } = deps.foundation
+use { Input, Numbering, Output } = folder
+use { Reader, readFunction, readHeader, writeFunction, Writer } = folder.code
+use { codeDigest, digestOf, placesDigest, typeDigests } = folder.digests
+use { Entry, Index, Name, read, write } = folder.index
+use { addType, join, Joined, Table, tableOf } = folder.types
+use { Function, FunctionId, ModuleId, Program } = root.program.core
+use { fixedCount, TypeId, Types } = root.types
+
+---
+The binary form of functions, which goes from a program to another one.
+
+A **group** holds some functions of a program, those of a file for example, and no position of this
+program: neither of a function, nor of a module value, nor of a type. The caller gives an identity to
+each function and to each module. The types of the group are written with the definitions that they
+name, so a group needs no other one.
+
+To write, `Origin.of` prepares what the groups of a program share, then `Group.of` writes some
+functions and `toBytes` gives the bytes for a file. To read, `Group.fromBytes` opens the bytes,
+`attach` adds the types of all the groups to the table of the program that receives them, then
+`headerOf` and `functionOf` give each function. Both directions change nothing that groups share, but
+for `attach`, so each group can be written and read on a thread of its own.
+
+`headerOf`, `namesOf` and the index read nothing of the code. A program can thus give their positions
+to the functions after it has opened the groups, and read only the code that it needs.
+
+**Damaged bytes give no group**: they start with a format and with the digest of all the others. This
+digest finds accidents, not someone who writes wrong bytes on purpose.
+
+**Digests.** The index holds three for each function:
+
+- `header` covers what its callers see: the ownership and the type of each parameter, whether it is
+  followed and whether it is static, the result, the errors, `isAsync` and `outside`, with the whole
+  types that they use. It covers no name of a parameter, nor `isState`, `isLive` and `isShared`, which
+  only the function itself knows.
+- `code` covers all its parameters, its result, its errors, its locals with their names, its body and
+  where it comes from when it has no body, with the whole types that they use: the definitions that
+  these reach by their keys count too. Another function or module counts as its place in the list of
+  what the code names, in the order of first use, with the type of a module. The digest covers
+  neither the name of the function, nor its file, nor any identity, nor a place in the source.
+- `places` covers its file and its places in the source.
+
+So the key of a result that holds more than that needs it beside the digest: a native object holds
+the names of the functions, for example. `folder.reach` gives the digest of all that a function can
+reach, and tells whether something outside the program is part of it.
+
+Two things come back as they were written: the name of a function, although the compiler numbers some
+of them in their program, and the position of a package in a `PlatformFile`, which is also in the
+digests.
+---
+export namespace = {
+	-- What the groups of a program share: the identities of its functions and of its modules, by
+	-- their positions, and the digest of each type of its table.
+	type Origin = {
+		functions: Array<UInt64>
+		modules: Array<UInt64>
+		types: Array<UInt64>
+
+		function of = (
+			program: Program
+			functions: Array<UInt64>
+			modules: Array<UInt64>
+		): Origin => {
+			assert functions.length == program.functions.length
+			assert modules.length == program.modules.length
+			Origin {
+				functions = copy functions
+				modules = copy modules
+				types = typeDigests(program.types)
+			}
+		}
+	}
+
+	-- Where the program that receives groups has the functions and the modules with an identity.
+	type Positions = {
+		functions: Map<UInt64, FunctionId> = []
+		modules: Map<UInt64, ModuleId> = []
+	}
+
+	type Group = {
+		index: Index
+		types: Table
+		-- The code of the functions, one after the other, and their places in the source.
+		code: Bytes
+		places: Bytes
+
+		-- What the lists of the index are in the program that receives the group: see `attach`.
+		attachedTypes: Array<TypeId> = []
+		attachedNames: Array<UInt32?> = []
+
+		-- Writes these functions of a program.
+		function of = (program: Program, origin: Origin, functions: Array<FunctionId>): Group => {
+			mutable gathering = gatheringFor(program)
+			for id in functions { gathering.add(program, origin, id) }
+			mutable types = Numbering.of(program.types.kinds.length)
+			for id in 0..fixedCount { types.number(id) }
+			for id in gathering.types.items { addType(program.types, id, types) }
+			Group {
+				index = {
+					types = gathering.types.items.map((id) => types.numberOf(id))
+					names = gathering.names.items.map((name) => nameAt(program, origin, name))
+					files = copy gathering.files
+					functions = copy gathering.functions
+				}
+				types = tableOf(program.types, origin.types, types)
+				code = gathering.code.toBytes()
+				places = gathering.places.toBytes()
+			}
+		}
+
+		-- None when they are not all the bytes of a group in this format.
+		function fromBytes = (bytes: Bytes): Group? => {
+			if bytes.length < indexStart { return none }
+			mutable start: Input = { bytes = part(bytes, 0, indexStart) }
+			if start.word() != format { return none }
+			if start.word() != digestOf(part(bytes, digestEnd, bytes.length)) { return none }
+			let entriesStart = indexStart + start.half()
+			let kindsStart = entriesStart + start.half()
+			let codeStart = kindsStart + start.half()
+			let placesStart = codeStart + start.half()
+			if placesStart > bytes.length { return none }
+			mutable input: Input = { bytes = part(bytes, indexStart, entriesStart) }
+			let index = read(input)
+			if input.isDamaged { return none }
+			Group {
+				index
+				types = {
+					entries = part(bytes, entriesStart, kindsStart)
+					kinds = part(bytes, kindsStart, codeStart)
+				}
+				code = part(bytes, codeStart, placesStart)
+				places = part(bytes, placesStart, bytes.length)
+			}
+		}
+
+		function toBytes = (self): Bytes => {
+			mutable index: Output = {}
+			write(index, self.index)
+			mutable contents: Output = {}
+			contents.half(small(index.bytes.length))
+			contents.half(small(self.types.entries.length))
+			contents.half(small(self.types.kinds.length))
+			contents.half(small(self.code.length))
+			contents.raw(index.toBytes())
+			contents.raw(self.types.entries)
+			contents.raw(self.types.kinds)
+			contents.raw(self.code)
+			contents.raw(self.places)
+			let written = contents.toBytes()
+			mutable output: Output = {}
+			output.word(format)
+			output.word(digestOf(written))
+			output.raw(written)
+			output.toBytes()
+		}
+
+		-- What the code of a function names, in the order of its first use.
+		function namesOf = (self, index: Integer): Array<Name> =>
+			at(self.index.functions, index).names.map((name) => at(self.index.names, name))
+
+		-- A function without its code: it has no local but its parameters, and its body is empty.
+		function headerOf = (self, index: Integer): Function? => {
+			mutable reader = self.#reader(index)
+			let { name, file } = at(self.index.functions, index)
+			let header = readHeader(reader, name, at(self.index.files, file))
+			if reader.isDamaged() { none } else { header }
+		}
+
+		-- None when the program has no function or module with an identity that the code names.
+		function functionOf = (self, index: Integer): Function? => {
+			mutable reader = self.#reader(index)
+			let { name, file } = at(self.index.functions, index)
+			let owner = readFunction(reader, name, at(self.index.files, file))
+			if reader.isDamaged() { none } else { owner }
+		}
+
+		function #reader = (self, index: Integer): Reader => {
+			use functions = self.index.functions
+			use { types, names, codeEnd, placesEnd } = at(functions, index)
+			let codeStart = if index == 0 { 0 } else { at(functions, index - 1).codeEnd }
+			let placesStart = if index == 0 { 0 } else { at(functions, index - 1).placesEnd }
+			Reader {
+				code = { bytes = part(self.code, codeStart, codeEnd) }
+				places = { bytes = part(self.places, placesStart, placesEnd) }
+				types = types.map((number) => self.attachedTypes.get(number))
+				names = names.map((number) => self.attachedNames.get(number) ?? none)
+			}
+		}
+	}
+
+	-- Gives the groups what they need to be read in a program: their types join its table, with the
+	-- definitions that they name. It gives false when two groups, or a group and the table, don't
+	-- define a type in the same way: one of them comes from another version of the sources.
+	function attach = (
+		groups: Array<Group>
+		types: Types
+		positions: Positions
+	): Boolean mutates groups, types => {
+		mutable joined: Joined = {}
+		for group in groups {
+			mutable entries: Input = { bytes = copy group.types.entries }
+			mutable kinds: Input = { bytes = copy group.types.kinds }
+			group.attachedTypes = group.index.types.map(
+				(number) => join(joined, types, entries, kinds, number)
+			)
+			if joined.isDamaged or entries.isDamaged or kinds.isDamaged { return false }
+			group.attachedNames = group.index.names.map(
+				(name) => when name is {
+					Name.Function as { identity } => positions.functions.get(identity)
+					Name.Module as { identity } => positions.modules.get(identity)
+				}
+			)
+		}
+		types.addLayouts(joined.layouts)
+	}
+}
+
+use { Origin } = core
+
+-- It changes with the format, so that the files of another one are not read.
+let format: UInt64 = 0x31_52_49_61_46
+
+-- After the format and the digest of what follows, then after the lengths of four sections.
+let digestEnd = 16
+let indexStart = 32
+
+-- What the functions of a group give, one after the other.
+type Gathering = {
+	writer: Writer
+	-- The types and the names that they use, by their positions in the program.
+	types: Numbering
+	names: Numbering
+	files: Array<String> = []
+	functions: Array<Entry> = []
+	code: Output = {}
+	places: Output = {}
+
+	function add = (self, program: Program, origin: Origin, id: FunctionId) mutates self => {
+		use owner = program.functionAt(id)
+		self.writer.begin()
+		writeFunction(self.writer, owner)
+		let code = self.writer.code.toBytes()
+		let places = self.writer.places.toBytes()
+		self.code.raw(code)
+		self.places.raw(places)
+		use types = self.writer.types.items
+		use names = self.writer.names.items
+		let typeDigests = types.map((id) => at(origin.types, id))
+		let named = names.map((name) => nameAt(program, origin, name))
+		let end = self.writer.header
+		let entry = Entry {
+			identity = at(origin.functions, id)
+			header = codeDigest(
+				part(code, 0, end.code)
+				itemsBetween(typeDigests, 0, end.types)
+				itemsBetween(named, 0, end.names)
+			)
+			code = codeDigest(code, typeDigests, named)
+			places = placesDigest(places, owner.file)
+			isOutside = self.writer.isOutside
+			name = owner.name
+			file = self.fileNumber(owner.file)
+			types = types.map((id) => self.types.number(id))
+			names = names.map((name) => self.names.number(name))
+			codeEnd = small(self.code.bytes.length)
+			placesEnd = small(self.places.bytes.length)
+		}
+		self.functions.push(entry)
+	}
+
+	function fileNumber = (self, file: String): UInt32 mutates self.files => {
+		let known = self.files.indexOf(file)
+		if known is not none { return small(known) }
+		self.files.push(file)
+		small(self.files.length - 1)
+	}
+}
+
+function gatheringFor = (program: Program): Gathering => {
+	let typeCount = program.types.kinds.length
+	let nameCount = program.functions.length + program.modules.length
+	Gathering {
+		writer = {
+			types = Numbering.of(typeCount)
+			names = Numbering.of(nameCount)
+			functionCount = program.functions.length
+		}
+		types = Numbering.of(typeCount)
+		names = Numbering.of(nameCount)
+	}
+}
+
+-- What `Writer.names` numbers.
+function nameAt = (program: Program, origin: Origin, name: UInt32): Name => {
+	if name < program.functions.length {
+		return Name.Function { identity = at(origin.functions, name) }
+	}
+	let module = name - program.functions.length
+	Name.Module {
+		identity = at(origin.modules, module)
+		valueType = at(origin.types, at(program.modules, module))
+	}
+}
+
+function part = (bytes: Bytes, start: Integer, end: Integer): Bytes => {
+	assert 0 <= start <= end <= bytes.length
+	bytes[start..end]
+}

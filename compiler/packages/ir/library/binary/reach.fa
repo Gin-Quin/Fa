@@ -1,0 +1,105 @@
+use { at, Hasher, small } = deps.foundation
+use { Numbering } = folder
+use { Group } = folder.core
+use { Name } = folder.index
+use { Reference } = root.program.references
+
+---
+What a function can reach in the functions of any number of groups.
+
+The digest is the key of a result that only depends on what the code does, like a test that passed. It
+covers the digest of the code of each function that the walk meets, and who names whom: the functions
+and the modules are numbered in the order of the walk, which starts from the root. So it covers
+neither a name, nor a file, nor a place in the source, nor an identity, nor what the walk does not
+meet. In particular, it says nothing of the name of a test, of the libraries that the program links,
+nor of the options of the compiler.
+---
+export namespace = {
+	-- The functions of some groups with what each one names. It is made once for a program, then
+	-- gives what each of its tests reaches.
+	type Graph = {
+		functions: Array<Node>
+		-- Where each one is, by its identity.
+		places: Map<UInt64, UInt32>
+		moduleCount: Integer
+
+		-- What the function with this identity reaches. None when one of these functions is in no group.
+		function reach = (self, identity: UInt64): Reached? => {
+			mutable functions = Numbering.of(self.functions.length)
+			mutable modules = Numbering.of(self.moduleCount)
+			functions.number(self.places.get(identity) ?? return none)
+			mutable hasher: Hasher = {}
+			mutable reached: Array<UInt64> = []
+			mutable isOutside = false
+			while reached.length < functions.items.length {
+				use node = at(self.functions, at(functions.items, reached.length))
+				reached.push(node.identity)
+				hasher.number(node.code)
+				if node.isOutside { isOutside = true }
+				for name in node.names {
+					hasher.number(when name is {
+						NodeName.Function as { place } => functions.number(place ?? return none)
+						NodeName.Module as { place } => modules.number(place)
+					})
+				}
+			}
+			Reached { functions = reached, digest = hasher.finish(), isOutside }
+		}
+	}
+
+	type Node = { identity: UInt64, code: UInt64, isOutside: Boolean, names: Array<NodeName> }
+
+	-- The place of what a function names: there is none for a function that is in no group.
+	type NodeName = Union {
+		Function = { place: UInt32? }
+		Module = { place: UInt32 }
+	}
+
+	-- What a function reaches: itself, the functions that it names, those that they name, and the
+	-- values of the modules. A test and the entry initialize the values of the modules in their own
+	-- code, so the functions that compute them are also there.
+	type Reached = {
+		-- The identities of the functions, in the order of the walk. The root is the first one.
+		functions: Array<UInt64>
+		-- The digest of the code of these functions, and of who names whom. Nothing in it depends on
+		-- an identity, a name or the place of a function.
+		digest: UInt64
+		-- Whether one of them depends on something outside the program, such as a file, the clock, C or
+		-- the arguments of the command: see `Entry`. Then the digest does not tell the result.
+		isOutside: Boolean
+	}
+
+	function graphOf = (groups: Array<Group>): Graph => {
+		mutable places: Map<UInt64, UInt32> = []
+		mutable count = 0
+		for group in groups {
+			for { identity } in group.index.functions {
+				places[identity] = small(count)
+				count += 1
+			}
+		}
+		mutable modules: Map<UInt64, UInt32> = []
+		mutable functions: Array<Node> = []
+		for group in groups {
+			let names = group.index.names.map(
+				(name) => when name is {
+					Name.Function as { identity } => NodeName.Function {
+						place = places.get(identity)
+					}
+					Name.Module as { identity } => NodeName.Module {
+						place = modules.getOrInsert(identity, small(modules.size))
+					}
+				}
+			)
+			for entry in group.index.functions {
+				functions.push({
+					identity = entry.identity
+					code = entry.code
+					isOutside = entry.isOutside
+					names = entry.names.map((name) => at(names, name))
+				})
+			}
+		}
+		Graph { functions, places, moduleCount = modules.size }
+	}
+}

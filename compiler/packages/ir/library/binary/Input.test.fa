@@ -1,0 +1,116 @@
+use { floatBits } = deps.foundation
+use { Input, Output } = folder
+
+-- What was written between two other values.
+function inputFor = (write: (output: Output) => Void mutates output): Input => {
+	mutable output: Output = {}
+	output.byte(7)
+	write(output)
+	output.byte(9)
+	mutable input: Input = { bytes = output.toBytes() }
+	assert input.byte() == 7
+	input
+}
+
+function isAtEnd = (input: Input): Boolean mutates input =>
+	input.byte() == 9 and input.position == input.bytes.length and not input.isDamaged
+
+test "numbers of every size come back" {
+	let numbers: Array<UInt32> = [0, 1, 127, 128, 16383, 16384, 2097151, 268435456, 4294967295]
+	for number in numbers {
+		mutable input = inputFor((output) => {
+			output.number(number)
+			output.half(number)
+			output.word(UInt64(number) * 4294967297)
+		})
+		assert input.number() == number
+		assert input.half() == number
+		assert input.word() == UInt64(number) * 4294967297
+		assert isAtEnd(input)
+	}
+}
+
+test "integers of any size come back" {
+	mutable integers = [0n, 1n, 999999999n, 1000000000n]
+	mutable power = 1n
+	for 0..200 {
+		power = power * 2n
+		integers.push(power - 1n, power, power + 1n)
+	}
+	for magnitude in integers {
+		for integer in [magnitude, -magnitude] {
+			mutable input = inputFor((output) => output.integer(integer))
+			assert input.integer() == integer
+			assert isAtEnd(input)
+		}
+	}
+}
+
+test "floats keep their bits" {
+	let floats = [
+		0.0
+		-0.0
+		1.0
+		-0.1
+		5e-324
+		2.2250738585072014e-308
+		1.7976931348623157e308
+		Float.infinity
+		-Float.infinity
+		Float.nan
+	]
+	for float in floats {
+		mutable input = inputFor((output) => output.float(float))
+		assert floatBits(input.float()) == floatBits(float)
+		assert isAtEnd(input)
+	}
+}
+
+test "texts keep their code units, even halves of characters" {
+	let pair = "🌟"
+	let texts = [
+		""
+		"name"
+		"é\u{0}\n€"
+		pair
+		pair[0]
+		pair[1]
+		"a{pair[1]}{pair[0]}b"
+		"{pair}{pair[0]}"
+		"\u{FFFD}"
+		"x".repeat(1000)
+	]
+	for text in texts {
+		mutable input = inputFor((output) => output.text(text))
+		let read = input.text()
+		assert read.length == text.length
+		assert read == text
+		assert isAtEnd(input)
+	}
+}
+
+test "nothing is read after the end" {
+	mutable output: Output = {}
+	output.text("a text")
+	output.integer(-(2n ** 100))
+	output.numbers([1, 300, 2])
+	output.word(1)
+	let bytes = output.toBytes()
+	for length in 0..bytes.length {
+		mutable input: Input = { bytes = bytes[0..length] }
+		let _text = input.text()
+		let _integer = input.integer()
+		let _numbers = input.numbers()
+		let _word = input.word()
+		assert input.isDamaged
+		assert input.position <= length
+	}
+}
+
+test "a length beyond the end reserves nothing" {
+	mutable output: Output = {}
+	output.number(4294967295)
+	mutable input: Input = { bytes = output.toBytes() }
+	assert input.numbers().length == 0
+	assert input.isDamaged
+}

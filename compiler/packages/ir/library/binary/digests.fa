@@ -1,0 +1,108 @@
+use { at, Hasher } = deps.foundation
+use { Output } = folder
+use { Name } = folder.index
+use { write } = folder.types
+use { TypeId, TypeKind, Types } = root.types
+
+export namespace = {
+	function digestOf = (bytes: Bytes): UInt64 => {
+		mutable hasher: Hasher = {}
+		hasher.bytes(bytes)
+		hasher.finish()
+	}
+
+	-- The digest of the header and of the code of a function, with what its numbers stand for: the
+	-- types, and for what it names, its kind and the type of a module. The names themselves are
+	-- not part of it.
+	function codeDigest = (code: Bytes, types: Array<UInt64>, names: Array<Name>): UInt64 => {
+		mutable hasher: Hasher = {}
+		hasher.count(code.length)
+		hasher.bytes(code)
+		hasher.numbers(types)
+		hasher.count(names.length)
+		for name in names {
+			when name is {
+				Name.Function => hasher.count(0)
+				Name.Module as { valueType } => {
+					hasher.count(1)
+					hasher.number(valueType)
+				}
+			}
+		}
+		hasher.finish()
+	}
+
+	-- The digest of the places of a function, in the source and by its file.
+	function placesDigest = (places: Bytes, file: String): UInt64 => {
+		mutable hasher: Hasher = {}
+		hasher.text(file)
+		hasher.bytes(places)
+		hasher.finish()
+	}
+
+	-- The digest of each type of a table. It holds the whole type, with the definitions that it
+	-- reaches by key, and nothing of the table.
+	function typeDigests = (types: Types): Array<UInt64> => {
+		-- First each type with its keys alone, which is what the definitions are made of.
+		let named = digestAll(types, [])
+		mutable definitions: Map<UInt64, UInt64> = []
+		for { key, definition } in types.layouts.definitions {
+			definitions[key] = at(named, definition)
+		}
+		let uses = usesOf(types)
+		mutable reached: Map<UInt64, UInt64> = []
+		for key in definitions.keys() {
+			mutable hasher: Hasher = {}
+			for next in reachedFrom(key, uses) {
+				hasher.number(next)
+				hasher.number(definitions.get(next) ?? 0)
+			}
+			reached[key] = hasher.finish()
+		}
+		digestAll(types, reached)
+	}
+}
+
+use { digestOf } = digests
+
+-- The digest of each type from those of its parts, which come before it in the table.
+function digestAll = (types: Types, definitions: Map<UInt64, UInt64>): Array<UInt64> => {
+	mutable digests: Array<UInt64> = []
+	for kind in types.kinds {
+		mutable output: Output = {}
+		write(output, kind, (output, part) => output.word(at(digests, part)))
+		if kind is TypeKind.Recursive { output.word(definitions.get(kind.key) ?? 0) }
+		digests.push(digestOf(Bytes.from(output.bytes)))
+	}
+	digests
+}
+
+-- The keys that each definition names, without those that it reaches by them.
+function usesOf = (types: Types): Map<UInt64, Array<UInt64>> => {
+	mutable uses: Map<UInt64, Array<UInt64>> = []
+	for { key, definition } in types.layouts.definitions {
+		mutable seen: Set<TypeId> = []
+		mutable pending = [definition]
+		mutable keys: Array<UInt64> = []
+		while let id = pending.pop() {
+			if not seen.add(id) { continue }
+			use kind = types.kind(id)
+			if kind is TypeKind.Recursive { keys.push(kind.key) }
+			pending.push(...types.parts(id))
+		}
+		uses[key] = keys
+	}
+	uses
+}
+
+-- The keys that a definition reaches, with its own, in their order.
+function reachedFrom = (key: UInt64, uses: Map<UInt64, Array<UInt64>>): Array<UInt64> => {
+	mutable reached: Set<UInt64> = []
+	mutable pending = [key]
+	while let next = pending.pop() {
+		if not reached.add(next) { continue }
+		use keys = uses.get(next)
+		if keys is not none { pending.push(...keys) }
+	}
+	Array.from(reached).sort((first, second) => if first < second { -1 } else { 1 })
+}

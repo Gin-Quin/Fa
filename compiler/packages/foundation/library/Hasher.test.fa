@@ -1,0 +1,18 @@
+use { Hasher } = root
+
+test "bytes give the same digest together and one at a time" {
+	for length in 0..40 {
+		let values = Bytes.from([for index in 0..length { (index * 37 + 200) %% 256 }])
+		for before in 0..9 {
+			mutable together: Hasher = {}
+			mutable apart: Hasher = {}
+			for 0..before {
+				together.byte(1)
+				apart.byte(1)
+			}
+			together.bytes(values)
+			for value in values { apart.byte(value) }
+			assert together.finish() == apart.finish()
+		}
+	}
+}

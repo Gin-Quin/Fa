@@ -1,0 +1,176 @@
+use { at, Hasher, small } = deps.foundation
+use { attach, Group, Origin, Positions } = folder.core
+use { FunctionId, Program } = root.program.core
+use { parse } = root.text.parser
+use { newTypes, stringType, TypeId, TypeKind } = root.types
+
+-- What the tests of the binary form share.
+export namespace = {
+	-- Values of a type made from its schema, in JSON. Together they hold each member of each union and
+	-- of each enumeration, and several values of each field. So a field that the binary form forgets
+	-- makes a test fail, and nobody has to add a new one to a list.
+	function samplesOf = (schema: Schema): Array<String> => {
+		-- No type of the first description is inside itself.
+		mutable first: Samples = { before = [] }
+		first.of(schema)
+		mutable second: Samples = { before = first.known }
+		second.of(schema)
+	}
+
+	function parsed = (text: String): Program => {
+		let program = parse(text) catch error => {
+			console.error("{error.line}:{error.column}: {error.message}")
+			none
+		}
+		assert program is not none
+		program
+	}
+
+	function identityOf = (name: String): UInt64 => {
+		mutable hasher: Hasher = {}
+		hasher.text(name)
+		hasher.finish()
+	}
+
+	function originOf = (program: Program): Origin =>
+		Origin.of(
+			program
+			program.functions.map((owner) => identityOf(owner.name))
+			program.modules.map((_module, index) => identityOf("{index}"))
+		)
+
+	-- A group for each file, from the bytes that a cache would hold.
+	function groupsOf = (program: Program): Array<Group> => {
+		let origin = originOf(program)
+		mutable files: Map<String, Array<FunctionId>> = []
+		for owner, index in program.functions {
+			files.getOrInsert(owner.file, []).push(small(index))
+		}
+		[
+			for (_file, functions) in files {
+				let group = Group.fromBytes(Group.of(program, origin, functions).toBytes())
+				assert group is not none
+				group
+			}
+		]
+	}
+
+	-- The same program with its functions and its modules in the opposite order, and with other types
+	-- before its own. The types of its modules are fixed ones, which groups do not hold.
+	function moved = (program: Program): Program => {
+		let origin = originOf(program)
+		let functionCount = program.functions.length
+		let moduleCount = program.modules.length
+		mutable positions: Positions = {}
+		for identity, index in origin.functions {
+			positions.functions[identity] = small(functionCount - 1 - index)
+		}
+		for identity, index in origin.modules {
+			positions.modules[identity] = small(moduleCount - 1 - index)
+		}
+		mutable types = newTypes()
+		mutable nested: TypeId = stringType
+		for 0..50 { nested = types.intern(TypeKind.Set { item = nested }) }
+		mutable groups = groupsOf(program)
+		assert attach(groups, types, positions)
+		mutable functions = copy program.functions
+		for group in groups {
+			for { identity }, index in group.index.functions {
+				let position = positions.functions.get(identity)
+				let owner = group.functionOf(index)
+				assert position is not none and owner is not none
+				use place = at(functions, position)
+				place = owner
+			}
+		}
+		Program {
+			types
+			modules = [for index in 0..moduleCount { at(program.modules, moduleCount - 1 - index) }]
+			functions
+			entry = small(functionCount - 1 - program.entry)
+		}
+	}
+}
+
+-- One description of a type and of those inside it. Each type with a name gives all its values the
+-- first time, then only a few, or there would be too many.
+type Samples = {
+	-- A few values of each type, from the description before. A type inside itself has these ones.
+	before: Map<String, Array<String>>
+	known: Map<String, Array<String>> = []
+
+	function of = (self, schema: Schema): Array<String> mutates self => when schema is {
+		Schema.Named as { name, definition } => self.named(name, definition)
+		Schema.Reference as { name } => copy self.known.get(name) ?? []
+		Schema.Boolean => ["true", "false"]
+		Schema.String => ["\"name\"", "\"\"", "\"é🌟\\n\"", "\"\\ud83d-\\udf1f\""]
+		Schema.BigInt => ["7", "0", "-1", "1000000000", "-36893488147419103233"]
+		Schema.Integer => ["21", "0", "2"]
+		Schema.Float => ["0.1", "-3.0", "1e300"]
+		Schema.None => ["null"]
+		Schema.Object as { properties } => self.objects(properties, [])
+		Schema.Union as { items } => [for item in items { ...self.of(item) }]
+		Schema.NamedUnion as { members } => [for member in members { ...self.member(member) }]
+		Schema.Enum as { members } => members.map((member) => "\"{member.name}\"")
+		Schema.Collection as { item } => collections(self.of(item))
+		else => {
+			console.error("Give values to this kind of type: {schema}")
+			[]
+		}
+	}
+
+	function named = (self, name: String, definition: Schema): Array<String> mutates self => {
+		let known = copy self.known.get(name)
+		if known is not none { return known }
+		self.known[name] = copy self.before.get(name) ?? []
+		let values = self.of(definition)
+		-- The shortest ones, which differ: a field that nobody reads can only look like one of them.
+		let sorted = values.sort((first, second) => first.length - second.length)
+		self.known[name] = [for value, index in sorted { if index < 3 { value } }]
+		values
+	}
+
+	function member = (self, member: SchemaMember): Array<String> mutates self => {
+		let kind = "\"type\":\"{member.name}\""
+		use data = member.definition
+		if data is none { return ["{{{kind}}}"] }
+		if data is Schema.Object { return self.objects(data.properties, [kind]) }
+		if data is Schema.Named {
+			use content = data.definition
+			if content is Schema.Object { return self.objects(content.properties, [kind]) }
+		}
+		self.of(data).map((value) => "{{{kind},\"value\":{value}}}")
+	}
+
+	-- As many objects as the field with the most values needs. The others start again, each one from
+	-- another value, so that two fields of the same type differ.
+	function objects = (
+		self
+		properties: Array<SchemaProperty>
+		start: Array<String>
+	): Array<String> mutates self => {
+		let columns = properties.map((property) => self.of(property.definition))
+		mutable count = 1
+		for column in columns {
+			if column.length == 0 { return [] }
+			if column.length > count { count = column.length }
+		}
+		[
+			for row in 0..count {
+				mutable fields = copy start
+				for property, index in properties {
+					use values = at(columns, index)
+					assert values.length > 0
+					fields.push("\"{property.name}\":{at(values, (row + index) %% values.length)}")
+				}
+				"{{{fields.join(",")}}}"
+			}
+		]
+	}
+}
+
+-- All the items together, no item, and a single one.
+function collections = (items: Array<String>): Array<String> => {
+	if items.length == 0 { return ["[]"] }
+	["[{items.join(",")}]", "[]", "[{at(items, 0)}]", "[{at(items, items.length - 1)}]"]
+}

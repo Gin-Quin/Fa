@@ -1,0 +1,41 @@
+use { at, small } = deps.foundation
+
+---
+Numbers things from 0, in the order of their first use. Code written with these numbers holds no
+position of its program, and `items` tells what they stand for.
+---
+export type = {
+	-- What each number stands for.
+	items: Array<UInt32> = []
+	-- For each thing of the program, its number plus one, or 0 for one without a number.
+	numbers: Array<UInt32>
+
+	function of = (count: Integer): Self => Self { numbers = [for 0..count { 0 }] }
+
+	function has = (self, item: UInt32): Boolean => at(self.numbers, item) > 0
+
+	-- The number of a thing that has one.
+	function numberOf = (self, item: UInt32): UInt32 => {
+		let number = at(self.numbers, item)
+		assert number > 0
+		number - 1
+	}
+
+	-- Gives the next number to a thing without one.
+	function number = (self, item: UInt32): UInt32 mutates self => {
+		use number = at(self.numbers, item)
+		if number == 0 {
+			self.items.push(item)
+			number = small(self.items.length)
+		}
+		small(number - 1)
+	}
+
+	function clear = (self) mutates self => {
+		for item in self.items {
+			use number = at(self.numbers, item)
+			number = 0
+		}
+		self.items.clear()
+	}
+}

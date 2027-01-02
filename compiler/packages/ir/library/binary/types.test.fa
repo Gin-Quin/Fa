@@ -1,0 +1,31 @@
+use { Input, Output } = folder
+use { samplesOf } = folder.testing
+use { read, write } = folder.types
+use { TypeKind } = root.types
+use { Json } = std.json
+
+function kindOf = (text: String): TypeKind? => Json.parse<TypeKind>(text) catch error => {
+	console.error(error.message, error.path, text)
+	none
+}
+
+test "every field of every kind of type comes back" {
+	let samples = samplesOf(@typeToSchema(TypeKind))
+	assert samples.length > 27
+	for sample in samples {
+		let kind = kindOf(sample)
+		assert kind is not none
+		mutable output: Output = {}
+		write(output, kind, (output, part) => output.number(part))
+		mutable input: Input = { bytes = output.toBytes() }
+		assert read(input) == kind
+		assert not input.isDamaged
+		assert input.position == input.bytes.length
+	}
+}
+
+test "an unknown kind is damaged" {
+	mutable input: Input = { bytes = Bytes.from([200]) }
+	assert read(input) is TypeKind.Never
+	assert input.isDamaged
+}

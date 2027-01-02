@@ -13,10 +13,11 @@ function main(): Void {
 	call array.append(numbers, more)
 	call array.push(numbers, 4)
 	call array.append(numbers, move(more))
-	local all: GrowingArray<Float64> = array()
+	local all: GrowingArray<Int53> = array()
 	call array.append(all, numbers)
 	call array.append(all, copy(numbers))
-	local data: Bytes = to_bytes("ab")
+	local letters: Array<UInt8> = array(97, 98)
+	local data: Bytes = to_bytes(letters)
 	call array.append(all, data)
 	call console.log(all)
 

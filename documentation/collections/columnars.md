@@ -65,7 +65,7 @@ A reference designates fields spread across several columns. This is invisible i
 
 | Operation | Effect |
 | --- | --- |
-| `add` | `mutates self.size` and returns a fresh reference |
+| `add` | `mutates self.size` and returns a fresh reference to its element. With [several elements](/collections/pools) it returns nothing |
 | `delete(element)`, `take(element)` | `invalidates element` |
 | `deleteWhere`, `clear` | `mutates self` |
 | `reserve(additional)` | `mutates self.capacity` |

@@ -10,7 +10,7 @@ use fa_ir::{
 	Value,
 };
 
-use super::{Contracts, Flow, appends, called, has_data, value};
+use super::{Contracts, Flow, called, has_data, value};
 
 #[derive(Default, Clone, Copy)]
 struct Use {
@@ -20,8 +20,6 @@ struct Use {
 	lookup: bool,
 	/// Its type owns nothing: a store in it only takes the fields that it shows.
 	plain: bool,
-	/// The same for the items of a collection, which an append then only reads.
-	plain_items: bool,
 }
 
 pub(super) fn classify(
@@ -44,9 +42,7 @@ pub(super) fn classify(
 		return;
 	}
 	for (used, &ty) in uses.iter_mut().zip(&notes.locals) {
-		let is_plain = |ty| types.ownership(ty) == Category::Ordinary;
-		used.plain = is_plain(ty);
-		used.plain_items = types.collection_item(ty).is_some_and(is_plain);
+		used.plain = types.ownership(ty) == Category::Ordinary;
 	}
 	let flow = Flow::new(program, function);
 	collect(function, contracts, &flow, &mut uses);
@@ -109,9 +105,7 @@ fn collect(function: &Function, contracts: &Contracts, flow: &Flow<'_>, uses: &m
 				if let Some(item) = change.value.and_then(Operand::place)
 					&& item.path.is_empty()
 				{
-					let given = &mut uses[item.local.index()];
-					let copies = matches!(change.value, Some(Operand::Copy(_)));
-					given.stored |= !(appends(statement) && (copies || given.plain_items));
+					uses[item.local.index()].stored = true;
 				}
 			}
 			continue;

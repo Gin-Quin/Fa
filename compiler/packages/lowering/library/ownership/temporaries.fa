@@ -2,7 +2,6 @@ use checked = deps.checker.checked.core
 use { Category } = deps.checker.checked.core
 use {
 	Block
-	Builtin
 	Constant
 	Function
 	Local
@@ -52,9 +51,7 @@ export namespace = {
 		for valueType, position in notes.locals {
 			let isPlain = types.ownership(valueType) == Category.ordinary
 			let eligible = at(notes.temporary, position) and not isPlain
-			let item = types.collectionItem(valueType)
-			let hasPlainItems = item is not none and types.ownership(item) == Category.ordinary
-			uses.push({ eligible, isPlain, hasPlainItems })
+			uses.push({ eligible, isPlain })
 		}
 		for source in notes.itemSources { setStored(uses, source) }
 		if not uses.some((used) => used.eligible) { return }
@@ -90,9 +87,6 @@ type Use = {
 
 	-- Its type owns nothing: a store in it only takes the fields that it shows.
 	isPlain: Boolean
-
-	-- The same for the items of a collection, which an append then only reads.
-	hasPlainItems: Boolean
 
 	isStored: Boolean = false
 	isCopied: Boolean = false
@@ -165,10 +159,8 @@ function collectCall = (
 ) mutates uses[..] => {
 	let change = changeOf(statement)
 	mutable last: LocalId? = none
-	mutable copies = false
 	eachInput(statement, (input, position) => {
 		last = operandLocal(input)
-		copies = input is Operand.Copy
 		if last is not none and contracts.takes(program, owner, statement, position) {
 			setStored(uses, last)
 		}
@@ -177,9 +169,7 @@ function collectCall = (
 			if changed is not none { setStored(uses, changed.local) }
 		}
 	})
-	if change is none or not storesValue(change) or last is none { return }
-	let onlyReads = change == Builtin.arrayAppend and (copies or at(uses, last).hasPlainItems)
-	if not onlyReads { setStored(uses, last) }
+	if change is not none and storesValue(change) and last is not none { setStored(uses, last) }
 }
 
 function prepare = (

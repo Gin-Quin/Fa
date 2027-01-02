@@ -278,11 +278,6 @@ fn value(statement: &Statement) -> Option<&Value> {
 	}
 }
 
-/// Whether the statement gives the items of a collection to another one.
-fn appends(statement: &Statement) -> bool {
-	called(statement) == Some(Callee::Builtin(Builtin::ArrayAppend))
-}
-
 /// Whether the function can end during the call: it fails, or its task is cancelled while it waits.
 fn can_end(callee: Callee) -> bool {
 	match callee {
@@ -404,7 +399,8 @@ impl Analysis<'_> {
 		let source = site.input(index);
 		let span = source.map_or_else(|| site.span(), |s| s.span);
 		let mut category = self.category(place, source);
-		let is_spread = appends(self.flow.steps[here]);
+		let append = Callee::Builtin(Builtin::ArrayAppend);
+		let is_spread = called(self.flow.steps[here]) == Some(append);
 		let given = self.source(place, source);
 		// An append stores the items of the collection, not the collection.
 		let given = match is_spread {

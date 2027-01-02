@@ -35,12 +35,12 @@ for item in items {
 mutable waiting = [1, 2]
 items.push(...waiting, waiting.pop() ?? 0) -- error: REF013
 items.push(waiting.pop() ?? 0, ...waiting)
-function change = (): Integer => {
+function change = (): Integer mutates rows => {
 	rows = [[3]]
 	4
 }
 items.push(...(rows.get(0) ?? []), change())
-for row in rows { items.push(...row, change()) } -- error: REF013
+if 0 < rows.length { items.push(...rows[0], change()) } -- error: REF013
 items.push(...copy waiting, waiting.pop() ?? 0)
 
 -- A receiver that has an error doesn't refuse the spread too.

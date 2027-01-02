@@ -14,7 +14,7 @@ use crate::facts::{Bound, Proof, Side};
 use crate::field_facts::FieldChange;
 use crate::intervals::{Interval, arithmetic};
 use crate::iteration::place;
-use crate::references::Change;
+use crate::references::{Change, returns_selection};
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants};
@@ -195,30 +195,33 @@ impl<'tree> Checker<'tree> {
 		if !self.keeps_form(given, item) {
 			value = self.collect_items(body, value, array)?;
 		}
-		let (read, copies) = match &value.expression.kind {
-			ExpressionKind::Copy(source) => (source.as_ref(), true),
-			_ => (&value.expression, false),
-		};
+		let (mut read, copies) = value.clone().copy_source();
 		if !copies {
 			let message = format!(
 				"`{name}` changes the collection that gives these items. Spread a copy of it, with `...copy`"
 			);
-			self.check_alias(body, receiver, read, message)?;
+			self.check_alias(body, receiver, &read.expression, message)?;
 		}
 		// Nothing changes the place of a copy between the last argument and the call, but the call.
 		let is_last = position + 1 == arguments.len();
-		let is_kept = copies && !(is_last && self.shared_place(body, receiver, read).is_none());
-		let stays = place(read, None).is_some() && !is_kept;
-		if stays {
-			let place = match &mut value.expression.kind {
-				ExpressionKind::Copy(source) => source,
-				_ => &mut value.expression,
-			};
-			self.place_path(body, place, statements, false)?;
-		} else {
+		let is_shared = self
+			.shared_place(body, receiver, &read.expression)
+			.is_some();
+		let is_kept = copies && (is_shared || !is_last);
+		if is_kept || place(&read.expression, None).is_none() {
 			let (ty, at) = (value.value_type(), value.span());
 			let local = self.bind_argument(body, ty, value, statements)?;
 			value = self.whole_argument(body, local, ty, at)?;
+		} else {
+			if returns_selection(&read.expression) {
+				// The call that gives the place runs once, before the next argument.
+				let at = read.span();
+				let local = self.lend_place(body, read, statements)?;
+				read = self.local_value(body, local, at)?;
+			} else {
+				self.place_path(body, &mut read.expression, statements, false)?;
+			}
+			value = if copies { read.copied() } else { read };
 		}
 		let addition = Addition {
 			value,

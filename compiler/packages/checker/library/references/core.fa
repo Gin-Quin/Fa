@@ -980,6 +980,18 @@ export namespace = {
 		true
 	}
 
+	-- Whether a call gives the place, or what holds it.
+	function returnsSelection = (code: Code, id: ExpressionId): Boolean => {
+		if returnedInput(code, id) is not none {
+			return true
+		}
+		when code.expression(id).kind is {
+			ExpressionKind.Field as { object } => returnsSelection(code, object)
+			ExpressionKind.Index as { array } => returnsSelection(code, array)
+			else => false
+		}
+	}
+
 	function reportHeld = (checker: Checker, span: SourceSpan) mutates checker.state =>
 		checker.error(
 			codes.argumentAlias
@@ -1159,6 +1171,7 @@ export namespace = {
 			or left.interval.isExact() and left.interval == right.interval
 }
 
+use { returnsSelection } = core
 use { Change, Designation, Invalidation, NewReference, Reference, Route } = root.references.core
 
 -- A write to a place, for the references that can designate it or something below.
@@ -1521,17 +1534,6 @@ function returnedInput = (code: Code, id: ExpressionId): ReturnedPlace? => {
 		return none
 	}
 	ReturnedPlace { selection = input.selection, temporary = input.temporary }
-}
-
-function returnsSelection = (code: Code, id: ExpressionId): Boolean => {
-	if returnedInput(code, id) is not none {
-		return true
-	}
-	when code.expression(id).kind is {
-		ExpressionKind.Field as { object } => returnsSelection(code, object)
-		ExpressionKind.Index as { array } => returnsSelection(code, array)
-		else => false
-	}
 }
 
 function referenceType = (

@@ -76,3 +76,20 @@ mutable longer: Array<Integer> = []
 longer.push(...long, ...long)
 console.log(long.length, longer.length, longer.sum())
 -- prints: 400000 800000 20001200000
+
+-- A call that gives the place of the items runs once.
+mutable groups = [[1], [2, 3]]
+function group = (groups: Array<Array<Integer>>, index: Integer): Array<Integer> in groups => {
+	console.log("group", index)
+	assert 0 <= index < groups.length
+	groups[index]
+}
+mutable joined: Array<Integer> = []
+joined.push(...group(groups, 1), ...copy group(groups, 0), ...group(groups, 1))
+joined.push(...copy group(groups, 0))
+console.log(joined)
+-- prints: group 1
+-- prints: group 0
+-- prints: group 1
+-- prints: group 0
+-- prints: [2, 3, 1, 2, 3, 1]

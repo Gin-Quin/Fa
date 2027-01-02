@@ -274,7 +274,14 @@ function spreadAddition = (
 		is not none
 	let isKept = copies and (isShared or not isLast)
 	if not isKept and iteration.place(checker.state.code, read.expression) is not none {
-		objects.placePath(checker, body, read, statements, false) ?? return none
+		if references.returnsSelection(checker.state.code, read.expression) {
+			-- The call that gives the place runs once, before the next argument.
+			let written = read.span()
+			let local = functionArguments.lendPlace(checker, body, read, statements) ?? return none
+			read = expressions.localValue(checker, body, local, written) ?? return none
+		} else {
+			objects.placePath(checker, body, read, statements, false) ?? return none
+		}
 		if copies { read.copied(checker.state.code) }
 		value = read
 	} else {

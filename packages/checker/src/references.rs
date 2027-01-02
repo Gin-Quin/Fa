@@ -1426,7 +1426,8 @@ fn same_owner(first: &Reference, next: &Reference) -> bool {
 		.all(|target| same(&first.targets[0], target))
 }
 
-fn returns_selection(mut value: &Expression) -> bool {
+/// Whether a call gives the place, or what holds it.
+pub(crate) fn returns_selection(mut value: &Expression) -> bool {
 	loop {
 		match &value.kind {
 			ExpressionKind::Index {

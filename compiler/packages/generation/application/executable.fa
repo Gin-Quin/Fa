@@ -13,7 +13,7 @@ export namespace = {
 		command: String
 		options: toolchain.Options
 	): Integer => {
-		mutable linker = toolchain.alone() catch error => return refused(error.message)
+		mutable linker = toolchain.alone() catch error => return refused(deps.driver.problem(error))
 		mutable status = 0
 		for file in files {
 			let path = absolute(file)
@@ -31,7 +31,7 @@ export namespace = {
 
 	-- Writes the optimized executable of each program in `<file>.generated.<command>`.
 	function buildAll = (files: Array<String>, command: String): Integer => {
-		mutable linker = toolchain.alone() catch error => return refused(error.message)
+		mutable linker = toolchain.alone() catch error => return refused(deps.driver.problem(error))
 		mutable status = 0
 		for file in files {
 			let path = absolute(file)

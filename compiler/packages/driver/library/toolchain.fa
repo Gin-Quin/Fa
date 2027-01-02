@@ -167,13 +167,7 @@ function compileUnit = (
 		)
 	} else {
 		let input = "{part}.bc"
-		try transform(
-			paths.join(tools, "opt")
-			["-passes={firstPasses}"]
-			options
-			text
-			input
-		)
+		try transform(paths.join(tools, "opt"), ["-passes={firstPasses}"], options, text, input)
 		let compilation = ["-O0", "-filetype=obj", "-relocation-model=pic", "-function-sections"]
 		try transform(paths.join(tools, "llc"), compilation, options, input, object)
 	}

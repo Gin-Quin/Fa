@@ -68,6 +68,9 @@ type Copy = {
 	records: Map<Target, Map<UInt64, FileRecord>> = []
 	old: Array<FileRecord> = []
 
+	-- What the clean checks found in each file, by what makes its record good.
+	code: Map<String, String> = []
+
 	function write = (self, name: String, text: String) throws FileError mutates self.texts => {
 		let path = paths.join(self.directory, name)
 		try Directory.create(paths.parent(path) ?? self.directory)
@@ -246,6 +249,7 @@ function compare = (
 		throw Failed.Difference { message = "the compiler stops: {error}" }
 	}
 	let difference = differenceOf(alone, after, known)
+		?? codeDifference(alone, after, known, copied.code)
 	if difference is not none { throw Failed.Difference { message = difference } }
 	if after.checked.read.length < after.sourceMap.fileCount() {
 		outcome.partial += 1
@@ -320,12 +324,10 @@ function recordDifference = (
 	after: Examined
 	records: Map<UInt64, FileRecord>
 ): String? => {
-	let loaded = [for index in 0..after.sourceMap.fileCount() { after.sourceMap.fileName(index) }]
+	let loaded = loadedByBoth(alone, after)
 	mutable pairs: Array<Pair> = []
 	for expected in alone.checked.records {
-		let index = alone.checked.read.indexOf(expected.file) ?? return "a file was not read"
-		-- The body of a file that was not read can need more files.
-		if not loaded.includes(alone.sourceMap.fileName(index)) { continue }
+		if not loaded.includes(expected.file) { continue }
 		let kept = copy records.get(expected.file) ?? return "a record is missing"
 		pairs.push({ expected = copy expected, kept })
 	}
@@ -346,10 +348,63 @@ function recordDifference = (
 	none
 }
 
+-- The identities of these files. The body of a file that was not read can need more files, that only
+-- the check of everything loads.
+function loadedByBoth = (alone: Examined, after: Examined): Array<UInt64> => {
+	let names = [for index in 0..after.sourceMap.fileCount() { after.sourceMap.fileName(index) }]
+	[
+		for file, index in alone.checked.read {
+			if names.includes(alone.sourceMap.fileName(index)) { file }
+		}
+	]
+}
+
 type Pair = { expected: FileRecord, kept: FileRecord }
 
 function holdsUse = (uses: Array<Use>, { file, copies }: Use): Boolean =>
 	uses.some((used) => used.file == file and (used.copies or not copies))
+
+-- When two checks that read every body give the same record of a file, they must find the same code
+-- there. The code of a file that was not read must be the one of its record.
+function codeDifference = (
+	alone: Examined
+	after: Examined
+	records: Map<UInt64, FileRecord>
+	known: Map<String, String>
+): String? mutates known => {
+	use program = alone.checked.program
+	if program is none { return none }
+	mutable functions: Map<UInt64, String> = []
+	for function_ in program.functions {
+		let types = [
+			for { valueType } in function_.body.locals {
+				"{identity.identity(program.types, valueType)}"
+			}
+		]
+		functions[function_.identity] = "{described(alone, program, function_)} {types.join(" ")}"
+	}
+	let loaded = loadedByBoth(alone, after)
+	for record in alone.checked.records {
+		let code = [
+			for outline in record.functions {
+				"{functions.get(outline.identity) ?? ""} {outline}"
+			}
+		].join("\n")
+		let isKept = loaded.includes(record.file) and not after.checked.read.includes(record.file)
+		use kept = records.get(record.file)
+		let key = keyOf(record)
+		let good = if isKept and kept is not none { keyOf(kept) } else { key }
+		let before = known.get(good)
+		if before is not none and before != code {
+			return "a record stands for other code:\nbefore:\n{before}\nnow:\n{code}"
+		}
+		known[key] = code
+	}
+	none
+}
+
+function keyOf = ({ file, settings, contents, reached }: FileRecord): String =>
+	"{file} {settings} {contents} {reached}"
 
 -- The functions that only the unread bodies use are not in the program.
 function programDifference = (

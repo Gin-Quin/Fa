@@ -271,9 +271,10 @@ function bothChecks = (
 ): { alone: Examined, after: Examined } throws FileError | InternalError => {
 	mutable files = try project.standalone(path)
 	mutable nothing: Memory = {}
-	let alone = try project.examine(files, target, true, nothing)
+	let alone = try project.examine(files, target, true, nothing, [])
 	mutable memory: Memory = { records = copy known }
-	{ alone, after = try project.examine(files, target, true, memory) }
+	let after = try project.examine(files, target, true, memory, alone.reads)
+	{ alone, after }
 }
 
 -- Most of the records are the last ones. The others can come from any check.

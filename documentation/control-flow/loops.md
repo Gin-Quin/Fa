@@ -76,9 +76,11 @@ for { name as user, age }, index in people {
 
 An array pattern in the loop header gives `E-LOOP-2`. Check the item's length and destructure it inside the body. A loop over a [columnar](/collections/columnars) reads only the columns of the fields that it uses.
 
-### Loop variables are references
+### Loop variables and ownership
 
-A collection loop binds each element in place. If the collection is immutable, its elements are read-only. Over a mutable place, writing through a loop variable changes the collection. This needs no `use` declaration.
+A collection loop normally binds each element in place. If the collection is immutable, its elements are read-only. Over a mutable place, writing through a loop variable changes the collection. This needs no `use` declaration.
+
+A sequential loop that needs to store or return its item can [take ownership](/advanced/memory-management#iteration-and-ownership) of each whole item at the last use of a local `Array` or `InlineArray`. The usual borrowing rules still apply if the array is used again.
 
 | Source | Loop bindings |
 | --- | --- |

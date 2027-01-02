@@ -6,6 +6,7 @@ use {
 	Callee
 	Function
 	FunctionId
+	Label
 	LocalId
 	Operand
 	Place
@@ -15,12 +16,14 @@ use {
 	changeOf
 	operandLocal
 	operandPlace
+	placeOf
 	replaceInputs
 	startsTask
 	statementCallee
 	storesValue
 	waits
 } = deps.ir.program.core
+use { orderLocals } = deps.ir.program.locals
 use { Ownership, TypeId, TypeKind, Types } = deps.ir.types
 use { Diagnostic } = deps.parser.diagnostics
 use { SourceMap, SourceSpan } = deps.parser.source
@@ -37,6 +40,7 @@ use {
 	uniqueCopy
 	usedAfterMove
 } = root.ownership.errors
+use { expandIterations, separateItems } = root.ownership.iterations
 use { createdFunction, newFlow, Point } = root.ownership.flow
 use { lifetimes, Notes, Site, Source } = root.ownership.notes
 use { contains, newPlaces, overlap, wholeCollection } = root.ownership.places
@@ -86,6 +90,12 @@ export namespace = {
 		decided.reverseInPlace()
 		while decided.length > 0 {
 			let found = decided.pop() ?? none
+			if found is not none and found.reversed.size > 0 {
+				use owner = at(assembly.program.functions, assembly.sites.length)
+				mutable parameters: Array<LocalId> = []
+				for id in 0..owner.parameterCount { parameters.push(small(id)) }
+				orderLocals(owner, parameters)
+			}
 			assembly.sites.push(if found is none { none } else { found.statements })
 		}
 		while assembly.sites.length < assembly.program.functions.length {
@@ -102,16 +112,94 @@ function read = (
 	analysis: Analysis
 ) mutates program.functions[..], analysis => {
 	classify(types, program, analysis.functionId, analysis.notes, analysis.contracts)
+	if analysis.notes.iterations.length > 0 {
+		readFlow(types, program, analysis, true)
+		let selected = takenItems(types, program, analysis)
+		if selected.size > 0 {
+			use owner = at(program.functions, analysis.functionId)
+			expandIterations(owner, analysis.notes, selected)
+		}
+	}
+	readFlow(types, program, analysis, false)
+}
+
+function readFlow = (
+	types: checked.Types
+	program: Program
+	analysis: Analysis
+	separate: Boolean
+) mutates analysis => {
 	use owner = program.functionAt(analysis.functionId)
-	let flow = newFlow(program, owner)
+	mutable flow = newFlow(program, owner)
+	if separate { separateItems(flow, analysis.notes) }
 	assert flow.steps.length == analysis.notes.statements.length
 	let places = newPlaces(owner, flow)
-	lifetimes(analysis.notes, types, program.types, owner, flow, places)
+	if not separate { lifetimes(analysis.notes, types, program.types, owner, flow, places) }
 	mutable accesses = flow.steps.map((_step, point) => places.access(flow, point))
 	let escapes = escaping(types, flow, analysis.notes, analysis.contracts)
 	delayedReads(program, flow, places, escapes, accesses)
 	let uses = newUses(owner, flow, accesses)
 	analysis .= { escaping = escapes, flow, places, accesses, uses }
+}
+
+-- A loop needs to own an item only when a store or an await takes it.
+function takenItems = (
+	types: checked.Types
+	program: Program
+	analysis: Analysis
+): Set<LocalId> => {
+	use owner = program.functionAt(analysis.functionId)
+	mutable lengths: Map<LocalId, Point> = []
+	mutable parallelLoops: Set<Label> = []
+	mutable needed: Set<LocalId> = []
+	for step, here in analysis.flow.steps {
+		if step is Statement.Declare and step.value is Value.Unary {
+			lengths[step.local] = here
+		}
+		if step is Statement.Loop and step.parallelism is not none {
+			parallelLoops.add(step.label)
+		}
+		let callee = statementCallee(step)
+		if callee is Callee.Builtin and callee.builtin == Builtin.taskResult {
+			let handle = operandPlace(at(analysis.flow.inputs(here), 0))
+			if handle is not none {
+				let task = analysis.places.source(handle.local)
+				if task is not none { needed.add(task.local) }
+			}
+		}
+		for input, index in analysis.flow.inputs(here) {
+			if input is not Operand.Place
+				or owner.local(input.place.local).ownership != Ownership.borrowed
+				or not stores(program, analysis, here, index) { continue }
+			let source = at(analysis.notes.statements, here).input(index)
+			if categoryOf(types, program, analysis, input.place, source) == Category.ordinary {
+				continue
+			}
+			let target = destinationType(types, program, analysis, here, index)
+			if target is none or types.ownership(target) != Category.ordinary {
+				needed.add(input.place.local)
+			}
+		}
+	}
+	-- Taking an item of a nested array first needs its enclosing item.
+	for it in analysis.notes.iterations.reverse() {
+		if needed.includes(it.item) { needed.add(it.array) }
+	}
+	mutable taken: Set<LocalId> = []
+	for it in analysis.notes.iterations {
+		let here = lengths.get(it.length) ?? continue
+		let place = placeOf(it.array)
+		if needed.includes(it.item)
+			and not parallelLoops.includes(it.label)
+			and (owner.local(it.array).ownership == Ownership.owned or taken.includes(it.array))
+			and not analysis.places.isModule(it.array)
+			and not analysis.notes.constants.includes(it.array)
+			and not mayBeShown(analysis, here, place)
+			and nextUse(analysis, here, place) is none {
+			taken.add(it.item)
+		}
+	}
+	taken
 }
 
 -- Writes the decisions in the function and beside it.

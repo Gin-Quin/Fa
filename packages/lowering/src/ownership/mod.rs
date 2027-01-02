@@ -5,6 +5,7 @@
 mod captures;
 mod cleanup;
 mod flow;
+mod iterations;
 mod loans;
 mod notes;
 mod places;
@@ -23,6 +24,7 @@ use fa_ir::{
 };
 
 use flow::{Flow, Point};
+pub(super) use iterations::Iteration;
 pub(super) use loans::{Root, check as check_loans};
 pub(super) use notes::{Notes, Site};
 use places::{Access, Places, contains, overlap};
@@ -131,26 +133,13 @@ pub(super) fn analyze(
 	for (i, notes) in notes.iter_mut().enumerate() {
 		let Some(notes) = notes else { continue };
 		temporaries::classify(program, i, notes, contracts, types);
+		iterations::prepare(program, i, notes, contracts, types, map);
 		let function = &program.functions[i];
 		let flow = Flow::new(program, function);
-		assert_eq!(flow.steps.len(), notes.statements.len());
-		let places = Places::new(function, &flow);
-		notes.lifetimes(types, function, &flow, &places);
-		let mut accesses: Vec<_> = flow.steps.iter().map(|s| places.access(s)).collect();
-		let escaping = captures::escaping(&flow, notes, contracts, types);
-		captures::delayed_reads(program, &flow, &places, &escaping, &mut accesses);
-		let analysis = Analysis {
-			uses: Uses::new(function, &flow, &accesses),
-			contracts,
-			escaping,
-			function,
-			flow,
-			places,
-			accesses,
-			notes,
-			types,
-			map,
-		};
+		let analysis = Analysis::new(program, function, flow, notes, contracts, types, map);
+		analysis
+			.notes
+			.lifetimes(types, function, &analysis.flow, &analysis.places);
 		let mut decisions = analysis.decide(&mut diagnostics);
 		notes.transferred = analysis.transferred(&decisions);
 		for (decision, site) in decisions.iter_mut().zip(&mut notes.statements) {
@@ -163,8 +152,13 @@ pub(super) fn analyze(
 		// Nothing runs the functions that only validate a declaration.
 		notes[checks].fill_with(|| None);
 		cleanup::insert(assembly, &mut notes, types);
-		for (piece, notes) in assembly.functions.iter_mut().zip(notes) {
+		for (index, (piece, notes)) in assembly.functions.iter_mut().zip(notes).enumerate() {
 			let Some(notes) = notes else { continue };
+			if !notes.reversed.is_empty() {
+				let function = Arc::make_mut(&mut assembly.program.functions[index]);
+				let parameters = (0..function.parameter_count).map(|id| LocalId(id as u32));
+				function.order_locals(parameters.collect());
+			}
 			let limited = notes.statements.iter().zip(0..);
 			let limited = limited.filter(|(site, _)| site.changes_arguments);
 			piece.limited = limited.map(|(_, point)| point).collect();
@@ -218,7 +212,7 @@ struct Analysis<'a> {
 	places: Places,
 	accesses: Vec<Access>,
 	uses: Uses,
-	notes: &'a Notes,
+	notes: &'a mut Notes,
 	types: &'a Types,
 	map: &'a SourceMap,
 }
@@ -286,7 +280,35 @@ fn can_end(callee: Callee) -> bool {
 	}
 }
 
-impl Analysis<'_> {
+impl<'a> Analysis<'a> {
+	fn new(
+		program: &Program,
+		function: &'a Function,
+		flow: Flow<'a>,
+		notes: &'a mut Notes,
+		contracts: &'a Contracts,
+		types: &'a Types,
+		map: &'a SourceMap,
+	) -> Self {
+		assert_eq!(flow.steps.len(), notes.statements.len());
+		let places = Places::new(function, &flow);
+		let mut accesses: Vec<_> = flow.steps.iter().map(|s| places.access(s)).collect();
+		let escaping = captures::escaping(&flow, notes, contracts, types);
+		captures::delayed_reads(program, &flow, &places, &escaping, &mut accesses);
+		Self {
+			uses: Uses::new(function, &flow, &accesses),
+			contracts,
+			escaping,
+			function,
+			flow,
+			places,
+			accesses,
+			notes,
+			types,
+			map,
+		}
+	}
+
 	/// A declaration followed unconditionally by its whole transfer has
 	/// no exit where cleanup runs. Split at joins, branches and calls
 	/// that could interrupt a sequence, by a failure or a cancellation.

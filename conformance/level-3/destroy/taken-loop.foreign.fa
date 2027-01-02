@@ -1,0 +1,55 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Problem = Errors { Failed }
+
+function tickets = (): Array<Ticket> => [
+	Ticket { id = 1 }
+	Ticket { id = 2 }
+	Ticket { id = 3 }
+	Ticket { id = 4 }
+]
+
+function stop = () => {
+	let items = tickets()
+	mutable found: Array<Ticket> = []
+	for item, index in items {
+		if index == 0 { continue }
+		found.push(item)
+		break
+	}
+	assert found.length > 0
+	console.log("kept", found[0].id)
+}
+stop()
+-- prints: drop 1
+-- prints: drop 3
+-- prints: drop 4
+-- prints: kept 2
+-- prints: drop 2
+
+function first = (): Ticket => {
+	for item in tickets() { return item }
+	Ticket { id = 0 }
+}
+do {
+	let kept = first()
+	console.log("returned", kept.id)
+}
+-- prints: drop 2
+-- prints: drop 3
+-- prints: drop 4
+-- prints: returned 1
+-- prints: drop 1
+
+function fail = () throws Problem => { throw Problem.Failed }
+do {
+	mutable found: Array<Ticket> = []
+	for item in tickets() {
+		found.push(item)
+		fail()
+	}
+} catch _ => console.log("caught")
+-- prints: drop 2
+-- prints: drop 3
+-- prints: drop 4
+-- prints: drop 1
+-- prints: caught

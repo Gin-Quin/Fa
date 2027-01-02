@@ -4,6 +4,16 @@
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
 
+## 2027-01-02
+
+### A loop can take the items of a local array
+
+`191c58c78` · Rust formatting and Clippy passed · 1,139 tests passed · 1 ignored
+
+Both compilers now let a sequential loop [take whole items](tasks/Give%20the%20items%20of%20a%20collection%20to%20a%20loop.md) at the last use of an array. The [nested loops](../conformance/level-3/moves/iteration-nested.fa) preserve order and add no copies. On an early exit, the loop [destroys the remaining resources](../conformance/level-3/destroy/taken-loop.foreign.fa) once each, in array order. A later read keeps the items borrowed.
+
+The Fa and Rust compilers agreed on the checks for 2,229 programs. With the Fa compiler, 442 programs covering level 3, task ownership and task combinators passed on every engine.
+
 ## 2026-12-31
 
 ### Faster compilers

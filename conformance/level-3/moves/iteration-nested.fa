@@ -1,0 +1,23 @@
+function flat = (parts: Array<Array<Array<Integer>>>): Array<Array<Integer>> => {
+	mutable rest = copy parts
+	mutable all: Array<Array<Integer>> = []
+	for part in rest {
+		for item in part { all.push(item) }
+	}
+	all
+}
+console.log(flat([[[1, 2], [3]], [], [[4]]])) -- prints: [[1, 2], [3], [4]]
+console.log(flat([])) -- prints: []
+
+mutable rows = [[1], [2], [3]]
+mutable kept: Array<Array<Integer>> = []
+for row, index in rows {
+	row.push(index)
+	kept.push(row)
+}
+rows = [[4]]
+console.log(kept, rows) -- prints: [[1, 0], [2, 1], [3, 2]] [[4]]
+
+let optional: InlineArray<Array<Integer>?, 3> = [[5], none, [7]]
+let collected = [for item in optional { item }]
+console.log(collected) -- prints: [[5], none, [7]]

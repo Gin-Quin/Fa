@@ -271,3 +271,16 @@ fn an_ownership_error_names_a_place_as_written() {
 		assert!(errors[0].message.contains(name), "{errors:?}");
 	}
 }
+
+#[test]
+fn nested_iterations_only_copy_the_borrowed_parameter() {
+	let source = include_str!("../../../conformance/level-3/moves/iteration-nested.fa");
+	for target in [Target::Bun, Target::Native] {
+		let ir = lowered(source, "iteration-nested.fa", target, true).unwrap();
+		assert_eq!(ir.matches("copy(").count(), 1, "{ir}");
+		assert!(ir.contains("copy(parts)"), "{ir}");
+		for name in ["rest", "part", "item", "rows", "row"] {
+			assert!(ir.contains(&format!("move({name})")), "{ir}");
+		}
+	}
+}

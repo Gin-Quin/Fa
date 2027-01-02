@@ -1,8 +1,8 @@
 function first = (ready: Boolean): Array<Integer> => {
 	let grid = [[1], [2]]
 	for row in grid {
-		if ready { return row } -- error: MEM004
+		if ready { return row }
 	}
 	[0]
 }
-console.log(first(true))
+console.log(first(true), first(false)) -- prints: [1] [0]

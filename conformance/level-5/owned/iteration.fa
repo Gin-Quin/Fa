@@ -1,0 +1,29 @@
+async function compute = (value: Integer): Integer => value * 2
+async function testLoop = () => {
+	let tasks = [start compute(1), start compute(2)]
+	for task in tasks {
+		console.log(await task catch _ => 0)
+	}
+}
+await testLoop()
+-- prints: 2
+-- prints: 4
+
+type Holder = { task: Task<Integer> }
+async function fromField = () => {
+	let holders = [Holder { task = start compute(3) }]
+	for holder in holders {
+		let task = holder.task
+		console.log(await task catch _ => 0)
+	}
+}
+await fromField() -- prints: 6
+
+async function groups = (items: Array<Array<Task<Integer>>>) => {
+	for tasks in items {
+		console.log(await Task.all(tasks) catch _ => [])
+	}
+}
+await groups([[start compute(4)], [start compute(5)]])
+-- prints: [8]
+-- prints: [10]

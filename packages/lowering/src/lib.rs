@@ -881,11 +881,34 @@ impl<'source> Builder<'source> {
 		}
 		if binding.item_of.is_some() {
 			let place = self.project(value, Projection::Place);
-			// A borrowed iteration item cannot give up its collection's
-			// storage, even if this iteration returns from the function.
+			// Keep the item a borrow until ownership sees the complete control flow.
 			if self.context.types.ownership(binding.value_type) != checked::Category::Ordinary {
-				let local = self.borrow(local, value.value_type, place, None);
-				return Some(local.into());
+				let item = self.borrow(local, value.value_type, place.clone(), None);
+				if let Some(Counter {
+					local: counter,
+					limit: ranges::Limit::Bound {
+						end: Operand::Place(end),
+						..
+					},
+					..
+				}) = &self.enclosing.counter
+					&& let [PathStep::Index(Operand::Place(index))] = place.path.as_slice()
+					&& index.local == *counter
+					&& matches!(
+						self.locals[place.local.index()].value_type,
+						fa_ir::Type::Array(
+							_,
+							fa_ir::ArrayStorage::Dynamic | fa_ir::ArrayStorage::Inline(_)
+						)
+					) {
+					self.notes.iterations.push(ownership::Iteration {
+						item,
+						array: place.local,
+						length: end.local,
+						label: self.enclosing.label,
+					});
+				}
+				return Some(item.into());
 			}
 			return Some(place);
 		}

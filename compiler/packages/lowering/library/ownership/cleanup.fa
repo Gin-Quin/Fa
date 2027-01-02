@@ -70,8 +70,16 @@ export namespace = {
 		while next < plans.pending.length {
 			let helper = copy plans.pending[next]
 			assembly.program.functions.push(when helper is {
-				Helper.Destroy as { valueType, kept } =>
-					destroyer(types, assembly.program.types, plans, valueType, kept, file)
+				Helper.Destroy as { valueType, kept, isReversed } =>
+					destroyer(
+						types
+						assembly.program.types
+						plans
+						valueType
+						kept
+						isReversed
+						file
+					)
 				Helper.Put as { table } =>
 					insertion(types, assembly.program.types, plans, table, file)
 			})
@@ -84,6 +92,7 @@ type Helper = Union {
 	Destroy = {
 		valueType: ValueType
 		kept: ValueType?
+		isReversed: Boolean
 	}
 	Put = { table: ValueType }
 }
@@ -92,6 +101,7 @@ type Helper = Union {
 type Remainder = {
 	valueType: ValueType
 	kept: ValueType?
+	isReversed: Boolean
 }
 
 -- The source type, including its written owner, is the key. Two records with identical IR fields
@@ -139,7 +149,11 @@ function destructorsOf = (
 	mutable destructors: Array<FunctionId?> = []
 	for valueType, position in notes.locals {
 		destructors.push(
-			if at(notes.transferred, position) { none } else {
+			if at(notes.transferred, position) { none } else if notes.reversed.includes(
+				small(position)
+			) {
+				reserveDestructor(types, plans, valueType, none, true)
+			} else {
 				destructorOf(types, plans, valueType)
 			}
 		)
@@ -203,12 +217,23 @@ function remainderOf = (
 		let target = types.alternativeFor(given, valueType) ?? given
 		if types.ownership(target) != Category.ordinary { kept = target }
 	}
-	let key = Remainder { valueType, kept }
+	reserveDestructor(types, plans, valueType, kept, false)
+}
+
+function reserveDestructor = (
+	types: checked.Types
+	plans: Plans
+	valueType: ValueType
+	kept: ValueType?
+	isReversed: Boolean
+): FunctionId? mutates plans => {
+	let key = Remainder { valueType, kept, isReversed }
 	if plans.ids.includes(key) { return plans.ids.get(key) ?? none }
 	let isEmpty = types.ownership(valueType) != Category.unique
 		or kept is not none and cleanupProjection(types, valueType, kept) == Cleanup.same
 	let functionId = if isEmpty { none } else {
-		wholeDestructor(types, valueType) ?? plans.reserve(Helper.Destroy { valueType, kept })
+		wholeDestructor(types, valueType)
+			?? plans.reserve(Helper.Destroy { valueType, kept, isReversed })
 	}
 	plans.ids[key] = functionId
 	functionId
@@ -434,6 +459,7 @@ function destroyer = (
 	plans: Plans
 	valueType: ValueType
 	kept: ValueType?
+	isReversed: Boolean
 	file: String
 ): Function mutates table, plans => {
 	let shape = storageType(types, table, plans.known, valueType)
@@ -482,7 +508,9 @@ function destroyer = (
 			assert item is not none
 			let retained = if kept is none { none } else { types.collectionItem(kept) }
 			let destructor = remainderOf(types, plans, item, retained)
-			if destructor is not none { dropItems(table, owner, destructor, isRecursive) }
+			if destructor is not none {
+				dropItems(table, owner, destructor, isRecursive, isReversed)
+			}
 		}
 		else => {
 			-- Only records, members, collections and handles own resources.
@@ -570,7 +598,11 @@ function dropItems = (
 	owner: Function
 	destructor: FunctionId
 	isRecursive: Boolean
+	isReversed: Boolean
 ) mutates owner => {
+	-- Deferred children run last to first. An array taken by a loop
+	-- also has its remaining items in the opposite order.
+	let backward = isRecursive != isReversed
 	let isPool = table.isPool(owner.local(0).valueType)
 	let index = addLocal(owner.locals, int53Type)
 	let limit = addLocal(owner.locals, int53Type)
@@ -578,21 +610,21 @@ function dropItems = (
 	let live = if isPool { addLocal(owner.locals, booleanType) } else { none }
 	let length = unary(lengthOf(checked.LengthUse.walk), read(0))
 	let zero = Value.Use { operand = integer(0n) }
-	owner.body.statements.push(declare(index, if isRecursive { copy length } else { copy zero }))
-	owner.body.statements.push(declare(limit, if isRecursive { zero } else { length }))
+	owner.body.statements.push(declare(index, if backward { copy length } else { copy zero }))
+	owner.body.statements.push(declare(limit, if backward { zero } else { length }))
 	mutable body: Array<Statement> = [
 		declare(end, binary(BinaryOperator.equal, read(index), read(limit)))
 		when_(end, Statement.Break { label = 0 })
 	]
-	let operator = if isRecursive { BinaryOperator.subtract } else { BinaryOperator.add }
+	let operator = if backward { BinaryOperator.subtract } else { BinaryOperator.add }
 	let step = Statement.Assign {
 		place = placeOf(index)
 		value = binary(operator, read(index), integer(1n))
 	}
 	let item = Place { local = 0, path = [PathStep.Index { index = read(index) }] }
-	if isRecursive { body.push(copy step) }
+	if backward { body.push(copy step) }
 	append(body, dropItem(drop(item, destructor, isRecursive), index, live))
-	if not isRecursive { body.push(step) }
+	if not backward { body.push(step) }
 	owner.body.statements
 		.push(Statement.Loop { label = 0, parallelism = none, body = { statements = body } })
 }

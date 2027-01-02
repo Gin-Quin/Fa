@@ -165,6 +165,9 @@ pub(crate) struct Notes {
 	/// Sources consumed by a collection operation even when the loop
 	/// over their items only reads the temporary itself.
 	pub(crate) item_sources: Vec<LocalId>,
+	pub(crate) iterations: Vec<super::Iteration>,
+	/// Arrays whose remaining items are in reverse order.
+	pub(super) reversed: Vec<LocalId>,
 	/// Anonymous guarded reads. An explicit `use` always stays a borrow.
 	pub(crate) lookups: Vec<LocalId>,
 	/// The closures of local functions. The checker proved that a call
@@ -176,7 +179,7 @@ pub(crate) struct Notes {
 	pub(crate) constants: Vec<LocalId>,
 	/// Generated declarations with no checked binding last one statement.
 	short: Vec<bool>,
-	ends: Vec<Option<usize>>,
+	pub(super) ends: Vec<Option<usize>>,
 	/// Anonymous values that a block keeps to its end, with the temporaries they show.
 	pub(crate) providers: Vec<LocalId>,
 	current: Site,

@@ -1,0 +1,1020 @@
+use { small } = deps.foundation
+use { Input, Numbering, Output } = folder
+use {
+	BinaryOperator
+	Block
+	Builtin
+	Call
+	Callee
+	Constant
+	FieldOrigin
+	FloatFunction
+	Foreign
+	ForeignCode
+	Function
+	FunctionId
+	LengthUse
+	Local
+	Location
+	ModuleId
+	Operand
+	Outside
+	Overflow
+	Parallel
+	Passing
+	PathStep
+	Place
+	Platform
+	RecordField
+	Selected
+	SourcePath
+	SourceStep
+	Start
+	Statement
+	StringOperation
+	UnaryOperator
+	Value
+	VariadicItem
+} = root.program.core
+use { Ownership, TypeId } = root.types
+
+-- The code of a function in the binary form: `write…` and `read…` are the two directions of one
+-- format, so they stand side by side and name the same fields in the same order.
+export namespace = {
+	type Writer = {
+		code: Output = {}
+		-- The places in the source, in the order of the code.
+		places: Output = {}
+		types: Numbering
+		-- The functions, then the modules of the program.
+		names: Numbering
+		functionCount: Integer
+		header: HeaderEnd = {}
+		-- Whether the function has no body, or reads the arguments of the command.
+		isOutside: Boolean = false
+
+		-- Nothing of the function before remains.
+		function begin = (self) mutates self => {
+			self.code.bytes.clear()
+			self.places.bytes.clear()
+			self.types.clear()
+			self.names.clear()
+			self.isOutside = false
+		}
+
+		-- What is written from now on is hidden from the callers.
+		function endHeader = (self) mutates self => {
+			self.header = {
+				code = self.code.bytes.length
+				types = self.types.items.length
+				names = self.names.items.length
+			}
+		}
+
+		function typeId = (self, id: TypeId) mutates self => self.code.number(self.types.number(id))
+
+		function functionId = (self, id: FunctionId) mutates self =>
+			self.code.number(self.names.number(id))
+
+		function module = (self, id: ModuleId) mutates self =>
+			self.code.number(self.names.number(small(self.functionCount + id)))
+
+		function optionalType = (self, id: TypeId?) mutates self => {
+			self.code.boolean(id is not none)
+			if id is not none { self.typeId(id) }
+		}
+
+		function optionalFunction = (self, id: FunctionId?) mutates self => {
+			self.code.boolean(id is not none)
+			if id is not none { self.functionId(id) }
+		}
+	}
+
+	-- What a function begins with in each list: what its callers see of it.
+	type HeaderEnd = { code: Integer = 0, types: Integer = 0, names: Integer = 0 }
+
+	type Reader = {
+		code: Input
+		places: Input
+		-- What the numbers in the code stand for in the program that receives it.
+		types: Array<TypeId?>
+		names: Array<UInt32?>
+
+		function isDamaged = (self): Boolean => self.code.isDamaged or self.places.isDamaged
+
+		function typeId = (self): TypeId mutates self.code => {
+			let found = self.types.get(self.code.number()) ?? none
+			if found is none { self.code.isDamaged = true }
+			found ?? 0
+		}
+
+		-- A function or a module.
+		function name = (self): UInt32 mutates self.code => {
+			let found = self.names.get(self.code.number()) ?? none
+			if found is none { self.code.isDamaged = true }
+			found ?? 0
+		}
+
+		function optionalType = (self): TypeId? mutates self.code =>
+			if self.code.boolean() { self.typeId() } else { none }
+
+		function optionalFunction = (self): FunctionId? mutates self.code =>
+			if self.code.boolean() { self.name() } else { none }
+	}
+
+	-- First what the callers see, then the code.
+	function writeFunction = (writer: Writer, owner: Function) mutates writer => {
+		use { parameterCount, result, errors, isAsync, outside, locals, body } = owner
+		writer.code.length(parameterCount)
+		for local, index in locals { if index < parameterCount { writePassing(writer, local) } }
+		writer.typeId(result)
+		writer.optionalType(errors)
+		writer.code.boolean(isAsync)
+		writeOutside(writer, outside)
+		writer.endHeader()
+		for local, index in locals { if index < parameterCount { writeUse(writer, local) } }
+		writer.code.length(locals.length - parameterCount)
+		for local, index in locals { if index >= parameterCount { writeLocal(writer, local) } }
+		writeBlock(writer, body)
+	}
+
+	-- The name and the file are beside the code. The function has no local but its parameters, and its
+	-- body is empty.
+	function readHeader = (reader: Reader, name: String, file: String): Function mutates reader => {
+		let parameterCount = reader.code.length()
+		mutable owner = Function {
+			name
+			file
+			parameterCount
+			locals = [for 0..parameterCount { readPassing(reader) }]
+			result = reader.typeId()
+			errors = reader.optionalType()
+			isAsync = reader.code.boolean()
+			outside = readOutside(reader)
+			body = {}
+		}
+		for parameter in owner.locals { readUse(reader, parameter) }
+		owner
+	}
+
+	function readFunction = (
+		reader: Reader
+		name: String
+		file: String
+	): Function mutates reader => {
+		mutable owner = readHeader(reader, name, file)
+		for 0..reader.code.length() { owner.locals.push(readLocal(reader)) }
+		owner.body = readBlock(reader)
+		owner
+	}
+}
+
+use { HeaderEnd, Reader, Writer } = code
+
+function writeLocal = (writer: Writer, local: Local) mutates writer => {
+	writePassing(writer, local)
+	writeUse(writer, local)
+}
+
+function readLocal = (reader: Reader): Local mutates reader => {
+	mutable local = readPassing(reader)
+	readUse(reader, local)
+	local
+}
+
+-- What a local is for the code that gives it a value: the callers, for a parameter.
+function writePassing = (writer: Writer, local: Local) mutates writer => {
+	use { ownership, valueType, isFollowed, isStatic } = local
+	writer.code.byte(UInt8(ownership))
+	writer.typeId(valueType)
+	writer.code.boolean(isFollowed)
+	writer.code.boolean(isStatic)
+}
+
+function readPassing = (reader: Reader): Local mutates reader => Local {
+	name = ""
+	ownership = reader.code.member(Ownership.members)
+	valueType = reader.typeId()
+	isFollowed = reader.code.boolean()
+	isStatic = reader.code.boolean()
+}
+
+-- What only the function itself knows of a local.
+function writeUse = (writer: Writer, local: Local) mutates writer => {
+	use { name, isState, isLive, isShared } = local
+	writer.code.text(name)
+	writer.code.boolean(isState)
+	writer.code.boolean(isLive)
+	writer.code.boolean(isShared)
+}
+
+function readUse = (reader: Reader, local: Local) mutates reader, local => {
+	local.name = reader.code.text()
+	local.isState = reader.code.boolean()
+	local.isLive = reader.code.boolean()
+	local.isShared = reader.code.boolean()
+}
+
+function writeOutside = (writer: Writer, outside: Outside?) mutates writer => {
+	if outside is none {
+		writer.code.byte(0)
+		return
+	}
+	writer.isOutside = true
+	when outside is {
+		Outside.Element as platform => {
+			writer.code.byte(1)
+			writePlatform(writer, platform)
+		}
+		Outside.Platform as platform => {
+			writer.code.byte(2)
+			writePlatform(writer, platform)
+		}
+		Outside.Foreign as { code, arguments } => {
+			writer.code.byte(3)
+			when code is {
+				ForeignCode.Symbol as { name } => {
+					writer.code.byte(0)
+					writer.code.text(name)
+				}
+				ForeignCode.Read => writer.code.byte(1)
+				ForeignCode.Write => writer.code.byte(2)
+				ForeignCode.Offset as { item } => {
+					writer.code.byte(3)
+					writer.typeId(item)
+				}
+				ForeignCode.Copy => writer.code.byte(4)
+				ForeignCode.Text => writer.code.byte(5)
+			}
+			writer.code.length(arguments.length)
+			for passing in arguments {
+				when passing is {
+					Passing.Value => writer.code.byte(0)
+					Passing.Address => writer.code.byte(1)
+					Passing.Items => writer.code.byte(2)
+					Passing.Text => writer.code.byte(3)
+					Passing.Code as { functionId } => {
+						writer.code.byte(4)
+						writer.functionId(functionId)
+					}
+				}
+			}
+		}
+	}
+}
+
+function readOutside = (reader: Reader): Outside? mutates reader => when reader.code.byte() is {
+	0 => none
+	1 => Outside.Element(readPlatform(reader))
+	2 => Outside.Platform(readPlatform(reader))
+	3 => Outside.Foreign({
+		code = when reader.code.byte() is {
+			0 => ForeignCode.Symbol { name = reader.code.text() }
+			1 => ForeignCode.Read
+			2 => ForeignCode.Write
+			3 => ForeignCode.Offset { item = reader.typeId() }
+			4 => ForeignCode.Copy
+			5 => ForeignCode.Text
+			else => damaged(reader, ForeignCode.Text)
+		}
+		arguments = [
+			for 0..reader.code.length() {
+				when reader.code.byte() is {
+					0 => Passing.Value
+					1 => Passing.Address
+					2 => Passing.Items
+					3 => Passing.Text
+					4 => Passing.Code { functionId = reader.name() }
+					else => damaged(reader, Passing.Value)
+				}
+			}
+		]
+	})
+	else => damaged(reader, none)
+}
+
+function writePlatform = (writer: Writer, platform: Platform) mutates writer => {
+	use { name, file { package, path, text, exports, isRenderer } } = platform
+	writer.code.text(name)
+	writer.code.length(package)
+	writer.code.text(path)
+	writer.code.text(text)
+	writer.code.texts(exports)
+	writer.code.boolean(isRenderer)
+}
+
+function readPlatform = (reader: Reader): Platform mutates reader => Platform {
+	name = reader.code.text()
+	file = {
+		package = reader.code.number()
+		path = reader.code.text()
+		text = reader.code.text()
+		exports = reader.code.texts()
+		isRenderer = reader.code.boolean()
+	}
+}
+
+function writeBlock = (writer: Writer, block: Block) mutates writer => {
+	use { statements } = block
+	writer.code.length(statements.length)
+	for statement in statements { writeStatement(writer, statement) }
+}
+
+function readBlock = (reader: Reader): Block mutates reader => Block {
+	statements = [for 0..reader.code.length() { readStatement(reader) }]
+}
+
+function writeStatement = (writer: Writer, statement: Statement) mutates writer => {
+	when statement is {
+		Statement.Expose as { local, module } => {
+			writer.code.byte(0)
+			writer.code.number(local)
+			writer.module(module)
+		}
+		Statement.Declare as { local, value } => {
+			writer.code.byte(1)
+			writer.code.number(local)
+			writer.code.boolean(value is not none)
+			if value is not none { writeValue(writer, value) }
+		}
+		Statement.Resolve as { local, owner, selection, rebind } => {
+			writer.code.byte(2)
+			writer.code.number(local)
+			writePlace(writer, owner)
+			writeOperand(writer, selection)
+			writer.code.boolean(rebind)
+		}
+		Statement.Borrow as { local, place, guard } => {
+			writer.code.byte(3)
+			writer.code.number(local)
+			writePlace(writer, place)
+			writeOptionalOperand(writer, guard)
+		}
+		Statement.Reborrow as { local, place, guard } => {
+			writer.code.byte(4)
+			writer.code.number(local)
+			writePlace(writer, place)
+			writeOptionalOperand(writer, guard)
+		}
+		Statement.ClearReference as { local } => {
+			writer.code.byte(5)
+			writer.code.number(local)
+		}
+		Statement.Defer as { local, destructor } => {
+			writer.code.byte(6)
+			writer.code.number(local)
+			writer.functionId(destructor)
+		}
+		Statement.DeferDrain => writer.code.byte(7)
+		Statement.DeferChild as { place, destructor } => {
+			writer.code.byte(8)
+			writePlace(writer, place)
+			writer.functionId(destructor)
+		}
+		Statement.Finalize as { place, destructor } => {
+			writer.code.byte(9)
+			writePlace(writer, place)
+			writer.functionId(destructor)
+		}
+		Statement.Drop as { local, destructor, conditional } => {
+			writer.code.byte(10)
+			writer.code.number(local)
+			writer.optionalFunction(destructor)
+			writer.code.boolean(conditional)
+		}
+		Statement.Assign as { place, value } => {
+			writer.code.byte(11)
+			writePlace(writer, place)
+			writeValue(writer, value)
+		}
+		Statement.Call as call => {
+			writer.code.byte(12)
+			writeCall(writer, call)
+		}
+		Statement.Start as start => {
+			writer.code.byte(13)
+			writeStart(writer, start)
+		}
+		Statement.Read as { path } => {
+			writer.code.byte(14)
+			writeSourcePath(writer, path)
+		}
+		Statement.Change as { path } => {
+			writer.code.byte(15)
+			writeSourcePath(writer, path)
+		}
+		Statement.If as { condition, thenBlock, elseBlock } => {
+			writer.code.byte(16)
+			writeOperand(writer, condition)
+			writeBlock(writer, thenBlock)
+			writeBlock(writer, elseBlock)
+		}
+		Statement.Loop as { label, parallelism, body } => {
+			writer.code.byte(17)
+			writer.code.number(label)
+			writeParallelism(writer, parallelism)
+			writeBlock(writer, body)
+		}
+		Statement.Break as { label } => {
+			writer.code.byte(18)
+			writer.code.number(label)
+		}
+		Statement.Continue as { label } => {
+			writer.code.byte(19)
+			writer.code.number(label)
+		}
+		Statement.Return as { operand } => {
+			writer.code.byte(20)
+			writeOptionalOperand(writer, operand)
+		}
+		Statement.Stop as { reason, location } => {
+			writer.code.byte(21)
+			writer.code.text(reason)
+			writeLocation(writer, location)
+		}
+		Statement.AssertionFailed as { text, operands, location } => {
+			writer.code.byte(22)
+			writer.code.text(text)
+			writeOperands(writer, operands)
+			writeLocation(writer, location)
+		}
+		Statement.Throw as { operand } => {
+			writer.code.byte(23)
+			writeOperand(writer, operand)
+		}
+		Statement.Catch as { body, error, handler } => {
+			writer.code.byte(24)
+			writeBlock(writer, body)
+			writer.code.number(error)
+			writeBlock(writer, handler)
+		}
+	}
+}
+
+function readStatement = (reader: Reader): Statement mutates reader => {
+	when reader.code.byte() is {
+		0 => Statement.Expose { local = reader.code.number(), module = reader.name() }
+		1 => Statement.Declare {
+			local = reader.code.number()
+			value = if reader.code.boolean() { readValue(reader) } else { none }
+		}
+		2 => Statement.Resolve {
+			local = reader.code.number()
+			owner = readPlace(reader)
+			selection = readOperand(reader)
+			rebind = reader.code.boolean()
+		}
+		3 => Statement.Borrow {
+			local = reader.code.number()
+			place = readPlace(reader)
+			guard = readOptionalOperand(reader)
+		}
+		4 => Statement.Reborrow {
+			local = reader.code.number()
+			place = readPlace(reader)
+			guard = readOptionalOperand(reader)
+		}
+		5 => Statement.ClearReference { local = reader.code.number() }
+		6 => Statement.Defer { local = reader.code.number(), destructor = reader.name() }
+		7 => Statement.DeferDrain
+		8 => Statement.DeferChild { place = readPlace(reader), destructor = reader.name() }
+		9 => Statement.Finalize { place = readPlace(reader), destructor = reader.name() }
+		10 => Statement.Drop {
+			local = reader.code.number()
+			destructor = reader.optionalFunction()
+			conditional = reader.code.boolean()
+		}
+		11 => Statement.Assign { place = readPlace(reader), value = readValue(reader) }
+		12 => Statement.Call(readCall(reader))
+		13 => Statement.Start(readStart(reader))
+		14 => Statement.Read { path = readSourcePath(reader) }
+		15 => Statement.Change { path = readSourcePath(reader) }
+		16 => Statement.If {
+			condition = readOperand(reader)
+			thenBlock = readBlock(reader)
+			elseBlock = readBlock(reader)
+		}
+		17 => Statement.Loop {
+			label = reader.code.number()
+			parallelism = readParallelism(reader)
+			body = readBlock(reader)
+		}
+		18 => Statement.Break { label = reader.code.number() }
+		19 => Statement.Continue { label = reader.code.number() }
+		20 => Statement.Return { operand = readOptionalOperand(reader) }
+		21 => Statement.Stop { reason = reader.code.text(), location = readLocation(reader) }
+		22 => Statement.AssertionFailed({
+			text = reader.code.text()
+			operands = readOperands(reader)
+			location = readLocation(reader)
+		})
+		23 => Statement.Throw { operand = readOperand(reader) }
+		24 => Statement.Catch {
+			body = readBlock(reader)
+			error = reader.code.number()
+			handler = readBlock(reader)
+		}
+		else => damaged(reader, Statement.DeferDrain)
+	}
+}
+
+function writeParallelism = (writer: Writer, parallelism: Parallel?) mutates writer => {
+	writer.code.boolean(parallelism is not none)
+	if parallelism is none { return }
+	use { counter, end, isInclusive, threads } = parallelism
+	writer.code.number(counter)
+	writer.code.number(end)
+	writer.code.boolean(isInclusive)
+	writer.code.boolean(threads is not none)
+	if threads is not none { writer.code.number(threads) }
+}
+
+function readParallelism = (reader: Reader): Parallel? mutates reader =>
+	if not reader.code.boolean() { none } else {
+		Parallel {
+			counter = reader.code.number()
+			end = reader.code.number()
+			isInclusive = reader.code.boolean()
+			threads = if reader.code.boolean() { reader.code.number() } else { none }
+		}
+	}
+
+function writeLocation = (writer: Writer, location: Location) mutates writer => {
+	use { file, line, column } = location
+	writer.places.boolean(file is not none)
+	if file is not none { writer.places.text(file) }
+	writer.places.number(line)
+	writer.places.number(column)
+}
+
+function readLocation = (reader: Reader): Location mutates reader => Location {
+	file = if reader.places.boolean() { reader.places.text() } else { none }
+	line = reader.places.number()
+	column = reader.places.number()
+}
+
+function writePlace = (writer: Writer, place: Place) mutates writer => {
+	use { local, path } = place
+	writer.code.number(local)
+	writer.code.length(path.length)
+	for step in path {
+		when step is {
+			PathStep.Position as { position } => {
+				writer.code.byte(0)
+				writer.code.length(position)
+			}
+			PathStep.Shared as { tags, name } => {
+				writer.code.byte(1)
+				writer.code.texts(tags)
+				writer.code.text(name)
+			}
+			PathStep.AsArray => writer.code.byte(2)
+			PathStep.AsSet => writer.code.byte(3)
+			PathStep.AsMap => writer.code.byte(4)
+			PathStep.Contents => writer.code.byte(5)
+			PathStep.Index as { index } => {
+				writer.code.byte(6)
+				writeOperand(writer, index)
+			}
+			PathStep.View as { start, end } => {
+				writer.code.byte(7)
+				writeOperand(writer, start)
+				writeOperand(writer, end)
+			}
+			PathStep.Byte as { index } => {
+				writer.code.byte(8)
+				writeOperand(writer, index)
+			}
+		}
+	}
+}
+
+function readPlace = (reader: Reader): Place mutates reader => Place {
+	local = reader.code.number()
+	path = [
+		for 0..reader.code.length() {
+			when reader.code.byte() is {
+				0 => PathStep.Position { position = reader.code.number() }
+				1 => PathStep.Shared { tags = reader.code.texts(), name = reader.code.text() }
+				2 => PathStep.AsArray
+				3 => PathStep.AsSet
+				4 => PathStep.AsMap
+				5 => PathStep.Contents
+				6 => PathStep.Index { index = readOperand(reader) }
+				7 => PathStep.View { start = readOperand(reader), end = readOperand(reader) }
+				8 => PathStep.Byte { index = readOperand(reader) }
+				else => damaged(reader, PathStep.Contents)
+			}
+		}
+	]
+}
+
+function writeOperand = (writer: Writer, operand: Operand) mutates writer => {
+	when operand is {
+		Operand.Constant as constant => when constant is {
+			Constant.Integer as value => {
+				writer.code.byte(0)
+				writer.code.integer(value)
+			}
+			Constant.BigInt as value => {
+				writer.code.byte(1)
+				writer.code.integer(value)
+			}
+			Constant.Float64 as value => {
+				writer.code.byte(2)
+				writer.code.float(value)
+			}
+			Constant.Boolean as value => writer.code.byte(if value { 4 } else { 3 })
+			Constant.String as value => {
+				writer.code.byte(5)
+				writer.code.text(value)
+			}
+			Constant.None => writer.code.byte(6)
+		}
+		Operand.Place as { place } => {
+			writer.code.byte(7)
+			writePlace(writer, place)
+		}
+		Operand.Copy as { place } => {
+			writer.code.byte(8)
+			writePlace(writer, place)
+		}
+		Operand.Move as { place } => {
+			writer.code.byte(9)
+			writePlace(writer, place)
+		}
+		Operand.Borrow as { place } => {
+			writer.code.byte(10)
+			writePlace(writer, place)
+		}
+		Operand.Forward as { place } => {
+			writer.code.byte(11)
+			writePlace(writer, place)
+		}
+		Operand.Gather as { items } => {
+			writer.code.byte(12)
+			writer.code.length(items.length)
+			for { place, spread } in items {
+				writePlace(writer, place)
+				writer.code.boolean(spread)
+			}
+		}
+	}
+}
+
+function readOperand = (reader: Reader): Operand mutates reader => when reader.code.byte() is {
+	0 => Operand.Constant(Constant.Integer(reader.code.integer()))
+	1 => Operand.Constant(Constant.BigInt(reader.code.integer()))
+	2 => Operand.Constant(Constant.Float64(reader.code.float()))
+	3 => Operand.Constant(Constant.Boolean(false))
+	4 => Operand.Constant(Constant.Boolean(true))
+	5 => Operand.Constant(Constant.String(reader.code.text()))
+	6 => Operand.Constant(Constant.None)
+	7 => Operand.Place { place = readPlace(reader) }
+	8 => Operand.Copy { place = readPlace(reader) }
+	9 => Operand.Move { place = readPlace(reader) }
+	10 => Operand.Borrow { place = readPlace(reader) }
+	11 => Operand.Forward { place = readPlace(reader) }
+	12 => Operand.Gather { items = [
+		for 0..reader.code.length() {
+			VariadicItem { place = readPlace(reader), spread = reader.code.boolean() }
+		}
+	] }
+	else => damaged(reader, Operand.Constant(Constant.None))
+}
+
+function writeOptionalOperand = (writer: Writer, operand: Operand?) mutates writer => {
+	writer.code.boolean(operand is not none)
+	if operand is not none { writeOperand(writer, operand) }
+}
+
+function readOptionalOperand = (reader: Reader): Operand? mutates reader =>
+	if reader.code.boolean() { readOperand(reader) } else { none }
+
+function writeOperands = (writer: Writer, operands: Array<Operand>) mutates writer => {
+	writer.code.length(operands.length)
+	for operand in operands { writeOperand(writer, operand) }
+}
+
+function readOperands = (reader: Reader): Array<Operand> mutates reader => [
+	for 0..reader.code.length() { readOperand(reader) }
+]
+
+function writeValue = (writer: Writer, value: Value) mutates writer => {
+	when value is {
+		Value.Select as { selected } => {
+			writer.code.byte(0)
+			writer.code.boolean(selected is not none)
+			if selected is not none {
+				use { owner, place, guard } = selected
+				writePlace(writer, owner)
+				writePlace(writer, place)
+				writeOptionalOperand(writer, guard)
+			}
+		}
+		Value.Arguments => {
+			writer.isOutside = true
+			writer.code.byte(1)
+		}
+		Value.Use as { operand } => {
+			writer.code.byte(2)
+			writeOperand(writer, operand)
+		}
+		Value.Module as { module } => {
+			writer.code.byte(3)
+			writer.module(module)
+		}
+		Value.Closure as { functionId, captures } => {
+			writer.code.byte(4)
+			writer.functionId(functionId)
+			writeOperands(writer, captures)
+		}
+		Value.Is as { operand, member } => {
+			writer.code.byte(5)
+			writeOperand(writer, operand)
+			writer.typeId(member)
+		}
+		Value.Record as { fields } => {
+			writer.code.byte(6)
+			writer.code.length(fields.length)
+			for { operand, origin } in fields {
+				writeOperand(writer, operand)
+				writer.code.byte(UInt8(origin))
+			}
+		}
+		Value.Array as { items } => {
+			writer.code.byte(7)
+			writeOperands(writer, items)
+		}
+		Value.Slice as { source, start, end } => {
+			writer.code.byte(8)
+			writeOperand(writer, source)
+			writeOperand(writer, start)
+			writeOperand(writer, end)
+		}
+		Value.Transform as { operation, operands } => {
+			writer.code.byte(9)
+			writer.code.byte(UInt8(operation))
+			writeOperands(writer, operands)
+		}
+		Value.Tag as { tag, data } => {
+			writer.code.byte(10)
+			writer.code.text(tag)
+			writeOptionalOperand(writer, data)
+		}
+		Value.Unary as { operator, operand, overflow } => {
+			writer.code.byte(11)
+			writeUnaryOperator(writer, operator)
+			writeOperand(writer, operand)
+			writeOverflow(writer, overflow)
+		}
+		Value.Binary as { operator, left, right, overflow } => {
+			writer.code.byte(12)
+			writer.code.byte(UInt8(operator))
+			writeOperand(writer, left)
+			writeOperand(writer, right)
+			writeOverflow(writer, overflow)
+		}
+		Value.Call as call => {
+			writer.code.byte(13)
+			writeCall(writer, call)
+		}
+		Value.Start as start => {
+			writer.code.byte(14)
+			writeStart(writer, start)
+		}
+		Value.Observer => writer.code.byte(15)
+		Value.Source as { path } => {
+			writer.code.byte(16)
+			writer.code.boolean(path is not none)
+			if path is not none { writeSourcePath(writer, path) }
+		}
+		Value.SourceAmong as { places } => {
+			writer.code.byte(17)
+			writer.code.length(places.length)
+			for place in places { writePlace(writer, place) }
+		}
+	}
+}
+
+function readValue = (reader: Reader): Value mutates reader => when reader.code.byte() is {
+	0 => Value.Select {
+		selected = if not reader.code.boolean() { none } else {
+			Selected {
+				owner = readPlace(reader)
+				place = readPlace(reader)
+				guard = readOptionalOperand(reader)
+			}
+		}
+	}
+	1 => Value.Arguments
+	2 => Value.Use { operand = readOperand(reader) }
+	3 => Value.Module { module = reader.name() }
+	4 => Value.Closure { functionId = reader.name(), captures = readOperands(reader) }
+	5 => Value.Is { operand = readOperand(reader), member = reader.typeId() }
+	6 => Value.Record { fields = [
+		for 0..reader.code.length() {
+			RecordField {
+				operand = readOperand(reader)
+				origin = reader.code.member(FieldOrigin.members)
+			}
+		}
+	] }
+	7 => Value.Array { items = readOperands(reader) }
+	8 => Value.Slice {
+		source = readOperand(reader)
+		start = readOperand(reader)
+		end = readOperand(reader)
+	}
+	9 => Value.Transform {
+		operation = reader.code.member(StringOperation.members)
+		operands = readOperands(reader)
+	}
+	10 => Value.Tag { tag = reader.code.text(), data = readOptionalOperand(reader) }
+	11 => Value.Unary {
+		operator = readUnaryOperator(reader)
+		operand = readOperand(reader)
+		overflow = readOverflow(reader)
+	}
+	12 => Value.Binary {
+		operator = reader.code.member(BinaryOperator.members)
+		left = readOperand(reader)
+		right = readOperand(reader)
+		overflow = readOverflow(reader)
+	}
+	13 => Value.Call(readCall(reader))
+	14 => Value.Start(readStart(reader))
+	15 => Value.Observer
+	16 => Value.Source { path = if reader.code.boolean() { readSourcePath(reader) } else { none } }
+	17 => Value.SourceAmong { places = [for 0..reader.code.length() { readPlace(reader) }] }
+	else => damaged(reader, Value.Observer)
+}
+
+function writeUnaryOperator = (writer: Writer, operator: UnaryOperator) mutates writer => {
+	when operator is {
+		UnaryOperator.EncodeUtf8 => writer.code.byte(0)
+		UnaryOperator.DecodeUtf8 => writer.code.byte(1)
+		UnaryOperator.DecodeUtf8Lossy => writer.code.byte(2)
+		UnaryOperator.ToBytes => writer.code.byte(3)
+		UnaryOperator.BytesToArray => writer.code.byte(4)
+		UnaryOperator.Length as { reason } => {
+			writer.code.byte(5)
+			writer.code.byte(UInt8(reason))
+		}
+		UnaryOperator.Negate => writer.code.byte(6)
+		UnaryOperator.BitNot => writer.code.byte(7)
+		UnaryOperator.Not => writer.code.byte(8)
+		UnaryOperator.ToFloat => writer.code.byte(9)
+		UnaryOperator.ToPercentage => writer.code.byte(10)
+		UnaryOperator.ToBigInt => writer.code.byte(11)
+		UnaryOperator.ToInteger => writer.code.byte(12)
+		UnaryOperator.ToText => writer.code.byte(13)
+		UnaryOperator.ParseInteger => writer.code.byte(14)
+		UnaryOperator.ParseFloat => writer.code.byte(15)
+		UnaryOperator.FlagBits => writer.code.byte(16)
+		UnaryOperator.FlagNames => writer.code.byte(17)
+		UnaryOperator.FloatFunction as { name } => {
+			writer.code.byte(18)
+			writer.code.byte(UInt8(name))
+		}
+	}
+}
+
+function readUnaryOperator = (reader: Reader): UnaryOperator mutates reader => {
+	when reader.code.byte() is {
+		0 => UnaryOperator.EncodeUtf8
+		1 => UnaryOperator.DecodeUtf8
+		2 => UnaryOperator.DecodeUtf8Lossy
+		3 => UnaryOperator.ToBytes
+		4 => UnaryOperator.BytesToArray
+		5 => UnaryOperator.Length { reason = reader.code.member(LengthUse.members) }
+		6 => UnaryOperator.Negate
+		7 => UnaryOperator.BitNot
+		8 => UnaryOperator.Not
+		9 => UnaryOperator.ToFloat
+		10 => UnaryOperator.ToPercentage
+		11 => UnaryOperator.ToBigInt
+		12 => UnaryOperator.ToInteger
+		13 => UnaryOperator.ToText
+		14 => UnaryOperator.ParseInteger
+		15 => UnaryOperator.ParseFloat
+		16 => UnaryOperator.FlagBits
+		17 => UnaryOperator.FlagNames
+		18 => UnaryOperator.FloatFunction { name = reader.code.member(FloatFunction.members) }
+		else => damaged(reader, UnaryOperator.Not)
+	}
+}
+
+function writeOverflow = (writer: Writer, overflow: Overflow) mutates writer => {
+	when overflow is {
+		Overflow.Impossible => writer.code.byte(0)
+		Overflow.Wrap => writer.code.byte(1)
+		Overflow.Saturate => writer.code.byte(2)
+		Overflow.None => writer.code.byte(3)
+		Overflow.Round => writer.code.byte(4)
+		Overflow.Stop as { typeName, location } => {
+			writer.code.byte(5)
+			writer.code.text(typeName)
+			writeLocation(writer, location)
+		}
+	}
+}
+
+function readOverflow = (reader: Reader): Overflow mutates reader => when reader.code.byte() is {
+	0 => Overflow.Impossible
+	1 => Overflow.Wrap
+	2 => Overflow.Saturate
+	3 => Overflow.None
+	4 => Overflow.Round
+	5 => Overflow.Stop { typeName = reader.code.text(), location = readLocation(reader) }
+	else => damaged(reader, Overflow.Impossible)
+}
+
+function writeCall = (writer: Writer, call: Call) mutates writer => {
+	use { callee, arguments, blocks } = call
+	when callee is {
+		Callee.Function as { functionId } => {
+			writer.code.byte(0)
+			writer.functionId(functionId)
+		}
+		Callee.Indirect as { local } => {
+			writer.code.byte(1)
+			writer.code.number(local)
+		}
+		Callee.Builtin as { builtin } => {
+			writer.code.byte(2)
+			writer.code.byte(UInt8(builtin))
+		}
+	}
+	writeOperands(writer, arguments)
+	writer.code.boolean(blocks)
+}
+
+function readCall = (reader: Reader): Call mutates reader => Call {
+	callee = when reader.code.byte() is {
+		0 => Callee.Function { functionId = reader.name() }
+		1 => Callee.Indirect { local = reader.code.number() }
+		2 => Callee.Builtin { builtin = reader.code.member(Builtin.members) }
+		else => damaged(reader, Callee.Indirect { local = 0 })
+	}
+	arguments = readOperands(reader)
+	blocks = reader.code.boolean()
+}
+
+function writeStart = (writer: Writer, start: Start) mutates writer => {
+	use { functionId, arguments, isAction, destructor } = start
+	writer.functionId(functionId)
+	writeOperands(writer, arguments)
+	writer.code.boolean(isAction)
+	writer.optionalFunction(destructor)
+}
+
+function readStart = (reader: Reader): Start mutates reader => Start {
+	functionId = reader.name()
+	arguments = readOperands(reader)
+	isAction = reader.code.boolean()
+	destructor = reader.optionalFunction()
+}
+
+function writeSourcePath = (writer: Writer, path: SourcePath) mutates writer => {
+	use { source, steps } = path
+	writePlace(writer, source)
+	writer.code.length(steps.length)
+	for step in steps {
+		when step is {
+			SourceStep.Field as { name } => {
+				writer.code.byte(0)
+				writer.code.text(name)
+			}
+			SourceStep.Length => writer.code.byte(1)
+			SourceStep.Items => writer.code.byte(2)
+			SourceStep.Item as { item } => {
+				writer.code.byte(3)
+				writeOperand(writer, item)
+			}
+			SourceStep.Present => writer.code.byte(4)
+		}
+	}
+}
+
+function readSourcePath = (reader: Reader): SourcePath mutates reader => SourcePath {
+	source = readPlace(reader)
+	steps = [
+		for 0..reader.code.length() {
+			when reader.code.byte() is {
+				0 => SourceStep.Field { name = reader.code.text() }
+				1 => SourceStep.Length
+				2 => SourceStep.Items
+				3 => SourceStep.Item { item = readOperand(reader) }
+				4 => SourceStep.Present
+				else => damaged(reader, SourceStep.Present)
+			}
+		}
+	]
+}
+
+-- What stands for a part that no writer gave.
+function damaged = <Part>(reader: Reader, part: Part): Part mutates reader.code => {
+	reader.code.isDamaged = true
+	copy part
+}

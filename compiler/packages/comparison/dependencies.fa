@@ -1,6 +1,9 @@
 export = {
-	parser = "../parser"
-	formatter = "../formatter"
+	checker = "../checker"
 	codebase = "../codebase"
+	driver = "../driver"
+	formatter = "../formatter"
 	foundation = "../foundation"
+	ir = "../ir"
+	parser = "../parser"
 }

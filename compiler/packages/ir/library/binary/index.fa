@@ -1,0 +1,121 @@
+use { Input, Output } = folder
+
+-- What a group says of its functions before their code. What each of them names is a position in the
+-- lists of the group.
+export namespace = {
+	type Index = {
+		-- Numbers of the table of types.
+		types: Array<UInt32>
+		names: Array<Name>
+		files: Array<String>
+		functions: Array<Entry>
+	}
+
+	-- What the code of a function names outside of it, by its identity.
+	type Name = Union {
+		Function = { identity: UInt64 }
+		-- With the digest of its type.
+		Module = { identity: UInt64, valueType: UInt64 }
+	}
+
+	type Entry = {
+		identity: UInt64
+		-- The digest of what its callers see, that of all its code with this, and that of its places in
+		-- the source.
+		header: UInt64
+		code: UInt64
+		places: UInt64
+		-- Whether its result depends on something outside the program: another language gives the
+		-- function, or its code reads the arguments of the command.
+		isOutside: Boolean
+		name: String
+		file: UInt32
+		-- What the numbers in its code stand for, in the order of their first use.
+		types: Array<UInt32>
+		names: Array<UInt32>
+		-- Where its code ends, and its places. Those of the next function start there.
+		codeEnd: UInt32
+		placesEnd: UInt32
+	}
+
+	function write = (output: Output, index: Index) mutates output => {
+		use { types, names, files, functions } = index
+		output.numbers(types)
+		output.length(names.length)
+		for name in names { writeName(output, name) }
+		output.texts(files)
+		output.length(functions.length)
+		for entry in functions { writeEntry(output, entry) }
+	}
+
+	function read = (input: Input): Index mutates input => Index {
+		types = input.numbers()
+		names = [for 0..input.length() { readName(input) }]
+		files = input.texts()
+		functions = [for 0..input.length() { readEntry(input) }]
+	}
+}
+
+use { Entry, Name } = index
+
+function writeName = (output: Output, name: Name) mutates output => when name is {
+	Name.Function as { identity } => {
+		output.byte(0)
+		output.word(identity)
+	}
+	Name.Module as { identity, valueType } => {
+		output.byte(1)
+		output.word(identity)
+		output.word(valueType)
+	}
+}
+
+function readName = (input: Input): Name mutates input => when input.byte() is {
+	0 => Name.Function { identity = input.word() }
+	1 => Name.Module { identity = input.word(), valueType = input.word() }
+	else => {
+		input.isDamaged = true
+		Name.Function { identity = 0 }
+	}
+}
+
+function writeEntry = (output: Output, entry: Entry) mutates output => {
+	use {
+		identity
+		header
+		code
+		places
+		isOutside
+		name
+		file
+		types
+		names
+		codeEnd
+		placesEnd
+	} = entry
+	output.word(identity)
+	output.word(header)
+	output.word(code)
+	output.word(places)
+	output.boolean(isOutside)
+	output.text(name)
+	output.number(file)
+	output.numbers(types)
+	output.numbers(names)
+	output.number(codeEnd)
+	output.number(placesEnd)
+}
+
+function readEntry = (input: Input): Entry mutates input => Entry {
+	identity = input.word()
+	header = input.word()
+	code = input.word()
+	places = input.word()
+	isOutside = input.boolean()
+	name = input.text()
+	file = input.number()
+	types = input.numbers()
+	names = input.numbers()
+	codeEnd = input.number()
+	placesEnd = input.number()
+}

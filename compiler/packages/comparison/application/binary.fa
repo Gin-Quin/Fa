@@ -1,0 +1,276 @@
+use { Target } = deps.checker.checked.core
+use { generation, packages, project, targetName } = deps.driver
+use { Compilation } = deps.driver.compilation
+use { at, Hasher, small } = deps.foundation
+use { attach, Group, Origin, Positions } = deps.ir.binary.core
+use { graphOf } = deps.ir.binary.reach
+use { Block, Function, FunctionId, Local, Program } = deps.ir.program.core
+use { programText } = deps.ir.text.printer
+use { newTypes, Ownership, TypeId, TypeKind, Types } = deps.ir.types
+use { now } = std.time
+
+-- The binary form of the functions of whole programs.
+export namespace = {
+	-- Compiles a program for each target, writes its functions and reads them back. Gives what is
+	-- not the same.
+	function compare = (path: String): String => {
+		mutable answers: Array<String> = []
+		for target in [Target.bun, Target.web, Target.native] {
+			let compiled = compile(path, target) catch error => {
+				answers.push("{targetName(target)}: {error.message}")
+				continue
+			}
+			if compiled.program is none { continue }
+			let difference = differenceOf(compiled, target)
+			answers.push("{targetName(target)}: {difference ?? "the same"}")
+		}
+		"{path}: {if answers.length == 0 { "no program" } else { answers.join(", ") }}"
+	}
+
+	-- The time of each step for a native program, in milliseconds, the best of five times.
+	function measure = (path: String): String => {
+		let compiled = compile(path, Target.native) catch error => return error.message
+		use program = compiled.program
+		if program is none { return compiled.text() }
+		measured(program)
+	}
+}
+
+type Refused = Errors { Program = { message: String } }
+
+function compile = (path: String, target: Target): Compilation throws Refused => {
+	let member = packages.containing(path, target) catch error => {
+		throw Refused.Program { message = error.message }
+	}
+	mutable sources = if member is none {
+		project.standalone(path) catch error => throw Refused.Program { message = "{error}" }
+	} else {
+		packages.projectOf(member.package, member.path) catch error =>
+			throw Refused.Program { message = error.message }
+	}
+	project.compile(sources, target, true) catch error =>
+		throw Refused.Program { message = error.message }
+}
+
+-- The name of a function is unique in its program.
+function identityOf = (text: String): UInt64 => {
+	mutable hasher: Hasher = {}
+	hasher.text(text)
+	hasher.finish()
+}
+
+function originOf = (program: Program): Origin =>
+	Origin.of(
+		program
+		program.functions.map((owner) => identityOf(owner.name))
+		program.modules.map((_module, index) => identityOf("{index}"))
+	)
+
+-- The functions of each file.
+function partsOf = (program: Program): Array<Array<FunctionId>> => {
+	mutable files: Map<String, Array<FunctionId>> = []
+	for owner, index in program.functions { files.getOrInsert(owner.file, []).push(small(index)) }
+	files.values().map((part) => copy part).toArray()
+}
+
+function positionsOf = (origin: Origin): Positions => {
+	mutable positions: Positions = {}
+	for identity, index in origin.functions { positions.functions[identity] = small(index) }
+	for identity, index in origin.modules { positions.modules[identity] = small(index) }
+	positions
+}
+
+function differenceOf = (compiled: Compilation, target: Target): String? => {
+	use program = compiled.program
+	assert program is not none
+	-- No group holds the types of the modules, so a function of its own carries them.
+	mutable extended = copy program
+	extended.functions.push(carrierOf(program.modules))
+	let origin = originOf(extended)
+	mutable parts = partsOf(program)
+	parts.reverseInPlace()
+	parts.push([small(program.functions.length)])
+	let written = parts.map((part) => Group.of(extended, origin, part).toBytes())
+	-- In the same table, everything is equal.
+	mutable types = copy program.types
+	let same = readBack(program, written, origin, types) ?? return "refused in the same table"
+	for owner, index in program.functions {
+		-- One that holds `NaN` is not equal to itself: the text and the bytes compare it below.
+		if owner != at(same.functions, index) and owner == copy owner {
+			return "`{owner.name}` is another function in the same table"
+		}
+	}
+	if same.types.kinds.length != program.types.kinds.length {
+		return "new types in the same table"
+	}
+	types = tableWithOthers()
+	let other = readBack(program, written, origin, types) ?? return "refused in another table"
+	if programText(other) != programText(program) { return "another text in another table" }
+	-- What only depends on the contents does not change either.
+	mutable extendedOther = copy other
+	extendedOther.functions.push(carrierOf(other.modules))
+	let originOther = originOf(extendedOther)
+	let again = parts.map((part) => Group.of(extendedOther, originOther, part))
+	for group, index in again {
+		if group.toBytes() != at(written, index) { return "other bytes from another table" }
+	}
+	let groups = [for bytes in written { Group.fromBytes(bytes) ?? return "refused" }]
+	let graph = graphOf(groups)
+	let graphAgain = graphOf(again)
+	for functionId in [program.entry, ...program.tests.map((test) => test.functionId)] {
+		let reached = graph.reach(at(origin.functions, functionId)) ?? return "an unknown function"
+		if reached != graphAgain.reach(at(origin.functions, functionId)) { return "another reach" }
+	}
+	codeDifference(compiled, { ...(copy compiled), program = other }, target)
+}
+
+-- What the generators give for both.
+function codeDifference = (first: Compilation, second: Compilation, target: Target): String? => {
+	if target == Target.native {
+		let text = generation.llvm(first) catch error => return error.message
+		let other = generation.llvm(second) catch error => return error.message
+		if text == other { none } else { "another native code" }
+	} else {
+		let script = generation.javascript(first, target) catch error => return error.message
+		let other = generation.javascript(second, target) catch error => return error.message
+		if script == other { none } else { "another script" }
+	}
+}
+
+-- The program with the functions that the groups hold.
+function readBack = (
+	program: Program
+	written: Array<Bytes>
+	origin: Origin
+	types: Types
+): Program? mutates types => {
+	mutable groups = [for bytes in written { Group.fromBytes(bytes) ?? return none }]
+	let positions = positionsOf(origin)
+	if not attach(groups, types, positions) { return none }
+	mutable functions = copy program.functions
+	mutable modules: Array<TypeId> = []
+	for group in groups {
+		for { identity }, index in group.index.functions {
+			let owner = group.functionOf(index) ?? return none
+			let position = positions.functions.get(identity) ?? return none
+			if position == functions.length {
+				modules = owner.locals.map((local) => local.valueType)
+			} else {
+				use place = at(functions, position)
+				place = owner
+			}
+		}
+	}
+	{ ...(copy program), types = copy types, functions, modules }
+}
+
+function carrierOf = (modules: Array<TypeId>) => Function {
+	name = "%modules"
+	file = ""
+	parameterCount = modules.length
+	result = 1
+	errors = none
+	locals = modules.map(
+		(valueType, index) => Local { name = "{index}", ownership = Ownership.owned, valueType }
+	)
+	body = Block {}
+}
+
+-- A table whose next types have other positions than in a program.
+function tableWithOthers = (): Types => {
+	mutable types = newTypes()
+	mutable nested = types.integer({ minimum = 3n, maximum = 5n })
+	for 0..50 { nested = types.array(nested) }
+	types
+}
+
+function measured = (program: Program): String => {
+	let parts = partsOf(program)
+	let identities = originOf(program)
+	let positions = positionsOf(identities)
+	mutable best: Map<String, Integer> = []
+	function keep = (name: String, start: Integer) => {
+		let time = now() - start
+		best[name] = Math.min(time, best.get(name) ?? time)
+	}
+	mutable size = 0
+	for 0..5 {
+		mutable start = now()
+		let origin = Origin.of(program, identities.functions, identities.modules)
+		keep("digests of the types", start)
+		start = now()
+		let written = parts.map((part) => Group.of(program, origin, part).toBytes())
+		keep("write", start)
+		size = written.map((bytes) => bytes.length).sum()
+
+		start = now()
+		mutable groups = written.map((bytes) => opened(bytes))
+		mutable types = newTypes()
+		assert attach(groups, types, positions)
+		let headers = groups.map((group) => headersOf(group))
+		keep("read the headers", start)
+		start = now()
+		let functions = groups.map((group) => functionsOf(group))
+		keep("read the code", start)
+		assert headers.length + functions.length > 0
+
+		start = now()
+		let graph = graphOf(groups)
+		keep("graph", start)
+		start = now()
+		assert graph.reach(at(origin.functions, program.entry)) is not none
+		keep("reach of the entry", start)
+
+		@if std.build.target is "native" {
+			start = now()
+			let others = std.parallel.map(
+				parts
+				(part) => Group.of(program, origin, part).toBytes()
+			)
+			keep("write in parallel", start)
+			assert others == written
+			start = now()
+			mutable opened = std.parallel.map(written, (bytes) => opened(bytes))
+			mutable types = newTypes()
+			assert attach(opened, types, positions)
+			let headers = std.parallel.map(opened, (group) => headersOf(group))
+			keep("read the headers in parallel", start)
+			start = now()
+			let functions = std.parallel.map(opened, (group) => functionsOf(group))
+			keep("read the code in parallel", start)
+			assert headers.length + functions.length > 0
+		}
+	}
+	let graph = graphOf(parts.map((part) => Group.of(program, originOf(program), part)))
+	let outside = program.tests.filter(
+		(test) => graph.reach(at(identities.functions, test.functionId))?.isOutside ?? true
+	)
+	mutable lines = [
+		"{program.functions.length} functions, {parts.length} files, {size} bytes"
+		"{outside.length} of {program.tests.length} tests reach the outside"
+	]
+	for (name, time) in best { lines.push("{name}: {time} ms") }
+	lines.join("\n")
+}
+
+function opened = (bytes: Bytes): Group => {
+	let group = Group.fromBytes(bytes)
+	assert group is not none
+	group
+}
+
+function headersOf = (group: Group): Array<Function> => [
+	for index in 0..group.index.functions.length {
+		let header = group.headerOf(index)
+		assert header is not none
+		header
+	}
+]
+
+function functionsOf = (group: Group): Array<Function> => [
+	for index in 0..group.index.functions.length {
+		let owner = group.functionOf(index)
+		assert owner is not none
+		owner
+	}
+]

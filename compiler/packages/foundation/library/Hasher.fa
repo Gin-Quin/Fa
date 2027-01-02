@@ -61,6 +61,26 @@ export type = {
 		self.byte(255)
 	}
 
+	-- Bytes whose number is known otherwise, a word at a time when nothing waits.
+	function bytes = (self, values: Bytes) mutates self => {
+		mutable position = 0
+		if self.waiting == 0 {
+			while position + 8 <= values.length {
+				let low = UInt64(values[position])
+					.bitOr(UInt64(values[position + 1]).shiftLeft(8))
+					.bitOr(UInt64(values[position + 2]).shiftLeft(16))
+					.bitOr(UInt64(values[position + 3]).shiftLeft(24))
+				let high = UInt64(values[position + 4])
+					.bitOr(UInt64(values[position + 5]).shiftLeft(8))
+					.bitOr(UInt64(values[position + 6]).shiftLeft(16))
+					.bitOr(UInt64(values[position + 7]).shiftLeft(24))
+				self.number(low.bitOr(high.shiftLeft(32)))
+				position += 8
+			}
+		}
+		for index in position..values.length { self.byte(values[index]) }
+	}
+
 	function numbers = (self, values: Array<UInt64>) mutates self => {
 		self.count(values.length)
 		for value in values { self.number(value) }

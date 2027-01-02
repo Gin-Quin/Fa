@@ -1,0 +1,312 @@
+use { at, small } = deps.foundation
+use { Input, Numbering, Output } = folder
+use {
+	ArrayStorage
+	Field
+	fixedCount
+	Layout
+	mapParts
+	Member
+	neverType
+	Ownership
+	Parameter
+	TypeId
+	TypeKind
+	Types
+} = root.types
+
+-- The types in the binary form.
+export namespace = {
+	-- Types that hold no position of their program. The numbers of the first ones are their
+	-- positions, which are the same everywhere. The others follow, each one after its parts.
+	type Table = {
+		-- For each of the others, its digest, then where it starts in `kinds`.
+		entries: Bytes
+		kinds: Bytes
+	}
+
+	-- The table of these types, which hold all their parts, and the definitions that they name.
+	function tableOf = (types: Types, digests: Array<UInt64>, numbers: Numbering): Table => {
+		mutable entries: Output = {}
+		mutable kinds: Output = {}
+		for id, number in numbers.items {
+			if number < fixedCount { continue }
+			entries.word(at(digests, id))
+			entries.half(small(kinds.bytes.length))
+			use kind = types.kind(id)
+			write(kinds, kind, (output, part) => output.number(numbers.numberOf(part)))
+			if kind is TypeKind.Recursive {
+				kinds.number(numbers.numberOf(types.layouts.definition(kind.key) ?? neverType))
+			}
+		}
+		Table { entries = Bytes.from(entries.bytes), kinds = Bytes.from(kinds.bytes) }
+	}
+
+	-- Numbers a type after its parts, and the definitions that they name.
+	function addType = (types: Types, id: TypeId, numbers: Numbering) mutates numbers => {
+		if numbers.has(id) { return }
+		for part in types.parts(id) { addType(types, part, numbers) }
+		numbers.number(id)
+		use kind = types.kind(id)
+		if kind is TypeKind.Recursive {
+			addType(types, types.layouts.definition(kind.key) ?? neverType, numbers)
+		}
+	}
+
+	-- What joins the table of a program from those of groups.
+	type Joined = {
+		-- The types that joined, by their digests.
+		known: Map<UInt64, TypeId> = []
+		-- The definitions that they name.
+		layouts: Array<Layout> = []
+		isDamaged: Boolean = false
+	}
+
+	-- Gives the position of a type in the table of a program, which it joins if it is new. Most
+	-- types of a group are known by the ones before, so nothing else is read.
+	function join = (
+		joined: Joined
+		types: Types
+		entries: Input
+		kinds: Input
+		number: UInt32
+	): TypeId mutates joined, types, entries, kinds => {
+		if number < fixedCount { return number }
+		entries.position = (number - fixedCount) * entrySize
+		let digest = entries.word()
+		let known = joined.known.get(digest)
+		if known is not none { return known }
+		kinds.position = entries.half()
+		let kind = read(kinds)
+		if kind is TypeKind.Recursive {
+			let id = types.intern(kind)
+			-- Before its definition, which can name it.
+			joined.known[digest] = id
+			let named = kinds.number()
+			let definition = join(joined, types, entries, kinds, named)
+			-- Else the program that wrote it had no definition, and says nothing of it.
+			if definition != neverType { joined.layouts.push({ key = kind.key, definition }) }
+			return id
+		}
+		let received = mapParts(kind, (part) => {
+			if part < number { return join(joined, types, entries, kinds, part) }
+			joined.isDamaged = true
+			neverType
+		})
+		let id = types.intern(received)
+		joined.known[digest] = id
+		id
+	}
+
+	-- `write` and `read` are the two directions of one format, so their parts are in the same order.
+
+	-- Writes a type without those inside it, which `part` writes.
+	function write = (
+		output: Output
+		kind: TypeKind
+		part: (output: Output, id: TypeId) => Void mutates output
+	) mutates output => when kind is {
+		TypeKind.Recursive as { key } => {
+			output.byte(0)
+			output.word(key)
+		}
+		TypeKind.Integer as { minimum, maximum, wide } => {
+			output.byte(1)
+			output.integer(minimum)
+			output.integer(maximum)
+			output.boolean(wide)
+		}
+		TypeKind.BigInt => output.byte(2)
+		TypeKind.Enumeration as { members } => {
+			output.byte(3)
+			output.length(members.length)
+			for { name, value } in members {
+				output.text(name)
+				output.integer(value)
+			}
+		}
+		TypeKind.Fields as { paths } => {
+			output.byte(4)
+			output.texts(paths)
+		}
+		TypeKind.Float32 => output.byte(5)
+		TypeKind.Float64 => output.byte(6)
+		TypeKind.Percentage => output.byte(7)
+		TypeKind.Boolean => output.byte(8)
+		TypeKind.String => output.byte(9)
+		TypeKind.Bytes => output.byte(10)
+		TypeKind.Record as { fields } => {
+			output.byte(11)
+			output.length(fields.length)
+			for { name, valueType, isState } in fields {
+				output.text(name)
+				part(output, valueType)
+				output.boolean(isState)
+			}
+		}
+		TypeKind.Cell as { contents, worker } => {
+			output.byte(12)
+			part(output, contents)
+			output.boolean(worker is not none)
+			if worker is not none { output.text(worker) }
+		}
+		TypeKind.Array as { item, storage } => {
+			output.byte(13)
+			part(output, item)
+			when storage is {
+				ArrayStorage.Dynamic => output.byte(0)
+				ArrayStorage.Growing => output.byte(1)
+				ArrayStorage.Inline as { capacity } => {
+					output.byte(2)
+					output.number(capacity)
+				}
+				ArrayStorage.Pool => output.byte(3)
+				ArrayStorage.Columnar => output.byte(4)
+			}
+		}
+		TypeKind.Set as { item } => {
+			output.byte(14)
+			part(output, item)
+		}
+		TypeKind.Map as { item } => {
+			output.byte(15)
+			part(output, item)
+		}
+		TypeKind.Function as { parameters, result, errors, isAsync } => {
+			output.byte(16)
+			output.length(parameters.length)
+			for { ownership, valueType, isFollowed } in parameters {
+				output.byte(UInt8(ownership))
+				part(output, valueType)
+				output.boolean(isFollowed)
+			}
+			part(output, result)
+			output.boolean(errors is not none)
+			if errors is not none { part(output, errors) }
+			output.boolean(isAsync)
+		}
+		TypeKind.Task as { result, errors } => {
+			output.byte(17)
+			part(output, result)
+			output.boolean(errors is not none)
+			if errors is not none { part(output, errors) }
+		}
+		TypeKind.Observer => output.byte(18)
+		TypeKind.Source => output.byte(19)
+		TypeKind.Pointer => output.byte(20)
+		TypeKind.Selection as { owner, item, optional } => {
+			output.byte(21)
+			part(output, owner)
+			part(output, item)
+			output.boolean(optional)
+		}
+		TypeKind.Tagged as { tag, data, isTransparent } => {
+			output.byte(22)
+			output.text(tag)
+			output.boolean(data is not none)
+			if data is not none { part(output, data) }
+			output.boolean(isTransparent)
+		}
+		TypeKind.None => output.byte(23)
+		TypeKind.Union as { alternatives } => {
+			output.byte(24)
+			output.length(alternatives.length)
+			for alternative in alternatives { part(output, alternative) }
+		}
+		TypeKind.Void => output.byte(25)
+		TypeKind.Never => output.byte(26)
+	}
+
+	-- Reads a type, whose parts are numbers that `Output.number` wrote.
+	function read = (input: Input): TypeKind mutates input => when input.byte() is {
+		0 => TypeKind.Recursive { key = input.word() }
+		1 => TypeKind.Integer({
+			minimum = input.integer()
+			maximum = input.integer()
+			wide = input.boolean()
+		})
+		2 => TypeKind.BigInt
+		3 => TypeKind.Enumeration { members = [
+			for 0..input.length() { Member { name = input.text(), value = input.integer() } }
+		] }
+		4 => TypeKind.Fields { paths = input.texts() }
+		5 => TypeKind.Float32
+		6 => TypeKind.Float64
+		7 => TypeKind.Percentage
+		8 => TypeKind.Boolean
+		9 => TypeKind.String
+		10 => TypeKind.Bytes
+		11 => TypeKind.Record { fields = [
+			for 0..input.length() {
+				Field {
+					name = input.text()
+					valueType = input.number()
+					isState = input.boolean()
+				}
+			}
+		] }
+		12 => TypeKind.Cell({
+			contents = input.number()
+			worker = if input.boolean() { input.text() } else { none }
+		})
+		13 => TypeKind.Array { item = input.number(), storage = readStorage(input) }
+		14 => TypeKind.Set { item = input.number() }
+		15 => TypeKind.Map { item = input.number() }
+		16 => TypeKind.Function({
+			parameters = [
+				for 0..input.length() {
+					Parameter {
+						ownership = input.member(Ownership.members)
+						valueType = input.number()
+						isFollowed = input.boolean()
+					}
+				}
+			]
+			result = input.number()
+			errors = if input.boolean() { input.number() } else { none }
+			isAsync = input.boolean()
+		})
+		17 => TypeKind.Task({
+			result = input.number()
+			errors = if input.boolean() { input.number() } else { none }
+		})
+		18 => TypeKind.Observer
+		19 => TypeKind.Source
+		20 => TypeKind.Pointer
+		21 => TypeKind.Selection({
+			owner = input.number()
+			item = input.number()
+			optional = input.boolean()
+		})
+		22 => TypeKind.Tagged({
+			tag = input.text()
+			data = if input.boolean() { input.number() } else { none }
+			isTransparent = input.boolean()
+		})
+		23 => TypeKind.None
+		24 => TypeKind.Union { alternatives = [for 0..input.length() { input.number() }] }
+		25 => TypeKind.Void
+		26 => TypeKind.Never
+		else => {
+			input.isDamaged = true
+			TypeKind.Never
+		}
+	}
+}
+
+use { addType, join, Joined, read, write } = types
+
+-- The bytes of a digest and of a start.
+let entrySize = 12
+
+function readStorage = (input: Input): ArrayStorage mutates input => when input.byte() is {
+	0 => ArrayStorage.Dynamic
+	1 => ArrayStorage.Growing
+	2 => ArrayStorage.Inline { capacity = input.number() }
+	3 => ArrayStorage.Pool
+	4 => ArrayStorage.Columnar
+	else => {
+		input.isDamaged = true
+		ArrayStorage.Dynamic
+	}
+}

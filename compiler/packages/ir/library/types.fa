@@ -261,13 +261,16 @@ export namespace = {
 	-- The number of bytes of a text in UTF-8.
 	let utf8LengthType: TypeId = 19
 
+	-- How many they are.
+	let fixedCount = 20
+
 	-- A table with the types that have a fixed position. Always start with this one.
 	function newTypes = (): Types => {
 		mutable types = Types {}
 		for kind in fixedKinds {
 			types.intern(kind)
 		}
-		assert types.kinds.length == fixedKinds.length
+		assert types.kinds.length == fixedCount
 		types
 	}
 
@@ -1231,6 +1234,40 @@ export namespace = {
 			}
 			self.layouts = { definitions = attached }
 			self.#findHeld()
+		}
+
+		-- Adds definitions that come from another table, whose unions are already in their order. Gives
+		-- false when a key has another definition here.
+		function addLayouts = (self, added: Array<Layout>): Boolean mutates self => {
+			let all = [...self.layouts.definitions, ...added].sort((first, second) => {
+				if first.key == second.key {
+					0
+				} else if first.key < second.key {
+					-1
+				} else {
+					1
+				}
+			})
+			mutable definitions: Array<Layout> = []
+			for layout in all {
+				let before = definitions.get(definitions.length - 1)
+				if before is none or before.key != layout.key {
+					definitions.push(layout)
+				} else if before.definition != layout.definition {
+					return false
+				}
+			}
+			if definitions.length == self.layouts.definitions.length { return true }
+			self.layouts = { definitions }
+			self.#findHeld()
+			-- A selection reads a union, whose order follows the definitions.
+			for kind, id in copy self.kinds {
+				if kind is not TypeKind.Selection { continue }
+				let readType = self.#readTypeOf(kind)
+				assert id < self.details.length
+				self.details[id].readType = readType
+			}
+			true
 		}
 
 		-- What a reference holds comes from a definition that can hold the same reference: each round

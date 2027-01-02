@@ -1,0 +1,134 @@
+use { graphOf, Reached } = folder.reach
+use { groupsOf, identityOf, moved, parsed } = folder.testing
+use { Outside } = root.program.core
+
+-- `main` initializes a module value, then reaches two functions that call each other.
+let example = "
+file \"example.fa\"
+layout 0 = {{ value: Int53, next: Rec<0>? }}
+module 0: Int53
+module 1: Int53
+entry main
+test \"alone\" alone at 30:1
+
+function main(): Void {{
+	local count: Int53 = call start()
+	expose count as module 0
+	call even(count)
+}}
+
+function start(): Int53 {{
+	return 3
+}}
+
+file \"other.fa\"
+function even(number: Int53): Void {{
+	local %0: Int53 = module 0
+	call odd(number)
+}}
+
+function odd(number: Int53): Void {{
+	local trees: Array<Rec<0>> = array()
+	call even(number)
+	stop \"here\" at 12:4
+}}
+
+function alone(): Void {{
+	local %0: Int53 = module 1
+	call console.log(%0)
+}}
+
+function unused(): Void {{
+	call console.log(5)
+}}
+"
+
+function reachedFrom = (text: String, name: String): Reached => {
+	let reached = graphOf(groupsOf(parsed(text))).reach(identityOf(name))
+	assert reached is not none
+	reached
+}
+
+-- Whether what `main` and `alone` reach has the same digest after a change of the text.
+function keeps = (before: String, after: String): { main: Boolean, alone: Boolean } => {
+	assert example.includes(before)
+	let changed = example.replaceAll(before, after)
+	{
+		main = reachedFrom(changed, "main").digest == reachedFrom(example, "main").digest
+		alone = reachedFrom(changed, "alone").digest == reachedFrom(example, "alone").digest
+	}
+}
+
+test "a function reaches what its code names, each one once" {
+	let names = ["main", "start", "even", "odd"]
+	assert reachedFrom(example, "main").functions == names.map((name) => identityOf(name))
+	assert reachedFrom(example, "alone").functions == [identityOf("alone")]
+	assert reachedFrom(example, "odd").functions == [identityOf("odd"), identityOf("even")]
+}
+
+test "a change that the code does not reach keeps the digest" {
+	assert keeps("console.log(5)", "console.log(6)") == { main = true, alone = true }
+	assert keeps("12:4", "13:4") == { main = true, alone = true }
+	assert keeps("odd", "renamed") == { main = true, alone = true }
+	assert keeps("\"alone\"", "\"renamed\"") == { main = true, alone = true }
+	assert keeps("other.fa", "renamed.fa") == { main = true, alone = true }
+}
+
+test "a change in a distant function changes the digest" {
+	assert keeps("stop \"here\"", "stop \"there\"") == { main = false, alone = true }
+	assert keeps("return 3", "return 4") == { main = false, alone = true }
+	assert keeps("call console.log(%0)", "call console.log(%0, 1)")
+		== { main = true, alone = false }
+	assert keeps("value: Int53", "value: String") == { main = false, alone = true }
+	assert keeps("module 1: Int53", "module 1: Boolean") == { main = true, alone = false }
+}
+
+test "the digest tells who names whom" {
+	assert keeps("call even(number)", "call odd(number)") == { main = false, alone = true }
+	assert keeps("call odd(number)", "call even(number)") == { main = false, alone = true }
+	-- `even` then reads a module value that `main` did not initialize.
+	let other = example.replace("local %0: Int53 = module 0", "local %0: Int53 = module 1")
+	assert reachedFrom(other, "main").digest != reachedFrom(example, "main").digest
+}
+
+test "the digest does not depend on the places in a program nor on the order of the groups" {
+	let program = parsed(example)
+	mutable groups = groupsOf(program)
+	let first = graphOf(groups).reach(identityOf("main"))
+	assert first is not none
+	groups.reverseInPlace()
+	assert graphOf(groups).reach(identityOf("main")) == first
+	assert graphOf(groupsOf(moved(program))).reach(identityOf("main"))?.digest == first.digest
+}
+
+test "a function that reaches the platform is outside, even by other functions" {
+	mutable program = parsed(example)
+	for name in ["main", "alone", "odd"] {
+		assert graphOf(groupsOf(program)).reach(identityOf(name))?.isOutside == false
+	}
+	use called = program.functions.find((owner) => owner.name == "odd")
+	assert called is not none
+	called.body = {}
+	called.outside = Outside.Platform {
+		file = { package = 0, path = "files.ts", text = "", exports = ["odd"], isRenderer = false }
+		name = "odd"
+	}
+	let graph = graphOf(groupsOf(program))
+	-- It calls `even`, which calls `odd`.
+	assert graph.reach(identityOf("main"))?.isOutside == true
+	assert graph.reach(identityOf("alone"))?.isOutside == false
+}
+
+test "a function that reads the arguments of the command is outside" {
+	let text = example.replace("call console.log(%0)", "local words: Array<String> = arguments()")
+	assert reachedFrom(text, "alone").isOutside
+	assert not reachedFrom(text, "main").isOutside
+}
+
+test "a function that is in no group gives nothing" {
+	mutable groups = groupsOf(parsed(example))
+	groups.pop()
+	assert graphOf(groups).reach(identityOf("main")) is none
+	assert graphOf(groups).reach(identityOf("start")) is not none
+	assert graphOf(groups).reach(identityOf("odd")) is none
+}

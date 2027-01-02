@@ -1,0 +1,180 @@
+use { Function, Program } = root.program.core
+use { at } = deps.foundation
+use { attach, Group, Positions } = folder.core
+use { groupsOf, identityOf, moved, originOf, parsed, samplesOf } = folder.testing
+use { programText } = root.text.printer
+use { booleanType, newTypes, stringType, TypeId, Types } = root.types
+use { Json } = std.json
+
+function functionFrom = (text: String): Function? => Json.parse<Function>(text) catch error => {
+	console.error(error.message, error.path, text)
+	none
+}
+
+-- A program that no source gives: its functions hold every part that the IR can have. The positions
+-- in them are 0, 2 and 21.
+function everything = (): Program => {
+	mutable types = newTypes()
+	assert lastType(types) == 21
+	mutable functions: Array<Function> = []
+	for sample in samplesOf(@typeToSchema(Function)) {
+		mutable owner = functionFrom(sample)
+		assert owner is not none
+		owner.name += "{functions.length}"
+		if owner.parameterCount > owner.locals.length { owner.parameterCount = owner.locals.length }
+		functions.push(owner)
+	}
+	while functions.length < 30 {
+		functions.push({ ...(copy at(functions, 1)), name = "{functions.length}" })
+	}
+	Program { types, modules = [for 0..30 { booleanType }], functions, entry = 0 }
+}
+
+-- The type at the position 21 of this program, in any table.
+function lastType = (types: Types): TypeId mutates types =>
+	types.array(types.array(types.array(stringType)))
+
+-- The fields that hold the position of something in the program.
+let namedFunctions = ["functionId", "destructor"]
+let namedModules = ["module"]
+let namedTypes = ["result", "errors", "valueType", "member", "item"]
+
+-- The function in JSON after its move to a program where the position 21 is another one, like the
+-- positions 2 and 0 of a function and of a module.
+function expected = (owner: Function, type21: TypeId): String => {
+	mutable text = Json.stringify(owner)
+	for field in [...namedFunctions, ...namedModules] {
+		text = text.replaceAll("\"{field}\":21", "\"{field}\":8")
+		text = text.replaceAll("\"{field}\":2", "\"{field}\":27")
+		text = text.replaceAll("\"{field}\":0", "\"{field}\":29")
+	}
+	for field in namedTypes {
+		text = text.replaceAll("\"{field}\":21", "\"{field}\":{type21}")
+	}
+	text
+}
+
+test "every field of a function goes to another program" {
+	let program = everything()
+	mutable other = moved(program)
+	let type21 = lastType(other.types)
+	assert type21 != 21
+	assert program.functions.length == 30 and other.functions.length == 30
+	for owner, index in program.functions {
+		assert Json.stringify(at(other.functions, 29 - index)) == expected(owner, type21)
+	}
+}
+
+let example = "
+file \"example.fa\"
+layout 0 = {{ value: Int53, children: Array<Rec<0>> }}
+module 0: Int53
+module 1: String
+entry main
+
+function main(): Void {{
+	local count: Int53 = call start()
+	expose count as module 0
+	call show(count)
+}}
+
+function start(): Int53 {{
+	return 3
+}}
+
+file \"other.fa\"
+function show(number: Int53): Void {{
+	local %0: Int53 = module 0
+	local trees: Array<Rec<0>> = array()
+	call console.log(%0, \"é\", 1.5)
+	stop \"here\" at 12:4
+}}
+"
+
+function only = (groups: Array<Group>): Group => {
+	assert groups.length == 1
+	copy at(groups, 0)
+}
+
+test "the text of a program does not change in another program" {
+	let program = parsed(example)
+	assert programText(moved(moved(program))) == programText(program)
+}
+
+test "a group does not change with the place of its functions" {
+	let program = parsed(example)
+	let first = Group.of(program, originOf(program), [0, 1])
+	let other = moved(program)
+	mutable origin = originOf(other)
+	-- The modules are in the opposite order too, and their identities follow them.
+	origin.modules.reverseInPlace()
+	let second = Group.of(other, origin, [2, 1])
+	assert first.toBytes() == second.toBytes()
+}
+
+test "a header and its names are read without the code" {
+	let program = parsed(example)
+	mutable groups = groupsOf(program)
+	mutable types = newTypes()
+	-- No function of the program is known yet.
+	assert attach(groups, types, {})
+	assert groups.length == 2
+	use group = at(groups, 1)
+	let header = group.headerOf(0)
+	assert header is not none
+	assert header.name == "show" and header.file == "other.fa"
+	assert header.parameterCount == 1 and header.locals.length == 1
+	assert header.body.statements.length == 0
+	assert at(groups, 0).namesOf(0).length == 3
+	assert group.functionOf(0) is none
+}
+
+test "only the functions that name an unknown one are refused" {
+	let program = parsed(example)
+	mutable groups = groupsOf(program)
+	mutable types = newTypes()
+	mutable positions: Positions = {}
+	positions.modules[identityOf("0")] = 0
+	positions.functions[identityOf("start")] = 1
+	assert attach(groups, types, positions)
+	assert at(groups, 0).functionOf(0) is none
+	assert at(groups, 0).functionOf(1) == program.functionAt(1)
+	assert at(groups, 1).functionOf(0) is not none
+}
+
+test "no cut or changed byte gives a group" {
+	let program = parsed(example)
+	let bytes = Group.of(program, originOf(program), [0, 1, 2]).toBytes()
+	assert Group.fromBytes(bytes) is not none
+	for length in 0..bytes.length { assert Group.fromBytes(bytes[0..length]) is none }
+	for position in 0..bytes.length {
+		mutable changed: Array<Byte> = [...bytes]
+		use byte = at(changed, position)
+		byte = byte.bitXor(64)
+		assert Group.fromBytes(Bytes.from(changed)) is none
+	}
+	assert Group.fromBytes(Bytes.from([...bytes, 0])) is none
+}
+
+test "a group without a function is a group" {
+	let program = parsed(example)
+	let bytes = Group.of(program, originOf(program), []).toBytes()
+	mutable groups = [Group.fromBytes(bytes) ?? only([])]
+	mutable types = newTypes()
+	assert attach(groups, types, {})
+	assert only(groups).index.functions.length == 0
+}
+
+test "two definitions of a type do not go together" {
+	let program = parsed(example)
+	let changed = parsed(example.replace("value: Int53", "value: String"))
+	mutable both = [...groupsOf(program), ...groupsOf(changed)]
+	mutable types = newTypes()
+	assert not attach(both, types, {})
+	mutable groups = groupsOf(program)
+	types = copy changed.types
+	assert not attach(groups, types, {})
+	types = copy program.types
+	assert attach(groups, types, {})
+	assert types.layouts == program.types.layouts
+}

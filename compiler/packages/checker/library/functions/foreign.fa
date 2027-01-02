@@ -741,9 +741,12 @@ function foreignInstance = (
 	hasher.count(call.passed.length)
 	for { passing, valueType } in call.passed {
 		hasher.count(wayOf(passing))
-		if passing is Passing.Code {
-			hasher.number(at(checker.state.functions, passing.functionId).identity)
+		let callback = if passing is Passing.Code {
+			at(checker.state.functions, passing.functionId).identity
+		} else {
+			0
 		}
+		hasher.number(callback)
 		hasher.number(identities.identity(checker.state.types, valueType))
 	}
 	let { result, contract } = copy checker.state.types.signature(symbol.interface)

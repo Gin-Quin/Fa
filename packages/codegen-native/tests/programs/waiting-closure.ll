@@ -35,7 +35,7 @@ define linkonce_odr hidden void @"return Int53 | String as Int53"(ptr %.first, p
 	ret void
 }
 
-define linkonce_odr hidden ptr @"closure 1 of (place of Int53)"(ptr %.environment, ptr %.result, ptr %.error, i64 %.argument0) #1 {
+define linkonce_odr hidden ptr @"closure change of (place of Int53)"(ptr %.environment, ptr %.result, ptr %.error, i64 %.argument0) #1 {
 	%".caller" = alloca ptr, align 8
 	%.answer = alloca ptr, align 8, !coro.outside.frame !0
 	%".5" = alloca { i8, [1 x i64] }, align 8
@@ -105,7 +105,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	store ptr null, ptr %.4
 	%.5 = getelementptr inbounds i8, ptr %".3", i64 16
 	store ptr %"count", ptr %.5
-	store ptr @"closure 1 of (place of Int53)", ptr %"set"
+	store ptr @"closure change of (place of Int53)", ptr %"set"
 	%.6 = getelementptr inbounds i8, ptr %"set", i64 8
 	store ptr %".3", ptr %.6
 	%.7 = load ptr, ptr %"set"

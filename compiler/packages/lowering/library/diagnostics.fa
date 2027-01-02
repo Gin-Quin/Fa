@@ -2,6 +2,10 @@ use { Diagnostic } = deps.parser.diagnostics
 use { at } = deps.foundation
 
 export namespace = {
+	-- An error in a function that an earlier command lowered: nothing tells where the source writes its
+	-- statements.
+	type Unplaced = Errors { Recalled }
+
 	-- The errors in the order of the source, one for each place.
 	function onePerSpan = (errors: Array<Diagnostic>): Array<Diagnostic> => {
 		let ordered = (copy errors).sort((first, second) => {

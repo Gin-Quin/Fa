@@ -355,12 +355,6 @@ export namespace = {
 	-- A name of any characters, after the sign of its scope: `%"%0"`, `@"fa.fib"`.
 	function quoted = (scope: String, name: String): String => "{scope}\"{escaped(name)}\""
 
-	-- The symbol of what stands for a function of the IR, whose name ends with a number when others
-	-- have the same one, as in `run.1`. LLVM gives such a name to the copy of a function while it
-	-- links two units, and would take one for the other: another sign comes before the number.
-	function functionSymbol = (role: String, name: String): String =>
-		quoted("@", role + name.split(".").join("#"))
-
 	-- The symbol of a name that can hold several types or values. Every call of the function repeats
 	-- it.
 	function symbol = (name: String): String => quoted("@", shortened(name))

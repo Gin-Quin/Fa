@@ -11,11 +11,11 @@ use { fixedCount, TypeId, Types } = root.types
 The binary form of functions, which goes from a program to another one.
 
 A **group** holds some functions of a program, those of a file for example, and no position of this
-program: neither of a function, nor of a module value, nor of a type. The caller gives an identity to
-each function and to each module. The types of the group are written with the definitions that they
+program: neither of a function, nor of a module value, nor of a type. The functions and the modules
+are named by the identities of the program. The types of the group are written with the definitions that they
 name, so a group needs no other one.
 
-To write, `Origin.of` prepares what the groups of a program share, then `Group.of` writes some
+To write, `typeDigests` prepares what the groups of a program share, then `Group.of` writes some
 functions and `toBytes` gives the bytes for a file. To read, `Group.fromBytes` opens the bytes,
 `attach` adds the types of all the groups to the table of the program that receives them, then
 `headerOf` and `functionOf` give each function. Both directions change nothing that groups share, but
@@ -49,28 +49,6 @@ of them in their program, and the position of a package in a `PlatformFile`, whi
 digests.
 ---
 export namespace = {
-	-- What the groups of a program share: the identities of its functions and of its modules, by
-	-- their positions, and the digest of each type of its table.
-	type Origin = {
-		functions: Array<UInt64>
-		modules: Array<UInt64>
-		types: Array<UInt64>
-
-		function of = (
-			program: Program
-			functions: Array<UInt64>
-			modules: Array<UInt64>
-		): Origin => {
-			assert functions.length == program.functions.length
-			assert modules.length == program.modules.length
-			Origin {
-				functions = copy functions
-				modules = copy modules
-				types = typeDigests(program.types)
-			}
-		}
-	}
-
 	-- Where the program that receives groups has the functions and the modules with an identity.
 	type Positions = {
 		functions: Map<UInt64, FunctionId> = []
@@ -88,21 +66,25 @@ export namespace = {
 		attachedTypes: Array<TypeId> = []
 		attachedNames: Array<UInt32?> = []
 
-		-- Writes these functions of a program.
-		function of = (program: Program, origin: Origin, functions: Array<FunctionId>): Group => {
+		-- Writes these functions of a program, given the digest of each type of its table.
+		function of = (
+			program: Program
+			types: Array<UInt64>
+			functions: Array<FunctionId>
+		): Group => {
 			mutable gathering = gatheringFor(program)
-			for id in functions { gathering.add(program, origin, id) }
-			mutable types = Numbering.of(program.types.kinds.length)
-			for id in 0..fixedCount { types.number(id) }
-			for id in gathering.types.items { addType(program.types, id, types) }
+			for id in functions { gathering.add(program, types, id) }
+			mutable numbers = Numbering.of(program.types.kinds.length)
+			for id in 0..fixedCount { numbers.number(id) }
+			for id in gathering.types.items { addType(program.types, id, numbers) }
 			Group {
 				index = {
-					types = gathering.types.items.map((id) => types.numberOf(id))
-					names = gathering.names.items.map((name) => nameAt(program, origin, name))
+					types = gathering.types.items.map((id) => numbers.numberOf(id))
+					names = gathering.names.items.map((name) => nameAt(program, types, name))
 					files = copy gathering.files
 					functions = copy gathering.functions
 				}
-				types = tableOf(program.types, origin.types, types)
+				types = tableOf(program.types, types, numbers)
 				code = gathering.code.toBytes()
 				places = gathering.places.toBytes()
 			}
@@ -215,8 +197,6 @@ export namespace = {
 	}
 }
 
-use { Origin } = core
-
 -- It changes with the format, so that the files of another one are not read.
 let format: UInt64 = 0x31_52_49_61_46
 
@@ -235,7 +215,12 @@ type Gathering = {
 	code: Output = {}
 	places: Output = {}
 
-	function add = (self, program: Program, origin: Origin, id: FunctionId) mutates self => {
+	function add = (
+		self
+		program: Program
+		digests: Array<UInt64>
+		id: FunctionId
+	) mutates self => {
 		use owner = program.functionAt(id)
 		self.writer.begin()
 		writeFunction(self.writer, owner)
@@ -245,11 +230,11 @@ type Gathering = {
 		self.places.raw(places)
 		use types = self.writer.types.items
 		use names = self.writer.names.items
-		let typeDigests = types.map((id) => at(origin.types, id))
-		let named = names.map((name) => nameAt(program, origin, name))
+		let typeDigests = types.map((id) => at(digests, id))
+		let named = names.map((name) => nameAt(program, digests, name))
 		let end = self.writer.header
 		let entry = Entry {
-			identity = at(origin.functions, id)
+			identity = at(program.identities.functions, id)
 			header = codeDigest(
 				part(code, 0, end.code)
 				itemsBetween(typeDigests, 0, end.types)
@@ -291,14 +276,14 @@ function gatheringFor = (program: Program): Gathering => {
 }
 
 -- What `Writer.names` numbers.
-function nameAt = (program: Program, origin: Origin, name: UInt32): Name => {
+function nameAt = (program: Program, types: Array<UInt64>, name: UInt32): Name => {
 	if name < program.functions.length {
-		return Name.Function { identity = at(origin.functions, name) }
+		return Name.Function { identity = at(program.identities.functions, name) }
 	}
 	let module = name - program.functions.length
 	Name.Module {
-		identity = at(origin.modules, module)
-		valueType = at(origin.types, at(program.modules, module))
+		identity = at(program.identities.modules, module)
+		valueType = at(types, at(program.modules, module))
 	}
 }
 

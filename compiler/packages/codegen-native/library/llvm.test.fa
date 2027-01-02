@@ -1,4 +1,4 @@
-use { Code, functionSymbol, pointer, quoted, shortened, symbol } = folder.llvm
+use { Code, pointer, quoted, shortened, symbol } = folder.llvm
 
 test "nothing is written after the end of a block" {
 	mutable code = Code {}
@@ -26,7 +26,6 @@ test "only a doubt keeps what empties a slot" {
 
 test "a name can hold any character" {
 	assert quoted("%", "%0") == "%\"%0\""
-	assert functionSymbol("fa.", "run.1") == "@\"fa.run#1\""
 	assert quoted("@", "a\"b\\é") == "@\"a\\22b\\5C\\C3\\A9\""
 }
 

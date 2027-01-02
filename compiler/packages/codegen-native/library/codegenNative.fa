@@ -1,5 +1,6 @@
 use { FunctionId, Program, Statement, statementStart } = deps.ir.program.core
 use { Ownership, TypeId, Types } = deps.ir.types
+use { hexadecimal } = deps.foundation
 use { wholeObjects } = folder.columnars
 use { LayoutTable } = folder.layout
 use { Module } = folder.module
@@ -17,6 +18,7 @@ export namespace = {
 	type Overview = {
 		types: Types
 		table: LayoutTable
+		symbols: Array<String>
 		hasThreads: Boolean
 		hasTasks: Boolean
 		wholeObjects: Set<TypeId>
@@ -35,6 +37,7 @@ export namespace = {
 		{
 			types
 			table
+			symbols = symbolNames(program)
 			hasThreads = hasThreads(program)
 			hasTasks = program.functions.some((called) => called.isAsync)
 			wholeObjects = wholeObjects(program)
@@ -52,6 +55,7 @@ export namespace = {
 		mutable module = Module {
 			types = copy overview.types
 			table = copy overview.table
+			symbols = copy overview.symbols
 			hasThreads = overview.hasThreads
 			hasTasks = overview.hasTasks
 			wholeObjects = copy overview.wholeObjects
@@ -101,6 +105,20 @@ export namespace = {
 		units
 	}
 }
+
+-- The name of each function in the source, with its identity: the units that an edit does not change
+-- keep the same symbols. A program that was read from its text has no identity, but the name of a
+-- function ends with a number when others have the same one, as in `run.1`. LLVM gives such a name to
+-- the copy of a function while it links two units, and would take one for the other: another sign
+-- comes before the number.
+function symbolNames = (program: Program): Array<String> =>
+	program.functions.map((owner, index) => {
+		let parts = owner.name.split(".")
+		let identity = program.identities.functions.get(index)
+		if identity is none { parts.join("#") } else {
+			"{parts.get(0) ?? ""}#{hexadecimal(identity, 1).toLowerCase()}"
+		}
+	})
 
 -- The type of a place that can't hold `none`, for each parameter that a function changes.
 function presentTypes = (program: Program, types: Types): Map<TypeId, TypeId> => {

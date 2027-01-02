@@ -5,14 +5,18 @@ use fa_ir::{Foreign, ForeignCode, Function, FunctionId, Ownership, Passing, Type
 
 use crate::convention::{Convention, Return, Slots};
 use crate::layout::{Layout, Number, integers};
-use crate::llvm::{Machine, Word, function_symbol, list, quoted};
+use crate::llvm::{Machine, Word, list, quoted};
 use crate::module::{HIDDEN, Module, SHARED, Writer};
 use crate::runtime::{self, WORD, extension};
 use crate::unsupported::Result;
 
 /// Writes the body of a foreign function.
-pub fn write(module: &mut Module<'_>, function: &Function, foreign: &Foreign) -> Result<()> {
-	let convention = Convention::of(function);
+pub fn write(
+	module: &mut Module<'_>,
+	convention: Convention,
+	function: &Function,
+	foreign: &Foreign,
+) -> Result<()> {
 	let received: Vec<_> = convention.own_arguments().collect();
 	let mut writer = module.writer();
 	let holds_function = |ty: &Type| matches!(ty, Type::Function(_));
@@ -21,16 +25,23 @@ pub fn write(module: &mut Module<'_>, function: &Function, foreign: &Foreign) ->
 		// A call that gives a function to C calls another instance.
 		writer.close("unreachable");
 	} else {
-		writer.cross(function, foreign, &received)?;
+		let value = writer.cross(function, foreign, &received)?;
+		writer.give(value, convention.result);
 	}
 	writer.finish(format_args!("{HIDDEN} {convention}"));
 	Ok(())
 }
 
 impl<'a> Writer<'_, 'a> {
-	fn cross(&mut self, function: &Function, foreign: &Foreign, received: &[Word]) -> Result<()> {
+	/// Runs the foreign code. Gives its result, unless it is in its place already.
+	fn cross(
+		&mut self,
+		function: &Function,
+		foreign: &Foreign,
+		received: &[Word],
+	) -> Result<Option<Word>> {
 		let result = &function.result;
-		let value = match &foreign.code {
+		Ok(match &foreign.code {
 			ForeignCode::Symbol(name) => {
 				let mut texts = Vec::new();
 				let arguments = self.arguments(function, foreign, received, &mut texts)?;
@@ -70,9 +81,7 @@ impl<'a> Writer<'_, 'a> {
 				self.copy_from_c(result, received);
 				None
 			}
-		};
-		self.give(value, Convention::of(function).result);
-		Ok(())
+		})
 	}
 
 	/// Gives a result, unless it is in its place already.
@@ -174,7 +183,8 @@ impl<'a> Writer<'_, 'a> {
 	fn callback(&mut self, id: FunctionId) -> Result<Word> {
 		let program = self.module.program;
 		let function: &'a Function = program.function(id);
-		let symbol = function_symbol("callback ", &function.name);
+		let name = &self.module.overview.names[id.index()];
+		let symbol = quoted("@", &format!("callback {name}"));
 		if !self.module.adds_callback(id) {
 			return Ok(Word::pointer(symbol));
 		}

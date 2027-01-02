@@ -20,7 +20,7 @@ use {
 use { Ownership } = deps.ir.types
 use { Diagnostic, error } = deps.parser.diagnostics
 use { at, small } = deps.foundation
-use { onePerSpan } = root.diagnostics
+use { onePerSpan, Unplaced } = root.diagnostics
 use { numbers } = root.ownership.flow
 use { Site } = root.ownership.notes
 use { writtenName } = root.ownership.places
@@ -46,7 +46,10 @@ use { importOf, reaching } = root.reactivity.sources.core
 -- block through the functions that it runs, with what their names stand for.
 export namespace = {
 	-- Refuses the changes that would run their own block again.
-	function check = (program: Program, sites: Array<Array<Site>?>): Array<Diagnostic> => {
+	function check = (
+		program: Program
+		sites: Array<Array<Site>?>
+	): Array<Diagnostic> throws Unplaced => {
 		if not hasObservers(program) { return [] }
 		mutable closures: Closures = {}
 		mutable observers = newObservers(program, closures)
@@ -55,7 +58,7 @@ export namespace = {
 			let run = runBlock(program, observers, closures, block)
 			for change in run.changes {
 				use read = run.reads.find((read) => reaches(change, read))
-				if read is not none { errors.push(refusal(program, sites, change, read)) }
+				if read is not none { errors.push(try refusal(program, sites, change, read)) }
 			}
 		}
 		onePerSpan(errors)
@@ -77,9 +80,9 @@ function refusal = (
 	sites: Array<Array<Site>?>
 	change: Use
 	read: Use
-): Diagnostic => {
-	let changed = spanOf(program, sites, change.cause)
-	let readAt = spanOf(program, sites, read.cause)
+): Diagnostic throws Unplaced => {
+	let changed = try spanOf(program, sites, change.cause)
+	let readAt = try spanOf(program, sites, read.cause)
 	mutable refused = error(
 		"This `watch` block changes {name(program, change.spot, read.spot)} that it reads"
 		changed
@@ -95,9 +98,9 @@ function spanOf = (
 	program: Program
 	sites: Array<Array<Site>?>
 	cause: Cause
-): deps.parser.source.SourceSpan => {
+): deps.parser.source.SourceSpan throws Unplaced => {
 	use written = at(sites, cause.functionId)
-	assert written is not none
+	if written is none { throw Unplaced.Recalled }
 	let points = numbers(program.functionAt(cause.functionId).body)
 	at(written, at(points, cause.position).point).span()
 }

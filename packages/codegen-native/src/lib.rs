@@ -103,7 +103,8 @@ fn units(program: &Program, optimize: bool) -> Vec<HashSet<&str>> {
 struct Overview<'a> {
 	has_threads: bool,
 	has_tasks: bool,
-	/// How to call each function.
+	/// What names each function in the symbols, and how to call it.
+	names: Vec<String>,
 	conventions: Vec<Convention>,
 	whole_objects: HashSet<&'a Type>,
 	/// Each optional type of a parameter that its function changes, without `none`.
@@ -112,14 +113,14 @@ struct Overview<'a> {
 
 impl<'a> Overview<'a> {
 	fn of(program: &'a Program) -> Self {
+		let names = symbol_names(program);
 		Self {
 			has_threads: has_threads(program),
 			has_tasks: program.functions.iter().any(|function| function.is_async),
-			conventions: program
-				.functions
-				.iter()
-				.map(|function| Convention::of(function))
+			conventions: (names.iter().zip(&program.functions))
+				.map(|(name, function)| Convention::of(name, function))
 				.collect(),
+			names,
 			whole_objects: whole_objects(program).collect(),
 			present: present_types(program).collect(),
 		}
@@ -129,6 +130,24 @@ impl<'a> Overview<'a> {
 	fn present(&'a self, optional: &Type) -> Option<&'a Type> {
 		self.present.get(optional)
 	}
+}
+
+/// The name of each function in the source, with its identity: the units that an edit does not change
+/// keep the same symbols. A program that was read from its text has no identity, but the name of a
+/// function ends with a number when others have the same one, as in `run.1`. LLVM gives such a name
+/// to the copy of a function while it links two units, and would take one for the other: another sign
+/// comes before the number.
+fn symbol_names(program: &Program) -> Vec<String> {
+	let identities = &program.identities.functions;
+	let functions = program.functions.iter().enumerate();
+	let names = functions.map(|(index, function)| match identities.get(index) {
+		Some(identity) => {
+			let name = function.name.split('.').next().unwrap_or_default();
+			format!("{name}#{identity:x}")
+		}
+		None => function.name.replace('.', "#"),
+	});
+	names.collect()
 }
 
 fn present_types(program: &Program) -> impl Iterator<Item = (&Type, Type)> {

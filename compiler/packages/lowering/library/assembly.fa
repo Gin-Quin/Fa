@@ -23,9 +23,12 @@ export namespace = {
 	type Assembly = {
 		program: Program
 
-		-- Where the source writes the statements of each function. The functions that nothing runs
-		-- and those that destroy a value have none.
-		sites: Array<Array<Site>?>
+		-- Where the source writes the statements of each function. The functions that nothing runs,
+		-- those that destroy a value and those of an earlier command have none.
+		sites: Array<Array<Site>?> = []
+
+		-- The calls of each function that only change their arguments: see `Kept`.
+		limited: Array<Array<UInt32>> = []
 	}
 
 	-- Keeps the functions that the files declare, then those that they, the tests and the entry
@@ -117,7 +120,13 @@ function rotated = (order: Array<Integer>, declared: Integer, roots: Integer): A
 }
 
 -- A function that keeps a place in the program.
-type Kept = { place: Integer, owner: Function, sites: Array<Site>? }
+type Moved = {
+	place: Integer
+	identity: UInt64
+	owner: Function
+	sites: Array<Site>?
+	limited: Array<UInt32>
+}
 
 -- Moves the functions to this order, with what each one names.
 function moveFunctions = (assembly: Assembly, order: Array<Integer>) mutates assembly => {
@@ -131,19 +140,23 @@ function moveFunctions = (assembly: Assembly, order: Array<Integer>) mutates ass
 		assert place is not none
 		place
 	}
-	mutable kept: Array<Kept> = []
+	mutable kept: Array<Moved> = []
 	while let owner = assembly.program.functions.pop() {
 		let sites = assembly.sites.pop() ?? none
+		let limited = assembly.limited.pop() ?? []
+		let identity = assembly.program.identities.functions.pop() ?? 0
 		let place = at(places, assembly.program.functions.length)
-		if place is not none { kept.push({ place, owner, sites }) }
+		if place is not none { kept.push({ place, identity, owner, sites, limited }) }
 	}
 	-- The last one leaves first.
 	kept.sortInPlace((first, second) => second.place - first.place)
 	while let next = kept.pop() {
-		mutable { owner, sites } = next
+		mutable { identity, owner, sites, limited } = next
 		relocate(owner, placeOf, (module) => module)
 		assembly.program.functions.push(owner)
+		assembly.program.identities.functions.push(identity)
 		assembly.sites.push(sites)
+		assembly.limited.push(limited)
 	}
 	assembly.program.entry = placeOf(assembly.program.entry)
 	for test in assembly.program.tests { test.functionId = placeOf(test.functionId) }
@@ -164,6 +177,7 @@ function moveModules = (
 	mutable places: Map<ModuleId, ModuleId> = []
 	for module, place in kept { places[module] = small(place) }
 	program.modules = kept.map((module) => at(program.modules, module))
+	program.identities.modules = kept.map((module) => at(program.identities.modules, module))
 	for owner in program.functions {
 		relocate(owner, (functionId) => functionId, (module) => places.get(module) ?? module)
 	}

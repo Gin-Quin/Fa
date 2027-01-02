@@ -24,7 +24,7 @@ use {
 use { TypeId, TypeKind, Types } = deps.ir.types
 use { Diagnostic, error } = deps.parser.diagnostics
 use { at, small } = deps.foundation
-use { onePerSpan } = root.diagnostics
+use { onePerSpan, Unplaced } = root.diagnostics
 use { constantOf } = root.operands
 use { Point, numbers } = root.ownership.flow
 use { Site } = root.ownership.notes
@@ -37,7 +37,7 @@ export namespace = {
 		program: Program
 		sites: Array<Array<Site>?>
 		target: Target
-	): Array<Diagnostic> => {
+	): Array<Diagnostic> throws Unplaced => {
 		let place = keeper(program, target)
 		if place is none { return [] }
 		if not program.functions.some((owner) => owner.body.someStatement(keepsThread)) {
@@ -51,7 +51,7 @@ export namespace = {
 			if refused.length == 0 { continue }
 			let points = numbers(owner.body)
 			use written = at(sites, index)
-			assert written is not none
+			if written is none { throw Unplaced.Recalled }
 			for { position, names } in refused {
 				errors.push(
 					error(

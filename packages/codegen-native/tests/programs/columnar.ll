@@ -1,4 +1,4 @@
-@.0 = private unnamed_addr constant { ptr, ptr } { ptr @"closure 0 of ()", ptr null }, align 8
+@.0 = private unnamed_addr constant { ptr, ptr } { ptr @"closure grow of ()", ptr null }, align 8
 @.1 = private unnamed_addr constant [1 x i8] c" "
 @.2 = private unnamed_addr constant [10 x i8] c"{ small = "
 @.3 = private unnamed_addr constant [10 x i8] c", value = "
@@ -120,7 +120,7 @@ define linkonce_odr hidden void @"scatter { small: Int8, value: Int53 }"(ptr %.f
 	ret void
 }
 
-define linkonce_odr hidden void @"function 0 for (row 0)"(ptr %.argument0) #0 {
+define linkonce_odr hidden void @"function grow for (row 0)"(ptr %.argument0) #0 {
 	%".1" = alloca i64, align 8
 	%.2 = ptrtoint ptr %.argument0 to i64
 	%.3 = and i64 %.2, 4095
@@ -142,7 +142,7 @@ define linkonce_odr hidden void @"function 0 for (row 0)"(ptr %.argument0) #0 {
 	ret void
 }
 
-define linkonce_odr hidden ptr @"closure 0 of ()"(ptr %.environment, ptr %.result, ptr %.error, ptr %.argument0) #0 {
+define linkonce_odr hidden ptr @"closure grow of ()"(ptr %.environment, ptr %.result, ptr %.error, ptr %.argument0) #0 {
 	call void @"fa.grow"(ptr %.argument0)
 	ret ptr null
 }
@@ -224,7 +224,7 @@ define hidden void @"fa.main"() #0 {
 	%.20 = and i64 %.14, 4095
 	%.21 = or disjoint i64 %.19, %.20
 	%.22 = inttoptr i64 %.21 to ptr
-	call void @"function 0 for (row 0)"(ptr %.22)
+	call void @"function grow for (row 0)"(ptr %.22)
 	%.23 = load ptr, ptr @.0
 	%.24 = getelementptr inbounds i8, ptr @.0, i64 8
 	%.25 = load ptr, ptr %.24

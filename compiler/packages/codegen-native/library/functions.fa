@@ -150,7 +150,7 @@ export namespace = {
 		id: FunctionId
 	): Convention mutates module => {
 		use called = program.functionAt(id)
-		let convention = conventionOf(module.types, module.table, called)
+		let convention = conventionOf(module.types, module.table, module.name(id), called)
 		if not module.contains(called.file) {
 			module.declare(convention.symbol, "declare {hidden} {convention.header()}")
 		}
@@ -164,7 +164,7 @@ export namespace = {
 		id: FunctionId
 	): Convention mutates module => {
 		use called = program.functionAt(id)
-		let convention = discardConvention(module.types, module.table, called)
+		let convention = discardConvention(module.types, module.table, module.name(id), called)
 		if not module.contains(called.file) {
 			module.declare(convention.symbol, "declare {hidden} {convention.header()}")
 		}
@@ -176,14 +176,14 @@ export namespace = {
 		use written = program.functionAt(id)
 		use { outside } = written
 		if outside is Outside.Foreign {
-			folder.foreign.write(program, module, written, outside)
+			folder.foreign.write(program, module, id, outside)
 			return
 		}
 		if outside is Outside.Platform {
-			folder.platform.write(module, written, outside.name)
+			folder.platform.write(program, module, id, outside.name)
 			return
 		}
-		let convention = conventionOf(module.types, module.table, written)
+		let convention = conventionOf(module.types, module.table, module.name(id), written)
 		writeBody(program, module, id, convention, hidden, written.body.statements.length)
 	}
 
@@ -197,7 +197,7 @@ export namespace = {
 	): Void mutates module => {
 		use written = program.functionAt(id)
 		let convention = versionOf(
-			conventionOf(module.types, module.table, written)
+			conventionOf(module.types, module.table, module.name(id), written)
 			symbol
 			places
 		)

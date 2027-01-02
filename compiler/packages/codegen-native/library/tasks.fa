@@ -80,7 +80,7 @@ export namespace = {
 			}
 			registrations += 1
 		}
-		let convention = discardConvention(module.types, module.table, written)
+		let convention = discardConvention(module.types, module.table, module.name(id), written)
 		folder.functions.writeBody(program, module, id, convention, hidden, registrations)
 	}
 

@@ -36,7 +36,7 @@ declare zeroext i1 @fa_task_yield(ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define linkonce_odr hidden ptr @"start 1 with (value, value)"(ptr %.argument0, i64 %.argument1) #1 {
+define linkonce_odr hidden ptr @"start wait_twice with (value, value)"(ptr %.argument0, i64 %.argument1) #1 {
 	%".caller" = alloca ptr, align 8
 	%.answer = alloca ptr, align 8, !coro.outside.frame !0
 	%".3" = alloca ptr, align 8
@@ -89,7 +89,7 @@ define linkonce_odr hidden ptr @"start 1 with (value, value)"(ptr %.argument0, i
 	ret ptr %.21
 }
 
-define linkonce_odr hidden void @"destroy 4"(ptr %.first) #0 {
+define linkonce_odr hidden void @"destroy cancel"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @"fa.cancel"(ptr %.1)
 	ret void
@@ -110,7 +110,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	store ptr inttoptr (i64 1 to ptr), ptr %.answer
 	store ptr @.0, ptr %"name"
 	%.3 = load ptr, ptr %"name"
-	%.4 = call ptr @"start 1 with (value, value)"(ptr %.3, i64 3)
+	%.4 = call ptr @"start wait_twice with (value, value)"(ptr %.3, i64 3)
 	%.5 = call ptr @fa_task_start(ptr %.4, ptr @.1, i1 zeroext false)
 	store ptr %.5, ptr %"work"
 	store i1 true, ptr %"work is live"
@@ -127,7 +127,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	br i1 %.13, label %.14, label %.15
 .14:
 	store i1 false, ptr %"work is live"
-	call void @"destroy 4"(ptr %"work")
+	call void @"destroy cancel"(ptr %"work")
 	br label %.16
 .15:
 	br label %.16
@@ -147,7 +147,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	br i1 %.22, label %.23, label %.24
 .23:
 	store i1 false, ptr %"work is live"
-	call void @"destroy 4"(ptr %"work")
+	call void @"destroy cancel"(ptr %"work")
 	br label %.25
 .24:
 	br label %.25
@@ -170,7 +170,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	ret ptr %.29
 }
 
-define linkonce_odr hidden void @"destroy 3"(ptr %.first) #0 {
+define linkonce_odr hidden void @"destroy close"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @"fa.close"(ptr %.1)
 	ret void
@@ -213,7 +213,7 @@ define hidden ptr @"fa.wait_twice"(ptr %.result, ptr %.error, ptr %.argument0, i
 	br i1 %.11, label %.12, label %.13
 .12:
 	store i1 false, ptr %"name is live"
-	call void @"destroy 3"(ptr %"name")
+	call void @"destroy close"(ptr %"name")
 	br label %.14
 .13:
 	br label %.14
@@ -242,7 +242,7 @@ define hidden ptr @"fa.wait_twice"(ptr %.result, ptr %.error, ptr %.argument0, i
 	br i1 %.27, label %.28, label %.29
 .28:
 	store i1 false, ptr %"name is live"
-	call void @"destroy 3"(ptr %"name")
+	call void @"destroy close"(ptr %"name")
 	br label %.30
 .29:
 	br label %.30
@@ -264,7 +264,7 @@ define hidden ptr @"fa.wait_twice"(ptr %.result, ptr %.error, ptr %.argument0, i
 	br i1 %.34, label %.35, label %.36
 .35:
 	store i1 false, ptr %"name is live"
-	call void @"destroy 3"(ptr %"name")
+	call void @"destroy close"(ptr %"name")
 	br label %.37
 .36:
 	br label %.37
@@ -298,7 +298,7 @@ define hidden void @"discard wait_twice"(ptr %.argument0, i64 %.argument1) #0 {
 	br i1 %.1, label %.2, label %.3
 .2:
 	store i1 false, ptr %"name is live"
-	call void @"destroy 3"(ptr %"name")
+	call void @"destroy close"(ptr %"name")
 	br label %.4
 .3:
 	br label %.4

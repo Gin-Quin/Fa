@@ -2,12 +2,12 @@ use { Function, FunctionId, Program } = deps.ir.program.core
 use { FunctionType, Ownership, TypeId, TypeKind, Types } = deps.ir.types
 use { LayoutTable } = folder.layout
 use {
-	functionSymbol
 	list
 	Machine
 	name as machineName
 	nullPointer
 	pointer
+	quoted
 	Word
 	word
 } = folder.llvm
@@ -89,7 +89,13 @@ export namespace = {
 	-- An argument that a version of a function receives in another way.
 	type ReceivedPlace = { position: Integer, machine: Machine }
 
-	function conventionOf = (types: Types, table: LayoutTable, called: Function): Convention => {
+	-- How to call the function with this name in the symbols of the units.
+	function conventionOf = (
+		types: Types
+		table: LayoutTable
+		name: String
+		called: Function
+	): Convention => {
 		mutable isCrossed = false
 		mutable parameters: Array<Machine> = []
 		for index in 0..called.parameterCount {
@@ -100,7 +106,7 @@ export namespace = {
 		}
 		let fails = isCrossed or called.errors is not none or called.isAsync
 		Convention {
-			symbol = functionSymbol("fa.", called.name)
+			symbol = quoted("@", "fa.{name}")
 			result = givingOf(types, table, called.result, fails)
 			fails
 			isCrossed
@@ -135,10 +141,11 @@ export namespace = {
 	function discardConvention = (
 		types: Types
 		table: LayoutTable
+		name: String
 		called: Function
 	): Convention => {
-		mutable convention = conventionOf(types, table, called)
-		convention.symbol = functionSymbol("discard ", called.name)
+		mutable convention = conventionOf(types, table, name, called)
+		convention.symbol = quoted("@", "discard {name}")
 		convention.result = Giving.Nothing
 		convention.fails = false
 		convention.isCrossed = false

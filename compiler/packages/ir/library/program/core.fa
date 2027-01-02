@@ -51,6 +51,8 @@ export namespace = {
 		tests: Array<Test> = []
 		-- What the configuration links, which the text form leaves out.
 		libraries: Libraries = {}
+		-- The text form leaves them out too.
+		identities: Identities = {}
 
 		-- The function of a valid program. Stops when the identifier is outside the program.
 		function functionAt = (self, id: FunctionId): Function in self.functions => {
@@ -64,6 +66,13 @@ export namespace = {
 
 		-- Whether all its code is in Fa: the interpreter has neither C nor a platform.
 		function isWhole = (self): Boolean => self.functions.every((item) => item.outside is none)
+	}
+
+	-- Numbers that name the same function and the same module value in every program, while their
+	-- positions and the number in a name depend on the others. A program read from its text has none.
+	type Identities = {
+		functions: Array<UInt64> = []
+		modules: Array<UInt64> = []
 	}
 
 	-- The libraries of C that a program needs, in the order of the linker.

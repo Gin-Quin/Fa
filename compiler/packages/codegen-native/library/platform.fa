@@ -1,4 +1,4 @@
-use { Function } = deps.ir.program.core
+use { FunctionId, Program } = deps.ir.program.core
 use { conventionOf, Giving, resultSlot } = folder.convention
 use {
 	closeCoroutine
@@ -16,8 +16,14 @@ use { extension } = folder.runtime
 -- The functions that the runtime gives to the standard library: `design/platform.md`. Each one
 -- follows the usual convention, and calls the function `fa_` of the same name.
 export namespace = {
-	function write = (module: Module, written: Function, name: String): Void mutates module => {
-		let convention = conventionOf(module.types, module.table, written)
+	function write = (
+		program: Program
+		module: Module
+		id: FunctionId
+		name: String
+	): Void mutates module => {
+		use written = program.functionAt(id)
+		let convention = conventionOf(module.types, module.table, module.name(id), written)
 		let given = convention.ownArguments()
 		mutable inputs: Array<Word> = []
 		module.openFunction()

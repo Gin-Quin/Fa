@@ -20,7 +20,7 @@ define hidden void @"fa.end"(ptr %.argument0) #0 {
 	ret void
 }
 
-define linkonce_odr hidden void @"destroy 0"(ptr %.first) #0 {
+define linkonce_odr hidden void @"destroy end"(ptr %.first) #0 {
 	call void @"fa.end"(ptr %.first)
 	ret void
 }
@@ -32,7 +32,7 @@ define hidden void @"fa.endPair"(ptr %.argument0) #0 {
 .3:
 	br label %.5
 .4:
-	call void @"destroy 0"(ptr %.1)
+	call void @"destroy end"(ptr %.1)
 	br label %.5
 .5:
 	%.6 = call zeroext i1 @fa_is_hole(ptr %.argument0, ptr @.3)
@@ -40,13 +40,13 @@ define hidden void @"fa.endPair"(ptr %.argument0) #0 {
 .7:
 	br label %.9
 .8:
-	call void @"destroy 0"(ptr %.argument0)
+	call void @"destroy end"(ptr %.argument0)
 	br label %.9
 .9:
 	ret void
 }
 
-define linkonce_odr hidden void @"destroy 1"(ptr %.first) #0 {
+define linkonce_odr hidden void @"destroy endPair"(ptr %.first) #0 {
 	call void @"fa.endPair"(ptr %.first)
 	ret void
 }
@@ -75,7 +75,7 @@ define hidden void @"fa.main"() #0 {
 	br i1 %.4, label %.5, label %.6
 .5:
 	store i1 false, ptr %"taken is live"
-	call void @"destroy 0"(ptr %"taken")
+	call void @"destroy end"(ptr %"taken")
 	br label %.7
 .6:
 	br label %.7
@@ -86,7 +86,7 @@ define hidden void @"fa.main"() #0 {
 	store i1 false, ptr %"pair is live"
 	%.12 = load ptr, ptr %"hole 0"
 	call void @fa_add_hole(ptr %.12, ptr @.3)
-	call void @"destroy 1"(ptr %"pair")
+	call void @"destroy endPair"(ptr %"pair")
 	call void @fa_remove_holes(i64 1)
 	br label %.11
 .10:

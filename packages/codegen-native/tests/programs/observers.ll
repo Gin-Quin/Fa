@@ -89,7 +89,7 @@ define linkonce_odr hidden void @"release { %items: Source? }"(ptr %.first) #0 {
 	ret void
 }
 
-define linkonce_odr hidden ptr @"closure 1 of (value, place of Array<Int64>)"(ptr %.environment, ptr %.result, ptr %.error) #0 {
+define linkonce_odr hidden ptr @"closure show of (value, place of Array<Int64>)"(ptr %.environment, ptr %.result, ptr %.error) #0 {
 	%.1 = getelementptr inbounds i8, ptr %.environment, i64 16
 	%.2 = getelementptr inbounds i8, ptr %.environment, i64 32
 	%.3 = load ptr, ptr %.2
@@ -97,7 +97,7 @@ define linkonce_odr hidden ptr @"closure 1 of (value, place of Array<Int64>)"(pt
 	ret ptr null
 }
 
-define linkonce_odr hidden void @"destroy 3"(ptr %.first) #0 {
+define linkonce_odr hidden void @"destroy end"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @"fa.end"(ptr %.1)
 	ret void
@@ -152,7 +152,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	store ptr %"items", ptr %.13
 	%.14 = getelementptr inbounds i8, ptr %.12, i64 16
 	call void @llvm.memcpy.p0.p0.i64(ptr %.14, ptr %"%0", i64 16, i1 false)
-	store ptr @"closure 1 of (value, place of Array<Int64>)", ptr %"%1"
+	store ptr @"closure show of (value, place of Array<Int64>)", ptr %"%1"
 	%.15 = getelementptr inbounds i8, ptr %"%1", i64 8
 	store ptr %.12, ptr %.15
 	%.16 = load ptr, ptr %"log"
@@ -234,7 +234,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	br i1 %.66, label %.67, label %.68
 .67:
 	store i1 false, ptr %"log is live"
-	call void @"destroy 3"(ptr %"log")
+	call void @"destroy end"(ptr %"log")
 	br label %.69
 .68:
 	br label %.69
@@ -263,7 +263,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	br i1 %.78, label %.79, label %.80
 .79:
 	store i1 false, ptr %"log is live"
-	call void @"destroy 3"(ptr %"log")
+	call void @"destroy end"(ptr %"log")
 	br label %.81
 .80:
 	br label %.81
@@ -288,7 +288,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	ret ptr %.85
 }
 
-define linkonce_odr hidden ptr @"closure 2 of ()"(ptr %.environment, ptr %.result, ptr %.error) #0 {
+define linkonce_odr hidden ptr @"closure clean of ()"(ptr %.environment, ptr %.result, ptr %.error) #0 {
 	call void @"fa.clean"()
 	ret ptr null
 }
@@ -348,7 +348,7 @@ define hidden void @"fa.show"(ptr %.result, ptr %.argument0, ptr %.argument1) #0
 	%.26 = load i64, ptr %.25
 	call void @fa_print_integer(i64 %.26)
 	call void @fa_write_line(i1 zeroext false)
-	store ptr @"closure 2 of ()", ptr %"cleanup"
+	store ptr @"closure clean of ()", ptr %"cleanup"
 	%.27 = getelementptr inbounds i8, ptr %"cleanup", i64 8
 	store ptr null, ptr %.27
 	call void @"move Function<(): Void> to Function<(): Void>?"(ptr %"cleanup", ptr %.result)

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use fa_ir::{Function, FunctionId, Layouts, ModuleId, Program, Reference, Statement};
+use fa_ir::{Function, FunctionId, Identities, Layouts, ModuleId, Program, Reference, Statement};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use super::ownership::Site;
@@ -18,9 +18,6 @@ pub struct Lowered {
 	/// The program before the reactivity pass, when the pass changed it. The other functions decide
 	/// what the pass writes in each one, so the next build takes the functions of this program.
 	unobserved: Option<Program>,
-	/// The identities of its functions and of its module values, in its order.
-	functions: Vec<u64>,
-	modules: Vec<u64>,
 	/// The places of the functions whose code it holds.
 	places: HashMap<u64, usize>,
 	pub(super) limited: Vec<LimitedCalls>,
@@ -40,7 +37,8 @@ impl Lowered {
 		if observed.layouts != self.program.layouts {
 			return HashMap::default();
 		}
-		let functions = self.functions.iter().copied().zip(observed.functions);
+		let identities = observed.identities.functions.into_iter();
+		let functions = identities.zip(observed.functions);
 		let unobserved = self.program.functions.iter();
 		(functions.zip(unobserved))
 			.filter(|((_, written), function)| !Arc::ptr_eq(written, function))
@@ -54,7 +52,8 @@ impl Lowered {
 			return;
 		};
 		if observed.layouts == self.program.layouts {
-			for (function, identity) in observed.functions.iter_mut().zip(&self.functions) {
+			let identities = &self.program.identities.functions;
+			for (function, identity) in observed.functions.iter_mut().zip(identities) {
 				if let Some(earlier) = written.get(identity).filter(|earlier| *earlier == function)
 				{
 					*function = earlier.clone();
@@ -170,15 +169,19 @@ struct Places {
 impl Assembly {
 	/// Keeps all that this part of a program holds, for the assembly of the whole one.
 	pub(super) fn part(self, is_held: impl Fn(usize) -> bool) -> Lowered {
-		let functions: Vec<_> = self.functions.iter().map(|piece| piece.identity).collect();
-		let places = functions.iter().copied().zip(0..);
+		let identities = Identities {
+			functions: self.functions.iter().map(|piece| piece.identity).collect(),
+			modules: self.modules.iter().map(|module| module.identity).collect(),
+		};
+		let places = identities.functions.iter().copied().zip(0..);
 		let limited = self.functions.into_iter().map(|piece| piece.limited);
 		Lowered {
 			limited: limited.collect(),
 			places: places.filter(|&(_, place)| is_held(place)).collect(),
-			functions,
-			modules: self.modules.iter().map(|module| module.identity).collect(),
-			program: self.program,
+			program: Program {
+				identities,
+				..self.program
+			},
 			unobserved: None,
 		}
 	}
@@ -224,7 +227,7 @@ impl Assembly {
 	/// closures of a reused function, nor the functions that destroy a value: they follow the
 	/// functions that need them. The last ones have the file of the entry.
 	fn find(&mut self, places: &mut Places, source: usize, reference: Reference) -> Reference {
-		let previous = &self.previous[source];
+		let previous = &self.previous[source].program.identities;
 		match reference {
 			Reference::Module(module) => {
 				let place = places.modules[&previous.modules[module.index()]];
@@ -303,15 +306,16 @@ impl Assembly {
 		for test in &mut tests {
 			test.function = functions[test.function.index()];
 		}
-		let identities: Vec<_> = order.iter().map(|&i| self.functions[i].identity).collect();
+		let identities = Identities {
+			functions: order.iter().map(|&i| self.functions[i].identity).collect(),
+			modules: kept.iter().map(|&i| self.modules[i].identity).collect(),
+		};
 		let sites = order.iter().map(|&i| self.functions[i].sites.take());
 		let sites = sites.collect();
 		let limited = order.iter().map(|&i| self.functions[i].limited.clone());
 		let lowered = Lowered {
 			limited: limited.collect(),
-			places: identities.iter().copied().zip(0..).collect(),
-			functions: identities,
-			modules: kept.iter().map(|&i| self.modules[i].identity).collect(),
+			places: identities.functions.iter().copied().zip(0..).collect(),
 			program: Program {
 				layouts,
 				modules: types,
@@ -319,6 +323,7 @@ impl Assembly {
 				entry: functions[self.program.entry.index()],
 				tests,
 				libraries: self.program.libraries,
+				identities,
 			},
 			unobserved: None,
 		};

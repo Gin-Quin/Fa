@@ -1,3 +1,4 @@
+use { labeled } = deps.checker.identity
 use { Function, FunctionId, ModuleId, Program } = deps.ir.program.core
 use { observerType } = deps.ir.types
 use { small } = deps.foundation
@@ -17,11 +18,14 @@ export namespace = {
 		let sources = newSources(program)
 		let signatures = newSignatures(program.types, sources)
 		mutable modules = copy program.modules
+		mutable identities = copy program.identities
 		mutable moduleSources: Array<ModuleId?> = []
 		for module, index in program.modules {
 			if sources.moduleHasSource(small(index)) {
 				moduleSources.push(small(modules.length))
 				modules.push(signatures.sourceOf(module))
+				let followed = identities.modules.get(index)
+				if followed is not none { identities.modules.push(labeled("source", followed)) }
 			} else {
 				moduleSources.push(none)
 			}
@@ -49,6 +53,7 @@ export namespace = {
 			entry = program.entry
 			tests = copy program.tests
 			libraries = copy program.libraries
+			identities
 		}
 	}
 

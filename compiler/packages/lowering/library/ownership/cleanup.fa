@@ -1,6 +1,7 @@
 use checked = deps.checker.checked.core
 use { Category, ObjectId, ValueType } = deps.checker.checked.core
 use { Cleanup, cleanupProjection } = deps.checker.checked.cleanup
+use { identity } = deps.checker.identity
 use {
 	BinaryOperator
 	Block
@@ -22,7 +23,7 @@ use {
 	read
 } = deps.ir.program.core
 use { booleanType, int53Type, Ownership, TypeId, Types, voidType } = deps.ir.types
-use { at, small } = deps.foundation
+use { at, Hasher, small } = deps.foundation
 use { Assembly, rootsOf } = root.assembly
 use { boolean, fieldOf, integer } = root.operands
 use { binary, lengthOf, unary } = root.operators
@@ -32,7 +33,8 @@ use { Known, storageType } = root.types
 
 -- Insert destruction only after ownership transfers have been decided. A registration is reached
 -- after a successful declaration. It also covers exceptional exits, including a failure in a later
--- initializer. Explicit conditional drops mark the earlier ends of flattened scopes.
+-- initializer. Explicit conditional drops mark the earlier ends of flattened scopes. The functions
+-- that destroy a value have no file: the lowering gives them that of the entry at its end.
 export namespace = {
 	function insert = (
 		types: checked.Types
@@ -41,6 +43,9 @@ export namespace = {
 	) mutates assembly, notes => {
 		if not types.hasDestructors() { return }
 		mutable plans: Plans = { base = assembly.program.functions.length }
+		for known, index in assembly.program.identities.functions {
+			if index >= notes.length { plans.recalled[known] = small(index) }
+		}
 		let roots = rootsOf(assembly.program)
 		for given, index in notes {
 			if given is none { continue }
@@ -63,25 +68,16 @@ export namespace = {
 			given.statements = plans.sites
 			plans.sites = []
 		}
-		let file = assembly.program.functionAt(assembly.program.entry).file
 		-- Reserve before expanding. A recursive field can therefore reuse the helper currently
 		-- being built.
 		mutable next = 0
 		while next < plans.pending.length {
 			let helper = copy plans.pending[next]
+			assembly.program.identities.functions.push(identityOf(types, helper))
 			assembly.program.functions.push(when helper is {
 				Helper.Destroy as { valueType, kept, isReversed } =>
-					destroyer(
-						types
-						assembly.program.types
-						plans
-						valueType
-						kept
-						isReversed
-						file
-					)
-				Helper.Put as { table } =>
-					insertion(types, assembly.program.types, plans, table, file)
+					destroyer(types, assembly.program.types, plans, valueType, kept, isReversed)
+				Helper.Put as { table } => insertion(types, assembly.program.types, plans, table)
 			})
 			next += 1
 		}
@@ -95,6 +91,23 @@ type Helper = Union {
 		isReversed: Boolean
 	}
 	Put = { table: ValueType }
+}
+
+function identityOf = (types: checked.Types, helper: Helper): UInt64 => {
+	mutable hasher: Hasher = {}
+	when helper is {
+		Helper.Destroy as { valueType, kept, isReversed } => {
+			hasher.text("destroy")
+			hasher.number(identity(types, valueType))
+			hasher.number(if kept is none { 0 } else { identity(types, kept) })
+			hasher.boolean(isReversed)
+		}
+		Helper.Put as { table } => {
+			hasher.text("put")
+			hasher.number(identity(types, table))
+		}
+	}
+	hasher.finish()
 }
 
 -- What a cleanup destroys, without the part that the destination takes.
@@ -113,10 +126,19 @@ type Plans = {
 	pending: Array<Helper> = []
 	known: Known = {}
 
+	-- The functions of an earlier command that the checker does not list: some can be these ones.
+	recalled: Map<UInt64, FunctionId> = []
+
 	-- The source of each statement of the current function, added ones included.
 	sites: Array<Site> = []
 
-	function reserve = (self, helper: Helper): FunctionId mutates self.pending => {
+	function reserve = (
+		self
+		types: checked.Types
+		helper: Helper
+	): FunctionId mutates self.pending => {
+		let recalled = self.recalled.get(identityOf(types, helper))
+		if recalled is not none { return recalled }
 		let functionId = small(self.base + self.pending.length)
 		self.pending.push(copy helper)
 		functionId
@@ -233,7 +255,7 @@ function reserveDestructor = (
 		or kept is not none and cleanupProjection(types, valueType, kept) == Cleanup.same
 	let functionId = if isEmpty { none } else {
 		wholeDestructor(types, valueType)
-			?? plans.reserve(Helper.Destroy { valueType, kept, isReversed })
+			?? plans.reserve(types, Helper.Destroy { valueType, kept, isReversed })
 	}
 	plans.ids[key] = functionId
 	functionId
@@ -355,7 +377,7 @@ function insertInTable = (
 		or given.callee.builtin != Builtin.tablePut { return }
 	let table = site.put ?? site.input(0)?.valueType
 	if table is not ValueType.Table or types.ownership(table) != Category.unique { return }
-	let helper = plans.puts.get(table) ?? plans.reserve(Helper.Put { table })
+	let helper = plans.puts.get(table) ?? plans.reserve(types, Helper.Put { table })
 	plans.puts[table] = helper
 	let receiver = operandPlace(at(given.arguments, 0))
 	assert receiver is not none
@@ -398,7 +420,6 @@ function insertion = (
 	table: Types
 	plans: Plans
 	valueType: ValueType
-	file: String
 ): Function mutates table, plans => {
 	assert valueType is ValueType.Table
 	let item = types.tableItem(valueType)
@@ -435,7 +456,7 @@ function insertion = (
 	})
 	Function {
 		name = "%put"
-		file
+		file = ""
 		parameterCount = 2
 		result = booleanType
 		errors = none
@@ -460,12 +481,11 @@ function destroyer = (
 	valueType: ValueType
 	kept: ValueType?
 	isReversed: Boolean
-	file: String
 ): Function mutates table, plans => {
 	let shape = storageType(types, table, plans.known, valueType)
 	mutable owner = Function {
 		name = "%cleanup"
-		file
+		file = ""
 		parameterCount = 1
 		result = voidType
 		errors = none

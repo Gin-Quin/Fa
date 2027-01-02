@@ -12,6 +12,7 @@ mod writer;
 
 use std::sync::Arc;
 
+use fa_checker::identity;
 use fa_ir::{Function, FunctionId, ModuleId, Program, Type};
 use fa_parallel::{BATCH, in_parallel};
 
@@ -30,10 +31,14 @@ pub fn observe(program: &Program) -> Option<Program> {
 	let sources = Sources::new(program);
 	let signatures = Signatures::new(&sources);
 	let mut modules = program.modules.clone();
+	let mut identities = program.identities.clone();
 	let module_sources: Vec<_> = (0..program.modules.len() as u32)
 		.map(|module| {
 			sources.module_has_source(ModuleId(module)).then(|| {
 				modules.push(source_type(&program.modules[module as usize]));
+				if let Some(&followed) = program.identities.modules.get(module as usize) {
+					identities.modules.push(identity(("source", followed)));
+				}
 				ModuleId(modules.len() as u32 - 1)
 			})
 		})
@@ -67,6 +72,7 @@ pub fn observe(program: &Program) -> Option<Program> {
 		entry: program.entry,
 		tests: program.tests.clone(),
 		libraries: program.libraries.clone(),
+		identities,
 	})
 }
 

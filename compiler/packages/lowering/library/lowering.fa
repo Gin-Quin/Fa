@@ -1,4 +1,5 @@
 use checked = deps.checker.checked.core
+use identity = deps.checker.identity
 use { Body, Category, ValueType } = deps.checker.checked.core
 use {
 	Block
@@ -7,6 +8,7 @@ use {
 	ForeignCode
 	Function
 	FunctionId
+	Identities
 	Outside
 	Passing
 	Platform
@@ -37,6 +39,8 @@ use {
 	typeOf
 } = root.builder
 use { Environment, enter, ObserverCode, unknownEnvironment } = root.closures
+use { Unplaced } = root.diagnostics
+use { keep, Kept, recall, Recalled } = root.kept
 use { derive } = root.observers
 use { newContracts } = root.ownership.contracts
 use { analyze } = root.ownership.core
@@ -52,10 +56,28 @@ use { moduleType, newTable } = root.types
 -- `design/lowering.md` specifies it.
 export namespace = {
 	type Lowered = {
-		-- None when the program has an error.
+		-- None when the program has an error, or when it is stale.
 		program: Program?
 
 		diagnostics: Array<Diagnostic> = []
+
+		-- Whether only a check and a lowering of all the bodies can answer.
+		isStale: Boolean = false
+
+		-- What to keep of each file of `Earlier.files`.
+		kept: Array<Kept> = []
+
+		-- The functions of an earlier command, which are valid.
+		recalled: Set<FunctionId> = []
+	}
+
+	-- What passes from one command to the next ones.
+	type Earlier = {
+		-- The files whose bodies the checker did not read.
+		known: Array<Kept> = []
+
+		-- The functions of each file to keep, by their identities.
+		files: Array<Array<UInt64>> = []
 	}
 
 	-- Lowers a checked program. `file` is the name written in the IR and in the messages of the
@@ -66,6 +88,7 @@ export namespace = {
 		file: String
 		sourceMap: SourceMap
 		overflowChecks: Boolean
+		earlier: Earlier = {}
 	): Lowered => {
 		mutable builder: Builder = {
 			sourceMap = copy sourceMap
@@ -74,7 +97,10 @@ export namespace = {
 			table = newTable(program.types)
 		}
 		mutable notes: Array<Notes?> = []
-		let functions = writeFunctions(program, builder, file, notes)
+		let count = program.functions.length + program.tests.length + 1
+		let recalled = recall(program, builder.table, earlier.known, count)
+		if recalled is none { return { program = none, isStale = true } }
+		let functions = writeFunctions(program, builder, file, notes, recalled)
 		let contracts = newContracts(program.functions, functions)
 		let modules = program.modules.map(
 			(module) => moduleType(program.types, builder.table, builder.known, module)
@@ -87,21 +113,58 @@ export namespace = {
 				functions
 				entry = small(program.functions.length + tests.length)
 				tests
+				identities = identitiesOf(program, recalled)
 			}
-			sites = []
 		}
 		let refused = analyze(program, assembly, notes, contracts, builder.sourceMap)
 		if refused.length > 0 { return { program = none, diagnostics = onePerPlace(refused) } }
+		for { functionId, limited } in recalled {
+			use points = at(assembly.limited, functionId)
+			points = copy limited
+		}
 		place(assembly, program.declared, program.modules.map((module) => module.start))
-		let { program as lowered, sites } = assembly
-		mutable errors = loans.check(lowered, sites, sourceMap)
-		if errors.length == 0 { errors = conflicts.check(lowered, sites) }
-		if errors.length == 0 { errors = blocking.check(lowered, sites, program.target) }
+		let errors = wholeErrors(assembly, sourceMap, program.target) catch _error => {
+			return { program = none, isStale = true }
+		}
 		if errors.length > 0 { return { program = none, diagnostics = errors } }
-		mutable drained = lowered
-		drain(drained)
-		{ program = observe(drained) ?? drained }
+		mutable { program as lowered, limited } = assembly
+		let kept = keep(lowered, limited, program.declared, earlier.files)
+		for owner in lowered.functions { if owner.file == "" { owner.file = copy file } }
+		drain(lowered)
+		let observed = observe(lowered)
+		if observed is not none { return { program = observed, kept } }
+		let known = Set.from(recalled.map((owner) => owner.identity))
+		mutable valid: Set<FunctionId> = []
+		for identity, index in lowered.identities.functions {
+			if known.includes(identity) { valid.add(small(index)) }
+		}
+		{ program = lowered, kept, recalled = valid }
 	}
+}
+
+-- The rules that follow calls through the whole program. An error can be in a function of an earlier
+-- command, which has no place in the source.
+function wholeErrors = (
+	{ program, sites, limited }: Assembly
+	sourceMap: SourceMap
+	target: checked.Target
+): Array<Diagnostic> throws Unplaced => {
+	mutable errors = try loans.check(program, sites, limited, sourceMap)
+	if errors.length == 0 { errors = try conflicts.check(program, sites) }
+	if errors.length == 0 { errors = try blocking.check(program, sites, target) }
+	errors
+}
+
+-- In the order of the functions: those of the checker, the tests, the entry, and those that only an
+-- earlier command knows.
+function identitiesOf = (program: checked.Program, recalled: Array<Recalled>): Identities => {
+	mutable functions = program.functions.map((owner) => owner.identity)
+	for _test, index in program.tests { functions.push(identity.ofText("%test{index}")) }
+	functions.push(identity.ofText("%entry"))
+	for owner in recalled {
+		if owner.functionId >= functions.length { functions.push(owner.identity) }
+	}
+	{ functions, modules = program.modules.map((module) => module.identity) }
 }
 
 -- The errors in the order of the source, once each.
@@ -149,6 +212,7 @@ function writeFunctions = (
 	builder: Builder
 	file: String
 	notes: Array<Notes?>
+	recalled: Array<Recalled>
 ): Array<Function> mutates builder, notes => {
 	let count = program.functions.length + program.tests.length + 1
 	mutable functions: Array<Function?> = []
@@ -162,6 +226,12 @@ function writeFunctions = (
 		}
 	}
 	for index in free { builder.pending.push({ functionId = small(index), environment = {} }) }
+	for { functionId, owner } in recalled {
+		if functionId < count {
+			use known = at(functions, functionId)
+			known = copy owner
+		}
+	}
 	while let next = builder.pending.pop() {
 		let { functionId, environment } = next
 		let index: Integer = functionId
@@ -177,6 +247,9 @@ function writeFunctions = (
 		if lowered is not none { written.push(lowered) }
 	}
 	written.reverseInPlace()
+	for { functionId, owner } in recalled {
+		if functionId >= count { written.push(copy owner) }
+	}
 	written
 }
 

@@ -1,7 +1,7 @@
 //! The functions that the runtime gives to the standard library: `design/platform.md`. Each one
 //! follows the usual convention, and calls the function `fa_` of the same name.
 
-use fa_ir::{Function, Platform};
+use fa_ir::Platform;
 
 use crate::convention::{Convention, Return};
 use crate::coroutines::{frame, waits};
@@ -9,11 +9,10 @@ use crate::llvm::{BOOLEAN, Machine, Word, list};
 use crate::module::{HIDDEN, Module, Writer};
 use crate::runtime::extension;
 
-pub fn write(module: &mut Module<'_>, function: &Function, platform: &Platform) {
-	let convention = Convention::of(function);
+pub fn write(module: &mut Module<'_>, convention: Convention, platform: &Platform) {
 	let mut writer = module.writer();
 	let arguments = convention.own_arguments();
-	if function.is_async {
+	if convention.waits {
 		writer.open_coroutine(&waits());
 		let inputs: Vec<_> = arguments.chain([frame()]).collect();
 		let waits = writer.call_runtime(&platform.name, Some(BOOLEAN), &inputs);

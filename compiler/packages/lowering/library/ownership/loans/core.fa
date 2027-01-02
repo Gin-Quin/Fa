@@ -13,6 +13,7 @@ use { Diagnostic } = deps.parser.diagnostics
 use { SourceMap } = deps.parser.source
 use { FunctionId } = deps.ir.program.core
 use { at, small } = deps.foundation
+use { Unplaced } = root.diagnostics
 use { valueOf } = root.ownership.flow
 use { valuesOf } = root.ownership.loans.callbacks
 use { Code, newCode } = root.ownership.loans.code
@@ -32,8 +33,9 @@ export namespace = {
 	function check = (
 		program: Program
 		sites: Array<Array<Site>?>
+		limited: Array<Array<UInt32>>
 		sourceMap: SourceMap
-	): Array<Diagnostic> => {
+	): Array<Diagnostic> throws Unplaced => {
 		if not program.functions.some((owner) => owner.body.someStatement(needsCheck)) { return [] }
 		let references = program.functions.map((owner) => functionReferences(owner))
 		let calls = references.map((names) => {
@@ -49,12 +51,9 @@ export namespace = {
 		)
 		if codes.some((code) => code.isParallel()) { for code in codes { code.hasRounds = true } }
 		noteValues(program, codes)
-		for noted, index in sites {
-			if noted is none { continue }
+		for points, index in limited {
 			use code = at(codes, index)
-			for site, point in noted {
-				if site.changesArguments { code.changesArguments.add(point) }
-			}
+			for point in points { code.changesArguments.add(point) }
 		}
 		namePlaces(program, codes, cycles.order)
 		nameSources(program, codes, cycles.order)
@@ -78,7 +77,7 @@ export namespace = {
 		let refusals = found.map((refusals, index) => {
 			(copy refusals).filter((refusal) => isCertain(program, known, small(index), refusal))
 		})
-		report(program, known, sites, refusals, sourceMap)
+		try report(program, known, sites, refusals, sourceMap)
 	}
 }
 

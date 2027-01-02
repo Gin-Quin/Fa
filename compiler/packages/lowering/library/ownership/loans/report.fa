@@ -14,6 +14,7 @@ use {
 use { Diagnostic, error } = deps.parser.diagnostics
 use { SourceMap, SourceSpan } = deps.parser.source
 use { at, small } = deps.foundation
+use { Unplaced } = root.diagnostics
 use { Code } = root.ownership.loans.code
 use { Access } = root.ownership.loans.lent
 use { Root, Spot, Step } = root.ownership.loans.spots
@@ -29,14 +30,14 @@ export namespace = {
 		written: Array<Array<Site>?>
 		refusals: Array<Array<Refusal>>
 		sourceMap: SourceMap
-	): Array<Diagnostic> => {
+	): Array<Diagnostic> throws Unplaced => {
 		mutable errors: Array<Diagnostic> = []
 		mutable seen: Set<String> = []
 		for refused, functionId in refusals {
 			if refused.length == 0 { continue }
 			use code = at(known.codes, functionId)
 			use sites = at(written, functionId)
-			assert sites is not none
+			if sites is none { throw Unplaced.Recalled }
 			for refusal in refused {
 				let found = errorOf(program, known, code, refusal, sites, sourceMap)
 				if seen.add("{found.span.start} {found.code ?? ""}") { errors.push(found) }

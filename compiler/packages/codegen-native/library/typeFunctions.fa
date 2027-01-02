@@ -117,7 +117,7 @@ export namespace = {
 		if known is not none {
 			return known
 		}
-		let address = pointer(symbolOf(module.table, called))
+		let address = pointer(symbolOf(module.table, module.symbols, called))
 
 		-- A recursive type calls the function while it is being written.
 		module.typeFunctions[key] = address
@@ -577,8 +577,9 @@ function canonicalCaptures = (types: Types, captures: Array<Capture>): Array<Cap
 	)
 
 -- The name of the function in the module.
-function symbolOf = (table: LayoutTable, called: TypeFunction): String => {
+function symbolOf = (table: LayoutTable, names: Array<String>, called: TypeFunction): String => {
 	function name = (id: TypeId): String => table.name(id)
+	function nameOf = (id: FunctionId): String => deps.foundation.at(names, id)
 	let whole = when called is {
 		TypeFunction.Transfer as { transfer, from, to } => when transfer is {
 			Transfer.copied => "copy {name(from)} to {name(to)}"
@@ -602,16 +603,16 @@ function symbolOf = (table: LayoutTable, called: TypeFunction): String => {
 				"print inside {name(valueType)}"
 			}
 		TypeFunction.Version as { functionId, places } =>
-			"function {functionId} for ({places.map(placeText).join(", ")})"
+			"function {nameOf(functionId)} for ({places.map(placeText).join(", ")})"
 		TypeFunction.Destroy as { destructor, machine } =>
-			if machine == Machine.row { "destroy the row of {destructor}" } else {
-				"destroy {destructor}"
+			if machine == Machine.row { "destroy the row of {nameOf(destructor)}" } else {
+				"destroy {nameOf(destructor)}"
 			}
 		TypeFunction.Closure as { functionId, captures } =>
-			"closure {functionId} of ({capturesText(table, captures)})"
+			"closure {nameOf(functionId)} of ({capturesText(table, captures)})"
 		TypeFunction.Forward as { signature } => "forward {name(signature)}"
 		TypeFunction.Start as { functionId, captures } =>
-			"start {functionId} with ({capturesText(table, captures)})"
+			"start {nameOf(functionId)} with ({capturesText(table, captures)})"
 		TypeFunction.Close as { worker } => "close {name(worker)}"
 		TypeFunction.Collect as { worker } => "collect {name(worker)}"
 		TypeFunction.Compare as { worker } => "compare {name(worker)}"

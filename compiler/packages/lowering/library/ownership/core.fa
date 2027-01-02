@@ -104,10 +104,18 @@ export namespace = {
 				for id in 0..owner.parameterCount { parameters.push(small(id)) }
 				orderLocals(owner, parameters)
 			}
+			mutable limited: Array<UInt32> = []
+			if found is not none {
+				for site, point in found.statements {
+					if site.changesArguments { limited.push(small(point)) }
+				}
+			}
+			assembly.limited.push(limited)
 			assembly.sites.push(if found is none { none } else { found.statements })
 		}
 		while assembly.sites.length < assembly.program.functions.length {
 			assembly.sites.push(none)
+			assembly.limited.push([])
 		}
 		diagnostics
 	}

@@ -1,5 +1,6 @@
 use { Constant, constantType, FunctionId, Location, ModuleId, Program } = deps.ir.program.core
 use { IntegerRange } = deps.ir.ranges
+use { hexadecimal } = deps.foundation
 use { Cell, noneType, TypeId, TypeKind, Types } = deps.ir.types
 use { LayoutTable, nullable, scalar, stored, tagMachine } = folder.layout
 use { Code, escaped, list, Machine, name as machineName, pointer, quoted, Word, word } = folder.llvm
@@ -28,6 +29,9 @@ export namespace = {
 		-- The types of the program, then those that only the generator names.
 		types: Types
 		table: LayoutTable
+
+		-- What names each function in the symbols.
+		symbols: Array<String>
 
 		-- Whether several threads run a part of the program, and whether one of its functions waits.
 		hasThreads: Boolean
@@ -100,6 +104,8 @@ export namespace = {
 			id
 		}
 
+		function name = (self, id: FunctionId): String => deps.foundation.at(self.symbols, id)
+
 		function contains = (self, file: String): Boolean =>
 			self.files is none or self.files.includes(file)
 
@@ -124,7 +130,11 @@ export namespace = {
 			program: Program
 			id: ModuleId
 		): Word mutates self.globals, self.moduleValues => {
-			let address = pointer(quoted("@", "module {id}"))
+			let identity = program.identities.modules.get(id)
+			let name = if identity is none { "{id}" } else {
+				hexadecimal(identity, 1).toLowerCase()
+			}
+			let address = pointer(quoted("@", "module {name}"))
 			if self.moduleValues.add(id) {
 				self.#addPlace(address, shared, deps.foundation.at(program.modules, id))
 			}

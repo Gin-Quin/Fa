@@ -5,7 +5,7 @@ use std::fmt::{self, Display, Formatter};
 use fa_ir::{Function, FunctionType, Ownership, Type};
 
 use crate::layout::Layout;
-use crate::llvm::{Machine, Word, function_symbol, list};
+use crate::llvm::{Machine, Word, list, quoted};
 
 #[derive(Clone)]
 pub struct Convention {
@@ -41,12 +41,13 @@ pub enum Return {
 }
 
 impl Convention {
-	pub fn of(function: &Function) -> Self {
+	/// How to call the function with this name in the symbols of the units.
+	pub fn of(name: &str, function: &Function) -> Self {
 		let parameters = function.parameters().iter();
 		let is_crossed = (parameters.clone()).any(|local| local.value_type.holds_function());
 		let fails = is_crossed || function.errors.is_some() || function.is_async;
 		Self {
-			symbol: function_symbol("fa.", &function.name),
+			symbol: quoted("@", &format!("fa.{name}")),
 			has_environment: false,
 			result: Return::of(&function.result, fails),
 			fails,
@@ -91,7 +92,7 @@ impl Convention {
 	/// The function that destroys the arguments of a call that never runs.
 	pub fn discard(&self, name: &str) -> Self {
 		Self {
-			symbol: function_symbol("discard ", name),
+			symbol: quoted("@", &format!("discard {name}")),
 			result: Return::Nothing,
 			fails: false,
 			is_crossed: false,

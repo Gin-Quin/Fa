@@ -32,6 +32,16 @@ pub struct Program {
 	pub tests: Vec<Test>,
 	/// What the configuration links, which the text form leaves out.
 	pub libraries: Libraries,
+	/// The text form leaves them out too.
+	pub identities: Identities,
+}
+
+/// Numbers that name the same function and the same module value in every program, while their
+/// positions and the number in a name depend on the others. A program read from its text has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Identities {
+	pub functions: Vec<u64>,
+	pub modules: Vec<u64>,
 }
 
 /// The libraries of C that a program needs, in the order of the linker.

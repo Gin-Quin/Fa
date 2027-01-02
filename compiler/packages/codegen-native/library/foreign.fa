@@ -10,7 +10,6 @@ use { Ownership, TypeId, TypeKind, Types } = deps.ir.types
 use { conventionOf, Giving, noSlots, resultSlot } = folder.convention
 use { integers, LayoutTable } = folder.layout
 use {
-	functionSymbol
 	Machine
 	name as machineName
 	pointer
@@ -30,10 +29,11 @@ export namespace = {
 	function write = (
 		program: Program
 		module: Module
-		written: Function
+		id: FunctionId
 		foreign: Foreign
 	): Void mutates module => {
-		let convention = conventionOf(module.types, module.table, written)
+		use written = program.functionAt(id)
+		let convention = conventionOf(module.types, module.table, module.name(id), written)
 		module.openFunction()
 		if receivesFunction(module.types, written) {
 			-- A call that gives a function to C calls another instance.
@@ -224,7 +224,7 @@ function callSymbol = (
 -- The function that C calls to reach a function of the program.
 function callbackOf = (program: Program, module: Module, id: FunctionId): Word mutates module => {
 	use called = program.functionAt(id)
-	let symbol = functionSymbol("callback ", called.name)
+	let symbol = quoted("@", "callback {module.name(id)}")
 	if not module.addsCallback(id) {
 		return pointer(symbol)
 	}

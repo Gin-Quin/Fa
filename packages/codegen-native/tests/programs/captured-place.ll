@@ -21,7 +21,7 @@ define hidden void @"fa.add"(ptr %.argument0, i64 %.argument1, i64 %.argument2) 
 	ret void
 }
 
-define linkonce_odr hidden ptr @"closure 0 of (place of Int53, place of Int53)"(ptr %.environment, ptr %.result, ptr %.error, i64 %.argument0) #0 {
+define linkonce_odr hidden ptr @"closure add of (place of Int53, place of Int53)"(ptr %.environment, ptr %.result, ptr %.error, i64 %.argument0) #0 {
 	%.1 = getelementptr inbounds i8, ptr %.environment, i64 16
 	%.2 = load ptr, ptr %.1
 	%.3 = getelementptr inbounds i8, ptr %.environment, i64 24
@@ -46,7 +46,7 @@ define hidden void @"fa.main"() #0 {
 	store ptr %"total", ptr %.3
 	%.4 = getelementptr inbounds i8, ptr %".1", i64 24
 	store ptr %"step", ptr %.4
-	store ptr @"closure 0 of (place of Int53, place of Int53)", ptr %"increase"
+	store ptr @"closure add of (place of Int53, place of Int53)", ptr %"increase"
 	%.5 = getelementptr inbounds i8, ptr %"increase", i64 8
 	store ptr %".1", ptr %.5
 	store i64 3, ptr %".6"

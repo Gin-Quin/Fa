@@ -58,6 +58,8 @@ fn data(value: Evaluated, depth: usize, left: &mut usize) -> Result<Data, (&'sta
 		Evaluation::Boolean(value) => Data::Boolean(value),
 		Evaluation::Integer(number) => Data::Integer(number),
 		Evaluation::BigInteger(number) => Data::BigInteger(number.clone()),
+		// The sign of a NaN depends on the processor.
+		Evaluation::Float(number) if number.is_nan() => Data::Float(f64::NAN.to_bits()),
 		Evaluation::Float(number) => Data::Float(number.to_bits()),
 		Evaluation::Text(text) => {
 			let text = String::from_utf16(text);

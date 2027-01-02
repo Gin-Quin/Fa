@@ -99,7 +99,7 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &mut [Option<Notes>], types
 	while let Some(&helper) = plans.pending.get(i) {
 		let (identity, function) = match helper {
 			Helper::Destroy(ty, kept, reversed) => {
-				let kept_identity = kept.map(|ty| types.identity(ty));
+				let kept_identity = kept.map_or(0, |ty| types.identity(ty));
 				let identity = identity(("destroy", types.identity(ty), kept_identity, reversed));
 				(identity, plans.helper(ty, kept, reversed, &file))
 			}

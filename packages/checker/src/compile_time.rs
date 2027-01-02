@@ -467,12 +467,12 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The file of an expression and its place there, which are the same in every round.
-	pub(crate) fn place(&self, index: usize) -> (usize, u32, u32) {
+	pub(crate) fn place(&self, index: usize) -> (u64, u32, u32) {
 		let span = self.span(index);
 		let file = self.tree.source_map.file_index(span.start);
 		let start = self.file_range(file).start;
 		(
-			self.modules.position(file),
+			self.modules.scope_identity(file),
 			(span.start - start) as u32,
 			(span.end - start) as u32,
 		)

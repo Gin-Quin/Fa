@@ -1,7 +1,8 @@
 use { Function, Program } = root.program.core
 use { at } = deps.foundation
 use { attach, Group, Positions } = folder.core
-use { groupsOf, identityOf, moved, originOf, parsed, samplesOf } = folder.testing
+use { typeDigests } = folder.digests
+use { groupsOf, identified, identityOf, moved, parsed, samplesOf } = folder.testing
 use { programText } = root.text.printer
 use { booleanType, newTypes, stringType, TypeId, Types } = root.types
 use { Json } = std.json
@@ -27,7 +28,7 @@ function everything = (): Program => {
 	while functions.length < 30 {
 		functions.push({ ...(copy at(functions, 1)), name = "{functions.length}" })
 	}
-	Program { types, modules = [for 0..30 { booleanType }], functions, entry = 0 }
+	identified({ types, modules = [for 0..30 { booleanType }], functions, entry = 0 })
 }
 
 -- The type at the position 21 of this program, in any table.
@@ -103,12 +104,9 @@ test "the text of a program does not change in another program" {
 
 test "a group does not change with the place of its functions" {
 	let program = parsed(example)
-	let first = Group.of(program, originOf(program), [0, 1])
+	let first = Group.of(program, typeDigests(program.types), [0, 1])
 	let other = moved(program)
-	mutable origin = originOf(other)
-	-- The modules are in the opposite order too, and their identities follow them.
-	origin.modules.reverseInPlace()
-	let second = Group.of(other, origin, [2, 1])
+	let second = Group.of(other, typeDigests(other.types), [2, 1])
 	assert first.toBytes() == second.toBytes()
 }
 
@@ -144,7 +142,7 @@ test "only the functions that name an unknown one are refused" {
 
 test "no cut or changed byte gives a group" {
 	let program = parsed(example)
-	let bytes = Group.of(program, originOf(program), [0, 1, 2]).toBytes()
+	let bytes = Group.of(program, typeDigests(program.types), [0, 1, 2]).toBytes()
 	assert Group.fromBytes(bytes) is not none
 	for length in 0..bytes.length { assert Group.fromBytes(bytes[0..length]) is none }
 	for position in 0..bytes.length {
@@ -158,7 +156,7 @@ test "no cut or changed byte gives a group" {
 
 test "a group without a function is a group" {
 	let program = parsed(example)
-	let bytes = Group.of(program, originOf(program), []).toBytes()
+	let bytes = Group.of(program, typeDigests(program.types), []).toBytes()
 	mutable groups = [Group.fromBytes(bytes) ?? only([])]
 	mutable types = newTypes()
 	assert attach(groups, types, {})

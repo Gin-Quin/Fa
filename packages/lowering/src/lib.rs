@@ -11,12 +11,12 @@ use fa_checker::checked::{
 	self, ArithmeticOperator, ComparisonOperator, Expression, ExpressionKind, ObjectPart, Target,
 	TemplatePart, Type,
 };
-use fa_checker::{Diagnostic, SourceMap, SourceSpan};
+use fa_checker::{Diagnostic, SourceMap, SourceSpan, identity};
 use fa_ir::{
 	BinaryOperator, Block, Call, Callee, Constant, FieldOrigin, FloatFunction, Foreign,
-	ForeignCode, Function, FunctionId, Label, LengthUse, Libraries, Local, LocalId, Location,
-	ModuleId, Operand, Outside, Overflow, Parallel, Passing, PathStep, Place, Program, Statement,
-	UnaryOperator, Value,
+	ForeignCode, Function, FunctionId, Identities, Label, LengthUse, Libraries, Local, LocalId,
+	Location, ModuleId, Operand, Outside, Overflow, Parallel, Passing, PathStep, Place, Program,
+	Statement, UnaryOperator, Value,
 };
 use fa_parallel::in_parallel;
 
@@ -150,7 +150,7 @@ fn assemble(
 		result.map_or(Type::Void, |expression| expression.value_type)
 	};
 	let mut root = |name: String, body| {
-		pieces.push(Piece::new(0));
+		pieces.push(Piece::new(identity(name.as_str())));
 		functions.push(None);
 		sources.push(Source {
 			name,
@@ -193,6 +193,7 @@ fn assemble(
 			entry,
 			tests,
 			libraries: Libraries::default(),
+			identities: Identities::default(),
 		},
 		functions: pieces,
 		modules: modules

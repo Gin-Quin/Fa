@@ -1,5 +1,6 @@
 use { at, Hasher, small } = deps.foundation
-use { attach, Group, Origin, Positions } = folder.core
+use { attach, Group, Positions } = folder.core
+use { typeDigests } = folder.digests
 use { FunctionId, Program } = root.program.core
 use { parse } = root.text.parser
 use { newTypes, stringType, TypeId, TypeKind } = root.types
@@ -23,7 +24,16 @@ export namespace = {
 			none
 		}
 		assert program is not none
-		program
+		identified(program)
+	}
+
+	-- The program with an identity for each of its names.
+	function identified = (program: Program): Program => Program {
+		...(copy program)
+		identities = {
+			functions = program.functions.map((owner) => identityOf(owner.name))
+			modules = program.modules.map((_module, index) => identityOf("{index}"))
+		}
 	}
 
 	function identityOf = (name: String): UInt64 => {
@@ -32,23 +42,16 @@ export namespace = {
 		hasher.finish()
 	}
 
-	function originOf = (program: Program): Origin =>
-		Origin.of(
-			program
-			program.functions.map((owner) => identityOf(owner.name))
-			program.modules.map((_module, index) => identityOf("{index}"))
-		)
-
 	-- A group for each file, from the bytes that a cache would hold.
 	function groupsOf = (program: Program): Array<Group> => {
-		let origin = originOf(program)
+		let types = typeDigests(program.types)
 		mutable files: Map<String, Array<FunctionId>> = []
 		for owner, index in program.functions {
 			files.getOrInsert(owner.file, []).push(small(index))
 		}
 		[
 			for (_file, functions) in files {
-				let group = Group.fromBytes(Group.of(program, origin, functions).toBytes())
+				let group = Group.fromBytes(Group.of(program, types, functions).toBytes())
 				assert group is not none
 				group
 			}
@@ -58,14 +61,14 @@ export namespace = {
 	-- The same program with its functions and its modules in the opposite order, and with other types
 	-- before its own. The types of its modules are fixed ones, which groups do not hold.
 	function moved = (program: Program): Program => {
-		let origin = originOf(program)
+		let { identities } = copy program
 		let functionCount = program.functions.length
 		let moduleCount = program.modules.length
 		mutable positions: Positions = {}
-		for identity, index in origin.functions {
+		for identity, index in identities.functions {
 			positions.functions[identity] = small(functionCount - 1 - index)
 		}
-		for identity, index in origin.modules {
+		for identity, index in identities.modules {
 			positions.modules[identity] = small(moduleCount - 1 - index)
 		}
 		mutable types = newTypes()
@@ -88,6 +91,10 @@ export namespace = {
 			modules = [for index in 0..moduleCount { at(program.modules, moduleCount - 1 - index) }]
 			functions
 			entry = small(functionCount - 1 - program.entry)
+			identities = {
+				functions = identities.functions.reverse()
+				modules = identities.modules.reverse()
+			}
 		}
 	}
 }

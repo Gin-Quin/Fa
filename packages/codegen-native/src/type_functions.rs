@@ -3,7 +3,6 @@
 //! An operation on a scalar is written in place. On an aggregate it is a call of a function that
 //! the module writes once for the type.
 
-use std::fmt::{self, Display, Formatter};
 use std::ptr;
 use std::sync::Arc;
 
@@ -89,9 +88,10 @@ pub fn name(value_type: &Type) -> String {
 	shortened(&value_type.to_string())
 }
 
-/// The name of the function in the module.
-impl Display for TypeFunction {
-	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+impl TypeFunction {
+	/// The name of the function in the module, from those of the functions of the program.
+	pub fn symbol(&self, names: &[String]) -> String {
+		let function = |id: &FunctionId| &names[id.index()];
 		let name = match self {
 			Self::Transfer(Transfer::Copy, from, to) => {
 				format!("copy {} to {}", name(from), name(to))
@@ -122,21 +122,21 @@ impl Display for TypeFunction {
 			Self::Print(Context::Inside, value_type) => {
 				format!("print inside {}", name(value_type))
 			}
-			Self::Version(function, places) => {
+			Self::Version(id, places) => {
 				let places = places.iter().map(|(position, machine)| match machine {
 					Machine::Row => format!("row {position}"),
 					Machine::Present(false) => format!("present {position}"),
 					_ => format!("present row {position}"),
 				});
 				let places: Vec<_> = places.collect();
-				format!("function {} for ({})", function.0, list(&places))
+				format!("function {} for ({})", function(id), list(&places))
 			}
 			Self::Destroy(destructor, Machine::Row) => {
-				format!("destroy the row of {}", destructor.index())
+				format!("destroy the row of {}", function(destructor))
 			}
-			Self::Destroy(destructor, _) => format!("destroy {}", destructor.index()),
-			Self::Closure(function, captures) => {
-				format!("closure {} of ({})", function.0, list(captures))
+			Self::Destroy(destructor, _) => format!("destroy {}", function(destructor)),
+			Self::Closure(id, captures) => {
+				format!("closure {} of ({})", function(id), list(captures))
 			}
 			Self::Forward(signature) => {
 				format!(
@@ -144,19 +144,17 @@ impl Display for TypeFunction {
 					name(&Type::Function(Box::new(signature.clone())))
 				)
 			}
-			Self::Start(function, captures) => {
-				format!("start {} with ({})", function.0, list(captures))
+			Self::Start(id, captures) => {
+				format!("start {} with ({})", function(id), list(captures))
 			}
 			Self::Close(worker) => format!("close {}", name(&Type::Cell(worker.clone()))),
 			Self::Collect(worker) => format!("collect {}", name(&Type::Cell(worker.clone()))),
 			Self::Compare(worker) => format!("compare {}", name(&Type::Cell(worker.clone()))),
 			Self::StopOverflow([left, right]) => format!("stop overflow {left} {right}"),
 		};
-		output.write_str(&symbol(&name))
+		symbol(&name)
 	}
-}
 
-impl TypeFunction {
 	pub fn write(&self, module: &mut Module<'_>, symbol: &str) -> Result<()> {
 		if let Self::Version(function, places) = self {
 			return function::write_version(module, *function, symbol, places);

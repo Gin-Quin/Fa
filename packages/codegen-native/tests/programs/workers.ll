@@ -224,14 +224,14 @@ define linkonce_odr hidden void @"release { counter: Worker<\22Counter@1f\22, { 
 	ret void
 }
 
-define linkonce_odr hidden ptr @"closure 2 of (value)"(ptr %.environment, ptr %.result, ptr %.error) #0 {
+define linkonce_odr hidden ptr @"closure show of (value)"(ptr %.environment, ptr %.result, ptr %.error) #0 {
 	%.1 = getelementptr inbounds i8, ptr %.environment, i64 16
 	%.2 = load ptr, ptr %.1
 	call void @"fa.show"(ptr %.result, ptr %.2)
 	ret ptr null
 }
 
-define linkonce_odr hidden ptr @"start 0 with (value, value)"(ptr %.argument0, i64 %.argument1) #1 {
+define linkonce_odr hidden ptr @"start put with (value, value)"(ptr %.argument0, i64 %.argument1) #1 {
 	%".caller" = alloca ptr, align 8
 	%.answer = alloca ptr, align 8, !coro.outside.frame !0
 	%".3" = alloca ptr, align 8
@@ -270,13 +270,13 @@ define linkonce_odr hidden ptr @"start 0 with (value, value)"(ptr %.argument0, i
 	ret ptr %.12
 }
 
-define linkonce_odr hidden void @"destroy 4"(ptr %.first) #0 {
+define linkonce_odr hidden void @"destroy end"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @"fa.end"(ptr %.1)
 	ret void
 }
 
-define linkonce_odr hidden ptr @"start 1 with (value, value)"(ptr %.argument0, i64 %.argument1) #1 {
+define linkonce_odr hidden ptr @"start hide with (value, value)"(ptr %.argument0, i64 %.argument1) #1 {
 	%".caller" = alloca ptr, align 8
 	%.answer = alloca ptr, align 8, !coro.outside.frame !0
 	%".3" = alloca ptr, align 8
@@ -355,7 +355,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	%.12 = load ptr, ptr %"counter"
 	%.13 = call ptr @"short fa_environment_copy"(ptr %.12)
 	store ptr %.13, ptr %.11
-	store ptr @"closure 2 of (value)", ptr %"%1"
+	store ptr @"closure show of (value)", ptr %"%1"
 	%.14 = getelementptr inbounds i8, ptr %"%1", i64 8
 	store ptr %.10, ptr %.14
 	%.15 = load ptr, ptr %"log"
@@ -366,7 +366,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	call void @fa_observer_watch(ptr %.15, ptr %.17, ptr %.19)
 	%.20 = load ptr, ptr %"counter"
 	%.21 = call ptr @"short fa_environment_copy"(ptr %.20)
-	%.22 = call ptr @"start 0 with (value, value)"(ptr %.21, i64 7)
+	%.22 = call ptr @"start put with (value, value)"(ptr %.21, i64 7)
 	%.23 = getelementptr inbounds i8, ptr %.21, i64 40
 	%.24 = call ptr @fa_task_send(ptr %.22, ptr @.4, i1 zeroext false, ptr %.21, ptr %.23)
 	store ptr %.24, ptr %"first"
@@ -409,7 +409,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	br i1 %.46, label %.47, label %.48
 .47:
 	store i1 false, ptr %"log is live"
-	call void @"destroy 4"(ptr %"log")
+	call void @"destroy end"(ptr %"log")
 	br label %.49
 .48:
 	br label %.49
@@ -434,7 +434,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	call void @fa_write_line(i1 zeroext false)
 	%.58 = load ptr, ptr %"counter"
 	%.59 = call ptr @"short fa_environment_copy"(ptr %.58)
-	%.60 = call ptr @"start 1 with (value, value)"(ptr %.59, i64 9)
+	%.60 = call ptr @"start hide with (value, value)"(ptr %.59, i64 9)
 	%.61 = getelementptr inbounds i8, ptr %.59, i64 40
 	%.62 = call ptr @fa_task_send(ptr %.60, ptr @.4, i1 zeroext false, ptr %.59, ptr %.61)
 	store ptr %.62, ptr %"second"
@@ -467,7 +467,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	br i1 %.79, label %.80, label %.81
 .80:
 	store i1 false, ptr %"log is live"
-	call void @"destroy 4"(ptr %"log")
+	call void @"destroy end"(ptr %"log")
 	br label %.82
 .81:
 	br label %.82
@@ -480,7 +480,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 .66:
 	%.85 = load ptr, ptr %"counter"
 	%.86 = call ptr @"short fa_environment_copy"(ptr %.85)
-	%.87 = call ptr @"start 0 with (value, value)"(ptr %.86, i64 7)
+	%.87 = call ptr @"start put with (value, value)"(ptr %.86, i64 7)
 	%.88 = getelementptr inbounds i8, ptr %.86, i64 40
 	%.89 = call ptr @fa_task_send(ptr %.87, ptr @.4, i1 zeroext false, ptr %.86, ptr %.88)
 	store ptr %.89, ptr %"third"
@@ -515,7 +515,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	br i1 %.107, label %.108, label %.109
 .108:
 	store i1 false, ptr %"log is live"
-	call void @"destroy 4"(ptr %"log")
+	call void @"destroy end"(ptr %"log")
 	br label %.110
 .109:
 	br label %.110
@@ -550,7 +550,7 @@ define hidden ptr @"fa.main"(ptr %.result, ptr %.error) #1 {
 	br i1 %.123, label %.124, label %.125
 .124:
 	store i1 false, ptr %"log is live"
-	call void @"destroy 4"(ptr %"log")
+	call void @"destroy end"(ptr %"log")
 	br label %.126
 .125:
 	br label %.126

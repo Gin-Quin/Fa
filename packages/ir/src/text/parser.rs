@@ -163,6 +163,7 @@ impl<'text> Parser<'text> {
 			entry,
 			tests,
 			libraries: Libraries::default(),
+			identities: Identities::default(),
 		})
 	}
 

@@ -69,7 +69,7 @@ define linkonce_odr hidden void @"release { text: String, first: Int53 }"(ptr %.
 	ret void
 }
 
-define linkonce_odr hidden ptr @"closure 0 of (value, value)"(ptr %.environment, ptr %.result, ptr %.error, i64 %.argument0) #0 {
+define linkonce_odr hidden ptr @"closure lengthen of (value, value)"(ptr %.environment, ptr %.result, ptr %.error, i64 %.argument0) #0 {
 	%.1 = getelementptr inbounds i8, ptr %.environment, i64 16
 	%.2 = load ptr, ptr %.1
 	%.3 = getelementptr inbounds i8, ptr %.environment, i64 24
@@ -100,7 +100,7 @@ define hidden void @"fa.main"() #0 {
 	%.4 = getelementptr inbounds i8, ptr %.2, i64 16
 	%.5 = load ptr, ptr %"text"
 	store ptr %.5, ptr %.4
-	store ptr @"closure 0 of (value, value)", ptr %"step"
+	store ptr @"closure lengthen of (value, value)", ptr %"step"
 	%.6 = getelementptr inbounds i8, ptr %"step", i64 8
 	store ptr %.2, ptr %.6
 	call void @llvm.memcpy.p0.p0.i64(ptr %"other", ptr %"step", i64 16, i1 false)

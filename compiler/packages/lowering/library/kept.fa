@@ -1,0 +1,162 @@
+use checked = deps.checker.checked.core
+use { at, small } = deps.foundation
+use { Input, Output } = deps.ir.binary
+use { attach, Group, Positions } = deps.ir.binary.core
+use { typeDigests } = deps.ir.binary.digests
+use { Name } = deps.ir.binary.index
+use { Function, FunctionId, Program } = deps.ir.program.core
+use { Reference, functionReferences } = deps.ir.program.references
+use { Types } = deps.ir.types
+
+---
+The functions of a file in the form that the next commands take back, as long as the checker does not
+read its bodies again. With them are all those that no file declares and that its code can reach:
+closures, specialized functions and destructors. So a program finds there all that it needs, when it
+also has the other files that this one uses.
+---
+export namespace = {
+	type Kept = {
+		group: Group
+
+		-- The calls of each function through a value whose type says that they only change their
+		-- arguments, as places among its statements. The IR keeps no trace of it.
+		limited: Map<UInt64, Array<UInt32>>
+
+		function toBytes = (self): Bytes => {
+			mutable output: Output = {}
+			output.length(self.limited.size)
+			for (identity, points) in self.limited {
+				output.word(identity)
+				output.numbers(points)
+			}
+			output.raw(self.group.toBytes())
+			output.toBytes()
+		}
+
+		-- None when they are not those that `toBytes` gives.
+		function fromBytes = (bytes: Bytes): Kept? => {
+			mutable input: Input = { bytes = copy bytes }
+			mutable limited: Map<UInt64, Array<UInt32>> = []
+			for 0..input.length() { limited[input.word()] = input.numbers() }
+			if input.isDamaged or input.position > bytes.length { return none }
+			let group = Group.fromBytes(bytes[input.position..bytes.length]) ?? return none
+			Kept { group, limited }
+		}
+	}
+
+	-- A function that an earlier command lowered, at its place in the program of this one.
+	type Recalled = {
+		functionId: FunctionId
+		identity: UInt64
+		owner: Function
+		limited: Array<UInt32>
+	}
+
+	---
+	The functions whose bodies the checker did not read, then those that they need and that the checker
+	does not list, whose places start at `free`. None when one of them is missing, or when two files
+	don't define a type in the same way.
+	---
+	function recall = (
+		program: checked.Program
+		types: Types
+		files: Array<Kept>
+		free: Integer
+	): Array<Recalled>? mutates types => {
+		mutable positions: Positions = {}
+		mutable wanted: Array<UInt64> = []
+		for { identity, isReused }, index in program.functions {
+			positions.functions[identity] = small(index)
+			if isReused { wanted.push(identity) }
+		}
+		if wanted.length == 0 { return [] }
+		for { identity }, index in program.modules { positions.modules[identity] = small(index) }
+		mutable places: Map<UInt64, Place> = []
+		for { group }, file in files {
+			for { identity }, index in group.index.functions {
+				places.getOrInsert(identity, { file, index })
+			}
+		}
+		mutable found: Array<Place> = []
+		mutable next = free
+		while let identity = copy wanted.get(found.length) {
+			let place = copy places.get(identity) ?? return none
+			found.push(place)
+			for name in at(files, place.file).group.namesOf(place.index) {
+				if name is not Name.Function or positions.functions.includes(name.identity) {
+					continue
+				}
+				positions.functions[name.identity] = small(next)
+				next += 1
+				wanted.push(name.identity)
+			}
+		}
+		mutable groups = files.map((kept) => copy kept.group)
+		if not attach(groups, types, positions) { return none }
+		function read = (place: Place): Recalled? => {
+			let owner = at(groups, place.file).functionOf(place.index) ?? return none
+			let { identity } = at(at(groups, place.file).index.functions, place.index)
+			Recalled {
+				functionId = positions.functions.get(identity) ?? return none
+				identity
+				owner
+				limited = copy at(files, place.file).limited.get(identity) ?? []
+			}
+		}
+		let recalled = @if std.build.target is "native" {
+			std.parallel.map(found, read)
+		} @else {
+			found.map(read)
+		}
+		[for owner in recalled { owner ?? return none }]
+	}
+
+	---
+	What to keep of some files of a program, each one given by the identities of its functions. The
+	files declare the first functions of the program.
+	---
+	function keep = (
+		program: Program
+		limited: Array<Array<UInt32>>
+		declared: Integer
+		files: Array<Array<UInt64>>
+	): Array<Kept> => {
+		if files.length == 0 { return [] }
+		let digests = typeDigests(program.types)
+		mutable positions: Map<UInt64, FunctionId> = []
+		for identity, index in program.identities.functions { positions[identity] = small(index) }
+		function write = (file: Array<UInt64>): Kept => {
+			mutable functions: Set<FunctionId> = []
+			mutable order: Array<FunctionId> = []
+			for identity in file {
+				-- Nothing needs a missing one, such as a specialized function that only a generic
+				-- declaration reaches.
+				let functionId = positions.get(identity) ?? continue
+				if functions.add(functionId) { order.push(functionId) }
+			}
+			mutable points: Map<UInt64, Array<UInt32>> = []
+			mutable next = 0
+			while let functionId = order.get(next) {
+				next += 1
+				use places = at(limited, functionId)
+				if places.length > 0 {
+					points[at(program.identities.functions, functionId)] = copy places
+				}
+				for reference in functionReferences(program.functionAt(functionId)) {
+					if reference is not Reference.Function { continue }
+					let called = reference.functionId
+					if called >= declared and functions.add(called) { order.push(called) }
+				}
+			}
+			Kept { group = Group.of(program, digests, order), limited = points }
+		}
+		@if std.build.target is "native" {
+			std.parallel.map(files, write)
+		} @else {
+			files.map(write)
+		}
+	}
+}
+
+-- A function among those of the kept files.
+type Place = { file: Integer, index: Integer }

@@ -72,20 +72,15 @@ enum Target {
 /// Writes a function of the program.
 pub fn write(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 	let function = module.program.function(id);
+	let convention = module.overview.conventions[id.index()].clone();
 	if let Some(foreign) = function.foreign() {
-		return foreign::write(module, function, foreign);
+		return foreign::write(module, convention, function, foreign);
 	}
 	if let Some(given) = function.platform() {
-		platform::write(module, function, given);
+		platform::write(module, convention, given);
 		return Ok(());
 	}
-	write_body(
-		module,
-		id,
-		Convention::of(function),
-		HIDDEN,
-		&function.body.statements,
-	)
+	write_body(module, id, convention, HIDDEN, &function.body.statements)
 }
 
 /// Writes the version of a function that receives these kinds of addresses.

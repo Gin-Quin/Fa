@@ -81,11 +81,9 @@ impl<'a> Module<'a> {
 
 	/// How to call the function that destroys the arguments of another one.
 	pub fn discard_convention(&mut self, function: FunctionId) -> Convention {
-		let name = &self.program.function(function).name;
-		self.declared(
-			function,
-			self.overview.conventions[function.index()].discard(name),
-		)
+		let convention = &self.overview.conventions[function.index()];
+		let name = &self.overview.names[function.index()];
+		self.declared(function, convention.discard(name))
 	}
 
 	fn declared(&mut self, id: FunctionId, convention: Convention) -> Convention {
@@ -109,7 +107,12 @@ impl<'a> Module<'a> {
 
 	/// The place of a module value, which the entry fills.
 	pub fn module_value(&mut self, id: ModuleId) -> Word {
-		let address = Word::pointer(quoted("@", &format!("module {}", id.0)));
+		let identity = self.program.identities.modules.get(id.index());
+		let name = match identity {
+			Some(identity) => format!("module {identity:x}"),
+			None => format!("module {}", id.0),
+		};
+		let address = Word::pointer(quoted("@", &name));
 		if self.module_values.insert(id) {
 			self.add_place(&address, SHARED, &self.program.modules[id.index()]);
 		}
@@ -359,7 +362,7 @@ impl<'module, 'a> Writer<'module, 'a> {
 		if let Some(address) = self.module.type_functions.get(&function) {
 			return Ok(address.clone());
 		}
-		let address = Word::pointer(&function);
+		let address = Word::pointer(function.symbol(&self.module.overview.names));
 		// A recursive type calls the function while it is being written.
 		(self.module.type_functions).insert(function.clone(), address.clone());
 		function.write(self.module, &address.name)?;

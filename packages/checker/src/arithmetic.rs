@@ -268,7 +268,7 @@ impl<'tree> Checker<'tree> {
 		}
 		if matches!(
 			wants,
-			Wants::Operand | Wants::NumericOperand(_) | Wants::Discard
+			Wants::Operand | Wants::NumericOperand(_) | Wants::Number | Wants::Discard
 		) {
 			let base = IntegerBase::intermediate(&found, self.wide_hint(wants));
 			return Some(base.whole(self.target));

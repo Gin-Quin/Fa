@@ -54,6 +54,8 @@ export namespace = {
 		parameters: Array<ValueType>
 		-- The type of the function chooses the result when nothing does.
 		result: ValueType? = none
+		-- What the body of a lambda wants then.
+		inferred: Wants = Wants.Any
 		-- The positions of the arguments that the function takes.
 		owned: Array<Integer> = []
 		isAsync: Boolean = false
@@ -664,6 +666,7 @@ function callbackValue = (
 		result = result ?? ValueType.Never
 		contract = Contract { access = Access.taking(usage.owned) }
 	}
+	let inferred: Wants? = if result is none { usage.inferred } else { none }
 	localFunctions.lending(
 		checker
 		body
@@ -672,7 +675,7 @@ function callbackValue = (
 			checker.nested(
 				span
 				1
-				(checker): Value? => lambdas.lambda(checker, body, node, expected, result is none)
+				(checker): Value? => lambdas.lambda(checker, body, node, expected, inferred)
 			)
 	)
 }

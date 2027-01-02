@@ -218,7 +218,7 @@ export namespace = {
 		let known = checker.state.diagnostics.length
 		let value = checker.nested(checker.span(index), 1, (checker): Value? => {
 			mutable declaration = LocalDeclaration { property = PropertyCode.computes }
-			lambdas.withDeclaration(checker, body, index, expected, false, declaration)
+			lambdas.withDeclaration(checker, body, index, expected, none, declaration)
 		})
 		if value is none {
 			places.explainNarrowed(checker, body, index, known)

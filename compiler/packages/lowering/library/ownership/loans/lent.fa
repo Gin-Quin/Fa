@@ -67,11 +67,11 @@ export namespace = {
 		}
 		Loan.Held as { parameter } => when second is {
 			Loan.Place => 1
-			Loan.Held as { parameter as other } => Integer(parameter) - other
+			Loan.Held as { parameter as other } => parameter - other
 			Loan.Sources => -1
 		}
 		Loan.Sources as { parameter } =>
-			if second is Loan.Sources { Integer(parameter) - second.parameter } else { 1 }
+			if second is Loan.Sources { parameter - second.parameter } else { 1 }
 	}
 
 	-- A loan with the statement where it began.

@@ -76,7 +76,7 @@ function rehearsePass = (
 ): Boolean mutates checker.state, outer, declaration => {
 	mutable known = copy declaration.function_
 	rehearse(checker, (checker) => {
-		lambdas.lambdaBody(checker, outer, index, expected, false, declaration)
+		lambdas.lambdaBody(checker, outer, index, expected, none, declaration)
 	})
 	use found = declaration.function_
 	if found is none {

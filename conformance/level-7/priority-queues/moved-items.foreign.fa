@@ -1,0 +1,31 @@
+-- The queue keeps the items themselves, and gives them back. Each is destroyed once.
+use { PriorityQueue } = std.collections
+
+type Handle = {
+	id: Integer
+
+	function destroy = (self) => console.log("end {self.id}")
+}
+
+function visit = () => {
+	mutable handles: PriorityQueue<Handle> = { compare = (first, second) => first.id - second.id }
+	let third = Handle { id = 3 }
+	handles.add(third)
+	for id in [5, 1, 4, 2] {
+		handles.add(Handle { id })
+	}
+	console.log("first {handles.first()?.id ?? 0}")
+	let first = handles.takeFirst()
+	handles.takeFirst()
+	console.log("{handles.size} left")
+	console.log("taken {first?.id ?? 0}")
+}
+visit()
+-- prints: first 1
+-- prints: end 2
+-- prints: 3 left
+-- prints: taken 1
+-- prints: end 1
+-- prints: end 5
+-- prints: end 4
+-- prints: end 3

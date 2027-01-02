@@ -621,6 +621,9 @@ export namespace = {
 		Operand
 		-- A numeric operand can adapt to a wide destination or its other operand.
 		NumericOperand = { base: IntegerBase? }
+		-- A number that a function gives to code which only reads it, like the order of two items.
+		-- It is exact like an operand, in each branch too.
+		Number
 		-- An item of the list literal around this code, or none: the code adds it to the list.
 		Item
 		-- A constructor supplies a type for list literals in its source.

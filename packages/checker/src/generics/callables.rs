@@ -37,7 +37,7 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		index: usize,
 		expected: &FunctionType,
-		infer_result: bool,
+		inferred: Option<Wants>,
 	) -> Option<Value> {
 		let span = self.span(index);
 		let parameters = syntax::function_generics(self.tree, index);
@@ -53,7 +53,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let usage = Usage::Callback(
 			&expected.parameters,
-			(!infer_result).then_some(expected.result),
+			inferred.is_none().then_some(expected.result),
 		);
 		let mut slots = vec![None; parameters.len()];
 		self.infer_arguments(template, usage, &mut slots, span)?;
@@ -65,7 +65,7 @@ impl<'tree> Checker<'tree> {
 					body,
 					index,
 					Some(expected),
-					infer_result,
+					inferred,
 					&mut LocalDeclaration::default(),
 				)
 			});
@@ -915,7 +915,7 @@ impl<'tree> Checker<'tree> {
 		let value = captures.check(body, |scope| {
 			scope.access.captures.borrowed = Some(index);
 			let declaration = &mut LocalDeclaration::default();
-			let value = self.with_declaration(scope, index, Some(expected), false, declaration)?;
+			let value = self.with_declaration(scope, index, Some(expected), None, declaration)?;
 			if let ExpressionKind::Closure(function, _) = value.expression.kind {
 				let changes = scope.access.captures.called(&value.expression);
 				writes = Some((function, changes));

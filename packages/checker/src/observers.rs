@@ -75,7 +75,7 @@ impl<'tree> Checker<'tree> {
 			..LocalDeclaration::default()
 		};
 		let block = self.lending(body, index, |checker, body| {
-			checker.with_declaration(body, index, Some(&expected), false, &mut declaration)
+			checker.with_declaration(body, index, Some(&expected), None, &mut declaration)
 		})?;
 		let block = self.bind_callback_requirements(body, block)?;
 		let Type::Function(id) = block.value_type() else {

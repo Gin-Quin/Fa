@@ -14,7 +14,7 @@ use {
 use { declared } = deps.ir.program.locals
 use { Types } = deps.ir.types
 use { SourceSpan } = deps.parser.source
-use { append, ascending, at } = deps.foundation
+use { append, at } = deps.foundation
 use { createdFunction, Flow, valueOf } = root.ownership.flow
 use { Places } = root.ownership.places
 
@@ -395,7 +395,7 @@ function objectInputs = (
 		}
 	}
 	values
-		.sort((first, second) => ascending(first.field, second.field))
+		.sort((first, second) => first.field - second.field)
 		.map((value) => value.source)
 }
 

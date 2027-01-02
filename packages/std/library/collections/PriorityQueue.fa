@@ -1,0 +1,102 @@
+---
+A collection that gives its smallest item first. Items that compare equal leave in the order of
+their arrival.
+---
+export type<Item, Difference: Integer | Float | BigInt = Integer> = {
+	-- Gives a negative number when `first` leaves before `second`, as for `sort`. Numbers and texts
+	-- have an order of their own.
+	readonly compare: Order<Item, Difference>
+	readonly size: Integer where self >= 0 = 0
+	-- One tree, or none. A method that changes them can hold several.
+	#trees: Array<Tree<Item>> = []
+	#arrivals = 0
+
+	-- Keeps the item itself: write `copy item` to use yours afterwards.
+	function add = (self, item: Owned<Item>) mutates self => {
+		if item is not Item { return }
+		self.#trees.push({ item, arrival = self.#arrivals })
+		self.#arrivals += 1
+		self.size += 1
+		self.#join()
+	}
+
+	function first = (self): (Item in self.#trees)? => {
+		if self.#trees.length > 0 { self.#trees[0].item } else { none }
+	}
+
+	function takeFirst = (self): Item? mutates self => {
+		let first = self.#trees.pop() ?? return none
+		if self.size > 0 { self.size -= 1 }
+		mutable { item, later } = first
+		-- Joins them two by two before all together, so that the next call finds fewer of them.
+		while let tree = later.pop() {
+			self.#trees.push(tree)
+			let other = later.pop()
+			if other is not none {
+				self.#trees.push(other)
+				self.#join()
+			}
+		}
+		while self.#trees.length > 1 { self.#join() }
+		item
+	}
+
+	-- Puts one of the last two trees under the other.
+	function #join = (self) mutates self => {
+		mutable last = self.#trees.pop() ?? return
+		if self.#trees.length > 0 {
+			use before = self.#trees[-1]
+			if self.#isBefore(before, last) {
+				before.later.push(last)
+				return
+			}
+		}
+		let other = self.#trees.pop()
+		if other is not none { last.later.push(other) }
+		self.#trees.push(last)
+	}
+
+	function #isBefore = (self, first: Tree<Item>, second: Tree<Item>): Boolean => {
+		@if None is Order<Item, Difference> {
+			use compare = self.compare
+			if compare is not none { return isBeforeWith<Item, Difference>(compare, first, second) }
+			-- `NaN` is last. Nobody can tell two equal numbers or texts from each other.
+			let { item } = first
+			let other = second.item
+			item < other or other != other and item == item
+		} @else {
+			isBeforeWith<Item, Difference>(self.compare, first, second)
+		}
+	}
+}
+
+-- An item, and those that leave after it.
+type Tree<Item> = {
+	item: Item
+	arrival: Integer
+	later: Array<Tree<Item>> = []
+}
+
+type Comparator<Item, Difference> = (first: Item, second: Item) => Difference
+
+-- Only the items without an order of their own need a comparator.
+type Order<Item, Difference> = when Item is {
+	String | Float | BigInt => Comparator<Item, Difference>?
+	Int128 => Comparator<Item, Difference>?
+	UInt128 | Percentage => Comparator<Item, Difference>?
+	else => Comparator<Item, Difference>
+}
+
+-- A parameter that could hold a task owns its argument, instead of borrowing it.
+type Owned<Item> = Item | Task<Never>
+
+function isBeforeWith = <Item, Difference: Integer | Float | BigInt>(
+	compare: Comparator<Item, Difference>
+	first: Tree<Item>
+	second: Tree<Item>
+): Boolean => {
+	let difference = compare(first.item, second.item)
+	if difference < 0 { return true }
+	-- As for `sort`, two items with the difference `NaN` are equal.
+	not (difference > 0) and first.arrival < second.arrival
+}

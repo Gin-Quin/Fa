@@ -68,8 +68,7 @@ impl<'tree> Checker<'tree> {
 				}
 				Some(value)
 			} else {
-				let value =
-					checker.with_declaration(outer, index, None, false, &mut declaration)?;
+				let value = checker.with_declaration(outer, index, None, None, &mut declaration)?;
 				let function = declaration.function.as_mut()?;
 				if function.instances.is_none() && function.borrowed.contains(&true) {
 					function.instances = Some(checker.reserve_local(outer, index, name));
@@ -90,22 +89,23 @@ impl<'tree> Checker<'tree> {
 		Some(statements::initialize(self, outer, local, value, None))
 	}
 
+	/// `inferred` is what the body wants when its result type is not that of `expected`.
 	pub fn lambda(
 		&mut self,
 		outer: &mut Body<'tree>,
 		index: usize,
 		expected: Option<&FunctionType>,
-		infer_result: bool,
+		inferred: Option<Wants>,
 	) -> Option<Value> {
 		if !syntax::function_generics(self.tree, index).is_empty() {
 			let Some(expected) = expected else {
 				self.generic_storage(index);
 				return None;
 			};
-			return self.generic_lambda(outer, index, expected, infer_result);
+			return self.generic_lambda(outer, index, expected, inferred);
 		}
 		let declaration = &mut LocalDeclaration::default();
-		self.with_declaration(outer, index, expected, infer_result, declaration)
+		self.with_declaration(outer, index, expected, inferred, declaration)
 	}
 
 	pub(crate) fn with_declaration(
@@ -113,7 +113,7 @@ impl<'tree> Checker<'tree> {
 		outer: &mut Body<'tree>,
 		index: usize,
 		expected: Option<&FunctionType>,
-		infer_result: bool,
+		inferred: Option<Wants>,
 		declaration: &mut LocalDeclaration,
 	) -> Option<Value> {
 		let recursive = match syntax::view(self.tree, index) {
@@ -143,7 +143,7 @@ impl<'tree> Checker<'tree> {
 		if recursive.is_some() {
 			self.rehearse_local(outer, index, expected, declaration);
 		}
-		let value = self.lambda_body(outer, index, expected, infer_result, declaration);
+		let value = self.lambda_body(outer, index, expected, inferred, declaration);
 		self.modules.current = scope;
 		self.loops = loops;
 		value
@@ -154,7 +154,7 @@ impl<'tree> Checker<'tree> {
 		outer: &mut Body<'tree>,
 		index: usize,
 		expected: Option<&FunctionType>,
-		infer_result: bool,
+		inferred: Option<Wants>,
 		declaration: &mut LocalDeclaration,
 	) -> Option<Value> {
 		let span = self.span(index);
@@ -214,7 +214,7 @@ impl<'tree> Checker<'tree> {
 				Some(self.success_type(ty, self.span(written))?)
 			}
 			None if named_block => Some(Type::Void),
-			None if infer_result => None,
+			None if inferred.is_some() => None,
 			None => expected.map(|ty| ty.result),
 		};
 		let state = result.map_or(ResultState::Pending, ResultState::Known);
@@ -374,7 +374,8 @@ impl<'tree> Checker<'tree> {
 			Some(Type::Void) => Wants::Discard,
 			Some(_) if body.return_rule == ReturnRule::Watch && cleanup.is_none() => Wants::Discard,
 			Some(ty) if ty.has_values() => Wants::Result(ty),
-			_ => Wants::Any,
+			Some(_) => Wants::Any,
+			None => inferred.unwrap_or(Wants::Any),
 		};
 		let (bindings, block) = within(outer, &mut body, |body| {
 			let bindings = self.parameter_bindings(body, signature.parameters, &defaults)?;

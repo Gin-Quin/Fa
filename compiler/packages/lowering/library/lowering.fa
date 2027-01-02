@@ -21,7 +21,7 @@ use {
 use { Ownership } = deps.ir.types
 use { Diagnostic } = deps.parser.diagnostics
 use { SourceMap, SourceSpan } = deps.parser.source
-use { ascending, at, small } = deps.foundation
+use { at, small } = deps.foundation
 use { Assembly, drain, place } = root.assembly
 use blocking = root.blocking
 use {
@@ -112,7 +112,7 @@ function onePerPlace = (errors: Array<Diagnostic>): Array<Diagnostic> => {
 			let { start, end } = error.span
 			seen.add("{start} {end} {error.code ?? ""}")
 		})
-		.sort((first, second) => ascending(first.span.start, second.span.start))
+		.sort((first, second) => first.span.start - second.span.start)
 }
 
 function testsOf = (program: checked.Program, builder: Builder, file: String): Array<Test> =>

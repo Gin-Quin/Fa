@@ -407,7 +407,7 @@ export namespace = {
 			} else {
 				none
 			}
-			return lambdas.lambda(checker, body, node, signature, false)
+			return lambdas.lambda(checker, body, node, signature, none)
 		}
 		viewValue(checker, body, node, span, wants)
 	}

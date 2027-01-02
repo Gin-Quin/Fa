@@ -369,6 +369,21 @@ console.log(numbers.sort()) -- [1, 2, 3]
 console.log(numbers.sort((a, b) => b - a)) -- [3, 2, 1]
 ```
 
+Only the sign of this number is read, so the difference of two items is [exact](/values/numbers#ranges-through-arithmetic), even when their type has no negative number. This also holds for each branch of an `if` or a `when` that ends the comparator.
+
+```fa
+type Player = { age: UInt8, score: UInt32 }
+let players: Array<Player> = [
+	{ age = 30, score = 5 }
+	{ age = 20, score = 9 }
+	{ age = 30, score = 2 }
+]
+let ranked = players.sort((a, b) =>
+	if a.age == b.age { a.score - b.score } else { a.age - b.age }
+)
+console.log(ranked.map((player) => player.score)) -- [9, 2, 5]
+```
+
 Use the in-place methods to change a mutable array. Removing items inside a loop over the array is a compile error. `deleteWhere` takes a predicate on the item alone, with no index. On maps it takes the key and value.
 
 ```fa
@@ -497,7 +512,7 @@ The interpreter uses copy-on-write storage. JavaScript uses dense arrays and cop
 
 The [checker](../../packages/checker/src/callbacks.rs) evaluates a receiver and callback once. It builds checked loops for traversal and calls the callback through its typed signature. [Array examples](../../conformance/level-2/array-callbacks.fa) exercise omitted arguments, short-circuiting, captures and empty inputs. [Errors](../../conformance/level-2/callback-errors.fa) stop the loop through the ordinary error path.
 
-[Comparator sorting](../../packages/checker/src/array_methods/order.rs) uses stable adjacent exchanges. [Predicate deletion](../../packages/checker/src/callbacks/delete.rs) commits each removal before the next test. Every engine executes the resulting IR. The checker uses length facts for [destructuring](../../conformance/level-2/destructuring/arrays.fa) and preserves source order for [spreads](../../conformance/level-2/tables/spreads.fa).
+[Comparator sorting](../../packages/checker/src/array_methods/order.rs) uses stable adjacent exchanges, and [computes the order](../../conformance/level-2/comparator-differences.fa) like an operand of a comparison. [Predicate deletion](../../packages/checker/src/callbacks/delete.rs) commits each removal before the next test. Every engine executes the resulting IR. The checker uses length facts for [destructuring](../../conformance/level-2/destructuring/arrays.fa) and preserves source order for [spreads](../../conformance/level-2/tables/spreads.fa).
 
 ### Level 3
 

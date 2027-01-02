@@ -320,7 +320,7 @@ export namespace = {
 			let value = if code is not none and syntax.lambda(checker.tree, code) {
 				lentLambda(checker, scope, code, expected, declaration)
 			} else {
-				lambdas.withDeclaration(checker, scope, statement, expected, false, declaration)
+				lambdas.withDeclaration(checker, scope, statement, expected, none, declaration)
 			}
 			if value is not none { captures.note(before, scope) }
 			value
@@ -379,7 +379,7 @@ function lentLambda = (
 		checker
 		scope
 		code
-		(checker, scope) => lambdas.lambda(checker, scope, code, expected, false)
+		(checker, scope) => lambdas.lambda(checker, scope, code, expected, none)
 	)
 		?? return none
 	declaration.function_ = LocalFunction.held(checker.state.code, scope, value.expression, none)

@@ -1,4 +1,4 @@
-use { ascending, at, ordered, paths, small } = deps.foundation
+use { at, ordered, paths, small } = deps.foundation
 use { fileNames } = root
 use {
 	Codebase
@@ -181,7 +181,7 @@ function addFolders = (
 -- Fills the name tables, reporting invalid names and collisions.
 function fillTables = (builder: Builder) mutates builder => {
 	let added = builder.added.sort((first, second) => {
-		let folders = ascending(first.folder, second.folder)
+		let folders: Integer = first.folder - second.folder
 		if folders == 0 { ordered(first.name, second.name) } else { folders }
 	})
 	-- the first name with each spelling in lower case, in its folder
@@ -259,7 +259,7 @@ function reportSameSpelling = (
 -- The problems in the order of the files, each one once.
 function withoutRepetitions = (found: Array<ScanDiagnostic>): Array<ScanDiagnostic> => {
 	let sorted = found.sort((first, second) => {
-		let files = ascending(first.file, second.file)
+		let files: Integer = first.file - second.file
 		let byPath = if files == 0 { ordered(first.path, second.path) } else { files }
 		if byPath == 0 { ordered(first.code, second.code) } else { byPath }
 	})

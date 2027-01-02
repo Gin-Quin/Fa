@@ -266,15 +266,15 @@ function startedBlock = (
 		isLent
 		result = wanted?.result ?? ValueType.Void
 	}
-	let infersResult = wanted is none and not isDetached
+	let inferred: Wants? = if wanted is none and not isDetached { Wants.Any } else { none }
 	let given = if isDetached {
-		lambdas.lambda(checker, body, block, expected, infersResult)
+		lambdas.lambda(checker, body, block, expected, inferred)
 	} else {
 		localFunctions.lending(
 			checker
 			body
 			block
-			(checker, body): Value? => lambdas.lambda(checker, body, block, expected, infersResult)
+			(checker, body): Value? => lambdas.lambda(checker, body, block, expected, inferred)
 		)
 	}
 	if given is none { return none }

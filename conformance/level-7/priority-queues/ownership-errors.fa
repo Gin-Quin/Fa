@@ -1,0 +1,14 @@
+use { PriorityQueue } = std.collections
+
+type Job = { name: String, steps: Array<Integer> }
+
+mutable jobs: PriorityQueue<Job> = {
+	compare = (first, second) => first.steps.length - second.steps.length
+}
+let kept: Job = { name = "kept", steps = [1] }
+jobs.add(kept) -- error: MEM004
+console.log(kept.name)
+-- A copy of its own leaves the first usable.
+let used: Job = { name = "used", steps = [] }
+jobs.add(copy used)
+console.log(used.name)

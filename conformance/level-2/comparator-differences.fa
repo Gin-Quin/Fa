@@ -1,0 +1,62 @@
+-- The order of two items is a number that nobody keeps, so its arithmetic is exact: the
+-- difference of two unsigned numbers can be negative.
+let small: Array<UInt8> = [200, 0, 255, 7]
+console.log(small.sort((a, b) => a - b), small.sort((a, b) => b - a))
+-- prints: [0, 7, 200, 255] [255, 200, 7, 0]
+let items: Array<UInt32> = [3, 4_294_967_295, 1, 2]
+console.log(items.sort((a, b) => a - b))
+-- prints: [1, 2, 3, 4294967295]
+let wide: Array<UInt64> = [3, 18_446_744_073_709_551_615, 1]
+console.log(wide.sort((a, b) => a - b))
+-- prints: [1, 3, 18446744073709551615]
+let signed: Array<Int8> = [-128, 127, 0]
+console.log(signed.sort((a, b) => a - b))
+-- prints: [-128, 0, 127]
+
+-- A field, a larger operation, and each way of a branch.
+type Player = { age: UInt8, score: UInt16 }
+mutable players: Array<Player> = [
+	{ age = 30, score = 5 }
+	{ age = 20, score = 9 }
+	{ age = 30, score = 2 }
+]
+console.log(players.sort((a, b) => a.age - b.age).map((player) => player.score))
+-- prints: [9, 5, 2]
+console.log(players.sort((a, b) => a.age * 2 - b.age * 2 + 0).map((player) => player.score))
+-- prints: [9, 5, 2]
+players.sortInPlace((a, b) => if a.age == b.age { a.score - b.score } else { a.age - b.age })
+console.log(players.map((player) => player.score))
+-- prints: [9, 2, 5]
+let byScore = players.sort((a, b) => {
+	let isOlder = a.age > b.age
+	when isOlder is {
+		true => do { a.score - b.score }
+		false => a.score - b.score
+	}
+})
+console.log(byScore.map((player) => player.score))
+-- prints: [2, 5, 9]
+console.log(items.sort(<Item: UInt32>(a: Item, b: Item) => -(a - b)))
+-- prints: [4294967295, 3, 2, 1]
+
+-- A written type receives the exact result too, whatever the operands.
+console.log(items.sort((a, b): Integer => {
+	if a == b { return 0 }
+	return b - a
+}))
+-- prints: [4294967295, 3, 2, 1]
+type Comparator = (a: UInt32, b: UInt32) => Integer
+function ascending: Comparator = (a, b) => a - b
+type Order = { compare: Comparator }
+let descending = Order { compare = (a, b) => b - a }
+console.log(ascending(1, 3), descending.compare(3, 1))
+-- prints: -2 -2
+console.log(small.map((item): Integer => item - 5))
+-- prints: [195, -5, 250, 2]
+console.log(small.reduce((rest, item) => rest - item, 0))
+-- prints: -462
+console.log(small.reduce((rest, item) => item - rest, 0))
+-- prints: -448
+function measured = (measure: (a: UInt8, b: UInt8) => Integer): Integer => measure(1, 3)
+console.log(measured((a, b) => a - b))
+-- prints: -2

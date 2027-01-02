@@ -61,6 +61,7 @@ export const books: Array<{ label: string; sections: NavigationGroup[] }> = [
 					"collections/pools",
 					"collections/columnars",
 					"collections/growing-collections",
+					"collections/priority-queues",
 				],
 			},
 			{

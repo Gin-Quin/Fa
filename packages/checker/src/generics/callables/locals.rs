@@ -337,16 +337,10 @@ impl<'tree> Checker<'tree> {
 				let expected = expected.as_ref();
 				let Some(lambda) = code.filter(|&code| syntax::lambda(checker.tree, code)) else {
 					let declaration = &mut declaration;
-					return checker.with_declaration(
-						scope,
-						statement,
-						expected,
-						false,
-						declaration,
-					);
+					return checker.with_declaration(scope, statement, expected, None, declaration);
 				};
 				let value = checker.lending(scope, lambda, |checker, scope| {
-					checker.lambda(scope, lambda, expected, false)
+					checker.lambda(scope, lambda, expected, None)
 				})?;
 				declaration.function = Some(LocalFunction::held(scope, &value.expression, None));
 				Some(value)

@@ -24,6 +24,8 @@ pub(crate) struct CallbackUse<'a> {
 	pub parameters: Vec<Type>,
 	/// The type of the function chooses the result when nothing does.
 	pub result: Option<Type>,
+	/// What the body of a lambda wants then.
+	pub inferred: Wants,
 	/// The positions of the arguments that the function takes.
 	pub owned: &'a [usize],
 	pub is_async: bool,
@@ -40,6 +42,7 @@ impl CallbackUse<'_> {
 		Self {
 			parameters,
 			result,
+			inferred: Wants::Any,
 			owned: &[],
 			is_async: false,
 			elements: None,
@@ -499,7 +502,8 @@ impl<'tree> Checker<'tree> {
 			};
 			self.lending(body, index, |checker, body| {
 				checker.nested(span, 1, |checker| {
-					checker.lambda(body, index, Some(&expected), result.is_none())
+					let inferred = result.is_none().then_some(usage.inferred);
+					checker.lambda(body, index, Some(&expected), inferred)
 				})
 			})?
 		} else {

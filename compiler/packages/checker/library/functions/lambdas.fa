@@ -96,22 +96,23 @@ export namespace = {
 		statements.initialize(checker, outer, local, given, none)
 	}
 
+	-- `inferred` is what the body wants when its result type is not that of `expected`.
 	function lambda = (
 		checker: Checker
 		outer: Body
 		index: NodeId
 		expected: FunctionType?
-		infersResult: Boolean
+		inferred: Wants?
 	): Value? mutates checker.state, outer => {
 		if syntax.functionGenerics(checker.tree, index).length > 0 {
 			if expected is none {
 				callables.genericStorage(checker, index)
 				return none
 			}
-			return callables.genericLambda(checker, outer, index, expected, infersResult)
+			return callables.genericLambda(checker, outer, index, expected, inferred)
 		}
 		mutable declaration: LocalDeclaration = {}
-		lambdas.withDeclaration(checker, outer, index, expected, infersResult, declaration)
+		lambdas.withDeclaration(checker, outer, index, expected, inferred, declaration)
 	}
 
 	function withDeclaration = (
@@ -119,7 +120,7 @@ export namespace = {
 		outer: Body
 		index: NodeId
 		expected: FunctionType?
-		infersResult: Boolean
+		inferred: Wants?
 		declaration: LocalDeclaration
 	): Value? mutates checker.state, outer, declaration => {
 		let name = functionName(checker, index)
@@ -143,7 +144,7 @@ export namespace = {
 		if isRecursive {
 			recursion.rehearseLocal(checker, outer, index, expected, declaration)
 		}
-		let value = lambdas.lambdaBody(checker, outer, index, expected, infersResult, declaration)
+		let value = lambdas.lambdaBody(checker, outer, index, expected, inferred, declaration)
 		checker.state.modules.current = scope
 		checker.state.loops = loops
 		value
@@ -154,13 +155,12 @@ export namespace = {
 		outer: Body
 		index: NodeId
 		expected: FunctionType?
-		infersResult: Boolean
+		inferred: Wants?
 		declaration: LocalDeclaration
 	): Value? mutates checker.state, outer, declaration => {
 		let known = declaration.function_
 		declaration.function_ = none
-		let code = readLambda(checker, outer, index, expected, infersResult, declaration)
-			?? return none
+		let code = readLambda(checker, outer, index, expected, inferred, declaration) ?? return none
 		mutable body = startBody(outer, code)
 		let interface = readInterface(checker, body, outer, code, declaration) ?? return none
 		body.lambda = {
@@ -268,7 +268,11 @@ export namespace = {
 				Name { start = 0, end = 0, text = "" }
 			}
 		]
-		let valueType = identity.addSignature(checker, { names, parameters = copy parameters, result })
+		let valueType = identity.addSignature(checker, {
+			names
+			parameters = copy parameters
+			result
+		})
 		let kind = ExpressionKind.Closure { functionId, captures = captured }
 		Value.new(checker.state.code, kind, valueType, span)
 	}
@@ -281,7 +285,7 @@ type WrittenLambda = {
 	name: Name?
 	signature: syntax.Signature
 	expected: FunctionType?
-	infersResult: Boolean
+	inferred: Wants?
 
 	-- The parameters that follow the one whose default this code is.
 	pending: Array<NodeId>
@@ -341,7 +345,7 @@ function declaredLambda = (
 	name: Name
 	declaration: LocalDeclaration
 ): Value? mutates checker.state, outer, declaration => {
-	let value = lambdas.withDeclaration(checker, outer, node, none, false, declaration)
+	let value = lambdas.withDeclaration(checker, outer, node, none, none, declaration)
 		?? return none
 	if declaration.function_ is none {
 		return none
@@ -419,7 +423,7 @@ function readLambda = (
 	outer: Body
 	index: NodeId
 	expected: FunctionType?
-	infersResult: Boolean
+	inferred: Wants?
 	declaration: LocalDeclaration
 ): WrittenLambda? mutates checker.state => {
 	let isProperty = declaration.property is not none
@@ -444,7 +448,7 @@ function readLambda = (
 		name
 		signature
 		expected = copy expected
-		infersResult
+		inferred
 		pending
 		isProperty
 		writesPlace = declaration.property == PropertyCode.writes
@@ -570,7 +574,7 @@ function lambdaResult = (
 	if code.isNamedBlock {
 		return { result = ValueType.Void }
 	}
-	{ result = if code.infersResult { none } else { code.expected?.result } }
+	{ result = if code.inferred is none { code.expected?.result } else { none } }
 }
 
 function returnRule = (checker: Checker, code: WrittenLambda, result: ValueType?): ReturnRule => {
@@ -764,7 +768,7 @@ function checkCode = (
 			prefix.push(named.value)
 		}
 	}
-	let wants = lambdaWants(body, interface)
+	let wants = lambdaWants(body, code, interface)
 	-- The code of a nested body can need a local that the body around it did not have yet.
 	body.around.push(copy outer)
 	let bindings = destructuring.parameterBindings(
@@ -820,10 +824,10 @@ function checkCode = (
 	LambdaCode { block = block.block, label, result, errors = thrown }
 }
 
-function lambdaWants = (body: Body, interface: LambdaInterface): Wants => {
+function lambdaWants = (body: Body, code: WrittenLambda, interface: LambdaInterface): Wants => {
 	let result = interface.result
 	if result is none {
-		return Wants.Any
+		return code.inferred ?? Wants.Any
 	}
 	if result is ValueType.Void
 		or body.returnRule is ReturnRule.Watch and interface.cleanup is none {

@@ -67,7 +67,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let known = self.diagnostics.len();
 		let value = self.nested(self.span(place), 1, |checker| {
-			checker.with_declaration(body, place, Some(&expected), false, &mut declaration)
+			checker.with_declaration(body, place, Some(&expected), None, &mut declaration)
 		});
 		if value.is_none() {
 			let mut errors = self.diagnostics.iter_mut().skip(known);

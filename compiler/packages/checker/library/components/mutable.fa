@@ -78,7 +78,7 @@ export namespace = {
 		let known = checker.state.diagnostics.length
 		mutable value = checker.nested(checker.span(place), 1, (checker): Value? => {
 			mutable declaration = LocalDeclaration { property = PropertyCode.writes }
-			lambdas.withDeclaration(checker, body, place, expected, false, declaration)
+			lambdas.withDeclaration(checker, body, place, expected, none, declaration)
 		})
 		if value is none {
 			for error, position in checker.state.diagnostics {

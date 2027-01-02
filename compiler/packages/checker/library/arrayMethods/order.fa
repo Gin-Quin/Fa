@@ -27,7 +27,7 @@ use errors = root.errors
 use expressions = root.expressions
 use integerUnions = root.integerUnions
 use { Body } = root.scopes
-use { Effects, Value } = root.values
+use { Effects, Value, Wants } = root.values
 use whens = root.whenExpressions
 
 export namespace = {
@@ -115,7 +115,7 @@ function orderFunction = (
 ): { order: Value, item: ValueType }? mutates checker.state, body => {
 	arrays.inferredType(checker, array.valueType(), array.span()) ?? return none
 	let item = checker.state.types.arrayItem(array.valueType()) ?? return none
-	let usage = CallbackUse { parameters = [item, item] }
+	let usage = CallbackUse { parameters = [item, item], inferred = Wants.Number }
 	let order = callbacks.callback(checker, body, array, node, usage) ?? return none
 	{ order, item }
 }
@@ -149,7 +149,8 @@ function insertionSort = (
 	let zero = Value.integer(checker.state.code, 0n, integer, span)
 	let one = Value.integer(checker.state.code, 1n, integer, span)
 	let greater = [ComparisonOperator.greater]
-	let within = comparisons.compared(checker, [copy current, copy zero], greater, span) ?? return none
+	let within = comparisons.compared(checker, [copy current, copy zero], greater, span)
+		?? return none
 	-- In the inner loop 0 < cursor <= index < array.length.
 	let before = ExpressionKind.Arithmetic {
 		operator = ArithmeticOperator.subtract

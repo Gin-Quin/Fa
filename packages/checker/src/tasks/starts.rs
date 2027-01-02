@@ -201,9 +201,9 @@ impl<'tree> Checker<'tree> {
 			is_lent,
 			..FunctionType::of_block(wanted.map_or(Type::Void, |task| task.result))
 		};
-		let infers = wanted.is_none() && !is_detached;
+		let inferred = (wanted.is_none() && !is_detached).then_some(Wants::Any);
 		let check = |checker: &mut Self, body: &mut Body<'tree>| {
-			checker.lambda(body, block, Some(&expected), infers)
+			checker.lambda(body, block, Some(&expected), inferred)
 		};
 		let function = if is_detached {
 			check(self, body)?

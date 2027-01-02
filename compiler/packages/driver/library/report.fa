@@ -1,0 +1,113 @@
+use { Target } = deps.checker.checked.core
+use { TestMode } = deps.ir.program.core
+use { Severity } = deps.parser.diagnostics
+use { at } = deps.foundation
+use { compilation, inputs } = root
+use { Cache } = root.cache
+use { Compilation, InternalError } = root.compilation
+use { compile, Project } = root.project
+use { Json } = std.json
+
+---
+What a compilation says, without what it built. It names the files by their positions in the
+codebase, so the cache can give it to a command that works in another folder.
+---
+export namespace = {
+	type Report = {
+		-- In the order of the source.
+		messages: Array<Message> = []
+		-- Those of a program without error.
+		tests: Array<Test> = []
+		-- What the cache calls this compilation, when it can know it again.
+		name: UInt64? = none
+
+		function hasErrors = (self): Boolean =>
+			self.messages.some((message) => message.severity == Severity.error)
+
+		-- Each message as the command line writes it.
+		function texts = (self, project: Project): Array<String> =>
+			self.messages.map((message) => {
+				function placeOf = ({ file, line, column }: Place): String =>
+					"{at(project.files, file)}:{line}:{column}"
+				compilation.written(
+					placeOf(message.place)
+					message.severity
+					message.code
+					message.text
+					message.related.map((other) => "{placeOf(other.place)}: {other.text}")
+				)
+			})
+	}
+
+	type Message = {
+		severity: Severity
+		code: String?
+		text: String
+		place: Place
+		related: Array<{ place: Place, text: String }>
+	}
+
+	-- A line and a column counted from 1, in a file of the codebase.
+	type Place = { file: Integer, line: Integer, column: Integer }
+
+	-- A test of the entry.
+	type Test = {
+		name: String
+		mode: TestMode
+		line: Integer
+		column: Integer
+		-- Names all the code that it can run, when nothing outside the program can change its result.
+		reach: UInt64?
+	}
+
+	-- A report, and the compilation that gave it when the cache did not.
+	type Reported = { report: Report, compilation: Compilation? }
+
+	-- Compiles an entry, unless a command did it with the same sources.
+	function of = (
+		cache: Cache
+		project: Project
+		target: Target
+		overflowChecks: Boolean
+	): Reported throws InternalError mutates project => {
+		let name = inputs.known(cache, project, target, overflowChecks)
+		let text = if name is none { none } else { cache.load("report-{name}") }
+		if text is not none {
+			let known: Report? = Json.parse<Report>(text) catch _error => none
+			if known is not none { return { report = { ...known, name }, compilation = none } }
+		}
+		let compiled = try compile(project, target, overflowChecks)
+		mutable report = reportOf(project, compiled)
+		report.name = inputs.note(cache, project, target, overflowChecks, compiled)
+		if report.name is not none { cache.save("report-{report.name}", Json.stringify(report)) }
+		{ report, compilation = compiled }
+	}
+}
+
+function reportOf = (project: Project, compiled: Compilation): report.Report => {
+	use { sourceMap, files } = compiled
+	function placeOf = (offset: Integer): report.Place => {
+		let { line, column } = sourceMap.filePosition("", offset)
+		let file = files.get(sourceMap.fileIndex(offset)) ?? project.entry
+		{ file, line = line + 1, column = column + 1 }
+	}
+	let messages = compiled.diagnostics.map((diagnostic): report.Message => {
+		{
+			severity = diagnostic.severity
+			code = diagnostic.code
+			text = diagnostic.message
+			place = placeOf(diagnostic.span.start)
+			related = diagnostic.related.map((other) => {
+				{ place = placeOf(other.span.start), text = other.message }
+			})
+		}
+	})
+	mutable tests: Array<report.Test> = []
+	use program = compiled.program
+	if program is not none {
+		for { name, mode, location } in program.tests {
+			tests.push({ name, mode, line = location.line, column = location.column, reach = none })
+		}
+	}
+	{ messages, tests }
+}

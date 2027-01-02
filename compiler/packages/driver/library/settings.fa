@@ -80,12 +80,14 @@ export namespace = {
 		[...files, "build.fa", "develop.fa", "test.fa"]
 	}
 
-	-- The text of one of them. The first package is the one that is built.
+	-- The text of one of them. The first package is the one that is built. Without `namesInstant`,
+	-- the date of the build is not in the text.
 	function source = (
 		file: String
 		packages: Array<Settings>
 		target: Target
 		overflowChecks: Boolean
+		namesInstant: Boolean
 	): String => {
 		function options = (name: String): Settings => object(at(packages, 0), name) ?? []
 		when file is {
@@ -96,8 +98,10 @@ export namespace = {
 				}
 				let build = replaced(options("build"), [checks])
 				let types = "type CLibraryOptions = {{ header: String, prefix: String, api: String }}\n"
-				let first = "\tstatic target: Target = {quoted(targetName(target))}\n\tstatic builtAt = {builtAt}\n"
-				inNamespace(targetType() + types, first + values(build, "BuildOptions"))
+				let first = "\tstatic target: Target = {quoted(targetName(target))}\n"
+				-- No code beside the word, which would say that this file reads the date.
+				let second = "\tstatic builtAt = " + "{if namesInstant { start } else { 0 }}\n"
+				inNamespace(targetType() + types, first + second + values(build, "BuildOptions"))
 			}
 			"develop.fa" => inNamespace("", values(options("develop"), "DevelopOptions"))
 			"test.fa" => inNamespace("", values(options("test"), "TestOptions"))
@@ -200,7 +204,7 @@ function targetType = (): String =>
 	"type Target = {configuration.targets.map((target) => quoted(target)).join(" | ")}\n"
 
 -- The start of the command in milliseconds since 1970, or the instant that the environment gives.
-let builtAt = chosenInstant() ?? std.time.now()
+let start = chosenInstant() ?? std.time.now()
 
 function chosenInstant = (): Integer? => {
 	let seconds = Process.variable("SOURCE_DATE_EPOCH")

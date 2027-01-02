@@ -1,5 +1,5 @@
 use { Target } = deps.checker.checked.core
-use { generation, problem, project, targetName, toolchain } = deps.driver
+use { cache, generation, problem, project, targetName, toolchain } = deps.driver
 use { Compilation } = deps.driver.compilation
 use { part, paths } = deps.foundation
 use { interpreter } = deps.interpreter
@@ -178,14 +178,15 @@ function runExecutable = (
 	isOptimized: Boolean
 	path: String
 ) throws Failed => {
-	mutable linker = toolchain.open() catch error => throw Failed.Difference { message = "{error}" }
+	mutable linker = toolchain.alone() catch error =>
+		throw Failed.Difference { message = "{error}" }
 	-- The run without optimization finds the blocks that are never released.
 	let options: toolchain.Options = { isOptimized, isChecked = not isOptimized }
 	mutable message: String? = none
 	generation.executable(linker, compiled, options, path) catch error => {
 		message = "{error}"
 	}
-	toolchain.close(linker)
+	cache.close(linker.cache)
 	if message is not none { throw Failed.Difference { message } }
 	let engine = if isOptimized { "optimized native code" } else { "native code" }
 	try compare(engine, try captured("ulimit -v 4000000; exec timeout 60 \"$0\"", path), expected)

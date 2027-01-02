@@ -1,12 +1,15 @@
 use { isTestFile } = deps.checker.check
-use { problem, toolchain } = deps.driver
-use { Compilation } = deps.driver.compilation
-use { characterOf, hexadecimal, paths } = deps.foundation
+use { Target } = deps.checker.checked.core
+use { problem, targetName, toolchain } = deps.driver
+use { Cache } = deps.driver.cache
+use { Test } = deps.driver.report
+use { at, characterOf, hexadecimal, paths } = deps.foundation
 use { interpreter } = deps.interpreter
 use { TestMode } = deps.ir.program.core
 use { arguments, executable, failure, sources, written } = root
 use { Settings } = root.arguments
 use { Executable } = root.executable
+use { Entry } = root.sources
 use { Directory, File, FileError } = std.fs
 use { Process } = std.process
 use { now } = std.time
@@ -14,33 +17,34 @@ use { now } = std.time
 -- In milliseconds, for all the tests of a file.
 let fileTimeout = 300_000
 
-type Suite = { file: String, compiled: Compilation, timeout: Integer }
+type Suite = { file: String, entry: Entry }
 
 ---
 Runs the tests of the chosen files, on the target or on the interpreter. All the files are checked
-first, because a test marked `only` in any of them changes which tests run in every file. Gives the
-exit code.
+first, because a test marked `only` in any of them changes which tests run in every file. A test that
+passed and that nothing changed since does not run again, unless `runsAll`. Gives the exit code.
 ---
 export function = (
 	linker: toolchain.Linker
 	files: Array<String>
 	isInterpreted: Boolean
+	runsAll: Boolean
 	settings: Settings
 ): Integer throws failure mutates linker => {
-	let suites = try suitesOf(files, settings)
+	mutable suites = try suitesOf(linker.cache, files, settings)
 	mutable hasFocus = false
 	mutable hasErrors = false
-	for { file, compiled } in suites {
-		if compiled.program is none {
+	for { file, entry } in suites {
+		if entry.report.hasErrors() {
 			hasErrors = true
 			continue
 		}
-		let focused = compiled.program.tests.find((test) => test.mode == TestMode.only)
+		let focused = entry.report.tests.find((test) => test.mode == TestMode.only)
 		if focused is none { continue }
 		hasFocus = true
 		let reason = refusedFocus(file)
 		if reason is not none {
-			let place = focused.location.inFile(file)
+			let place = placeOf(file, focused)
 			console.error("fa: {place}: remove `only` before running tests {reason}")
 			hasErrors = true
 		}
@@ -49,24 +53,13 @@ export function = (
 	let limit = try fileLimit()
 	mutable status = 0
 	for suite in suites {
-		use program = suite.compiled.program
-		assert program is not none
-		if isInterpreted and not program.isWhole() {
-			throw failure.Refused { message = notInterpreted }
-		}
 		function isSelected = (mode: TestMode): Boolean =>
 			mode == TestMode.only or not hasFocus and mode == TestMode.run
-		let hasTests = program.tests.some((test) => isSelected(test.mode))
-		let runner = if isInterpreted or not hasTests {
-			none
+		let found = if isInterpreted {
+			try interpretSuite(suite, isSelected)
 		} else {
-			try executable.temporary(linker, suite.compiled, settings.target, "test")
+			try runSuite(linker, suite, limit, runsAll, isSelected)
 		}
-		let found = runSuite(suite, runner, limit, isSelected) catch error => {
-			runner?.remove()
-			throw error
-		}
-		runner?.remove()
 		if found != 0 { status = found }
 	}
 	status
@@ -76,6 +69,7 @@ let notInterpreted = "the interpreter can't call C, nor reach the files, the net
 
 -- The chosen files, those of a package or those of the current directory, compiled.
 function suitesOf = (
+	cache: Cache
 	files: Array<String>
 	settings: Settings
 ): Array<Suite> throws failure.Refused | failure.Internal => {
@@ -95,19 +89,15 @@ function suitesOf = (
 		for package in selected {
 			for path in package.tests() {
 				let whole = paths.join(package.directory, path)
-				let compiled = try sources.compileMember(package, path, settings, true)
-				suites.push({
-					file = paths.inside(whole, current) ?? whole
-					compiled
-					timeout = package.configuration.timeout
-				})
+				let entry = try sources.compileMember(cache, package, path, settings, true)
+				suites.push({ file = paths.inside(whole, current) ?? whole, entry })
 			}
 		}
 		return suites
 	}
 	for file in if files.length == 0 { try discovered() } else { copy files } {
-		let { compilation, timeout } = try sources.compileFile(file, settings, true)
-		suites.push({ file, compiled = compilation, timeout })
+		let entry = try sources.compileFile(cache, file, settings, true)
+		suites.push({ file, entry })
 	}
 	suites
 }
@@ -152,14 +142,87 @@ function refusedFocus = (file: String): String? => {
 }
 
 function runSuite = (
-	{ file, compiled, timeout }: Suite
-	runner: Executable?
+	linker: toolchain.Linker
+	suite: Suite
 	limit: Integer
+	runsAll: Boolean
 	isSelected: (mode: TestMode) => Boolean
-): Integer throws failure.Refused => {
-	use program = compiled.program
-	assert program is not none
+): Integer throws failure.Refused | failure.Internal mutates linker, suite => {
+	let { file } = suite
+	let { tests } = copy suite.entry.report
+	let successes = tests.map((test) => successOf(linker, suite.entry, test))
+	function isKnown = (success: String?): Boolean =>
+		not runsAll and success is not none and linker.cache.find(success) is not none
+	let isNeeded = tests.some(
+		(test, index) => isSelected(test.mode) and not isKnown(at(successes, index))
+	)
+	let runner = if isNeeded { try executable.temporary(linker, suite.entry, "test") } else { none }
+	-- The link can take long, and is not the time of the tests.
 	let end = now() + limit
+	mutable hasFailed = false
+	mutable isStopped = false
+	for test, index in tests {
+		let success = at(successes, index)
+		mutable outcome = "skip"
+		mutable remark = ""
+		if isSelected(test.mode) {
+			outcome = "not run"
+			if runner is none or isKnown(success) {
+				outcome = "pass"
+				remark = " (cached)"
+			} else if not isStopped {
+				let status = runTest(
+					runner
+					file
+					index
+					end
+					limit
+					suite.entry.timeout
+				) catch error => {
+					runner.remove()
+					throw error
+				}
+				outcome = if status == 0 { "pass" } else { "fail" }
+				if status != 0 { hasFailed = true }
+				-- A failed test ends itself alone. A stop ends the file.
+				if status is not in 0..=1 { isStopped = true }
+				if status == 0 and success is not none { linker.cache.save(success, "") }
+			}
+		}
+		console.log("{outcome} {placeOf(file, test)} {shownName(test.name)}{remark}")
+	}
+	runner?.remove()
+	if hasFailed { 1 } else { 0 }
+}
+
+---
+What the cache calls the success of a test, when nothing else than its code can change it: it does not
+reach the files, the clock nor anything outside the program.
+---
+function successOf = (linker: toolchain.Linker, entry: Entry, test: Test): String? => {
+	let { reach } = test
+	if reach is none { return none }
+	mutable key = linker.cache.key("success")
+	key.number(reach)
+	key.text(targetName(entry.target))
+	if entry.target == Target.native { key.number(toolchain.identity(linker.home)) }
+	"success-{key.finish()}"
+}
+
+function placeOf = (file: String, { line, column }: Test): String => "{file}:{line}:{column}"
+
+-- Runs the selected tests on the reference engine, always all of them.
+function interpretSuite = (
+	suite: Suite
+	isSelected: (mode: TestMode) => Boolean
+): Integer throws failure.Refused | failure.Internal mutates suite => {
+	let { file } = suite
+	try suite.entry.prepare()
+	use compilation = suite.entry.compilation
+	assert compilation is not none
+	use { program } = compilation
+	assert program is not none
+	if not program.isWhole() { throw failure.Refused { message = notInterpreted } }
 	mutable hasFailed = false
 	mutable isStopped = false
 	for test, index in program.tests {
@@ -167,14 +230,9 @@ function runSuite = (
 		if isSelected(test.mode) {
 			outcome = "not run"
 			if not isStopped {
-				let status = if runner is none {
-					interpreter.runTest(program, index, written.onOutput, written.onErrors)
-				} else {
-					try runTest(runner, file, index, end, limit, timeout)
-				}
+				let status = interpreter.runTest(program, index, written.onOutput, written.onErrors)
 				outcome = if status == 0 { "pass" } else { "fail" }
 				if status != 0 { hasFailed = true }
-				-- A failed test ends itself alone. A stop ends the file.
 				if status is not in 0..=1 { isStopped = true }
 			}
 		}

@@ -22,7 +22,8 @@ export namespace = {
 		-- The target is the one that the program names, for a file without a package.
 		Check = { selection: Selection, target: Target? }
 		Run = { selection: Selection, texts: Array<String>, settings: Settings }
-		Test = { files: Array<String>, settings: Settings }
+		-- Without `runsAll`, the tests that passed and did not change are not run again.
+		Test = { files: Array<String>, runsAll: Boolean, settings: Settings }
 		Build = { selection: Selection, output: String?, settings: Settings }
 		Format = { files: Array<String>, isCheck: Boolean }
 		Intermediate = { file: String, settings: Settings }
@@ -70,7 +71,7 @@ export namespace = {
 					message = "`{other}` is not a test file: its name must end with `.test.fa`"
 				}
 			}
-			return Command.Test { files, settings }
+			return Command.Test { files, runsAll = options.runsAll, settings }
 		}
 		if name == "format" {
 			let other = files.find(
@@ -144,6 +145,7 @@ type Options = {
 	files: Array<String> = []
 	output: String? = none
 	isCheck: Boolean = false
+	runsAll: Boolean = false
 	target: Target? = none
 	overflowChecks: Boolean? = none
 }
@@ -169,6 +171,8 @@ function optionsOf = (name: String, texts: Array<String>): Options throws failur
 			}
 		} else if text == "--check" and name == "format" {
 			options.isCheck = true
+		} else if text == "--all" and name == "test" {
+			options.runsAll = true
 		} else if name == "build" and (text == "--output" or text.startsWith("--output=")) {
 			if value == "" {
 				throw failure.Refused {

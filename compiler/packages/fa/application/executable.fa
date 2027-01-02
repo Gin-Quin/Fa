@@ -1,9 +1,10 @@
 use { Target } = deps.checker.checked.core
 use { InternalError } = deps.driver.compilation
 use { generation, problem, toolchain } = deps.driver
-use { Compilation } = deps.driver.compilation
+use { Cache } = deps.driver.cache
 use { paths } = deps.foundation
 use { failure } = root
+use { Entry } = root.sources
 use { Directory, File, FileError } = std.fs
 use { Process, ProcessError } = std.process
 
@@ -23,12 +24,18 @@ export namespace = {
 	function emit = (
 		linker: toolchain.Linker
 		name: String
-		compiled: Compilation
-		target: Target
+		entry: Entry
 		isOptimized: Boolean
 		path: String
-	) throws failure.Refused | failure.Internal mutates linker => {
+	) throws failure.Refused | failure.Internal mutates linker, entry => {
+		let { target } = entry
 		if target == Target.native {
+			let kept = programName(linker, entry, isOptimized)
+			let known = if kept is none { none } else { linker.cache.find(kept) }
+			if known is not none and isCopied(known, path) { return }
+			try entry.prepare()
+			use compiled = entry.compilation
+			assert compiled is not none
 			let options: toolchain.Options = { isOptimized }
 			generation.executable(linker, compiled, options, path) catch error => when error is {
 				toolchain.Failure.Tool as { name, message } => {
@@ -42,11 +49,12 @@ export namespace = {
 					throw failure.Internal { message = "internal compiler error: {message}" }
 				}
 			}
+			if kept is not none and isCopied(path, linker.cache.draft(kept)) {
+				let _isKept = linker.cache.keep(kept)
+			}
 			return
 		}
-		let script = generation.javascript(compiled, target) catch error => {
-			throw failure.Internal { message = "internal compiler error: {error.message}" }
-		}
+		let script = try scriptOf(linker.cache, entry)
 		if target == Target.bun {
 			try write(path, script)
 			return
@@ -90,10 +98,10 @@ export namespace = {
 	-- `action` is the command that needs the executable.
 	function temporary = (
 		linker: toolchain.Linker
-		compiled: Compilation
-		target: Target
+		entry: Entry
 		action: String
-	): Executable throws failure.Refused | failure.Internal mutates linker => {
+	): Executable throws failure.Refused | failure.Internal mutates linker, entry => {
+		let { target } = entry
 		let runtime = if target == Target.bun { bun() } else { none }
 		if target == Target.bun and runtime is none {
 			throw failure.Refused {
@@ -114,12 +122,47 @@ export namespace = {
 			runtime
 			path = paths.join(directory, fileName("fa-{action}", target))
 		}
-		emit(linker, "fa-{action}", compiled, target, false, executable.path) catch error => {
+		emit(linker, "fa-{action}", entry, false, executable.path) catch error => {
 			executable.remove()
 			throw error
 		}
 		executable
 	}
+}
+
+-- The JavaScript of an entry, which the cache can know.
+function scriptOf = (cache: Cache, entry: Entry): String throws failure.Internal mutates entry => {
+	let { name } = entry.report
+	let known = if name is none { none } else { cache.load("script-{name}") }
+	if known is not none { return known }
+	let target = entry.target
+	try entry.prepare()
+	use compiled = entry.compilation
+	assert compiled is not none
+	let script = generation.javascript(compiled, target) catch error => {
+		throw failure.Internal { message = "internal compiler error: {error.message}" }
+	}
+	if name is not none { cache.save("script-{name}", script) }
+	script
+}
+
+---
+What the cache calls an optimized executable, which takes long to link. The libraries of C are not in
+the cache: a program that names one is always linked again.
+---
+function programName = (linker: toolchain.Linker, entry: Entry, isOptimized: Boolean): String? => {
+	let { name } = entry.report
+	if name is none or not isOptimized or entry.project.libraries.names.length > 0 { return none }
+	mutable key = linker.cache.key("program")
+	key.number(name)
+	key.number(toolchain.identity(linker.home))
+	"program-{key.finish()}"
+}
+
+-- Copies a program, which stays one that the system can run.
+function isCopied = (path: String, target: String): Boolean => {
+	let status = Process.run("cp", [path, target]) catch _error => 1
+	status == 0
 }
 
 function write = (path: String, text: String) throws failure.Refused =>

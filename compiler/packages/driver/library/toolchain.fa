@@ -39,6 +39,26 @@ export namespace = {
 		compiled = 0
 	}
 
+	-- A linker that keeps nothing for the next commands. Close its cache at the end.
+	function alone = (): Linker throws FileError => {
+		let own = try root.cache.open(none)
+		{ cache = own, home = installation.home() }
+	}
+
+	-- What an executable depends on, beside the program.
+	function identity = (home: String): UInt64 => {
+		mutable identity: Hasher = {}
+		identity.number(toolsOf(home))
+		for path in [
+			paths.join(installation.native(home), "runtime.a")
+			paths.join(installation.native(home), "target")
+			paths.join(installation.tools(home), "rust-lld")
+		] {
+			identity.number(contentDigest(File.read(path) catch _error => "".toUtf8()))
+		}
+		identity.finish()
+	}
+
 	---
 	Compiles the units of a program at the same time and links them with the runtime, in this order.
 	`text` gives the LLVM IR of a unit from its files, when it is needed: together, they can take a lot of memory.

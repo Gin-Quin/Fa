@@ -1,6 +1,5 @@
 use { Target } = deps.checker.checked.core
-use { formatting, generation, problem, toolchain } = deps.driver
-use { compilation } = deps.driver
+use { cache, compilation, formatting, generation, installation, problem, toolchain } = deps.driver
 use { interpreter } = deps.interpreter
 use { programText } = deps.ir.text.printer
 use { arguments, executable, failure, help, sources, testing, written } = root
@@ -22,17 +21,18 @@ export function = (texts: Array<String>): Integer => {
 	}
 }
 
--- Runs a command with the objects that its links share, and deletes them.
+-- Runs a command with the results of the earlier ones.
 function run = (texts: Array<String>): Integer throws failure => {
 	let command = try arguments.parse(texts)
-	mutable linker = toolchain.open() catch error => {
-		throw failure.Refused { message = "cannot create a temporary directory: {error.message}" }
+	let results = cache.open() catch error => {
+		throw failure.Refused { message = "cannot create a temporary directory: {problem(error)}" }
 	}
+	mutable linker: toolchain.Linker = { cache = results, home = installation.home() }
 	let status = execute(command, linker) catch error => {
-		toolchain.close(linker)
+		cache.close(linker.cache)
 		throw error
 	}
-	toolchain.close(linker)
+	cache.close(linker.cache)
 	status
 }
 
@@ -47,10 +47,10 @@ function execute = (
 		}
 		Command.Help => console.log(help)
 		Command.Version => console.log("fa {std.package.version}")
-		Command.Check as { selection, target } => try sources.check(selection, target)
+		Command.Check as { selection, target } => try sources.check(linker.cache, selection, target)
 		Command.Run as { selection, texts, settings } => {
-			let compiled = try sources.runnable(selection, settings)
-			let program = try executable.temporary(linker, compiled, settings.target, "run")
+			mutable entry = try sources.runnable(linker.cache, selection, settings)
+			let program = try executable.temporary(linker, entry, "run")
 			let status = program.run(texts) catch error => {
 				program.remove()
 				throw error
@@ -58,29 +58,56 @@ function execute = (
 			program.remove()
 			return status
 		}
-		Command.Test as { files, settings } => return try testing(linker, files, false, settings)
+		Command.Test as { files, runsAll, settings } => {
+			return try testing(linker, files, false, runsAll, settings)
+		}
 		Command.Build as { selection, output, settings } =>
 			try sources.build(linker, selection, output, settings)
 		Command.Format as { files, isCheck } => return try formatAll(files, isCheck)
 		Command.Intermediate as { file, settings } => {
-			let { program } = try sources.runnable(Selection.File { path = file }, settings)
+			mutable entry = try sources.runnable(
+				linker.cache
+				Selection.File { path = file }
+				settings
+			)
+			try entry.prepare()
+			use compilation = entry.compilation
+			assert compilation is not none
+			use { program } = compilation
 			assert program is not none
 			written.onOutput(programText(program))
 		}
 		Command.Llvm as { file, settings } => {
-			let compiled = try sources.runnable(Selection.File { path = file }, settings)
-			let text = generation.llvm(compiled) catch error =>
+			mutable entry = try sources.runnable(
+				linker.cache
+				Selection.File { path = file }
+				settings
+			)
+			try entry.prepare()
+			use compilation = entry.compilation
+			assert compilation is not none
+			let text = generation.llvm(compilation) catch error =>
 				throw failure.Internal { message = internal(error) }
 			written.onOutput(text)
 		}
 		Command.Interpret as { file, texts, settings } => {
-			if file.endsWith(".test.fa") { return try testing(linker, [file], true, settings) }
+			if file.endsWith(".test.fa") {
+				return try testing(linker, [file], true, true, settings)
+			}
 			if settings.target == Target.web {
 				throw failure.Refused {
 					message = "the interpreter has no page: use another target"
 				}
 			}
-			let { program } = try sources.runnable(Selection.File { path = file }, settings)
+			mutable entry = try sources.runnable(
+				linker.cache
+				Selection.File { path = file }
+				settings
+			)
+			try entry.prepare()
+			use compilation = entry.compilation
+			assert compilation is not none
+			use { program } = compilation
 			assert program is not none
 			if not program.isWhole() {
 				let message = "the interpreter can't call C, nor reach the files, the network and the clock: use `fa run`"

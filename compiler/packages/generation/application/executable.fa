@@ -1,5 +1,5 @@
 use { codegenNative } = deps.codegenNative
-use { toolchain } = deps.driver
+use { cache, toolchain } = deps.driver
 use { InternalError } = deps.driver.compilation
 use { parser } = deps.ir.text
 use { File } = std.fs
@@ -13,7 +13,7 @@ export namespace = {
 		command: String
 		options: toolchain.Options
 	): Integer => {
-		mutable linker = toolchain.open() catch error => return refused(error.message)
+		mutable linker = toolchain.alone() catch error => return refused(error.message)
 		mutable status = 0
 		for file in files {
 			let path = absolute(file)
@@ -25,13 +25,13 @@ export namespace = {
 				status = refused("{path}: {error}")
 			}
 		}
-		toolchain.close(linker)
+		cache.close(linker.cache)
 		status
 	}
 
 	-- Writes the optimized executable of each program in `<file>.generated.<command>`.
 	function buildAll = (files: Array<String>, command: String): Integer => {
-		mutable linker = toolchain.open() catch error => return refused(error.message)
+		mutable linker = toolchain.alone() catch error => return refused(error.message)
 		mutable status = 0
 		for file in files {
 			let path = absolute(file)
@@ -39,7 +39,7 @@ export namespace = {
 			let problem = build(linker, path, options, "{path}.generated.{command}")
 			if problem is not none { status = refused("{path}: {problem}") }
 		}
-		toolchain.close(linker)
+		cache.close(linker.cache)
 		status
 	}
 }

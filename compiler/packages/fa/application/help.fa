@@ -11,7 +11,8 @@ Commands:
   build [<package>] [--output=<directory>]  build package applications
                                             (relative output for several packages
                                              starts at each package root)
-  test [<package>]                          run package tests
+  test [<package>] [--all]                  run package tests, except those that passed
+                                            and that no edit changed: --all runs them too
   run <file.fa> [args...]                   compile a file and run it
   test [<file.test.fa>...]                  run test files (the current directory by default)
   build <file.fa> [--output=<directory>]    compile a file into <directory>/<target>/

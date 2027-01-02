@@ -1,4 +1,5 @@
 use { Target } = deps.checker.checked.core
+use { Read } = deps.checker.compileTime.core
 use { Program } = deps.ir.program.core
 use { validate as validateProgram } = deps.ir.validation.core
 use { Diagnostic, Severity } = deps.parser.diagnostics
@@ -18,6 +19,10 @@ export namespace = {
 		sourceMap: SourceMap
 		-- The libraries of C that the packages name.
 		libraries: toolchain.Libraries = { names = [], directories = [] }
+		-- The files that it read, by their positions in the codebase. None when one can't be read.
+		files: Array<Integer> = []
+		-- What the code of the compile time read.
+		reads: Array<Read> = []
 
 		function hasErrors = (self): Boolean =>
 			self.diagnostics.some((diagnostic) => diagnostic.isError())
@@ -46,22 +51,39 @@ export namespace = {
 		throw InternalError.Bug { message }
 	}
 
-	---
-	The text of a diagnostic: one line, then one for each related place. A place is the file, the line
-	and the column of the start of a span, both counted from 1.
-	---
+	-- The text of a diagnostic of these sources, as `written` gives it.
 	function display = (diagnostic: Diagnostic, file: String, sourceMap: SourceMap): String => {
 		function place = (span: SourceSpan): String => {
 			let { name, line, column } = sourceMap.filePosition(file, span.start)
 			"{name}:{line + 1}:{column + 1}"
 		}
-		let severity = when diagnostic.severity is {
+		written(
+			place(diagnostic.span)
+			diagnostic.severity
+			diagnostic.code
+			diagnostic.message
+			diagnostic.related.map((other) => "{place(other.span)}: {other.message}")
+		)
+	}
+
+	---
+	The text of a diagnostic: one line, then one for each related place. A place is the file, the line
+	and the column of the start of a span, both counted from 1.
+	---
+	function written = (
+		place: String
+		severity: Severity
+		code: String?
+		message: String
+		related: Array<String>
+	): String => {
+		let kind = when severity is {
 			Severity.error => "error"
 			Severity.warning => "warning"
 		}
-		let code = if diagnostic.code is none { "" } else { "[{diagnostic.code}]" }
-		mutable text = "{place(diagnostic.span)}: {severity}{code}: {diagnostic.message}\n"
-		for { span, message } in diagnostic.related { text += "  {place(span)}: {message}\n" }
+		let mark = if code is none { "" } else { "[{code}]" }
+		mutable text = "{place}: {kind}{mark}: {message}\n"
+		for line in related { text += "  {line}\n" }
 		text
 	}
 }

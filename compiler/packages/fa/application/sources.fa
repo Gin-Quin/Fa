@@ -1,9 +1,11 @@
 use { isTestFile } = deps.checker.check
 use { Target } = deps.checker.checked.core
-use { compilation, configuration, packages, problem, project, targetName, toolchain } = deps.driver
+use { configuration, packages, problem, project, targetName, toolchain } = deps.driver
+use { Cache } = deps.driver.cache
 use { Compilation, InternalError } = deps.driver.compilation
 use { Package } = deps.driver.packages
-use { Project } = deps.driver.project
+use { compile, Project } = deps.driver.project
+use { of as reported, Report } = deps.driver.report
 use { ordered, paths } = deps.foundation
 use { arguments, executable, failure, written } = root
 use { Selection, Settings } = root.arguments
@@ -25,43 +27,83 @@ export namespace = {
 		}
 	}
 
-	type Compiled = {
-		compilation: Compilation
+	-- A file to compile with what its compilation says, which the cache can know.
+	type Entry = {
+		project: Project
+		target: Target
+		overflowChecks: Boolean
 		-- In milliseconds, for each test of the file.
-		timeout: Integer
+		timeout: Integer = 5000
+		report: Report = {}
+		-- None when the report comes from the cache.
+		compilation: Compilation? = none
+
+		-- Learns what its compilation says, and writes its diagnostics.
+		function read = (self, cache: Cache) throws failure.Internal mutates self => {
+			let { report, compilation } = reported(
+				cache
+				self.project
+				self.target
+				self.overflowChecks
+			) catch error => throw failure.Internal { message = internal(error) }
+			self.report = report
+			self.compilation = compilation
+			written.onErrors(self.report.texts(self.project).join(""))
+		}
+
+		-- Compiles the entry, when this command did not already.
+		function prepare = (self) throws failure.Internal mutates self => {
+			if self.compilation is not none { return }
+			self.compilation = compile(
+				self.project
+				self.target
+				self.overflowChecks
+			) catch error => throw failure.Internal { message = internal(error) }
+		}
 	}
 
 	-- Compiles a file and writes its diagnostics. `isChecked` is the default of the overflow checks.
 	function compileFile = (
+		cache: Cache
 		file: String
 		settings: Settings
 		isChecked: Boolean
-	): Compiled throws failure.Refused | failure.Internal => {
+	): Entry throws failure.Refused | failure.Internal => {
 		let path = paths.join(try currentDirectory(), file)
 		let member = packages.containing(path, settings.target) catch error => {
 			throw failure.Refused { message = error.message }
 		}
 		if member is not none {
-			let compilation = try compileMember(member.package, member.path, settings, isChecked)
-			return { compilation, timeout = member.package.configuration.timeout }
+			return try compileMember(cache, member.package, member.path, settings, isChecked)
 		}
-		mutable alone = try standalone(file)
-		let compilation = try compile(alone, settings.target, settings.overflowChecks ?? isChecked)
-		{ compilation, timeout = 5000 }
+		mutable entry: Entry = {
+			project = try standalone(file)
+			target = settings.target
+			overflowChecks = settings.overflowChecks ?? isChecked
+		}
+		try entry.read(cache)
+		entry
 	}
 
 	function compileMember = (
+		cache: Cache
 		package: Package
 		path: String
 		settings: Settings
 		isChecked: Boolean
-	): Compilation throws failure.Refused | failure.Internal => {
-		mutable member = try projectOf(package, path)
-		let checks = settings.overflowChecks ?? package.configuration.overflowChecks
-		try compile(member, settings.target, checks ?? isChecked)
+	): Entry throws failure.Refused | failure.Internal => {
+		let { overflowChecks, timeout } = package.configuration
+		mutable entry: Entry = {
+			project = try projectOf(package, path)
+			target = settings.target
+			overflowChecks = settings.overflowChecks ?? overflowChecks ?? isChecked
+			timeout
+		}
+		try entry.read(cache)
+		entry
 	}
 
-	function check = (selection: Selection, target: Target?) throws failure => {
+	function check = (cache: Cache, selection: Selection, target: Target?) throws failure => {
 		mutable hasFailed = false
 		when selection is {
 			Selection.File as { path as file } => {
@@ -75,17 +117,19 @@ export namespace = {
 				}
 				if member is not none {
 					try refuseTarget(target)
-					hasFailed = try checkPackage(member.package, member.path)
+					hasFailed = try checkPackage(cache, member.package, member.path)
 				} else {
-					mutable alone = try standalone(file)
+					let alone = try standalone(file)
 					let own = target ?? project.targetAlone(alone)
-					hasFailed = (try compile(alone, own, true)).hasErrors()
+					mutable entry: Entry = { project = alone, target = own, overflowChecks = true }
+					try entry.read(cache)
+					hasFailed = entry.report.hasErrors()
 				}
 			}
 			Selection.Packages as { name } => {
 				try refuseTarget(target)
 				for package in try selected("check", name, none) {
-					if try checkPackage(package, none) { hasFailed = true }
+					if try checkPackage(cache, package, none) { hasFailed = true }
 				}
 			}
 		}
@@ -93,11 +137,15 @@ export namespace = {
 	}
 
 	-- The program that a command runs, without any error.
-	function runnable = (selection: Selection, settings: Settings): Compilation throws failure => {
+	function runnable = (
+		cache: Cache
+		selection: Selection
+		settings: Settings
+	): Entry throws failure => {
 		if selection is Selection.File {
-			let { compilation } = try compileFile(selection.path, settings, true)
-			try refuseErrors(compilation)
-			return compilation
+			let entry = try compileFile(cache, selection.path, settings, true)
+			try refuseErrors(entry)
+			return entry
 		}
 		let found = try selected("run", selection.name, settings.target)
 		use package = found.get(0)
@@ -111,9 +159,9 @@ export namespace = {
 			let message = "package `{package.configuration.name}` has no application"
 			throw failure.Refused { message }
 		}
-		let compiled = try compileMember(package, application, settings, true)
-		try refuseErrors(compiled)
-		compiled
+		let entry = try compileMember(cache, package, application, settings, true)
+		try refuseErrors(entry)
+		entry
 	}
 
 	function build = (
@@ -123,17 +171,18 @@ export namespace = {
 		settings: Settings
 	) throws failure mutates linker => {
 		let { target } = settings
+		let { cache } = linker
 		if selection is Selection.File {
 			let file = selection.path
 			let name = paths.stem(paths.name(file))
-			let { compilation as compiled } = try compileFile(file, settings, false)
-			try refuseErrors(compiled)
+			mutable entry = try compileFile(cache, file, settings, false)
+			try refuseErrors(entry)
 			let holder = output ?? paths.join(paths.parent(file) ?? "", "build")
 			let path = paths.join(
 				try outputDirectory(holder, target)
 				executable.fileName(name, target)
 			)
-			try executable.emit(linker, name, compiled, target, true, path)
+			try executable.emit(linker, name, entry, true, path)
 			return
 		}
 		let found = try selected("build", selection.name, target)
@@ -151,12 +200,12 @@ export namespace = {
 					or paths.inside(current, package.directory) is not none
 				let module = package.library()
 				if isChosen and module is not none {
-					try refuseErrors(try compileMember(package, module, settings, false))
+					try refuseErrors(try compileMember(cache, package, module, settings, false))
 				}
 				continue
 			}
-			let compiled = try compileMember(package, application, settings, false)
-			try refuseErrors(compiled)
+			let entry = try compileMember(cache, package, application, settings, false)
+			try refuseErrors(entry)
 			let holder = if output is not none and found.length == 1 {
 				output
 			} else {
@@ -174,17 +223,14 @@ export namespace = {
 				let message = "packages {other.name} and {name} both write {path}. Choose separate output directories or build one package at a time"
 				throw failure.Refused { message }
 			}
-			planned.push({ name, path, compiled })
+			planned.push({ name, path, entry })
 		}
-		for { name, path, compiled } in planned.sort(
-			(first, second) => ordered(first.path, second.path)
-		) {
-			try executable.emit(linker, name, compiled, target, true, path)
-		}
+		planned.sortInPlace((first, second) => ordered(first.path, second.path))
+		for plan in planned { try executable.emit(linker, plan.name, plan.entry, true, plan.path) }
 	}
 }
 
-type Planned = { name: String, path: String, compiled: Compilation }
+type Planned = { name: String, path: String, entry: sources.Entry }
 
 function selected = (
 	command: String
@@ -210,24 +256,13 @@ function standalone = (file: String): Project throws failure.Refused | failure.I
 
 function internal = (error: InternalError): String => "internal compiler error: {error.message}"
 
-function compile = (
-	project: Project
-	target: Target
-	checks: Boolean
-): Compilation throws failure.Internal mutates project => {
-	let compiled = deps.driver.project.compile(project, target, checks) catch error =>
-		throw failure.Internal { message = internal(error) }
-	written.onErrors(compiled.text())
-	compiled
-}
-
 function projectOf = (package: Package, path: String): Project throws failure.Refused =>
 	packages.projectOf(package, path) catch error => {
 		throw failure.Refused { message = error.message }
 	}
 
-function refuseErrors = (compiled: Compilation) throws failure.Reported => {
-	if compiled.program is none { throw failure.Reported }
+function refuseErrors = (entry: sources.Entry) throws failure.Reported => {
+	if entry.report.hasErrors() { throw failure.Reported }
 }
 
 function refuseTarget = (target: Target?) throws failure.Refused => {
@@ -242,6 +277,7 @@ Checks one file or all those of the package, for each of its targets. Says once 
 say, and names them when it does not hold for all. Gives whether there is an error.
 ---
 function checkPackage = (
+	cache: Cache
 	package: Package
 	file: String?
 ): Boolean throws failure.Refused | failure.Internal => {
@@ -250,7 +286,7 @@ function checkPackage = (
 	}
 	let all = [copy package, ...others]
 	function read = (current: Package): CheckedTarget throws failure.Refused | failure.Internal =>
-		try checkTarget(current, file)
+		try checkTarget(cache, current, file)
 	let checked = @if std.build.target is "native" {
 		try std.parallel.map(all, read)
 	} @else {
@@ -278,6 +314,7 @@ type CheckedTarget = {
 }
 
 function checkTarget = (
+	cache: Cache
 	package: Package
 	file: String?
 ): CheckedTarget throws failure.Refused | failure.Internal => {
@@ -296,11 +333,16 @@ function checkTarget = (
 		let runner = if isScript and scripts is not none { copy scripts } else { copy package }
 		mutable member = try projectOf(runner, path)
 		let checks = runner.configuration.overflowChecks ?? true
-		let compiled = project.compile(member, runner.configuration.target, checks) catch error => {
+		let { report } = reported(
+			cache
+			member
+			runner.configuration.target
+			checks
+		) catch error => {
 			throw failure.Internal { message = internal(error) }
 		}
-		if compiled.hasErrors() { hasFailed = true }
-		texts.push(...compiled.texts())
+		if report.hasErrors() { hasFailed = true }
+		texts.push(...report.texts(member))
 	}
 	{ target = targetName(package.configuration.target), texts, hasFailed }
 }

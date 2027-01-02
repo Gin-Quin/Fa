@@ -7,9 +7,11 @@ use { Codebase, FileKind, Layout, Root, SourceFile } = deps.codebase.codebase
 use { fromPaths, scanStandalone } = deps.codebase.codebase
 use { at, paths, small } = deps.foundation
 use { lower } = deps.lowering.lowering
+use { tokenize } = deps.parser
 use { ParsedFiles, parseFiles } = deps.parser.parser
 use { Diagnostic, error as diagnosticError } = deps.parser.diagnostics
 use { sourceMap } = deps.parser.source
+use { TokenKind } = deps.parser.tokens
 use { compilation, evaluation, problem, reading, settings, standard, toolchain } = root
 use { Compilation, InternalError } = root.compilation
 use { File, FileError } = std.fs
@@ -19,6 +21,9 @@ Collects the sources visible from a program. The codebase owns the lookup in fol
 owns locations and the checker owns the resolution of names.
 ---
 export namespace = {
+	-- A file that the compilation needs, and why it can't be read.
+	type Refused = Errors { Unreadable = { file: String, error: FileError } }
+
 	type Project = {
 		codebase: Codebase
 		-- The position of the entry in the codebase.
@@ -33,6 +38,9 @@ export namespace = {
 		settings: Array<settings.Settings>
 		-- The libraries of C that the packages name.
 		libraries: toolchain.Libraries = { names = [], directories = [] }
+		-- Whether a source names `std.build.builtAt`. The others see a date that never changes, so
+		-- that the same sources always give the same text to the compiler.
+		namesInstant: Boolean = false
 
 		-- The text of a file that was read.
 		function source = (self, index: Integer): Bytes =>
@@ -57,7 +65,7 @@ export namespace = {
 		files: Array<String>
 		packages: Array<settings.Settings>
 	): Project throws FileError | InternalError => {
-		mutable sources: Map<Integer, Bytes> = []
+		mutable members: Array<Integer> = []
 		for file, index in codebase.files {
 			-- A standalone neighbor or another script can be an unrelated program. Only a resolved
 			-- name can bring it into this entry.
@@ -65,9 +73,7 @@ export namespace = {
 				and file.kind != FileKind.Test
 				and file.kind != FileKind.Platform
 			let isAlone = file.root == Root.standalone or file.root == Root.scripts
-			if index == entry or isMember and not isAlone {
-				sources[index] = try readSource(at(files, index))
-			}
+			if index == entry or isMember and not isAlone { members.push(index) }
 		}
 		let generated = if packages.length == 0 { [] } else { settings.files(packages.length) }
 		let standardFiles = [...try standard.files(), "derived.fa", ...generated]
@@ -75,15 +81,61 @@ export namespace = {
 			codebase = copy codebase
 			entry
 			files = copy files
-			members = sources.keys().toArray()
-			sources
+			members = copy members
+			sources = []
 			settings = copy packages
 		}
 		project.codebase.addStandard(standardFiles)
 		for index in files.length..project.codebase.files.length {
 			project.files.push("std/{at(project.codebase.files, index).path}")
 		}
+		for index in project.members {
+			let source = try readSource(at(files, index))
+			if namesInstant(source) { project.namesInstant = true }
+			project.sources[index] = source
+		}
 		project
+	}
+
+	-- Reads those of these files that no earlier call read.
+	function readFiles = (
+		project: Project
+		files: Array<Integer>
+		target: Target
+		overflowChecks: Boolean
+	) throws Refused mutates project => {
+		let namedInstant = project.namesInstant
+		for index in files {
+			if project.sources.includes(index) { continue }
+			let source = sourceOf(project, index, target, overflowChecks) catch error => {
+				throw Refused.Unreadable { file = at(project.files, index), error }
+			}
+			if not project.codebase.isStandard(index) and namesInstant(source) {
+				project.namesInstant = true
+			}
+			project.sources[index] = source
+		}
+		if project.namesInstant == namedInstant { return }
+		for index in files {
+			if at(project.files, index) != "std/build.fa" { continue }
+			project.sources[index] = sourceOf(
+				project
+				index
+				target
+				overflowChecks
+			) catch _error => continue
+		}
+	}
+
+	-- The value of what the code of the compile time reads.
+	function readFor = (project: Project, read: Read): Answer => {
+		let source = at(project.files, read.file)
+		let file = at(project.codebase.files, read.file)
+		-- A configuration names the directory of the workspace otherwise.
+		let depth = if file.root == Root.workspace { 1 } else { file.path.split("/").length }
+		mutable directory = source
+		for _level in 0..depth { directory = paths.parent(directory) ?? "" }
+		reading(source, directory, read)
 	}
 
 	-- The target of an entry without a configuration: a page for one that starts with a component.
@@ -102,10 +154,11 @@ export namespace = {
 		project: Project
 		target: Target
 		overflowChecks: Boolean
-	): Compilation throws InternalError mutates project.sources => {
+	): Compilation throws InternalError mutates project => {
 		let file = at(project.files, project.entry)
 		mutable loaded = copy project.members
 		mutable answers: Answers = []
+		mutable reads: Array<Read> = []
 		mutable derived: Map<String, String> = []
 		-- Each file named by the others is parsed once here, and once with them.
 		mutable found = copy loaded
@@ -130,7 +183,14 @@ export namespace = {
 			known = none
 			if parsed.tree.hasErrors() {
 				let { diagnostics, sourceMap } = parsed.tree
-				return { file, diagnostics = inOrder(diagnostics), program = none, sourceMap }
+				return {
+					file
+					diagnostics = inOrder(diagnostics)
+					program = none
+					sourceMap
+					files = loaded
+					reads
+				}
 			}
 			let entry = loaded.indexOf(project.entry) ?? 0
 			let result = check(parsed, project.codebase, loaded, entry, target, answers)
@@ -145,6 +205,7 @@ export namespace = {
 					}
 					for { identity, item } in asked.reads {
 						answers[identity] = readFor(project, item)
+						reads.push(copy item)
 					}
 					if asked.program is not none {
 						let errors = try evaluation(
@@ -160,6 +221,8 @@ export namespace = {
 								diagnostics = inOrder([...parsed.tree.diagnostics, ...errors])
 								program = none
 								sourceMap = parsed.tree.sourceMap
+								files = loaded
+								reads
 							}
 						}
 					}
@@ -177,6 +240,8 @@ export namespace = {
 							diagnostics = inOrder(found)
 							program = none
 							sourceMap = parsed.tree.sourceMap
+							files = loaded
+							reads
 						}
 					}
 					mutable lowered = lower(program, file, parsed.tree.sourceMap, overflowChecks)
@@ -196,6 +261,8 @@ export namespace = {
 						program = lowered.program
 						sourceMap = parsed.tree.sourceMap
 						libraries = copy project.libraries
+						files = loaded
+						reads
 					}
 				}
 			}
@@ -203,27 +270,40 @@ export namespace = {
 	}
 }
 
-type Refused = Errors { Unreadable = { file: String, error: FileError } }
-
 -- Parses these files, after reading those that no earlier call read.
 function parsedFiles = (
 	project: project.Project
 	files: Array<Integer>
 	target: Target
 	overflowChecks: Boolean
-): ParsedFiles throws Refused mutates project.sources => {
-	for index in files {
-		if project.sources.includes(index) { continue }
-		project.sources[index] = sourceOf(project, index, target, overflowChecks) catch error => {
-			throw Refused.Unreadable { file = at(project.files, index), error }
-		}
-	}
+): ParsedFiles throws project.Refused mutates project => {
+	try readFiles(project, files, target, overflowChecks)
 	parseFiles(
 		files.map((index) => {
 			{ name = at(project.files, index), source = project.source(index) }
 		})
 	)
 }
+
+-- Whether a name of this source can be `std.build.builtAt`, or one in a text that holds code.
+function namesInstant = (source: Bytes): Boolean => {
+	let text = String.fromUtf8(source) catch _error => return false
+	if not text.includes("builtAt") { return false }
+	tokenize
+		.tokenize(source)
+		.tokens
+		.some((token) => {
+			let isText = token.kind == TokenKind.String
+			if not isText and token.kind != TokenKind.Identifier { return false }
+			let written = String.fromUtf8(copy source[token.start..token.end]) catch _error =>
+				return true
+			if isText { written.includes("builtAt") and written.includes("{{") } else {
+				written == "builtAt"
+			}
+		})
+}
+
+use { readFiles } = project
 
 function readSource = (path: String): Bytes throws FileError => {
 	let source = try File.read(path)
@@ -242,7 +322,9 @@ function sourceOf = (
 	let file = at(project.codebase.files, index).path
 	if project.codebase.derived() == index { return standard.derived.toUtf8() }
 	if settings.files(project.settings.length).includes(file) {
-		return settings.source(file, project.settings, target, overflowChecks).toUtf8()
+		return settings
+			.source(file, project.settings, target, overflowChecks, project.namesInstant)
+			.toUtf8()
 	}
 	try standard.source(file)
 }
@@ -252,16 +334,6 @@ function derivedSource = (functions: Map<String, String>): Bytes => {
 	mutable text = standard.derived
 	for name in functions.keys().toArray().sort() { text += functions[name] catch _error => "" }
 	text.toUtf8()
-}
-
-function readFor = (project: project.Project, read: Read): Answer => {
-	let source = at(project.files, read.file)
-	let file = at(project.codebase.files, read.file)
-	-- A configuration names the directory of the workspace otherwise.
-	let depth = if file.root == Root.workspace { 1 } else { file.path.split("/").length }
-	mutable directory = source
-	for _level in 0..depth { directory = paths.parent(directory) ?? "" }
-	reading(source, directory, read)
 }
 
 function inOrder = (diagnostics: Array<Diagnostic>): Array<Diagnostic> =>

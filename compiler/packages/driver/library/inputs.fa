@@ -1,0 +1,83 @@
+use { Read } = deps.checker.compileTime.core
+use { Target } = deps.checker.checked.core
+use { contentDigest } = deps.foundation
+use { targetName } = root
+use { Cache } = root.cache
+use { Compilation } = root.compilation
+use { Project, readFiles, readFor } = root.project
+use { Json } = std.json
+
+---
+Names what a compilation reads. Which files it reads is only known once it is done, so a first result
+of the cache gives those of the last compilation of the same entry. If they still have the same
+texts, the next one would read the same files and do the same.
+---
+export namespace = {
+	-- The name of what this compilation would read, when an earlier one tells which files it needs.
+	function known = (
+		cache: Cache
+		project: Project
+		target: Target
+		overflowChecks: Boolean
+	): UInt64? mutates project => {
+		let key = keyOf(cache, project, target, overflowChecks)
+		let text = cache.load("inputs-{key}") ?? return none
+		let found: Inputs = Json.parse(text) catch _error => return none
+		digestOf(project, target, overflowChecks, key, found)
+	}
+
+	-- The name of what this compilation read, for the next ones. It has none when a file is missing.
+	function note = (
+		cache: Cache
+		project: Project
+		target: Target
+		overflowChecks: Boolean
+		compiled: Compilation
+	): UInt64? mutates project => {
+		if compiled.files.length == 0 { return none }
+		let key = keyOf(cache, project, target, overflowChecks)
+		let inputs: Inputs = { files = copy compiled.files, reads = copy compiled.reads }
+		cache.save("inputs-{key}", Json.stringify(inputs))
+		digestOf(project, target, overflowChecks, key, inputs)
+	}
+}
+
+-- The files by their positions in the codebase, and what the code of the compile time reads.
+type Inputs = { files: Array<Integer>, reads: Array<Read> }
+
+-- What is known before any file is read. The codebase has no absolute path.
+function keyOf = (
+	cache: Cache
+	project: Project
+	target: Target
+	overflowChecks: Boolean
+): UInt64 => {
+	mutable key = cache.key("inputs")
+	key.number(contentDigest(Json.stringify(project.codebase).toUtf8()))
+	key.number(contentDigest(Json.stringify(project.settings).toUtf8()))
+	key.count(project.entry)
+	key.text(targetName(target))
+	key.boolean(overflowChecks)
+	key.finish()
+}
+
+function digestOf = (
+	project: Project
+	target: Target
+	overflowChecks: Boolean
+	key: UInt64
+	{ files, reads }: Inputs
+): UInt64? mutates project => {
+	-- The compiler writes this file again from the others.
+	let written = project.codebase.derived()
+	let sources = files.filter((file) => file != written)
+	readFiles(project, sources, target, overflowChecks) catch _error => return none
+	mutable digest: deps.foundation.Hasher = {}
+	digest.number(key)
+	for file in sources { digest.number(contentDigest(project.source(file))) }
+	for read in reads {
+		let answer = readFor(project, read)
+		digest.number(contentDigest(Json.stringify(answer).toUtf8()))
+	}
+	digest.finish()
+}

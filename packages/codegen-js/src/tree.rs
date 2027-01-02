@@ -475,6 +475,44 @@ pub fn copied_records<'a>(
 		.filter(|(given, expected)| expected.value_type.accepts(given.value_type))
 }
 
+/// The most parts that a copy or an equality names in the place that uses it.
+const INLINE_PARTS: usize = 12;
+
+/// Whether the text of a copy or of an equality is long enough for a function of its own. It
+/// names each alternative and each field. A copy that `spreads` names only the fields that it
+/// copies or selects.
+pub fn is_large(source: &Type, target: &Type, spreads: bool) -> bool {
+	parts_left(INLINE_PARTS, source, target, spreads).is_none()
+}
+
+fn parts_left(left: usize, source: &Type, target: &Type, spreads: bool) -> Option<usize> {
+	if source.recursive_member() && target.recursive_member() {
+		return Some(left);
+	}
+	let mut pairs = source.shared_records(target);
+	pairs.try_fold(left, |left, (given, expected)| {
+		let left = left.checked_sub(usize::from(!spreads))?;
+		let is_same = spreads && given.fields == expected.fields;
+		expected.slots(1).try_fold(left, |left, (name, part)| {
+			if is_same && part.records().next().is_none() {
+				return Some(left);
+			}
+			let Some((_, held)) = given.slots(1).find(|(other, _)| *other == name) else {
+				return Some(left);
+			};
+			parts_left(left.checked_sub(1)?, held, part, spreads)
+		})
+	})
+}
+
+/// Whether a value holds a recursive one.
+pub fn holds_recursion(value_type: &Type) -> bool {
+	value_type.recursive_member()
+		|| (value_type.records())
+			.flat_map(|record| record.slots(1))
+			.any(|(_, part)| holds_recursion(part))
+}
+
 /// Object data shares its enclosing object's fields. All other data uses the field `value`.
 pub fn inline_data(shape: &Type) -> bool {
 	matches!(shape, Type::Tagged(member) if member.data().and_then(Type::kind) == Some(Kind::Object))

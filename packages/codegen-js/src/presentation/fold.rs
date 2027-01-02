@@ -13,7 +13,7 @@ use std::mem;
 use fa_ir::{LocalId, PathStep, Place};
 
 use super::{MAXIMUM_EXPRESSION_DEPTH, Presenter};
-use crate::tree::{Expression, Operator, Statement};
+use crate::tree::{Callee, Expression, Helper, Operator, Statement};
 
 /// Fold one declaration into its reader. Only a constant can arrive here
 /// from farther back than the previous statement.
@@ -184,11 +184,24 @@ fn search<'tree>(
 				..
 			}
 	);
+	// The printer needs the types of both places.
+	let compares_places = matches!(
+		expression,
+		Expression::Call {
+			callee: Callee::Helper {
+				helper: Helper::TreeEqual,
+				..
+			},
+			..
+		}
+	);
 	let given = seen_call || matches!(expression, Expression::Object(..));
 	for (index, operand) in expression.operands_mut().into_iter().enumerate() {
 		match search(operand, local, offset + 1, given, changes) {
 			Search::NotYet => {}
-			Search::Found(..) if short_circuit && index > 0 => return Search::Blocked,
+			Search::Found(..) if compares_places || short_circuit && index > 0 => {
+				return Search::Blocked;
+			}
 			decided => return decided,
 		}
 	}

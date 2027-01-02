@@ -16,7 +16,9 @@ use {
 	copiesRecords
 	Expression
 	fieldPlace
+	haveSameFields
 	inlineData
+	isLarge
 	item as itemLocal
 	Iteration
 } = root.tree
@@ -31,7 +33,7 @@ use {
 	disjunction as disjunctionLevel
 	primary
 } = root.printing.precedence
-use { Printer, TreePair } = root.printing.printer
+use { Printer, TypePair } = root.printing.printer
 use { Written } = root.printing.references
 
 -- What a receiver of another type gets from a place: a copy, or a view of its fields.
@@ -53,7 +55,7 @@ export namespace = {
 		}
 		if printer.tree.types.recursiveMember(source)
 			and printer.tree.types.recursiveMember(target) {
-			let pair = pairPosition(printer.tree.types, printer.needs.views, { source, target })
+			let pair = pairPosition(printer.tree.types, printer.needs.treeViews, { source, target })
 			let text = "$treeView({pair}, {placeText(printer, place)})"
 			return { text, precedence = primary }
 		}
@@ -89,14 +91,22 @@ export namespace = {
 		target: TypeId
 	): Written mutates printer => {
 		let source = printer.placeType(place)
-		if printer.tree.types.recursiveMember(target)
-			and printer.tree.types.recursiveMember(source) {
-			let pair = pairPosition(printer.tree.types, printer.needs.copies, { source, target })
-			printer.needs.helper(Helper.treeCopy)
-			let text = "$treeCopy({pair}, {placeText(printer, place)})"
-			return { text, precedence = primary }
+		let isExact = printer.makesExactCopies
+		let text = if printer.tree.types.recursiveMember(source)
+			and printer.tree.types.recursiveMember(target) {
+			let given: TypePair = { source, target, isExact = true }
+			let pair = pairPosition(printer.tree.types, printer.needs.treeCopies, given)
+			"{printer.treeHelper(Helper.treeCopy)}({pair}, {placeText(printer, place)})"
+		} else if isLarge(printer.tree.types, source, target, not isExact)
+			and not printer.hasHiddenTag(place) {
+			let given: TypePair = { source, target, isExact }
+			let pair = pairPosition(printer.tree.types, printer.needs.copies, given)
+			let child = printer.givenChild(Helper.treeCopy, source)
+			"$copy{pair}({placeText(printer, place)}{child})"
+		} else {
+			return members(program, printer, place, target, false)
 		}
-		members(program, printer, place, target, false)
+		{ text, precedence = primary }
 	}
 
 	-- Give a value to a receiver of another type, with the text of each record that it can hold: a
@@ -110,39 +120,58 @@ export namespace = {
 	): Written mutates printer => {
 		let sourceType = printer.placeType(place)
 		let source = placeText(printer, place)
+		-- The first text needs no test.
+		mutable texts: Array<Converted> = []
+		for pair in copiedRecords(printer.tree.types, sourceType, target) {
+			let text = if isView { viewRecord(program, printer, place, pair[0], pair[1]) } else {
+				copyRecord(program, printer, place, pair[0], pair[1])
+			}
+			let kind = printer.tree.types.alternativeKind(pair[0].valueType)
+			assert kind is not none
+			mutable isKnown = false
+			for converted in texts {
+				if converted.text == text {
+					converted.kinds.push(copy kind)
+					isKnown = true
+				}
+			}
+			if not isKnown {
+				texts.push({ text, kinds = [kind] })
+			}
+		}
+		texts.sortInPlace((first, second) => second.kinds.length - first.kinds.length)
 		let scalars = printer.tree.types
 			.shared(sourceType, target)
 			.filter((pair) => not printer.tree.types.isAggregate(pair.left))
-		mutable isOnlyNone = scalars.length == 1 and scalars[0].left == noneType
-		mutable result: Written? = none
+		mutable isOnlyNone = false
 		if scalars.length > 0 {
 			let value = printer.tree.place(place)
 			let rounds = printer.roundsIntegers
 			let scalar = assigned(printer.tree, value, sourceType, target, rounds)
 			let text = expression(program, printer, scalar, primary)
-			result = { text, precedence = primary }
+			let count = texts.length
+			texts.deleteWhere((converted) => converted.text == text)
+			isOnlyNone = scalars.length == 1
+				and scalars[0].left == noneType
+				and texts.length == count
+			texts.insert(0, { text, kinds = [] })
 		}
-		for pair in copiedRecords(printer.tree.types, sourceType, target) {
-			let converted = if isView {
-				viewRecord(program, printer, place, pair[0], pair[1])
+		mutable result: Written = { text = source, precedence = primary }
+		for { text, kinds }, index in texts {
+			result = if index == 0 { { text, precedence = primary } } else if index == 1
+				and isOnlyNone {
+				{ text = "{source} && {text}", precedence = conjunction }
 			} else {
-				copyRecord(program, printer, place, pair[0], pair[1])
-			}
-			if result is none {
-				result = { text = converted, precedence = primary }
-			} else if result.text == converted { isOnlyNone = false } else if isOnlyNone
-				and result.precedence == primary {
-				result = { text = "{source} && {converted}", precedence = conjunction }
-			} else {
-				let kind = printer.tree.types.alternativeKind(pair[0].valueType)
-				assert kind is not none
-				let test = kindTest(printer.tree, place, sourceType, kind)
-				let condition = expression(program, printer, test, disjunctionLevel)
-				let text = "{condition} ? {converted} : {result.text}"
-				result = { text, precedence = conditional }
+				mutable tests: Array<String> = []
+				for kind in kinds {
+					let test = kindTest(printer.tree, place, sourceType, kind)
+					tests.push(expression(program, printer, test, disjunctionLevel))
+				}
+				let choice = "{tests.join(" || ")} ? {text} : {result.text}"
+				{ text = choice, precedence = conditional }
 			}
 		}
-		result ?? { text = source, precedence = primary }
+		result
 	}
 
 	function copyArray = (
@@ -190,16 +219,16 @@ export namespace = {
 	-- Two keys, two values, and two values inside a key.
 	let comparisons = 3
 
-	-- The position of a pair of recursive types, which the generated functions share.
+	-- The position of a pair of types, which the generated functions share.
 	function pairPosition = (
 		types: Types
-		pairs: Array<TreePair>
-		pair: TreePair
+		pairs: Array<TypePair>
+		pair: TypePair
 	): Integer mutates pairs => {
 		for known, index in pairs {
 			if types.same(known.source, pair.source)
 				and types.same(known.target, pair.target)
-				and known.areKeys == pair.areKeys {
+				and known.isExact == pair.isExact {
 				return index
 			}
 		}
@@ -209,6 +238,9 @@ export namespace = {
 }
 
 use { copyArray, copyText, sameItems, viewItems, writableView } = copies
+
+-- A text of `members` with the kinds that receive it.
+type Converted = { text: String, kinds: Array<Kind> }
 
 function copyFreeSlots = (
 	printer: Printer
@@ -326,7 +358,12 @@ function copyRecord = (
 	let source = placeText(printer, records.place)
 	let isTuple = printer.tree.types.isTuple(records.expected.valueType)
 	let fields = copy printer.tree.types.fields(records.expected.valueType)
-	let spreads = haveSameFields(printer.tree.types, records)
+	let areSame = haveSameFields(
+		printer.tree.types
+		records.given.valueType
+		records.expected.valueType
+	)
+	let spreads = areSame
 		and not printer.makesExactCopies
 		and not isHidden
 		and not (isTuple and fields.some((field) => isRecord(printer.tree.types, field)))
@@ -352,17 +389,6 @@ function copyRecord = (
 
 function isRecord = (types: Types, field: Field): Boolean =>
 	types.records(field.valueType).length > 0
-
--- Whether both records have the same fields, in the same order.
-function haveSameFields = (types: Types, records: Records): Boolean => {
-	use given = types.fields(records.given.valueType)
-	use expected = types.fields(records.expected.valueType)
-	given.length == expected.length
-		and given.every((field, index) => {
-			use other = deps.foundation.at(expected, index)
-			field.name == other.name and types.same(field.valueType, other.valueType)
-		})
-}
 
 function copyItems = (
 	program: Program

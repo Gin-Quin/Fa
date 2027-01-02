@@ -1,0 +1,84 @@
+-- The copies and the equalities of large types, which an engine can share between their uses.
+type Side = { name: String, size: Integer, tags: Array<String> }
+type Frame = {
+	top: Side
+	left: Side
+	bottom: Side
+	right: Side
+	ratio: Float
+	#reads: Integer = 0
+	function read = (self): Integer mutates self.#reads => {
+		self.#reads += 1
+		self.#reads
+	}
+}
+type Shape = Union {
+	Empty
+	Square = { side: Side }
+	Framed = { frame: Frame, inner: Side?, note: String }
+	Line = { start: Integer, end: Integer }
+	Path = Array<Side>
+}
+function side = (name: String, size: Integer): Side => { { name, size, tags = [name] } }
+function frame = (name: String, ratio: Float): Frame => {
+	console.log("frame {name}")
+	let size = name.length
+	Frame {
+		top = side(name, size)
+		left = side(name, 2)
+		bottom = side(name, 3)
+		right = side(name, 4)
+		ratio
+	}
+}
+
+-- Each side of an equality is made once, in order.
+console.log(frame("a", 1.0) == frame("a", 1.0)) -- prints: frame a
+-- prints: frame a
+-- prints: true
+console.log(frame("a", 1.0) != frame("b", 1.0)) -- prints: frame a
+-- prints: frame b
+-- prints: true
+
+-- A copy shares nothing with its source, and keeps a private field that an equality ignores.
+mutable first = frame("first", 0.0) -- prints: frame first
+console.log(first.read())           -- prints: 1
+mutable second = copy first
+console.log(second.read(), second == first) -- prints: 2 true
+second.left.tags.push("changed")
+console.log(second == first, first.left.tags, second.left.tags) -- prints: false ["first"] ["first", "changed"]
+second = copy first
+second.ratio = -0.0
+console.log(second == first, second.read(), first.read()) -- prints: true 2 2
+second.ratio = 0.0 / 0.0
+console.log(second == second) -- prints: false
+
+-- Each alternative of a union takes its own copy.
+mutable shapes: Array<Shape> = [
+	Shape.Empty
+	Shape.Square { side = side("s", 1) }
+	Shape.Framed { frame = copy first, inner = side("i", 2), note = "n" }
+	Shape.Framed { frame = copy first, inner = none, note = "n" }
+	Shape.Line { start = 1, end = 2 }
+	Shape.Path([side("p", 1), side("q", 2)])
+]
+let kept = copy shapes
+console.log(kept == shapes) -- prints: true
+for shape in shapes {
+	when shape is {
+		Shape.Empty => {}
+		Shape.Square => { shape.side.size += 1 }
+		Shape.Framed => { shape.frame.right.tags.push("changed") }
+		Shape.Line => { shape.end += 1 }
+		Shape.Path => { shape = Shape.Empty }
+	}
+}
+for shape, index in shapes {
+	console.log(shape == kept[index])
+}
+-- prints: true
+-- prints: false
+-- prints: false
+-- prints: false
+-- prints: false
+-- prints: false

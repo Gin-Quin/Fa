@@ -133,13 +133,10 @@ function pairItems = (
 		{ name = peer, valueType = sequence.item }
 	])
 	-- The search needs each answer at once.
-	let childEquality = printer.childEquality
-	printer.childEquality = "$treeEqual"
+	let deferring = printer.deferring
+	printer.deferring = none
 	let same = outsideBlock(program, printer, body)
-	if same.includes("$treeEqual(") {
-		printer.needs.helper(Helper.treeEqual)
-	}
-	printer.childEquality = childEquality
+	printer.deferring = deferring
 	printer.scope.callbacks.pop()
 	let helper = printer.needs.helper(Helper.poolEqual)
 	"{helper}({source}, {placeText(printer, other)}, ({one}, {peer}) => {same})"

@@ -67,7 +67,7 @@ fn comparing_a_wide_record_keeps_the_tree_shallow() {
 		call console.log(%0)"
 	);
 	let javascript = check("wide-record", &body, "false\n", "");
-	assert!(javascript.contains("console.log(first.x0 === last.x0 && "));
+	assert!(javascript.contains("return $node.x0 === $peer.x0 && "));
 }
 
 #[test]

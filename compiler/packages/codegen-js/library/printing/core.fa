@@ -20,10 +20,10 @@ use { Printer, Reference, Scope } = root.printing.printer
 use { printBlock, printStatements } = root.printing.statements
 use {
 	printLayoutText
-	printTreeFunction
 	tableComparisons
-	TreeFunction
 	typedTables
+	typeFunctions
+	viewFunction
 } = root.printing.trees
 
 -- The text of the JavaScript tree: tabs, semicolons, double quotes, braces always, and the
@@ -81,7 +81,7 @@ function prepare = (program: Program, module: Module, printer: Printer): Void mu
 	printer.tables = typedTables(program, printer.tree.types)
 	for table in printer.tables {
 		let pairs = tableComparisons(printer.tree.types, table)
-		printer.needs.equalities.push(...pairs)
+		printer.needs.treeEqualities.push(...pairs)
 	}
 	for owner in program.functions {
 		for { module as changed } in owner.mutableModules() {
@@ -326,18 +326,12 @@ function printTrees = (program: Program, printer: Printer): Void mutates printer
 		startSection(printer)
 		printLayoutText(program, printer)
 	}
-	if printer.needs.views.length > 0 {
-		startSection(printer)
-		printTreeFunction(program, printer, TreeFunction.views)
-	}
-	-- Comparing the tables of a node copies them.
-	if printer.needs.equalities.length > 0 {
-		startSection(printer)
-		printTreeFunction(program, printer, TreeFunction.equalities)
-	}
-	if printer.needs.copies.length > 0 {
-		startSection(printer)
-		printTreeFunction(program, printer, TreeFunction.copies)
+	addSection(printer, viewFunction(program, printer))
+	-- Comparing tables copies them.
+	for helper in [Helper.treeEqual, Helper.treeCopy] {
+		for text in typeFunctions(program, printer, helper) {
+			addSection(printer, text)
+		}
 	}
 }
 

@@ -284,6 +284,37 @@ export namespace = {
 	function copiesRecords = (types: Types, source: TypeId, target: TypeId): Boolean =>
 		copiedRecords(types, source, target).length > 0
 
+	-- Whether the text of a copy or of an equality is long enough for a function of its own. It
+	-- names each alternative and each field. A copy that `spreads` names only the fields that it
+	-- copies or selects.
+	function isLarge = (types: Types, source: TypeId, target: TypeId, spreads: Boolean): Boolean =>
+		partsLeft(types, inlineParts, source, target, spreads) < 0
+
+	-- Whether a value holds a recursive one.
+	function holdsRecursion = (types: Types, valueType: TypeId): Boolean =>
+		types.recursiveMember(valueType)
+			or types
+				.records(valueType)
+				.some((record) => {
+					for index in 0..types.slotCount(record, 1) {
+						if holdsRecursion(types, types.slot(record, index).valueType) {
+							return true
+						}
+					}
+					false
+				})
+
+	-- Whether both records have the same fields, in the same order.
+	function haveSameFields = (types: Types, left: TypeId, right: TypeId): Boolean => {
+		use fields = types.fields(left)
+		use others = types.fields(right)
+		fields.length == others.length
+			and fields.every((field, index) => {
+				use other = deps.foundation.at(others, index)
+				field.name == other.name and types.same(field.valueType, other.valueType)
+			})
+	}
+
 	-- Object data shares its enclosing object's fields. All other data uses the field `value`.
 	function inlineData = (types: Types, shape: TypeId): Boolean => {
 		use kind = types.kind(shape)
@@ -793,7 +824,48 @@ export namespace = {
 	}
 }
 
-use { Callee, growsString, readIndices } = tree
+use { Callee, growsString, haveSameFields, readIndices } = tree
+
+-- The most parts that a copy or an equality names in the place that uses it.
+let inlineParts = 12
+
+-- What is left of a number of parts, or a negative number once there are more.
+function partsLeft = (
+	types: Types
+	parts: Integer
+	source: TypeId
+	target: TypeId
+	spreads: Boolean
+): Integer => {
+	mutable left = parts
+	if types.recursiveMember(source) and types.recursiveMember(target) {
+		return left
+	}
+	for pair in types.sharedRecords(source, target) {
+		let given = pair[0].valueType
+		if not spreads {
+			left -= 1
+		}
+		let isSame = spreads and haveSameFields(types, given, pair[1].valueType)
+		for index in 0..types.slotCount(pair[1], 1) {
+			let { name, valueType } = types.slot(pair[1], index)
+			if isSame and types.records(valueType).length == 0 {
+				continue
+			}
+			let position = fieldPosition(types.fields(given), name, index)
+			let held = if position is none { types.sequenceItem(given) } else {
+				types.fieldType(given, position)
+			}
+			if held is not none {
+				left = partsLeft(types, left - 1, held, valueType, spreads)
+			}
+			if left < 0 {
+				return left
+			}
+		}
+	}
+	left
+}
 
 function readPlace = (place: Place, found: Array<LocalId>): Void mutates found => {
 	found.push(place.local)

@@ -1405,7 +1405,9 @@ impl<'program> Translator<'program> {
 		(left_place, left_type): (&Place, &Type),
 		(right_place, right_type): (&Place, &Type),
 	) -> Expression {
-		if left_type.recursive_member() && right_type.recursive_member() {
+		if left_type.recursive_member() && right_type.recursive_member()
+			|| tree::is_large(left_type, right_type, false)
+		{
 			let sides = [left_place, right_place].map(|place| Expression::Place(place.clone()));
 			let [left, right] = sides;
 			let sides = vec![left, right, Expression::Boolean(keys)];
@@ -1423,7 +1425,7 @@ impl<'program> Translator<'program> {
 		)
 	}
 
-	/// The children of two recursive values are compared by `$treeEqual`.
+	/// The equality inside the function of two recursive or large types.
 	pub fn compare_members(
 		(operator, keys): (Operator, bool),
 		(left_place, left_type): (&Place, &Type),

@@ -1,0 +1,81 @@
+-- A large value seen with fewer fields, or with wider numbers, gives the declared type in each copy,
+-- key and equality.
+type Point = { x: Integer, y: Integer, label: String }
+type WidePoint = { x: Integer, y: Integer, label: String, hidden: Integer }
+type Plan = { from: Point, to: Point, by: Array<Point>, note: String, rate: Float }
+type WidePlan = {
+	from: WidePoint
+	to: WidePoint
+	by: Array<WidePoint>
+	note: String
+	rate: Float
+	hidden: String
+}
+type LongPoint = { x: Int64, y: Int64, label: String }
+type LongPlan = { from: LongPoint, to: LongPoint, by: Array<LongPoint>, note: String, rate: Float }
+type Held = Union { Made = Plan, Seen = { plan: Plan, others: Map<Plan, Plan> }, Lost }
+
+function point = (x: Integer, hidden: Integer): WidePoint => { { x, y = 2, label = "p", hidden } }
+function wide = (hidden: Integer): WidePlan => {
+	WidePlan {
+		from = point(1, hidden)
+		to = point(2, hidden)
+		by = [point(3, hidden)]
+		note = "n"
+		rate = 0.5
+		hidden = "h{hidden}"
+	}
+}
+function narrow = (hidden: Integer): Plan => wide(hidden)
+
+function compare = (left: Plan, right: Plan) => {
+	console.log(left == right, left != right)
+	mutable changed = copy left
+	changed.to = { x = 3, y = 3, label = "q" }
+	console.log(changed == right, left == right)
+}
+function keys = (value: Plan) => {
+	mutable plans: Map<Plan, Integer> = []
+	for plan in [copy value, narrow(5)] {
+		plans[plan] = (plans.get(plan) ?? 0) + 1
+	}
+	console.log(plans.size, plans.get(value))
+	console.log(plans)
+	let held: Held = Held.Seen { plan = copy value, others = [(narrow(6), copy value)] }
+	let same: Held = Held.Seen { plan = narrow(7), others = [(copy value, narrow(8))] }
+	console.log(held == same, held == Held.Made(copy value), held == Held.Lost)
+}
+function long = (plan: LongPlan) => {
+	let kept = copy plan
+	console.log(kept == plan, kept.from.x + 9_007_199_254_740_991)
+}
+-- The object of a member holds the fields of its data beside its tag.
+function data = (held: Held) => {
+	if held is Held.Made {
+		mutable plan: Plan = copy held
+		let again: Held = Held.Made(copy plan)
+		console.log(plan, again == held)
+		plan.to.x = 9
+		let changed: Held = Held.Made(plan)
+		console.log(changed == held)
+	}
+}
+
+compare(wide(1), wide(2))
+keys(wide(3))
+long(LongPlan {
+	from = { x = 1, y = 2, label = "a" }
+	to = { x = 1, y = 2, label = "b" }
+	by = [{ x = 1, y = 2, label = "c" }]
+	note = "n"
+	rate = 1.0
+})
+data(Held.Made(narrow(4)))
+-- prints: true false
+-- prints: false true
+-- prints: 1 2
+-- prints: [({ from = { x = 1, y = 2, label = "p" }, to = { x = 2, y = 2, label = "p" }, by = [{ x = 3, y = 2, label = "p" }], note = "n", rate = 0.5 }, 2)]
+-- prints: true false false
+-- prints: true 9007199254740992
+-- prints: { from = { x = 1, y = 2, label = "p" }, to = { x = 2, y = 2, label = "p" }, by = [{ x = 3, y = 2, label = "p" }], note = "n", rate = 0.5 } true
+-- prints: false

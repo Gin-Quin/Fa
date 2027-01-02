@@ -1,19 +1,17 @@
 use { Program } = deps.ir.program.core
 use { TypeId, TypeKind, Types } = deps.ir.types
 use { programRecords } = root.names
-use { item as itemLocal, Operator, peer as peerLocal } = root.tree
+use { Helper } = root.helpers
+use { holdsRecursion, item as itemLocal, Operator, peer as peerLocal } = root.tree
 use { compareMembers } = root.translation.equality
 use { layoutText } = root.translation.texts
 use { members } = root.printing.copies
 use { expression } = root.printing.expressions
-use { Binding, Printer, TreePair } = root.printing.printer
+use { Printer, TypePair } = root.printing.printer
 
--- The functions that go over recursive values. Each one has a case for every node, and the loop of
--- its helper gives the children their turns.
+-- The functions that go over recursive and large values. The one of the recursive values has a case
+-- for every node, and the loop of its helper gives the children their turns.
 export namespace = {
-	-- What a function does with the two sides of a pair.
-	type TreeFunction = Enum { copies, views, equalities }
-
 	-- In a recursive layout, concatenate fragments on the explicit stack in
 	-- `$treeText`. Generate the same field names and scalar formatting as
 	-- for nonrecursive types, with each child deferred until its turn.
@@ -35,27 +33,64 @@ export namespace = {
 		printer.isFragment = false
 	}
 
-	-- Writes the case of each pair. Printing a pair can add the pairs of its children to the same
-	-- list.
-	function printTreeFunction = (
+	-- The function that goes over a node to copy it or to compare it with another one, with a case
+	-- for each pair of recursive types, then one function for each pair of large types. Printing a
+	-- pair can add others to both lists.
+	function typeFunctions = (
 		program: Program
 		printer: Printer
-		kind: TreeFunction
-	): Void mutates printer => {
-		printer.line("function {signatureOf(kind)} {{")
-		printer.line("\tswitch ($pair) {{")
-		mutable index = 0
+		helper: Helper
+	): Array<String> mutates printer => {
+		let isCopy = helper == Helper.treeCopy
+		let name = if isCopy { "$copy" } else { "$equal" }
+		let values = if isCopy { "$node" } else { "$node, $peer" }
+		printer.deferring = helper
+		mutable cases: Array<String> = []
+		mutable functions: Array<String> = []
 		loop {
-			let pair = pairAt(printer, kind, index)
+			let tree = if isCopy { copy printer.needs.treeCopies.get(cases.length) } else {
+				copy printer.needs.treeEqualities.get(cases.length)
+			}
+			let other = if isCopy { copy printer.needs.copies.get(functions.length) } else {
+				copy printer.needs.equalities.get(functions.length)
+			}
+			let pair = tree ?? other
 			if pair is none {
 				break
 			}
-			let value = nodeText(program, printer, kind, pair)
-			printer.line("\t\tcase {index}: return {value};")
-			index += 1
+			let text = if isCopy { copyOfNode(program, printer, pair) } else {
+				equalityOfNodes(program, printer, pair)
+			}
+			if tree is not none {
+				cases.push(text)
+				continue
+			}
+			let child = if holdsRecursion(printer.tree.types, pair.source) {
+				", $child = {printer.needs.helper(helper)}"
+			} else { "" }
+			functions.push(
+				"function {name}{functions.length}({values}{child}) {{\n\treturn {text};\n}}\n"
+			)
 		}
-		printer.line("\t}}")
-		printer.line("}}")
+		printer.deferring = none
+		let node = if isCopy { "$treeNode" } else { "$treeSame" }
+		functions.insert(0, nodeFunction("{node}($pair, {values}, $child)", cases))
+		functions
+	}
+
+	-- The view of a node for each pair. Reading a child makes the view of this child.
+	function viewFunction = (program: Program, printer: Printer): String mutates printer => {
+		mutable cases: Array<String> = []
+		loop {
+			let pair = copy printer.needs.treeViews.get(cases.length)
+			if pair is none {
+				break
+			}
+			printer.scope.callbacks.push([{ name = "$node", valueType = pair.source }])
+			cases.push(members(program, printer, { local = itemLocal }, pair.target, true).text)
+			printer.scope.callbacks.pop()
+		}
+		nodeFunction("$treeView($pair, $node)", cases)
 	}
 
 	-- The tables that can't compare their items without their type. The integers `5` and `5n` are
@@ -75,69 +110,60 @@ export namespace = {
 	}
 
 	-- Two keys, two values, and two values inside a key. A set has no value to compare.
-	function tableComparisons = (types: Types, table: TypeId): Array<TreePair> => {
+	function tableComparisons = (types: Types, table: TypeId): Array<TypePair> => {
 		let key = types.key(table)
 		let item = types.sequenceItem(table)
 		assert key is not none and item is not none
 		let value = if types.kind(table) is TypeKind.Map { types.fieldType(item, 1) } else { key }
 		[
-			{ source = key, target = key, areKeys = true }
+			{ source = key, target = key, isExact = true }
 			{ source = value, target = value }
-			{ source = value, target = value, areKeys = true }
+			{ source = value, target = value, isExact = true }
 		]
 	}
 }
 
-use { TreeFunction } = trees
-
-function pairAt = (printer: Printer, kind: TreeFunction, index: Integer): TreePair? => {
-	when kind is {
-		TreeFunction.copies => copy printer.needs.copies.get(index)
-		TreeFunction.views => copy printer.needs.views.get(index)
-		TreeFunction.equalities => copy printer.needs.equalities.get(index)
+-- The function of a node, when a pair of recursive types has a case.
+function nodeFunction = (signature: String, cases: Array<String>): String => {
+	if cases.length == 0 {
+		return ""
 	}
+	mutable text = "function {signature} {{\n\tswitch ($pair) {{\n"
+	for value, index in cases {
+		text += "\t\tcase {index}: return {value};\n"
+	}
+	text += "\t}}\n}}\n"
+	text
 }
 
--- The last parameter of a copy hides the helper of the same name: a child waits for its loop.
-function signatureOf = (kind: TreeFunction): String => {
-	when kind is {
-		TreeFunction.copies => "$treeNode($pair, $node, $treeCopy)"
-		TreeFunction.views => "$treeView($pair, $node)"
-		TreeFunction.equalities => "$treeSame($pair, $node, $peer, $child)"
-	}
-}
-
--- What the function gives for a node, whose children wait for the loop. But the keys of a table
--- give their answer at once, and reading a child makes the view of this child.
-function nodeText = (
+function copyOfNode = (
 	program: Program
 	printer: Printer
-	kind: TreeFunction
-	pair: TreePair
+	pair: TypePair
 ): String mutates printer => {
-	mutable bindings: Array<Binding> = [{ name = "$node", valueType = pair.source }]
-	if kind is TreeFunction.equalities {
-		bindings.push({ name = "$peer", valueType = pair.target })
-	}
-	printer.scope.callbacks.push(bindings)
-	let text = when kind is {
-		TreeFunction.copies => {
-			printer.makesExactCopies = true
-			members(program, printer, { local = itemLocal }, pair.target, false).text
-		}
-		TreeFunction.views =>
-			members(program, printer, { local = itemLocal }, pair.target, true).text
-		TreeFunction.equalities => {
-			printer.childEquality = "$child"
-			let same = compareMembers(
-				printer.tree
-				{ operator = Operator.equal, areKeys = pair.areKeys }
-				{ place = { local = itemLocal }, valueType = pair.source }
-				{ place = { local = peerLocal }, valueType = pair.target }
-			)
-			expression(program, printer, same, 0)
-		}
-	}
+	printer.scope.callbacks.push([{ name = "$node", valueType = pair.source }])
+	printer.makesExactCopies = pair.isExact
+	let text = members(program, printer, { local = itemLocal }, pair.target, false).text
+	printer.scope.callbacks.pop()
+	text
+}
+
+function equalityOfNodes = (
+	program: Program
+	printer: Printer
+	pair: TypePair
+): String mutates printer => {
+	printer.scope.callbacks.push([
+		{ name = "$node", valueType = pair.source }
+		{ name = "$peer", valueType = pair.target }
+	])
+	let same = compareMembers(
+		printer.tree
+		{ operator = Operator.equal, areKeys = pair.isExact }
+		{ place = { local = itemLocal }, valueType = pair.source }
+		{ place = { local = peerLocal }, valueType = pair.target }
+	)
+	let text = expression(program, printer, same, 0)
 	printer.scope.callbacks.pop()
 	text
 }

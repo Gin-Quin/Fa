@@ -19,7 +19,7 @@ The crate is `fa-codegen-js` (`packages/codegen-js`). It depends on `fa-ir` only
 | Present | JavaScript tree | The same program with fewer names and the usual forms |
 | Print | JavaScript tree | Text, with the parentheses the precedence needs |
 
-Both styles start with validated IR and use the same translator, name allocation and printer. The direct style skips presentation. Each step works on every core, by groups of functions. A program with recursive types has a single printer, because it numbers the pairs of types that it meets. The tree keeps operations such as a copy, a bound function or a module read distinct until the printer chooses their spelling.
+Both styles start with validated IR and use the same translator, name allocation and printer. The direct style skips presentation. The translator and the presentation work on every core, by groups of functions. A single printer writes the program, because it numbers the pairs of types that it meets. The tree keeps operations such as a copy, a bound function or a module read distinct until the printer chooses their spelling.
 
 ## 3. Translation
 
@@ -241,7 +241,14 @@ match receiver {
 
 **Changing an array writes through its place.** The first argument of each [array call](intermediate-representation.md#26-statements) is the receiver. The value in `push` or `insert` is a store into that changed local, so it takes the usual item copy. An item removed by `take` or `pop` belongs to the receiver of the result. A slice already has its own outer array. When the sharing rule asks for a copy, only its items need the usual `map`, as in `points.slice(start, end).map(item => ({...item}))`.
 
-**A union copy follows the kinds that can cross the store.** A scalar passes through. Each record takes its usual copy under a kind test. When only a record and `None` can cross, `point && {...point}` preserves absence. When only the record can cross, the copy is `{...point}`. This applies recursively.
+**A union copy follows the kinds that can cross the store.** A scalar passes through. Each record takes its usual copy under a kind test. When only a record and `None` can cross, `point && {...point}` preserves absence. When only the record can cross, the copy is `{...point}`. This applies recursively. The kinds that take the same copy share its text, and the most frequent one comes last, without a test: `shape.$t === 2 ? {...shape, value: [...shape.value]} : {...shape}`.
+
+**A long copy or equality is a [function](../packages/codegen-js/tests/programs/large-types.js) of the program**, one for each pair of types: `$copy3(shape)`, `$equal1(left, right)`. It is long when it names more than 12 parts, which are the alternatives and the fields of both types at any depth. A copy that can use a spread only names the fields that hold a record. So the choice depends on the types alone, never on the place that is read.
+
+- The function calls those of the large types inside it, and the place that it receives is read once.
+- An [exact copy](../conformance/level-3/large-types/hidden-fields.fa) and an equality of keys have their own functions.
+- The function of a type that [holds recursive values](../conformance/level-3/large-types/recursive-parts.fa) gives them to its last parameter, `$child`. This is the helper below, or the loop of this helper when the function of a node makes the call.
+- The data of a member, copied out of its object, lists its fields where it is used, because its type does not tell that the object also holds a tag.
 
 **A recursive value is copied node by node.** The generated `$treeNode(pair, value, child)` copies one node, with one case for each pair of recursive types that the program converts. `$treeCopy` lists the nodes, then copies the children before their parents, so the depth of a value never uses the stack. `$treeEqual` compares two nodes with the types of their pair, then their children. The entries of a table are copied whole, because the search of a key needs a complete answer. A [writable view with wider numbers](../conformance/level-3/recursive/number-views.fa) uses `$treeView`, where reading a child makes its view.
 
@@ -695,6 +702,15 @@ A record becomes an object literal in field order, including `undefined` for abs
 JavaScript objects share storage on assignment. To preserve [record value semantics](intermediate-representation.md#records), the translator makes the copy decision in `Translator::store`. A declaration, assignment to a local or field, operand of `record` or return copies a record read from a place, unless the [sharing rule](#record-sharing) shows that no change can be seen. The copy uses a spread for equal record types and lists the receiver's fields for different types, recursively. The spread of an array cannot be overridden, so a tuple copy is `[...pair]` when both types agree exactly and no item is a record, and otherwise lists every item, each nested record or tuple copied: `[entry[0], {...entry[1]}]`. An optional uses `value && {...value}` to preserve absence when its receiver can be `none`. A call borrows its arguments because the callee cannot write through them. Its result already belongs to the caller.
 
 The tree keeps a copy as one node until printing. Folding a whole single-use temporary into a copy removes the copy around a call and keeps one copy for the final receiver around a place, on each side of a conditional. An object literal is new, but a record that it holds may still be the place it was given, shared while the temporary held it: the copy goes to each of them, at any depth, so `{start: point}` becomes `{start: {...point}}`. The fold selects the fields of the receiver by name. A literal can thus appear inside another literal, and a call runs once even if the result has several nested records. The same rules for order and number of reads apply as for other temporaries.
+
+### Functions for large types
+
+Added on 2027-01-02. A copy written in full at each use repeats the types inside it and the path that it reads. In the compiler written in Fa, one function took 438 KB, and Bun read 48 MB before any work.
+
+- **One function for each pair of types, not one case of a shared `switch`.** An engine optimizes a small function that always sees the same objects. Recursive types keep their `switch`, because a table stores the number of its comparisons.
+- **The limit is a number of parts, not a length of text.** Both compilers count the same parts before they write anything. With 4, 8, 12 or 24 parts, the compiler takes 13.6, 13.6, 13.6 or 14.2 MB: 12 keeps most programs as they were.
+- **What it costs.** An engine does not inline such a function. An equality of 29 parts in a loop that does nothing else takes 24 ns instead of 14. A copy takes the same time, and the compiler on Bun checks a package in a quarter less time.
+- **What it leaves.** The text of a large value is still written in full at each use, mostly in the messages of `assert`.
 
 ### Structural records
 

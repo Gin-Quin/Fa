@@ -1,5 +1,7 @@
 use { LocalId, PathStep, Place, Program } = deps.ir.program.core
+use { Helper } = root.helpers
 use {
+	Callee
 	Expression
 	ExpressionId
 	expressionOf
@@ -160,7 +162,8 @@ function search = (
 	let gives = isSeen or expression is Expression.Object
 	for operand, index in operandsOf(expression) {
 		let decided = search(program, tree, presenter, query, operand, depth + 1, gives)
-		if decided is Search.Found and index > 0 and isShortCircuit(expression) {
+		if decided is Search.Found
+			and (comparesPlaces(expression) or index > 0 and isShortCircuit(expression)) {
 			return Search.Blocked
 		}
 		if decided is not Search.NotYet {
@@ -169,6 +172,12 @@ function search = (
 	}
 	if isSeen { Search.Blocked } else { Search.NotYet }
 }
+
+-- The printer needs the types of both places.
+function comparesPlaces = (expression: Expression): Boolean =>
+	expression is Expression.Call
+		and expression.callee is Callee.Helper
+		and expression.callee.helper is Helper.treeEqual
 
 function isShortCircuit = (expression: Expression): Boolean => {
 	when expression is {

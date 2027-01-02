@@ -4,7 +4,7 @@ use { Helper } = root.helpers
 use { Names } = root.names
 use { Helper as Observed } = root.observers
 use { Helper as TaskHelper } = root.tasks
-use { hasHiddenTag as hasTagAt, Tree } = root.tree
+use { hasHiddenTag as hasTagAt, holdsRecursion, Tree } = root.tree
 
 -- What the text of a module is written with.
 export namespace = {
@@ -21,9 +21,9 @@ export namespace = {
 	-- The name given to an index that a task uses later, with its value now.
 	type SavedIndex = { name: String, value: String }
 
-	-- Two recursive types that a generated function goes over together. `areKeys` tells that a
-	-- comparison is about two keys.
-	type TreePair = { source: TypeId, target: TypeId, areKeys: Boolean = false }
+	-- Two types that a generated function goes over together. `isExact` tells a copy without the
+	-- hidden fields, or an equality of keys.
+	type TypePair = { source: TypeId, target: TypeId, isExact: Boolean = false }
 
 	-- The function whose statements are printed.
 	type Scope = {
@@ -66,9 +66,12 @@ export namespace = {
 		fails: Boolean = false
 		-- The recursive types that the copies of the program read and give, then those of its views
 		-- and of its equalities.
-		copies: Array<TreePair> = []
-		views: Array<TreePair> = []
-		equalities: Array<TreePair> = []
+		treeCopies: Array<TypePair> = []
+		treeViews: Array<TypePair> = []
+		treeEqualities: Array<TypePair> = []
+		-- The large types that the copies and the equalities of the program go over.
+		copies: Array<TypePair> = []
+		equalities: Array<TypePair> = []
 
 		-- The name of a helper that the module must hold.
 		function helper = (
@@ -107,7 +110,7 @@ export namespace = {
 		showsWorkers: Boolean = false
 		-- The modules whose values the program can change.
 		mutableModules: Set<ModuleId> = []
-		-- The tables that compare their items by type. Their comparisons start `equalities`.
+		-- The tables that compare their items by type. Their comparisons start `treeEqualities`.
 		tables: Array<TypeId> = []
 		output: String = ""
 		depth: Integer = 0
@@ -115,8 +118,9 @@ export namespace = {
 		scope: Scope = {}
 		-- The text of a recursive layout is made of fragments.
 		isFragment: Boolean = false
-		-- What compares two children of recursive values.
-		childEquality: String = "$treeEqual"
+		-- The helper whose loop gives their turn to the children of a recursive value, in the
+		-- functions that it calls.
+		deferring: Helper? = none
 		-- A generic helper reads every field of these copies: they leave the hidden ones behind.
 		makesExactCopies: Boolean = false
 
@@ -158,6 +162,16 @@ export namespace = {
 				and deps.foundation.at(self.scope.hiddenTags, place.local)
 			hasTagAt(self.tree.types, place, self.rootType(place.local), isTagged)
 		}
+
+		-- What receives a recursive value: its helper, or the loop of this helper for a child.
+		function treeHelper = (self, helper: Helper): String mutates self.needs =>
+			if self.deferring == helper { "$child" } else { self.needs.helper(helper) }
+
+		-- The last argument of the function of a large type, which can hold such children.
+		function givenChild = (self, helper: Helper, source: TypeId): String =>
+			if self.deferring == helper and holdsRecursion(self.tree.types, source) {
+				", $child"
+			} else { "" }
 
 		-- A name for a binding that the output adds.
 		function parameter = (self, name: String): String =>

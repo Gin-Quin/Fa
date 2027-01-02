@@ -24,6 +24,7 @@ At level 3, each folder covers one part of the ownership rules:
 | [`requirements`](level-3/requirements/) | Values supplied by the scope of a caller |
 | [`contracts`](level-3/contracts/) | Guarantees about the state before and after a call |
 | [`recursive`](level-3/recursive/) | Types that contain themselves, including deep values |
+| [`large-types`](level-3/large-types/) | Copies and equalities of types with many parts: unions, hidden fields, recursive values inside |
 | [`destroy`](level-3/destroy/) | Destruction on each exit, in `.foreign.fa` files because only these can declare a destructor |
 | [`list-items`](level-3/list-items/) | Items that an `if` or a `for` of a list moves, copies or destroys |
 

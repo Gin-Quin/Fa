@@ -5,6 +5,7 @@ use {
 	Expression
 	ExpressionId
 	fieldPlace
+	isLarge
 	item as itemLocal
 	Iteration
 	Operator
@@ -30,8 +31,9 @@ export namespace = {
 		left: Side
 		right: Side
 	): ExpressionId mutates tree => {
-		if tree.types.recursiveMember(left.valueType)
-			and tree.types.recursiveMember(right.valueType) {
+		let areRecursive = tree.types.recursiveMember(left.valueType)
+			and tree.types.recursiveMember(right.valueType)
+		if areRecursive or isLarge(tree.types, left.valueType, right.valueType, false) {
 			let sides = [
 				tree.place(left.place)
 				tree.place(right.place)
@@ -43,7 +45,7 @@ export namespace = {
 		compareMembers(tree, wanted, left, right)
 	}
 
-	-- The children of two recursive values are compared by `$treeEqual`.
+	-- The equality inside the function of two recursive or large types.
 	function compareMembers = (
 		tree: Tree
 		wanted: Wanted

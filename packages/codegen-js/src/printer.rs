@@ -8,13 +8,12 @@ use fa_ir::{
 	Builtin, FloatFunction, FunctionId, Kind, Label, LocalId, ModuleId, Ownership, Place, Program,
 	Type, field_names, is_tuple,
 };
-use fa_parallel::{BATCH, in_parallel};
 
 use crate::helpers::{self, CAUGHT, FAILURE};
 use crate::names::Names;
 use crate::tree::{
 	Callee, Duration, Expression, Function, Helper, ITEM, Iteration, Module, Operator, PEER, Read,
-	Source, Statement, TemplatePart, inline_data,
+	Source, Statement, TemplatePart, holds_recursion, inline_data, is_large,
 };
 use crate::{Host, foreign, observers, page, platform, tasks, workers};
 
@@ -42,7 +41,7 @@ pub fn print(module: &Module, program: &Program, names: &Names, host: Host) -> S
 	let functions = program.functions.iter();
 	let mutable_modules = functions.flat_map(|f| f.mutable_modules().map(|(_, id)| id));
 	let mutable_modules = mutable_modules.collect();
-	let new_printer = || Printer {
+	let mut printer = Printer {
 		layouts: &layouts,
 		tables: &tables,
 		fragments: false,
@@ -77,7 +76,9 @@ pub fn print(module: &Module, program: &Program, names: &Names, host: Host) -> S
 		tree_copies: Vec::new(),
 		tree_views: Vec::new(),
 		tree_equalities: tables.iter().copied().flat_map(table_comparisons).collect(),
-		child_equality: helpers::name(Helper::TreeEqual),
+		copies: Vec::new(),
+		equalities: Vec::new(),
+		deferring: None,
 		exact_copies: false,
 		shows_workers: (program.functions.iter())
 			.flat_map(|function| function.body.all_statements())
@@ -91,24 +92,9 @@ pub fn print(module: &Module, program: &Program, names: &Names, host: Host) -> S
 	if !program.modules.is_empty() {
 		sections.push("const $modules = [];\n".to_string());
 	}
-	// The pairs of recursive types are numbered: a single printer meets them all.
-	let batch = match layouts.is_empty() {
-		true => BATCH,
-		false => module.functions.len().max(1),
-	};
-	let printed = in_parallel(module.functions.chunks(batch), |functions| {
-		let mut printer = new_printer();
-		let print = |function| {
-			printer.function(function);
-			std::mem::take(&mut printer.output)
-		};
-		let texts: Vec<_> = functions.iter().map(print).collect();
-		(texts, printer)
-	});
-	let mut printer = new_printer();
-	for (texts, other) in printed {
-		sections.extend(texts);
-		printer.include(other);
+	for function in &module.functions {
+		printer.function(function);
+		sections.push(std::mem::take(&mut printer.output));
 	}
 	// The loop of the tasks catches the limits itself, also in the turns that a timer starts.
 	let is_async = |entry: &Function| program.function(entry.id).is_async;
@@ -149,16 +135,10 @@ pub fn print(module: &Module, program: &Program, names: &Names, host: Host) -> S
 	if printer.helpers.contains_key(&Helper::TreeText) {
 		sections.push(printer.layout_text());
 	}
-	if !printer.tree_views.is_empty() {
-		sections.push(printer.tree_view_function());
-	}
-	// Comparing the tables of a node copies them.
-	if !printer.tree_equalities.is_empty() {
-		sections.push(printer.tree_equality_function());
-	}
-	if !printer.tree_copies.is_empty() {
-		sections.push(printer.tree_copy_function());
-	}
+	sections.push(printer.view_function());
+	// Comparing tables copies them.
+	sections.extend(printer.equality_functions());
+	sections.extend(printer.copy_functions());
 	if printer.uses_views.get() {
 		printer.helpers.entry(Helper::View).or_default();
 	}
@@ -231,6 +211,9 @@ struct Reference {
 	present: Option<String>,
 }
 
+/// The types that a generated function goes over, with what it gives or compares them with.
+type Pairs<'program, Target> = Vec<(&'program Type, Target)>;
+
 struct Printer<'program> {
 	layouts: &'program [Type],
 	/// The tables that compare their items by type. Their comparisons start `tree_equalities`.
@@ -277,11 +260,16 @@ struct Printer<'program> {
 	/// Callback parameters replace the local scope while printing an array operation.
 	callbacks: Vec<Vec<(String, &'program Type)>>,
 	/// The recursive types that the copies of the program read and give, then those of its views
-	/// and of its equalities.
-	tree_copies: Vec<(&'program Type, Type)>,
-	tree_views: Vec<(&'program Type, Type)>,
-	tree_equalities: Vec<(&'program Type, (&'program Type, bool))>,
-	child_equality: &'static str,
+	/// and of its equalities. The flag tells an exact copy, and an equality of keys.
+	tree_copies: Pairs<'program, (Type, bool)>,
+	tree_views: Pairs<'program, Type>,
+	tree_equalities: Pairs<'program, (&'program Type, bool)>,
+	/// The large types that the copies and the equalities of the program go over.
+	copies: Pairs<'program, (Type, bool)>,
+	equalities: Pairs<'program, (&'program Type, bool)>,
+	/// The helper whose loop gives their turn to the children of a recursive value, in the
+	/// functions that it calls.
+	deferring: Option<Helper>,
 	/// A generic helper reads every field of these copies: they leave the hidden ones behind.
 	exact_copies: bool,
 	/// Someone reads what a worker shows.
@@ -289,22 +277,6 @@ struct Printer<'program> {
 }
 
 impl<'program> Printer<'program> {
-	/// Adds what the functions of another printer need from the module.
-	fn include(&mut self, other: Self) {
-		for (helper, is_bounded) in other.helpers {
-			*self.helpers.entry(helper).or_default() |= is_bounded;
-		}
-		self.tasks.extend(other.tasks);
-		self.observers.extend(other.observers);
-		self.observes_parts |= other.observes_parts;
-		*self.uses_views.get_mut() |= other.uses_views.get();
-		self.calls_stop |= other.calls_stop;
-		self.fails |= other.fails;
-		self.tree_copies.extend(other.tree_copies);
-		self.tree_views.extend(other.tree_views);
-		self.tree_equalities = other.tree_equalities;
-	}
-
 	/// The parts of the runtime of the tasks that the program calls, with those that they need.
 	fn runtime(&mut self) -> BTreeSet<tasks::Helper> {
 		let mut found = BTreeSet::new();
@@ -365,27 +337,26 @@ impl<'program> Printer<'program> {
 		std::mem::take(&mut self.output)
 	}
 
-	/// The copy of one node for each pair of recursive types. The last parameter hides the helper
-	/// of the same name: a child waits for its loop.
-	fn tree_copy_function(&mut self) -> String {
-		self.exact_copies = true;
-		self.tree_function(
-			"$treeNode($pair, $node, $treeCopy)",
-			|printer| &printer.tree_copies,
-			|printer, target| {
+	/// The copies of the nodes and of the large types.
+	fn copy_functions(&mut self) -> Vec<String> {
+		self.type_functions(
+			("$treeNode", "$copy", "$node"),
+			Helper::TreeCopy,
+			|printer| [&printer.tree_copies, &printer.copies],
+			|printer, (target, exact)| {
+				printer.exact_copies = exact;
 				let copy = Self::copy_record;
 				printer.members(&ITEM.into(), &target, copy).0
 			},
 		)
 	}
 
-	/// The comparison of two nodes for each pair. The children wait for the loop of `$treeEqual`,
-	/// but the keys of a table give their answer at once.
-	fn tree_equality_function(&mut self) -> String {
-		self.child_equality = "$child";
-		self.tree_function(
-			"$treeSame($pair, $node, $peer, $child)",
-			|printer| &printer.tree_equalities,
+	/// The equalities of the nodes and of the large types.
+	fn equality_functions(&mut self) -> Vec<String> {
+		self.type_functions(
+			("$treeSame", "$equal", "$node, $peer"),
+			Helper::TreeEqual,
+			|printer| [&printer.tree_equalities, &printer.equalities],
 			|printer, (target, keys)| {
 				let bindings = printer.callbacks.last_mut().expect("bound node");
 				bindings.push(("$peer".into(), target));
@@ -402,47 +373,78 @@ impl<'program> Printer<'program> {
 	}
 
 	/// The view of a node for each pair. Reading a child makes the view of this child.
-	fn tree_view_function(&mut self) -> String {
-		self.tree_function(
-			"$treeView($pair, $node)",
-			|printer| &printer.tree_views,
-			|printer, target| {
-				let view = Self::view_record;
-				printer.members(&ITEM.into(), &target, view).0
-			},
-		)
+	fn view_function(&mut self) -> String {
+		let mut cases = Vec::new();
+		while let Some((source, target)) = self.tree_views.get(cases.len()).cloned() {
+			self.callbacks.push(vec![("$node".into(), source)]);
+			let view = Self::view_record;
+			cases.push(self.members(&ITEM.into(), &target, view).0);
+			self.callbacks.pop();
+		}
+		node_function("$treeView($pair, $node)", &cases)
 	}
 
-	/// Printing a pair can add the pairs of its children to the same list.
-	fn tree_function<Target: Clone>(
+	/// The function that goes over a node, with a case for each pair of recursive types, then one
+	/// function for each pair of large types. Printing a pair can add others to both lists.
+	fn type_functions<Target: Clone>(
 		&mut self,
-		signature: &str,
-		pairs: fn(&Self) -> &Vec<(&'program Type, Target)>,
+		(node, name, parameters): (&str, &str, &str),
+		helper: Helper,
+		pairs: fn(&Self) -> [&Pairs<'program, Target>; 2],
 		print: fn(&mut Self, Target) -> String,
-	) -> String {
-		self.line(&format!("function {signature} {{"));
-		self.line("\tswitch ($pair) {");
-		let mut index = 0;
-		while let Some((source, target)) = pairs(self).get(index).cloned() {
+	) -> Vec<String> {
+		self.deferring = Some(helper);
+		let mut cases = Vec::new();
+		let mut functions = Vec::new();
+		loop {
+			let [trees, others] = pairs(self);
+			let tree = trees.get(cases.len());
+			let is_tree = tree.is_some();
+			let Some((source, target)) = tree.or(others.get(functions.len())).cloned() else {
+				break;
+			};
 			self.callbacks.push(vec![("$node".into(), source)]);
 			let value = print(self, target);
 			self.callbacks.pop();
-			self.line(&format!("\t\tcase {index}: return {value};"));
-			index += 1;
+			if is_tree {
+				cases.push(value);
+				continue;
+			}
+			let mut parameters = parameters.to_owned();
+			if holds_recursion(source) {
+				self.helpers.entry(helper).or_default();
+				parameters.push_str(&format!(", $child = {}", helpers::name(helper)));
+			}
+			let index = functions.len();
+			functions.push(format!(
+				"function {name}{index}({parameters}) {{\n\treturn {value};\n}}\n"
+			));
 		}
-		self.line("\t}");
-		self.line("}");
-		std::mem::take(&mut self.output)
+		self.deferring = None;
+		let signature = format!("{node}($pair, {parameters}, $child)");
+		functions.insert(0, node_function(&signature, &cases));
+		functions
 	}
 
-	fn copy_tree(&mut self, place: &Place, target: &Type) -> String {
-		let source = self.place_type(place);
-		let pair = tree_pair(&mut self.tree_copies, source, target.clone());
-		self.helpers.entry(Helper::TreeCopy).or_default();
-		format!("$treeCopy({pair}, {})", self.place(place))
+	/// What receives a recursive value: its helper, or the loop of this helper for a child.
+	fn tree_helper(&mut self, helper: Helper) -> &'static str {
+		if self.deferring == Some(helper) {
+			return "$child";
+		}
+		self.helpers.entry(helper).or_default();
+		helpers::name(helper)
 	}
 
-	fn equal_trees(&mut self, sides: &[Expression]) -> String {
+	/// The last argument of the function of a large type, which can hold such children.
+	fn given_child(&self, helper: Helper, source: &Type) -> &'static str {
+		match self.deferring == Some(helper) && holds_recursion(source) {
+			true => ", $child",
+			false => "",
+		}
+	}
+
+	/// The equality of two places whose types are recursive or large.
+	fn equal(&mut self, sides: &[Expression]) -> String {
 		let [
 			Expression::Place(left),
 			Expression::Place(right),
@@ -451,14 +453,16 @@ impl<'program> Printer<'program> {
 		else {
 			unreachable!("two compared places");
 		};
-		let types = [left, right].map(|place| self.place_type(place));
-		let pair = tree_pair(&mut self.tree_equalities, types[0], (types[1], *keys));
-		format!(
-			"{}({pair}, {}, {})",
-			self.child_equality,
-			self.place(left),
-			self.place(right)
-		)
+		let [source, target] = [left, right].map(|place| self.place_type(place));
+		let values = [left, right].map(|place| self.place(place)).join(", ");
+		let helper = Helper::TreeEqual;
+		if source.recursive_member() && target.recursive_member() {
+			let pair = pair_number(&mut self.tree_equalities, source, (target, *keys));
+			return format!("{}({pair}, {values})", self.tree_helper(helper));
+		}
+		let pair = pair_number(&mut self.equalities, source, (target, *keys));
+		let child = self.given_child(helper, source);
+		format!("$equal{pair}({values}{child})")
 	}
 
 	/// The first of the pairs that compare two items of a table by their types, when they need it.
@@ -912,12 +916,9 @@ impl<'program> Printer<'program> {
 		let (_, other_item) = self.place_type(other).array().expect("a pool");
 		(self.callbacks).push(vec![(one.clone(), item), (peer.clone(), other_item)]);
 		// The search needs each answer at once.
-		let child_equality = std::mem::replace(&mut self.child_equality, "$treeEqual");
+		let deferring = self.deferring.take();
 		let same = self.expression_outside_block(body);
-		if same.contains("$treeEqual(") {
-			self.helpers.entry(Helper::TreeEqual).or_default();
-		}
-		self.child_equality = child_equality;
+		self.deferring = deferring;
 		self.callbacks.pop();
 		self.helpers.entry(Helper::PoolEqual).or_default();
 		let other = self.place(other);
@@ -1954,6 +1955,10 @@ impl<'program> Printer<'program> {
 			} if self.fragments => "$child",
 			Callee::String if self.fragments => return self.expression(&arguments[0], CONDITIONAL),
 			Callee::Helper {
+				helper: Helper::TreeEqual,
+				..
+			} => return self.equal(arguments),
+			Callee::Helper {
 				helper,
 				explicit_bounds,
 			} => {
@@ -2001,9 +2006,6 @@ impl<'program> Printer<'program> {
 			.filter(|(_, arg)| matches!(arg, Expression::Forward(_)))
 			.map(|(i, _)| i.to_string())
 			.collect::<Vec<_>>();
-		if callee == helpers::name(Helper::TreeEqual) {
-			return self.equal_trees(arguments);
-		}
 		let arguments: Vec<String> = arguments
 			.iter()
 			.map(|argument| self.expression(argument, CONDITIONAL))
@@ -2286,7 +2288,7 @@ impl<'program> Printer<'program> {
 			return (self.place(place), PRIMARY);
 		}
 		if from.recursive_member() && target.recursive_member() {
-			let pair = tree_pair(&mut self.tree_views, from, target.clone());
+			let pair = pair_number(&mut self.tree_views, from, target.clone());
 			return (format!("$treeView({pair}, {})", self.place(place)), PRIMARY);
 		}
 		self.members(place, target, Self::view_record)
@@ -2365,10 +2367,24 @@ impl<'program> Printer<'program> {
 	}
 
 	fn copy(&mut self, place: &Place, target: &Type) -> (String, u8) {
-		if target.recursive_member() && self.place_type(place).recursive_member() {
-			return (self.copy_tree(place, target), PRIMARY);
-		}
-		self.members(place, target, Self::copy_record)
+		let source = self.place_type(place);
+		let helper = Helper::TreeCopy;
+		let call = if source.recursive_member() && target.recursive_member() {
+			let pair = pair_number(&mut self.tree_copies, source, (target.clone(), true));
+			format!(
+				"{}({pair}, {})",
+				self.tree_helper(helper),
+				self.place(place)
+			)
+		} else if is_large(source, target, !self.exact_copies) && !self.has_hidden_tag(place) {
+			let target = (target.clone(), self.exact_copies);
+			let pair = pair_number(&mut self.copies, source, target);
+			let child = self.given_child(helper, source);
+			format!("$copy{pair}({}{child})", self.place(place))
+		} else {
+			return self.members(place, target, Self::copy_record);
+		};
+		(call, PRIMARY)
 	}
 
 	/// Give a value to a receiver of another type, with `record` for each record that it can hold.
@@ -2380,37 +2396,47 @@ impl<'program> Printer<'program> {
 	) -> (String, u8) {
 		let source_type = self.place_type(place);
 		let source = self.place(place);
-		let mut scalar = source_type
-			.shared(target)
-			.filter(|(member, _)| member.fields().is_none());
-		let first = scalar.next();
-		let mut only_none = matches!(first, Some((Type::None, _))) && scalar.next().is_none();
-		let mut result = first.map(|_| {
-			let scalar = crate::translate::assigned(
-				Expression::Place(place.clone()),
-				source_type,
-				target,
-				self.rounds_integers,
-			);
-			(self.expression(&scalar, PRIMARY), PRIMARY)
-		});
+		// Each text with the kinds that receive it. The first one needs no test.
+		let mut texts: Vec<(String, Vec<Kind>)> = Vec::new();
 		for (given, expected) in crate::tree::copied_records(source_type, target) {
 			let converted = record(self, place, given, expected);
-			result = Some(match result {
-				None => (converted, PRIMARY),
-				Some((other, precedence)) if other == converted => {
-					only_none = false;
-					(other, precedence)
-				}
-				Some((_, PRIMARY)) if only_none => (format!("{source} && {converted}"), AND),
-				Some((other, _)) => {
-					let test = crate::translate::test_kind(place, source_type, given.kind());
-					let condition = self.expression(&test, OR);
-					(format!("{condition} ? {converted} : {other}"), CONDITIONAL)
-				}
-			});
+			match texts.iter_mut().find(|(text, _)| *text == converted) {
+				Some((_, kinds)) => kinds.push(given.kind()),
+				None => texts.push((converted, vec![given.kind()])),
+			}
 		}
-		result.unwrap_or((source, PRIMARY))
+		texts.sort_by_key(|(_, kinds)| std::cmp::Reverse(kinds.len()));
+		let scalars = source_type.shared(target).map(|(member, _)| member);
+		let scalars = Vec::from_iter(scalars.filter(|member| member.fields().is_none()));
+		let mut only_none = false;
+		if !scalars.is_empty() {
+			let value = Expression::Place(place.clone());
+			let rounds = self.rounds_integers;
+			let scalar = crate::translate::assigned(value, source_type, target, rounds);
+			let scalar = self.expression(&scalar, PRIMARY);
+			let count = texts.len();
+			texts.retain(|(text, _)| *text != scalar);
+			only_none = scalars == [&Type::None] && texts.len() == count;
+			texts.insert(0, (scalar, Vec::new()));
+		}
+		let mut texts = texts.into_iter();
+		let Some((mut result, _)) = texts.next() else {
+			return (source, PRIMARY);
+		};
+		let mut precedence = PRIMARY;
+		for (text, kinds) in texts {
+			(result, precedence) = if only_none && precedence == PRIMARY {
+				(format!("{source} && {text}"), AND)
+			} else {
+				let tests = kinds.into_iter().map(|kind| {
+					let test = crate::translate::test_kind(place, source_type, kind);
+					self.expression(&test, OR)
+				});
+				let condition = Vec::from_iter(tests).join(" || ");
+				(format!("{condition} ? {text} : {result}"), CONDITIONAL)
+			};
+		}
+		(result, precedence)
 	}
 
 	fn copy_array(&mut self, place: &Place, slice: Option<String>, target: &Type) -> String {
@@ -2598,9 +2624,22 @@ fn table_comparisons(table: &Type) -> [(&Type, (&Type, bool)); COMPARISONS] {
 	]
 }
 
-/// The position of a pair of recursive types, which the generated functions share.
-fn tree_pair<'program, Target: PartialEq>(
-	pairs: &mut Vec<(&'program Type, Target)>,
+/// The function of a node, when a pair of recursive types has a case.
+fn node_function(signature: &str, cases: &[String]) -> String {
+	if cases.is_empty() {
+		return String::new();
+	}
+	let mut text = format!("function {signature} {{\n\tswitch ($pair) {{\n");
+	for (index, value) in cases.iter().enumerate() {
+		text.push_str(&format!("\t\tcase {index}: return {value};\n"));
+	}
+	text.push_str("\t}\n}\n");
+	text
+}
+
+/// The position of a pair of types, which the generated functions share.
+fn pair_number<'program, Target: PartialEq>(
+	pairs: &mut Pairs<'program, Target>,
 	source: &'program Type,
 	target: Target,
 ) -> usize {

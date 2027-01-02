@@ -1,0 +1,46 @@
+-- prints: true true false
+-- prints: 9 1
+-- prints: true false
+-- prints: { a = { x = 1, y = NaN }, b = { x = 1, y = NaN }, c = { x = 1, y = NaN }, d = { x = 1, y = NaN }, list = { item = 1, next = none } }
+-- prints: false
+-- prints: true
+file "main.fa"
+layout 0 = { item: Int53, next: Rec<0>? }
+entry main
+
+function copied(shape: Shape.Dot({ x: Int53, y: Float64 }) | Shape.Empty | Shape.Frame({ a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? }) | Shape.Line({ x: Int53, y: Float64 }) | Shape.Many(Array<{ x: Int53, y: Float64 }>) | Shape.Pair({ first: { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? }, second: { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? } })): Shape.Dot({ x: Int53, y: Float64 }) | Shape.Empty | Shape.Frame({ a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? }) | Shape.Line({ x: Int53, y: Float64 }) | Shape.Many(Array<{ x: Int53, y: Float64 }>) | Shape.Pair({ first: { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? }, second: { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? } }) {
+	return shape
+}
+
+function narrowed(frame: { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? }): { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? } {
+	return frame
+}
+
+function main(): Void {
+	local list: Rec<0> = record(1, none)
+	local edge: { x: Int53, y: Float64 } = record(1, 0.5)
+	local frame: { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? } = record(edge, edge, edge, edge, copy(list))
+	local shape: Shape.Dot({ x: Int53, y: Float64 }) | Shape.Empty | Shape.Frame({ a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? }) | Shape.Line({ x: Int53, y: Float64 }) | Shape.Many(Array<{ x: Int53, y: Float64 }>) | Shape.Pair({ first: { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? }, second: { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? } }) = tag(Shape.Frame, copy(frame))
+	local other: Shape.Dot({ x: Int53, y: Float64 }) | Shape.Empty | Shape.Frame({ a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? }) | Shape.Line({ x: Int53, y: Float64 }) | Shape.Many(Array<{ x: Int53, y: Float64 }>) | Shape.Pair({ first: { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? }, second: { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? } }) = call copied(shape)
+	local %0: Boolean = equal(shape, other)
+	local %1: Boolean = equal(other[Shape.Frame], frame)
+	local empty: Shape.Dot({ x: Int53, y: Float64 }) | Shape.Empty | Shape.Frame({ a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? }) | Shape.Line({ x: Int53, y: Float64 }) | Shape.Many(Array<{ x: Int53, y: Float64 }>) | Shape.Pair({ first: { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? }, second: { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? } }) = tag(Shape.Empty)
+	local %2: Boolean = equal(shape, empty)
+	call console.log(%0, %1, %2)
+	other[Shape.Frame].c.x = 9
+	call console.log(other[Shape.Frame].c.x, shape[Shape.Frame].c.x)
+	local %3: Boolean = not_equal(shape, other)
+	local %4: Boolean = not_equal(frame, frame)
+	call console.log(%3, %4)
+	local nan: Float64 = divide(0.0, 0.0)
+	local point: { y: Float64, x: Int53, z: Int53 } = record(nan, 1, 7)
+	local source: { a: { y: Float64, x: Int53, z: Int53 }, b: { y: Float64, x: Int53, z: Int53 }, c: { y: Float64, x: Int53, z: Int53 }, d: { y: Float64, x: Int53, z: Int53 }, list: Rec<0>?, hidden: Int53 } = record(point, point, point, point, copy(list), 7)
+	local kept: { a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? } = call narrowed(source)
+	call console.log(kept)
+	local %5: Boolean = equal(kept, source)
+	call console.log(%5)
+	local kinds: Set<{ a: { x: Int53, y: Float64 }, b: { x: Int53, y: Float64 }, c: { x: Int53, y: Float64 }, d: { x: Int53, y: Float64 }, list: Rec<0>? }> = array(copy(kept))
+	local %6: Int53 = key_index(kinds, source)
+	local %7: Boolean = equal(%6, 0)
+	call console.log(%7)
+}

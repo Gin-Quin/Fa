@@ -165,6 +165,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"unions",
 		"sources-among",
 		"followed-parameters",
+		"large-types",
 		"observed-workers",
 	] {
 		let file = format!("{name}.ir");

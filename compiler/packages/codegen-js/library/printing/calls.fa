@@ -26,7 +26,7 @@ use { copyText, pairPosition, writableView } = root.printing.copies
 use { expression } = root.printing.expressions
 use { bindingText, destination, isSlice, placeText } = root.printing.places
 use { conditional, primary } = root.printing.precedence
-use { Printer, SavedIndex } = root.printing.printer
+use { Printer, SavedIndex, TypePair } = root.printing.printer
 use { at } = deps.foundation
 
 -- The text of a call.
@@ -59,8 +59,7 @@ export namespace = {
 			Callee.Builtin as { builtin } => builtinCall(program, printer, builtin, arguments)
 			Callee.Helper as { helper, hasBounds } => {
 				if helper is Helper.treeEqual {
-					printer.needs.helper(helper, hasBounds)
-					return equalTrees(printer, arguments)
+					return equalText(printer, arguments)
 				}
 				if helper is Helper.treeText and printer.isFragment {
 					return applied(program, printer, "$child", arguments)
@@ -320,25 +319,26 @@ function helperOf = (
 	}
 }
 
-function equalTrees = (
+-- The equality of two places whose types are recursive or large.
+function equalText = (
 	printer: Printer
-	sides: Array<ExpressionId>
+	arguments: Array<ExpressionId>
 ): String mutates printer.needs, printer.scope.savedIndices => {
-	assert sides.length == 3
-	use left = printer.tree.expression(sides[0])
-	use right = printer.tree.expression(sides[1])
-	use keys = printer.tree.expression(sides[2])
+	assert arguments.length == 3
+	use left = printer.tree.expression(arguments[0])
+	use right = printer.tree.expression(arguments[1])
+	use keys = printer.tree.expression(arguments[2])
 	assert left is Expression.Place and right is Expression.Place and keys is Expression.Boolean
 	let source = printer.placeType(left.place)
 	let target = printer.placeType(right.place)
-	let pair = pairPosition(printer.tree.types, printer.needs.equalities, {
-		source
-		target
-		areKeys = keys.value
-	})
-	let first = placeText(printer, left.place)
-	let second = placeText(printer, right.place)
-	"{printer.childEquality}({pair}, {first}, {second})"
+	let given: TypePair = { source, target, isExact = keys.value }
+	let sides = "{placeText(printer, left.place)}, {placeText(printer, right.place)}"
+	if printer.tree.types.recursiveMember(source) and printer.tree.types.recursiveMember(target) {
+		let pair = pairPosition(printer.tree.types, printer.needs.treeEqualities, given)
+		return "{printer.treeHelper(Helper.treeEqual)}({pair}, {sides})"
+	}
+	let pair = pairPosition(printer.tree.types, printer.needs.equalities, given)
+	"$equal{pair}({sides}{printer.givenChild(Helper.treeEqual, source)})"
 }
 
 function transformed = (

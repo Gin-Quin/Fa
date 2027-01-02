@@ -1,0 +1,40 @@
+-- A large type that holds recursive values, and recursive values that hold a large type: the depth of
+-- a value never uses the stack.
+type List = { head: Integer, extra: Extra, tail: List? }
+type Extra = { names: Array<String>, first: Span, second: Span, third: Span, lists: Array<List> }
+type Span = { start: Integer, end: Integer, unit: String }
+type Document = {
+	title: String
+	extra: Extra
+	list: List?
+	counts: Map<Number, Extra>
+	rate: Float
+}
+type Number = Integer | Int64
+
+function extra = (name: String): Extra => {
+	let first: Span = { start = 1, end = 2, unit = name }
+	{ names = [name], first, second = copy first, third = copy first, lists = [] }
+}
+function document = (depth: Integer): Document => {
+	mutable list: List? = none
+	for head in 0..depth {
+		mutable held = extra("node")
+		if head == 1 { held.lists = [{ head = 7, extra = extra("inner"), tail = none }] }
+		list = List { head, extra = held, tail = list }
+	}
+	{ title = "deep", extra = extra("top"), list, counts = [(1, extra("one"))], rate = 1.0 }
+}
+
+let deep = document(20000)
+mutable other = copy deep
+console.log(other == deep) -- prints: true
+other.list = none
+console.log(other == deep, deep.list is none) -- prints: false false
+mutable small = document(2)
+let kept = copy small
+console.log(kept == small) -- prints: true
+if small.list is not none and small.list.extra.lists.length > 0 {
+	small.list.extra.lists[0].extra.second.end = 9
+}
+console.log(kept == small) -- prints: false

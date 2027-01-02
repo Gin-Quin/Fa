@@ -1,0 +1,33 @@
+---
+A digest of some bytes, much faster than `Hasher` on a whole file. Two contents that differ have the
+same one by chance only, once in 2^64. It gives no protection against someone who looks for two of
+them.
+---
+export function = (content: Bytes): UInt64 => {
+	mutable digest = mixed(0x736F6D6570736575, content.length)
+	mutable position = 0
+	while position + 8 <= content.length {
+		let low: UInt64 = content[position]
+			+ 0x100 * content[position + 1]
+			+ 0x10000 * content[position + 2]
+			+ 0x1000000 * content[position + 3]
+		let high: UInt64 = content[position + 4]
+			+ 0x100 * content[position + 5]
+			+ 0x10000 * content[position + 6]
+			+ 0x1000000 * content[position + 7]
+		digest = mixed(digest, low + 0x100000000 * high)
+		position += 8
+	}
+	mutable rest: UInt64 = 0
+	while position < content.length {
+		rest = rest.shiftLeft(8).bitOr(content[position])
+		position += 1
+	}
+	mixed(digest, rest)
+}
+
+-- Each step gives one digest for each word, so a difference stays until the end.
+function mixed = (digest: UInt64, word: UInt64): UInt64 => {
+	let product = digest.bitXor(word).wrappingMul(0x9FB21C651E98DF25)
+	product.bitXor(product.shiftRight(32))
+}

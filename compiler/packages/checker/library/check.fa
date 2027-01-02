@@ -707,7 +707,7 @@ export namespace = {
 			tree = copy files.tree
 			target
 			state = {
-				modules = Modules.project(codebase, loaded, requested, files.tree.sourceMap, target)
+				modules = Modules.project(codebase, loaded, requested, target)
 			}
 		}
 		-- Alternative positions are part of the proof of a match. If specialization added members to
@@ -719,7 +719,7 @@ export namespace = {
 		mutable result: CheckResult? = none
 		for 0..checked.maximumDepth {
 			checker.state = State {
-				modules = Modules.project(codebase, loaded, requested, files.tree.sourceMap, target)
+				modules = Modules.project(codebase, loaded, requested, target)
 				errorTypes = { expected = copy expected }
 				callbacks = effects
 				compileTime = { answers = copy answers }

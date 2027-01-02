@@ -10,7 +10,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use fa_codebase_parser::{
 	Codebase, Entry, FileKind, FolderId, PLATFORM_RENDERER, Root, ScanDiagnostic, SourceFile,
 };
-use fa_parser::{Name, ParsedFiles, SourceMap, SourceSpan, TypedSyntaxTree};
+use fa_parser::{Name, ParsedFiles, SourceSpan, TypedSyntaxTree};
 
 use crate::check::Checker;
 use crate::checked::{Target, Type};
@@ -222,7 +222,6 @@ impl<'tree> Modules<'tree> {
 		codebase: &'tree Codebase,
 		loaded: &'tree [usize],
 		requested: &'tree [Cell<bool>],
-		sources: &SourceMap,
 		target: Target,
 	) -> Self {
 		Self {
@@ -233,7 +232,7 @@ impl<'tree> Modules<'tree> {
 			exports: vec![None; loaded.len()],
 			scopes: (0..loaded.len())
 				.map(|file| Scope {
-					identity: identity(sources.file_name(file)),
+					identity: identity(codebase.origin(loaded[file])),
 					file,
 					..Scope::default()
 				})

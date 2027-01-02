@@ -1,0 +1,82 @@
+use { paths } = deps.foundation
+use { cache } = root
+use { Cache } = root.cache
+use { Directory, File, FileError } = std.fs
+
+function opened = (directory: String): Cache throws FileError => try cache.open(directory)
+
+-- The names in a folder of the results.
+function names = (directory: String, generation: String): Array<String> => {
+	let entries: Array<DirectoryEntry> = Directory.read(
+		paths.join(directory, "builds/{generation}")
+	) catch _error => []
+	entries.map((entry) => entry.name)
+}
+
+test "a result is there for the next command" {
+	let directory = try Directory.createTemporary()
+	let first = try opened(directory)
+	assert first.load("answer") is none
+	first.save("answer", "one\ntwo")
+	assert first.load("answer") == "one\ntwo"
+	cache.close(first)
+	assert not Directory.exists(first.temporary)
+	let second = try opened(directory)
+	assert second.load("answer") == "one\ntwo"
+	assert second.key("answer").finish() == first.key("answer").finish()
+	assert second.key("answer").finish() != first.key("other").finish()
+	cache.close(second)
+}
+
+test "a cut or damaged result is missing" {
+	let directory = try Directory.createTemporary()
+	let used = try opened(directory)
+	used.save("answer", "a text")
+	let path = used.find("answer") ?? ""
+	let whole = try File.readText(path)
+	for text in ["", "a text", whole.replace("text", "test"), "{whole} ", whole.replace("\n", "")] {
+		try File.writeText(path, text)
+		assert used.load("answer") is none
+	}
+	try File.writeText(path, whole)
+	assert used.load("answer") == "a text"
+	cache.close(used)
+}
+
+test "a result used again leaves the old generation" {
+	let directory = try Directory.createTemporary()
+	let used = try opened(directory)
+	used.save("kept", "1")
+	used.save("forgotten", "2")
+	cache.close(used)
+	try File.move(paths.join(directory, "builds/young"), paths.join(directory, "builds/old"))
+	let next = try opened(directory)
+	assert next.load("kept") == "1"
+	cache.close(next)
+	assert names(directory, "old") == ["forgotten", "sizes"]
+	assert names(directory, "young") == ["kept", "sizes"]
+}
+
+test "a full generation takes the place of the old one" {
+	let directory = try Directory.createTemporary()
+	let used = try opened(directory)
+	used.save("first", "1")
+	try File.writeText(paths.join(directory, "builds/young/sizes"), "2000000000\n")
+	cache.close(used)
+	assert names(directory, "young") == []
+	assert names(directory, "old") == ["first", "sizes"]
+	let next = try opened(directory)
+	next.save("second", "2")
+	try File.writeText(paths.join(directory, "builds/young/sizes"), "2000000000\n")
+	cache.close(next)
+	assert names(directory, "old") == ["second", "sizes"]
+	assert names(directory, "") == ["old"]
+}
+
+test "a command without a folder keeps its results for itself" {
+	let used = try cache.open(none)
+	used.save("answer", "1")
+	assert used.load("answer") == "1"
+	cache.close(used)
+	assert not Directory.exists(used.directory)
+}

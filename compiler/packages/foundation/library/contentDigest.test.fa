@@ -1,0 +1,25 @@
+use { contentDigest } = root
+
+function of = (text: String): UInt64 => contentDigest(text.toUtf8())
+
+test "a digest depends on every byte, on their order and on their number" {
+	let texts = [
+		""
+		"\0"
+		"\0\0"
+		"a"
+		"ab"
+		"ba"
+		"12345678"
+		"12345678\0"
+		"123456789"
+		"\0123456789"
+	]
+	mutable digests: Set<UInt64> = []
+	for text in texts { digests.add(of(text)) }
+	assert digests.size == texts.length
+}
+
+test "the same bytes have the same digest" {
+	assert of("the same text") == of("the same {"text"}")
+}

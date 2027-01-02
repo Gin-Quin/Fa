@@ -1,15 +1,21 @@
 use { paths } = deps.foundation
-use { toolchain } = root
+use { cache, toolchain } = root
 use { InternalError } = root.compilation
 use { Directory, File, FileError } = std.fs
 use { Process } = std.process
 
 -- A tool that copies its input to its output, and a linker that puts the objects one after another.
 let copying = "while [ $# -gt 1 ]; do [ \"$1\" = -o ] && output=$2; shift; done; cp \"$1\" \"$output\""
-let linking = "for word; do case $word in *.o) objects=\"$objects $word\";; esac; output=$word; done
+let linking = "for word; do case $word in object-*) objects=\"$objects $word\";; esac; output=$word; done
 cat $objects > \"$output\""
 
 type Sample = { directory: String, linker: toolchain.Linker }
+
+-- A linker whose cache is for this test alone.
+function linkerAt = (home: String): toolchain.Linker throws FileError => {
+	let own = try cache.open(none)
+	{ cache = own, home }
+}
 
 function script = (path: String, text: String) throws FileError => {
 	try File.writeText(path, "#!/bin/sh\n{text}\n")
@@ -18,21 +24,21 @@ function script = (path: String, text: String) throws FileError => {
 }
 
 -- The home of a compiler whose tools are scripts, in a folder with spaces and accents.
-function sample = (): Sample throws FileError | toolchain.Failure.Files => {
+function sample = (): Sample throws FileError => {
 	let directory = try Directory.createTemporary()
 	let home = paths.join(directory, "le compilateur é")
 	try Directory.create(paths.join(home, "library/native"))
 	try Directory.create(paths.join(home, "libexec/gcc-ld"))
 	try File.writeText(paths.join(home, "library/native/target"), "machine\n")
 	for tool in ["opt", "llc"] { try script(paths.join(home, "libexec/{tool}"), copying) }
-	mutable linker = try toolchain.open(home)
+	mutable linker = try linkerAt(home)
 	linker.command = paths.join(home, "cc")
 	try script(linker.command, linking)
 	{ directory, linker }
 }
 
 function remove = ({ directory, linker }: Sample) => {
-	toolchain.close(linker)
+	cache.close(linker.cache)
 	let status = Process.run("rm", ["-r", directory]) catch _error => 1
 	assert status == 0
 }
@@ -81,6 +87,22 @@ test "a unit is compiled once for the same options" {
 	assert linked(linker, {}, output) == whole
 	assert linker.compiled == 0
 	assert linked(linker, { isOptimized = true }, output) == whole
+	assert linker.compiled == 2
+	remove({ directory, linker })
+}
+
+test "a damaged object is compiled again" {
+	mutable { directory, linker } = try sample()
+	let output = paths.join(directory, "program")
+	try script(
+		linker.command
+		"for word; do case $word in object-*) grep -q . $word || exit 1; esac; done\n{linking}"
+	)
+	assert linked(linker, {}, output) == whole
+	for { name, path } in try Directory.read(linker.cache.results()) {
+		if name.startsWith("object-") { try File.writeText(path, "") }
+	}
+	assert linked(linker, {}, output) == whole
 	assert linker.compiled == 2
 	remove({ directory, linker })
 }
@@ -134,11 +156,11 @@ test "an executable that can't be written is a failure of the linker" {
 
 test "the home of a compiler works in another folder" {
 	mutable { directory, linker } = try sample()
-	toolchain.close(linker)
+	cache.close(linker.cache)
 	let other = paths.join(directory, "ailleurs")
 	let status = Process.run("mv", [linker.home, other]) catch _error => 1
 	assert status == 0
-	mutable moved = try toolchain.open(other)
+	mutable moved = try linkerAt(other)
 	moved.command = paths.join(other, "cc")
 	assert linked(moved, {}, paths.join(directory, "program")) == whole
 	remove({ directory, linker = moved })

@@ -1,0 +1,153 @@
+use { contentDigest, Hasher, paths } = deps.foundation
+use { AtomicInteger } = std.concurrency
+use { Directory, File, FileError } = std.fs
+use { Process } = std.process
+
+-- The form of the results. Another number makes those of earlier compilers useless.
+let format = 1
+
+-- In bytes, for each of the two generations.
+let maximumSize = 1_073_741_824
+
+---
+The results that a command keeps for the next ones: each one is a file, named by a key of everything
+that it depends on. So a result is never wrong, and can only be missing.
+
+There are two generations of them. A command looks in the young one, then in the old one, whose
+result it moves to the young one. When the young one is full, it takes the place of the old one. So
+what no command used for long leaves without any date nor index.
+---
+export namespace = {
+	type Cache = {
+		-- The folder of the two generations.
+		directory: String
+		-- A folder for the files of this command alone. `close` deletes it.
+		temporary: String
+		-- What names this compiler in the keys.
+		compiler: UInt64
+		-- How many bytes this command added to the young generation.
+		added: AtomicInteger
+
+		-- A key for a result of this kind, which the caller completes with what it depends on.
+		function key = (self, kind: String): Hasher => {
+			mutable key: Hasher = {}
+			key.number(self.compiler)
+			key.text(kind)
+			key
+		}
+
+		-- The path of a result, when it exists.
+		function find = (self, name: String): String? => {
+			let path = paths.join(self.results(), name)
+			if File.exists(path) { return path }
+			let old = paths.join(self.directory, "old/{name}")
+			let content = File.read(old) catch _error => return none
+			-- Another command can have moved it before.
+			File.move(old, path) catch _error => {}
+			if not File.exists(path) { return none }
+			self.added.add(content.length)
+			path
+		}
+
+		-- The text of a result, when it exists and nothing damaged it.
+		function load = (self, name: String): String? => {
+			let path = self.find(name) ?? return none
+			let content = File.readText(path) catch _error => return none
+			let end = content.indexOf("\n") ?? return none
+			let text = deps.foundation.part(content, end + 1)
+			if "{contentDigest(text.toUtf8())}" == deps.foundation.part(content, 0, end) {
+				text
+			} else {
+				none
+			}
+		}
+
+		function save = (self, name: String, text: String) => {
+			let content = "{contentDigest(text.toUtf8())}\n{text}"
+			File.writeText(self.draft(name), content) catch _error => return
+			let _isKept = self.keep(name)
+		}
+
+		-- Where to write a file before `keep`, so that the other commands never see a part of it.
+		function draft = (self, name: String): String =>
+			paths.join(self.results(), "{name}.{paths.name(self.temporary)}")
+
+		-- Gives its name to a file that is whole, and tells whether it is there.
+		function keep = (self, name: String): Boolean => {
+			let draft = self.draft(name)
+			let content = File.read(draft) catch _error => return false
+			File.move(draft, paths.join(self.results(), name)) catch _error => return false
+			self.added.add(content.length)
+			true
+		}
+
+		-- The folder of the young results.
+		function results = (self): String => paths.join(self.directory, "young")
+	}
+
+	-- The cache of the user, or one for this command alone when there is none.
+	function open = (directory: String? = folderOfUser()): Cache throws FileError => {
+		let temporary = try Directory.createTemporary()
+		let compiler = File.read(Process.path()) catch _error => "".toUtf8()
+		mutable cache: Cache = {
+			directory = if directory is none or compiler.length == 0 {
+				paths.join(temporary, "builds")
+			} else {
+				paths.join(directory, "builds")
+			}
+			temporary
+			compiler = contentDigest(compiler).bitXor(format)
+			added = AtomicInteger {}
+		}
+		Directory.create(paths.join(cache.directory, "young")) catch _error => {
+			cache.directory = paths.join(temporary, "builds")
+			try Directory.create(paths.join(cache.directory, "young"))
+		}
+		cache
+	}
+
+	function close = (cache: Cache) => {
+		if paths.inside(cache.directory, cache.temporary) is none { grow(cache) }
+		remove(cache.temporary)
+	}
+}
+
+-- The one that `FA_CACHE` names, or nothing when it is empty.
+function folderOfUser = (): String? => {
+	let chosen = Process.variable("FA_CACHE")
+	if chosen is not none { return if chosen == "" { none } else { chosen } }
+	let home = Process.variable("HOME") ?? return none
+	let libraries = paths.join(home, "Library/Caches")
+	let holder = if Directory.exists(libraries) { libraries } else { paths.join(home, ".cache") }
+	paths.join(holder, "fa")
+}
+
+---
+Notes the size of what this command added, in a file of the young generation that each command
+completes. Two commands can end a generation at the same time: some results are then lost, and no
+other one is wrong.
+---
+function grow = ({ directory, temporary, added }: cache.Cache) => {
+	if added.load() == 0 { return }
+	let sizes = paths.join(directory, "young/sizes")
+	File.appendText(sizes, "{added.load()}\n") catch _error => return
+	let text = File.readText(sizes) catch _error => return
+	mutable size = 0
+	for line in text.split("\n") { size += Integer.parse(line) catch _error => 0 }
+	if size < maximumSize { return }
+	let leaving = paths.join(directory, paths.name(temporary))
+	File.move(paths.join(directory, "old"), leaving) catch _error => {}
+	File.move(paths.join(directory, "young"), paths.join(directory, "old")) catch _error => {}
+	-- Also those that a command did not finish to delete.
+	let entries: Array<DirectoryEntry> = Directory.read(directory) catch _error => []
+	for { name, path } in entries { if name is not "young" | "old" { remove(path) } }
+}
+
+-- Deletes a directory with everything in it, and nothing behind a link.
+function remove = (directory: String) => {
+	let entries: Array<DirectoryEntry> = Directory.read(directory) catch _error => []
+	for { path, isDirectory } in entries {
+		if isDirectory { remove(path) } else { File.delete(path) catch _error => {} }
+	}
+	Directory.delete(directory) catch _error => {}
+}

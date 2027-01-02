@@ -1,7 +1,8 @@
 use { Directory, File, FileError } = std.fs
 use { Process, ProcessError, ProcessResult } = std.process
-use { paths } = deps.foundation
+use { contentDigest, Hasher, paths } = deps.foundation
 use { installation, problem } = root
+use { Cache } = root.cache
 use { InternalError } = root.compilation
 
 -- What the text of a unit holds when one of its functions is a coroutine.
@@ -27,34 +28,15 @@ export namespace = {
 	-- The libraries of C that a program calls.
 	type Libraries = { names: Array<String>, directories: Array<String> }
 
-	---
-	Makes executables, and keeps the objects of the last ones: the same unit under the same options is
-	compiled once.
-	---
+	-- Makes executables. The same unit under the same options is compiled once for all the commands.
 	type Linker = {
+		cache: Cache
 		-- The folder of the compiler, with the runtime and the tools of LLVM.
 		home: String
 		-- The C compiler links a program, with the libraries of the system.
 		command = "cc"
-		-- A directory for the files of this command alone. `close` deletes it.
-		directory: String
-		-- The units that have an object, by their identity.
-		known: Set<UInt64> = []
 		-- How many units the last link compiled.
 		compiled = 0
-	}
-
-	function open = (home: String = installation.home()): Linker throws Failure.Files => {
-		let directory = Directory.createTemporary() catch error => {
-			throw Failure.Files { message = problem(error) }
-		}
-		{ home = copy home, directory }
-	}
-
-	function close = (linker: Linker) => {
-		let entries: Array<DirectoryEntry> = Directory.read(linker.directory) catch _error => []
-		for entry in entries { File.delete(entry.path) catch _error => {} }
-		Directory.delete(linker.directory) catch _error => {}
 	}
 
 	---
@@ -69,51 +51,69 @@ export namespace = {
 		libraries: Libraries
 		executable: String
 	) throws Failure | InternalError mutates linker => {
-		let { home, directory } = linker
-		use known = linker.known
-		function compile = (files: Set<String>): Compiled throws Failure | InternalError => {
-			let unit = try text(files)
-			let identity = identityOf(unit, options)
-			let isKnown = known.includes(identity)
-			if not isKnown {
-				try compileUnit(home, unit, options, paths.join(directory, objectOf(identity)))
-			}
-			{ identity, isKnown }
+		let objects = try compileUnits(linker, units, text, options, false)
+		linkObjects(linker, objects, options, libraries, executable) catch error => {
+			if linker.compiled == units.length { throw error }
+			-- An object of another command can be damaged, or have left the cache since.
+			let fresh = try compileUnits(linker, units, text, options, true)
+			try linkObjects(linker, fresh, options, libraries, executable)
 		}
-		let objects = @if std.build.target is "native" {
-			try std.parallel.map(units, compile)
-		} @else {
-			try units.map(compile)
-		}
-		linker.compiled = 0
-		for { identity, isKnown } in objects {
-			if not isKnown {
-				linker.compiled += 1
-				linker.known.add(identity)
-			}
-		}
-		try linkObjects(
-			linker
-			objects.map((object) => objectOf(object.identity))
-			options
-			libraries
-			executable
-		)
 	}
 }
 
--- An object that a link needs, and whether an earlier one compiled it.
-type Compiled = { identity: UInt64, isKnown: Boolean }
+-- Gives the names of the objects in the cache. Without `isFresh`, those that it has are not compiled.
+function compileUnits = (
+	linker: toolchain.Linker
+	units: Array<Set<String>>
+	text: (files: Set<String>) throws InternalError => String
+	options: toolchain.Options
+	isFresh: Boolean
+): Array<String> throws toolchain.Failure | InternalError mutates linker.compiled => {
+	let { cache, home } = linker
+	let tools = toolsOf(home)
+	-- The target gives the alignments that the layouts rely on.
+	let triple = try target(home)
+	function compile = (files: Set<String>): Compiled throws toolchain.Failure | InternalError => {
+		let unit = "target triple = \"{triple}\"\n{try text(files)}"
+		let name = objectOf(unit, options, tools)
+		let isKnown = not isFresh and cache.find(name) is not none
+		if not isKnown { try compileUnit(home, unit, options, cache, name) }
+		{ name, isKnown }
+	}
+	let objects = @if std.build.target is "native" {
+		try std.parallel.map(units, compile)
+	} @else {
+		try units.map(compile)
+	}
+	linker.compiled = objects.filter((object) => not object.isKnown).length
+	objects.map((object) => object.name)
+}
 
-function objectOf = (identity: UInt64): String => "{identity}.o"
+-- An object that a link needs, and whether an earlier one compiled it.
+type Compiled = { name: String, isKnown: Boolean }
+
+-- What the objects depend on, beside the text of a unit: the tools, and the library that they share.
+function toolsOf = (home: String): UInt64 => {
+	mutable tools: Hasher = {}
+	for tool in ["llc", "opt"] {
+		let path = paths.join(installation.tools(home), tool)
+		tools.number(contentDigest(File.read(path) catch _error => "".toUtf8()))
+	}
+	let libraries: Array<DirectoryEntry> = Directory.read(
+		paths.join(home, "lib")
+	) catch _error => []
+	for { name } in libraries { tools.text(name) }
+	tools.finish()
+}
 
 -- Names what a unit and the options compile to.
-function identityOf = (unit: String, options: toolchain.Options): UInt64 => {
-	mutable hash: UInt64 = if options.isOptimized { 1469598103934665603 } else {
-		14695981039346656037
-	}
-	for byte in unit.toUtf8() { hash = hash.bitXor(byte).wrappingMul(1099511628211) }
-	hash
+function objectOf = (unit: String, options: toolchain.Options, tools: UInt64): String => {
+	mutable key: Hasher = {}
+	key.number(tools)
+	key.boolean(options.isOptimized)
+	key.boolean(options.isChecked)
+	key.number(contentDigest(unit.toUtf8()))
+	"object-{key.finish()}"
 }
 
 ---
@@ -125,13 +125,13 @@ function compileUnit = (
 	home: String
 	unit: String
 	options: toolchain.Options
-	object: String
+	cache: Cache
+	name: String
 ) throws toolchain.Failure => {
 	let tools = installation.tools(home)
-	let text = "{object}.ll"
-	-- The target gives the alignments that the layouts rely on.
-	let triple = try target(home)
-	File.writeText(text, "target triple = \"{triple}\"\n{unit}") catch error => {
+	let object = cache.draft(name)
+	let text = paths.join(cache.temporary, "{name}.ll")
+	File.writeText(text, unit) catch error => {
 		throw toolchain.Failure.Files { message = problem(error) }
 	}
 	if options.isOptimized {
@@ -144,18 +144,20 @@ function compileUnit = (
 			text
 			object
 		)
-		return
+	} else {
+		mutable input = text
+		if unit.includes(coroutine) {
+			-- `llc` does not know coroutines.
+			input = paths.join(cache.temporary, "{name}.bc")
+			let passes = "-passes=coro-early,cgscc(coro-split),coro-cleanup"
+			try transform(paths.join(tools, "opt"), [passes], options, text, input)
+		}
+		let compilation = ["-O0", "-filetype=obj", "-relocation-model=pic", "-function-sections"]
+		try transform(paths.join(tools, "llc"), compilation, options, input, object)
 	}
-	let compilation = ["-O0", "-filetype=obj", "-relocation-model=pic", "-function-sections"]
-	if not unit.includes(coroutine) {
-		try transform(paths.join(tools, "llc"), compilation, options, text, object)
-		return
+	if not cache.keep(name) {
+		throw toolchain.Failure.Files { message = "cannot write in {cache.results()}" }
 	}
-	-- `llc` does not know coroutines.
-	let split = "{object}.bc"
-	let passes = "-passes=coro-early,cgscc(coro-split),coro-cleanup"
-	try transform(paths.join(tools, "opt"), [passes], options, text, split)
-	try transform(paths.join(tools, "llc"), compilation, options, split, object)
 }
 
 -- The machine that the runtime was compiled for, as LLVM names it.
@@ -180,11 +182,11 @@ function transform = (
 }
 
 ---
-Links objects of the directory. The linker runs in it, so that the result does not depend on where
-the directory is.
+Links objects of the cache. The linker runs beside them, so that the result does not depend on where
+they are.
 ---
 function linkObjects = (
-	{ home, command, directory }: toolchain.Linker
+	{ cache, home, command }: toolchain.Linker
 	objects: Array<String>
 	options: toolchain.Options
 	libraries: toolchain.Libraries
@@ -214,7 +216,7 @@ function linkObjects = (
 	for name in libraries.names { texts.push("-l{name}") }
 	texts.push(...["-lm", "-Wl,--gc-sections", "-o", paths.join(current, executable)])
 	let advice = "The native target needs a C compiler to link: `{command}` is not found"
-	try run(command, texts, advice, directory)
+	try run(command, texts, advice, cache.results())
 }
 
 -- `advice` says what to do when the command is missing.

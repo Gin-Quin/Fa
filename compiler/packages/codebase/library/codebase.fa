@@ -171,6 +171,9 @@ export namespace = {
 		-- The problems of its names.
 		diagnostics: Array<ScanDiagnostic> = []
 
+		-- The name of each package, from that of the entry. A standalone program has none.
+		names: Array<String> = []
+
 		-- The folder of each root.
 		roots: Array<{ root: Root, folder: FolderId }> = []
 
@@ -195,8 +198,9 @@ export namespace = {
 		-- The renderer that the configuration of the application names.
 		renderer: String? = none
 
-		-- Names the library of each package, which can be a renderer.
-		function addNames = (self, names: Array<String>) mutates self.folders => {
+		-- Names the packages. The library of one can be a renderer.
+		function addNames = (self, names: Array<String>) mutates self => {
+			self.names = copy names
 			for place in self.roots {
 				if place.root != Root.library { continue }
 				use named = at(self.folders, place.folder)
@@ -310,6 +314,14 @@ export namespace = {
 				if file is not none { return { folder = entry.id, file } }
 			}
 			none
+		}
+
+		-- The package of a file and its path there. It is the same for every entry and wherever the
+		-- workspace is.
+		function origin = (self, file: Integer): String => {
+			let { package, path } = at(self.files, file)
+			let name = self.names.get(package) ?? (if self.isStandard(file) { "std" } else { "" })
+			"{name}/{path}"
 		}
 
 		-- Whether the compiler holds this file.

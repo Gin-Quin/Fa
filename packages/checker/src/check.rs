@@ -203,7 +203,7 @@ pub fn check_file(tree: &TypedSyntaxTree, target: Target, file: &str) -> Checked
 		.filter(|name| name.ends_with(".fa") && !name.starts_with('.'))
 		.unwrap_or("main.fa");
 	let codebase = Codebase::from_paths(Layout::Standalone, [name], Some(name));
-	let modules = || Modules::project(&codebase, &[0], &[], &tree.source_map, target);
+	let modules = || Modules::project(&codebase, &[0], &[], target);
 	let context = (0, target, Arc::default());
 	let result = check_sources(tree, modules, &[tree.root], context, Revision::default());
 	result.expect("nothing comes from an earlier check").checked
@@ -311,7 +311,7 @@ fn check_loaded(
 	let target = context.1;
 	let checked = check_sources(
 		&files.tree,
-		|| Modules::project(codebase, loaded, &requested, &files.tree.source_map, target),
+		|| Modules::project(codebase, loaded, &requested, target),
 		&files.roots,
 		context,
 		revision,

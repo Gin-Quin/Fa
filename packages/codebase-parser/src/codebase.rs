@@ -190,6 +190,8 @@ pub struct Codebase {
 	pub folders: Vec<Folder>,
 	/// The problems of its names.
 	pub diagnostics: Vec<ScanDiagnostic>,
+	/// The name of each package, from that of the entry. A standalone program has none.
+	names: Vec<String>,
 	/// The folder of each root.
 	roots: Vec<(Root, FolderId)>,
 	/// Each package has its own `deps` namespace of library roots.
@@ -367,6 +369,7 @@ impl Codebase {
 				implementations: BTreeMap::new(),
 			}],
 			diagnostics: Vec::new(),
+			names: Vec::new(),
 			roots: Vec::new(),
 		};
 		if layout == Layout::Standalone {
@@ -487,8 +490,9 @@ impl Codebase {
 		codebase
 	}
 
-	/// Names the library of each package, which can be a renderer.
+	/// Names the packages. The library of one can be a renderer.
 	pub fn with_names(mut self, names: &[String]) -> Codebase {
+		self.names = names.to_vec();
 		for &(root, folder) in &self.roots {
 			let folder = &mut self.folders[folder.index()];
 			if root == Root::Library {
@@ -626,6 +630,18 @@ impl Codebase {
 			};
 			Some((id, file))
 		})
+	}
+
+	/// The package of a file and its path there. It is the same for every entry and wherever the
+	/// workspace is.
+	pub fn origin(&self, file: usize) -> String {
+		let SourceFile { package, path, .. } = &self.files[file];
+		let package = match self.names.get(*package) {
+			Some(name) => name,
+			None if self.is_standard(file) => "std",
+			None => "",
+		};
+		format!("{package}/{path}")
 	}
 
 	/// Whether the compiler holds this file.

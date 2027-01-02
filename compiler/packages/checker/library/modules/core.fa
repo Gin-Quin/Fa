@@ -14,7 +14,7 @@ use { isIdentifier } = deps.codebase.codebase
 use { Hasher, at, part } = deps.foundation
 use { Name, NodeId } = deps.parser.nodes
 use { ParsedFiles } = deps.parser.parser
-use { SourceMap, SourceSpan } = deps.parser.source
+use { SourceSpan } = deps.parser.source
 use { AtomicBoolean, AtomicInteger } = std.concurrency
 use { Checker } = root.check
 use { Target, ValueType } = root.checked.core
@@ -165,7 +165,6 @@ export namespace = {
 			codebase: Codebase
 			loaded: Array<Integer>
 			requested: Array<AtomicBoolean>
-			sources: SourceMap
 			target: Target
 		): Self => {
 			mutable positions: Array<Integer?> = codebase.files.map((_file): Integer? => none)
@@ -173,7 +172,7 @@ export namespace = {
 			for position, file in loaded {
 				use place = at(positions, position)
 				place = file
-				scopes.push({ identity = identity.ofText(sources.fileName(file)), file })
+				scopes.push({ identity = identity.ofText(codebase.origin(position)), file })
 			}
 			Self {
 				codebase = copy codebase

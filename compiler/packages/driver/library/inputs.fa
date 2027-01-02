@@ -1,7 +1,7 @@
 use { Read } = deps.checker.compileTime.core
 use { Target } = deps.checker.checked.core
 use { contentDigest, Hasher, mapInParallel } = deps.foundation
-use { meaningDigest } = deps.parser
+use { sourceDigests } = deps.parser
 use { targetName } = root
 use { Cache } = root.cache
 use { Compilation } = root.compilation
@@ -25,15 +25,16 @@ export namespace = {
 		-- The files whose lines the result names, by their positions in the codebase.
 		placed: Array<Integer>
 
-		-- Names the texts.
-		function name = (self): UInt64 => nameOf(self, (file) => file.text)
+		-- Names what the files say, and where. The compilation is the same for all those that have it.
+		function name = (self): UInt64 => nameOf(self, (file) => file.placed)
 
-		-- Names what they say, comments and layout apart. The result is the same for all those that have
-		-- it: the lines that it names are in files that did not change.
+		-- Names only what they say, except for those whose lines the result names: this result is then
+		-- the same.
 		function meaning = (self): UInt64 =>
 			nameOf(
 				self
-				(file) => if self.placed.includes(file.position) { file.text } else { file.meaning }
+				(file) =>
+					if self.placed.includes(file.position) { file.placed } else { file.meaning }
 			)
 
 		-- The same files, as they are now. None when one is missing.
@@ -48,8 +49,8 @@ export namespace = {
 		}
 	}
 
-	-- A file, by its position in the codebase.
-	type Input = { position: Integer, text: UInt64, meaning: UInt64 }
+	-- A file, by its position in the codebase, with the digest of its text and `sourceDigests`.
+	type Input = { position: Integer, text: UInt64, meaning: UInt64, placed: UInt64 }
 
 	-- Those of the last compilation of this entry. They have no file when the cache doesn't know them.
 	function known = (
@@ -101,9 +102,9 @@ function read = (
 		let source = project.source(position)
 		let text = contentDigest(source)
 		let same = known.get(position)
-		let isSame = same is not none and same.text == text
-		let meaning = if isSame { same.meaning } else { meaningDigest(source) }
-		{ position, text, meaning }
+		if same is not none and same.text == text { return same }
+		let { meaning, placed } = sourceDigests(source)
+		{ position, text, meaning, placed }
 	}
 	mutable given: Hasher = {}
 	for read in last.reads {

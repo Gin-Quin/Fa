@@ -1,0 +1,39 @@
+use { sourceDigests } = folder
+
+let source = "-- a comment
+let first = 1
+let second = first + 2 -- another one
+"
+
+function hasMeaning = (other: String): Boolean =>
+	sourceDigests(source.toUtf8()).meaning == sourceDigests(other.toUtf8()).meaning
+
+function isSame = (other: String): Boolean =>
+	sourceDigests(source.toUtf8()).placed == sourceDigests(other.toUtf8()).placed
+
+test "comments and spaces change no meaning" {
+	assert hasMeaning("let first = 1\nlet second = first + 2")
+	assert hasMeaning("let   first = 1\n\n\n---\nA block\n---\nlet second = first +\n\t2 -- one\n")
+}
+
+test "each token has a meaning, and the ends of the lines" {
+	assert not hasMeaning("let first = 1\nlet second = first + 3")
+	assert not hasMeaning("let first = 1\nlet second = first - 2")
+	assert not hasMeaning("let firs = 1\nlet second = firs + 2")
+	assert not hasMeaning("let first = 1 let second = first + 2")
+	assert not hasMeaning("let first = 1\nlet second = first\n(2)")
+}
+
+test "the text of a comment moves nothing" {
+	assert isSame("\nlet first = 1 -- one\nlet second = first + 2\n\n-- the end")
+	assert not isSame("let first = 1\nlet second = first + 2")
+	assert not isSame("-- a\n-- b\nlet first = 1\nlet second = first + 2")
+	assert not isSame("\nlet first = 1\nlet second = first +  2")
+}
+
+test "a text on several lines moves the next ones" {
+	let text = "let text = \"\none\n\"\nlet next = 1"
+	let moved = "let text = \"\none\n\"\n\nlet next = 1"
+	assert sourceDigests(text.toUtf8()).placed != sourceDigests(moved.toUtf8()).placed
+	assert sourceDigests(text.toUtf8()).meaning == sourceDigests(moved.toUtf8()).meaning
+}

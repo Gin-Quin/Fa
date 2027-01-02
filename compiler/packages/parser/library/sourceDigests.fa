@@ -1,0 +1,52 @@
+use { Hasher } = deps.foundation
+use { tokenize } = root
+use { byteAt } = root.characters
+use { TokenKind } = root.tokens
+
+---
+Two digests of the tokens of a source. `meaning` stays the same when only the comments change, the
+empty lines or the spaces between two tokens. `placed` also counts the line and the column of each
+token: it stays the same when only the text of a comment changes.
+---
+export function = (source: Bytes): { meaning: UInt64, placed: UInt64 } => {
+	mutable meaning: Hasher = {}
+	mutable placed: Hasher = {}
+	mutable line = 0
+	mutable lineStart = 0
+	mutable end = 0
+	mutable isStopped = true
+	for token in tokenize.tokenize(source).tokens {
+		if token.kind is TokenKind.InlineComment | TokenKind.BlockComment { continue }
+		let isStop = token.kind is TokenKind.Stop
+		-- A comment alone on its lines adds an empty one.
+		if isStop and isStopped { continue }
+		meaning.count(Integer(token.kind))
+		if not isStop {
+			meaning.boolean(token.start == end and not isStopped)
+			for index in end..token.start {
+				if byteAt(source, index) == newLine {
+					line += 1
+					lineStart = index + 1
+				}
+			}
+			placed.count(line)
+			placed.count(token.start - lineStart)
+			meaning.count(token.end - token.start)
+			for index in token.start..token.end {
+				let byte = byteAt(source, index)
+				meaning.byte(byte)
+				if byte == newLine {
+					line += 1
+					lineStart = index + 1
+				}
+			}
+			end = token.end
+		}
+		isStopped = isStop
+	}
+	let digest = meaning.finish()
+	placed.number(digest)
+	{ meaning = digest, placed = placed.finish() }
+}
+
+let newLine = 10

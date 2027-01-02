@@ -182,43 +182,51 @@ fn end(process: libc::pid_t) -> Outcome<i64> {
 /// The status that `system.fa` reads when a program takes too long.
 const TIMED_OUT: i64 = 3;
 
-/// Waits for the end of a process until a time. Gives false when it still runs.
-fn ends_before(process: libc::pid_t, time: u64) -> Outcome<bool> {
-	// SAFETY: a plain call of the system, which gives a new file.
-	let file = File(checked(unsafe {
-		libc::syscall(libc::SYS_pidfd_open, process, 0) as c_int
-	})?);
-	let mut wait = libc::pollfd {
-		fd: file.0,
-		events: libc::POLLIN,
-		revents: 0,
-	};
+/// Waits for one of these files. Gives false when the time comes before, if there is one.
+fn wait(files: &mut [libc::pollfd], time: Option<u64>) -> Outcome<bool> {
 	loop {
-		let left = time.saturating_sub(now()).div_ceil(MILLISECOND);
-		// SAFETY: the system writes into this only wait.
-		match checked(unsafe { libc::poll(&mut wait, 1, left.min(c_int::MAX as u64) as c_int) }) {
-			Err(Problem::System(libc::EINTR)) | Ok(0) if now() < time => {}
+		let left = time.map_or(-1, |time| {
+			let left = time.saturating_sub(now()).div_ceil(MILLISECOND);
+			left.min(c_int::MAX as u64) as c_int
+		});
+		// SAFETY: the system writes into the array, which has this length.
+		let result = unsafe { libc::poll(files.as_mut_ptr(), files.len() as libc::nfds_t, left) };
+		match checked(result) {
+			Err(Problem::System(libc::EINTR)) => {}
+			Ok(0) if time.is_none_or(|time| now() < time) => {}
 			Err(problem) => return Err(problem),
 			Ok(count) => return Ok(count > 0),
 		}
 	}
 }
 
-/// Reads several files until the end of each. The one that nobody reads would stop the program.
-fn read_all<const COUNT: usize>(files: [File; COUNT]) -> Outcome<[Vec<u8>; COUNT]> {
-	let mut contents = [const { Vec::new() }; COUNT];
-	let mut waits = files.each_ref().map(|file| libc::pollfd {
+fn waited(file: &File) -> libc::pollfd {
+	libc::pollfd {
 		fd: file.0,
 		events: libc::POLLIN,
 		revents: 0,
-	});
-	while waits.iter().any(|wait| wait.fd >= 0) {
-		// SAFETY: the system writes into the array, which has this length.
-		match checked(unsafe { libc::poll(waits.as_mut_ptr(), COUNT as libc::nfds_t, -1) }) {
-			Err(Problem::System(libc::EINTR)) => continue,
-			result => result?,
-		};
-		for ((wait, file), content) in waits.iter_mut().zip(&files).zip(&mut contents) {
+	}
+}
+
+/// Waits for the end of a process. Gives false when it still runs at this time.
+fn ends_before(process: libc::pid_t, time: u64) -> Outcome<bool> {
+	// SAFETY: a plain call of the system, which gives a new file.
+	let file = File(checked(unsafe {
+		libc::syscall(libc::SYS_pidfd_open, process, 0) as c_int
+	})?);
+	wait(&mut [waited(&file)], Some(time))
+}
+
+/// Reads several files until the end of each, or until this time. The one that nobody reads would
+/// stop the program.
+fn read_all<const COUNT: usize>(
+	files: &[File; COUNT],
+	time: Option<u64>,
+) -> Outcome<[Vec<u8>; COUNT]> {
+	let mut contents = [const { Vec::new() }; COUNT];
+	let mut waits = files.each_ref().map(waited);
+	while waits.iter().any(|wait| wait.fd >= 0) && wait(&mut waits, time)? {
+		for ((wait, file), content) in waits.iter_mut().zip(files).zip(&mut contents) {
 			// The system passes over a negative file.
 			if wait.revents != 0 && file.read_part(content)? == 0 {
 				wait.fd = -1;
@@ -240,34 +248,31 @@ fn run(
 	if !directory.is_empty() {
 		preparation.enter(directory)?;
 	}
-	if !is_captured {
+	let limit = u64::try_from(time_limit).ok();
+	let time = limit.map(|limit| now().saturating_add(limit.saturating_mul(MILLISECOND)));
+	let (process, contents) = if is_captured {
+		let (output, errors) = (Pipe::open()?, Pipe::open()?);
+		preparation.redirect(&output.1, &errors.1)?;
+		let process = start(texts, &preparation)?;
+		// The end comes when nobody can write any more, this program included.
+		drop((output.1, errors.1));
+		(process, read_all(&[output.0, errors.0], time))
+	} else {
 		// The output of the other program comes after that of this one.
 		output::flush();
-		let process = start(texts, &preparation)?;
-		let mut is_ended = true;
-		if let Ok(limit) = u64::try_from(time_limit) {
-			let time = now().saturating_add(limit.saturating_mul(MILLISECOND));
-			is_ended = ends_before(process, time)?;
-			if !is_ended {
-				// SAFETY: nobody waited for the process, so its number is still its own.
-				unsafe { libc::kill(process, libc::SIGKILL) };
-			}
-		}
-		let status = end(process)?;
-		return Ok(is_ended.then(|| Finished {
-			status,
-			..Finished::default()
-		}));
+		(start(texts, &preparation)?, Ok(Default::default()))
+	};
+	let is_ended = match time {
+		Some(time) => ends_before(process, time)?,
+		None => true,
+	};
+	if !is_ended {
+		// SAFETY: nobody waited for the process, so its number is still its own.
+		unsafe { libc::kill(process, libc::SIGKILL) };
 	}
-	let (output, errors) = (Pipe::open()?, Pipe::open()?);
-	preparation.redirect(&output.1, &errors.1)?;
-	let process = start(texts, &preparation)?;
-	// The end comes when nobody can write any more, this program included.
-	drop((output.1, errors.1));
-	let contents = read_all([output.0, errors.0]);
 	let status = end(process)?;
 	let [output, errors] = contents?;
-	Ok(Some(Finished {
+	Ok(is_ended.then_some(Finished {
 		status,
 		output,
 		errors,

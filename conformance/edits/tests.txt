@@ -1,0 +1,134 @@
+== package.fa
+export = { name = "app", targets = ["bun", "native"] }
+== library/math.fa
+export namespace = {
+	function double = (value: Integer): Integer => value * 2
+
+	function half = (value: Integer): Integer => value // 2
+
+	function twice = <Item>(item: Item): Array<Item> => [copy item, copy item]
+}
+== library/math.test.fa
+use { double, half, twice } = folder.math
+use { File } = std.fs
+
+test "doubles" {
+	assert double(2) == 4
+}
+
+test "halves" {
+	assert half(4) == 2
+}
+
+test "repeats" {
+	assert twice(3).length == 2
+}
+
+test "looks outside" {
+	assert not File.exists("nowhere")
+}
+== library/words.fa
+export function = (text: String): Array<String> => text.split(" ")
+== library/words.test.fa
+use { words } = folder
+
+test "counts the words" {
+	assert words("one two").length == 2
+}
+> test
+> test (4 cached)
+> test --all
+> test library/words.test.fa (1 cached)
+> test --target=native
+> test --target=native (4 cached)
+> check
+
+== library/math.fa
+-- Only the tests that reach `half` can change.
+export namespace = {
+	function half = (value: Integer): Integer => value / 2
+
+	function double = (value: Integer): Integer => value * 2
+
+	function twice = <Item>(item: Item): Array<Item> => [copy item, copy item]
+}
+> test
+> test --target=native
+== library/math.fa
+export namespace = {
+	function half = (value: Integer): Integer => (value + 1) // 2
+
+	function double = (value: Integer): Integer => value * 2
+
+	function twice = <Item>(item: Item): Array<Item> => [copy item, copy item]
+}
+> test (3 cached)
+> test (4 cached)
+> test --target=native (3 cached)
+
+== library/words.fa
+-- A comment changes nothing.
+export function = (text: String): Array<String> => text.split(" ")
+> test (4 cached)
+== library/words.test.fa
+use { words } = folder
+
+test "counts the words" {
+	assert words("one two").length == 3
+}
+
+test "starts with the first word" {
+	assert words("one two").get(0) == "one"
+}
+> test (3 cached)
+> test (4 cached)
+== library/words.test.fa
+use { words } = folder
+
+test skip "counts the words" {
+	assert words("one two").length == 3
+}
+
+test only "starts with the first word" {
+	assert words("one two").get(0) == "one"
+}
+> test (1 cached)
+== library/words.test.fa
+use { words } = folder
+
+test "starts with the first word" {
+	assert words("one two").get(0) == "one"
+}
+
+test "a stop ends its file" {
+	let text = words("one")
+	assert text.length == words("one two three").length
+}
+
+test "comes after" {
+	assert words("one").length == 1
+}
+> test (4 cached)
+> test (5 cached)
+== library/words.test.fa -
+> test (3 cached)
+
+== library/math.fa
+export namespace = {
+	function double = (value: Integer): Integer => value * 2
+}
+> test
+> check
+== library/math.fa
+export namespace = {
+	function double = (value: Integer): Integer => value * 2
+
+	function half = (value: Integer): Integer => value // 2
+
+	function twice = <Item>(item: Item): Array<Item> => [copy item, copy item]
+}
+> test (3 cached)
+== package.fa
+export = { name = "app", targets = ["bun", "native"], test = { timeout = 9000 } }
+> test
+> test (3 cached)

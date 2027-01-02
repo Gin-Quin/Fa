@@ -30,8 +30,11 @@ console.log(statusOr("fa-missing-program", 127), statusOr("false", 127))
 -- A program that takes too long is stopped. The limit changes nothing for the others.
 let start = std.time.now()
 Process.run("sleep", ["60"], timeLimit = 50) catch error => console.log("{error}")
+let captured = Process.capture("sleep", ["60"], timeLimit = 50) catch error => none
+console.log(captured is none)
 console.log(50 <= std.time.now() - start < 30_000)
 console.log(try Process.run("sh", ["-c", "exit 5"], timeLimit = 60_000))
+console.log((try Process.capture("sh", ["-c", "exit 6"], timeLimit = 60_000)).status)
 -- prints: 0
 -- prints: ProcessError.NotFound { command = "fa-missing-program" }
 -- prints: ProcessError.NotFound { command = "/fa/missing/program" }
@@ -45,4 +48,6 @@ console.log(try Process.run("sh", ["-c", "exit 5"], timeLimit = 60_000))
 -- prints: 127 1
 -- prints: ProcessError.TimedOut { command = "sleep" }
 -- prints: true
+-- prints: true
 -- prints: 5
+-- prints: 6

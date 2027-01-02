@@ -1,4 +1,4 @@
-use { paths } = deps.foundation
+use { paths, removeDirectory } = deps.foundation
 use { cache } = root
 use { Cache } = root.cache
 use { Directory, File, FileError } = std.fs
@@ -26,6 +26,7 @@ test "a result is there for the next command" {
 	assert second.key("answer").finish() == first.key("answer").finish()
 	assert second.key("answer").finish() != first.key("other").finish()
 	cache.close(second)
+	removeDirectory(directory)
 }
 
 test "a cut or damaged result is missing" {
@@ -41,6 +42,7 @@ test "a cut or damaged result is missing" {
 	try File.writeText(path, whole)
 	assert used.loadText("answer") == "a text"
 	cache.close(used)
+	removeDirectory(directory)
 }
 
 test "a result used again leaves the old generation" {
@@ -55,6 +57,7 @@ test "a result used again leaves the old generation" {
 	cache.close(next)
 	assert names(directory, "old") == ["forgotten", "sizes"]
 	assert names(directory, "young") == ["kept", "sizes"]
+	removeDirectory(directory)
 }
 
 test "a full generation takes the place of the old one" {
@@ -71,6 +74,7 @@ test "a full generation takes the place of the old one" {
 	cache.close(next)
 	assert names(directory, "old") == ["second", "sizes"]
 	assert names(directory, "") == ["old"]
+	removeDirectory(directory)
 }
 
 test "a command without a folder keeps its results for itself" {

@@ -1,4 +1,4 @@
-use { at, mapInParallel, paths } = deps.foundation
+use { at, mapInParallel, paths, removeDirectory } = deps.foundation
 use { random, written } = root
 use { Different } = root
 use { Directory, File, FileError } = std.fs
@@ -36,7 +36,7 @@ export function = (texts: Array<String>): Integer => {
 		verifyIn(directory, index) catch error => {
 			failure = if error is Different { error.message } else { "{error}" }
 		}
-		remove(directory)
+		removeDirectory(directory)
 		failure
 	}
 	let failures = mapInParallel(positions, verify)
@@ -56,11 +56,4 @@ function addProjects = (path: String, names: Array<String>) mutates names => {
 		return
 	}
 	for child in (Directory.read(path) catch _error => []) { addProjects(child.path, names) }
-}
-
-function remove = (directory: String) => {
-	for { path, isDirectory } in (Directory.read(directory) catch _error => []) {
-		if isDirectory { remove(path) } else { File.delete(path) catch _error => {} }
-	}
-	Directory.delete(directory) catch _error => {}
 }

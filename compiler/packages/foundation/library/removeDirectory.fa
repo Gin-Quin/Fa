@@ -1,0 +1,11 @@
+use { Directory, File } = std.fs
+
+-- Deletes a folder with all that it holds, and nothing behind a link. What can't be deleted stays.
+export function = (directory: String) => {
+	for { path, isDirectory } in (Directory.read(directory) catch _error => []) {
+		if isDirectory { folder.removeDirectory(path) } else {
+			File.delete(path) catch _error => {}
+		}
+	}
+	Directory.delete(directory) catch _error => {}
+}

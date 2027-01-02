@@ -1,4 +1,4 @@
-use { paths } = deps.foundation
+use { paths, removeDirectory } = deps.foundation
 use { cache, toolchain } = root
 use { InternalError } = root.compilation
 use { Directory, File, FileError } = std.fs
@@ -39,8 +39,7 @@ function sample = (): Sample throws FileError => {
 
 function remove = ({ directory, linker }: Sample) => {
 	cache.close(linker.cache)
-	let status = Process.run("rm", ["-r", directory]) catch _error => 1
-	assert status == 0
+	removeDirectory(directory)
 }
 
 -- What a link of two units writes in this folder of the sample, or why it fails.

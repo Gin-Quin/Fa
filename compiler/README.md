@@ -49,4 +49,6 @@ just self conformance conformance/level-2 # programs that say what they print, o
 just self edits 6 conformance/edits       # the same answers with the cache and without
 ```
 
+Without a package, `just self check` and `just self test --target=native` take the whole workspace. They only do again [what the edits since the last command changed](../design/incremental-compilation.md#between-commands): 11 s and 9 s after the edit of one body of the checker, half a second when nothing changed. `--all` runs every test.
+
 `just self` runs the command of the seed in this folder, so a change of the compiler never needs Cargo. `conformance` compiles the programs with the compiler in this folder, not with the seed. Its runner then stays in `build/conformance/home/bin`: `conformance edits <program>...` changes the files of each program at random, and compares a check from the [records of the files](../design/incremental-compilation.md#the-records-of-the-check) with a check of everything.

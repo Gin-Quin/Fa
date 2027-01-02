@@ -7,7 +7,7 @@ use { FileRecord, Use } = deps.checker.memory.core
 use { InternalError } = deps.driver.compilation
 use { Memory, problem, project, targetName } = deps.driver
 use { Examined } = deps.driver.project
-use { at, part, paths } = deps.foundation
+use { at, part, paths, removeDirectory } = deps.foundation
 use { Directory, File, FileError } = std.fs
 use { Outcome, Random } = edits
 
@@ -47,7 +47,7 @@ export namespace = {
 		checkIn(directory, source, seed, count, outcome) catch error => {
 			outcome.failure = error.message
 		}
-		deleteAll(directory) catch _error => {}
+		removeDirectory(directory)
 		outcome
 	}
 }
@@ -139,13 +139,6 @@ function collect = (
 			files[file] = try File.readText(path)
 		}
 	}
-}
-
-function deleteAll = (directory: String) throws FileError => {
-	for { path, isDirectory } in try Directory.read(directory) {
-		if isDirectory { try deleteAll(path) } else { try File.delete(path) }
-	}
-	try Directory.delete(directory)
 }
 
 -- Changes a file, or gives it its first text again, and describes the edit.

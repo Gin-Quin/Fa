@@ -1,4 +1,4 @@
-use { contentDigest, Hasher, hexadecimal, paths } = deps.foundation
+use { contentDigest, Hasher, hexadecimal, paths, removeDirectory } = deps.foundation
 use { AtomicInteger } = std.concurrency
 use { Directory, File, FileError } = std.fs
 use { Process } = std.process
@@ -126,7 +126,7 @@ export namespace = {
 
 	function close = (cache: Cache) => {
 		if paths.inside(cache.directory, cache.temporary) is none { grow(cache) }
-		remove(cache.temporary)
+		removeDirectory(cache.temporary)
 	}
 }
 
@@ -160,14 +160,7 @@ function grow = ({ directory, temporary, added }: cache.Cache) => {
 	File.move(paths.join(directory, "young"), paths.join(directory, "old")) catch _error => {}
 	-- Also those that a command did not finish to delete.
 	let entries: Array<DirectoryEntry> = Directory.read(directory) catch _error => []
-	for { name, path } in entries { if name is not "young" | "old" | "linked" { remove(path) } }
-}
-
--- Deletes a directory with everything in it, and nothing behind a link.
-function remove = (directory: String) => {
-	let entries: Array<DirectoryEntry> = Directory.read(directory) catch _error => []
-	for { path, isDirectory } in entries {
-		if isDirectory { remove(path) } else { File.delete(path) catch _error => {} }
+	for { name, path } in entries {
+		if name is not "young" | "old" | "linked" { removeDirectory(path) }
 	}
-	Directory.delete(directory) catch _error => {}
 }

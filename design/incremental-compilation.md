@@ -206,7 +206,7 @@ On the workspace of the compiler itself, 180,000 lines in 20 programs with 456 t
 | `fa check`, another comment in `foundation` | 182 s | | 0.4 s | |
 | `fa check checker` | 85 s | | 2.5 s | |
 | `fa check fa` | 12.5 s | | 3.2 s | |
-| `fa test --target=native` | 133 s | 36 s | | 0.7 s |
+| `fa test --target=native` | 133 s | 36 s | 9.2 s | 0.7 s |
 | `fa test --target=native`, one more function in `foundation` | 133 s | | 12 s | |
 | `fa test --target=native checker` | 94 s | | 5.0 s | |
 | `fa test checker`, on Bun | 202 s | | 62 s | |

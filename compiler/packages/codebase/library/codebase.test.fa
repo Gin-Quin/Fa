@@ -189,6 +189,7 @@ test "a scan reads the names of the files alone" {
 	assert paths == ["application/main.fa", "library/math.fa", "package.fa"]
 	let { codebase, entry } = try scanStandalone("{directory}/library/math.fa")
 	assert codebase.files.get(entry)?.path == "math.fa"
+	deps.foundation.removeDirectory(directory)
 }
 
 test "packages are found recursively but not inside a package" {
@@ -207,4 +208,5 @@ test "packages are found recursively but not inside a package" {
 	assert discover("{directory}/packages/shared/build").packageDirectory
 		== "{directory}/packages/shared"
 	assert discover("{directory}/packages").packageDirectory is none
+	deps.foundation.removeDirectory(directory)
 }

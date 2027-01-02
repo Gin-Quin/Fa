@@ -21,9 +21,16 @@ export type = {
 	-- Names what all the files of the program depend on.
 	program: UInt64 = 0
 
+	-- The same for the files of each package, which programs with other packages share.
+	packages: Map<Integer, UInt64> = []
+
 	-- The records found, and the names of their code, by the identities of the files.
 	records: Map<UInt64, FileRecord> = []
 	codes: Map<UInt64, UInt64> = []
+
+	-- What the cache calls the record of each file looked for. The last one replaces the earlier ones:
+	-- after an edit, it tells what the others knew of the file.
+	names: Map<UInt64, UInt64> = []
 
 	-- The files of the last compilation of the entry, by their positions in the codebase, and the
 	-- functions that the compiler wrote for it.
@@ -39,18 +46,28 @@ export type = {
 		target: Target
 		overflowChecks: Boolean
 	): Self => {
-		mutable key = cache.key("program")
-		key.text(targetName(target))
-		key.boolean(overflowChecks)
+		mutable common = cache.key("program")
+		common.text(targetName(target))
+		common.boolean(overflowChecks)
 		-- The messages of a program name its files.
-		mutable directories: Set<String> = []
+		mutable directories: Map<Integer, String> = []
 		for file, position in project.codebase.files {
 			let path = at(project.files, position)
-			directories.add(deps.foundation.part(path, 0, path.length - file.path.length))
+			let directory = deps.foundation.part(path, 0, path.length - file.path.length)
+			directories.getOrInsert(file.package, directory)
 		}
-		for directory in directories { key.text(directory) }
+		mutable key = copy common
+		for directory in directories.values() { key.text(directory) }
 		let program = key.finish()
-		mutable memory = Self { cache = copy cache, program }
+		mutable packages: Map<Integer, UInt64> = []
+		for package in directories.keys() {
+			mutable own = copy common
+			for reached in project.codebase.reachedFrom(package) {
+				own.text(directories.get(reached) ?? "")
+			}
+			packages[package] = own.finish()
+		}
+		mutable memory = Self { cache = copy cache, program, packages }
 		let text = cache.loadText(sourcesName(program, project)) ?? return memory
 		let { files, derived } = Json.parse<Sources>(text) catch _error => return memory
 		memory.derived = derived
@@ -65,15 +82,24 @@ export type = {
 	function look = (self, project: Project, files: Array<Integer>) mutates self => {
 		let cache = copy self.cache ?? return
 		let missing = files.filter((file) => not self.looked.includes(file))
-		let { program } = self
-		function find = (file: Integer): Found? => {
+		mutable names: Array<UInt64> = []
+		for file in missing {
+			self.looked.add(file)
 			let origin = identity.ofText(project.codebase.origin(file))
-			let name = recordName(program, origin, project.entries.includes(file))
-			let text = cache.loadText(name) ?? return none
+			let package = at(project.codebase.files, file).package
+			mutable key: Hasher = {}
+			key.number(self.packages.get(package) ?? 0)
+			key.number(origin)
+			key.boolean(project.entries.includes(file))
+			let name = key.finish()
+			self.names[origin] = name
+			names.push(name)
+		}
+		function find = (name: UInt64): Found? => {
+			let text = cache.loadText("record-{name}") ?? return none
 			Json.parse<Found>(text) catch _error => none
 		}
-		mutable found = mapInParallel(missing, find)
-		for file in missing { self.looked.add(file) }
+		mutable found = mapInParallel(names, find)
 		while found.length > 0 {
 			let { record, code } = found.pop() ?? continue
 			self.codes[record.file] = code
@@ -118,11 +144,8 @@ export type = {
 	---
 	function save = (self, project: Project, checked: Checked, kept: Array<Kept>) => {
 		let read = Set.from(checked.read)
-		let entries = project.entries.map(
-			(entry) => identity.ofText(project.codebase.origin(entry))
-		)
 		let cache = copy self.cache ?? return
-		use { program, codes } = self
+		use { program, codes, names } = self
 		let sources: Sources = {
 			files = self.files.map((file) => project.codebase.origin(file))
 			derived = copy self.derived
@@ -130,12 +153,12 @@ export type = {
 		cache.saveText(sourcesName(program, project), Json.stringify(sources))
 		function write = (position: Integer) => {
 			let record = copy at(checked.records, position)
-			let name = recordName(program, record.file, entries.includes(record.file))
+			let name = names.get(record.file) ?? return
 			let isRead = read.includes(record.file)
 			-- What a file reaches can change without a change for its code.
-			let code = if isRead { codeName(program, record) } else { codes.get(record.file) ?? 0 }
+			let code = if isRead { codeName(name, record) } else { codes.get(record.file) ?? 0 }
 			if isRead { cache.save("code-{code}", at(kept, position).toBytes()) }
-			cache.saveText(name, Json.stringify(Found { record, code }))
+			cache.saveText("record-{name}", Json.stringify(Found { record, code }))
 		}
 		let count = checked.records.length
 		@if std.build.target is "native" {
@@ -162,20 +185,10 @@ function sourcesName = (program: UInt64, project: Project): String => {
 	"sources-{key.finish()}"
 }
 
--- The last record of a file replaces the earlier ones: after an edit, it tells what the others knew
--- of the file.
-function recordName = (program: UInt64, file: UInt64, isEntry: Boolean): String => {
-	mutable key: Hasher = {}
-	key.number(program)
-	key.number(file)
-	key.boolean(isEntry)
-	"record-{key.finish()}"
-}
-
 -- The record tells all that the code depends on.
-function codeName = (program: UInt64, record: FileRecord): UInt64 => {
+function codeName = (name: UInt64, record: FileRecord): UInt64 => {
 	mutable key: Hasher = {}
-	for part in [program, record.file, record.settings, record.contents, record.reached] {
+	for part in [name, record.settings, record.contents, record.reached] {
 		key.number(part)
 	}
 	key.finish()

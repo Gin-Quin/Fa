@@ -324,6 +324,26 @@ export namespace = {
 			"{name}/{path}"
 		}
 
+		-- This package, then those that its code can reach, in an order that it alone gives.
+		function reachedFrom = (self, package: Integer): Array<Integer> => {
+			mutable order = [package]
+			mutable known = Set.from(order)
+			mutable next = 0
+			while let current = copy order.get(next) {
+				next += 1
+				let namespace = self.dependencies.get(current) ?? continue
+				for (_name, entry) in at(self.folders, namespace).entries {
+					if entry is not Entry.Folder { continue }
+					let reached = at(self.folders, entry.id).package
+					if known.add(reached) { order.push(reached) }
+				}
+			}
+			if self.standardFolder is not none {
+				order.push(at(self.folders, self.standardFolder).package)
+			}
+			order
+		}
+
 		-- Whether the compiler holds this file.
 		function isStandard = (self, file: Integer): Boolean => {
 			let standard = self.standardFolder ?? return false

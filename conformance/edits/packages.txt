@@ -1,0 +1,74 @@
+== workspace.fa
+export = {}
+== packages/code/package.fa
+export = { name = "code" }
+== packages/code/library/Block.fa
+use { Statement } = folder
+export type = {
+	statements: Array<Statement> = []
+
+	function count = (self): Integer => {
+		mutable total = 0
+		for statement in self.statements { total += statement.count() }
+		total
+	}
+}
+== packages/code/library/Statement.fa
+use { Block } = folder
+export type = Union {
+	Print = { text: String }
+	Repeat = { times: Integer, body: Block }
+
+	function count = (self): Integer => when self is {
+		Statement.Print => 1
+		Statement.Repeat as { times, body } => times * body.count()
+	}
+}
+== packages/blocks/package.fa
+export = { name = "blocks", targets = ["bun", "native"] }
+== packages/blocks/dependencies.fa
+export = { code = "../code" }
+== packages/blocks/application/main.fa
+use { Block, Statement } = deps.code
+type Program = { main: Block }
+
+export function = () => {
+	let body: Block = { statements = [Statement.Print { text = "a" }] }
+	let program: Program = { main = { statements = [Statement.Repeat { times = 3, body }] } }
+	console.log(program.main.count(), program)
+}
+== packages/statements/package.fa
+export = { name = "statements", targets = ["bun", "native"] }
+== packages/statements/dependencies.fa
+export = { code = "../code" }
+== packages/statements/application/main.fa
+use { Statement } = deps.code
+type Program = { first: Statement }
+
+export function = () => {
+	let body = { statements = [Statement.Print { text = "b" }] }
+	let program: Program = { first = Statement.Repeat { times = 2, body } }
+	console.log(program.first.count(), program)
+}
+> check
+> run blocks
+> run statements
+> run blocks --target=native
+> run statements --target=native
+
+== packages/code/library/Block.fa
+use { Statement } = folder
+export type = {
+	statements: Array<Statement> = []
+	label: String? = none
+
+	function count = (self): Integer => {
+		mutable total = 1
+		for statement in self.statements { total += statement.count() }
+		total
+	}
+}
+> run statements --target=native
+> run blocks --target=native
+> run statements
+> run blocks

@@ -1,0 +1,27 @@
+use { at, mapInParallel } = deps.foundation
+
+---
+What `change` gives for each item, in their order. The items of a level are changed at the same time,
+once those of the lower levels are: they find in the cache what they share with them.
+---
+export function = <Item, Result, Failure>(
+	items: Array<Item>
+	levels: Array<Integer>
+	change: (item: Item) throws Failure => Result
+): Array<Result> throws Failure => {
+	mutable changed: Array<{ index: Integer, result: Result }> = []
+	mutable level = 0
+	while changed.length < items.length {
+		let current = [for index in 0..items.length { if at(levels, index) == level { index } }]
+		changed.push(
+			...try mapInParallel(current, (index) => {
+				{ index, result = try change(at(items, index)) }
+			})
+		)
+		level += 1
+	}
+	changed.sortInPlace((first, second) => second.index - first.index)
+	mutable results: Array<Result> = []
+	while let last = changed.pop() { results.push(last.result) }
+	results
+}

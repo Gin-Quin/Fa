@@ -1,12 +1,12 @@
 use { isTestFile } = deps.checker.check
 use { Target } = deps.checker.checked.core
-use { problem, targetName, toolchain } = deps.driver
+use { packages, problem, targetName, toolchain } = deps.driver
 use { Cache } = deps.driver.cache
 use { Test } = deps.driver.report
 use { at, characterOf, hexadecimal, mapInParallel, paths } = deps.foundation
 use { interpreter } = deps.interpreter
 use { TestMode } = deps.ir.program.core
-use { arguments, executable, failure, mapAfterFirst, sources, written } = root
+use { arguments, executable, failure, mapByLevel, sources, written } = root
 use { Settings } = root.arguments
 use { Executable } = root.executable
 use { Entry } = root.sources
@@ -19,7 +19,13 @@ use { now } = std.time
 let fileTimeout = 300_000
 
 -- Files of tests that make one program, by their positions in the codebase, as the command names them.
-type Group = { entry: Entry, files: Map<Integer, String> }
+type Group = {
+	entry: Entry
+	files: Map<Integer, String>
+
+	-- When to compile it: see `packages.levels`.
+	level: Integer = 0
+}
 
 -- The tests of a file, with their positions in the program of their group.
 type Suite = { file: String, group: Integer, tests: Array<Numbered> }
@@ -41,11 +47,12 @@ export function = (
 ): Integer throws failure => {
 	let { cache } = linker
 	function check = (group: Group): Group throws failure.Internal => {
-		mutable { entry, files } = copy group
+		mutable { entry, files, level } = copy group
 		try entry.read(cache)
-		{ entry, files }
+		{ entry, files, level }
 	}
-	let groups = try mapAfterFirst(try groupsOf(cache, files, settings), check)
+	let found = try groupsOf(cache, files, settings)
+	let groups = try mapByLevel(found, found.map((group) => group.level), check)
 	mutable hasErrors = false
 	-- The packages of a workspace share modules, and what the compiler says of them.
 	mutable said: Set<String> = []
@@ -303,8 +310,9 @@ function groupsOf = (
 	}
 	if selected is not none {
 		let current = try sources.currentDirectory()
-		for package in selected {
-			for together in package.tests() {
+		let levels = packages.levels(selected.map((package) => copy package.libraries.directories))
+		for package, index in selected {
+			for together, position in package.tests() {
 				let entry = try sources.memberOf(package, together, settings, true)
 				mutable names: Map<Integer, String> = []
 				for position in entry.project.entries {
@@ -312,7 +320,9 @@ function groupsOf = (
 					let whole = paths.join(package.directory, path)
 					names[position] = paths.inside(whole, current) ?? whole
 				}
-				groups.push({ entry, files = names })
+				-- The tests of an application use the library.
+				let level = at(levels, index) + (if position == 0 { 0 } else { 1 })
+				groups.push({ entry, files = names, level })
 			}
 		}
 		return groups
@@ -320,7 +330,9 @@ function groupsOf = (
 	for file in if files.length == 0 { try discovered() } else { copy files } {
 		let entry = try sources.entryOf(cache, file, settings, true)
 		let position = entry.project.entry()
-		groups.push({ entry, files = [(position, file)] })
+		-- The first file reads what the others share with it.
+		let level = if groups.length == 0 { 0 } else { 1 }
+		groups.push({ entry, files = [(position, file)], level })
 	}
 	groups
 }

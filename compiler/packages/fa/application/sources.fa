@@ -3,11 +3,12 @@ use { Target } = deps.checker.checked.core
 use { configuration, packages, problem, project, targetName, toolchain } = deps.driver
 use { Cache } = deps.driver.cache
 use { Compilation, InternalError } = deps.driver.compilation
+use { Refusal } = deps.driver.configuration
 use { Package } = deps.driver.packages
 use { compile, Project } = deps.driver.project
 use { of as reported, Report } = deps.driver.report
 use { at, mapInParallel, ordered, paths } = deps.foundation
-use { arguments, executable, failure, mapAfterFirst, written } = root
+use { arguments, executable, failure, mapByLevel, written } = root
 use { Selection, Settings } = root.arguments
 use { Directory, File, FileError } = std.fs
 
@@ -153,7 +154,7 @@ export namespace = {
 				}
 				if member is not none {
 					try refuseTarget(target)
-					hasFailed = try checkPackage(cache, member.package, member.path)
+					hasFailed = try checkPackages(cache, [member.package], member.path)
 				} else {
 					let alone = try standalone(file)
 					let own = target ?? project.targetAlone(alone)
@@ -165,9 +166,8 @@ export namespace = {
 			}
 			Selection.Packages as { name } => {
 				try refuseTarget(target)
-				for package in try selected(cache, "check", name, none) {
-					if try checkPackage(cache, package, none) { hasFailed = true }
-				}
+				let found = try selected(cache, "check", name, none)
+				hasFailed = try checkPackages(cache, found, none)
 			}
 		}
 		if hasFailed { throw failure.Reported }
@@ -310,82 +310,96 @@ function refuseTarget = (target: Target?) throws failure.Refused => {
 	}
 }
 
+-- A program of a package for one of its targets.
+type Check = {
+	package: Integer
+	target: String
+	-- The package that runs this program.
+	runner: Package
+	entries: Array<String>
+	level: Integer
+}
+
 ---
-Checks one file or all those of the package, for each of its targets. Says once what several targets
-say, and names them when it does not hold for all. Gives whether there is an error.
+Checks one file or all those of each package, for each of its targets. Says once what several programs
+say, and names the targets when it does not hold for all. Gives whether there is an error.
 ---
-function checkPackage = (
+function checkPackages = (
 	cache: Cache
-	package: Package
+	chosen: Array<Package>
 	file: String?
 ): Boolean throws failure.Refused | failure.Internal => {
-	let others = packages.forOtherTargets(cache, package) catch error => {
-		throw failure.Refused { message = error.message }
+	let levels = packages.levels(chosen.map((package) => copy package.libraries.directories))
+	mutable checks: Array<Check> = []
+	for package, index in chosen {
+		let planned = checksOf(cache, package, index, at(levels, index), file) catch error => {
+			throw failure.Refused { message = error.message }
+		}
+		checks.push(...planned)
 	}
-	let all = [copy package, ...others]
-	function read = (current: Package): CheckedTarget throws failure.Refused | failure.Internal =>
-		try checkTarget(cache, current, file)
-	let checked = try mapInParallel(all, read)
-	mutable said: Map<String, Array<String>> = []
-	for { target, texts } in checked {
-		for text in texts {
-			use targets = said.getOrInsert(text, [])
-			if not targets.includes(target) { targets.push(target) }
+	function read = (check: Check): CheckedProgram throws failure.Refused | failure.Internal =>
+		try checkProgram(cache, check)
+	let checked = try mapByLevel(checks, checks.map((check) => check.level), read)
+	mutable said: Set<String> = []
+	for _package, index in chosen {
+		mutable targets: Set<String> = []
+		mutable found: Map<String, Array<String>> = []
+		for { package, target }, position in checks {
+			if package != index { continue }
+			targets.add(target)
+			for text in at(checked, position).texts {
+				use own = found.getOrInsert(text, [])
+				if not own.includes(target) { own.push(target) }
+			}
+		}
+		for (text, own) in found {
+			if not said.add(text) { continue }
+			written.onErrors(text)
+			if own.length < targets.size { console.error("  only for {own.join(" and ")}") }
 		}
 	}
-	for (text, targets) in said {
-		written.onErrors(text)
-		if targets.length < all.length { console.error("  only for {targets.join(" and ")}") }
+	checked.some((program) => program.hasFailed)
+}
+
+-- The first program of a package reads most of its files: the others come after it.
+function checksOf = (
+	cache: Cache
+	package: Package
+	index: Integer
+	level: Integer
+	file: String?
+): Array<Check> throws Refusal => {
+	mutable checks: Array<Check> = []
+	for current in [copy package, ...try packages.forOtherTargets(cache, package)] {
+		let scripts = try packages.forScripts(cache, current)
+		let programs = if file is none { try current.checkedPrograms() } else { [[file]] }
+		for entries, position in programs {
+			let first = at(entries, 0)
+			let isScript = first.startsWith("scripts/") or isTestFile(first)
+			checks.push({
+				package = index
+				target = targetName(current.configuration.target)
+				runner = if isScript and scripts is not none { copy scripts } else { copy current }
+				entries
+				level = if position == 0 { level } else { level + 1 }
+			})
+		}
 	}
-	checked.some((target) => target.hasFailed)
+	checks
 }
 
 type CheckedProgram = { texts: Array<String>, hasFailed: Boolean }
 
--- What the compiler says of a package for one of its targets.
-type CheckedTarget = {
-	target: String
-	texts: Array<String>
-	hasFailed: Boolean
-}
-
-function checkTarget = (
+function checkProgram = (
 	cache: Cache
-	package: Package
-	file: String?
-): CheckedTarget throws failure.Refused | failure.Internal => {
-	let scripts = packages.forScripts(cache, package) catch error => {
-		throw failure.Refused { message = error.message }
+	{ runner, entries }: Check
+): CheckedProgram throws failure.Refused | failure.Internal => {
+	mutable member = try projectOf(runner, entries)
+	let { target, overflowChecks } = runner.configuration
+	let { report } = reported(cache, member, target, overflowChecks ?? true) catch error => {
+		throw failure.Internal { message = internal(error) }
 	}
-	let programs = if file is none {
-		package.checkedPrograms() catch error => throw failure.Refused { message = error.message }
-	} else {
-		[[file]]
-	}
-	function check = (
-		entries: Array<String>
-	): CheckedProgram throws failure.Refused | failure.Internal => {
-		let first = at(entries, 0)
-		let isScript = first.startsWith("scripts/") or isTestFile(first)
-		let runner = if isScript and scripts is not none { copy scripts } else { copy package }
-		mutable member = try projectOf(runner, entries)
-		let checks = runner.configuration.overflowChecks ?? true
-		let { report } = reported(
-			cache
-			member
-			runner.configuration.target
-			checks
-		) catch error => {
-			throw failure.Internal { message = internal(error) }
-		}
-		{ texts = report.texts(member), hasFailed = report.hasErrors() }
-	}
-	let checked = try mapAfterFirst(programs, check)
-	{
-		target = targetName(package.configuration.target)
-		texts = [for { texts } in checked { ...texts }]
-		hasFailed = checked.some((program) => program.hasFailed)
-	}
+	{ texts = report.texts(member), hasFailed = report.hasErrors() }
 }
 
 -- The entry of a JavaScript build and a page have one name. An executable has that of its package.

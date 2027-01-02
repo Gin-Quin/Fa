@@ -170,6 +170,25 @@ export namespace = {
 	}
 
 	---
+	When to compile each package, so that it comes after those that it uses: the ones of a level have
+	nothing to give to each other. `all` has the folder of each package, then those that it uses.
+	---
+	function levels = (all: Array<Array<String>>): Array<Integer> => {
+		mutable levels = all.map((_directories) => 0)
+		-- Each round places one more package of the longest chain.
+		for _round in all {
+			for directories, index in all {
+				for used, other in all {
+					let isUsed = other != index and directories.includes(at(used, 0))
+					if not isUsed { continue }
+					levels[index] = Math.max(at(levels, index), at(levels, other) + 1)
+				}
+			}
+		}
+		levels
+	}
+
+	---
 	The package whose roots hold a file, and the path of the file in it. A file outside them remains a
 	standalone program.
 	---

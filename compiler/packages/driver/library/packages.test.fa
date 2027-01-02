@@ -1,0 +1,7 @@
+use { packages } = folder
+
+test "a package comes after those that it uses" {
+	let all = [["alone"], ["first", "middle", "last"], ["last"], ["middle", "last"]]
+	assert packages.levels(all) == [0, 2, 0, 1]
+	assert packages.levels([]) == []
+}

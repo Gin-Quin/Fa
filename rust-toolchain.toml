@@ -1,0 +1,6 @@
+# One version everywhere: a newer Clippy has new lints, and the LLVM of this version writes the
+# native programs.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["clippy", "rustfmt", "llvm-tools"]

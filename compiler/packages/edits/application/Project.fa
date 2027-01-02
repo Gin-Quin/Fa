@@ -29,6 +29,12 @@ export type = {
 		known
 	}
 
+	-- How many files have code in the results: a command adds that of each new text that it checks.
+	function checked = (self): Integer => {
+		let files = Directory.read(paths.join(self.results, "builds/young")) catch _error => []
+		files.filter((file) => file.name.startsWith("code-")).length
+	}
+
 	-- All that a command writes, with the text of the files that it builds in `build`.
 	function run = (self, command: String, results: String): String => {
 		let script = "

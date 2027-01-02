@@ -11,9 +11,11 @@ between these edits:
 	== library/twice.fa
 	export function = (value: Integer): Integer => value * 2
 	> check
+	> check (0 checked)
 	> test (2 cached)
 
-A command says how many tests it does not run again. `== path -` deletes a file.
+A command says how many tests it does not run again, and can say how many files it checks.
+`== path -` deletes a file.
 ---
 export namespace = {
 	function verify = (
@@ -46,11 +48,17 @@ export namespace = {
 				continue
 			}
 			let words = part(line, 2).split(" (")
+			let before = project.checked()
 			let answer = project.answer(at(words, 0)) catch error => {
 				throw Different.Answers { message = "line {index + 1}: {error.message}" }
 			}
-			let found = "{answer.split(" (cached)").length - 1} cached)"
-			if found != (words.get(1) ?? "0 cached)") {
+			let expected = words.get(1) ?? "0 cached)"
+			let found = if expected.endsWith(" checked)") {
+				"{project.checked() - before} checked)"
+			} else {
+				"{answer.split(" (cached)").length - 1} cached)"
+			}
+			if found != expected {
 				let message = "line {index + 1}: ({found}\n{answer}"
 				throw Different.Answers { message }
 			}

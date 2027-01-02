@@ -24,6 +24,16 @@ export namespace = {
 		function hasErrors = (self): Boolean =>
 			self.messages.some((message) => message.severity == Severity.error)
 
+		-- The files whose lines it names.
+		function placed = (self): Array<Integer> => {
+			mutable files = Set.from(self.tests.map((test) => test.file))
+			for { place, related } in self.messages {
+				files.add(place.file)
+				for other in related { files.add(other.place.file) }
+			}
+			files.values().toArray()
+		}
+
 		-- Each message as the command line writes it.
 		function texts = (self, project: Project): Array<String> =>
 			self.messages.map((message) => {
@@ -71,20 +81,35 @@ export namespace = {
 		target: Target
 		overflowChecks: Boolean
 	): Reported throws InternalError mutates project => {
-		let name = inputs.known(cache, project, target, overflowChecks)
-		let text = if name is none { none } else { cache.loadText("report-{name}") }
-		if text is not none {
-			let known: Report? = Json.parse<Report>(text) catch _error => none
-			if known is not none { return { report = { ...known, name }, compilation = none } }
+		let last = inputs.known(cache, project, target, overflowChecks)
+		if last is not none {
+			let name = last.name(project, target, overflowChecks)
+			let saved = savedReport(cache, name)
+			if saved is not none {
+				return { report = { ...saved, name }, compilation = none }
+			}
+			let alike = savedReport(cache, last.meaning(project, target, overflowChecks))
+			if alike is not none and name is not none {
+				cache.saveText("report-{name}", Json.stringify(alike))
+				return { report = { ...alike, name }, compilation = none }
+			}
 		}
 		let compiled = try compile(project, target, overflowChecks, cache)
 		mutable report = reportOf(project, compiled)
-		report.name = inputs.note(cache, project, target, overflowChecks, compiled)
-		if report.name is not none {
-			cache.saveText("report-{report.name}", Json.stringify(report))
+		let read = inputs.note(cache, project, target, overflowChecks, compiled, report.placed())
+		if read is none { return { report, compilation = compiled } }
+		report.name = read.name(project, target, overflowChecks)
+		let text = Json.stringify(report)
+		for name in [report.name, read.meaning(project, target, overflowChecks)] {
+			if name is not none { cache.saveText("report-{name}", text) }
 		}
 		{ report, compilation = compiled }
 	}
+}
+
+function savedReport = (cache: Cache, name: UInt64?): report.Report? => {
+	let text = cache.loadText("report-{name ?? return none}") ?? return none
+	Json.parse<report.Report>(text) catch _error => none
 }
 
 function reportOf = (project: Project, compiled: Compilation): report.Report => {

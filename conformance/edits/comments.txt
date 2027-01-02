@@ -1,0 +1,83 @@
+== package.fa
+export = { name = "app", targets = ["bun", "native"] }
+== library/price.fa
+-- The price without the taxes.
+export function = (count: Integer): Integer => count * 3
+== library/total.fa
+export function = (count: Integer): Integer => {
+	let unused = 1
+	folder.price(count) + 1
+}
+== library/total.test.fa
+use { price, total } = folder
+
+test "adds one" {
+	assert total(2) == price(2) + 1
+}
+== application/main.fa
+export function = () => console.log(library.total(4))
+> check
+> test
+> run
+> run --target=native
+
+== library/price.fa
+-- A file without any message.
+-- It moves by a line.
+
+export   function = (count: Integer): Integer =>   count * 3 -- It has no tax.
+> check (0 checked)
+> test (1 cached)
+> run
+> run --target=native
+
+== library/total.fa
+-- The message of this file moves with its line.
+export function = (count: Integer): Integer => {
+
+	let unused = 1
+	folder.price(count) + 1
+}
+> check (2 checked)
+> test (1 cached)
+
+== library/total.test.fa
+use { price, total } = folder
+
+-- A test that moves keeps its result.
+test "adds one" {
+	assert total(2) == price(2) + 1
+}
+> test (1 cached)
+
+== library/price.fa
+-- A stop names its line.
+export function = (count: Integer): Integer => {
+	assert count < 3
+	count * 3
+}
+> check
+> run
+> run --target=native
+== library/price.fa
+-- A stop names its line,
+-- which moves.
+export function = (count: Integer): Integer => {
+	assert count < 3
+	count * 3
+}
+> check
+> run
+> run --target=native
+
+== library/price.fa
+-- A word of a comment becomes code.
+export function = (count: Integer): Integer => count * 3
+let unused = 2
+> check
+== library/price.fa
+-- The code becomes a comment.
+export function = (count: Integer): Integer => count * 3
+-- let unused = 2
+> check
+> check (0 checked)

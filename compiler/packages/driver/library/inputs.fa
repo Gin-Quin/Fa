@@ -1,11 +1,13 @@
 use { Read } = deps.checker.compileTime.core
 use { Target } = deps.checker.checked.core
-use { contentDigest } = deps.foundation
+use { contentDigest, mapInParallel } = deps.foundation
+use { meaningDigest } = deps.parser
 use { targetName } = root
 use { Cache } = root.cache
 use { Compilation } = root.compilation
 use { Project, readFiles, readFor } = root.project
 use { Json } = std.json
+use { Inputs } = inputs
 
 ---
 Names what a compilation reads. Which files it reads is only known once it is done, so a first result
@@ -13,39 +15,99 @@ of the cache gives those of the last compilation of the same entry. If they stil
 texts, the next one would read the same files and do the same.
 ---
 export namespace = {
-	-- The name of what this compilation would read, when an earlier one tells which files it needs.
+	type Inputs = {
+		-- What is known before any file is read.
+		key: UInt64
+		-- By their positions in the codebase.
+		files: Array<Integer>
+		-- What the code of the compile time reads.
+		reads: Array<Read>
+		-- The files whose lines the result names.
+		placed: Array<Integer>
+
+		-- The name of their texts. They have none when a file is missing.
+		function name = (
+			self
+			project: Project
+			target: Target
+			overflowChecks: Boolean
+		): UInt64? mutates project => {
+			let sources = readAll(self, project, target, overflowChecks) ?? return none
+			nameOf(self, project, sources.map((file) => contentDigest(project.source(file))))
+		}
+
+		-- The name of what they say, comments and layout apart. The result is the same for all those
+		-- that have it: the lines that it names are in files that did not change.
+		function meaning = (
+			self
+			project: Project
+			target: Target
+			overflowChecks: Boolean
+		): UInt64? mutates project => {
+			let sources = readAll(self, project, target, overflowChecks) ?? return none
+			function digestOf = (file: Integer): UInt64 => {
+				let digest = if self.placed.includes(file) { contentDigest } else { meaningDigest }
+				digest(project.source(file))
+			}
+			nameOf(self, project, mapInParallel(sources, digestOf))
+		}
+	}
+
+	-- Those of the last compilation of this entry.
 	function known = (
 		cache: Cache
 		project: Project
 		target: Target
 		overflowChecks: Boolean
-	): UInt64? mutates project => {
+	): Inputs? => {
 		let key = keyOf(cache, project, target, overflowChecks)
 		let text = cache.loadText("inputs-{key}") ?? return none
-		let found: Inputs = Json.parse(text) catch _error => return none
-		digestOf(project, target, overflowChecks, key, found)
+		Json.parse<Inputs>(text) catch _error => none
 	}
 
-	-- The name of what this compilation read, for the next ones. It has none when a file is missing.
+	-- Those of this compilation, for the next one. It has none when it can't read a file.
 	function note = (
 		cache: Cache
 		project: Project
 		target: Target
 		overflowChecks: Boolean
 		compiled: Compilation
-	): UInt64? mutates project => {
+		placed: Array<Integer>
+	): Inputs? => {
 		if compiled.files.length == 0 { return none }
 		let key = keyOf(cache, project, target, overflowChecks)
-		let inputs: Inputs = { files = copy compiled.files, reads = copy compiled.reads }
+		let { files, reads } = copy compiled
+		let inputs: Inputs = { key, files, reads, placed = copy placed }
 		cache.saveText("inputs-{key}", Json.stringify(inputs))
-		digestOf(project, target, overflowChecks, key, inputs)
+		inputs
 	}
 }
 
--- The files by their positions in the codebase, and what the code of the compile time reads.
-type Inputs = { files: Array<Integer>, reads: Array<Read> }
+-- The files to compare. The compiler writes one again from the others.
+function readAll = (
+	inputs: Inputs
+	project: Project
+	target: Target
+	overflowChecks: Boolean
+): Array<Integer>? mutates project => {
+	let written = project.codebase.derived()
+	let sources = inputs.files.filter((file) => file != written)
+	readFiles(project, sources, target, overflowChecks) catch _error => return none
+	sources
+}
 
--- What is known before any file is read. The codebase has no absolute path.
+function nameOf = (inputs: Inputs, project: Project, sources: Array<UInt64>): UInt64 => {
+	mutable digest: deps.foundation.Hasher = {}
+	digest.number(inputs.key)
+	digest.numbers(sources)
+	for read in inputs.reads {
+		let answer = readFor(project, read)
+		digest.number(contentDigest(Json.stringify(answer).toUtf8()))
+	}
+	digest.finish()
+}
+
+-- The codebase has no absolute path.
 function keyOf = (
 	cache: Cache
 	project: Project
@@ -60,25 +122,4 @@ function keyOf = (
 	key.text(targetName(target))
 	key.boolean(overflowChecks)
 	key.finish()
-}
-
-function digestOf = (
-	project: Project
-	target: Target
-	overflowChecks: Boolean
-	key: UInt64
-	{ files, reads }: Inputs
-): UInt64? mutates project => {
-	-- The compiler writes this file again from the others.
-	let written = project.codebase.derived()
-	let sources = files.filter((file) => file != written)
-	readFiles(project, sources, target, overflowChecks) catch _error => return none
-	mutable digest: deps.foundation.Hasher = {}
-	digest.number(key)
-	for file in sources { digest.number(contentDigest(project.source(file))) }
-	for read in reads {
-		let answer = readFor(project, read)
-		digest.number(contentDigest(Json.stringify(answer).toUtf8()))
-	}
-	digest.finish()
 }

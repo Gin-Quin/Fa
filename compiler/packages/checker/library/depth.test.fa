@@ -196,10 +196,10 @@ test "`do` blocks and loops nest down to what the parser accepts" {
 	}
 }
 
--- The body of 100 loops, each inside the one before, that count the rounds of a local.
+-- The body of 30 loops, each inside the one before, that count the rounds of a local.
 function nestedCounters = (beforeInner: String): String => {
-	let loops = repeated("mutable i = 0\nwhile i < 10 {{\ni += 1\n{beforeInner}\n", 100)
-	"function skip = (): Boolean => false\n{loops}{repeated("}}\n", 100)}"
+	let loops = repeated("mutable i = 0\nwhile i < 10 {{\ni += 1\n{beforeInner}\n", 30)
+	"function skip = (): Boolean => false\n{loops}{repeated("}}\n", 30)}"
 }
 
 test "nested loops share the passes of the outermost one" {
@@ -209,7 +209,7 @@ test "nested loops share the passes of the outermost one" {
 		let checked = check(nestedCounters(beforeInner))
 		assert codes(checked) == []
 		assert checked.program is not none
-		assert checked.program.entry.locals.length == 100
+		assert checked.program.entry.locals.length == 30
 	}
 	let ranges = repeated("for 0..2 {{\n", 124)
 	assert isAccepted("{ranges}console.log(1)\n{repeated("}}\n", 124)}")

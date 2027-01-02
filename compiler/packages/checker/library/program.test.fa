@@ -16,6 +16,7 @@ use {
 	ValueType
 } = root.checked.core
 use { fromPaths, Layout } = deps.codebase.codebase
+use { mapInParallel } = deps.foundation
 use { parse, ParsedFiles } = deps.parser.parser
 use { textBetween } = deps.parser.source
 
@@ -421,7 +422,7 @@ test "`Error` keeps only the concrete members used in the program" {
 -- or a block body: the functions with an inferred result that reach themselves, through any
 -- function, get `EFF020`, and nothing else.
 test "every inferred function that calls itself gets `EFF020`" {
-	for edges in 0..512 {
+	function isRight = (edges: Integer): Boolean => {
 		let graph = CallGraph { edges }
 		for kinds in 0..27 {
 			let forms = [kinds %% 3, kinds // 3 %% 3, kinds // 9]
@@ -440,7 +441,10 @@ test "every inferred function that calls itself gets `EFF020`" {
 			assert found.sort() == expected
 			assert (checked.program is none) == (expected.length > 0)
 		}
+		true
 	}
+	let answers = mapInParallel([for edges in 0..512 { edges }], isRight)
+	assert answers.length == 512
 }
 
 -- The calls between the functions `a`, `b` and `c`: a bit for each caller and each callee.

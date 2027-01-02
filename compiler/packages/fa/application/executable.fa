@@ -160,14 +160,15 @@ function scriptOf = (cache: Cache, entry: Entry): String throws failure.Internal
 }
 
 ---
-What the cache calls an optimized executable, which takes long to link. The libraries of C are not in
-the cache: a program that names one is always linked again.
+What the cache calls an executable. The libraries of C are not in the cache: a program that names one is
+always linked again.
 ---
 function programName = (linker: toolchain.Linker, entry: Entry, isOptimized: Boolean): String? => {
 	let { name } = entry.report
-	if name is none or not isOptimized or entry.project.libraries.names.length > 0 { return none }
+	if name is none or entry.project.libraries.names.length > 0 { return none }
 	mutable key = linker.cache.key("program")
 	key.number(name)
+	key.boolean(isOptimized)
 	key.number(toolchain.identity(linker.home))
 	"program-{key.finish()}"
 }

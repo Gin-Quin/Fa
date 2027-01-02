@@ -110,7 +110,7 @@ function suitesOf = (groups: Array<Group>): Array<Suite> => {
 	suites
 }
 
--- Runs the suites, several at the same time, and writes what they say in their order.
+-- Runs the tests, several at the same time, and writes what they say in their order.
 function runAll = (
 	linker: toolchain.Linker
 	groups: Array<Group>
@@ -120,58 +120,91 @@ function runAll = (
 	let runners = try mapInParallel([for index in 0..groups.length { index }], (index) => {
 		try runnerOf(linker, at(groups, index).entry, suites, index, plan)
 	})
+	let jobs = jobsOf(suites, plan)
 	function run = (
-		suite: Suite
+		{ suite as index, tests }: Job
+		start: Integer
 		output: Output
-	): Integer throws failure.Refused | failure.Internal mutates output => {
-		use { entry } = at(groups, suite.group)
-		if plan.isInterpreted {
-			try interpretSuite(linker.cache, entry, suite, plan, output)
-		} else {
-			try runSuite(linker, at(runners, suite.group), entry, suite, plan, output)
-		}
+	): Status throws failure.Refused mutates output => {
+		use { file, group } = at(suites, index)
+		use { entry } = at(groups, group)
+		try runTests(linker, at(runners, group), entry, file, tests, plan, start, output)
 	}
-	function runAlone = (suite: Suite): Integer throws failure.Refused | failure.Internal => {
+	function runAlone = (job: Job): Status throws failure.Refused => {
 		mutable output: Output = { isKept = false }
-		try run(suite, output)
+		try run(job, now(), output)
 	}
-	function runEach = (): Array<Integer> throws failure.Refused | failure.Internal =>
+	function runEach = (): Array<Status> throws failure.Refused =>
 		@if std.build.target is "native" {
 			let journal = Mutex<Journal> { value = {} }
-			function runBeside = (
-				index: Integer
-			): Integer throws failure.Refused | failure.Internal => {
+			function runBeside = (index: Integer): Status throws failure.Refused => {
+				use job = at(jobs, index)
 				mutable output: Output = { isKept = true }
-				let status = try run(at(suites, index), output)
-				journal.lock((guard) => guard.value.add(index, output.lines))
+				let start = journal.lock((guard) => guard.value.startOf(job.suite))
+				let status = try run(job, start, output)
+				let ended = Ended { suite = job.suite, output, status }
+				journal.lock((guard) => guard.value.add(index, ended))
 				status
 			}
-			if suites.length == 1 { try suites.map(runAlone) } else {
-				try std.parallel.map([for index in 0..suites.length { index }], runBeside)
+			if jobs.length == 1 { try jobs.map(runAlone) } else {
+				try std.parallel.map([for index in 0..jobs.length { index }], runBeside)
 			}
 		} @else {
-			try suites.map(runAlone)
+			try jobs.map(runAlone)
 		}
 	function removeAll = () => {
-		for runner in runners { runner?.remove() }
+		for runner in runners { if runner is Runner.Program { runner.executable.remove() } }
 	}
 	let statuses = runEach() catch error => {
 		removeAll()
 		throw error
 	}
 	removeAll()
-	if statuses.some((status) => status != 0) { 1 } else { 0 }
+	if statuses.every((status) => status == Status.passed) { 0 } else { 1 }
 }
 
--- The program of a group, when one of its tests has to run.
+-- Tests of a suite that run one after the other.
+type Job = { suite: Integer, tests: Array<Numbered> }
+
+---
+The tests of a file run in their order. But nothing tells when a test ran if its result only depends on
+its code: when it is so for all those of a file, each one is a job.
+---
+function jobsOf = (suites: Array<Suite>, plan: Plan): Array<Job> => {
+	mutable jobs: Array<Job> = []
+	for { tests }, suite in suites {
+		let isFree = tests.every(
+			({ test }: Numbered) => not plan.selects(test.mode) or test.reach is not none
+		)
+		if isFree { for numbered in tests { jobs.push({ suite, tests = [copy numbered] }) } } else {
+			jobs.push({ suite, tests = copy tests })
+		}
+	}
+	jobs
+}
+
+-- What runs the tests of a group.
+type Runner = Union {
+	Program = { executable: Executable }
+	Interpreter = { entry: Entry }
+
+	-- The cache knows all the tests.
+	None
+}
+
 function runnerOf = (
 	linker: toolchain.Linker
 	entry: Entry
 	suites: Array<Suite>
 	index: Integer
 	plan: Plan
-): Executable? throws failure.Refused | failure.Internal => {
-	if plan.isInterpreted { return none }
+): Runner throws failure.Refused | failure.Internal => {
+	if plan.isInterpreted {
+		let compiled = try entry.compiled(linker.cache)
+		let isWhole = compiled.compilation?.program?.isWhole() ?? false
+		if not isWhole { throw failure.Refused { message = notInterpreted } }
+		return Runner.Interpreter { entry = compiled }
+	}
 	let isNeeded = suites.some(
 		({ group, tests }: Suite) =>
 			group == index
@@ -181,9 +214,9 @@ function runnerOf = (
 							and not isKnown(linker, plan, successOf(linker, plan, entry, test))
 				)
 	)
-	if not isNeeded { return none }
+	if not isNeeded { return Runner.None }
 	mutable own: toolchain.Linker = { cache = copy linker.cache, home = linker.home }
-	try executable.temporary(own, entry, "test")
+	Runner.Program { executable = try executable.temporary(own, entry, "test") }
 }
 
 -- Whether the cache has this success of a test.
@@ -196,25 +229,53 @@ type Line = { isError: Boolean, text: String }
 function write = ({ isError, text }: Line) =>
 	if isError { written.onErrors(text) } else { written.onOutput(text) }
 
--- What a suite says: at once when it is alone, or after all that the suites before it say.
+-- What a job says: at once when it is alone, or after all that the jobs before it say.
 type Output = {
 	isKept: Boolean
 	lines: Array<Line> = []
+
+	-- What the last test that ran says instead, when an earlier one stopped its file.
+	unrun: String? = none
 
 	function write = (self, isError: Boolean, text: String) mutates self => {
 		if self.isKept { self.lines.push({ isError, text }) } else { write({ isError, text }) }
 	}
 }
 
--- The lines of the suites that ended before an earlier one.
+type Status = Enum {
+	passed
+
+	-- A failed test ends itself alone.
+	failed
+
+	-- A stop ends the file.
+	stopped
+}
+
+type Ended = { suite: Integer, output: Output, status: Status }
+
+-- The jobs of a command, whose lines wait for those of the earlier ones.
 type Journal = {
 	next: Integer = 0
-	waiting: Map<Integer, Array<Line>> = []
+	waiting: Map<Integer, Ended> = []
 
-	function add = (self, index: Integer, lines: Array<Line>) mutates self => {
-		self.waiting[index] = copy lines
+	-- The suites that began, and those that a test stopped.
+	starts: Map<Integer, Integer> = []
+	stopped: Set<Integer> = []
+
+	function startOf = (self, suite: Integer): Integer mutates self.starts =>
+		copy self.starts.getOrInsert(suite, now())
+
+	function add = (self, index: Integer, ended: Ended) mutates self => {
+		self.waiting[index] = copy ended
 		while let ready = copy self.waiting.get(self.next) {
-			for line in ready { write(line) }
+			let { suite, output, status } = ready
+			if self.stopped.includes(suite) and output.unrun is not none {
+				write({ isError = false, text = output.unrun })
+			} else {
+				for line in output.lines { write(line) }
+			}
+			if status == Status.stopped { self.stopped.add(suite) }
 			self.waiting.delete(self.next)
 			self.next += 1
 		}
@@ -303,40 +364,44 @@ function refusedFocus = (file: String): String? => {
 	if branch == "refs/heads/{default}" { "on the default branch" } else { none }
 }
 
--- Runs the tests of a file that the cache does not know. Without a runner, it knows them all.
-function runSuite = (
+-- Runs the tests that the cache does not know.
+function runTests = (
 	linker: toolchain.Linker
-	runner: Executable?
+	runner: Runner
 	entry: Entry
-	{ file, tests }: Suite
+	file: String
+	tests: Array<Numbered>
 	plan: Plan
+	start: Integer
 	output: Output
-): Integer throws failure.Refused mutates output => {
-	-- The link can take long, and is not the time of the tests.
-	let end = now() + plan.limit
-	mutable hasFailed = false
-	mutable isStopped = false
+): Status throws failure.Refused mutates output => {
+	let end = start + plan.limit
+	mutable status = Status.passed
 	for { index, test } in tests {
+		let name = "{placeOf(file, test)} {shownName(test.name)}"
 		mutable outcome = "skip"
-		mutable remark = ""
 		if plan.selects(test.mode) {
-			outcome = "not run"
 			let success = successOf(linker, plan, entry, test)
-			if runner is none or isKnown(linker, plan, success) {
-				outcome = "pass"
-				remark = " (cached)"
-			} else if not isStopped {
-				let status = try runTest(runner, file, entry, index, end, plan.limit, output)
-				outcome = if status == 0 { "pass" } else { "fail" }
-				if status != 0 { hasFailed = true }
-				-- A failed test ends itself alone. A stop ends the file.
-				if status is not in 0..=1 { isStopped = true }
-				if status == 0 and success is not none { linker.cache.saveText(success, "") }
+			if runner is Runner.None or isKnown(linker, plan, success) {
+				output.write(false, "pass {name} (cached)")
+				continue
+			}
+			outcome = "not run"
+			if status != Status.stopped {
+				output.unrun = "not run {name}"
+				let code = when runner is {
+					Runner.Program as { executable } =>
+						try runTest(executable, file, entry, index, end, plan.limit, output)
+					Runner.Interpreter as { entry } => interpret(entry, index, output)
+				}
+				outcome = if code == 0 { "pass" } else { "fail" }
+				if code != 0 { status = if code == 1 { Status.failed } else { Status.stopped } }
+				if code == 0 and success is not none { linker.cache.saveText(success, "") }
 			}
 		}
-		output.write(false, "{outcome} {placeOf(file, test)} {shownName(test.name)}{remark}")
+		output.write(false, "{outcome} {name}")
 	}
-	if hasFailed { 1 } else { 0 }
+	status
 }
 
 ---
@@ -345,7 +410,7 @@ reach the files, the clock nor anything outside the program.
 ---
 function successOf = (linker: toolchain.Linker, plan: Plan, entry: Entry, test: Test): String? => {
 	let { reach } = test
-	if reach is none { return none }
+	if reach is none or plan.isInterpreted { return none }
 	mutable key = linker.cache.key("success")
 	key.number(reach)
 	key.text(targetName(entry.target))
@@ -356,42 +421,18 @@ function successOf = (linker: toolchain.Linker, plan: Plan, entry: Entry, test: 
 
 function placeOf = (file: String, { line, column }: Test): String => "{file}:{line}:{column}"
 
--- Runs the selected tests on the reference engine, always all of them.
-function interpretSuite = (
-	cache: Cache
-	entry: Entry
-	suite: Suite
-	plan: Plan
-	output: Output
-): Integer throws failure.Refused | failure.Internal mutates output => {
-	use compilation = entry.compilation
-	if compilation is none {
-		return try interpretSuite(cache, try entry.compiled(cache), suite, plan, output)
-	}
+-- Runs a test on the reference engine, and gives its status.
+function interpret = (entry: Entry, index: Integer, output: Output): Integer mutates output => {
+	use { compilation } = entry
+	assert compilation is not none
 	use { program } = compilation
 	assert program is not none
-	if not program.isWhole() { throw failure.Refused { message = notInterpreted } }
-	mutable hasFailed = false
-	mutable isStopped = false
-	for { index, test } in suite.tests {
-		mutable outcome = "skip"
-		if plan.selects(test.mode) {
-			outcome = "not run"
-			if not isStopped {
-				let status = interpreter.runTest(
-					program
-					index
-					(text) => output.write(false, text)
-					(text) => output.write(true, text)
-				)
-				outcome = if status == 0 { "pass" } else { "fail" }
-				if status != 0 { hasFailed = true }
-				if status is not in 0..=1 { isStopped = true }
-			}
-		}
-		output.write(false, "{outcome} {placeOf(suite.file, test)} {shownName(test.name)}")
-	}
-	if hasFailed { 1 } else { 0 }
+	interpreter.runTest(
+		program
+		index
+		(text) => output.write(false, text)
+		(text) => output.write(true, text)
+	)
 }
 
 -- Runs a test in the time that remains, and gives its status.

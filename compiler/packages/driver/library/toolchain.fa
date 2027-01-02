@@ -5,8 +5,9 @@ use { installation, problem } = root
 use { Cache } = root.cache
 use { InternalError } = root.compilation
 
--- What the text of a unit holds when one of its functions is a coroutine.
-let coroutine = "@llvm.coro.id("
+-- What a unit goes through before `llc`, which does not know coroutines. Keeping the locals out of the
+-- memory makes it smaller: both its compilation and its run take less time.
+let firstPasses = "coro-early,cgscc(coro-split),coro-cleanup,function(sroa)"
 
 -- How much the linker keeps of the units that it finished, and for how long.
 let linkedPolicy = "cache_size_bytes=1g:cache_size=0%:prune_after=720h"
@@ -165,13 +166,14 @@ function compileUnit = (
 			object
 		)
 	} else {
-		mutable input = text
-		if unit.includes(coroutine) {
-			-- `llc` does not know coroutines.
-			input = "{part}.bc"
-			let passes = "-passes=coro-early,cgscc(coro-split),coro-cleanup"
-			try transform(paths.join(tools, "opt"), [passes], options, text, input)
-		}
+		let input = "{part}.bc"
+		try transform(
+			paths.join(tools, "opt")
+			["-passes={firstPasses}"]
+			options
+			text
+			input
+		)
 		let compilation = ["-O0", "-filetype=obj", "-relocation-model=pic", "-function-sections"]
 		try transform(paths.join(tools, "llc"), compilation, options, input, object)
 	}

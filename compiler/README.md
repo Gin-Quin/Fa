@@ -12,9 +12,9 @@ This workspace holds the Fa compiler written in Fa. It follows the Rust one of `
 | `ir`, `lowering` | the intermediate representation, its text and its validator, and the ownership |
 | `interpreter` | the reference engine, which also runs the compile time |
 | `codegen-js`, `codegen-native` | JavaScript for Bun and pages, LLVM for native programs |
-| `driver` | reads the sources, compiles, starts `opt`, `llc` and the linker |
+| `driver` | reads the sources, compiles, keeps the [results of the commands](../design/incremental-compilation.md#between-commands), starts `opt`, `llc` and the linker |
 | `fa` | the command |
-| `conformance`, `checker-cases`, `comparison`, `generation` | tools that compare this compiler with what the tests announce, and with the Rust one |
+| `conformance`, `edits`, `checker-cases`, `comparison`, `generation` | tools that compare this compiler with what the tests announce, with its own answers without any cache, and with the Rust one |
 
 ## Building the compiler with itself
 
@@ -46,6 +46,7 @@ A feature that the compiler wants to use for itself therefore lands in two steps
 just self check checker                   # one package, with the seed
 just self test --target=native parser     # the tests beside the code of a package
 just self conformance conformance/level-2 # programs that say what they print, on every engine
+just self edits 6 conformance/edits       # the same answers with the cache and without
 ```
 
 `just self` runs the command of the seed in this folder, so a change of the compiler never needs Cargo. `conformance` compiles the programs with the compiler in this folder, not with the seed. Its runner then stays in `build/conformance/home/bin`: `conformance edits <program>...` changes the files of each program at random, and compares a check from the [records of the files](../design/incremental-compilation.md#the-records-of-the-check) with a check of everything.

@@ -396,6 +396,13 @@ A build generates and compiles its units at the same time, each one in a single 
 
 A [`Linker`](../packages/codegen-native/src/toolchain.rs) keeps the objects of its last links by the text of their units. Their names come from the same texts, and the linker runs in their folder: two builds of the same program give the same bytes, whatever compiler made them. After [an edit](incremental-compilation.md), only the units with another text are compiled. An edit that gives other names to the functions of a unit costs one compilation more, never a wrong object.
 
+The compiler written in Fa keeps the objects [between commands](incremental-compilation.md#between-commands), for every program:
+
+- **A symbol holds the identity** of its function or of its module value, which is the same in all programs. So two programs that share a file share its object.
+- **The name of an object comes from the IR of its unit**, before any LLVM IR is written. An object that the linker refuses is compiled again.
+- **The linker keeps the units that it optimized** in the same cache (`--thinlto-cache-dir`).
+- A development unit gets one pass beside those of the coroutines, `sroa`, which keeps the locals out of the memory. The tests run faster, and `llc` has less to write.
+
 ### Optimized builds
 
 A program with hundreds of files would write and optimize hundreds of times the functions of the types that they share. An optimized build therefore joins neighbouring files, up to about one thirty-second of the locals of the program in each unit. A file larger than this share stays alone, so a small program keeps one unit per file. Measured on 2026-12-31 on the compiler written in Fa, on 4 cores:

@@ -769,7 +769,7 @@ test only "the one I am debugging" { }
 - Tests live in `*.test.fa` files, next to the code they test, and are grouped with `namespace`. A test file exports nothing. Each test starts with freshly initialized module-level values, and a test body can `await`.
 - `assert` is a keyword, without parentheses.
 - `fa test` fails on a `test only` when the `CI` environment variable is set or on the default Git branch.
-- Tests and `@test` blocks only exist in `*.test.fa` files. The tests of a file run in order; files may run in parallel. `@test` blocks run during `fa check` and `fa test`.
+- Tests and `@test` blocks only exist in `*.test.fa` files. The tests of a file run in order; files may run in parallel, and so may tests whose result only depends on their code. A test that passed runs again only when this code changes, or with `--all`. `@test` blocks run during `fa check` and `fa test`.
 - Requirements are given to the code under test with `provide`.
 
 See [testing](/architecture/testing).

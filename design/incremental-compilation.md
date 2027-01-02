@@ -97,10 +97,11 @@ Each stage has a key made of everything that it reads, and looks it up before it
 
 | Result | Key | Gives |
 | --- | --- | --- |
-| Answer of an entry | The text of each file that its compilation read, and the list of the files that it could have read | The diagnostics, and the tests that passed |
+| Answer of an entry | [What the files that its compilation read say](#the-answer-of-an-entry), and the list of the files that it could have read | The diagnostics, the tests and what each one reaches |
 | [Record of a file](#what-a-session-keeps) | Its text, what the files that it uses promise, and the values of the compiler that it reads | Its warnings, what its functions promise and call, and their IR |
 | Native object | The IR of its functions, with the layouts, the signatures and the names that they use | The object, without writing any LLVM IR |
-| Executable | Its objects, its libraries and the runtime | The program to run |
+| JavaScript | The name of the answer | The script and its source map |
+| Executable | Its objects, its libraries and the runtime. For an optimized one, the name of the answer | The program to run |
 | Passed test | The IR that the test can reach | That it passed |
 
 Every key also holds the **identity of the compiler**, the target and the options that the stage reads. This identity is the build number that the linker writes in the executable, with that of the native runtime and of the tools beside it. A compiler without one, such as the one that runs on Bun, uses no cache.
@@ -112,10 +113,19 @@ Every key also holds the **identity of the compiler**, the target and the option
 The cost of an edit must follow the edit, not the program. So a stage reads the keys and the summaries of what it does not do again, never the results:
 
 1. The answer of an entry needs the digests of its files. Nothing else runs when they are the same, so a package that an edit does not reach costs a few milliseconds.
-2. The check parses the files and reads all the declarations, like a clean check. Then it takes the records of the files that nothing changed, and reads the bodies of the others.
+2. The check starts with all that the last one asked for, one thing after the other: the files that it read, parsed on several threads, and the [files that the code reads while compiling](compile-time.md). Then it reads all the declarations, like a clean check. It takes the records of the files that nothing changed, and reads the bodies of the others.
 3. The lowering only lowers the functions of these other files. For the others, a record gives the signature, the digest and the references of each function, and its code only when something asks for it.
-4. The generator writes the units that have no object. A unit holds the functions of one file, so an edit of a body writes one unit.
+4. The generator writes the units that have no object. A unit holds the functions of one file, so an edit of a body writes one unit. The linker also keeps the units that it finished.
 5. `fa test` runs the tests whose key has no result.
+
+### The answer of an entry
+
+A command reads the files of the last compilation, and gives each one two digests of its tokens:
+
+- **`meaning`** stays the same when only the comments change, the empty lines or the spaces between two tokens;
+- **`placed`** also counts the line and the column of each token.
+
+The name of the answer uses `placed`, and so do the executable and the script, whose stops give places. Another text in a comment therefore builds nothing again. A comment on a new line moves the code, so the answer has a second name, for the programs that only need a check: it uses `placed` for the files that the answer gives a place of, those of its messages and of its tests, and `meaning` for the others. The digests of a file whose text did not change come from the last command.
 
 ### The records of the check
 
@@ -136,11 +146,22 @@ A record is never an error: when it is missing, damaged or from another program,
 
 `conformance edits` [compares both checks](../compiler/packages/conformance/application/edits.fa) on random edits of the conformance programs: the diagnostics, the functions, the order of the modules and the records. It also keeps the code that each clean check found in a file: wherever a file has the same record again, it must have the same code.
 
+### Several programs at the same time
+
+`fa check` compiles one program for each source root, target and package, and `fa test` one for all the test files of a root. They share most of their files. [A command](../compiler/packages/fa/application/schedule.fa) first looks for all the answers, then compiles the programs without one on all the threads:
+
+- **Those that a small edit changed start at once.** The cache has almost all that they need: waiting for the same file would cost more than checking it twice. An edit is small when it changes 16 files of the program at most.
+- **The others start by level**: a package waits for those that it uses, to find their records in the cache instead of making them too.
+
+What several programs say is written once.
+
 ### Tests that are not run again
 
 A test that passed gives the same result as long as its code, and the code that it can reach, is the same. Its key is the digest of this code: the functions, the initializers of the modules and the layouts that they need. Places in the source are not part of it, so a comment runs nothing again. A test that did not pass leaves no result, and runs in the next command.
 
 A test runs again every time when its result can depend on something else: when it can reach the files, the clock, the network, another process, the variables of the environment or C.
+
+The other tests see nothing that another one changes, so they are also the ones that run at the same time inside a file. A program whose tests are all known is not linked.
 
 ### The cache
 
@@ -161,8 +182,34 @@ Decided on 2027-01-02.
 - **Files for the check, functions for what comes after.** The bodies of one file are checked in about 20 ms. Following the functions inside a file would save a part of it, and need a rule for each thing that a body can read.
 - **No typed body is kept.** The lowering is the only reader of a typed body, and its IR is kept. When a body is needed again, its file is checked again.
 - **Tests that did not change are not run again by default**, like in Go. The line of such a test says it, and `--all` runs all of them.
+- **One program for the test files of a root.** With one program for each file, the files that they share were checked and compiled as many times. Each test still starts alone, with the module values that it needs.
+
+Not done, by decreasing interest:
+
+- keep the loans between two commands: following them is the longest part of the lowering of an unchanged program;
+- stop a change of an interface at the names that it changes. Today each file that uses the edited one is read again;
+- keep the declarations of a file: every check reads those of the whole program.
 
 ## Cost
+
+### The compiler in Fa
+
+On the workspace of the compiler itself, 20 programs and 456 tests, with 4 cores and 8 threads. The first column is the same compiler before this work, on 1 January 2027.
+
+| Command | Before | Now |
+| --- | ---: | ---: |
+| `fa check`, empty cache | 398 s | 48 s |
+| `fa check`, nothing changed | 398 s | 0.4 s |
+| `fa check`, a new comment in `foundation` | 73 s | 0.4 s |
+| `fa check`, one body of `checker` | | 12 s |
+| `fa check checker`, one body | 77 s | 2.4 s |
+| `fa test --target=native`, empty cache | | 36 s |
+| `fa test --target=native`, nothing changed | | 0.6 s |
+| `fa test --target=native checker`, one body | 125 s | 5 s |
+| `fa build fa --target=native`, one body | | 10.5 s |
+| `fa build fa --target=bun`, one body | | 4.9 s |
+
+### The sessions of the Rust compiler
 
 Release build on 8 cores, 26 December 2026. The programs are generated: 50 and 200 modules that use one another.
 

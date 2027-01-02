@@ -225,7 +225,7 @@ test only "the one I am debugging" {
 ## How tests run
 
 - Each test runs with freshly initialized [module-level values](/architecture/modules#module-level-values-and-initialization): a test never sees what another test wrote into an `export mutable` value.
-- The tests of a file run one after the other, in the order of the file. Different test files may run in parallel.
+- The tests of a file run one after the other, in the order of the file. Different test files may run in parallel, and so may the tests of a file [whose result only depends on their code](#tests-that-are-not-run-again). What they write is always shown in the order of the files.
 - A test passes when its body ends. It fails when an assertion is false, when an error escapes its body, or when it takes longer than the `timeout` of the [configuration](/architecture/configuration#test).
 - When a test [stops](/values/errors) on a failed runtime check (an integer overflow, for example), the test fails, the remaining tests of its file are reported as not run, and the runner goes on with the next test file.
 - `fa test` exits with the code `0` when every test that ran passed, and `1` otherwise.
@@ -297,8 +297,8 @@ Package discovery matches `test.include` against paths under `library/` and `app
 :::implementation
 ## Implementation details
 
-- The runner compiles each selected file with its visible modules before running any test. An error in one file prevents the run. Focus applies across all selected files.
-- The compiler checks every test, including skipped ones, and generates one module per selected file. Bun runs a fresh process for each selected body. An assertion failure or an escaping error fails that test. A runtime stop or timeout leaves the remaining selected tests in the file unrun. The runner continues with the next file.
+- The runner compiles the selected files before running any test. Those of one root make a single program, in which each test still starts alone with the module values that it needs. An error in one file prevents the run. Focus applies across all selected files.
+- The compiler checks every test, including skipped ones. Bun runs a fresh process for each selected body. An assertion failure or an escaping error fails that test. A runtime stop or timeout leaves the remaining selected tests in the file unrun. The runner continues with the next file.
 - Each entry resolves its own providers. The [driver tests](../../packages/driver/tests/tests.rs) compare independent entries on the interpreter and both JavaScript styles.
 - The Bun runner uses the smaller of the per-test limit and the remaining file budget. The reference interpreter runs the same entries without process timeouts.
 :::

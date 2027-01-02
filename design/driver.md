@@ -89,7 +89,7 @@ A [`Session`](../packages/driver/src/session.rs) keeps the last compilations of 
 
 The project is discovered again before each compilation: a session never watches the disk. `Session::work` counts what the last compilation did: the files parsed, the files whose bodies were checked, the functions lowered and the units of machine code generated.
 
-The command line uses one session for each command. `fa check`, `fa build` and `fa test` check the common modules of their entries once.
+The command line uses one session for each command. `fa check`, `fa build` and `fa test` check the common modules of their entries once. The driver [written in Fa](../compiler/packages/driver/library/) has no session: it gives the [results of a command to the next ones](incremental-compilation.md#between-commands), and compiles [several programs at the same time](incremental-compilation.md#several-programs-at-the-same-time).
 
 ### Configuration and dependencies
 

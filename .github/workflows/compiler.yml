@@ -39,9 +39,41 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: scripts/bootstrap.sh
       - run: scripts/self.sh conformance conformance/level-* conformance/modules/level-*
+      - run: scripts/self.sh edits 2 conformance/edits conformance/modules/level-*
       - run: cat build/bootstrap/*.cost >> "$GITHUB_STEP_SUMMARY"
         if: always()
       - uses: actions/upload-artifact@v4
         with:
           name: fa-seed
           path: build/bootstrap/seed
+
+  # Checks the compiler written in Fa and runs the tests beside its code. The compiler that does it and
+  # its results come from the last runs, so only what a change reaches is compiled and tested again. A
+  # new one is built when the last one can't compile the sources.
+  tests:
+    name: Tests of the compiler in Fa
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      FA_CACHE: ${{ github.workspace }}/build/cache
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - run: rustup toolchain install
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/cache
+            build/bootstrap/seed
+          key: results-${{ hashFiles('packages/native-runtime/**') }}-${{ github.sha }}
+          restore-keys: results-${{ hashFiles('packages/native-runtime/**') }}-
+      - run: scripts/self.sh check || scripts/bootstrap.sh
+      - run: scripts/self.sh check
+      - run: scripts/self.sh test --target=native
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            build/cache
+            build/bootstrap/seed
+          key: results-${{ hashFiles('packages/native-runtime/**') }}-${{ github.sha }}

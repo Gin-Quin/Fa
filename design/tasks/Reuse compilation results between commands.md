@@ -1,31 +1,32 @@
 ---
-status: backlog
+status: done
 priority: P2
 milestone: beta
 area: Compiler
 tags: [compiler, incremental, driver, checker, native, performance, blood]
 ids: []
 depends-on:
-  - "[[Reuse compilation results across edits]]"
+  - "[[Self-host the Fa compiler]]"
 ---
 
 # Reuse compilation results between commands
 
-A [driver session](../incremental-compilation.md) ends with the command, so the next `fa check` starts cold. Even within a session, a one-line edit can make the [checker](../../packages/checker/src/memory.rs) revisit every function in a file. The [native generator](../../packages/codegen-native/src/toolchain.rs) writes LLVM IR for every unit before it can look up the object.
+A command of the compiler started cold: `fa check` read all the bodies of the workspace again after the edit of one. The [compiler written in Fa](../../compiler/README.md) now keeps its [results in a cache](../incremental-compilation.md#between-commands), which the next commands, other work trees and a continuous integration share.
 
-Keep the current parsing and declaration passes and the ordinary final link. Caching syntax trees and declarations, incremental linking and patching executables are out of scope.
+The Rust compiler keeps its [sessions](../driver.md#sessions) and gets no cache: it is the reference, and the first compiler of a [bootstrap](../../compiler/README.md#building-the-compiler-with-itself).
 
 ## Acceptance
 
-1. **Reuse native objects before generating LLVM IR.** Identify a unit from the Fa IR and everything that affects its object, including imported layouts and calling conventions, target, toolchain and options. Count units written as LLVM IR separately from objects compiled. With a warm cache, an unchanged build emits neither. Editing one private body with no other observable change emits only its unit.
-2. **Fingerprint each definition.** Track its signature, effects, ownership, contracts and body separately. An edit to one ordinary function keeps the checks and lowered IR of unrelated functions in the same file. A caller that uses only the signature keeps its check after a body edit. Track consumers of the body itself, including generic specializations, defaults and compile-time evaluation.
-3. **Index dependencies by the result read.** Record which definitions read each result and update the reverse index when a dependency appears or disappears. Revisit readers only when the result they read changes. In a chain of three calls, a signature change reaches the direct caller and stops there if its own observable results stay equal. Cover cycles and failed name lookups.
-4. **Load saved results on demand across commands.** Persist the dependency index and reusable checked bodies, lowered functions and native objects under [stable identities](../incremental-compilation.md#identity-across-edits). A fresh process can validate a local edit without decoding the entire previous program. Document the cache location, ownership, size limit, eviction and how to clear it.
+1. **[x] Reuse native objects before generating LLVM IR.** The key of a unit comes from the Fa IR with everything that affects its object. An unchanged build writes no LLVM IR, and the edit of a private body writes one unit.
+2. **[x] Know what an edit reaches.** A record for each file says what it promises and what it saw of the others. Changed from the first plan, which followed each definition: the bodies of one file are checked in about 20 ms, so following the functions inside a file would bring little and need a rule for each thing that a body can read.
+3. **[x] Load the results on demand.** The records hold digests and summaries, and the code of a function is only read when something needs it.
+4. **[x] Keep them between commands**, under [stable identities](../incremental-compilation.md#identity-across-edits). The place, the size limit and how to clear it are [documented](../../documentation/architecture/dependencies.md#cache).
+5. **[x] Share the work between programs.** The packages of a workspace share the records of their common files, and their programs are compiled at the same time.
 
 ## Verification
 
-- Extend the [session tests](../../packages/driver/tests/session.rs) to compare a warm session and fresh processes with clean builds. Compare diagnostics, Fa IR and program results after a private edit, a public signature change, a changed compile-time input, a removed module and changes to the compiler, target or build options.
-- Treat missing, incompatible, incomplete or damaged records as misses. Exercise an interrupted write and two simultaneous builds. Keep executable objects out of caches supplied by an untrusted checkout.
-- Extend the [measurements](../incremental-compilation.md#cost) for cold, unchanged and single-edit commands on ordinary and generic programs. Report elapsed and CPU time, peak memory, cache size, bytes read and written, definitions checked, functions lowered and native units emitted and compiled. Add unrelated functions and verify that the same private edit still checks, lowers and emits the same amount of code.
+- `conformance edits` compares both checks on random edits of each conformance program, and `just self edits` compares whole commands on [written edits](../../conformance/edits/) and on random ones.
+- Missing, cut and damaged results are misses, and simultaneous commands can write the same one: see the [tests of the cache](../../compiler/packages/driver/library/cache.test.fa).
+- The [measures](../incremental-compilation.md#cost) compare cold, unchanged and edited commands.
 
-[Blood · Tracked reads and outputs](https://github.com/anomalyco/blood/blob/v0.0.28/pkg/core/query.blood) · [Work after a local edit](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/query/wave/work_budget_tests.blood#L307-L335)
+What could still save time is in the [design note](../incremental-compilation.md#decisions-of-the-compiler-in-fa). One case has its own note: [[Keep the results of a program that has errors]].

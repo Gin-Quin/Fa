@@ -2,7 +2,7 @@
 
 After each edit, a build that reuses work must give the same answer as a clean build of the same inputs. A private implementation change can require new executable code while leaving every caller's type check valid.
 
-**Status.** A [session](driver.md#sessions) of the driver compiles again only the function bodies that an edit can change. The compiler without a session is the clean reference: it is the same code with nothing to start from. The `fa` command uses one session for all the entries of a command. Nothing is written to disk, so each command starts cold.
+**Status.** The two compilers reuse work in different ways. In the Rust compiler, a [session](driver.md#sessions) of the driver keeps its results in memory, so each command starts cold: most of this page describes it. The compiler written in Fa keeps its results [on disk](#between-commands), for the next commands. In both, the compiler with nothing to start from is the clean reference: it is the same code.
 
 ## Identity across edits
 
@@ -88,6 +88,60 @@ A part reads the declarations of the whole program again, so it needs enough bod
 A program with [values of the compiler](compile-time.md) is checked in parts too. Its first rounds only ask for files and folders: the driver answers all the parts at once. When a part needs a value that the interpreter computes, the round starts again with a single part, because the code to run can stand in the files of the others. A function that reads a constant with a storage, a list for example, is read again by the check of the whole program, which makes this storage at the first use.
 
 **When in doubt, the program is checked at once.** This happens when a part finds an error, cannot finish, or knows something about a file that the check of this file did not find. The number of cores then never changes an answer: the errors of the checker always come from a single check, and those of the [ownership](lowering.md) of each part are put in the order of the files. While files are still missing, each part reads all its bodies even after an error, so that the parts ask for the same files as a single check.
+
+## Between commands
+
+This section is about the compiler [written in Fa](../compiler/README.md). Its results are files of a cache, so a command starts from those of the one before, without a resident process. Several work trees, and the jobs of a continuous integration, can share them.
+
+Each stage has a key made of everything that it reads, and looks it up before it works. A result is never invalidated: an edit gives another key.
+
+| Result | Key | Gives |
+| --- | --- | --- |
+| Answer of an entry | The text of each file that its compilation read, and the list of the files that it could have read | The diagnostics, and the tests that passed |
+| [Record of a file](#what-a-session-keeps) | Its text, what the files that it uses promise, and the values of the compiler that it reads | Its warnings, what its functions promise and call, and their IR |
+| Native object | The IR of its functions, with the layouts, the signatures and the names that they use | The object, without writing any LLVM IR |
+| Executable | Its objects, its libraries and the runtime | The program to run |
+| Passed test | The IR that the test can reach | That it passed |
+
+Every key also holds the **identity of the compiler**, the target and the options that the stage reads. This identity is the build number that the linker writes in the executable, with that of the native runtime and of the tools beside it. A compiler without one, such as the one that runs on Bun, uses no cache.
+
+**Nothing depends on a place.** No key holds an absolute path, a date or a position in a table: files are named by their package and their path in it. So two work trees, and two machines of the same kind, share the results.
+
+### What a command reads
+
+The cost of an edit must follow the edit, not the program. So a stage reads the keys and the summaries of what it does not do again, never the results:
+
+1. The answer of an entry needs the digests of its files. Nothing else runs when they are the same, so a package that an edit does not reach costs a few milliseconds.
+2. The check parses the files and reads all the declarations, like a clean check. Then it takes the records of the files that nothing changed, and reads the bodies of the others.
+3. The lowering only lowers the functions of these other files. For the others, a record gives the signature, the digest and the references of each function, and its code only when something asks for it.
+4. The generator writes the units that have no object. A unit holds the functions of one file, so an edit of a body writes one unit.
+5. `fa test` runs the tests whose key has no result.
+
+### Tests that are not run again
+
+A test that passed gives the same result as long as its code, and the code that it can reach, is the same. Its key is the digest of this code: the functions, the initializers of the modules and the layouts that they need. Places in the source are not part of it, so a comment runs nothing again. A test that did not pass leaves no result, and runs in the next command.
+
+A test runs again every time when its result can depend on something else: when it can reach the files, the clock, the network, another process, the variables of the environment or C.
+
+### The cache
+
+The cache is `builds/` in the [folder of Fa](../documentation/architecture/dependencies.md#cache). Each result is a file, named by its key.
+
+- **A result is written once**, under another name, then moved to its place. Two commands can write the same one: both are right.
+- **A missing, cut or damaged result is a miss.** Each file starts with its format and the digest of its contents.
+- **The size is bounded.** The results are in two generations. A command looks in the young one, then in the old one, and moves what it finds there to the young one. When the young one passes half of the limit, it becomes the old one and the previous old one is deleted. No date and no index is needed.
+- **It can be deleted at any time**, also while a command runs.
+- The cache holds code that the compiler runs, so it belongs to the user, like the compiler. A repository never provides one.
+
+### Decisions of the compiler in Fa
+
+Decided on 2027-01-02.
+
+- **Files, not a resident process.** A process would save the reading of the declarations, but it needs memory all the time, a protocol and a way to stop, and a continuous integration could not use it.
+- **Keys of contents, not dates.** Reading all the sources of the compiler takes a few milliseconds. A date says nothing after a checkout.
+- **Files for the check, functions for what comes after.** The bodies of one file are checked in about 20 ms. Following the functions inside a file would save a part of it, and need a rule for each thing that a body can read.
+- **No typed body is kept.** The lowering is the only reader of a typed body, and its IR is kept. When a body is needed again, its file is checked again.
+- **Tests that did not change are not run again by default**, like in Go. The line of such a test says it, and `--all` runs all of them.
 
 ## Cost
 

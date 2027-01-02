@@ -666,7 +666,7 @@ function takeOutcome = (machine: Machine, id: Integer): Flow? mutates machine.he
 	if ended.state is not State.Ended {
 		return none
 	}
-	let outcome = copy ended.state.outcome
+	let outcome = ended.state.outcome
 	ended.state.outcome = none
 	outcome
 }

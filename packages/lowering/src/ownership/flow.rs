@@ -3,6 +3,8 @@
 
 use fa_ir::{Block, Callee, Function, Label, Program, Statement, Type};
 
+use super::waits;
+
 pub(super) type Point = usize;
 pub(super) type Next = Option<Point>;
 
@@ -11,6 +13,10 @@ pub(super) struct Edges {
 	/// An assignment takes effect only on this edge.
 	pub success: Next,
 	pub other: Next,
+	/// The function can end after the statement.
+	pub ends: bool,
+	/// The statement can end the function by an error, or make it wait.
+	pub interrupts: bool,
 }
 
 struct Loop {
@@ -105,8 +111,9 @@ impl Graph<'_> {
 			let here = self.next;
 			let mut edges = Edges {
 				success: after,
-				other: None,
+				..Edges::default()
 			};
+			let mut stops = false;
 			match statement {
 				Statement::If {
 					then_block,
@@ -115,6 +122,7 @@ impl Graph<'_> {
 				} => {
 					edges.other = self.block(else_block, after, on_failure);
 					edges.success = self.block(then_block, after, on_failure);
+					edges.ends = edges.other.is_none();
 				}
 				Statement::Catch { body, handler, .. } => {
 					let handler = self.block(handler, after, on_failure);
@@ -133,8 +141,10 @@ impl Graph<'_> {
 				Statement::Continue(label) => edges.success = Some(self.target(*label).header),
 				Statement::Break(label) => edges.success = self.target(*label).after,
 				Statement::Throw(_) => edges.success = on_failure,
-				Statement::Return(_) | Statement::Stop { .. } | Statement::AssertionFailed(_) => {
-					edges.success = None
+				Statement::Return(_) => edges.success = None,
+				Statement::Stop { .. } | Statement::AssertionFailed(_) => {
+					edges.success = None;
+					stops = true;
 				}
 				_ if let Some(call) = statement.call() => {
 					let (fails, returns) = match call.callee {
@@ -153,10 +163,14 @@ impl Graph<'_> {
 					}
 					if !returns {
 						edges.success = None;
+						stops = true;
 					}
+					edges.interrupts =
+						fails && on_failure.is_none() || waits(self.program, self.function, call);
 				}
 				_ => {}
 			}
+			edges.ends |= edges.success.is_none() && !stops;
 			self.edges[here] = edges;
 			after = Some(here);
 		}

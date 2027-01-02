@@ -189,6 +189,38 @@ function extract = (holder: { items: Array<Integer> }): Array<Integer> => holder
 -- Fix: return `copy holder.items`, or return a reference naming the caller's owner.
 ```
 
+A function that declares `mutates` on a field can take its structure, as long as it gives the field another value. The caller never sees the field without a value, so nothing is copied:
+
+```fa
+type Queue = { items: Array<String> = [] }
+
+function drain = (queue: Queue): Array<String> mutates queue.items => {
+	let items = queue.items -- moves
+	queue.items = []
+	items
+}
+mutable queue = Queue { items = ["a", "b"] }
+console.log(drain(queue), queue.items) -- ["a", "b"] []
+```
+
+The new value must arrive on every path before the function ends, throws or waits. Until then the field can't be read, and the value that owns it can't be given to another function:
+
+```fa
+type Queue = { items: Array<String> = [] }
+
+function drain = (queue: Queue): Array<String> mutates queue.items => {
+	let items = queue.items -- error: MEM004: the function can end before queue.items has another value
+	if items.length == 0 {
+		return items
+	}
+	queue.items = []
+	items
+}
+-- Fix: assign queue.items before the `if`, or write `copy queue.items`.
+```
+
+The same holds for a local that a closure changes, in the closure.
+
 A resource stays whole for its destructor, including at its last explicit use:
 
 ```fa

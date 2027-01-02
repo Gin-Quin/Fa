@@ -129,7 +129,7 @@ export namespace = {
 		if isRecursive and name is not none and declaration.instances is none {
 			declaration.instances = callableLocals.reserveLocal(checker, outer, index, name)
 		}
-		let loops = copy checker.state.loops
+		let loops = checker.state.loops
 		checker.state.loops = { rehearsing = loops.rehearsing }
 		let scope = checker.state.modules.current
 		if declaration.property is none {
@@ -157,7 +157,7 @@ export namespace = {
 		infersResult: Boolean
 		declaration: LocalDeclaration
 	): Value? mutates checker.state, outer, declaration => {
-		let known = copy declaration.function_
+		let known = declaration.function_
 		declaration.function_ = none
 		let code = readLambda(checker, outer, index, expected, infersResult, declaration)
 			?? return none
@@ -1203,7 +1203,7 @@ function localDefault = (
 			valueType
 		)
 	}
-	mutable instances = copy declaration.instances
+	mutable instances = declaration.instances
 		?? callableLocals.reserveLocal(checker, outer, code.index, code.name)
 	declaration.instances = copy instances
 	mutable lent = copy instances

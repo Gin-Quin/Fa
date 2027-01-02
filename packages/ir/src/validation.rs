@@ -276,6 +276,7 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 				);
 			}
 		}
+		self.check_lent();
 		if self.function.result != Type::Void && self.flow.is_reachable() {
 			let message = match self.function.result {
 				Type::Never => "function of type Never can complete",

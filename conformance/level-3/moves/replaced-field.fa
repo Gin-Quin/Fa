@@ -1,0 +1,100 @@
+-- A function can take a field of a value that it changes, when it gives the field another value.
+type Queue = {
+	items: Array<String> = []
+	waiting: Array<String> = []
+
+	function drained = (self): Array<String> mutates self.items => {
+		let items = self.items
+		self.items = []
+		items
+	}
+}
+
+function swap = (queue: Queue) mutates queue => {
+	let items = queue.items
+	queue.items = queue.waiting
+	queue.waiting = items
+}
+
+function both = (queue: Queue): Tuple<Array<String>, Array<String>> mutates queue => {
+	let { items, waiting } = queue
+	queue.items = ["new"]
+	queue.waiting = []
+	(items, waiting)
+}
+
+-- each path gives a value
+function kept = (queue: Queue, isKept: Boolean): Integer mutates queue.items => {
+	let items = queue.items
+	if isKept {
+		queue.items = ["kept"]
+	} else {
+		queue.items = ["other", "one"]
+	}
+	items.length
+}
+
+-- a round takes what the one before gave
+function filled = (queue: Queue, limit: Integer): Integer mutates queue.items => {
+	mutable count = 0
+	loop {
+		let items = queue.items
+		if items.length >= limit {
+			queue.items = items
+			break
+		}
+		queue.items = [...items, "{count}"]
+		count += 1
+	}
+	count
+}
+
+mutable queue = Queue { items = ["a", "b"] }
+let drained = queue.drained()
+queue.items.push("c")
+console.log(drained, queue.items) -- prints: ["a", "b"] ["c"]
+swap(queue)
+console.log(queue) -- prints: { items = [], waiting = ["c"] }
+console.log(both(queue)) -- prints: ([], ["c"])
+console.log(kept(queue, false), queue.items) -- prints: 1 ["other", "one"]
+console.log(kept(queue, true), queue.items) -- prints: 2 ["kept"]
+console.log(filled(queue, 3), queue.items) -- prints: 2 ["kept", "0", "1"]
+
+-- the item that a search finds leaves with its list
+type Rows = { rows: Array<Array<Integer>> }
+function found = (value: Rows): Array<Integer>? mutates value.rows => {
+	let long = value.rows.find((row) => row.length > 1)
+	value.rows = [[9]]
+	long
+}
+mutable rows = Rows { rows = [[1], [2, 3], [4, 5]] }
+console.log(found(rows), rows) -- prints: [2, 3] { rows = [[9]] }
+
+-- the data of a union
+type Node = { content: Array<Integer> | String }
+function replaced = (node: Node): Array<Integer> mutates node.content => {
+	if node.content is Array<Integer> {
+		let content = node.content
+		node.content = "gone"
+		return content
+	}
+	[]
+}
+mutable node = Node { content = [3, 4] }
+console.log(replaced(node), node) -- prints: [3, 4] { content = "gone" }
+
+-- a function that changes a local around it
+function run = (action: () => Void) => action()
+function collected = (): Array<Array<Integer>> => {
+	mutable items = [1, 2]
+	mutable all: Array<Array<Integer>> = []
+	run(() => {
+		let old = items
+		items = []
+		all.push(old)
+	})
+	items.push(3)
+	all.push(items)
+	all
+}
+console.log(collected()) -- prints: [[1, 2], [3]]

@@ -91,28 +91,52 @@ export namespace = {
 	-- the back edge.
 	function nextUse = (analysis: Analysis, here: Point, place: Place): NextUse? => {
 		if not analysis.uses.mayFollow(here, place) { return none }
+		mutable found: NextUse? = none
+		reach(analysis, here, place, (point) => {
+			found = useAt(analysis, point, place)
+			found is not none
+		})
+		found
+	}
+
+	-- The first wanted point that the function can reach after this one with the same value in the
+	-- place.
+	function reach = (
+		analysis: Analysis
+		here: Point
+		place: Place
+		isWanted: (point: Point) => Boolean
+	): Point? => {
 		mutable pending = following(analysis, here, place)
 		mutable visited: Set<Point> = []
 		while let point = pending.pop() {
 			if not visited.add(point) { continue }
-			use access = at(analysis.accesses, point)
-			for read in access.reads {
-				if overlap(read.place, place) {
-					return NextUse { point, place = copy read.place, alias = read.alias }
-				}
-			}
-			let written = copy access.writes
-			if written is not none and written != place and contains(place, written) {
-				-- Replacing a descendant needs its ancestor's storage.
-				return NextUse { point, place = written, alias = none }
-			}
+			if isWanted(point) { return point }
 			for next in following(analysis, point, place) { pending.push(next) }
 		}
 		none
 	}
+
+	function replaces = (analysis: Analysis, point: Point, place: Place): Boolean => {
+		use written = at(analysis.accesses, point).writes
+		written is not none and contains(written, place)
+	}
 }
 
-use { Analysis } = analysis
+use { Analysis, NextUse, replaces } = analysis
+
+function useAt = (analysis: Analysis, point: Point, place: Place): NextUse? => {
+	use access = at(analysis.accesses, point)
+	for read in access.reads {
+		if overlap(read.place, place) {
+			return NextUse { point, place = copy read.place, alias = read.alias }
+		}
+	}
+	let written = copy access.writes
+	if written is none or written == place or not contains(place, written) { return none }
+	-- Replacing a descendant needs its ancestor's storage.
+	NextUse { point, place = written, alias = none }
+}
 
 function setLast = (last: Array<Point>, local: LocalId, point: Point) mutates last[..] => {
 	assert local < last.length
@@ -123,9 +147,6 @@ function following = (analysis: Analysis, point: Point, place: Place): Array<Poi
 	let { success, other } = at(analysis.flow.edges, point)
 	mutable next: Array<Point> = []
 	if other is not none { next.push(other) }
-	use writes = at(analysis.accesses, point).writes
-	if success is not none and (writes is none or not contains(writes, place)) {
-		next.push(success)
-	}
+	if success is not none and not replaces(analysis, point, place) { next.push(success) }
 	next
 }

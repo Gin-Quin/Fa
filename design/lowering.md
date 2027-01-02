@@ -395,7 +395,9 @@ The representation forgets distinctions that ownership needs, such as the destru
 | Structure, such as an array | A move if no path reads the place before replacing it. Otherwise the source must say `copy`. |
 | Unique, a resource with a destructor | A move. Any later use is an error. |
 
-A later read counts through an alias, and through a [closure that borrowed the place](../packages/lowering/src/ownership/captures.rs) and runs later. A closure borrows its captures when it is only called or lent. It owns them once it is stored, returned or thrown.
+A later read counts through an alias, and through a [closure that borrowed the place](../packages/lowering/src/ownership/captures.rs) and runs later. A closure borrows its captures when it is only called or lent, and a value [without one of its fields](../conformance/level-3/moves/capture-after-move.fa) can be one of them if the closure only reads the others. It owns them once it is stored, returned or thrown.
+
+**A part of a parameter.** A function can move a structure out of a [parameter that it changes](../conformance/level-3/moves/replaced-field.fa), such as `let items = queue.items`, if it gives this place another value. Once the usual rules accept the move, the pass follows the paths from it up to a replacement of the place. A path that first meets the end of the function, an error that nothing catches or a wait is [refused](../conformance/level-3/moves/replaced-field-errors.fa), because the code around the function would see the place without a value. No other code can look in between: a call that could reach the argument another way is refused where it is written (`REF013`). A resource still needs its owner, since the store that replaces it would destroy it.
 
 **Temporaries.** A name that the lowering introduced to order operands is [not a store](../packages/lowering/src/ownership/temporaries.rs). It becomes a borrow, a view of fewer fields, or a copy when the source can change before the name is read. A stored lookup such as `const last = items.last()` transfers the item on a hit and leaves `none` on a miss.
 

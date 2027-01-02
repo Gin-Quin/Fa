@@ -429,7 +429,7 @@ export namespace = {
 			self
 			check: (body: Body) => Result mutates body
 		): Result mutates self => {
-			let scopes = copy self.scopes
+			let scopes = self.scopes
 			self.scopes = [{}]
 			let start = self.locals.length
 			let outermost = self.expandedDefaults == 0

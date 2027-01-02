@@ -304,7 +304,7 @@ function removedPlaces = (code: Code, walk: Walk) mutates walk => {
 	}
 	walk.refusals = kept
 	if removed.length == 0 { return }
-	let result = (copy walk.summary.result).filter((loan) => not removed.includes(loan))
+	let result = walk.summary.result.filter((loan) => not removed.includes(loan))
 	walk.summary.result = result
 	for left in walk.summary.kept {
 		let loans = (copy left.loans).filter((loan) => not removed.includes(loan))

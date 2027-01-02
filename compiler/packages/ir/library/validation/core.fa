@@ -381,6 +381,7 @@ function checkBody = (validator: Validator, program: Program): Void mutates vali
 			validator.report(Rule.declaredInOrder, "missing declaration of {quoted(local.name)}")
 		}
 	}
+	ownership.checkLent(validator, program)
 	if owner.result != voidType and not validator.flow.isUnreachable {
 		validator.report(
 			Rule.alwaysReturns

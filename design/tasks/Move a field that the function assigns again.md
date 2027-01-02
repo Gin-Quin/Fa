@@ -1,5 +1,5 @@
 ---
-status: backlog
+status: done
 priority: P2
 milestone: beta
 area: Checker
@@ -26,14 +26,12 @@ It writes `copy queue.items`, so the whole array is duplicated, then the first o
 
 The compiler written in Fa has about 40 places like this one: it takes the state of a loop, of a branch or of a list, starts from an empty one, and puts the first one back. Rust writes `std::mem::take` there.
 
-## Proposal
+## Result
 
-Let a field named by `mutates` move when the function assigns it again on every path, before it ends, waits, throws, or gives the parameter to another function. The caller sees nothing: the field has a value at each moment when it can look.
+[A function can take a field that it `mutates`](../../documentation/advanced/memory-management.md#partial-field-moves), when it assigns the field again on every path before it ends, throws or waits. The caller sees nothing: the field has a value at each moment when other code can look, and a call that could reach the argument another way was already refused.
 
-A function of the library, `take(queue.items, [])`, would do the same without a new rule in the checker, but it says less clearly what happens and does not cover a value that comes back later.
+- The program above compiles, and its [IR](../../conformance/ir/level-3/lent-parts.ir) says `move`. [The accepted programs](../../conformance/level-3/moves/replaced-field.fa) hold swaps, branches, rounds of a loop, the data of a union and a local that a closure changes.
+- A path that leaves the field without a value is [an error that shows its end](../../conformance/level-3/moves/replaced-field-errors.fa): a `return`, a call that throws, an `await`, the end of the function. A read in between is the usual `MEM002`.
+- A resource keeps its rule, as a field and as an owner. So does an item of a list, which cannot leave a hole: `queue.rows[0]` moves only if `queue.rows` itself is assigned again.
 
-## Acceptance
-
-- The program above compiles, without a copy in the IR.
-- A path that leaves the field empty is an error that names the path: a `return`, a `throw`, an `await`, a call that receives the parameter.
-- A resource keeps the rule of [its destructor](../../documentation/advanced/memory-management.md): its fields never move.
+A function of the library, `take(queue.items, [])`, was the other choice. It says less clearly what happens, and does not cover a value that comes back later.

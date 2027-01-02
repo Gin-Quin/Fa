@@ -259,7 +259,8 @@ function enter = (program: Program, printer: Printer, body: Body): Void mutates 
 		types = source.locals.map((local) => local.valueType)
 		assigned = copy unmarked
 		references
-		rebound = unmarked
+		rebound = copy unmarked
+		taken = unmarked
 		hiddenTags = marksOf(printer.tree.types, source).hiddenTags
 	}
 	markAssigned(printer, body.block)

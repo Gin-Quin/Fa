@@ -12,6 +12,7 @@ use {
 	statementCallee
 	statementInputs
 	startsTask
+	waits
 } = deps.ir.program.core
 use { declared } = deps.ir.program.locals
 use { neverType } = deps.ir.types
@@ -28,6 +29,12 @@ export namespace = {
 		success: Point? = none
 
 		other: Point? = none
+
+		-- The function can end after the statement.
+		ends: Boolean = false
+
+		-- The statement can end the function by an error, or make it wait.
+		interrupts: Boolean = false
 	}
 
 	type Flow = {
@@ -246,10 +253,12 @@ function connect = (
 		graph.next -= 1
 		let here = graph.next
 		mutable found = Edges { success = after }
+		mutable stops = false
 		when statement is {
 			Statement.If as { thenBlock, elseBlock } => {
 				found.other = connect(program, owner, elseBlock, after, onFailure, graph, edges)
 				found.success = connect(program, owner, thenBlock, after, onFailure, graph, edges)
+				found.ends = found.other is none
 			}
 			Statement.Catch as { body, handler } => {
 				let first = connect(program, owner, handler, after, onFailure, graph, edges)
@@ -264,16 +273,25 @@ function connect = (
 			Statement.Continue as { label } => found.success = graph.target(label).header
 			Statement.Break as { label } => found.success = graph.target(label).after
 			Statement.Throw => found.success = onFailure
-			Statement.Return | Statement.Stop | Statement.AssertionFailed => found.success = none
+			Statement.Return => found.success = none
+			Statement.Stop | Statement.AssertionFailed => {
+				found.success = none
+				stops = true
+			}
 			else => {
 				let callee = statementCallee(statement)
 				if callee is not none and not startsTask(statement) {
 					let outcome = outcomeOf(program, owner, callee)
 					if outcome.fails { found.other = onFailure }
-					if not outcome.returns { found.success = none }
+					if not outcome.returns {
+						found.success = none
+						stops = true
+					}
+					found.interrupts = outcome.fails and onFailure is none or outcome.waits
 				}
 			}
 		}
+		if found.success is none and not stops { found.ends = true }
 		assert 0 <= here < edges.length
 		edges[here] = found
 		after = here
@@ -284,6 +302,9 @@ function connect = (
 type Outcome = {
 	fails: Boolean
 	returns: Boolean
+
+	-- Other tasks can run during the call.
+	waits: Boolean
 }
 
 function outcomeOf = (
@@ -293,11 +314,23 @@ function outcomeOf = (
 ): Outcome => when callee is {
 	Callee.Function as { functionId } => {
 		use called = program.functionAt(functionId)
-		Outcome { fails = called.errors is not none, returns = called.result != neverType }
+		Outcome {
+			fails = called.errors is not none
+			returns = called.result != neverType
+			waits = called.isAsync
+		}
 	}
 	Callee.Indirect as { local } => {
 		use held = signature(program.types, owner, local)
-		Outcome { fails = held.errors is not none, returns = held.result != neverType }
+		Outcome {
+			fails = held.errors is not none
+			returns = held.result != neverType
+			waits = held.isAsync
+		}
 	}
-	Callee.Builtin => Outcome { fails = false, returns = true }
+	Callee.Builtin as { builtin } => Outcome {
+		fails = false
+		returns = true
+		waits = waits(builtin)
+	}
 }

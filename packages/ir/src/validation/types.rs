@@ -59,10 +59,19 @@ impl Validator<'_, '_> {
 				format!("return does not match result type {result}"),
 			);
 		}
+		self.check_lent();
 	}
 
 	/// The result type of the callee, whatever it is.
 	pub(super) fn call(&mut self, call: &Call, as_value: bool) -> Option<Type> {
+		let result = self.call_result(call, as_value);
+		if self.is_async(call) {
+			self.check_lent();
+		}
+		result
+	}
+
+	fn call_result(&mut self, call: &Call, as_value: bool) -> Option<Type> {
 		self.waits(call);
 		let result = match call.callee {
 			Callee::Builtin(method) if method.changes_first_argument() => {
@@ -488,6 +497,9 @@ impl Validator<'_, '_> {
 	pub(super) fn failure(&mut self, given: &Type, operand: Option<&Operand>) {
 		let function = self.function;
 		self.flow.failure();
+		if self.flow.handler().is_none() {
+			self.check_lent();
+		}
 		let destination = match self.flow.handler() {
 			Some(error) => match function.locals.get(error.index()) {
 				Some(local) => Some(&local.value_type),
@@ -573,8 +585,12 @@ impl Validator<'_, '_> {
 					}
 					given
 				}
-				(Input::Parameter, Operand::Place(place))
-				| (Input::Parameter | Input::Capture, Operand::Borrow(place)) => self.place(place, false),
+				(Input::Parameter, Operand::Place(place) | Operand::Borrow(place)) => {
+					self.place(place, false)
+				}
+				// A closure can borrow an owner that lost a field. The ownership pass has checked
+				// that it reads the others only.
+				(Input::Capture, Operand::Borrow(place)) => self.check_place(place, false, true),
 				_ => self.stored(argument),
 			};
 			let is_lent = match argument {

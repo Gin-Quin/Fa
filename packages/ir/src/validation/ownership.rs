@@ -281,12 +281,47 @@ impl Validator<'_, '_> {
 		self.owners.exposed.insert(local);
 	}
 
+	/// Whether a part can move out of the local. A parameter that the function changes gets
+	/// another value before the caller sees it.
+	fn can_lose(&self, id: LocalId) -> bool {
+		let local = self.function.locals.get(id.index());
+		local.is_some_and(|local| match local.ownership {
+			Ownership::Owned => true,
+			Ownership::Mutable => id.index() < self.function.parameter_count,
+			_ => false,
+		})
+	}
+
+	/// The code around the function runs here, and sees what it lent.
+	pub(super) fn check_lent(&mut self) {
+		if !self.flow.is_reachable() {
+			return;
+		}
+		let parameters = self
+			.function
+			.locals
+			.iter()
+			.take(self.function.parameter_count);
+		for (parameter, id) in parameters.zip((0..).map(LocalId)) {
+			if parameter.ownership == Ownership::Mutable
+				&& (!self.flow.assigned(id) || self.flow.missing(&id.into(), false))
+			{
+				self.report(
+					Rule::Ownership,
+					format!(
+						"{:?} goes back to the caller without a part",
+						parameter.name
+					),
+				);
+			}
+		}
+	}
+
 	fn consume(&mut self, id: LocalId) {
 		let Some(local) = self.function.locals.get(id.index()) else {
 			return;
 		};
-		let is_owned = local.ownership == Ownership::Owned && !local.is_static;
-		if !is_owned || self.owners.exposed.contains(&id) {
+		if !self.can_lose(id) || local.is_static || self.owners.exposed.contains(&id) {
 			self.report(Rule::Ownership, format!("cannot consume {:?}", local.name));
 			return;
 		}
@@ -437,13 +472,7 @@ impl Validator<'_, '_> {
 		let field = consumed(source);
 		if field.path.is_empty() {
 			self.consume(source.local);
-		} else if !self
-			.function
-			.locals
-			.get(source.local.index())
-			.is_some_and(|l| l.ownership == Ownership::Owned)
-			|| self.owners.exposed.contains(&source.local)
-		{
+		} else if !self.can_lose(source.local) || self.owners.exposed.contains(&source.local) {
 			self.report(
 				Rule::Ownership,
 				"cannot move a field of a borrowed or exposed local",

@@ -1160,7 +1160,7 @@ function loopPass = (
 	if not advance(checker, body, repetition, exit) {
 		return none
 	}
-	let back = copy body.facts
+	let back = body.facts
 	body.facts = exit
 	body.rejoin(jumps.breaks)
 	body.rejoin(skipped)

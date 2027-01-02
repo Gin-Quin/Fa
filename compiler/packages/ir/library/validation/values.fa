@@ -39,7 +39,7 @@ use {
 	Types
 	voidType
 } = root.types
-use { moduleType, place, Rule, Validator, writeThrough } = root.validation.core
+use { checkPlace, moduleType, place, Rule, Validator, writeThrough } = root.validation.core
 use { powerOfTwo } = root.validation.operators
 
 export namespace = {
@@ -124,6 +124,7 @@ export namespace = {
 				"return does not match result type {validator.show(result)}"
 			)
 		}
+		ownership.checkLent(validator, program)
 	}
 
 	-- The right side of a statement, with the type of the place that receives it.
@@ -394,8 +395,13 @@ function argumentType = (
 			}
 		}
 		Operand.Borrow as { place as path } => {
-			if input != Input.field {
+			if input == Input.parameter {
 				return place(validator, program, path, false)
+			}
+			if input == Input.capture {
+				-- A closure can borrow an owner that lost a field. The ownership pass has checked
+				-- that it reads the others only.
+				return checkPlace(validator, program, path, false, true)
 			}
 		}
 		else => {}

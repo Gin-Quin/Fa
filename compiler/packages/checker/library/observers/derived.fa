@@ -203,7 +203,7 @@ export namespace = {
 	-- The signatures of the functions have already said what they change. What a function kept in a
 	-- value does is not known here.
 	function checkComputations = (checker: Checker) mutates checker.state => {
-		let computations = copy checker.state.computations
+		let computations = checker.state.computations
 		checker.state.computations = []
 		mutable others: Set<Integer> = []
 		for { functionId } in computations { others.add(Integer(functionId)) }

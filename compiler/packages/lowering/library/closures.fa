@@ -358,7 +358,7 @@ function enterCapture = (
 -- The function reads the place each time that an observer runs it.
 function follow = (capture: Capture) mutates capture.given => {
 	if capture.given is Operand.Place {
-		let place = copy capture.given.place
+		let place = capture.given.place
 		capture.given = Operand.Borrow { place }
 	}
 }

@@ -1,0 +1,63 @@
+type Problem = Errors { Empty }
+type Queue = { items: Array<String>, rows: Array<Array<Integer>>, count: Integer }
+
+function early = (queue: Queue): Array<String> mutates queue.items => {
+	let items = queue.items -- error: MEM004
+	if items.length == 0 {
+		return items
+	}
+	queue.items = []
+	items
+}
+
+function check = (count: Integer) throws Problem => if count == 0 { throw Problem.Empty }
+
+function failing = (queue: Queue): Array<String> throws Problem mutates queue.items => {
+	let items = queue.items -- error: MEM004
+	try check(items.length)
+	queue.items = []
+	items
+}
+
+function oneBranch = (queue: Queue, isKept: Boolean): Array<String> mutates queue.items => {
+	let items = queue.items -- error: MEM004
+	if isKept { queue.items = [] }
+	items
+}
+
+function left = (queue: Queue, limit: Integer): Integer mutates queue.items => {
+	loop {
+		let items = queue.items -- error: MEM004
+		if items.length >= limit { break }
+		queue.items = [...items, "more"]
+	}
+	limit
+}
+
+function show = (queue: Queue) => console.log(queue)
+function shown = (queue: Queue): Array<String> mutates queue.items => {
+	let items = queue.items
+	show(queue) -- error: MEM002
+	queue.items = []
+	items
+}
+
+async function waiting = (queue: Queue): Array<String> mutates queue.items => {
+	let items = queue.items -- error: MEM004
+	await Task.yield()
+	queue.items = []
+	items
+}
+
+-- an item of a list that stays
+function firstRow = (queue: Queue): Array<Integer> mutates queue.rows => {
+	assert queue.rows.length > 0
+	let row = queue.rows[0] -- error: MEM004
+	queue.rows[0] = []
+	row
+}
+
+function kept = (queue: Queue): Array<String> mutates queue.count => {
+	queue.count = 1
+	queue.items -- error: MEM004
+}

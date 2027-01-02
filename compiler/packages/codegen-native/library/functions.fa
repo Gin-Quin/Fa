@@ -372,7 +372,7 @@ export namespace = {
 		let fails = module.code.label()
 		let end = module.code.label()
 		module.code.branch(condition, holds, fails)
-		let before = copy body.holdings
+		let before = body.holdings
 		mutable after: Holdings? = none
 		for isHeld in [true, false] {
 			body.holdings = copy before

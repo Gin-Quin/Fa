@@ -760,7 +760,7 @@ function branchOutcomes = (
 			pattern
 			subject = patterns.local
 			member = patterns.member
-			matched = copy patterns.matched
+			matched = patterns.matched
 		}
 		patterns.matched = []
 	}

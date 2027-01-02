@@ -125,7 +125,7 @@ export namespace = {
 	function declarePending = (checker: Checker) mutates checker.state => {
 		while checker.state.modules.pending.length > 0 {
 			checker.state.compileTime.isUsed = true
-			let waiting = copy checker.state.modules.pending
+			let waiting = checker.state.modules.pending
 			checker.state.modules.pending = []
 			let { scope, node, isModule } = at(waiting, 0)
 			modules.inScope(checker, scope, (checker): Boolean => {

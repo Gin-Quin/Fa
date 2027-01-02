@@ -38,6 +38,8 @@ export namespace = {
 		-- Direct JavaScript destinations, resolved when a borrow is printed.
 		references: Array<Reference?> = []
 		rebound: Array<Boolean> = []
+		-- The locals that lose a part.
+		taken: Array<Boolean> = []
 		hiddenTags: Array<Boolean> = []
 		-- The labels of the loops around the current statement.
 		loops: Array<Label> = []

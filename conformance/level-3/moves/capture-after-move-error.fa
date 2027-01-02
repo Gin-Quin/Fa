@@ -1,0 +1,8 @@
+type Table = { entries: Array<Array<Integer>>, limit: Integer }
+
+for limit in [2, 3] {
+	let table = Table { entries = [[1], [limit, 9]], limit }
+	let large = table.entries.find((entry) => entry.length == 2) -- error: MEM004
+	let below = [1, 2, 3].filter((size) => size < table.entries.length)
+	console.log(large, below)
+}

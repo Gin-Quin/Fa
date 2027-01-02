@@ -183,10 +183,10 @@ export namespace = {
 		opened.kind = LocalKind.Mutable
 		opened.isBorrowed = true
 		let receiver = expressions.localValue(checker, body, state, span) ?? return none
-		let around = copy body.started
+		let around = body.started
 		body.started = { span, errors = ValueType.Never, isAction = true }
 		let result = methods.userCall(checker, body, function_, receiver, call.written, span)
-		let started = copy body.started
+		let started = body.started
 		body.started = around
 		if result is none or started is none { return none }
 		mutable value = result

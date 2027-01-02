@@ -100,7 +100,7 @@ export namespace = {
 				return self.public
 			}
 			mutable signature = copy checker.state.types.signature(self.interface())
-			signature.contract = Contract { access = copy signature.contract.access }
+			signature.contract = Contract { access = signature.contract.access }
 			for default, position in self.defaults {
 				if default is DefaultArgument.Entry {
 					assert position < signature.parameters.length

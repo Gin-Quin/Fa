@@ -1,5 +1,5 @@
 use values = root.validation.values
-use { append } = deps.foundation
+use { append, small } = deps.foundation
 use {
 	FunctionId
 	isNarrowing
@@ -399,16 +399,36 @@ export namespace = {
 			return
 		}
 		let field = consumed(source)
-		let local = copy validator.owner(program).locals.get(source.local)
 		if field.path.length == 0 {
 			consume(validator, program, source.local)
-		} else if local?.ownership != Ownership.owned
+		} else if not canLose(validator, program, source.local)
 			or validator.owners.exposed.includes(source.local) {
 			validator.report(Rule.ownership, "cannot move a field of a borrowed or exposed local")
 		} else {
 			validator.flow.takeField(field)
 			for alias in validator.owners.invalidated(field) {
 				validator.flow.consume(alias)
+			}
+		}
+	}
+
+	-- The code around the function runs here, and sees what it lent.
+	function checkLent = (
+		validator: Validator
+		program: Program
+	): Void mutates validator.errors => {
+		if validator.flow.isUnreachable { return }
+		use owner = validator.owner(program)
+		for local, index in owner.locals {
+			if index >= owner.parameterCount { break }
+			let id = small(index)
+			if local.ownership == Ownership.mutated
+				and (not validator.flow.isAssigned(id)
+					or validator.flow.hasHole(placeOf(id), false)) {
+				validator.report(
+					Rule.ownership
+					"{quoted(local.name)} goes back to the caller without a part"
+				)
 			}
 		}
 	}
@@ -598,13 +618,21 @@ function borrowSource = (
 	}
 }
 
+-- Whether a part can move out of the local. A parameter that the function changes gets another value
+-- before the caller sees it.
+function canLose = (validator: Validator, program: Program, id: LocalId): Boolean => {
+	use owner = validator.owner(program)
+	let ownership = owner.locals.get(id)?.ownership
+	ownership == Ownership.owned or ownership == Ownership.mutated and id < owner.parameterCount
+}
+
 function consume = (
 	validator: Validator
 	program: Program
 	id: LocalId
 ): Void mutates validator => {
 	let local = copy validator.owner(program).locals.get(id) ?? return
-	if local.ownership != Ownership.owned
+	if not canLose(validator, program, id)
 		or local.isStatic
 		or validator.owners.exposed.includes(id) {
 		validator.report(Rule.ownership, "cannot consume {quoted(local.name)}")

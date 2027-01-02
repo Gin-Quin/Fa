@@ -108,14 +108,14 @@ export namespace = {
 		}
 		let view = syntax.view(checker.tree, operand)
 		let isBlock = view is View.Do
-		let around = copy body.started
+		let around = body.started
 		body.started = { span = checker.span(operand), errors = ValueType.Never }
 		let checkedCall = if isBlock {
 			startedBlock(checker, body, operand, wanted, isDetached, instance is not none)
 		} else {
 			startedCall(checker, body, operand, wanted)
 		}
-		let started = copy body.started
+		let started = body.started
 		body.started = around
 		if checkedCall is none or started is none { return none }
 		mutable value = checkedCall

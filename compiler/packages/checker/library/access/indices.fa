@@ -142,7 +142,7 @@ export namespace = {
 	}
 
 	function written = (body: Body, code: Code, index: Index): Selection => {
-		let written = copy index.facts.written
+		let written = index.facts.written
 		written ?? writtenBy(operandTerm(body, code, index))
 	}
 

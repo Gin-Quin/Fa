@@ -162,7 +162,7 @@ export namespace = {
 		let value = expressions.value(checker, body, other, wants) ?? return none
 		let expected = Wants.Type { valueType = value.valueType() }
 		let literalWants = keySetWants(checker, node, expected, wants)
-		let after = copy body.facts
+		let after = body.facts
 		body.facts = before
 		let literal = expressions.value(checker, body, node, literalWants)
 		body.facts = after

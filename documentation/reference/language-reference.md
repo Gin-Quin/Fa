@@ -489,7 +489,7 @@ See [requirements](/advanced/requirements).
 
 ## Memory
 
-1. Ordinary values, including `String`, keep value semantics. Structures (collections including `Bytes`, recursive values, and their transitive owners) move at a proven last use; keeping both requires `copy value` (`MEM004`). A move invalidates the source and all references into it (`MEM002`).
+1. Ordinary values, including `String`, keep value semantics. Structures (collections including `Bytes`, recursive values, and their transitive owners) move at a proven last use; keeping both requires `copy value` (`MEM004`). A move invalidates the source and all references into it (`MEM002`). A function can move a field that it `mutates`, if it assigns the field again on every path before it ends, throws or waits.
 2. `use` and ordinary or resource parameters borrow without copying. Iteration borrows unless a [loop takes its items](/advanced/memory-management#iteration-and-ownership). Task-consuming parameters transfer ownership. Resource parameters never finalize the caller's value, even when it owns a Task.
 3. Where data lives is part of the type: a reference into `people` has the type `Person in people`. It is inferred for a `use`, and written in full in parameters, return types and relation fields.
 4. A reference cannot outlive what it points into. After an operation that invalidates it (a mutation of what it points into, or an invalidation of its place), a local reference must be declared again before it is used (`use someone = people[0]`, `use score = scores.get("ana")`); this redeclaration is allowed in the same scope, and one inside an inner block ends with that block. There is no runtime check and no generation counter.

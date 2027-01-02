@@ -47,13 +47,14 @@ export namespace = {
 		}
 	}
 
-	-- Marks the locals that a call can change.
+	-- Marks the locals that a call can change, and those that lose a part.
 	function markLoans = (
 		printer: Printer
 		block: Block
 	): Void mutates printer.scope, printer.needs => {
 		for statement in block.statements {
 			for input in statementInputs(statement) {
+				if input is Operand.Move { mark(printer.scope.taken, input.place.local) }
 				-- Leaving with its payload empties the local.
 				let isLoan = input is Operand.Borrow
 					or input is Operand.Move and input.place.path.length > 0

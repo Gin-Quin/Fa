@@ -2,7 +2,7 @@
 //! that never completes, which is checked and then left out.
 
 use fa_parser::nodes::CompoundOperator;
-use fa_parser::{Name, SourceSpan};
+use fa_parser::{Diagnostic, Name, SourceSpan};
 
 use crate::access::Code;
 use crate::check::{Checker, checked_body};
@@ -704,8 +704,9 @@ fn repeat<'tree>(
 	}
 	let result = loop_pass(checker, body, repetition, loop_body);
 	if outermost {
+		// After an error, it can read more: a rehearsal reports nothing, and stops sooner.
 		assert!(
-			!checker.loops.changed,
+			!checker.loops.changed || checker.diagnostics.iter().any(Diagnostic::is_error),
 			"the last walk of a loop reads what its last rehearsal read"
 		);
 		checker.loops.found.clear();

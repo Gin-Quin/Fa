@@ -978,8 +978,10 @@ function repeated = (
 	}
 	let result = loopPass(checker, body, repetition, loopBody)
 	if isOutermost {
-		-- the last walk of a loop reads what its last rehearsal read
+		-- The last walk of a loop reads what its last rehearsal read. After an error, it can read
+		-- more: a rehearsal reports nothing, and stops sooner.
 		assert not checker.state.loops.changed
+			or checker.state.diagnostics.some((diagnostic) => diagnostic.isError())
 		checker.state.loops.found.clear()
 		checker.state.loops.results.clear()
 		checker.state.loops.watched.clear()

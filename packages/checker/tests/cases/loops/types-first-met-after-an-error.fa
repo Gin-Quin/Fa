@@ -1,0 +1,8 @@
+-- The value that an unknown name would receive is only checked by the last walk of the loop, which
+-- meets there the first `take` of a list of tasks.
+async function joined = () => {
+	mutable tasks: Array<Task<Int32?>> = []
+	for _index in 0..3 {
+		result = result + "{await tasks.take(0) catch _error => "cancelled"};" -- error: E-DECL-1, E-DECL-1, CL060
+	}
+}

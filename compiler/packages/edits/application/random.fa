@@ -35,6 +35,10 @@ export namespace = {
 					throw Different.Answers { message = "{edits}\n{error.message}" }
 				}
 			}
+			if random.below(4) == 0 {
+				history.push("lose results")
+				lose(project.results, random)
+			}
 			history.push(try edit(project, program, random))
 		}
 	}
@@ -74,6 +78,15 @@ function textsOf = (source: String, start: String): Map<String, String> throws F
 		}
 	}
 	texts
+}
+
+-- Deletes some of the results, as the end of a generation does while a command still uses others.
+function lose = (directory: String, random: Random) mutates random => {
+	for { path, isDirectory } in (Directory.read(directory) catch _error => []) {
+		if isDirectory { lose(path, random) } else if random.below(3) == 0 {
+			File.delete(path) catch _error => {}
+		}
+	}
 }
 
 -- Changes a file, or gives it its first text again, and describes the edit.

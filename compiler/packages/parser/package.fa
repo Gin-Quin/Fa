@@ -1,4 +1,6 @@
 export = {
 	name = "parser"
 	version = "0.1.0"
+	-- A large source takes more than a second on Bun, and several tests run at the same time.
+	test = { timeout = 30_000 }
 }

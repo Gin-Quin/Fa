@@ -1,4 +1,5 @@
 -- The tables of the facts and the search of their chains (design/checker.md, section 6.9).
+use { PriorityQueue } = std.collections
 use { at } = deps.foundation
 
 use { Chains, Changes, Edges, edgesFrom, End, pairKey, sourceOf, Table, targetOf, ValueId } = chains
@@ -13,56 +14,6 @@ function clamped = (place: Integer, length: Integer where self >= 0): Integer
 -- A step that a search has not taken: a value at a distance from the source, with the least that
 -- a chain through it gives in all.
 type Step = { total: BigInt, value: ValueId, distance: BigInt }
-
-function isBefore = (first: Step, second: Step): Boolean =>
-	first.total < second.total or first.total == second.total and first.value < second.value
-
--- The pending steps are a binary heap: no step comes before the one at half its position.
-function add = (pending: Array<Step>, step: Step) mutates pending => {
-	mutable place = pending.length
-	pending.push(step)
-	while place > 0 {
-		let parent = (place - 1) // 2
-		if not isBefore(step, at(pending, parent)) {
-			break
-		}
-		place = move(pending, parent, place)
-	}
-	set(pending, place, step)
-}
-
--- Takes the first step of all.
-function takeFirst = (pending: Array<Step>): Step? mutates pending => {
-	let last = pending.pop()
-	if last is none or pending.length == 0 {
-		return last
-	}
-	let first = copy at(pending, 0)
-	mutable place = 0
-	loop {
-		mutable child = 2 * place + 1
-		if child + 1 < pending.length and isBefore(at(pending, child + 1), at(pending, child)) {
-			child += 1
-		}
-		if child >= pending.length or not isBefore(at(pending, child), last) {
-			break
-		}
-		place = move(pending, child, place)
-	}
-	set(pending, place, last)
-	first
-}
-
--- Copies a step to another place, and gives the place that it leaves.
-function move = (pending: Array<Step>, from: Integer, to: Integer): Integer mutates pending => {
-	set(pending, to, copy at(pending, from))
-	from
-}
-
-function set = (pending: Array<Step>, place: Integer, step: Step) mutates pending => {
-	assert 0 <= place < pending.length
-	pending[place] = step
-}
 
 export namespace = {
 	type ValueId = Integer
@@ -194,7 +145,13 @@ export namespace = {
 		end: End?
 	): Chains => {
 		mutable shortest: Chains = []
-		mutable pending: Array<Step> = []
+		-- The smallest total first, then the smallest value: both compilers visit the same values.
+		mutable pending: PriorityQueue<Step, BigInt> = {
+			compare = (first, second) => {
+				let totals = first.total - second.total
+				if totals == 0 { BigInt(first.value - second.value) } else { totals }
+			}
+		}
 		mutable next: Step? = { total = 0, value = source, distance = 0 }
 		while next is not none {
 			let { value, distance } = next
@@ -211,12 +168,12 @@ export namespace = {
 					if end is none or total < end.limit {
 						let found = shortest.get(target)
 						if found is none or further < found {
-							add(pending, { total, value = target, distance = further })
+							pending.add({ total, value = target, distance = further })
 						}
 					}
 				}
 			}
-			next = takeFirst(pending)
+			next = pending.takeFirst()
 		}
 		shortest
 	}

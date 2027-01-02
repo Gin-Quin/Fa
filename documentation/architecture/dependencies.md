@@ -188,7 +188,7 @@ Resolved dependencies are stored in a local cache, so builds work offline and ar
 
 The cache is shared by all the projects of the user. It lives in `~/.cache/fa` on Linux, `~/Library/Caches/fa` on macOS and `%LOCALAPPDATA%\fa` on Windows, or in the folder named by the `FA_CACHE` environment variable. Its entries are addressed by their hash, so it can be deleted at any time.
 
-The folder `builds` of this cache holds the results of the compiler: what it said of each file, compiled code, and the tests that [passed](/architecture/testing#tests-that-are-not-run-again). A command only does again what an edit changed, in any folder that has the same sources. This folder keeps 2 GB at most, and forgets first what no command used for long. An empty `FA_CACHE` makes a command start from nothing and keep nothing.
+The folder `builds` of this cache holds the results of the compiler: what it said of each file, compiled code, and the tests that [passed](/architecture/testing#tests-that-are-not-run-again). A command only does again what an edit changed, in any folder that has the same sources. This folder keeps 3 GB at most, and forgets first what no command used for long. An empty `FA_CACHE` makes a command start from nothing and keep nothing.
 
 ## Loading types from an API
 

@@ -12,6 +12,9 @@ let markLength = 16
 -- In bytes, for each of the two generations.
 let maximumSize = 1_073_741_824
 
+-- A file takes whole blocks of the disk, and most results are smaller than one.
+let blockSize = 4096
+
 ---
 The results that a command keeps for the next ones: each one is a file, named by a key of everything
 that it depends on. So a result is never wrong, and can only be missing.
@@ -28,7 +31,7 @@ export namespace = {
 		temporary: String
 		-- What names this compiler in the keys.
 		compiler: UInt64
-		-- How many bytes this command added to the young generation.
+		-- How many bytes of the disk this command added to the young generation.
 		added: AtomicInteger
 		-- How many files it started to write.
 		drafts: AtomicInteger
@@ -50,7 +53,7 @@ export namespace = {
 			-- Another command can have moved it before.
 			File.move(old, path) catch _error => {}
 			if not File.exists(path) { return none }
-			self.added.add(content.length)
+			self.added.add(sizeOnDisk(content.length))
 			path
 		}
 
@@ -91,7 +94,7 @@ export namespace = {
 		function keep = (self, draft: String, name: String, size: Integer? = none): Boolean => {
 			let added = size ?? (File.read(draft) catch _error => return false).length
 			File.move(draft, paths.join(self.results(), name)) catch _error => return false
-			self.added.add(added)
+			self.added.add(sizeOnDisk(added))
 			true
 		}
 
@@ -129,6 +132,9 @@ export namespace = {
 		removeDirectory(cache.temporary)
 	}
 }
+
+function sizeOnDisk = (length: Integer): Integer =>
+	(length + blockSize - 1) // blockSize * blockSize
 
 function markOf = (result: Bytes): Bytes => hexadecimal(contentDigest(result), markLength).toUtf8()
 

@@ -57,6 +57,8 @@ test "a result used again leaves the old generation" {
 	cache.close(next)
 	assert names(directory, "old") == ["forgotten", "sizes"]
 	assert names(directory, "young") == ["kept", "sizes"]
+	-- A small result takes a whole block of the disk.
+	assert try File.readText(paths.join(directory, "builds/young/sizes")) == "4096\n"
 	removeDirectory(directory)
 }
 

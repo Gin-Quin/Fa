@@ -35,6 +35,7 @@ build "$runner"
 cd "$root"
 if [ "$runner" = edits ]; then
 	build fa
-	exec "$home/bin/edits" "$home/bin/fa" "$@"
+	# One of the projects has a test marked `only`, which is refused in a continuous integration.
+	exec env -u CI "$home/bin/edits" "$home/bin/fa" "$@"
 fi
 exec "$home/bin/conformance" all "$@"

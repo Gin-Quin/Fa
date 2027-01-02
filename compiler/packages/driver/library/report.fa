@@ -6,6 +6,7 @@ use { compilation, inputs } = root
 use { Cache } = root.cache
 use { Compilation, InternalError } = root.compilation
 use { compile, Project } = root.project
+use { Inputs } = root.inputs
 use { Json } = std.json
 
 ---
@@ -74,27 +75,48 @@ export namespace = {
 	-- A report, and the compilation that gave it when the cache did not.
 	type Reported = { report: Report, compilation: Compilation? }
 
-	-- Compiles an entry, unless a command did it with the same sources.
+	-- What the cache knows of an entry.
+	type Found = {
+		report: Report?
+		-- The files of its last compilation, as they are now when none is missing.
+		inputs: Inputs
+		-- Whether most of them are the same.
+		isClose: Boolean
+	}
+
+	-- Looks for the report of an entry. A command already made it from the same sources, or from some
+	-- that say the same.
+	function find = (
+		cache: Cache
+		project: Project
+		target: Target
+		overflowChecks: Boolean
+	): Found mutates project => {
+		let last = inputs.known(cache, project, target, overflowChecks)
+		let current = last.again(project, target, overflowChecks)
+		if current is none { return { report = none, inputs = last, isClose = false } }
+		let name = current.name()
+		mutable known = savedReport(cache, name)
+		if known is none {
+			known = savedReport(cache, current.meaning())
+			if known is not none { cache.saveText("report-{name}", Json.stringify(known)) }
+		}
+		if known is not none { known.name = name }
+		let changes = current.changesSince(last)
+		let isClose = last.files.length > 0 and changes <= closeChanges
+		{ report = known, inputs = current, isClose }
+	}
+
+	-- Compiles an entry, unless the cache has its report.
 	function of = (
 		cache: Cache
 		project: Project
 		target: Target
 		overflowChecks: Boolean
 	): Reported throws InternalError mutates project => {
-		let last = inputs.known(cache, project, target, overflowChecks)
-		let current = last.again(project, target, overflowChecks)
-		if current is not none {
-			let name = current.name()
-			let saved = savedReport(cache, name)
-			if saved is not none {
-				return { report = { ...saved, name }, compilation = none }
-			}
-			let alike = savedReport(cache, current.meaning())
-			if alike is not none {
-				cache.saveText("report-{name}", Json.stringify(alike))
-				return { report = { ...alike, name }, compilation = none }
-			}
-		}
+		let found = find(cache, project, target, overflowChecks)
+		if found.report is not none { return { report = found.report, compilation = none } }
+		let last = found.inputs
 		let compiled = try compile(project, target, overflowChecks, cache, last.reads)
 		mutable report = reportOf(project, compiled)
 		let read = inputs.note(
@@ -103,7 +125,7 @@ export namespace = {
 			target
 			overflowChecks
 			compiled
-			current ?? last
+			last
 			report.placed()
 		)
 		if read is not none {
@@ -114,6 +136,9 @@ export namespace = {
 		{ report, compilation = compiled }
 	}
 }
+
+-- So few files that checking them again costs less than waiting for another program.
+let closeChanges = 16
 
 function savedReport = (cache: Cache, name: UInt64): report.Report? => {
 	let text = cache.loadText("report-{name}") ?? return none

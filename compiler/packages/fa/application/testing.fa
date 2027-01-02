@@ -2,13 +2,14 @@ use { isTestFile } = deps.checker.check
 use { Target } = deps.checker.checked.core
 use { packages, problem, targetName, toolchain } = deps.driver
 use { Cache } = deps.driver.cache
-use { Test } = deps.driver.report
+use { find as findReport, Test } = deps.driver.report
 use { at, characterOf, hexadecimal, mapInParallel, paths } = deps.foundation
 use { interpreter } = deps.interpreter
 use { TestMode } = deps.ir.program.core
-use { arguments, executable, failure, mapByLevel, sources, written } = root
+use { arguments, executable, failure, schedule, sources, written } = root
 use { Settings } = root.arguments
 use { Executable } = root.executable
+use { Found } = root.schedule
 use { Entry } = root.sources
 use { Mutex } = std.concurrency
 use { Directory, File, FileError } = std.fs
@@ -46,13 +47,26 @@ export function = (
 	settings: Settings
 ): Integer throws failure => {
 	let { cache } = linker
-	function check = (group: Group): Group throws failure.Internal => {
+	function find = (group: Group): Found<Group> => {
+		mutable { entry, files, level } = copy group
+		let { report, isClose } = findReport(
+			cache
+			entry.project
+			entry.target
+			entry.overflowChecks
+		)
+		if report is none { return { result = none, isClose } }
+		entry.report = report
+		{ result = { entry, files, level }, isClose }
+	}
+	function compile = (group: Group): Group throws failure.Internal => {
 		mutable { entry, files, level } = copy group
 		try entry.read(cache)
 		{ entry, files, level }
 	}
-	let found = try groupsOf(cache, files, settings)
-	let groups = try mapByLevel(found, found.map((group) => group.level), check)
+	let chosen = try groupsOf(cache, files, settings)
+	let levels = chosen.map((group) => group.level)
+	let groups = try schedule.byLevel(chosen, levels, find, compile)
 	mutable hasErrors = false
 	-- The packages of a workspace share modules, and what the compiler says of them.
 	mutable said: Set<String> = []

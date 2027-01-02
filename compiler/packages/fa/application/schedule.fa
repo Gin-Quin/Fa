@@ -1,0 +1,51 @@
+use { at, mapInParallel } = deps.foundation
+use { Found } = schedule
+
+type Waiting = { index: Integer, level: Integer }
+
+export namespace = {
+	type Found<Result> = {
+		-- What the cache knows.
+		result: Result?
+
+		-- Whether it has almost all that the program needs.
+		isClose: Boolean
+	}
+
+	---
+	What several programs give, in their order. The cache knows some of them. Those that a small edit
+	changed come next, all at once. Each other one waits for the programs of the lower levels, to find in
+	the cache what it shares with them.
+	---
+	function byLevel = <Program, Result, Failure>(
+		programs: Array<Program>
+		levels: Array<Integer>
+		find: (program: Program) => Found<Result>
+		compile: (program: Program) throws Failure => Result
+	): Array<Result> throws Failure => {
+		mutable found = mapInParallel(programs, find)
+		mutable done: Array<{ index: Integer, result: Result }> = []
+		mutable waiting: Array<Waiting> = []
+		while found.length > 0 {
+			let { result, isClose } = found.pop() ?? continue
+			let index = found.length
+			if result is not none { done.push({ index, result }) } else {
+				waiting.push({ index, level = if isClose { 0 } else { at(levels, index) + 1 } })
+			}
+		}
+		mutable level = 0
+		while done.length < programs.length {
+			let current = waiting.filter((next) => next.level == level)
+			done.push(
+				...try mapInParallel(current, ({ index }: Waiting) => {
+					{ index, result = try compile(at(programs, index)) }
+				})
+			)
+			level += 1
+		}
+		done.sortInPlace((first, second) => second.index - first.index)
+		mutable results: Array<Result> = []
+		while let last = done.pop() { results.push(last.result) }
+		results
+	}
+}

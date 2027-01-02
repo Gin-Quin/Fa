@@ -37,6 +37,12 @@ export namespace = {
 					if self.placed.includes(file.position) { file.placed } else { file.meaning }
 			)
 
+		-- How many of these files are not the same as those of the last compilation.
+		function changesSince = (self, last: Self): Integer => {
+			let known = Set.from(last.files.map((file) => file.placed))
+			self.files.filter((file) => not known.includes(file.placed)).length
+		}
+
 		-- The same files, as they are now. None when one is missing.
 		function again = (
 			self

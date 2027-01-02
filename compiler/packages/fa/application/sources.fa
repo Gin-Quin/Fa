@@ -6,10 +6,11 @@ use { Compilation, InternalError } = deps.driver.compilation
 use { Refusal } = deps.driver.configuration
 use { Package } = deps.driver.packages
 use { compile, Project } = deps.driver.project
-use { of as reported, Report } = deps.driver.report
+use { find as findReport, of as reported, Report } = deps.driver.report
 use { at, mapInParallel, ordered, paths } = deps.foundation
-use { arguments, executable, failure, mapByLevel, written } = root
+use { arguments, executable, failure, schedule, written } = root
 use { Selection, Settings } = root.arguments
+use { Found } = root.schedule
 use { Directory, File, FileError } = std.fs
 
 ---
@@ -329,17 +330,19 @@ function checkPackages = (
 	chosen: Array<Package>
 	file: String?
 ): Boolean throws failure.Refused | failure.Internal => {
-	let levels = packages.levels(chosen.map((package) => copy package.libraries.directories))
+	let places = packages.levels(chosen.map((package) => copy package.libraries.directories))
 	mutable checks: Array<Check> = []
 	for package, index in chosen {
-		let planned = checksOf(cache, package, index, at(levels, index), file) catch error => {
+		let planned = checksOf(cache, package, index, at(places, index), file) catch error => {
 			throw failure.Refused { message = error.message }
 		}
 		checks.push(...planned)
 	}
-	function read = (check: Check): CheckedProgram throws failure.Refused | failure.Internal =>
+	function find = (check: Check): Found<CheckedProgram> => findProgram(cache, check)
+	function compile = (check: Check): CheckedProgram throws failure.Refused | failure.Internal =>
 		try checkProgram(cache, check)
-	let checked = try mapByLevel(checks, checks.map((check) => check.level), read)
+	let levels = checks.map((check) => check.level)
+	let checked = try schedule.byLevel(checks, levels, find, compile)
 	mutable said: Set<String> = []
 	for _package, index in chosen {
 		mutable targets: Set<String> = []
@@ -389,6 +392,17 @@ function checksOf = (
 }
 
 type CheckedProgram = { texts: Array<String>, hasFailed: Boolean }
+
+-- What the cache knows of a program. Compiling one that it cannot read says why.
+function findProgram = (cache: Cache, { runner, entries }: Check): Found<CheckedProgram> => {
+	mutable member = projectOf(runner, entries) catch _error => {
+		return { result = none, isClose = false }
+	}
+	let { target, overflowChecks } = runner.configuration
+	let { report, isClose } = findReport(cache, member, target, overflowChecks ?? true)
+	if report is none { return { result = none, isClose } }
+	{ result = { texts = report.texts(member), hasFailed = report.hasErrors() }, isClose }
+}
 
 function checkProgram = (
 	cache: Cache

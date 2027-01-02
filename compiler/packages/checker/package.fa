@@ -1,6 +1,6 @@
 export = {
 	name = "checker"
 	version = "0.1.0"
-	-- The deepest programs of `depth.test.fa` take several seconds.
-	test = { timeout = 30_000 }
+	-- The deepest programs of `depth.test.fa` take up to a minute on Bun.
+	test = { timeout = 120_000 }
 }

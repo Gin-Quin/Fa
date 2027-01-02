@@ -6,6 +6,29 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2027-01-02
 
+### Results that commands share
+
+Rust formatting, Clippy and the complete suite passed · 456 tests in Fa passed
+
+The compiler in Fa keeps its [results in a cache](incremental-compilation.md#between-commands): the next commands, other work trees and a continuous integration start from them. An edit only costs what it reaches, in the check, in the code and in the tests. The [measures](incremental-compilation.md#the-compiler-in-fa) compare the usual commands before and after, on the sources of the compiler.
+
+What took most of the work is to know when a result is still right:
+
+- **9,072 series of random edits** on the conformance programs compare a check from the records with a check of everything, and 113 projects compare whole commands with a cache and without. No difference remains. They found most of the errors of the first versions, and two older defects: a loop stopped its check after an error in its body, and the types of a cycle kept the identity of the one that the program read first.
+- **The results of a file do not depend on the program.** Symbols, types, messages and layouts are named by identities, so the packages of a workspace share them.
+- **An error stays in the body that has it**, in both compilers. Its callers are checked with the result that the function writes, so they show their own errors at the same time, and their files keep their records.
+
+What made the commands faster beside the cache:
+
+- the test files of a source root are one program, and the tests whose result only depends on their code run at the same time;
+- the programs of a command are compiled at the same time, in the order that lets them share the most;
+- the copies and the equalities of large types are functions in JavaScript: the script of the compiler goes from 48.3 to 13.6 MB;
+- development builds keep their locals out of the memory.
+
+Two ideas were measured and left out. Following the loans again only where a change reaches them saves 0.1 s of 1.9 s for 80 lines. Giving the free cores to [inner parallel loops](<tasks/Share the cores between parallel loops inside one another.md>) saves a fifth of the time, but changes a rule of the language.
+
+Stages 2 and 3 of the compiler are the same. Both compilers write the same code for 7,325 of 7,326 programs, the other one prints a date.
+
 ### Lists, texts and comparators that the compiler in Fa missed
 
 Rust formatting, Clippy and the complete suite passed · 392 tests in Fa passed

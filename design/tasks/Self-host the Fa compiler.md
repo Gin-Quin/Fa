@@ -45,7 +45,7 @@ Write the compiler in Fa and use it to build the next version of itself. Keep [L
 
 - [x] Port the [JavaScript generator](../javascript-output.md) and remaining [commands](../driver.md#2-the-command-line). Check Bun and browser output and compare command results with Rust.
 - [x] Run the [conformance suite](../../conformance/README.md) with the self-hosted compiler on every applicable engine. Check diagnostics, output, error stream and exit status independently of the bootstrap comparison.
-- [ ] Compare [incremental builds](../incremental-compilation.md) with clean builds after edits. Record build time and peak memory for both compilers on the compiler sources.
+- [x] Compare [incremental builds](../incremental-compilation.md#between-commands) with clean builds after edits. Record build time and peak memory for both compilers on the compiler sources.
 - [ ] Use the verified stage 2 compiler as the seed for the next build. Rebuild from a clean checkout without calling the Rust implementation of the compiler, then make the self-hosted compiler the default for development.
 
 ## Results
@@ -61,10 +61,8 @@ A [pass on speed](../journal.md#faster-compilers) followed the port. On the sour
 
 The compiler in Fa takes less processor time than the Rust one, whether it builds or checks. It ends later because it checks a target on one core, while the Rust one checks the [parts of a large program](../incremental-compilation.md#a-clean-build-in-parts) at the same time. After several builds in a row, the processor slows down and the same build takes up to 37 s.
 
-`scripts/bootstrap.sh --seed` ran from a clean checkout of `7554d87ac`, with a seed written in Fa and neither `cargo` nor `rustc` in its path: stages 2 and 3 are the same file (SHA-256 `be15af599036…`). Since the pass on speed, stage 1 is this file too when the Rust compiler builds it: both compilers give the same executable, byte for byte.
+`scripts/bootstrap.sh --seed` ran from a clean checkout of `7554d87ac`, with a seed written in Fa and neither `cargo` nor `rustc` in its path: stages 2 and 3 are the same file (SHA-256 `be15af599036…`). Both compilers write the same LLVM IR. Stage 1, which the Rust one builds, has the same size and the same instructions, but the linker puts some functions in another order: the objects of the compiler in Fa have the [names of their results](../incremental-compilation.md#between-commands).
 
 What remains before it is the default for development:
 
-- Give the driver sessions and builds in parts, then compare incremental and clean builds. Without them, each edit compiles the whole program again.
 - Let `std.process` tell which signal ended a program. `fa run` can't say yet that a program crashed.
-- Read the first run of the bootstrap on GitHub.

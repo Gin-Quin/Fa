@@ -196,20 +196,26 @@ Not done, by decreasing interest:
 
 ### The compiler in Fa
 
-On the workspace of the compiler itself, 20 programs and 456 tests, with 4 cores and 8 threads. The first column is the same compiler before this work, on 1 January 2027.
+On the workspace of the compiler itself, 180,000 lines in 20 programs with 456 tests, with 4 cores and 8 threads. The first column is the compiler of 2027-01-01, which did the same work for every edit. The edit changes one body of `checker`, unless the line says otherwise.
 
-| Command | Before | Now |
-| --- | ---: | ---: |
-| `fa check`, empty cache | 398 s | 48 s |
-| `fa check`, nothing changed | 398 s | 0.4 s |
-| `fa check`, a new comment in `foundation` | 73 s | 0.4 s |
-| `fa check`, one body of `checker` | | 12 s |
-| `fa check checker`, one body | 77 s | 2.4 s |
-| `fa test --target=native`, empty cache | | 36 s |
-| `fa test --target=native`, nothing changed | | 0.6 s |
-| `fa test --target=native checker`, one body | 125 s | 5 s |
-| `fa build fa --target=native`, one body | | 10.5 s |
-| `fa build fa --target=bun`, one body | | 4.9 s |
+| Command | Before | Empty cache | One edit | Nothing changed |
+| --- | ---: | ---: | ---: | ---: |
+| `fa check` | 182 s | 50 s | 11 s | 0.4 s |
+| `fa check`, an error in a body of `foundation` | 182 s | | 4.9 s | |
+| `fa check`, one more function in `foundation` | 182 s | | 26 s | |
+| `fa check`, another comment in `foundation` | 182 s | | 0.4 s | |
+| `fa check checker` | 85 s | | 2.5 s | |
+| `fa check fa` | 12.5 s | | 3.2 s | |
+| `fa test --target=native` | 133 s | 36 s | | 0.7 s |
+| `fa test --target=native`, one more function in `foundation` | 133 s | | 12 s | |
+| `fa test --target=native checker` | 94 s | | 5.0 s | |
+| `fa test checker`, on Bun | 202 s | | 62 s | |
+| `fa build fa --target=bun` | 14 s | | 5.2 s | |
+| `fa build fa --target=native`, optimized | 34 s | 46 s | 11 s | 0.1 s |
+
+The sources grew by 6 % in the meantime, and the optimized build with an empty cache takes as long with both compilers on the same sources.
+
+The check and the tests of the workspace leave 220 MB in the cache. The whole check uses up to 5 GB of memory: its programs run at the same time.
 
 ### The sessions of the Rust compiler
 

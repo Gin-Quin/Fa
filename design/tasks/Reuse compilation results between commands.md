@@ -6,7 +6,7 @@ area: Compiler
 tags: [compiler, incremental, driver, checker, native, performance, blood]
 ids: []
 depends-on:
-  - "[[Self-host the Fa compiler]]"
+  - "[[Reuse compilation results across edits]]"
 ---
 
 # Reuse compilation results between commands

@@ -20,6 +20,7 @@ use errors = root.errors
 use { ErrorMember } = root.errors
 use expressions = root.expressions
 use functionValues = root.functions.values
+use generics = root.generics.core
 use identity = root.identity
 use objects = root.objects.core
 use { Body, ReturnRule } = root.scopes
@@ -46,7 +47,7 @@ export namespace = {
 		areErrors: Boolean
 	): ValueType? mutates checker.state => {
 		let isLate = areErrors and checker.state.errorTypes.all is not none
-		if areErrors and checker.state.holder is not none {
+		if areErrors and (checker.state.holder is not none or isSpecializing(checker)) {
 			checker.state.errorTypes.isSpecialized = true
 		}
 		mutable shape: Array<ErrorMember> = []
@@ -281,6 +282,12 @@ export namespace = {
 			span
 			effects = data?.effects ?? {}
 		)
+}
+
+-- Whether the type being read has generic arguments. A body can need the same one.
+function isSpecializing = (checker: Checker): Boolean => {
+	let owner = checker.state.typeScope
+	owner is not none and generics.specializedOwner(checker, owner) is not none
 }
 
 -- The name of a written member, with the node of its data.

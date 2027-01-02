@@ -153,6 +153,9 @@ export namespace = {
 		-- Whether a rule for its calls depends on the bodies of the whole program.
 		needsProgram: Boolean = false
 
+		-- The deepest nesting of the check while it read the body.
+		deepest: Integer = 0
+
 		-- See `Function.askedAt`.
 		askedAt: SourceSpan? = none
 
@@ -590,6 +593,8 @@ export namespace = {
 		checker.state.generics.askedAt = entry.askedAt
 		let holder = checker.state.holder
 		checker.state.holder = position
+		let deepest = checker.state.deepest
+		checker.state.deepest = checker.state.depth
 		methods.inFunction(
 			checker
 			position
@@ -598,6 +603,9 @@ export namespace = {
 				true
 			})
 		)
+		use read = at(checker.state.functions, position)
+		read.deepest = checker.state.deepest
+		checker.state.deepest = Math.max(deepest, read.deepest)
 		checker.state.holder = holder
 		checker.state.generics.askedAt = askedAt
 	}

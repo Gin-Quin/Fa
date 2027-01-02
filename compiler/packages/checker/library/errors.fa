@@ -60,7 +60,8 @@ export namespace = {
 	type ErrorTypes = {
 		all: ValueType? = none
 
-		-- Whether the check of a body declares or specializes an error.
+		-- Whether a body declares an error, or a type specializes one. What `Error` holds then depends
+		-- on the bodies that the program needs.
 		isSpecialized: Boolean = false
 
 		builtins: Map<String, TaggedId> = []

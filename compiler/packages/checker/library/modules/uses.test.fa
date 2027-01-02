@@ -5,6 +5,11 @@ test "a set of files keeps each one once" {
 	for file in [3, 69, 31, 32, 3] { files.add(file) }
 	assert files.files() == [3, 31, 32, 69]
 	assert files.includes(32) and not files.includes(33)
+	let others = FileSet.empty(70)
+	others.add(0)
+	others.add(69)
+	others.include(files)
+	assert others.files() == [0, 3, 31, 32, 69] and not files.includes(0)
 	files.clear()
 	assert files.files() == []
 }

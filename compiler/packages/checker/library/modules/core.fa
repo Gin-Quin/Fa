@@ -259,6 +259,10 @@ export namespace = {
 			self.conflicts.get(id)?.firstUser.compareAndSwap(-1, self.file())
 		}
 
+		-- Whether the program goes through a folder that holds two files in conflict.
+		function meetsConflict = (self): Boolean =>
+			self.conflicts.values().some((conflict) => conflict.firstUser.load() >= 0)
+
 		-- Whether no name has asked for a file that is not loaded.
 		function isComplete = (self): Boolean => not self.requested.some((file) => file.load())
 

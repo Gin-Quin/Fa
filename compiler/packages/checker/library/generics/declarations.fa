@@ -6,6 +6,7 @@ use { Checker } = root.check
 use { Category, ValueType, maximumDepth } = root.checked.core
 use codes = root.codes
 use functions = root.functions.core
+use methods = root.functions.methods
 use adapters = root.generics.adapters
 use bounds = root.generics.bounds
 use callables = root.generics.callables.core
@@ -90,15 +91,20 @@ export namespace = {
 		checker.state.types = types
 	}
 
-	-- The bodies of the generic functions that write everything a caller sees.
+	-- The bodies of the generic functions, and of those of the generic types, that write everything a
+	-- caller sees.
 	function closedTemplates = (checker: Checker): Array<NodeId> => {
 		mutable bodies: Array<NodeId> = []
-		for template in checker.state.names.templates() {
-			let definition = template.definition
-			if definition is not Definition.Function or definition.isPredicate { continue }
-			let body = syntax.specializedSignature(checker.tree, definition.statement)?.body
-			if body is not none and syntax.view(checker.tree, body) is View.Block {
-				bodies.push(body)
+		for { owner, definition } in checker.state.names.templates() {
+			-- A specialized type has the functions of its declaration. Not every program needs it.
+			if owner is not none and generics.specializedOwner(checker, owner) is not none {
+				continue
+			}
+			when definition is {
+				Definition.Function as { statement, isPredicate } => {
+					if not isPredicate { addClosed(checker, statement, bodies) }
+				}
+				Definition.Type as { value } => addClosedMembers(checker, value, bodies)
 			}
 		}
 		bodies
@@ -108,6 +114,29 @@ export namespace = {
 		checker: Checker
 		parameters: Array<NodeId>
 	): Array<Bindings>? mutates checker.state => abstractBindingsWith(checker, parameters, [])
+}
+
+function addClosed = (
+	checker: Checker
+	statement: NodeId
+	bodies: Array<NodeId>
+) mutates bodies => {
+	let body = syntax.specializedSignature(checker.tree, statement)?.body ?? return
+	if syntax.view(checker.tree, body) is View.Block { bodies.push(body) }
+}
+
+function addClosedMembers = (
+	checker: Checker
+	value: NodeId
+	bodies: Array<NodeId>
+) mutates bodies => {
+	for member in methods.writtenMembers(checker, value) {
+		let written = syntax.view(checker.tree, member)
+		if written is View.Function and not written.isPredicate {
+			addClosed(checker, member, bodies)
+		}
+		if written is View.TypeDeclaration { addClosedMembers(checker, written.value, bodies) }
+	}
 }
 
 -- Whether the owner received a type whose values the ownership pass follows.

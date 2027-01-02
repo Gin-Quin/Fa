@@ -38,9 +38,9 @@ To end the text with a line break, leave an empty line before the closing quote:
 
 ```fa
 let page = "
-	<h1>Fa</h1>
+<h1>Fa</h1>
 
-	"
+"
 assert page == "<h1>Fa</h1>\n"
 ```
 
@@ -48,9 +48,9 @@ Each line starts with the whole margin, with the same tabs and the same spaces. 
 
 ```text
 	let message = "
-		Hello
-	{name}       ← error: less indentation than the closing quote
-		"
+	Hello
+{name}       ← error: less indentation than the closing quote
+	"
 ```
 
 Only the source counts, and the text is ready before the program runs:
@@ -59,7 +59,7 @@ Only the source counts, and the text is ready before the program runs:
 - The lines between the braces of an [interpolation](#template-strings) are code, and have no margin. A text written there has its own.
 - A value with line breaks is inserted as it is: its next lines don't get the indentation of the line that holds it.
 
-The rule is the same wherever a text can be written: a value, a literal type, a pattern, a key, a property of a component. A text with something beside one of its two quotes keeps everything between them, like the first example of this page.
+The rule is the same wherever a text can be written: a value, a literal type, a pattern, a key, a property of a component. A text with something beside one of its two quotes keeps everything between them, like `message` above.
 
 `fa format` moves such a text with its code. The closing quote takes the indentation of the line where the text begins, and the lines follow it, so the value never changes. The code between braces stays as it is written. Every other text is left untouched.
 

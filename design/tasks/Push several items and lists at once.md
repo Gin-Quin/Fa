@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P2
 milestone: beta
 area: Library
@@ -22,6 +22,6 @@ items.push(...others, 5, ...others)
 
 ## Acceptance
 
-- [ ] One allocation at most for a call, on every engine that allocates.
-- [ ] The items of a list at its last use move: [the program](../../conformance/level-3/destroy/push-several.foreign.fa) works with resources.
-- [ ] `append` of the compiler in Fa (`compiler/packages/foundation`) disappears.
+- [x] One allocation at most for a call, on every engine that allocates.
+- [x] The items of a list at its last use move: [the program](../../conformance/level-3/destroy/push-several.foreign.fa) works with resources.
+- [x] `append` of the compiler in Fa (`compiler/packages/foundation`) disappears.

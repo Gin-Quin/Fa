@@ -1,0 +1,17 @@
+-- Plain items are copied as one block. The others are copied or moved one by one, or as a block when
+-- their collection leaves with them.
+-- prints: [1, 2, 3] ["a", "b", "b"]
+file "array-append.fa"
+entry main
+
+function main(): Void {
+	local numbers: Array<Int53> = array(1)
+	local others: Array<Int53> = array(2, 3)
+	call array.reserve(numbers, 2)
+	call array.append(numbers, others)
+	local names: Array<String> = array("a")
+	local more: Array<String> = array("b")
+	call array.append(names, copy(more))
+	call array.append(names, move(more))
+	call console.log(numbers, names)
+}

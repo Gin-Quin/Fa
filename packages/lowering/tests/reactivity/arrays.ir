@@ -10,6 +10,9 @@
 -- prints: pop
 -- prints: length 1
 -- prints: second none
+-- prints: append
+-- prints: length 3
+-- prints: second 4
 file "arrays.fa"
 entry main
 
@@ -37,6 +40,10 @@ async function main(): Void {
 	call task.yield()
 	call console.log("pop")
 	local %2: Int53? = call array.pop(numbers)
+	call task.yield()
+	call console.log("append")
+	local more: Array<Int53> = array(4, 5)
+	call array.append(numbers, more)
 	call task.yield()
 }
 

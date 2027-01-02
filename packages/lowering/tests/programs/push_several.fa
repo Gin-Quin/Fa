@@ -1,0 +1,13 @@
+function grow = (items: Array<Integer>, others: Array<Integer>) mutates items => {
+	items.push(...others)
+	items.push(1, ...others, ...copy others)
+}
+mutable rows: Array<Array<Integer>> = []
+let others = [[1], [2]]
+rows.push(...copy others)
+rows.push(...others, [3])
+mutable small: InlineArray<Integer, 4> = [1]
+mutable numbers = [2]
+grow(numbers, [3])
+small.push(...numbers, 4) catch _ => {}
+console.log(rows, numbers, small)

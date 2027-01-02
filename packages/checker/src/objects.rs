@@ -1048,7 +1048,7 @@ impl<'tree> Checker<'tree> {
 			&& let Some(side) = self.side_named(Type::Object(object), text)
 		{
 			let message = format!(
-				"Only a literal given to `add` can link its element: change `{}` once the element is stored",
+				"Only a literal given alone to `add` can link its element: change `{}` once the element is stored",
 				self.text(side.name)
 			);
 			self.error(codes::SIDE_INITIALIZER, message, name.span());

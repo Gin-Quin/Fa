@@ -1583,7 +1583,7 @@ function givenField = (
 		if side is not none {
 			checker.error(
 				codes.sideInitializer
-				"Only a literal given to `add` can link its element: change `{side.name.text}` once the element is stored"
+				"Only a literal given alone to `add` can link its element: change `{side.name.text}` once the element is stored"
 				name.span()
 			)
 			return none

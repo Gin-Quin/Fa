@@ -20,13 +20,11 @@ function main(): Void {
 	local data: Bytes = to_bytes(letters)
 	call array.append(all, data)
 	call console.log(all)
-
 	local names: Array<String?> = array("a")
 	local others: Array<String> = array("b", "c")
 	call array.append(names, others)
 	call array.push(names, none)
 	call console.log(names, others)
-
 	local first: Array<Int53> = array(1)
 	local second: Array<Int53> = array(2)
 	local third: Array<Int53> = array(3)
@@ -35,14 +33,12 @@ function main(): Void {
 	call array.append(rows, copy(added))
 	call array.push(added[0], 9)
 	call console.log(rows, added)
-
 	local solid: { x: Int53, y: Int53 } = record(1, 2)
 	local other: { x: Int53, y: Int53 } = record(3, 4)
 	local solids: Array<{ x: Int53, y: Int53 }> = array(solid, other)
 	local points: Array<{ x: Int53 }> = array()
 	call array.append(points, solids)
 	call console.log(points)
-
 	local small: InlineArray<Int53, 8> = array(0)
 	call array.append(small, numbers)
 	call console.log(small)

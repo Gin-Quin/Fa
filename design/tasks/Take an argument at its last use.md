@@ -25,3 +25,18 @@ The compiler written in Fa met it in three forms (31 December 2026):
 
 - **A context built from its input.** The checker copies the syntax tree that the driver has just parsed for it: see [[Keep a borrowed value in an object]].
 - **A function that gives back part of its argument**, such as the program that a check accepts. The caller now takes the parts itself.
+
+## What a program can write today
+
+A parameter whose type can hold a task [owns its argument](../../documentation/advanced/memory-management.md#unique-values). The [queue of the library](../../packages/std/library/collections/PriorityQueue.fa) uses this rule to keep the item that it receives, a resource included:
+
+```fa
+type Owned<Item> = Item | Task<Never>
+
+function add = (self, item: Owned<Item>) mutates self => {
+	if item is not Item { return }
+	…
+}
+```
+
+The caller gets the right messages: `MEM004` with the `copy` to write, or `MEM002` for a later use of a resource. But the type says something false, its branch never runs, and an error shows `Integer | Task<Never>` for a queue of integers. A mark on the parameter would say the same thing plainly, and `Channel.send` would stop copying.

@@ -1,0 +1,74 @@
+-- A comparator gives the order of the other items, as for `sort`. The items that it calls equal
+-- leave in the order of their arrival.
+use { PriorityQueue } = std.collections
+
+type Job = { name: String, rank: UInt8 }
+
+mutable jobs: PriorityQueue<Job> = { compare = (first, second) => first.rank - second.rank }
+for name, index in ["a", "b", "c", "d", "e"] {
+	jobs.add({ name, rank = if index %% 2 == 0 { 1 } else { 0 } })
+}
+console.log(jobs.first()?.name)
+-- prints: b
+while let job = jobs.takeFirst() {
+	console.log(job.name, job.rank)
+	if job.name == "a" { jobs.add({ name = "f", rank = 1 }) }
+}
+-- prints: b 0
+-- prints: d 0
+-- prints: a 1
+-- prints: c 1
+-- prints: e 1
+-- prints: f 1
+
+mutable descending: PriorityQueue<Integer> = { compare = (first, second) => second - first }
+for number in [2, 5, 3] {
+	descending.add(number)
+}
+console.log(descending.takeFirst(), descending.takeFirst(), descending.takeFirst())
+-- prints: 5 3 2
+
+-- The second argument is the type of the difference, when it is no `Integer`.
+type Step = { place: String, distance: Float }
+
+mutable steps: PriorityQueue<Step, Float> = {
+	compare = (first, second) => first.distance - second.distance
+}
+steps.add({ place = "far", distance = 0.75 })
+steps.add({ place = "near", distance = 0.5 })
+console.log(steps.takeFirst()?.place, steps.takeFirst()?.place)
+-- prints: near far
+
+-- The difference `NaN` calls two items equal.
+for place in ["x", "y", "z"] {
+	steps.add({ place, distance = Float.nan })
+}
+console.log(steps.takeFirst()?.place, steps.takeFirst()?.place, steps.takeFirst()?.place)
+-- prints: x y z
+
+mutable totals: PriorityQueue<Tuple<String, BigInt>, BigInt> = {
+	compare = (first, second) => first[1] - second[1]
+}
+totals.add(("large", 100000000000000000000n))
+totals.add(("small", -100000000000000000000n))
+console.log(totals.takeFirst(), totals.takeFirst())
+-- prints: ("small", -100000000000000000000) ("large", 100000000000000000000)
+
+mutable options: PriorityQueue<Integer?> = {
+	compare = (first, second) => (first ?? 0) - (second ?? 0)
+}
+options.add(3)
+options.add(none)
+console.log(options.size, options.takeFirst(), options.takeFirst())
+-- prints: 2 none 3
+
+-- A copy has its own items.
+mutable one: PriorityQueue<Integer> = {}
+for number in 0..1000 {
+	one.add(1000 - number)
+}
+mutable other = copy one
+one.takeFirst()
+other.add(0)
+console.log(one.size, one.first(), other.size, other.first())
+-- prints: 999 2 1001 0

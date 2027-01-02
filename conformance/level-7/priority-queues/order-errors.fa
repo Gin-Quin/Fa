@@ -1,0 +1,14 @@
+use { PriorityQueue } = std.collections
+
+type Job = { name: String, rank: UInt8 }
+
+-- These items have no order of their own.
+mutable jobs: PriorityQueue<Job> = {}         -- error: E-OBJ-2
+mutable booleans: PriorityQueue<Boolean> = {} -- error: E-OBJ-2
+
+-- The first item stays in the queue, which can't change while a reference to it is used.
+mutable numbers: PriorityQueue<Integer> = {}
+use first = numbers.first()
+numbers.takeFirst()
+console.log(first) -- error: REF001
+numbers.size = 3   -- error: E-OBJ-10

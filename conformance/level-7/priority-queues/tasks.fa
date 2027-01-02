@@ -1,0 +1,25 @@
+-- The items can own tasks.
+use { PriorityQueue } = std.collections
+
+type Job = { rank: Integer, work: Task<String> }
+
+async function work = (name: String): String => {
+	await std.time.sleep(1)
+	"done {name}"
+}
+
+async function visit = () throws Cancelled => {
+	mutable jobs: PriorityQueue<Job> = { compare = (first, second) => first.rank - second.rank }
+	jobs.add({ rank = 2, work = start work("b") })
+	jobs.add({ rank = 1, work = start work("a") })
+	let job: Job = { rank = 3, work = start work("c") }
+	jobs.add(job)
+	while let next = jobs.takeFirst() {
+		let text = try await next.work
+		console.log(next.rank, text)
+	}
+}
+await visit() catch _error => console.log("cancelled")
+-- prints: 1 done a
+-- prints: 2 done b
+-- prints: 3 done c

@@ -110,19 +110,24 @@ export namespace = {
 			}
 	}
 
+	-- What the declaration of a type holds.
+	function writtenMembers = (checker: Checker, value: NodeId): Array<NodeId> => when syntax.view(
+		checker.tree
+		value
+	) is {
+		View.Object as { items } => items
+		View.Enumeration as { items } => items
+		View.NamedUnion as { members } => members
+		else => []
+	}
+
 	-- Reserve the same kind of function number as for a top-level declaration.
 	function declareMethods = (
 		checker: Checker
 		owner: Integer
 		value: NodeId
 	) mutates checker.state => {
-		let members = when syntax.view(checker.tree, value) is {
-			View.Object as { items } => items
-			View.Enumeration as { items } => items
-			View.NamedUnion as { members } => members
-			else => return
-		}
-		for member in members {
+		for member in methods.writtenMembers(checker, value) {
 			let written = syntax.view(checker.tree, member)
 			if written is not View.Function {
 				continue

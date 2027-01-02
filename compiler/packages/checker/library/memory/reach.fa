@@ -4,14 +4,11 @@ use { at } = deps.foundation
 use { Checker } = root.check
 use identity = root.identity
 use { FileState } = root.memory.revision
-use { UsedFile } = root.modules.uses
+use { FileSet, UsedFile } = root.modules.uses
 use objects = root.objects.core
-use { codeOf, Depth, promisesOf, Reach } = reach
+use { codeOf, promisesOf, Reach } = reach
 
 export namespace = {
-	-- How much of a file another one depends on.
-	type Depth = Enum { nothing, promises, code }
-
 	type Reach = {
 		-- What each file uses. The last ones are those of `Error`: the files that declare errors.
 		uses: Array<Array<UsedFile>>
@@ -37,40 +34,51 @@ export namespace = {
 			Self { uses }
 		}
 
-		-- The files that the bodies of this one depend on.
-		function from = (self, start: Integer): Array<Depth> => {
-			mutable depths = self.uses.map((_used): Depth => Depth.nothing)
-			use first = at(depths, start)
-			first = Depth.code
-			mutable pending = [start]
-			while let file = pending.pop() {
-				let isCode = at(depths, file) == Depth.code
-				for used in at(self.uses, file) {
-					if not isCode and not used.promises { continue }
-					use known = at(depths, used.file)
-					let needed = if isCode and used.copies { Depth.code } else { Depth.promises }
-					if known == needed or known == Depth.code { continue }
-					known = needed
-					pending.push(used.file)
+		-- What the promises of each file depend on: itself, then the files that it uses for them.
+		function promised = (self): Array<FileSet> => [
+			for start in 0..self.uses.length {
+				let found = FileSet.empty(self.uses.length)
+				found.add(start)
+				mutable pending = [start]
+				while let file = pending.pop() {
+					for used in at(self.uses, file) {
+						if not used.promises or found.includes(used.file) { continue }
+						found.add(used.file)
+						pending.push(used.file)
+					}
 				}
+				found
 			}
-			depths
-		}
+		]
 
-		-- What each file reaches, as one number: it stays the same as long as they all do.
+		-- What the code of each file depends on.
+		function needed = (self, promised: Array<FileSet>): Array<FileSet> =>
+			self.uses.map((uses) => {
+				let found = FileSet.empty(promised.length)
+				for used in uses { found.include(at(promised, used.file)) }
+				found
+			})
+
+		-- What the bodies of each file depend on, as one number. It stays the same as long as the files
+		-- that they use promise the same.
 		function digests = (self, checker: Checker): Array<UInt64> => {
 			use files = checker.state.revision.files
 			let promises = files.map((state) => promisesOf(state))
-			let code = files.map((state) => codeOf(state))
+			let needed = self.needed(self.promised())
 			[
-				for file in 0..files.length {
-					mutable digest: UInt64 = 0
-					let depths = self.from(file)
-					for known, position in promises {
-						let depth = at(depths, position)
-						if depth == Depth.nothing { continue }
-						digest = digest.wrappingAdd(known)
-						if depth == Depth.code { digest = digest.wrappingAdd(at(code, position)) }
+				for state, file in files {
+					mutable digest = codeOf(state)
+					let found = FileSet.empty(files.length)
+					found.add(file)
+					found.include(at(needed, file))
+					for { file as used, copies } in at(self.uses, file) {
+						if not copies { continue }
+						-- The code of this file contains some of the other one, and needs the same.
+						digest = digest.wrappingAdd(codeOf(at(files, used)))
+						found.include(at(needed, used))
+					}
+					for reached in found.files() {
+						digest = digest.wrappingAdd(promises.get(reached) ?? 0)
 					}
 					digest
 				}
@@ -83,6 +91,7 @@ export namespace = {
 		state.identity
 		state.interface ?? 0
 		state.folders?.named ?? 0
+		state.types
 		state.inferred
 		state.values
 	])

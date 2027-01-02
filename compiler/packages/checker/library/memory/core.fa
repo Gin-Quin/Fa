@@ -44,7 +44,7 @@ export namespace = {
 		-- is known once all the bodies are read.
 		specializesErrors: Boolean
 
-		-- The deepest nesting that the check met.
+		-- The deepest nesting that the check met in its functions.
 		deepest: Integer
 
 		-- Its functions, and the specialized ones that they need.

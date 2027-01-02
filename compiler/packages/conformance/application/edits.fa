@@ -3,7 +3,7 @@
 use { Checked } = deps.checker.check
 use { Body, Function, Program, Target } = deps.checker.checked.core
 use identity = deps.checker.identity
-use { FileRecord } = deps.checker.memory.core
+use { FileRecord, Use } = deps.checker.memory.core
 use { InternalError } = deps.driver.compilation
 use { problem, project, targetName } = deps.driver
 use { Examined } = deps.driver.project
@@ -38,7 +38,7 @@ export namespace = {
 			at(texts, self.below(texts.length))
 	}
 
-	-- Edits a copy of the program of this folder `count` times.
+	-- Edits a copy of this program, a folder or one file, `count` times.
 	function check = (source: String, seed: Integer, count: Integer): Outcome => {
 		let directory = Directory.createTemporary() catch error => {
 			return { failure = problem(error) }
@@ -64,11 +64,12 @@ type Copy = {
 	-- The present ones.
 	texts: Map<String, String>
 
-	entries: Array<String>
-
 	-- The last record of each file for each target, and all those that were made.
 	records: Map<Target, Map<UInt64, FileRecord>> = []
 	old: Array<FileRecord> = []
+
+	-- What the clean checks found in each file, by what makes its record good.
+	code: Map<String, String> = []
 
 	function write = (self, name: String, text: String) throws FileError mutates self.texts => {
 		let path = paths.join(self.directory, name)
@@ -100,7 +101,10 @@ function checkIn = (
 			throw Failed.Difference { message = problem(error) }
 		}
 		done.push(edited)
-		let entry = random.chosen(copied.entries)
+		-- Some files need less of the others than `main.fa`. They all share the records.
+		let entry = random.chosen(
+			copied.texts.keys().toArray().filter((name) => name.endsWith(".fa"))
+		)
 		for target in [Target.bun, Target.native] {
 			compare(copied, entry, target, random, outcome) catch error => {
 				let place = "seed {seed} {entry} {targetName(target)}"
@@ -112,14 +116,14 @@ function checkIn = (
 
 function copied = (directory: String, source: String): Copy throws FileError => {
 	mutable files: Map<String, String> = []
-	try collect(source, "", files)
+	if Directory.exists(source) { try collect(source, "", files) } else {
+		files["main.fa"] = try File.readText(source)
+	}
 	let main = files.get("main.fa") ?? ""
-	mutable entries = ["main.fa"]
 	for name in ["first.test.fa", "second.test.fa"] {
 		files[name] = "test \"{name}\" {{\n{main}}}\n"
-		entries.push(name)
 	}
-	mutable copied = Copy { directory, originals = copy files, texts = [], entries }
+	mutable copied = Copy { directory, originals = copy files, texts = [] }
 	for (name, text) in files { try copied.write(name, text) }
 	copied
 }
@@ -153,7 +157,7 @@ function edit = (copied: Copy, random: Random): String throws FileError mutates 
 		try copied.write(name, original)
 		return "restore {name}"
 	}
-	if not copied.entries.includes(name) and random.below(12) == 0 {
+	if name != "main.fa" and random.below(12) == 0 {
 		try copied.remove(name)
 		return "remove {name}"
 	}
@@ -245,6 +249,7 @@ function compare = (
 		throw Failed.Difference { message = "the compiler stops: {error}" }
 	}
 	let difference = differenceOf(alone, after, known)
+		?? codeDifference(alone, after, known, copied.code)
 	if difference is not none { throw Failed.Difference { message = difference } }
 	if after.checked.read.length < after.sourceMap.fileCount() {
 		outcome.partial += 1
@@ -300,8 +305,7 @@ function differenceOf = (
 	}
 	mutable records = copy known
 	for record in after.checked.records { records[record.file] = copy record }
-	recordDifference(alone.checked.records, records)
-		?? programDifference(alone, after, first, second)
+	recordDifference(alone, after, records) ?? programDifference(alone, after, first, second)
 }
 
 function textOf = (examined: Examined): String =>
@@ -312,18 +316,95 @@ function textOf = (examined: Examined): String =>
 	].join("\n")
 
 -- A later check must find the same in the records, however they were made. The depth only limits
--- what it takes.
+-- what it takes, and one record is enough to say that the program specializes an error. Whether a use
+-- counts for the promises can depend on the program: see `unwrittenChanges.fa`, which takes more
+-- functions than needed when names are the same.
 function recordDifference = (
-	alone: Array<FileRecord>
+	alone: Examined
+	after: Examined
 	records: Map<UInt64, FileRecord>
 ): String? => {
-	for expected in alone {
-		let found = copy records.get(expected.file) ?? return "a record is missing"
-		let same = FileRecord { ...found, deepest = expected.deepest }
-		if same != expected { return "a record differs:\nalone: {expected}\nkept: {same}" }
+	let loaded = loadedByBoth(alone, after)
+	mutable pairs: Array<Pair> = []
+	for expected in alone.checked.records {
+		if not loaded.includes(expected.file) { continue }
+		let kept = copy records.get(expected.file) ?? return "a record is missing"
+		pairs.push({ expected = copy expected, kept })
+	}
+	if pairs.some(({ expected }: Pair) => expected.specializesErrors)
+		and not pairs.some(({ kept }: Pair) => kept.specializesErrors) {
+		return "no record says that an error is specialized"
+	}
+	let isSame = pairs.every(({ expected, kept }: Pair) => kept.uses == expected.uses)
+	for { expected, kept } in pairs {
+		if not expected.uses.every((used) => holdsUse(kept.uses, used)) {
+			return "a use is missing:\nalone: {expected}\nkept: {kept}"
+		}
+		let { uses, deepest, specializesErrors } = copy expected
+		let reached = if isSame { kept.reached } else { expected.reached }
+		let same = FileRecord { ...copy kept, uses, deepest, specializesErrors, reached }
+		if same != expected { return "a record differs:\nalone: {expected}\nkept: {kept}" }
 	}
 	none
 }
+
+-- The identities of these files. The body of a file that was not read can need more files, that only
+-- the check of everything loads.
+function loadedByBoth = (alone: Examined, after: Examined): Array<UInt64> => {
+	let names = [for index in 0..after.sourceMap.fileCount() { after.sourceMap.fileName(index) }]
+	[
+		for file, index in alone.checked.read {
+			if names.includes(alone.sourceMap.fileName(index)) { file }
+		}
+	]
+}
+
+type Pair = { expected: FileRecord, kept: FileRecord }
+
+function holdsUse = (uses: Array<Use>, { file, copies }: Use): Boolean =>
+	uses.some((used) => used.file == file and (used.copies or not copies))
+
+-- When two checks that read every body give the same record of a file, they must find the same code
+-- there. The code of a file that was not read must be the one of its record.
+function codeDifference = (
+	alone: Examined
+	after: Examined
+	records: Map<UInt64, FileRecord>
+	known: Map<String, String>
+): String? mutates known => {
+	use program = alone.checked.program
+	if program is none { return none }
+	mutable functions: Map<UInt64, String> = []
+	for function_ in program.functions {
+		let types = [
+			for { valueType } in function_.body.locals {
+				"{identity.identity(program.types, valueType)}"
+			}
+		]
+		functions[function_.identity] = "{described(alone, program, function_)} {types.join(" ")}"
+	}
+	let loaded = loadedByBoth(alone, after)
+	for record in alone.checked.records {
+		let code = [
+			for outline in record.functions {
+				"{functions.get(outline.identity) ?? ""} {outline}"
+			}
+		].join("\n")
+		let isKept = loaded.includes(record.file) and not after.checked.read.includes(record.file)
+		use kept = records.get(record.file)
+		let key = keyOf(record)
+		let good = if isKept and kept is not none { keyOf(kept) } else { key }
+		let before = known.get(good)
+		if before is not none and before != code {
+			return "a record stands for other code:\nbefore:\n{before}\nnow:\n{code}"
+		}
+		known[key] = code
+	}
+	none
+}
+
+function keyOf = ({ file, settings, contents, reached }: FileRecord): String =>
+	"{file} {settings} {contents} {reached}"
 
 -- The functions that only the unread bodies use are not in the program.
 function programDifference = (
@@ -341,33 +422,36 @@ function programDifference = (
 		let found = described(after, second, function_)
 		if wanted != found { return "a function differs: {wanted} and {found}" }
 	}
-	let wanted = startOf(first)
-	let found = startOf(second)
+	let wanted = startOf(alone, first)
+	let found = startOf(after, second)
 	if wanted == found { none } else { "the start differs: {wanted} and {found}" }
 }
+
+-- The compiler only writes there what the bodies that it reads need.
+let derivedFile = "std/derived.fa"
 
 function described = (examined: Examined, program: Program, function_: Function): String => {
 	use { name, span, parameterCount, result, body } = function_
 	let place = examined.sourceMap.filePosition(examined.file, span.start)
-	-- The compiler only writes what the bodies that it reads need.
-	let line = if place.name == "std/derived.fa" { 0 } else { place.line }
+	let line = if place.name == derivedFile { 0 } else { place.line }
 	let gives = identity.identity(program.types, result)
 	let fails = identity.identity(program.types, body.errors)
 	"{name} {place.name} {line} {parameterCount} {gives} {fails} {body.locals.length} {body.givesFresh}"
 }
 
 -- The module values, and the order in which each entry starts them.
-function startOf = (program: Program): String => {
-	let values = [
-		for { identity as value, start, valueType } in program.modules {
-			"{value} {start} {identity.identity(program.types, valueType)}"
-		}
-	]
+function startOf = (examined: Examined, program: Program): String => {
+	mutable values: Array<String> = []
+	for { identity as value, start, valueType } in program.modules {
+		let { name, line } = examined.sourceMap.filePosition(examined.file, start)
+		if name == derivedFile { continue }
+		values.push("{value} {name} {line} {identity.identity(program.types, valueType)}")
+	}
 	let orders = [
 		orderOf(program, program.entry)
 		for test_ in program.tests { orderOf(program, test_.body) }
 	]
-	"{program.declared}\n{values.join("\n")}\n{orders.join("\n")}"
+	"{values.join("\n")}\n{orders.join("\n")}"
 }
 
 function orderOf = (program: Program, body: Body): String =>

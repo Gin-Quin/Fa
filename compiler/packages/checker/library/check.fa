@@ -945,10 +945,9 @@ function checkAfter = (
 			continue
 		}
 		let isComplete = checker.state.errorTypes.isComplete()
+		if recording.needsEveryBody(checker, finished.diagnostics) { return none }
 		if isComplete { modules.reportFolderConflicts(checker, files.roots) }
 		let later = copy checker.state.diagnostics
-		if recording.needsEveryBody(checker, finished.diagnostics)
-			or recording.needsEveryBody(checker, later) { return none }
 		-- Symbolic instances used to validate unused generic declarations can need further error
 		-- members. Preserve the concrete program and its diagnostics. Only declaration
 		-- diagnostics survive the replay.

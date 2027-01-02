@@ -6,10 +6,10 @@ use { Case, Engine } = root.verification
 use { Directory, File } = std.fs
 
 let usage = "usage: conformance <engines> <file or folder>...
-       conformance edits <folder>...
+       conformance edits <file or folder>...
 The engines are `all`, or some of `check,interpreter,bun,native`.
 A folder that holds `main.fa` is one program. The others hold programs.
-`edits` changes the files of each folder at random, and compares a check from the records of the
+`edits` changes the files of each program at random, and compares a check from the records of the
 earlier ones with a check of everything."
 
 -- Compiles programs in this process, runs them on each engine, and compares what they do with what
@@ -47,12 +47,14 @@ function editAll = (texts: Array<String>): Integer => {
 	for path, index in texts {
 		if index > 0 { addCases(path, cases) }
 	}
-	let folders = [
-		for { entry, files } in cases { if files.length > 1 { paths.parent(entry) ?? "." } }
+	let programs = [
+		for { entry, files } in cases {
+			if files.length > 1 { paths.parent(entry) ?? "." } else { entry }
+		}
 	]
-	let positions = [for index in 0..folders.length * starts { index }]
+	let positions = [for index in 0..programs.length * starts { index }]
 	function check = (index: Integer): edits.Outcome =>
-		edits.check(at(folders, index // starts), index %% starts, edited)
+		edits.check(at(programs, index // starts), index %% starts, edited)
 	mutable failed = 0
 	mutable partial = 0
 	mutable whole = 0
@@ -61,7 +63,7 @@ function editAll = (texts: Array<String>): Integer => {
 		whole += outcome.whole
 		if outcome.failure is none { continue }
 		failed += 1
-		console.log("{at(folders, index // starts)}: {outcome.failure}\n")
+		console.log("{at(programs, index // starts)}: {outcome.failure}\n")
 	}
 	console.log("{failed} of {positions.length} series of edits differ")
 	console.log("{partial} checks took a part from the records, {whole} read every body")

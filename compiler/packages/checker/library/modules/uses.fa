@@ -21,6 +21,13 @@ export namespace = {
 			if known.bitAnd(bit) == 0 { word.store(known.bitOr(bit)) }
 		}
 
+		function include = (self, others: Self) => {
+			for word, position in self.words {
+				let bits = others.words.get(position)?.load() ?? 0
+				if bits != 0 { word.store(word.load().bitOr(bits)) }
+			}
+		}
+
 		function includes = (self, file: Integer): Boolean =>
 			at(self.words, file // wordLength).load().bitAnd(bitOf(file)) != 0
 

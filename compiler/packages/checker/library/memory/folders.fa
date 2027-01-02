@@ -4,6 +4,8 @@
 use { Codebase, Entry, FolderId, Root } = deps.codebase.codebase
 use { at, Hasher } = deps.foundation
 use { isWordByte } = deps.parser.characters
+use { tokenizeRange } = deps.parser.tokenize
+use { withKeywords } = deps.parser.words
 use { Checker } = root.check
 use interface = root.memory.interface
 use { Symbol } = root.modules.core
@@ -29,12 +31,18 @@ export namespace = {
 		-- The folders that a namespace gives a name to, for the files that use the namespace.
 		given: Array<FolderId> = []
 
+		-- Those that hold two files in conflict, which is an error for whoever goes through them.
+		conflicts: Set<FolderId> = []
+
 		function read = (checker: Checker): Self => {
 			mutable folders: Folders = {}
 			for listed in checker.state.modules.codebase.folders {
 				for name in listed.entries.keys() { folders.names.add(wordOf(name)) }
 			}
 			for prefix in prefixes { folders.names.add(wordOf(prefix)) }
+			for { conflict } in checker.state.modules.codebase.diagnostics {
+				if conflict is not none { folders.conflicts.add(conflict.folder) }
+			}
 			for scope in checker.state.modules.scopes {
 				if scope.parent is none or scope.block is not none { continue }
 				for (_, symbol) in scope.names {
@@ -100,6 +108,7 @@ export namespace = {
 				if known is not none { return known }
 			}
 			mutable hasher: Hasher = {}
+			hasher.boolean(self.conflicts.includes(id))
 			use listed = at(codebase.folders, id)
 			mutable names: Array<String> = []
 			for name in listed.entries.keys() {
@@ -144,21 +153,24 @@ let firstWord: UInt64 = 0xCBF29CE484222325
 function withByte = (word: UInt64, byte: Byte): UInt64 =>
 	word.bitXor(byte).wrappingMul(0x100000001B3)
 
--- The names of the codebase that the text of a file holds, comments included.
+-- The names of the codebase that a file writes. Those in its strings can be code too.
 function wordsOf = (checker: Checker, file: Integer, names: Set<UInt64>): Set<UInt64> => {
 	use source = checker.tree.source
 	let { start, end } = interface.range(checker, file)
+	mutable table = withKeywords()
 	mutable found: Set<UInt64> = []
-	mutable word = firstWord
-	for position in start..end {
-		let byte = if position < source.length { source[position] } else { 0 }
-		if isWordByte(byte) {
-			word = withByte(word, byte)
-		} else if word != firstWord {
-			if names.includes(word) { found.add(word) }
-			word = firstWord
+	for token in tokenizeRange(source, table, start, end, false).tokens {
+		mutable word = firstWord
+		for position in token.start..token.end {
+			let byte = if position < source.length { source[position] } else { 0 }
+			if isWordByte(byte) {
+				word = withByte(word, byte)
+			} else {
+				if names.includes(word) { found.add(word) }
+				word = firstWord
+			}
 		}
+		if names.includes(word) { found.add(word) }
 	}
-	if names.includes(word) { found.add(word) }
 	found
 }

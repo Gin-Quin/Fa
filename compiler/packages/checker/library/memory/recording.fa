@@ -29,7 +29,7 @@ export namespace = {
 		completeUses(checker, units)
 		revision.describe(checker)
 		let digests = Reach.noted(checker).digests(checker)
-		let deepest = Math.max(checker.state.deepest, knownDepth(checker))
+		let depths = depthsOf(checker, units, functionCount)
 		let specializesErrors = doesSpecializeErrors(checker)
 		mutable records: Array<FileRecord> = []
 		for state, file in checker.state.revision.files {
@@ -65,7 +65,7 @@ export namespace = {
 					(position) => at(checker.state.functions, position).needsProgram
 				)
 				specializesErrors
-				deepest
+				deepest = at(depths, file)
 				functions = unit.map((position) => outlineOf(checker, position))
 				warnings
 			})
@@ -77,10 +77,11 @@ export namespace = {
 	function needsEveryBody = (checker: Checker, found: Array<Diagnostic>): Boolean => {
 		if not revision.isPartial(checker) { return false }
 		checker.state.revision.isStale
-			or checker.state.modules.conflicts.size > 0
+			or checker.state.modules.meetsConflict()
 			or knownDepth(checker) + checker.state.deepest > maximumDepth
 			or areErrorsHardToKnow(checker)
 			or found.some((diagnostic) => isElsewhere(checker, diagnostic))
+			or checker.state.diagnostics.some((diagnostic) => isElsewhere(checker, diagnostic))
 	}
 }
 
@@ -92,6 +93,27 @@ function knownDepth = (checker: Checker): Integer => {
 		}
 	}
 	deepest
+}
+
+-- The deepest nesting for the functions of each file that this check read, and for the validation of
+-- its generic declarations.
+function depthsOf = (
+	checker: Checker
+	units: Array<Array<Integer>>
+	functionCount: Integer
+): Array<Integer> => {
+	use functions = checker.state.functions
+	mutable depths = units.map((_unit) => 0)
+	function add = (file: Integer, position: Integer) => {
+		use depth = at(depths, file)
+		depth = Math.max(depth, at(functions, position).deepest)
+	}
+	for unit, file in units { for position in unit { add(file, position) } }
+	for position in functionCount..functions.length {
+		let { start } = at(functions, position).declaration.span()
+		add(checker.tree.sourceMap.fileIndex(start), position)
+	}
+	depths
 }
 
 function doesSpecializeErrors = (checker: Checker): Boolean => {
@@ -125,7 +147,9 @@ function isElsewhere = (checker: Checker, diagnostic: Diagnostic): Boolean =>
 function fileOf = (checker: Checker, diagnostic: Diagnostic): Integer =>
 	checker.tree.sourceMap.fileIndex(diagnostic.span.start)
 
--- The functions of each file that this check read, with the specialized ones that they need.
+-- The functions of each file that this check read, with the specialized ones that they need. A check
+-- always reads these, even when a record already has them. The only ones that it takes from a record
+-- stand behind a function with default arguments, and the record of its file has them too.
 function unitsOf = (checker: Checker, functionCount: Integer): Array<Array<Integer>> => {
 	mutable units = checker.state.revision.files.map((_file): Array<Integer> => [])
 	for position in 0..functionCount {

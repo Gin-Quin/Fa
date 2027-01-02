@@ -212,6 +212,32 @@ export function = (n: Integer): Integer => {{ n + Tool }}" }
 	assert session.check() == []
 }
 
+-- No loaded file is in `tools`: only the body of `first` goes through it.
+test "two files in conflict reach the bodies that go through their folder" {
+	mutable session = sessionOf([
+		{ name = "main.fa", text = "console.log(folder.first(4))" }
+		{
+			name = "first.fa"
+			text = "export function = (n: Integer): Integer => {{ folder.tools.numbers.third(n) }}"
+		}
+		{
+			name = "tools/numbers/third.fa"
+			text = "export function = (n: Integer): Integer => {{ n + 1 }}"
+		}
+	])
+	assert session.check() == []
+	session.files["other/User.fa"] = "export = 1"
+	session.files["other/user.fa"] = "export = 2"
+	assert session.check() == []
+	assert session.read == []
+	session.files["tools/User.fa"] = "export = 1"
+	session.files["tools/user.fa"] = "export = 2"
+	assert session.check() == ["MOD002"]
+	session.files.delete("tools/User.fa")
+	assert session.check() == []
+	assert session.read == []
+}
+
 test "a file read while compiling reaches the files that see its text" {
 	mutable session = sessionOf([
 		{ name = "main.fa", text = "console.log(folder.first(1))" }
@@ -265,6 +291,107 @@ test "the records of two entries and of two targets mix" {
 	session.entry = "other.fa"
 	assert session.check() == []
 	assert session.read == ["other.fa"]
+}
+
+-- Each file of a program can take its specialized functions from the same generic ones. The record
+-- of a file must hold all those that it needs, even when another record had them before.
+test "a record holds the specialized functions that an earlier entry already needed" {
+	let body = "{{
+	let box = folder.Box {{ item = n }}
+	folder.twice(box.get()) + folder.more(n)
+}}"
+	mutable session = sessionOf([
+		{ name = "main.fa", text = "console.log(folder.early(1))" }
+		{ name = "both.fa", text = "console.log(folder.early(1) + folder.late(2))" }
+		{ name = "last.fa", text = "console.log(folder.late(3))" }
+		{ name = "early.fa", text = "export function = (n: Integer): Integer => {body}" }
+		{
+			name = "late.fa"
+			text = "export function = (n: Integer, _box: folder.Box<Integer>? = none): Integer => {body}"
+		}
+		{ name = "Box.fa", text = "export type <Item> = {{
+	item: Item
+	function get = (self): Item => {{ self.item }}
+}}" }
+		{
+			name = "twice.fa"
+			text = "export function = <Item>(item: Item): Item => {{ folder.same(item) }}"
+		}
+		{ name = "same.fa", text = "export function = <Item>(item: Item): Item => {{ item }}" }
+		{
+			name = "more.fa"
+			text = "export function = (n: Integer, m: Integer = 1): Integer => {{ n + m }}"
+		}
+	])
+	assert session.check() == []
+	session.entry = "both.fa"
+	assert session.check() == []
+	assert session.read == ["both.fa", "late.fa"]
+	session.entry = "last.fa"
+	assert session.check() == []
+	assert session.read == ["last.fa"]
+	-- The code of the generic functions is in both.
+	session.replace("same.fa", "{{ item }}", "{{\n\tlet same = item\n\tsame\n}}")
+	assert session.check() == []
+	assert session.read == ["late.fa", "same.fa"]
+}
+
+-- `Tree` and `Named` hold each other: the one that the program reads first decides which of them has
+-- an identity of its own.
+test "a type that another entry reads in another order is another type" {
+	mutable session = sessionOf([
+		{ name = "main.fa", text = "console.log(folder.named(\"a\").length)" }
+		{ name = "second.fa", text = "use {{ Pair }} = folder.Early
+use {{ Named }} = folder.Tree
+mutable items: Array<Named> = folder.named(\"a\")
+items.push({{ name = \"b\", tree = folder.Tree.Tree.Leaf }})
+for first in items {{
+	let pair: Pair = {{ first = copy first }}
+	console.log(pair.first.name)
+}}" }
+		{ name = "named.fa", text = "use {{ Named, Tree }} = folder.Tree
+function one = (name: String): Named => Named {{ name, tree = Tree.Leaf }}
+export function = (name: String) => [one(name)]" }
+		{
+			name = "Early.fa"
+			text = "export namespace = {{ type Pair = {{ first: folder.Tree.Named }} }}"
+		}
+		{ name = "Tree.fa", text = "export namespace = {{
+	type Tree = Union {{ Leaf, Branches = {{ items: Array<Named> }} }}
+	type Named = {{ name: String, tree: Tree }}
+}}" }
+	])
+	assert session.check() == []
+	session.entry = "second.fa"
+	assert session.check() == []
+	assert session.read == ["Early.fa", "Tree.fa", "named.fa", "second.fa"]
+}
+
+-- `Error` holds `Issue<Integer>` as soon as a body needs it, even when a declaration already did in
+-- the program that made the record.
+test "a record says that its bodies need a specialized error" {
+	mutable session = sessionOf([
+		{ name = "main.fa", text = "console.log(folder.shown(1), folder.optional(none))" }
+		{ name = "second.fa", text = "console.log(folder.shown(1))
+function show = (error: Error): String => when error is {{
+	IndexError | CapacityError | DivisionByZero | KeyNotFound => \"known\"
+	ArithmeticError | ParseError | Utf8Error | Cancelled => \"known\"
+}}
+console.log(show(DivisionByZero))" }
+		{ name = "Issue.fa", text = "export type <Item> = Errors {{ Invalid = {{ item: Item }} }}" }
+		{ name = "shown.fa", text = "export function = (n: Integer): String => {{
+	folder.Issue.Invalid {{ item = n }}.toString()
+}}" }
+		{
+			name = "optional.fa"
+			text = "export function = (issue: folder.Issue<Integer>?): Integer => {{
+	if issue is none {{ 0 }} else {{ 1 }}
+}}"
+		}
+	])
+	assert session.check() == []
+	session.entry = "second.fa"
+	assert session.check() == ["E-WHEN-1"]
 }
 
 test "a record without its functions changes nothing" {

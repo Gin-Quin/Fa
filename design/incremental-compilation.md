@@ -117,6 +117,26 @@ The cost of an edit must follow the edit, not the program. So a stage reads the 
 4. The generator writes the units that have no object. A unit holds the functions of one file, so an edit of a body writes one unit.
 5. `fa test` runs the tests whose key has no result.
 
+### The records of the check
+
+A session compares each file with the last program. A [record of the compiler in Fa](../compiler/packages/checker/library/memory/core.fa) can come from another entry or another work tree, so it says by itself what it saw. It is good when four things are the same:
+
+- the text of its file;
+- its role: the target, whether it is the entry, and the renderers of the program;
+- **what it reaches**, as one digest: what the files that it uses promise, then what the files behind these promises promise. When the file holds code of another one, this also counts the whole text of the other file and what that code needs;
+- the values that the compiler computed for these files, such as the text that `@readFile` gives.
+
+A file promises its interface, what its bodies infer, and two more things that a session does not need:
+
+- **What its names lead to.** A new path only matters to the files that write its name. So a file is compared with the paths that start from one of its folders and whose steps are words that it writes. A digest of all these paths says at once that nothing moved.
+- **What its declared types are.** When two types hold each other, the first one that the program reads decides which of them keeps an identity of its own. Another entry can read them in the other order.
+
+The code of a generic function or of a default argument belongs to the files that use it. A check always reads the specialized functions that its bodies need, so the record of a file holds all of them, whichever records were there before. The nesting is a fact of each file, while the specialized errors are one of the program: a second body that needs the same error does not make it again.
+
+A record is never an error: when it is missing, damaged or from another program, the bodies of its file are read. The whole check starts again without records [in the same cases as in a session](#processing-a-revision), and when the program goes through a folder that holds two files in conflict. A program with an error leaves no record. Two kinds of files are read by every check: those with a rule on the bodies of the whole program, and those whose bodies ask the compiler for a value.
+
+`conformance edits` [compares both checks](../compiler/packages/conformance/application/edits.fa) on random edits of the conformance programs: the diagnostics, the functions, the order of the modules and the records. It also keeps the code that each clean check found in a file: wherever a file has the same record again, it must have the same code.
+
 ### Tests that are not run again
 
 A test that passed gives the same result as long as its code, and the code that it can reach, is the same. Its key is the digest of this code: the functions, the initializers of the modules and the layouts that they need. Places in the source are not part of it, so a comment runs nothing again. A test that did not pass leaves no result, and runs in the next command.
